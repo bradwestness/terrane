@@ -25,9 +25,22 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone self
 Apple Silicon ARM64 Mach-O executable. Returns `[0][macho_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 3145728`
+- Given `len(source) <= 4194303`
 - Returns `len(result) >= 1`
 
 | source | returns |
 | --- | --- |
 | "" | "\x01native_emit: missing (module ...)" |
+
+### `prepare_harness_a64_macho(source: bytes) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) for streaming code appending.
+
+- Given `len(source) <= 4194303`
+
+### `finalize_harness_a64_macho(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
+
+Re-patches `ADRP+ADD` rodata relocations in `final_code` and packs the final self-signed Apple Silicon ARM64 Mach-O binary.
+
+- Given `len(final_code) <= 65011712`
+- Returns `len(result) >= 1`

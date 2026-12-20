@@ -1,0 +1,258 @@
+; Z3-verified bounds-checked WebAssembly 1.0 linear memory.
+(module runtime/wasm/memory
+  (const PAGE_SIZE i64 65536)
+  (const MAX_RUNTIME_PAGES i64 512)
+
+  (struct WasmMem
+    (field data bytes)
+    (field pages i64)
+    (field max_pages i64)
+    (field limit_pages i64))
+
+  (fn clamp_pages
+    (params (val p i64) (val hi i64))
+    (eff)
+    (req (and (ge hi 0) (le hi MAX_RUNTIME_PAGES)))
+    (ens (and (ge result 0) (le result hi)))
+    (ret i64)
+    (body
+      (if (lt p 0) (then (ret 0)))
+      (if (gt p hi) (then (ret hi)))
+      (ret p)))
+
+  (fn mem_new
+    (params (val init_pages i64) (val max_pages i64) (val limit_pages i64))
+    (eff alloc)
+    (ens (and (ge (get result pages) 0) (le (get result pages) (get result limit_pages)) (le (get result limit_pages) MAX_RUNTIME_PAGES) (eq (len (get result data)) (mul (get result pages) PAGE_SIZE))))
+    (ret WasmMem)
+    (body
+      (let lim (call clamp_pages limit_pages MAX_RUNTIME_PAGES))
+      (let init_p (call clamp_pages init_pages lim))
+      (let max_p (select (or (lt max_pages init_p) (gt max_pages lim)) lim max_pages))
+      (let nbytes (mul init_p PAGE_SIZE))
+      (let data (alloc_bytes nbytes))
+      (ret (new WasmMem data init_p max_p lim))))
+
+  (fn mem_grow
+    (params (mut m WasmMem) (val delta i64))
+    (eff alloc)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge result -1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret i64)
+    (body
+      (let cur (get m pages))
+      (let cap_hi (select (lt (get m max_pages) (get m limit_pages)) (get m max_pages) (get m limit_pages)))
+      (if (or (lt cap_hi cur) (lt delta 0))
+        (then (ret -1)))
+      (if (gt delta (sub cap_hi cur))
+        (then (ret -1)))
+      (if (eq delta 0) (then (ret cur)))
+      (let next_p (add cur delta))
+      (let old_n (mul cur PAGE_SIZE))
+      (let new_n (mul next_p PAGE_SIZE))
+      (let ndata (alloc_bytes new_n))
+      (if (gt old_n 0)
+        (then (copy_bytes ndata 0 (get m data) 0 old_n)))
+      (set_field m data ndata)
+      (set_field m pages next_p)
+      (ret cur)))
+
+  (fn mem_in_bounds
+    (params (val byte_len i64) (val addr i64) (val size i64))
+    (eff)
+    (req (ge byte_len 0))
+    (ret bool)
+    (body
+      (if (or (lt addr 0) (lt size 0) (gt size byte_len)) (then (ret false)))
+      (ret (le addr (sub byte_len size)))))
+
+  (fn mem_load_u8
+    (params (ref m WasmMem) (val addr i64) (mut ok buf))
+    (eff)
+    (req (and (ge (len ok) 1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret i64)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (ge addr n))
+        (then (store ok 0 0) (ret 0)))
+      (store ok 0 1)
+      (ret (load_u8 (get m data) addr))))
+
+  (fn mem_load_u16
+    (params (ref m WasmMem) (val addr i64) (mut ok buf))
+    (eff)
+    (req (and (ge (len ok) 1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret i64)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 2) (gt addr (sub n 2)))
+        (then (store ok 0 0) (ret 0)))
+      (store ok 0 1)
+      (let b0 (load_u8 (get m data) addr))
+      (let b1 (load_u8 (get m data) (add addr 1)))
+      (ret (bor b0 (shl b1 8)))))
+
+  (fn mem_load_u32
+    (params (ref m WasmMem) (val addr i64) (mut ok buf))
+    (eff)
+    (req (and (ge (len ok) 1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret i64)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 4) (gt addr (sub n 4)))
+        (then (store ok 0 0) (ret 0)))
+      (store ok 0 1)
+      (let b0 (load_u8 (get m data) addr))
+      (let b1 (load_u8 (get m data) (add addr 1)))
+      (let b2 (load_u8 (get m data) (add addr 2)))
+      (let b3 (load_u8 (get m data) (add addr 3)))
+      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
+
+  (fn mem_load_i64
+    (params (ref m WasmMem) (val addr i64) (mut ok buf))
+    (eff)
+    (req (and (ge (len ok) 1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret i64)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 8) (gt addr (sub n 8)))
+        (then (store ok 0 0) (ret 0)))
+      (store ok 0 1)
+      (let lo (bor (bor (load_u8 (get m data) addr) (shl (load_u8 (get m data) (add addr 1)) 8))
+                   (bor (shl (load_u8 (get m data) (add addr 2)) 16) (shl (load_u8 (get m data) (add addr 3)) 24))))
+      (let hi (bor (bor (load_u8 (get m data) (add addr 4)) (shl (load_u8 (get m data) (add addr 5)) 8))
+                   (bor (shl (load_u8 (get m data) (add addr 6)) 16) (shl (load_u8 (get m data) (add addr 7)) 24))))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn mem_store_u8
+    (params (mut m WasmMem) (val addr i64) (val val_i i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (ge addr n)) (then (ret false)))
+      (store_u8 (get m data) addr (band val_i 255))
+      (ret true)))
+
+  (fn mem_store_u16
+    (params (mut m WasmMem) (val addr i64) (val val_i i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 2) (gt addr (sub n 2))) (then (ret false)))
+      (store_u8 (get m data) addr (band val_i 255))
+      (store_u8 (get m data) (add addr 1) (band (shr_u val_i 8) 255))
+      (ret true)))
+
+  (fn mem_store_u32
+    (params (mut m WasmMem) (val addr i64) (val val_i i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 4) (gt addr (sub n 4))) (then (ret false)))
+      (store_u8 (get m data) addr (band val_i 255))
+      (store_u8 (get m data) (add addr 1) (band (shr_u val_i 8) 255))
+      (store_u8 (get m data) (add addr 2) (band (shr_u val_i 16) 255))
+      (store_u8 (get m data) (add addr 3) (band (shr_u val_i 24) 255))
+      (ret true)))
+
+  (fn mem_store_i64
+    (params (mut m WasmMem) (val addr i64) (val val_i i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt addr 0) (lt n 8) (gt addr (sub n 8))) (then (ret false)))
+      (store_u8 (get m data) addr (band val_i 255))
+      (store_u8 (get m data) (add addr 1) (band (shr_u val_i 8) 255))
+      (store_u8 (get m data) (add addr 2) (band (shr_u val_i 16) 255))
+      (store_u8 (get m data) (add addr 3) (band (shr_u val_i 24) 255))
+      (store_u8 (get m data) (add addr 4) (band (shr_u val_i 32) 255))
+      (store_u8 (get m data) (add addr 5) (band (shr_u val_i 40) 255))
+      (store_u8 (get m data) (add addr 6) (band (shr_u val_i 48) 255))
+      (store_u8 (get m data) (add addr 7) (band (shr_u val_i 56) 255))
+      (ret true)))
+
+  (fn mem_copy
+    (params (mut m WasmMem) (val dst i64) (val src i64) (val count i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt count 0) (lt dst 0) (lt src 0) (gt count n) (gt dst (sub n count)) (gt src (sub n count)))
+        (then (ret false)))
+      (if (or (eq count 0) (eq dst src)) (then (ret true)))
+      (if (lt dst src)
+        (then
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+            (let b (load_u8 (get m data) (add src i)))
+            (store_u8 (get m data) (add dst i) b)
+            (set i (add i 1))))
+        (else
+          (let_mut i count)
+          (while (inv (and (ge i 0) (le i count))) (decreases i) (gt i 0)
+            (set i (sub i 1))
+            (let b (load_u8 (get m data) (add src i)))
+            (store_u8 (get m data) (add dst i) b))))
+      (ret true)))
+
+  (fn mem_fill
+    (params (mut m WasmMem) (val dst i64) (val val_i i64) (val count i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt count 0) (lt dst 0) (gt count n) (gt dst (sub n count)))
+        (then (ret false)))
+      (let bv (band val_i 255))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (store_u8 (get m data) (add dst i) bv)
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn mem_write_bytes
+    (params (mut m WasmMem) (val dst i64) (ref src bytes) (val src_off i64) (val count i64))
+    (eff)
+    (req (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ens (and (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bool)
+    (body
+      (let n (len (get m data)))
+      (let sn (len src))
+      (if (or (lt count 0) (lt dst 0) (lt src_off 0) (gt count n) (gt dst (sub n count)) (gt count sn) (gt src_off (sub sn count)))
+        (then (ret false)))
+      (if (gt count 0)
+        (then (copy_bytes (get m data) dst src src_off count)))
+      (ret true)))
+
+  (fn mem_read_bytes
+    (params (ref m WasmMem) (val src i64) (val count i64) (mut ok buf))
+    (eff alloc)
+    (req (and (ge (len ok) 1) (ge (get m pages) 0) (le (get m pages) (get m limit_pages)) (le (get m limit_pages) MAX_RUNTIME_PAGES) (eq (len (get m data)) (mul (get m pages) PAGE_SIZE))))
+    (ret bytes)
+    (body
+      (let n (len (get m data)))
+      (if (or (lt count 0) (lt src 0) (gt count n) (gt src (sub n count)))
+        (then (store ok 0 0) (ret (alloc_bytes 0))))
+      (store ok 0 1)
+      (let out (alloc_bytes count))
+      (if (gt count 0)
+        (then (copy_bytes out 0 (get m data) src count)))
+      (ret out)))
+)

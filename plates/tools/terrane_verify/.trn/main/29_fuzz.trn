@@ -70,7 +70,7 @@
   ; `helpers_sb`, samples deterministic inputs via `compiler/spec_verify::generate_fuzz_batch`,
   ; and emits per-row checks + witness writer into `body_sb`.
   (fn sc_emit_fuzz
-    (params (ref sc bytes) (mut p buf) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf))
+    (params (ref sc bytes) (mut p buf) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf) (ref wit_path bytes))
     (eff alloc)
     (ret i64)
     (body
@@ -200,7 +200,9 @@
         (do (call sb::str_buf_push_bytes body_sb (call sb::str_buf_finish pre)))
         (do (call sb::str_buf_push_bytes body_sb "    (if (not "))
         (do (call sb::str_buf_push_bytes body_sb (call sb::str_buf_finish call_sb)))
-        (do (call sb::str_buf_push_bytes body_sb ") (then (let _fw (host fs.write_bytes (select (host fs.exists \"C:\\\\Windows\\\\System32\\\\kernel32.dll\") \".terrane_tmp_terrane_native_fuzz_wit\" \"/tmp/terrane_native_fuzz_wit\") "))
+        (do (call sb::str_buf_push_bytes body_sb ") (then (let _fw (host fs.write_bytes "))
+        (do (call u::push_bytes_lit body_sb wit_path))
+        (do (call sb::str_buf_push_u8 body_sb 32))
         (do (call u::push_bytes_lit body_sb (call sb::str_buf_finish wit_sb)))
         (do (call sb::str_buf_push_bytes body_sb ")) (ret 2)))\n"))
         (set emitted (add emitted 1))

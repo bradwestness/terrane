@@ -5,12 +5,12 @@
   (const BASE_VADDR i64 4194304)
   (const HDR_SIZE i64 120)
   (const ARM64_CODE_OFF i64 4096)
-  (const MAX_BODY i64 3407872)
+  (const MAX_BODY i64 67371008)
 
   (fn pack_elf64_inner
     (params (ref code bytes) (ref rodata bytes) (val e_machine i64) (val code_off i64) (val p_align i64))
     (eff alloc)
-    (req (and (le (len code) 3145728) (le (len rodata) 262144) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF)))
+    (req (and (le (len code) 67108864) (le (len rodata) 262144) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -73,7 +73,7 @@
   (fn pack_elf64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 3145728) (le (len rodata) 262144)))
+    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
     (ret bytes)
     (body
       (ret (call pack_elf64_inner code rodata 62 HDR_SIZE 4096))))
@@ -81,7 +81,7 @@
   (fn pack_elf64_arm64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 3145728) (le (len rodata) 262144)))
+    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
     (ret bytes)
     (body
       (ret (call pack_elf64_inner code rodata 183 ARM64_CODE_OFF 65536))))

@@ -69,7 +69,7 @@ Joins `a` and `b` with `'/'`, returning `b` when `a` is empty or `"."`.
 
 ### `resolve_companion_trn(spec_path: bytes) -> bytes`
 
-Derives `<dir>/.trn/<stem>.trn` from `<dir>/<stem>.trn.v.md`.
+Derives `<dir>/.trn/<stem>.trn` (or `<dir>\.trn\<stem>.trn` for backslash-separated Windows paths) from `<dir>/<stem>.trn.v.md`.
 
 - Returns `len(result) >= 9`
 
@@ -77,6 +77,7 @@ Derives `<dir>/.trn/<stem>.trn` from `<dir>/<stem>.trn.v.md`.
 | --- | --- |
 | "plates/std/core/fmt.trn.v.md" | "plates/std/core/.trn/fmt.trn" |
 | "math.trn.v.md" | ".trn/math.trn" |
+| "C:\\repo\\math.trn.v.md" | "C:\\repo\\.trn\\math.trn" |
 
 ### `resolve_companion_stem(spec_path: bytes) -> bytes`
 
@@ -134,6 +135,26 @@ Returns `true` iff `out` begins with `"unsat"`.
 | --- | --- |
 | "unsat\n" | true |
 | "sat\n" | false |
+
+### `is_all_unsat_lines(out: bytes, expected: int) -> bool`
+
+Returns `true` iff `out` contains exactly `expected` (`1..=4096`) `"unsat"` response lines (LF or CRLF) with no extra non-whitespace output.
+
+| out | expected | returns |
+| --- | --- | --- |
+| "unsat\n" | 1 | true |
+| "unsat\nunsat\n" | 2 | true |
+| "unsat\r\nunsat\r\n" | 2 | true |
+| "unsat\nsat\n" | 2 | false |
+| "unsat\n" | 2 | false |
+| "unsat\nunsat\n" | 1 | false |
+| "unsatx\n" | 1 | false |
+
+### `parse_smt_batch_statuses(out: bytes, expected: int, dst: buf) -> bool`
+
+Parses `out` as exactly `expected` (`1..=4096`) Z3 status lines (`"unsat"` -> `1`, `"sat"` -> `2`, `"unknown"` -> `3`) into `dst[0..expected]`, returning `false` on any malformed line or count mismatch.
+
+- Given `len(dst) >= expected`
 
 ### `find_next_query(smt: bytes, from: int) -> int`
 

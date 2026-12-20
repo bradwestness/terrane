@@ -4,9 +4,9 @@
   (use compiler/sexpr_lexer as lex)
   (use compiler/sexpr_parser as par)
 
-  (const MAX_CODE i64 3145728)
+  (const MAX_CODE i64 6291456)
   (const MAX_RO i64 262144)
-  (const MAX_FNS i64 2560)
+  (const MAX_FNS i64 4096)
   (const MAX_CONSTS i64 2048)
   (const MAX_LOCALS i64 256)
   (const MAX_RELOCS i64 49152)
@@ -21,17 +21,17 @@
 
   ; Flat table offsets inside `ctx.tables` (262144 i64 words total):
   (const OFF_FN i64 0)
-  (const OFF_CONST i64 17920)
-  (const OFF_LOC i64 26112)
-  (const OFF_CALL_REL i64 26880)
-  (const OFF_RO_REL i64 125184)
-  (const OFF_BRK i64 223488)
-  (const OFF_CONT i64 223744)
-  (const OFF_STRUCT i64 224000)
-  (const OFF_FIELD i64 224256)
-  (const OFF_ENUM i64 226304)
-  (const OFF_VAR i64 226560)
-  (const OFF_IAT_REL i64 229376)
+  (const OFF_CONST i64 28672)
+  (const OFF_LOC i64 36864)
+  (const OFF_CALL_REL i64 37632)
+  (const OFF_RO_REL i64 135936)
+  (const OFF_BRK i64 234240)
+  (const OFF_CONT i64 234496)
+  (const OFF_STRUCT i64 234752)
+  (const OFF_FIELD i64 235008)
+  (const OFF_ENUM i64 237056)
+  (const OFF_VAR i64 237312)
+  (const OFF_IAT_REL i64 239360)
 
   ; Packed codegen state (`st` buf, 64 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
@@ -97,7 +97,7 @@
     (ret bytes)
     (body
       (let blen (len bin))
-      (if (or (eq blen 0) (gt blen 3407872)) (then (ret (call emit_err_bytes 3))))
+      (if (or (eq blen 0) (gt blen 67108863)) (then (ret (call emit_err_bytes 3))))
       (let out (alloc_bytes (add 1 blen)))
       (store_u8 out 0 0)
       (copy_bytes out 1 bin 0 blen)
@@ -529,10 +529,30 @@
         (set i (add i 1)))
       (ret -1)))
 
+  (fn find_fn_code_off
+    (params (ref ctx EmitState) (ref src bytes) (ref name bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 2))
+      (if (or (le cnt 0) (gt cnt MAX_FNS)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let b (add OFF_FN (mul i 7)))
+        (if (call span_eq_lit src (load t b) (load t (add b 1)) name)
+          (then (ret (load t (add b 4)))))
+        (set i (add i 1)))
+      (ret -1)))
+
   (fn parse_source_ast
     (params (ref src bytes))
     (eff alloc)
-    (req (le (len src) 3145728))
+    (req (le (len src) 4194303))
     (ret buf)
     (body
       (let toks (call lex::tokenize src))

@@ -1523,6 +1523,7 @@
               (ge (len inv_meta) (mul MAX_INVS TYPE_STRIDE))))
     (ret unit)
     (body
+      (if (call std/fs/file::exists cpath) (then (ret unit)))
       (let out (call std/alloc/str_buf::str_buf_new 4096))
       (do (call std/alloc/str_buf::str_buf_push_bytes out "TRNO"))
       (do (call std/alloc/str_buf::str_buf_push_u32_le out 1))

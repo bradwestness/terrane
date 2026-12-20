@@ -10,8 +10,80 @@
   (use tools/plate_link/build as pl)
   (use tools/overlay/spec as ov)
 
+  ; Returns `true` if top-level `(fn <fn_name> ...)` exists in parsed `ast`.
+  (fn ast_has_fn
+    (params (ref src bytes) (ref ast buf) (ref fn_name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (lt (len ast) 4) (then (ret false)))
+      (let nc (load ast 1))
+      (let top (load ast 2))
+      (if (or (le nc 0) (lt top 0) (ge top nc) (lt (len ast) (add 4 (mul nc 4)))) (then (ret false)))
+      (let fc (load ast (add 6 (mul top 4))))
+      (if (or (lt fc 0) (ge fc nc)) (then (ret false)))
+      (let ns_n (load ast (add 7 (mul fc 4))))
+      (if (or (lt ns_n 0) (ge ns_n nc)) (then (ret false)))
+      (let_mut cur (load ast (add 7 (mul ns_n 4))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g nc))) (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (let hs (shr_u hsp 32))
+                (let hl (band hsp 4294967295))
+                (if (and (eq hl 2) (call cur::slices_eq src hs hl "fn" 0 2))
+                  (then
+                    (let nm (load ast (add 7 (mul hd 4))))
+                    (if (and (ge nm 0) (lt nm nc))
+                      (then
+                        (let nsp (load ast (add 5 (mul nm 4))))
+                        (let ns0 (shr_u nsp 32))
+                        (let nl0 (band nsp 4294967295))
+                        (if (call cur::slices_eq src ns0 nl0 fn_name 0 (len fn_name))
+                          (then (ret true)))))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret false)))
+
+  ; Checks whether `;@@QUERY <fn>|...` at `smt[qstart..qend]` belongs to `fn_name`.
+  (fn query_matches_fn
+    (params (ref smt bytes) (val qstart i64) (val qend i64) (ref fn_name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let ns (add qstart 9))
+      (if (or (lt qstart 0) (gt qend (len smt)) (ge ns qend)) (then (ret false)))
+      (let bar (call cur::index_of_byte smt ns qend 124))
+      (if (lt bar ns) (then (ret false)))
+      (ret (call cur::slices_eq smt ns (sub bar ns) fn_name 0 (len fn_name)))))
+
+  ; Appends `<fn>|<kind>|<line>:<col>` from `;@@QUERY <fn>|<kind>|<line>:<col>|...` into `out_sb`.
+  (fn append_query_header_loc
+    (params (ref smt bytes) (val qstart i64) (val qlen i64) (mut out_sb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let ns (add qstart 9))
+      (let qe (add qstart qlen))
+      (if (or (lt qstart 0) (lt qlen 10) (gt qe (len smt)) (ge ns qe)) (then (ret unit)))
+      (let nl (call cur::index_of_byte smt ns qe 10))
+      (let le_ (select (ge nl ns) nl qe))
+      (let b1 (call cur::index_of_byte smt ns le_ 124))
+      (if (lt b1 ns) (then (ret unit)))
+      (let b2 (call cur::index_of_byte smt (add b1 1) le_ 124))
+      (if (lt b2 (add b1 1)) (then (ret unit)))
+      (let b3 (call cur::index_of_byte smt (add b2 1) le_ 124))
+      (let end (select (ge b3 (add b2 1)) b3 le_))
+      (do (call sb::str_buf_push_slice out_sb smt ns (sub end ns)))
+      (ret unit)))
+
   (fn run_prove
-    (params (ref path bytes) (val mode i64) (val json_out bool) (val use_cache bool))
+    (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -21,44 +93,83 @@
       (let src (host fs.read_bytes path))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0))
+        (then (do (host io.write_err "prove failed: syntax error\n")) (ret 1)))
       (let chk (call compiler/ir_checker::check_module src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then (do (host io.write_err "prove failed: static check error\n")) (ret 1)))
+        (then
+          (let eb (call sb::str_buf_new 128))
+          (do (call format_ir_checker_diag_ctx src ast chk "prove failed: " eb))
+          (do (call sb::str_buf_push_bytes eb "\n"))
+          (do (host io.write_err (call sb::str_buf_finish eb)))
+          (ret 1)))
+      (if (and (gt (len fn_filter) 0) (not (call ast_has_fn src ast fn_filter)))
+        (then
+          (if json_out
+            (then
+              (let jb (call sb::str_buf_new 128))
+              (do (call sb::str_buf_push_bytes jb "{\"passed\":false,\"error\":\"function not found\",\"proved\":0,\"total\":0}\n"))
+              (do (host io.write_bytes (call sb::str_buf_finish jb))))
+            (else
+              (let eb (call sb::str_buf_new 96))
+              (do (call sb::str_buf_push_bytes eb "error: function '"))
+              (do (call sb::str_buf_push_bytes eb fn_filter))
+              (do (call sb::str_buf_push_bytes eb "' not found\n"))
+              (do (host io.write_err (call sb::str_buf_finish eb)))))
+          (ret 1)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast mode))
       (let n (len smt))
+      (let umeta (alloc 4096))
+      (let_mut ucnt 0)
       (let_mut qstart (call u::find_next_query smt 0))
       (let_mut total 0)
       (let_mut proved 0)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g 2048)))
+        (inv (and (ge g 0) (le g 2048) (ge ucnt 0) (le ucnt 2048)))
         (decreases (sub 2048 g))
         (and (ge qstart 0) (lt qstart n) (lt g 2048))
         (let nxt (call u::find_next_query smt (add qstart 8)))
         (let qend (select (ge nxt 0) nxt n))
-        (let query (subslice_bytes smt qstart (sub qend qstart)))
-        (set total (add total 1))
-        (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key query) ".ok") (alloc_bytes 0)))
-        (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
-          (then (set proved (add proved 1)))
-          (else
-            (let ans (host smt.z3 query))
-            (if (call u::is_unsat_response ans)
-              (then
-                (set proved (add proved 1))
-                (if (and use_cache (gt (len pfile) 0)) (then (let _pw (host fs.write_bytes pfile "1"))))))))
+        (let qlen (sub qend qstart))
+        (if (or (eq (len fn_filter) 0) (call query_matches_fn smt qstart qend fn_filter))
+          (then
+            (let query (subslice_bytes smt qstart qlen))
+            (set total (add total 1))
+            (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key query) ".ok") (alloc_bytes 0)))
+            (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
+              (then (set proved (add proved 1)))
+              (else
+                (if (lt ucnt 2048)
+                  (then
+                    (store umeta (mul ucnt 2) qstart)
+                    (store umeta (add (mul ucnt 2) 1) qlen)
+                    (set ucnt (add ucnt 1))))))))
         (set qstart nxt)
         (set g (add g 1)))
+      (let fail_b (alloc 1))
+      (store fail_b 0 -1)
+      (if (gt ucnt 0)
+        (then (set proved (add proved (call run_prove_batches_exec smt umeta ucnt jobs use_cache z3_wasm fail_b)))))
       (let ok (eq proved total))
+      (let fail_loc_sb (call sb::str_buf_new 64))
+      (let fidx (load fail_b 0))
+      (if (and (not ok) (ge fidx 0) (lt fidx ucnt))
+        (then (do (call append_query_header_loc smt (load umeta (mul fidx 2)) (load umeta (add (mul fidx 2) 1)) fail_loc_sb))))
+      (let fail_loc (call sb::str_buf_finish fail_loc_sb))
       (if json_out
         (then
-          (let jb (call sb::str_buf_new 128))
+          (let jb (call sb::str_buf_new 160))
           (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
           (do (call sb::str_buf_push_bytes jb (select ok "true" "false")))
           (do (call sb::str_buf_push_bytes jb ",\"proved\":"))
           (do (call sb::str_buf_push_i64 jb proved))
           (do (call sb::str_buf_push_bytes jb ",\"total\":"))
           (do (call sb::str_buf_push_i64 jb total))
+          (if (gt (len fail_loc) 0)
+            (then
+              (do (call sb::str_buf_push_bytes jb ",\"first_failure\":"))
+              (do (call u::push_json_str jb fail_loc 0 (len fail_loc)))))
           (do (call sb::str_buf_push_bytes jb "}\n"))
           (do (host io.write_bytes (call sb::str_buf_finish jb)))
           (ret (select ok 0 1))))
@@ -67,7 +178,19 @@
           (do (host io.write_bytes "prove ok: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
           (ret 0))
         (else
-          (do (host io.write_err "prove failed: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
+          (let eb (call sb::str_buf_new 160))
+          (do (call sb::str_buf_push_bytes eb "prove failed: "))
+          (do (call sb::str_buf_push_i64 eb proved))
+          (do (call sb::str_buf_push_bytes eb "/"))
+          (do (call sb::str_buf_push_i64 eb total))
+          (do (call sb::str_buf_push_bytes eb " proved"))
+          (if (gt (len fail_loc) 0)
+            (then
+              (do (call sb::str_buf_push_bytes eb " (first failure: "))
+              (do (call sb::str_buf_push_bytes eb fail_loc))
+              (do (call sb::str_buf_push_bytes eb ")"))))
+          (do (call sb::str_buf_push_bytes eb "\n"))
+          (do (host io.write_err (call sb::str_buf_finish eb)))
           (ret 1)))))
 
   (fn run_check_or_lex_parse
@@ -94,16 +217,35 @@
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (eq cmd 12)
         (then
+          (let pstat (select (ge (len ast) 2) (load ast 0) 1))
           (let nnodes (select (ge (len ast) 2) (load ast 1) 0))
+          (let pok (eq pstat 0))
           (if json_out
             (then
               (let jb (call sb::str_buf_new 64))
-              (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"nodes\":"))
-              (do (call sb::str_buf_push_i64 jb nnodes))
+              (do (call sb::str_buf_push_bytes jb "{\"ok\":"))
+              (do (call sb::str_buf_push_bytes jb (select pok "true" "false")))
+              (if pok
+                (then
+                  (do (call sb::str_buf_push_bytes jb ",\"nodes\":"))
+                  (do (call sb::str_buf_push_i64 jb nnodes)))
+                (else
+                  (do (call sb::str_buf_push_bytes jb ",\"status\":"))
+                  (do (call sb::str_buf_push_i64 jb pstat))))
               (do (call sb::str_buf_push_bytes jb "}\n"))
-              (do (host io.write_bytes (call sb::str_buf_finish jb))))
-            (else (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))))
-          (ret 0)))
+              (do (host io.write_bytes (call sb::str_buf_finish jb)))
+              (ret (select pok 0 1))))
+          (if pok
+            (then
+              (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))
+              (ret 0))
+            (else
+              (let eb (call sb::str_buf_new 64))
+              (do (call sb::str_buf_push_bytes eb "parse failed: syntax error (status="))
+              (do (call sb::str_buf_push_i64 eb pstat))
+              (do (call sb::str_buf_push_bytes eb ")\n"))
+              (do (host io.write_err (call sb::str_buf_finish eb)))
+              (ret 1)))))
       (let chk (call compiler/ir_checker::check_module src ast))
       (let errs (select (ge (len chk) 2) (load chk 0) 1))
       (let fns (select (ge (len chk) 2) (load chk 1) 0))
@@ -124,7 +266,13 @@
           (do (host io.write_bytes "check ok: ") (host io.write_i64 fns) (host io.write_bytes " fn(s), 0 errors\n"))
           (ret 0))
         (else
-          (do (host io.write_err "check failed: ") (host io.write_i64 errs) (host io.write_bytes " error(s)\n"))
+          (let eb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes eb "check failed: "))
+          (do (call sb::str_buf_push_i64 eb errs))
+          (do (call sb::str_buf_push_bytes eb " error(s): "))
+          (do (call format_ir_checker_diag chk "" eb))
+          (do (call sb::str_buf_push_bytes eb "\n"))
+          (do (host io.write_err (call sb::str_buf_finish eb)))
           (ret 1)))))
 
   (fn emit_lint_json
@@ -243,6 +391,8 @@
     (ret i64)
     (body
       (let argv (host io.args))
+      (let wret (call try_internal_worker argv))
+      (if (ge wret 0) (then (ret wret)))
       (let iret (call try_internal_verify_file_json argv))
       (if (ge iret 0) (then (ret iret)))
       (let res (call rtr::parse_argv argv (call u::release_version)))
@@ -256,6 +406,13 @@
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))
       (let use_cache (not (call tlv::has_tlv_tag res 5)))
+      (let jobs (call parse_jobs_flag (call tlv::find_tlv_bytes res 39)))
+      (let z3_err_sb (call sb::str_buf_new 96))
+      (let z3_wasm (call resolve_z3_wasm_path (call tlv::find_tlv_bytes res 10) z3_err_sb))
+      (if (and (eq (len z3_wasm) 1) (eq (load_u8 z3_wasm 0) 33))
+        (then
+          (do (host io.write_err "error: ") (host io.write_err (call sb::str_buf_finish z3_err_sb)) (host io.write_err "\n"))
+          (ret 1)))
       (if (or (eq cmd 1) (eq cmd 11) (eq cmd 12))
         (then (ret (call run_check_or_lex_parse cmd file is_json))))
       (if (eq cmd 2)
@@ -265,7 +422,7 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_prove file mode is_json use_cache))))
+          (ret (call run_prove file (call tlv::find_tlv_bytes res 12) mode is_json use_cache jobs z3_wasm))))
       (if (eq cmd 3) (then (ret (call run_graph_native file is_json))))
       (if (eq cmd 7)
         (then
@@ -274,14 +431,14 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_verify_target_fmt file mode is_json (call tlv::find_tlv_bytes res 35) use_cache))))
+          (ret (call run_verify_target_fmt file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 14)
         (then
           (let pdir (call tlv::find_tlv_bytes res 19))
           (let root (select (gt (len pdir) 0) pdir "plates"))
-          (ret (call run_verify_target_fmt (call u::path_join2 root file) -1 is_json (call tlv::find_tlv_bytes res 35) use_cache))))
+          (ret (call run_verify_target_fmt (call u::path_join2 root file) -1 is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 18)
-        (then (ret (call run_test_native file (call tlv::find_tlv_bytes res 25) is_json use_cache))))
+        (then (ret (call run_test_native file (call tlv::find_tlv_bytes res 25) is_json use_cache jobs z3_wasm))))
       (if (eq cmd 20)
         (then
           (let prof (call tlv::find_tlv_bytes res 28))

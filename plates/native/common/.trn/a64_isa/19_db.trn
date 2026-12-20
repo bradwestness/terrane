@@ -149,6 +149,22 @@
         (then
           (do (call a64_call_rt ctx 47))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.spawn_args")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_pop_reg ctx 1))
+          (do (call a64_pop_reg ctx 0))
+          (do (call a64_call_rt ctx 48))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.wait_pid")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 49))
+          (ret true)))
       (ret false)))
 
   (fn a64_emit_net_db_host

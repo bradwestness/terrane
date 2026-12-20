@@ -29,8 +29,9 @@ if ([string]::IsNullOrEmpty($LockFile)) {
 
 $Stage1Dir = Join-Path $OutDir "stage1"
 $Stage2Dir = Join-Path $OutDir "stage2"
+$Stage3Dir = Join-Path $OutDir "stage3"
 $BinDir = Join-Path $OutDir "bin"
-New-Item -ItemType Directory -Force -Path $Stage1Dir, $Stage2Dir, $BinDir | Out-Null
+New-Item -ItemType Directory -Force -Path $Stage1Dir, $Stage2Dir, $Stage3Dir, $BinDir | Out-Null
 
 if ([string]::IsNullOrEmpty($Stage0Dir)) {
     if (-not (Test-Path $LockFile)) {
@@ -72,6 +73,10 @@ if (-not (Test-Path $Stage0Cli)) {
     throw "Stage-0 terrane.exe not found at $Stage0Cli"
 }
 
+$CoreTools = @(
+    @("terrane", "terrane.exe"),
+    @("terrane_build", "terrane-build.exe")
+)
 $Tools = @(
     @("terrane", "terrane.exe"),
     @("terrane_verify", "terrane-verify.exe"),
@@ -80,26 +85,46 @@ $Tools = @(
     @("terrane_mcp", "terrane-mcp.exe")
 )
 
+function Invoke-ParallelBuild {
+    param([string]$Cli, [string]$OutSub, [bool]$NoCache, [array]$ToolList)
+    $procs = @()
+    foreach ($t in $ToolList) {
+        $dst = Join-Path $OutSub $t[1]
+        $args = @("build", "plates/tools/$($t[0])", "--native")
+        if ($NoCache) { $args += "--no-cache" }
+        $args += @("-o", $dst)
+        $proc = Start-Process -FilePath $Cli -ArgumentList $args -NoNewWindow -PassThru
+        $procs += @{ Name = $t[0]; Proc = $proc }
+    }
+    foreach ($item in $procs) {
+        $item.Proc.WaitForExit()
+        if ($item.Proc.ExitCode -ne 0) { throw "Build failed for $($item.Name) in $OutSub ($($item.Proc.ExitCode))" }
+    }
+}
+
 Push-Location $RootDir
 try {
-    Write-Host "==> Stage 0 -> Stage 1 (using $Stage0Cli)"
-    foreach ($t in $Tools) {
-        & $Stage0Cli build "plates/tools/$($t[0])" --native -o (Join-Path $Stage1Dir $t[1])
-        if ($LASTEXITCODE -ne 0) { throw "Stage 1 build failed for $($t[0]) ($LASTEXITCODE)" }
-    }
+    New-Item -ItemType Directory -Force -Path ".terrane\cache\trno", ".terrane\cache\artifacts" | Out-Null
 
-    Write-Host "==> Stage 1 -> Stage 2 (--no-cache, bit-exact fixed-point verification)"
+    Write-Host "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using $Stage0Cli)"
+    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -ToolList $CoreTools
+
+    Write-Host "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache)"
     $Stage1Cli = Join-Path $Stage1Dir "terrane.exe"
+    Invoke-ParallelBuild -Cli $Stage1Cli -OutSub $Stage2Dir -NoCache $true -ToolList $Tools
+
+    Write-Host "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache, bit-exact fixed-point verification)"
+    $Stage2Cli = Join-Path $Stage2Dir "terrane.exe"
+    Invoke-ParallelBuild -Cli $Stage2Cli -OutSub $Stage3Dir -NoCache $true -ToolList $Tools
+
     foreach ($t in $Tools) {
-        $p1 = Join-Path $Stage1Dir $t[1]
         $p2 = Join-Path $Stage2Dir $t[1]
-        & $Stage1Cli build "plates/tools/$($t[0])" --native --no-cache -o $p2
-        if ($LASTEXITCODE -ne 0) { throw "Stage 2 build failed for $($t[0]) ($LASTEXITCODE)" }
-        $h1 = (Get-FileHash $p1 -Algorithm SHA256).Hash.ToLowerInvariant()
+        $p3 = Join-Path $Stage3Dir $t[1]
         $h2 = (Get-FileHash $p2 -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($h1 -ne $h2) { throw "Stage 1 ($h1) != Stage 2 ($h2) for $($t[1])" }
-        Copy-Item -Force $p2 (Join-Path $BinDir $t[1])
-        Write-Host "  [OK] $($t[1]) Stage 1 == Stage 2 ($($h2.Substring(0, 16))...)"
+        $h3 = (Get-FileHash $p3 -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($h2 -ne $h3) { throw "Stage 2 ($h2) != Stage 3 ($h3) for $($t[1])" }
+        Copy-Item -Force $p3 (Join-Path $BinDir $t[1])
+        Write-Host "  [OK] $($t[1]) Stage 2 == Stage 3 ($($h3.Substring(0, 16))...)"
     }
 
     if (-not $SkipWasmCheck) {

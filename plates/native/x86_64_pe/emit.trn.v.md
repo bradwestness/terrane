@@ -25,9 +25,22 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone Wind
 PE32+ executable importing `kernel32.dll` and `ws2_32.dll` via IAT. Returns `[0][pe64_bytes]`
 on success or `[1][utf8_error]` on parse/compile failure.
 
-- Given `len(source) <= 3145728`
+- Given `len(source) <= 4194303`
 - Returns `len(result) >= 1`
 
 | source | returns |
 | --- | --- |
 | "" | "\x01native_emit: missing (module ...)" |
+
+### `prepare_harness_x64_pe(source: bytes) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) for streaming code appending.
+
+- Given `len(source) <= 4194303`
+
+### `finalize_harness_x64_pe(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
+
+Re-patches rodata and PE64 IAT relocations in `final_code` and packs the final Windows x86-64 PE32+ binary.
+
+- Given `len(final_code) <= 67108864`
+- Returns `len(result) >= 1`

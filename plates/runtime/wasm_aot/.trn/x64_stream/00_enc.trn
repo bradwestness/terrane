@@ -1,0 +1,290 @@
+; Streaming Wasm-to-x86-64 compiler: low-level x86-64 machine-code encoders on GrowCode.
+(module runtime/wasm_aot/x64_stream
+  (use native/common/grow_code as gc)
+
+  (const X64_MAX_CF i64 256)
+  (const X64_MAX_PATCH i64 8192)
+  (const X64_MASK32 i64 4294967295)
+
+  ; Symbol table slots inside `syms` (24 slots):
+  ;  0:m_ld8   1:m_ld16  2:m_ld32   3:m_ld64
+  ;  4:m_st8   5:m_st16  6:m_st32   7:m_st64
+  ;  8:m_grow  9:m_copy  10:m_fill
+  ; 11:clz64  12:ctz64  13:pop64
+  ; 14:u64_div 15:u64_rem 16:aot_call_ind
+  ; 17:fl_un_op 18:fl_bin_op 19:fl_conv_op
+
+  (fn x_e2
+    (params (mut g gc::GrowCode) (val b0 i64) (val b1 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g b0))
+      (do (call gc::gc_u8 g b1))
+      (ret unit)))
+
+  (fn x_e3
+    (params (mut g gc::GrowCode) (val b0 i64) (val b1 i64) (val b2 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g b0))
+      (do (call gc::gc_u8 g b1))
+      (do (call gc::gc_u8 g b2))
+      (ret unit)))
+
+  (fn x_e4
+    (params (mut g gc::GrowCode) (val b0 i64) (val b1 i64) (val b2 i64) (val b3 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g b0))
+      (do (call gc::gc_u8 g b1))
+      (do (call gc::gc_u8 g b2))
+      (do (call gc::gc_u8 g b3))
+      (ret unit)))
+
+  (fn x_mov_rax_i64
+    (params (mut g gc::GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (eq v 0)
+        (then (do (call x_e2 g 49 192)) (ret unit)))
+      (if (and (ge v 0) (le v 2147483647))
+        (then (do (call gc::gc_u8 g 184)) (do (call gc::gc_u32_le g v)) (ret unit)))
+      (do (call x_e2 g 72 184))
+      (do (call gc::gc_i64_le g v))
+      (ret unit)))
+
+  (fn x_mov_rcx_i64
+    (params (mut g gc::GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (and (ge v 0) (le v 2147483647))
+        (then (do (call gc::gc_u8 g 185)) (do (call gc::gc_u32_le g v)) (ret unit)))
+      (do (call x_e2 g 72 185))
+      (do (call gc::gc_i64_le g v))
+      (ret unit)))
+
+  (fn x_mov_rdx_i64
+    (params (mut g gc::GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g 186))
+      (do (call gc::gc_u32_le g v))
+      (ret unit)))
+
+  (fn x_mov_rdi_i64
+    (params (mut g gc::GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g 191))
+      (do (call gc::gc_u32_le g v))
+      (ret unit)))
+
+  (fn x_mov_rsi_i64
+    (params (mut g gc::GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc::gc_u8 g 190))
+      (do (call gc::gc_u32_le g v))
+      (ret unit)))
+
+  ; Load/store local slot `slot` (slot 0 = rt at [rbp-8], Wasm local k = slot k+1 at [rbp-8*(k+2)])
+  (fn x_load_slot_rax
+    (params (mut g gc::GrowCode) (val slot i64))
+    (eff alloc)
+    (req (and (ge slot 0) (le slot 4096)))
+    (ret unit)
+    (body
+      (let disp (neg (mul (add slot 1) 8)))
+      (do (call x_e3 g 72 139 133))
+      (do (call gc::gc_u32_le g disp))
+      (ret unit)))
+
+  (fn x_load_slot_rdi
+    (params (mut g gc::GrowCode) (val slot i64))
+    (eff alloc)
+    (req (and (ge slot 0) (le slot 4096)))
+    (ret unit)
+    (body
+      (let disp (neg (mul (add slot 1) 8)))
+      (do (call x_e3 g 72 139 189))
+      (do (call gc::gc_u32_le g disp))
+      (ret unit)))
+
+  (fn x_store_slot_rax
+    (params (mut g gc::GrowCode) (val slot i64))
+    (eff alloc)
+    (req (and (ge slot 0) (le slot 4096)))
+    (ret unit)
+    (body
+      (let disp (neg (mul (add slot 1) 8)))
+      (do (call x_e3 g 72 137 133))
+      (do (call gc::gc_u32_le g disp))
+      (ret unit)))
+
+  (fn x_store_param_reg
+    (params (mut g gc::GrowCode) (val reg_idx i64) (val slot i64))
+    (eff alloc)
+    (req (and (ge slot 0) (le slot 4096)))
+    (ret unit)
+    (body
+      (let disp (neg (mul (add slot 1) 8)))
+      (switch reg_idx
+        (case 0 (do (call x_e3 g 72 137 189)) (do (call gc::gc_u32_le g disp)))
+        (case 1 (do (call x_e3 g 72 137 181)) (do (call gc::gc_u32_le g disp)))
+        (case 2 (do (call x_e3 g 72 137 149)) (do (call gc::gc_u32_le g disp)))
+        (case 3 (do (call x_e3 g 72 137 141)) (do (call gc::gc_u32_le g disp)))
+        (case 4 (do (call x_e3 g 76 137 133)) (do (call gc::gc_u32_le g disp)))
+        (case 5 (do (call x_e3 g 76 137 141)) (do (call gc::gc_u32_le g disp)))
+        (case 6 (do (call x_e3 g 76 137 149)) (do (call gc::gc_u32_le g disp)))
+        (case 7 (do (call x_e3 g 76 137 157)) (do (call gc::gc_u32_le g disp)))
+        (default (set_field g err 4)))
+      (ret unit)))
+
+  (fn x_pop_param_reg
+    (params (mut g gc::GrowCode) (val reg_idx i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (switch reg_idx
+        (case 0 (do (call gc::gc_u8 g 95)))
+        (case 1 (do (call gc::gc_u8 g 94)))
+        (case 2 (do (call gc::gc_u8 g 90)))
+        (case 3 (do (call gc::gc_u8 g 89)))
+        (case 4 (do (call x_e2 g 65 88)))
+        (case 5 (do (call x_e2 g 65 89)))
+        (case 6 (do (call x_e2 g 65 90)))
+        (case 7 (do (call x_e2 g 65 91)))
+        (default (set_field g err 4)))
+      (ret unit)))
+
+  (fn x_load_rsp_param_reg
+    (params (mut g gc::GrowCode) (val reg_idx i64) (val disp i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (switch reg_idx
+        (case 1 (do (call x_e4 g 72 139 180 36)) (do (call gc::gc_u32_le g disp)))
+        (case 2 (do (call x_e4 g 72 139 148 36)) (do (call gc::gc_u32_le g disp)))
+        (case 3 (do (call x_e4 g 72 139 140 36)) (do (call gc::gc_u32_le g disp)))
+        (case 4 (do (call x_e4 g 76 139 132 36)) (do (call gc::gc_u32_le g disp)))
+        (case 5 (do (call x_e4 g 76 139 140 36)) (do (call gc::gc_u32_le g disp)))
+        (case 6 (do (call x_e4 g 76 139 148 36)) (do (call gc::gc_u32_le g disp)))
+        (case 7 (do (call x_e4 g 76 139 156 36)) (do (call gc::gc_u32_le g disp)))
+        (default (set_field g err 4)))
+      (ret unit)))
+
+  (fn x_add_rsp
+    (params (mut g gc::GrowCode) (val nbytes i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (le nbytes 0) (then (ret unit)))
+      (if (le nbytes 127)
+        (then (do (call x_e4 g 72 131 196 nbytes)))
+        (else (do (call x_e3 g 72 129 196)) (do (call gc::gc_u32_le g nbytes))))
+      (ret unit)))
+
+  (fn x_epilogue
+    (params (mut g gc::GrowCode))
+    (eff alloc)
+    (ret unit)
+    (body
+      ; mov rsp, rbp (48 89 ec); pop rbp (5d); ret (c3)
+      (do (call x_e3 g 72 137 236))
+      (do (call x_e2 g 93 195))
+      (ret unit)))
+
+  ; Set rt->trap = code; return 0
+  (fn x_emit_trap
+    (params (mut g gc::GrowCode) (val code i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      ; mov rcx, [rbp - 8] (48 8b 4d f8); mov qword ptr [rcx + 96], code (48 c7 41 60 <u32>)
+      (do (call x_e4 g 72 139 77 248))
+      (do (call x_e4 g 72 199 65 96))
+      (do (call gc::gc_u32_le g code))
+      (do (call x_e2 g 49 192))
+      (do (call x_epilogue g))
+      (ret unit)))
+
+  ; If rt->trap != 0, return 0 immediately (preserves rax if trap == 0)
+  (fn x_check_trap
+    (params (mut g gc::GrowCode))
+    (eff alloc)
+    (ret unit)
+    (body
+      ; mov rcx, [rbp - 8] (48 8b 4d f8); cmp qword ptr [rcx + 96], 0 (48 83 79 60 00)
+      (do (call x_e4 g 72 139 77 248))
+      (do (call x_e4 g 72 131 121 96))
+      (do (call gc::gc_u8 g 0))
+      ; je +7 (74 07); xor eax, eax (31 c0); mov rsp, rbp (48 89 ec); pop rbp (5d); ret (c3)
+      (do (call x_e2 g 116 7))
+      (do (call x_e2 g 49 192))
+      (do (call x_epilogue g))
+      (ret unit)))
+
+  ; Direct relative call to a known harness symbol offset in `syms[sym_idx]`
+  (fn x_call_sym
+    (params (mut g gc::GrowCode) (ref syms buf) (val sym_idx i64))
+    (eff alloc)
+    (req (and (ge sym_idx 0) (lt sym_idx (len syms))))
+    (ret unit)
+    (body
+      (let tgt (load syms sym_idx))
+      (if (lt tgt 0) (then (set_field g err 5) (ret unit)))
+      (do (call gc::gc_u8 g 232))
+      (let disp_off (get g clen))
+      (do (call gc::gc_u32_le g 0))
+      (do (call gc::gc_patch_x64_rel32 g disp_off tgt))
+      (ret unit)))
+
+  (fn x_jmp32
+    (params (mut g gc::GrowCode))
+    (eff alloc)
+    (ret i64)
+    (body
+      (do (call gc::gc_u8 g 233))
+      (let pos (get g clen))
+      (do (call gc::gc_u32_le g 0))
+      (ret pos)))
+
+  (fn x_vs_adj
+    (params (mut vs buf) (val delta i64))
+    (eff)
+    (req (and (ge (len vs) 1) (ge delta -32) (le delta 32)))
+    (ret unit)
+    (body
+      (let cur (load vs 0))
+      (let clamped (select (lt cur 0) 0 (select (gt cur 65536) 65536 cur)))
+      (let nv (add clamped delta))
+      (store vs 0 (select (lt nv 0) 0 nv))
+      (ret unit)))
+
+  (fn x_patch_here
+    (params (mut g gc::GrowCode) (val disp_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let cur (get g clen))
+      (do (call gc::gc_patch_x64_rel32 g disp_off cur))
+      (ret unit)))
+
+  (fn x_jcc32
+    (params (mut g gc::GrowCode) (val cc i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (do (call x_e2 g 15 cc))
+      (let pos (get g clen))
+      (do (call gc::gc_u32_le g 0))
+      (ret pos)))
+)

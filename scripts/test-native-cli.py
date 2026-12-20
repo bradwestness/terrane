@@ -18,6 +18,7 @@ import platform
 import shutil
 import socketserver
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -561,6 +562,942 @@ class NativeCliSuite:
         )
         assert leaf["scope"] == "plate-leaf" and leaf["run_cross_platform"] is False
 
+    def test_batched_z3_and_witness(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_batch_z3_") as td:
+            ws = Path(td)
+            (ws / ".trn").mkdir()
+            (ws / "_plate.trn.v.md").write_text(
+                "# batch_demo\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8"
+            )
+            (ws / "mixed.trn.v.md").write_text(
+                "# batch_demo/mixed\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `ok1(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 1`\n\n"
+                "### `ok2(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 2`\n\n"
+                "### `bad_mid(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result > 50`\n\n"
+                "### `ok3(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 3`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn/mixed.trn").write_text(
+                "(module batch_demo/mixed\n"
+                "  (fn ok1 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 1)) (ret i64) (body (ret (add x 1))))\n"
+                "  (fn ok2 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 2)) (ret i64) (body (ret (add x 2))))\n"
+                "  (fn bad_mid (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (gt result 50)) (ret i64) (body (ret x)))\n"
+                "  (fn ok3 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 3)) (ret i64) (body (ret (add x 3)))))\n",
+                encoding="utf-8",
+            )
+            # Verify with full absolute path (exercises Windows '\' companion resolution & JSON escaping).
+            res = run_cmd(
+                [self.terrane, "verify", str(ws / "mixed.trn.v.md"), "--no-cache", "--json"],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert res.returncode != 0
+            rep = json.loads(res.stdout)
+            assert rep["passed"] is False and rep["stage"] == "proof"
+            assert rep["extensions"]["obligations_total"] >= 4
+            assert rep["summary"]["proofs_proved"] == rep["extensions"]["obligations_total"] - 1
+            diags = rep.get("diagnostics", [])
+            assert diags and diags[0].get("witness"), f"expected counterexample witness in {rep}"
+
+            # Multi-batch single-spec parallel Z3 proving (111 proofs = 4 batches).
+            big = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core/parse.trn.v.md", "-j", "4", "--no-cache", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert big["passed"] is True and big["summary"]["proofs_proved"] == 111
+
+            # Syntax error diagnostics: `terrane parse` fails cleanly and `terrane build` preserves fragment parse error.
+            bad_trn = ws / "bad_syntax.trn"
+            bad_trn.write_text("(module bad/syn (fn f (params) (ret i64) (body (ret 1)))))\n", encoding="utf-8")
+            p_err = run_cmd([self.terrane, "parse", str(bad_trn), "--json"], cwd=ws, expect_ok=False)
+            assert p_err.returncode != 0
+            pj = json.loads(p_err.stdout)
+            assert pj["ok"] is False and pj["status"] != 0
+
+            bad_plate = ws / "plates/badfrag/.trn/main"
+            bad_plate.mkdir(parents=True)
+            (ws / "plates/badfrag/_plate.trn.v.md").write_text(
+                "# badfrag\n\n## Permissions\n- Only: `pure`\n\n## Entrypoint\n- `badfrag/main::main`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/badfrag/main.trn.v.md").write_text(
+                "# badfrag/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_plate / "00_bad.trn").write_text(
+                "(module badfrag/main (fn main (params) (eff) (ret i64) (body (ret 0)))))\n",
+                encoding="utf-8",
+            )
+            b_err = run_cmd(
+                [self.terrane, "build", "plates/badfrag", "--native", "-o", str(ws / exe("badfrag"))],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert b_err.returncode != 0
+            assert b"does not exist" not in b_err.stderr, f"masked resolver error: {b_err.stderr!r}"
+            assert b"parse" in b_err.stderr.lower(), f"expected fragment parse error in {b_err.stderr!r}"
+
+    def test_parallel_spawn_and_verify(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_par_") as td:
+            ws = Path(td)
+            exe_lit = self.terrane.replace("\\", "\\\\").replace('"', '\\"')
+            src = ws / "spawn_par.trn"
+            out_bin = ws / exe("spawn_par")
+            src.write_text(
+                "(module test/spawn_par\n"
+                "  (fn main (params) (eff alloc io fs) (ret i64)\n"
+                "    (body\n"
+                f'      (let p1 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p2 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p3 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p4 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                "      (if (or (le p1 0) (le p2 0) (le p3 0) (le p4 0)) (then (ret 1)))\n"
+                "      (let e1 (host fs.wait_pid p1))\n"
+                "      (let e2 (host fs.wait_pid p2))\n"
+                "      (let e3 (host fs.wait_pid p3))\n"
+                "      (let e4 (host fs.wait_pid p4))\n"
+                "      (if (and (eq e1 0) (eq e2 0) (eq e3 0) (eq e4 0)) (then (ret 0)))\n"
+                "      (ret 2))))\n",
+                encoding="utf-8",
+            )
+            run_cmd(
+                [self.terrane, "emit", str(src), "--native", "--no-cache", "-o", str(out_bin)],
+                cwd=ws,
+            )
+            run_cmd([str(out_bin)], cwd=ws)
+
+            v_ser = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core", "-j", "1", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            v_par = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core", "-j", "4", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert v_ser["passed"] is True and v_par["passed"] is True
+            assert v_ser["summary"] == v_par["summary"]
+
+    def test_wasm_runtime_and_wasi(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    break
+                out.append(b | 0x80)
+            return bytes(out)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_vec: bytes, code: bytes) -> bytes:
+            b = locals_vec + code + b"\x0b"
+            return uleb(len(b)) + b
+
+        with tempfile.TemporaryDirectory(prefix="terrane_wasm_rt_") as td:
+            out_dir = Path(td)
+            # 1. Terrane-emitted Plate `.wasm` (`plates/greeter`) running via pure-Terrane Wasm runtime.
+            greeter_wasm = out_dir / "greeter.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root)
+            assert b"Hello, Terrane!" in gr1.stdout
+            gr2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--", "Wasm"], cwd=self.repo_root)
+            assert b"Hello, Wasm!" in gr2.stdout
+
+            # 2. Terrane-emitted pure `.wasm` export invocation (`--fn`, `--args`, `--json`).
+            ring_wasm = out_dir / "ring_math.wasm"
+            run_cmd(
+                [self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "-o", str(ring_wasm)],
+                cwd=self.repo_root,
+            )
+            rm = json.loads(
+                run_cmd(
+                    [self.terrane, "run", str(ring_wasm), "--fn", "clamp_add", "--args", "7,8,10", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert rm["ok"] is True and rm["return"] == 10 and rm["fuel_used"] > 0
+
+            # 3. Polyglot WASI Preview 1 + call_indirect + br_table + memory.grow/fill/copy + fuel trap.
+            t_sec = sec(
+                1,
+                vec([
+                    b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f",
+                    b"\x60\x02\x7f\x7f\x01\x7f",
+                    b"\x60\x01\x7f\x00",
+                    b"\x60\x00\x00",
+                    b"\x60\x02\x7e\x7e\x01\x7e",
+                    b"\x60\x03\x7e\x7e\x7e\x01\x7e",
+                    b"\x60\x01\x7e\x01\x7e",
+                ]),
+            )
+            imp_sec = sec(
+                2,
+                vec([
+                    wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("args_sizes_get") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("args_get") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("proc_exit") + b"\x00" + uleb(2),
+                ]),
+            )
+            fn_sec = sec(3, vec([uleb(3), uleb(4), uleb(4), uleb(5), uleb(6), uleb(6), uleb(6)]))
+            tbl_sec = sec(4, vec([b"\x70\x00\x02"]))
+            mem_sec = sec(5, vec([b"\x01\x01\x08"]))
+            exp_sec = sec(
+                7,
+                vec([
+                    wname("memory") + b"\x02" + uleb(0),
+                    wname("_start") + b"\x00" + uleb(4),
+                    wname("indirect_calc") + b"\x00" + uleb(7),
+                    wname("spin") + b"\x00" + uleb(8),
+                    wname("br_table_test") + b"\x00" + uleb(9),
+                    wname("mem_ops_test") + b"\x00" + uleb(10),
+                ]),
+            )
+            elem_sec = sec(9, vec([b"\x00\x41\x00\x0b" + vec([uleb(5), uleb(6)])]))
+            b_start = fn_body(
+                b"\x01\x03\x7f",
+                b"\x41" + sleb(0x200) + b"\x41" + sleb(0x100) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x204) + b"\x41" + sleb(5) + b"\x36\x02\x00"
+                + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                + b"\x41" + sleb(0x300) + b"\x41" + sleb(0x304) + b"\x10\x01\x1a"
+                + b"\x41" + sleb(0x400) + b"\x41" + sleb(0x500) + b"\x10\x02\x1a"
+                + b"\x41" + sleb(0x300) + b"\x28\x02\x00\x21\x02"
+                + b"\x20\x02\x41\x02\x4e\x04\x40"
+                + b"\x41" + sleb(0x404) + b"\x28\x02\x00\x21\x00"
+                + b"\x41\x00\x21\x01"
+                + b"\x02\x40\x03\x40"
+                + b"\x20\x00\x20\x01\x6a\x2d\x00\x00\x45\x0d\x01"
+                + b"\x20\x01\x41\x01\x6a\x21\x01\x0c\x00"
+                + b"\x0b\x0b"
+                + b"\x41" + sleb(0x200) + b"\x20\x00\x36\x02\x00"
+                + b"\x41" + sleb(0x204) + b"\x20\x01\x36\x02\x00"
+                + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                + b"\x0b"
+                + b"\x41" + sleb(42) + b"\x41\x00\x20\x02\x41\x03\x46\x1b\x10\x03",
+            )
+            b_add = fn_body(b"\x00", b"\x20\x00\x20\x01\x7c")
+            b_mul = fn_body(b"\x00", b"\x20\x00\x20\x01\x7e")
+            b_ind = fn_body(b"\x00", b"\x20\x01\x20\x02\x20\x00\xa7\x11" + uleb(4) + uleb(0))
+            b_spin = fn_body(
+                b"\x01\x01\x7e",
+                b"\x02\x40\x03\x40\x20\x00\x50\x0d\x01\x20\x01\x20\x00\x7c\x21\x01\x20\x00\x42\x01\x7d\x21\x00\x0c\x00\x0b\x0b\x20\x01",
+            )
+            b_brt = fn_body(
+                b"\x00",
+                b"\x02\x40\x02\x40\x02\x40\x20\x00\xa7\x0e\x02\x00\x01\x02\x0b\x42"
+                + sleb(100) + b"\x0f\x0b\x42" + sleb(200) + b"\x0f\x0b\x42" + sleb(300),
+            )
+            b_mem = fn_body(
+                b"\x00",
+                b"\x20\x00\xa7\x40\x00\x1a"
+                + b"\x41" + sleb(0x1000) + b"\x41" + sleb(42) + b"\x41\x10\xfc\x0b\x00"
+                + b"\x41" + sleb(0x1008) + b"\x41" + sleb(0x1000) + b"\x41\x10\xfc\x0a\x00\x00"
+                + b"\x3f\x00\xad\x42" + sleb(1000) + b"\x7e"
+                + b"\x41" + sleb(0x1017) + b"\x31\x00\x00\x7c",
+            )
+            code_sec = sec(10, vec([b_start, b_add, b_mul, b_ind, b_spin, b_brt, b_mem]))
+            data_sec = sec(11, vec([b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(5) + b"WASI:"]))
+            poly_wasm = out_dir / "poly_wasi.wasm"
+            poly_wasm.write_bytes(
+                b"\x00asm\x01\x00\x00\x00" + t_sec + imp_sec + fn_sec + tbl_sec + mem_sec + exp_sec + elem_sec + code_sec + data_sec
+            )
+
+            w1 = run_cmd([self.terrane, "run", str(poly_wasm), "--", "hello"], cwd=out_dir)
+            assert w1.stdout == b"WASI:hello"
+            w2 = run_cmd([self.terrane, "run", str(poly_wasm), "--", "alpha", "beta"], cwd=out_dir, expect_ok=False)
+            assert w2.returncode == 42 and w2.stdout == b"WASI:alpha"
+
+            ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
+            ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
+            assert ci0["return"] == 42 and ci1["return"] == 42
+
+            for x, expected in [(0, 100), (1, 200), (99, 300)]:
+                br = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "br_table_test", "--args", str(x), "--json"], cwd=out_dir).stdout)
+                assert br["return"] == expected
+
+            mm = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "mem_ops_test", "--args", "2", "--json"], cwd=out_dir).stdout)
+            assert mm["return"] == 3042 and mm["memory_pages"] == 3
+
+            sp_ok = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "spin", "--args", "100", "--json"], cwd=out_dir).stdout)
+            assert sp_ok["return"] == 5050
+            sp_trap = run_cmd(
+                [self.terrane, "run", str(poly_wasm), "--fn", "spin", "--args", "10000", "--fuel", "50", "--json"],
+                cwd=out_dir,
+                expect_ok=False,
+            )
+            assert sp_trap.returncode != 0
+            dj = json.loads(sp_trap.stdout)
+            assert dj["ok"] is False and "fuel" in dj["error"]
+
+    def test_verify_diagnostics_and_prove_fn(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_diag_") as td:
+            ws = Path(td)
+            # 1. `terrane prove --fn` filtering, `first_failure`, missing fn, and clean stderr.
+            p = ws / "p.trn"
+            p.write_text(
+                "(module p\n"
+                "  (fn ok_fn (params (val x i64)) (eff) (req (and (ge x 0) (le x 10))) (ens (ge result 1)) (ret i64)\n"
+                "    (body (ret (add x 1))))\n"
+                "  (fn bad_fn (params (val x i64)) (eff) (req (ge x 0)) (ens (gt result 100)) (ret i64)\n"
+                "    (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_ok = run_cmd([self.terrane, "prove", str(p), "--fn", "ok_fn", "--no-cache"], cwd=ws)
+            assert b"prove ok: 1/1 proved" in r_ok.stdout
+
+            r_bad = run_cmd([self.terrane, "prove", str(p), "--fn", "bad_fn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_bad.returncode != 0 and r_bad.stdout == b"" and b"bad_fn|" in r_bad.stderr
+
+            r_bad_j = json.loads(
+                run_cmd(
+                    [self.terrane, "prove", str(p), "--fn", "bad_fn", "--no-cache", "--json"],
+                    cwd=ws,
+                    expect_ok=False,
+                ).stdout
+            )
+            assert r_bad_j["passed"] is False and r_bad_j["total"] == 1
+            assert "bad_fn|" in r_bad_j.get("first_failure", "")
+
+            r_miss = run_cmd([self.terrane, "prove", str(p), "--fn", "no_such_fn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_miss.returncode != 0 and r_miss.stdout == b"" and b"not found" in r_miss.stderr
+
+            # 2. `terrane verify` rich diagnostics for complexity (E0401), static check (E0101),
+            #    capability ceiling, and proof failure location (no silent 0/0 proved or stdout/stderr mix).
+            (ws / "plates/diag/.trn").mkdir(parents=True)
+            (ws / "plates/diag/_plate.trn.v.md").write_text(
+                "# diag\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Max fn params: <= 2\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/comp.trn.v.md").write_text(
+                "# diag/comp\n\n## Behavior\n\n### `f(a: int, b: int, c: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/comp.trn").write_text(
+                "(module diag/comp\n  (fn f (params (val a i64) (val b i64) (val c i64)) (eff) (ret i64) (body (ret a))))\n",
+                encoding="utf-8",
+            )
+            rc = run_cmd([self.terrane, "verify", "plates/diag/comp.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rc.returncode != 0 and rc.stdout == b"" and b"E0401" in rc.stderr and b"3 > 2" in rc.stderr
+
+            (ws / "plates/diag/undef.trn.v.md").write_text(
+                "# diag/undef\n\n## Behavior\n\n### `g(a: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/undef.trn").write_text(
+                "(module diag/undef\n  (fn g (params (val a i64)) (eff) (ret i64) (body (ret missing_var))))\n",
+                encoding="utf-8",
+            )
+            ru = run_cmd([self.terrane, "verify", "plates/diag/undef.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert ru.returncode != 0 and ru.stdout == b"" and b"E0101" in ru.stderr
+
+            (ws / "plates/diag/cap.trn.v.md").write_text(
+                "# diag/cap\n\n## Behavior\n\n### `h() -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/cap.trn").write_text(
+                "(module diag/cap\n  (fn h (params) (eff alloc) (ret i64) (body (let b (alloc 1)) (ret (len b)))))\n",
+                encoding="utf-8",
+            )
+            rcap = run_cmd([self.terrane, "verify", "plates/diag/cap.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rcap.returncode != 0 and rcap.stdout == b"" and b"capability ceiling violated" in rcap.stderr
+
+            (ws / "plates/diag/pf.trn.v.md").write_text(
+                "# diag/pf\n\n## Behavior\n\n### `bad_mid(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result > 50`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/pf.trn").write_text(
+                "(module diag/pf\n  (fn bad_mid (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            rpf = run_cmd([self.terrane, "verify", "plates/diag/pf.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rpf.returncode != 0 and rpf.stdout == b"" and b"proof failed in bad_mid" in rpf.stderr
+
+            # 4. Self-plate missing sibling reports exact missing implementation (not misleading dep error).
+            (ws / "plates/sib/.trn").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/sib/_plate.trn.v.md").write_text("# sib\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
+            (ws / "plates/sib/helper.trn.v.md").write_text("# sib/helper\n\n## Behavior\n\n### `id(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/.trn/helper.trn").write_text("(module sib/helper\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n", encoding="utf-8")
+            (ws / "plates/sib/unimpl.trn.v.md").write_text("# sib/unimpl\n\n## Behavior\n\n### `todo() -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/caller.trn.v.md").write_text("# sib/caller\n\n## Behavior\n\n### `go(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/.trn/caller.trn").write_text(
+                "(module sib/caller\n  (use sib/helper as h)\n  (fn go (params (val x i64)) (eff) (ret i64) (body (ret (call h::id x)))))\n",
+                encoding="utf-8",
+            )
+            rsib = run_cmd([self.terrane, "verify", "plates/sib/caller.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsib.returncode != 0 and b"missing implementation" in rsib.stderr and b"sib/unimpl" in rsib.stderr, f"unexpected sib stderr: {rsib.stderr!r}"
+
+            # 5. Multi-file module static-check error preserves line breaks and reports enclosing fn name.
+            (ws / "plates/diag/.trn/multi").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/diag/multi.trn.v.md").write_text("# diag/multi\n\n## Behavior\n\n### `bad_op_fn(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/diag/.trn/multi/00_a.trn").write_text(
+                "(module diag/multi\n  (fn ok_first\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body\n      (let a (add x 1))\n      (let b (add a 2))\n      (ret b))))\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/multi/10_b.trn").write_text(
+                "(module diag/multi\n  (fn bad_op_fn\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body\n      (let a (add x 1))\n      (ret (shr_s a 1)))))\n",
+                encoding="utf-8",
+            )
+            rmul = run_cmd([self.terrane, "verify", "plates/diag/multi.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rmul.returncode != 0 and b"E0103 (invalid operator) in bad_op_fn" in rmul.stderr, f"unexpected multi stderr: {rmul.stderr!r}"
+            assert b"line=1" not in rmul.stderr.split(b"line=")[1][:2] or int(rmul.stderr.split(b"line=")[1].split(b"]")[0]) >= 10, f"expected preserved line >= 10: {rmul.stderr!r}"
+
+            # 6. Short-circuit mut/mv call reports distinct E0204 message with `in <fn>` in both verify and prove.
+            (ws / "plates/sc/.trn").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/sc/_plate.trn.v.md").write_text("# sc\n\n## Permissions\n- Only: `alloc`\n", encoding="utf-8")
+            (ws / "plates/sc/short.trn.v.md").write_text("# sc/short\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `sc_bad(flag: bool) -> bool`\n", encoding="utf-8")
+            (ws / "plates/sc/.trn/short.trn").write_text(
+                "(module sc/short\n"
+                "  (fn bump (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret bool) (body (store b 0 1) (ret true)))\n"
+                "  (fn sc_bad (params (val flag bool)) (eff alloc) (ret bool) (body (let b (alloc 1)) (ret (or flag (call bump b))))))\n",
+                encoding="utf-8",
+            )
+            rsc_v = run_cmd([self.terrane, "verify", "plates/sc/short.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsc_v.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_v.stderr, f"unexpected sc verify stderr: {rsc_v.stderr!r}"
+            rsc_p = run_cmd([self.terrane, "prove", "plates/sc/.trn/short.trn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsc_p.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_p.stderr, f"unexpected sc prove stderr: {rsc_p.stderr!r}"
+
+    def test_wasm_float_wasi_fs_and_components(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    return bytes(out)
+                out.append(b | 0x80)
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_b: bytes, code_b: bytes) -> bytes:
+            body = locals_b + code_b + b"\x0b"
+            return uleb(len(body)) + body
+
+        with tempfile.TemporaryDirectory(prefix="terrane_wasm_v2_") as td:
+            out_dir = Path(td)
+
+            # 1. IEEE-754 f32/f64 arithmetic, globals, load/store, comparisons, trunc_sat, trapping trunc.
+            f64_3 = struct.pack("<d", 3.0)
+            f64_4 = struct.pack("<d", 4.0)
+            f64_25 = struct.pack("<d", 2.5)
+            f32_9 = struct.pack("<f", 9.0)
+            f64_nan = struct.pack("<Q", 0x7FF8000000000000)
+            f64_neg0 = struct.pack("<Q", 0x8000000000000000)
+            f64_pos0 = struct.pack("<Q", 0)
+            f64_big = struct.pack("<d", 1e20)
+
+            ft_sec = sec(
+                1,
+                vec([
+                    b"\x60\x00\x01\x7e",  # 0: () -> i64
+                ]),
+            )
+            ffn_sec = sec(3, vec([uleb(0), uleb(0), uleb(0)]))
+            fmem_sec = sec(5, vec([b"\x00\x01"]))
+            # Global 0: f64 = 4.0 (const), Global 1: f32 = 9.0 (const)
+            fglob_sec = sec(
+                6,
+                vec([
+                    b"\x7c\x00\x44" + f64_4 + b"\x0b",
+                    b"\x7d\x00\x43" + f32_9 + b"\x0b",
+                ]),
+            )
+            fexp_sec = sec(
+                7,
+                vec([
+                    wname("hypot_and_mem") + b"\x00" + uleb(0),
+                    wname("cmp_and_sat") + b"\x00" + uleb(1),
+                    wname("trap_nan") + b"\x00" + uleb(2),
+                ]),
+            )
+            # hypot_and_mem: store f64 3.0 at [0], reload, compute sqrt(3^2 + g0^2) (=5.0),
+            # add f64.promote_f32(f32.sqrt(g1)) (=3.0) -> 8.0, add f64.nearest(2.5) (=2.0) -> 10.0,
+            # trunc to i64 -> 10!
+            fb0 = fn_body(
+                b"\x00",
+                b"\x41\x00\x44" + f64_3 + b"\x39\x03\x00"  # f64.store [0] = 3.0
+                + b"\x41\x00\x2b\x03\x00\x41\x00\x2b\x03\x00\xa2"  # 3.0 * 3.0
+                + b"\x23\x00\x23\x00\xa2\xa0\x9f"  # + 4.0 * 4.0 -> sqrt -> 5.0
+                + b"\x23\x01\x91\xbb\xa0"  # + promote(sqrt(9.0f)) = 8.0
+                + b"\x44" + f64_25 + b"\x9e\xa0"  # + nearest(2.5)=2.0 -> 10.0
+                + b"\xb0",  # i64.trunc_f64_s -> 10
+            )
+            # cmp_and_sat:
+            # (-0.0 == +0.0) [1] + (NaN != NaN) [1]*2 + (NaN < 3.0 == 0) [1]*4
+            # + (i32.trunc_sat_f64_s(NaN) == 0) [1]*8 + (i32.trunc_sat_f64_s(1e20) == 2147483647) [1]*16
+            # -> expected bitmask 31
+            fb1 = fn_body(
+                b"\x00",
+                b"\x44" + f64_neg0 + b"\x44" + f64_pos0 + b"\x61"  # 1
+                + b"\x44" + f64_nan + b"\x44" + f64_nan + b"\x62\x41\x02\x6c\x6a"  # +2
+                + b"\x44" + f64_nan + b"\x44" + f64_3 + b"\x63\x45\x41\x04\x6c\x6a"  # +4
+                + b"\x44" + f64_nan + b"\xfc\x02\x45\x41\x08\x6c\x6a"  # +8
+                + b"\x44" + f64_big + b"\xfc\x02\x41" + sleb(2147483647) + b"\x46\x41\x10\x6c\x6a"  # +16
+                + b"\xad",  # i64.extend_i32_u -> 31
+            )
+            # trap_nan: i64.trunc_f64_s(NaN) -> must trap with integer overflow
+            fb2 = fn_body(b"\x00", b"\x44" + f64_nan + b"\xb0")
+            fcode_sec = sec(10, vec([fb0, fb1, fb2]))
+            flt_wasm = out_dir / "float_test.wasm"
+            flt_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + ft_sec + ffn_sec + fmem_sec + fglob_sec + fexp_sec + fcode_sec)
+
+            r_hyp = json.loads(run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "hypot_and_mem", "--json"], cwd=out_dir).stdout)
+            assert r_hyp["ok"] is True and r_hyp["return"] == 10, f"unexpected hypot: {r_hyp}"
+            r_cmp = json.loads(run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "cmp_and_sat", "--json"], cwd=out_dir).stdout)
+            assert r_cmp["ok"] is True and r_cmp["return"] == 31, f"unexpected cmp_sat: {r_cmp}"
+            r_trp = run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "trap_nan", "--json"], cwd=out_dir, expect_ok=False)
+            assert r_trp.returncode != 0 and json.loads(r_trp.stdout)["ok"] is False
+
+            # 2. Full WASI Preview 1 filesystem sandbox (--fs-root and --fs-read-only + traversal block).
+            # Imports:
+            # 0: fd_prestat_get(i32,i32)->i32
+            # 1: fd_prestat_dir_name(i32,i32,i32)->i32
+            # 2: path_open(i32,i32,i32,i32,i32,i64,i64,i32,i32)->i32
+            # 3: fd_write(i32,i32,i32,i32)->i32
+            # 4: fd_seek(i32,i64,i32,i32)->i32
+            # 5: fd_read(i32,i32,i32,i32)->i32
+            # 6: fd_filestat_get(i32,i32)->i32
+            # 7: fd_readdir(i32,i32,i32,i64,i32)->i32
+            # 8: fd_close(i32)->i32
+            wt_sec = sec(
+                1,
+                vec([
+                    b"\x60\x02\x7f\x7f\x01\x7f",  # 0: (i32,i32)->i32
+                    b"\x60\x03\x7f\x7f\x7f\x01\x7f",  # 1: (i32,i32,i32)->i32
+                    b"\x60\x09\x7f\x7f\x7f\x7f\x7f\x7e\x7e\x7f\x7f\x01\x7f",  # 2: path_open
+                    b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f",  # 3: fd_write / fd_read
+                    b"\x60\x04\x7f\x7e\x7f\x7f\x01\x7f",  # 4: fd_seek
+                    b"\x60\x05\x7f\x7f\x7f\x7e\x7f\x01\x7f",  # 5: fd_readdir
+                    b"\x60\x01\x7f\x01\x7f",  # 6: fd_close
+                    b"\x60\x00\x01\x7e",  # 7: exported test fn () -> i64
+                ]),
+            )
+            wimp_sec = sec(
+                2,
+                vec([
+                    wname("wasi_snapshot_preview1") + wname("fd_prestat_get") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("fd_prestat_dir_name") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("path_open") + b"\x00" + uleb(2),
+                    wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(3),
+                    wname("wasi_snapshot_preview1") + wname("fd_seek") + b"\x00" + uleb(4),
+                    wname("wasi_snapshot_preview1") + wname("fd_read") + b"\x00" + uleb(3),
+                    wname("wasi_snapshot_preview1") + wname("fd_filestat_get") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("fd_readdir") + b"\x00" + uleb(5),
+                    wname("wasi_snapshot_preview1") + wname("fd_close") + b"\x00" + uleb(6),
+                ]),
+            )
+            wfn_sec = sec(3, vec([uleb(7), uleb(7), uleb(7)]))
+            wmem_sec = sec(5, vec([b"\x00\x01"]))
+            wexp_sec = sec(
+                7,
+                vec([
+                    wname("memory") + b"\x02" + uleb(0),
+                    wname("fs_roundtrip") + b"\x00" + uleb(9),
+                    wname("fs_traversal") + b"\x00" + uleb(10),
+                    wname("fs_read_only_check") + b"\x00" + uleb(11),
+                ]),
+            )
+            # Data: 0x100 = "note.txt" (8), 0x110 = "hello-fs!" (9), 0x120 = "../escape.txt" (13)
+            # fs_roundtrip:
+            # - prestat_get(3, 0x200) == 0, prestat_dir_name(3, 0x210, 1) == 0
+            # - path_open(3, 0, 0x100, 8, 9 (CREAT|TRUNC), 0, 0, 0, 0x220) == 0
+            # - fd = [0x220]; write "hello-fs!" (9 B) -> seek(fd, 0, 0, 0x240) -> read into 0x300
+            # - filestat_get(fd, 0x400) -> size at [0x420] == 9
+            # - fd_readdir(3, 0x500, 256, 0, 0x260) -> bufused > 24
+            # - fd_close(fd)
+            # returns (nread * 1000 + size * 10 + (first_byte == 'h') + (readdir_used > 24) * 2) => 9093
+            wb_rt = fn_body(
+                b"\x01\x01\x7f",  # local 0: fd
+                b"\x41\x03\x41" + sleb(0x200) + b"\x10\x00\x1a"
+                + b"\x41\x03\x41" + sleb(0x210) + b"\x41\x01\x10\x01\x1a"
+                + b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x09\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\x1a"
+                + b"\x41" + sleb(0x220) + b"\x28\x02\x00\x21\x00"  # local0 = fd
+                + b"\x41" + sleb(0x230) + b"\x41" + sleb(0x110) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x234) + b"\x41\x09\x36\x02\x00"
+                + b"\x20\x00\x41" + sleb(0x230) + b"\x41\x01\x41" + sleb(0x238) + b"\x10\x03\x1a"  # fd_write
+                + b"\x20\x00\x42\x00\x41\x00\x41" + sleb(0x240) + b"\x10\x04\x1a"  # fd_seek(0, SET)
+                + b"\x41" + sleb(0x250) + b"\x41" + sleb(0x300) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x254) + b"\x41\x10\x36\x02\x00"
+                + b"\x20\x00\x41" + sleb(0x250) + b"\x41\x01\x41" + sleb(0x258) + b"\x10\x05\x1a"  # fd_read
+                + b"\x20\x00\x41" + sleb(0x400) + b"\x10\x06\x1a"  # fd_filestat_get
+                + b"\x41\x03\x41" + sleb(0x500) + b"\x41" + sleb(256) + b"\x42\x00\x41" + sleb(0x260) + b"\x10\x07\x1a"  # fd_readdir
+                + b"\x20\x00\x10\x08\x1a"  # fd_close
+                + b"\x41" + sleb(0x258) + b"\x28\x02\x00\xad\x42" + sleb(1000) + b"\x7e"  # nread * 1000
+                + b"\x41" + sleb(0x420) + b"\x29\x03\x00\x42\x0a\x7e\x7c"  # + size * 10
+                + b"\x41" + sleb(0x300) + b"\x2d\x00\x00\x41" + sleb(ord("h")) + b"\x46\xad\x7c"  # + (buf[0]=='h')
+                + b"\x41" + sleb(0x260) + b"\x28\x02\x00\x41\x18\x4a\xad\x42\x02\x7e\x7c",  # + (bufused > 24) * 2
+            )
+            # fs_traversal: path_open(3, "../escape.txt", O_CREAT) -> returns errno (expect 76 ENOTCAPABLE)
+            wb_tr = fn_body(
+                b"\x00",
+                b"\x41\x03\x41\x00\x41" + sleb(0x120) + b"\x41\x0d\x41\x01\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\xad",
+            )
+            # fs_read_only_check: path_open("note.txt", O_CREAT) -> EROFS(69), then path_open("note.txt", 0) -> 0
+            # returns (err_creat * 100 + err_ro) -> 6900
+            wb_ro = fn_body(
+                b"\x00",
+                b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x01\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\xad\x42" + sleb(100) + b"\x7e"
+                + b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x00\x42\x00\x42\x00\x41\x00\x41" + sleb(0x224) + b"\x10\x02\xad\x7c",
+            )
+            wcode_sec = sec(10, vec([wb_rt, wb_tr, wb_ro]))
+            wdata_sec = sec(
+                11,
+                vec([
+                    b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(8) + b"note.txt",
+                    b"\x00\x41" + sleb(0x110) + b"\x0b" + uleb(9) + b"hello-fs!",
+                    b"\x00\x41" + sleb(0x120) + b"\x0b" + uleb(13) + b"../escape.txt",
+                ]),
+            )
+            fs_wasm = out_dir / "wasi_fs.wasm"
+            fs_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + wt_sec + wimp_sec + wfn_sec + wmem_sec + wexp_sec + wcode_sec + wdata_sec)
+
+            sandbox = out_dir / "sandbox"
+            sandbox.mkdir()
+            r_fs = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_roundtrip", "--fs-root", str(sandbox), "--json"], cwd=out_dir).stdout
+            )
+            assert r_fs["ok"] is True and r_fs["return"] == 9093, f"unexpected fs_roundtrip: {r_fs}"
+            assert (sandbox / "note.txt").read_bytes() == b"hello-fs!"
+
+            r_tr = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_traversal", "--fs-root", str(sandbox), "--json"], cwd=out_dir).stdout
+            )
+            assert r_tr["ok"] is True and r_tr["return"] == 76, f"expected ENOTCAPABLE(76): {r_tr}"
+            assert not (out_dir / "escape.txt").exists()
+
+            r_ro = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_read_only_check", "--fs-root", str(sandbox), "--fs-read-only", "--json"], cwd=out_dir).stdout
+            )
+            assert r_ro["ok"] is True and r_ro["return"] == 6900, f"expected EROFS*100+0=6900: {r_ro}"
+
+            # 3. WebAssembly Component Model execution (standalone, kebab-case, composed, & isolated cross-call).
+            greeter_comp = out_dir / "greeter.comp.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "--component", "--no-cache", "-o", str(greeter_comp)], cwd=self.repo_root)
+            rc1 = run_cmd([self.terrane, "run", str(greeter_comp), "--", "Component"], cwd=self.repo_root)
+            assert rc1.stdout.strip() == b"Hello, Component!", f"unexpected component output: {rc1.stdout!r}"
+
+            ring_comp = out_dir / "ring.comp.wasm"
+            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            rc2 = json.loads(
+                run_cmd([self.terrane, "run", str(ring_comp), "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=self.repo_root).stdout
+            )
+            assert rc2["ok"] is True and rc2["return"] == 10, f"unexpected kebab-case component call: {rc2}"
+
+            # Cross-component isolated-memory composed Component:
+            # Provider core module: writes 999 to its own mem[0], returns a * 10 + b
+            prov_core = (
+                b"\x00asm\x01\x00\x00\x00"
+                + sec(1, vec([b"\x60\x02\x7e\x7e\x01\x7e"]))
+                + sec(3, vec([uleb(0)]))
+                + sec(5, vec([b"\x00\x01"]))
+                + sec(7, vec([wname("add_scaled") + b"\x00" + uleb(0)]))
+                + sec(10, vec([fn_body(b"\x00", b"\x41\x00\x42" + sleb(999) + b"\x37\x03\x00\x20\x00\x42\x0a\x7e\x20\x01\x7c")]))
+            )
+            # Consumer core module: imports prov::add-scaled, writes 10000 to its own mem[0], calls add-scaled(4, 2) -> 42,
+            # reloads its own mem[0] (must still be 10000!) and returns 10000 + 42 = 10042!
+            cons_core = (
+                b"\x00asm\x01\x00\x00\x00"
+                + sec(1, vec([b"\x60\x02\x7e\x7e\x01\x7e", b"\x60\x00\x01\x7e"]))
+                + sec(2, vec([wname("prov") + wname("add-scaled") + b"\x00" + uleb(0)]))
+                + sec(3, vec([uleb(1)]))
+                + sec(5, vec([b"\x00\x01"]))
+                + sec(7, vec([wname("run_cross") + b"\x00" + uleb(1)]))
+                + sec(10, vec([fn_body(b"\x00", b"\x41\x00\x42" + sleb(10000) + b"\x37\x03\x00\x42\x04\x42\x02\x10\x00\x41\x00\x29\x03\x00\x7c")]))
+            )
+            prov_comp = b"\x00asm\x0d\x00\x01\x00" + sec(1, prov_core)
+            cons_comp = b"\x00asm\x0d\x00\x01\x00" + sec(1, cons_core)
+            composed = b"\x00asm\x0d\x00\x01\x00" + sec(4, prov_comp) + sec(4, cons_comp)
+            cross_wasm = out_dir / "cross.comp.wasm"
+            cross_wasm.write_bytes(composed)
+            rc3 = json.loads(
+                run_cmd([self.terrane, "run", str(cross_wasm), "--fn", "run-cross", "--json"], cwd=out_dir).stdout
+            )
+            assert rc3["ok"] is True and rc3["return"] == 10042, f"unexpected isolated cross-component result: {rc3}"
+
+    def test_wasm_aot_and_z3_wasm(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    return bytes(out)
+                out.append(b | 0x80)
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_b: bytes, code_b: bytes) -> bytes:
+            body = locals_b + code_b + b"\x0b"
+            return uleb(len(body)) + body
+
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane_aot_z3_") as td:
+            out_dir = Path(td)
+
+            # 1. Standalone native AOT build from Core .wasm and Component .wasm + cached `terrane run --aot`.
+            greeter_wasm = out_dir / "greeter.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "--no-cache", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            greeter_aot = out_dir / f"greeter_aot{exe_ext}"
+            run_cmd([self.terrane, "build", str(greeter_wasm), "--native", "--no-cache", "-o", str(greeter_aot)], cwd=out_dir)
+            r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
+            assert r_dir.stdout.strip() == b"Hello, NativeAOT!", f"unexpected direct AOT output: {r_dir.stdout!r}"
+
+            r_cached1 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CachedAOT"], cwd=out_dir)
+            assert r_cached1.stdout.strip() == b"Hello, CachedAOT!"
+            r_cached2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CacheHit"], cwd=out_dir)
+            assert r_cached2.stdout.strip() == b"Hello, CacheHit!"
+
+            ring_comp = out_dir / "ring.comp.wasm"
+            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            r_comp = json.loads(
+                run_cmd([self.terrane, "run", str(ring_comp), "--aot", "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=out_dir).stdout
+            )
+            assert r_comp["ok"] is True and r_comp["aot"] is True and r_comp["return"] == 10, f"unexpected AOT comp: {r_comp}"
+
+            # 2. Polyglot AOT: 100k-iteration native loop, call_indirect, br_table, memory ops, and IEEE-754 f32/f64.
+            f64_3 = struct.pack("<d", 3.0)
+            f64_4 = struct.pack("<d", 4.0)
+            f32_9 = struct.pack("<f", 9.0)
+            t_sec = sec(
+                1,
+                vec([
+                    b"\x60\x02\x7e\x7e\x01\x7e",  # 0: (i64,i64)->i64
+                    b"\x60\x03\x7e\x7e\x7e\x01\x7e",  # 1: (i64,i64,i64)->i64
+                    b"\x60\x01\x7e\x01\x7e",  # 2: (i64)->i64
+                    b"\x60\x00\x01\x7e",  # 3: ()->i64
+                ]),
+            )
+            fn_sec = sec(3, vec([uleb(0), uleb(0), uleb(1), uleb(2), uleb(2), uleb(2), uleb(3)]))
+            tbl_sec = sec(4, vec([b"\x70\x00\x02"]))
+            mem_sec = sec(5, vec([b"\x01\x01\x08"]))
+            glob_sec = sec(6, vec([b"\x7c\x00\x44" + f64_4 + b"\x0b", b"\x7d\x00\x43" + f32_9 + b"\x0b"]))
+            exp_sec = sec(
+                7,
+                vec([
+                    wname("indirect_calc") + b"\x00" + uleb(2),
+                    wname("spin") + b"\x00" + uleb(3),
+                    wname("br_table_test") + b"\x00" + uleb(4),
+                    wname("mem_ops_test") + b"\x00" + uleb(5),
+                    wname("float_hypot") + b"\x00" + uleb(6),
+                ]),
+            )
+            elem_sec = sec(9, vec([b"\x00\x41\x00\x0b" + vec([uleb(0), uleb(1)])]))
+            b_add = fn_body(b"\x00", b"\x20\x00\x20\x01\x7c")
+            b_mul = fn_body(b"\x00", b"\x20\x00\x20\x01\x7e")
+            b_ind = fn_body(b"\x00", b"\x20\x01\x20\x02\x20\x00\xa7\x11" + uleb(0) + uleb(0))
+            b_spin = fn_body(
+                b"\x01\x01\x7e",
+                b"\x02\x40\x03\x40\x20\x00\x50\x0d\x01\x20\x01\x20\x00\x7c\x21\x01\x20\x00\x42\x01\x7d\x21\x00\x0c\x00\x0b\x0b\x20\x01",
+            )
+            b_brt = fn_body(
+                b"\x00",
+                b"\x02\x40\x02\x40\x02\x40\x20\x00\xa7\x0e\x02\x00\x01\x02\x0b\x42"
+                + sleb(100) + b"\x0f\x0b\x42" + sleb(200) + b"\x0f\x0b\x42" + sleb(300),
+            )
+            b_mem = fn_body(
+                b"\x00",
+                b"\x20\x00\xa7\x40\x00\x1a"
+                + b"\x41" + sleb(0x1000) + b"\x41" + sleb(42) + b"\x41\x10\xfc\x0b\x00"
+                + b"\x41" + sleb(0x1008) + b"\x41" + sleb(0x1000) + b"\x41\x10\xfc\x0a\x00\x00"
+                + b"\x3f\x00\xad\x42" + sleb(1000) + b"\x7e"
+                + b"\x41" + sleb(0x1017) + b"\x31\x00\x00\x7c",
+            )
+            b_flt = fn_body(
+                b"\x00",
+                b"\x44" + f64_3 + b"\x44" + f64_3 + b"\xa2\x23\x00\x23\x00\xa2\xa0\x9f"
+                + b"\x23\x01\x91\xbb\xa0\xb0",  # sqrt(3^2+4^2)=5 + sqrt(9f)=3 -> 8
+            )
+            code_sec = sec(10, vec([b_add, b_mul, b_ind, b_spin, b_brt, b_mem, b_flt]))
+            poly_aot_wasm = out_dir / "poly_aot.wasm"
+            poly_aot_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + t_sec + fn_sec + tbl_sec + mem_sec + glob_sec + exp_sec + elem_sec + code_sec)
+
+            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "10000000", "--json"], cwd=out_dir).stdout)
+            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 50000005000000, f"unexpected AOT spin: {a_spin}"
+            a_ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
+            a_ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
+            assert a_ci0["return"] == 42 and a_ci1["return"] == 42
+            for xv, ev in [(0, 100), (1, 200), (99, 300)]:
+                a_br = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "br_table_test", "--args", str(xv), "--json"], cwd=out_dir).stdout)
+                assert a_br["return"] == ev
+            a_mm = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "mem_ops_test", "--args", "2", "--json"], cwd=out_dir).stdout)
+            assert a_mm["return"] == 3042 and a_mm["memory_pages"] == 3
+            a_fl = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "float_hypot", "--json"], cwd=out_dir).stdout)
+            assert a_fl["return"] == 8, f"unexpected AOT float_hypot: {a_fl}"
+
+            # 2b. Streaming AOT scale test: 5,000 functions (exceeding the old 4,096 MAX_FNS ceiling!)
+            #     + direct native calls, local.tee, i32/i64 div/rem/rot/shift/select, and >16 locals.
+            n_many = 5000
+            m_tsec = sec(1, vec([b"\x60\x01\x7e\x01\x7e"]))
+            m_fsec = sec(3, vec([uleb(0)] * n_many))
+            m_esec = sec(7, vec([wname("entry") + b"\x00" + uleb(n_many - 1)]))
+            m_bodies = [fn_body(b"\x00", b"\x20\x00\x42" + sleb(i) + b"\x7c") for i in range(n_many - 1)]
+            # entry(x): 20 extra locals (tests loop zero-init >16 locals), tee l1 = x+1, call f_10(l1) + f_4998(x) + l1 + (100/7) + (100%7)
+            m_entry = fn_body(
+                b"\x01\x14\x7e",
+                b"\x20\x00\x42\x01\x7c\x22\x01\x10" + uleb(10)
+                + b"\x20\x00\x10" + uleb(4998) + b"\x7c\x20\x01\x7c"
+                + b"\x42" + sleb(100) + b"\x42\x07\x7f\x7c"
+                + b"\x42" + sleb(100) + b"\x42\x07\x81\x7c"
+                + b"\x20\x14\x7c",
+            )
+            m_bodies.append(m_entry)
+            many_wasm = out_dir / "many_fns.wasm"
+            many_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + m_tsec + m_fsec + m_esec + sec(10, vec(m_bodies)))
+            a_many = json.loads(run_cmd([self.terrane, "run", str(many_wasm), "--aot", "--fn", "entry", "--args", "40", "--json"], cwd=out_dir).stdout)
+            # l1=41; f_10(41)=51; f_4998(40)=5038; l1=41; 100/7=14; 100%7=2; l20=0 -> 5146
+            assert a_many["ok"] is True and a_many["aot"] is True and a_many["return"] == 5146, f"unexpected 5000-fn streaming AOT result: {a_many}"
+
+            # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
+            # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences
+            # (so total queries = resets + 1), and emits `<verdict>\n` once per query on fd_write(1).
+            def make_wasi_smt_solver(verdict: bytes) -> bytes:
+                st_sec = sec(1, vec([b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f", b"\x60\x00\x00"]))
+                simp_sec = sec(
+                    2,
+                    vec([
+                        wname("wasi_snapshot_preview1") + wname("fd_read") + b"\x00" + uleb(0),
+                        wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(0),
+                    ]),
+                )
+                sfn_sec = sec(3, vec([uleb(1)]))
+                smem_sec = sec(5, vec([b"\x00\x02"]))
+                sexp_sec = sec(7, vec([wname("memory") + b"\x02" + uleb(0), wname("_start") + b"\x00" + uleb(2)]))
+                # local 0 = nread, local 1 = idx, local 2 = qcnt (starts at 1)
+                # Read up to 65536 bytes into 0x1000, count '(' 'r' 'e' 's' 'e' 't' ')' occurrences -> qcnt += 1,
+                # then write `verdict` qcnt times to stdout.
+                sb_start = fn_body(
+                    b"\x01\x03\x7f",
+                    b"\x41" + sleb(0x200) + b"\x41" + sleb(0x1000) + b"\x36\x02\x00"
+                    + b"\x41" + sleb(0x204) + b"\x41" + sleb(60000) + b"\x36\x02\x00"
+                    + b"\x41\x00\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                    + b"\x41" + sleb(0x210) + b"\x28\x02\x00\x21\x00"  # local0 = nread
+                    + b"\x41\x00\x21\x01\x41\x01\x21\x02"  # i=0, qcnt=1
+                    + b"\x02\x40\x03\x40"
+                    + b"\x20\x01\x41\x07\x6a\x20\x00\x4a\x0d\x01"  # if i+7 > nread break
+                    + b"\x20\x01\x41" + sleb(0x1000) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("(")) + b"\x46"
+                    + b"\x20\x01\x41" + sleb(0x1001) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("r")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1002) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("e")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1003) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("s")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1004) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("e")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1005) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("t")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1006) + b"\x6a\x2d\x00\x00\x41" + sleb(ord(")")) + b"\x46\x71"
+                    + b"\x04\x40\x20\x02\x41\x01\x6a\x21\x02\x0b"
+                    + b"\x20\x01\x41\x01\x6a\x21\x01\x0c\x00\x0b\x0b"
+                    + b"\x41" + sleb(0x200) + b"\x41" + sleb(0x100) + b"\x36\x02\x00"
+                    + b"\x41" + sleb(0x204) + b"\x41" + sleb(len(verdict)) + b"\x36\x02\x00"
+                    + b"\x02\x40\x03\x40\x20\x02\x45\x0d\x01"
+                    + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x01\x1a"
+                    + b"\x20\x02\x41\x01\x6b\x21\x02\x0c\x00\x0b\x0b",
+                )
+                scode_sec = sec(10, vec([sb_start]))
+                sdata_sec = sec(11, vec([b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(len(verdict)) + verdict]))
+                return b"\x00asm\x01\x00\x00\x00" + st_sec + simp_sec + sfn_sec + smem_sec + sexp_sec + scode_sec + sdata_sec
+
+            unsat_wasm = out_dir / "unsat_solver.wasm"
+            sat_wasm = out_dir / "sat_solver.wasm"
+            unsat_wasm.write_bytes(make_wasi_smt_solver(b"unsat\n"))
+            sat_wasm.write_bytes(make_wasi_smt_solver(b"sat\n"))
+
+            p_trn = out_dir / "p.trn"
+            p_trn.write_text(
+                "(module p\n  (fn inc (params (val x i64)) (eff) (req (and (ge x 0) (le x 10))) (ens (ge result 1)) (ret i64) (body (ret (add x 1)))))\n",
+                encoding="utf-8",
+            )
+            rz_ok = json.loads(
+                run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(unsat_wasm), "--no-cache", "--json"], cwd=out_dir).stdout
+            )
+            assert rz_ok["passed"] is True and rz_ok["proved"] == rz_ok["total"] and rz_ok["total"] >= 1, f"unexpected --z3 <wasm>: {rz_ok}"
+
+            rz_sat = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(sat_wasm), "--no-cache", "--json"], cwd=out_dir, expect_ok=False)
+            assert rz_sat.returncode != 0 and json.loads(rz_sat.stdout)["passed"] is False
+
+            # Auto-discovery of `.terrane/z3.wasm` when `--z3 wasm` is passed on `terrane verify`:
+            (out_dir / ".terrane").mkdir(exist_ok=True)
+            (out_dir / ".terrane/z3.wasm").write_bytes(unsat_wasm.read_bytes())
+            (out_dir / "plates/z3w/.trn").mkdir(parents=True, exist_ok=True)
+            (out_dir / "plates/z3w/_plate.trn.v.md").write_text("# z3w\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
+            (out_dir / "plates/z3w/demo.trn.v.md").write_text(
+                "# z3w/demo\n\n## Behavior\n\n### `inc(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result >= 1`\n",
+                encoding="utf-8",
+            )
+            (out_dir / "plates/z3w/.trn/demo.trn").write_text(
+                "(module z3w/demo\n  (fn inc (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))\n",
+                encoding="utf-8",
+            )
+            rz_v = run_cmd([self.terrane, "verify", "plates/z3w/demo.trn.v.md", "--z3", "wasm", "--no-cache"], cwd=out_dir)
+            assert b"verify ok:" in rz_v.stdout, f"unexpected --z3 wasm verify: {rz_v.stdout!r} {rz_v.stderr!r}"
+
+            rz_miss = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(out_dir / "missing.wasm")], cwd=out_dir, expect_ok=False)
+            assert rz_miss.returncode != 0 and b"wasm SMT solver not found" in rz_miss.stderr
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -573,6 +1510,12 @@ class NativeCliSuite:
             self.test_mcp_all_9_tools,
             self.test_upgrade_check_and_rollback,
             self.test_affected_plates_planner,
+            self.test_batched_z3_and_witness,
+            self.test_parallel_spawn_and_verify,
+            self.test_wasm_runtime_and_wasi,
+            self.test_verify_diagnostics_and_prove_fn,
+            self.test_wasm_float_wasi_fs_and_components,
+            self.test_wasm_aot_and_z3_wasm,
         ]
         t0 = time.monotonic()
         for fn in tests:

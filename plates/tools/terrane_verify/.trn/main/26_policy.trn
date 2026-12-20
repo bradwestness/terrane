@@ -97,8 +97,145 @@
       (ret (eq vcnt 0))))
 
   ; Runs `ir_checker::check_complexity` on a single `.trn` source buffer with effective limits.
+  ; Maps an `ir_checker` numeric diagnostic code to a human-readable code + label.
+  (fn ir_diag_label
+    (params (val code i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch code
+        (case 1 (ret "E0002 (not a module)"))
+        (case 2 (ret "E0002 (invalid namespace)"))
+        (case 3 (ret "E0002 (invalid top-level item)"))
+        (case 4 (ret "E0002 (invalid param)"))
+        (case 5 (ret "E0301 (unknown effect)"))
+        (case 6 (ret "E0002 (invalid return type)"))
+        (case 7 (ret "E0002 (missing body)"))
+        (case 8 (ret "E0301 (missing effect)"))
+        (case 9 (ret "E0110 (break/continue outside loop)"))
+        (case 10 (ret "E0002 (unresolved hole)"))
+        (case 11 (ret "E0101 (undefined variable)"))
+        (case 12 (ret "E0102 (type mismatch)"))
+        (case 13 (ret "E0103 (invalid operator)"))
+        (case 14 (ret "E0104 (undefined function)"))
+        (case 15 (ret "E0105 (wrong arity)"))
+        (case 16 (ret "E0106 (unknown type)"))
+        (case 17 (ret "E0107 (unknown field)"))
+        (case 18 (ret "E0108 (unknown variant)"))
+        (case 19 (ret "E0109 (missing return)"))
+        (case 20 (ret "E0111 (non-exhaustive match)"))
+        (case 24 (ret "E0120 (duplicate const)"))
+        (case 25 (ret "E0201 (use-after-move)"))
+        (case 26 (ret "E0202 (mut/mv of ref/const)"))
+        (case 27 (ret "E0203 (set immutable)"))
+        (case 28 (ret "E0204 (aliasing conflict)"))
+        (case 29 (ret "E0302 (effect in contract)"))
+        (case 30 (ret "E0002 (duplicate declaration)"))
+        (case 31 (ret "E0205 (arena_scope escape)"))
+        (case 32 (ret "E0003 (compiler table capacity exceeded)"))
+        (case 33 (ret "E0401 (max fn params)"))
+        (case 34 (ret "E0402 (max fn branches)"))
+        (case 35 (ret "E0403 (max loop depth)"))
+        (case 36 (ret "E0404 (max fn lines)"))
+        (case 37 (ret "E0405 (max file lines)"))
+        (default (ret "static check error")))))
+
+  ; Finds the name of the top-level `(fn <name> ...)` enclosing `target_line` in `ast` (or empty bytes).
+  (fn find_fn_at_line
+    (params (ref src bytes) (ref ast buf) (val target_line i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (le target_line 0) (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret "")))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc) (lt (len ast) (add 4 (mul nc 4))))
+        (then (ret "")))
+      (let mkw (load ast (add 6 (mul root 4))))
+      (if (or (lt mkw 0) (ge mkw nc)) (then (ret "")))
+      (let mns (load ast (add 7 (mul mkw 4))))
+      (if (or (lt mns 0) (ge mns nc)) (then (ret "")))
+      (let_mut best_s -1)
+      (let_mut best_n 0)
+      (let_mut best_line 0)
+      (let_mut cur (load ast (add 7 (mul mns 4))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g nc))) (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (let meta (load ast cb))
+        (let ln (band (shr_u meta 28) 268435455))
+        (if (and (eq (shr_u meta 56) 1) (le ln target_line) (ge ln best_line))
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (let hs (shr_u hsp 32))
+                (let hn (band hsp 4294967295))
+                (if (call cur::slices_eq src hs hn "fn" 0 2)
+                  (then
+                    (let nm (load ast (add 7 (mul hd 4))))
+                    (if (and (ge nm 0) (lt nm nc))
+                      (then
+                        (let nsp (load ast (add 5 (mul nm 4))))
+                        (set best_s (shr_u nsp 32))
+                        (set best_n (band nsp 4294967295))
+                        (set best_line ln)))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (if (and (ge best_s 0) (gt best_n 0) (le best_s (len src)) (le best_n (sub (len src) best_s)))
+        (then (ret (subslice_bytes src best_s best_n))))
+      (ret "")))
+
+  ; Appends the first `ir_checker` diagnostic (`code`, enclosing `fn`, `line`, and optional complexity actual>limit) into `err_sb`.
+  (fn format_ir_checker_diag_ctx
+    (params (ref src bytes) (ref ast buf) (ref chk buf) (ref prefix bytes) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes err_sb prefix))
+      (if (and (ge (len chk) 9) (gt (load chk 2) 0))
+        (then
+          (let code (load chk 6))
+          (let meta (load chk 7))
+          (let detail (load chk 8))
+          (let line (band (shr_u meta 28) 268435455))
+          (if (and (eq code 28) (eq detail 1))
+            (then (do (call sb::str_buf_push_bytes err_sb "E0204 (mut/mv call inside short-circuit and/or)")))
+            (else (do (call sb::str_buf_push_bytes err_sb (call ir_diag_label code)))))
+          (let fnm (call find_fn_at_line src ast line))
+          (if (gt (len fnm) 0)
+            (then
+              (do (call sb::str_buf_push_bytes err_sb " in "))
+              (do (call sb::str_buf_push_bytes err_sb fnm))))
+          (do (call sb::str_buf_push_bytes err_sb " [code="))
+          (do (call sb::str_buf_push_i64 err_sb code))
+          (do (call sb::str_buf_push_bytes err_sb ", line="))
+          (do (call sb::str_buf_push_i64 err_sb line))
+          (if (and (ge code 33) (le code 37))
+            (then
+              (let actual (shr_u detail 32))
+              (let limit (band detail 4294967295))
+              (do (call sb::str_buf_push_bytes err_sb ", "))
+              (do (call sb::str_buf_push_i64 err_sb actual))
+              (do (call sb::str_buf_push_bytes err_sb " > "))
+              (do (call sb::str_buf_push_i64 err_sb limit))))
+          (do (call sb::str_buf_push_bytes err_sb "]")))
+        (else
+          (do (call sb::str_buf_push_bytes err_sb "malformed AST or checker failure"))))
+      (ret unit)))
+
+  (fn format_ir_checker_diag
+    (params (ref chk buf) (ref prefix bytes) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let empty_ast (alloc 1))
+      (do (call format_ir_checker_diag_ctx "" empty_ast chk prefix err_sb))
+      (ret unit)))
+
   (fn check_src_complexity_native
-    (params (ref src bytes) (val c0 i64) (val c1 i64) (val c2 i64) (val c3 i64) (val c4 i64))
+    (params (ref src bytes) (ref mod_lbl bytes) (val c0 i64) (val c1 i64) (val c2 i64) (val c3 i64) (val c4 i64) (mut err_sb sb::StrBuf))
     (eff alloc)
     (ret bool)
     (body
@@ -109,12 +246,22 @@
       (let l4 (select (gt c4 0) c4 0))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "syntax error in "))
+          (do (call sb::str_buf_push_bytes err_sb mod_lbl))
+          (ret false)))
       (let chk (call compiler/ir_checker::check_complexity src ast l0 l1 l2 l3 l4))
-      (ret (and (ge (len chk) 2) (eq (load chk 0) 0)))))
+      (if (and (ge (len chk) 2) (eq (load chk 0) 0))
+        (then (ret true)))
+      (do (call format_ir_checker_diag chk "complexity limit exceeded: " err_sb))
+      (do (call sb::str_buf_push_bytes err_sb " in "))
+      (do (call sb::str_buf_push_bytes err_sb mod_lbl))
+      (ret false)))
 
   ; Enforces `E0401`-`E0405` structural complexity limits across a `.trn` file or `.trn/<mod>/` dir.
   (fn check_local_complexity_native
-    (params (ref mod_target bytes) (ref eff_hdr buf))
+    (params (ref mod_target bytes) (ref eff_hdr buf) (mut err_sb sb::StrBuf))
     (eff alloc fs)
     (req (ge (len eff_hdr) 9))
     (ret bool)
@@ -125,7 +272,7 @@
       (let c3 (load eff_hdr 7))
       (let c4 (load eff_hdr 8))
       (if (host fs.exists mod_target)
-        (then (ret (call check_src_complexity_native (host fs.read_bytes mod_target) c0 c1 c2 c3 c4))))
+        (then (ret (call check_src_complexity_native (host fs.read_bytes mod_target) mod_target c0 c1 c2 c3 c4 err_sb))))
       (let listing (host fs.list mod_target))
       (let ln (len listing))
       (let_mut pos 0)
@@ -139,7 +286,7 @@
             (let p (subslice_bytes listing pos (sub nl pos)))
             (if (call u::has_suffix p ".trn")
               (then
-                (if (not (call check_src_complexity_native (host fs.read_bytes p) c0 c1 c2 c3 c4))
+                (if (not (call check_src_complexity_native (host fs.read_bytes p) p c0 c1 c2 c3 c4 err_sb))
                   (then (ret false)))))))
         (set pos (select (lt nl ln) (add nl 1) ln))
         (set g (add g 1)))
@@ -179,8 +326,9 @@
       (let code (load out 0))
       (if (eq code 5) (then (ret false)))
       (let act_stg (select (eq code 3) "dependencies"
-                     (select (eq code 2) "scenario"
-                       (select (and (eq (load out 1) (load out 2)) (gt (load out 3) 0)) "scenario" "proof"))))
+                     (select (eq code 8) "export"
+                       (select (eq code 2) "scenario"
+                         (select (and (eq (load out 1) (load out 2)) (gt (load out 3) 0)) "scenario" "proof")))))
       (let mut_ok (and (not raw_ok) (ne code 4) (call cur::bytes_eq act_stg exp_stg)))
       (let_mut mut_sub true)
       (if (and (ge sub_s 0) (le sub_s sub_e) (le sub_e sn))
@@ -190,6 +338,8 @@
         (then
           (store out 0 1)
           (ret true)))
+      (if (gt (get err_sb count) 0)
+        (then (do (call sb::str_buf_push_bytes err_sb "; "))))
       (do (call sb::str_buf_push_bytes err_sb "expected failure at stage '"))
       (do (call sb::str_buf_push_bytes err_sb exp_stg))
       (if raw_ok

@@ -1,0 +1,317 @@
+; IEEE-754 float opcode dispatch, conversions (0xa8..0xbf), and 0xfc 0..7 trunc_sat (Overflow: bv).
+(module runtime/wasm/float
+  (fn eval_f32_unop
+    (params (val op i64) (val a_in i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a (band a_in FL_MASK32))
+      (switch op
+        (case 139 (ret (band a FL_F32_ABS_MASK)))
+        (case 140 (ret (bxor a FL_F32_SIGN)))
+        (case 141 (ret (call fl_f32_round a 0)))
+        (case 142 (ret (call fl_f32_round a 1)))
+        (case 143 (ret (call fl_f32_round a 2)))
+        (case 144 (ret (call fl_f32_round a 3)))
+        (case 145 (ret (call fl_f32_sqrt a)))
+        (default (ret a)))))
+
+  (fn eval_f64_unop
+    (params (val op i64) (val a i64))
+    (eff)
+    (ret i64)
+    (body
+      (switch op
+        (case 153 (ret (band a FL_F64_ABS_MASK)))
+        (case 154 (ret (bxor a FL_F64_SIGN)))
+        (case 155 (ret (call fl_f64_round a 0)))
+        (case 156 (ret (call fl_f64_round a 1)))
+        (case 157 (ret (call fl_f64_round a 2)))
+        (case 158 (ret (call fl_f64_round a 3)))
+        (case 159 (ret (call f64_sqrt a)))
+        (default (ret a)))))
+
+  (fn eval_f32_binop
+    (params (val op i64) (val a_in i64) (val b_in i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a (band a_in FL_MASK32))
+      (let b (band b_in FL_MASK32))
+      (if (le op 96)
+        (then
+          (let c (call fl_f32_cmp a b))
+          (switch op
+            (case 91 (ret (select (eq c 0) 1 0)))
+            (case 92 (ret (select (ne c 0) 1 0)))
+            (case 93 (ret (select (eq c -1) 1 0)))
+            (case 94 (ret (select (eq c 1) 1 0)))
+            (case 95 (ret (select (or (eq c -1) (eq c 0)) 1 0)))
+            (case 96 (ret (select (or (eq c 1) (eq c 0)) 1 0)))
+            (default (ret 0)))))
+      (switch op
+        (case 146 (ret (call fl_f32_add a b)))
+        (case 147 (ret (call fl_f32_add a (bxor b FL_F32_SIGN))))
+        (case 148 (ret (call fl_f32_mul a b)))
+        (case 149 (ret (call fl_f32_div a b)))
+        (case 150
+          (if (or (call fl_f32_is_nan a) (call fl_f32_is_nan b)) (then (ret FL_F32_QNAN)))
+          (if (and (eq (band a FL_F32_ABS_MASK) 0) (eq (band b FL_F32_ABS_MASK) 0)) (then (ret (bor a b))))
+          (ret (select (eq (call fl_f32_cmp a b) -1) a b)))
+        (case 151
+          (if (or (call fl_f32_is_nan a) (call fl_f32_is_nan b)) (then (ret FL_F32_QNAN)))
+          (if (and (eq (band a FL_F32_ABS_MASK) 0) (eq (band b FL_F32_ABS_MASK) 0)) (then (ret (band a b))))
+          (ret (select (eq (call fl_f32_cmp a b) 1) a b)))
+        (case 152 (ret (bor (band a FL_F32_ABS_MASK) (band b FL_F32_SIGN))))
+        (default (ret 0)))))
+
+  (fn eval_f64_binop
+    (params (val op i64) (val a i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (le op 102)
+        (then
+          (let c (call fl_f64_cmp a b))
+          (switch op
+            (case 97 (ret (select (eq c 0) 1 0)))
+            (case 98 (ret (select (ne c 0) 1 0)))
+            (case 99 (ret (select (eq c -1) 1 0)))
+            (case 100 (ret (select (eq c 1) 1 0)))
+            (case 101 (ret (select (or (eq c -1) (eq c 0)) 1 0)))
+            (case 102 (ret (select (or (eq c 1) (eq c 0)) 1 0)))
+            (default (ret 0)))))
+      (switch op
+        (case 160 (ret (call f64_add a b)))
+        (case 161 (ret (call f64_add a (bxor b FL_F64_SIGN))))
+        (case 162 (ret (call f64_mul a b)))
+        (case 163 (ret (call f64_div a b)))
+        (case 164
+          (if (or (call fl_f64_is_nan a) (call fl_f64_is_nan b)) (then (ret FL_F64_QNAN)))
+          (if (and (eq (band a FL_F64_ABS_MASK) 0) (eq (band b FL_F64_ABS_MASK) 0)) (then (ret (bor a b))))
+          (ret (select (eq (call fl_f64_cmp a b) -1) a b)))
+        (case 165
+          (if (or (call fl_f64_is_nan a) (call fl_f64_is_nan b)) (then (ret FL_F64_QNAN)))
+          (if (and (eq (band a FL_F64_ABS_MASK) 0) (eq (band b FL_F64_ABS_MASK) 0)) (then (ret (band a b))))
+          (ret (select (eq (call fl_f64_cmp a b) 1) a b)))
+        (case 166 (ret (bor (band a FL_F64_ABS_MASK) (band b FL_F64_SIGN))))
+        (default (ret 0)))))
+
+  (fn fl_u64_to_f64
+    (params (val u i64) (val sign_bit i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq u 0) (then (ret 0)))
+      (let msb (sub 63 (call fl_clz64 u)))
+      (let exp (add 1023 msb))
+      (if (le msb 52)
+        (then (ret (call fl_f64_pack_round sign_bit exp (shl u (sub 52 msb)) 0 0))))
+      (let sh (sub msb 52))
+      (ret (call fl_f64_pack_round sign_bit exp (shr_u u sh) (band (shr_u u (sub sh 1)) 1) (call fl_shr64_sticky u (sub sh 1))))))
+
+  (fn fl_u64_to_f32
+    (params (val u i64) (val sign_bit i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq u 0) (then (ret 0)))
+      (let msb (sub 63 (call fl_clz64 u)))
+      (let exp (add 127 msb))
+      (if (le msb 23)
+        (then (ret (call fl_f32_pack_round sign_bit exp (shl u (sub 23 msb)) 0 0))))
+      (let sh (sub msb 23))
+      (ret (call fl_f32_pack_round sign_bit exp (shr_u u sh) (band (shr_u u (sub sh 1)) 1) (call fl_shr64_sticky u (sub sh 1))))))
+
+  (fn fl_f64_trunc_i32_s
+    (params (val a i64) (val sat bool) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (if (call fl_f64_is_nan a)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let exp (band (shr_u a 52) 2047))
+      (if (lt exp 1023) (then (ret 0)))
+      (let sign (ne (band a FL_F64_SIGN) 0))
+      (let frac (band a FL_F64_FRAC_MASK))
+      (let ue (sub exp 1023))
+      (if sign
+        (then
+          (if (or (gt ue 31) (and (eq ue 31) (ne frac 0)))
+            (then
+              (if (not sat) (then (store err 0 4)))
+              (ret FL_SIGN32)))
+          (if (eq ue 31) (then (ret FL_SIGN32)))
+          (let mag (shr_u (bor FL_F64_IMP frac) (sub 52 ue)))
+          (ret (band (sub 0 mag) FL_MASK32))))
+      (if (ge ue 31)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret FL_I32_MAX)))
+      (ret (shr_u (bor FL_F64_IMP frac) (sub 52 ue)))))
+
+  (fn fl_f64_trunc_i32_u
+    (params (val a i64) (val sat bool) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (if (call fl_f64_is_nan a)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let exp (band (shr_u a 52) 2047))
+      (if (lt exp 1023) (then (ret 0)))
+      (if (ne (band a FL_F64_SIGN) 0)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let ue (sub exp 1023))
+      (if (ge ue 32)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret FL_MASK32)))
+      (ret (shr_u (bor FL_F64_IMP (band a FL_F64_FRAC_MASK)) (sub 52 ue)))))
+
+  (fn fl_f64_trunc_i64_s
+    (params (val a i64) (val sat bool) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (if (call fl_f64_is_nan a)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let exp (band (shr_u a 52) 2047))
+      (if (lt exp 1023) (then (ret 0)))
+      (let sign (ne (band a FL_F64_SIGN) 0))
+      (let frac (band a FL_F64_FRAC_MASK))
+      (let ue (sub exp 1023))
+      (let sig (bor FL_F64_IMP frac))
+      (if sign
+        (then
+          (if (or (gt ue 63) (and (eq ue 63) (ne frac 0)))
+            (then
+              (if (not sat) (then (store err 0 4)))
+              (ret FL_I64_MIN)))
+          (if (eq ue 63) (then (ret FL_I64_MIN)))
+          (let mag (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))
+          (ret (sub 0 mag))))
+      (if (ge ue 63)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret FL_I64_MAX)))
+      (ret (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))))
+
+  (fn fl_f64_trunc_i64_u
+    (params (val a i64) (val sat bool) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (if (call fl_f64_is_nan a)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let exp (band (shr_u a 52) 2047))
+      (if (lt exp 1023) (then (ret 0)))
+      (if (ne (band a FL_F64_SIGN) 0)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret 0)))
+      (let ue (sub exp 1023))
+      (if (ge ue 64)
+        (then
+          (if (not sat) (then (store err 0 4)))
+          (ret -1)))
+      (let sig (bor FL_F64_IMP (band a FL_F64_FRAC_MASK)))
+      (ret (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))))
+
+  (fn eval_float_conv
+    (params (val op i64) (val a i64) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (switch op
+        (case 168 (ret (call fl_f64_trunc_i32_s (call f32_to_f64 a) false err)))
+        (case 169 (ret (call fl_f64_trunc_i32_u (call f32_to_f64 a) false err)))
+        (case 170 (ret (call fl_f64_trunc_i32_s a false err)))
+        (case 171 (ret (call fl_f64_trunc_i32_u a false err)))
+        (case 174 (ret (call fl_f64_trunc_i64_s (call f32_to_f64 a) false err)))
+        (case 175 (ret (call fl_f64_trunc_i64_u (call f32_to_f64 a) false err)))
+        (case 176 (ret (call fl_f64_trunc_i64_s a false err)))
+        (case 177 (ret (call fl_f64_trunc_i64_u a false err)))
+        (case 178
+          (let u (band a FL_MASK32))
+          (let s (select (ge u FL_SIGN32) (sub u 4294967296) u))
+          (ret (call fl_u64_to_f32 (select (lt s 0) (sub 0 s) s) (select (lt s 0) FL_F32_SIGN 0))))
+        (case 179 (ret (call fl_u64_to_f32 (band a FL_MASK32) 0)))
+        (case 180 (ret (call fl_u64_to_f32 (select (lt a 0) (sub 0 a) a) (select (lt a 0) FL_F32_SIGN 0))))
+        (case 181 (ret (call fl_u64_to_f32 a 0)))
+        (case 182 (ret (call f64_to_f32 a)))
+        (case 183
+          (let u (band a FL_MASK32))
+          (let s (select (ge u FL_SIGN32) (sub u 4294967296) u))
+          (ret (call fl_u64_to_f64 (select (lt s 0) (sub 0 s) s) (select (lt s 0) FL_F64_SIGN 0))))
+        (case 184 (ret (call fl_u64_to_f64 (band a FL_MASK32) 0)))
+        (case 185 (ret (call fl_u64_to_f64 (select (lt a 0) (sub 0 a) a) (select (lt a 0) FL_F64_SIGN 0))))
+        (case 186 (ret (call fl_u64_to_f64 a 0)))
+        (case 187 (ret (call f32_to_f64 a)))
+        (case 188 (ret (band a FL_MASK32)))
+        (case 189 (ret a))
+        (case 190 (ret (band a FL_MASK32)))
+        (case 191 (ret a))
+        (default (ret a)))))
+
+  (fn fl_trunc_sat_inner
+    (params (val sub_op i64) (val a i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a64 (select (or (eq sub_op 0) (eq sub_op 1) (eq sub_op 4) (eq sub_op 5)) (call f32_to_f64 a) a))
+      (if (call fl_f64_is_nan a64) (then (ret 0)))
+      (let exp (band (shr_u a64 52) 2047))
+      (if (lt exp 1023) (then (ret 0)))
+      (let sign (ne (band a64 FL_F64_SIGN) 0))
+      (let frac (band a64 FL_F64_FRAC_MASK))
+      (let ue (sub exp 1023))
+      (let sig (bor FL_F64_IMP frac))
+      (if (or (eq sub_op 0) (eq sub_op 2))
+        (then
+          (if sign
+            (then
+              (if (or (gt ue 31) (and (eq ue 31) (ne frac 0))) (then (ret FL_SIGN32)))
+              (if (eq ue 31) (then (ret FL_SIGN32)))
+              (ret (band (sub 0 (shr_u sig (sub 52 ue))) FL_MASK32))))
+          (if (ge ue 31) (then (ret FL_I32_MAX)))
+          (ret (shr_u sig (sub 52 ue)))))
+      (if (or (eq sub_op 1) (eq sub_op 3))
+        (then
+          (if sign (then (ret 0)))
+          (if (ge ue 32) (then (ret FL_MASK32)))
+          (ret (shr_u sig (sub 52 ue)))))
+      (if (or (eq sub_op 4) (eq sub_op 6))
+        (then
+          (if sign
+            (then
+              (if (or (gt ue 63) (and (eq ue 63) (ne frac 0))) (then (ret FL_I64_MIN)))
+              (if (eq ue 63) (then (ret FL_I64_MIN)))
+              (let mag (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))
+              (ret (sub 0 mag))))
+          (if (ge ue 63) (then (ret FL_I64_MAX)))
+          (ret (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))))
+      (if sign (then (ret 0)))
+      (if (ge ue 64) (then (ret -1)))
+      (ret (select (ge ue 52) (shl sig (sub ue 52)) (shr_u sig (sub 52 ue))))))
+
+  (fn eval_trunc_sat
+    (params (val sub_op i64) (val a i64))
+    (eff)
+    (ret i64)
+    (body (ret (call fl_trunc_sat_inner sub_op a))))
+)
