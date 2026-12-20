@@ -46,7 +46,7 @@
           (if (or (lt nv 0) (lt p1 pos) (gt p1 end)) (then (ret -1)))
           (if (gt nv (sub end p1)) (then (ret -1)))
           (ret (add p1 nv))))
-      (if (eq op 65)
+      (if (or (eq op 2) (eq op 3) (eq op 4) (eq op 65))
         (then
           (if (not (call read_sleb32 src pos end tmp)) (then (ret -1)))
           (let np (load tmp 1))

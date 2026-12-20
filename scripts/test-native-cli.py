@@ -1538,6 +1538,26 @@ class NativeCliSuite:
             r_sc = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "mem_scan", "--args", "16384", "--json"], cwd=out_dir).stdout)
             assert r_sc["ok"] is True and r_sc["return"] == exp_scan, f"unexpected mem_scan: {r_sc} vs {exp_scan}"
 
+            # 2d. Cross-target native builds (`--target linux-x86_64|linux-arm64|macos-arm64|windows-x86_64`)
+            #     for both .wasm streaming AOT binaries and Terrane Plates, verifying exact executable headers.
+            target_checks = [
+                ("linux-x86_64", lambda b: b[:4] == b"\x7fELF" and b[18] == 62 and b[19] == 0),
+                ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18] == 183 and b[19] == 0),
+                ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+                ("windows-x86_64", lambda b: b[:2] == b"MZ"),
+            ]
+            for tgt_name, hdr_ok in target_checks:
+                w_out = out_dir / f"p2_{tgt_name}.bin"
+                run_cmd([self.terrane, "build", str(p2_wasm), "--target", tgt_name, "-o", str(w_out)], cwd=out_dir)
+                wb = w_out.read_bytes()
+                assert len(wb) > 4096 and hdr_ok(wb), f"bad wasm AOT header for --target {tgt_name}: {wb[:20]!r}"
+                g_out = out_dir / f"greeter_{tgt_name}.bin"
+                run_cmd([self.terrane, "build", "plates/greeter", "--target", tgt_name, "--no-cache", "-o", str(g_out)], cwd=self.repo_root)
+                gb = g_out.read_bytes()
+                assert len(gb) > 4096 and hdr_ok(gb), f"bad Plate header for --target {tgt_name}: {gb[:20]!r}"
+            bad_tgt = run_cmd([self.terrane, "build", str(p2_wasm), "--target", "bogus", "-o", str(out_dir / "bad.bin")], cwd=out_dir, expect_ok=False)
+            assert bad_tgt.returncode == 2 and b"invalid --target 'bogus'" in bad_tgt.stderr
+
             # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
             # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences
             # (so total queries = resets + 1), and emits `<verdict>\n` once per query on fd_write(1).

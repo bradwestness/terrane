@@ -84,9 +84,16 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"emit\x00a.trn\x00-o\x00a.wasm\x00--component" | "0.1.0" | 0 |
 | b"build\x00greeter\x00--component" | "0.1.0" | 0 |
 | b"build\x00greeter\x00--native" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--native\x00--target\x00linux-arm64" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00macos-arm64" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00windows-x86_64" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00x86_64-unknown-linux-gnu" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00bogus" | "0.1.0" | 2 |
 | b"emit\x00a.trn\x00-o\x00a\x00--native" | "0.1.0" | 0 |
+| b"emit\x00a.trn\x00-o\x00a\x00--target\x00linux-arm64" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--component" | "0.1.0" | 2 |
 | b"check\x00a.trn\x00--native" | "0.1.0" | 2 |
+| b"check\x00a.trn\x00--target\x00linux-arm64" | "0.1.0" | 2 |
 | b"plate\x00compose\x00app.wasm\x00--dep\x00clock=fake.wasm\x00-o\x00out.wasm" | "0.1.0" | 0 |
 | b"plate\x00compose\x00app.wasm" | "0.1.0" | 2 |
 | b"plate\x00pull\x00ghcr.io/org/math:0.1.0\x00--hash\x00blake3:abcd" | "0.1.0" | 0 |

@@ -20,26 +20,49 @@
           (do (call os::mkdir_p ".terrane/cache/artifacts"))))
       (ret unit)))
 
+  (fn resolve_native_target
+    (params (ref target_opt bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let n (len target_opt))
+      (if (eq n 0) (then (ret (call os::host_target_triple))))
+      (if (or (call cur::slices_eq target_opt 0 n "windows-x86_64" 0 14) (call cur::slices_eq target_opt 0 n "x86_64-pc-windows-msvc" 0 22))
+        (then (ret "x86_64-pc-windows-msvc")))
+      (if (or (call cur::slices_eq target_opt 0 n "macos-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-apple-darwin" 0 20))
+        (then (ret "aarch64-apple-darwin")))
+      (if (or (call cur::slices_eq target_opt 0 n "linux-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-unknown-linux-gnu" 0 25))
+        (then (ret "aarch64-unknown-linux-gnu")))
+      (ret "x86_64-unknown-linux-gnu")))
+
+  (fn emit_native_for_target
+    (params (ref src bytes) (ref triple bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len triple))
+      (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
+        (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
+      (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
+        (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64 src))))
+      (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
+        (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
+      (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 src))))
+
   (fn emit_native_for_host
     (params (ref src bytes))
     (eff alloc fs)
     (ret bytes)
     (body
-      (if (call os::host_is_windows)
-        (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
-      (if (host fs.exists "/System/Library/CoreServices/SystemVersion.plist")
-        (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64 src))))
-      (let self_exe (host fs.read_bytes "/proc/self/exe"))
-      (if (and (ge (len self_exe) 20) (eq (load_u8 self_exe 18) 183))
-        (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
-      (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 src))))
+      (let triple (call os::host_target_triple))
+      (ret (call emit_native_for_target src triple))))
 
-  (fn emit_native_bytes
-    (params (ref src bytes))
-    (eff alloc io fs)
+  (fn emit_native_bytes_for_target
+    (params (ref src bytes) (ref triple bytes))
+    (eff alloc io)
     (ret bytes)
     (body
-      (let res (call emit_native_for_host src))
+      (let res (call emit_native_for_target src triple))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (if (gt (len res) 1)
@@ -52,7 +75,8 @@
     (eff alloc io fs)
     (ret i64)
     (body
-      (let payload (call emit_native_bytes src))
+      (let triple (call os::host_target_triple))
+      (let payload (call emit_native_bytes_for_target src triple))
       (if (eq (len payload) 0) (then (ret -1)))
       (if (not (host fs.write_bytes out_path payload))
         (then (do (host io.write_err "error: failed writing output\n")) (ret -1)))
@@ -157,11 +181,11 @@
       (ret unit)))
 
   (fn compile_or_load_src
-    (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref err_prefix bytes))
+    (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes) (ref err_prefix bytes))
     (eff alloc io fs)
     (ret i64)
     (body
-      (let triple (select is_native (call os::host_target_triple) "wasm32"))
+      (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
       (let fmt_tag (select is_native "native" (select is_comp "component" "wasm")))
       (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) src))
       (if use_cache
@@ -186,7 +210,7 @@
           (ret 1)))
       (let_mut payload (alloc_bytes 0))
       (if is_native
-        (then (set payload (call emit_native_bytes src)))
+        (then (set payload (call emit_native_bytes_for_target src triple)))
         (elif is_comp (set payload (call emit_component_bytes src ast)))
         (else
           (set payload (call compiler/wasm_emit::emit_module src ast))
@@ -200,7 +224,7 @@
       (ret 0)))
 
   (fn run_emit
-    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool))
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -208,15 +232,15 @@
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix path ".wasm")
-        (then (ret (call build_wasm_aot_target path out_path false use_cache))))
+        (then (ret (call build_wasm_aot_target path out_path false use_cache target_opt))))
       (let mod_res (call cli/plate/parts::read_module_at_path path))
       (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0))
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
       (let src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
-      (ret (call compile_or_load_src src out_path is_native is_comp false use_cache "emit failed: static check error\n"))))
+      (ret (call compile_or_load_src src out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
 
   (fn run_build_plate
-    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool))
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -224,10 +248,10 @@
         (then (do (host io.write_err "error: build requires <plate> and -o <out>\n")) (ret 1)))
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix target ".wasm")
-        (then (ret (call build_wasm_aot_target target out_path json_out use_cache))))
+        (then (ret (call build_wasm_aot_target target out_path json_out use_cache target_opt))))
       (let linked_src (call pl::load_linked_plate_src target))
       (if (eq (len linked_src) 0) (then (ret 1)))
-      (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache "build failed: static check error\n"))))
+      (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n"))))
 
   (fn run_native_exec
     (params (ref target bytes) (ref argv_nul bytes))
@@ -397,11 +421,12 @@
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))
       (let use_cache (not (call tlv::has_tlv_tag res 5)))
-      (let is_nat_or_aot (or (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 6)))
+      (let target_opt (call tlv::find_tlv_bytes res 40))
+      (let is_nat_or_aot (or (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 6) (gt (len target_opt) 0)))
       (if (eq cmd 4)
-        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache))))
+        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache target_opt))))
       (if (eq cmd 5)
-        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache))))
+        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache target_opt))))
       (if (eq cmd 6)
         (then
           (if (call u::has_suffix file ".wasm")
