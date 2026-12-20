@@ -48,7 +48,8 @@
   (const IAT_RECV i64 40)
   (const IAT_SEND i64 41)
   (const IAT_CLOSESOCKET i64 42)
-  (const IAT_BCRYPT_GEN_RANDOM i64 44)
+  (const IAT_CONNECT i64 43)
+  (const IAT_BCRYPT_GEN_RANDOM i64 45)
 
   (fn push_zeros
     (params (mut b sb::StrBuf) (val n i64))
@@ -132,7 +133,7 @@
     (req (and (ge (len rvas) 48) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
-      ; ws2_32.dll imports (slots 33..42, 43=0)
+      ; ws2_32.dll imports (slots 33..43, 44=0)
       (do (call push_hint_name names rvas 33 idata_rva "WSAStartup"))
       (do (call push_hint_name names rvas 34 idata_rva "socket"))
       (do (call push_hint_name names rvas 35 idata_rva "setsockopt"))
@@ -143,10 +144,11 @@
       (do (call push_hint_name names rvas 40 idata_rva "recv"))
       (do (call push_hint_name names rvas 41 idata_rva "send"))
       (do (call push_hint_name names rvas 42 idata_rva "closesocket"))
-      (store rvas 43 0)
-      ; bcrypt.dll imports (slot 44, 45..47=0)
-      (do (call push_hint_name names rvas 44 idata_rva "BCryptGenRandom"))
-      (store rvas 45 0)))
+      (do (call push_hint_name names rvas 43 idata_rva "connect"))
+      (store rvas 44 0)
+      ; bcrypt.dll imports (slot 45, 46..47=0)
+      (do (call push_hint_name names rvas 45 idata_rva "BCryptGenRandom"))
+      (store rvas 46 0)))
 
   (fn build_idata
     (params (val idata_rva i64))
@@ -173,7 +175,7 @@
       ; 4 x IMAGE_IMPORT_DESCRIPTOR (3 DLLs + null = 80 bytes)
       (do (call push_import_desc id (add idata_rva ILT_OFFSET_IN_IDATA) k32_rva (add idata_rva IAT_OFFSET_IN_IDATA)))
       (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 264)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 264))))
-      (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 352)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 352))))
+      (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
       (do (call push_zeros id 20))
       ; ILT (48 x 8 = 384 bytes, offset 80..464)
       (let_mut i 0)

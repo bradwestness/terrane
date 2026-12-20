@@ -2,6 +2,9 @@
 
 Capability-confined virtualized TCP/UDP socket primitives (`connect`, `send`, `recv`, `close`, `request_reply`, `send_with_retry`, `race_connect`) backed by deterministic `SimNet` (`env.net.*`) with `host:port` sanitization, address allowlist confinement, virtual latency, and DST packet-drop fault injection.
 
+## Permissions
+- Only: `alloc, async, net`
+
 ## Behavior
 
 ### `connect(addr: bytes) -> int`

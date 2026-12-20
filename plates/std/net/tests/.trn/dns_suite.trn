@@ -1,0 +1,42 @@
+; Native unit tests for `std/net/dns`.
+(module std/net/tests/dns_suite
+  (use std/net/dns as dns)
+
+  (fn test_dns_query_and_compressed_a_response
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let q (call dns::build_a_query 4660 "API.Example.com"))
+      ; 12 hdr + (1+3 + 1+7 + 1+3 + 1) = 17 name + 4 qtype/qclass = 33 bytes
+      (if (ne (len q) 33) (then (ret false)))
+      (if (or (ne (load_u8 q 0) 18) (ne (load_u8 q 1) 52)) (then (ret false)))
+      (if (or (ne (load_u8 q 12) 3) (ne (load_u8 q 13) 97)) (then (ret false)))
+      ; Invalid hostnames rejected
+      (if (ne (len (call dns::build_a_query 1 "bad host")) 0) (then (ret false)))
+      (if (ne (len (call dns::build_a_query 1 ".leading")) 0) (then (ret false)))
+      ; Synthetic RFC 1035 response: txid=0x1234, QR=1 RCODE=0, QD=1, AN=2 (CNAME then A=93.184.216.34)
+      (let resp "\x12\x34\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03api\x07example\x03com\x00\x00\x01\x00\x01\xc0\x0c\x00\x05\x00\x01\x00\x00\x00\x3c\x00\x02\xc0\x10\xc0\x10\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x5d\xb8\xd8\x22")
+      (let ip (call dns::parse_a_response resp 4660))
+      ; 93.184.216.34 = 0x5db8d822 = 1572395042
+      (if (ne ip 1572395042) (then (ret false)))
+      ; Mismatched txid rejected
+      (if (ne (call dns::parse_a_response resp 4661) -1) (then (ret false)))
+      ; NXDOMAIN (RCODE=3) rejected
+      (let nx "\x12\x34\x81\x83\x00\x01\x00\x00\x00\x00\x00\x00\x03api\x07example\x03com\x00\x00\x01\x00\x01")
+      (if (ne (call dns::parse_a_response nx 4660) -1) (then (ret false)))
+      (ret true)))
+
+  (fn test_hosts_and_resolv_conf_parsing
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let hosts "# header\r\n127.0.0.1 localhost dev.local\r\n10.20.30.40  API.Internal # inline\n")
+      (if (ne (call dns::lookup_hosts_file hosts "DEV.LOCAL") 2130706433) (then (ret false)))
+      (if (ne (call dns::lookup_hosts_file hosts "api.internal") 169090600) (then (ret false)))
+      (if (ne (call dns::lookup_hosts_file hosts "inline") -1) (then (ret false)))
+      (let conf "# generated\nnameserver ::1\nnameserver 8.8.4.4 # google\nnameserver 1.1.1.1\n")
+      (if (ne (call dns::parse_resolv_conf conf) 134743044) (then (ret false)))
+      (ret true)))
+)

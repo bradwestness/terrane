@@ -2762,6 +2762,114 @@ class NativeCliSuite:
             t_js = json.loads(run_cmd([self.terrane, "test", str(crlf_dir), "--json"], cwd=self.repo_root).stdout)
             assert t_js["passed"] is True and t_js["results"][0].get("native_tests_skipped") == 1
 
+    def test_native_tcp_connect_and_udp_dns(self) -> None:
+        import threading
+
+        # 1. Start local loopback UDP RFC 1035 DNS responder returning 127.0.0.1 for any A query.
+        dns_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        dns_sock.bind(("127.0.0.1", 0))
+        dns_sock.settimeout(5.0)
+        dns_port = dns_sock.getsockname()[1]
+
+        def run_dns() -> None:
+            try:
+                data, addr = dns_sock.recvfrom(512)
+                if len(data) >= 12:
+                    txid = data[:2]
+                    qsec = data[12:]
+                    # Header: txid, flags=0x8180, QD=1, AN=1, NS=0, AR=0 + question + pointer(0xC00C) A IN TTL=60 127.0.0.1
+                    resp = (
+                        txid
+                        + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"
+                        + qsec
+                        + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x7f\x00\x00\x01"
+                    )
+                    dns_sock.sendto(resp, addr)
+            except OSError:
+                pass
+
+        # 2. Start local loopback TCP echo server.
+        tcp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tcp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        tcp_srv.bind(("127.0.0.1", 0))
+        tcp_srv.listen(4)
+        tcp_srv.settimeout(5.0)
+        tcp_port = tcp_srv.getsockname()[1]
+
+        def run_echo() -> None:
+            try:
+                conn, _ = tcp_srv.accept()
+                with conn:
+                    conn.settimeout(5.0)
+                    msg = conn.recv(1024)
+                    if msg:
+                        conn.sendall(b"ECHO:" + msg)
+            except OSError:
+                pass
+
+        t_dns = threading.Thread(target=run_dns, daemon=True)
+        t_tcp = threading.Thread(target=run_echo, daemon=True)
+        t_dns.start()
+        t_tcp.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="terrane_net_cli_") as td:
+                ws = Path(td)
+                proj = ws / "net_probe"
+                (proj / ".trn").mkdir(parents=True)
+                (proj / "_plate.trn.v.md").write_text(
+                    "# net_probe\n\n## Permissions\n- Only: `alloc, io, fs, net`\n\n## Limits\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (proj / "main.trn.v.md").write_text(
+                    "# net_probe/main\n\n## Permissions\n- Only: `alloc, io, fs, net`\n\n"
+                    "## Dependencies\n- `std` (allow: `alloc, io, fs, net`)\n\n"
+                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                    encoding="utf-8",
+                )
+                (proj / ".trn" / "main.trn").write_text(
+                    "(module net_probe/main\n"
+                    "  (use std/net/dns as dns)\n"
+                    "  (use std/net/tcp as tcp)\n"
+                    "  (fn main (params) (eff alloc io fs net) (ret i64) (body\n"
+                    "    (if (ne (call dns::resolve_ipv4 \"localhost\") 2130706433) (then (ret 1)))\n"
+                    f"    (let ip (call dns::resolve_ipv4_via \"echo.terrane.test\" 2130706433 {dns_port}))\n"
+                    "    (if (ne ip 2130706433) (then (ret 2)))\n"
+                    "    (if (ne (call tcp::connect_ip ip 0) -1) (then (ret 3)))\n"
+                    f"    (let fd (call tcp::connect_ip ip {tcp_port}))\n"
+                    "    (if (lt fd 0) (then (ret 4)))\n"
+                    "    (if (not (call tcp::write_all fd \"hello-tcp\")) (then (do (call tcp::close fd)) (ret 5)))\n"
+                    "    (let reply (call tcp::read fd 256))\n"
+                    "    (do (call tcp::close fd))\n"
+                    "    (do (host io.write_bytes reply))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                bin_path = ws / exe("net_probe_bin")
+                run_cmd(
+                    [self.terrane, "build", str(proj), "--native", "--no-cache", "-o", str(bin_path)],
+                    cwd=self.repo_root,
+                )
+                res = run_cmd([str(bin_path)], cwd=ws)
+                assert res.stdout == b"ECHO:hello-tcp", f"unexpected echo reply: {res.stdout!r}"
+
+                # Cross-compile verification across all 4 targets
+                for tgt, out_name in [
+                    ("linux-x86_64", "p_lin64"),
+                    ("linux-arm64", "p_arm64"),
+                    ("macos-arm64", "p_mac64"),
+                    ("windows-x86_64", "p_win64.exe"),
+                ]:
+                    run_cmd(
+                        [self.terrane, "build", str(proj), "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                        cwd=self.repo_root,
+                    )
+        finally:
+            dns_sock.close()
+            tcp_srv.close()
+            t_dns.join(timeout=2.0)
+            t_tcp.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2784,6 +2892,7 @@ class NativeCliSuite:
             self.test_std_text_and_durable_file_store,
             self.test_std_http_serve_keepalive_and_chunked,
             self.test_examples_todo_and_orders_native_servers,
+            self.test_native_tcp_connect_and_udp_dns,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
