@@ -267,6 +267,16 @@
       (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xad\x02\x00\x54\xff\x43\x00\xd1\xff\x03\x00\xb9\xe9\x03\x00\xaa\xe0\x03\x09\xaa\xe1\x03\x00\x91\x02\x00\x80\xd2\x03\x00\x80\xd2\x88\x20\x80\xd2\x01\x00\x00\xd4\x1f\x10\x00\xb1\x20\xff\xff\x54\x1f\x00\x00\xf1\xeb\x00\x00\x54\xe9\x03\x40\xb9"))
       (do (call cs::emit_raw_bytes ctx "\x2a\x19\x00\x12\x8a\x00\x00\x35\x20\x3d\x08\x53\xff\x43\x00\x91\xc0\x03\x5f\xd6\xff\x43\x00\x91\x00\x00\x80\x92\xc0\x03\x5f\xd6"))))
 
+  (fn a64l_emit_rt_fs_kill_pid
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 76)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 76 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xed\x00\x00\x54\xe1\x01\x80\xd2\x28\x10\x80\xd2\x01\x00\x00\xd4\x60\x00\xf8\xb7\x00\x00\x80\xd2\xc0\x03\x5f\xd6\x00\x00\x80\x92\xc0\x03\x5f\xd6"))))
+
   (fn a64l_emit_rt_clock_now
     (params (mut ctx cs::EmitState))
     (eff)
@@ -364,6 +374,7 @@
       (do (call a64l_emit_rt_fs_self_exe ctx))
       (do (call a64l_emit_rt_fs_spawn_args ctx))
       (do (call a64l_emit_rt_fs_wait_pid ctx))
+      (do (call a64l_emit_rt_fs_kill_pid ctx))
       (do (call a64l_emit_rt_clock_now ctx))
       (do (call a64l_emit_rt_clock_sleep_ms ctx))
       (do (call a64l_emit_rt_rng_next_i64 ctx))

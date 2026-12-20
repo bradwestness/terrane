@@ -27,6 +27,7 @@
       (if (call span_eq_lit src off ln "fs.self_exe") (then (ret 47)))
       (if (call span_eq_lit src off ln "fs.spawn_args") (then (ret 48)))
       (if (call span_eq_lit src off ln "fs.wait_pid") (then (ret 49)))
+      (if (call span_eq_lit src off ln "fs.kill_pid") (then (ret 76)))
       (if (call span_eq_lit src off ln "fs.rename") (then (ret 56)))
       (ret -1)))
 

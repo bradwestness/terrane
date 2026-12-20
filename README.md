@@ -74,9 +74,10 @@ Requires only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_W
 ./scripts/bootstrap-stage0.sh
 export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 
-# Run or build an executable Plate, or execute any Wasm 1.0, WASI Preview 1, or Component `.wasm` natively
+# Run, hot-reload, or build an executable Plate, or execute any Wasm 1.0, WASI Preview 1, or Component `.wasm` natively
 terrane run examples/greeter
 terrane run examples/greeter -- Alice
+terrane dev examples/weather -- serve --port 8080
 terrane build examples/greeter --native -o /tmp/greeter
 terrane build examples/greeter -o /tmp/greeter.wasm && terrane run /tmp/greeter.wasm -- Wasm
 terrane build examples/greeter --component -o /tmp/greeter.comp.wasm && terrane run /tmp/greeter.comp.wasm -- Component

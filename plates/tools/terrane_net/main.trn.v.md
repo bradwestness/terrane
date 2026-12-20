@@ -1,12 +1,12 @@
 # tools/terrane_net/main
 
-Entrypoint for `terrane-net` (`serve`, `plate push`, `plate pull`, and `upgrade`).
+Entrypoint for `terrane-net` (`serve`, `dev`, `plate push`, `plate pull`, and `upgrade`).
 
 ## Permissions
-- Only: `alloc, io, fs, net, http`
+- Only: `alloc, io, fs, clock, net, http`
 
 ## Dependencies
-- `std` (allow: `alloc, fs`)
+- `std` (allow: `alloc, fs, clock`)
 - `cli/argv` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
 - `cli/oci` (allow: `alloc, fs`)
@@ -24,7 +24,7 @@ Entrypoint for `terrane-net` (`serve`, `plate push`, `plate pull`, and `upgrade`
 
 ### `main() -> int`
 
-Executes `serve`, `plate push`, `plate pull`, and `upgrade` on bare metal with zero `smt` or
+Executes `serve`, `dev`, `plate push`, `plate pull`, and `upgrade` on bare metal with zero `smt` or
 `native/*` codegen.
 
 - Returns `result >= 0`

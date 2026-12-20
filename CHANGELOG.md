@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Eliminated split `stderr`/`stdout` output wherever `(host io.write_i64 ...)` was previously called inside error lines (`lint`, `build`/`emit` static-check diagnostics, `test FAILED`, and `bootstrap` seed drift), and included `code=<N> line=<L>` in single-file `terrane lint <file>` failures.
 
 ### Added
+- **File Watcher & Hot Reload (`terrane dev`) + Cross-Platform Process Termination (`fs.kill_pid`):**
+  - Added `eff fs` host op `(host fs.kill_pid pid)` (`st[76]`, tree-shaken to 0 bytes when unused) across `compiler/{ir_checker,wasm_emit}`, `native/common/{state/10_reach,pe64,x64_isa,a64_isa}`, and all four native AOT backends: Linux x86-64 `SYS_kill(62, SIGTERM)`, Linux ARM64 `SYS_kill(129, SIGTERM)`, macOS ARM64 BSD `SYS_kill(37, SIGTERM)`, and Windows x86-64 `TerminateProcess` (IAT slot 47).
+  - Added `terrane dev [target] [--interval <ms>] [--verify] [--no-cache] [--max-reloads <n>] [-- <args...>]` (`CMD_DEV = 26` in `cli/argv/router`, implemented in `tools/terrane_net/main/35_dev_watch.trn`):
+    - Order-independent 256-bit BLAKE3 workspace fingerprinting of `.trn` and `.trn.v.md` files inside `(arena_scope ...)` for constant memory across unbounded watch loops.
+    - Build-before-restart via sibling `terrane-build` (and optional `terrane-verify` when `--verify` is passed): keeps the previously running server alive if an edit fails to compile/verify, then atomically stops (`fs.kill_pid` + `fs.wait_pid`), stages (`fs.rename`), and restarts on the next clean build.
+  - Added deterministic cross-platform E2E suite `test_fs_kill_pid_and_terrane_dev_hot_reload` (#31 in `scripts/test-native-cli.py`) verifying `fs.kill_pid` + 4-target cross-compilation and live `terrane dev` HTTP server hot reloads (`v1 -> v2 -> broken edit keeps v2 alive -> v3 -> clean exit`).
 - **Stdlib Web/JSON Ergonomics & Reserved-Literal Binding Diagnostic (`std/text/str`, `std/http/server`, `std/json/parser`, `compiler/ir_checker`):**
   - Added Z3-verified `std/text/str::url_encode` (`278/278` proofs) for RFC 3986 query/path percent-encoding.
   - Added Z3-verified `std/http/server::with_body` (replacing a response envelope body while preserving `status`, `Content-Type`, and all custom headers verbatim for compression/transform middleware) and `std/http/server::query_param_decoded` (`534/534` proofs).
