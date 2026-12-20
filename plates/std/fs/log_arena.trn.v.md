@@ -141,7 +141,13 @@ Pads `a.used` up to the next 4096-byte (`O_DIRECT`) storage block boundary using
 
 ### `arena_flush_bytes(a: LogArena) -> bytes`
 
-Returns a byte slice containing the sealed 4 KB-aligned batch (`a.data[0..a.used]`), or empty bytes if unsealed or empty.
+Returns a tightly copied byte slice containing the sealed 4 KB-aligned batch (`a.data[0..a.used]`), or empty bytes if unsealed or empty. Safe to retain across `arena_reset(a)`.
+
+- Returns `len(result) % 4096 == 0`
+
+### `arena_as_view(a: LogArena) -> bytes`
+
+Returns a zero-copy `subslice_bytes` view directly over the sealed 4 KB-aligned DMA buffer (`a.data[0..a.used]`), or empty bytes if unsealed or empty. Ideal for direct `O_DIRECT` / `pwritev` / `io_uring` submission before calling `arena_reset(a)`.
 
 - Returns `len(result) % 4096 == 0`
 

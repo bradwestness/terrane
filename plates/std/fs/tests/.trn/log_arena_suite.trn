@@ -20,6 +20,8 @@
       (if (call la::arena_append a 1 1 "late") (then (ret false)))
       (let b0 (call la::arena_flush_bytes a))
       (if (ne (len b0) 4096) (then (ret false)))
+      (let v0 (call la::arena_as_view a))
+      (if (not (call cur::bytes_eq b0 v0)) (then (ret false)))
       ; Read back frame 0, frame 1, and padding frame cleanly
       (let f0 (call la::read_frame_at b0 0))
       (if (or (not (get f0 ok)) (not (get f0 is_data)) (ne (get f0 stream_id) 7) (ne (get f0 seq_no) 100))

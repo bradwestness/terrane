@@ -2,7 +2,9 @@
 (module native/common/x64_isa
   (use native/common/state as cs)
 
-  ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed 16B-aligned ptr (advances r14).
+  ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed ptr (advances r14).
+  ; Aligns (ptr + 16) to 4096 B whenever nbytes >= 4112 and (nbytes & 4095) == 16 so
+  ; 4 KB-multiple `alloc_bytes` payloads are automatically O_DIRECT / DMA page-aligned.
   (fn x64_emit_rt_alloc_zero
     (params (mut ctx cs::EmitState))
     (eff)
@@ -10,21 +12,8 @@
     (body
       (let st (get ctx st))
       (store st 15 (load st 0))
-      (do (call x64_emit3 ctx 72 133 192))
-      (do (call x64_emit4 ctx 121 2 49 192))
-      (do (call x64_emit4 ctx 72 131 192 15))
-      (do (call x64_emit4 ctx 72 131 224 240))
-      (do (call x64_emit3 ctx 73 137 195))
-      (do (call x64_emit3 ctx 76 137 240))
-      (do (call x64_emit3 ctx 77 1 222))
-      (do (call x64_emit3 ctx 73 137 194))
-      (do (call x64_emit3 ctx 77 133 219))
-      (do (call x64_emit2 ctx 116 17))
-      (do (call x64_emit3 ctx 73 199 2))
-      (do (call cs::emit_u32_le ctx 0))
-      (do (call x64_emit4 ctx 73 131 194 8))
-      (do (call x64_emit4 ctx 73 131 235 8))
-      (do (call x64_emit3 ctx 117 239 195))))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xc0\x79\x02\x31\xc0\x48\x83\xc0\x0f\x48\x83\xe0\xf0\x49\x89\xc3\x49\x81\xfb\x10\x10\x00\x00\x72\x22\x4d\x89\xda\x49\x81\xe2\xff\x0f\x00\x00\x49\x83\xfa\x10\x75\x12\x4d\x8d\xb6\x0f\x10\x00\x00\x49\x81\xe6\x00\xf0\xff\xff\x49\x83\xee\x10\x4c\x89\xf0"))
+      (do (call cs::emit_raw_bytes ctx "\x4d\x01\xde\x49\x89\xc2\x4d\x85\xdb\x74\x11\x49\xc7\x02\x00\x00\x00\x00\x49\x83\xc2\x08\x49\x83\xeb\x08\x75\xea\xc3"))))
 
   ; Emit memmove-safe __rt_copy_bytes(rdi=dst, rsi=doff, rdx=src, rcx=soff, r8=cnt) -> rax=0.
   (fn x64_emit_rt_copy_bytes
