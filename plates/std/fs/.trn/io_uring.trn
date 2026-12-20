@@ -1,0 +1,380 @@
+; Z3-verified Linux io_uring registered-buffer batched I/O with automatic std/fs/direct fallback.
+(module std/fs/io_uring
+  (use std/fs/direct as df)
+
+  (const OP_WRITE_FIXED i64 1)
+  (const OP_READ_FIXED i64 2)
+  (const OP_WRITE i64 3)
+  (const OP_READ i64 4)
+  (const OP_FDATASYNC i64 5)
+  (const OP_NOP i64 6)
+  (const FLAG_NONE i64 0)
+  (const FLAG_LINK i64 1)
+  (const DESC_WORDS i64 8)
+  (const MAX_RING_ENTRIES i64 256)
+
+  (struct IoRing
+    (field handle i64)
+    (field entries i64)
+    (field using_uring bool)
+    (field reg_count i64)
+    (field buf0 bytes)
+    (field buf1 bytes)
+    (inv (and (ge entries 1) (le entries MAX_RING_ENTRIES) (ge reg_count 0) (le reg_count 2))))
+
+  (struct IoBatch
+    (field ops buf)
+    (field cap i64)
+    (field count i64)
+    (inv (and (ge cap 1) (le cap MAX_RING_ENTRIES) (ge count 0) (le count cap) (eq (len ops) (mul cap DESC_WORDS)))))
+
+  (fn clamp_entries
+    (params (val entries i64))
+    (eff)
+    (ens (and (ge result 1) (le result MAX_RING_ENTRIES)))
+    (ret i64)
+    (body
+      (if (lt entries 1) (then (ret 1)))
+      (if (gt entries MAX_RING_ENTRIES) (then (ret MAX_RING_ENTRIES)))
+      (ret entries)))
+
+  (fn batch_new
+    (params (val max_ops i64))
+    (eff alloc)
+    (ret IoBatch)
+    (body
+      (let cap (call clamp_entries max_ops))
+      (let ops (alloc (mul cap DESC_WORDS)))
+      (ret (new IoBatch ops cap 0))))
+
+  (fn batch_reset
+    (params (mut b IoBatch))
+    (eff)
+    (ret unit)
+    (body
+      (set_field b count 0)
+      (ret unit)))
+
+  (fn batch_len
+    (params (ref b IoBatch))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_RING_ENTRIES)))
+    (ret i64)
+    (body
+      (ret (get b count))))
+
+  (fn batch_push_raw
+    (params (mut b IoBatch) (val op i64) (val fd i64) (val foff i64) (val boff i64) (val blen i64) (val bidx i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (let cnt (get b count))
+      (let cap (get b cap))
+      (if (ge cnt cap) (then (ret false)))
+      (let ops (get b ops))
+      (let base (mul cnt DESC_WORDS))
+      (store ops base op)
+      (store ops (add base 1) fd)
+      (store ops (add base 2) foff)
+      (store ops (add base 3) boff)
+      (store ops (add base 4) blen)
+      (store ops (add base 5) bidx)
+      (store ops (add base 6) (select link FLAG_LINK FLAG_NONE))
+      (store ops (add base 7) 0)
+      (set_field b count (add cnt 1))
+      (ret true)))
+
+  (fn batch_push_write_fixed
+    (params (mut b IoBatch) (val fd i64) (val file_off i64) (val buf_idx i64) (val buf_off i64) (val length i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt file_off 0) (lt buf_idx 0) (gt buf_idx 1) (lt buf_off 0) (lt length 0))
+        (then (ret false)))
+      (ret (call batch_push_raw b OP_WRITE_FIXED fd file_off buf_off length buf_idx link))))
+
+  (fn batch_push_read_fixed
+    (params (mut b IoBatch) (val fd i64) (val file_off i64) (val buf_idx i64) (val buf_off i64) (val length i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt file_off 0) (lt buf_idx 0) (gt buf_idx 1) (lt buf_off 0) (lt length 0))
+        (then (ret false)))
+      (ret (call batch_push_raw b OP_READ_FIXED fd file_off buf_off length buf_idx link))))
+
+  (fn batch_push_write
+    (params (mut b IoBatch) (val fd i64) (val file_off i64) (val buf_off i64) (val length i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt file_off 0) (lt buf_off 0) (lt length 0))
+        (then (ret false)))
+      (ret (call batch_push_raw b OP_WRITE fd file_off buf_off length 0 link))))
+
+  (fn batch_push_read
+    (params (mut b IoBatch) (val fd i64) (val file_off i64) (val buf_off i64) (val length i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt file_off 0) (lt buf_off 0) (lt length 0))
+        (then (ret false)))
+      (ret (call batch_push_raw b OP_READ fd file_off buf_off length 0 link))))
+
+  (fn batch_push_fdatasync
+    (params (mut b IoBatch) (val fd i64) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (ret (call batch_push_raw b OP_FDATASYNC fd 0 0 0 0 link))))
+
+  (fn batch_push_nop
+    (params (mut b IoBatch) (val link bool))
+    (eff)
+    (ret bool)
+    (body
+      (ret (call batch_push_raw b OP_NOP -1 0 0 0 0 link))))
+
+  (fn batch_result_at
+    (params (ref b IoBatch) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let cnt (get b count))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret -1)))
+      (ret (load (get b ops) (add (mul idx DESC_WORDS) 7)))))
+
+  (fn ring_open
+    (params (val entries i64))
+    (eff alloc fs)
+    (ret IoRing)
+    (body
+      (let cap (call clamp_entries entries))
+      (let h (host fs.uring_setup cap))
+      (let empty (alloc_bytes 0))
+      (if (gt h 0)
+        (then (ret (new IoRing h cap true 0 empty empty))))
+      (ret (new IoRing -1 cap false 0 empty empty))))
+
+  (fn ring_open_fallback
+    (params (val entries i64))
+    (eff alloc)
+    (ret IoRing)
+    (body
+      (let cap (call clamp_entries entries))
+      (let empty (alloc_bytes 0))
+      (ret (new IoRing -1 cap false 0 empty empty))))
+
+  (fn ring_is_kernel_uring
+    (params (ref r IoRing))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (get r using_uring) (gt (get r handle) 0)))))
+
+  (fn ring_register_bufs
+    (params (mut r IoRing) (ref b0 bytes) (ref b1 bytes))
+    (eff fs)
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (set_field r buf0 b0)
+      (set_field r buf1 b1)
+      (if (and (get r using_uring) (gt (get r handle) 0))
+        (then
+          (let n (host fs.uring_register_bufs (get r handle) b0 b1))
+          (let clamped (select (lt n 0) 0 (select (gt n 2) 2 n)))
+          (set_field r reg_count clamped)
+          (ret clamped)))
+      (if (eq (len b0) 0)
+        (then
+          (set_field r reg_count 0)
+          (ret 0)))
+      (let cnt (select (gt (len b1) 0) 2 1))
+      (set_field r reg_count cnt)
+      (ret cnt)))
+
+  (fn slice_checked
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt off 0) (lt ln 0) (gt off (len src)) (gt ln (sub (len src) off)))
+        (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes src off ln))))
+
+  (fn exec_read_into
+    (params (val fd i64) (val foff i64) (mut dst bytes) (val boff i64) (val blen i64))
+    (eff alloc fs)
+    (ret i64)
+    (body
+      (if (or (lt boff 0) (lt blen 0) (gt boff (len dst)) (gt blen (sub (len dst) boff)))
+        (then (ret -1)))
+      (if (eq blen 0) (then (ret 0)))
+      (let got (call df::pread fd foff blen))
+      (let n (len got))
+      (if (gt n blen) (then (ret -1)))
+      (if (gt n 0) (then (copy_bytes dst boff got 0 n)))
+      (ret n)))
+
+  (fn exec_write_from
+    (params (val fd i64) (val foff i64) (ref src bytes) (val boff i64) (val blen i64))
+    (eff alloc fs)
+    (ret i64)
+    (body
+      (if (or (lt boff 0) (lt blen 0) (gt boff (len src)) (gt blen (sub (len src) boff)))
+        (then (ret -1)))
+      (if (eq blen 0) (then (ret 0)))
+      (let view (subslice_bytes src boff blen))
+      (ret (call df::pwrite fd foff view))))
+
+  (fn submit_fallback_one
+    (params (mut r IoRing) (ref ops buf) (val base i64) (mut data_buf bytes))
+    (eff alloc fs)
+    (req (and (ge base 0) (le (add base DESC_WORDS) (len ops))))
+    (ret i64)
+    (body
+      (let op (load ops base))
+      (let fd (load ops (add base 1)))
+      (let foff (load ops (add base 2)))
+      (let boff (load ops (add base 3)))
+      (let blen (load ops (add base 4)))
+      (let bidx (load ops (add base 5)))
+      (if (eq op OP_WRITE_FIXED)
+        (then
+          (if (or (lt bidx 0) (ge bidx (get r reg_count))) (then (ret -1)))
+          (if (eq bidx 0) (then (ret (call exec_write_from fd foff (get r buf0) boff blen))))
+          (ret (call exec_write_from fd foff (get r buf1) boff blen))))
+      (if (eq op OP_READ_FIXED)
+        (then
+          (if (or (lt bidx 0) (ge bidx (get r reg_count))) (then (ret -1)))
+          (if (eq bidx 0)
+            (then
+              (let_mut dst0 (get r buf0))
+              (ret (call exec_read_into fd foff dst0 boff blen))))
+          (let_mut dst1 (get r buf1))
+          (ret (call exec_read_into fd foff dst1 boff blen))))
+      (if (eq op OP_WRITE)
+        (then (ret (call exec_write_from fd foff data_buf boff blen))))
+      (if (eq op OP_READ)
+        (then (ret (call exec_read_into fd foff data_buf boff blen))))
+      (if (eq op OP_FDATASYNC)
+        (then (ret (select (call df::fdatasync fd) 0 -1))))
+      (if (eq op OP_NOP)
+        (then (ret 0)))
+      (ret -1)))
+
+  (fn submit_fallback_batch
+    (params (mut r IoRing) (mut b IoBatch) (mut data_buf bytes))
+    (eff alloc fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cnt (get b count))
+      (let ops (get b ops))
+      (let_mut i 0)
+      (let_mut link_broken false)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let base (mul i DESC_WORDS))
+        (let fl (load ops (add base 6)))
+        (let is_linked (eq (band fl FLAG_LINK) FLAG_LINK))
+        (if link_broken
+          (then
+            (store ops (add base 7) -125)
+            (if (not is_linked) (then (set link_broken false)))
+            (set i (add i 1)))
+          (else
+            ; Coalesce two contiguous WRITE_FIXED ops to the same fd into a single pwritev2!
+            (let_mut did_coalesce false)
+            (if (and (lt (add i 1) cnt) (eq (load ops base) OP_WRITE_FIXED) (eq (load ops (add base 8)) OP_WRITE_FIXED))
+              (then
+                (let fd0 (load ops (add base 1)))
+                (let foff0 (load ops (add base 2)))
+                (let boff0 (load ops (add base 3)))
+                (let blen0 (load ops (add base 4)))
+                (let bidx0 (load ops (add base 5)))
+                (let fd1 (load ops (add base 9)))
+                (let foff1 (load ops (add base 10)))
+                (let boff1 (load ops (add base 11)))
+                (let blen1 (load ops (add base 12)))
+                (let bidx1 (load ops (add base 13)))
+                (let fl1 (load ops (add base 14)))
+                (if (and (eq fd0 fd1) (ge foff0 0) (ge blen0 0) (ge blen1 0) (le blen0 1073741824) (le foff0 4611686018427387903) (eq foff1 (add foff0 blen0)) (ge bidx0 0) (lt bidx0 (get r reg_count)) (ge bidx1 0) (lt bidx1 (get r reg_count)))
+                  (then
+                    (let s0 (select (eq bidx0 0) (call slice_checked (get r buf0) boff0 blen0) (call slice_checked (get r buf1) boff0 blen0)))
+                    (let s1 (select (eq bidx1 0) (call slice_checked (get r buf0) boff1 blen1) (call slice_checked (get r buf1) boff1 blen1)))
+                    (if (and (eq (len s0) blen0) (eq (len s1) blen1))
+                      (then
+                        (let wtot (call df::pwritev2 fd0 foff0 s0 s1))
+                        (if (eq wtot (add blen0 blen1))
+                          (then
+                            (store ops (add base 7) blen0)
+                            (store ops (add base 15) blen1))
+                          (else
+                            (store ops (add base 7) -1)
+                            (store ops (add base 15) -1)
+                            (if (eq (band fl1 FLAG_LINK) FLAG_LINK) (then (set link_broken true)))))
+                        (set did_coalesce true)
+                        (set i (add i 2))))))))
+            (if (not did_coalesce)
+              (then
+                (let res (call submit_fallback_one r ops base data_buf))
+                (store ops (add base 7) res)
+                (if (and (lt res 0) is_linked) (then (set link_broken true)))
+                (set i (add i 1)))))))
+      (ret cnt)))
+
+  (fn ring_submit_batch
+    (params (mut r IoRing) (mut b IoBatch) (mut data_buf bytes))
+    (eff alloc fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let cnt (get b count))
+      (if (eq cnt 0) (then (ret 0)))
+      (if (and (get r using_uring) (gt (get r handle) 0))
+        (then
+          (let ops (get b ops))
+          (if (eq cnt (get b cap))
+            (then
+              (let c0 (host fs.uring_submit_batch (get r handle) ops data_buf))
+              (if (lt c0 0) (then (ret -1)))
+              (ret c0)))
+          (let nwords (mul cnt DESC_WORDS))
+          (let sub_ops (alloc nwords))
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k nwords)))
+            (decreases (sub nwords k))
+            (lt k nwords)
+            (store sub_ops k (load ops k))
+            (set k (add k 1)))
+          (let c1 (host fs.uring_submit_batch (get r handle) sub_ops data_buf))
+          (if (lt c1 0) (then (ret -1)))
+          (let_mut ri 0)
+          (while
+            (inv (and (ge ri 0) (le ri cnt)))
+            (decreases (sub cnt ri))
+            (lt ri cnt)
+            (let idx (add (mul ri DESC_WORDS) 7))
+            (store ops idx (load sub_ops idx))
+            (set ri (add ri 1)))
+          (ret c1)))
+      (ret (call submit_fallback_batch r b data_buf))))
+
+  (fn ring_close
+    (params (mut r IoRing))
+    (eff fs)
+    (ret bool)
+    (body
+      (let ok (select (and (get r using_uring) (gt (get r handle) 0))
+        (host fs.uring_close (get r handle))
+        true))
+      (set_field r handle -1)
+      (set_field r using_uring false)
+      (set_field r reg_count 0)
+      (ret ok)))
+)
