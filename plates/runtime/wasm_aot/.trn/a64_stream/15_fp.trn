@@ -1,0 +1,178 @@
+; Streaming Wasm-to-AArch64 hardware IEEE-754 f32/f64 lowering (zero software float calls).
+(module runtime/wasm_aot/a64_stream
+  (use native/common/grow_code as gc)
+
+  (const AF64_M1 i64 -4616189618054758400)
+  (const AF64_MI32M1 i64 -4476578029604175872)
+  (const AF64_2P31 i64 4746794007248502784)
+  (const AF64_2P32 i64 4751297606875873280)
+  (const AF64_M2P63 i64 -4332462841530417152)
+  (const AF64_2P63 i64 4890909195324358656)
+  (const AF64_2P64 i64 4895412794951729152)
+
+  ; Exact Wasm trapping f32/f64 -> i32/i64 truncation (kind: 0=i32_s, 1=i32_u, 2=i64_s, 3=i64_u; traps with code 4).
+  (fn a_fp_trunc_trap
+    (params (mut g gc::GrowCode) (val kind i64) (val is32 bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if is32
+        (then
+          ; fmov s0, w0; fcvt d0, s0
+          (do (call a_insn g 0x1e270000))
+          (do (call a_insn g 0x1e22c000)))
+        (else
+          ; fmov d0, x0
+          (do (call a_insn g 0x9e670000))))
+      (let lo_b (select (eq kind 0) AF64_MI32M1 (select (eq kind 2) AF64_M2P63 AF64_M1)))
+      (let hi_b (select (eq kind 0) AF64_2P31 (select (eq kind 1) AF64_2P32 (select (eq kind 2) AF64_2P63 AF64_2P64))))
+      ; kind==2 (i64_s): d0 >= -2^63 -> b.ge (10); others: d0 > lo -> b.gt (12); NaN fails both!
+      (let lo_cond (select (eq kind 2) 10 12))
+      (do (call a_mov_i64 g 2 lo_b))
+      (do (call a_insn g 0x9e670042))
+      (do (call a_insn g 0x1e622000))
+      (let boff_lo (get g clen))
+      (do (call a_insn g (call a64_enc_bcond 0 lo_cond)))
+      (do (call a_emit_trap g 4))
+      (do (call a_patch_bcond_here g boff_lo lo_cond))
+      ; Upper bound: d0 < hi -> b.mi (4); NaN has N=0 so fails b.mi!
+      (do (call a_mov_i64 g 2 hi_b))
+      (do (call a_insn g 0x9e670042))
+      (do (call a_insn g 0x1e622000))
+      (let boff_hi (get g clen))
+      (do (call a_insn g (call a64_enc_bcond 0 4)))
+      (do (call a_emit_trap g 4))
+      (do (call a_patch_bcond_here g boff_hi 4))
+      ; Valid in-range hardware conversion: fcvtzs/fcvtzu {w0,x0}, d0
+      (if (eq kind 0) (then (do (call a_insn g 0x1e780000)))
+        (elif (eq kind 1) (do (call a_insn g 0x1e790000)))
+        (elif (eq kind 2) (do (call a_insn g 0x9e780000)))
+        (else (do (call a_insn g 0x9e790000))))
+      (ret unit)))
+
+  ; Emit inline AArch64 unary FP op (139..145 f32, 153..159 f64).
+  (fn a_emit_fp_unary
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 139) (le op 159) (ge (len vst) AVS_LEN)))
+    (ret unit)
+    (body
+      (do (call a_vs_spill_acc_below g vst 1))
+      (do (call a_vs_pop_reg g vst 0))
+      (let is32 (le op 145))
+      (let idx (select is32 (sub op 139) (sub op 153)))
+      (do (call a_insn g (select is32 0x1e270000 0x9e670000)))
+      (let base (select is32 0x1e200000 0x1e600000))
+      (switch idx
+        (case 0 (do (call a_insn g (bor base 0x0c000))))
+        (case 1 (do (call a_insn g (bor base 0x14000))))
+        (case 2 (do (call a_insn g (bor base 0x4c000))))
+        (case 3 (do (call a_insn g (bor base 0x54000))))
+        (case 4 (do (call a_insn g (bor base 0x5c000))))
+        (case 5 (do (call a_insn g (bor base 0x44000))))
+        (default (do (call a_insn g (bor base 0x1c000)))))
+      (do (call a_insn g (select is32 0x1e260000 0x9e660000)))
+      (do (call a_vs_push_acc g vst))
+      (ret unit)))
+
+  ; Emit inline AArch64 binary FP op (91..102 cmp, 146..152 f32, 160..166 f64).
+  (fn a_emit_fp_binary
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 91) (le op 166) (ge (len vst) AVS_LEN)))
+    (ret unit)
+    (body
+      (do (call a_vs_spill_acc_below g vst 2))
+      (do (call a_vs_pop_reg g vst 1))
+      (do (call a_vs_pop_reg g vst 0))
+      (if (eq op 152)
+        (then
+          ; f32.copysign: and w0, w0, #0x7fffffff; and w1, w1, #0x80000000; orr w0, w0, w1
+          (do (call a_insn g 0x12007800))
+          (do (call a_insn g 0x12010021))
+          (do (call a_insn g 0x2a010000))
+          (do (call a_vs_push_acc g vst))
+          (ret unit)))
+      (if (eq op 166)
+        (then
+          ; f64.copysign: and x0, x0, #0x7fffffffffffffff; and x1, x1, #0x8000000000000000; orr x0, x0, x1
+          (do (call a_insn g 0x9240f800))
+          (do (call a_insn g 0x92410021))
+          (do (call a_insn g 0xaa010000))
+          (do (call a_vs_push_acc g vst))
+          (ret unit)))
+      (let is32 (or (and (ge op 91) (le op 96)) (and (ge op 146) (le op 151))))
+      (do (call a_insn g (select is32 0x1e270000 0x9e670000)))
+      (do (call a_insn g (select is32 0x1e270021 0x9e670021)))
+      (if (le op 102)
+        (then
+          (do (call a_insn g (select is32 0x1e212000 0x1e612000)))
+          (let cop (select is32 (sub op 91) (sub op 97)))
+          ; eq=0, ne=1, lt=mi(4), gt=gt(12), le=ls(9), ge=ge(10) — exact Wasm NaN semantics!
+          (let cond (select (eq cop 0) 0 (select (eq cop 1) 1 (select (eq cop 2) 4 (select (eq cop 3) 12 (select (eq cop 4) 9 10))))))
+          (do (call a_insn g (call a64_enc_cset 0 cond))))
+        (else
+          (let aop (select is32 (sub op 146) (sub op 160)))
+          (let base (select is32 0x1e210800 0x1e610800))
+          (switch aop
+            (case 0 (do (call a_insn g (bor base 0x2000))))
+            (case 1 (do (call a_insn g (bor base 0x3000))))
+            (case 2 (do (call a_insn g base)))
+            (case 3 (do (call a_insn g (bor base 0x1000))))
+            (case 4 (do (call a_insn g (bor base 0x5000))))
+            (default (do (call a_insn g (bor base 0x4000)))))
+          (do (call a_insn g (select is32 0x1e260000 0x9e660000)))))
+      (do (call a_vs_push_acc g vst))
+      (ret unit)))
+
+  ; Emit inline AArch64 FP conversion (168..171, 174..191) or saturating trunc (300..307).
+  (fn a_emit_fp_conv
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 168) (le op 307) (ge (len vst) AVS_LEN)))
+    (ret unit)
+    (body
+      (do (call a_vs_spill_acc_below g vst 1))
+      (do (call a_vs_pop_reg g vst 0))
+      (if (or (and (ge op 168) (le op 171)) (and (ge op 174) (le op 177)))
+        (then
+          (let is32 (or (eq op 168) (eq op 169) (eq op 174) (eq op 175)))
+          (let kind (select (or (eq op 168) (eq op 170)) 0 (select (or (eq op 169) (eq op 171)) 1 (select (or (eq op 174) (eq op 176)) 2 3))))
+          (do (call a_fp_trunc_trap g kind is32))
+          (do (call a_vs_push_acc g vst))
+          (ret unit)))
+      (if (and (ge op 300) (le op 307))
+        (then
+          ; ARM64 fcvtzs/fcvtzu natively implement Wasm saturating trunc (NaN->0, clamp min/max)!
+          (let is32 (or (eq op 300) (eq op 301) (eq op 304) (eq op 305)))
+          (do (call a_insn g (select is32 0x1e270000 0x9e670000)))
+          (switch op
+            (case 300 (do (call a_insn g 0x1e380000)))
+            (case 301 (do (call a_insn g 0x1e390000)))
+            (case 302 (do (call a_insn g 0x1e780000)))
+            (case 303 (do (call a_insn g 0x1e790000)))
+            (case 304 (do (call a_insn g 0x9e380000)))
+            (case 305 (do (call a_insn g 0x9e390000)))
+            (case 306 (do (call a_insn g 0x9e780000)))
+            (default (do (call a_insn g 0x9e790000))))
+          (do (call a_vs_push_acc g vst))
+          (ret unit)))
+      (switch op
+        (case 178 (do (call a_insn g 0x1e220000)) (do (call a_insn g 0x1e260000)))
+        (case 179 (do (call a_insn g 0x1e230000)) (do (call a_insn g 0x1e260000)))
+        (case 180 (do (call a_insn g 0x9e220000)) (do (call a_insn g 0x1e260000)))
+        (case 181 (do (call a_insn g 0x9e230000)) (do (call a_insn g 0x1e260000)))
+        (case 182 (do (call a_insn g 0x9e670000)) (do (call a_insn g 0x1e624000)) (do (call a_insn g 0x1e260000)))
+        (case 183 (do (call a_insn g 0x1e620000)) (do (call a_insn g 0x9e660000)))
+        (case 184 (do (call a_insn g 0x1e630000)) (do (call a_insn g 0x9e660000)))
+        (case 185 (do (call a_insn g 0x9e620000)) (do (call a_insn g 0x9e660000)))
+        (case 186 (do (call a_insn g 0x9e630000)) (do (call a_insn g 0x9e660000)))
+        (case 187 (do (call a_insn g 0x1e270000)) (do (call a_insn g 0x1e22c000)) (do (call a_insn g 0x9e660000)))
+        (case 188 (do (call a_insn g 0x2a0003e0)))
+        (case 189 (do (call a_insn g 0xd503201f)))
+        (case 190 (do (call a_insn g 0x2a0003e0)))
+        (case 191 (do (call a_insn g 0xd503201f)))
+        (default (do (call a_insn g 0xd2800000))))
+      (do (call a_vs_push_acc g vst))
+      (ret unit)))
+)

@@ -5,8 +5,10 @@ Windows PE64 via `native/common/grow_code`. Compiles every defined Wasm function
 bytecode into growable native x86-64 machine code with pinned linear-memory registers
 (`rbx = rt`, `r12 = mem_base`, `r13 = mem_len`), inline bounds-checked native loads/stores,
 compile-time virtual operand stack (`VStack`), register-pinned hot locals (`r8..r11` in leaf
-functions), direct `jmp`/`jcc`/`br_table` structured control flow, parametric x86-64
-REX/ModRM/SIB encoders, and zero heap allocations per call.
+functions including floating-point loops), baseline SSE2 hardware IEEE-754 `f32`/`f64` lowering
+for all 70 WebAssembly 1.0 + saturating truncation opcodes (zero software float calls), direct
+`jmp`/`jcc`/`br_table` structured control flow, parametric x86-64 REX/ModRM/SIB encoders, and
+zero heap allocations per call.
 
 ## Permissions
 - Only: `alloc`
