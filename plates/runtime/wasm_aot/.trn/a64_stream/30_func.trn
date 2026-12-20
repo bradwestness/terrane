@@ -33,7 +33,7 @@
       (let tgt_sp (load cf (add b 3)))
       (if (eq ti 0)
         (then
-          (if (gt ar 0) (then (do (call a_insn g 4181722080))) (else (do (call a_insn g 3531603968))))
+          (if (gt ar 0) (then (do (call a_insn g (call a64_enc_ldst_uoff 1 0 31 0)))) (else (do (call a_insn g 0xd2800000))))
           (do (call a_epilogue g))
           (ret true)))
       (let c_vs (select (lt cur_vs 0) 0 (select (gt cur_vs 65536) 65536 cur_vs)))
@@ -43,7 +43,7 @@
         (then
           (if (gt drop_n 1)
             (then
-              (do (call a_insn g 4181722080))
+              (do (call a_insn g (call a64_enc_ldst_uoff 1 0 31 0)))
               (do (call a_add_sp g (mul drop_n 16)))
               (do (call a_push_x0 g)))))
         (else
@@ -82,11 +82,10 @@
         (let lbl (load tmp 0))
         (let tp2 (load tmp 1))
         (if (or (lt tp2 tp) (gt tp2 be)) (then (ret -1)))
-        ; mov w10, ti2; cmp w11, w10 (0x6b0a017f = 1795817855); cset x10, ne; cbz w10, +8; b skip
         (do (call a_mov_i64 g 10 ti2))
-        (do (call a_insn g 1795817855))
-        (do (call a_insn g 2594113514))
-        (do (call a_insn g 872415306))
+        (do (call a_insn g (call a64_enc_dp2 0 A64_OP_SUBS 10 11 31)))
+        (do (call a_insn g (call a64_enc_cset 10 1)))
+        (do (call a_insn g (call a64_enc_cbz 0 0 2 10)))
         (let jskip (call a_b_placeholder g))
         (if (not (call a_emit_br g lbl cdepth cur_v cf po pn pcnt)) (then (ret -1)))
         (do (call a_patch_b_here g jskip))
@@ -109,8 +108,8 @@
       (let raw_sz (mul (add tot_loc 1) 8))
       (let frame_sz (mul (div (add raw_sz 15) 16) 16))
       ; stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame_sz
-      (do (call a_insn g 2847898621))
-      (do (call a_insn g 2432697341))
+      (do (call a_insn g 0xa9bf7bfd))
+      (do (call a_insn g 0x910003fd))
       (do (call a_sub_sp g frame_sz))
       ; Store rt (x0 -> slot 0) and params p0..p{np-1} -> slots 1..np
       (do (call a_store_slot g 0 0))
@@ -124,13 +123,12 @@
           (let_mut si 7)
           (while (inv (and (ge si 7) (le si np))) (decreases (sub np si)) (lt si np)
             (let off_w (add 2 (mul (sub (sub np 1) si) 2)))
-            ; ldr x0, [x29, #off_w*8] (0xf94003a0 | (off_w << 10))
-            (do (call a_insn g (bor 4181722016 (shl off_w 10))))
+            (do (call a_insn g (call a64_enc_ldst_uoff 1 off_w 29 0)))
             (do (call a_store_slot g 0 (add si 1)))
             (set si (add si 1)))))
       (if (gt nloc 0)
         (then
-          (do (call a_insn g 3531603968))
+          (do (call a_insn g 0xd2800000))
           (if (le nloc 16)
             (then
               (let_mut li 0)
@@ -140,14 +138,13 @@
             (else
               (let low_disp (mul (add tot_loc 1) 8))
               (do (call a_mov_i64 g 9 low_disp))
-              ; sub x9, x29, x9 (3406365609)
-              (do (call a_insn g 3406365609))
+              (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUB 9 29 9)))
               (do (call a_mov_i64 g 10 nloc))
               (let ltop (get g clen))
-              ; str xzr, [x9], #8 (0xf800853f = 4160783679); subs x10, x10, #1 (0xf100054a = 4043310410); cbnz x10, -8 (0xb5ffffca = 3053453258)
-              (do (call a_insn g 4160783679))
-              (do (call a_insn g 4043310410))
-              (do (call a_insn g 3036676170))
+              ; str xzr, [x9], #8; subs x10, x10, #1; cbnz x10, +2
+              (do (call a_insn g 0xf800853f))
+              (do (call a_insn g 0xf100054a))
+              (do (call a_insn g (call a64_enc_cbz 1 1 2 10)))
               (let jdone (call a_b_placeholder g))
               (let jback (call a_b_placeholder g))
               (do (call gc::gc_patch_a64_branch g jback ltop false))
@@ -253,7 +250,7 @@
             (if (and (ne bt -64) (lt bt 0)) (then (set ar 1))
               (elif (and (ge bt 0) (lt bt (len (get m type_res_cnt)))) (set ar (select (gt (load (get m type_res_cnt) bt) 0) 1 0))))
             (let_mut jelse -1)
-            (if (eq op 4) (then (do (call a_pop_reg g 0)) (do (call a_vs_adj vs -1)) (do (call a_insn g 889192512)) (set jelse (call a_b_placeholder g))))
+            (if (eq op 4) (then (do (call a_pop_reg g 0)) (do (call a_vs_adj vs -1)) (do (call a_insn g (call a64_enc_cbz 0 1 2 0))) (set jelse (call a_b_placeholder g))))
             (set cdepth (add cdepth 1))
             (let cb (mul cdepth 8))
             (store cf cb op)
@@ -282,7 +279,7 @@
           (elif (eq op 11)
             (if (gt cdepth 0)
               (then (do (call a_close_cf_block g cdepth cf po pn vs)) (set cdepth (sub cdepth 1)))
-              (else (if (gt nr 0) (then (do (call a_pop_reg g 0))) (else (do (call a_insn g 3531603968)))) (do (call a_epilogue g))))
+              (else (if (gt nr 0) (then (do (call a_pop_reg g 0))) (else (do (call a_insn g 0xd2800000)))) (do (call a_epilogue g))))
             (set pc next_pc))
           (elif (or (eq op 12) (eq op 13))
             (if (not (call wd::read_uleb32 wasm next_pc be tmp)) (then (ret false)))
@@ -293,8 +290,8 @@
               (then
                 (do (call a_pop_reg g 0))
                 (do (call a_vs_adj vs -1))
-                ; cbnz w0, +8; b skip
-                (do (call a_insn g 889192512))
+                ; cbnz w0, +2; b skip
+                (do (call a_insn g (call a64_enc_cbz 0 1 2 0)))
                 (let jskip (call a_b_placeholder g))
                 (if (not (call a_emit_br g bd cdepth (load vs 0) cf po pn pcnt)) (then (ret false)))
                 (do (call a_patch_b_here g jskip)))

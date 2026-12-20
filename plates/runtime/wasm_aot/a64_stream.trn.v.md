@@ -4,7 +4,7 @@ Direct streaming WebAssembly-to-AArch64 machine-code compiler targeting both Lin
 and Apple Silicon ARM64 Mach-O via `native/common/grow_code`. Compiles every defined Wasm
 function directly from bytecode into growable native AArch64 machine code with direct ±128 MiB
 `b`/`bl`/`cbz` structured control flow, stack-frame locals, native 16-byte-aligned operand stack,
-and zero heap allocations per call.
+parametric AArch64 ISA bit-encoders, and zero heap allocations per call.
 
 ## Permissions
 - Only: `alloc`
@@ -21,6 +21,84 @@ and zero heap allocations per call.
 - Overflow: checked
 
 ## Behavior
+
+### `a64_enc_mul(sf: int, o0: int, rm: int, ra: int, rn: int, rd: int) -> int`
+
+Encodes an AArch64 3-source multiply-add/sub instruction (`MADD`/`MSUB`/`MUL`).
+
+| sf | o0 | rm | ra | rn | rd | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 1 | 31 | 0 | 0 | 0x1b017c00 |
+| 1 | 0 | 1 | 31 | 0 | 0 | 0x9b017c00 |
+| 0 | 1 | 1 | 0 | 2 | 0 | 0x1b018040 |
+| 1 | 1 | 1 | 0 | 2 | 0 | 0x9b018040 |
+
+### `a64_enc_dp2(sf: int, opc_base: int, rm: int, rn: int, rd: int) -> int`
+
+Encodes an AArch64 2-source data-processing register instruction (`ADD`, `SUB`, `AND`, `ORR`,
+`EOR`, `SUBS`, `UDIV`, `SDIV`, `LSLV`, `LSRV`, `ASRV`, `RORV`).
+
+| sf | opc_base | rm | rn | rd | returns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0x0b000000 | 1 | 0 | 0 | 0x8b010000 |
+| 0 | 0x4b000000 | 1 | 0 | 0 | 0x4b010000 |
+| 1 | 0x1ac00c00 | 1 | 0 | 2 | 0x9ac10c02 |
+| 0 | 0x6b000000 | 10 | 11 | 31 | 0x6b0a017f |
+| 0 | 0x2a000000 | 1 | 31 | 1 | 0x2a0103e1 |
+| 1 | 0x4b000000 | 1 | 31 | 1 | 0xcb0103e1 |
+
+### `a64_enc_cset(rd: int, cond: int) -> int`
+
+Encodes `CSET xRd, cond` (`CSINC xRd, xzr, xzr, invert(cond)`).
+
+| rd | cond | returns |
+| --- | --- | --- |
+| 0 | 0 | 0x9a9f17e0 |
+| 0 | 1 | 0x9a9f07e0 |
+| 0 | 11 | 0x9a9fa7e0 |
+| 0 | 3 | 0x9a9f27e0 |
+| 0 | 12 | 0x9a9fd7e0 |
+| 0 | 8 | 0x9a9f97e0 |
+| 10 | 1 | 0x9a9f07ea |
+
+### `a64_enc_cbz(sf: int, is_nz: int, imm_insns: int, rt: int) -> int`
+
+Encodes `CBZ` (`is_nz = 0`) or `CBNZ` (`is_nz = 1`) with signed instruction offset `imm_insns`.
+
+| sf | is_nz | imm_insns | rt | returns |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 2 | 1 | 0x34000041 |
+| 0 | 1 | 2 | 0 | 0x35000040 |
+| 1 | 0 | 5 | 9 | 0xb40000a9 |
+| 1 | 1 | 2 | 10 | 0xb500004a |
+
+### `a64_enc_ldst_uoff(is_load: int, imm_words: int, rn: int, rt: int) -> int`
+
+Encodes 64-bit unsigned-offset `LDR` (`is_load = 1`) or `STR` (`is_load = 0`) `Xt, [Xn, #imm_words*8]`.
+
+| is_load | imm_words | rn | rt | returns |
+| --- | --- | --- | --- | --- |
+| 1 | 0 | 31 | 0 | 0xf94003e0 |
+| 0 | 1 | 31 | 9 | 0xf90007e9 |
+| 1 | 12 | 9 | 9 | 0xf9403129 |
+| 0 | 12 | 9 | 10 | 0xf900312a |
+
+### `a64_enc_ldur_unscaled(is_load: int, simm9: int, rn: int, rt: int) -> int`
+
+Encodes 64-bit unscaled `LDUR` (`is_load = 1`) or `STUR` (`is_load = 0`) `Xt, [Xn, #simm9]`.
+
+| is_load | simm9 | rn | rt | returns |
+| --- | --- | --- | --- | --- |
+| 1 | -8 | 29 | 9 | 0xf85f83a9 |
+| 0 | -8 | 29 | 0 | 0xf81f83a0 |
+
+### `a64_enc_csel(sf: int, rm: int, cond: int, rn: int, rd: int) -> int`
+
+Encodes `CSEL Rd, Rn, Rm, cond`.
+
+| sf | rm | cond | rn | rd | returns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 1 | 0 | 0 | 0x9a811000 |
 
 ### `compile_wasm_a64(ctx: native/common/state::EmitState, harness_src: bytes, wasm: bytes) -> bytes`
 
