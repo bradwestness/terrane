@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`terrane verify` Pre-SMT/Proof Diagnostics, `## Expect Failure` Stage/Contains Enforcement, & `terrane prove --fn <name>` (`plates/tools/terrane_verify`):**
+  - Surfaced exact failure causes across every `terrane verify` stage (complexity ceilings `E0401`–`E0405` with `actual > limit` and line number, local module read/syntax errors, `cli/plate/linker` dependency errors at stage `dependencies`, pre/post-overlay `ir_checker` `E0002`–`E0405` codes & lines, capability ceiling violations, spec/route overlay failures at stage `export`, Wasm size overflows, and first failing SMT obligation `<fn> (<kind>, line <L>:<C>)`) in both stderr and `--json` `diagnostics[0].message`.
+  - Wired `--fn <name>` filtering (`TAG_FN = 12`) and first-failing obligation reporting (`first_failure` in `--json`) into `terrane prove` (`00_entry.trn`, `22_smt_batch.trn`), removed the double-negation on `## Expect Failure` test specs in `24_parallel.trn` so all negative test suites genuinely enforce both `Stage:` and `Contains:`, and fixed stdout/stderr stream mixing on `verify`, `prove`, `check`, and `parse` error lines (covered by `test_verify_diagnostics_and_prove_fn` in `scripts/test-native-cli.py`, 14 suites total).
 - **Pure-Terrane Core Wasm 1.0 + WASI Preview 1 Runtime (`plates/runtime/wasm`) & `terrane run <file.wasm>` (`plates/tools/terrane_build`):**
   - Added the Z3-verified `plates/runtime/wasm` Plate (`5/5` specs, `1,826/1,826` proofs, `46 KB` Wasm) with zero external Wasm runtime dependencies:
     - `runtime/wasm/ops` (`63/63` `bv` proofs, 67 scenarios) — full Wasm 1.0 `i32`/`i64` arithmetic, bitwise, shift, rotate, `clz`/`ctz`/`popcnt`, unsigned 64-bit `div`/`rem`/comparisons, trapping signed division checks, and sign-extension (`extend8_s`, `extend16_s`, `extend32_s`, `extend_i32_{s,u}`, `wrap_i64`).
