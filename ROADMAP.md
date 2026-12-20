@@ -11,9 +11,9 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
    - **Phase 4 (OS Threads & Hardware Atomics):** Native `atomic.fetch_add` (`lock xadd`/`ldaddal`), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example.
 2. **HTTP Request/Response Compression (`std/compress/*`, `std/http/encoding`) & First-Party Extensions Library (`plates/ext/`):**
    - **Phase 1 (Compression Codecs & HTTP Negotiation):** Z3-verified pure-Terrane `std/compress/{crc32,deflate,gzip}` and `std/compress/zstd`, opt-in `std/compress/brotli` (keeping its 122 KB static dictionary dead-code-stripped unless explicitly imported), plus `std/http/encoding` (`Accept-Encoding` q-value negotiation preferring `zstd > br > gzip > deflate`, `Content-Encoding` framing, `Vary: Accept-Encoding`, and strict Z3-proved decompression-bomb ceilings).
-   - **Phase 2 (`plates/ext/` Ergonomic 90% Layer):** First-party verified Plates built strictly on `std/` with zero compiler magic:
+   - **Phase 2 (`plates/ext/` Ergonomic 90% Layer & Pluggable Middleware):** First-party verified Plates built strictly on `std/` with zero compiler magic:
      - `ext/resilience`: Full-jitter exponential backoff (`std/rand` + `std/time/clock`), `Retry-After` parsing, and Z3-verified circuit-breaker / rate-limiter state machines.
-     - `ext/http/{client,server}`: Opinionated HTTP client config (base URL, default headers/auth, automatic request/response compression, JSON helpers, default resilience policy) and HTTP server middleware (auto-negotiated response compression with size thresholds, bomb-capped request decompression, CORS, security headers, structured access logging).
+     - `ext/http/{middleware,client,server}`: Pluggable, capability-confined middleware/interceptor pipelines for both client and server (opt-in auth/bearer, request/response compression with size thresholds & bomb caps, retry/resilience, CORS, security headers, and structured logging), plus opinionated client config (base URL, default headers, JSON helpers) and per-connection `(arena_scope ...)` server wiring.
      - `ext/cli` & `ext/storage`: Opinionated subcommand/flag/TTY-error runner and high-level WAL/KV storage wrapper over `std/fs/log_arena`.
 
 ## Next
