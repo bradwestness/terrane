@@ -63,6 +63,25 @@
       (if (or (ne dots 3) (eq digits 0)) (then (ret -1)))
       (ret (bor (shl acc 8) oct))))
 
+  (fn srv_strip_cr
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (le (len result) (len s)))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (call sb::str_buf_new 512))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) i) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 s i))
+        (if (ne c 13) (then (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (let res (call sb::str_buf_finish out))
+      (if (gt (len res) n) (then (ret (subslice_bytes res 0 n))))
+      (ret res)))
+
   ; Locates the unique member with `## Routes` in a resolved Plate plan TLV.
   ; Returns `[u32 plate_name][u32 merkle16][u32 spec_rel][u32 mod_rel]` or empty bytes on error.
   (fn srv_find_routes_member
@@ -117,9 +136,10 @@
         (if (and (ge sp_len 0) (le sp_len (sub n sp_s)) (ge mp_len 0) (le mp_len (sub n mp_s)))
           (then
             (let sp_rel (subslice_bytes plan sp_s sp_len))
-            (let ssrc (host fs.read_bytes sp_rel))
-            (if (and (gt (len ssrc) 0) (le (len ssrc) 16777216))
+            (let ssrc_raw (host fs.read_bytes sp_rel))
+            (if (and (gt (len ssrc_raw) 0) (le (len ssrc_raw) 16777216))
               (then
+                (let ssrc (call srv_strip_cr ssrc_raw))
                 (let hyd (call cli/spec/hydrate::parse_spec_full ssrc))
                 (let spn (alloc 8))
                 (if (and (call ov::parse_spec_overlay_spans hyd spn) (gt (load spn 7) 0))
