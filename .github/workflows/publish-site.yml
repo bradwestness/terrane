@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Cache per-Plate .trno objects
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .terrane/cache
           key: terrane-site-cache-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
