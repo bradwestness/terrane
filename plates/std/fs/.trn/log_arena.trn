@@ -1,0 +1,442 @@
+; Tier 2 standard library (`std/fs/log_arena`): Z3-verified 4 KB-aligned coalescing arena,
+; Castagnoli CRC-32C checksums, block-boundary padding, and hole-tolerant crash-recovery scanner.
+(module std/fs/log_arena
+  (use std/core/cursor as cur)
+
+  (const BLOCK_SIZE i64 4096)
+  (const FRAME_HEADER_SIZE i64 24)
+  (const FRAME_ALIGN i64 8)
+  (const MAX_ARENA_BLOCKS i64 256)
+  (const MAX_ARENA_BYTES i64 1048576)
+  (const MAX_FRAME_PAYLOAD i64 1048552)
+  (const MAX_SCAN_FRAMES i64 131072)
+
+  ; Little-endian 4-byte magic tags:
+  ;   "TLA1" = 0x31414c54 = 826362964 (data frame)
+  ;   "TLAP" = 0x50414c54 = 1346456660 (checksummed block-boundary padding frame, >= 24 B)
+  ;   "TLAS" = 0x53414c54 = 1396788308 (8 or 16 B tail skip-to-4K marker)
+  (const MAGIC_DATA i64 826362964)
+  (const MAGIC_PAD i64 1346456660)
+  (const MAGIC_SKIP i64 1396788308)
+
+  ; Reflected Castagnoli CRC-32C polynomial 0x82F63B78 and u32 mask 0xFFFFFFFF.
+  (const CRC32C_POLY i64 2197175160)
+  (const MASK32 i64 4294967295)
+
+  (struct LogArena
+    (field data bytes)
+    (field cap i64)
+    (field used i64)
+    (field frames i64)
+    (field sealed bool))
+
+  (struct LogFrame
+    (field ok bool)
+    (field is_data bool)
+    (field next_off i64)
+    (field stream_id i64)
+    (field seq_no i64)
+    (field payload bytes))
+
+  (struct RecoveryReport
+    (field committed_watermark i64)
+    (field valid_frames_before_hole i64)
+    (field total_valid_frames i64)
+    (field hole_blocks i64)
+    (field corrupt_blocks i64)
+    (field last_valid_end i64))
+
+  (fn store_u32_le
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len dst))))
+    (ret unit)
+    (body
+      (store_u8 dst off (band v 255))
+      (store_u8 dst (add off 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 3) (band (shr_u v 24) 255))
+      (ret unit)))
+
+  (fn store_i64_le
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 8) (len dst))))
+    (ret unit)
+    (body
+      (store_u8 dst off (band v 255))
+      (store_u8 dst (add off 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 3) (band (shr_u v 24) 255))
+      (store_u8 dst (add off 4) (band (shr_u v 32) 255))
+      (store_u8 dst (add off 5) (band (shr_u v 40) 255))
+      (store_u8 dst (add off 6) (band (shr_u v 48) 255))
+      (store_u8 dst (add off 7) (band (shr_u v 56) 255))
+      (ret unit)))
+
+  (fn read_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 8) (len src))))
+    (ret i64)
+    (body
+      (let lo (call cur::read_u32_le src off))
+      (let hi (call cur::read_u32_le src (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn align_up_8
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n MAX_ARENA_BYTES)))
+    (ens (and (ge result n) (eq (rem result 8) 0) (le result (add n 7))))
+    (ret i64)
+    (body
+      (ret (mul (div (add n 7) 8) 8))))
+
+  (fn align_up_4k
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n MAX_ARENA_BYTES)))
+    (ens (and (ge result n) (eq (rem result 4096) 0) (le result (add n 4095))))
+    (ret i64)
+    (body
+      (ret (mul (div (add n 4095) 4096) 4096))))
+
+  (fn is_aligned_4k
+    (params (val n i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge n 0) (eq (rem n 4096) 0)))))
+
+  (fn frame_wire_size
+    (params (val payload_len i64))
+    (eff)
+    (req (and (ge payload_len 0) (le payload_len MAX_FRAME_PAYLOAD)))
+    (ens (and (ge result (add payload_len 24)) (eq (rem result 8) 0) (le result MAX_ARENA_BYTES)))
+    (ret i64)
+    (body
+      (ret (call align_up_8 (add FRAME_HEADER_SIZE payload_len)))))
+
+  (fn crc32c_step_byte
+    (params (val crc0 i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut c (bxor (band crc0 MASK32) (band b 255)))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 8)))
+        (decreases (sub 8 k))
+        (lt k 8)
+        (let lsb (band c 1))
+        (set c (shr_u c 1))
+        (if (eq lsb 1) (then (set c (bxor c CRC32C_POLY))))
+        (set k (add k 1)))
+      (ret (band c MASK32))))
+
+  (fn crc32c_slice
+    (params (ref src bytes) (val off i64) (val length i64))
+    (eff)
+    (req (and (ge off 0) (ge length 0) (le off (len src)) (le length (sub (len src) off))))
+    (ens (and (ge result 0) (le result MASK32)))
+    (ret i64)
+    (body
+      (let_mut c MASK32)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (set c (call crc32c_step_byte c (load_u8 src (add off i))))
+        (set i (add i 1)))
+      (ret (band (bxor c MASK32) MASK32))))
+
+  (fn arena_new
+    (params (val blocks i64))
+    (eff alloc)
+    (ret LogArena)
+    (body
+      (let b (select (lt blocks 1) 1 (select (gt blocks MAX_ARENA_BLOCKS) MAX_ARENA_BLOCKS blocks)))
+      (let cap (mul b BLOCK_SIZE))
+      (let buf_b (alloc_bytes cap))
+      (ret (new LogArena buf_b cap 0 0 false))))
+
+  (fn arena_remaining
+    (params (ref a LogArena))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_ARENA_BYTES)))
+    (ret i64)
+    (body
+      (if (get a sealed) (then (ret 0)))
+      (ret (sub (get a cap) (get a used)))))
+
+  (fn arena_can_fit
+    (params (ref a LogArena) (val payload_len i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (get a sealed) (lt payload_len 0) (gt payload_len MAX_FRAME_PAYLOAD))
+        (then (ret false)))
+      (ret (le (call frame_wire_size payload_len) (sub (get a cap) (get a used))))))
+
+  (fn zero_range
+    (params (mut dst bytes) (val off i64) (val n i64))
+    (eff)
+    (req (and (ge off 0) (ge n 0) (le off (len dst)) (le n (sub (len dst) off))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (store_u8 dst (add off i) 0)
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn arena_append
+    (params (mut a LogArena) (val stream_id i64) (val seq_no i64) (ref payload bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (get a sealed) (lt stream_id 0) (gt stream_id 2147483647) (lt seq_no 0))
+        (then (ret false)))
+      (let plen (len payload))
+      (if (gt plen MAX_FRAME_PAYLOAD) (then (ret false)))
+      (let wsize (call frame_wire_size plen))
+      (let pos (get a used))
+      (let cap (get a cap))
+      (if (gt wsize (sub cap pos)) (then (ret false)))
+      (if (ge (get a frames) 1000000000) (then (ret false)))
+      (let d (get a data))
+      (do (call store_u32_le d pos MAGIC_DATA))
+      (do (call store_u32_le d (add pos 8) stream_id))
+      (do (call store_u32_le d (add pos 12) plen))
+      (do (call store_i64_le d (add pos 16) seq_no))
+      (if (gt plen 0) (then (copy_bytes d (add pos FRAME_HEADER_SIZE) payload 0 plen)))
+      (let pad_len (sub wsize (add FRAME_HEADER_SIZE plen)))
+      (if (gt pad_len 0)
+        (then (do (call zero_range d (add (add pos FRAME_HEADER_SIZE) plen) pad_len))))
+      ; CRC-32C covers [stream_id, payload_len, seq_no, payload] = 16 + plen bytes starting at pos + 8.
+      (let crc (call crc32c_slice d (add pos 8) (add 16 plen)))
+      (do (call store_u32_le d (add pos 4) crc))
+      (set_field a used (add pos wsize))
+      (set_field a frames (add (get a frames) 1))
+      (ret true)))
+
+  (fn arena_seal_aligned
+    (params (mut a LogArena))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_ARENA_BYTES) (eq (rem result 4096) 0)))
+    (ret i64)
+    (body
+      (let pos (get a used))
+      (let target (call align_up_4k pos))
+      (let cap (get a cap))
+      (if (gt target cap)
+        (then
+          (set_field a sealed true)
+          (ret cap)))
+      (let rem_b (sub target pos))
+      (let d (get a data))
+      (if (ge rem_b FRAME_HEADER_SIZE)
+        (then
+          (let pad_plen (sub rem_b FRAME_HEADER_SIZE))
+          (do (call store_u32_le d pos MAGIC_PAD))
+          (do (call store_u32_le d (add pos 8) 0))
+          (do (call store_u32_le d (add pos 12) pad_plen))
+          (do (call store_i64_le d (add pos 16) 0))
+          (if (gt pad_plen 0)
+            (then (do (call zero_range d (add pos FRAME_HEADER_SIZE) pad_plen))))
+          (let crc (call crc32c_slice d (add pos 8) (add 16 pad_plen)))
+          (do (call store_u32_le d (add pos 4) crc))
+          (set_field a used target))
+        (elif (gt rem_b 0)
+          ; 8 or 16 bytes remain before the 4 KB boundary: emit explicit "TLAS" + u32_le(rem_b) skip tag.
+          (do (call store_u32_le d pos MAGIC_SKIP))
+          (do (call store_u32_le d (add pos 4) rem_b))
+          (if (gt rem_b 8)
+            (then (do (call zero_range d (add pos 8) (sub rem_b 8)))))
+          (set_field a used target)))
+      (set_field a sealed true)
+      (ret target)))
+
+  (fn arena_flush_bytes
+    (params (ref a LogArena))
+    (eff alloc)
+    (ens (eq (rem (len result) 4096) 0))
+    (ret bytes)
+    (body
+      (let u (get a used))
+      (if (or (not (get a sealed)) (eq u 0) (ne (rem u 4096) 0))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes u))
+      (copy_bytes out 0 (get a data) 0 u)
+      (ret out)))
+
+  (fn arena_reset
+    (params (mut a LogArena))
+    (eff)
+    (ret unit)
+    (body
+      (set_field a used 0)
+      (set_field a frames 0)
+      (set_field a sealed false)
+      (ret unit)))
+
+  (fn mk_bad_frame
+    (params)
+    (eff alloc)
+    (ret LogFrame)
+    (body
+      (ret (new LogFrame false false -1 0 0 (alloc_bytes 0)))))
+
+  (fn read_frame_at
+    (params (ref buf_b bytes) (val off i64))
+    (eff alloc)
+    (ret LogFrame)
+    (body
+      (let n (len buf_b))
+      (if (or (lt off 0) (ne (rem off 8) 0) (gt 8 (sub n off)))
+        (then (ret (call mk_bad_frame))))
+      (let magic (call cur::read_u32_le buf_b off))
+      ; Explicit 8/16-byte tail skip marker before a 4 KB boundary.
+      (if (eq magic MAGIC_SKIP)
+        (then
+          (let skip_n (call cur::read_u32_le buf_b (add off 4)))
+          (if (or (and (ne skip_n 8) (ne skip_n 16))
+                  (gt skip_n (sub n off))
+                  (ne (rem (add off skip_n) 4096) 0))
+            (then (ret (call mk_bad_frame))))
+          (ret (new LogFrame true false (add off skip_n) 0 0 (alloc_bytes 0)))))
+      (if (and (ne magic MAGIC_DATA) (ne magic MAGIC_PAD))
+        (then (ret (call mk_bad_frame))))
+      (if (gt FRAME_HEADER_SIZE (sub n off))
+        (then (ret (call mk_bad_frame))))
+      (let stored_crc (call cur::read_u32_le buf_b (add off 4)))
+      (let sid (call cur::read_u32_le buf_b (add off 8)))
+      (let plen (call cur::read_u32_le buf_b (add off 12)))
+      (let seq (call read_i64_le buf_b (add off 16)))
+      (if (or (lt plen 0) (gt plen MAX_FRAME_PAYLOAD) (lt seq 0))
+        (then (ret (call mk_bad_frame))))
+      (let wsize (call frame_wire_size plen))
+      (if (gt wsize (sub n off))
+        (then (ret (call mk_bad_frame))))
+      (let calc_crc (call crc32c_slice buf_b (add off 8) (add 16 plen)))
+      (if (ne calc_crc stored_crc)
+        (then (ret (call mk_bad_frame))))
+      (let next_off (add off wsize))
+      (if (eq magic MAGIC_PAD)
+        (then (ret (new LogFrame true false next_off 0 0 (alloc_bytes 0)))))
+      (let pl (alloc_bytes plen))
+      (if (gt plen 0) (then (copy_bytes pl 0 buf_b (add off FRAME_HEADER_SIZE) plen)))
+      (ret (new LogFrame true true next_off sid seq pl))))
+
+  (fn is_zero_block
+    (params (ref log bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off BLOCK_SIZE) (len log))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i BLOCK_SIZE)))
+        (decreases (sub BLOCK_SIZE i))
+        (lt i BLOCK_SIZE)
+        (if (ne (load_u8 log (add off i)) 0) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates one 4 KB-aligned batch starting at `pos`. Writes `[end_off, data_frame_cnt]` into `out2`
+  ; and returns `true` iff every frame up to a 4 KB boundary is valid.
+  (fn validate_batch_at
+    (params (ref log bytes) (val pos i64) (mut out2 buf))
+    (eff alloc)
+    (req (and (ge pos 0) (le pos (len log)) (eq (rem pos 4096) 0) (ge (len out2) 2)))
+    (ret bool)
+    (body
+      (let n (len log))
+      (let_mut cur_off pos)
+      (let_mut df_cnt 0)
+      (let_mut steps 0)
+      (while
+        (inv (and (ge cur_off pos) (le cur_off n) (ge df_cnt 0) (le df_cnt steps) (ge steps 0) (le steps MAX_SCAN_FRAMES)))
+        (decreases (sub MAX_SCAN_FRAMES steps))
+        (and (lt cur_off n) (lt steps MAX_SCAN_FRAMES))
+        (let fr (call read_frame_at log cur_off))
+        (if (not (get fr ok)) (then (ret false)))
+        (let nxt (get fr next_off))
+        (if (or (le nxt cur_off) (gt nxt n)) (then (ret false)))
+        (if (get fr is_data) (then (set df_cnt (add df_cnt 1))))
+        (set cur_off nxt)
+        (set steps (add steps 1))
+        (if (eq (rem cur_off BLOCK_SIZE) 0)
+          (then
+            (store out2 0 cur_off)
+            (store out2 1 df_cnt)
+            (ret true))))
+      (ret false)))
+
+  (fn scan_log_recovery
+    (params (ref log bytes))
+    (eff alloc)
+    (ret RecoveryReport)
+    (body
+      (let n (len log))
+      (let aligned_end (mul (div n BLOCK_SIZE) BLOCK_SIZE))
+      (let_mut pos 0)
+      (let_mut watermark 0)
+      (let_mut valid_before 0)
+      (let_mut total_valid 0)
+      (let_mut holes 0)
+      (let_mut pending_zeros 0)
+      (let_mut corrupt 0)
+      (let_mut last_end 0)
+      (let_mut hit_gap false)
+      (let batch_out (alloc 2))
+      (let_mut blks 0)
+      (while
+        (inv (and (ge pos 0) (le pos aligned_end) (eq (rem pos BLOCK_SIZE) 0)
+                  (ge blks 0) (le blks 262144)
+                  (ge holes 0) (ge pending_zeros 0) (le (add holes pending_zeros) blks)
+                  (ge corrupt 0) (le corrupt blks)
+                  (ge valid_before 0) (le valid_before (mul blks MAX_SCAN_FRAMES))
+                  (ge total_valid 0) (le total_valid (mul blks MAX_SCAN_FRAMES))))
+        (decreases (sub aligned_end pos))
+        (and (lt pos aligned_end) (lt blks 262144))
+        (if (call is_zero_block log pos)
+          (then
+            (set hit_gap true)
+            (set pending_zeros (add pending_zeros 1))
+            (set pos (add pos BLOCK_SIZE)))
+          (else
+            (if (call validate_batch_at log pos batch_out)
+              (then
+                (let bend (load batch_out 0))
+                (let bdf (load batch_out 1))
+                (if (and (gt bend pos) (le bend aligned_end) (eq (rem bend BLOCK_SIZE) 0)
+                         (ge bdf 0) (le bdf MAX_SCAN_FRAMES))
+                  (then
+                    (if (gt pending_zeros 0)
+                      (then
+                        (set holes (add holes pending_zeros))
+                        (set pending_zeros 0)))
+                    (set total_valid (add total_valid bdf))
+                    (set last_end bend)
+                    (if (not hit_gap)
+                      (then
+                        (set watermark bend)
+                        (set valid_before (add valid_before bdf))))
+                    (set pos bend))
+                  (else
+                    (set hit_gap true)
+                    (set corrupt (add corrupt 1))
+                    (set pos (add pos BLOCK_SIZE)))))
+              (else
+                (set hit_gap true)
+                (set corrupt (add corrupt 1))
+                (set pos (add pos BLOCK_SIZE))))))
+        (set blks (add blks 1)))
+      (ret (new RecoveryReport watermark valid_before total_valid holes corrupt last_end))))
+)
