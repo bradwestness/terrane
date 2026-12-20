@@ -1,0 +1,376 @@
+; Tier 2 standard library (`std/http/fetch`): real native HTTP/1.1 client over `std/net/tcp`
+; with persistent keep-alive connections, chunked decoding, redirects, retries, and host-backed TLS.
+(module std/http/fetch
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/wire as hw)
+  (use std/http/client_wire as cw)
+  (use std/http/server as srv)
+  (use std/net/tcp as tcp)
+  (use std/time/clock as clk)
+
+  (const MAX_HDR_READS i64 64)
+  (const MAX_BODY_READS i64 2048)
+  (const MAX_HDR_BYTES i64 16384)
+  (const MAX_BODY_BYTES i64 4194304)
+  (const MAX_REDIRECTS i64 5)
+
+  (struct HttpResponse
+    (field ok bool)
+    (field status i64)
+    (field headers bytes)
+    (field body bytes))
+
+  (struct HttpConn
+    (field fd i64)
+    (field host bytes)
+    (field port i64)
+    (field leftover bytes))
+
+  (fn mk_err_resp
+    (params)
+    (eff alloc)
+    (ret HttpResponse)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new HttpResponse false 0 e e))))
+
+  (fn is_head_method
+    (params (ref m bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (eq (len m) 4)
+                (eq (load_u8 m 0) 72) (eq (load_u8 m 1) 69)
+                (eq (load_u8 m 2) 65) (eq (load_u8 m 3) 68)))))
+
+  (fn connect_http
+    (params (ref host bytes) (val port i64))
+    (eff alloc fs net)
+    (ret HttpConn)
+    (body
+      (let e (alloc_bytes 0))
+      (let fd (call tcp::connect host port))
+      (let hlen (len host))
+      (let hcopy (alloc_bytes hlen))
+      (if (gt hlen 0) (then (copy_bytes hcopy 0 host 0 hlen)))
+      (ret (new HttpConn fd hcopy port e))))
+
+  (fn conn_is_open
+    (params (ref conn HttpConn))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (get conn fd) 0))))
+
+  (fn conn_close
+    (params (mut conn HttpConn))
+    (eff net)
+    (ret unit)
+    (body
+      (let fd (get conn fd))
+      (if (ge fd 0)
+        (then
+          (do (call tcp::close fd))
+          (set_field conn fd -1)))
+      (ret unit)))
+
+  ; Reads a `Transfer-Encoding: chunked` response body from `conn` starting with `initial`.
+  (fn read_chunked_resp
+    (params (mut conn HttpConn) (ref rh cw::ParsedResponseHead) (ref initial bytes) (val want_ka bool))
+    (eff alloc net)
+    (ret HttpResponse)
+    (body
+      (let bsb (call sb::str_buf_new 1024))
+      (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let cons_b (alloc 1))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_BODY_READS)))
+        (decreases (sub MAX_BODY_READS it))
+        (lt it MAX_BODY_READS)
+        (let cur_b (call sb::str_buf_as_bytes bsb))
+        (let dec (call hw::decode_chunked_body cur_b cons_b))
+        (let used (load cons_b 0))
+        (if (ge used 0)
+          (then
+            (let clen (len cur_b))
+            (let rem (select (le used clen) (sub clen used) 0))
+            (let left (alloc_bytes rem))
+            (if (and (gt rem 0) (le (add used rem) clen)) (then (copy_bytes left 0 cur_b used rem)))
+            (set_field conn leftover left)
+            (if (or (not want_ka) (not (get rh keep_alive))) (then (do (call conn_close conn))))
+            (ret (new HttpResponse true (get rh status) (get rh headers) dec))))
+        (if (eq used -2)
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (if (gt (get bsb count) (add MAX_BODY_BYTES 65536))
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (let ch (call tcp::read (get conn fd) 8192))
+        (if (eq (len ch) 0)
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (do (call sb::str_buf_push_bytes bsb ch))
+        (set it (add it 1)))
+      (do (call conn_close conn))
+      (ret (call mk_err_resp))))
+
+  ; Reads a fixed `Content-Length` response body from `conn` starting with `initial`.
+  (fn read_fixed_resp
+    (params (mut conn HttpConn) (ref rh cw::ParsedResponseHead) (ref initial bytes) (val clen i64) (val want_ka bool))
+    (eff alloc net)
+    (req (and (ge clen 0) (le clen MAX_BODY_BYTES)))
+    (ret HttpResponse)
+    (body
+      (let cap0 (select (gt clen 65536) 65536 (add clen 16)))
+      (let bsb (call sb::str_buf_new (select (gt cap0 65536) 65536 cap0)))
+      (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_BODY_READS)))
+        (decreases (sub MAX_BODY_READS it))
+        (and (lt (get bsb count) clen) (lt it MAX_BODY_READS))
+        (let need (sub clen (get bsb count)))
+        (let ask (select (gt need 8192) 8192 need))
+        (let ch (call tcp::read (get conn fd) ask))
+        (if (eq (len ch) 0)
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (do (call sb::str_buf_push_bytes bsb ch))
+        (set it (add it 1)))
+      (if (lt (get bsb count) clen)
+        (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+      (let full (call sb::str_buf_as_bytes bsb))
+      (let flen (len full))
+      (let body (alloc_bytes clen))
+      (if (and (gt clen 0) (le clen flen)) (then (copy_bytes body 0 full 0 clen)))
+      (let rem (select (le clen flen) (sub flen clen) 0))
+      (let left (alloc_bytes rem))
+      (if (and (gt rem 0) (le (add clen rem) flen)) (then (copy_bytes left 0 full clen rem)))
+      (set_field conn leftover left)
+      (if (or (not want_ka) (not (get rh keep_alive))) (then (do (call conn_close conn))))
+      (ret (new HttpResponse true (get rh status) (get rh headers) body))))
+
+  ; Reads a close-delimited response body until EOF (up to 4 MiB) and closes `conn`.
+  (fn read_eof_resp
+    (params (mut conn HttpConn) (ref rh cw::ParsedResponseHead) (ref initial bytes))
+    (eff alloc net)
+    (ret HttpResponse)
+    (body
+      (let bsb (call sb::str_buf_new 1024))
+      (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_BODY_READS)))
+        (decreases (sub MAX_BODY_READS it))
+        (and (lt (get bsb count) MAX_BODY_BYTES) (lt it MAX_BODY_READS))
+        (let rem (sub MAX_BODY_BYTES (get bsb count)))
+        (let ask (select (gt rem 8192) 8192 rem))
+        (let ch (call tcp::read (get conn fd) ask))
+        (if (eq (len ch) 0) (then (break)))
+        (do (call sb::str_buf_push_bytes bsb ch))
+        (set it (add it 1)))
+      (set_field conn leftover (alloc_bytes 0))
+      (do (call conn_close conn))
+      (ret (new HttpResponse true (get rh status) (get rh headers) (call sb::str_buf_finish bsb)))))
+
+  (fn conn_request
+    (params (mut conn HttpConn) (ref method bytes) (ref target bytes)
+            (ref extra_headers bytes) (ref body bytes) (val keep_alive bool))
+    (eff alloc net)
+    (ret HttpResponse)
+    (body
+      (if (lt (get conn fd) 0) (then (ret (call mk_err_resp))))
+      (let wire_req (call cw::format_http_request method (get conn host) (get conn port)
+                      target extra_headers body keep_alive))
+      (if (not (call tcp::write_all (get conn fd) wire_req))
+        (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+      (let hsb (call sb::str_buf_new 1024))
+      (let prev_left (get conn leftover))
+      (if (gt (len prev_left) 0) (then (do (call sb::str_buf_push_bytes hsb prev_left))))
+      (set_field conn leftover (alloc_bytes 0))
+      (let_mut hend -1)
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_HDR_READS)))
+        (decreases (sub MAX_HDR_READS it))
+        (lt it MAX_HDR_READS)
+        (let cur_h (call sb::str_buf_as_bytes hsb))
+        (set hend (call hw::find_header_end cur_h))
+        (if (ge hend 0) (then (break)))
+        (if (gt (get hsb count) MAX_HDR_BYTES)
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (let ch (call tcp::read (get conn fd) 4096))
+        (if (eq (len ch) 0)
+          (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+        (do (call sb::str_buf_push_bytes hsb ch))
+        (set it (add it 1)))
+      (if (lt hend 0)
+        (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+      (let full (call sb::str_buf_as_bytes hsb))
+      (let flen (len full))
+      (if (gt hend flen)
+        (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+      (let head_b (alloc_bytes hend))
+      (copy_bytes head_b 0 full 0 hend)
+      (let rh (call cw::parse_response_head head_b))
+      (if (not (get rh ok))
+        (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+      (let rem (sub flen hend))
+      (let init_b (alloc_bytes rem))
+      (if (gt rem 0) (then (copy_bytes init_b 0 full hend rem)))
+      (if (call is_head_method method)
+        (then
+          (set_field conn leftover init_b)
+          (if (or (not keep_alive) (not (get rh keep_alive))) (then (do (call conn_close conn))))
+          (ret (new HttpResponse true (get rh status) (get rh headers) (alloc_bytes 0)))))
+      (if (get rh is_chunked)
+        (then (ret (call read_chunked_resp conn rh init_b keep_alive))))
+      (if (get rh has_content_length)
+        (then
+          (let cl (get rh content_length))
+          (if (or (lt cl 0) (gt cl MAX_BODY_BYTES))
+            (then (do (call conn_close conn)) (ret (call mk_err_resp))))
+          (ret (call read_fixed_resp conn rh init_b cl keep_alive))))
+      (ret (call read_eof_resp conn rh init_b))))
+
+  (fn tls_request
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+    (eff alloc http)
+    (ret HttpResponse)
+    (body
+      (let spec (call cw::build_tls_spec method url extra_headers))
+      (if (eq (len spec) 0) (then (ret (call mk_err_resp))))
+      (let raw (host http.tls_fetch spec body))
+      (let rlen (len raw))
+      (if (lt rlen 12) (then (ret (call mk_err_resp))))
+      (let hend (call hw::find_header_end raw))
+      (if (or (lt hend 12) (gt hend rlen)) (then (ret (call mk_err_resp))))
+      (let head_b (alloc_bytes hend))
+      (copy_bytes head_b 0 raw 0 hend)
+      (let rh (call cw::parse_response_head head_b))
+      (if (not (get rh ok)) (then (ret (call mk_err_resp))))
+      (if (call is_head_method method)
+        (then (ret (new HttpResponse true (get rh status) (get rh headers) (alloc_bytes 0)))))
+      (let rem (sub rlen hend))
+      (let raw_body (alloc_bytes rem))
+      (if (gt rem 0) (then (copy_bytes raw_body 0 raw hend rem)))
+      (if (get rh is_chunked)
+        (then
+          (let cons_b (alloc 1))
+          (let dec (call hw::decode_chunked_body raw_body cons_b))
+          (if (lt (load cons_b 0) 0) (then (ret (call mk_err_resp))))
+          (ret (new HttpResponse true (get rh status) (get rh headers) dec))))
+      (if (get rh has_content_length)
+        (then
+          (let cl (get rh content_length))
+          (if (or (lt cl 0) (gt cl rem)) (then (ret (call mk_err_resp))))
+          (let out_b (alloc_bytes cl))
+          (if (gt cl 0) (then (copy_bytes out_b 0 raw_body 0 cl)))
+          (ret (new HttpResponse true (get rh status) (get rh headers) out_b))))
+      (ret (new HttpResponse true (get rh status) (get rh headers) raw_body))))
+
+  (fn request_once
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body
+      (let pu (call cw::parse_url url))
+      (if (not (get pu ok)) (then (ret (call mk_err_resp))))
+      (if (get pu is_https)
+        (then (ret (call tls_request method url extra_headers body))))
+      (let conn (call connect_http (get pu host) (get pu port)))
+      (if (not (call conn_is_open conn)) (then (ret (call mk_err_resp))))
+      (let resp (call conn_request conn method (get pu target) extra_headers body false))
+      (do (call conn_close conn))
+      (ret resp)))
+
+  (fn same_origin
+    (params (ref a cw::ParsedUrl) (ref b cw::ParsedUrl))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (eq (get a is_https) (get b is_https))
+                (eq (get a port) (get b port))
+                (call cur::bytes_eq (get a host) (get b host))))))
+
+  (fn request
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body
+      (let_mut cur_m method)
+      (let_mut cur_u url)
+      (let_mut cur_h extra_headers)
+      (let_mut cur_b body)
+      (let_mut hops 0)
+      (while
+        (inv (and (ge hops 0) (le hops (add MAX_REDIRECTS 1))))
+        (decreases (sub (add MAX_REDIRECTS 1) hops))
+        (le hops MAX_REDIRECTS)
+        (let resp (call request_once cur_m cur_u cur_h cur_b))
+        (if (or (not (get resp ok)) (not (call cw::is_redirect_status (get resp status))))
+          (then (ret resp)))
+        (if (eq hops MAX_REDIRECTS) (then (ret resp)))
+        (let loc (call srv::header_value (get resp headers) "location"))
+        (let next_u (call cw::resolve_redirect_url cur_u loc))
+        (if (eq (len next_u) 0) (then (ret resp)))
+        (let p_old (call cw::parse_url cur_u))
+        (let p_new (call cw::parse_url next_u))
+        (if (not (get p_new ok)) (then (ret resp)))
+        (if (not (call same_origin p_old p_new)) (then (set cur_h (alloc_bytes 0))))
+        (let st (get resp status))
+        (if (or (eq st 301) (eq st 302) (eq st 303))
+          (then
+            (if (not (call is_head_method cur_m))
+              (then
+                (set cur_m "GET")
+                (set cur_b (alloc_bytes 0))))))
+        (set cur_u next_u)
+        (set hops (add hops 1)))
+      (ret (call mk_err_resp))))
+
+  (fn request_with_retry
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)
+            (val max_attempts i64) (val base_backoff_ms i64))
+    (eff alloc clock fs http net)
+    (ret HttpResponse)
+    (body
+      (let attempts (select (lt max_attempts 1) 1 (select (gt max_attempts 8) 8 max_attempts)))
+      (let_mut wait_ms (select (lt base_backoff_ms 0) 0 (select (gt base_backoff_ms 10000) 10000 base_backoff_ms)))
+      (let_mut last (call mk_err_resp))
+      (let_mut attempt 0)
+      (while
+        (inv (and (ge attempt 0) (le attempt attempts) (ge wait_ms 0) (le wait_ms 30000)))
+        (decreases (sub attempts attempt))
+        (lt attempt attempts)
+        (set last (call request method url extra_headers body))
+        (if (and (get last ok) (not (call cw::is_retryable_status (get last status))))
+          (then (ret last)))
+        (set attempt (add attempt 1))
+        (if (lt attempt attempts)
+          (then
+            (if (gt wait_ms 0) (then (do (call clk::sleep_ms wait_ms))))
+            (let doubled (mul wait_ms 2))
+            (set wait_ms (select (gt doubled 30000) 30000 doubled)))))
+      (ret last)))
+
+  (fn get
+    (params (ref url bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (call request "GET" url e e))))
+
+  (fn post
+    (params (ref url bytes) (ref body bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body
+      (ret (call request "POST" url "Content-Type: application/json" body))))
+
+  (fn response_header
+    (params (ref resp HttpResponse) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call srv::header_value (get resp headers) name))))
+)

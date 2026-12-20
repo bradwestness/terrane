@@ -292,6 +292,17 @@
           (do (call x64_pop_param_reg ctx 0))
           (do (call x64_call_rt ctx 58))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "http.tls_fetch")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 59))
+          (ret true)))
       (if (call cs::node_eq_lit src ast op_n "db.has")
         (then
           (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))

@@ -1,0 +1,109 @@
+; Tier 2 standard library (`std/http/client_wire`): HTTP/1.1 response head parser with
+; normalized headers and RFC 9112 smuggling defenses.
+(module std/http/client_wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  ; Parses response header lines starting at `pos0` into `hdrs_sb`, filling
+  ; `meta[0..4) = [has_cl, cl, is_chunked, conn_mode]` (`conn_mode`: 0=default, 1=keep-alive, 2=close).
+  ; Returns `true` on valid headers or `false` on malformed/oversized/conflicting framing.
+  (fn parse_resp_headers
+    (params (ref head bytes) (val pos0 i64) (mut hdrs_sb sb::StrBuf) (mut meta buf))
+    (eff alloc)
+    (req (and (ge pos0 0) (le pos0 (len head)) (ge (len meta) 4)))
+    (ret bool)
+    (body
+      (let n (len head))
+      (let_mut pos pos0)
+      (let_mut lines 0)
+      (while
+        (inv (and (ge pos pos0) (le pos n) (ge lines 0) (le lines MAX_HDR_LINES)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nl (call cur::index_of_byte head pos n 10))
+        (let raw_e (select (ge nl 0) nl n))
+        (let le_ (select (and (gt raw_e pos) (eq (load_u8 head (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
+        (if (eq le_ pos) (then (break)))
+        (if (ge lines MAX_HDR_LINES) (then (ret false)))
+        (let col (call cur::index_of_byte head pos le_ 58))
+        (if (le col pos) (then (ret false)))
+        (let klen (sub col pos))
+        (let vs (call cur::trim_start head (add col 1) le_))
+        (let ve (call cur::trim_end head vs le_))
+        (let vlen (sub ve vs))
+        ; Emit lowercase header name + ": " + trimmed value + "\n"
+        (let_mut ki pos)
+        (while
+          (inv (and (ge ki pos) (le ki col)))
+          (decreases (sub col ki))
+          (lt ki col)
+          (let ch (load_u8 head ki))
+          (if (or (le ch 32) (ge ch 127)) (then (ret false)))
+          (let lo (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
+          (do (call sb::str_buf_push_u8 hdrs_sb lo))
+          (set ki (add ki 1)))
+        (do (call sb::str_buf_push_bytes hdrs_sb ": "))
+        (if (gt vlen 0) (then (do (call sb::str_buf_push_slice hdrs_sb head vs vlen))))
+        (do (call sb::str_buf_push_u8 hdrs_sb 10))
+        (if (call slice_eq_ci head pos klen "content-length" 0 14)
+          (then
+            (let cl_all (call parse_uint_cap head vs ve 100000000))
+            (if (or (lt cl_all 0) (gt cl_all MAX_BODY_BYTES)) (then (ret false)))
+            (if (and (eq (load meta 0) 1) (ne (load meta 1) cl_all)) (then (ret false)))
+            (store meta 0 1)
+            (store meta 1 cl_all)))
+        (if (call slice_eq_ci head pos klen "transfer-encoding" 0 17)
+          (then
+            (if (call slice_contains_ci head vs vlen "chunked")
+              (then (store meta 2 1))
+              (else (ret false)))))
+        (if (call slice_eq_ci head pos klen "connection" 0 10)
+          (then
+            (if (call slice_contains_ci head vs vlen "close")
+              (then (store meta 3 2))
+              (elif (call slice_contains_ci head vs vlen "keep-alive") (store meta 3 1)))))
+        (set lines (add lines 1))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret true)))
+
+  ; Parses an HTTP/1.1 or HTTP/1.0 status line and headers into `ParsedResponseHead`.
+  (fn parse_response_head
+    (params (ref head bytes))
+    (eff alloc)
+    (ret ParsedResponseHead)
+    (body
+      (let n (len head))
+      (if (or (lt n 12) (gt n MAX_HDR_BYTES)) (then (ret (call mk_bad_resp))))
+      (let nl0 (call cur::index_of_byte head 0 n 10))
+      (let raw_e0 (select (ge nl0 0) nl0 n))
+      (let le0 (select (and (gt raw_e0 0) (eq (load_u8 head (sub raw_e0 1)) 13)) (sub raw_e0 1) raw_e0))
+      ; Status line must begin with "HTTP/1.1 " or "HTTP/1.0 " followed by 3 status digits.
+      (if (lt le0 12) (then (ret (call mk_bad_resp))))
+      (let is_11 (call cur::slices_eq head 0 9 "HTTP/1.1 " 0 9))
+      (let is_10 (call cur::slices_eq head 0 9 "HTTP/1.0 " 0 9))
+      (if (and (not is_11) (not is_10)) (then (ret (call mk_bad_resp))))
+      (let status (call parse_uint_cap head 9 12 999))
+      (if (or (lt status 100) (gt status 599)) (then (ret (call mk_bad_resp))))
+      (if (and (gt le0 12) (ne (load_u8 head 12) 32)) (then (ret (call mk_bad_resp))))
+      (let hdrs_sb (call sb::str_buf_new 256))
+      (let meta (alloc 4))
+      (let next_pos (select (ge nl0 0) (add nl0 1) n))
+      (if (not (call parse_resp_headers head next_pos hdrs_sb meta))
+        (then (ret (call mk_bad_resp))))
+      (let has_cl_raw (eq (load meta 0) 1))
+      (let cl_raw (load meta 1))
+      (let is_ch_raw (eq (load meta 2) 1))
+      ; RFC 9112 smuggling defense: reject conflicting Transfer-Encoding and Content-Length.
+      (if (and has_cl_raw is_ch_raw) (then (ret (call mk_bad_resp))))
+      (let conn_m (load meta 3))
+      (let ka (select (eq conn_m 2) false (select (eq conn_m 1) true is_11)))
+      (let hdrs (call sb::str_buf_finish hdrs_sb))
+      ; RFC 9112: 1xx, 204, and 304 responses MUST NOT include a message body.
+      (let no_body (or (lt status 200) (eq status 204) (eq status 304)))
+      (let is_ch (select no_body false is_ch_raw))
+      (let has_cl (select no_body true has_cl_raw))
+      (let cl_clamped (select (and (ge cl_raw 0) (le cl_raw MAX_BODY_BYTES)) cl_raw 0))
+      (let cl (select no_body 0 (select has_cl_raw cl_clamped 0)))
+      (ret (new ParsedResponseHead true status ka is_ch has_cl cl hdrs))))
+)

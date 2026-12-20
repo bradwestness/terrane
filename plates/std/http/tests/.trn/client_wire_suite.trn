@@ -1,0 +1,75 @@
+; Native Terrane unit tests for `std/http/client_wire`.
+(module std/http/tests/client_wire_suite
+  (use std/core/cursor as cur)
+  (use std/http/client_wire as cw)
+  (use std/http/server as srv)
+
+  (fn test_url_and_request_format
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Valid http:// with explicit port, path, query, and stripped fragment
+      (let u1 (call cw::parse_url "http://127.0.0.1:8080/api/items?a=1#frag"))
+      (if (or (not (get u1 ok)) (get u1 is_https) (ne (get u1 port) 8080)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u1 host) "127.0.0.1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u1 target) "/api/items?a=1")) (then (ret false)))
+      ; 2. Valid https:// with default port and empty path -> "/"
+      (let u2 (call cw::parse_url "https://example.com"))
+      (if (or (not (get u2 ok)) (not (get u2 is_https)) (ne (get u2 port) 443)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u2 target) "/")) (then (ret false)))
+      ; 3. Query-only target normalized with leading '/'
+      (let u3 (call cw::parse_url "http://localhost?q=hi#top"))
+      (if (or (not (get u3 ok)) (ne (get u3 port) 80)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u3 target) "/?q=hi")) (then (ret false)))
+      ; 4. Reject disallowed schemes, userinfo, spaces, bad port
+      (if (get (call cw::parse_url "file:///etc/passwd") ok) (then (ret false)))
+      (if (get (call cw::parse_url "http://user@example.com/") ok) (then (ret false)))
+      (if (get (call cw::parse_url "http://example.com:99999/") ok) (then (ret false)))
+      (if (get (call cw::parse_url "http://example.com/a b") ok) (then (ret false)))
+      ; 5. Format HTTP/1.1 request with custom header + forbidden header filtered
+      (let req (call cw::format_http_request "POST" "127.0.0.1" 8080 "/submit"
+                 "X-Token: abc\nHost: evil.example\nContent-Length: 999\nX-Good: yes"
+                 "{\"hi\":1}" true))
+      (if (not (call cur::bytes_eq req "POST /submit HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: keep-alive\r\nX-Token: abc\r\nX-Good: yes\r\nContent-Length: 8\r\n\r\n{\"hi\":1}"))
+        (then (ret false)))
+      ; 6. build_tls_spec encodes METHOD\0URL\0H1\0 and rejects http://
+      (if (ne (len (call cw::build_tls_spec "GET" "http://127.0.0.1/" "")) 0) (then (ret false)))
+      (let spec (call cw::build_tls_spec "GET" "https://example.com/v1" "X-Api: 1\nHost: bad"))
+      (if (not (call cur::bytes_eq spec "GET\x00https://example.com/v1\x00X-Api: 1\x00"))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_response_head_and_redirects
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. HTTP/1.1 200 OK with Content-Length and normalized headers
+      (let r1 (call cw::parse_response_head "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nX-Req-Id:  42 \r\n\r\n"))
+      (if (or (not (get r1 ok)) (ne (get r1 status) 200) (not (get r1 keep_alive))
+              (get r1 is_chunked) (not (get r1 has_content_length)) (ne (get r1 content_length) 5))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::header_value (get r1 headers) "x-req-id") "42"))
+        (then (ret false)))
+      ; 2. Chunked response with Connection: close
+      (let r2 (call cw::parse_response_head "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"))
+      (if (or (not (get r2 ok)) (get r2 keep_alive) (not (get r2 is_chunked)) (get r2 has_content_length))
+        (then (ret false)))
+      ; 3. Smuggling defense: reject TE + CL conflict
+      (let r3 (call cw::parse_response_head "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n"))
+      (if (get r3 ok) (then (ret false)))
+      ; 4. Smuggling defense: reject conflicting duplicate Content-Length
+      (let r4 (call cw::parse_response_head "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 9\r\n\r\n"))
+      (if (get r4 ok) (then (ret false)))
+      ; 5. 204 No Content forces zero-length body
+      (let r5 (call cw::parse_response_head "HTTP/1.1 204 No Content\r\n\r\n"))
+      (if (or (not (get r5 ok)) (ne (get r5 status) 204) (not (get r5 has_content_length)) (ne (get r5 content_length) 0))
+        (then (ret false)))
+      ; 6. Redirect resolution
+      (if (not (call cur::bytes_eq (call cw::resolve_redirect_url "http://127.0.0.1:8080/old" "/new?ok=1#f") "http://127.0.0.1:8080/new?ok=1"))
+        (then (ret false)))
+      (if (ne (len (call cw::resolve_redirect_url "http://127.0.0.1:8080/old" "file:///etc/passwd")) 0)
+        (then (ret false)))
+      (ret true)))
+)
