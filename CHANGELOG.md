@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Native Wall-Clock (`clock.now`, `clock.sleep_ms`), OS CSPRNG (`rng.next_i64`), & Atomic File Rename (`fs.rename`, `std/fs/file::write_atomic`) Across All 4 Native Targets (`plates/compiler`, `plates/native`, `plates/cli/component`, `plates/runtime`, `plates/std/{time,fs}`):**
+  - Wired `(host clock.now)`, `(host clock.sleep_ms ms)`, `(host rng.next_i64)`, and `(host fs.rename src dst)` end-to-end across `ir_checker`, `wasm_emit`, the Component capability catalog (`cli/component/caps` IDs `32`/`33` with `64`-slot headroom), pure-Terrane Wasm & Wasm AOT runtimes (`runtime/wasm/host`, `runtime/wasm_aot/lift`), and all 4 native AOT backends:
+    - Linux x86-64 / ARM64: `SYS_clock_gettime`, `SYS_nanosleep` (with `EINTR` retry), `SYS_getrandom` (with `EINTR` retry), and `SYS_rename` / `SYS_renameat`.
+    - macOS ARM64: `SYS_gettimeofday`, `SYS_select`, `SYS_getentropy`, and `SYS_rename`.
+    - Windows x86-64 (`native/common/pe64`): added `GetSystemTimeAsFileTime`, `Sleep`, `MoveFileExA(MOVEFILE_REPLACE_EXISTING)` in `kernel32.dll` plus 3rd DLL `bcrypt.dll` (`BCryptGenRandom`).
+  - Added Z3-verified `std/time/clock::sleep_ms` (`5/5` proofs, `281 B` Wasm, `0 B` linear memory) and `std/fs/file::{rename,write_atomic}` (`42/42` proofs, `1,452 B` Wasm) with embedded-NUL and path-length rejection across all targets.
+  - Added cross-platform native E2E coverage (`test_native_clock_rng_and_fs_rename`) in `scripts/test-native-cli.py` and fixed `terrane-verify` to surface `smt_vcgen` `;@@ERROR` diagnostics, handle up to 256 witness symbols per SMT query, and avoid running virtualized `clock`/`rng`/`fs` spec examples directly against ambient host OS state.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

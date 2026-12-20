@@ -88,6 +88,30 @@
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
           (do (call a64_call_rt ctx 24))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.rename")
+        (then
+          (let dst_n (call cs::ast_next ast arg_n))
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast dst_n (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_pop_reg ctx 1))
+          (do (call a64_pop_reg ctx 0))
+          (do (call a64_call_rt ctx 56))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "clock.now")
+        (then
+          (do (call a64_call_rt ctx 53))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "clock.sleep_ms")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 54))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "rng.next_i64")
+        (then
+          (do (call a64_call_rt ctx 55))
+          (ret true)))
       (ret false)))
 
   (fn a64_emit_cli_host

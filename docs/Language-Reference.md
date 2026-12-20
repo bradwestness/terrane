@@ -266,10 +266,10 @@ Every function declares its exact effect set in `(eff ...)`. Effects propagate t
 | *(none)* | — | Pure computation, stack/borrowed buffer reads & writes, math, enums. |
 | `alloc` | `(alloc n)`, `(alloc_bytes n)`, `(new ...)`, payload `(make ...)` | Deterministic bump-arena memory allocation. |
 | `io` | `io.write_i64`, `io.write_bytes`, `io.write_err`, `io.read_line`, `io.read_stdin`, `io.is_tty`, `io.env_get`, `io.args` | Standard output/error, line-oriented & full stdin, TTY detection, environment lookup, and NUL-delimited process CLI arguments. |
-| `clock` | `clock.now` | Monotonic / virtual millisecond timestamp (`i64`). |
-| `rng` | `rng.next_i64` | Seeded deterministic `xorshift64*` PRNG (`i64`). |
+| `clock` | `clock.now`, `clock.sleep_ms` | Wall-clock / virtual millisecond timestamp (`i64`) and millisecond sleep across native OS targets (`clock_gettime`/`nanosleep`, `gettimeofday`/`select`, `GetSystemTimeAsFileTime`/`Sleep`) and Wasm sandboxes. |
+| `rng` | `rng.next_i64` | OS CSPRNG entropy (`getrandom`/`getentropy`/`BCryptGenRandom`) in native binaries and seeded deterministic `xorshift64*` PRNG in Wasm sandboxes (`i64`). |
 | `async` | `async.sleep_ms`, `async.yield`, `chan.new`, `chan.send`, `chan.recv`, `chan.close`, `chan.len`, `chan.is_closed` | Structured `scope`/`join`/`race` concurrency and bounded typed channels. |
-| `fs` | `fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.list`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.spawn_args`, `fs.wait_pid`, `fs.exec_replace`, `fs.self_exe` | Path-confined filesystem I/O, directory traversal, executable path resolution, and controlled synchronous or parallel subprocess execution. |
+| `fs` | `fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.rename`, `fs.list`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.spawn_args`, `fs.wait_pid`, `fs.exec_replace`, `fs.self_exe` | Path-confined filesystem I/O, atomic file rename/replace, directory traversal, executable path resolution, and controlled synchronous or parallel subprocess execution. |
 | `http` | `http.get`, `http.post`, `http.request`, `http.last_status` | Host-allowlisted HTTP/1.1 client requests. |
 | `db` | `db.has`, `db.get`, `db.put`, `db.delete` | Prefix-confined key-value storage. |
 | `net` | `net.connect`, `net.send`, `net.recv`, `net.close`, `net.tcp_listen`, `net.tcp_accept`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close` | Address-confined TCP client and server sockets. |

@@ -104,4 +104,34 @@
       (let out (alloc_bytes (add llen 1)))
       (copy_bytes out 0 line 0 llen)
       (store_u8 out llen CH_LF)
-      (ret (host fs.write_bytes path out)))))
+      (ret (host fs.write_bytes path out))))
+
+  ; Atomically renames or replaces `src` to `dst`, returning true on success.
+  (fn rename
+    (params (ref src bytes) (ref dst bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (ret (host fs.rename src dst))))
+
+  ; Writes `data` to `<path>.tmp` and atomically renames it into `path`.
+  (fn write_atomic
+    (params (ref path bytes) (ref data bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (let plen (len path))
+      (if (or (eq plen 0) (gt plen 1019))
+        (then (ret false)))
+      (let tmp (alloc_bytes (add plen 4)))
+      (copy_bytes tmp 0 path 0 plen)
+      (store_u8 tmp plen 46)
+      (store_u8 tmp (add plen 1) 116)
+      (store_u8 tmp (add plen 2) 109)
+      (store_u8 tmp (add plen 3) 112)
+      (if (not (host fs.write_bytes tmp data))
+        (then (ret false)))
+      (if (host fs.rename tmp path)
+        (then (ret true)))
+      (let _cleanup (host fs.delete tmp))
+      (ret false))))

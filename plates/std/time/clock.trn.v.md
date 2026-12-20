@@ -41,3 +41,7 @@ Returns `true` if at least `timeout_ms` virtual milliseconds have elapsed since 
 | 950 | 50 | true |
 | 950 | 51 | false |
 | DEFAULT_NOW_MS | 0 | true |
+
+### `sleep_ms(ms: int) -> unit`
+
+Suspends execution for `ms` milliseconds via the host `clock` capability (`clock.sleep_ms`). Non-positive values (`ms <= 0`) return immediately.
