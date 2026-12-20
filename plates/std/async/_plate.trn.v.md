@@ -2,8 +2,8 @@
 
 Deterministic, DST-compatible cooperative async concurrency & synchronization primitives:
 bounded `SimChan` streams (`stream`), latest-value broadcast (`watch`), single-use `oneshot`,
-bounded SPSC `ring_buf`, write-once `once` cell, counting `semaphore`, and Z3-guarded
-cooperative `mutex` / `rwlock`.
+bounded SPSC `ring_buf`, write-once `once` cell, counting `semaphore`, Z3-guarded
+cooperative `mutex` / `rwlock`, and native hardware atomics / OS thread helpers (`atomic`).
 
 ## Permissions
 - Only: `alloc, async`

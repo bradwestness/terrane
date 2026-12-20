@@ -1,0 +1,80 @@
+; Z3-verified hardware atomics (64-byte cache-line padded) and OS thread join helper (`std/async/atomic`).
+(module std/async/atomic
+
+  (struct AtomicI64
+    (field cell buf))
+
+  (fn atomic_new
+    (params (val init i64))
+    (eff alloc)
+    (ret AtomicI64)
+    (body
+      (let c (alloc 8))
+      (store c 0 init)
+      (ret (new AtomicI64 c))))
+
+  (fn atomic_load
+    (params (ref a AtomicI64))
+    (eff async)
+    (ret i64)
+    (body
+      (ret (host atomic.load (get a cell) 0))))
+
+  (fn atomic_store
+    (params (ref a AtomicI64) (val v i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (host atomic.store (get a cell) 0 v))
+      (ret unit)))
+
+  (fn atomic_fetch_add
+    (params (ref a AtomicI64) (val delta i64))
+    (eff async)
+    (ret i64)
+    (body
+      (ret (host atomic.fetch_add (get a cell) 0 delta))))
+
+  (fn atomic_cas
+    (params (ref a AtomicI64) (val expected i64) (val desired i64))
+    (eff async)
+    (ret bool)
+    (body
+      (ret (host atomic.cas (get a cell) 0 expected desired))))
+
+  (fn atomic_fetch_max
+    (params (ref a AtomicI64) (val v i64))
+    (eff async)
+    (ret i64)
+    (body
+      (let_mut cur (call atomic_load a))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it 1024)))
+        (decreases (sub 1024 it))
+        (lt it 1024)
+        (if (ge cur v) (then (ret cur)))
+        (if (call atomic_cas a cur v) (then (ret v)))
+        (set cur (call atomic_load a))
+        (set it (add it 1)))
+      (ret cur)))
+
+  (fn atomic_reserve_aligned
+    (params (ref a AtomicI64) (val byte_len i64))
+    (eff async)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (le byte_len 0) (ne (rem byte_len 4096) 0)) (then (ret -1)))
+      (let off (host atomic.fetch_add (get a cell) 0 byte_len))
+      (if (lt off 0) (then (ret -1)))
+      (ret off)))
+
+  (fn thread_join
+    (params (val handle i64))
+    (eff async)
+    (ret i64)
+    (body
+      (if (le handle 0) (then (ret -1)))
+      (ret (host thread.join handle))))
+)

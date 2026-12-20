@@ -3448,6 +3448,121 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_native_os_threads_atomics_and_wal_bench(self) -> None:
+        """End-to-end native OS threads, hardware atomics (fetch_add/CAS/fetch_max), per-thread arenas, and examples/wal_bench."""
+        with tempfile.TemporaryDirectory(prefix="trn_thr_") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std" / "async", ws / "plates" / "std" / "async")
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            proj = ws / "plates" / "thr_probe"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# thr_probe\n\n## Permissions\n- Only: `alloc, async, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# thr_probe/main\n\n## Permissions\n- Only: `alloc, async, io`\n\n"
+                "## Dependencies\n- `std/async` (allow: `alloc, async`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module thr_probe/main\n"
+                "  (use std/async/atomic as at)\n"
+                "  (struct Shared\n"
+                "    (field fa at::AtomicI64)\n"
+                "    (field cas_cnt at::AtomicI64)\n"
+                "    (field hi at::AtomicI64))\n"
+                "  (struct Arg\n"
+                "    (field sh Shared)\n"
+                "    (field tid i64))\n"
+                "  (fn worker (params (ref a Arg)) (eff alloc async) (ret i64) (body\n"
+                "    (let sh (get a sh))\n"
+                "    (let tid (get a tid))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 5000))) (decreases (sub 5000 i)) (lt i 5000)\n"
+                "      (let _p (call at::atomic_fetch_add (get sh fa) 1))\n"
+                "      (set i (add i 1)))\n"
+                "    (let_mut j 0)\n"
+                "    (while (inv (and (ge j 0) (le j 1000))) (decreases (sub 1000 j)) (lt j 1000)\n"
+                "      ; Exercise per-thread lock-free bump arena allocation concurrently\n"
+                "      (let scratch (alloc_bytes 64))\n"
+                "      (if (ne (len scratch) 64) (then (ret -1)))\n"
+                "      (let_mut done false)\n"
+                "      (while (inv true) (not done)\n"
+                "        (let cur (call at::atomic_load (get sh cas_cnt)))\n"
+                "        (if (lt cur 1000000)\n"
+                "          (then (if (call at::atomic_cas (get sh cas_cnt) cur (add cur 1)) (then (set done true))))\n"
+                "          (else (set done true))))\n"
+                "      (set j (add j 1)))\n"
+                "    (let _m (call at::atomic_fetch_max (get sh hi) (mul tid 100)))\n"
+                "    (ret (add tid 10))))\n"
+                "  (fn main (params) (eff alloc async io) (ret i64) (body\n"
+                "    ; Single-threaded atomic sanity checks\n"
+                "    (let a0 (call at::atomic_new 41))\n"
+                "    (if (ne (call at::atomic_load a0) 41) (then (ret 1)))\n"
+                "    (if (ne (call at::atomic_fetch_add a0 1) 41) (then (ret 2)))\n"
+                "    (if (ne (call at::atomic_load a0) 42) (then (ret 3)))\n"
+                "    (if (call at::atomic_cas a0 99 100) (then (ret 4)))\n"
+                "    (if (not (call at::atomic_cas a0 42 77)) (then (ret 5)))\n"
+                "    (do (call at::atomic_store a0 0))\n"
+                "    (if (ne (call at::atomic_reserve_aligned a0 4096) 0) (then (ret 6)))\n"
+                "    (if (ne (call at::atomic_reserve_aligned a0 4096) 4096) (then (ret 7)))\n"
+                "    ; 4 concurrent OS threads contending on fetch_add + CAS + fetch_max + per-thread arenas\n"
+                "    (let sh (new Shared (call at::atomic_new 0) (call at::atomic_new 0) (call at::atomic_new 0)))\n"
+                "    (let h1 (host thread.spawn worker (new Arg sh 1)))\n"
+                "    (let h2 (host thread.spawn worker (new Arg sh 2)))\n"
+                "    (let h3 (host thread.spawn worker (new Arg sh 3)))\n"
+                "    (let h4 (host thread.spawn worker (new Arg sh 4)))\n"
+                "    (if (or (le h1 0) (le h2 0) (le h3 0) (le h4 0)) (then (ret 8)))\n"
+                "    (let r1 (call at::thread_join h1))\n"
+                "    (let r2 (call at::thread_join h2))\n"
+                "    (let r3 (call at::thread_join h3))\n"
+                "    (let r4 (call at::thread_join h4))\n"
+                "    (if (or (ne r1 11) (ne r2 12) (ne r3 13) (ne r4 14)) (then (ret 9)))\n"
+                "    (if (ne (call at::atomic_load (get sh fa)) 20000) (then (ret 10)))\n"
+                "    (if (ne (call at::atomic_load (get sh cas_cnt)) 4000) (then (ret 11)))\n"
+                "    (if (ne (call at::atomic_load (get sh hi)) 400) (then (ret 12)))\n"
+                "    (do (host io.write_bytes \"THREADS_ATOMICS_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            bin_path = ws / exe("thr_probe_bin")
+            run_cmd(
+                [self.terrane, "build", "thr_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=ws,
+            )
+            res = run_cmd([str(bin_path)], cwd=ws)
+            assert res.stdout == b"THREADS_ATOMICS_OK", f"unexpected thr_probe stdout: {res.stdout!r}"
+
+            # Build and run the real examples/wal_bench multi-writer WAL benchmark
+            wal_bin = ws / exe("wal_bench_bin")
+            wal_log = ws / "bench.wal"
+            run_cmd(
+                [self.terrane, "build", "examples/wal_bench", "--native", "--no-cache", "-o", str(wal_bin)],
+                cwd=self.repo_root,
+            )
+            wres = run_cmd([str(wal_bin), str(wal_log)], cwd=ws)
+            wout = wres.stdout.decode("utf-8", errors="replace")
+            assert "WAL_BENCH_OK threads=4 frames=200 bytes=65536 " in wout, f"unexpected wal_bench output: {wout!r}"
+            assert wal_log.exists() and wal_log.stat().st_size == 65536, (
+                f"unexpected WAL size: {wal_log.stat().st_size if wal_log.exists() else -1}"
+            )
+
+            # Cross-compile verification across all 4 native targets (including macOS __DATA/__got pthreads & Win32 CreateThread)
+            for tgt, out_name in [
+                ("linux-x86_64", "wb_lin64"),
+                ("linux-arm64", "wb_arm64"),
+                ("macos-arm64", "wb_mac64"),
+                ("windows-x86_64", "wb_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "examples/wal_bench", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=self.repo_root,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3475,6 +3590,7 @@ class NativeCliSuite:
             self.test_native_direct_fs_pwritev_fallocate_and_log_arena,
             self.test_native_tree_shaking_and_rodata_dedup,
             self.test_native_io_uring_registered_dma_and_fallback,
+            self.test_native_os_threads_atomics_and_wal_bench,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

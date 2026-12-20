@@ -31,3 +31,12 @@ Returns empty bytes if `code` is empty or `code + rodata` exceeds `65273856` byt
 | code | rodata | returns |
 | --- | --- | --- |
 | "" | "" | "" |
+
+### `pack_macho_arm64_opts(code: bytes, rodata: bytes, need_pthreads: bool) -> bytes`
+
+Packs ARM64 machine `code` and `rodata` into a Mach-O 64-bit executable. When `need_pthreads`
+is `true`, adds a 16 KB `__DATA` (`__got`) segment and `LC_DYLD_INFO_ONLY` bind table binding
+`_pthread_create` (`__DATA+0`) and `_pthread_join` (`__DATA+8`) from `/usr/lib/libSystem.B.dylib`.
+
+- Given `len(code) <= 65011712 and len(rodata) <= 262144`
+- Returns `len(result) >= 0`

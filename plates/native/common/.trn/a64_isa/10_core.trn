@@ -659,7 +659,20 @@
         (let coff (load t rb))
         (let fidx (load t (add rb 1)))
         (if (and (ge fidx 0) (lt fidx cs::MAX_FNS))
-          (then (do (call a64_patch_bl ctx coff (load t (add cs::OFF_FN (add (mul fidx 7) 4)))))))
+          (then
+            (let tgt (load t (add cs::OFF_FN (add (mul fidx 7) 4))))
+            (let code_b (get ctx code))
+            (if (and (ge coff 0) (le coff (sub (len code_b) 4)) (eq (load_u8 code_b (add coff 3)) 144))
+              (then
+                ; Patch `adrp x0, page; add x0, x0, #lo12` for thread.spawn worker fn address
+                (let pdelta (sub (shr_u tgt 12) (shr_u coff 12)))
+                (let poff (band tgt 4095))
+                (let immlo (band pdelta 3))
+                (let immhi (band (shr pdelta 2) 524287))
+                (do (call cs::patch_u32_le ctx coff (bor (bor 2415919104 (shl immlo 29)) (shl immhi 5))))
+                (do (call cs::patch_u32_le ctx (add coff 4) (bor 2432696320 (shl poff 10)))))
+              (else
+                (do (call a64_patch_bl ctx coff tgt))))))
         (set ri (add ri 1)))
       ; Patch rodata ADRP+ADD relocations (±4 GiB range; CODE_OFF = 4096 is page-aligned)
       (let cpos (load st 0))

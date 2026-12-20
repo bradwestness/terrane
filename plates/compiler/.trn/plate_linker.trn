@@ -1121,6 +1121,8 @@
         (then
           (do (call rw_byte out st 32))
           (do (call rw_verbatim src ast node_count a1 out st (add depth 1)))
+          (let opspan (load ast (add 5 (mul a1 4))))
+          (let is_tspawn (call slice_eq_lit src (shr_u opspan 32) (band opspan 0xFFFF_FFFF) "thread.spawn"))
           (let_mut cur (load ast (add 7 (mul a1 4))))
           (let_mut g 0)
           (while
@@ -1128,7 +1130,18 @@
             (decreases (sub node_count g))
             (and (ge cur 0) (lt cur node_count) (lt g node_count))
             (do (call rw_byte out st 32))
-            (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+            (if (and is_tspawn (eq g 0))
+              (then
+                (let cspan (load ast (add 5 (mul cur 4))))
+                (let cs (shr_u cspan 32))
+                (let cl (band cspan 0xFFFF_FFFF))
+                (if (not (call slice_has_qual src cs cl))
+                  (then
+                    (do (call rw_slice out st ns 0 (len ns)))
+                    (do (call rw_lit out st "::"))))
+                (do (call rw_slice out st src cs cl)))
+              (else
+                (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))))
             (set cur (load ast (add 7 (mul cur 4))))
             (set g (add g 1)))
           (do (call rw_byte out st 41))
@@ -1658,7 +1671,23 @@
                                       (do (call rw_slice out st src fns fnl))
                                       (do (call rw_byte out st 9))
                                       (do (call rw_slice out st src (shr_u cals 32) (band cals 0xFFFF_FFFF)))
-                                      (do (call rw_byte out st 10))))))))))
+                                      (do (call rw_byte out st 10))))))
+                              (if (call slice_eq_lit src (shr_u cspan 32) (band cspan 0xFFFF_FFFF) "host")
+                                (then
+                                  (let hop (load ast (add 7 (mul nfc 4))))
+                                  (if (and (ge hop 0) (lt hop node_count))
+                                    (then
+                                      (let hops (load ast (add 5 (mul hop 4))))
+                                      (if (call slice_eq_lit src (shr_u hops 32) (band hops 0xFFFF_FFFF) "thread.spawn")
+                                        (then
+                                          (let wfn (load ast (add 7 (mul hop 4))))
+                                          (if (and (ge wfn 0) (lt wfn node_count))
+                                            (then
+                                              (let wfns (load ast (add 5 (mul wfn 4))))
+                                              (do (call rw_slice out st src fns fnl))
+                                              (do (call rw_byte out st 9))
+                                              (do (call rw_slice out st src (shr_u wfns 32) (band wfns 0xFFFF_FFFF)))
+                                              (do (call rw_byte out st 10))))))))))))))
                       (set id (add id 1)))))))))
         (set item inext)
         (set ig (add ig 1)))
