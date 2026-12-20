@@ -7,15 +7,17 @@
   ;   vst[0] = depth (logical stack height, 0..65536)
   ;   vst[1] = n_phys (contiguous prefix on native CPU stack, 0 <= n_phys <= depth)
   ;   vst[2] = reg_locs (1 => l0..l3 live in r8..r11; 0 => all locals on stack frame)
-  ;   vst[3] = acc_idx (-1 if no VK_ACC live, else n_phys <= acc_idx < depth in rax)
+  ;   vst[3] = acc_idx (-1 if no accumulator live, else n_phys <= acc_idx < depth in rax or xmm0)
   ;   entry i (n_phys <= i < depth, i < 252):
-  ;     vst[4 + i*2] = kind (1=VK_IMM, 2=VK_LOCAL, 3=VK_ACC)
+  ;     vst[4 + i*2] = kind (1=VK_IMM, 2=VK_LOCAL, 3=VK_ACC, 4=VK_FACC32, 5=VK_FACC64)
   ;     vst[5 + i*2] = val  (immediate i64 or local index)
   (const XVS_LEN i64 516)
   (const XVS_CAP i64 252)
   (const XVS_IMM i64 1)
   (const XVS_LOC i64 2)
   (const XVS_ACC i64 3)
+  (const XVS_FACC32 i64 4)
+  (const XVS_FACC64 i64 5)
 
   (fn x_vs_depth
     (params (ref vst buf))
@@ -71,6 +73,10 @@
         (if (eq k XVS_ACC)
           (then
             (do (call gc::gc_u8 g 0x50))
+            (store vst 3 -1))
+          (elif (or (eq k XVS_FACC32) (eq k XVS_FACC64))
+            (do (call x_mov_hw_from_xmm0 g 1 (eq k XVS_FACC32)))
+            (do (call gc::gc_u8 g 0x51))
             (store vst 3 -1))
           (elif (eq k XVS_IMM)
             (do (call x_mov_hw_i64 g 1 v))
@@ -206,6 +212,29 @@
       (store vst 0 (add d 1))
       (ret unit)))
 
+  ; Record newly computed `xmm0` f32/f64 result on top of VStack (eliminates GPR round-trips!)
+  (fn x_vs_push_facc
+    (params (mut g gc::GrowCode) (mut vst buf) (val is32 bool))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (if (or (lt d 0) (ge d 65536)) (then (ret unit)))
+      (if (ge d XVS_CAP)
+        (then
+          (do (call x_mov_hw_from_xmm0 g 1 is32))
+          (do (call gc::gc_u8 g 0x51))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base (select is32 XVS_FACC32 XVS_FACC64))
+      (store vst (add base 1) 0)
+      (store vst 3 d)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
   ; Pop top entry directly into hardware register `dst` (0=rax,1=rcx,2=rdx,6=rsi,7=rdi,8..11=r8..r11)
   (fn x_vs_pop_hw
     (params (mut g gc::GrowCode) (mut vst buf) (val dst i64))
@@ -232,12 +261,41 @@
         (then
           (store vst 3 -1)
           (do (call x_mov_hw_from_rax g dst)))
+        (elif (or (eq k XVS_FACC32) (eq k XVS_FACC64))
+          (store vst 3 -1)
+          (do (call x_mov_hw_from_xmm0 g dst (eq k XVS_FACC32))))
         (elif (eq k XVS_IMM)
           (do (call x_mov_hw_i64 g dst v)))
         (else
           (if (and (ge v 0) (le v 4095))
             (then (do (call x_load_local_hw g v dst rl)))
             (else (do (call x_mov_hw_i64 g dst 0))))))
+      (ret unit)))
+
+  ; Pop top entry directly into SSE2 register `freg` (0=xmm0, 1=xmm1); zero-cost if already VK_FACC in xmm0!
+  (fn x_vs_pop_fp
+    (params (mut g gc::GrowCode) (mut vst buf) (val freg i64) (val is32 bool))
+    (eff alloc)
+    (req (and (ge (len vst) XVS_LEN) (ge freg 0) (le freg 1)))
+    (ret unit)
+    (body
+      (let d (call x_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (and (gt d 0) (ge nphys 0) (le nphys (sub d 1)) (lt (sub d 1) XVS_CAP))
+        (then
+          (let top (sub d 1))
+          (let k (load vst (add 4 (mul top 2))))
+          (if (or (eq k XVS_FACC32) (eq k XVS_FACC64))
+            (then
+              (store vst 0 top)
+              (store vst 3 -1)
+              (if (eq freg 1) (then (do (call x_e3 g 0x0f 0x28 0xc8))))
+              (ret unit)))))
+      (do (call x_vs_pop_hw g vst freg))
+      (let modrm (select (eq freg 0) 0xc0 0xc9))
+      (if is32
+        (then (do (call x_e4 g 0x66 0x0f 0x6e modrm)))
+        (else (do (call x_e5 g 0x66 0x48 0x0f 0x6e modrm))))
       (ret unit)))
 
   ; Peek if top entry is a virtual immediate (returns true and writes value to tmp[0] without popping)

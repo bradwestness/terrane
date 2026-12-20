@@ -6,15 +6,17 @@
   ;   vst[0] = depth (logical stack height, 0..65536)
   ;   vst[1] = n_phys (contiguous prefix on native CPU stack, 0 <= n_phys <= depth)
   ;   vst[2] = reserved (0)
-  ;   vst[3] = acc_idx (-1 if no VK_ACC live, else n_phys <= acc_idx < depth in x0)
+  ;   vst[3] = acc_idx (-1 if no accumulator live, else n_phys <= acc_idx < depth in x0 or s0/d0)
   ;   entry i (n_phys <= i < depth, i < 252):
-  ;     vst[4 + i*2] = kind (1=AVS_IMM, 2=AVS_LOC, 3=AVS_ACC)
+  ;     vst[4 + i*2] = kind (1=AVS_IMM, 2=AVS_LOC, 3=AVS_ACC, 4=AVS_FACC32, 5=AVS_FACC64)
   ;     vst[5 + i*2] = val  (immediate i64 or local index)
   (const AVS_LEN i64 516)
   (const AVS_CAP i64 252)
   (const AVS_IMM i64 1)
   (const AVS_LOC i64 2)
   (const AVS_ACC i64 3)
+  (const AVS_FACC32 i64 4)
+  (const AVS_FACC64 i64 5)
 
   (fn a_vs_depth
     (params (ref vst buf))
@@ -69,6 +71,11 @@
         (if (eq k AVS_ACC)
           (then
             (do (call a_push_reg g 0))
+            (store vst 3 -1))
+          (elif (or (eq k AVS_FACC32) (eq k AVS_FACC64))
+            ; fmov w9, s0 (0x1e260009) or fmov x9, d0 (0x9e660009); never clobbers x0!
+            (do (call a_insn g (select (eq k AVS_FACC32) 0x1e260009 0x9e660009)))
+            (do (call a_push_reg g 9))
             (store vst 3 -1))
           (elif (eq k AVS_IMM)
             (do (call a_mov_i64 g 9 v))
@@ -202,7 +209,30 @@
       (store vst 0 (add d 1))
       (ret unit)))
 
-  ; Pop top entry directly into AArch64 register `dst` (0..11)
+  ; Record newly computed `s0`/`d0` f32/f64 result on top of VStack (eliminates GPR round-trips!)
+  (fn a_vs_push_facc
+    (params (mut g gc::GrowCode) (mut vst buf) (val is32 bool))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (if (ge d 65536) (then (ret unit)))
+      (if (ge d AVS_CAP)
+        (then
+          (do (call a_insn g (select is32 0x1e260009 0x9e660009)))
+          (do (call a_push_reg g 9))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base (select is32 AVS_FACC32 AVS_FACC64))
+      (store vst (add base 1) 0)
+      (store vst 3 d)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  ; Pop top entry directly into AArch64 register `dst` (0..15)
   (fn a_vs_pop_reg
     (params (mut g gc::GrowCode) (mut vst buf) (val dst i64))
     (eff alloc)
@@ -227,12 +257,42 @@
         (then
           (store vst 3 -1)
           (do (call a_mov_reg g dst 0)))
+        (elif (or (eq k AVS_FACC32) (eq k AVS_FACC64))
+          (store vst 3 -1)
+          (let fbase (select (eq k AVS_FACC32) 0x1e260000 0x9e660000))
+          (do (call a_insn g (bor fbase (band dst 31)))))
         (elif (eq k AVS_IMM)
           (do (call a_mov_i64 g dst v)))
         (else
           (if (and (ge v 0) (le v 4095))
             (then (do (call a_load_local g dst v)))
             (else (do (call a_mov_i64 g dst 0))))))
+      (ret unit)))
+
+  ; Pop top entry directly into AArch64 FP register `freg` (0=s0/d0, 1=s1/d1); zero-cost if already AVS_FACC!
+  (fn a_vs_pop_fp
+    (params (mut g gc::GrowCode) (mut vst buf) (val freg i64) (val is32 bool))
+    (eff alloc)
+    (req (and (ge (len vst) AVS_LEN) (ge freg 0) (le freg 1)))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (and (gt d 0) (ge nphys 0) (le nphys (sub d 1)) (lt (sub d 1) AVS_CAP))
+        (then
+          (let top (sub d 1))
+          (let k (load vst (add 4 (mul top 2))))
+          (if (or (eq k AVS_FACC32) (eq k AVS_FACC64))
+            (then
+              (store vst 0 top)
+              (store vst 3 -1)
+              (if (eq freg 1)
+                (then (do (call a_insn g (select is32 0x1e204001 0x1e604001)))))
+              (ret unit)))))
+      (do (call a_vs_pop_reg g vst freg))
+      (if (eq freg 0)
+        (then (do (call a_insn g (select is32 0x1e270000 0x9e670000))))
+        (else (do (call a_insn g (select is32 0x1e270021 0x9e670021)))))
       (ret unit)))
 
   (fn a_vs_top_is_imm
