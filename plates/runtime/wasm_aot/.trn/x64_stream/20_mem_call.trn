@@ -47,12 +47,7 @@
           (if (or (lt p1 p0) (gt p1 bend)) (then (ret -1)))
           (if (and (ge sop 0) (le sop 7))
             (then
-              (do (call x_vs_spill_to g vst (select (gt d 0) (sub d 1) 0)))
-              (do (call x_vs_pop_hw g vst 2))
-              (do (call x_mov_hw_i64 g 6 (add 300 sop)))
-              (do (call x_e3 g 0x48 0x89 0xdf))
-              (do (call x_call_sym g syms 19))
-              (do (call x_vs_push_acc g vst))
+              (do (call x_emit_fp_conv g (add 300 sop) vst))
               (ret p1)))
           (if (or (eq sop 10) (eq sop 11))
             (then

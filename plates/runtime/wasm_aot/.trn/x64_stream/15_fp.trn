@@ -1,0 +1,345 @@
+; Streaming Wasm-to-x86-64 hardware SSE2 IEEE-754 f32/f64 lowering (zero software float calls, baseline SSE2).
+(module runtime/wasm_aot/x64_stream
+  (use native/common/grow_code as gc)
+
+  (const XF64_SIGN i64 -9223372036854775808)
+  (const XF64_ABS i64 9223372036854775807)
+  (const XF64_INF i64 9218868437227405312)
+  (const XF64_QNAN_BIT i64 2251799813685248)
+  (const XF64_2P52 i64 4841369599423283200)
+  (const XF64_M1 i64 -4616189618054758400)
+  (const XF64_MI32M1 i64 -4476578029604175872)
+  (const XF64_2P31 i64 4746794007248502784)
+  (const XF64_2P32 i64 4751297606875873280)
+  (const XF64_M2P63 i64 -4332462841530417152)
+  (const XF64_2P63 i64 4890909195324358656)
+  (const XF64_2P64 i64 4895412794951729152)
+
+  (fn x_e5
+    (params (mut g gc::GrowCode) (val b0 i64) (val b1 i64) (val b2 i64) (val b3 i64) (val b4 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call x_e4 g b0 b1 b2 b3))
+      (do (call gc::gc_u8 g b4))
+      (ret unit)))
+
+  ; Baseline SSE2 f64 rounding (mode: 0=ceil, 1=floor, 2=trunc, 3=nearest); input/output f64 bits in rax.
+  (fn x_fp_round_f64
+    (params (mut g gc::GrowCode) (val mode i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      ; mov rdx, rax; mov rcx, F64_ABS; and rdx, rcx; mov rcx, F64_2P52; cmp rdx, rcx; jae large
+      (do (call x_e3 g 0x48 0x89 0xc2))
+      (do (call x_mov_hw_i64 g 1 XF64_ABS))
+      (do (call x_e3 g 0x48 0x21 0xca))
+      (do (call x_mov_hw_i64 g 1 XF64_2P52))
+      (do (call x_e3 g 0x48 0x39 0xca))
+      (let jlarge (call x_jcc32 g 0x83))
+      ; Finite |x| < 2^52: movq xmm0, rax; rdx = sign bit of rax
+      (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0))
+      (do (call x_mov_hw_i64 g 2 XF64_SIGN))
+      (do (call x_e3 g 0x48 0x21 0xc2))
+      (if (eq mode 3)
+        (then (do (call x_e5 g 0xf2 0x48 0x0f 0x2d 0xc8)))
+        (else (do (call x_e5 g 0xf2 0x48 0x0f 0x2c 0xc8))))
+      ; cvtsi2sd xmm1, rcx
+      (do (call x_e5 g 0xf2 0x48 0x0f 0x2a 0xc9))
+      (if (eq mode 0)
+        (then
+          ; ceil: ucomisd xmm0, xmm1; jbe ok; inc rcx; cvtsi2sd xmm1, rcx; ok:
+          (do (call x_e4 g 0x66 0x0f 0x2e 0xc1))
+          (let jcok (call x_jcc32 g 0x86))
+          (do (call x_e3 g 0x48 0xff 0xc1))
+          (do (call x_e5 g 0xf2 0x48 0x0f 0x2a 0xc9))
+          (do (call x_patch_here g jcok))))
+      (if (eq mode 1)
+        (then
+          ; floor: ucomisd xmm1, xmm0; jbe ok; dec rcx; cvtsi2sd xmm1, rcx; ok:
+          (do (call x_e4 g 0x66 0x0f 0x2e 0xc8))
+          (let jfok (call x_jcc32 g 0x86))
+          (do (call x_e3 g 0x48 0xff 0xc9))
+          (do (call x_e5 g 0xf2 0x48 0x0f 0x2a 0xc9))
+          (do (call x_patch_here g jfok))))
+      ; movq rax, xmm1; or rax, rdx; jmp end
+      (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc8))
+      (do (call x_e3 g 0x48 0x09 0xd0))
+      (let jend (call x_jmp32 g))
+      ; large: if |x| > F64_INF (NaN), set quiet bit
+      (do (call x_patch_here g jlarge))
+      (do (call x_mov_hw_i64 g 1 XF64_INF))
+      (do (call x_e3 g 0x48 0x39 0xca))
+      (let jkeep (call x_jcc32 g 0x86))
+      (do (call x_mov_hw_i64 g 1 XF64_QNAN_BIT))
+      (do (call x_e3 g 0x48 0x09 0xc8))
+      (do (call x_patch_here g jkeep))
+      (do (call x_patch_here g jend))
+      (ret unit)))
+
+  ; Exact Wasm f32/f64 min/max (inputs xmm0, xmm1; result xmm0): propagates NaN and honors -0.0/+0.0.
+  (fn x_fp_minmax
+    (params (mut g gc::GrowCode) (val is32 bool) (val is_max bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let pfx (select is32 0xf3 0xf2))
+      (if is32
+        (then (do (call x_e3 g 0x0f 0x2e 0xc1)))
+        (else (do (call x_e4 g 0x66 0x0f 0x2e 0xc1))))
+      (let jnan (call x_jcc32 g 0x8a))
+      (let jeq (call x_jcc32 g 0x84))
+      (do (call x_e4 g pfx 0x0f (select is_max 0x5f 0x5d) 0xc1))
+      (let jdone1 (call x_jmp32 g))
+      (do (call x_patch_here g jnan))
+      (do (call x_e4 g pfx 0x0f 0x58 0xc1))
+      (let jdone2 (call x_jmp32 g))
+      (do (call x_patch_here g jeq))
+      (do (call x_e3 g 0x0f (select is_max 0x54 0x56) 0xc1))
+      (do (call x_patch_here g jdone1))
+      (do (call x_patch_here g jdone2))
+      (ret unit)))
+
+  ; Exact u64 (rax) -> f32/f64 (xmm0) with sticky-bit round-to-nearest-even for values >= 2^63.
+  (fn x_fp_u64_to_float
+    (params (mut g gc::GrowCode) (val is32 bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let pfx (select is32 0xf3 0xf2))
+      (do (call x_e3 g 0x48 0x85 0xc0))
+      (let jpos (call x_jcc32 g 0x89))
+      ; rdx = (rax >> 1) | (rax & 1); cvtsi2s{s,d} xmm0, rdx; adds{s,d} xmm0, xmm0
+      (do (call x_e3 g 0x48 0x89 0xc2))
+      (do (call x_e3 g 0x48 0x89 0xc1))
+      (do (call x_e3 g 0x83 0xe1 0x01))
+      (do (call x_e3 g 0x48 0xd1 0xea))
+      (do (call x_e3 g 0x48 0x09 0xca))
+      (do (call x_e5 g pfx 0x48 0x0f 0x2a 0xc2))
+      (do (call x_e4 g pfx 0x0f 0x58 0xc0))
+      (let jdone (call x_jmp32 g))
+      (do (call x_patch_here g jpos))
+      (do (call x_e5 g pfx 0x48 0x0f 0x2a 0xc0))
+      (do (call x_patch_here g jdone))
+      (ret unit)))
+
+  ; Exact Wasm f32/f64 -> i32/i64 truncation (kind: 0=i32_s, 1=i32_u, 2=i64_s, 3=i64_u; sat=false traps with code 4).
+  (fn x_fp_trunc
+    (params (mut g gc::GrowCode) (val kind i64) (val is32 bool) (val sat bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if is32
+        (then
+          (do (call x_e4 g 0x66 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0xf3 0x0f 0x5a 0xc0)))
+        (else (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0))))
+      (let lo_b (select (eq kind 0) XF64_MI32M1 (select (eq kind 2) XF64_M2P63 XF64_M1)))
+      (let hi_b (select (eq kind 0) XF64_2P31 (select (eq kind 1) XF64_2P32 (select (eq kind 2) XF64_2P63 XF64_2P64))))
+      (let lo_cc (select (eq kind 2) 0x83 0x87))
+      (let min_s (select (eq kind 0) 2147483648 (select (eq kind 2) XF64_SIGN 0)))
+      (let max_s (select (eq kind 0) 2147483647 (select (eq kind 1) X64_MASK32 (select (eq kind 2) XF64_ABS -1))))
+      (let_mut jnan_done -1)
+      (let_mut jlo_done -1)
+      (let_mut jhi_done -1)
+      (if sat
+        (then
+          ; NaN -> 0
+          (do (call x_e4 g 0x66 0x0f 0x2e 0xc0))
+          (let jnn (call x_jcc32 g 0x8b))
+          (do (call x_e2 g 0x31 0xc0))
+          (set jnan_done (call x_jmp32 g))
+          (do (call x_patch_here g jnn))))
+      ; Lower bound check: ucomisd xmm0, lo
+      (do (call x_mov_hw_i64 g 2 lo_b))
+      (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xd2))
+      (do (call x_e4 g 0x66 0x0f 0x2e 0xc2))
+      (let jlo_ok (call x_jcc32 g lo_cc))
+      (if sat
+        (then
+          (do (call x_mov_hw_i64 g 0 min_s))
+          (set jlo_done (call x_jmp32 g)))
+        (else (do (call x_emit_trap g 4))))
+      (do (call x_patch_here g jlo_ok))
+      ; Upper bound check: ucomisd hi, xmm0; ja hi_ok
+      (do (call x_mov_hw_i64 g 2 hi_b))
+      (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xd2))
+      (do (call x_e4 g 0x66 0x0f 0x2e 0xd0))
+      (let jhi_ok (call x_jcc32 g 0x87))
+      (if sat
+        (then
+          (do (call x_mov_hw_i64 g 0 max_s))
+          (set jhi_done (call x_jmp32 g)))
+        (else (do (call x_emit_trap g 4))))
+      (do (call x_patch_here g jhi_ok))
+      ; Valid in-range hardware conversion
+      (if (eq kind 3)
+        (then
+          (do (call x_mov_hw_i64 g 2 XF64_2P63))
+          (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xd2))
+          (do (call x_e4 g 0x66 0x0f 0x2e 0xc2))
+          (let jbig (call x_jcc32 g 0x83))
+          (do (call x_e5 g 0xf2 0x48 0x0f 0x2c 0xc0))
+          (let jsm_done (call x_jmp32 g))
+          (do (call x_patch_here g jbig))
+          (do (call x_e4 g 0xf2 0x0f 0x5c 0xc2))
+          (do (call x_e5 g 0xf2 0x48 0x0f 0x2c 0xc0))
+          (do (call x_mov_hw_i64 g 1 XF64_SIGN))
+          (do (call x_e3 g 0x48 0x31 0xc8))
+          (do (call x_patch_here g jsm_done)))
+        (else
+          (do (call x_e5 g 0xf2 0x48 0x0f 0x2c 0xc0))
+          (if (le kind 1) (then (do (call x_e2 g 0x89 0xc0))))))
+      (if (ge jnan_done 0) (then (do (call x_patch_here g jnan_done))))
+      (if (ge jlo_done 0) (then (do (call x_patch_here g jlo_done))))
+      (if (ge jhi_done 0) (then (do (call x_patch_here g jhi_done))))
+      (ret unit)))
+
+  ; Emit inline SSE2 unary FP op (139..145 f32, 153..159 f64).
+  (fn x_emit_fp_unary
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 139) (le op 159) (ge (len vst) XVS_LEN)))
+    (ret unit)
+    (body
+      (do (call x_vs_spill_acc_below g vst 1))
+      (do (call x_vs_pop_hw g vst 0))
+      (if (eq op 139)
+        (then (do (call gc::gc_u8 g 0x25)) (do (call gc::gc_u32_le g 0x7fffffff)))
+        (elif (eq op 140)
+          (do (call gc::gc_u8 g 0x35)) (do (call gc::gc_u32_le g 0x80000000)))
+        (elif (eq op 145)
+          (do (call x_e4 g 0x66 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0xf3 0x0f 0x51 0xc0))
+          (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (elif (and (ge op 141) (le op 144))
+          (do (call x_e4 g 0x66 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0xf3 0x0f 0x5a 0xc0))
+          (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0))
+          (do (call x_fp_round_f64 g (sub op 141)))
+          (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0xf2 0x0f 0x5a 0xc0))
+          (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (elif (eq op 153)
+          (do (call x_mov_hw_i64 g 1 XF64_ABS)) (do (call x_e3 g 0x48 0x21 0xc8)))
+        (elif (eq op 154)
+          (do (call x_mov_hw_i64 g 1 XF64_SIGN)) (do (call x_e3 g 0x48 0x31 0xc8)))
+        (elif (eq op 159)
+          (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0xf2 0x0f 0x51 0xc0))
+          (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (else (do (call x_fp_round_f64 g (sub op 155)))))
+      (do (call x_vs_push_acc g vst))
+      (ret unit)))
+
+  ; Emit inline SSE2 binary FP op (91..102 cmp, 146..152 f32, 160..166 f64).
+  (fn x_emit_fp_binary
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 91) (le op 166) (ge (len vst) XVS_LEN)))
+    (ret unit)
+    (body
+      (do (call x_vs_spill_acc_below g vst 2))
+      (do (call x_vs_pop_hw g vst 1))
+      (do (call x_vs_pop_hw g vst 0))
+      (if (eq op 152)
+        (then
+          (do (call gc::gc_u8 g 0x25)) (do (call gc::gc_u32_le g 0x7fffffff))
+          (do (call x_e2 g 0x81 0xe1)) (do (call gc::gc_u32_le g 0x80000000))
+          (do (call x_e2 g 0x09 0xc8))
+          (do (call x_vs_push_acc g vst))
+          (ret unit)))
+      (if (eq op 166)
+        (then
+          (do (call x_mov_hw_i64 g 2 XF64_ABS)) (do (call x_e3 g 0x48 0x21 0xd0))
+          (do (call x_mov_hw_i64 g 2 XF64_SIGN)) (do (call x_e3 g 0x48 0x21 0xca))
+          (do (call x_e3 g 0x48 0x09 0xd0))
+          (do (call x_vs_push_acc g vst))
+          (ret unit)))
+      (let is32 (or (and (ge op 91) (le op 96)) (and (ge op 146) (le op 151))))
+      (if is32
+        (then
+          (do (call x_e4 g 0x66 0x0f 0x6e 0xc0))
+          (do (call x_e4 g 0x66 0x0f 0x6e 0xc9)))
+        (else
+          (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0))
+          (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc9))))
+      (if (le op 102)
+        (then
+          (let cop (select is32 (sub op 91) (sub op 97)))
+          (let rev (or (eq cop 2) (eq cop 4)))
+          (let modrm (select rev 0xc8 0xc1))
+          (if is32
+            (then (do (call x_e3 g 0x0f 0x2e modrm)))
+            (else (do (call x_e4 g 0x66 0x0f 0x2e modrm))))
+          (if (eq cop 0)
+            (then
+              (do (call x_e3 g 0x0f 0x94 0xc0))
+              (do (call x_e3 g 0x0f 0x9b 0xc2))
+              (do (call x_e2 g 0x20 0xd0)))
+            (elif (eq cop 1)
+              (do (call x_e3 g 0x0f 0x95 0xc0))
+              (do (call x_e3 g 0x0f 0x9a 0xc2))
+              (do (call x_e2 g 0x08 0xd0)))
+            (elif (or (eq cop 2) (eq cop 3))
+              (do (call x_e3 g 0x0f 0x97 0xc0)))
+            (else (do (call x_e3 g 0x0f 0x93 0xc0))))
+          (do (call x_e3 g 0x0f 0xb6 0xc0)))
+        (else
+          (let aop (select is32 (sub op 146) (sub op 160)))
+          (let pfx (select is32 0xf3 0xf2))
+          (if (eq aop 0) (then (do (call x_e4 g pfx 0x0f 0x58 0xc1)))
+            (elif (eq aop 1) (do (call x_e4 g pfx 0x0f 0x5c 0xc1)))
+            (elif (eq aop 2) (do (call x_e4 g pfx 0x0f 0x59 0xc1)))
+            (elif (eq aop 3) (do (call x_e4 g pfx 0x0f 0x5e 0xc1)))
+            (else (do (call x_fp_minmax g is32 (eq aop 5)))))
+          (if is32
+            (then (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+            (else (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0))))))
+      (do (call x_vs_push_acc g vst))
+      (ret unit)))
+
+  ; Emit inline SSE2 FP conversion (168..171, 174..191) or saturating trunc (300..307).
+  (fn x_emit_fp_conv
+    (params (mut g gc::GrowCode) (val op i64) (mut vst buf))
+    (eff alloc)
+    (req (and (ge op 168) (le op 307) (ge (len vst) XVS_LEN)))
+    (ret unit)
+    (body
+      (do (call x_vs_spill_acc_below g vst 1))
+      (do (call x_vs_pop_hw g vst 0))
+      (switch op
+        (case 168 (do (call x_fp_trunc g 0 true false)))
+        (case 169 (do (call x_fp_trunc g 1 true false)))
+        (case 170 (do (call x_fp_trunc g 0 false false)))
+        (case 171 (do (call x_fp_trunc g 1 false false)))
+        (case 174 (do (call x_fp_trunc g 2 true false)))
+        (case 175 (do (call x_fp_trunc g 3 true false)))
+        (case 176 (do (call x_fp_trunc g 2 false false)))
+        (case 177 (do (call x_fp_trunc g 3 false false)))
+        (case 178 (do (call x_e4 g 0xf3 0x0f 0x2a 0xc0)) (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (case 179 (do (call x_e2 g 0x89 0xc0)) (do (call x_e5 g 0xf3 0x48 0x0f 0x2a 0xc0)) (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (case 180 (do (call x_e5 g 0xf3 0x48 0x0f 0x2a 0xc0)) (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (case 181 (do (call x_fp_u64_to_float g true)) (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (case 182 (do (call x_e5 g 0x66 0x48 0x0f 0x6e 0xc0)) (do (call x_e4 g 0xf2 0x0f 0x5a 0xc0)) (do (call x_e4 g 0x66 0x0f 0x7e 0xc0)))
+        (case 183 (do (call x_e4 g 0xf2 0x0f 0x2a 0xc0)) (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (case 184 (do (call x_e2 g 0x89 0xc0)) (do (call x_e5 g 0xf2 0x48 0x0f 0x2a 0xc0)) (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (case 185 (do (call x_e5 g 0xf2 0x48 0x0f 0x2a 0xc0)) (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (case 186 (do (call x_fp_u64_to_float g false)) (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (case 187 (do (call x_e4 g 0x66 0x0f 0x6e 0xc0)) (do (call x_e4 g 0xf3 0x0f 0x5a 0xc0)) (do (call x_e5 g 0x66 0x48 0x0f 0x7e 0xc0)))
+        (case 188 (do (call x_e2 g 0x89 0xc0)))
+        (case 189 (do (call x_e2 g 0x66 0x90)))
+        (case 190 (do (call x_e2 g 0x89 0xc0)))
+        (case 191 (do (call x_e2 g 0x66 0x90)))
+        (case 300 (do (call x_fp_trunc g 0 true true)))
+        (case 301 (do (call x_fp_trunc g 1 true true)))
+        (case 302 (do (call x_fp_trunc g 0 false true)))
+        (case 303 (do (call x_fp_trunc g 1 false true)))
+        (case 304 (do (call x_fp_trunc g 2 true true)))
+        (case 305 (do (call x_fp_trunc g 3 true true)))
+        (case 306 (do (call x_fp_trunc g 2 false true)))
+        (case 307 (do (call x_fp_trunc g 3 false true)))
+        (default (do (call x_e2 g 0x31 0xc0))))
+      (do (call x_vs_push_acc g vst))
+      (ret unit)))
+)

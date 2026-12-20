@@ -4,11 +4,9 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Streaming Near-Native Wasm-to-Native AOT Compiler (`plates/runtime/wasm_aot`, `plates/native/*`):**
-   - **Phase 3 (Hardware SSE2 / ARM64 FP & Native Benchmark Suite):** Lower IEEE-754 `f32`/`f64` directly to hardware SSE2 (`xmm`) and ARM64 FP (`s`/`d`) instructions with exact Wasm NaN/truncation semantics and cross-platform native-speed benchmarks.
-2. **Optional LLVM IR / Wasm SIMD128 Backend:**
+1. **Optional LLVM IR / Wasm SIMD128 Backend:**
    - Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to achieve full auto-vectorization (`-O3`) on CPU-bound kernels.
-3. **Full Production HTTP Client & Server Capabilities (`plates/std/http/`):**
+2. **Full Production HTTP Client & Server Capabilities (`plates/std/http/`):**
    - Replace the minimal HTTP/1.1 framing prototype with full production HTTP client/server capabilities (TLS, keep-alive, chunked transfer, streaming bodies) in pure Terrane.
 
 ## Next

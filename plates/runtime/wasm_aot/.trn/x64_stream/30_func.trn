@@ -415,9 +415,6 @@
       (store syms 14 (call cs::find_fn_code_off ctx hsrc "u64_div"))
       (store syms 15 (call cs::find_fn_code_off ctx hsrc "u64_rem"))
       (store syms 16 (call cs::find_fn_code_off ctx hsrc "aot_call_ind"))
-      (store syms 17 (call cs::find_fn_code_off ctx hsrc "fl_un_op"))
-      (store syms 18 (call cs::find_fn_code_off ctx hsrc "fl_bin_op"))
-      (store syms 19 (call cs::find_fn_code_off ctx hsrc "fl_conv_op"))
       (ret unit)))
 
   (fn x_wf_name

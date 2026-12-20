@@ -1756,6 +1756,280 @@ class NativeCliSuite:
             bad_tgt = run_cmd([self.terrane, "build", str(p2_wasm), "--target", "bogus", "-o", str(out_dir / "bad.bin")], cwd=out_dir, expect_ok=False)
             assert bad_tgt.returncode == 2 and b"invalid --target 'bogus'" in bad_tgt.stderr
 
+            # 2e. Streaming AOT Phase 3 tests: hardware SSE2 / ARM64 FP across all 70 IEEE-754 f32/f64 +
+            #     trunc_sat opcodes (exact NaN, -0.0/+0.0, min/max, 4 rounding modes, sticky-bit u64->float,
+            #     trapping trunc bounds & trap=4, saturating trunc_sat, and 10M-iter native f64 loop).
+            def f32c(v: float) -> bytes:
+                return b"\x43" + struct.pack("<f", v)
+
+            def f32b(bits: int) -> bytes:
+                return b"\x43" + struct.pack("<I", bits)
+
+            def f64c(v: float) -> bytes:
+                return b"\x44" + struct.pack("<d", v)
+
+            def f64b(bits: int) -> bytes:
+                return b"\x44" + struct.pack("<Q", bits)
+
+            # Helper: push i64 1 if cond_i32 != 0 else 0, add to running bitmask at bit `bit_idx`
+            def check_bit(cond_bytes: bytes, bit_idx: int) -> bytes:
+                return cond_bytes + b"\x45\x45\xad\x42" + sleb(bit_idx) + b"\x86\x84"
+
+            p3_tsec = sec(
+                1,
+                vec([
+                    b"\x60\x00\x01\x7e",  # 0: () -> i64
+                    b"\x60\x01\x7e\x01\x7e",  # 1: (i64) -> i64
+                ]),
+            )
+            p3_fsec = sec(3, vec([uleb(0), uleb(0), uleb(0), uleb(1), uleb(1)]))
+            p3_esec = sec(
+                7,
+                vec([
+                    wname("fp_arith_minmax") + b"\x00" + uleb(0),
+                    wname("fp_rounding") + b"\x00" + uleb(1),
+                    wname("fp_cmp_conv_sat") + b"\x00" + uleb(2),
+                    wname("fp_trunc_trap") + b"\x00" + uleb(3),
+                    wname("fp_leibniz_pi") + b"\x00" + uleb(4),
+                ]),
+            )
+            qnan32 = 0x7FC00000
+            qnan64 = 0x7FF8000000000000
+            neg0_32 = 0x80000000
+            neg0_64 = 0x8000000000000000
+
+            # fn 0: fp_arith_minmax() -> 18-bit mask (all bits must be 1 => (1 << 18) - 1)
+            c0 = b"\x42\x00"
+            # bit 0: f32 add/sub/mul/div/sqrt: sqrt((6.0f - 2.0f) * 4.0f + 9.0f) / 2.0f == 2.5f
+            c0 += check_bit(f32c(6.0) + f32c(2.0) + b"\x93" + f32c(4.0) + b"\x94" + f32c(9.0) + b"\x92\x91" + f32c(2.0) + b"\x95" + f32c(2.5) + b"\x5b", 0)
+            # bit 1: f64 add/sub/mul/div/sqrt: sqrt((10.0 - 4.0) * 6.0 + 13.0) / 2.0 == 3.5
+            c0 += check_bit(f64c(10.0) + f64c(4.0) + b"\xa1" + f64c(6.0) + b"\xa2" + f64c(13.0) + b"\xa0\x9f" + f64c(2.0) + b"\xa3" + f64c(3.5) + b"\x61", 1)
+            # bit 2: f32.abs(-0.0f) bits == 0x00000000
+            c0 += check_bit(f32b(neg0_32) + b"\x8b\xbc\x45", 2)
+            # bit 3: f32.neg(+0.0f) bits == 0x80000000
+            c0 += check_bit(f32b(0) + b"\x8c\xbc\x41" + sleb(-2147483648) + b"\x46", 3)
+            # bit 4: f32.copysign(+3.5f, -0.0f) == -3.5f (bits check)
+            c0 += check_bit(f32c(3.5) + f32b(neg0_32) + b"\x98\xbc\x41" + sleb(struct.unpack("<i", struct.pack("<f", -3.5))[0]) + b"\x46", 4)
+            # bit 5: f64.abs(-0.0) bits == 0
+            c0 += check_bit(f64b(neg0_64) + b"\x99\xbd\x50", 5)
+            # bit 6: f64.neg(+0.0) bits == 0x8000000000000000
+            c0 += check_bit(f64b(0) + b"\x9a\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 6)
+            # bit 7: f64.copysign(+7.25, -0.0) bits == bits(-7.25)
+            c0 += check_bit(f64c(7.25) + f64b(neg0_64) + b"\xa6\xbd\x42" + sleb(struct.unpack("<q", struct.pack("<d", -7.25))[0]) + b"\x51", 7)
+            # bit 8..11: f32 min/max on (-0.0, +0.0) both orders
+            c0 += check_bit(f32b(neg0_32) + f32b(0) + b"\x96\xbc\x41" + sleb(-2147483648) + b"\x46", 8)
+            c0 += check_bit(f32b(0) + f32b(neg0_32) + b"\x96\xbc\x41" + sleb(-2147483648) + b"\x46", 9)
+            c0 += check_bit(f32b(neg0_32) + f32b(0) + b"\x97\xbc\x45", 10)
+            c0 += check_bit(f32b(0) + f32b(neg0_32) + b"\x97\xbc\x45", 11)
+            # bit 12..15: f64 min/max on (-0.0, +0.0) both orders
+            c0 += check_bit(f64b(neg0_64) + f64b(0) + b"\xa4\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 12)
+            c0 += check_bit(f64b(0) + f64b(neg0_64) + b"\xa4\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 13)
+            c0 += check_bit(f64b(neg0_64) + f64b(0) + b"\xa5\xbd\x50", 14)
+            c0 += check_bit(f64b(0) + f64b(neg0_64) + b"\xa5\xbd\x50", 15)
+            # bit 16..17: f32 & f64 min/max NaN propagation (both operand orders -> result != result)
+            c0 += check_bit(
+                f32c(1.0) + f32b(qnan32) + b"\x96\x22\x00\x20\x00\x5c"
+                + f32b(qnan32) + f32c(1.0) + b"\x97\x22\x00\x20\x00\x5c\x71",
+                16,
+            )
+            c0 += check_bit(
+                f64c(1.0) + f64b(qnan64) + b"\xa4\x22\x01\x20\x01\x62"
+                + f64b(qnan64) + f64c(1.0) + b"\xa5\x22\x01\x20\x01\x62\x71",
+                17,
+            )
+            b_p3_arith = fn_body(b"\x02\x01\x7d\x01\x7c", c0)
+
+            # fn 1: fp_rounding() -> 18-bit mask covering f32 & f64 ceil/floor/trunc/nearest + -0.0 + ties-to-even + Inf/NaN/large
+            c1 = b"\x42\x00"
+            c1 += check_bit(f64c(1.25) + b"\x9b" + f64c(2.0) + b"\x61", 0)  # f64.ceil(1.25) == 2.0
+            c1 += check_bit(f64c(-0.5) + b"\x9b\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 1)  # f64.ceil(-0.5) == -0.0
+            c1 += check_bit(f64c(-1.25) + b"\x9c" + f64c(-2.0) + b"\x61", 2)  # f64.floor(-1.25) == -2.0
+            c1 += check_bit(f64b(neg0_64) + b"\x9c\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 3)  # f64.floor(-0.0) == -0.0
+            c1 += check_bit(f64c(-1.75) + b"\x9d" + f64c(-1.0) + b"\x61", 4)  # f64.trunc(-1.75) == -1.0
+            c1 += check_bit(f64c(-0.5) + b"\x9d\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 5)  # f64.trunc(-0.5) == -0.0
+            c1 += check_bit(f64c(0.5) + b"\x9e\xbd\x50", 6)  # f64.nearest(0.5) == +0.0
+            c1 += check_bit(f64c(-0.5) + b"\x9e\xbd\x42" + sleb(-9223372036854775808) + b"\x51", 7)  # f64.nearest(-0.5) == -0.0
+            c1 += check_bit(f64c(1.5) + b"\x9e" + f64c(2.0) + b"\x61", 8)  # f64.nearest(1.5) == 2.0
+            c1 += check_bit(f64c(2.5) + b"\x9e" + f64c(2.0) + b"\x61", 9)  # f64.nearest(2.5) == 2.0 (ties to even)
+            c1 += check_bit(f64c(-2.5) + b"\x9e" + f64c(-2.0) + b"\x61", 10)  # f64.nearest(-2.5) == -2.0 (ties to even)
+            c1 += check_bit(f64c(float(1 << 52) + 3.0) + b"\x9d" + f64c(float(1 << 52) + 3.0) + b"\x61", 11)  # |x| >= 2^52 unchanged
+            c1 += check_bit(f64c(float("inf")) + b"\x9b" + f64c(float("inf")) + b"\x61", 12)  # ceil(+Inf) == +Inf
+            c1 += check_bit(f64b(qnan64) + b"\x9e\x22\x00\x20\x00\x62", 13)  # nearest(NaN) is NaN
+            c1 += check_bit(f32c(-0.5) + b"\x8d\xbc\x41" + sleb(-2147483648) + b"\x46", 14)  # f32.ceil(-0.5f) == -0.0f
+            c1 += check_bit(f32c(-0.5) + b"\x8e" + f32c(-1.0) + b"\x5b", 15)  # f32.floor(-0.5f) == -1.0f
+            c1 += check_bit(f32c(-1.75) + b"\x8f" + f32c(-1.0) + b"\x5b", 16)  # f32.trunc(-1.75f) == -1.0f
+            c1 += check_bit(f32c(2.5) + b"\x90" + f32c(2.0) + b"\x5b", 17)  # f32.nearest(2.5f) == 2.0f
+            b_p3_round = fn_body(b"\x01\x01\x7c", c1)
+
+            # fn 2: fp_cmp_conv_sat() -> 24-bit mask covering all 12 cmps (ordered + NaN), all 10 int<->float/promote/demote,
+            #       all 8 valid boundary trapping truncs, and all 8 trunc_sat opcodes!
+            c2 = b"\x42\x00"
+            # bit 0: f32 ordered comparisons: (1<2) & (2>1) & (1<=1) & (2>=2) & (1!=2) & (-0==+0)
+            c2 += check_bit(
+                f32c(1.0) + f32c(2.0) + b"\x5d"
+                + f32c(2.0) + f32c(1.0) + b"\x5e\x71"
+                + f32c(1.0) + f32c(1.0) + b"\x5f\x71"
+                + f32c(2.0) + f32c(2.0) + b"\x60\x71"
+                + f32c(1.0) + f32c(2.0) + b"\x5c\x71"
+                + f32b(neg0_32) + f32b(0) + b"\x5b\x71",
+                0,
+            )
+            # bit 1: f32 NaN comparisons: ne=1, eq/lt/gt/le/ge all 0
+            c2 += check_bit(
+                f32b(qnan32) + f32b(qnan32) + b"\x5c"
+                + f32b(qnan32) + f32b(qnan32) + b"\x5b\x45\x71"
+                + f32b(qnan32) + f32c(1.0) + b"\x5d\x45\x71"
+                + f32b(qnan32) + f32c(1.0) + b"\x5e\x45\x71"
+                + f32b(qnan32) + f32c(1.0) + b"\x5f\x45\x71"
+                + f32b(qnan32) + f32c(1.0) + b"\x60\x45\x71",
+                1,
+            )
+            # bit 2: f64 ordered comparisons
+            c2 += check_bit(
+                f64c(1.0) + f64c(2.0) + b"\x63"
+                + f64c(2.0) + f64c(1.0) + b"\x64\x71"
+                + f64c(1.0) + f64c(1.0) + b"\x65\x71"
+                + f64c(2.0) + f64c(2.0) + b"\x66\x71"
+                + f64c(1.0) + f64c(2.0) + b"\x62\x71"
+                + f64b(neg0_64) + f64b(0) + b"\x61\x71",
+                2,
+            )
+            # bit 3: f64 NaN comparisons
+            c2 += check_bit(
+                f64b(qnan64) + f64b(qnan64) + b"\x62"
+                + f64b(qnan64) + f64b(qnan64) + b"\x61\x45\x71"
+                + f64b(qnan64) + f64c(1.0) + b"\x63\x45\x71"
+                + f64b(qnan64) + f64c(1.0) + b"\x64\x45\x71"
+                + f64b(qnan64) + f64c(1.0) + b"\x65\x45\x71"
+                + f64b(qnan64) + f64c(1.0) + b"\x66\x45\x71",
+                3,
+            )
+            # bit 4..7: f32.convert_{i32_s,i32_u,i64_s,i64_u} including >=2^63 u64
+            c2 += check_bit(b"\x41" + sleb(-42) + b"\xb2" + f32c(-42.0) + b"\x5b", 4)
+            c2 += check_bit(b"\x41" + sleb(-2147483648) + b"\xb3" + f32c(2147483648.0) + b"\x5b", 5)
+            c2 += check_bit(b"\x42" + sleb(-1000000) + b"\xb4" + f32c(-1000000.0) + b"\x5b", 6)
+            c2 += check_bit(b"\x42" + sleb(-1) + b"\xb5\xbc\x41" + sleb(0x5F800000) + b"\x46", 7)
+            # bit 8..11: f64.convert_{i32_s,i32_u,i64_s,i64_u} including sticky-bit rounding above 2^63!
+            c2 += check_bit(b"\x41" + sleb(-42) + b"\xb7" + f64c(-42.0) + b"\x61", 8)
+            c2 += check_bit(b"\x41" + sleb(-1) + b"\xb8" + f64c(4294967295.0) + b"\x61", 9)
+            c2 += check_bit(b"\x42" + sleb(-1000000000000) + b"\xb9" + f64c(-1000000000000.0) + b"\x61", 10)
+            # 0x8000000000000401 signed is -9223372036854774783; must round UP (sticky bit 1!) to 0x43e0000000000001
+            c2 += check_bit(b"\x42" + sleb(-9223372036854774783) + b"\xba\xbd\x42" + sleb(0x43E0000000000001) + b"\x51", 11)
+            # bit 12: f32.demote_f64 + f64.promote_f32 + reinterpret roundtrips
+            c2 += check_bit(
+                f64c(1.5) + b"\xb6\xbb" + f64c(1.5) + b"\x61"
+                + b"\x41" + sleb(0x3FC00000) + b"\xbe" + f32c(1.5) + b"\x5b\x71"
+                + b"\x42" + sleb(0x3FF8000000000000) + b"\xbf" + f64c(1.5) + b"\x61\x71",
+                12,
+            )
+            # bit 13..16: valid boundary trapping truncs (i32_s, i32_u, i64_s, i64_u) for f64
+            c2 += check_bit(f64c(-2147483648.9) + b"\xaa\x41" + sleb(-2147483648) + b"\x46", 13)
+            c2 += check_bit(f64c(4294967295.9) + b"\xab\x41" + sleb(-1) + b"\x46", 14)
+            c2 += check_bit(f64c(-9223372036854775808.0) + b"\xb0\x42" + sleb(-9223372036854775808) + b"\x51", 15)
+            c2 += check_bit(f64c(9223372036854775808.0 + 2048.0) + b"\xb1\x42" + sleb(-9223372036854773760) + b"\x51", 16)
+            # bit 17..18: valid boundary trapping truncs for f32 (i32_s/u, i64_s/u)
+            c2 += check_bit(
+                f32c(-2147483648.0) + b"\xa8\x41" + sleb(-2147483648) + b"\x46"
+                + f32c(4294967040.0) + b"\xa9\x41" + sleb(-256) + b"\x46\x71",
+                17,
+            )
+            c2 += check_bit(
+                f32c(-9223372036854775808.0) + b"\xae\x42" + sleb(-9223372036854775808) + b"\x51"
+                + f32c(9223372036854775808.0) + b"\xaf\x42" + sleb(-9223372036854775808) + b"\x51\x71",
+                18,
+            )
+            # bit 19..22: all 8 saturating truncations (0xfc 0..7): NaN->0, -Inf->min, +Inf->max
+            c2 += check_bit(
+                f32b(qnan32) + b"\xfc\x00\x45"
+                + f32c(float("-inf")) + b"\xfc\x00\x41" + sleb(-2147483648) + b"\x46\x71"
+                + f32c(float("inf")) + b"\xfc\x00\x41" + sleb(2147483647) + b"\x46\x71"
+                + f32c(-5.0) + b"\xfc\x01\x45\x71"
+                + f32c(float("inf")) + b"\xfc\x01\x41" + sleb(-1) + b"\x46\x71",
+                19,
+            )
+            c2 += check_bit(
+                f64b(qnan64) + b"\xfc\x02\x45"
+                + f64c(float("-inf")) + b"\xfc\x02\x41" + sleb(-2147483648) + b"\x46\x71"
+                + f64c(float("inf")) + b"\xfc\x02\x41" + sleb(2147483647) + b"\x46\x71"
+                + f64c(-1.0) + b"\xfc\x03\x45\x71"
+                + f64c(1e30) + b"\xfc\x03\x41" + sleb(-1) + b"\x46\x71",
+                20,
+            )
+            c2 += check_bit(
+                f32b(qnan32) + b"\xfc\x04\x50"
+                + f32c(float("-inf")) + b"\xfc\x04\x42" + sleb(-9223372036854775808) + b"\x51\x71"
+                + f32c(float("inf")) + b"\xfc\x04\x42" + sleb(9223372036854775807) + b"\x51\x71"
+                + f32c(-1.0) + b"\xfc\x05\x50\x71"
+                + f32c(float("inf")) + b"\xfc\x05\x42" + sleb(-1) + b"\x51\x71",
+                21,
+            )
+            c2 += check_bit(
+                f64b(qnan64) + b"\xfc\x06\x50"
+                + f64c(float("-inf")) + b"\xfc\x06\x42" + sleb(-9223372036854775808) + b"\x51\x71"
+                + f64c(float("inf")) + b"\xfc\x06\x42" + sleb(9223372036854775807) + b"\x51\x71"
+                + f64c(-1.0) + b"\xfc\x07\x50\x71"
+                + f64c(1e30) + b"\xfc\x07\x42" + sleb(-1) + b"\x51\x71",
+                22,
+            )
+            # bit 23: f64.trunc_sat_u on large valid in-range > 2^63 (9223372036854775808.0 + 4096.0)
+            c2 += check_bit(f64c(9223372036854775808.0 + 4096.0) + b"\xfc\x07\x42" + sleb(-9223372036854771712) + b"\x51", 23)
+            b_p3_cmp = fn_body(b"\x00", c2)
+
+            # fn 3: fp_trunc_trap(which: i64) -> i64 (must trap with code 4 for each invalid truncation case 0..7)
+            c3 = (
+                b"\x20\x00\x42\x00\x51\x04\x40" + f64b(qnan64) + b"\xb0\x0f\x0b"  # 0: i64_s(NaN)
+                + b"\x20\x00\x42\x01\x51\x04\x40" + f64c(float("inf")) + b"\xb0\x0f\x0b"  # 1: i64_s(+Inf)
+                + b"\x20\x00\x42\x02\x51\x04\x40" + f64c(-2147483649.0) + b"\xaa\xad\x0f\x0b"  # 2: i32_s(-2^31-1)
+                + b"\x20\x00\x42\x03\x51\x04\x40" + f64c(2147483648.0) + b"\xaa\xad\x0f\x0b"  # 3: i32_s(2^31)
+                + b"\x20\x00\x42\x04\x51\x04\x40" + f64c(-1.0) + b"\xab\xad\x0f\x0b"  # 4: i32_u(-1.0)
+                + b"\x20\x00\x42\x05\x51\x04\x40" + f64c(4294967296.0) + b"\xab\xad\x0f\x0b"  # 5: i32_u(2^32)
+                + b"\x20\x00\x42\x06\x51\x04\x40" + f64c(9223372036854775808.0) + b"\xb0\x0f\x0b"  # 6: i64_s(2^63)
+                + b"\x20\x00\x42\x07\x51\x04\x40" + f64c(-1.0) + b"\xb1\x0f\x0b"  # 7: i64_u(-1.0)
+                + b"\x42\x00"
+            )
+            b_p3_trap = fn_body(b"\x00", c3)
+
+            # fn 4: fp_leibniz_pi(iters: i64) -> i64: leaf f64 loop with 4 register-pinned locals (p0=n, l1=k, l2=acc, l3=sign)
+            # returns trunc(4.0 * sum_{k=0}^{n-1} (sign / (2k+1)) * 1_000_000.0) -> 3141592 for n=10_000_000!
+            b_p3_pi = fn_body(
+                b"\x02\x01\x7e\x02\x7c",  # l1: i64, l2: f64, l3: f64
+                f64c(0.0) + b"\x21\x02"
+                + f64c(1.0) + b"\x21\x03"
+                + b"\x03\x40"
+                # acc = acc + sign / (f64(k*2 + 1))
+                + b"\x20\x02\x20\x03\x20\x01\x42\x01\x86\x42\x01\x7c\xb9\xa3\xa0\x21\x02"
+                # sign = -sign
+                + b"\x20\x03\x9a\x21\x03"
+                # k += 1; br_if 0 (k < n)
+                + b"\x20\x01\x42\x01\x7c\x22\x01\x20\x00\x53\x0d\x00\x0b"
+                + b"\x20\x02" + f64c(4000000.0) + b"\xa2\xb0",
+            )
+            p3_wasm = out_dir / "phase3_hw_fp.wasm"
+            p3_wasm.write_bytes(
+                b"\x00asm\x01\x00\x00\x00"
+                + p3_tsec + p3_fsec + p3_esec
+                + sec(10, vec([b_p3_arith, b_p3_round, b_p3_cmp, b_p3_trap, b_p3_pi]))
+            )
+            r_p3a = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_arith_minmax", "--json"], cwd=out_dir).stdout)
+            assert r_p3a["ok"] is True and r_p3a["return"] == (1 << 18) - 1, f"fp_arith_minmax mismatch: {r_p3a} (bin={bin(r_p3a.get('return', 0))})"
+            r_p3r = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_rounding", "--json"], cwd=out_dir).stdout)
+            assert r_p3r["ok"] is True and r_p3r["return"] == (1 << 18) - 1, f"fp_rounding mismatch: {r_p3r} (bin={bin(r_p3r.get('return', 0))})"
+            r_p3c = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_cmp_conv_sat", "--json"], cwd=out_dir).stdout)
+            assert r_p3c["ok"] is True and r_p3c["return"] == (1 << 24) - 1, f"fp_cmp_conv_sat mismatch: {r_p3c} (bin={bin(r_p3c.get('return', 0))})"
+            for case_i in range(8):
+                r_pt = run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_trunc_trap", "--args", str(case_i), "--json"], cwd=out_dir, expect_ok=False)
+                assert r_pt.returncode != 0, f"expected trap=4 for fp_trunc_trap({case_i}), got {r_pt.stdout}"
+                tj = json.loads(r_pt.stdout)
+                assert tj["ok"] is False and tj["trap"] == 4, f"expected trap=4 for fp_trunc_trap({case_i}), got {tj}"
+            r_pi = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_leibniz_pi", "--args", "10000000", "--json"], cwd=out_dir).stdout)
+            assert r_pi["ok"] is True and r_pi["return"] == 3141592, f"unexpected fp_leibniz_pi(10M): {r_pi}"
+            # Also verify cross-target compilation of hardware FP module for all 4 OS/arch targets
+            for tgt_name, hdr_ok in target_checks:
+                fp_out = out_dir / f"p3_fp_{tgt_name}.bin"
+                run_cmd([self.terrane, "build", str(p3_wasm), "--target", tgt_name, "-o", str(fp_out)], cwd=out_dir)
+                fb = fp_out.read_bytes()
+                assert len(fb) > 4096 and hdr_ok(fb), f"bad FP wasm AOT header for --target {tgt_name}"
+
             # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
             # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences
             # (so total queries = resets + 1), and emits `<verdict>\n` once per query on fd_write(1).

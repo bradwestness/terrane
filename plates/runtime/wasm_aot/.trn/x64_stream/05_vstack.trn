@@ -288,10 +288,9 @@
         (decreases (sub 262144 step))
         (and (lt pc be) (lt step 262144))
         (let op (load_u8 wasm pc))
-        ; Any helper/function call clobbers caller-saved r8..r11
+        ; Any helper/function call clobbers caller-saved r8..r11 (inline SSE2 FP ops do NOT!)
         (if (or (eq op 16) (eq op 17) (eq op 64) (eq op 252)
-                (and (ge op 91) (le op 105)) (and (ge op 121) (le op 123))
-                (and (ge op 139) (le op 166)) (and (ge op 168) (le op 171)) (and (ge op 174) (le op 191)))
+                (and (ge op 103) (le op 105)) (and (ge op 121) (le op 123)))
           (then (ret 0)))
         (let np (call wd::skip_imm wasm op (add pc 1) be tmp))
         (if (or (le np pc) (gt np be)) (then (ret 0)))

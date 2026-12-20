@@ -5,8 +5,10 @@ and Apple Silicon ARM64 Mach-O via `native/common/grow_code`. Compiles every def
 function directly from bytecode into growable native AArch64 machine code with pinned
 callee-saved linear-memory and hot-local registers (`x19 = rt`, `x20 = mem_base`, `x21 = mem_len`,
 `x22..x25 = l0..l3`), inline bounds-checked native loads/stores, compile-time virtual operand
-stack (`VStack`), immediate-operand ALU fast paths, direct ±128 MiB `b`/`bl`/`cbz` structured
-control flow, parametric AArch64 ISA bit-encoders, and zero heap allocations per call.
+stack (`VStack`), immediate-operand ALU fast paths, native ARM64 FP (`s`/`d`) hardware IEEE-754
+`f32`/`f64` lowering for all 70 WebAssembly 1.0 + saturating truncation opcodes (zero software
+float calls), direct ±128 MiB `b`/`bl`/`cbz` structured control flow, parametric AArch64 ISA
+bit-encoders, and zero heap allocations per call.
 
 ## Permissions
 - Only: `alloc`
