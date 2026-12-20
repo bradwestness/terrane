@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Persistent Native KV Heap Across `(arena_scope ...)`, CRLF Spec Hydration, & `terrane test` Skipped-Cap Diagnostics (`plates/native`, `plates/cli/spec`, `plates/tools/{plate_link,terrane_verify}`):**
+  - Updated native `db.put` across x86-64 and ARM64 (`plates/native/common/{x64_isa,a64_isa}`) and all four OS heap initializers to copy keys and values into a dedicated `3.9 MiB` persistent KV region outside `(arena_scope ...)`, enabling constant-memory per-connection `(arena_scope ...)` in synthesized `## Routes` servers (`examples/orders_api`).
+  - Normalized UTF-8 BOM and `\r\n` / `\r` line endings directly inside `cli/spec/hydrate::parse_spec_full` so all tools handle Windows CRLF `.trn.v.md` specs uniformly.
+  - Updated `terrane test` (`plates/tools/terrane_verify`) to surface `[skipped <N>: host caps]` (and `"native_tests_skipped": <N>` in `--json`) when a `## Tests` suite declares zero-arg native tests that are skipped due to non-pure host capabilities (`fs`, `clock`, `db`, `net`, etc.).
 - **Unified `stderr` Diagnostics Across `terrane lint`, `terrane build`/`emit`, `terrane test`, and `terrane bootstrap` (`plates/tools/{terrane_verify,terrane_build}`):**
   - Eliminated split `stderr`/`stdout` output wherever `(host io.write_i64 ...)` was previously called inside error lines (`lint`, `build`/`emit` static-check diagnostics, `test FAILED`, and `bootstrap` seed drift), and included `code=<N> line=<L>` in single-file `terrane lint <file>` failures.
 

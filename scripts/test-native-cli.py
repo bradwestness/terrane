@@ -2670,9 +2670,16 @@ class NativeCliSuite:
                     assert b"200 OK" in oh1 and b'"status":"ok"' in ob1
 
                     obody = b'{"id":"ord-9","cents":4200}'
-                    s.sendall(f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(obody)}\r\n\r\n".encode() + obody)
+                    s.sendall(f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(obody)}\r\nConnection: close\r\n\r\n".encode() + obody)
                     oh2, ob2 = recv_http(s, rbuf)
                     assert b"201 Created" in oh2 and json.loads(ob2)["paid"] is False
+
+                # Second TCP connection (after first connection's `(arena_scope ...)` reset!) proves persistent KV storage.
+                with socket.create_connection(("127.0.0.1", oport), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    s.sendall(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    oh2b, ob2b = recv_http(s, rbuf)
+                    assert b"200 OK" in oh2b and json.loads(ob2b)["cents"] == 4200
 
                     s.sendall(b"POST /orders/ord-9/pay HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
                     oh3, ob3 = recv_http(s, rbuf)
@@ -2692,6 +2699,68 @@ class NativeCliSuite:
                 except subprocess.TimeoutExpired:
                     oproc.kill()
                     oproc.wait(timeout=5.0)
+
+            # 3. Direct native `db.put` persistence across `(arena_scope ...)` arena reuse + scrubbing.
+            db_arena_src = ws / "db_arena.trn"
+            db_arena_bin = ws / exe("db_arena")
+            db_arena_src.write_text(
+                "(module test/db_arena\n"
+                "  (fn scrub (params) (eff alloc) (ret unit) (body\n"
+                "    (let b (alloc_bytes 4096))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 4096))) (decreases (sub 4096 i)) (lt i 4096)\n"
+                "      (store_u8 b i 88)\n"
+                "      (set i (add i 1)))\n"
+                "    (ret unit)))\n"
+                "  (fn main (params) (eff alloc db) (ret i64) (body\n"
+                "    (let_mut ok1 false)\n"
+                "    (arena_scope\n"
+                "      (let k (alloc_bytes 5))\n"
+                "      (copy_bytes k 0 \"alpha\" 0 5)\n"
+                "      (let v (alloc_bytes 5))\n"
+                "      (copy_bytes v 0 \"hello\" 0 5)\n"
+                "      (set ok1 (host db.put k v)))\n"
+                "    (if (not ok1) (then (ret 1)))\n"
+                "    (arena_scope (do (call scrub)))\n"
+                "    (let got (host db.get \"alpha\"))\n"
+                "    (if (or (ne (len got) 5) (ne (load_u8 got 0) 104) (ne (load_u8 got 4) 111)) (then (ret 2)))\n"
+                "    (let_mut ok2 false)\n"
+                "    (arena_scope\n"
+                "      (let v2 (alloc_bytes 5))\n"
+                "      (copy_bytes v2 0 \"world\" 0 5)\n"
+                "      (set ok2 (host db.put \"alpha\" v2)))\n"
+                "    (if (not ok2) (then (ret 3)))\n"
+                "    (arena_scope (do (call scrub)))\n"
+                "    (let got2 (host db.get \"alpha\"))\n"
+                "    (if (or (ne (len got2) 5) (ne (load_u8 got2 0) 119) (ne (load_u8 got2 4) 100)) (then (ret 4)))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(db_arena_src), "--native", "--no-cache", "-o", str(db_arena_bin)], cwd=ws)
+            run_cmd([str(db_arena_bin)], cwd=ws)
+
+            # 4. CRLF spec hydration + `terrane test` skipped host-cap diagnostic.
+            crlf_dir = ws / "crlf_proj"
+            (crlf_dir / "tests" / ".trn").mkdir(parents=True)
+            (crlf_dir / "_plate.trn.v.md").write_bytes(
+                b"# crlf_proj\r\n\r\n## Permissions\r\n- Only: `alloc, fs`\r\n\r\n## Limits\r\n- Overflow: checked\r\n"
+            )
+            (crlf_dir / "tests" / "host_suite.trn.v.md").write_bytes(
+                b"# crlf_proj/tests/host_suite\r\n\r\n"
+                b"## Permissions\r\n- Only: `alloc, fs`\r\n\r\n"
+                b"## Limits\r\n- Overflow: checked\r\n\r\n"
+                b"## Tests\r\n\r\n### `test_host_only() -> bool`\r\n\r\nChecks skipped reporting.\r\n"
+            )
+            (crlf_dir / "tests" / ".trn" / "host_suite.trn").write_text(
+                "(module crlf_proj/tests/host_suite\n"
+                "  (fn test_host_only (params) (eff fs) (ret bool) (body (ret (not (host fs.exists \"/nonexistent_terrane_xyz\"))))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", str(crlf_dir / "tests" / "host_suite.trn.v.md"), "--no-cache"], cwd=self.repo_root)
+            t_txt = run_cmd([self.terrane, "test", str(crlf_dir)], cwd=self.repo_root).stdout.decode("utf-8")
+            assert "[skipped 1: host caps]" in t_txt, f"expected skipped host-caps note in {t_txt!r}"
+            t_js = json.loads(run_cmd([self.terrane, "test", str(crlf_dir), "--json"], cwd=self.repo_root).stdout)
+            assert t_js["passed"] is True and t_js["results"][0].get("native_tests_skipped") == 1
 
     def all_tests(self) -> list:
         return [

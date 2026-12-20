@@ -1755,6 +1755,38 @@
               (ret (call std/alloc/str_buf::str_buf_finish sb))))))
       (ret out)))
 
+  (fn normalize_spec_input
+    (params (ref md_in bytes))
+    (eff alloc)
+    (req (le (len md_in) 16777216))
+    (ens (le (len result) (len md_in)))
+    (ret bytes)
+    (body
+      (let in_len (len md_in))
+      (let start (select (and (ge in_len 3) (eq (load_u8 md_in 0) 239) (eq (load_u8 md_in 1) 187) (eq (load_u8 md_in 2) 191)) 3 0))
+      (let_mut has_cr false)
+      (let_mut scan start)
+      (while (inv (and (ge scan start) (le scan in_len))) (decreases (sub in_len scan)) (lt scan in_len)
+        (if (eq (load_u8 md_in scan) 13) (then (set has_cr true) (break)))
+        (set scan (add scan 1)))
+      (if (and (eq start 0) (not has_cr)) (then (ret md_in)))
+      (let out (alloc_bytes (sub in_len start)))
+      (let_mut i start)
+      (let_mut w 0)
+      (while (inv (and (ge i start) (le i in_len) (ge w 0) (le w (sub i start)) (le w (len out))))
+        (decreases (sub in_len i))
+        (lt i in_len)
+        (let c (load_u8 md_in i))
+        (if (eq c 13)
+          (then
+            (if (not (and (lt (add i 1) in_len) (eq (load_u8 md_in (add i 1)) 10)))
+              (then (store_u8 out w 10) (set w (add w 1)))))
+          (else
+            (store_u8 out w c)
+            (set w (add w 1))))
+        (set i (add i 1)))
+      (ret (subslice_bytes out 0 w))))
+
   (fn parse_spec_full
     (params (ref md_in bytes))
     (eff alloc)
@@ -1762,13 +1794,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let in_len (len md_in))
-      (let_mut md md_in)
-      (if (and (ge in_len 3) (eq (load_u8 md_in 0) 239) (eq (load_u8 md_in 1) 187) (eq (load_u8 md_in 2) 191))
-        (then
-          (let stripped (alloc_bytes (sub in_len 3)))
-          (if (gt (sub in_len 3) 0) (then (copy_bytes stripped 0 md_in 3 (sub in_len 3))))
-          (set md stripped)))
+      (let md (call normalize_spec_input md_in))
       (let res (call parse_spec_full_inner md))
       (if (eq (len res) 0) (then (ret (call err_at 1 "empty hydrated spec"))))
       (ret res)))
