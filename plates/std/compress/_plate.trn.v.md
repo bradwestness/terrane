@@ -1,7 +1,7 @@
 # std/compress
 
-Pure-Terrane, Z3-verified compression codecs and checksums (`crc32`, `deflate`, `gzip`) with
-strict decompression-bomb bounds and zero external C dependencies.
+Pure-Terrane, Z3-verified compression codecs and checksums (`crc32`, `deflate`, `gzip`, `zstd_fse`,
+`zstd`, `zstd_enc`) with strict decompression-bomb bounds and zero external C dependencies.
 
 ## Permissions
 - Only: `alloc`

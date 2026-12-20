@@ -3717,6 +3717,129 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_std_compress_zstd_interop(self) -> None:
+        """Bidirectional RFC 8878 Zstandard (std/compress/{zstd,zstd_enc}) roundtrip, live zstd CLI interop, and bomb-cap test."""
+        with tempfile.TemporaryDirectory(prefix="trn_zst_") as td:
+            ws = Path(td)
+            for sub in ("core", "compress"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            proj = ws / "plates" / "zst_probe"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# zst_probe\n\n## Permissions\n- Only: `alloc, fs, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# zst_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/compress` (allow: `alloc`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module zst_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/compress/zstd_fse as zf)\n"
+                "  (use std/compress/zstd as zd)\n"
+                "  (use std/compress/zstd_enc as ze)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body\n"
+                "    (let src (host fs.read_bytes \"in.bin\"))\n"
+                "    (if (call cur::bytes_eq args \"enc\") (then\n"
+                "      (let r (call ze::zstd_compress src))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"dec\") (then\n"
+                "      (let r (call zd::zstd_decompress src 262144))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"bomb\") (then\n"
+                "      (let r (call zd::zstd_decompress src 4096))\n"
+                "      (if (and (not (get r ok)) (eq (get r err) zf::ERR_LIMIT)) (then (ret 0)) (else (ret 99)))))\n"
+                "    (ret 2))))\n",
+                encoding="utf-8",
+            )
+
+            bin_path = ws / exe("zst_probe_bin")
+            run_cmd(
+                [self.terrane, "build", "zst_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=ws,
+            )
+
+            st = 0xCAFEBABE12345678
+            rand_buf = bytearray()
+            for _ in range(8192):
+                st = (st * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+                rand_buf.append((st >> 33) & 0xFF)
+
+            json_payload = (
+                b'{"service":"terrane-http","codec":"zstd","items":['
+                + b",".join(
+                    f'{{"id":{i},"path":"/api/v1/items/{i % 17}","ok":true,"note":"alpha beta gamma delta {i % 7}"}}'.encode()
+                    for i in range(60)
+                )
+                + b"]}"
+            )
+            log_48k = (
+                b"2026-12-20T15:00:00Z INFO request_id=abc12345 status=200 latency_ms=2 path=/v1/orders\n"
+                b"2026-12-20T15:00:01Z WARN request_id=def67890 status=429 retry_after=1 path=/v1/items\n"
+            ) * 280
+
+            payloads = [
+                ("empty", b""),
+                ("tiny", b"hi zstd!"),
+                ("rle", b"Z" * 10000),
+                ("json", json_payload),
+                ("log_48k", log_48k),
+                ("incompressible_8k", bytes(rand_buf)),
+            ]
+
+            zstd_cli = shutil.which("zstd")
+            for label, raw in payloads:
+                # 1. Terrane compress -> Terrane decompress (and live zstd -d when installed!)
+                (ws / "in.bin").write_bytes(raw)
+                run_cmd([str(bin_path), "enc"], cwd=ws)
+                t_zst = (ws / "out.bin").read_bytes()
+                if label in ("rle", "json", "log_48k"):
+                    assert len(t_zst) < len(raw) * 0.45, f"expected strong Zstd compression on {label}: {len(t_zst)} vs {len(raw)}"
+
+                (ws / "in.bin").write_bytes(t_zst)
+                run_cmd([str(bin_path), "dec"], cwd=ws)
+                assert (ws / "out.bin").read_bytes() == raw, f"Terrane Zstd self-roundtrip mismatch on {label}"
+
+                if zstd_cli:
+                    cli_dec = subprocess.check_output([zstd_cli, "-d", "-c"], input=t_zst)
+                    assert cli_dec == raw, f"Terrane->zstd CLI mismatch on {label}"
+
+                    # 2. Live zstd CLI (-1, -3, -19 with --check and --no-check) -> Terrane decompress!
+                    for flags in (["-1", "--no-check", "-c"], ["-3", "--check", "-c"], ["-19", "--check", "-c"]):
+                        p_zst = subprocess.check_output([zstd_cli, *flags], input=raw)
+                        (ws / "in.bin").write_bytes(p_zst)
+                        run_cmd([str(bin_path), "dec"], cwd=ws)
+                        assert (ws / "out.bin").read_bytes() == raw, f"zstd CLI {flags} -> Terrane mismatch on {label}"
+
+            # 3. 1 MiB RLE Zstd bomb (~20 bytes!) MUST fail closed at max_out=4096 via early FCS check
+            (ws / "in.bin").write_bytes(b"\x00" * (1024 * 1024))
+            run_cmd([str(bin_path), "enc"], cwd=ws)
+            bomb_zst = (ws / "out.bin").read_bytes()
+            assert len(bomb_zst) < 64, f"expected compact RLE zstd bomb, got {len(bomb_zst)} bytes"
+            (ws / "in.bin").write_bytes(bomb_zst)
+            run_cmd([str(bin_path), "bomb"], cwd=ws)
+
+            # 4. Cross-compile across all 4 targets
+            for tgt, out_name in [
+                ("linux-x86_64", "zp_lin64"),
+                ("linux-arm64", "zp_arm64"),
+                ("macos-arm64", "zp_mac64"),
+                ("windows-x86_64", "zp_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "zst_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3746,6 +3869,7 @@ class NativeCliSuite:
             self.test_native_io_uring_registered_dma_and_fallback,
             self.test_native_os_threads_atomics_and_wal_bench,
             self.test_std_compress_deflate_zlib_gzip_interop,
+            self.test_std_compress_zstd_interop,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
