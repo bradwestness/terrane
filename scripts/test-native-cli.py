@@ -2218,7 +2218,11 @@ class NativeCliSuite:
                 assert len(tb) > 2048 and hdr_ok(tb), f"bad header for {tgt_name}: {tb[:16]!r}"
 
             # Also verify std/fs/file::write_atomic & std/time/clock::sleep_ms via a real linked Plate
-            plate_dir = out_dir / "app_plate"
+            ws_dir = out_dir / "ws"
+            for sub in ("core", "time", "rand", "fs"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
+            plate_dir = ws_dir / "plates" / "app_plate"
             (plate_dir / ".trn").mkdir(parents=True)
             (plate_dir / "_plate.trn.v.md").write_text(
                 "# app_plate\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs`\n",
@@ -2248,8 +2252,8 @@ class NativeCliSuite:
 """,
                 encoding="utf-8",
             )
-            p_bin = out_dir / ("app_plate_bin.exe" if IS_WINDOWS else "app_plate_bin")
-            run_cmd([self.terrane, "build", str(plate_dir), "--native", "--no-cache", "-o", str(p_bin)], cwd=self.repo_root)
+            p_bin = out_dir / exe("app_plate_bin")
+            run_cmd([self.terrane, "build", "plates/app_plate", "--native", "--no-cache", "-o", str(p_bin)], cwd=ws_dir)
             p_res = run_cmd([str(p_bin)], cwd=out_dir)
             assert p_res.stdout == b"atomic-ok", f"unexpected app_plate output: {p_res.stdout!r}"
             assert (out_dir / "state.dat").read_text(encoding="utf-8") == "atomic-ok"
