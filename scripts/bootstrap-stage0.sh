@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-Rust Stage-0 -> Stage-1 == Stage-2 fixed-point bootstrap for Terrane (Unix).
+# Self-hosted Stage-0 -> Stage-1 == Stage-2 fixed-point bootstrap for Terrane (Unix).
 #
 # Downloads the pinned GitHub Release native 5-tool toolchain (`vN-1`, verified
 # against `scripts/stage0-toolchain.lock`), OR accepts `--stage0-dir <dir>` for
@@ -139,4 +139,4 @@ if [ "$SKIP_WASM_CHECK" -eq 0 ]; then
   "${OUT_DIR}/bin/terrane" bootstrap --check
 fi
 
-echo "bootstrap-stage0 ok: 5/5 zero-Rust tools verified in ${OUT_DIR}/bin"
+echo "bootstrap-stage0 ok: 5/5 native tools verified in ${OUT_DIR}/bin"

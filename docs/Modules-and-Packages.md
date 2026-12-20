@@ -93,7 +93,7 @@ Any standalone Plate becomes directly runnable and buildable with zero extra con
 1. Contains a root `main.trn.v.md` exporting `main` (convention, e.g., `plates/greeter/main.trn.v.md`), or
 2. Declares an explicit `## Entrypoint` in `_plate.trn.v.md` (`- \`app/cli::run\`` or `- \`runner\`` defaulting to `::main`).
 
-`_plate.trn.v.md` `## Permissions` and `## Limits` directly define the runtime Wasmtime sandbox—disallowed host imports are never even registered at instantiation time:
+`_plate.trn.v.md` `## Permissions` and `## Limits` directly define the capability sandbox—disallowed host imports are statically rejected and never linked into the target binary:
 
 ```bash
 # Run the sole executable Plate (or single-Plate root repo), forwarding CLI args
@@ -101,7 +101,9 @@ terrane run
 terrane run -- Alice
 terrane run greeter -- World
 
-# Build to <plate>/.trn/build/<name>.wasm (or native Cranelift AOT .cwasm)
+# Build to native executable, WebAssembly module, or Component
+terrane build plates/greeter --native -o /tmp/greeter
+terrane build plates/greeter --component -o /tmp/greeter.component.wasm
 terrane build greeter --verify
 terrane build greeter --aot
 ```

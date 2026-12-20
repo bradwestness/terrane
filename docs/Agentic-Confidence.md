@@ -6,23 +6,23 @@ Instead of asking another LLM to guess whether an implementation is safe or matc
 
 | Pillar | Guarantee | Status |
 | :--- | :--- | :--- |
-| **1. Runtime `(req ...)` Export Guards & Checked Allocations** | Exported Wasm functions automatically validate `(req ...)` preconditions at runtime (trapping via `unreachable` on bad host inputs, with zero overhead on Z3-proved internal calls). Every `alloc`/`alloc_bytes` enforces an unsigned 64 MiB count guard before `i32.wrap_i64`. | **Live** |
-| **2. Overflow & `(_ BitVec 64)` Proof Modes** | Self-hosted `smt_vcgen.wasm` supports three proof modes: `unbounded` (unbounded integers), `checked` (`--overflow`, proving 64-bit signed arithmetic & 64 MiB allocation bounds), and pure `(_ BitVec 64)` (`bv`, exact Wasm two's-complement wrapping, truncating `bvsdiv`/`bvsrem`, masked shifts, and `div_no_overflow`), selectable per CLI, MCP, `.trn.v.md` (`- Overflow:`), and monotonic `_plate.trn.v.md` ceilings. | **Live** |
-| **3. Loop Termination `(decreases ...)` & Extremal Budget Stress** | Pure integer `(decreases <expr>)` clauses prove total loop termination in Z3 across loop bodies and `continue` in all three proof modes. During `terrane verify`, extremal boundary tuples are synthesized automatically from `Given` domains so `Fuel` and `Memory` limits hold at worst-case scale. | **Live** |
-| **4. Structured `bytes`/Algebraic Fuzzing & Quantified Slice Contracts** | Multi-variable deterministic corpus/mutation generators (`bytes`, `ascii`, `buf`, `int`) verify round-trip and differential `#### Property` rules (`decrypt(encrypt(s, k), k) == s`) via self-hosted `orchestrator.wasm::eval_prop_step`, complemented by contract-only `(forall <var> <lo> <hi> <body>)` Z3 slice postconditions backed by SMT-LIB2 Array theory. | **Live** |
-| **5. Minimal Host Kernel & Post-Rust Self-Hosting** | All **12 / 12** compiler, optimizer, spec, linking, verification, value/oracle, and docgen passes run self-hosted in `.wasm`, shrinking the safe-Rust host toward a minimal Wasmtime + Z3 kernel and typed WIT bindings (with self-hosted `plates/cli/` and native emission on the [Roadmap](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)). | **In Progress** |
+| **1. Runtime `(req ...)` Export Guards & Checked Allocations** | Exported functions automatically validate `(req ...)` preconditions at runtime (trapping on bad host inputs, with zero overhead on Z3-proved internal calls). Every `alloc`/`alloc_bytes` enforces an unsigned 64 MiB count guard before linear memory is touched. | **Live** |
+| **2. Overflow & `(_ BitVec 64)` Proof Modes** | Self-hosted `smt_vcgen` supports three proof modes: `unbounded` (unbounded integers), `checked` (`--overflow`, proving 64-bit signed arithmetic & 64 MiB allocation bounds), and pure `(_ BitVec 64)` (`bv`, exact two's-complement wrapping, truncating `bvsdiv`/`bvsrem`, masked shifts, and `div_no_overflow`), selectable per CLI, MCP, `.trn.v.md` (`- Overflow:`), and monotonic `_plate.trn.v.md` ceilings. | **Live** |
+| **3. Loop Termination `(decreases ...)` & Extremal Budget Stress** | Pure integer `(decreases <expr>)` clauses prove total loop termination in Z3 across loop bodies and `continue` in all three proof modes. During `terrane verify`, extremal boundary tuples are checked against `Given` domains so resource limits hold at worst-case scale. | **Live** |
+| **4. Structured `bytes`/Algebraic Fuzzing & Quantified Slice Contracts** | Multi-variable deterministic corpus/mutation generators (`bytes`, `ascii`, `buf`, `int`) verify round-trip and differential `#### Fuzz` / `#### Property` rules (`decrypt(encrypt(s, k), k) == s`), complemented by contract-only `(forall <var> <lo> <hi> <body>)` Z3 slice postconditions backed by SMT-LIB2 Array theory. | **Live** |
+| **5. 100% Self-Hosted Capability-Scoped Toolchain** | All **12 / 12** compiler/optimizer passes, all **4** target-isolated native machine-code backends (`x86_64_elf`, `arm64_elf`, `arm64_macho`, `x86_64_pe`), and all **5** capability-scoped CLI binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`) are written and verified in Terrane itself—bootstrapping bit-for-bit (`Stage 1 == Stage 2`) from pinned releases with zero external host compiler. | **Live** |
 
-## Self-Hosted Architecture (`12 / 12` Fixed-Point Passes)
+## Self-Hosted Architecture (`12 / 12` Passes + 4 Native Backends)
 
-All **12** compiler, optimizer, and verification passes live in `plates/compiler/.trn/*.trn`, are governed by `plates/compiler/_plate.trn.v.md`, and execute from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `plates/compiler/.trn/bootstrap/` (**`415 KB` total**, **`11,000+` combined Z3 proofs**, **`100%` loops proved terminating**):
+All **12** compiler, optimizer, and verification passes live in `plates/compiler/.trn/`, are governed by `plates/compiler/_plate.trn.v.md`, and emit bit-exact `.wasm` seeds in `plates/compiler/.trn/bootstrap/` (**`475 KB` total**, **`100%` loops proved terminating**):
 
 - **Core compiler & optimizer:** `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `ir_opt`, `wasm_emit`
 - **Spec, Plate & verification tooling:** `spec_parser`, `spec_values`, `spec_verify`, `plate_linker`, `orchestrator`, `doc_emit`
+- **Direct native backends (`plates/native/`):** `x86_64_elf`, `arm64_elf`, `arm64_macho`, `x86_64_pe`
+- **Capability-scoped binaries (`plates/tools/`):** `terrane` (thin router), `terrane-verify` (`smt`), `terrane-build` (native/Wasm/Component emitter), `terrane-net` (`http`/`net`), `terrane-mcp` (stdio JSON-RPC 2.0 oracle)
 
-Verify bit-exact self-compilation locally at any time:
+Verify bit-exact `Stage 1 == Stage 2` self-compilation and `.wasm` fixed-point convergence locally at any time:
 
 ```bash
-cargo run --release -- bootstrap --check
+./scripts/bootstrap-stage0.sh
 ```
-
-Only a thin safe-Rust host kernel (`unsafe_code = "forbid"`) remains in `crates/` to host Wasmtime's deterministic capability sandbox, invoke Z3, and serve the CLI / MCP interface.

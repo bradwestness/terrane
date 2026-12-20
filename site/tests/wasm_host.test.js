@@ -68,7 +68,7 @@ Deno.test("self-hosted sexpr_lexer.wasm + sexpr_parser.wasm parse sexpr_parser.t
   assertEquals(
     parseOut.nodeCount,
     747,
-    "exact AST node count matches Stage-0 Rust",
+    "exact AST node count matches self-hosted parser",
   );
 
   const formatted = formatAstTree(parseOut.exprs);
@@ -139,7 +139,7 @@ Deno.test("verified example wasm modules run deterministically in browser host s
   assertEquals(
     e1.ioLog.map((v) => v.toString()).join(","),
     "1000,6255019084209693600,1010,-4016670646968046118,1020,-3871288216479333770",
-    "bit-for-bit parity with Rust Wasmtime",
+    "bit-for-bit parity with native Terrane runtime",
   );
   assertEquals(
     e1.ioLog.join(","),

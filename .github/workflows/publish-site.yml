@@ -39,7 +39,7 @@ jobs:
           restore-keys: |
             terrane-site-cache-
 
-      - name: Assemble site & compile Terrane .wasm components (zero-Rust)
+      - name: Assemble site & compile Terrane .wasm components
         run: ./scripts/build-site.sh ./site-dist
 
       - name: Setup Deno

@@ -2,12 +2,13 @@
 
 - [[Home]]
 - [[Getting Started|Getting-Started]]
+- [[Terrane Language Reference|Language-Reference]]
 - [[Human Spec Format (.trn.v.md)|Spec-Format]]
 - [[Terrane VerifiedMark Profile|Spec-Format-Specification]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]
-- [[Verification & Wasm AOT|Verification-and-Wasm]]
+- [[Verification & Native AOT|Verification-and-Wasm]]
 - [[Language IR & Graph|Language-IR]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 

@@ -85,7 +85,7 @@ jobs:
         with:
           ref: refs/tags/${{ needs.validate.outputs.tag }}
 
-      - name: Build and verify zero-Rust native toolchain (Stage 0 -> Stage 1 == Stage 2, Unix)
+      - name: Build and verify self-hosted native toolchain (Stage 0 -> Stage 1 == Stage 2, Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
@@ -95,7 +95,7 @@ jobs:
           tar -C /tmp/terrane-rel/bin -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
             terrane terrane-verify terrane-build terrane-net terrane-mcp
 
-      - name: Build and verify zero-Rust native toolchain (Stage 0 -> Stage 1 == Stage 2, Windows)
+      - name: Build and verify self-hosted native toolchain (Stage 0 -> Stage 1 == Stage 2, Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |

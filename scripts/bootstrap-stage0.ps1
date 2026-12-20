@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Zero-Rust Stage-0 -> Stage-1 == Stage-2 fixed-point bootstrap for Terrane (Windows x86-64).
+Self-hosted Stage-0 -> Stage-1 == Stage-2 fixed-point bootstrap for Terrane (Windows x86-64).
 
 .DESCRIPTION
 Downloads the pinned GitHub Release native 5-tool archive (`vN-1`, verified against
@@ -107,7 +107,7 @@ try {
         & (Join-Path $BinDir "terrane.exe") bootstrap --check
         if ($LASTEXITCODE -ne 0) { throw "bootstrap --check failed ($LASTEXITCODE)" }
     }
-    Write-Host "bootstrap-stage0 ok: 5/5 zero-Rust tools verified in $BinDir"
+    Write-Host "bootstrap-stage0 ok: 5/5 native tools verified in $BinDir"
 } finally {
     Pop-Location
 }
