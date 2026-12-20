@@ -37,8 +37,7 @@ CROSS_PLATFORM_PREFIXES = (
     "plates/compiler/",
     "deploy/",
     ".github/workflows/",
-    "scripts/affected-plates.py",
-    "scripts/check-file-sizes.sh",
+    "scripts/",
 )
 
 CROSS_PLATFORM_EXACT = {

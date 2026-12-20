@@ -218,7 +218,21 @@
       (if (not (host fs.exists spec_path)) (then (ret false)))
       (let spec_src (host fs.read_bytes spec_path))
       (let parsed (call compiler/spec_parser::parse_spec_md spec_src))
-      (if (or (lt (len parsed) 16) (ne (load parsed 0) 0)) (then (ret false)))
+      (if (or (lt (len parsed) 16) (ne (load parsed 0) 0))
+        (then
+          (store out 0 5)
+          (do (call sb::str_buf_push_bytes err_sb "spec parse error"))
+          (ret false)))
+      (if (le (len spec_src) 16777216)
+        (then
+          (let hyd (call cli/spec/hydrate::parse_spec_full spec_src))
+          (if (or (lt (len hyd) 1) (ne (load_u8 hyd 0) 0))
+            (then
+              (store out 0 5)
+              (if (gt (len hyd) 5)
+                (then (do (call sb::str_buf_push_slice err_sb hyd 5 (sub (len hyd) 5))))
+                (else (do (call sb::str_buf_push_bytes err_sb "spec hydrate parse error"))))
+              (ret false)))))
       (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache out wit_sb err_sb))
       (if (call spec_has_record_kind parsed 32)
         (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
@@ -370,9 +384,10 @@
         (else
           (let stg (select (eq (load out 0) 5) "parse"
                      (select (eq (load out 0) 3) "dependencies"
-                       (select (eq (load out 0) 2) "property"
-                         (select (eq (load out 0) 6) "scenario"
-                           (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))))))
+                       (select (eq (load out 0) 7) "simulate"
+                         (select (eq (load out 0) 2) "property"
+                           (select (eq (load out 0) 6) "scenario"
+                             (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof")))))))
           (do (call sb::str_buf_push_u32_le w 1))
           (do (call sb::str_buf_push_u32_le w (len stg)))
           (do (call sb::str_buf_push_bytes w stg))
