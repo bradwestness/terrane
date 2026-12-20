@@ -33,7 +33,7 @@
 ;      31 = E0205 (arena_scope escape) 32 = E0003 (compiler table capacity exceeded)
 ;      33 = E0401 (max fn params)      34 = E0402 (max fn branches)
 ;      35 = E0403 (max loop depth)     36 = E0404 (max fn lines)
-;      37 = E0405 (max file lines)
+;      37 = E0405 (max file lines)     38 = E0002 (reserved literal name: true/false/unit)
 ;     out[6 + d * 3 + 1] = meta ((kind << 56) | (line << 28) | col)
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
@@ -402,6 +402,15 @@
       (if (and (eq length 6) (eq h 177977868538334)) (then (ret 7)))
       (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 7)))
       (ret 0)))
+
+  (fn is_reserved_lit
+    (params (val h i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (eq length 4) (eq h 1584966825239))
+               (and (eq length 5) (eq h 207626492737354))
+               (and (eq length 4) (eq h 1584969003129))))))
 
   (fn is_struct_type_name
     (params (ref src bytes) (val start i64) (val length i64))
@@ -1883,6 +1892,8 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
+              (if (call is_reserved_lit nh nlen)
+                (then (let _drl (call record_diag out 38 fm 0))))
               (let vt (call check_expr src ast node_count st out val_id))
               (let is_res (call is_resource_type st vt))
               (let is_mut (eq klen 7))
@@ -1915,6 +1926,8 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
+              (if (call is_reserved_lit nh nlen)
+                (then (let _drl (call record_diag out 38 fm 0))))
               (let vt (call check_expr src ast node_count st out val_id))
               (let slot (call env_find st nh nlen))
               (if (or (lt slot 0) (ge slot MAX_ENV))
@@ -2549,7 +2562,11 @@
                                   (else
                                     (let ns (load ast (add 5 (mul nid 4))))
                                     (let tid_n (load ast (add 7 (mul nid 4))))
-                                    (if (or (not (call is_valid_ident src (shr_u ns 32) (band ns MASK_U32))) (lt tid_n 0) (ge tid_n node_count))
+                                    (let n_off (shr_u ns 32))
+                                    (let n_len (band ns MASK_U32))
+                                    (if (call is_reserved_lit (call hash_slice src n_off n_len) n_len)
+                                      (then (let _drp (call record_diag out 38 pm fidx))))
+                                    (if (or (not (call is_valid_ident src n_off n_len)) (lt tid_n 0) (ge tid_n node_count))
                                       (then (set bad_p 1))
                                       (else
                                         (let ts (load ast (add 5 (mul tid_n 4))))

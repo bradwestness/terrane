@@ -230,6 +230,52 @@
       (if (and (ge ch 97) (le ch 102)) (then (ret (sub ch 87))))
       (ret -1)))
 
+  (fn hex_upper
+    (params (val nib i64))
+    (eff)
+    (req (and (ge nib 0) (le nib 15)))
+    (ens (and (ge result 48) (le result 70)))
+    (ret i64)
+    (body
+      (if (lt nib 10) (then (ret (add 48 nib))))
+      (ret (add 55 nib))))
+
+  (fn is_url_unreserved
+    (params (val ch i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (and (ge ch 65) (le ch 90)) (then (ret true)))
+      (if (and (ge ch 97) (le ch 122)) (then (ret true)))
+      (if (and (ge ch 48) (le ch 57)) (then (ret true)))
+      (ret (or (eq ch 45) (eq ch 46) (eq ch 95) (eq ch 126)))))
+
+  ; RFC 3986 percent-encodes `s` (`A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~` unchanged; others `%XX`).
+  (fn url_encode
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let cap (select (gt n 4096) 4096 n))
+      (let out (call sb::str_buf_new cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)
+                  (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 s i))
+        (if (call is_url_unreserved ch)
+          (then (do (call sb::str_buf_push_u8 out ch)))
+          (else
+            (do (call sb::str_buf_push_u8 out 37))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (div ch 16))))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (rem ch 16))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
   ; Decodes `application/x-www-form-urlencoded` / `%XX` percent-encoded bytes.
   (fn url_decode
     (params (ref s bytes))

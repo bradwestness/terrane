@@ -1,7 +1,8 @@
 # std/json/parser
 
 RFC 8259 JSON validator, zero-allocation span navigator (`object_find_span`, `array_len`,
-`array_get_span`), typed scalar extractors (`get_i64_or`, `get_bool_or`, `has_key`), and
+`array_get_span`), typed scalar & span-scoped extractors (`get_i64_or`, `get_bool_or`, `has_key`,
+`get_raw_at`, `get_string_at`, `get_i64_at`, `array_raw_at`, `array_string_at`, `array_i64_at`), and
 UTF-8 string unescaper (`unescape_string`, `get_string_or`) with a strict 64-level nesting cap.
 
 ## Constants
@@ -208,3 +209,57 @@ Looks up top-level string member `key` in JSON object `json` and returns its une
 | "{\"msg\":\"\\uD83D\\uDE00\"}" | "msg" | "none" | "😀" |
 | "{\"msg\":123}" | "msg" | "none" | "none" |
 | "{}" | "msg" | "none" | "none" |
+
+### `get_raw_at(src: bytes, start: int, end: int, key: bytes, fallback: bytes) -> bytes`
+
+Looks up member `key` within JSON object slice `src[start..end)` and returns its trimmed raw JSON token bytes (useful for decimal numbers like `"35.0"` or nested sub-objects), or `fallback` if absent or invalid.
+
+| src | start | end | key | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "{\"temp\":35.0,\"ok\":true}" | 0 | 23 | "temp" | "--" | "35.0" |
+| "{\"temp\":35.0}" | 0 | 13 | "missing" | "--" | "--" |
+
+### `get_string_at(src: bytes, start: int, end: int, key: bytes, fallback: bytes) -> bytes`
+
+Looks up string member `key` within JSON object slice `src[start..end)` and returns its unescaped UTF-8 value, or `fallback` if absent or not a string.
+
+| src | start | end | key | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "{\"city\":\"St. Paul\"}" | 0 | 19 | "city" | "" | "St. Paul" |
+| "{\"city\":42}" | 0 | 11 | "city" | "n/a" | "n/a" |
+
+### `get_i64_at(src: bytes, start: int, end: int, key: bytes, fallback: int) -> int`
+
+Looks up integer member `key` within JSON object slice `src[start..end)`, returning `fallback` if absent or not a valid `i64`.
+
+| src | start | end | key | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "{\"code\":71}" | 0 | 11 | "code" | -1 | 71 |
+| "{\"code\":3.5}" | 0 | 12 | "code" | -1 | -1 |
+
+### `array_raw_at(src: bytes, start: int, end: int, index: int, fallback: bytes) -> bytes`
+
+Returns the trimmed raw JSON value slice at element `index` of JSON array `src[start..end)`, or `fallback` if out of range or invalid.
+
+| src | start | end | index | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "[42.8, 31.3]" | 0 | 12 | 1 | "--" | "31.3" |
+| "[42.8]" | 0 | 6 | 5 | "--" | "--" |
+
+### `array_string_at(src: bytes, start: int, end: int, index: int, fallback: bytes) -> bytes`
+
+Returns the unescaped UTF-8 string at element `index` of JSON array `src[start..end)`, or `fallback` if out of range or not a string.
+
+| src | start | end | index | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "[\"2026-12-20\",\"2026-12-21\"]" | 0 | 27 | 1 | "" | "2026-12-21" |
+| "[1,2]" | 0 | 5 | 0 | "x" | "x" |
+
+### `array_i64_at(src: bytes, start: int, end: int, index: int, fallback: int) -> int`
+
+Returns the integer at element `index` of JSON array `src[start..end)`, or `fallback` if out of range or not a valid `i64`.
+
+| src | start | end | index | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "[3, 61, 95]" | 0 | 11 | 2 | -1 | 95 |
+| "[3]" | 0 | 3 | 4 | -1 | -1 |
