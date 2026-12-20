@@ -1,13 +1,10 @@
 # Roadmap
 
-Forward-looking priorities for **Terrane** on the path to **completely self-hosted, zero-Rust, turtles-all-the-way-down** execution across macOS, Linux, and Windows, with componentized monorepo builds and ergonomic install/update flows. Completed work (including `v0.6.0`, `24/24` CLI + `9/9` MCP bare-metal parity, capability-scoped tool sub-binaries, ergonomic `~/.terrane/` versioned installs & atomic `terrane upgrade`, and Stage-0 Rust burn-down to `13,431` LOC / `35` files) lives in [CHANGELOG.md](CHANGELOG.md).
+Forward-looking priorities for **Terrane** on the path to **completely self-hosted, zero-Rust, turtles-all-the-way-down** execution across macOS, Linux, and Windows, with componentized monorepo builds and ergonomic install/update flows. Completed work (including `v0.6.0`, `24/24` CLI + `9/9` MCP bare-metal parity, capability-scoped tool sub-binaries, ergonomic `~/.terrane/` versioned installs & atomic `terrane upgrade`, per-Plate `.trno` & BLAKE3 proof caching + parallel Plate-DAG CI, and Stage-0 Rust burn-down to `13,425` LOC / `35` files) lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
 
-1. **Per-Plate Incremental Compilation, BLAKE3 Cache & Fast Path-Scoped CI:**
-   - Compile each Plate independently to a content-addressed relocatable artifact (`.trno`) and cache both Plate objects and Z3 proof verdicts by BLAKE3 hash so edits recompile and re-prove only the affected Plate subgraph instead of flattening 550K+ AST nodes every build.
-   - Split PR CI into parallel, Plate-DAG-filtered jobs (`~13m -> ~3–4m` on host `ubuntu-latest`), reserving the full 4-platform `Stage 1 == Stage 2` matrix (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`) for `main`, nightly, and release tags.
-2. **Full Zero-Rust Cutover (`13,431 -> 0` LOC Rust):**
+1. **Full Zero-Rust Cutover (`13,425 -> 0` LOC Rust):**
    - Switch Stage-0 bootstrap to download the previous pinned GitHub Release toolchain (`terrane vN-1` builds `Stage 1`, `Stage 1` builds `Stage 2`, `cmp` verifies all 5 binaries bit-for-bit), retaining the compact `.wasm` compiler seeds as the architecture-neutral fallback for bringing up new CPU/OS targets.
    - Migrate remaining CLI integration tests onto native binaries and retire `crates/terrane/` (`0` LOC Rust).
 
