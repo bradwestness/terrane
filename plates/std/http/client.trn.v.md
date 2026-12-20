@@ -2,6 +2,9 @@
 
 Capability-confined virtual HTTP client primitives (`get`, `post`, `last_status`, `is_ok`, `is_retryable`, `get_or_default`, `get_with_retry`, `race_get`) backed by deterministic `SimHttp` (`env.http.*`) with host-allowlist confinement, URL sanitization, virtual clock latency, and DST fault injection.
 
+## Permissions
+- Only: `alloc, async, http`
+
 ## Behavior
 
 ### `get(url: bytes) -> bytes`

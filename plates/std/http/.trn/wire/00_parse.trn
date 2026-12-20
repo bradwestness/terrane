@@ -1,0 +1,366 @@
+; Tier 2 standard library (`std/http/wire`): HTTP/1.1 request parser, IPv4 parser, and TLV accessors.
+(module std/http/wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_HDR_BYTES i64 16384)
+  (const MAX_BODY_BYTES i64 4194304)
+  (const MAX_HDR_LINES i64 128)
+  (const MAX_CHUNKS i64 4096)
+
+  ; Case-insensitive ASCII byte equality between `a[as..as+al)` and `b[bs..bs+bl)`.
+  (fn slices_eq_ci
+    (params (ref a bytes) (val as_ i64) (val al i64) (ref b bytes) (val bs i64) (val bl i64))
+    (eff)
+    (req (and (ge as_ 0) (ge al 0) (le as_ (len a)) (le al (sub (len a) as_))
+              (ge bs 0) (ge bl 0) (le bs (len b)) (le bl (sub (len b) bs))))
+    (ret bool)
+    (body
+      (if (ne al bl) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i al)))
+        (decreases (sub al i))
+        (lt i al)
+        (let ca (load_u8 a (add as_ i)))
+        (let cb (load_u8 b (add bs i)))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true iff `hay[hs..hs+hl)` contains ASCII substring `ndl` case-insensitively.
+  (fn slice_contains_ci
+    (params (ref hay bytes) (val hs i64) (val hl i64) (ref ndl bytes))
+    (eff)
+    (req (and (ge hs 0) (ge hl 0) (le hs (len hay)) (le hl (sub (len hay) hs))))
+    (ret bool)
+    (body
+      (let nl (len ndl))
+      (if (or (eq nl 0) (gt nl hl)) (then (ret false)))
+      (let lim (sub hl nl))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i (add lim 1))))
+        (decreases (sub (add lim 1) i))
+        (le i lim)
+        (if (call slices_eq_ci hay (add hs i) nl ndl 0 nl) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Parses IPv4 dotted quad or `"localhost"` into host-order u32, or `-1`.
+  (fn parse_ipv4
+    (params (ref host bytes))
+    (eff)
+    (ens (and (ge result -1) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let n (len host))
+      (if (eq n 0) (then (ret -1)))
+      (if (and (eq n 9) (call slices_eq_ci host 0 9 "localhost" 0 9))
+        (then (ret 2130706433)))
+      (let_mut acc 0)
+      (let_mut oct 0)
+      (let_mut digits 0)
+      (let_mut dots 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge oct 0) (le oct 255) (ge dots 0) (le dots 3) (ge acc 0) (le acc 16777215)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 host i))
+        (if (eq c 46)
+          (then
+            (if (or (eq digits 0) (ge dots 3)) (then (ret -1)))
+            (if (and (eq dots 0) (gt acc 0)) (then (ret -1)))
+            (if (and (eq dots 1) (gt acc 255)) (then (ret -1)))
+            (if (and (eq dots 2) (gt acc 65535)) (then (ret -1)))
+            (set acc (add (mul acc 256) oct))
+            (set oct 0)
+            (set digits 0)
+            (set dots (add dots 1)))
+          (else
+            (if (or (lt c 48) (gt c 57) (ge digits 3)) (then (ret -1)))
+            (let nxt (add (mul oct 10) (sub c 48)))
+            (if (gt nxt 255) (then (ret -1)))
+            (set oct nxt)
+            (set digits (add digits 1))))
+        (set i (add i 1)))
+      (if (or (ne dots 3) (eq digits 0)) (then (ret -1)))
+      (ret (add (mul acc 256) oct))))
+
+  ; Returns offset right after `\r\n\r\n` or `\n\n`, or `-1` if absent.
+  (fn find_header_end
+    (params (ref b bytes))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 2) (le result (len b)))))
+    (ret i64)
+    (body
+      (let n (len b))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (and (le (add i 4) n)
+                 (eq (load_u8 b i) 13) (eq (load_u8 b (add i 1)) 10)
+                 (eq (load_u8 b (add i 2)) 13) (eq (load_u8 b (add i 3)) 10))
+          (then (ret (add i 4))))
+        (if (and (le (add i 2) n)
+                 (eq (load_u8 b i) 10) (eq (load_u8 b (add i 1)) 10))
+          (then (ret (add i 2))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Encodes a parse error TLV `[0x01][u16 status][u32 err_len][err_msg]`.
+  (fn mk_err_tlv
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 7))
+    (ret bytes)
+    (body
+      (let st (select (and (ge status 100) (le status 599)) status 400))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u8 out 1))
+      (do (call sb::str_buf_push_u16_le out st))
+      (do (call sb::str_buf_push_u32_bytes out msg))
+      (let b (call sb::str_buf_finish out))
+      (if (lt (len b) 7) (then (let fb (alloc_bytes 7)) (store_u8 fb 0 1) (store_u8 fb 1 144) (store_u8 fb 2 1) (ret fb)))
+      (ret b)))
+
+  ; Parses non-negative decimal integer in `src[s..e)`, returning `-1` if invalid or `> cap`.
+  (fn parse_uint_cap
+    (params (ref src bytes) (val s i64) (val e i64) (val cap i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge cap 0) (le cap 100000000)))
+    (ens (and (ge result -1) (le result cap)))
+    (ret i64)
+    (body
+      (if (ge s e) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (ge acc 0) (le acc cap)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (let nxt (add (mul acc 10) (sub c 48)))
+        (if (gt nxt cap) (then (ret -1)))
+        (set acc nxt)
+        (set i (add i 1)))
+      (ret acc)))
+
+  ; Parses header lines starting at `pos0` into `hdrs_sb`, filling `meta[0..4) = [has_cl, cl, is_chunked, conn_mode]`.
+  ; `conn_mode`: 0=unspecified, 1=keep-alive, 2=close. Returns `0` on ok or HTTP error status (`400`/`413`).
+  (fn parse_headers_loop
+    (params (ref head bytes) (val pos0 i64) (mut hdrs_sb sb::StrBuf) (mut meta buf))
+    (eff alloc)
+    (req (and (ge pos0 0) (le pos0 (len head)) (ge (len meta) 4)))
+    (ret i64)
+    (body
+      (let n (len head))
+      (let_mut pos pos0)
+      (let_mut lines 0)
+      (while
+        (inv (and (ge pos pos0) (le pos n) (ge lines 0) (le lines MAX_HDR_LINES)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nl (call cur::index_of_byte head pos n 10))
+        (let raw_e (select (ge nl 0) nl n))
+        (let le_ (select (and (gt raw_e pos) (eq (load_u8 head (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
+        (if (eq le_ pos) (then (break)))
+        (if (ge lines MAX_HDR_LINES) (then (ret 431)))
+        (let col (call cur::index_of_byte head pos le_ 58))
+        (if (le col pos) (then (ret 400)))
+        (let klen (sub col pos))
+        (let vs (call cur::trim_start head (add col 1) le_))
+        (let ve (call cur::trim_end head vs le_))
+        (let vlen (sub ve vs))
+        ; Emit lowercase header name + ": " + trimmed value + "\n"
+        (let_mut ki pos)
+        (while
+          (inv (and (ge ki pos) (le ki col)))
+          (decreases (sub col ki))
+          (lt ki col)
+          (let ch (load_u8 head ki))
+          (if (or (le ch 32) (ge ch 127)) (then (ret 400)))
+          (let lo (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
+          (do (call sb::str_buf_push_u8 hdrs_sb lo))
+          (set ki (add ki 1)))
+        (do (call sb::str_buf_push_bytes hdrs_sb ": "))
+        (if (gt vlen 0) (then (do (call sb::str_buf_push_slice hdrs_sb head vs vlen))))
+        (do (call sb::str_buf_push_u8 hdrs_sb 10))
+        (if (call slices_eq_ci head pos klen "content-length" 0 14)
+          (then
+            (let cl_all (call parse_uint_cap head vs ve 100000000))
+            (if (lt cl_all 0) (then (ret 400)))
+            (if (gt cl_all MAX_BODY_BYTES) (then (ret 413)))
+            (if (and (eq (load meta 0) 1) (ne (load meta 1) cl_all)) (then (ret 400)))
+            (store meta 0 1)
+            (store meta 1 cl_all)))
+        (if (call slices_eq_ci head pos klen "transfer-encoding" 0 17)
+          (then
+            (if (call slice_contains_ci head vs vlen "chunked")
+              (then (store meta 2 1))
+              (else (ret 400)))))
+        (if (call slices_eq_ci head pos klen "connection" 0 10)
+          (then
+            (if (call slice_contains_ci head vs vlen "close")
+              (then (store meta 3 2))
+              (elif (call slice_contains_ci head vs vlen "keep-alive") (store meta 3 1)))))
+        (set lines (add lines 1))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret 0)))
+
+  ; Parses an HTTP/1.1 or HTTP/1.0 request head into a structured TLV.
+  (fn parse_request_head
+    (params (ref head bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len head))
+      (if (eq n 0) (then (ret (call mk_err_tlv 400 "empty request"))))
+      (if (gt n MAX_HDR_BYTES) (then (ret (call mk_err_tlv 431 "request headers too large"))))
+      (let nl0 (call cur::index_of_byte head 0 n 10))
+      (let raw_e0 (select (ge nl0 0) nl0 n))
+      (let le0 (select (and (gt raw_e0 0) (eq (load_u8 head (sub raw_e0 1)) 13)) (sub raw_e0 1) raw_e0))
+      (let sp1 (call cur::index_of_byte head 0 le0 32))
+      (if (or (le sp1 0) (gt sp1 24)) (then (ret (call mk_err_tlv 400 "malformed request line"))))
+      (let sp2 (call cur::index_of_byte head (add sp1 1) le0 32))
+      (if (or (le sp2 (add sp1 1)) (ge (add sp2 1) le0))
+        (then (ret (call mk_err_tlv 400 "malformed request line"))))
+      (let vstart (add sp2 1))
+      (let vlen (sub le0 vstart))
+      (let is_11 (call cur::slices_eq head vstart vlen "HTTP/1.1" 0 8))
+      (let is_10 (call cur::slices_eq head vstart vlen "HTTP/1.0" 0 8))
+      (if (and (not is_11) (not is_10))
+        (then (ret (call mk_err_tlv 505 "unsupported HTTP version"))))
+      (let tstart (add sp1 1))
+      (let tlen (sub sp2 tstart))
+      (if (gt tlen 4096) (then (ret (call mk_err_tlv 414 "request URI too long"))))
+      (let hdrs_sb (call sb::str_buf_new 256))
+      (let meta (alloc 4))
+      (let next_pos (select (ge nl0 0) (add nl0 1) n))
+      (let hst (call parse_headers_loop head next_pos hdrs_sb meta))
+      (if (ne hst 0) (then (ret (call mk_err_tlv hst "invalid request headers"))))
+      ; RFC 9112: reject requests carrying both Transfer-Encoding and Content-Length (smuggling defense)
+      (let has_cl (eq (load meta 0) 1))
+      (let is_ch (eq (load meta 2) 1))
+      (if (and has_cl is_ch) (then (ret (call mk_err_tlv 400 "conflicting transfer-encoding and content-length"))))
+      (let conn_m (load meta 3))
+      (let ka (select (eq conn_m 2) 0 (select (eq conn_m 1) 1 (select is_11 1 0))))
+      (let hdrs (call sb::str_buf_finish hdrs_sb))
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u8 out ka))
+      (do (call sb::str_buf_push_u8 out (select is_ch 1 0)))
+      (do (call sb::str_buf_push_u32_le out (load meta 1)))
+      (do (call sb::str_buf_push_u32_slice out head 0 sp1))
+      (do (call sb::str_buf_push_u32_slice out head tstart tlen))
+      (do (call sb::str_buf_push_u32_bytes out hdrs))
+      (let res (call sb::str_buf_finish out))
+      (if (eq (len res) 0) (then (ret (call mk_err_tlv 500 "encode overflow"))))
+      (ret res)))
+
+  (fn req_ok
+    (params (ref parsed bytes))
+    (eff)
+    (ens (implies result (ge (len parsed) 19)))
+    (ret bool)
+    (body
+      (ret (and (ge (len parsed) 19) (eq (load_u8 parsed 0) 0)))))
+
+  (fn req_status
+    (params (ref parsed bytes))
+    (eff)
+    (ens (and (ge result 100) (le result 599)))
+    (ret i64)
+    (body
+      (if (call req_ok parsed) (then (ret 200)))
+      (if (ge (len parsed) 3)
+        (then
+          (let st (call cur::read_u16_le parsed 1))
+          (if (and (ge st 100) (le st 599)) (then (ret st)))))
+      (ret 400)))
+
+  (fn req_keep_alive
+    (params (ref parsed bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt (len parsed) 19) (ne (load_u8 parsed 0) 0)) (then (ret false)))
+      (ret (ne (load_u8 parsed 1) 0))))
+
+  (fn req_is_chunked
+    (params (ref parsed bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt (len parsed) 19) (ne (load_u8 parsed 0) 0)) (then (ret false)))
+      (ret (ne (load_u8 parsed 2) 0))))
+
+  (fn req_content_length
+    (params (ref parsed bytes))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_BODY_BYTES)))
+    (ret i64)
+    (body
+      (if (or (lt (len parsed) 19) (ne (load_u8 parsed 0) 0)) (then (ret 0)))
+      (let cl (call cur::read_u32_le parsed 3))
+      (if (or (lt cl 0) (gt cl MAX_BODY_BYTES)) (then (ret 0)))
+      (ret cl)))
+
+  ; Extracts the `field_idx`-th length-prefixed field (0=method, 1=target, 2=headers) starting at byte 7.
+  (fn req_field
+    (params (ref parsed bytes) (val field_idx i64))
+    (eff alloc)
+    (req (and (ge field_idx 0) (le field_idx 2)))
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt (len parsed) 19) (ne (load_u8 parsed 0) 0)) (then (ret (alloc_bytes 0))))
+      (let n (len parsed))
+      (let_mut pos 7)
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi 3) (ge pos 7) (le pos n)))
+        (decreases (sub 3 fi))
+        (le fi field_idx)
+        (if (gt (add pos 4) n) (then (ret (alloc_bytes 0))))
+        (let fl (call cur::read_u32_le parsed pos))
+        (let fs (add pos 4))
+        (if (or (lt fl 0) (gt fl (sub n fs))) (then (ret (alloc_bytes 0))))
+        (if (eq fi field_idx)
+          (then
+            (let out (alloc_bytes fl))
+            (if (gt fl 0) (then (copy_bytes out 0 parsed fs fl)))
+            (ret out)))
+        (set pos (add fs fl))
+        (set fi (add fi 1)))
+      (ret (alloc_bytes 0))))
+
+  (fn req_method
+    (params (ref parsed bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call req_field parsed 0))))
+
+  (fn req_target
+    (params (ref parsed bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call req_field parsed 1))))
+
+  (fn req_headers
+    (params (ref parsed bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call req_field parsed 2))))
+)

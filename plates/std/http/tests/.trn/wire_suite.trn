@@ -1,0 +1,71 @@
+; Native Terrane unit tests for `std/http/wire`.
+(module std/http/tests/wire_suite
+  (use std/core/cursor as cur)
+  (use std/http/wire as hw)
+  (use std/http/server as srv)
+
+  (fn test_parse_request_head_and_smuggling
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. HTTP/1.1 default keep-alive + normalized headers
+      (let p1 (call hw::parse_request_head "POST /todos?a=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12\r\nX-Custom:  hi \r\n\r\n"))
+      (if (not (call hw::req_ok p1)) (then (ret false)))
+      (if (not (call hw::req_keep_alive p1)) (then (ret false)))
+      (if (call hw::req_is_chunked p1) (then (ret false)))
+      (if (ne (call hw::req_content_length p1) 12) (then (ret false)))
+      (if (not (call cur::bytes_eq (call hw::req_method p1) "POST")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call hw::req_target p1) "/todos?a=1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::header_value (call hw::req_headers p1) "X-Custom") "hi")) (then (ret false)))
+      ; 2. HTTP/1.1 explicit Connection: close
+      (let p2 (call hw::parse_request_head "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))
+      (if (or (not (call hw::req_ok p2)) (call hw::req_keep_alive p2)) (then (ret false)))
+      ; 3. HTTP/1.0 default close vs explicit keep-alive
+      (let p3 (call hw::parse_request_head "GET / HTTP/1.0\r\n\r\n"))
+      (if (or (not (call hw::req_ok p3)) (call hw::req_keep_alive p3)) (then (ret false)))
+      (let p4 (call hw::parse_request_head "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n"))
+      (if (or (not (call hw::req_ok p4)) (not (call hw::req_keep_alive p4))) (then (ret false)))
+      ; 4. Transfer-Encoding: chunked ok, but TE + CL conflict rejected with 400 (smuggling defense)
+      (let p5 (call hw::parse_request_head "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"))
+      (if (or (not (call hw::req_ok p5)) (not (call hw::req_is_chunked p5))) (then (ret false)))
+      (let p6 (call hw::parse_request_head "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n"))
+      (if (or (call hw::req_ok p6) (ne (call hw::req_status p6) 400)) (then (ret false)))
+      ; 5. Oversized Content-Length -> 413, bad HTTP version -> 505
+      (let p7 (call hw::parse_request_head "POST /big HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n"))
+      (if (or (call hw::req_ok p7) (ne (call hw::req_status p7) 413)) (then (ret false)))
+      (let p8 (call hw::parse_request_head "GET / HTTP/2.0\r\n\r\n"))
+      (if (or (call hw::req_ok p8) (ne (call hw::req_status p8) 505)) (then (ret false)))
+      (ret true)))
+
+  (fn test_chunked_decode_and_response_format
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let cons (alloc 1))
+      ; Multi-chunk + chunk extension + pipelined trailing bytes ("NEXT")
+      (let dec (call hw::decode_chunked_body "5;ext=1\r\nHello\r\n6\r\n World\r\n0\r\n\r\nNEXT" cons))
+      (if (not (call cur::bytes_eq dec "Hello World")) (then (ret false)))
+      (if (ne (load cons 0) 32) (then (ret false)))
+      ; Incomplete chunked stream -> -1
+      (let _inc (call hw::decode_chunked_body "5\r\nHel" cons))
+      (if (ne (load cons 0) -1) (then (ret false)))
+      ; Malformed hex size -> -2
+      (let _bad (call hw::decode_chunked_body "ZZ\r\nhi\r\n0\r\n\r\n" cons))
+      (if (ne (load cons 0) -2) (then (ret false)))
+      ; Format envelope with custom header & keep-alive
+      (let env (call srv::with_header (call srv::ok_json "{\"ok\":true}") "X-App" "terrane"))
+      (let w1 (call hw::format_http_response env true))
+      (if (not (call cur::bytes_eq w1 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: keep-alive\r\nX-App: terrane\r\n\r\n{\"ok\":true}"))
+        (then (ret false)))
+      ; Format 204 No Content (omits Content-Length and Content-Type)
+      (let w2 (call hw::format_http_response (call srv::no_content) false))
+      (if (not (call cur::bytes_eq w2 "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"))
+        (then (ret false)))
+      ; Format chunked response
+      (let w3 (call hw::format_chunked_response 200 "text/plain" "Hello, chunked!" true))
+      (if (not (call cur::bytes_eq w3 "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\nf\r\nHello, chunked!\r\n0\r\n\r\n"))
+        (then (ret false)))
+      (ret true)))
+)

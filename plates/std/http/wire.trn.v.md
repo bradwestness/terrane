@@ -1,0 +1,143 @@
+# std/http/wire
+
+Pure Z3-verified HTTP/1.1 wire protocol codec (`parse_ipv4`, `find_header_end`, `parse_request_head`,
+`req_ok`, `req_status`, `req_keep_alive`, `req_is_chunked`, `req_content_length`, `req_method`,
+`req_target`, `req_headers`, `decode_chunked_body`, `status_reason`, `format_http_response`,
+`format_chunked_response`) supporting RFC 9112 keep-alive, chunked transfer encoding, header
+validation, and `std/http/server` response envelopes.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+
+## Topology
+```mermaid
+flowchart LR
+    wire["std/http/wire"] -->|pure| std_core["std/core"]
+    wire -->|alloc| std_alloc["std/alloc"]
+```
+
+## Limits
+- Wasm size: <= 16 KB
+- Memory: <= 512 KB
+- Fuel: <= 200,000
+- Overflow: checked
+
+## Behavior
+
+### `parse_ipv4(host: bytes) -> int`
+
+Parses an IPv4 dotted-quad string (e.g. `"127.0.0.1"`, `"0.0.0.0"`) or `"localhost"` into a host-order 32-bit unsigned integer (`0..=4294967295`), or returns `-1` if invalid.
+
+- Returns `-1 <= result <= 4294967295`
+
+| host | returns |
+| --- | --- |
+| "127.0.0.1" | 2130706433 |
+| "localhost" | 2130706433 |
+| "0.0.0.0" | 0 |
+| "255.255.255.255" | 4294967295 |
+| "999.0.0.1" | -1 |
+| "127.0.1" | -1 |
+| "not-an-ip" | -1 |
+
+### `find_header_end(buf: bytes) -> int`
+
+Returns the byte offset immediately after the HTTP header terminator (`\r\n\r\n` or `\n\n`), or `-1` if incomplete.
+
+- Returns `result == -1 or (2 <= result and result <= len(buf))`
+
+| buf | returns |
+| --- | --- |
+| "GET / HTTP/1.1\r\nHost: a\r\n\r\nbody" | 27 |
+| "GET / HTTP/1.1\n\n" | 16 |
+| "GET / HTTP/1.1\r\nHost: a\r\n" | -1 |
+| "" | -1 |
+
+### `parse_request_head(head: bytes) -> bytes`
+
+Parses an HTTP/1.1 or HTTP/1.0 request head into a compact TLV: on success `[0x00][u8 keep_alive][u8 is_chunked][u32 content_len][u32 meth_len][method][u32 target_len][target][u32 hdrs_len][normalized_headers]`, or on error `[0x01][u16 status][u32 err_len][err_msg]`. Rejects malformed request lines, invalid HTTP versions, conflicting `Transfer-Encoding` + `Content-Length`, invalid `Content-Length`, oversized headers (`> 16384` B -> `431`), and oversized bodies (`> 4194304` B -> `413`).
+
+- Returns `len(result) >= 1`
+
+### `req_ok(parsed: bytes) -> bool`
+
+Returns `true` iff `parsed` is a successful `parse_request_head` TLV (`parsed[0] == 0`).
+
+### `req_status(parsed: bytes) -> int`
+
+Returns `200` on success or the HTTP error status (`400`, `413`, `431`, `505`, etc.) from a failed `parse_request_head` TLV.
+
+- Returns `100 <= result <= 599`
+
+### `req_keep_alive(parsed: bytes) -> bool`
+
+Returns `true` iff the parsed request should keep the TCP connection alive (HTTP/1.1 default unless `Connection: close`; HTTP/1.0 only if `Connection: keep-alive`).
+
+### `req_is_chunked(parsed: bytes) -> bool`
+
+Returns `true` iff the parsed request specifies `Transfer-Encoding: chunked`.
+
+### `req_content_length(parsed: bytes) -> int`
+
+Returns the parsed `Content-Length` in bytes (`0..=4194304`, or `0` on error/absent).
+
+- Returns `0 <= result <= 4194304`
+
+### `req_method(parsed: bytes) -> bytes`
+
+Extracts the HTTP request method slice (e.g. `"GET"`, `"POST"`) from `parsed`.
+
+- Returns `len(result) >= 0`
+
+### `req_target(parsed: bytes) -> bytes`
+
+Extracts the request target slice (e.g. `"/todos?filter=open"`) from `parsed`.
+
+- Returns `len(result) >= 0`
+
+### `req_headers(parsed: bytes) -> bytes`
+
+Extracts normalized lowercase `name: value\n` headers from `parsed` (compatible with `std/http/server::header_value`).
+
+- Returns `len(result) >= 0`
+
+### `decode_chunked_body(raw: bytes, out_consumed: buf) -> bytes`
+
+Decodes an RFC 9112 `Transfer-Encoding: chunked` payload from `raw`, writing the total consumed byte count into `out_consumed[0]` (`>= 5` on complete chunked stream, `-1` if incomplete, `-2` if malformed or `> 4 MiB`).
+
+- Given `len(out_consumed) >= 1`
+- Returns `len(result) >= 0`
+
+### `status_reason(status: int) -> bytes`
+
+Returns the standard HTTP/1.1 reason phrase for `status` (e.g. `200` -> `"OK"`, `404` -> `"Not Found"`).
+
+- Returns `len(result) >= 1`
+
+| status | returns |
+| --- | --- |
+| 200 | "OK" |
+| 201 | "Created" |
+| 204 | "No Content" |
+| 303 | "See Other" |
+| 400 | "Bad Request" |
+| 404 | "Not Found" |
+| 413 | "Payload Too Large" |
+| 431 | "Request Header Fields Too Large" |
+| 500 | "Internal Server Error" |
+
+### `format_http_response(env: bytes, keep_alive: bool) -> bytes`
+
+Serializes a `std/http/server` binary response envelope (`ok_json`, `ok_html`, `see_other`, `no_content`, `with_header`, etc.) into complete HTTP/1.1 wire bytes (`HTTP/1.1 ... \r\n...\r\n\r\n<body>`), emitting `Connection: keep-alive` or `Connection: close` and preserving all validated custom headers.
+
+- Returns `len(result) >= 16`
+
+### `format_chunked_response(status: int, content_type: bytes, body: bytes, keep_alive: bool) -> bytes`
+
+Serializes an HTTP/1.1 response using `Transfer-Encoding: chunked` framing (`<hex>\r\n<chunk>\r\n0\r\n\r\n`).
+
+- Returns `len(result) >= 16`

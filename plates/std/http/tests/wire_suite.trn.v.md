@@ -1,0 +1,29 @@
+# std/http/tests/wire_suite
+
+Native Terrane unit tests for `std/http/wire` covering HTTP/1.1 and HTTP/1.0 keep-alive semantics,
+`Content-Length` and `Transfer-Encoding: chunked` parsing, request-smuggling rejection, RFC 9112
+chunked body decoding (including chunk extensions and pipelined tail bytes), and HTTP/1.1 response
+serialization (`format_http_response` and `format_chunked_response`).
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/http` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 32 KB
+- Memory: <= 512 KB
+- Fuel: <= 300,000
+- Overflow: checked
+
+## Tests
+
+### `test_parse_request_head_and_smuggling() -> bool`
+
+Exercises HTTP/1.1 keep-alive defaults, HTTP/1.0 close/keep-alive, header normalization, `Content-Length` / `413`, `Transfer-Encoding: chunked`, and conflicting `Transfer-Encoding` + `Content-Length` rejection.
+
+### `test_chunked_decode_and_response_format() -> bool`
+
+Exercises multi-chunk RFC 9112 decoding (with extensions, trailers, incomplete/malformed detection, and pipelined leftover bytes) plus `format_http_response` and `format_chunked_response`.
