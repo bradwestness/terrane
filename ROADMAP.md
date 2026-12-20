@@ -6,6 +6,11 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 1. **Real Outbound Networking (`net.tcp_connect` + Native HTTP/1.1 Client, Host-Backed TLS):**
    - Wire `net.tcp_connect` (and DNS resolution) across all 4 native backends and back `std/http/client` with a real HTTP/1.1 client (keep-alive, chunked responses, retries/backoff) plus a capability-confined host/OS TLS boundary for outbound HTTPS (without reimplementing TLS crypto from scratch).
+2. **Lock-Free Zero-Copy Async Storage Pipeline (`std/fs/log_arena`, `O_DIRECT`/`fallocate`/`pwritev`, Linux `io_uring`, OS Threads & Atomics):**
+   - **Phase 1 (`std/fs/log_arena`):** Z3-verified 4 KB-aligned frame coalescing arena, block-boundary padding, integrity checksums, and hole-tolerant crash-recovery watermark scanner.
+   - **Phase 2 (Direct Positional/Vectored I/O):** 4 KB-aligned allocation plus `fs.open_direct`, `fs.fallocate`, `fs.pwritev`, `fs.pread`, and `fs.fdatasync` across Linux (`O_DIRECT`/`fallocate`/`pwritev2`), macOS (`F_NOCACHE`/`F_PREALLOCATE`), and Windows (`FILE_FLAG_NO_BUFFERING`/`WriteFileGather`).
+   - **Phase 3 (Linux `io_uring`):** Pure-Terrane raw-syscall `io_uring_setup`/`io_uring_register` (`IORING_REGISTER_BUFFERS` zero-copy DMA)/`io_uring_enter` (`IORING_OP_WRITE_FIXED`/`WRITEV`) with automatic `pwritev` fallback on non-Linux/restricted kernels.
+   - **Phase 4 (OS Threads & Hardware Atomics):** Native `atomic.fetch_add` (`lock xadd`/`ldaddal`), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example.
 
 ## Next
 

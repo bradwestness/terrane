@@ -272,7 +272,7 @@ Every function declares its exact effect set in `(eff ...)`. Effects propagate t
 | `fs` | `fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.rename`, `fs.list`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.spawn_args`, `fs.wait_pid`, `fs.exec_replace`, `fs.self_exe` | Path-confined filesystem I/O, atomic file rename/replace, directory traversal, executable path resolution, and controlled synchronous or parallel subprocess execution. |
 | `http` | `http.get`, `http.post`, `http.request`, `http.last_status` | Host-allowlisted HTTP/1.1 client requests. |
 | `db` | `db.has`, `db.get`, `db.put`, `db.delete` | Prefix-confined key-value storage. |
-| `net` | `net.connect`, `net.send`, `net.recv`, `net.close`, `net.tcp_listen`, `net.tcp_accept`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close` | Address-confined TCP client and server sockets. |
+| `net` | `net.connect`, `net.send`, `net.recv`, `net.close`, `net.tcp_listen`, `net.tcp_accept`, `net.tcp_connect`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close`, `net.udp_exchange` | Address-confined TCP/UDP client and server sockets. |
 | `smt` | `smt.z3`, `smt.solve` | SMT-LIB2 query dispatch to sibling or system `z3`. |
 | `wasm` | `wasm.exec` | Sandboxed WebAssembly module execution (used by Wasm-hosted verification harnesses). |
 

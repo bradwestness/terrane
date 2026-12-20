@@ -1,0 +1,66 @@
+; Native outbound TCP client primitives (`std/net/tcp`).
+(module std/net/tcp
+  (use std/net/dns as dns)
+
+  (fn connect_ip
+    (params (val ip_u32 i64) (val port i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt ip_u32 0) (gt ip_u32 4294967295) (lt port 1) (gt port 65535))
+        (then (ret -1)))
+      (let fd (host net.tcp_connect ip_u32 port))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn connect
+    (params (ref host bytes) (val port i64))
+    (eff alloc fs net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt port 1) (gt port 65535)) (then (ret -1)))
+      (let ip (call dns::resolve_ipv4 host))
+      (if (lt ip 0) (then (ret -1)))
+      (ret (call connect_ip ip port))))
+
+  (fn read
+    (params (val fd i64) (val max_bytes i64))
+    (eff alloc net)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt fd 0) (le max_bytes 0)) (then (ret (alloc_bytes 0))))
+      (let cap (select (gt max_bytes 1048576) 1048576 max_bytes))
+      (ret (host net.tcp_read fd cap))))
+
+  (fn write_all
+    (params (val fd i64) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (let n (len data))
+      (if (eq n 0) (then (ret true)))
+      (let_mut off 0)
+      (let_mut it 0)
+      (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 4096)))
+        (decreases (sub 4096 it))
+        (and (lt off n) (lt it 4096))
+        (let chunk (subslice_bytes data off (sub n off)))
+        (let w (host net.tcp_write fd chunk))
+        (if (le w 0) (then (ret false)))
+        (if (gt w (sub n off)) (then (ret true)))
+        (set off (add off w))
+        (set it (add it 1)))
+      (ret (eq off n))))
+
+  (fn close
+    (params (val fd i64))
+    (eff net)
+    (ret unit)
+    (body
+      (if (ge fd 0) (then (let _c (host net.tcp_close fd))))
+      (ret unit)))
+)
