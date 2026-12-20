@@ -269,12 +269,15 @@ jobs:
           fi
 
       - name: Update Homebrew tap formula
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew tap update."
+            exit 0
+          fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/bradwestness/homebrew-tap.git" /tmp/homebrew-tap
           mkdir -p /tmp/homebrew-tap/Formula
           cp release-manifests/homebrew/Formula/terrane.rb /tmp/homebrew-tap/Formula/terrane.rb
@@ -288,12 +291,15 @@ jobs:
           fi
 
       - name: Update Scoop bucket manifest
-        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
         env:
           BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ -z "$BUCKET_TOKEN" ]]; then
+            echo "SCOOP_BUCKET_TOKEN not set; skipping Scoop bucket update."
+            exit 0
+          fi
           git clone "https://x-access-token:${BUCKET_TOKEN}@github.com/bradwestness/scoop-bucket.git" /tmp/scoop-bucket
           mkdir -p /tmp/scoop-bucket/bucket
           cp release-manifests/scoop/bucket/terrane.json /tmp/scoop-bucket/bucket/terrane.json
@@ -307,10 +313,13 @@ jobs:
           fi
 
       - name: Submit Winget manifest PR
-        if: ${{ secrets.WINGET_TOKEN != '' }}
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ -z "$WINGET_TOKEN" ]]; then
+            echo "WINGET_TOKEN not set; Winget manifests remain attached to the GitHub Release."
+            exit 0
+          fi
           echo "Winget manifests generated at release-manifests/winget/manifests/b/bradwestness/terrane/${VERSION} and attached to GitHub Release."
