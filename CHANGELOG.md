@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
 ### Added
 - **Streaming Wasm AOT FP Accumulator (`VK_FACC` / `AVS_FACC`), Standalone `--__aot_help`, & Targeted CLI Test Filter (`plates/runtime/wasm_aot`, `scripts/test-native-cli.py`):**
   - Added direct hardware FP accumulator tracking (`XVS_FACC32`/`XVS_FACC64` in `xmm0` on x86-64 and `AVS_FACC32`/`AVS_FACC64` in `s0`/`d0` on ARM64) to both streaming VStacks (`x64_stream`: `825/825` proofs; `a64_stream`: `742/742` proofs), eliminating GPR↔FP round-trips across chained floating-point expressions and accelerating `leibniz_f64` (`50M` iters: `297.8 ms` -> `215.5 ms`, `245x` vs interpreter) and `mandelbrot_f64` (`512x512`: `45.5 ms` -> `34.1 ms`, `305x` vs interpreter).
@@ -775,5 +777,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added a monotonic per-function global domain-axiom table (`ST_GASM_N` / `ST_GASM_BASE`, `gasm_push`) in `plates/compiler/.trn/smt_vcgen.trn` (`2,172 / 2,172` Z3 proofs, `61,757 B` Wasm; `11 / 11` bit-exact `Stage 2 == Stage 3` seeds at `380,971 B`) so unconditional intrinsic bounds for lazily initialized buffer lengths (`blen_get_or_init`, host `bytes` returns, `chan_nonneg`) and enum tags (`init_enum_sym`) are never guarded or popped by `if`/`match`/`while`/short-circuit scopes while remaining cached in `blen`/`fld` tables.
   - Expanded `MAX_BLENS` 4x (`256 -> 1,024`), added dead early-return branch `blen`/`fld` reclamation and mutated struct buffer-field `blen` (`phi_len`) merging in `walk_if_chain`, simplified `plates/cli/plate/.trn/resolver.trn::load_plate_rec` (`1,167 / 1,167` proofs; `cli.wasm = 294,429 B`) to nest single-module `.trn.md` lookup inside the empty-directory branch, and added positive & negative Z3 regression tests in `crates/terrane/tests/smt_e2e.rs`.
 
-[Unreleased]: https://github.com/bradwestness/terrane/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/bradwestness/terrane/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/bradwestness/terrane/compare/v0.7.0...v0.8.0
 [0.1.0]: https://github.com/bradwestness/terrane/releases/tag/v0.1.0

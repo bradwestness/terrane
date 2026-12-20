@@ -2,7 +2,7 @@
 
 ## Z3 SMT Verification (`smt_vcgen` + `terrane-verify`)
 
-Terrane's self-hosted `plates/compiler/.trn/smt_vcgen/` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane-verify` solves each obligation independently via `z3 -in -smt2` (caching proved `unsat` verdicts by BLAKE3 hash in `.terrane/cache/proofs/`):
+Terrane's self-hosted `plates/compiler/.trn/smt_vcgen/` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane-verify` solves obligations via batched `(reset)` sessions in `z3 -in -smt2` (parallelized across CPU cores via `-j`/`--jobs`, caching proved `unsat` verdicts by BLAKE3 hash in `.terrane/cache/proofs/`, and supporting `--z3 wasm` / `--z3 <solver.wasm>` fallback via Terrane's built-in WASI runtime):
 
 - **Postconditions (`ens`):** Verified at every `(ret ...)` path under the function's preconditions and branch guards.
 - **Call-site preconditions (`req`):** Verified before every `(call callee ...)`, after which the callee's `ens` clauses are assumed for the return value.
@@ -36,7 +36,14 @@ Terrane compiles verified `.trn` modules directly to standalone native executabl
 - **macOS ARM64 (`native/arm64_macho`):** Mach-O 64-bit executables with inline SHA-256 `LC_CODE_SIGNATURE` ad-hoc signing (zero `codesign` required) and Darwin `svc #0x80` syscalls.
 - **Windows x86-64 (`native/x86_64_pe`):** PE32+ console executables importing `kernel32.dll` and `ws2_32.dll` via deterministic `.idata` IAT (zero MSVC / `link.exe` / CRT).
 
-Per-module `.trno` objects (`.terrane/cache/trno/`) and compiled target artifacts (`.terrane/cache/artifacts/`) are cached by BLAKE3 hash so edits recompile only the affected subgraph.
+Per-module `.trno` objects (`.terrane/cache/trno/`) and compiled target artifacts (`.terrane/cache/artifacts/`) are cached by BLAKE3 hash (isolated per target) so edits recompile only the affected subgraph. Cross-compilation for any of the four formats works from any host OS via `--target <linux-x86_64|linux-arm64|macos-arm64|windows-x86_64>`.
+
+## Pure-Terrane Wasm Runtime & Streaming Near-Native Wasm AOT (`plates/runtime/`)
+
+Terrane executes arbitrary Core WebAssembly 1.0, WASI Preview 1 (including 29 syscalls and `--fs-root` / `--fs-read-only` path-confined sandboxes), and WebAssembly Component binaries with zero external runtime dependencies:
+
+- **Deterministic Interpreter (`plates/runtime/wasm`):** Fuel-metered, memory-bounded stack-machine interpreter with bit-exact IEEE-754 `f32`/`f64`, full WASI Preview 1, and shared-nothing multi-Component execution (`terrane run app.wasm`).
+- **Streaming Near-Native Wasm-to-Native AOT (`plates/runtime/wasm_aot`):** Direct bytecode-to-machine-code streaming compilers (`x64_stream` for Linux/Windows x86-64; `a64_stream` for Linux/macOS ARM64) featuring pinned linear-memory registers, inline overflow-free bounds-checked loads/stores, a compile-time Virtual Operand Stack (`VStack`) with direct hardware FP accumulator tracking (`VK_FACC`/`AVS_FACC`), register-pinned hot locals, and baseline hardware SSE2 / ARM64 scalar FP across all 70 IEEE-754 `f32`/`f64` + `0xfc 0..7` saturating truncation opcodes (`245x`–`657x` faster than the interpreter; build standalone native binaries with `terrane build app.wasm --native -o app` or run cached with `terrane run app.wasm --aot`).
 
 ## WebAssembly Component Model & Shared-Nothing Composition
 

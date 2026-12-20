@@ -8,8 +8,7 @@
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]
-- [[Verification & Native AOT|Verification-and-Wasm]]
-- [[Language IR & Graph|Language-IR]]
+- [[Verification, Wasm & Native AOT|Verification-and-Wasm]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
 ---

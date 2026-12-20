@@ -193,12 +193,12 @@
                 <td>WebAssembly 1.0/2.0 (<code>.wasm</code> / Component), Native AOT (ELF64, Mach-O, PE64)</td>
               </tr>
               <tr>
-                <th scope="row">Compiler</th>
-                <td>100% Self-hosted (12 passes in <code>475 KB</code> <code>.wasm</code> + 4 native backends)</td>
+                <th scope="row">Compiler &amp; Runtime</th>
+                <td>100% Self-hosted (12 passes in <code>475 KB</code> <code>.wasm</code> + 4 native backends + streaming Wasm AOT)</td>
               </tr>
               <tr>
                 <th scope="row">Verified corpus</th>
-                <td>82 Terranes · 28 Plates · 23 native test suites</td>
+                <td>154 Terranes · 51 Plates · 23 native test suites</td>
               </tr>
               <tr>
                 <th scope="row">License</th>
@@ -329,34 +329,35 @@
         <figure class="exhibit">
           <figcaption class="exhibit-caption">
             <span class="exhibit-label">Exhibit 1</span>
-            <span>A complete human-authored VerifiedMark specification (<code>examples/greeter/main.trn.v.md</code>). Low-level resource limits are optional (inherited from Plate profiles like <code>Profile: embedded</code>), and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
+            <span>A human-authored VerifiedMark specification excerpt (<code>examples/greeter/main.trn.v.md</code>). Capability ceilings live in <code>_plate.trn.v.md</code>, and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
           </figcaption>
           <pre class="code-plate"><code># greeter/main
 
-Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the console.
-
-## Permissions
-- Only: `console`
+Standalone CLI greeter supporting TTY-aware interactive prompts &amp; ANSI styling
+via `std/io/term`, flags (`--help`, `--version`, `--loud`/`-l`), options
+(`--greeting`/`-g`, `--count`/`-n`), `--` end-of-options, and unknown-flag validation.
 
 ## Dependencies
 - `std` (allow: `alloc, io`)
 
 ## Behavior
 
-### `main(args: text) -&gt; int`
+### `main(args: string) -&gt; int`
 
-Prints `"Hello, &lt;name&gt;!\n"` using the supplied argument (or `"Terrane"` when empty)
-and returns exit code `0`.
+Parses CLI arguments `args`, prompts interactively on a live TTY when no `NAME`
+is supplied (defaulting to `"Terrane"` when piped), prints the formatted greeting,
+and returns `0` on success or `2` on invalid flags.
 
-- Returns `result == 0`
+- Returns `result == 0 or result == 2`
 
 | args | returns | stdout |
 | --- | --- | --- |
 | "" | 0 | "Hello, Terrane!\n" |
 | "Alice" | 0 | "Hello, Alice!\n" |
-| "World" | 0 | "Hello, World!\n" |</code></pre>
+| b"-g\x00Hi\x00--loud\x00Alice" | 0 | "HI, ALICE!\n" |
+| "--bogus" | 2 | "" |</code></pre>
           <p class="exhibit-note">
-            Running <code>terrane verify examples/greeter</code> proves in Z3 that <code>main</code> always returns <code>0</code>, confines permissions strictly to console output (no filesystem, no network), checks every example, and emits a 231-byte <code>.wasm</code> or standalone native executable runnable via <code>terrane run examples/greeter -- Alice</code>.
+            Running <code>terrane verify examples/greeter</code> proves the contract in Z3, confines permissions strictly to <code>alloc, io</code> (no filesystem, no network), and verifies every CLI example; <code>terrane build examples/greeter --native -o greeter</code> compiles it into a standalone interactive native executable.
           </p>
         </figure>
       </section>
@@ -805,7 +806,7 @@ and returns exit code `0`.
         <h2 class="sec-heading"><span class="sec-num">§ 6</span> WebAssembly Design, Plates &amp; Bare-Metal Interop</h2>
         <div class="prose">
           <p>
-            Terrane targets both <strong>WebAssembly</strong> (<code>.wasm</code> / Component Model)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> and direct bare-metal <strong>native AOT machine code</strong> (<code>terrane build --native</code>) across Linux (x86-64 / ARM64 ELF64), macOS (ARM64 Mach-O with inline ad-hoc signing), and Windows (x86-64 PE64)—with <strong>no garbage collector</strong>, no C compiler, no external linker, and no hidden runtime scheduler. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls.
+            Terrane targets both <strong>WebAssembly</strong> (<code>.wasm</code> / Component Model)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> and direct bare-metal <strong>native AOT machine code</strong> (<code>terrane build --native</code> / <code>--target</code> cross-compilation) across Linux (x86-64 / ARM64 ELF64), macOS (ARM64 Mach-O with inline ad-hoc signing), and Windows (x86-64 PE64)—with <strong>no garbage collector</strong>, no C compiler, no external linker, and no hidden runtime scheduler. Terrane also ships its own pure-Terrane WebAssembly 1.0 / WASI Preview 1 / Component runtime (<code>plates/runtime/wasm</code>) and a <strong>Streaming Near-Native Wasm-to-Native AOT Compiler</strong> (<code>plates/runtime/wasm_aot</code>) with pinned linear memory, inline bounds-checked loads/stores, a virtual operand stack with direct FP accumulator tracking, and baseline hardware SSE2 / ARM64 scalar floating-point so imported polyglot <code>.wasm</code> binaries execute at near-native speed. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls.
           </p>
           <p>
             <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.v.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from C, C++, Zig, Go, MoonBit, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
@@ -869,13 +870,13 @@ and returns exit code `0`.
 
               <!-- Center Terrane: Stratified std Meta-Plate -->
               <rect class="geo-box" x="290" y="54" width="246" height="162" rx="2" />
-              <text class="geo-label-caps" x="413" y="72" text-anchor="middle">Stratified std Plate (40 Terranes)</text>
+              <text class="geo-label-caps" x="413" y="72" text-anchor="middle">Stratified std Plate (44 Terranes)</text>
 
               <rect class="geo-stratum-sage" x="302" y="80" width="222" height="28" rx="2" />
               <text class="geo-label-mono" x="413" y="98" text-anchor="middle">std/core (pure · 0 B arena)</text>
 
               <rect class="geo-stratum-ir" x="302" y="112" width="222" height="28" rx="2" />
-              <text class="geo-label-mono" x="413" y="130" text-anchor="middle">std/alloc · std/json · std/html</text>
+              <text class="geo-label-mono" x="413" y="130" text-anchor="middle">std/alloc · std/cli · std/json · std/html</text>
 
               <rect class="geo-stratum-crust" x="302" y="144" width="222" height="28" rx="2" />
               <text class="geo-label-mono-muted" x="413" y="162" text-anchor="middle">std/http · std/fs · std/db · std/net</text>
@@ -1007,13 +1008,13 @@ terrane mcp</code></pre>
           <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.v.md</code> specifications via <code>doc_emit.wasm</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">VerifiedMark Specification Guide (<code>.trn.v.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
           <li><a href="https://verifiedmark.westness.cc/">VerifiedMark Core (<code>verifiedmark-core/0.3</code>)</a> &amp; <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md">WebAssembly Profile (<code>verifiedmark-wasm/0.3</code>)</a> — Open, tool-agnostic standard for mechanically verifiable Markdown specifications shared across ecosystems.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Language-Reference">Terrane Language Reference (<code>.trn</code>)</a> — Complete syntax, type system, ownership modes, expressions, <code>arena_scope</code>, host operations, native targets, and diagnostic codes.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Language-Reference">Terrane Language Reference (<code>.trn</code>)</a> — Complete SSA/ANF syntax, type system, ownership modes, <code>arena_scope</code>, host operations, BLAKE3 semantic graph, native targets, and diagnostic codes.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification">Terrane VerifiedMark Conformance &amp; Bindings</a> — Terrane's file layout, self-hosting capabilities, CLI/MCP pipeline, and direct native AOT backends.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 12-pass self-hosting.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Modules-and-Packages">Terranes &amp; Plates Architecture</a> — Standalone Plate layout, <code>_plate.trn.v.md</code> monotonic ceilings, BLAKE3 Merkle pinning, and WIT interop.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (40 Terranes across 13 sub-plates) and zero-rewrite deterministic simulation testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (44 Terranes across 14 sub-plates, including <code>std/cli</code> and <code>std/io/term</code>) and zero-rewrite deterministic simulation testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Verification-and-Wasm">Verification, Wasm &amp; Native AOT</a> — Z3 SMT proving, pure-Terrane Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT (SSE2/ARM64 FP), and 4-platform cross-compilation.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (<code>terrane mcp</code>)</a> — JSON-RPC 2.0 stdio protocol for autonomous agent synthesis and proof iteration.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Language-IR">Language IR &amp; Semantic Graph</a> — Reference for the canonical SSA/ANF S-expression wire format (<code>.trn</code>).</li>
           <li><a href="https://github.com/bradwestness/terrane/releases">GitHub Releases</a> — Pre-built binaries (Linux, macOS, Windows), SHA-256 checksums, and the zero-import portable <code>terrane-verifiedmark-linter-*.wasm</code> module.</li>
           <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Project Roadmap</a> &amp; <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a> — Forward-looking priorities and release history.</li>
         </ul>

@@ -33,8 +33,7 @@
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
 - [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`/`SimChan`, and DST.
-- [[Verification & Native AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), runtime export guards, WebAssembly Components, and direct native AOT backends.
-- [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF overview and BLAKE3 semantic graph store.
+- [[Verification, Wasm & Native AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), pure-Terrane Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT (hardware SSE2/ARM64 FP), and 4-platform native cross-compilation.
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.
 - [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.
