@@ -1,6 +1,6 @@
 # std/io
 
-Virtualized I/O host plate (`console` UTF-8 printing and formatted stdout).
+Virtualized I/O host plate (`console` UTF-8 console output, stderr, and interactive stdin prompts).
 
 ## Permissions
 - Only: `alloc, io`

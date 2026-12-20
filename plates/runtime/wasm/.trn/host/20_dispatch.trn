@@ -250,6 +250,32 @@
           (ret 1)))
       (ret (call dispatch_wasi_fs_ext wasm fn_off fn_len args mem hctx out_res))))
 
+  (fn h_read_stdin_line
+    (params (mut hctx HostCtx))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (if (eq (get hctx stdin_loaded) 0)
+        (then
+          (set_field hctx stdin_buf (host io.read_stdin))
+          (set_field hctx stdin_pos 0)
+          (set_field hctx stdin_loaded 1)))
+      (let sb (get hctx stdin_buf))
+      (let sn (len sb))
+      (let sp (get hctx stdin_pos))
+      (if (or (lt sp 0) (ge sp sn)) (then (ret (alloc_bytes 0))))
+      (let nl (call cur::index_of_byte sb sp sn 10))
+      (let raw_end (select (and (ge nl sp) (le nl sn)) nl sn))
+      (let next_pos (select (and (ge nl sp) (lt nl sn)) (add nl 1) sn))
+      (set_field hctx stdin_pos next_pos)
+      (let_mut end_pos raw_end)
+      (if (and (gt end_pos sp) (eq (load_u8 sb (sub end_pos 1)) 13))
+        (then (set end_pos (sub end_pos 1))))
+      (let out_len (sub end_pos sp))
+      (let out (alloc_bytes out_len))
+      (if (gt out_len 0) (then (copy_bytes out 0 sb sp out_len)))
+      (ret out)))
+
   (fn dispatch_terrane_env
     (params (ref wasm bytes) (val fn_off i64) (val fn_len i64) (ref args buf) (mut mem wm::WasmMem) (mut globals buf) (val n_globals i64) (mut hctx HostCtx) (mut out_res buf))
     (eff alloc io fs)
@@ -281,6 +307,13 @@
       (if (call cur::slices_eq wasm fn_off fn_len "io.read_stdin" 0 13)
         (then
           (let s (host io.read_stdin))
+          (let h (call alloc_terrane_bytes mem globals n_globals s ok))
+          (if (eq (load ok 0) 0) (then (ret 2)))
+          (store out_res 0 h)
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "io.read_line" 0 12)
+        (then
+          (let s (call h_read_stdin_line hctx))
           (let h (call alloc_terrane_bytes mem globals n_globals s ok))
           (if (eq (load ok 0) 0) (then (ret 2)))
           (store out_res 0 h)
