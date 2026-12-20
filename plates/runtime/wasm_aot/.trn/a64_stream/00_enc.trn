@@ -1,4 +1,4 @@
-; Streaming Wasm-to-AArch64 compiler: parametric AArch64 ISA encoders & GrowCode emitters.
+; Streaming Wasm-to-AArch64 compiler: parametric AArch64 ISA encoders, pinned memory/local cache & inline load/store emitters.
 (module runtime/wasm_aot/a64_stream
   (use native/common/grow_code as gc)
 
@@ -83,22 +83,54 @@
       (let w1 (bor (shl (band rm 31) 16) (shl (band cond 15) 12)))
       (ret (bor w0 (bor w1 (bor (shl (band rn 31) 5) (band rd 31)))))))
 
+  (fn a64_enc_ldst_reg
+    (params (val size i64) (val opc i64) (val rm i64) (val rn i64) (val rt i64))
+    (eff)
+    (ret i64)
+    (body
+      (let w0 (bor (shl (band size 3) 30) (bor 0x38206800 (shl (band opc 3) 22))))
+      (let w1 (bor (shl (band rm 31) 16) (bor (shl (band rn 31) 5) (band rt 31))))
+      (ret (bor w0 w1))))
+
+  (fn a64_enc_bcond
+    (params (val imm_insns i64) (val cond i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (bor 0x54000000 (bor (shl (band imm_insns 0x7ffff) 5) (band cond 15))))))
+
+  (fn a64_enc_addsub_imm
+    (params (val sf i64) (val op i64) (val s i64) (val imm12 i64) (val rn i64) (val rd i64))
+    (eff)
+    (ret i64)
+    (body
+      (let w0 (bor (shl (band sf 1) 31) (bor (shl (band op 1) 30) (bor (shl (band s 1) 29) 0x11000000))))
+      (let w1 (bor (shl (band imm12 0xfff) 10) (bor (shl (band rn 31) 5) (band rd 31))))
+      (ret (bor w0 w1))))
+
+  (fn a_mem_width
+    (params (val op i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (eq op 44) (eq op 45) (eq op 48) (eq op 49) (eq op 58) (eq op 60)) (then (ret 1)))
+      (if (or (eq op 46) (eq op 47) (eq op 50) (eq op 51) (eq op 59) (eq op 61)) (then (ret 2)))
+      (if (or (eq op 41) (eq op 43) (eq op 55) (eq op 57)) (then (ret 8)))
+      (ret 4)))
+
   (fn a_insn
     (params (mut g gc::GrowCode) (val w i64))
     (eff alloc)
     (ret unit)
     (body (do (call gc::gc_u32_le g w)) (ret unit)))
 
-  (fn a_vs_adj
-    (params (mut vs buf) (val delta i64))
-    (eff)
-    (req (and (ge (len vs) 1) (ge delta -32) (le delta 32)))
+  (fn a_mov_reg
+    (params (mut g gc::GrowCode) (val rd i64) (val rm i64))
+    (eff alloc)
     (ret unit)
     (body
-      (let cur (load vs 0))
-      (let clamped (select (lt cur 0) 0 (select (gt cur 65536) 65536 cur)))
-      (let nv (add clamped delta))
-      (store vs 0 (select (lt nv 0) 0 nv))
+      (if (eq rd rm) (then (ret unit)))
+      (do (call a_insn g (call a64_enc_dp2 1 A64_OP_ORR rm 31 rd)))
       (ret unit)))
 
   (fn a_mov_i64
@@ -117,11 +149,11 @@
       (if (ne h3 0) (then (do (call a_insn g (bor (bor 0xf2e00000 (shl h3 5)) rd)))))
       (ret unit)))
 
-  (fn a_push_x0
-    (params (mut g gc::GrowCode))
+  (fn a_push_reg
+    (params (mut g gc::GrowCode) (val reg i64))
     (eff alloc)
     (ret unit)
-    (body (do (call a_insn g 0xf81f0fe0)) (ret unit)))
+    (body (do (call a_insn g (bor 0xf81f0fe0 (band reg 31)))) (ret unit)))
 
   (fn a_pop_reg
     (params (mut g gc::GrowCode) (val reg i64))
@@ -155,57 +187,78 @@
           (do (call a_insn g 0xcb2963ff))))
       (ret unit)))
 
-  ; Load/store local slot `slot` (slot 0 = rt at [x29-8], Wasm local k = slot k+1 at [x29-8*(k+2)])
-  (fn a_load_slot
-    (params (mut g gc::GrowCode) (val rd i64) (val slot i64))
+  ; Load Wasm local `lidx` into register `rd`: l0..l3 live in callee-saved x22..x25, l4+ at [x29-8*(lidx+4)]
+  (fn a_load_local
+    (params (mut g gc::GrowCode) (val rd i64) (val lidx i64))
     (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
+    (req (and (ge lidx 0) (le lidx 4095)))
     (ret unit)
     (body
-      (let disp (mul (add slot 1) 8))
+      (if (lt lidx 4)
+        (then (do (call a_mov_reg g rd (add 22 lidx))) (ret unit)))
+      (let disp (mul (add lidx 4) 8))
       (if (le disp 255)
         (then (do (call a_insn g (call a64_enc_ldur_unscaled 1 (neg disp) 29 rd))))
         (else
-          (do (call a_mov_i64 g 9 disp))
-          (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUB 9 29 9)))
-          (do (call a_insn g (call a64_enc_ldst_uoff 1 0 9 rd)))))
+          (do (call a_mov_i64 g 10 disp))
+          (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUB 10 29 10)))
+          (do (call a_insn g (call a64_enc_ldst_uoff 1 0 10 rd)))))
       (ret unit)))
 
-  (fn a_store_slot
-    (params (mut g gc::GrowCode) (val rt i64) (val slot i64))
+  ; Store register `rt` into Wasm local `lidx` (l0..l3 -> x22..x25, l4+ -> [x29-8*(lidx+4)])
+  (fn a_store_local
+    (params (mut g gc::GrowCode) (val rt i64) (val lidx i64))
     (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
+    (req (and (ge lidx 0) (le lidx 4095)))
     (ret unit)
     (body
-      (let disp (mul (add slot 1) 8))
+      (if (lt lidx 4)
+        (then (do (call a_mov_reg g (add 22 lidx) rt)) (ret unit)))
+      (let disp (mul (add lidx 4) 8))
       (if (le disp 255)
         (then (do (call a_insn g (call a64_enc_ldur_unscaled 0 (neg disp) 29 rt))))
         (else
-          (do (call a_mov_i64 g 9 disp))
-          (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUB 9 29 9)))
-          (do (call a_insn g (call a64_enc_ldst_uoff 0 0 9 rt)))))
+          (do (call a_mov_i64 g 10 disp))
+          (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUB 10 29 10)))
+          (do (call a_insn g (call a64_enc_ldst_uoff 0 0 10 rt)))))
       (ret unit)))
 
+  ; Refresh cached (x20=mem_base, x21=mem_len) from pinned x19=rt (uses x9, preserves x0!)
+  (fn a_reload_mem_cache
+    (params (mut g gc::GrowCode))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call a_insn g (call a64_enc_ldst_uoff 1 0 19 9)))
+      (do (call a_insn g (call a64_enc_ldst_uoff 1 0 9 21)))
+      (do (call a_insn g (call a64_enc_ldst_uoff 1 1 9 20)))
+      (ret unit)))
+
+  ; Restore callee-saved x19..x25 (leaving arena x26..x28 untouched!), tear down frame, ret (7 insns)
   (fn a_epilogue
     (params (mut g gc::GrowCode))
     (eff alloc)
     (ret unit)
     (body
+      ; ldp x19, x20, [x29, #-16]; ldp x21, x22, [x29, #-32]; ldp x23, x24, [x29, #-48]; ldur x25, [x29, #-56]
+      (do (call a_insn g 0xa97f53b3))
+      (do (call a_insn g 0xa97e5bb5))
+      (do (call a_insn g 0xa97d63b7))
+      (do (call a_insn g (call a64_enc_ldur_unscaled 1 -56 29 25)))
       ; mov sp, x29; ldp x29, x30, [sp], #16; ret
       (do (call a_insn g 0x910003bf))
       (do (call a_insn g 0xa8c17bfd))
       (do (call a_insn g 0xd65f03c0))
       (ret unit)))
 
-  ; Set rt->trap = code; return 0
+  ; Set rt->trap = code via pinned x19; return 0
   (fn a_emit_trap
     (params (mut g gc::GrowCode) (val code i64))
     (eff alloc)
     (ret unit)
     (body
-      (do (call a_load_slot g 9 0))
       (do (call a_mov_i64 g 10 code))
-      (do (call a_insn g (call a64_enc_ldst_uoff 0 12 9 10)))
+      (do (call a_insn g (call a64_enc_ldst_uoff 0 12 19 10)))
       (do (call a_insn g 0xd2800000))
       (do (call a_epilogue g))
       (ret unit)))
@@ -216,9 +269,9 @@
     (eff alloc)
     (ret unit)
     (body
-      (do (call a_insn g (call a64_enc_ldur_unscaled 1 -8 29 9)))
-      (do (call a_insn g (call a64_enc_ldst_uoff 1 12 9 9)))
-      (do (call a_insn g (call a64_enc_cbz 1 0 5 9)))
+      (do (call a_insn g (call a64_enc_ldst_uoff 1 12 19 9)))
+      ; cbz x9, +9 (skips 1 insn mov x0,#0 + 7 insns a_epilogue = 8 insns)
+      (do (call a_insn g (call a64_enc_cbz 1 0 9 9)))
       (do (call a_insn g 0xd2800000))
       (do (call a_epilogue g))
       (ret unit)))
@@ -252,5 +305,52 @@
     (body
       (let cur (get g clen))
       (do (call gc::gc_patch_a64_branch g insn_off cur false))
+      (ret unit)))
+
+  (fn a_patch_bcond_here
+    (params (mut g gc::GrowCode) (val insn_off i64) (val cond i64))
+    (eff)
+    (ret unit)
+    (body
+      (let cur (get g clen))
+      (if (or (lt insn_off 0) (lt cur insn_off) (gt cur gc::GC_MAX_CODE)) (then (ret unit)))
+      (let rel (div (sub cur insn_off) 4))
+      (do (call gc::gc_patch_u32_le g insn_off (call a64_enc_bcond rel cond)))
+      (ret unit)))
+
+  ; Emit inline bounds-checked load from [x20, x1] into x0/w0 for op 40..53
+  (fn a_emit_inline_load
+    (params (mut g gc::GrowCode) (val op i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let w (call a_mem_width op))
+      ; add x9, x1, #w; cmp x9, x21; b.ls ok; trap 2; ok:
+      (do (call a_insn g (call a64_enc_addsub_imm 1 0 0 w 1 9)))
+      (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUBS 21 9 31)))
+      (let boff (get g clen))
+      (do (call a_insn g (call a64_enc_bcond 0 9)))
+      (do (call a_emit_trap g 2))
+      (do (call a_patch_bcond_here g boff 9))
+      (let sz (select (eq w 1) 0 (select (eq w 2) 1 (select (eq w 8) 3 2))))
+      (let opc (select (or (eq op 44) (eq op 46)) 3 (select (or (eq op 48) (eq op 50) (eq op 52)) 2 1)))
+      (do (call a_insn g (call a64_enc_ldst_reg sz opc 1 20 0)))
+      (ret unit)))
+
+  ; Emit inline bounds-checked store of x2/w2 to [x20, x1] for op 54..62
+  (fn a_emit_inline_store
+    (params (mut g gc::GrowCode) (val op i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let w (call a_mem_width op))
+      (do (call a_insn g (call a64_enc_addsub_imm 1 0 0 w 1 9)))
+      (do (call a_insn g (call a64_enc_dp2 1 A64_OP_SUBS 21 9 31)))
+      (let boff (get g clen))
+      (do (call a_insn g (call a64_enc_bcond 0 9)))
+      (do (call a_emit_trap g 2))
+      (do (call a_patch_bcond_here g boff 9))
+      (let sz (select (eq w 1) 0 (select (eq w 2) 1 (select (eq w 8) 3 2))))
+      (do (call a_insn g (call a64_enc_ldst_reg sz 0 1 20 2)))
       (ret unit)))
 )

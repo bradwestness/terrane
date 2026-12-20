@@ -2,9 +2,11 @@
 
 Direct streaming WebAssembly-to-x86-64 machine-code compiler targeting both Linux ELF64 and
 Windows PE64 via `native/common/grow_code`. Compiles every defined Wasm function directly from
-bytecode into growable native x86-64 machine code with direct `jmp`/`jcc`/`br_table` structured
-control flow, stack-frame locals, native operand stack, parametric x86-64 REX/ModRM encoders,
-and zero heap allocations per call.
+bytecode into growable native x86-64 machine code with pinned linear-memory registers
+(`rbx = rt`, `r12 = mem_base`, `r13 = mem_len`), inline bounds-checked native loads/stores,
+compile-time virtual operand stack (`VStack`), register-pinned hot locals (`r8..r11` in leaf
+functions), direct `jmp`/`jcc`/`br_table` structured control flow, parametric x86-64
+REX/ModRM/SIB encoders, and zero heap allocations per call.
 
 ## Permissions
 - Only: `alloc`
@@ -45,6 +47,33 @@ Encodes an x86-64 `ModR/M` byte (`((md & 3) << 6) | ((reg & 7) << 3) | (rm & 7)`
 | 3 | 4 | 5 | 0xe5 |
 | 2 | 0 | 5 | 0x85 |
 | 2 | 7 | 5 | 0xbd |
+
+### `x64_enc_sib(scale: int, index: int, base: int) -> int`
+
+Encodes an x86-64 `SIB` byte (`((scale & 3) << 6) | ((index & 7) << 3) | (base & 7)`).
+
+| scale | index | base | returns |
+| --- | --- | --- | --- |
+| 0 | 6 | 4 | 0x34 |
+| 0 | 4 | 4 | 0x24 |
+| 3 | 1 | 4 | 0xcc |
+
+### `x64_mem_width(op: int) -> int`
+
+Returns the byte access width (`1`, `2`, `4`, or `8`) for a Wasm load/store opcode (`40..62`).
+
+| op | returns |
+| --- | --- |
+| 40 | 4 |
+| 41 | 8 |
+| 44 | 1 |
+| 46 | 2 |
+| 52 | 4 |
+| 54 | 4 |
+| 55 | 8 |
+| 58 | 1 |
+| 59 | 2 |
+| 62 | 4 |
 
 ### `compile_wasm_x64(ctx: native/common/state::EmitState, harness_src: bytes, wasm: bytes) -> bytes`
 

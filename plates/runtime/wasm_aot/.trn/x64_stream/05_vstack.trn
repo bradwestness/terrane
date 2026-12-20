@@ -1,0 +1,308 @@
+; Streaming Wasm-to-x86-64 compiler: contiguous-prefix Virtual Operand Stack (VStack) & leaf-function local scanner.
+(module runtime/wasm_aot/x64_stream
+  (use native/common/grow_code as gc)
+  (use runtime/wasm/decode as wd)
+
+  ; VStack buffer layout (len >= 516):
+  ;   vst[0] = depth (logical stack height, 0..65536)
+  ;   vst[1] = n_phys (contiguous prefix on native CPU stack, 0 <= n_phys <= depth)
+  ;   vst[2] = reg_locs (1 => l0..l3 live in r8..r11; 0 => all locals on stack frame)
+  ;   vst[3] = acc_idx (-1 if no VK_ACC live, else n_phys <= acc_idx < depth in rax)
+  ;   entry i (n_phys <= i < depth, i < 252):
+  ;     vst[4 + i*2] = kind (1=VK_IMM, 2=VK_LOCAL, 3=VK_ACC)
+  ;     vst[5 + i*2] = val  (immediate i64 or local index)
+  (const XVS_LEN i64 516)
+  (const XVS_CAP i64 252)
+  (const XVS_IMM i64 1)
+  (const XVS_LOC i64 2)
+  (const XVS_ACC i64 3)
+
+  (fn x_vs_depth
+    (params (ref vst buf))
+    (eff)
+    (req (ge (len vst) XVS_LEN))
+    (ens (and (ge result 0) (le result 65536)))
+    (ret i64)
+    (body
+      (let d (load vst 0))
+      (ret (select (lt d 0) 0 (select (gt d 65536) 65536 d)))))
+
+  (fn x_vs_init
+    (params (mut vst buf) (val reg_locs i64))
+    (eff)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (store vst 0 0)
+      (store vst 1 0)
+      (store vst 2 reg_locs)
+      (store vst 3 -1)
+      (ret unit)))
+
+  (fn x_vs_reset
+    (params (mut vst buf) (val depth i64))
+    (eff)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (select (lt depth 0) 0 (select (gt depth 65536) 65536 depth)))
+      (store vst 0 d)
+      (store vst 1 d)
+      (store vst 3 -1)
+      (ret unit)))
+
+  ; Flush virtual entries [n_phys .. target-1] onto CPU stack using rcx as scratch (NEVER clobbers rax!)
+  (fn x_vs_spill_to
+    (params (mut g gc::GrowCode) (mut vst buf) (val target i64))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let depth (load vst 0))
+      (let nphys (load vst 1))
+      (let rl (load vst 2))
+      (let lim (select (gt target depth) depth target))
+      (if (or (lt nphys 0) (le lim nphys) (gt lim XVS_CAP)) (then (ret unit)))
+      (let_mut i nphys)
+      (while (inv (and (ge i nphys) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let base (add 4 (mul i 2)))
+        (let k (load vst base))
+        (let v (load vst (add base 1)))
+        (if (eq k XVS_ACC)
+          (then
+            (do (call gc::gc_u8 g 0x50))
+            (store vst 3 -1))
+          (elif (eq k XVS_IMM)
+            (do (call x_mov_hw_i64 g 1 v))
+            (do (call gc::gc_u8 g 0x51)))
+          (else
+            (if (and (ge v 0) (le v 4095))
+              (then (do (call x_load_local_hw g v 1 rl)))
+              (else (do (call x_e2 g 0x31 0xc9))))
+            (do (call gc::gc_u8 g 0x51))))
+        (set i (add i 1)))
+      (store vst 1 lim)
+      (ret unit)))
+
+  (fn x_vs_spill_all
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (do (call x_vs_spill_to g vst d))
+      (ret unit)))
+
+  (fn x_vs_spill_acc
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let ai (load vst 3))
+      (if (and (ge ai 0) (lt ai XVS_CAP))
+        (then (do (call x_vs_spill_to g vst (add ai 1)))))
+      (ret unit)))
+
+  ; Spill any live VK_ACC sitting strictly below the top `keep` entries (so writing rax won't clobber it)
+  (fn x_vs_spill_acc_below
+    (params (mut g gc::GrowCode) (mut vst buf) (val keep i64))
+    (eff alloc)
+    (req (and (ge (len vst) XVS_LEN) (ge keep 0) (le keep 16)))
+    (ret unit)
+    (body
+      (let d (call x_vs_depth vst))
+      (let ai (load vst 3))
+      (if (and (ge d keep) (ge ai 0) (lt ai (sub d keep)) (lt ai XVS_CAP))
+        (then (do (call x_vs_spill_to g vst (add ai 1)))))
+      (ret unit)))
+
+  ; Spill any VK_LOCAL(lidx) below index `limit` BEFORE overwriting local `lidx`
+  (fn x_vs_spill_local
+    (params (mut g gc::GrowCode) (mut vst buf) (val lidx i64) (val limit i64))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (let nphys (load vst 1))
+      (let lim (select (gt limit d) d limit))
+      (if (or (lt nphys 0) (le lim nphys) (gt lim XVS_CAP)) (then (ret unit)))
+      (let_mut last -1)
+      (let_mut i nphys)
+      (while (inv (and (ge i nphys) (le i lim) (ge last -1) (lt last XVS_CAP))) (decreases (sub lim i)) (lt i lim)
+        (let base (add 4 (mul i 2)))
+        (if (and (eq (load vst base) XVS_LOC) (eq (load vst (add base 1)) lidx))
+          (then (set last i)))
+        (set i (add i 1)))
+      (if (ge last 0) (then (do (call x_vs_spill_to g vst (add last 1)))))
+      (ret unit)))
+
+  (fn x_vs_push_imm
+    (params (mut g gc::GrowCode) (mut vst buf) (val v i64))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (if (or (lt d 0) (ge d 65536)) (then (ret unit)))
+      (if (ge d XVS_CAP)
+        (then
+          (do (call x_vs_spill_all g vst))
+          (do (call x_mov_hw_i64 g 1 v))
+          (do (call gc::gc_u8 g 0x51))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base XVS_IMM)
+      (store vst (add base 1) v)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  (fn x_vs_push_local
+    (params (mut g gc::GrowCode) (mut vst buf) (val lidx i64))
+    (eff alloc)
+    (req (and (ge (len vst) XVS_LEN) (ge lidx 0) (le lidx 4095)))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (let rl (load vst 2))
+      (if (or (lt d 0) (ge d 65536)) (then (ret unit)))
+      (if (ge d XVS_CAP)
+        (then
+          (do (call x_vs_spill_all g vst))
+          (do (call x_load_local_hw g lidx 1 rl))
+          (do (call gc::gc_u8 g 0x51))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base XVS_LOC)
+      (store vst (add base 1) lidx)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  ; Record newly computed `rax` on top of VStack (caller must ensure prior VK_ACC was consumed/spilled)
+  (fn x_vs_push_acc
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (load vst 0))
+      (if (or (lt d 0) (ge d 65536)) (then (ret unit)))
+      (if (ge d XVS_CAP)
+        (then
+          (do (call gc::gc_u8 g 0x50))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base XVS_ACC)
+      (store vst (add base 1) 0)
+      (store vst 3 d)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  ; Pop top entry directly into hardware register `dst` (0=rax,1=rcx,2=rdx,6=rsi,7=rdi,8..11=r8..r11)
+  (fn x_vs_pop_hw
+    (params (mut g gc::GrowCode) (mut vst buf) (val dst i64))
+    (eff alloc)
+    (req (and (ge (len vst) XVS_LEN) (ge dst 0) (le dst 11)))
+    (ret unit)
+    (body
+      (let d (call x_vs_depth vst))
+      (let nphys (load vst 1))
+      (let rl (load vst 2))
+      (if (le d 0)
+        (then (do (call x_pop_hw g dst)) (ret unit)))
+      (let top (sub d 1))
+      (store vst 0 top)
+      (if (or (lt nphys 0) (lt top nphys) (ge top XVS_CAP))
+        (then
+          (if (gt nphys top) (then (store vst 1 top)))
+          (do (call x_pop_hw g dst))
+          (ret unit)))
+      (let base (add 4 (mul top 2)))
+      (let k (load vst base))
+      (let v (load vst (add base 1)))
+      (if (eq k XVS_ACC)
+        (then
+          (store vst 3 -1)
+          (do (call x_mov_hw_from_rax g dst)))
+        (elif (eq k XVS_IMM)
+          (do (call x_mov_hw_i64 g dst v)))
+        (else
+          (if (and (ge v 0) (le v 4095))
+            (then (do (call x_load_local_hw g v dst rl)))
+            (else (do (call x_mov_hw_i64 g dst 0))))))
+      (ret unit)))
+
+  ; Peek if top entry is a virtual immediate (returns true and writes value to tmp[0] without popping)
+  (fn x_vs_top_is_imm
+    (params (ref vst buf) (mut tmp buf))
+    (eff)
+    (req (and (ge (len vst) XVS_LEN) (ge (len tmp) 1)))
+    (ret bool)
+    (body
+      (let d (load vst 0))
+      (let nphys (load vst 1))
+      (if (or (le d 0) (le d nphys) (gt d XVS_CAP)) (then (ret false)))
+      (let top (sub d 1))
+      (let base (add 4 (mul top 2)))
+      (if (ne (load vst base) XVS_IMM) (then (ret false)))
+      (store tmp 0 (load vst (add base 1)))
+      (ret true)))
+
+  (fn x_vs_drop
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) XVS_LEN))
+    (ret unit)
+    (body
+      (let d (call x_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (le d 0) (then (do (call x_add_rsp g 8)) (ret unit)))
+      (let top (sub d 1))
+      (store vst 0 top)
+      (if (lt top nphys)
+        (then
+          (store vst 1 top)
+          (do (call x_add_rsp g 8)))
+        (else
+          (if (eq (load vst 3) top) (then (store vst 3 -1)))))
+      (ret unit)))
+
+  ; Pre-scan function body [eo..be): return 1 if leaf/pure-register (safe to pin l0..l3 in r8..r11), else 0
+  (fn x_scan_reg_locs
+    (params (ref wasm bytes) (val eo i64) (val be i64) (mut tmp buf))
+    (eff)
+    (req (and (ge eo 0) (le eo be) (le be (len wasm)) (ge (len tmp) 3)))
+    (ret i64)
+    (body
+      (let_mut pc eo)
+      (let_mut step 0)
+      (while (inv (and (ge pc eo) (le pc be) (ge step 0) (le step 262144)))
+        (decreases (sub 262144 step))
+        (and (lt pc be) (lt step 262144))
+        (let op (load_u8 wasm pc))
+        ; Any helper/function call clobbers caller-saved r8..r11
+        (if (or (eq op 16) (eq op 17) (eq op 64) (eq op 252)
+                (and (ge op 91) (le op 105)) (and (ge op 121) (le op 123))
+                (and (ge op 139) (le op 166)) (and (ge op 168) (le op 171)) (and (ge op 174) (le op 191)))
+          (then (ret 0)))
+        (if (or (eq op 2) (eq op 3) (eq op 4))
+          (then
+            (if (not (call wd::read_sleb32 wasm (add pc 1) be tmp)) (then (ret 0)))
+            (let np2 (load tmp 1))
+            (if (or (le np2 pc) (gt np2 be)) (then (ret 0)))
+            (set pc np2))
+          (else
+            (let np (call wd::skip_imm wasm op (add pc 1) be tmp))
+            (if (or (le np pc) (gt np be)) (then (ret 0)))
+            (set pc np)))
+        (set step (add step 1)))
+      (ret (select (eq pc be) 1 0))))
+)
