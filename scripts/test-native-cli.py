@@ -3840,6 +3840,154 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_std_http_encoding_and_optin_brotli(self) -> None:
+        """End-to-end std/http/encoding negotiation + dead-code-stripped Brotli dict + bidirectional brotli CLI interop."""
+        with tempfile.TemporaryDirectory(prefix="trn_br_") as td:
+            ws = Path(td)
+            for sub in ("core", "alloc", "compress", "http", "json", "net", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+
+            # 1. Non-Brotli HTTP encoding binary: verify 122 KB Brotli static dictionary is completely absent (< 95 KB)!
+            neg_proj = ws / "plates" / "neg_probe"
+            (neg_proj / ".trn").mkdir(parents=True)
+            (neg_proj / "_plate.trn.v.md").write_text(
+                "# neg_probe\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (neg_proj / "main.trn.v.md").write_text(
+                "# neg_probe/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/http` (allow: `alloc`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (neg_proj / ".trn" / "main.trn").write_text(
+                "(module neg_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/http/encoding as enc)\n"
+                "  (fn main (params) (eff alloc io) (ret i64) (body\n"
+                "    (if (ne (call enc::negotiate_encoding \"gzip, deflate, br, zstd\" enc::ALLOW_ALL) enc::ENC_ZSTD) (then (ret 1)))\n"
+                "    (if (ne (call enc::negotiate_encoding \"gzip, deflate, br\" enc::ALLOW_ALL) enc::ENC_BROTLI) (then (ret 2)))\n"
+                "    (if (ne (call enc::negotiate_encoding \"gzip, deflate, br\" enc::ALLOW_STANDARD) enc::ENC_GZIP) (then (ret 3)))\n"
+                "    (if (ne (call enc::negotiate_encoding \"zstd;q=0, br;q=0.5, deflate;q=0.9\" enc::ALLOW_ALL) enc::ENC_DEFLATE) (then (ret 4)))\n"
+                "    (if (ne (call enc::negotiate_encoding \"*;q=0\" enc::ALLOW_ALL) enc::ENC_UNKNOWN) (then (ret 5)))\n"
+                "    (if (not (call cur::bytes_eq (call enc::vary_accept_encoding \"Origin\") \"Origin, Accept-Encoding\")) (then (ret 6)))\n"
+                "    (if (not (call enc::is_compressible_content_type \"application/problem+json\")) (then (ret 7)))\n"
+                "    (if (call enc::is_compressible_content_type \"image/png\") (then (ret 8)))\n"
+                "    (if (ne (call enc::compute_bomb_limit 100 1048576 100) 10000) (then (ret 9)))\n"
+                "    (do (host io.write_bytes \"ENC_NEG_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            neg_bin = ws / exe("neg_probe_bin")
+            run_cmd([self.terrane, "build", "neg_probe", "--native", "--no-cache", "-o", str(neg_bin)], cwd=ws)
+            neg_sz = neg_bin.stat().st_size
+            assert neg_sz < 40000, f"non-Brotli HTTP encoding binary unexpectedly large ({neg_sz} B); dict leaked?"
+            nres = run_cmd([str(neg_bin)], cwd=ws)
+            assert nres.stdout == b"ENC_NEG_OK", f"unexpected neg_probe output: {nres.stdout!r}"
+
+            # 2. Opt-in ext/brotli/codec bidirectional interop + bomb defense + 4-target cross-compile
+            br_proj = ws / "plates" / "br_probe"
+            (br_proj / ".trn").mkdir(parents=True)
+            (br_proj / "_plate.trn.v.md").write_text(
+                "# br_probe\n\n## Permissions\n- Only: `alloc, fs, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (br_proj / "main.trn.v.md").write_text(
+                "# br_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/brotli` (allow: `alloc`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (br_proj / ".trn" / "main.trn").write_text(
+                "(module br_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use ext/brotli/codec as br)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body\n"
+                "    (let src (host fs.read_bytes \"in.bin\"))\n"
+                "    (if (call cur::bytes_eq args \"enc\") (then\n"
+                "      (let r (call br::brotli_compress src))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"dec\") (then\n"
+                "      (let r (call br::brotli_decompress src 262144))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"bomb\") (then\n"
+                "      (let r (call br::brotli_decompress src 4096))\n"
+                "      (if (and (not (get r ok)) (eq (get r err) br::ERR_LIMIT)) (then (ret 0)) (else (ret 99)))))\n"
+                "    (ret 2))))\n",
+                encoding="utf-8",
+            )
+            br_bin = ws / exe("br_probe_bin")
+            run_cmd([self.terrane, "build", "br_probe", "--native", "--no-cache", "-o", str(br_bin)], cwd=ws)
+
+            st = 0xDEADBEEF01234567
+            rand_buf = bytearray()
+            for _ in range(8192):
+                st = (st * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+                rand_buf.append((st >> 33) & 0xFF)
+
+            html_payload = (
+                b'<!DOCTYPE html><html lang="en"><head><title>Terrane HTTP Brotli</title></head><body>'
+                b"<p>The time for verified information, government, development, application, and system software is now.</p>"
+                + b"".join(
+                    f'<div><span>item {i}: alpha beta gamma delta ({i % 7})</span></div>'.encode()
+                    for i in range(60)
+                )
+                + b"</body></html>"
+            )
+            payloads = [
+                ("empty", b""),
+                ("tiny", b"hello brotli!"),
+                ("rle", b"B" * 4096),
+                ("html_dict", html_payload),
+                ("incompressible_8k", bytes(rand_buf)),
+            ]
+            br_cli = shutil.which("brotli")
+            for label, raw in payloads:
+                (ws / "in.bin").write_bytes(raw)
+                run_cmd([str(br_bin), "enc"], cwd=ws)
+                t_br = (ws / "out.bin").read_bytes()
+                if label in ("rle", "html_dict"):
+                    assert len(t_br) < len(raw) * 0.45, f"expected strong Brotli compression on {label}: {len(t_br)} vs {len(raw)}"
+
+                (ws / "in.bin").write_bytes(t_br)
+                run_cmd([str(br_bin), "dec"], cwd=ws)
+                assert (ws / "out.bin").read_bytes() == raw, f"Terrane Brotli self-roundtrip mismatch on {label}"
+
+                if br_cli:
+                    cli_dec = subprocess.check_output([br_cli, "-d", "-c"], input=t_br)
+                    assert cli_dec == raw, f"Terrane->brotli CLI mismatch on {label}"
+                    for q in ("0", "1", "6", "11"):
+                        p_br = subprocess.check_output([br_cli, "-q", q, "-c"], input=raw)
+                        (ws / "in.bin").write_bytes(p_br)
+                        run_cmd([str(br_bin), "dec"], cwd=ws)
+                        assert (ws / "out.bin").read_bytes() == raw, f"brotli CLI -q {q} -> Terrane mismatch on {label}"
+
+            # 3. 32 KB RLE Brotli bomb (< 32 bytes compressed!) MUST fail closed at max_out=4096 via early MLEN check
+            (ws / "in.bin").write_bytes(b"A" * 32768)
+            run_cmd([str(br_bin), "enc"], cwd=ws)
+            bomb_br = (ws / "out.bin").read_bytes()
+            assert len(bomb_br) < 40, f"expected compact RLE brotli bomb, got {len(bomb_br)} bytes"
+            (ws / "in.bin").write_bytes(bomb_br)
+            run_cmd([str(br_bin), "bomb"], cwd=ws)
+
+            # 4. Cross-compile opt-in Brotli across all 4 native targets
+            for tgt, out_name in [
+                ("linux-x86_64", "bp_lin64"),
+                ("linux-arm64", "bp_arm64"),
+                ("macos-arm64", "bp_mac64"),
+                ("windows-x86_64", "bp_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "br_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3870,6 +4018,7 @@ class NativeCliSuite:
             self.test_native_os_threads_atomics_and_wal_bench,
             self.test_std_compress_deflate_zlib_gzip_interop,
             self.test_std_compress_zstd_interop,
+            self.test_std_http_encoding_and_optin_brotli,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

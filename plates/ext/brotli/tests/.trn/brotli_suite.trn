@@ -1,0 +1,59 @@
+; Native Terrane unit tests for ext/brotli/{dict,codec}.
+(module ext/brotli/tests/brotli_suite
+  (use std/core/cursor as cur)
+  (use std/compress/crc32 as chk)
+  (use ext/brotli/codec as br)
+
+  ; Real brotli -q 11 output exercising RFC 7932 static dictionary + transforms (291 B -> 136 B, CRC32=3732849377).
+  (const REF_BR11 bytes "\x1f\x22\x01\xe0\x8d\xd3\x1d\xb1\x99\x83\xea\x93\xba\x2d\xd5\x85\x26\x68\x10\xcb\x8b\x60\xe9\x87\x1f\x3c\xc8\x95\x2b\x36\x0f\x95\x94\x50\x10\xb7\x85\x1e\x7e\x38\x1c\x1e\x2f\x5d\xb0\x34\xc3\x8e\x45\x43\x33\x1b\x5a\x52\x6f\xf8\x9d\x88\x45\xc9\xc2\xd2\x56\x10\x16\x82\x10\xa2\x22\x3e\xd2\x08\x76\xc5\x62\xbf\x65\x54\x02\xea\x70\xc2\x69\x6f\x2a\x96\x89\x94\xcf\x06\x53\xa5\x5d\xc1\xb0\x09\x60\x6f\x87\x7c\x46\x36\x59\xa9\x6f\x64\x29\x36\x76\x31\x3b\xae\xc1\x19\xc4\x7e\x22\x98\x3e\x3a\x6a\x2b\xb9\xa5\x82\x84\x6d\xbe\x3a\xef\x44\xe6\x43\x3a\x14\x1c")
+
+  (fn make_repeated
+    (params (ref pat bytes) (val reps i64))
+    (eff alloc)
+    (req (and (ge reps 0) (le reps 64) (le (len pat) 128)))
+    (ret bytes)
+    (body
+      (let plen (len pat))
+      (let total (mul plen reps))
+      (let out (alloc_bytes total))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i reps))) (decreases (sub reps i)) (lt i reps)
+        (if (gt plen 0) (then (copy_bytes out (mul i plen) pat 0 plen)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn test_brotli_roundtrip_dict_q11_and_bomb_cap
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty roundtrip (1 byte 0x06)
+      (let ec (call br::brotli_compress ""))
+      (if (or (not (get ec ok)) (ne (len (get ec data)) 1)) (then (ret false)))
+      (let ed (call br::brotli_decompress (get ec data) 64))
+      (if (or (not (get ed ok)) (ne (len (get ed data)) 0)) (then (ret false)))
+
+      ; 2. Tiny uncompressed meta-block roundtrip
+      (let tc (call br::brotli_compress "hello brotli!"))
+      (if (not (get tc ok)) (then (ret false)))
+      (let td (call br::brotli_decompress (get tc data) 64))
+      (if (or (not (get td ok)) (not (call cur::bytes_eq (get td data) "hello brotli!"))) (then (ret false)))
+
+      ; 3. Repetitive payload compresses strongly via LZ77 + canonical prefix codes
+      (let rep (call make_repeated "Terrane RFC 7932 Brotli compression! " 16))
+      (let rc (call br::brotli_compress rep))
+      (if (or (not (get rc ok)) (ge (len (get rc data)) 150)) (then (ret false)))
+      (let rd (call br::brotli_decompress (get rc data) 1024))
+      (if (or (not (get rd ok)) (not (call cur::bytes_eq (get rd data) rep))) (then (ret false)))
+
+      ; 4. Real brotli -q 11 static-dictionary stream decoding
+      (let q11 (call br::brotli_decompress REF_BR11 1024))
+      (if (not (get q11 ok)) (then (ret false)))
+      (if (ne (len (get q11 data)) 291) (then (ret false)))
+      (if (ne (call chk::crc32 (get q11 data)) 3732849377) (then (ret false)))
+
+      ; 5. Early MLEN decompression-bomb rejection (max_out=100 < 592 -> ERR_LIMIT)
+      (let bomb (call br::brotli_decompress (get rc data) 100))
+      (if (or (get bomb ok) (ne (get bomb err) br::ERR_LIMIT)) (then (ret false)))
+      (ret true)))
+)
