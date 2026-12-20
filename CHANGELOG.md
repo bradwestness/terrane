@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Intra-Plate Sibling Module Resolution & `bootstrap` Arena Reclamation (`plates/cli/plate/linker`, `plates/cli/bootstrap/driver`, `plates/tools/common/os`):**
+  - Automatically resolve intra-plate sibling module calls (`<plate>/<sibling>::*`) in `cli/plate/linker::link_module` without requiring a self-referential `## Dependencies` entry (removing the self-dep workaround in `plates/tools/common/os.trn.v.md` and preventing narrow self-dep `allow:` masks from intersecting callers).
+  - Split `plates/cli/plate/.trn/linker` into two multi-file private parts (`00_catalog.trn`, `10_link.trn`), added `(arena_scope ...)` reclamation around `plates/cli` linking and codegen inside `cli/bootstrap/driver`, and replaced the hardcoded spec-count literal in `crates/terrane/tests/native_emit_e2e.rs` with dynamic Stage-0 vs bare-metal `lint plates` parity.
 - **Ergonomic First-Install & Atomic Self-Updates (`install.sh`, `install.ps1`, `plates/tools/{common,terrane,terrane_net}`, `plates/native/*`, `deploy/packaging/`):**
   - Added versioned toolchain resolution (`~/.terrane/toolchains/<ver>/bin/*` on Unix, `%LOCALAPPDATA%\terrane\toolchains\<ver>\bin\*` on Windows) behind the tiny `bin/terrane` shim and atomic `current`/`previous` version pointers (`tools/common/install`, `tools/common/os`, `tools/terrane/main`), keeping `terrane --version`, upgrades, and rollbacks immune to Windows `.exe` file locking.
   - Updated `smt.z3` runtime stubs in `native/x86_64_elf`, `native/arm64_elf`, and `native/arm64_macho` to probe `<self_dir>/z3` first before system paths (matching Windows `CreateProcessA` executable-directory precedence) so bundled `toolchains/<ver>/bin/z3` takes priority over `PATH`.

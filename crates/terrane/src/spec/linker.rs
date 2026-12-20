@@ -203,10 +203,12 @@ pub fn resolve_and_link_with_z3(
         resolved_plates: Vec::new(),
         inherited_invariants: Vec::new(),
     };
-    if spec.deps.is_empty() && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
+    let mod_src = format_module(module);
+    let needs_link = !spec.deps.is_empty()
+        || (spec.name.contains('/') && (mod_src.contains("::") || mod_src.contains("(use ")));
+    if !needs_link && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
         return Ok(empty_linked());
     }
-    let mod_src = format_module(module);
     let (fs_host_root, fs_host_mounts, root_count) = prepare_search_mounts(search_roots);
     let overlays = prepare_interface_overlays(
         spec,
@@ -216,7 +218,7 @@ pub fn resolve_and_link_with_z3(
         root_count,
         z3,
     )?;
-    if spec.deps.is_empty() {
+    if !needs_link {
         return Ok(empty_linked());
     }
     let mut w = TlvWriter::with_capacity(mod_src.len() + 256);
@@ -226,11 +228,11 @@ pub fn resolve_and_link_with_z3(
     for dep in &spec.deps {
         w.push_u32_str(&dep.plate);
         w.push_u32_str(dep.hash.as_deref().unwrap_or(""));
-        w.push_i64(
-            dep.allow
-                .as_ref()
-                .map_or(-1i64, |set| i64::from(effects_to_mask(set))),
-        );
+        let mask = dep
+            .allow
+            .as_ref()
+            .map_or(-1i64, |s| i64::from(effects_to_mask(s)));
+        w.push_i64(mask);
     }
     let cfg = RunConfig {
         fuel_limit: 25_000_000_000,
@@ -249,24 +251,22 @@ fn prepare_search_mounts(
     search_roots: &[PathBuf],
 ) -> (Option<PathBuf>, BTreeMap<String, PathBuf>, usize) {
     let mut unique = Vec::new();
-    for root in search_roots {
-        if let Ok(canon) = fs::canonicalize(root)
-            && !unique.contains(&canon)
-        {
-            unique.push(canon);
+    for c in search_roots.iter().filter_map(|r| fs::canonicalize(r).ok()) {
+        if !unique.contains(&c) {
+            unique.push(c);
         }
     }
     match unique.as_slice() {
         [] => (None, BTreeMap::new(), 0),
-        [single] => (Some(single.clone()), BTreeMap::new(), 0),
-        many => {
-            let mounts = many
-                .iter()
+        [s] => (Some(s.clone()), BTreeMap::new(), 0),
+        many => (
+            None,
+            many.iter()
                 .enumerate()
                 .map(|(i, d)| (format!("r{i}"), d.clone()))
-                .collect();
-            (None, mounts, many.len())
-        }
+                .collect(),
+            many.len(),
+        ),
     }
 }
 fn decode_link_response(

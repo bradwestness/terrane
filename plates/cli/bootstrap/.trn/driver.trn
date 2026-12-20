@@ -615,14 +615,66 @@
       (if (eq (len main_trn) 0)
         (then (ret (call err_wrap "failed to read plates/cli/.trn/main.trn"))))
 
-      (let link_res (call link_with_spec_deps main_trn main_md main_spec_raw))
-      (if (ne (load_u8 link_res 0) 0)
-        (then (ret link_res)))
-      (let linked_cli (call slice_bytes link_res 1 (sub (len link_res) 1)))
+      (let linked_buf (alloc_bytes 4194304))
+      (let err_buf (alloc_bytes 1024))
+      (let_mut link_ok true)
+      (let_mut linked_len 0)
+      (let_mut err_len 0)
+      (arena_scope
+        (let link_res (call link_with_spec_deps main_trn main_md main_spec_raw))
+        (if (ne (load_u8 link_res 0) 0)
+          (then
+            (set link_ok false)
+            (let el (sub (len link_res) 1))
+            (let cl (select (le el 1024) el 1024))
+            (if (gt cl 0) (then (copy_bytes err_buf 0 link_res 1 cl)))
+            (set err_len cl))
+          (else
+            (let ll (sub (len link_res) 1))
+            (if (le ll 4194304)
+              (then
+                (if (gt ll 0) (then (copy_bytes linked_buf 0 link_res 1 ll)))
+                (set linked_len ll))
+              (else
+                (set link_ok false)
+                (set err_len 0))))))
+      (if (not link_ok)
+        (then
+          (let sel (select (and (ge err_len 0) (le err_len 1024)) err_len 0))
+          (if (gt sel 0) (then (ret (call err_wrap (subslice_bytes err_buf 0 sel)))))
+          (ret (call err_wrap "linked plates/cli exceeds 4 MB scratch buffer"))))
+      (let safe_ll (select (and (ge linked_len 0) (le linked_len 4194304)) linked_len 0))
+      (let linked_cli (subslice_bytes linked_buf 0 safe_ll))
 
-      (let emit_res (call check_and_emit_pass s2_lex s2_parse s2_chk s2_emit linked_cli "stage-3" "stage-3" "plates/cli"))
-      (if (ne (load_u8 emit_res 0) 0) (then (ret emit_res)))
-      (let raw_cli (call slice_bytes emit_res 1 (sub (len emit_res) 1)))
+      (let raw_buf (alloc_bytes 2097152))
+      (let_mut emit_ok true)
+      (let_mut raw_len 0)
+      (set err_len 0)
+      (arena_scope
+        (let emit_res (call check_and_emit_pass s2_lex s2_parse s2_chk s2_emit linked_cli "stage-3" "stage-3" "plates/cli"))
+        (if (ne (load_u8 emit_res 0) 0)
+          (then
+            (set emit_ok false)
+            (let el (sub (len emit_res) 1))
+            (let cl (select (le el 1024) el 1024))
+            (if (gt cl 0) (then (copy_bytes err_buf 0 emit_res 1 cl)))
+            (set err_len cl))
+          (else
+            (let rl (sub (len emit_res) 1))
+            (if (le rl 2097152)
+              (then
+                (if (gt rl 0) (then (copy_bytes raw_buf 0 emit_res 1 rl)))
+                (set raw_len rl))
+              (else
+                (set emit_ok false)
+                (set err_len 0))))))
+      (if (not emit_ok)
+        (then
+          (let sel (select (and (ge err_len 0) (le err_len 1024)) err_len 0))
+          (if (gt sel 0) (then (ret (call err_wrap (subslice_bytes err_buf 0 sel)))))
+          (ret (call err_wrap "emitted plates/cli exceeds 2 MB scratch buffer"))))
+      (let safe_rl (select (and (ge raw_len 0) (le raw_len 2097152)) raw_len 0))
+      (let raw_cli (subslice_bytes raw_buf 0 safe_rl))
 
       (let filt_res (call filter_exports_with_spec s2_pl raw_cli main_md main_spec_raw))
       (if (ne (load_u8 filt_res 0) 0) (then (ret filt_res)))

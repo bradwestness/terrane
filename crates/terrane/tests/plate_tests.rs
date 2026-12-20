@@ -1467,3 +1467,92 @@ fn multifile_private_trn_directory_verifies_links_and_rejects_ambiguity() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn intra_plate_sibling_calls_verify_without_self_dep_while_blocking_undeclared_external_plates() {
+    let tmp = std::env::temp_dir().join(format!("terrane_sib_dep_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let plates_root = tmp.join("plates");
+    let demo_dir = plates_root.join("demo");
+    let other_dir = plates_root.join("other");
+    fs::create_dir_all(demo_dir.join(".trn")).expect("mkdir demo");
+    fs::create_dir_all(other_dir.join(".trn")).expect("mkdir other");
+
+    fs::write(
+        demo_dir.join("_plate.trn.v.md"),
+        "# demo\n## Permissions\n- Only: `pure`\n",
+    )
+    .expect("write demo plate");
+    fs::write(
+        demo_dir.join("helper.trn.v.md"),
+        "# demo/helper\n## Permissions\n- Only: `pure`\n## Behavior\n### `double(x: int) -> int`\n- Given `x >= 0 and x <= 1000`\n- Returns `result == x * 2`\n",
+    )
+    .expect("write helper spec");
+    fs::write(
+        demo_dir.join(".trn/helper.trn"),
+        "(module demo/helper (fn double (params (val x i64)) (eff) (ret i64) (body (ret (mul x 2)))))\n",
+    )
+    .expect("write helper trn");
+    // `demo/main.trn.v.md` declares ZERO `## Dependencies` (no self-dep `- demo`!).
+    fs::write(
+        demo_dir.join("main.trn.v.md"),
+        "# demo/main\n## Permissions\n- Only: `pure`\n## Behavior\n### `quad(x: int) -> int`\n- Given `x >= 0 and x <= 250`\n- Returns `result == x * 4`\n| x | returns |\n| --- | --- |\n| 7 | 28 |\n",
+    )
+    .expect("write main spec");
+    fs::write(
+        demo_dir.join(".trn/main.trn"),
+        "(module demo/main\n  (use demo/helper as h)\n  (fn quad (params (val x i64)) (eff) (ret i64) (body (ret (call h::double (call h::double x))))))\n",
+    )
+    .expect("write main trn");
+
+    // External plate `other` is NOT declared in `demo/bad.trn.v.md` -> MUST still fail!
+    fs::write(
+        other_dir.join("_plate.trn.v.md"),
+        "# other\n## Permissions\n- Only: `pure`\n",
+    )
+    .expect("write other plate");
+    fs::write(
+        other_dir.join("secret.trn.v.md"),
+        "# other/secret\n## Permissions\n- Only: `pure`\n## Behavior\n### `val() -> int`\n- Returns `result == 1`\n",
+    )
+    .expect("write other spec");
+    fs::write(
+        other_dir.join(".trn/secret.trn"),
+        "(module other/secret (fn val (params) (eff) (ret i64) (body (ret 1))))\n",
+    )
+    .expect("write other trn");
+
+    let cfg = VerifyConfig {
+        plate_search_roots: vec![plates_root.clone()],
+        ..VerifyConfig::default()
+    };
+    let ok_rep =
+        terrane::spec::verify_directory(&demo_dir, &demo_dir, &cfg).expect("verify demo dir");
+    assert!(
+        ok_rep.passed,
+        "intra-plate sibling call without self-dep must pass: {ok_rep:#?}"
+    );
+
+    let bad_spec = parse_spec(
+        "# demo/bad\n## Permissions\n- Only: `pure`\n## Behavior\n### `leak() -> int`\n- Returns `result == 1`\n",
+    )
+    .expect("parse bad spec");
+    let bad_mod = parse_module(
+        "(module demo/bad (fn leak (params) (eff) (ret i64) (body (ret (call other/secret::val)))))",
+    )
+    .expect("parse bad mod");
+    let bad_rep = verify_module_against_spec(&bad_spec, &bad_mod, &cfg);
+    assert!(
+        !bad_rep.passed,
+        "undeclared external plate must still be rejected"
+    );
+    assert!(
+        bad_rep.failures.iter().any(|f| f
+            .message
+            .contains("not provided by any declared dependency plate")),
+        "expected undeclared plate diagnostic, got: {:?}",
+        bad_rep.failures
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}

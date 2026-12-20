@@ -331,15 +331,9 @@ fn prepare_effective_module(
             &cfg.plate_search_roots,
         )?;
     }
-    if spec.deps.is_empty() && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
-        return Ok((module.clone(), None, Vec::new()));
-    }
     let linked = resolve_and_link_with_z3(spec, module, &cfg.plate_search_roots, &cfg.z3)?;
-    Ok((
-        linked.module,
-        Some(linked.local_functions),
-        linked.inherited_invariants,
-    ))
+    let local_fns = (!linked.imported_functions.is_empty()).then_some(linked.local_functions);
+    Ok((linked.module, local_fns, linked.inherited_invariants))
 }
 fn apply_driver_outcome(
     outcome: &CompileVerifyOutcome,
