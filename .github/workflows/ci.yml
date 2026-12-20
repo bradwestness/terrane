@@ -64,7 +64,7 @@ jobs:
       - name: Install Z3 solver
         run: sudo apt-get update && sudo apt-get install -y z3
 
-      - name: Zero-Rust hygiene & LOC gate (0 LOC Rust)
+      - name: Self-hosted hygiene gate
         run: ./scripts/check-file-sizes.sh
 
       - name: Cache per-Plate .trno objects and Z3 proofs
@@ -75,7 +75,7 @@ jobs:
           restore-keys: |
             terrane-cache-${{ runner.os }}-x64-
 
-      - name: Zero-Rust Linux x86-64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
+      - name: Linux x86-64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
         env:
           AFFECTED_PLATES: ${{ needs.plan.outputs.affected_plates }}
           CI_SCOPE: ${{ needs.plan.outputs.scope }}
@@ -99,18 +99,18 @@ jobs:
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-boot/bin/terrane verify --json
 
-      - name: Verify zero-Rust site build & Wasm playground assembly
+      - name: Verify site build & Wasm playground assembly
         run: |
           TERRANE_BIN=/tmp/terrane-boot/bin/terrane ./scripts/build-site.sh /tmp/site-dist-check
           rm -rf /tmp/site-dist-check
 
-  rust:
-    name: rust
+  ci:
+    name: ci
     runs-on: ubuntu-latest
     needs: [plan, native-linux-x86_64]
     if: always()
     steps:
-      - name: Verify required host CI gate (zero-Rust)
+      - name: Verify required host CI gate
         env:
           R_PLAN: ${{ needs.plan.result }}
           R_NATIVE: ${{ needs.native-linux-x86_64.result }}
@@ -143,7 +143,7 @@ jobs:
           restore-keys: |
             terrane-cache-${{ runner.os }}-arm64-
 
-      - name: Zero-Rust Linux ARM64 ELF64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
+      - name: Linux ARM64 ELF64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
         run: |
           set -euo pipefail
           ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
@@ -171,7 +171,7 @@ jobs:
           restore-keys: |
             terrane-cache-${{ runner.os }}-arm64-
 
-      - name: Zero-Rust macOS ARM64 Mach-O Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
+      - name: macOS ARM64 Mach-O Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
         run: |
           set -euo pipefail
           ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
@@ -205,7 +205,7 @@ jobs:
           restore-keys: |
             terrane-cache-${{ runner.os }}-x64-
 
-      - name: Zero-Rust Windows x86-64 PE64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
+      - name: Windows x86-64 PE64 Stage 0 (vN-1) -> Stage 1 == Stage 2 self-hosting gate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

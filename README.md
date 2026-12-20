@@ -37,11 +37,11 @@ and returns exit code `0`.
 | "World" | 0 | "Hello, World!\n" |
 ````
 
-An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
+An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify plates/greeter` proves the contract in Z3, checks every example, and emits a **231-byte** `.wasm` or standalone native executable runnable via `terrane run plates/greeter -- Alice`.
 
 ## Install
 
-Install the versioned zero-Rust native toolchain (`~/.terrane/toolchains/<ver>/bin/*` behind `~/.terrane/bin/terrane`, verified against `SHA256SUMS.txt`):
+Install the versioned self-hosted native toolchain (`~/.terrane/toolchains/<ver>/bin/*` behind `~/.terrane/bin/terrane`, verified against `SHA256SUMS.txt`):
 
 ```bash
 # Linux (x86-64 / ARM64) and macOS (ARM64 / x86-64)
@@ -61,16 +61,16 @@ Keep your installation up to date (or roll back atomically):
 ```bash
 terrane upgrade --check
 terrane upgrade
-terrane upgrade --version 0.6.0
+terrane upgrade --version 0.7.0
 terrane upgrade --rollback
 ```
 
 ## Quick Start
 
-Requires zero Rust / Cargo — only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_WITH_Z3=1`) for `prove`/`verify`.
+Requires only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_WITH_Z3=1`) for `prove`/`verify`.
 
 ```bash
-# Bootstrap all 5 zero-Rust native binaries from source (Stage 0 vN-1 -> Stage 1 == Stage 2)
+# Bootstrap all 5 self-hosted native binaries from source (Stage 0 vN-1 -> Stage 1 == Stage 2)
 ./scripts/bootstrap-stage0.sh
 export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 
@@ -103,27 +103,28 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 
 ## Architecture
 
-Terrane is **100% self-hosted (`0` LOC Rust)** across Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+Terrane is **100% self-hosted** across Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`):
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `475 KB` bit-exact fixed-point `.wasm` fallback seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped zero-Rust native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `plates/greeter/`, `plates/orders_api/`, `plates/htmx/`, `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
-| [`scripts/`](https://github.com/bradwestness/terrane/tree/main/scripts) | Pinned-release zero-Rust Stage-0 bootstrap (`bootstrap-stage0.sh` / `bootstrap-stage0.ps1` + `stage0-toolchain.lock`), standalone cross-platform CLI & MCP integration test suite (`test-native-cli.py`), Plate-DAG CI scope planner (`affected-plates.py`), and zero-Rust Wasm playground site builder (`build-site.sh`) |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `475 KB` bit-exact fixed-point `.wasm` fallback seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `plates/greeter/`, `plates/orders_api/`, `plates/htmx/`, `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`scripts/`](https://github.com/bradwestness/terrane/tree/main/scripts) | Pinned-release self-hosted Stage-0 bootstrap (`bootstrap-stage0.sh` / `bootstrap-stage0.ps1` + `stage0-toolchain.lock`), standalone cross-platform CLI & MCP integration test suite (`test-native-cli.py`), Plate-DAG CI scope planner (`affected-plates.py`), and Wasm playground site builder (`build-site.sh`) |
 
 ## Documentation
 
 | Resource | Covers |
 | :--- | :--- |
 | [terrane.westness.cc](https://terrane.westness.cc) | Encyclopedia overview & live in-browser WebAssembly + `z3.wasm` workbench |
-| [API Reference](https://terrane.westness.cc/api/) | Generated Rustdoc-style API documentation for all Plates and modules |
+| [API Reference](https://terrane.westness.cc/api/) | Generated static HTML API documentation for all Plates and modules |
+| [Terrane Language Reference (`.trn`)](https://github.com/bradwestness/terrane/wiki/Language-Reference) | Complete syntax, type system, ownership modes, expressions, `arena_scope`, host ops, native targets, and diagnostic codes |
 | [Human Spec Format (`.trn.v.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.v.md` ceilings |
 | [Terrane VerifiedMark Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Implementing [VerifiedMark Core (`verifiedmark-core/0.3`)](https://github.com/bradwestness/verifiedmark) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) |
 | [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `12/12` self-hosted compiler |
 | [Modules & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages) | Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking |
 | [Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async) | Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`, and deterministic simulation |
-| [Verification & Wasm AOT](https://github.com/bradwestness/terrane/wiki/Verification-and-Wasm) | Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), runtime export guards, and Wasmtime/Cranelift |
-| [Language IR](https://github.com/bradwestness/terrane/wiki/Language-IR) · [MCP Oracle](https://github.com/bradwestness/terrane/wiki/MCP-Oracle) | Agent-facing `.trn` SSA/ANF syntax, ownership modes, and `terrane mcp` tools |
-| [ROADMAP.md](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md) · [CHANGELOG.md](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md) | Post-Rust self-hosting trajectory and full change history |
+| [Verification & Native AOT](https://github.com/bradwestness/terrane/wiki/Verification-and-Wasm) | Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), runtime export guards, WebAssembly Components, and direct native AOT |
+| [Language IR](https://github.com/bradwestness/terrane/wiki/Language-IR) · [MCP Oracle](https://github.com/bradwestness/terrane/wiki/MCP-Oracle) | Agent-facing `.trn` SSA/ANF overview and `terrane mcp` tools |
+| [ROADMAP.md](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md) · [CHANGELOG.md](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md) | Forward-looking priorities and full change history |
 
 ## License
 

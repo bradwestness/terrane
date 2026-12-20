@@ -41,9 +41,9 @@
     "name": "Terrane",
     "url": "https://terrane.westness.cc/",
     "codeRepository": "https://github.com/bradwestness/terrane",
-    "programmingLanguage": ["Terrane", "Rust", "WebAssembly"],
+    "programmingLanguage": ["Terrane", "WebAssembly"],
     "license": "https://opensource.org/licenses/MIT",
-    "description": "Agent-first, SMT-verified systems programming language where humans author VerifiedMark specs and AI agents synthesize Z3-proved WebAssembly and Cranelift AOT modules.",
+    "description": "100% self-hosted, agent-first, SMT-verified systems programming language where humans author VerifiedMark specs and AI agents synthesize Z3-proved WebAssembly and bare-metal native AOT modules.",
     "author": {
       "@type": "Person",
       "name": "Brad Westness",
@@ -134,7 +134,7 @@
           An agent-first, SMT-verified systems programming language authored in <a href="https://verifiedmark.westness.cc/">VerifiedMark</a>.
         </p>
         <div class="article-meta">
-          <span>Self-hosted compiler (379 KB <code>.wasm</code>)</span>
+          <span>100% Self-Hosted (475 KB <code>.wasm</code> seeds)</span>
           <span aria-hidden="true">·</span>
           <span>20,000+ Z3 formal proofs</span>
           <span aria-hidden="true">·</span>
@@ -190,11 +190,11 @@
               </tr>
               <tr>
                 <th scope="row">Targets</th>
-                <td>WebAssembly 1.0/2.0 (<code>.wasm</code>), Cranelift AOT (<code>.cwasm</code>)</td>
+                <td>WebAssembly 1.0/2.0 (<code>.wasm</code> / Component), Native AOT (ELF64, Mach-O, PE64)</td>
               </tr>
               <tr>
                 <th scope="row">Compiler</th>
-                <td>Self-hosted (12 passes in <code>415 KB</code> <code>.wasm</code>)</td>
+                <td>100% Self-hosted (12 passes in <code>475 KB</code> <code>.wasm</code> + 4 native backends)</td>
               </tr>
               <tr>
                 <th scope="row">Verified corpus</th>
@@ -227,7 +227,7 @@
             <strong>Terrane</strong> is an experimental, agent-first systems programming language built around a strict division of labor between human authors and AI coding agents. Rather than asking engineers to inspect thousands of lines of agent-generated implementation code, Terrane elevates concise <strong><a href="https://verifiedmark.westness.cc/">VerifiedMark</a> specifications</strong> (<code>.trn.v.md</code>, implementing <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md"><code>verifiedmark-wasm/0.3</code></a>) to the sole human-authored source of truth.
           </p>
           <p>
-            Within a Terrane repository, human contributors declare <em>what</em> a module must satisfy: its permitted host capabilities, WebAssembly<sup class="cite"><a href="#ref-wasm">[4]</a></sup> binary and memory ceilings, function signatures, formal preconditions and postconditions, Mermaid state diagrams, and seeded test scenarios. Autonomous coding agents synthesize a canonical <strong>Intermediate Representation</strong> (<strong>IR</strong>, stored as <code>.trn</code>) in <strong>Static Single Assignment</strong> (<strong>SSA</strong>—each variable is assigned once)<sup class="cite"><a href="#ref-ssa">[2]</a></sup> and <strong>A-Normal Form</strong> (<strong>ANF</strong>—every intermediate subexpression is bound explicitly, eliminating operator-precedence ambiguity)<sup class="cite"><a href="#ref-anf">[3]</a></sup> inside hidden local <code>.trn/</code> directories marked <code>linguist-generated=true</code> in pull requests. Before emitting validated zero-GC WebAssembly or bare-metal <strong>Ahead-of-Time</strong> (<strong>AOT</strong>) machine code via Cranelift,<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> the compiler overlays the human specification onto the agent's IR and proves every obligation mechanically with the <strong>Z3</strong> <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) solver<sup class="cite"><a href="#ref-z3">[1]</a></sup> alongside <strong>Deterministic Simulation Testing</strong> (<strong>DST</strong>).<sup class="cite"><a href="#ref-dst">[8]</a></sup>
+            Within a Terrane repository, human contributors declare <em>what</em> a module must satisfy: its permitted host capabilities, WebAssembly<sup class="cite"><a href="#ref-wasm">[4]</a></sup> binary and memory ceilings, function signatures, formal preconditions and postconditions, Mermaid state diagrams, and seeded test scenarios. Autonomous coding agents synthesize a canonical <strong>Intermediate Representation</strong> (<strong>IR</strong>, stored as <code>.trn</code>) in <strong>Static Single Assignment</strong> (<strong>SSA</strong>—each variable is assigned once)<sup class="cite"><a href="#ref-ssa">[2]</a></sup> and <strong>A-Normal Form</strong> (<strong>ANF</strong>—every intermediate subexpression is bound explicitly, eliminating operator-precedence ambiguity)<sup class="cite"><a href="#ref-anf">[3]</a></sup> inside hidden local <code>.trn/</code> directories marked <code>linguist-generated=true</code> in pull requests. Before emitting validated zero-GC WebAssembly or bare-metal <strong>Ahead-of-Time</strong> (<strong>AOT</strong>) native executables directly for Linux, macOS, and Windows, the compiler overlays the human specification onto the agent's IR and proves every obligation mechanically with the <strong>Z3</strong> <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) solver<sup class="cite"><a href="#ref-z3">[1]</a></sup> alongside <strong>Deterministic Simulation Testing</strong> (<strong>DST</strong>).<sup class="cite"><a href="#ref-dst">[8]</a></sup>
           </p>
           <p>
             <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.v.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.v.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
@@ -290,7 +290,7 @@
               <rect class="geo-stratum-bedrock" x="44" y="222" width="508" height="72" />
               <rect fill="url(#pat-granite)" x="44" y="222" width="508" height="72" />
               <text class="geo-label-serif" x="64" y="251" font-size="14" font-weight="600">Crystalline Bedrock: Verified Binary Substrate</text>
-              <text class="geo-label-mono-muted" x="64" y="270">.wasm / .cwasm  ·  Zero-GC Linear Arena · Cranelift AOT · Zero Ambient Syscalls</text>
+              <text class="geo-label-mono-muted" x="64" y="270">.wasm / Native AOT  ·  Zero-GC Linear Arena · ELF64 / Mach-O / PE64 · Least Privilege</text>
 
               <!-- Right Margin Textbook Annotations & Leader Lines -->
               <line class="geo-leader" x1="552" y1="88" x2="588" y2="88" />
@@ -356,7 +356,7 @@ and returns exit code `0`.
 | "Alice" | 0 | "Hello, Alice!\n" |
 | "World" | 0 | "Hello, World!\n" |</code></pre>
           <p class="exhibit-note">
-            Running <code>terrane verify plates/greeter</code> proves in Z3 that <code>main</code> always returns <code>0</code>, confines the runtime sandbox strictly to console output (no filesystem, no network), checks every example in Wasmtime, and emits a 231-byte <code>.wasm</code> executable runnable via <code>terrane run -- Alice</code>.
+            Running <code>terrane verify plates/greeter</code> proves in Z3 that <code>main</code> always returns <code>0</code>, confines permissions strictly to console output (no filesystem, no network), checks every example, and emits a 231-byte <code>.wasm</code> or standalone native executable runnable via <code>terrane run plates/greeter -- Alice</code>.
           </p>
         </figure>
       </section>
@@ -515,7 +515,7 @@ and returns exit code `0`.
             <li><span class="geo-key-num">II.</span> <span class="geo-key-head">Agent Patch</span> (<code>terrane_graph_put</code>): Coding agent upserts canonical SSA/ANF IR into the BLAKE3 semantic DAG.</li>
             <li><span class="geo-key-num">III.</span> <span class="geo-key-head">Static Oracle</span> (<code>terrane_check</code>): Verifies linear ownership, exhaustive matches, typed holes, and zero ambient authority.</li>
             <li><span class="geo-key-num">IV.</span> <span class="geo-key-head">Z3 Proof Gate</span> (<code>terrane_verify_spec</code>): Overlays spec contracts onto IR; any <code>sat</code> counterexample subducts straight back to Stage II.</li>
-            <li><span class="geo-key-num">V.</span> <span class="geo-key-head">Verified Bedrock</span> (<code>terrane_run</code>): Emits validated zero-GC <code>.wasm</code> or Cranelift AOT <code>.cwasm</code> ready for production.</li>
+            <li><span class="geo-key-num">V.</span> <span class="geo-key-head">Verified Bedrock</span> (<code>terrane_run</code>): Emits validated zero-GC <code>.wasm</code> or bare-metal native AOT binaries ready for production.</li>
           </ol>
 
           <figcaption class="geo-figcaption">
@@ -792,7 +792,7 @@ and returns exit code `0`.
                   <div class="pillar-sub">Trusting a sprawling, unverified compiler pipeline or burning tokens on repeated AI review passes that cannot offer mathematical guarantees.</div>
                 </td>
                 <td>
-                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 12 passes of Terrane's own compiler, IR optimizer, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>415 KB</code> WebAssembly fixed point over a minimal sandboxed host.
+                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 12 passes of Terrane's own compiler, IR optimizer, specification parser, linker, and proof-condition generator—plus all 4 native backends and 5 capability-scoped CLI binaries—are written and Z3-proved in Terrane, converging bit-for-bit (<code>Stage 1 == Stage 2</code>) alongside a compact <code>475 KB</code> WebAssembly seed fallback.
                 </td>
               </tr>
             </tbody>
@@ -805,10 +805,10 @@ and returns exit code `0`.
         <h2 class="sec-heading"><span class="sec-num">§ 6</span> WebAssembly Design, Plates &amp; Bare-Metal Interop</h2>
         <div class="prose">
           <p>
-            Terrane targets <strong>WebAssembly</strong> (<code>.wasm</code>)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> as its primary compilation artifact rather than treating it as a browser-only afterthought. The self-hosted <code>wasm_emit.wasm</code> backend emits compact WebAssembly 1.0/2.0 directly—with <strong>no garbage collector</strong>, no ambient operating-system syscalls, and no hidden runtime scheduler. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls. Ahead-of-time compilation via <strong>Cranelift AOT</strong> (<code>terrane emit --aot</code> &rarr; <code>.cwasm</code>)<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> lowers the same verified bytecode directly to native x86-64 or ARM64 machine code, achieving low- or zero-allocation bare-metal performance while preserving hardware-enforced memory and capability isolation.
+            Terrane targets both <strong>WebAssembly</strong> (<code>.wasm</code> / Component Model)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> and direct bare-metal <strong>native AOT machine code</strong> (<code>terrane build --native</code>) across Linux (x86-64 / ARM64 ELF64), macOS (ARM64 Mach-O with inline ad-hoc signing), and Windows (x86-64 PE64)—with <strong>no garbage collector</strong>, no C compiler, no external linker, and no hidden runtime scheduler. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls.
           </p>
           <p>
-            <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.v.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from Rust, C, C++, Zig, Go, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
+            <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.v.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from C, C++, Zig, Go, MoonBit, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
           </p>
           <ul class="ency-bullets">
             <li><strong>Zero global version collisions:</strong> Under the WebAssembly Component Model and Terrane's BLAKE3 content-addressed graph,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> each linked component encapsulates its own private linear memory and transitive dependencies. Two Plates depending on different versions of a shared library compose side by side without a global semver SAT solver.</li>
@@ -822,7 +822,7 @@ and returns exit code `0`.
 
         <figure id="fig-plate-accretion" class="geo-figure">
           <div class="geo-plate">
-            <svg class="geo-svg" viewBox="0 0 820 318" role="img" aria-label="Fig. 3: Tectonic accretion cross-section showing an application Plate, the capability-stratified std meta-plate, and a polyglot WebAssembly component docking across attenuation and WIT sutures above a minimal safe-Rust host mantle">
+            <svg class="geo-svg" viewBox="0 0 820 318" role="img" aria-label="Fig. 3: Tectonic accretion cross-section showing an application Plate, the capability-stratified std meta-plate, and a polyglot WebAssembly component docking across attenuation and WIT sutures above Terrane's self-hosted capability-scoped native runtime">
               <defs>
                 <pattern id="pat-mantle" width="16" height="16" patternUnits="userSpaceOnUse">
                   <path d="M2 14 L8 2 L14 14" stroke="var(--slate)" stroke-width="0.7" fill="none" opacity="0.28" />
@@ -895,7 +895,7 @@ and returns exit code `0`.
               <rect fill="url(#pat-exotic)" x="592" y="54" width="200" height="162" rx="2" />
               <rect class="geo-box-sage" x="592" y="54" width="200" height="34" rx="2" />
               <text class="geo-label-sage" x="692" y="75" text-anchor="middle">Exotic Polyglot Plate</text>
-              <text class="geo-label-serif" x="692" y="109" text-anchor="middle" font-size="13.5" font-weight="600">Rust · C · C++ · Zig · Go</text>
+              <text class="geo-label-serif" x="692" y="109" text-anchor="middle" font-size="13.5" font-weight="600">C · C++ · Zig · Go · MoonBit</text>
               <text class="geo-label-mono-muted" x="692" y="128" text-anchor="middle">Wasm Component (.wasm)</text>
               <text class="geo-label-mono-muted" x="692" y="145" text-anchor="middle">Distributed via OCI registry</text>
               <text class="geo-label-italic" x="692" y="167" text-anchor="middle" font-size="11.5">Zero diamond-dep conflicts</text>
@@ -905,8 +905,8 @@ and returns exit code `0`.
               <!-- Lower Host Mantle -->
               <rect class="geo-stratum-bedrock" x="28" y="232" width="764" height="58" rx="2" />
               <rect fill="url(#pat-mantle)" x="28" y="232" width="764" height="58" rx="2" />
-              <text class="geo-label-serif" x="410" y="256" text-anchor="middle" font-size="14" font-weight="600">Minimal Safe-Rust Host Mantle (Zero unsafe)</text>
-              <text class="geo-label-mono-muted" x="410" y="275" text-anchor="middle">Wasmtime Sandbox · Z3 Prover · Virtual SimFs / SimHttp / SimDb / SimNet · No Ambient OS Syscalls</text>
+              <text class="geo-label-serif" x="410" y="256" text-anchor="middle" font-size="14" font-weight="600">Self-Hosted Capability-Scoped Toolchain &amp; Native Backends</text>
+              <text class="geo-label-mono-muted" x="410" y="275" text-anchor="middle">Direct ELF64 / Mach-O / PE64 · Z3 Prover · BLAKE3 .trno Cache · Least-Privilege Sub-Binaries</text>
             </svg>
           </div>
           <div class="geo-legend" aria-label="Geological legend for Figure 3">
@@ -936,19 +936,19 @@ and returns exit code `0`.
           </div>
 
           <div class="arch-card">
-            <h3>11-Pass Fixed-Point Compiler</h3>
+            <h3>12-Pass Self-Hosted Compiler</h3>
             <dl class="def-list">
               <div>
                 <dt>Front-end &amp; Prover</dt>
-                <dd><code>sexpr_lexer</code>, <code>sexpr_parser</code>, <code>ir_checker</code>, <code>smt_vcgen</code>, <code>wasm_emit</code></dd>
+                <dd><code>sexpr_lexer</code>, <code>sexpr_parser</code>, <code>ir_checker</code>, <code>smt_vcgen</code>, <code>ir_opt</code>, <code>wasm_emit</code></dd>
               </div>
               <div>
-                <dt>Specs, Linking &amp; Docs</dt>
-                <dd><code>spec_parser</code>, <code>spec_values</code>, <code>spec_verify</code>, <code>plate_linker</code>, <code>orchestrator</code>, <code>doc_emit</code></dd>
+                <dt>Specs, Linking &amp; Native</dt>
+                <dd><code>spec_parser</code>, <code>spec_values</code>, <code>spec_verify</code>, <code>plate_linker</code>, <code>orchestrator</code>, <code>doc_emit</code>, <code>native/*</code></dd>
               </div>
               <div>
                 <dt>Fixed-Point Self-Compilation</dt>
-                <dd>Compiling the compiler with itself produces byte-identical WebAssembly binaries on successive stages (<code>379 KB</code> total), running atop a zero-<code>unsafe</code> Rust Wasmtime + Z3 host.</dd>
+                <dd>All 5 native binaries converge bit-for-bit across <code>Stage 1 == Stage 2</code> on Linux, macOS, and Windows, alongside <code>475 KB</code> bit-exact WebAssembly fallback seeds.</dd>
               </div>
             </dl>
           </div>
@@ -960,7 +960,7 @@ and returns exit code `0`.
         <h2 class="sec-heading"><span class="sec-num">§ 7</span> Local Verification &amp; MCP Oracle</h2>
         <div class="prose">
           <p>
-            Download pre-built binaries for Linux, macOS, and Windows (plus the standalone portable <code>terrane-verifiedmark-linter-*.wasm</code> module) from <a href="https://github.com/bradwestness/terrane/releases">GitHub Releases</a>, or build from source with Rust (Edition 2024) and Z3 on <code>PATH</code>. Verification, three-stage bootstrap auditing, and the stdio MCP compiler server all invoke the same embedded self-hosted WebAssembly passes used in Plate I above.
+            Install pre-built native binaries for Linux, macOS, and Windows (plus the standalone portable <code>terrane-verifiedmark-linter-*.wasm</code> module) from <a href="https://github.com/bradwestness/terrane/releases">GitHub Releases</a>, or bootstrap directly from source with zero external compilers (only Z3 on <code>PATH</code> for SMT proofs). Verification, bootstrap fixed-point auditing, and the stdio MCP compiler server all run on the same self-hosted passes used in Plate I above.
           </p>
         </div>
 
@@ -969,16 +969,17 @@ and returns exit code `0`.
             <span><span class="exhibit-label">Listing 1</span> CLI &amp; MCP Quick Start</span>
             <a class="inline-ref" href="https://github.com/bradwestness/terrane/wiki/Getting-Started">Full Getting Started Guide</a>
           </div>
-          <pre class="code-plate"><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
+          <pre class="code-plate"><code># Install pre-built native toolchain (or bootstrap from source via ./scripts/bootstrap-stage0.sh)
+curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
 
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
-cargo run --release -- verify plates/examples/order_fsm.trn.v.md
+terrane verify plates/examples/order_fsm.trn.v.md
 
-# Confirm bit-exact Stage 2 == Stage 3 self-compilation across all 12 passes
-cargo run --release -- bootstrap --check
+# Confirm bit-exact fixed point across all 12 compact .wasm seeds
+terrane bootstrap --check
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for an AI coding agent
-cargo run --release -- mcp</code></pre>
+terrane mcp</code></pre>
         </div>
       </section>
 
@@ -992,7 +993,7 @@ cargo run --release -- mcp</code></pre>
           <li id="ref-ssa">Ron Cytron, Jeanne Ferrante, Barry K. Rosen, Mark N. Wegman, &amp; F. Kenneth Zadeck, <em>&ldquo;Efficiently Computing Static Single Assignment Form and the Control Dependence Graph,&rdquo;</em> <em>ACM Transactions on Programming Languages and Systems (TOPLAS)</em> 13(4), 1991, pp. 451–490.</li>
           <li id="ref-anf">Cormac Flanagan, Amr Sabry, Bruce F. Duba, &amp; Matthias Felleisen, <em>&ldquo;The Essence of Compiling with Continuations&rdquo;</em> (A-Normal Form), <em>ACM SIGPLAN PLDI 1993</em>, pp. 237–247.</li>
           <li id="ref-wasm">Andreas Haas et al., <em>&ldquo;Bringing the Web up to Speed with WebAssembly,&rdquo;</em> <em>ACM SIGPLAN PLDI 2017</em>, pp. 185–200; <a href="https://webassembly.github.io/spec/core/">W3C WebAssembly Core Specification</a>.</li>
-          <li id="ref-cranelift">Bytecode Alliance, <a href="https://cranelift.dev/">Cranelift Code Generator</a> and <a href="https://wasmtime.dev/">Wasmtime WebAssembly Runtime</a>.</li>
+          <li id="ref-elf">Tool Interface Standard (TIS) / Apple / Microsoft, <em>ELF64, Mach-O ARM64, and PE32+ Executable Format Specifications</em>.</li>
           <li id="ref-blake3">Jack O'Connor, Jean-Philippe Aumasson, Samuel Neves, &amp; Zooko Wilcox-O'Hearn, <a href="https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf"><em>&ldquo;BLAKE3: One Function, Fast Everywhere&rdquo;</em></a> (2020).</li>
           <li id="ref-wit">Bytecode Alliance, <a href="https://component-model.bytecodealliance.org/design/wit.html">The WebAssembly Component Model &amp; WIT (WebAssembly Interface Types)</a>.</li>
           <li id="ref-dst">Will Wilson, <em>&ldquo;Testing Distributed Systems w/ Deterministic Simulation&rdquo;</em> (FoundationDB, Strange Loop 2014); <a href="https://antithesis.com/resources/deterministic_simulation_testing/">Deterministic Simulation Testing overview</a>.</li>
@@ -1006,14 +1007,15 @@ cargo run --release -- mcp</code></pre>
           <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.v.md</code> specifications via <code>doc_emit.wasm</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">VerifiedMark Specification Guide (<code>.trn.v.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
           <li><a href="https://verifiedmark.westness.cc/">VerifiedMark Core (<code>verifiedmark-core/0.3</code>)</a> &amp; <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md">WebAssembly Profile (<code>verifiedmark-wasm/0.3</code>)</a> — Open, tool-agnostic standard for mechanically verifiable Markdown specifications shared across ecosystems.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification">Terrane VerifiedMark Conformance &amp; Bindings</a> — Terrane's file layout, self-hosting capabilities, CLI/MCP pipeline, and Cranelift AOT bindings.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 11-pass self-hosting.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Language-Reference">Terrane Language Reference (<code>.trn</code>)</a> — Complete syntax, type system, ownership modes, expressions, <code>arena_scope</code>, host operations, native targets, and diagnostic codes.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification">Terrane VerifiedMark Conformance &amp; Bindings</a> — Terrane's file layout, self-hosting capabilities, CLI/MCP pipeline, and direct native AOT backends.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 12-pass self-hosting.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Modules-and-Packages">Terranes &amp; Plates Architecture</a> — Standalone Plate layout, <code>_plate.trn.v.md</code> monotonic ceilings, BLAKE3 Merkle pinning, and WIT interop.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (40 Terranes across 13 sub-plates) and zero-rewrite deterministic simulation testing.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (<code>terrane mcp</code>)</a> — JSON-RPC 2.0 stdio protocol for autonomous agent synthesis and proof iteration.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Language-IR">Language IR &amp; Semantic Graph</a> — Reference for the canonical SSA/ANF S-expression wire format (<code>.trn</code>).</li>
           <li><a href="https://github.com/bradwestness/terrane/releases">GitHub Releases</a> — Pre-built binaries (Linux, macOS, Windows), SHA-256 checksums, and the zero-import portable <code>terrane-verifiedmark-linter-*.wasm</code> module.</li>
-          <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Project Roadmap</a> &amp; <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a> — Active post-Rust self-hosting trajectory and release history.</li>
+          <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Project Roadmap</a> &amp; <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a> — Forward-looking priorities and release history.</li>
         </ul>
       </section>
 

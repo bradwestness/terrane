@@ -27,7 +27,7 @@ if [[ -d "$ROOT/assets" ]]; then
 fi
 echo "terrane.westness.cc" > "$OUT/CNAME"
 
-# Bootstrap zero-Rust terrane CLI if TERRANE_BIN is not provided, then emit every .wasm fresh from source
+# Bootstrap self-hosted terrane CLI if TERRANE_BIN is not provided, then emit every .wasm fresh from source
 if [[ -n "${TERRANE_BIN:-}" && -x "${TERRANE_BIN}" ]]; then
   BIN="$TERRANE_BIN"
 else

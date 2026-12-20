@@ -1,5 +1,7 @@
 # Language IR & Semantic Graph
 
+> Looking for the full syntax, grammar, host operations, ABI, and diagnostic code reference? See the [[Terrane Language Reference|Language-Reference]].
+
 Terrane's agent-facing IR uses a canonical prefix S-expression SSA/ANF wire format with zero operator-precedence ambiguity and zero whitespace sensitivity.
 
 ## Module & Function Structure
@@ -121,4 +123,4 @@ Agents can leave `(hole ?name)` (or `?name`) inside incomplete functions. `terra
 
 ## Content-Addressed BLAKE3 Graph
 
-`terrane::ir` formats each function canonically (stripping comments and formatting differences) and hashes it with **BLAKE3**. `GraphStore` tracks active `name -> hash` bindings, historical hashes, call-graph edges, and transitive reverse dependents invalidated by any atomic function patch.
+`terrane graph` formats each function canonically (stripping comments and formatting differences) and hashes it with **BLAKE3**. The semantic graph tracks active `name -> hash` bindings, historical hashes, call-graph edges, and transitive reverse dependents invalidated by any atomic function patch—driving both `terrane mcp` incremental edits and the `.terrane/cache/` `.trno` / proof caches.

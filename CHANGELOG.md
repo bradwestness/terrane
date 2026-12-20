@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Terrane Language Reference Wiki (`docs/Language-Reference.md`) & Docs/CI Cleanup:**
+  - Added the comprehensive [Terrane Language Reference](docs/Language-Reference.md) (synced automatically to the GitHub Wiki) covering lexical syntax, module/multi-file layout, type system & memory ABI, ownership modes, expressions, control flow, `arena_scope`, structured concurrency, SMT proof modes, all host operations, native targets, and `E0002`–`E0405` diagnostic codes.
+  - Scrubbed remaining Rust/Cargo/Wasmtime/Cranelift references across `docs/`, `site/`, `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`, `scripts/`, and GitHub Actions workflows (renaming the CI aggregator job from `rust` to `ci` and removing `scripts/rust-loc-budget.txt`).
+
 ### Changed
 - **Full Zero-Rust Cutover (`13,425 -> 0` LOC Rust):**
   - Pinned the `v0.7.0` 4-platform 5-tool native release SHA-256 checksums (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) in `scripts/stage0-toolchain.lock`.

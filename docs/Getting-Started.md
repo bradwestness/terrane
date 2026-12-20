@@ -1,16 +1,29 @@
 # Getting Started
 
-## Prerequisites
+## Install
 
-- **Rust** 1.97+ (Edition 2024)
-- **[Z3](https://github.com/Z3Prover/z3)** on `PATH` (for `terrane prove` and `terrane verify`)
+Install the versioned native toolchain (`~/.terrane/toolchains/<ver>/bin/*` behind `~/.terrane/bin/terrane`, verified against `SHA256SUMS.txt`):
 
-## Clone & Build
+```bash
+# Linux (x86-64 / ARM64) and macOS (ARM64)
+curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | sh
+
+# Optional: also install a pinned sibling Z3 solver into toolchains/<ver>/bin/z3
+curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
+```
+
+```powershell
+# Windows (x86-64, installs into %LOCALAPPDATA%\terrane)
+irm https://raw.githubusercontent.com/bradwestness/terrane/main/install.ps1 | iex
+```
+
+Or bootstrap directly from source (requires only [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify`):
 
 ```bash
 git clone https://github.com/bradwestness/terrane.git
 cd terrane
-cargo test --workspace
+./scripts/bootstrap-stage0.sh
+export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 ```
 
 ## CLI Walkthrough
@@ -18,70 +31,73 @@ cargo test --workspace
 ### 1. Static Type, Ownership & Capability Check
 
 ```bash
-cargo run -- check plates/examples/.trn/ring_math.trn
-cargo run -- check plates/examples/.trn/ring_math.trn --json
+terrane check plates/examples/.trn/ring_math.trn
+terrane check plates/examples/.trn/ring_math.trn --json
 ```
 
 ### 2. Formal SMT Verification with Z3
 
 ```bash
-cargo run -- prove plates/examples/.trn/arena_sum.trn
+terrane prove plates/examples/.trn/arena_sum.trn
 ```
 
-Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions.
+Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions. Proved verdicts are cached in `.terrane/cache/proofs/` by BLAKE3 hash (bypass with `--no-cache`).
 
 ### 3. Verify Against a Human `.trn.v.md` Boundary
 
-Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.v.md` specs and `_plate.trn.v.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass just the spec file, a Plate directory, or no arguments at all:
+Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.v.md` specs and `_plate.trn.v.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass a single spec file, a Plate directory, or run all workspace tests:
 
 ```bash
-cargo run -- verify plates/examples/ring_math.trn.v.md
-cargo run -- verify plates/examples/arena_sum.trn.v.md
-cargo run -- verify plates/compiler
-cargo run -- verify
+terrane verify plates/examples/ring_math.trn.v.md
+terrane verify plates/examples/arena_sum.trn.v.md
+terrane verify plates/std/core
+terrane test plates
 ```
 
-Runs the full 6-gate pipeline: static check → capability confinement → export signatures → anti-cheat Z3 contract proofs → `.wasm` size budget → deterministic scenarios, seeded properties, and fuel/arena budgets.
+Runs the full verification pipeline: static check → capability confinement → export signatures → anti-cheat Z3 contract proofs → `.wasm` size budget → deterministic scenarios, seeded fuzz properties, and Report `0.3` JSON evidence (`--json`).
 
 ### 4. Export a WebAssembly Component `.wit` World
 
 ```bash
-cargo run -- wit plates/examples/arena_sum.trn.v.md
+terrane wit plates/examples/arena_sum.trn.v.md
 ```
 
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
 
 ```bash
-cargo run -- graph plates/examples/.trn/ring_math.trn
+terrane graph plates/examples/.trn/ring_math.trn
 ```
 
-### 6. Run & Build Executable Plates (or Emit Individual Terranes)
+### 6. Run & Build Executable Plates (Native, `.wasm`, or Component)
 
 ```bash
-# Zero-flag executable Plate execution (convention `main.trn.v.md` or `_plate.trn.v.md` `## Entrypoint`)
-cargo run -- run
-cargo run -- run -- Alice
-cargo run -- build greeter --verify
-cargo run -- build greeter --aot
+# Run an executable Plate natively
+terrane run plates/greeter
+terrane run plates/greeter -- Alice
 
-# Or emit/run individual `.trn` files directly
-cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
-cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.cwasm --aot
-cargo run -- run plates/examples/.trn/hello_world.trn --fn greet --args 3
-cargo run -- run plates/examples/.trn/arena_sum.trn --fn fill_and_sum --args 10
-cargo run -- run plates/examples/.trn/effect_logger.trn --fn emit_sample --args 3 --seed 42
+# Build a standalone native executable, WebAssembly module, or Component
+terrane build plates/greeter --native -o /tmp/greeter
+terrane build plates/greeter --component -o /tmp/greeter.component.wasm
+
+# Emit individual `.trn` modules directly
+terrane emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
+terrane emit plates/examples/.trn/arena_sum.trn --component -o /tmp/arena_sum.component.wasm
 ```
 
-### 7. Run the 11-Pass Self-Hosted WebAssembly Compiler & Bootstrap Pipeline
+### 7. Verify the 12-Pass Self-Hosted Compiler & Bootstrap Pipeline
 
 ```bash
-cargo run -- lex plates/compiler/.trn/sexpr_lexer.trn
-cargo run -- parse plates/compiler/.trn/sexpr_parser.trn
-cargo run -- check plates/compiler/.trn/ir_checker.trn
-cargo run -- prove plates/compiler/.trn/smt_vcgen.trn
-cargo run -- emit plates/examples/.trn/hello_world.trn -o /tmp/hello.wasm
-cargo run -- verify plates/compiler
-cargo run --release -- bootstrap --check
+terrane lex plates/compiler/.trn/sexpr_lexer.trn
+terrane parse plates/compiler/.trn/sexpr_parser.trn
+terrane check plates/compiler/.trn/ir_checker.trn
+terrane prove plates/compiler/.trn/smt_vcgen.trn
+terrane emit plates/examples/.trn/hello_world.trn -o /tmp/hello.wasm
+terrane bootstrap --check
 ```
 
-Verifies all 12 self-hosted compiler and optimizer passes under `plates/compiler/_plate.trn.v.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `plates/compiler/.trn/bootstrap/`.
+Confirms bit-exact convergence across all 12 compact `.wasm` compiler seeds in `plates/compiler/.trn/bootstrap/` (`475 KB` total) and `plates/cli/.trn/bootstrap/cli.wasm`. To run the full `Stage 0 (vN-1) -> Stage 1 == Stage 2` self-hosting fixed point and CLI/MCP integration test suite:
+
+```bash
+./scripts/bootstrap-stage0.sh
+python3 scripts/test-native-cli.py --bin-dir .terrane/bootstrap/bin
+```

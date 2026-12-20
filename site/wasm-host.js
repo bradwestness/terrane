@@ -1,5 +1,5 @@
 // Terrane Browser / V8 WebAssembly Virtual Host & Self-Hosted Compiler Bridge.
-// Bit-for-bit compatible with `crates/terrane/src/wasm` (xorshift64*, linear-memory
+// Bit-for-bit compatible with Terrane's native runtime ABI (xorshift64*, linear-memory
 // arena bump allocator, packed `(ptr << 32) | len` handles, and flat AST decoder).
 
 const MASK_64 = 0xFFFF_FFFF_FFFF_FFFFn;
@@ -13,7 +13,7 @@ const UTF8_DEC = new TextDecoder("utf-8", { fatal: true });
 const UTF8_LOSSY_DEC = new TextDecoder("utf-8");
 
 /**
- * Creates deterministic virtual host capability imports matching `terrane::wasm`.
+ * Creates deterministic virtual host capability imports matching Terrane's host ABI.
  * @param {{ seed?: bigint | number, startClock?: bigint | number, clockStep?: bigint | number }} [opts]
  */
 export function createVirtualHost(opts = {}) {

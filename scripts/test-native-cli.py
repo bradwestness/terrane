@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Zero-Rust standalone CLI & MCP integration test suite for Terrane.
+"""Standalone CLI & MCP integration test suite for Terrane.
 
 Runs directly against a directory containing the five capability-scoped native
 binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`,
-`terrane-mcp`) with zero Rust / Cargo dependencies. Designed to execute on
+`terrane-mcp`) with zero external compiler dependencies. Designed to execute on
 Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64.
 """
 
@@ -587,7 +587,7 @@ class NativeCliSuite:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Zero-Rust Terrane CLI & MCP integration test suite")
+    parser = argparse.ArgumentParser(description="Standalone Terrane CLI & MCP integration test suite")
     parser.add_argument("--bin-dir", required=True, help="Directory with the 5 native terrane binaries")
     parser.add_argument("--repo-root", default=".", help="Terrane repository root")
     args = parser.parse_args()

@@ -4,24 +4,24 @@ Guidance for AI agents and contributors working in this repository.
 
 ## Project Overview
 
-**Terrane** is a 100% self-hosted, **zero-Rust** (`0` LOC Rust), agent-first systems programming language compiling verified canonical SSA/ANF modules to WebAssembly and bare-metal AOT machine code across Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`). All five capability-scoped native toolchain binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`) bootstrap directly from the pinned previous GitHub Release (`scripts/stage0-toolchain.lock` -> `Stage 1 == Stage 2` bit-exact), while the compact `475 KB` WebAssembly compiler seeds (`plates/compiler/.trn/bootstrap/*.wasm`) remain verified bit-exact as the architecture-neutral fallback for bringing up new CPU/OS targets.
+**Terrane** is a 100% self-hosted, agent-first systems programming language compiling verified canonical SSA/ANF modules to WebAssembly and bare-metal AOT machine code across Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`). All five capability-scoped native toolchain binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`) bootstrap directly from the pinned previous GitHub Release (`scripts/stage0-toolchain.lock` -> `Stage 1 == Stage 2` bit-exact), while the compact `475 KB` WebAssembly compiler seeds (`plates/compiler/.trn/bootstrap/*.wasm`) remain verified bit-exact as the architecture-neutral fallback for bringing up new CPU/OS targets.
 
 ## Repository Layout
 
 Terrane uses **standalone Plates with local hidden `.trn/` folders** (supporting both multi-Plate `plates/<name>/` workspaces and single-Plate root repos):
 - `plates/` — Self-contained Terrane Plates (`plates/std/`, `plates/compiler/`, `plates/native/`, `plates/cli/`, `plates/tools/`, `plates/greeter/`, `plates/examples/`, `plates/orders_api/`, `plates/htmx/`, `plates/payments/`). Each Plate holds its human-authored `_plate.trn.v.md` manifest/ceiling and `<name>.trn.v.md` boundary specs at the top level, with checked-in, agent-authored implementations hidden inside a local `.trn/` subfolder (`<plate>/.trn/<name>.trn`). `plates/compiler/.trn/bootstrap/` holds the bit-exact fixed-point `.wasm` seeds (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`, `orchestrator`, `doc_emit`, `spec_values`, `spec_verify`, `ir_opt`), and `plates/cli/.trn/bootstrap/cli.wasm` holds the self-hosted CLI/MCP router & workspace formatter. All `**/.trn/**/*.trn` and `**/.trn/**/*.wasm` files are marked `linguist-generated=true` in `.gitattributes` so human PR reviews focus on `*.trn.v.md`.
-- `scripts/` — Zero-Rust bootstrap, verification, and CI helpers:
+- `scripts/` — Self-hosted bootstrap, verification, and CI helpers:
   - `scripts/bootstrap-stage0.sh` / `scripts/bootstrap-stage0.ps1` + `scripts/stage0-toolchain.lock` — Downloads and SHA-256-verifies pinned `vN-1` `terrane`, builds `Stage 1` -> `Stage 2` (`--no-cache`), verifies all 5 tool binaries bit-for-bit, and checks the `.wasm` compiler seeds.
-  - `scripts/test-native-cli.py` — Standalone cross-platform CLI & MCP integration test suite (zero Rust).
+  - `scripts/test-native-cli.py` — Standalone cross-platform CLI & MCP integration test suite.
   - `scripts/affected-plates.py` — Plate-DAG reverse-dependency closure & CI scope planner.
-  - `scripts/check-file-sizes.sh` + `scripts/rust-loc-budget.txt` (`0`) — Enforces `0` LOC Rust across the repository (`plates/` complexity & Wasm/Memory/Fuel budgets are enforced natively by `terrane verify`).
-  - `scripts/build-site.sh` — Zero-Rust static site + Wasm playground assembler.
-- `docs/` — User-facing documentation synced automatically to the GitHub Wiki via `.github/workflows/publish-wiki.yml`.
+  - `scripts/check-file-sizes.sh` — Repository self-hosting hygiene gate (`plates/` complexity & Wasm/Memory/Fuel budgets are enforced natively by `terrane verify`).
+  - `scripts/build-site.sh` — Static site + Wasm playground assembler.
+- `docs/` — User-facing documentation (including `docs/Language-Reference.md`) synced automatically to the GitHub Wiki via `.github/workflows/publish-wiki.yml`.
 - `install.sh`, `install.ps1`, `deploy/packaging/` — Ergonomic versioned `~/.terrane/` installers and Homebrew/Scoop/Winget manifest generator.
 
 ## Engineering Invariants
 
-1. **Zero Rust (`0` LOC):** `scripts/check-file-sizes.sh` enforces `0` Rust files (`scripts/rust-loc-budget.txt == 0`). All compiler, optimizer, native backend, verifier, CLI, and MCP logic lives in verified `.trn` Plates.
+1. **100% self-hosted in Terrane Plates:** All compiler, optimizer, native backend, verifier, CLI, and MCP logic lives in verified `.trn` Plates (`./scripts/check-file-sizes.sh` blocks reintroducing external compiled host sources).
 2. **Native complexity, capability, and resource ceilings:** Every Plate enforces its own `_plate.trn.v.md` ceilings (least-privilege `## Permissions`, `Max fn params`, `Max fn branches`, `Max loop depth`, `Max fn lines`, `Max file lines`, `Wasm size`, `Memory`, `Fuel`, `Overflow`) mechanically via `terrane verify`.
 3. **Deterministic semantics & caching:** Content hashes (BLAKE3), `.trno` object & artifact caches (`.terrane/cache/`), persistent Z3 proof caches, Wasm binary emission, and native ELF64/Mach-O/PE64 binaries must be 100% deterministic across runs (`Stage 1 == Stage 2` bit-exact).
 4. **Structured machine-actionable diagnostics:** Every compiler error, typed hole, VerifiedMark `0.3` report, and SMT counterexample must serialize cleanly to stable JSON for agent/MCP consumption.
