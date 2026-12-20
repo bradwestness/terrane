@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Lock-Free Zero-Copy Async Storage Pipeline (Linux `io_uring`, OS Threads & Atomics):**
-   - **Phase 3 (Linux `io_uring`):** Pure-Terrane raw-syscall `io_uring_setup`/`io_uring_register` (`IORING_REGISTER_BUFFERS` zero-copy DMA)/`io_uring_enter` (`IORING_OP_WRITE_FIXED`/`WRITEV`) with automatic `pwritev` fallback on non-Linux/restricted kernels.
-   - **Phase 4 (OS Threads & Hardware Atomics):** Native `atomic.fetch_add` (`lock xadd`/`ldaddal`), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example.
+1. **Lock-Free Zero-Copy Async Storage Pipeline (Phase 4 — OS Threads & Hardware Atomics):**
+   - Native `atomic.fetch_add` (`lock xadd` on x86-64; baseline ARMv8.0 LL/SC `ldaxr`/`stlxr` on ARM64 for Raspberry Pi 3/Zero 2 W compatibility), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example over `std/fs/{log_arena,direct,io_uring}`.
 2. **HTTP Request/Response Compression (`std/compress/*`, `std/http/encoding`) & First-Party Extensions Library (`plates/ext/`):**
    - **Phase 1 (Compression Codecs & HTTP Negotiation):** Z3-verified pure-Terrane `std/compress/{crc32,deflate,gzip}` and `std/compress/zstd`, opt-in `std/compress/brotli` (keeping its 122 KB static dictionary dead-code-stripped unless explicitly imported), plus `std/http/encoding` (`Accept-Encoding` q-value negotiation preferring `zstd > br > gzip > deflate`, `Content-Encoding` framing, `Vary: Accept-Encoding`, and strict Z3-proved decompression-bomb ceilings).
    - **Phase 2 (`plates/ext/` Ergonomic 90% Layer & Pluggable Middleware):** First-party verified Plates built strictly on `std/` with zero compiler magic:

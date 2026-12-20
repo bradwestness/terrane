@@ -1,0 +1,59 @@
+; macOS ARM64 io_uring fallback stubs (st[66..69]; signals std/fs/io_uring to use direct I/O).
+(module native/arm64_macho/emit
+  (use native/common/state as cs)
+
+  (fn a64_emit_rt_fs_uring_setup
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 66)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 66 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x80\x92\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_fs_uring_register_bufs
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 67)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 67 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_fs_uring_submit_batch
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 68)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 68 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x80\x92\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_fs_uring_close
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 69)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 69 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_io_uring
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call a64_emit_rt_fs_uring_setup ctx))
+      (do (call a64_emit_rt_fs_uring_register_bufs ctx))
+      (do (call a64_emit_rt_fs_uring_submit_batch ctx))
+      (do (call a64_emit_rt_fs_uring_close ctx))
+      (ret unit)))
+)

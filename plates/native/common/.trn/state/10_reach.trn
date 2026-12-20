@@ -57,6 +57,10 @@
       (if (call span_eq_lit src off ln "fs.pwritev") (then (ret 63)))
       (if (call span_eq_lit src off ln "fs.pread") (then (ret 64)))
       (if (call span_eq_lit src off ln "fs.fdatasync") (then (ret 65)))
+      (if (call span_eq_lit src off ln "fs.uring_setup") (then (ret 66)))
+      (if (call span_eq_lit src off ln "fs.uring_register_bufs") (then (ret 67)))
+      (if (call span_eq_lit src off ln "fs.uring_submit_batch") (then (ret 68)))
+      (if (call span_eq_lit src off ln "fs.uring_close") (then (ret 69)))
       (ret -1)))
 
   (fn host_op_rt_slot

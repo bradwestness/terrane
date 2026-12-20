@@ -3331,6 +3331,123 @@ class NativeCliSuite:
                     # movz x3, #0x4022 (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE)
                     assert b"\x43\x04\x88\xd2" in raw, "linux-arm64 missing MAP_NORESERVE mmap flag"
 
+    def test_native_io_uring_registered_dma_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_uring_") as td:
+            ws = Path(td)
+            for sub in ("core", "fs"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            proj = ws / "plates" / "uring_probe"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# uring_probe\n\n## Permissions\n- Only: `alloc, fs, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# uring_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/fs` (allow: `alloc, fs`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module uring_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/fs/direct as df)\n"
+                "  (use std/fs/log_arena as la)\n"
+                "  (use std/fs/io_uring as ur)\n"
+                "  (fn run_round (params (mut r ur::IoRing) (ref path bytes)) (eff alloc fs) (ret i64) (body\n"
+                "    (let fd (call df::open_rw_direct path true))\n"
+                "    (if (lt fd 0) (then (ret 1)))\n"
+                "    (if (not (call df::preallocate fd 16384)) (then (ret 2)))\n"
+                "    (let a0 (call la::arena_new 1))\n"
+                "    (if (not (call la::arena_append a0 1 1 \"uring-block-zero\")) (then (ret 3)))\n"
+                "    (if (not (call la::arena_append a0 2 2 \"coalesced-zero\")) (then (ret 4)))\n"
+                "    (if (ne (call la::arena_seal_aligned a0) 4096) (then (ret 5)))\n"
+                "    (let a1 (call la::arena_new 1))\n"
+                "    (if (not (call la::arena_append a1 3 3 \"uring-block-one\")) (then (ret 6)))\n"
+                "    (if (ne (call la::arena_seal_aligned a1) 4096) (then (ret 7)))\n"
+                "    ; Register both 4 KB-aligned LogArena DMA buffers (buf_index 0 and 1)\n"
+                "    (let nreg (call ur::ring_register_bufs r (call la::arena_as_view a0) (call la::arena_as_view a1)))\n"
+                "    (if (ne nreg 2) (then (ret 8)))\n"
+                "    ; Submit linked batch: WRITE_FIXED(0) -> WRITE_FIXED(1) -> FDATASYNC -> NOP in ONE syscall\n"
+                "    (let b (call ur::batch_new 8))\n"
+                "    (if (not (call ur::batch_push_write_fixed b fd 0 0 0 4096 true)) (then (ret 9)))\n"
+                "    (if (not (call ur::batch_push_write_fixed b fd 4096 1 0 4096 true)) (then (ret 10)))\n"
+                "    (if (not (call ur::batch_push_fdatasync b fd true)) (then (ret 11)))\n"
+                "    (if (not (call ur::batch_push_nop b false)) (then (ret 12)))\n"
+                "    (let dummy (alloc_bytes 4096))\n"
+                "    (let done (call ur::ring_submit_batch r b dummy))\n"
+                "    (if (ne done 4) (then (ret 13)))\n"
+                "    (if (ne (call ur::batch_result_at b 0) 4096) (then (ret 14)))\n"
+                "    (if (ne (call ur::batch_result_at b 1) 4096) (then (ret 15)))\n"
+                "    (if (ne (call ur::batch_result_at b 2) 0) (then (ret 16)))\n"
+                "    (if (ne (call ur::batch_result_at b 3) 0) (then (ret 17)))\n"
+                "    ; Re-register a fresh 8 KB 4 KB-aligned DMA read buffer (tests unregister + register)\n"
+                "    (let rbuf (alloc_bytes 8192))\n"
+                "    (if (ne (call ur::ring_register_bufs r rbuf \"\") 1) (then (ret 18)))\n"
+                "    (do (call ur::batch_reset b))\n"
+                "    (if (not (call ur::batch_push_read_fixed b fd 0 0 0 8192 false)) (then (ret 19)))\n"
+                "    (if (not (call ur::batch_push_read b fd 4096 0 4096 false)) (then (ret 20)))\n"
+                "    (let rdone (call ur::ring_submit_batch r b dummy))\n"
+                "    (if (ne rdone 2) (then (ret 21)))\n"
+                "    (if (ne (call ur::batch_result_at b 0) 8192) (then (ret 22)))\n"
+                "    (if (ne (call ur::batch_result_at b 1) 4096) (then (ret 23)))\n"
+                "    (let rep (call la::scan_log_recovery rbuf))\n"
+                "    (if (ne (get rep committed_watermark) 8192) (then (ret 24)))\n"
+                "    (if (ne (get rep valid_frames_before_hole) 3) (then (ret 25)))\n"
+                "    (if (ne (get rep corrupt_blocks) 0) (then (ret 26)))\n"
+                "    (let fr1 (call la::read_frame_at dummy 0))\n"
+                "    (if (or (not (get fr1 ok)) (ne (get fr1 stream_id) 3) (ne (get fr1 seq_no) 3)) (then (ret 27)))\n"
+                "    (if (not (call cur::bytes_eq (get fr1 payload) \"uring-block-one\")) (then (ret 28)))\n"
+                "    (if (not (call df::close_fd fd)) (then (ret 29)))\n"
+                "    (if (not (call ur::ring_close r)) (then (ret 30)))\n"
+                "    (ret 0)))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body\n"
+                "    (let r_live (call ur::ring_open 16))\n"
+                "    (let is_k (call ur::ring_is_kernel_uring r_live))\n"
+                "    (let rc1 (call run_round r_live \"uring_live.log\"))\n"
+                "    (if (ne rc1 0) (then (ret rc1)))\n"
+                "    (let r_fb (call ur::ring_open_fallback 16))\n"
+                "    (if (call ur::ring_is_kernel_uring r_fb) (then (ret 40)))\n"
+                "    (let rc2 (call run_round r_fb \"uring_fb.log\"))\n"
+                "    (if (ne rc2 0) (then (ret (add 50 rc2))))\n"
+                "    (if is_k (then (do (host io.write_bytes \"KERNEL_URING_OK\"))) (else (do (host io.write_bytes \"FALLBACK_URING_OK\"))))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            bin_path = ws / exe("uring_probe_bin")
+            run_cmd(
+                [self.terrane, "build", "uring_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=ws,
+            )
+            res = run_cmd([str(bin_path)], cwd=ws)
+            assert res.stdout in (b"KERNEL_URING_OK", b"FALLBACK_URING_OK"), f"unexpected uring stdout: {res.stdout!r}"
+            # On Linux, if the host kernel permits io_uring_setup, verify we actually hit the live kernel path!
+            if sys.platform.startswith("linux"):
+                import ctypes
+                libc = ctypes.CDLL("libc.so.6", use_errno=True)
+                probe_p = (ctypes.c_byte * 120)()
+                pfd = libc.syscall(425, 8, ctypes.byref(probe_p))
+                if pfd >= 0:
+                    os.close(pfd)
+                    assert res.stdout == b"KERNEL_URING_OK", f"host supports io_uring but got {res.stdout!r}"
+            else:
+                assert res.stdout == b"FALLBACK_URING_OK", f"non-Linux host expected fallback, got {res.stdout!r}"
+
+            # Cross-compile verification across all 4 native targets
+            for tgt, out_name in [
+                ("linux-x86_64", "up_lin64"),
+                ("linux-arm64", "up_arm64"),
+                ("macos-arm64", "up_mac64"),
+                ("windows-x86_64", "up_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "uring_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3357,6 +3474,7 @@ class NativeCliSuite:
             self.test_native_http_client_keepalive_chunked_retry_and_tls,
             self.test_native_direct_fs_pwritev_fallocate_and_log_arena,
             self.test_native_tree_shaking_and_rodata_dedup,
+            self.test_native_io_uring_registered_dma_and_fallback,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

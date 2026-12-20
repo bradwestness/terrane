@@ -8,7 +8,7 @@ importing `kernel32.dll` and `ws2_32.dll` via IAT with zero MSVC, zero `link.exe
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 72 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Max fn params: <= 12
