@@ -200,7 +200,9 @@
           (let meta (load chk 7))
           (let detail (load chk 8))
           (let line (band (shr_u meta 28) 268435455))
-          (do (call sb::str_buf_push_bytes err_sb (call ir_diag_label code)))
+          (if (and (eq code 28) (eq detail 1))
+            (then (do (call sb::str_buf_push_bytes err_sb "E0204 (mut/mv call inside short-circuit and/or)")))
+            (else (do (call sb::str_buf_push_bytes err_sb (call ir_diag_label code)))))
           (let fnm (call find_fn_at_line src ast line))
           (if (gt (len fnm) 0)
             (then

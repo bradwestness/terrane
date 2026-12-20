@@ -25,7 +25,7 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone stat
 Linux ARM64 ELF64 executable (`EM_AARCH64`). Returns `[0][elf64_bytes]` on success or
 `[1][utf8_error]` on parse/compile failure.
 
-- Given `len(source) <= 3145728`
+- Given `len(source) <= 4194303`
 - Returns `len(result) >= 1`
 
 | source | returns |

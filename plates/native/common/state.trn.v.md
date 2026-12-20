@@ -5,9 +5,9 @@ patchable machine-code buffer helpers, relocation recorders, and literal parsers
 target-isolated native backends.
 
 ## Constants
-- `MAX_CODE = 3145728`
+- `MAX_CODE = 6291456`
 - `MAX_RO = 262144`
-- `MAX_FNS = 2560`
+- `MAX_FNS = 4096`
 - `MAX_CONSTS = 2048`
 - `MAX_LOCALS = 256`
 - `MAX_RELOCS = 49152`
@@ -20,17 +20,17 @@ target-isolated native backends.
 - `MAX_VARS = 512`
 - `MAX_IAT_RELOCS = 2048`
 - `OFF_FN = 0`
-- `OFF_CONST = 17920`
-- `OFF_LOC = 26112`
-- `OFF_CALL_REL = 26880`
-- `OFF_RO_REL = 125184`
-- `OFF_BRK = 223488`
-- `OFF_CONT = 223744`
-- `OFF_STRUCT = 224000`
-- `OFF_FIELD = 224256`
-- `OFF_ENUM = 226304`
-- `OFF_VAR = 226560`
-- `OFF_IAT_REL = 229376`
+- `OFF_CONST = 28672`
+- `OFF_LOC = 36864`
+- `OFF_CALL_REL = 37632`
+- `OFF_RO_REL = 135936`
+- `OFF_BRK = 234240`
+- `OFF_CONT = 234496`
+- `OFF_STRUCT = 234752`
+- `OFF_FIELD = 235008`
+- `OFF_ENUM = 237056`
+- `OFF_VAR = 237312`
+- `OFF_IAT_REL = 239360`
 
 ## Permissions
 - Only: `alloc`
@@ -46,7 +46,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 64 and len(code) == 3145728 and len(ro) == 262144 and len(tables) == 262144`
+- `EmitState`: `len(st) == 64 and len(code) == 6291456 and len(ro) == 262144 and len(tables) == 262144`
 
 ## Behavior
 
@@ -73,7 +73,7 @@ Returns a `[1][utf8_error]` error frame for internal compiler error `code`.
 
 ### `finish_emit_binary(bin: bytes) -> bytes`
 
-Wraps a non-empty packed executable binary (`<= 3407872` bytes) in `[0][bin]`, or returns a `[1][utf8_error]` frame on overflow/empty output.
+Wraps a non-empty packed executable binary (`<= 6553600` bytes) in `[0][bin]`, or returns a `[1][utf8_error]` frame on overflow/empty output.
 
 - Returns `len(result) >= 1`
 
@@ -183,7 +183,7 @@ Looks up a module function index matching `src[off..off+ln]`, or `-1`.
 
 Tokenizes and parses Terrane S-expression source into a flat AST buffer.
 
-- Given `len(src) <= 3145728`
+- Given `len(src) <= 4194303`
 
 ### `find_struct(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
