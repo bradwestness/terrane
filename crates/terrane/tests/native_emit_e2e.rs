@@ -1249,6 +1249,32 @@ fn build_stage1_tool_binaries(
     router
 }
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
+))]
+fn assert_lint_plates_parity(stage0_bin: &str, native_bin: &std::path::Path) {
+    let native_out = std::process::Command::new(native_bin)
+        .current_dir(repo_root())
+        .args(["lint", "plates"])
+        .output()
+        .expect("native lint plates");
+    let stage0_out = std::process::Command::new(stage0_bin)
+        .current_dir(repo_root())
+        .args(["lint", "plates"])
+        .output()
+        .expect("stage0 lint plates");
+    assert!(native_out.status.success() && stage0_out.status.success());
+    let native_s = String::from_utf8_lossy(&native_out.stdout);
+    let stage0_s = String::from_utf8_lossy(&stage0_out.stdout);
+    assert!(
+        native_s.contains("spec(s)") && stage0_s.trim().starts_with(native_s.trim()),
+        "native lint plates ({native_s:?}) must match stage0 count ({stage0_s:?})"
+    );
+}
+
 #[test]
 fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     let bin = env!("CARGO_BIN_EXE_terrane");
@@ -1293,13 +1319,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
         let lint = run_cli(&["lint", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(lint.status.code(), Some(0));
 
-        let lint_all = run_cli(&["lint", "plates"]);
-        assert_eq!(lint_all.status.code(), Some(0));
-        assert!(
-            String::from_utf8_lossy(&lint_all.stdout).contains("211 spec(s)"),
-            "lint stdout={}",
-            String::from_utf8_lossy(&lint_all.stdout)
-        );
+        assert_lint_plates_parity(bin, &native_cli);
 
         let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(vfy.status.code(), Some(0));

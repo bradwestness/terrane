@@ -254,7 +254,7 @@
       (let raw_src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
       (let_mut src raw_src)
       (let_mut lres (alloc_bytes 0))
-      (if (call pl::spec_has_deps parsed)
+      (if (or (call pl::spec_has_deps parsed) (call u::has_substring raw_src "::") (call u::has_substring raw_src "(use "))
         (then
           (let lreq (call pl::build_link_request_for_spec spec_path spec_src raw_src))
           (if (gt (len lreq) 4194304) (then (ret false)))
