@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""Zero-Rust standalone CLI & MCP integration test suite for Terrane.
+
+Runs directly against a directory containing the five capability-scoped native
+binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`,
+`terrane-mcp`) with zero Rust / Cargo dependencies. Designed to execute on
+Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import platform
+import shutil
+import socketserver
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+IS_WINDOWS = os.name == "nt"
+
+
+def exe(name: str) -> str:
+    return f"{name}.exe" if IS_WINDOWS else name
+
+
+def host_triple() -> str:
+    sys_name = platform.system().lower()
+    mach = platform.machine().lower()
+    if sys_name == "windows":
+        return "x86_64-pc-windows-msvc"
+    if sys_name == "darwin":
+        return "aarch64-apple-darwin"
+    if mach in ("aarch64", "arm64"):
+        return "aarch64-unknown-linux-gnu"
+    return "x86_64-unknown-linux-gnu"
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    input_data: bytes | None = None,
+    expect_ok: bool = True,
+    timeout: int = 120,
+) -> subprocess.CompletedProcess[bytes]:
+    res = subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        input=input_data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        check=False,
+    )
+    if expect_ok and res.returncode != 0:
+        raise AssertionError(
+            f"command failed ({res.returncode}): {cmd}\n"
+            f"stdout:\n{res.stdout.decode('utf-8', 'replace')}\n"
+            f"stderr:\n{res.stderr.decode('utf-8', 'replace')}"
+        )
+    return res
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class MockReleaseServer:
+    """Minimal threaded HTTP/1.1 fixture server on 127.0.0.1:0."""
+
+    def __init__(self, routes: dict[str, bytes]) -> None:
+        self._routes = routes
+        routes_ref = routes
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                payload = routes_ref.get(self.path)
+                if payload is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Content-Type", "application/octet-stream")
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                pass
+
+        self._httpd = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+class NativeCliSuite:
+    def __init__(self, bin_dir: Path, repo_root: Path) -> None:
+        self.bin_dir = bin_dir.resolve()
+        self.repo_root = repo_root.resolve()
+        self.terrane = str(self.bin_dir / exe("terrane"))
+        self.build_bin = str(self.bin_dir / exe("terrane-build"))
+        self.verify_bin = str(self.bin_dir / exe("terrane-verify"))
+        for tool in ("terrane", "terrane-verify", "terrane-build", "terrane-net", "terrane-mcp"):
+            p = self.bin_dir / exe(tool)
+            if not p.is_file():
+                raise FileNotFoundError(f"missing native tool binary: {p}")
+
+    def test_version_help_and_errors(self) -> None:
+        v = run_cmd([self.terrane, "--version"], cwd=self.repo_root)
+        assert v.stdout.decode().startswith("terrane "), v.stdout
+        h = run_cmd([self.terrane, "--help"], cwd=self.repo_root)
+        assert b"Usage: terrane <COMMAND>" in h.stdout
+        bad = run_cmd([self.terrane, "not-a-real-cmd"], cwd=self.repo_root, expect_ok=False)
+        assert bad.returncode == 2, bad.returncode
+
+    def test_init_and_verify_scaffold(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_init_") as td:
+            root = Path(td)
+            run_cmd([self.terrane, "init", "demo_app"], cwd=root)
+            assert (root / "demo_app" / "_plate.trn.v.md").is_file()
+            run_cmd([self.terrane, "init", "demo_lib", "--lib"], cwd=root)
+            assert (root / "demo_lib" / "_plate.trn.v.md").is_file()
+            run_cmd([self.terrane, "init", "demo_ws", "--workspace"], cwd=root)
+            assert (root / "demo_ws" / "plates").is_dir()
+
+    def test_std_list_graph_lex_parse_check_prove(self) -> None:
+        std_j = json.loads(
+            run_cmd([self.terrane, "std", "list", "--json"], cwd=self.repo_root).stdout
+        )
+        assert isinstance(std_j, (list, dict)) and std_j
+        ins = run_cmd([self.terrane, "plate", "inspect", "std", "--json"], cwd=self.repo_root)
+        assert b"std" in ins.stdout
+
+        fmt_trn = "plates/std/core/.trn/fmt.trn"
+        lex_j = json.loads(
+            run_cmd([self.terrane, "lex", fmt_trn, "--json"], cwd=self.repo_root).stdout
+        )
+        assert lex_j["ok"] is True and lex_j["tokens"] > 0
+        parse_j = json.loads(
+            run_cmd([self.terrane, "parse", fmt_trn, "--json"], cwd=self.repo_root).stdout
+        )
+        assert parse_j["ok"] is True and parse_j["nodes"] > 0
+        chk_j = json.loads(
+            run_cmd([self.terrane, "check", fmt_trn, "--json"], cwd=self.repo_root).stdout
+        )
+        assert chk_j["ok"] is True and chk_j["errors"] == 0
+        prv_j = json.loads(
+            run_cmd([self.terrane, "prove", fmt_trn, "--json"], cwd=self.repo_root).stdout
+        )
+        assert prv_j["passed"] is True and prv_j["proved"] == prv_j["total"]
+        gr_j = json.loads(
+            run_cmd([self.terrane, "graph", fmt_trn, "--json"], cwd=self.repo_root).stdout
+        )
+        assert gr_j
+
+    def test_lint_verify_report_03_and_plate_tests(self) -> None:
+        lint_j = json.loads(
+            run_cmd(
+                [self.terrane, "lint", "plates", "--profile", "wasm", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert lint_j["ok"] is True and lint_j["checked"] >= 200 and lint_j["failed"] == 0
+
+        ord_j = json.loads(
+            run_cmd(
+                [self.terrane, "verify", "plates/orders_api/api.trn.v.md", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert ord_j["schema_version"] == "verifiedmark-report/0.3"
+        assert ord_j["profile"] == "verifiedmark-wasm/0.3"
+        assert ord_j["passed"] is True
+        assert ord_j["summary"]["examples_checked"] == 8
+        assert ord_j["evidence"] and ord_j["evidence"][0]["eligible"] is True
+
+        ring_j = json.loads(
+            run_cmd(
+                [self.terrane, "verify", "plates/examples/ring_math.trn.v.md", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert ring_j["passed"] is True and ring_j["summary"]["examples_checked"] == 105
+
+        clk_j = json.loads(
+            run_cmd(
+                [self.terrane, "verify", "plates/std/alloc/clock_cache.trn.v.md", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert clk_j["passed"] is True
+        assert clk_j["extensions"]["wasm_bytes"] == 5922
+        assert clk_j["summary"]["examples_checked"] == 24
+
+        run_cmd([self.terrane, "verify", "plates/std/core"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/examples"], cwd=self.repo_root)
+        run_cmd([self.terrane, "plate", "verify", "greeter"], cwd=self.repo_root)
+
+        tst_j = json.loads(
+            run_cmd([self.terrane, "test", "plates", "--json"], cwd=self.repo_root).stdout
+        )
+        assert tst_j["passed"] is True and tst_j["specs_passed"] == tst_j["specs_run"]
+        assert tst_j["specs_run"] >= 20
+
+    def test_wit_openapi_doc_and_components(self) -> None:
+        wit = run_cmd(
+            [self.terrane, "wit", "plates/examples/ring_math.trn.v.md"],
+            cwd=self.repo_root,
+        )
+        assert b"world ring-math" in wit.stdout
+
+        with tempfile.TemporaryDirectory(prefix="terrane_artifacts_") as td:
+            out_dir = Path(td)
+            oa_path = out_dir / "openapi.json"
+            run_cmd(
+                [self.terrane, "openapi", "plates/orders_api", "-o", str(oa_path)],
+                cwd=self.repo_root,
+            )
+            oa = json.loads(oa_path.read_text(encoding="utf-8"))
+            assert oa["openapi"] == "3.1.0" and oa["paths"]
+
+            doc_dir = out_dir / "docs"
+            run_cmd(
+                [self.terrane, "doc", "plates/greeter", "-o", str(doc_dir)],
+                cwd=self.repo_root,
+            )
+            assert (doc_dir / "index.html").is_file()
+
+            g_comp = out_dir / "greeter.comp.wasm"
+            f_comp = out_dir / "fmt.comp.wasm"
+            c_comp = out_dir / "composed.comp.wasm"
+            run_cmd(
+                [self.terrane, "build", "plates/greeter", "--component", "-o", str(g_comp)],
+                cwd=self.repo_root,
+            )
+            run_cmd(
+                [
+                    self.terrane,
+                    "emit",
+                    "plates/std/core/.trn/fmt.trn",
+                    "--component",
+                    "-o",
+                    str(f_comp),
+                ],
+                cwd=self.repo_root,
+            )
+            run_cmd(
+                [
+                    self.terrane,
+                    "plate",
+                    "compose",
+                    str(g_comp),
+                    "--dep",
+                    f"fmt={f_comp}",
+                    "--out",
+                    str(c_comp),
+                ],
+                cwd=self.repo_root,
+            )
+            assert c_comp.read_bytes().startswith(b"\x00asm\x0d\x00\x01\x00")
+
+            g1 = run_cmd([self.terrane, "run", "plates/greeter"], cwd=self.repo_root)
+            assert b"Hello" in g1.stdout
+            g2 = run_cmd([self.terrane, "run", "plates/greeter", "--", "World"], cwd=self.repo_root)
+            assert b"World" in g2.stdout
+
+    def test_trno_and_proof_incremental_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_cache_") as td:
+            ws = Path(td)
+            (ws / "plates/math/.trn").mkdir(parents=True)
+            (ws / "plates/app/.trn").mkdir(parents=True)
+            (ws / "plates/math/_plate.trn.v.md").write_text(
+                "# math\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8"
+            )
+            (ws / "plates/math/calc.trn.v.md").write_text(
+                "# math/calc\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `magic(x: int) -> int`\n\n- Given `0 <= x <= 1000`\n- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/math/.trn/calc.trn").write_text(
+                "(module math/calc\n"
+                "  (fn magic (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000)))"
+                " (ens (ge result 0)) (ret i64) (body (ret (add x 32)))))\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/app/_plate.trn.v.md").write_text(
+                "# app\n\n## Permissions\n- Only: `io`\n\n## Entrypoint\n- `app/main::main`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/app/main.trn.v.md").write_text(
+                "# app/main\n\n## Permissions\n- Only: `io`\n\n## Dependencies\n- `math` (allow: `pure`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n\n- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/app/.trn/main.trn").write_text(
+                '(module app/main\n  (fn main (params) (eff io) (ens (eq result 0)) (ret i64)\n'
+                '    (body (do (host io.write_i64 (call math/calc::magic 10)) (host io.write_bytes "\\n")) (ret 0))))\n',
+                encoding="utf-8",
+            )
+
+            out1 = ws / exe("app1")
+            out2 = ws / exe("app2")
+            out3 = ws / exe("app3")
+            j1 = json.loads(
+                run_cmd(
+                    [self.terrane, "build", "plates/app", "--native", "-o", str(out1), "--json"],
+                    cwd=ws,
+                ).stdout
+            )
+            assert j1["cached"] is False
+            assert run_cmd([str(out1)], cwd=ws).stdout.strip() == b"42"
+            mods = list((ws / ".terrane/cache/trno").glob("*.trno"))
+            arts = list((ws / ".terrane/cache/artifacts").glob("*.trno"))
+            assert len(mods) == 1 and len(arts) == 1
+
+            j2 = json.loads(
+                run_cmd(
+                    [self.terrane, "build", "plates/app", "--native", "-o", str(out2), "--json"],
+                    cwd=ws,
+                ).stdout
+            )
+            assert j2["cached"] is True
+            assert out1.read_bytes() == out2.read_bytes()
+
+            # Corrupt both caches -> must fail closed and recompile identically.
+            mods[0].write_bytes(b"BAD_TRNO")
+            arts[0].write_bytes(b"BAD_ART")
+            j3 = json.loads(
+                run_cmd(
+                    [self.terrane, "build", "plates/app", "--native", "-o", str(out3), "--json"],
+                    cwd=ws,
+                ).stdout
+            )
+            assert j3["cached"] is False
+            assert out1.read_bytes() == out3.read_bytes()
+
+            # Proof cache check (Unix): failing sibling `z3` must never run on warm verify.
+            if not IS_WINDOWS:
+                tdir = ws / "vbin"
+                tdir.mkdir()
+                lv = tdir / "terrane-verify"
+                shutil.copy2(self.verify_bin, lv)
+                run_cmd([str(lv), "verify", "plates/math/calc.trn.v.md"], cwd=ws)
+                assert list((ws / ".terrane/cache/proofs").glob("*.ok"))
+                fake_z3 = tdir / "z3"
+                fake_z3.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+                fake_z3.chmod(0o755)
+                run_cmd([str(lv), "verify", "plates/math/calc.trn.v.md"], cwd=ws)
+                nc = run_cmd(
+                    [str(lv), "verify", "plates/math/calc.trn.v.md", "--no-cache"],
+                    cwd=ws,
+                    expect_ok=False,
+                )
+                assert nc.returncode != 0
+
+    def test_bootstrap_wasm_seeds(self) -> None:
+        run_cmd([self.terrane, "bootstrap", "--check"], cwd=self.repo_root)
+
+    def test_mcp_all_9_tools(self) -> None:
+        sample_mod = (
+            "(module demo\n"
+            "  (fn inc (params (val x i64)) (eff) (req (and (ge x 0) (le x 100)))"
+            " (ens (eq result (add x 1))) (ret i64) (body (ret (add x 1)))))\n"
+        )
+        reqs = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+            },
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "terrane_std_catalog", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "terrane_graph_put", "arguments": {"source": sample_mod}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "terrane_check", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "terrane_prove", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "terrane_verify_file", "arguments": {"spec_path": "plates/examples/ring_math.trn.v.md"}},
+            },
+        ]
+        payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
+        res = run_cmd([self.terrane, "mcp"], cwd=self.repo_root, input_data=payload)
+        lines = [ln for ln in res.stdout.decode("utf-8").splitlines() if ln.strip()]
+        by_id = {json.loads(ln)["id"]: json.loads(ln) for ln in lines}
+        tools = [t["name"] for t in by_id[2]["result"]["tools"]]
+        assert len(tools) == 9, tools
+        for expected in (
+            "terrane_graph_put",
+            "terrane_graph_snapshot",
+            "terrane_check",
+            "terrane_prove",
+            "terrane_prove_fn",
+            "terrane_verify_spec",
+            "terrane_verify_file",
+            "terrane_run",
+            "terrane_std_catalog",
+        ):
+            assert expected in tools, f"missing MCP tool {expected}: {tools}"
+        for rid in (3, 4, 5, 6, 7):
+            assert not by_id[rid]["result"].get("isError", False), by_id[rid]
+
+    def test_upgrade_check_and_rollback(self) -> None:
+        chk = json.loads(
+            run_cmd([self.terrane, "upgrade", "--check", "--json"], cwd=self.repo_root).stdout
+        )
+        assert chk["ok"] is True and chk["current_version"]
+
+        triple = host_triple()
+        with tempfile.TemporaryDirectory(prefix="terrane_upg_") as td:
+            root = Path(td)
+            home = root / "terrane_home"
+            v06 = home / "toolchains" / "0.6.0" / "bin"
+            shim_dir = home / "bin"
+            v06.mkdir(parents=True)
+            shim_dir.mkdir(parents=True)
+            tool_names = ("terrane", "terrane-verify", "terrane-build", "terrane-net", "terrane-mcp")
+            for t in tool_names:
+                shutil.copy2(self.bin_dir / exe(t), v06 / exe(t))
+            shutil.copy2(self.bin_dir / exe("terrane"), shim_dir / exe("terrane"))
+            (home / "current").write_text("0.6.0\n", encoding="utf-8")
+
+            # Package the 5 binaries into a mock 0.7.0 archive for the host target.
+            if IS_WINDOWS:
+                arch_name = f"terrane-native-{triple}.zip"
+                arch_path = root / arch_name
+                with zipfile.ZipFile(arch_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for t in tool_names:
+                        zf.write(v06 / exe(t), arcname=exe(t))
+            else:
+                arch_name = f"terrane-native-{triple}.tar.gz"
+                arch_path = root / arch_name
+                with tarfile.open(arch_path, "w:gz") as tf:
+                    for t in tool_names:
+                        tf.add(v06 / exe(t), arcname=exe(t))
+
+            arch_bytes = arch_path.read_bytes()
+            sums = f"{sha256_bytes(arch_bytes)}  {arch_name}\n".encode("utf-8")
+            srv = MockReleaseServer({
+                f"/v0.7.0/{arch_name}": arch_bytes,
+                "/v0.7.0/SHA256SUMS.txt": sums,
+            })
+            try:
+                shim = str(shim_dir / exe("terrane"))
+                run_cmd(
+                    [shim, "upgrade", "--version", "0.7.0", "--source", srv.base_url],
+                    cwd=root,
+                )
+                assert (home / "current").read_text(encoding="utf-8").strip() == "0.7.0"
+                assert (home / "previous").read_text(encoding="utf-8").strip() == "0.6.0"
+                run_cmd([shim, "upgrade", "--rollback"], cwd=root)
+                assert (home / "current").read_text(encoding="utf-8").strip() == "0.6.0"
+
+                # Verify bootstrap-stage0 script rejects tampered Stage-0 SHA-256 lockfiles.
+                bad_lock = root / "bad.lock"
+                bad_lock.write_text(
+                    "STAGE0_VERSION=0.7.0\n"
+                    "STAGE0_REPO=bradwestness/terrane\n"
+                    f"SHA256_{triple.replace('-', '_')}={'0' * 64}\n",
+                    encoding="utf-8",
+                )
+                env = dict(os.environ)
+                env["TERRANE_RELEASE_URL"] = f"{srv.base_url}/v0.7.0"
+                if IS_WINDOWS:
+                    bad_boot = run_cmd(
+                        [
+                            "pwsh",
+                            "-NoProfile",
+                            "-File",
+                            str(self.repo_root / "scripts/bootstrap-stage0.ps1"),
+                            "-LockFile",
+                            str(bad_lock),
+                            "-OutDir",
+                            str(root / "bad_boot"),
+                        ],
+                        cwd=self.repo_root,
+                        env=env,
+                        expect_ok=False,
+                    )
+                else:
+                    bad_boot = run_cmd(
+                        [
+                            "bash",
+                            str(self.repo_root / "scripts/bootstrap-stage0.sh"),
+                            "--lock-file",
+                            str(bad_lock),
+                            "--out-dir",
+                            str(root / "bad_boot"),
+                        ],
+                        cwd=self.repo_root,
+                        env=env,
+                        expect_ok=False,
+                    )
+                assert bad_boot.returncode != 0, "tampered Stage-0 SHA-256 must fail closed"
+            finally:
+                srv.close()
+
+    def test_affected_plates_planner(self) -> None:
+        py = sys.executable
+        docs = json.loads(
+            run_cmd(
+                [py, "scripts/affected-plates.py", "--event", "pull_request", "--changed-file", "README.md", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert docs["scope"] == "docs" and docs["run_ci"] is False
+        leaf = json.loads(
+            run_cmd(
+                [
+                    py,
+                    "scripts/affected-plates.py",
+                    "--event",
+                    "pull_request",
+                    "--changed-file",
+                    "plates/examples/ring_math.trn.v.md",
+                    "--json",
+                ],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert leaf["scope"] == "plate-leaf" and leaf["run_cross_platform"] is False
+
+    def run_all(self) -> None:
+        tests = [
+            self.test_version_help_and_errors,
+            self.test_init_and_verify_scaffold,
+            self.test_std_list_graph_lex_parse_check_prove,
+            self.test_lint_verify_report_03_and_plate_tests,
+            self.test_wit_openapi_doc_and_components,
+            self.test_trno_and_proof_incremental_cache,
+            self.test_bootstrap_wasm_seeds,
+            self.test_mcp_all_9_tools,
+            self.test_upgrade_check_and_rollback,
+            self.test_affected_plates_planner,
+        ]
+        t0 = time.monotonic()
+        for fn in tests:
+            st = time.monotonic()
+            fn()
+            dt = time.monotonic() - st
+            print(f"  [PASS] {fn.__name__} ({dt:.2f}s)", flush=True)
+        print(
+            f"native-cli-suite ok: {len(tests)}/{len(tests)} passed in {time.monotonic() - t0:.2f}s",
+            flush=True,
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Zero-Rust Terrane CLI & MCP integration test suite")
+    parser.add_argument("--bin-dir", required=True, help="Directory with the 5 native terrane binaries")
+    parser.add_argument("--repo-root", default=".", help="Terrane repository root")
+    args = parser.parse_args()
+    suite = NativeCliSuite(Path(args.bin_dir), Path(args.repo_root))
+    suite.run_all()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

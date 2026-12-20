@@ -118,12 +118,41 @@ jobs:
           for f in crates/terrane/tests/*.rs; do
             name=$(basename "$f" .rs)
             case "$name" in
-              verifiedmark_conformance|core_03_conformance|markdown_spec_tests|terrane_test_runner_tests|examples_e2e|scenarios_and_di|native_emit_e2e|install_upgrade_e2e|incremental_cache_e2e)
+              self_host_*|verifiedmark_conformance|core_03_conformance|markdown_spec_tests|terrane_test_runner_tests|examples_e2e|scenarios_and_di|native_emit_e2e|install_upgrade_e2e|incremental_cache_e2e)
                 ;;
               *)
                 args+=(--test "$name")
                 ;;
             esac
+          done
+          cargo test --workspace "${args[@]}"
+
+  tests-self-host:
+    name: tests-self-host
+    needs: [plan]
+    if: needs.plan.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-self-host
+
+      - name: Run self-hosted compiler pass E2E suites
+        run: |
+          set -euo pipefail
+          args=()
+          for f in crates/terrane/tests/self_host_*.rs; do
+            args+=(--test "$(basename "$f" .rs)")
           done
           cargo test --workspace "${args[@]}"
 
@@ -216,55 +245,39 @@ jobs:
             --test install_upgrade_e2e \
             --test incremental_cache_e2e
 
-      - name: Zero-Rust Linux x86-64 ELF64 Stage 1 == Stage 2 self-hosting gate
+      - name: Zero-Rust Linux x86-64 ELF64 Stage 0 -> Stage 1 == Stage 2 self-hosting gate
         env:
           AFFECTED_PLATES: ${{ needs.plan.outputs.affected_plates }}
           CI_SCOPE: ${{ needs.plan.outputs.scope }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          mkdir -p /tmp/terrane-s0
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
-            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s0/$b"
           done
-          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
-            p="${spec%%:*}"; b="${spec##*:}"
-            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
-            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
-          done
-          ls -lh /tmp/terrane-s2/
-          /tmp/terrane-s2/terrane upgrade --check --json
-          /tmp/terrane-s2/terrane bootstrap --check
-          /tmp/terrane-s2/terrane lint plates --profile wasm
-          /tmp/terrane-s2/terrane lint _verifiedmark/conformance/valid --profile core
-          /tmp/terrane-s2/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
-          /tmp/terrane-s2/terrane verify plates/std/core
-          /tmp/terrane-s2/terrane verify plates/examples
+          ./scripts/bootstrap-stage0.sh --stage0-dir /tmp/terrane-s0 --out-dir /tmp/terrane-boot
+          ls -lh /tmp/terrane-boot/bin/
+          python3 scripts/test-native-cli.py --bin-dir /tmp/terrane-boot/bin
+          /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/valid --profile core
+          /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
           if [ "$CI_SCOPE" = "plate-leaf" ] && [ -n "$AFFECTED_PLATES" ]; then
             echo "Verifying PR-affected Plate subgraph: $AFFECTED_PLATES"
             for pdir in $AFFECTED_PLATES; do
               if [ -d "$pdir" ]; then
-                /tmp/terrane-s2/terrane verify "$pdir"
+                /tmp/terrane-boot/bin/terrane verify "$pdir"
               fi
             done
           fi
-          /tmp/terrane-s2/terrane run plates/greeter
-          /tmp/terrane-s2/terrane run plates/greeter -- World
-          python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-s2/terrane verify --json
-          python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-s2/terrane verify --json
-          /tmp/terrane-s2/terrane verify plates/orders_api/api.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema_version"]=="verifiedmark-report/0.3" and d["profile"]=="verifiedmark-wasm/0.3" and d["passed"] is True and d["summary"]["examples_checked"] == 8 and d.get("evidence") and d["evidence"][0]["eligible"] is True'
-          /tmp/terrane-s2/terrane verify plates/examples/ring_math.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["summary"]["examples_checked"] == 105'
-          /tmp/terrane-s2/terrane verify plates/std/alloc/clock_cache.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["extensions"]["wasm_bytes"] == 5922 and d["summary"]["examples_checked"] == 24'
-          /tmp/terrane-s2/terrane test plates
-          /tmp/terrane-s2/terrane graph plates/std/core/.trn/fmt.trn
-          /tmp/terrane-s2/terrane build plates/greeter --component -o /tmp/tn-greeter.comp.wasm
-          /tmp/terrane-s2/terrane emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
-          /tmp/terrane-s2/terrane plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
+          python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-boot/bin/terrane verify --json
+          python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm /tmp/terrane-boot/bin/terrane verify --json
+          python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm /tmp/terrane-boot/bin/terrane verify --json
+          python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-boot/bin/terrane verify --json
 
   rust:
     name: rust
     runs-on: ubuntu-latest
-    needs: [plan, hygiene, tests-core, tests-conformance, native-linux-x86_64]
+    needs: [plan, hygiene, tests-core, tests-self-host, tests-conformance, native-linux-x86_64]
     if: always()
     steps:
       - name: Verify required host CI lanes
@@ -272,11 +285,12 @@ jobs:
           R_PLAN: ${{ needs.plan.result }}
           R_HYGIENE: ${{ needs.hygiene.result }}
           R_CORE: ${{ needs.tests-core.result }}
+          R_SELF: ${{ needs.tests-self-host.result }}
           R_CONF: ${{ needs.tests-conformance.result }}
           R_NATIVE: ${{ needs.native-linux-x86_64.result }}
         run: |
-          echo "plan=$R_PLAN hygiene=$R_HYGIENE tests-core=$R_CORE tests-conformance=$R_CONF native-linux-x86_64=$R_NATIVE"
-          for r in "$R_PLAN" "$R_HYGIENE" "$R_CORE" "$R_CONF" "$R_NATIVE"; do
+          echo "plan=$R_PLAN hygiene=$R_HYGIENE tests-core=$R_CORE tests-self-host=$R_SELF tests-conformance=$R_CONF native-linux-x86_64=$R_NATIVE"
+          for r in "$R_PLAN" "$R_HYGIENE" "$R_CORE" "$R_SELF" "$R_CONF" "$R_NATIVE"; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
               echo "error: required CI lane failed with status '$r'" >&2
               exit 1
@@ -320,26 +334,16 @@ jobs:
           cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
           cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
 
-      - name: Zero-Rust Linux ARM64 ELF64 Stage 1 == Stage 2 self-hosting gate
+      - name: Zero-Rust Linux ARM64 ELF64 Stage 0 -> Stage 1 == Stage 2 self-hosting gate
         run: |
           set -euo pipefail
-          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          mkdir -p /tmp/terrane-s0
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
-            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s0/$b"
           done
-          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
-            p="${spec%%:*}"; b="${spec##*:}"
-            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
-            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
-          done
-          /tmp/terrane-s2/terrane upgrade --check --json
-          /tmp/terrane-s2/terrane bootstrap --check
-          /tmp/terrane-s2/terrane verify plates/std/core
-          /tmp/terrane-s2/terrane verify plates/examples
-          /tmp/terrane-s2/terrane run plates/greeter
-          /tmp/terrane-s2/terrane run plates/greeter -- World
-          /tmp/terrane-s2/terrane test plates
+          ./scripts/bootstrap-stage0.sh --stage0-dir /tmp/terrane-s0 --out-dir /tmp/terrane-boot
+          python3 scripts/test-native-cli.py --bin-dir /tmp/terrane-boot/bin
 
   native-macos-arm64:
     name: native-macos-arm64
@@ -380,26 +384,16 @@ jobs:
           cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
           cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
 
-      - name: Zero-Rust macOS ARM64 Mach-O Stage 1 == Stage 2 self-hosting gate
+      - name: Zero-Rust macOS ARM64 Mach-O Stage 0 -> Stage 1 == Stage 2 self-hosting gate
         run: |
           set -euo pipefail
-          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          mkdir -p /tmp/terrane-s0
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
-            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s0/$b"
           done
-          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
-            p="${spec%%:*}"; b="${spec##*:}"
-            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
-            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
-          done
-          /tmp/terrane-s2/terrane upgrade --check --json
-          /tmp/terrane-s2/terrane bootstrap --check
-          /tmp/terrane-s2/terrane verify plates/std/core
-          /tmp/terrane-s2/terrane verify plates/examples
-          /tmp/terrane-s2/terrane run plates/greeter
-          /tmp/terrane-s2/terrane run plates/greeter -- World
-          /tmp/terrane-s2/terrane test plates
+          ./scripts/bootstrap-stage0.sh --stage0-dir /tmp/terrane-s0 --out-dir /tmp/terrane-boot
+          python3 scripts/test-native-cli.py --bin-dir /tmp/terrane-boot/bin
 
   native-windows-x86_64:
     name: native-windows-x86_64
@@ -448,13 +442,13 @@ jobs:
           cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
           cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
 
-      - name: Zero-Rust Windows x86-64 PE64 Stage 1 == Stage 2 self-hosting gate
+      - name: Zero-Rust Windows x86-64 PE64 Stage 0 -> Stage 1 == Stage 2 self-hosting gate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $s1 = "$env:TEMP\terrane-s1"
-          $s2 = "$env:TEMP\terrane-s2"
-          New-Item -ItemType Directory -Force -Path $s1, $s2 | Out-Null
+          $s0 = "$env:TEMP\terrane-s0"
+          $boot = "$env:TEMP\terrane-boot"
+          New-Item -ItemType Directory -Force -Path $s0 | Out-Null
           $tools = @(
             @("terrane", "terrane.exe"),
             @("terrane_verify", "terrane-verify.exe"),
@@ -463,27 +457,10 @@ jobs:
             @("terrane_mcp", "terrane-mcp.exe")
           )
           foreach ($t in $tools) {
-            .\target\release\terrane.exe build "plates/tools/$($t[0])" --native -o "$s1\$($t[1])"
-            if ($LASTEXITCODE -ne 0) { throw "Stage 1 build failed for $($t[0]) ($LASTEXITCODE)" }
+            .\target\release\terrane.exe build "plates/tools/$($t[0])" --native -o "$s0\$($t[1])"
+            if ($LASTEXITCODE -ne 0) { throw "Stage 0 seed build failed for $($t[0]) ($LASTEXITCODE)" }
           }
-          foreach ($t in $tools) {
-            & "$s1\terrane.exe" build "plates/tools/$($t[0])" --native --no-cache -o "$s2\$($t[1])"
-            if ($LASTEXITCODE -ne 0) { throw "Stage 1 self-rebuild failed for $($t[0]) ($LASTEXITCODE)" }
-            $h1 = (Get-FileHash "$s1\$($t[1])" -Algorithm SHA256).Hash
-            $h2 = (Get-FileHash "$s2\$($t[1])" -Algorithm SHA256).Hash
-            if ($h1 -ne $h2) { throw "Stage 1 ($h1) != Stage 2 ($h2) for $($t[1])" }
-            Write-Host "Windows PE64 Stage 1 == Stage 2 bit-exact: $($t[1]) ($h1)"
-          }
-          $cli = "$s2\terrane.exe"
-          & $cli upgrade --check --json
-          if ($LASTEXITCODE -ne 0) { throw "upgrade --check failed ($LASTEXITCODE)" }
-          & $cli bootstrap --check
-          if ($LASTEXITCODE -ne 0) { throw "bootstrap --check failed ($LASTEXITCODE)" }
-          & $cli verify plates/std/core
-          if ($LASTEXITCODE -ne 0) { throw "verify std/core failed ($LASTEXITCODE)" }
-          & $cli verify plates/examples
-          if ($LASTEXITCODE -ne 0) { throw "verify examples failed ($LASTEXITCODE)" }
-          & $cli run plates/greeter
-          if ($LASTEXITCODE -ne 0) { throw "run greeter failed ($LASTEXITCODE)" }
-          & $cli run plates/greeter -- World
-          if ($LASTEXITCODE -ne 0) { throw "run greeter -- World failed ($LASTEXITCODE)" }
+          .\scripts\bootstrap-stage0.ps1 -Stage0Dir $s0 -OutDir $boot
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap-stage0.ps1 failed ($LASTEXITCODE)" }
+          python scripts/test-native-cli.py --bin-dir "$boot\bin"
+          if ($LASTEXITCODE -ne 0) { throw "test-native-cli.py failed ($LASTEXITCODE)" }
