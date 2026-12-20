@@ -1505,6 +1505,8 @@ class NativeCliSuite:
             run_cmd([self.terrane, "build", str(greeter_wasm), "--native", "--no-cache", "-o", str(greeter_aot)], cwd=out_dir)
             r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
             assert r_dir.stdout.strip() == b"Hello, NativeAOT!", f"unexpected direct AOT output: {r_dir.stdout!r}"
+            r_aot_help = run_cmd([str(greeter_aot), "--__aot_help"], cwd=out_dir)
+            assert b"--__aot_fn" in r_aot_help.stdout and b"--__aot_json" in r_aot_help.stdout, f"unexpected --__aot_help: {r_aot_help.stdout!r}"
             r_dir_in = run_cmd([str(greeter_aot)], cwd=out_dir, input_data=b"AotUser\n")
             assert r_dir_in.stdout == b"Hello, AotUser!\n", f"unexpected interactive AOT output: {r_dir_in.stdout!r}"
 
@@ -1837,6 +1839,17 @@ class NativeCliSuite:
                 + f64b(qnan64) + f64c(1.0) + b"\xa5\x22\x01\x20\x01\x62\x71",
                 17,
             )
+            # bit 18: nested VK_FACC spill & chained FP expr:
+            # sqrt(3.0*3.0 + 4.0*4.0) + promote(demote(1.5 + 2.5)) + select(2.0*3.0, 9.0*9.0, 1) == 5.0 + 4.0 + 6.0 == 15.0
+            c0 += check_bit(
+                f64c(3.0) + f64c(3.0) + b"\xa2"
+                + f64c(4.0) + f64c(4.0) + b"\xa2\xa0\x9f"
+                + f64c(1.5) + f64c(2.5) + b"\xa0\xb6\xbb\xa0"
+                + f64c(2.0) + f64c(3.0) + b"\xa2"
+                + f64c(9.0) + f64c(9.0) + b"\xa2\x41\x01\x1b\xa0"
+                + f64c(15.0) + b"\x61",
+                18,
+            )
             b_p3_arith = fn_body(b"\x02\x01\x7d\x01\x7c", c0)
 
             # fn 1: fp_rounding() -> 18-bit mask covering f32 & f64 ceil/floor/trunc/nearest + -0.0 + ties-to-even + Inf/NaN/large
@@ -2011,7 +2024,7 @@ class NativeCliSuite:
                 + sec(10, vec([b_p3_arith, b_p3_round, b_p3_cmp, b_p3_trap, b_p3_pi]))
             )
             r_p3a = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_arith_minmax", "--json"], cwd=out_dir).stdout)
-            assert r_p3a["ok"] is True and r_p3a["return"] == (1 << 18) - 1, f"fp_arith_minmax mismatch: {r_p3a} (bin={bin(r_p3a.get('return', 0))})"
+            assert r_p3a["ok"] is True and r_p3a["return"] == (1 << 19) - 1, f"fp_arith_minmax mismatch: {r_p3a} (bin={bin(r_p3a.get('return', 0))})"
             r_p3r = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_rounding", "--json"], cwd=out_dir).stdout)
             assert r_p3r["ok"] is True and r_p3r["return"] == (1 << 18) - 1, f"fp_rounding mismatch: {r_p3r} (bin={bin(r_p3r.get('return', 0))})"
             r_p3c = json.loads(run_cmd([self.terrane, "run", str(p3_wasm), "--aot", "--fn", "fp_cmp_conv_sat", "--json"], cwd=out_dir).stdout)
@@ -2113,8 +2126,8 @@ class NativeCliSuite:
             rz_miss = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(out_dir / "missing.wasm")], cwd=out_dir, expect_ok=False)
             assert rz_miss.returncode != 0 and b"wasm SMT solver not found" in rz_miss.stderr
 
-    def run_all(self) -> None:
-        tests = [
+    def all_tests(self) -> list:
+        return [
             self.test_version_help_and_errors,
             self.test_init_and_verify_scaffold,
             self.test_std_list_graph_lex_parse_check_prove,
@@ -2132,6 +2145,16 @@ class NativeCliSuite:
             self.test_wasm_float_wasi_fs_and_components,
             self.test_wasm_aot_and_z3_wasm,
         ]
+
+    def run_all(self, suites: list[str] | None = None) -> None:
+        all_fns = self.all_tests()
+        if suites:
+            tests = [fn for fn in all_fns if any(s == fn.__name__ or s in fn.__name__ for s in suites)]
+            if not tests:
+                names = ", ".join(fn.__name__ for fn in all_fns)
+                raise SystemExit(f"error: no test suites matched {suites!r}; available: {names}")
+        else:
+            tests = all_fns
         t0 = time.monotonic()
         for fn in tests:
             st = time.monotonic()
@@ -2148,9 +2171,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Standalone Terrane CLI & MCP integration test suite")
     parser.add_argument("--bin-dir", required=True, help="Directory with the 5 native terrane binaries")
     parser.add_argument("--repo-root", default=".", help="Terrane repository root")
+    parser.add_argument(
+        "--suite",
+        action="append",
+        default=[],
+        help="Run only suite(s) matching exact name or substring (repeatable)",
+    )
+    parser.add_argument("--list-suites", action="store_true", help="List available test suite names and exit")
     args = parser.parse_args()
     suite = NativeCliSuite(Path(args.bin_dir), Path(args.repo_root))
-    suite.run_all()
+    if args.list_suites:
+        for fn in suite.all_tests():
+            print(fn.__name__)
+        return 0
+    suite.run_all(args.suite or None)
     return 0
 
 

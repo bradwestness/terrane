@@ -117,6 +117,22 @@
       (do (call x_e3 g (call x64_enc_rex 1 0 0 b) 0x89 (call x64_enc_modrm 3 0 lo)))
       (ret unit)))
 
+  ; Move f32/f64 bits from xmm0 into x86-64 hardware GPR `dst` (0..11)
+  (fn x_mov_hw_from_xmm0
+    (params (mut g gc::GrowCode) (val dst i64) (val is32 bool))
+    (eff alloc)
+    (req (and (ge dst 0) (le dst 11)))
+    (ret unit)
+    (body
+      (let b (shr_u dst 3))
+      (let lo (band dst 7))
+      (do (call gc::gc_u8 g 0x66))
+      (if (not is32)
+        (then (do (call gc::gc_u8 g (call x64_enc_rex 1 0 0 b))))
+        (elif (ne b 0) (do (call gc::gc_u8 g 0x41))))
+      (do (call x_e3 g 0x0f 0x7e (call x64_enc_modrm 3 0 lo)))
+      (ret unit)))
+
   (fn x_pop_hw
     (params (mut g gc::GrowCode) (val dst i64))
     (eff alloc)
