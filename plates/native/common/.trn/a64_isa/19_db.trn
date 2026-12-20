@@ -145,6 +145,10 @@
           (do (call a64_pop_reg ctx 0))
           (do (call a64_call_rt ctx 34))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.self_exe")
+        (then
+          (do (call a64_call_rt ctx 47))
+          (ret true)))
       (ret false)))
 
   (fn a64_emit_net_db_host

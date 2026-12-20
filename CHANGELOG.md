@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Capability-Scoped Tool Sub-Binaries (`plates/tools/*`, `plates/cli/argv/{router,tlv}`, `fs.self_exe`):**
+  - Added the direct-kernel / Win32 `(host fs.self_exe) -> bytes` host op to `compiler/ir_checker` and all four target-isolated native backends (`x86_64_elf` via `SYS_readlink("/proc/self/exe")`, `arm64_elf` via `SYS_readlinkat`, `arm64_macho` via `LC_MAIN` `apple[0]` `executable_path=` with `argv[0]` fallback, and `x86_64_pe` via `GetModuleFileNameA` in `pe64`'s `kernel32.dll` IAT).
+  - Added `upgrade [--check] [--version <ver>] [--rollback] [--json]`, `tool_for_cmd`, and verified TLV decoders (`cli/argv/tlv`) to `plates/cli/argv`, plus reusable `plates/tools/{common,plate_link,overlay}` library Plates.
+  - Replaced the monolithic `plates/terrane_native` binary (~2.78 MB) with five capability-isolated zero-Rust native executables under `plates/tools/` verified bit-for-bit identical across `Stage 1 == Stage 2` on Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64:
+    - `terrane` (`40 KB`, `alloc, io, fs`) — thin CLI router/shim on `PATH` with zero compiler, native codegen, `smt`, or `net`/`http` code.
+    - `terrane-build` (`1.41 MB`, `alloc, io, fs`) — `emit`, `build`, `run`, `plate compose`, `bootstrap`; zero `smt`/`net`/`http`/`db` code; sole binary linking `native/*` backends.
+    - `terrane-verify` (`1.95 MB`, `alloc, io, fs, smt`) — `lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`, `parse`, `graph`; zero `net`/`http` or `native/*` code.
+    - `terrane-net` (`1.23 MB`, `alloc, io, fs, net, http`) — `serve`, `plate push|pull`, `upgrade`; sole binary with `net`/`http` permissions, zero `smt` or `native/*` code.
+    - `terrane-mcp` (`1.67 MB`, `alloc, io, fs, smt`) — `mcp` (9/9 JSON-RPC 2.0 tools), `doc`, `init`, `openapi`, `wit`, `std list`, `plate inspect`; zero `net`/`http` or `native/*` code.
+  - Updated `crates/terrane/tests/native_emit_e2e.rs`, `.github/workflows/ci.yml`, and `.github/workflows/release.yml` to build, verify bit-exact `Stage 1 == Stage 2`, and package all five capability-scoped tool binaries.
 - **Target-Isolated Native Backends, Linux ARM64 ELF64, & Windows x86-64 PE64 (`plates/native/*`, `plates/cli`, `plates/terrane_native`, `.github/workflows/{ci,release}.yml`):**
   - Split the monolithic `plates/native/emit` module into `plates/native/common` (`state`, `macho`, `elf64`, `pe64`, and OS-agnostic `a64_isa`/`x64_isa` codegen engines) plus four independently verified per-target Plates: `native/arm64_macho`, `native/x86_64_elf`, `native/arm64_elf`, and `native/x86_64_pe` (`10/10` specs verified, each target `41–48 KB` Wasm / `177–438` Z3 proofs).
   - Added `native/arm64_elf` (`aarch64-unknown-linux-gnu` static ELF64 with 4 KB-aligned `EM_AARCH64` code placement for `ADRP+ADD` and direct Linux `asm-generic` `svc #0` syscalls).

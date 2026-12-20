@@ -89,3 +89,43 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"plate\x00pull" | "0.1.0" | 2 |
 | b"plate\x00push\x00greeter\x00ghcr.io/org/greeter:0.1.0\x00--component" | "0.1.0" | 0 |
 | b"plate\x00push\x00greeter" | "0.1.0" | 2 |
+| b"upgrade\x00--check\x00--json" | "0.1.0" | 0 |
+| b"upgrade\x00--version\x000.6.0" | "0.1.0" | 0 |
+| b"upgrade\x00--rollback" | "0.1.0" | 0 |
+| b"upgrade\x00--bogus" | "0.1.0" | 2 |
+
+### `tool_for_cmd(cmd_id: int) -> int`
+
+Maps a validated CLI command ID (`1..=25`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+
+- Returns `0 <= result <= 4`
+
+| cmd_id | returns |
+| --- | --- |
+| 0 | 0 |
+| 1 | 1 |
+| 2 | 1 |
+| 3 | 1 |
+| 4 | 2 |
+| 5 | 2 |
+| 6 | 2 |
+| 7 | 1 |
+| 8 | 2 |
+| 9 | 4 |
+| 10 | 4 |
+| 11 | 1 |
+| 12 | 1 |
+| 13 | 4 |
+| 14 | 1 |
+| 15 | 4 |
+| 16 | 4 |
+| 17 | 4 |
+| 18 | 1 |
+| 19 | 3 |
+| 20 | 1 |
+| 21 | 4 |
+| 22 | 2 |
+| 23 | 3 |
+| 24 | 3 |
+| 25 | 3 |
+| 26 | 0 |

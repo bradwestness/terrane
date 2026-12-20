@@ -3,26 +3,13 @@
   (use native/common/state as cs)
   (use native/common/a64_isa as a64)
 
-  ; Emit macOS ARM64 SYS_mmap(0, 2 GiB demand-paged) saving LC_MAIN (x0=argc, x1=argv) at [x26+0..16], x27=base+16.
+  ; Emit macOS ARM64 SYS_mmap(0, 2 GiB demand-paged) saving LC_MAIN (x0=argc, x1=argv, x3=apple) at [x26+0,8,24], x27=base+64K.
   (fn a64_emit_mmap_init
     (params (mut ctx cs::EmitState))
     (eff)
     (ret unit)
     (body
-      (do (call a64::a64_insn ctx 2852127737))
-      (do (call a64::a64_insn ctx 2852193274))
-      (do (call a64::a64_insn ctx 3531603968))
-      (do (call a64::a64_insn ctx 3534749697))
-      (do (call a64::a64_insn ctx 3531604066))
-      (do (call a64::a64_insn ctx 3531735107))
-      (do (call a64::a64_insn ctx 2457862148))
-      (do (call a64::a64_insn ctx 3531603973))
-      (do (call a64::a64_insn ctx 3531610288))
-      (do (call a64::a64_insn ctx 3556773889))
-      (do (call a64::a64_insn ctx 4177526809))
-      (do (call a64::a64_insn ctx 4177527834))
-      (do (call a64::a64_insn ctx 2852127738))
-      (do (call a64::a64_insn ctx 2436907867))))
+      (do (call cs::emit_raw_bytes ctx "\xf9\x03\x00\xaa\xfa\x03\x01\xaa\xf8\x03\x03\xaa\x00\x00\x80\xd2\x01\x00\xb0\xd2\x62\x00\x80\xd2\x43\x00\x82\xd2\x04\x00\x80\x92\x05\x00\x80\xd2\xb0\x18\x80\xd2\x01\x10\x00\xd4\x19\x00\x00\xf9\x1a\x04\x00\xf9\x18\x0c\x00\xf9\xfa\x03\x00\xaa\x5b\x43\x40\x91"))))
 
   (fn a64_emit_rt_io_write_bytes
     (params (mut ctx cs::EmitState))

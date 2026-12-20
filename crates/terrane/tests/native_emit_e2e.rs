@@ -905,13 +905,15 @@ fn native_cli_syscalls_and_argv_router_execute_bare_metal() {
   (fn main (params) (eff alloc io fs) (ret i64)
     (body
       (let a (host io.args))
+      (let selfp (host fs.self_exe))
       (let sin (host io.read_stdin))
       (let mk1 (host fs.mkdir "{sub_dir_s}"))
       (let mk2 (host fs.mkdir "{sub_dir_s}"))
       (let wr (host fs.write_bytes "{sub_file_s}" sin))
       (let ex (host fs.exists "{sub_file_s}"))
+      (let self_ok (and (gt (len selfp) 0) (host fs.exists selfp)))
       (do (host io.write_i64 (len a)) (host io.write_bytes ":") (host io.write_bytes a) (host io.write_bytes "|") (host io.write_bytes sin) (host io.write_err "err-ok\n"))
-      (if (and mk1 mk2 wr ex) (then (ret 0)) (else (ret 9))))))"#
+      (if (and mk1 mk2 wr ex self_ok) (then (ret 0)) (else (ret 9))))))"#
     );
     let sys_trn = dir.join("cli_sys.trn");
     let sys_bin = exe_path(&dir, "cli_sys_bin");
@@ -1163,75 +1165,100 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+const TOOL_BINARIES: [(&str, &str); 5] = [
+    ("tools/terrane", "terrane"),
+    ("tools/terrane_verify", "terrane-verify"),
+    ("tools/terrane_build", "terrane-build"),
+    ("tools/terrane_net", "terrane-net"),
+    ("tools/terrane_mcp", "terrane-mcp"),
+];
+
 fn assert_quad_target_native_cli(root: &std::path::Path) {
-    let built_plate = terrane::spec::build_executable_plate_with_mode(
-        "terrane_native",
-        &root.join("plates"),
-        &[root.join("plates")],
-        None,
-        false,
-    )
-    .expect("link terrane_native plate");
-    let linked_src = terrane::ir::format_module(&built_plate.module);
-    for (export, check) in [
-        (
-            "emit_native_macho_arm64",
-            assert_valid_macho_arm64 as fn(&[u8]),
-        ),
-        (
-            "emit_native_elf64_x86_64",
-            assert_valid_elf64_x86_64 as fn(&[u8]),
-        ),
-        (
-            "emit_native_elf64_arm64",
-            assert_valid_elf64_arm64 as fn(&[u8]),
-        ),
-        (
-            "emit_native_pe64_x86_64",
-            assert_valid_pe64_x86_64 as fn(&[u8]),
-        ),
-    ] {
-        let raw = terrane::wasm::call_cli_bytes(
-            export,
-            &[terrane::wasm::WasmArg::Bytes(linked_src.as_bytes())],
-            4_000_000_000,
+    for plate_name in ["tools/terrane", "tools/terrane_build"] {
+        let built_plate = terrane::spec::build_executable_plate_with_mode(
+            plate_name,
+            &root.join("plates"),
+            &[root.join("plates")],
+            None,
+            false,
         )
-        .unwrap_or_else(|e| panic!("cli.wasm::{export} failed: {e}"));
-        assert_eq!(
-            raw.first().copied(),
-            Some(0),
-            "{export} error: {}",
-            String::from_utf8_lossy(&raw[1..])
-        );
-        check(&raw[1..]);
+        .unwrap_or_else(|e| panic!("link {plate_name} plate: {e}"));
+        let linked_src = terrane::ir::format_module(&built_plate.module);
+        for (export, check) in [
+            (
+                "emit_native_macho_arm64",
+                assert_valid_macho_arm64 as fn(&[u8]),
+            ),
+            (
+                "emit_native_elf64_x86_64",
+                assert_valid_elf64_x86_64 as fn(&[u8]),
+            ),
+            (
+                "emit_native_elf64_arm64",
+                assert_valid_elf64_arm64 as fn(&[u8]),
+            ),
+            (
+                "emit_native_pe64_x86_64",
+                assert_valid_pe64_x86_64 as fn(&[u8]),
+            ),
+        ] {
+            let raw = terrane::wasm::call_cli_bytes(
+                export,
+                &[terrane::wasm::WasmArg::Bytes(linked_src.as_bytes())],
+                4_000_000_000,
+            )
+            .unwrap_or_else(|e| panic!("cli.wasm::{export} ({plate_name}) failed: {e}"));
+            assert_eq!(
+                raw.first().copied(),
+                Some(0),
+                "{export} ({plate_name}) error: {}",
+                String::from_utf8_lossy(&raw[1..])
+            );
+            check(&raw[1..]);
+        }
     }
+}
+
+fn build_stage1_tool_binaries(
+    bin: &str,
+    root: &std::path::Path,
+    stage1_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    for (plate, stem) in TOOL_BINARIES {
+        let out_bin = exe_path(stage1_dir, stem);
+        let plate_arg = format!("plates/{plate}");
+        let build = std::process::Command::new(bin)
+            .current_dir(root)
+            .args(["build", &plate_arg, "--native", "-o"])
+            .arg(&out_bin)
+            .output()
+            .unwrap_or_else(|e| panic!("terrane build {plate_arg} --native: {e}"));
+        assert!(
+            build.status.success(),
+            "building {stem} ({plate_arg}) failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+    let router = exe_path(stage1_dir, "terrane");
+    let router_bytes = fs::read(&router).expect("read thin terrane router");
+    assert!(
+        router_bytes.len() < 128 * 1024,
+        "thin terrane router should stay tiny (<128 KiB), got {} B",
+        router_bytes.len()
+    );
+    router
 }
 
 #[test]
 fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     let bin = env!("CARGO_BIN_EXE_terrane");
     let root = repo_root();
-    let dir = std::env::temp_dir().join(format!("terrane_native_cli_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("terrane_tools_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create temp dir");
+    let stage1_dir = dir.join("s1");
+    fs::create_dir_all(&stage1_dir).expect("create temp s1 dir");
     assert_quad_target_native_cli(&root);
-
-    let native_cli = dir.join(if cfg!(windows) {
-        "terrane-native.exe"
-    } else {
-        "terrane-native"
-    });
-    let build = std::process::Command::new(bin)
-        .current_dir(&root)
-        .args(["build", "plates/terrane_native", "--native", "-o"])
-        .arg(&native_cli)
-        .output()
-        .expect("terrane build plates/terrane_native --native");
-    assert!(
-        build.status.success(),
-        "building terrane-native failed: {}",
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let native_cli = build_stage1_tool_binaries(bin, &root, &stage1_dir);
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -1245,7 +1272,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
                 .current_dir(&root)
                 .args(args)
                 .output()
-                .expect("run terrane-native")
+                .expect("run thin terrane router")
         };
 
         let ver = run_cli(&["--version"]);
@@ -1255,12 +1282,24 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
             concat!("terrane ", env!("CARGO_PKG_VERSION"), "\n")
         );
 
+        let upg = run_cli(&["upgrade", "--check", "--json"]);
+        assert_eq!(upg.status.code(), Some(0));
+        let upg_s = String::from_utf8_lossy(&upg.stdout);
+        assert!(
+            upg_s.contains("\"ok\":true") && upg_s.contains("\"check_only\":true"),
+            "upgrade stdout={upg_s}"
+        );
+
         let lint = run_cli(&["lint", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(lint.status.code(), Some(0));
 
         let lint_all = run_cli(&["lint", "plates"]);
         assert_eq!(lint_all.status.code(), Some(0));
-        assert!(String::from_utf8_lossy(&lint_all.stdout).contains("193 spec(s)"));
+        assert!(
+            String::from_utf8_lossy(&lint_all.stdout).contains("210 spec(s)"),
+            "lint stdout={}",
+            String::from_utf8_lossy(&lint_all.stdout)
+        );
 
         let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(vfy.status.code(), Some(0));
@@ -1330,6 +1369,48 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     all(target_os = "linux", target_arch = "aarch64"),
     all(target_os = "windows", target_arch = "x86_64")
 ))]
+fn rebuild_and_assert_stage2_tools(
+    native_cli: &std::path::Path,
+    root: &std::path::Path,
+    stage2_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let stage1_dir = native_cli.parent().expect("s1 dir");
+    fs::create_dir_all(stage2_dir).expect("create s2 dir");
+    for (plate, stem) in TOOL_BINARIES {
+        let s1_bin = exe_path(stage1_dir, stem);
+        let s2_bin = exe_path(stage2_dir, stem);
+        let plate_arg = format!("plates/{plate}");
+        let s2 = std::process::Command::new(native_cli)
+            .current_dir(root)
+            .args(["build", &plate_arg, "--native", "-o"])
+            .arg(&s2_bin)
+            .output()
+            .unwrap_or_else(|e| panic!("Stage 1 rebuild of {plate_arg}: {e}"));
+        assert_eq!(
+            s2.status.code(),
+            Some(0),
+            "Stage 1 self-rebuild of {stem} stderr={}",
+            String::from_utf8_lossy(&s2.stderr)
+        );
+        let b1 = fs::read(&s1_bin).expect("read stage1");
+        let b2 = fs::read(&s2_bin).expect("read stage2");
+        assert_eq!(
+            b1,
+            b2,
+            "zero-Rust Stage 1 ({} B) and Stage 2 ({} B) {stem} binaries must be bit-for-bit identical",
+            b1.len(),
+            b2.len()
+        );
+    }
+    exe_path(stage2_dir, "terrane")
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 fn assert_native_plate_build_and_self_rebuild(
     native_cli: &std::path::Path,
     root: &std::path::Path,
@@ -1354,29 +1435,7 @@ fn assert_native_plate_build_and_self_rebuild(
     assert_eq!(gr.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&gr.stdout), "Hello, Terrane!\n");
 
-    // Zero-Rust Stage 1 == Stage 2 bit-exact self-rebuild of terrane-native itself!
-    let stage2_cli = exe_path(dir, "terrane_native_stage2");
-    let s2 = std::process::Command::new(native_cli)
-        .current_dir(root)
-        .args(["build", "plates/terrane_native", "--native", "-o"])
-        .arg(&stage2_cli)
-        .output()
-        .expect("terrane-native self-rebuild");
-    assert_eq!(
-        s2.status.code(),
-        Some(0),
-        "self-rebuild stderr={}",
-        String::from_utf8_lossy(&s2.stderr)
-    );
-    let b1 = fs::read(native_cli).expect("read stage1");
-    let b2 = fs::read(&stage2_cli).expect("read stage2");
-    assert_eq!(
-        b1,
-        b2,
-        "zero-Rust Stage 1 ({} B) and Stage 2 ({} B) terrane-native binaries must be bit-for-bit identical",
-        b1.len(),
-        b2.len()
-    );
+    let stage2_cli = rebuild_and_assert_stage2_tools(native_cli, root, &dir.join("s2"));
     // Stage 2 bare-metal binary verifies multi-file + cross-plate directory `plates/greeter`
     // and all 8 `plates/std/core` specs recursively using direct-kernel Z3 + Wasm emit!
     let s2_vdir = std::process::Command::new(&stage2_cli)

@@ -1,0 +1,222 @@
+; CLI `wit`, `openapi`, `doc`, `std list`, `init`, and MCP std catalog.
+(module tools/terrane_mcp/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/router as rtr)
+  (use cli/argv/tlv as tlv)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+  (use tools/overlay/spec as ov)
+
+  (fn path_leaf
+    (params (ref p bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut n (len p))
+      (while
+        (inv (and (ge n 0) (le n (len p))))
+        (decreases n)
+        (and (gt n 1) (eq (load_u8 p (sub n 1)) 47))
+        (set n (sub n 1)))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 p i) 47) (then (set slash i)))
+        (set i (add i 1)))
+      (let start (add slash 1))
+      (if (ge start n) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes p start (sub n start)))))
+
+  ; `terrane-native wit <spec>`
+  (fn run_wit
+    (params (ref spec_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (host fs.exists spec_path))
+        (then (do (host io.write_err "error: spec file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes spec_path))
+      (let mod_file (call u::resolve_companion_trn spec_path))
+      (let mod_dir (call u::resolve_companion_stem spec_path))
+      (let mod_target (select (host fs.exists mod_file) mod_file mod_dir))
+      (let_mut mod_src (alloc_bytes 0))
+      (if (le (len mod_target) 2048)
+        (then
+          (let mr (call cli/plate/parts::read_module_at_path mod_target))
+          (if (and (gt (len mr) 1) (eq (load_u8 mr 0) 0))
+            (then (set mod_src (subslice_bytes mr 1 (sub (len mr) 1)))))))
+      (if (and (le (len src) 16777216) (le (len mod_src) 4194303))
+        (then
+          (let res (call cli/doc/openapi::export_wit_with_module src mod_src))
+          (if (and (gt (len res) 1) (eq (load_u8 res 0) 0))
+            (then
+              (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))
+              (ret 0)))))
+      (do (host io.write_err "error: wit emission failed\n"))
+      (ret 1)))
+
+  ; `terrane-native openapi <spec> [--out <file>]`
+  (fn run_openapi
+    (params (ref target bytes) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let_mut spec_path (call u::path_join2 "" target))
+      (if (not (host fs.exists spec_path))
+        (then
+          (let c1 (call u::path_join2 target "api.trn.v.md"))
+          (let c2 (call u::path_join2 target "main.trn.v.md"))
+          (if (host fs.exists c1)
+            (then (set spec_path c1))
+            (else (set spec_path c2)))))
+      (if (not (host fs.exists spec_path))
+        (then (do (host io.write_err "error: openapi spec file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes spec_path))
+      (let sbuf (call compiler/spec_parser::parse_spec_md src))
+      (if (or (lt (len sbuf) 16) (ne (load sbuf 0) 0))
+        (then (do (host io.write_err "error: spec parse failed\n")) (ret 1)))
+      (let doc (call compiler/doc_emit::emit_openapi_json src sbuf))
+      (if (eq (len doc) 0)
+        (then (do (host io.write_err "error: spec declares no ## Routes\n")) (ret 1)))
+      (if (gt (len out_path) 0)
+        (then
+          (if (not (host fs.write_bytes out_path doc))
+            (then (do (host io.write_err "error: failed writing openapi output\n")) (ret 1)))
+          (do (host io.write_bytes "openapi ok: exported OpenAPI 3.1 -> ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len doc)) (host io.write_bytes " bytes)\n"))
+          (ret 0)))
+      (do (host io.write_bytes doc) (host io.write_bytes "\n"))
+      (ret 0)))
+
+  ; `terrane-native doc <specs_dir> --out <dir> [--json]`
+  (fn run_doc
+    (params (ref specs_dir bytes) (ref out_dir bytes) (val json_out bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let in_dir (select (gt (len specs_dir) 0) specs_dir (call os::default_plates_root)))
+      (if (or (eq (len out_dir) 0) (gt (len in_dir) 256) (gt (len out_dir) 256))
+        (then (do (host io.write_err "error: doc requires --out <dir>\n")) (ret 1)))
+      (do (call os::mkdir_p out_dir))
+      (let mod_dir (call u::path_join2 out_dir "modules"))
+      (do (call os::mkdir_p mod_dir))
+      (let res (call cli/doc/generator::generate_docs in_dir out_dir (call u::release_version) ""))
+      (if (or (lt (len res) 13) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n")))
+            (else (do (host io.write_err "error: doc generation failed\n"))))
+          (ret 1)))
+      (let mods (call tlv::read_u32_le res 1))
+      (let plates (call tlv::read_u32_le res 5))
+      (let fns (call tlv::read_u32_le res 9))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 192))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"modules\":"))
+          (do (call sb::str_buf_push_i64 jb mods))
+          (do (call sb::str_buf_push_bytes jb ",\"plates\":"))
+          (do (call sb::str_buf_push_i64 jb plates))
+          (do (call sb::str_buf_push_bytes jb ",\"functions\":"))
+          (do (call sb::str_buf_push_i64 jb fns))
+          (do (call sb::str_buf_push_bytes jb ",\"out\":"))
+          (do (call u::push_json_str jb out_dir 0 (len out_dir)))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
+      (do (host io.write_bytes "doc ok: generated API docs for ") (host io.write_i64 mods) (host io.write_bytes " module(s), ") (host io.write_i64 plates) (host io.write_bytes " plate(s), ") (host io.write_i64 fns) (host io.write_bytes " function(s) -> ") (host io.write_bytes out_dir) (host io.write_bytes "\n"))
+      (ret 0)))
+
+  ; `terrane-native std list [filter] [--plates-dir <dir>] [--json]`
+  (fn run_std_list
+    (params (ref filter bytes) (ref plates_dir bytes) (val is_json bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let pdir (select (gt (len plates_dir) 0) (call u::path_join2 plates_dir "std") "plates/std"))
+      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+        (then (do (host io.write_err "error: std list argument too long\n")) (ret 1)))
+      (let res (call cli/init/catalog::list_std_catalog_at pdir filter is_json))
+      (if (or (lt (len res) 1) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
+          (ret 1)))
+      (if (gt (len res) 1)
+        (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))))
+      (if is_json (then (do (host io.write_bytes "\n"))))
+      (ret 0)))
+
+  ; `terrane-native init [name] [--lib|--workspace] [--force] [--json]`
+  (fn run_init
+    (params (ref target bytes) (val mode i64) (val force bool) (val json_out bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let root (select (gt (len target) 0) target "."))
+      (let slug (select (gt (len target) 0) (call path_leaf target) "app"))
+      (if (or (gt (len root) 256) (gt (len slug) 256))
+        (then (do (host io.write_err "error: init path too long\n")) (ret 1)))
+      (do (call os::mkdir_p root))
+      (do (call os::mkdir_p (call u::path_join2 root ".vscode")))
+      (do (call os::mkdir_p (call u::path_join2 root ".github/workflows")))
+      (if (eq mode 2)
+        (then
+          (let ps (call u::path_join2 (call u::path_join2 root "plates") slug))
+          (do (call os::mkdir_p (call u::path_join2 ps ".trn"))))
+        (else
+          (do (call os::mkdir_p (call u::path_join2 root ".trn")))))
+      (let res (call cli/init/scaffold::init_project_at root slug mode force))
+      (if (or (lt (len res) 5) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n")))
+            (else (do (host io.write_err "error: init failed\n"))))
+          (ret 1)))
+      (let fcnt (call tlv::read_u32_le res 1))
+      (if json_out
+        (then
+          (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" "app")))
+          (let jb (call sb::str_buf_new 512))
+          (do (call sb::str_buf_push_bytes jb "{\"project\":"))
+          (do (call u::push_json_str jb slug 0 (len slug)))
+          (do (call sb::str_buf_push_bytes jb ",\"mode\":\""))
+          (do (call sb::str_buf_push_bytes jb mname))
+          (do (call sb::str_buf_push_bytes jb "\",\"dir\":"))
+          (do (call u::push_json_str jb root 0 (len root)))
+          (do (call sb::str_buf_push_bytes jb ",\"files\":["))
+          (let rlen (len res))
+          (let_mut rp 5)
+          (let_mut fi 0)
+          (while (inv (and (ge fi 0) (le fi fcnt) (ge rp 5) (le rp rlen))) (decreases (sub fcnt fi)) (and (lt fi fcnt) (le (add rp 4) rlen))
+            (let fl (call tlv::read_u32_le res rp))
+            (let fs (add rp 4))
+            (if (or (lt fl 0) (gt fl (sub rlen fs))) (then (break)))
+            (if (gt fi 0) (then (do (call sb::str_buf_push_u8 jb 44))))
+            (do (call u::push_json_str jb res fs fl))
+            (set rp (add fs fl))
+            (set fi (add fi 1)))
+          (do (call sb::str_buf_push_bytes jb "]}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
+      (do (host io.write_bytes "Initialized Terrane '") (host io.write_bytes slug) (host io.write_bytes "' in ") (host io.write_bytes root) (host io.write_bytes " (") (host io.write_i64 fcnt) (host io.write_bytes " files)\n"))
+      (ret 0)))
+
+  (fn mcp_std_catalog
+    (params (ref id_raw bytes) (ref args_raw bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let filter (call std/json/parser::get_string_or args_raw "filter" ""))
+      (let raw_dir (call std/json/parser::get_string_or args_raw "plates_dir" ""))
+      (let pdir (select (gt (len raw_dir) 0) (call u::path_join2 raw_dir "std") "plates/std"))
+      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog argument too long" true))))
+      (let res (call cli/init/catalog::list_std_catalog_at pdir filter true))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog failed" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (subslice_bytes res 1 (sub (len res) 1)) false))))
+)

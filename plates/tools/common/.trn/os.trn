@@ -1,0 +1,128 @@
+; Thin native OS helpers & sibling sub-binary dispatch for `plates/tools/*`.
+(module tools/common/os
+  (use std/alloc/str_buf as sb)
+  (use tools/common/util as u)
+
+  (fn host_is_windows
+    (params)
+    (eff fs)
+    (ret bool)
+    (body (ret (host fs.exists "C:\\Windows\\System32\\kernel32.dll"))))
+
+  (fn host_tmp_path
+    (params (ref name bytes) (val is_exe bool))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (if (call host_is_windows)
+        (then
+          (do (call sb::str_buf_push_bytes b ".terrane_tmp_"))
+          (do (call sb::str_buf_push_bytes b name))
+          (if is_exe (then (do (call sb::str_buf_push_bytes b ".exe")))))
+        (else
+          (do (call sb::str_buf_push_bytes b "/tmp/"))
+          (do (call sb::str_buf_push_bytes b name))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn default_plates_root
+    (params)
+    (eff fs)
+    (ret bytes)
+    (body
+      (if (and (not (host fs.exists "plates")) (host fs.exists "_plate.trn.v.md"))
+        (then (ret ".")))
+      (ret "plates")))
+
+  (fn mkdir_p
+    (params (ref path bytes))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (let n (len path))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i (add n 1))))
+        (decreases (sub (add n 1) i))
+        (lt i n)
+        (if (eq (load_u8 path i) 47)
+          (then (let _m (host fs.mkdir (subslice_bytes path 0 i)))))
+        (set i (add i 1)))
+      (if (gt n 0) (then (let _m2 (host fs.mkdir path))))
+      (ret unit)))
+
+  (fn exec_sibling_tool
+    (params (ref tool_name bytes) (ref argv_nul bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let self_exe (host fs.self_exe))
+      (let sib (call u::sibling_tool_path self_exe tool_name (call host_is_windows)))
+      (if (or (eq (len sib) 0) (not (host fs.exists sib)))
+        (then
+          (do (host io.write_err "error: sibling tool not found: "))
+          (do (host io.write_err sib))
+          (do (host io.write_err "\n"))
+          (ret 127)))
+      (ret (host fs.exec_args sib argv_nul))))
+
+  ; Compiles Terrane IR `src` to a native executable at `out_bin` via sibling `terrane-build __emit_native`.
+  ; Keeps `terrane-verify`, `terrane-net`, and `terrane-mcp` completely free of `native/*` codegen!
+  (fn emit_native_via_builder
+    (params (ref src bytes) (ref tmp_tag bytes) (ref out_bin bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let tmp_src (call host_tmp_path tmp_tag false))
+      (if (not (host fs.write_bytes tmp_src src))
+        (then (ret -1)))
+      (let a (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes a "__emit_native"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a tmp_src))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_bin))
+      (let ec (call exec_sibling_tool "terrane-build" (call sb::str_buf_finish a)))
+      (let _rm (host fs.delete tmp_src))
+      (ret (select (eq ec 0) 0 -1))))
+
+  ; Builds a WebAssembly Component for `plate_arg` into `out_wasm` via sibling `terrane-build __emit_component`.
+  (fn build_component_via_builder
+    (params (ref plate_arg bytes) (ref out_wasm bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let a (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes a "__emit_component"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a plate_arg))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_wasm))
+      (ret (call exec_sibling_tool "terrane-build" (call sb::str_buf_finish a)))))
+
+  ; Verifies `target` via sibling `terrane-verify verify <target>`.
+  (fn verify_via_sibling
+    (params (ref target bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let a (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes a "verify"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a target))
+      (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
+
+  ; Verifies a single spec file via sibling `terrane-verify __verify_file_json <path> <out_path>`.
+  (fn verify_file_json_via_sibling
+    (params (ref spec_path bytes) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let a (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes a "__verify_file_json"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a spec_path))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_path))
+      (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
+)

@@ -1,0 +1,140 @@
+; `terrane-build bootstrap [--check]` — compiles all 12 compiler passes + `cli.wasm` bit-exact.
+(module tools/terrane_build/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/tlv as tlv)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+  (use tools/plate_link/build as pl)
+
+  (fn compiler_pass_name
+    (params (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch idx
+        (case 0 (ret "sexpr_lexer"))
+        (case 1 (ret "sexpr_parser"))
+        (case 2 (ret "ir_checker"))
+        (case 3 (ret "smt_vcgen"))
+        (case 4 (ret "wasm_emit"))
+        (case 5 (ret "spec_parser"))
+        (case 6 (ret "plate_linker"))
+        (case 7 (ret "orchestrator"))
+        (case 8 (ret "doc_emit"))
+        (case 9 (ret "spec_values"))
+        (case 10 (ret "spec_verify"))
+        (case 11 (ret "ir_opt"))
+        (default (ret "")))))
+
+  (fn str_concat2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out a))
+      (do (call sb::str_buf_push_bytes out b))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Compiles one source module (optionally dependency-linked against `spec_src`) to validated `.wasm`.
+  (fn compile_source_to_wasm
+    (params (ref mod_target bytes) (ref spec_path bytes) (val filter_exports bool))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (if (gt (len mod_target) 2048) (then (ret (alloc_bytes 0))))
+      (let mod_res (call cli/plate/parts::read_module_at_path mod_target))
+      (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0)) (then (ret (alloc_bytes 0))))
+      (let raw_src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
+      (let_mut src raw_src)
+      (let_mut spec_src (alloc_bytes 0))
+      (let_mut parsed (alloc 1))
+      (if (host fs.exists spec_path)
+        (then
+          (set spec_src (host fs.read_bytes spec_path))
+          (set parsed (call compiler/spec_parser::parse_spec_md spec_src))
+          (if (call pl::spec_has_deps parsed)
+            (then
+              (let lreq (call pl::build_link_request spec_src raw_src))
+              (if (gt (len lreq) 4194304) (then (ret (alloc_bytes 0))))
+              (let lres (call cli/plate/linker::link_module lreq))
+              (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret (alloc_bytes 0))))
+              (let llen (call tlv::read_u32_le lres 1))
+              (if (or (le llen 0) (gt (add 5 llen) (len lres))) (then (ret (alloc_bytes 0))))
+              (set src (subslice_bytes lres 5 llen))))))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0)) (then (ret (alloc_bytes 0))))
+      (let raw_wasm (call compiler/wasm_emit::emit_module src ast))
+      (if (eq (len raw_wasm) 0) (then (ret (alloc_bytes 0))))
+      (if (not filter_exports) (then (ret raw_wasm)))
+      (ret (call pl::filter_wasm_by_spec raw_wasm spec_src parsed))))
+
+  ; `terrane-build bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
+  (fn run_bootstrap_native
+    (params (ref cdir_arg bytes) (ref out_arg bytes) (val check_only bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let cdir (select (gt (len cdir_arg) 0) cdir_arg "plates/compiler/.trn"))
+      (let odir (select (gt (len out_arg) 0) out_arg "plates/compiler/.trn/bootstrap"))
+      (if (not check_only) (then (do (call os::mkdir_p odir))))
+      (let_mut total_bytes 0)
+      (let_mut idx 0)
+      (while
+        (inv (and (ge idx 0) (le idx 12) (ge total_bytes 0) (le total_bytes (mul idx 16777216))))
+        (decreases (sub 12 idx))
+        (lt idx 12)
+        (let name (call compiler_pass_name idx))
+        (let trn_file (call u::path_join2 cdir (call str_concat2 name ".trn")))
+        (let trn_dir (call u::path_join2 cdir name))
+        (let mod_target (select (host fs.exists trn_file) trn_file trn_dir))
+        (let spec_path (call u::path_join2 "plates/compiler" (call str_concat2 name ".trn.v.md")))
+        (let fresh (call compile_source_to_wasm mod_target spec_path false))
+        (let flen (len fresh))
+        (if (or (eq flen 0) (gt flen 16777216))
+          (then
+            (do (host io.write_err "bootstrap failed compiling pass '") (host io.write_err name) (host io.write_err "'\n"))
+            (ret 1)))
+        (let seed_path (call u::path_join2 odir (call str_concat2 name ".wasm")))
+        (if check_only
+          (then
+            (if (not (host fs.exists seed_path))
+              (then (do (host io.write_err "bootstrap seed missing: ") (host io.write_err seed_path) (host io.write_err "\n")) (ret 1)))
+            (let seed (host fs.read_bytes seed_path))
+            (if (not (call cur::bytes_eq fresh seed))
+              (then
+                (do (host io.write_err "bootstrap seed drift on '") (host io.write_err name) (host io.write_err "': seed=") (host io.write_i64 (len seed)) (host io.write_err "B vs fresh=") (host io.write_i64 flen) (host io.write_err "B\n"))
+                (ret 1))))
+          (else
+            (if (not (host fs.write_bytes seed_path fresh))
+              (then (do (host io.write_err "bootstrap failed writing: ") (host io.write_err seed_path) (host io.write_err "\n")) (ret 1)))))
+        (set total_bytes (add total_bytes flen))
+        (set idx (add idx 1)))
+      (let_mut cli_len 0)
+      (if (host fs.exists "plates/cli/.trn/main.trn")
+        (then
+          (let fresh_cli (call compile_source_to_wasm "plates/cli/.trn/main.trn" "plates/cli/main.trn.v.md" true))
+          (set cli_len (len fresh_cli))
+          (if (eq cli_len 0)
+            (then (do (host io.write_err "bootstrap failed compiling plates/cli\n")) (ret 1)))
+          (let cli_seed_path "plates/cli/.trn/bootstrap/cli.wasm")
+          (if check_only
+            (then
+              (let seed_cli (host fs.read_bytes cli_seed_path))
+              (if (not (call cur::bytes_eq fresh_cli seed_cli))
+                (then
+                  (do (host io.write_err "bootstrap seed drift on 'cli.wasm': seed=") (host io.write_i64 (len seed_cli)) (host io.write_err "B vs fresh=") (host io.write_i64 cli_len) (host io.write_err "B\n"))
+                  (ret 1))))
+            (else
+              (if (not (host fs.write_bytes cli_seed_path fresh_cli))
+                (then (do (host io.write_err "bootstrap failed writing cli.wasm\n")) (ret 1)))))))
+      (if check_only
+        (then
+          (do (host io.write_bytes "bootstrap check ok: all 12 passes match embedded seeds bit-for-bit (") (host io.write_i64 total_bytes) (host io.write_bytes " bytes total; cli.wasm=") (host io.write_i64 cli_len) (host io.write_bytes "B)\n")))
+        (else
+          (do (host io.write_bytes "bootstrap ok: wrote 12 verified passes to ") (host io.write_bytes odir) (host io.write_bytes " (") (host io.write_i64 total_bytes) (host io.write_bytes " bytes total; cli.wasm=") (host io.write_i64 cli_len) (host io.write_bytes "B)\n"))))
+      (ret 0)))
+)
