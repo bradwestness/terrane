@@ -75,7 +75,7 @@
   (fn record_host_core_sig
     (params (mut pool std/alloc/str_buf::StrBuf) (mut sigs buf) (val sig_idx i64) (val cap_id i64))
     (eff alloc)
-    (req (and (ge sig_idx 0) (lt sig_idx 512) (ge (len sigs) 2048) (ge cap_id 0) (le cap_id 26)))
+    (req (and (ge sig_idx 0) (lt sig_idx 512) (ge (len sigs) 2048) (ge cap_id 0) (le cap_id 27)))
     (ret unit)
     (body
       (let p_off (get pool count))
@@ -102,7 +102,7 @@
   (fn record_host_lowered_sig
     (params (mut pool std/alloc/str_buf::StrBuf) (mut sigs buf) (val sig_idx i64) (val cap_id i64))
     (eff alloc)
-    (req (and (ge sig_idx 0) (lt sig_idx 512) (ge (len sigs) 2048) (ge cap_id 0) (le cap_id 26)))
+    (req (and (ge sig_idx 0) (lt sig_idx 512) (ge (len sigs) 2048) (ge cap_id 0) (le cap_id 27)))
     (ret unit)
     (body
       (let p_off (get pool count))
@@ -154,7 +154,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 26))
+        (if (and (ge cid 0) (le cid 27))
           (then (do (call record_host_core_sig sig_pool_sb sigs i cid))))
         (set i (add i 1)))
       (let sig_pool (call std/alloc/str_buf::str_buf_finish sig_pool_sb))
@@ -195,7 +195,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 26))
+        (if (and (ge cid 0) (le cid 27))
           (then
             (let cname (call cli/component/caps::cap_core_name cid))
             (if (le (len cname) 65536) (then (do (call cli/component/abi::push_name esec cname)))))
@@ -245,7 +245,7 @@
   (fn encode_fixup_wrapper_body
     (params (val cap_id i64) (val lower_fn i64))
     (eff alloc)
-    (req (and (ge cap_id 0) (le cap_id 26) (ge lower_fn 0) (le lower_fn 1000)))
+    (req (and (ge cap_id 0) (le cap_id 27) (ge lower_fn 0) (le lower_fn 1000)))
     (ret bytes)
     (body
       (let code (call std/alloc/str_buf::str_buf_new 128))
@@ -322,7 +322,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 26))
+        (if (and (ge cid 0) (le cid 27))
           (then
             (do (call record_host_lowered_sig sig_pool_sb sigs (add 1 i) cid))
             (do (call record_host_core_sig sig_pool_sb sigs (add (add 1 mem_cnt) i) cid))))
@@ -355,7 +355,7 @@
         (lt i mem_cnt)
         (do (call cli/component/abi::push_name isec "lower"))
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 26))
+        (if (and (ge cid 0) (le cid 27))
           (then
             (let wnm (call cli/component/caps::cap_wit_name cid))
             (if (le (len wnm) 65536) (then (do (call cli/component/abi::push_name isec wnm)))))
@@ -405,7 +405,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 26))
+        (if (and (ge cid 0) (le cid 27))
           (then
             (let body_b (call encode_fixup_wrapper_body cid (add 1 i)))
             (let _pb (call std/alloc/str_buf::str_buf_push_bytes csec body_b))))

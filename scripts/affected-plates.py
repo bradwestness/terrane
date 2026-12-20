@@ -94,8 +94,11 @@ def parse_spec_deps(spec_path: Path) -> tuple[set[str], set[str]]:
 
 
 def owner_plate_for_path(rel_path: str, known_plates: set[str]) -> str | None:
-    """Map a workspace-relative path under `plates/` to its most specific Plate."""
+    """Map a workspace-relative path under `plates/` or `examples/` to its most specific Plate."""
     norm = rel_path.replace("\\", "/").lstrip("./")
+    if norm.startswith("examples/"):
+        parts = [p for p in norm[len("examples/") :].split("/") if p]
+        return f"examples/{parts[0]}" if parts else "examples"
     if not norm.startswith("plates/"):
         return None
     sub = norm[len("plates/") :]
@@ -294,7 +297,9 @@ def main() -> int:
     if args.github_output:
         out_path = Path(args.github_output)
         affected_dirs = " ".join(
-            f"plates/{p}" for p in plan["affected_plates"] if isinstance(p, str)
+            (p if p.startswith("examples/") else f"plates/{p}")
+            for p in plan["affected_plates"]
+            if isinstance(p, str)
         )
         lines = [
             f"run_ci={'true' if plan['run_ci'] else 'false'}",

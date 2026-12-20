@@ -36,6 +36,11 @@ Builds a `cli/plate/linker::link_module` request TLV from `(spec_src, mod_src)` 
 
 Builds a `link_module` request TLV plus trailing `## Bindings` collected from `spec_src` and ancestor `_plate.trn.v.md` manifests.
 
+### `resolve_plate_plan(target: bytes) -> bytes`
+
+Resolves a Plate directory (`.`, `examples/<name>`, `plates/<name>`, or any directory containing
+`_plate.trn.v.md`) or logical Plate name into a `cli/plate/resolver::resolve_plate_at` TLV plan.
+
 ### `load_linked_plate_src(target: bytes) -> bytes`
 
 Resolves an executable Plate via `cli/plate/resolver::resolve_plate_at`, reads its entrypoint `.trn` module parts, and dependency-links it via `cli/plate/linker::link_module`. Returns linked canonical `.trn` source bytes, or empty bytes on error.

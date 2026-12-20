@@ -329,7 +329,7 @@
         <figure class="exhibit">
           <figcaption class="exhibit-caption">
             <span class="exhibit-label">Exhibit 1</span>
-            <span>A complete human-authored VerifiedMark specification (<code>plates/greeter/main.trn.v.md</code>). Low-level resource limits are optional (inherited from Plate profiles like <code>Profile: embedded</code>), and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
+            <span>A complete human-authored VerifiedMark specification (<code>examples/greeter/main.trn.v.md</code>). Low-level resource limits are optional (inherited from Plate profiles like <code>Profile: embedded</code>), and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
           </figcaption>
           <pre class="code-plate"><code># greeter/main
 
@@ -356,7 +356,7 @@ and returns exit code `0`.
 | "Alice" | 0 | "Hello, Alice!\n" |
 | "World" | 0 | "Hello, World!\n" |</code></pre>
           <p class="exhibit-note">
-            Running <code>terrane verify plates/greeter</code> proves in Z3 that <code>main</code> always returns <code>0</code>, confines permissions strictly to console output (no filesystem, no network), checks every example, and emits a 231-byte <code>.wasm</code> or standalone native executable runnable via <code>terrane run plates/greeter -- Alice</code>.
+            Running <code>terrane verify examples/greeter</code> proves in Z3 that <code>main</code> always returns <code>0</code>, confines permissions strictly to console output (no filesystem, no network), checks every example, and emits a 231-byte <code>.wasm</code> or standalone native executable runnable via <code>terrane run examples/greeter -- Alice</code>.
           </p>
         </figure>
       </section>
@@ -580,7 +580,7 @@ and returns exit code `0`.
                   <div class="pg-pane-title">
                     <span class="stage-num">1</span>
                     <span>Human Spec</span>
-                    <code id="pg-spec-path">plates/examples/order_fsm.trn.v.md</code>
+                    <code id="pg-spec-path">examples/snippets/order_fsm.trn.v.md</code>
                   </div>
                   <div class="pg-view-toggle">
                     <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
@@ -691,7 +691,7 @@ and returns exit code `0`.
               <summary class="pg-hood-summary">
                 <div class="pg-hood-summary-left">
                   <svg class="pg-hood-chevron" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-                  <span>Appendix: Inspect Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">plates/examples/.trn/order_fsm.trn</code>)</span>
+                  <span>Appendix: Inspect Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">examples/snippets/.trn/order_fsm.trn</code>)</span>
                 </div>
                 <span class="pg-hood-note">Hidden during normal authoring</span>
               </summary>
@@ -973,7 +973,7 @@ and returns exit code `0`.
 curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
 
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
-terrane verify plates/examples/order_fsm.trn.v.md
+terrane verify examples/snippets/order_fsm.trn.v.md
 
 # Confirm bit-exact fixed point across all 12 compact .wasm seeds
 terrane bootstrap --check

@@ -50,7 +50,7 @@ my-service/
 ```
 
 - **Strict monotonic tightening:** Child policies and leaf specs inherit ancestor ceilings automatically and can only narrow them further—any attempt to widen an allowlist, enable a denied capability, or exceed an ancestor Wasm/memory/fuel ceiling fails verification immediately at the `policy` gate.
-- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/`, or `.` for a single-Plate repo), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.v.md` — Terrane resolves `<dir>/.trn/<name>.trn` automatically, loads ancestor `_plate.trn.v.md` ceilings, and verifies every module in one pass.
+- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/`, or `.` for a single-Plate repo), `terrane verify plates/compiler`, or `terrane verify examples/snippets/arena_sum.trn.v.md` — Terrane resolves `<dir>/.trn/<name>.trn` automatically, loads ancestor `_plate.trn.v.md` ceilings, and verifies every module in one pass.
 - **Content-addressed identity (`#blake3`):** Beneath the human namespace tree, every function's canonical identity is the BLAKE3 hash of its normalized AST (`#a3d95896`). Circular dependencies are impossible by construction, and multiple versions can safely coexist during incremental agent refactors.
 
 ---
@@ -90,7 +90,7 @@ terrane plate verify std
 ### Executable Plates (`main.trn.v.md` & `## Entrypoint`)
 
 Any standalone Plate becomes directly runnable and buildable with zero extra configuration when it either:
-1. Contains a root `main.trn.v.md` exporting `main` (convention, e.g., `plates/greeter/main.trn.v.md`), or
+1. Contains a root `main.trn.v.md` exporting `main` (convention, e.g., `examples/greeter/main.trn.v.md`), or
 2. Declares an explicit `## Entrypoint` in `_plate.trn.v.md` (`- \`app/cli::run\`` or `- \`runner\`` defaulting to `::main`).
 
 `_plate.trn.v.md` `## Permissions` and `## Limits` directly define the capability sandbox—disallowed host imports are statically rejected and never linked into the target binary:
@@ -102,8 +102,8 @@ terrane run -- Alice
 terrane run greeter -- World
 
 # Build to native executable, WebAssembly module, or Component
-terrane build plates/greeter --native -o /tmp/greeter
-terrane build plates/greeter --component -o /tmp/greeter.component.wasm
+terrane build examples/greeter --native -o /tmp/greeter
+terrane build examples/greeter --component -o /tmp/greeter.component.wasm
 terrane build greeter --verify
 terrane build greeter --aot
 ```
@@ -122,7 +122,7 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 
 - **Static Capability Attenuation:** Even though the `std` meta-plate includes both `std/core` (`Only: pure`) and `std/alloc` (`Only: alloc`), importing `- \`std\` (allow: pure)` lets a module call pure `std/core/hash::mix53` or `std/core/utf8::is_valid_utf8` while **statically rejecting** any call into `std/alloc` at verification time (`dependencies` gate).
 - **Spec-Driven Visibility:** Cross-Plate calls (`ns::fn`) may only target functions declared under `## Behavior` in the dependency's `<ns>.trn.v.md` spec; internal helpers (e.g., `std/alloc/map::hash_key`, `std/alloc/map::map_rehash`, `std/alloc/heap::entry_less`) remain private to their module and are omitted from spec-compiled `.wasm` export tables.
-- **Automatic Call-Graph Tree-Shaking:** `terrane::spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `plates/examples/.trn/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
+- **Automatic Call-Graph Tree-Shaking:** `terrane::spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `examples/snippets/.trn/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
 - **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trn.v.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
 - **BLAKE3 Merkle Pinning:** Any drift or tampering inside any module of a pinned plate changes its Merkle root and immediately fails verification.
 

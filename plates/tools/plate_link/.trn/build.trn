@@ -218,21 +218,69 @@
       (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish bsb)))
       (ret (call sb::str_buf_finish out))))
 
+  ; Reads the `# <namespace>` title from a `_plate.trn.v.md` file (or empty bytes if absent/invalid).
+  (fn read_manifest_ns
+    (params (ref manifest_path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (not (host fs.exists manifest_path)) (then (ret (alloc_bytes 0))))
+      (let raw (host fs.read_bytes manifest_path))
+      (let sbuf (call compiler/spec_parser::parse_spec_md raw))
+      (if (or (lt (len sbuf) 4) (ne (load sbuf 0) 0)) (then (ret (alloc_bytes 0))))
+      (let s (load sbuf 2))
+      (let e (load sbuf 3))
+      (if (or (lt s 0) (le e s) (gt e (len raw)) (gt (sub e s) 256)) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes raw s (sub e s)))))
+
+  ; Resolves a standalone Plate directory (`.`, `examples/<name>`, any dir with `_plate.trn.v.md`)
+  ; or logical Plate name across `plates/`, `examples/`, and `""`.
+  (fn resolve_plate_plan
+    (params (ref target bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let_mut tn (len target))
+      (while (inv (and (ge tn 0) (le tn (len target)))) (decreases tn)
+        (and (gt tn 1) (or (eq (load_u8 target (sub tn 1)) 47) (eq (load_u8 target (sub tn 1)) 92)))
+        (set tn (sub tn 1)))
+      (let trimmed (subslice_bytes target 0 tn))
+      (if (and (eq tn 1) (eq (load_u8 trimmed 0) 46))
+        (then
+          (let ns0 (call read_manifest_ns "_plate.trn.v.md"))
+          (if (and (gt (len ns0) 0) (le (len ns0) 256))
+            (then (ret (call cli/plate/resolver::resolve_plate_at "" ns0))))))
+      (if (and (gt tn 0) (le tn 64))
+        (then
+          (let mp_sb (call sb::str_buf_new (add tn 20)))
+          (do (call sb::str_buf_push_bytes mp_sb trimmed))
+          (do (call sb::str_buf_push_bytes mp_sb "/_plate.trn.v.md"))
+          (let ns1 (call read_manifest_ns (call sb::str_buf_finish mp_sb)))
+          (if (and (gt (len ns1) 0) (le (len ns1) 256))
+            (then (ret (call cli/plate/resolver::resolve_plate_at trimmed ns1))))))
+      (let plate_name (call normalize_plate_name target))
+      (if (or (eq (len plate_name) 0) (gt (len plate_name) 256))
+        (then (ret (alloc_bytes 0))))
+      (let_mut plan (call cli/plate/resolver::resolve_plate_at "plates" plate_name))
+      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
+        (then
+          (let plan_ex (call cli/plate/resolver::resolve_plate_at "examples" plate_name))
+          (if (and (gt (len plan_ex) 0) (eq (load_u8 plan_ex 0) 0))
+            (then (set plan plan_ex)))))
+      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
+        (then
+          (let plan2 (call cli/plate/resolver::resolve_plate_at "" plate_name))
+          (if (and (gt (len plan2) 0) (eq (load_u8 plan2 0) 0))
+            (then (set plan plan2)))))
+      (ret plan)))
+
   ; Resolves and dependency-links an executable Plate into checked canonical `.trn` source (or empty on error).
   (fn load_linked_plate_src
     (params (ref target bytes))
     (eff alloc io fs)
     (ret bytes)
     (body
-      (let plate_name (call normalize_plate_name target))
-      (if (or (eq (len plate_name) 0) (gt (len plate_name) 256))
-        (then (do (host io.write_err "error: invalid plate name\n")) (ret (alloc_bytes 0))))
-      (let_mut plan (call cli/plate/resolver::resolve_plate_at "plates" plate_name))
-      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
-        (then
-          (let plan2 (call cli/plate/resolver::resolve_plate_at "" plate_name))
-          (if (and (gt (len plan2) 0) (eq (load_u8 plan2 0) 0))
-            (then (set plan plan2)))))
+      (let plan (call resolve_plate_plan target))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
         (then
           (do (host io.write_err "build failed: "))

@@ -19,6 +19,25 @@
       (do (host io.write_bytes "\n"))
       (ret unit)))
 
+  ; Writes UTF-8 bytes directly to `stderr`.
+  (fn eprint
+    (params (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (do (host io.write_err msg))
+      (ret unit)))
+
+  ; Writes UTF-8 bytes followed by a newline (`\n`) to `stderr`.
+  (fn eprintln
+    (params (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (do (host io.write_err msg))
+      (do (host io.write_err "\n"))
+      (ret unit)))
+
   ; Formats signed `v` in decimal via `std/core/fmt::write_i64` and writes UTF-8 to `stdout`.
   (fn print_i64
     (params (val v i64))

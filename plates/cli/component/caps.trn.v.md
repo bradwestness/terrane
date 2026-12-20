@@ -1,6 +1,6 @@
 # cli/component/caps
 
-Canonical WIT host capability import catalog mapping all 27 Terrane Core `env::<op>` capability
+Canonical WIT host capability import catalog mapping all 28 Terrane Core `env::<op>` capability
 imports (`io`, `clock`, `rng`, `async`/`chan`, `fs`, `http`, `db`, `net`) to WIT kebab-case names,
 memory requirements, and typed signatures.
 
@@ -15,10 +15,10 @@ memory requirements, and typed signatures.
 
 ### `lookup_cap_by_core(core_name: bytes) -> int`
 
-Returns the capability catalog ID (`0..=26`) for Terrane Core import `env::<core_name>`, or `-1` if unknown.
+Returns the capability catalog ID (`0..=27`) for Terrane Core import `env::<core_name>`, or `-1` if unknown.
 
 - Given `len(core_name) <= 256`
-- Returns `-1 <= result <= 26`
+- Returns `-1 <= result <= 27`
 
 | core_name | returns |
 | --- | --- |
@@ -26,14 +26,15 @@ Returns the capability catalog ID (`0..=26`) for Terrane Core import `env::<core
 | "io.write_bytes" | 1 |
 | "clock.now" | 2 |
 | "net.close" | 26 |
+| "io.write_err" | 27 |
 | "unknown.op" | -1 |
 
 ### `lookup_cap_by_wit(wit_name: bytes) -> int`
 
-Returns the capability catalog ID (`0..=26`) for Canonical WIT import name `wit_name`, or `-1` if unknown.
+Returns the capability catalog ID (`0..=27`) for Canonical WIT import name `wit_name`, or `-1` if unknown.
 
 - Given `len(wit_name) <= 256`
-- Returns `-1 <= result <= 26`
+- Returns `-1 <= result <= 27`
 
 | wit_name | returns |
 | --- | --- |
@@ -41,27 +42,28 @@ Returns the capability catalog ID (`0..=26`) for Canonical WIT import name `wit_
 | "io-write-bytes" | 1 |
 | "clock-now" | 2 |
 | "net-close" | 26 |
+| "io-write-err" | 27 |
 | "unknown-op" | -1 |
 
 ### `cap_core_name(id: int) -> bytes`
 
 Returns the Terrane Core `env::<op>` import name for capability ID `id`.
 
-- Given `0 <= id <= 26`
+- Given `0 <= id <= 27`
 - Returns `len(result) >= 1`
 
 ### `cap_wit_name(id: int) -> bytes`
 
 Returns the Canonical WIT kebab-case import name for capability ID `id`.
 
-- Given `0 <= id <= 26`
+- Given `0 <= id <= 27`
 - Returns `len(result) >= 1`
 
 ### `cap_needs_memory(id: int) -> bool`
 
 Returns `true` iff lowering capability `id` requires guest `memory` and `cabi_realloc` (i.e. takes or returns `list<u8>`).
 
-- Given `0 <= id <= 26`
+- Given `0 <= id <= 27`
 
 | id | returns |
 | --- | --- |
@@ -70,31 +72,32 @@ Returns `true` iff lowering capability `id` requires guest `memory` and `cabi_re
 | 2 | false |
 | 13 | true |
 | 26 | false |
+| 27 | true |
 
 ### `cap_param_count(id: int) -> int`
 
 Returns the parameter count (`0..=2`) of capability `id`.
 
-- Given `0 <= id <= 26`
+- Given `0 <= id <= 27`
 - Returns `0 <= result <= 2`
 
 ### `cap_param_name(id: int, idx: int) -> bytes`
 
 Returns the WIT parameter name for parameter `idx` of capability `id`.
 
-- Given `0 <= id <= 26 and 0 <= idx <= 1`
+- Given `0 <= id <= 27 and 0 <= idx <= 1`
 - Returns `len(result) >= 1`
 
 ### `cap_param_type(id: int, idx: int) -> int`
 
 Returns the primitive type tag (`0=unit, 1=bool, 2=s32, 3=s64, 4=list<u8>`) for parameter `idx` of capability `id`.
 
-- Given `0 <= id <= 26 and 0 <= idx <= 1`
+- Given `0 <= id <= 27 and 0 <= idx <= 1`
 - Returns `0 <= result <= 4`
 
 ### `cap_ret_type(id: int) -> int`
 
 Returns the return primitive type tag (`0=unit, 1=bool, 2=s32, 3=s64, 4=list<u8>`) of capability `id`.
 
-- Given `0 <= id <= 26`
+- Given `0 <= id <= 27`
 - Returns `0 <= result <= 4`

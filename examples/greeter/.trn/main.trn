@@ -1,0 +1,66 @@
+; Standalone CLI sample project (`examples/greeter`) built on `std/cli/args` + `std/io/console`.
+(module greeter/main
+  (use std/cli/args as cli)
+  (use std/io/console as con)
+
+  (const DEFAULT_GREETING bytes "Hello")
+  (const DEFAULT_NAME bytes "Terrane")
+  (const VERSION_LINE bytes "greeter 0.1.0")
+  (const HELP_TEXT bytes "greeter - Standalone Terrane CLI example\n\nUsage: greeter [OPTIONS] [NAME]\n\nOptions:\n  -g, --greeting <WORD>  Custom greeting word (default: Hello)\n  -n, --count <N>        Repeat greeting N times (1..=100, default: 1)\n  -l, --loud             Print in uppercase\n  -h, --help             Print help\n  -V, --version          Print version")
+  (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--loud\x00-l\x00--count\x00-n\x00--greeting\x00-g")
+  (const VALUE_FLAGS bytes "--count\x00-n\x00--greeting\x00-g")
+
+  ; Returns an ASCII-uppercased copy of `src` when `loud` is true, else a copy of `src`.
+  (fn maybe_upper
+    (params (ref src bytes) (val loud bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (alloc_bytes n))
+      (if (not loud)
+        (then
+          (if (gt n 0) (then (copy_bytes out 0 src 0 n)))
+          (ret out)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let b (load_u8 src i))
+        (let up (select (and (ge b 97) (le b 122)) (sub b 32) b))
+        (store_u8 out i up)
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io)
+    (ens (or (eq result 0) (eq result 2)))
+    (ret i64)
+    (body
+      (if (call cli::has_help args)
+        (then (do (call con::println HELP_TEXT)) (ret 0)))
+      (if (call cli::has_version args)
+        (then (do (call con::println VERSION_LINE)) (ret 0)))
+      (let bad (call cli::unknown_flag args KNOWN_FLAGS VALUE_FLAGS))
+      (if (gt (len bad) 0)
+        (then
+          (do (call con::eprint "error: unknown option '"))
+          (do (call con::eprint bad))
+          (do (call con::eprintln "' (run 'greeter --help')"))
+          (ret 2)))
+      (let loud (call cli::has_flag args "--loud" "-l"))
+      (let raw_cnt (call cli::option_i64 args "--count" "-n" 1))
+      (let count (select (lt raw_cnt 1) 1 (select (gt raw_cnt 100) 100 raw_cnt)))
+      (let raw_greet (call cli::option_str args "--greeting" "-g" DEFAULT_GREETING))
+      (let pos_name (call cli::positional_at args 0 VALUE_FLAGS))
+      (let raw_name (select (gt (len pos_name) 0) pos_name DEFAULT_NAME))
+      (let greet (call maybe_upper raw_greet loud))
+      (let name (call maybe_upper raw_name loud))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (do (call con::print greet))
+        (do (call con::print ", "))
+        (do (call con::print name))
+        (do (call con::println "!"))
+        (set i (add i 1)))
+      (ret 0)))
+)

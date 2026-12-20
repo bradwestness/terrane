@@ -44,11 +44,11 @@ Any verified Terrane module or executable Plate can be emitted as a standards-co
 
 ```bash
 # Build an executable Plate or emit a single module as a WebAssembly Component
-terrane build plates/greeter --component -o greeter.component.wasm
-terrane emit plates/examples/.trn/order_fsm.trn --component -o order_fsm.component.wasm
+terrane build examples/greeter --component -o greeter.component.wasm
+terrane emit examples/snippets/.trn/order_fsm.trn --component -o order_fsm.component.wasm
 
 # Build a standalone native executable for the host OS/CPU
-terrane build plates/greeter --native -o greeter
+terrane build examples/greeter --native -o greeter
 
 # Compose standalone Components with isolated linear memories (zero diamond-dep conflicts)
 terrane plate compose app.component.wasm --dep clock=fake_clock.component.wasm -o composed.wasm

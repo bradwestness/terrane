@@ -845,6 +845,14 @@
         (then
           (if (call root_has_plate "plates" plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at "plates" plate_name))))
+          (if (call root_has_plate "../plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "../plates" plate_name))))
+          (if (call root_has_plate "../../plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "../../plates" plate_name))))
+          (if (call root_has_plate "examples" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "examples" plate_name))))
+          (if (call root_has_plate ".." plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at ".." plate_name))))
           (ret (call cli/plate/resolver::resolve_plate_at "" plate_name))))
       (let_mut r 0)
       (while

@@ -36,7 +36,7 @@ async function readRepoFile(relPath) {
 
 Deno.test("Stage 3A spec_parser.wasm parses real .trn.v.md specs and rejects errors in V8", async () => {
   const specParserMod = await loadBootstrapMod("spec_parser");
-  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.v.md");
+  const orderMd = await readRepoFile("examples/snippets/order_fsm.trn.v.md");
   const parsed = await parseSpecWithWasm(specParserMod, orderMd);
 
   assertEquals(parsed.ok, true, "order_fsm.trn.v.md must parse");
@@ -60,7 +60,7 @@ Deno.test("Stage 3C orchestrator.wasm::emit_wit generates documented .wit worlds
     loadBootstrapMod("spec_parser"),
     loadBootstrapMod("orchestrator"),
   ]);
-  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.v.md");
+  const orderMd = await readRepoFile("examples/snippets/order_fsm.trn.v.md");
   const parsed = await parseSpecWithWasm(specParserMod, orderMd);
   assertEquals(parsed.ok, true);
 
@@ -104,28 +104,28 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   const compilerPolicy = await readRepoFile("plates/compiler/_plate.trn.v.md");
   const pairs = [
     [
-      "plates/examples/order_fsm.trn.v.md",
-      "plates/examples/.trn/order_fsm.trn",
+      "examples/snippets/order_fsm.trn.v.md",
+      "examples/snippets/.trn/order_fsm.trn",
       null,
     ],
     [
-      "plates/examples/async_hedged_fetch.trn.v.md",
-      "plates/examples/.trn/async_hedged_fetch.trn",
+      "examples/snippets/async_hedged_fetch.trn.v.md",
+      "examples/snippets/.trn/async_hedged_fetch.trn",
       null,
     ],
     [
-      "plates/examples/caesar_cipher.trn.v.md",
-      "plates/examples/.trn/caesar_cipher.trn",
+      "examples/snippets/caesar_cipher.trn.v.md",
+      "examples/snippets/.trn/caesar_cipher.trn",
       null,
     ],
     [
-      "plates/examples/geometry.trn.v.md",
-      "plates/examples/.trn/geometry.trn",
+      "examples/snippets/geometry.trn.v.md",
+      "examples/snippets/.trn/geometry.trn",
       null,
     ],
     [
-      "plates/examples/hello_world.trn.v.md",
-      "plates/examples/.trn/hello_world.trn",
+      "examples/snippets/hello_world.trn.v.md",
+      "examples/snippets/.trn/hello_world.trn",
       null,
     ],
     [
@@ -170,8 +170,8 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   }
 
   // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: pure`) is caught!
-  const orderSpec = await readRepoFile("plates/examples/order_fsm.trn.v.md");
-  const orderMod = await readRepoFile("plates/examples/.trn/order_fsm.trn");
+  const orderSpec = await readRepoFile("examples/snippets/order_fsm.trn.v.md");
+  const orderMod = await readRepoFile("examples/snippets/.trn/order_fsm.trn");
   const orderCompiled = await compileSourceWithWasm(
     lexerMod,
     parserMod,

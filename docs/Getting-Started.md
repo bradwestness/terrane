@@ -31,14 +31,14 @@ export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 ### 1. Static Type, Ownership & Capability Check
 
 ```bash
-terrane check plates/examples/.trn/ring_math.trn
-terrane check plates/examples/.trn/ring_math.trn --json
+terrane check examples/snippets/.trn/ring_math.trn
+terrane check examples/snippets/.trn/ring_math.trn --json
 ```
 
 ### 2. Formal SMT Verification with Z3
 
 ```bash
-terrane prove plates/examples/.trn/arena_sum.trn
+terrane prove examples/snippets/.trn/arena_sum.trn
 ```
 
 Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions. Proved verdicts are cached in `.terrane/cache/proofs/` by BLAKE3 hash (bypass with `--no-cache`).
@@ -48,8 +48,8 @@ Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` 
 Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.v.md` specs and `_plate.trn.v.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass a single spec file, a Plate directory, or run all workspace tests:
 
 ```bash
-terrane verify plates/examples/ring_math.trn.v.md
-terrane verify plates/examples/arena_sum.trn.v.md
+terrane verify examples/snippets/ring_math.trn.v.md
+terrane verify examples/snippets/arena_sum.trn.v.md
 terrane verify plates/std/core
 terrane test plates
 ```
@@ -59,29 +59,29 @@ Runs the full verification pipeline: static check → capability confinement →
 ### 4. Export a WebAssembly Component `.wit` World
 
 ```bash
-terrane wit plates/examples/arena_sum.trn.v.md
+terrane wit examples/snippets/arena_sum.trn.v.md
 ```
 
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
 
 ```bash
-terrane graph plates/examples/.trn/ring_math.trn
+terrane graph examples/snippets/.trn/ring_math.trn
 ```
 
 ### 6. Run & Build Executable Plates (Native, `.wasm`, or Component)
 
 ```bash
 # Run an executable Plate natively
-terrane run plates/greeter
-terrane run plates/greeter -- Alice
+terrane run examples/greeter
+terrane run examples/greeter -- Alice
 
 # Build a standalone native executable, WebAssembly module, or Component
-terrane build plates/greeter --native -o /tmp/greeter
-terrane build plates/greeter --component -o /tmp/greeter.component.wasm
+terrane build examples/greeter --native -o /tmp/greeter
+terrane build examples/greeter --component -o /tmp/greeter.component.wasm
 
 # Emit individual `.trn` modules directly
-terrane emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
-terrane emit plates/examples/.trn/arena_sum.trn --component -o /tmp/arena_sum.component.wasm
+terrane emit examples/snippets/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
+terrane emit examples/snippets/.trn/arena_sum.trn --component -o /tmp/arena_sum.component.wasm
 ```
 
 ### 7. Verify the 12-Pass Self-Hosted Compiler & Bootstrap Pipeline
@@ -91,7 +91,7 @@ terrane lex plates/compiler/.trn/sexpr_lexer.trn
 terrane parse plates/compiler/.trn/sexpr_parser.trn
 terrane check plates/compiler/.trn/ir_checker.trn
 terrane prove plates/compiler/.trn/smt_vcgen.trn
-terrane emit plates/examples/.trn/hello_world.trn -o /tmp/hello.wasm
+terrane emit examples/snippets/.trn/hello_world.trn -o /tmp/hello.wasm
 terrane bootstrap --check
 ```
 
