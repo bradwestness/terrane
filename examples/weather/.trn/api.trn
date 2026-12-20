@@ -1,0 +1,430 @@
+; Open-Meteo HTTPS client, compressed response decoder, persistent TTL cache,
+; favorite cities store, and JSON span helpers (`weather/api`).
+(module weather/api
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as str)
+  (use std/json/parser as jp)
+  (use std/time/clock as clk)
+  (use std/db/file_store as fs_db)
+  (use std/compress/deflate as def)
+  (use std/compress/gzip as gz)
+  (use std/compress/zstd as zd)
+  (use std/http/encoding as enc)
+  (use std/http/fetch as hf)
+
+  (const MAX_DECOMPRESS_BYTES i64 2097152)
+  (const MAX_BOMB_RATIO i64 100)
+  (const MAX_FAVORITES i64 12)
+  (const DEFAULT_FAVS bytes "44.98|-93.26|Minneapolis|Minnesota, US\n35.68|139.65|Tokyo|Japan\n51.51|-0.13|London|United Kingdom")
+  (const REQ_HEADERS bytes "Accept-Encoding: gzip, deflate\r\nUser-Agent: terrane-weather/0.1")
+
+  (struct ApiFetch
+    (field ok bool)
+    (field status i64)
+    (field body bytes)
+    (field err_msg bytes))
+
+  (struct ForecastResult
+    (field ok bool)
+    (field from_cache bool)
+    (field stale bool)
+    (field status i64)
+    (field json bytes)
+    (field err_msg bytes))
+
+  (fn hex_upper
+    (params (val nib i64))
+    (eff)
+    (req (and (ge nib 0) (le nib 15)))
+    (ens (and (ge result 48) (le result 70)))
+    (ret i64)
+    (body
+      (if (lt nib 10) (then (ret (add 48 nib))))
+      (ret (add 55 nib))))
+
+  (fn is_unreserved
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret true)))
+      (if (and (ge c 97) (le c 122)) (then (ret true)))
+      (if (and (ge c 48) (le c 57)) (then (ret true)))
+      (ret (or (eq c 45) (eq c 46) (eq c 95) (eq c 126)))))
+
+  (fn url_encode
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw_n (len src))
+      (let n (select (gt raw_n 512) 512 raw_n))
+      (let out (call sb::str_buf_new (add n 16)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n)
+                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 src i))
+        (if (call is_unreserved c)
+          (then (do (call sb::str_buf_push_u8 out c)))
+          (else
+            (do (call sb::str_buf_push_u8 out 37))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (div c 16))))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (rem c 16))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn clean_field
+    (params (ref src bytes) (val max_len i64))
+    (eff alloc)
+    (req (and (ge max_len 1) (le max_len 128)))
+    (ret bytes)
+    (body
+      (let t (call str::trim src))
+      (let raw_n (len t))
+      (let n (select (gt raw_n max_len) max_len raw_n))
+      (let out (call sb::str_buf_new n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n)
+                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 t i))
+        (if (and (ge c 32) (ne c 124) (ne c 127))
+          (then (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn decompress_body
+    (params (ref raw bytes) (val enc_code i64))
+    (eff alloc)
+    (ret ApiFetch)
+    (body
+      (if (eq enc_code enc::ENC_IDENTITY)
+        (then (ret (new ApiFetch true 200 raw ""))))
+      (let rlen (len raw))
+      (if (gt rlen enc::MAX_BOMB_CEILING)
+        (then (ret (new ApiFetch false 502 "" "upstream response exceeds safety cap"))))
+      (let cap (call enc::compute_bomb_limit rlen MAX_DECOMPRESS_BYTES MAX_BOMB_RATIO))
+      (if (eq enc_code enc::ENC_GZIP)
+        (then
+          (let gr (call gz::gzip_decompress raw cap))
+          (if (not (get gr ok))
+            (then (ret (new ApiFetch false 502 "" "failed to decompress gzip upstream response"))))
+          (ret (new ApiFetch true 200 (get gr data) ""))))
+      (if (eq enc_code enc::ENC_DEFLATE)
+        (then
+          (let zr (call def::zlib_decompress raw cap))
+          (if (get zr ok)
+            (then (ret (new ApiFetch true 200 (get zr data) ""))))
+          (let dr (call def::deflate_decompress raw cap))
+          (if (get dr ok)
+            (then (ret (new ApiFetch true 200 (get dr data) ""))))
+          (ret (new ApiFetch false 502 "" "failed to decompress deflate upstream response"))))
+      (if (eq enc_code enc::ENC_ZSTD)
+        (then
+          (let sr (call zd::zstd_decompress raw cap))
+          (if (not (get sr ok))
+            (then (ret (new ApiFetch false 502 "" "failed to decompress zstd upstream response"))))
+          (ret (new ApiFetch true 200 (get sr data) ""))))
+      (ret (new ApiFetch false 502 "" "unsupported upstream Content-Encoding"))))
+
+  (fn fetch_json_compressed
+    (params (ref url bytes))
+    (eff alloc clock fs http net)
+    (ret ApiFetch)
+    (body
+      (let resp (call hf::request_with_retry "GET" url REQ_HEADERS "" 3 150))
+      (if (not (get resp ok))
+        (then (ret (new ApiFetch false 502 "" "upstream weather service unreachable"))))
+      (let st (get resp status))
+      (if (ne st 200)
+        (then (ret (new ApiFetch false st "" "upstream weather service returned non-200 status"))))
+      (let ce (call hf::response_header resp "content-encoding"))
+      (let ec (call enc::parse_content_encoding ce))
+      (let dec (call decompress_body (get resp body) ec))
+      (if (not (get dec ok))
+        (then (ret dec)))
+      (if (not (call jp::validate (get dec body)))
+        (then (ret (new ApiFetch false 502 "" "upstream returned invalid JSON"))))
+      (ret (new ApiFetch true 200 (get dec body) ""))))
+
+  (fn search_cities_json
+    (params (ref geo_base bytes) (ref query bytes))
+    (eff alloc clock fs http net)
+    (ret ApiFetch)
+    (body
+      (let q (call str::trim query))
+      (if (eq (len q) 0)
+        (then (ret (new ApiFetch false 400 "" "enter a city name to search"))))
+      (let u (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes u geo_base))
+      (do (call sb::str_buf_push_bytes u "/v1/search?name="))
+      (do (call sb::str_buf_push_bytes u (call url_encode q)))
+      (do (call sb::str_buf_push_bytes u "&count=6&language=en&format=json"))
+      (ret (call fetch_json_compressed (call sb::str_buf_finish u)))))
+
+  (fn build_forecast_url
+    (params (ref api_base bytes) (ref lat bytes) (ref lon bytes) (val is_c bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let u (call sb::str_buf_new 320))
+      (do (call sb::str_buf_push_bytes u api_base))
+      (do (call sb::str_buf_push_bytes u "/v1/forecast?latitude="))
+      (do (call sb::str_buf_push_bytes u (call url_encode lat)))
+      (do (call sb::str_buf_push_bytes u "&longitude="))
+      (do (call sb::str_buf_push_bytes u (call url_encode lon)))
+      (do (call sb::str_buf_push_bytes u "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"))
+      (do (call sb::str_buf_push_bytes u "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"))
+      (do (call sb::str_buf_push_bytes u "&temperature_unit="))
+      (do (call sb::str_buf_push_bytes u (select is_c "celsius" "fahrenheit")))
+      (do (call sb::str_buf_push_bytes u "&wind_speed_unit="))
+      (do (call sb::str_buf_push_bytes u (select is_c "kmh" "mph")))
+      (do (call sb::str_buf_push_bytes u "&timezone=auto"))
+      (ret (call sb::str_buf_finish u))))
+
+  (fn make_cache_key
+    (params (ref lat bytes) (ref lon bytes) (val is_c bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let k (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes k "fc:"))
+      (do (call sb::str_buf_push_bytes k lat))
+      (do (call sb::str_buf_push_bytes k ":"))
+      (do (call sb::str_buf_push_bytes k lon))
+      (do (call sb::str_buf_push_bytes k (select is_c ":c" ":f")))
+      (ret (call sb::str_buf_finish k))))
+
+  (fn parse_cache_ts
+    (params (ref rec bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let n (len rec))
+      (let nl (call cur::index_of_byte rec 0 n 10))
+      (if (le nl 0) (then (ret -1)))
+      (let ts_s (subslice_bytes rec 0 nl))
+      (if (not (call str::is_valid_i64 ts_s)) (then (ret -1)))
+      (ret (call str::parse_i64 ts_s))))
+
+  (fn parse_cache_json
+    (params (ref rec bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len rec))
+      (let nl (call cur::index_of_byte rec 0 n 10))
+      (if (or (lt nl 0) (ge (add nl 1) n)) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes rec (add nl 1) (sub n (add nl 1))))))
+
+  (fn get_forecast_cached
+    (params (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
+            (ref lat bytes) (ref lon bytes) (ref tunit bytes) (val force_refresh bool))
+    (eff alloc clock fs http net)
+    (ret ForecastResult)
+    (body
+      (let is_c (and (eq (len tunit) 1) (or (eq (load_u8 tunit 0) 99) (eq (load_u8 tunit 0) 67))))
+      (let ckey (call make_cache_key lat lon is_c))
+      (let now_ms (call clk::now_ms))
+      (let ttl_clamped (select (lt cache_ttl_s 0) 0 (select (gt cache_ttl_s 86400) 86400 cache_ttl_s)))
+      (let ttl_ms (mul ttl_clamped 1000))
+      (let cached_rec (call fs_db::get db_path ckey))
+      (let cached_ts (call parse_cache_ts cached_rec))
+      (let cached_json (call parse_cache_json cached_rec))
+      (let has_cache (and (ge cached_ts 0) (gt (len cached_json) 0)))
+      (if (and has_cache (not force_refresh) (gt ttl_ms 0))
+        (then
+          (if (and (ge now_ms cached_ts) (lt (sub now_ms cached_ts) ttl_ms))
+            (then (ret (new ForecastResult true true false 200 cached_json ""))))))
+      (let url (call build_forecast_url api_base lat lon is_c))
+      (let live (call fetch_json_compressed url))
+      (if (get live ok)
+        (then
+          (let rec (call sb::str_buf_new 4096))
+          (do (call sb::str_buf_push_i64 rec now_ms))
+          (do (call sb::str_buf_push_u8 rec 10))
+          (do (call sb::str_buf_push_bytes rec (get live body)))
+          (let _saved (call fs_db::put db_path ckey (call sb::str_buf_finish rec)))
+          (ret (new ForecastResult true false false 200 (get live body) ""))))
+      (if has_cache
+        (then (ret (new ForecastResult true true true 200 cached_json (get live err_msg)))))
+      (ret (new ForecastResult false false false (get live status) "" (get live err_msg)))))
+
+  (fn line_matches_coords
+    (params (ref line bytes) (ref lat bytes) (ref lon bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c0 (call str::split_at line "|" 0))
+      (let c1 (call str::split_at line "|" 1))
+      (let m0 (and (eq (len c0) (len lat)) (call cur::slices_eq c0 0 (len c0) lat 0 (len lat))))
+      (let m1 (and (eq (len c1) (len lon)) (call cur::slices_eq c1 0 (len c1) lon 0 (len lon))))
+      (ret (and m0 m1))))
+
+  (fn load_favorites
+    (params (ref db_path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (not (call fs_db::has db_path "favs"))
+        (then
+          (let _s (call fs_db::put db_path "favs" DEFAULT_FAVS))
+          (ret DEFAULT_FAVS)))
+      (ret (call fs_db::get db_path "favs"))))
+
+  (fn filter_favorites
+    (params (ref raw bytes) (ref drop_lat bytes) (ref drop_lon bytes) (val max_keep i64))
+    (eff alloc)
+    (req (and (ge max_keep 0) (le max_keep MAX_FAVORITES)))
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (let out (call sb::str_buf_new 256))
+      (let_mut pos 0)
+      (let_mut kept 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge kept 0) (le kept max_keep)
+                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (let end (select (ge nl 0) nl n))
+        (if (and (gt end pos) (lt kept max_keep))
+          (then
+            (let ln (subslice_bytes raw pos (sub end pos)))
+            (if (not (call line_matches_coords ln drop_lat drop_lon))
+              (then
+                (if (gt kept 0) (then (do (call sb::str_buf_push_u8 out 10))))
+                (do (call sb::str_buf_push_bytes out ln))
+                (set kept (add kept 1))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn add_favorite
+    (params (ref db_path bytes) (ref lat bytes) (ref lon bytes) (ref name bytes) (ref region bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let clat (call clean_field lat 32))
+      (let clon (call clean_field lon 32))
+      (let cname (call clean_field name 64))
+      (let creg (call clean_field region 80))
+      (let cur_favs (call load_favorites db_path))
+      (if (or (eq (len clat) 0) (eq (len clon) 0) (eq (len cname) 0))
+        (then (ret cur_favs)))
+      (let kept (call filter_favorites cur_favs clat clon (sub MAX_FAVORITES 1)))
+      (let out (call sb::str_buf_new 256))
+      (if (gt (len kept) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out kept))
+          (do (call sb::str_buf_push_u8 out 10))))
+      (do (call sb::str_buf_push_bytes out clat))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out clon))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out cname))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out creg))
+      (let next_favs (call sb::str_buf_finish out))
+      (let _s (call fs_db::put db_path "favs" next_favs))
+      (ret next_favs)))
+
+  (fn remove_favorite
+    (params (ref db_path bytes) (ref lat bytes) (ref lon bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let cur_favs (call load_favorites db_path))
+      (let next_favs (call filter_favorites cur_favs lat lon MAX_FAVORITES))
+      (let _s (call fs_db::put db_path "favs" next_favs))
+      (ret next_favs)))
+
+  (fn json_span_obj
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (mut out_span buf))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt (len out_span) 2))
+        (then (ret false)))
+      (ret (eq (call jp::object_find_span src start end key out_span) 1))))
+
+  (fn json_raw_field
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sp (alloc 2))
+      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (ret (call str::trim (subslice_bytes src s (sub e s))))))
+
+  (fn json_str_field
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sp (alloc 2))
+      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (if (ne (call jp::value_kind src s e) jp::JSON_STRING) (then (ret fallback)))
+      (ret (call jp::unescape_string src s e))))
+
+  (fn json_i64_field
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (val fallback i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let sp (alloc 2))
+      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (ret (call jp::parse_i64_span src s e fallback))))
+
+  (fn json_arr_raw
+    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
+      (let sp (alloc 2))
+      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (ret (call str::trim (subslice_bytes src s (sub e s))))))
+
+  (fn json_arr_str
+    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
+      (let sp (alloc 2))
+      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (if (ne (call jp::value_kind src s e) jp::JSON_STRING) (then (ret fallback)))
+      (ret (call jp::unescape_string src s e))))
+
+  (fn json_arr_i64
+    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (val fallback i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
+      (let sp (alloc 2))
+      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
+      (let s (load sp 0))
+      (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
+      (ret (call jp::parse_i64_span src s e fallback))))
+)
