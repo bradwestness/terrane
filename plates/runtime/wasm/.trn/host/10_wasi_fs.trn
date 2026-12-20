@@ -92,7 +92,10 @@
             (let chunk (call wm::mem_read_bytes mem bptr blen ok))
             (if (eq (load ok 0) 0) (then (ret H_EFAULT)))
             (if (eq ufd 1)
-              (then (do (host io.write_bytes chunk)))
+              (then
+                (if (ne (get hctx cap_stdout) 0)
+                  (then (do (call h_append_stdout hctx chunk)))
+                  (else (do (host io.write_bytes chunk)))))
               (else (do (host io.write_err chunk))))
             (if (le blen (sub 67108864 total))
               (then (set total (add total blen))))))

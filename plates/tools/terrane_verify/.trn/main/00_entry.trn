@@ -83,7 +83,7 @@
       (ret unit)))
 
   (fn run_prove
-    (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64))
+    (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -150,7 +150,7 @@
       (let fail_b (alloc 1))
       (store fail_b 0 -1)
       (if (gt ucnt 0)
-        (then (set proved (add proved (call run_prove_batches_exec smt umeta ucnt jobs use_cache fail_b)))))
+        (then (set proved (add proved (call run_prove_batches_exec smt umeta ucnt jobs use_cache z3_wasm fail_b)))))
       (let ok (eq proved total))
       (let fail_loc_sb (call sb::str_buf_new 64))
       (let fidx (load fail_b 0))
@@ -407,6 +407,12 @@
       (let is_json (call tlv::has_tlv_tag res 2))
       (let use_cache (not (call tlv::has_tlv_tag res 5)))
       (let jobs (call parse_jobs_flag (call tlv::find_tlv_bytes res 39)))
+      (let z3_err_sb (call sb::str_buf_new 96))
+      (let z3_wasm (call resolve_z3_wasm_path (call tlv::find_tlv_bytes res 10) z3_err_sb))
+      (if (and (eq (len z3_wasm) 1) (eq (load_u8 z3_wasm 0) 33))
+        (then
+          (do (host io.write_err "error: ") (host io.write_err (call sb::str_buf_finish z3_err_sb)) (host io.write_err "\n"))
+          (ret 1)))
       (if (or (eq cmd 1) (eq cmd 11) (eq cmd 12))
         (then (ret (call run_check_or_lex_parse cmd file is_json))))
       (if (eq cmd 2)
@@ -416,7 +422,7 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_prove file (call tlv::find_tlv_bytes res 12) mode is_json use_cache jobs))))
+          (ret (call run_prove file (call tlv::find_tlv_bytes res 12) mode is_json use_cache jobs z3_wasm))))
       (if (eq cmd 3) (then (ret (call run_graph_native file is_json))))
       (if (eq cmd 7)
         (then
@@ -425,14 +431,14 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_verify_target_fmt file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs))))
+          (ret (call run_verify_target_fmt file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 14)
         (then
           (let pdir (call tlv::find_tlv_bytes res 19))
           (let root (select (gt (len pdir) 0) pdir "plates"))
-          (ret (call run_verify_target_fmt (call u::path_join2 root file) -1 is_json (call tlv::find_tlv_bytes res 35) use_cache jobs))))
+          (ret (call run_verify_target_fmt (call u::path_join2 root file) -1 is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 18)
-        (then (ret (call run_test_native file (call tlv::find_tlv_bytes res 25) is_json use_cache jobs))))
+        (then (ret (call run_test_native file (call tlv::find_tlv_bytes res 25) is_json use_cache jobs z3_wasm))))
       (if (eq cmd 20)
         (then
           (let prof (call tlv::find_tlv_bytes res 28))

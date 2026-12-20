@@ -111,20 +111,20 @@
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
-    (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true 1 out))))
+    (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true 1 "" out))))
 
   (fn verify_one_spec_metrics_cached
-    (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (val smt_jobs i64) (mut out buf))
+    (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
     (body
       (let dw (call sb::str_buf_new 8))
       (let de (call sb::str_buf_new 8))
-      (ret (call verify_one_spec_with_wit spec_path mode_override "" use_cache smt_jobs out dw de))))
+      (ret (call verify_one_spec_with_wit spec_path mode_override "" use_cache smt_jobs z3_wasm out dw de))))
 
   (fn verify_one_spec_with_wit
-    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
@@ -151,13 +151,13 @@
                 (then (do (call sb::str_buf_push_slice err_sb hyd 5 (sub (len hyd) 5))))
                 (else (do (call sb::str_buf_push_bytes err_sb "spec hydrate parse error"))))
               (ret false)))))
-      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache smt_jobs out wit_sb err_sb))
+      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache smt_jobs z3_wasm out wit_sb err_sb))
       (if (call spec_has_record_kind parsed 32)
         (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
       (ret raw_ok)))
 
   (fn verify_one_spec_core
-    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (and (ge (len parsed) 16) (ge (len out) 5)))
     (ret bool)
@@ -264,7 +264,7 @@
       (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast eff_mode))
       (if (gt (len smt) 134217728)
         (then (do (call sb::str_buf_push_bytes err_sb "SMT VC bundle exceeds 128 MiB")) (ret false)))
-      (if (not (call verify_smt_bundle_native smt use_cache smt_jobs out wit_sb err_sb)) (then (ret false)))
+      (if (not (call verify_smt_bundle_native smt use_cache smt_jobs z3_wasm out wit_sb err_sb)) (then (ret false)))
       (let opt_src (call compiler/ir_opt::optimize_ir src ast0))
       (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
       (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
@@ -393,10 +393,10 @@
     (params (ref target bytes) (val mode_override i64))
     (eff alloc io fs smt)
     (ret i64)
-    (body (ret (call run_verify_target_fmt target mode_override false "" true PAR_DEFAULT_JOBS))))
+    (body (ret (call run_verify_target_fmt target mode_override false "" true PAR_DEFAULT_JOBS ""))))
 
   (fn run_verify_target_fmt
-    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64))
+    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -410,7 +410,7 @@
         (then
           (let wit_sb (call sb::str_buf_new 64))
           (let err_sb (call sb::str_buf_new 64))
-          (let ok (call verify_one_spec_with_wit p mode_override att_path use_cache jobs out wit_sb err_sb))
+          (let ok (call verify_one_spec_with_wit p mode_override att_path use_cache jobs z3_wasm out wit_sb err_sb))
           (let err_msg (call sb::str_buf_finish err_sb))
           (if json_out
             (then
@@ -446,5 +446,5 @@
       (let listing (host fs.list p))
       (if (eq (len listing) 0)
         (then (do (host io.write_err "error: spec or directory not found\n")) (ret 1)))
-      (ret (call run_verify_dir_parallel listing p mode_override json_out use_cache jobs))))
+      (ret (call run_verify_dir_parallel listing p mode_override json_out use_cache jobs z3_wasm))))
 )

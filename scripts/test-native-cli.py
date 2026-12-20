@@ -1247,6 +1247,219 @@ class NativeCliSuite:
             )
             assert rc3["ok"] is True and rc3["return"] == 10042, f"unexpected isolated cross-component result: {rc3}"
 
+    def test_wasm_aot_and_z3_wasm(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    return bytes(out)
+                out.append(b | 0x80)
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_b: bytes, code_b: bytes) -> bytes:
+            body = locals_b + code_b + b"\x0b"
+            return uleb(len(body)) + body
+
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane_aot_z3_") as td:
+            out_dir = Path(td)
+
+            # 1. Standalone native AOT build from Core .wasm and Component .wasm + cached `terrane run --aot`.
+            greeter_wasm = out_dir / "greeter.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "--no-cache", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            greeter_aot = out_dir / f"greeter_aot{exe_ext}"
+            run_cmd([self.terrane, "build", str(greeter_wasm), "--native", "--no-cache", "-o", str(greeter_aot)], cwd=out_dir)
+            r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
+            assert r_dir.stdout.strip() == b"Hello, NativeAOT!", f"unexpected direct AOT output: {r_dir.stdout!r}"
+
+            r_cached1 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CachedAOT"], cwd=out_dir)
+            assert r_cached1.stdout.strip() == b"Hello, CachedAOT!"
+            r_cached2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CacheHit"], cwd=out_dir)
+            assert r_cached2.stdout.strip() == b"Hello, CacheHit!"
+
+            ring_comp = out_dir / "ring.comp.wasm"
+            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            r_comp = json.loads(
+                run_cmd([self.terrane, "run", str(ring_comp), "--aot", "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=out_dir).stdout
+            )
+            assert r_comp["ok"] is True and r_comp["aot"] is True and r_comp["return"] == 10, f"unexpected AOT comp: {r_comp}"
+
+            # 2. Polyglot AOT: 100k-iteration native loop, call_indirect, br_table, memory ops, and IEEE-754 f32/f64.
+            f64_3 = struct.pack("<d", 3.0)
+            f64_4 = struct.pack("<d", 4.0)
+            f32_9 = struct.pack("<f", 9.0)
+            t_sec = sec(
+                1,
+                vec([
+                    b"\x60\x02\x7e\x7e\x01\x7e",  # 0: (i64,i64)->i64
+                    b"\x60\x03\x7e\x7e\x7e\x01\x7e",  # 1: (i64,i64,i64)->i64
+                    b"\x60\x01\x7e\x01\x7e",  # 2: (i64)->i64
+                    b"\x60\x00\x01\x7e",  # 3: ()->i64
+                ]),
+            )
+            fn_sec = sec(3, vec([uleb(0), uleb(0), uleb(1), uleb(2), uleb(2), uleb(2), uleb(3)]))
+            tbl_sec = sec(4, vec([b"\x70\x00\x02"]))
+            mem_sec = sec(5, vec([b"\x01\x01\x08"]))
+            glob_sec = sec(6, vec([b"\x7c\x00\x44" + f64_4 + b"\x0b", b"\x7d\x00\x43" + f32_9 + b"\x0b"]))
+            exp_sec = sec(
+                7,
+                vec([
+                    wname("indirect_calc") + b"\x00" + uleb(2),
+                    wname("spin") + b"\x00" + uleb(3),
+                    wname("br_table_test") + b"\x00" + uleb(4),
+                    wname("mem_ops_test") + b"\x00" + uleb(5),
+                    wname("float_hypot") + b"\x00" + uleb(6),
+                ]),
+            )
+            elem_sec = sec(9, vec([b"\x00\x41\x00\x0b" + vec([uleb(0), uleb(1)])]))
+            b_add = fn_body(b"\x00", b"\x20\x00\x20\x01\x7c")
+            b_mul = fn_body(b"\x00", b"\x20\x00\x20\x01\x7e")
+            b_ind = fn_body(b"\x00", b"\x20\x01\x20\x02\x20\x00\xa7\x11" + uleb(0) + uleb(0))
+            b_spin = fn_body(
+                b"\x01\x01\x7e",
+                b"\x02\x40\x03\x40\x20\x00\x50\x0d\x01\x20\x01\x20\x00\x7c\x21\x01\x20\x00\x42\x01\x7d\x21\x00\x0c\x00\x0b\x0b\x20\x01",
+            )
+            b_brt = fn_body(
+                b"\x00",
+                b"\x02\x40\x02\x40\x02\x40\x20\x00\xa7\x0e\x02\x00\x01\x02\x0b\x42"
+                + sleb(100) + b"\x0f\x0b\x42" + sleb(200) + b"\x0f\x0b\x42" + sleb(300),
+            )
+            b_mem = fn_body(
+                b"\x00",
+                b"\x20\x00\xa7\x40\x00\x1a"
+                + b"\x41" + sleb(0x1000) + b"\x41" + sleb(42) + b"\x41\x10\xfc\x0b\x00"
+                + b"\x41" + sleb(0x1008) + b"\x41" + sleb(0x1000) + b"\x41\x10\xfc\x0a\x00\x00"
+                + b"\x3f\x00\xad\x42" + sleb(1000) + b"\x7e"
+                + b"\x41" + sleb(0x1017) + b"\x31\x00\x00\x7c",
+            )
+            b_flt = fn_body(
+                b"\x00",
+                b"\x44" + f64_3 + b"\x44" + f64_3 + b"\xa2\x23\x00\x23\x00\xa2\xa0\x9f"
+                + b"\x23\x01\x91\xbb\xa0\xb0",  # sqrt(3^2+4^2)=5 + sqrt(9f)=3 -> 8
+            )
+            code_sec = sec(10, vec([b_add, b_mul, b_ind, b_spin, b_brt, b_mem, b_flt]))
+            poly_aot_wasm = out_dir / "poly_aot.wasm"
+            poly_aot_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + t_sec + fn_sec + tbl_sec + mem_sec + glob_sec + exp_sec + elem_sec + code_sec)
+
+            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "100000", "--json"], cwd=out_dir).stdout)
+            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 5000050000, f"unexpected AOT spin: {a_spin}"
+            a_ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
+            a_ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
+            assert a_ci0["return"] == 42 and a_ci1["return"] == 42
+            for xv, ev in [(0, 100), (1, 200), (99, 300)]:
+                a_br = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "br_table_test", "--args", str(xv), "--json"], cwd=out_dir).stdout)
+                assert a_br["return"] == ev
+            a_mm = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "mem_ops_test", "--args", "2", "--json"], cwd=out_dir).stdout)
+            assert a_mm["return"] == 3042 and a_mm["memory_pages"] == 3
+            a_fl = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "float_hypot", "--json"], cwd=out_dir).stdout)
+            assert a_fl["return"] == 8, f"unexpected AOT float_hypot: {a_fl}"
+
+            # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
+            # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences
+            # (so total queries = resets + 1), and emits `<verdict>\n` once per query on fd_write(1).
+            def make_wasi_smt_solver(verdict: bytes) -> bytes:
+                st_sec = sec(1, vec([b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f", b"\x60\x00\x00"]))
+                simp_sec = sec(
+                    2,
+                    vec([
+                        wname("wasi_snapshot_preview1") + wname("fd_read") + b"\x00" + uleb(0),
+                        wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(0),
+                    ]),
+                )
+                sfn_sec = sec(3, vec([uleb(1)]))
+                smem_sec = sec(5, vec([b"\x00\x02"]))
+                sexp_sec = sec(7, vec([wname("memory") + b"\x02" + uleb(0), wname("_start") + b"\x00" + uleb(2)]))
+                # local 0 = nread, local 1 = idx, local 2 = qcnt (starts at 1)
+                # Read up to 65536 bytes into 0x1000, count '(' 'r' 'e' 's' 'e' 't' ')' occurrences -> qcnt += 1,
+                # then write `verdict` qcnt times to stdout.
+                sb_start = fn_body(
+                    b"\x01\x03\x7f",
+                    b"\x41" + sleb(0x200) + b"\x41" + sleb(0x1000) + b"\x36\x02\x00"
+                    + b"\x41" + sleb(0x204) + b"\x41" + sleb(60000) + b"\x36\x02\x00"
+                    + b"\x41\x00\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                    + b"\x41" + sleb(0x210) + b"\x28\x02\x00\x21\x00"  # local0 = nread
+                    + b"\x41\x00\x21\x01\x41\x01\x21\x02"  # i=0, qcnt=1
+                    + b"\x02\x40\x03\x40"
+                    + b"\x20\x01\x41\x07\x6a\x20\x00\x4a\x0d\x01"  # if i+7 > nread break
+                    + b"\x20\x01\x41" + sleb(0x1000) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("(")) + b"\x46"
+                    + b"\x20\x01\x41" + sleb(0x1001) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("r")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1002) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("e")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1003) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("s")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1004) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("e")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1005) + b"\x6a\x2d\x00\x00\x41" + sleb(ord("t")) + b"\x46\x71"
+                    + b"\x20\x01\x41" + sleb(0x1006) + b"\x6a\x2d\x00\x00\x41" + sleb(ord(")")) + b"\x46\x71"
+                    + b"\x04\x40\x20\x02\x41\x01\x6a\x21\x02\x0b"
+                    + b"\x20\x01\x41\x01\x6a\x21\x01\x0c\x00\x0b\x0b"
+                    + b"\x41" + sleb(0x200) + b"\x41" + sleb(0x100) + b"\x36\x02\x00"
+                    + b"\x41" + sleb(0x204) + b"\x41" + sleb(len(verdict)) + b"\x36\x02\x00"
+                    + b"\x02\x40\x03\x40\x20\x02\x45\x0d\x01"
+                    + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x01\x1a"
+                    + b"\x20\x02\x41\x01\x6b\x21\x02\x0c\x00\x0b\x0b",
+                )
+                scode_sec = sec(10, vec([sb_start]))
+                sdata_sec = sec(11, vec([b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(len(verdict)) + verdict]))
+                return b"\x00asm\x01\x00\x00\x00" + st_sec + simp_sec + sfn_sec + smem_sec + sexp_sec + scode_sec + sdata_sec
+
+            unsat_wasm = out_dir / "unsat_solver.wasm"
+            sat_wasm = out_dir / "sat_solver.wasm"
+            unsat_wasm.write_bytes(make_wasi_smt_solver(b"unsat\n"))
+            sat_wasm.write_bytes(make_wasi_smt_solver(b"sat\n"))
+
+            p_trn = out_dir / "p.trn"
+            p_trn.write_text(
+                "(module p\n  (fn inc (params (val x i64)) (eff) (req (and (ge x 0) (le x 10))) (ens (ge result 1)) (ret i64) (body (ret (add x 1)))))\n",
+                encoding="utf-8",
+            )
+            rz_ok = json.loads(
+                run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(unsat_wasm), "--no-cache", "--json"], cwd=out_dir).stdout
+            )
+            assert rz_ok["passed"] is True and rz_ok["proved"] == rz_ok["total"] and rz_ok["total"] >= 1, f"unexpected --z3 <wasm>: {rz_ok}"
+
+            rz_sat = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(sat_wasm), "--no-cache", "--json"], cwd=out_dir, expect_ok=False)
+            assert rz_sat.returncode != 0 and json.loads(rz_sat.stdout)["passed"] is False
+
+            # Auto-discovery of `.terrane/z3.wasm` when `--z3 wasm` is passed on `terrane verify`:
+            (out_dir / ".terrane").mkdir(exist_ok=True)
+            (out_dir / ".terrane/z3.wasm").write_bytes(unsat_wasm.read_bytes())
+            (out_dir / "plates/z3w/.trn").mkdir(parents=True, exist_ok=True)
+            (out_dir / "plates/z3w/_plate.trn.v.md").write_text("# z3w\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
+            (out_dir / "plates/z3w/demo.trn.v.md").write_text(
+                "# z3w/demo\n\n## Behavior\n\n### `inc(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result >= 1`\n",
+                encoding="utf-8",
+            )
+            (out_dir / "plates/z3w/.trn/demo.trn").write_text(
+                "(module z3w/demo\n  (fn inc (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))\n",
+                encoding="utf-8",
+            )
+            rz_v = run_cmd([self.terrane, "verify", "plates/z3w/demo.trn.v.md", "--z3", "wasm", "--no-cache"], cwd=out_dir)
+            assert b"verify ok:" in rz_v.stdout, f"unexpected --z3 wasm verify: {rz_v.stdout!r} {rz_v.stderr!r}"
+
+            rz_miss = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(out_dir / "missing.wasm")], cwd=out_dir, expect_ok=False)
+            assert rz_miss.returncode != 0 and b"wasm SMT solver not found" in rz_miss.stderr
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -1264,6 +1477,7 @@ class NativeCliSuite:
             self.test_wasm_runtime_and_wasi,
             self.test_verify_diagnostics_and_prove_fn,
             self.test_wasm_float_wasi_fs_and_components,
+            self.test_wasm_aot_and_z3_wasm,
         ]
         t0 = time.monotonic()
         for fn in tests:
