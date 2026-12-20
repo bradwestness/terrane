@@ -1,0 +1,129 @@
+; Native Terrane unit tests for `std/fs/log_arena`.
+(module std/fs/tests/log_arena_suite
+  (use std/core/cursor as cur)
+  (use std/fs/log_arena as la)
+
+  (fn test_coalesce_seal_and_edge_padding
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Coalesce 2 interleaved stream frames into a 1-block (4 KB) arena and seal with "TLAP"
+      (let a (call la::arena_new 1))
+      (if (ne (call la::arena_remaining a) 4096) (then (ret false)))
+      (if (not (call la::arena_append a 7 100 "alpha")) (then (ret false)))
+      (if (not (call la::arena_append a 9 200 "beta-record")) (then (ret false)))
+      (if (ne (get a frames) 2) (then (ret false)))
+      ; Reject append after seal
+      (let flen (call la::arena_seal_aligned a))
+      (if (ne flen 4096) (then (ret false)))
+      (if (call la::arena_append a 1 1 "late") (then (ret false)))
+      (let b0 (call la::arena_flush_bytes a))
+      (if (ne (len b0) 4096) (then (ret false)))
+      ; Read back frame 0, frame 1, and padding frame cleanly
+      (let f0 (call la::read_frame_at b0 0))
+      (if (or (not (get f0 ok)) (not (get f0 is_data)) (ne (get f0 stream_id) 7) (ne (get f0 seq_no) 100))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (get f0 payload) "alpha")) (then (ret false)))
+      (let f1 (call la::read_frame_at b0 (get f0 next_off)))
+      (if (or (not (get f1 ok)) (not (get f1 is_data)) (ne (get f1 stream_id) 9) (ne (get f1 seq_no) 200))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (get f1 payload) "beta-record")) (then (ret false)))
+      (let fp (call la::read_frame_at b0 (get f1 next_off)))
+      (if (or (not (get fp ok)) (get fp is_data) (ne (get fp next_off) 4096))
+        (then (ret false)))
+
+      ; 2. Reuse same arena via arena_reset for exact 8-byte remaining tail ("TLAS" 8 B)
+      ; 4096 - 8 = 4088 -> 24 hdr + 4064 payload = 4088 bytes!
+      (do (call la::arena_reset a))
+      (let p8 (alloc_bytes 4064))
+      (store_u8 p8 0 65)
+      (store_u8 p8 4063 90)
+      (if (not (call la::arena_append a 1 1 p8)) (then (ret false)))
+      (if (ne (call la::arena_seal_aligned a) 4096) (then (ret false)))
+      (let b8 (call la::arena_flush_bytes a))
+      (let r8 (call la::scan_log_recovery b8))
+      (if (or (ne (get r8 committed_watermark) 4096) (ne (get r8 valid_frames_before_hole) 1)
+              (ne (get r8 hole_blocks) 0) (ne (get r8 corrupt_blocks) 0))
+        (then (ret false)))
+
+      ; 3. Exact 16-byte remaining tail ("TLAS" 16 B): 24 + 4056 = 4080 bytes
+      (do (call la::arena_reset a))
+      (let p16 (alloc_bytes 4056))
+      (if (not (call la::arena_append a 2 2 p16)) (then (ret false)))
+      (if (ne (call la::arena_seal_aligned a) 4096) (then (ret false)))
+      (let r16 (call la::scan_log_recovery (call la::arena_flush_bytes a)))
+      (if (or (ne (get r16 committed_watermark) 4096) (ne (get r16 valid_frames_before_hole) 1))
+        (then (ret false)))
+
+      ; 4. Exact 0-byte remaining tail (no padding needed): 24 + 4072 = 4096 bytes
+      (do (call la::arena_reset a))
+      (let p0 (alloc_bytes 4072))
+      (if (not (call la::arena_append a 3 3 p0)) (then (ret false)))
+      (if (ne (call la::arena_seal_aligned a) 4096) (then (ret false)))
+      (let r0 (call la::scan_log_recovery (call la::arena_flush_bytes a)))
+      (if (or (ne (get r0 committed_watermark) 4096) (ne (get r0 valid_frames_before_hole) 1))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_crash_hole_corruption_and_fallocate_recovery
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Assemble a 7-block (28672 B) simulated pre-allocated NVMe log:
+      ;   Block 0 (0..4096):     valid (2 frames)
+      ;   Block 1 (4096..8192):  all-zero crash HOLE (stalled writer)
+      ;   Block 2 (8192..12288): valid (1 frame) -> recovered past hole!
+      ;   Block 3 (12288..16384): valid batch flipped by 1 bit -> CORRUPT!
+      ;   Block 4..5 (16384..24576): valid 2-block (8 KB) batch with 5000 B frame!
+      ;   Block 6 (24576..28672): trailing fallocate zero space (NOT counted as hole!)
+      (let img (alloc_bytes 28672))
+
+      (let a0 (call la::arena_new 1))
+      (let _ok0 (call la::arena_append a0 1 10 "rec-0a"))
+      (let _ok1 (call la::arena_append a0 2 11 "rec-0b"))
+      (let _s0 (call la::arena_seal_aligned a0))
+      (let fb0 (call la::arena_flush_bytes a0))
+      (if (ne (len fb0) 4096) (then (ret false)))
+      (copy_bytes img 0 fb0 0 4096)
+
+      ; Block 1 remains all zeros (simulated stalled thread reservation)
+
+      (let a2 (call la::arena_new 1))
+      (let _ok2 (call la::arena_append a2 3 12 "rec-2"))
+      (let _s2 (call la::arena_seal_aligned a2))
+      (let fb2 (call la::arena_flush_bytes a2))
+      (if (ne (len fb2) 4096) (then (ret false)))
+      (copy_bytes img 8192 fb2 0 4096)
+
+      ; Block 3: valid batch then flip 1 bit in payload byte 24 -> CRC-32C must catch it!
+      (let a3 (call la::arena_new 1))
+      (let _ok3 (call la::arena_append a3 4 13 "corrupt-me"))
+      (let _s3 (call la::arena_seal_aligned a3))
+      (let fb3 (call la::arena_flush_bytes a3))
+      (if (ne (len fb3) 4096) (then (ret false)))
+      (copy_bytes img 12288 fb3 0 4096)
+      (store_u8 img 12312 (bxor (load_u8 img 12312) 1))
+
+      ; Blocks 4..5: 2-block arena holding a 5000-byte payload spanning block boundary
+      (let a45 (call la::arena_new 2))
+      (let big_pl (alloc_bytes 5000))
+      (store_u8 big_pl 0 77)
+      (store_u8 big_pl 4999 88)
+      (if (not (call la::arena_append a45 5 14 big_pl)) (then (ret false)))
+      (if (ne (call la::arena_seal_aligned a45) 8192) (then (ret false)))
+      (let fb45 (call la::arena_flush_bytes a45))
+      (if (ne (len fb45) 8192) (then (ret false)))
+      (copy_bytes img 16384 fb45 0 8192)
+
+      ; Block 6 remains trailing fallocate zero space.
+      (let rep (call la::scan_log_recovery img))
+      (if (ne (get rep committed_watermark) 4096) (then (ret false)))
+      (if (ne (get rep valid_frames_before_hole) 2) (then (ret false)))
+      (if (ne (get rep total_valid_frames) 4) (then (ret false)))
+      (if (ne (get rep hole_blocks) 1) (then (ret false)))
+      (if (ne (get rep corrupt_blocks) 1) (then (ret false)))
+      (if (ne (get rep last_valid_end) 24576) (then (ret false)))
+      (ret true)))
+)
