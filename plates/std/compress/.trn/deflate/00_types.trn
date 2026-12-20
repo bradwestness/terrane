@@ -1,0 +1,228 @@
+; RFC 1951 DEFLATE & RFC 1950 zlib — core types, tables, bit reader, and bounded output buffer.
+(module std/compress/deflate
+  (use std/core/cursor as cur)
+  (use std/compress/crc32 as chk)
+
+  (const ERR_OK i64 0)
+  (const ERR_INVALID i64 1)
+  (const ERR_TRUNCATED i64 2)
+  (const ERR_LIMIT i64 3)
+  (const ERR_CHECKSUM i64 4)
+  (const ERR_UNSUPPORTED i64 5)
+  (const MAX_DECOMPRESS_BYTES i64 67108864)
+
+  (const LEN_BASE bytes "\x03\x00\x04\x00\x05\x00\x06\x00\x07\x00\x08\x00\x09\x00\x0a\x00\x0b\x00\x0d\x00\x0f\x00\x11\x00\x13\x00\x17\x00\x1b\x00\x1f\x00\x23\x00\x2b\x00\x33\x00\x3b\x00\x43\x00\x53\x00\x63\x00\x73\x00\x83\x00\xa3\x00\xc3\x00\xe3\x00\x02\x01")
+  (const LEN_EXTRA bytes "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x01\x01\x02\x02\x02\x02\x03\x03\x03\x03\x04\x04\x04\x04\x05\x05\x05\x05\x00")
+  (const DIST_BASE bytes "\x01\x00\x02\x00\x03\x00\x04\x00\x05\x00\x07\x00\x09\x00\x0d\x00\x11\x00\x19\x00\x21\x00\x31\x00\x41\x00\x61\x00\x81\x00\xc1\x00\x01\x01\x81\x01\x01\x02\x01\x03\x01\x04\x01\x06\x01\x08\x01\x0c\x01\x10\x01\x18\x01\x20\x01\x30\x01\x40\x01\x60")
+  (const DIST_EXTRA bytes "\x00\x00\x00\x00\x01\x01\x02\x02\x03\x03\x04\x04\x05\x05\x06\x06\x07\x07\x08\x08\x09\x09\x0a\x0a\x0b\x0b\x0c\x0c\x0d\x0d")
+  (const CL_ORDER bytes "\x10\x11\x12\x00\x08\x07\x09\x06\x0a\x05\x0b\x04\x0c\x03\x0d\x02\x0e\x01\x0f")
+
+  (struct CompressResult
+    (field ok bool)
+    (field err i64)
+    (field data bytes))
+
+  (struct InflateResult
+    (field ok bool)
+    (field err i64)
+    (field consumed i64)
+    (field data bytes))
+
+  (struct BitReader
+    (field src bytes)
+    (field pos i64)
+    (field end i64)
+    (field buf i64)
+    (field cnt i64))
+
+  (struct OutBuf
+    (field data bytes)
+    (field pos i64)
+    (field max_out i64))
+
+  (struct HuffTable
+    (field ok bool)
+    (field count buf)
+    (field symbol buf))
+
+  (struct BitWriter
+    (field data bytes)
+    (field pos i64)
+    (field buf i64)
+    (field cnt i64))
+
+  (fn mk_err
+    (params (val code i64))
+    (eff alloc)
+    (ens (and (not (get result ok)) (eq (len (get result data)) 0)))
+    (ret CompressResult)
+    (body (ret (new CompressResult false code ""))))
+
+  (fn mk_inf_err
+    (params (val code i64))
+    (eff alloc)
+    (ens (and (not (get result ok)) (eq (len (get result data)) 0)))
+    (ret InflateResult)
+    (body (ret (new InflateResult false code 0 ""))))
+
+  (fn br_ensure
+    (params (mut r BitReader) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 24)))
+    (ret bool)
+    (body
+      (let src (get r src))
+      (let slen (len src))
+      (let_mut end (get r end))
+      (if (gt end slen) (then (set end slen)))
+      (let_mut pos (get r pos))
+      (if (lt pos 0) (then (ret false)))
+      (let_mut buf (get r buf))
+      (let_mut cnt (get r cnt))
+      (if (or (lt cnt 0) (gt cnt 32)) (then (ret false)))
+      (let_mut steps 0)
+      (while
+        (inv (and (ge steps 0) (le steps 4) (ge pos 0) (ge cnt 0) (le cnt 32) (le end slen)))
+        (decreases (sub 4 steps))
+        (and (lt cnt n) (lt pos end) (lt steps 4) (le cnt 24))
+        (let b (load_u8 src pos))
+        (set buf (bor buf (shl b cnt)))
+        (set cnt (add cnt 8))
+        (set pos (add pos 1))
+        (set steps (add steps 1)))
+      (set_field r pos pos)
+      (set_field r buf buf)
+      (set_field r cnt cnt)
+      (ret (ge cnt n))))
+
+  (fn br_read_bits
+    (params (mut r BitReader) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 24)))
+    (ens (and (ge result -1) (le result 16777215)))
+    (ret i64)
+    (body
+      (if (eq n 0) (then (ret 0)))
+      (if (not (call br_ensure r n)) (then (ret -1)))
+      (let buf (get r buf))
+      (let cnt (get r cnt))
+      (if (or (lt cnt n) (gt cnt 32)) (then (ret -1)))
+      (let mask (sub (shl 1 n) 1))
+      (let v (band buf mask))
+      (if (or (lt v 0) (gt v 16777215)) (then (ret -1)))
+      (set_field r buf (shr_u buf n))
+      (set_field r cnt (sub cnt n))
+      (ret v)))
+
+  (fn br_align_rewind
+    (params (mut r BitReader))
+    (eff)
+    (ret unit)
+    (body
+      (let cnt (get r cnt))
+      (if (and (ge cnt 0) (le cnt 32))
+        (then
+          (let drop (band cnt 7))
+          (let rem_bits (sub cnt drop))
+          (let rewind (div rem_bits 8))
+          (let pos (get r pos))
+          (if (and (ge pos rewind) (le pos (len (get r src))))
+            (then (set_field r pos (sub pos rewind))))))
+      (set_field r buf 0)
+      (set_field r cnt 0)
+      (ret unit)))
+
+  (fn out_new
+    (params (val init_cap i64) (val max_out i64))
+    (eff alloc)
+    (req (and (ge max_out 0) (le max_out MAX_DECOMPRESS_BYTES)))
+    (ret OutBuf)
+    (body
+      (let_mut cap init_cap)
+      (if (lt cap 0) (then (set cap 0)))
+      (if (gt cap max_out) (then (set cap max_out)))
+      (ret (new OutBuf (alloc_bytes cap) 0 max_out))))
+
+  (fn out_ensure
+    (params (mut o OutBuf) (val needed i64))
+    (eff alloc)
+    (req (and (ge needed 0) (le needed MAX_DECOMPRESS_BYTES)))
+    (ret i64)
+    (body
+      (let pos (get o pos))
+      (let max_out (get o max_out))
+      (if (or (lt pos 0) (lt max_out 0) (gt max_out MAX_DECOMPRESS_BYTES) (gt pos max_out))
+        (then (ret ERR_LIMIT)))
+      (if (gt needed (sub max_out pos)) (then (ret ERR_LIMIT)))
+      (let d (get o data))
+      (let cur_cap (len d))
+      (if (and (le pos cur_cap) (le needed (sub cur_cap pos))) (then (ret ERR_OK)))
+      (let req_cap (add pos needed))
+      (let_mut new_cap (select (gt cur_cap 64) cur_cap 64))
+      (if (le new_cap (div MAX_DECOMPRESS_BYTES 2))
+        (then (set new_cap (mul new_cap 2)))
+        (else (set new_cap MAX_DECOMPRESS_BYTES)))
+      (if (lt new_cap req_cap) (then (set new_cap req_cap)))
+      (if (gt new_cap max_out) (then (set new_cap max_out)))
+      (let nb (alloc_bytes new_cap))
+      (if (and (gt pos 0) (le pos cur_cap) (le pos new_cap))
+        (then (copy_bytes nb 0 d 0 pos)))
+      (set_field o data nb)
+      (ret ERR_OK)))
+
+  (fn out_push_byte
+    (params (mut o OutBuf) (val b i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let rc (call out_ensure o 1))
+      (if (ne rc ERR_OK) (then (ret rc)))
+      (let pos (get o pos))
+      (let d (get o data))
+      (if (or (lt pos 0) (ge pos (len d)) (ge pos MAX_DECOMPRESS_BYTES)) (then (ret ERR_LIMIT)))
+      (store_u8 d pos (band b 255))
+      (set_field o pos (add pos 1))
+      (ret ERR_OK)))
+
+  (fn out_copy_match
+    (params (mut o OutBuf) (val dist i64) (val mlen i64))
+    (eff alloc)
+    (req (and (ge mlen 0) (le mlen 258)))
+    (ret i64)
+    (body
+      (let pos (get o pos))
+      (if (or (le dist 0) (lt pos 0) (gt pos MAX_DECOMPRESS_BYTES) (gt dist pos)) (then (ret ERR_INVALID)))
+      (let rc (call out_ensure o mlen))
+      (if (ne rc ERR_OK) (then (ret rc)))
+      (let d (get o data))
+      (let dlen (len d))
+      (if (or (gt pos dlen) (gt mlen (sub dlen pos))) (then (ret ERR_LIMIT)))
+      (let_mut dst_i pos)
+      (let_mut src_i (sub pos dist))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k mlen) (eq dst_i (add pos k)) (ge src_i 0) (le src_i dst_i) (le dst_i dlen)))
+        (decreases (sub mlen k))
+        (and (lt k mlen) (lt dst_i dlen) (lt src_i dlen))
+        (store_u8 d dst_i (load_u8 d src_i))
+        (set src_i (add src_i 1))
+        (set dst_i (add dst_i 1))
+        (set k (add k 1)))
+      (set_field o pos dst_i)
+      (ret ERR_OK)))
+
+  (fn out_finish
+    (params (ref o OutBuf) (val max_out i64))
+    (eff alloc)
+    (req (and (ge max_out 0) (le max_out MAX_DECOMPRESS_BYTES)))
+    (ens (le (len result) max_out))
+    (ret bytes)
+    (body
+      (let pos (get o pos))
+      (let d (get o data))
+      (let dlen (len d))
+      (if (or (le pos 0) (gt pos dlen) (gt pos max_out)) (then (ret "")))
+      (let res (alloc_bytes pos))
+      (copy_bytes res 0 d 0 pos)
+      (ret res)))
+)

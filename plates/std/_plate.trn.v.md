@@ -5,6 +5,7 @@ Terrane standard library meta-plate bundling:
 - Growable arena containers & codecs (`std/alloc`: `Only: alloc`)
 - Ergonomic CLI argument parsing (`std/cli`: `Only: alloc`)
 - UTF-8/ASCII text, URL decoding, integer & ISO-8601 UTC formatting (`std/text`: `Only: alloc`)
+- Pure-Terrane compression codecs & checksums (`std/compress`: `Only: alloc`)
 - RFC 8259 JSON parser & structured builder (`std/json`: `Only: alloc`)
 - Pure HTML5 XSS-safe structured builder & URL validator (`std/html`: `Only: alloc`)
 - Virtualized host, stream & simulation plates (`std/io`, `std/time`, `std/rand`, `std/async`, `std/fs`, `std/http`, `std/db`, `std/net`, `std/sim`)
@@ -19,6 +20,7 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 - `std/alloc`
 - `std/cli`
 - `std/text`
+- `std/compress`
 - `std/json`
 - `std/html`
 - `std/io`

@@ -1,0 +1,160 @@
+; Native Terrane unit tests for std/compress/{crc32,deflate,gzip}.
+(module std/compress/tests/deflate_gzip_suite
+  (use std/core/cursor as cur)
+  (use std/compress/crc32 as chk)
+  (use std/compress/deflate as def)
+  (use std/compress/gzip as gz)
+
+  ; Python zlib-generated BTYPE=2 (dynamic Huffman) GZIP with FEXTRA+FNAME+FCOMMENT+FHCRC (299 B payload, CRC32=2963839911).
+  (const DYN_GZIP bytes "\x1f\x8b\x08\x1e\x00\x00\x00\x00\x00\xff\x04\x00\x45\x58\x31\x32\x68\x65\x6c\x6c\x6f\x2e\x6a\x73\x6f\x6e\x00\x72\x66\x63\x31\x39\x35\x32\x20\x66\x75\x6c\x6c\x20\x66\x6c\x61\x67\x73\x00\x73\xa7\x9d\xcc\xcd\x0e\x82\x30\x10\x04\xe0\x57\xd9\xec\x19\x12\xf9\x11\x95\x57\x31\x1e\x96\x76\x81\x2a\x6d\xb1\x05\x54\x08\xef\x6e\x8d\xd1\xab\x89\xb7\xc9\xcc\x97\x59\xd0\xb3\x9b\x94\x60\x2c\x71\x60\xe7\xc8\x30\x46\x28\xac\x64\x11\x9a\x66\x56\x7d\x2c\x1f\x86\xb4\x12\x71\x3b\xd6\xb5\x26\x13\x66\x35\xb0\xf6\x58\x1e\x17\x54\x12\xcb\x24\x42\xed\x9b\xa0\xa9\xeb\x5b\x82\x8a\x07\x82\x86\xb4\x26\x90\xdc\x85\xcc\xbd\x57\x9d\x35\xb8\x46\x6f\x9f\xfe\xf0\x73\x28\xbe\x38\xfb\xe0\xa1\x65\xb8\x8e\x4a\x5c\xa0\x72\xf6\x66\xa0\xb6\x77\x38\x8f\xba\xf7\x60\x27\x76\xf0\x9a\x3b\x9a\x1f\x20\x6d\x03\x9b\x24\xcd\xf2\x6d\xb1\xdb\x1f\xbe\x3f\xf9\x3f\x3f\x87\xfd\xae\xd8\xe6\x59\x9a\x6c\x70\x3d\xad\x4f\xa7\x9b\xa8\xb0\x2b\x01\x00\x00")
+
+  (fn make_repeated
+    (params (ref pat bytes) (val reps i64))
+    (eff alloc)
+    (req (and (ge reps 0) (le reps 64) (le (len pat) 128)))
+    (ret bytes)
+    (body
+      (let plen (len pat))
+      (let total (mul plen reps))
+      (let out (alloc_bytes total))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i reps))) (decreases (sub reps i)) (lt i reps)
+        (if (gt plen 0) (then (copy_bytes out (mul i plen) pat 0 plen)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn make_all_bytes
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 256))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 256))) (decreases (sub 256 i)) (lt i 256)
+        (store_u8 out i i)
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn copy_mut
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (if (gt n 65536) (then (ret "")))
+      (let out (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes out 0 src 0 n)))
+      (ret out)))
+
+  (fn test_deflate_zlib_roundtrip_and_bomb_caps
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty roundtrip
+      (let e_c (call def::deflate_compress ""))
+      (if (not (get e_c ok)) (then (ret false)))
+      (let e_d (call def::deflate_decompress (get e_c data) 64))
+      (if (or (not (get e_d ok)) (ne (len (get e_d data)) 0)) (then (ret false)))
+
+      ; 2. Repetitive payload compresses well (< 25% of original) and roundtrips cleanly
+      (let rep (call make_repeated "Terrane Z3 verified HTTP compression! " 16))
+      (let r_c (call def::deflate_compress rep))
+      (if (not (get r_c ok)) (then (ret false)))
+      (if (ge (len (get r_c data)) 150) (then (ret false)))
+      (let r_d (call def::deflate_decompress (get r_c data) 1024))
+      (if (or (not (get r_d ok)) (not (call cur::bytes_eq (get r_d data) rep))) (then (ret false)))
+
+      ; 3. Strict decompression-bomb ceiling (max_out=100 < 608 -> ERR_LIMIT)
+      (let bomb (call def::deflate_decompress (get r_c data) 100))
+      (if (or (get bomb ok) (ne (get bomb err) def::ERR_LIMIT)) (then (ret false)))
+
+      ; 4. Overlapping RLE match ("AAAA..." x 300) + zlib framing roundtrip
+      (let rle (call make_repeated "AAAAA" 60))
+      (let z_c (call def::zlib_compress rle))
+      (if (or (not (get z_c ok)) (ge (len (get z_c data)) 40)) (then (ret false)))
+      (let z_d (call def::zlib_decompress (get z_c data) 512))
+      (if (or (not (get z_d ok)) (not (call cur::bytes_eq (get z_d data) rle))) (then (ret false)))
+
+      ; 5. zlib bomb ceiling
+      (let zbomb (call def::zlib_decompress (get z_c data) 100))
+      (if (or (get zbomb ok) (ne (get zbomb err) def::ERR_LIMIT)) (then (ret false)))
+
+      ; 6. zlib Adler-32 trailer tampering -> ERR_CHECKSUM
+      (let zbad (call copy_mut (get z_c data)))
+      (let zlen (len zbad))
+      (if (lt zlen 6) (then (ret false)))
+      (store_u8 zbad (sub zlen 1) (bxor (load_u8 zbad (sub zlen 1)) 1))
+      (let zchk (call def::zlib_decompress zbad 512))
+      (if (or (get zchk ok) (ne (get zchk err) def::ERR_CHECKSUM)) (then (ret false)))
+
+      ; 7. zlib FDICT rejection -> ERR_UNSUPPORTED (0x78 0xBB has (0x78*256+0xBB)%31==0 and FDICT=1)
+      (let zfdict (call def::zlib_decompress "\x78\xbb\x00\x00\x00\x00" 64))
+      (if (or (get zfdict ok) (ne (get zfdict err) def::ERR_UNSUPPORTED)) (then (ret false)))
+
+      ; 8. All 256 binary byte values roundtrip via zlib
+      (let bin (call make_all_bytes))
+      (let bc (call def::zlib_compress bin))
+      (if (not (get bc ok)) (then (ret false)))
+      (let bd (call def::zlib_decompress (get bc data) 512))
+      (if (or (not (get bd ok)) (not (call cur::bytes_eq (get bd data) bin))) (then (ret false)))
+      (ret true)))
+
+  (fn test_gzip_roundtrip_headers_and_checksums
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty & repetitive GZIP roundtrips
+      (let eg (call gz::gzip_compress ""))
+      (if (not (get eg ok)) (then (ret false)))
+      (let egd (call gz::gzip_decompress (get eg data) 64))
+      (if (or (not (get egd ok)) (ne (len (get egd data)) 0)) (then (ret false)))
+
+      (let rep (call make_repeated "gzip-content-encoding-test-0123456789 " 12))
+      (let rg (call gz::gzip_compress rep))
+      (if (not (get rg ok)) (then (ret false)))
+      (let rgd (call gz::gzip_decompress (get rg data) 1024))
+      (if (or (not (get rgd ok)) (not (call cur::bytes_eq (get rgd data) rep))) (then (ret false)))
+
+      ; 2. Real Python-generated BTYPE=2 dynamic Huffman GZIP with FEXTRA+FNAME+FCOMMENT+FHCRC
+      (let dyn_res (call gz::gzip_decompress DYN_GZIP 1024))
+      (if (not (get dyn_res ok)) (then (ret false)))
+      (if (ne (len (get dyn_res data)) 299) (then (ret false)))
+      (if (ne (call chk::crc32 (get dyn_res data)) 2963839911) (then (ret false)))
+
+      ; 3. Bomb ceiling on dynamic Huffman GZIP
+      (let dbomb (call gz::gzip_decompress DYN_GZIP 100))
+      (if (or (get dbomb ok) (ne (get dbomb err) def::ERR_LIMIT)) (then (ret false)))
+
+      ; 4. FHCRC tamper -> ERR_CHECKSUM (FHCRC starts right before raw_def at offset 46..47)
+      (let bad_hcrc (call copy_mut DYN_GZIP))
+      (if (lt (len bad_hcrc) 60) (then (ret false)))
+      (store_u8 bad_hcrc 12 (bxor (load_u8 bad_hcrc 12) 1))
+      (let rh (call gz::gzip_decompress bad_hcrc 1024))
+      (if (or (get rh ok) (ne (get rh err) def::ERR_CHECKSUM)) (then (ret false)))
+
+      ; 5. Reserved FLG bit set -> ERR_INVALID
+      (let bad_flg (call copy_mut (get rg data)))
+      (if (lt (len bad_flg) 18) (then (ret false)))
+      (store_u8 bad_flg 3 64)
+      (let rf (call gz::gzip_decompress bad_flg 1024))
+      (if (or (get rf ok) (ne (get rf err) def::ERR_INVALID)) (then (ret false)))
+
+      ; 6. CRC32 trailer tamper -> ERR_CHECKSUM
+      (let bad_crc (call copy_mut (get rg data)))
+      (let rlen (len bad_crc))
+      (if (lt rlen 18) (then (ret false)))
+      (store_u8 bad_crc (sub rlen 6) (bxor (load_u8 bad_crc (sub rlen 6)) 1))
+      (let rc (call gz::gzip_decompress bad_crc 1024))
+      (if (or (get rc ok) (ne (get rc err) def::ERR_CHECKSUM)) (then (ret false)))
+
+      ; 7. ISIZE trailer tamper -> ERR_CHECKSUM
+      (let bad_sz (call copy_mut (get rg data)))
+      (let slen (len bad_sz))
+      (if (lt slen 18) (then (ret false)))
+      (store_u8 bad_sz (sub slen 1) (bxor (load_u8 bad_sz (sub slen 1)) 1))
+      (let rs (call gz::gzip_decompress bad_sz 1024))
+      (if (or (get rs ok) (ne (get rs err) def::ERR_CHECKSUM)) (then (ret false)))
+      (ret true)))
+)

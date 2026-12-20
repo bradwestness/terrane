@@ -3563,6 +3563,160 @@ class NativeCliSuite:
                     cwd=self.repo_root,
                 )
 
+    def test_std_compress_deflate_zlib_gzip_interop(self) -> None:
+        """Bidirectional Python zlib/gzip <-> native Terrane std/compress/{deflate,gzip} interop & bomb-cap test."""
+        import gzip
+        import zlib
+
+        with tempfile.TemporaryDirectory(prefix="trn_cmp_") as td:
+            ws = Path(td)
+            for sub in ("core", "compress"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            proj = ws / "plates" / "cmp_probe"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# cmp_probe\n\n## Permissions\n- Only: `alloc, fs, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# cmp_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/compress` (allow: `alloc`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module cmp_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/compress/deflate as def)\n"
+                "  (use std/compress/gzip as gz)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body\n"
+                "    (let src (host fs.read_bytes \"in.bin\"))\n"
+                "    (if (call cur::bytes_eq args \"dc\") (then\n"
+                "      (let r (call def::deflate_compress src))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"dd\") (then\n"
+                "      (let r (call def::deflate_decompress src 262144))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"zc\") (then\n"
+                "      (let r (call def::zlib_compress src))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"zd\") (then\n"
+                "      (let r (call def::zlib_decompress src 262144))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"gc\") (then\n"
+                "      (let r (call gz::gzip_compress src))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"gd\") (then\n"
+                "      (let r (call gz::gzip_decompress src 262144))\n"
+                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
+                "      (ret 0)))\n"
+                "    (if (call cur::bytes_eq args \"bomb\") (then\n"
+                "      (let r (call gz::gzip_decompress src 4096))\n"
+                "      (if (and (not (get r ok)) (eq (get r err) def::ERR_LIMIT)) (then (ret 0)) (else (ret 99)))))\n"
+                "    (ret 2))))\n",
+                encoding="utf-8",
+            )
+
+            bin_path = ws / exe("cmp_probe_bin")
+            run_cmd(
+                [self.terrane, "build", "cmp_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=ws,
+            )
+
+            # Deterministic pseudo-random incompressible payload (8 KB)
+            st = 0x123456789ABCDEF0
+            rand_buf = bytearray()
+            for _ in range(8192):
+                st = (st * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+                rand_buf.append((st >> 33) & 0xFF)
+
+            # Realistic JSON (triggers dynamic Huffman BTYPE=2 in Python zlib/gzip) + 48 KB sliding-window log
+            json_payload = (
+                b'{"service":"terrane-http","compression":["deflate","gzip"],"items":['
+                + b",".join(
+                    f'{{"id":{i},"path":"/api/v1/items/{i % 17}","ok":true,"note":"alpha beta gamma delta {i % 7}"}}'.encode()
+                    for i in range(60)
+                )
+                + b"]}"
+            )
+            log_48k = (
+                b"2026-12-20T14:00:00Z INFO request_id=abc12345 status=200 latency_ms=3 path=/v1/orders\n"
+                b"2026-12-20T14:00:01Z WARN request_id=def67890 status=429 retry_after=2 path=/v1/items\n"
+            ) * 280
+
+            payloads = [
+                ("empty", b""),
+                ("tiny", b"hi!"),
+                ("json_dynamic", json_payload),
+                ("log_48k", log_48k),
+                ("incompressible_8k", bytes(rand_buf)),
+            ]
+
+            for label, raw in payloads:
+                # 1. Terrane compress -> Python decompress (raw deflate, zlib, gzip)
+                (ws / "in.bin").write_bytes(raw)
+                run_cmd([str(bin_path), "dc"], cwd=ws)
+                t_def = (ws / "out.bin").read_bytes()
+                assert zlib.decompress(t_def, -15) == raw, f"Terrane->Python raw deflate mismatch on {label}"
+
+                run_cmd([str(bin_path), "zc"], cwd=ws)
+                t_zlib = (ws / "out.bin").read_bytes()
+                assert zlib.decompress(t_zlib) == raw, f"Terrane->Python zlib mismatch on {label}"
+
+                run_cmd([str(bin_path), "gc"], cwd=ws)
+                t_gz = (ws / "out.bin").read_bytes()
+                assert gzip.decompress(t_gz) == raw, f"Terrane->Python gzip mismatch on {label}"
+                if label in ("json_dynamic", "log_48k"):
+                    assert len(t_gz) < len(raw) * 0.45, f"expected strong compression on {label}: {len(t_gz)} vs {len(raw)}"
+
+                # 2. Python compress (level 9 dynamic Huffman!) -> Terrane decompress
+                co = zlib.compressobj(9, zlib.DEFLATED, -15)
+                p_def = co.compress(raw) + co.flush()
+                (ws / "in.bin").write_bytes(p_def)
+                run_cmd([str(bin_path), "dd"], cwd=ws)
+                assert (ws / "out.bin").read_bytes() == raw, f"Python->Terrane raw deflate mismatch on {label}"
+
+                p_zlib = zlib.compress(raw, 9)
+                (ws / "in.bin").write_bytes(p_zlib)
+                run_cmd([str(bin_path), "zd"], cwd=ws)
+                assert (ws / "out.bin").read_bytes() == raw, f"Python->Terrane zlib mismatch on {label}"
+
+                p_gz = gzip.compress(raw, compresslevel=9)
+                (ws / "in.bin").write_bytes(p_gz)
+                run_cmd([str(bin_path), "gd"], cwd=ws)
+                assert (ws / "out.bin").read_bytes() == raw, f"Python->Terrane gzip mismatch on {label}"
+
+            # 3. 1 MiB GZIP decompression bomb (~1 KB compressed) MUST fail closed at max_out=4096
+            bomb_gz = gzip.compress(b"\x00" * (1024 * 1024), compresslevel=9)
+            assert len(bomb_gz) < 2048
+            (ws / "in.bin").write_bytes(bomb_gz)
+            run_cmd([str(bin_path), "bomb"], cwd=ws)
+
+            # 4. Cross-compile across all 4 targets
+            for tgt, out_name in [
+                ("linux-x86_64", "cp_lin64"),
+                ("linux-arm64", "cp_arm64"),
+                ("macos-arm64", "cp_mac64"),
+                ("windows-x86_64", "cp_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "cmp_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3591,6 +3745,7 @@ class NativeCliSuite:
             self.test_native_tree_shaking_and_rodata_dedup,
             self.test_native_io_uring_registered_dma_and_fallback,
             self.test_native_os_threads_atomics_and_wal_bench,
+            self.test_std_compress_deflate_zlib_gzip_interop,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
