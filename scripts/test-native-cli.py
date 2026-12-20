@@ -3175,6 +3175,110 @@ class NativeCliSuite:
             if t_tls is not None:
                 t_tls.join(timeout=2.0)
 
+    def test_native_direct_fs_pwritev_fallocate_and_log_arena(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_direct_") as td:
+            ws = Path(td)
+            for sub in ("core", "fs"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            proj = ws / "plates" / "direct_probe"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# direct_probe\n\n## Permissions\n- Only: `alloc, fs, io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# direct_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/fs` (allow: `alloc, fs`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module direct_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/fs/direct as df)\n"
+                "  (use std/fs/log_arena as la)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body\n"
+                "    (let path (select (gt (len args) 0) args \"data.log\"))\n"
+                "    ; 1. Fail-closed invalid handle & missing file checks\n"
+                "    (if (ne (call df::open_ro_direct \"no_such_direct_file.log\") -1) (then (ret 1)))\n"
+                "    (if (ne (call df::pwrite -1 0 \"abc\") -1) (then (ret 2)))\n"
+                "    (if (call df::preallocate -1 4096) (then (ret 3)))\n"
+                "    (if (call df::close_fd -1) (then (ret 4)))\n"
+                "    ; 2. Open direct RW + preallocate 6 x 4 KB = 24576 bytes\n"
+                "    (let fd (call df::open_rw_direct path true))\n"
+                "    (if (lt fd 0) (then (ret 5)))\n"
+                "    (if (not (call df::preallocate fd 24576)) (then (ret 6)))\n"
+                "    ; 3. Coalesce two 4 KB LogArenas and submit both in one vectored pwritev2 at offset 0\n"
+                "    (let a0 (call la::arena_new 1))\n"
+                "    (if (not (call la::arena_append a0 1 10 \"alpha-payload\")) (then (ret 7)))\n"
+                "    (if (not (call la::arena_append a0 2 11 \"beta-frame\")) (then (ret 8)))\n"
+                "    (if (ne (call la::arena_seal_aligned a0) 4096) (then (ret 9)))\n"
+                "    (let a1 (call la::arena_new 1))\n"
+                "    (if (not (call la::arena_append a1 1 12 \"gamma-vectored\")) (then (ret 10)))\n"
+                "    (if (ne (call la::arena_seal_aligned a1) 4096) (then (ret 11)))\n"
+                "    (let v0 (call la::arena_as_view a0))\n"
+                "    (let v1 (call la::arena_as_view a1))\n"
+                "    (let w01 (call df::pwritev2 fd 0 v0 v1))\n"
+                "    (if (ne w01 8192) (then (ret 12)))\n"
+                "    ; 4. Leave block 2 (8192..12288) unwritten (simulated stalled-writer hole) & pwrite block 3 at 12288\n"
+                "    (let a3 (call la::arena_new 1))\n"
+                "    (if (not (call la::arena_append a3 7 99 \"delta-after-hole\")) (then (ret 13)))\n"
+                "    (if (ne (call la::arena_seal_aligned a3) 4096) (then (ret 14)))\n"
+                "    (let w3 (call df::pwrite fd 12288 (call la::arena_as_view a3)))\n"
+                "    (if (ne w3 4096) (then (ret 15)))\n"
+                "    (if (not (call df::fdatasync fd)) (then (ret 16)))\n"
+                "    (if (not (call df::close_fd fd)) (then (ret 17)))\n"
+                "    ; 5. Reopen direct read-only, pread full 24 KB image, verify crash/hole recovery report\n"
+                "    (let rfd (call df::open_ro_direct path))\n"
+                "    (if (lt rfd 0) (then (ret 18)))\n"
+                "    (let full (call df::pread rfd 0 24576))\n"
+                "    (if (ne (len full) 24576) (then (ret 19)))\n"
+                "    (let rep (call la::scan_log_recovery full))\n"
+                "    (if (ne (get rep committed_watermark) 8192) (then (ret 20)))\n"
+                "    (if (ne (get rep valid_frames_before_hole) 3) (then (ret 21)))\n"
+                "    (if (ne (get rep total_valid_frames) 4) (then (ret 22)))\n"
+                "    (if (ne (get rep hole_blocks) 1) (then (ret 23)))\n"
+                "    (if (ne (get rep corrupt_blocks) 0) (then (ret 24)))\n"
+                "    (if (ne (get rep last_valid_end) 16384) (then (ret 25)))\n"
+                "    ; 6. Positional pread of block 3 directly at offset 12288 and verify CRC-32C + payload\n"
+                "    (let blk3 (call df::pread rfd 12288 4096))\n"
+                "    (if (ne (len blk3) 4096) (then (ret 26)))\n"
+                "    (let fr (call la::read_frame_at blk3 0))\n"
+                "    (if (or (not (get fr ok)) (not (get fr is_data))) (then (ret 27)))\n"
+                "    (if (or (ne (get fr stream_id) 7) (ne (get fr seq_no) 99)) (then (ret 28)))\n"
+                "    (if (not (call cur::bytes_eq (get fr payload) \"delta-after-hole\")) (then (ret 29)))\n"
+                "    (if (not (call df::close_fd rfd)) (then (ret 30)))\n"
+                "    (do (host io.write_bytes \"DIRECT_IO_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            bin_path = ws / exe("direct_probe_bin")
+            run_cmd(
+                [self.terrane, "build", "direct_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=ws,
+            )
+            res = run_cmd([str(bin_path)], cwd=ws)
+            assert res.stdout == b"DIRECT_IO_OK", f"unexpected direct probe stdout: {res.stdout!r}"
+            log_file = ws / "data.log"
+            assert log_file.exists() and log_file.stat().st_size == 24576, (
+                f"expected 24576-byte preallocated file, got {log_file.stat().st_size if log_file.exists() else 'missing'}"
+            )
+
+            # Cross-compile verification across all 4 native targets
+            for tgt, out_name in [
+                ("linux-x86_64", "dp_lin64"),
+                ("linux-arm64", "dp_arm64"),
+                ("macos-arm64", "dp_mac64"),
+                ("windows-x86_64", "dp_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", "direct_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3199,6 +3303,7 @@ class NativeCliSuite:
             self.test_examples_todo_and_orders_native_servers,
             self.test_native_tcp_connect_and_udp_dns,
             self.test_native_http_client_keepalive_chunked_retry_and_tls,
+            self.test_native_direct_fs_pwritev_fallocate_and_log_arena,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
