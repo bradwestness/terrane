@@ -47,7 +47,7 @@ Patches a 32-bit PC-relative displacement at `disp_off` targeting `target_off`.
 
 Emits a `call rel32` instruction targeting the runtime helper offset stored in `ctx.st[slot]`.
 
-- Given `0 <= slot < 64`
+- Given `0 <= slot < 128`
 
 ### `x64_emit_epilogue(ctx: native/common/state::EmitState) -> unit`
 

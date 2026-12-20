@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Multi-Fragment `(use ...)` Inheritance, Selective Transitive Plate Loading, & 128-Slot Native Runtime State (`plates/cli/plate`, `plates/native/common`):**
+  - Updated `cli/plate/parts::merge_module_parts` so later fragments (`10_*.trn`, `20_*.trn`, ...) that omit `(use ...)` automatically inherit the first fragment's `(use ...)` aliases while preserving explicit per-fragment overrides.
+  - Updated `cli/plate/linker::resolve_transitive_deps` to defer unpinned missing transitive dependencies of unused sibling modules so minimal standalone workspaces (e.g. using only `std/http/serve`) do not require unrelated sibling dependencies on disk while still failing closed whenever any hash-pinned or actually called dependency is missing.
+  - Expanded `EmitState.st` from 64 to 128 runtime-stub slots across `native/common/{state,x64_isa,a64_isa}` to provide ample headroom for upcoming direct-I/O, `io_uring`, and threading/atomic runtime stubs.
 - **Persistent Native KV Heap Across `(arena_scope ...)`, CRLF Spec Hydration, & `terrane test` Skipped-Cap Diagnostics (`plates/native`, `plates/cli/spec`, `plates/tools/{plate_link,terrane_verify}`):**
   - Updated native `db.put` across x86-64 and ARM64 (`plates/native/common/{x64_isa,a64_isa}`) and all four OS heap initializers to copy keys and values into a dedicated `3.9 MiB` persistent KV region outside `(arena_scope ...)`, enabling constant-memory per-connection `(arena_scope ...)` in synthesized `## Routes` servers (`examples/orders_api`).
   - Normalized UTF-8 BOM and `\r\n` / `\r` line endings directly inside `cli/spec/hydrate::parse_spec_full` so all tools handle Windows CRLF `.trn.v.md` specs uniformly.

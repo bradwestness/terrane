@@ -2377,7 +2377,7 @@ class NativeCliSuite:
         with tempfile.TemporaryDirectory(prefix="trn_http_srv_") as td:
             out_dir = Path(td)
             ws_dir = out_dir / "ws"
-            for sub in ("core", "alloc", "json", "net", "time", "http"):
+            for sub in ("core", "alloc", "json", "http"):
                 shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
             shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
             plate_dir = ws_dir / "plates" / "echo_srv"

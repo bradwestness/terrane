@@ -1,9 +1,6 @@
 ; Tier 2 standard library (`std/http/client_wire`): HTTP/1.1 response head parser with
 ; normalized headers and RFC 9112 smuggling defenses.
 (module std/http/client_wire
-  (use std/core/cursor as cur)
-  (use std/alloc/str_buf as sb)
-
   ; Parses response header lines starting at `pos0` into `hdrs_sb`, filling
   ; `meta[0..4) = [has_cl, cl, is_chunked, conn_mode]` (`conn_mode`: 0=default, 1=keep-alive, 2=close).
   ; Returns `true` on valid headers or `false` on malformed/oversized/conflicting framing.

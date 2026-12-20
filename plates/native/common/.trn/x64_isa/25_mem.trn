@@ -62,7 +62,7 @@
   (fn x64_call_rt
     (params (mut ctx cs::EmitState) (val slot i64))
     (eff)
-    (req (and (ge slot 0) (lt slot 64)))
+    (req (and (ge slot 0) (lt slot 128)))
     (ret unit)
     (body
       (let st (get ctx st))

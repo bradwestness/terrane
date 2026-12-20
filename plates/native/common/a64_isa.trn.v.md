@@ -35,7 +35,7 @@ Patches an AArch64 `bl` call instruction at `insn_off` to target `target_off`.
 
 Emits a `bl` call to the runtime helper offset stored in `ctx.st[slot]`.
 
-- Given `0 <= slot < 64`
+- Given `0 <= slot < 128`
 
 ### `a64_emit_epilogue(ctx: native/common/state::EmitState) -> unit`
 
