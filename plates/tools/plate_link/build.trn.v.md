@@ -20,6 +20,8 @@ Multi-module Plate resolution (`normalize_plate_name`, `extract_entrypoint_paths
 
 Skips a `u32_le`-length-prefixed byte slice at `b[pos..]`, returning the next offset or `-1` on error.
 
+- Returns `-1 <= result <= len(b)`
+
 ### `normalize_plate_name(raw: bytes) -> bytes`
 
 Strips a leading `"plates/"` prefix and trailing `'/'` characters from `raw`.
