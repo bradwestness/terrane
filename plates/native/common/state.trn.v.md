@@ -73,7 +73,7 @@ Returns a `[1][utf8_error]` error frame for internal compiler error `code`.
 
 ### `finish_emit_binary(bin: bytes) -> bytes`
 
-Wraps a non-empty packed executable binary (`<= 6553600` bytes) in `[0][bin]`, or returns a `[1][utf8_error]` frame on overflow/empty output.
+Wraps a non-empty packed executable binary (`<= 67108863` bytes) in `[0][bin]`, or returns a `[1][utf8_error]` frame on overflow/empty output.
 
 - Returns `len(result) >= 1`
 
@@ -178,6 +178,10 @@ Looks up a module constant index matching `src[off..off+ln]`, or `-1`.
 ### `find_fn(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
 Looks up a module function index matching `src[off..off+ln]`, or `-1`.
+
+### `find_fn_code_off(ctx: EmitState, src: bytes, name: bytes) -> int`
+
+Looks up a compiled module function named `name` and returns its code offset, or `-1`.
 
 ### `parse_source_ast(src: bytes) -> buf`
 

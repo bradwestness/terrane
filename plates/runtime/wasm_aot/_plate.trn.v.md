@@ -12,6 +12,7 @@ Windows (`x86_64`) via `plates/native/*`.
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `runtime/wasm` (allow: `alloc`)
+- `native/common` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 128 KB

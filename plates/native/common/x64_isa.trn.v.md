@@ -60,3 +60,9 @@ Emits OS-independent x86-64 runtime helpers (`__rt_alloc_zero`, `__rt_copy_bytes
 ### `x64_compile_fns_and_patch(ctx: native/common/state::EmitState, src: bytes, ast: buf) -> unit`
 
 Compiles all collected Terrane module functions to x86-64 machine code and patches all function-call and RIP-relative rodata relocations.
+
+### `x64_repatch_ro_relocs(code: bytes, ctx: native/common/state::EmitState) -> bool`
+
+Re-patches all recorded RIP-relative rodata relocations from `ctx` inside `code` using `align16(len(code))` as the final rodata base offset.
+
+- Given `len(code) <= 67108864`

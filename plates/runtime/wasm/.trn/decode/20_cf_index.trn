@@ -191,7 +191,7 @@
       (if (eq sec_id 11) (then (ret (call parse_data_sec wasm sstart send m tmp))))
       (ret true)))
 
-  (fn decode_module
+  (fn decode_module_headers
     (params (ref wasm bytes))
     (eff alloc)
     (ret WasmMod)
@@ -220,6 +220,16 @@
           (then (set_field m err_code (add 10 sec_id)) (ret m)))
         (set p send)
         (set sec_cnt (add sec_cnt 1)))
+      (ret m)))
+
+  (fn decode_module
+    (params (ref wasm bytes))
+    (eff alloc)
+    (ret WasmMod)
+    (body
+      (let m (call decode_module_headers wasm))
+      (if (ne (get m err_code) 0) (then (ret m)))
+      (let tmp (alloc 4))
       (if (not (call index_all_cf wasm m tmp))
         (then (set_field m err_code 25) (ret m)))
       (ret m)))
