@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **HTTP Request/Response Compression (`std/compress/brotli`, `std/http/encoding`) & First-Party Extensions Library (`plates/ext/`):**
-   - **Phase 1C (Opt-In Brotli & HTTP Negotiation):** Z3-verified pure-Terrane opt-in `std/compress/brotli` (keeping its 122 KB static dictionary dead-code-stripped unless explicitly imported), plus `std/http/encoding` (`Accept-Encoding` q-value negotiation preferring `zstd > br > gzip > deflate`, `Content-Encoding` framing, `Vary: Accept-Encoding`, and strict Z3-proved decompression-bomb ceilings).
-   - **Phase 2 (`plates/ext/` Ergonomic 90% Layer & Pluggable Middleware):** First-party verified Plates built strictly on `std/` with zero compiler magic:
+1. **First-Party Extensions Library (`plates/ext/`) — Ergonomic 90% Layer & Pluggable Middleware:**
+   - First-party verified Plates built strictly on `std/` with zero compiler magic (building on `plates/ext/brotli`):
      - `ext/resilience`: Full-jitter exponential backoff (`std/rand` + `std/time/clock`), `Retry-After` parsing, and Z3-verified circuit-breaker / rate-limiter state machines.
      - `ext/http/{middleware,client,server}`: Pluggable, capability-confined middleware/interceptor pipelines for both client and server (opt-in auth/bearer, request/response compression with size thresholds & bomb caps, retry/resilience, CORS, security headers, and structured logging), plus opinionated client config (base URL, default headers, JSON helpers) and per-connection `(arena_scope ...)` server wiring. Slim `std/http/fetch` down to policy-free transport (`connect_http`, `conn_request`, `tls_request`, `request_once`) once retry/redirect policies move into `ext/http/middleware`.
      - `ext/cli` & `ext/storage`: Opinionated subcommand/flag/TTY-error runner and high-level WAL/KV storage wrapper over `std/fs/log_arena` (consolidating `std/db/file_store` into `ext/storage` to avoid split storage layers).
