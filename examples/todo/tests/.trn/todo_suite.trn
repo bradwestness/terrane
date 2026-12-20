@@ -1,0 +1,42 @@
+; Native unit tests for `examples/todo`.
+(module todo/tests/todo_suite
+  (use std/text/str as str)
+  (use std/json/parser as jp)
+  (use todo/domain as dom)
+  (use todo/web as web)
+
+  (fn test_domain_validation_and_format
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call dom::is_valid_title "Buy milk")) (then (ret false)))
+      (if (not (call dom::is_valid_title "  Ship v0.9  ")) (then (ret false)))
+      (if (call dom::is_valid_title "   ") (then (ret false)))
+      (if (call dom::is_valid_title "bad\x07bell") (then (ret false)))
+      (let k (call dom::todo_key 42))
+      (if (not (call str::starts_with k "todo:42")) (then (ret false)))
+      (if (gt (len (call dom::todo_key 0)) 0) (then (ret false)))
+      (let j (call dom::format_todo_json 7 "Write <tests>" true "2026-01-01T00:00:00Z"))
+      (if (ne (call jp::get_i64_or j "id" 0) 7) (then (ret false)))
+      (if (not (call jp::get_bool_or j "done" false)) (then (ret false)))
+      (if (not (call str::contains j "Write <tests>")) (then (ret false)))
+      (ret true)))
+
+  (fn test_web_form_and_filter_helpers
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let t1 (call web::parse_form_title "a=1&title=Buy+milk+%26+eggs&b=2"))
+      (if (not (call str::contains t1 "Buy milk & eggs")) (then (ret false)))
+      (let t2 (call web::parse_form_title "foo=bar"))
+      (if (ne (len t2) 0) (then (ret false)))
+      (let f1 (call web::extract_query_filter "/ui/todos?filter=open"))
+      (if (not (call str::starts_with f1 "open")) (then (ret false)))
+      (let f2 (call web::extract_query_filter "/api/todos?filter=done"))
+      (if (not (call str::starts_with f2 "done")) (then (ret false)))
+      (let f3 (call web::extract_query_filter "/"))
+      (if (not (call str::starts_with f3 "all")) (then (ret false)))
+      (ret true)))
+)

@@ -15,6 +15,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import socketserver
@@ -2551,6 +2552,147 @@ class NativeCliSuite:
                     proc.kill()
                     proc.wait(timeout=5.0)
 
+    def test_examples_todo_and_orders_native_servers(self) -> None:
+        def recv_http(sock: socket.socket, buf: bytearray) -> tuple[bytes, bytes]:
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise AssertionError(f"EOF before HTTP headers: {bytes(buf)!r}")
+                buf.extend(chunk)
+            sep = buf.index(b"\r\n\r\n")
+            head = bytes(buf[:sep])
+            del buf[: sep + 4]
+            cl = 0
+            for hl in head.split(b"\r\n")[1:]:
+                if hl.lower().startswith(b"content-length:"):
+                    cl = int(hl.split(b":", 1)[1].strip())
+            while len(buf) < cl:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise AssertionError("EOF mid HTTP body")
+                buf.extend(chunk)
+            body = bytes(buf[:cl])
+            del buf[:cl]
+            return head, body
+
+        with tempfile.TemporaryDirectory(prefix="terrane_ex_srv_") as td:
+            ws = Path(td)
+            # 1. Verify, test, and build standalone dual-mode `examples/todo` binary.
+            run_cmd([self.terrane, "verify", "examples/todo"], cwd=self.repo_root)
+            run_cmd([self.terrane, "test", "examples/todo"], cwd=self.repo_root)
+            todo_bin = ws / exe("todo")
+            run_cmd(
+                [self.terrane, "build", "examples/todo", "--native", "--no-cache", "-o", str(todo_bin)],
+                cwd=self.repo_root,
+            )
+            db_path = ws / "todos.tkv"
+            run_cmd([str(todo_bin), "--db", str(db_path), "add", "Buy", "milk"], cwd=ws)
+            run_cmd([str(todo_bin), "--db", str(db_path), "add", "Check <script>xss</script>"], cwd=ws)
+            lst1 = run_cmd([str(todo_bin), "--db", str(db_path), "list"], cwd=ws).stdout.decode("utf-8")
+            assert "[ ] #1  Buy milk" in lst1 and "2 total, 2 open, 0 done" in lst1
+            run_cmd([str(todo_bin), "--db", str(db_path), "toggle", "1"], cwd=ws)
+
+            proc = subprocess.Popen(
+                [str(todo_bin), "--db", str(db_path), "serve", "--host", "127.0.0.1", "--port", "0"],
+                cwd=ws,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline()
+                m = re.search(rb"http://127\.0\.0\.1:(\d+)", banner)
+                assert m, f"missing todo server port in banner: {banner!r}"
+                port = int(m.group(1))
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    h1, b1 = recv_http(s, rbuf)
+                    assert b"200 OK" in h1 and b"text/html" in h1
+                    assert b'hx-post="/ui/todos"' in b1 and b'stroke="currentColor"' in b1
+                    assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
+
+                    form = b"title=Added+via+HTMX"
+                    s.sendall(f"POST /ui/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(form)}\r\n\r\n".encode() + form)
+                    h2, b2 = recv_http(s, rbuf)
+                    assert b"200 OK" in h2 and b"Added via HTMX" in b2 and b'hx-swap-oob="true"' in b2
+
+                    jb = b'{"title":"Added via JSON"}'
+                    s.sendall(f"POST /api/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(jb)}\r\n\r\n".encode() + jb)
+                    h3, b3 = recv_http(s, rbuf)
+                    assert b"201 Created" in h3 and json.loads(b3)["id"] == 4
+
+                    s.sendall(b"POST /api/todos/4/toggle HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+                    h4, b4 = recv_http(s, rbuf)
+                    assert b"200 OK" in h4 and json.loads(b4)["done"] is True
+
+                    s.sendall(b"DELETE /api/todos/2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    h5, _ = recv_http(s, rbuf)
+                    assert b"204 No Content" in h5
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+
+            lst2 = run_cmd([str(todo_bin), "--db", str(db_path), "list"], cwd=ws).stdout.decode("utf-8")
+            assert "[x] #1  Buy milk" in lst2 and "#2" not in lst2
+            assert "[ ] #3  Added via HTMX" in lst2 and "[x] #4  Added via JSON" in lst2
+            assert "3 total, 1 open, 2 done" in lst2
+
+            # 2. Standalone `--native` server build for `## Routes` Plate (`examples/orders_api`).
+            orders_bin = ws / exe("orders_api")
+            run_cmd(
+                [self.terrane, "build", "examples/orders_api", "--native", "--no-cache", "-o", str(orders_bin)],
+                cwd=self.repo_root,
+            )
+            help_out = run_cmd([str(orders_bin), "--help"], cwd=ws).stdout.decode("utf-8")
+            assert "POST /orders -> create_order" in help_out and "DELETE /orders/:id -> delete_order" in help_out
+
+            oproc = subprocess.Popen(
+                [str(orders_bin), "--host", "127.0.0.1", "--port", "0"],
+                cwd=ws,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                assert oproc.stdout is not None
+                obanner = oproc.stdout.readline()
+                om = re.search(rb"http://127\.0\.0\.1:(\d+)", obanner)
+                assert om, f"missing orders_api port in banner: {obanner!r}"
+                oport = int(om.group(1))
+                with socket.create_connection(("127.0.0.1", oport), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    oh1, ob1 = recv_http(s, rbuf)
+                    assert b"200 OK" in oh1 and b'"status":"ok"' in ob1
+
+                    obody = b'{"id":"ord-9","cents":4200}'
+                    s.sendall(f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(obody)}\r\n\r\n".encode() + obody)
+                    oh2, ob2 = recv_http(s, rbuf)
+                    assert b"201 Created" in oh2 and json.loads(ob2)["paid"] is False
+
+                    s.sendall(b"POST /orders/ord-9/pay HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+                    oh3, ob3 = recv_http(s, rbuf)
+                    assert b"200 OK" in oh3 and json.loads(ob3)["paid"] is True
+
+                    s.sendall(b"DELETE /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    oh4, _ = recv_http(s, rbuf)
+                    assert b"204 No Content" in oh4
+
+                    s.sendall(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    oh5, _ = recv_http(s, rbuf)
+                    assert b"404 Not Found" in oh5
+            finally:
+                oproc.terminate()
+                try:
+                    oproc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    oproc.kill()
+                    oproc.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2572,6 +2714,7 @@ class NativeCliSuite:
             self.test_native_clock_rng_and_fs_rename,
             self.test_std_text_and_durable_file_store,
             self.test_std_http_serve_keepalive_and_chunked,
+            self.test_examples_todo_and_orders_native_servers,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

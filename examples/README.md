@@ -8,8 +8,9 @@ The core Terrane standard library, compiler, native backends, Wasm runtime, and 
 
 | Project | Description | Capabilities |
 | --- | --- | --- |
-| [`examples/greeter/`](greeter/) | Single-file native CLI app with `--help`, `--version`, flags, options, positionals, and strict validation via `std/cli/args` + `std/io/console`. | `alloc, io` |
-| [`examples/orders_api/`](orders_api/) | Capability-confined HTTP JSON API (`## Routes`) with OpenAPI 3.1 export and contract test suite. | `alloc, io, http, db` |
+| [`examples/todo/`](todo/) | Dual-mode single-file native app sharing Z3-verified domain logic and atomic `std/db/file_store` persistence across a TTY-styled CLI, live HTMX + Pico CSS web app, and JSON REST API via `std/http/serve`. | `alloc, io, fs, clock, net` |
+| [`examples/greeter/`](greeter/) | Single-file native CLI app with TTY-aware interactive prompts, `--help`, `--version`, flags, options, positionals, and strict validation via `std/cli/args`, `std/io/console`, and `std/io/term`. | `alloc, io` |
+| [`examples/orders_api/`](orders_api/) | Capability-confined HTTP JSON API (`## Routes`) with OpenAPI 3.1 export, contract scenarios, and standalone single-file native HTTP/1.1 server builds (`terrane build examples/orders_api --native -o orders_api`). | `alloc, db` |
 | [`examples/htmx/`](htmx/) | Composable HTMX HTML5 attribute & fragment builder built on `std/html` and `std/http` with inherited cross-plate invariants. | `alloc` |
 | [`examples/payments/`](payments/) | Interface-bound payment gateway & deterministic stub demonstrating `## Bindings` dependency injection. | `alloc` |
 | [`examples/snippets/`](snippets/) | Single-module VerifiedMark specs powering the docs & interactive WebAssembly playground (`order_fsm`, `async_hedged_fetch`, `retry_broker`, `telemetry_sim`, `ring_math`, `geometry`, `caesar_cipher`, etc.). | varies |
@@ -17,9 +18,14 @@ The core Terrane standard library, compiler, native backends, Wasm runtime, and 
 ## Quick Start
 
 ```bash
-# Build & run a single-file native CLI executable
-cd examples/greeter
+# Build & run the dual-mode Todo app (CLI + live HTMX web UI + JSON API)
+cd examples/todo
 terrane verify .
-terrane build . --native -o greeter
-./greeter --greeting Howdy --loud -n 2 Alice
+terrane build . --native -o todo
+./todo add "Try Terrane's standalone HTTP/1.1 server"
+./todo serve --port 8080
+
+# Build a standalone native HTTP/1.1 server directly from a ## Routes Plate
+terrane build examples/orders_api --native -o orders_api
+./orders_api --port 8080
 ```

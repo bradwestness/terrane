@@ -10,6 +10,7 @@ Entrypoint for `terrane-build` (`emit`, `build`, `run`, `plate compose`, `bootst
 - `std` (allow: `alloc, fs`)
 - `cli/argv` (allow: `alloc`)
 - `cli/component` (allow: `alloc`)
+- `cli/http` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
 - `compiler` (allow: `alloc`)
@@ -17,6 +18,7 @@ Entrypoint for `terrane-build` (`emit`, `build`, `run`, `plate compose`, `bootst
 - `runtime/wasm` (allow: `alloc, io, fs`)
 - `runtime/wasm_aot` (allow: `alloc`)
 - `tools/common` (allow: `alloc, io, fs`)
+- `tools/overlay` (allow: `alloc`)
 - `tools/plate_link` (allow: `alloc, io, fs`)
 
 ## Limits

@@ -8,6 +8,7 @@
   (use tools/common/os as os)
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
+  (use tools/plate_link/serve_synth as synth)
 
   (fn ensure_build_cache_dirs
     (params (val use_cache bool))
@@ -255,7 +256,20 @@
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix target ".wasm")
         (then (ret (call build_wasm_aot_target target out_path json_out use_cache target_opt))))
-      (let linked_src (call pl::load_linked_plate_src target))
+      (let_mut linked_src (alloc_bytes 0))
+      (if is_native
+        (then
+          (let plan (call pl::resolve_plate_plan target))
+          (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0) (lt (len (call pl::extract_entrypoint_paths plan)) 8))
+            (then
+              (let synth (call synth::synthesize_routes_server target "127.0.0.1" (bor 2130706433 (shl 8080 32)) false false))
+              (if (gt (len synth) 4)
+                (then
+                  (let mkl (call tlv::read_u32_le synth 0))
+                  (if (and (ge mkl 0) (lt (add 4 mkl) (len synth)))
+                    (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
+      (if (eq (len linked_src) 0)
+        (then (set linked_src (call pl::load_linked_plate_src target))))
       (if (eq (len linked_src) 0) (then (ret 1)))
       (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n"))))
 

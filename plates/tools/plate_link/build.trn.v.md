@@ -41,6 +41,12 @@ Builds a `link_module` request TLV plus trailing `## Bindings` collected from `s
 Resolves a Plate directory (`.`, `examples/<name>`, `plates/<name>`, or any directory containing
 `_plate.trn.v.md`) or logical Plate name into a `cli/plate/resolver::resolve_plate_at` TLV plan.
 
+### `extract_entrypoint_paths(plan: bytes) -> bytes`
+
+Extracts `[u32 spec_len][spec_rel][u32 mod_len][module_rel]` for the entrypoint declared in resolved Plate TLV `plan`, or returns empty bytes if the Plate has no executable entrypoint.
+
+- Returns `len(result) >= 0`
+
 ### `load_linked_plate_src(target: bytes) -> bytes`
 
 Resolves an executable Plate via `cli/plate/resolver::resolve_plate_at`, reads its entrypoint `.trn` module parts, and dependency-links it via `cli/plate/linker::link_module`. Returns linked canonical `.trn` source bytes, or empty bytes on error.
