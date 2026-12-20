@@ -561,6 +561,87 @@ class NativeCliSuite:
         )
         assert leaf["scope"] == "plate-leaf" and leaf["run_cross_platform"] is False
 
+    def test_batched_z3_and_witness(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_batch_z3_") as td:
+            ws = Path(td)
+            (ws / ".trn").mkdir()
+            (ws / "_plate.trn.v.md").write_text(
+                "# batch_demo\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8"
+            )
+            (ws / "mixed.trn.v.md").write_text(
+                "# batch_demo/mixed\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `ok1(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 1`\n\n"
+                "### `ok2(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 2`\n\n"
+                "### `bad_mid(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result > 50`\n\n"
+                "### `ok3(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result >= 3`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn/mixed.trn").write_text(
+                "(module batch_demo/mixed\n"
+                "  (fn ok1 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 1)) (ret i64) (body (ret (add x 1))))\n"
+                "  (fn ok2 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 2)) (ret i64) (body (ret (add x 2))))\n"
+                "  (fn bad_mid (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (gt result 50)) (ret i64) (body (ret x)))\n"
+                "  (fn ok3 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 3)) (ret i64) (body (ret (add x 3)))))\n",
+                encoding="utf-8",
+            )
+            res = run_cmd(
+                [self.terrane, "verify", "mixed.trn.v.md", "--no-cache", "--json"],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert res.returncode != 0
+            rep = json.loads(res.stdout)
+            assert rep["passed"] is False and rep["stage"] == "proof"
+            assert rep["extensions"]["obligations_total"] >= 4
+            assert rep["summary"]["proofs_proved"] == rep["extensions"]["obligations_total"] - 1
+            diags = rep.get("diagnostics", [])
+            assert diags and diags[0].get("witness"), f"expected counterexample witness in {rep}"
+
+    def test_parallel_spawn_and_verify(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_par_") as td:
+            ws = Path(td)
+            exe_lit = self.terrane.replace("\\", "\\\\").replace('"', '\\"')
+            src = ws / "spawn_par.trn"
+            out_bin = ws / exe("spawn_par")
+            src.write_text(
+                "(module test/spawn_par\n"
+                "  (fn main (params) (eff alloc io fs) (ret i64)\n"
+                "    (body\n"
+                f'      (let p1 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p2 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p3 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                f'      (let p4 (host fs.spawn_args "{exe_lit}" "--version"))\n'
+                "      (if (or (le p1 0) (le p2 0) (le p3 0) (le p4 0)) (then (ret 1)))\n"
+                "      (let e1 (host fs.wait_pid p1))\n"
+                "      (let e2 (host fs.wait_pid p2))\n"
+                "      (let e3 (host fs.wait_pid p3))\n"
+                "      (let e4 (host fs.wait_pid p4))\n"
+                "      (if (and (eq e1 0) (eq e2 0) (eq e3 0) (eq e4 0)) (then (ret 0)))\n"
+                "      (ret 2))))\n",
+                encoding="utf-8",
+            )
+            run_cmd(
+                [self.terrane, "emit", str(src), "--native", "--no-cache", "-o", str(out_bin)],
+                cwd=ws,
+            )
+            run_cmd([str(out_bin)], cwd=ws)
+
+            v_ser = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core", "-j", "1", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            v_par = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core", "-j", "4", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert v_ser["passed"] is True and v_par["passed"] is True
+            assert v_ser["summary"] == v_par["summary"]
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -573,6 +654,8 @@ class NativeCliSuite:
             self.test_mcp_all_9_tools,
             self.test_upgrade_check_and_rollback,
             self.test_affected_plates_planner,
+            self.test_batched_z3_and_witness,
+            self.test_parallel_spawn_and_verify,
         ]
         t0 = time.monotonic()
         for fn in tests:
