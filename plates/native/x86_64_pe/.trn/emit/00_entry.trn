@@ -32,8 +32,8 @@
         (set i (add i 1)))
       (ret true)))
 
-  (fn prepare_harness_x64_pe
-    (params (ref source bytes))
+  (fn prepare_inner_x64_pe
+    (params (ref source bytes) (val prune_fns bool))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
@@ -51,6 +51,7 @@
       (if (ne (load st 1) 1) (then (ret ctx)))
       (let main_idx (load st 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
+      (do (call cs::analyze_reachability ctx source ast prune_fns))
       ; _start: VirtualAlloc arena -> r15/r14; call rt_io_args -> rax; mov rdi, rax; call main; ExitProcess(eax)
       (do (call win_emit_init ctx))
       (do (call cs::emit_u8 ctx 232))
@@ -71,6 +72,13 @@
       ; Compile all module functions and patch call + RIP-relative rodata relocations
       (do (call x64::x64_compile_fns_and_patch ctx source ast))
       (ret ctx)))
+
+  (fn prepare_harness_x64_pe
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_x64_pe source false))))
 
   (fn finalize_harness_x64_pe
     (params (ref ctx cs::EmitState) (mut final_code bytes))
@@ -94,7 +102,9 @@
       (let idata_delta (mul (div (add text_vsize 4095) 4096) 4096))
       (if (not (call patch_pe_iat_relocs_buf final_code ctx idata_delta))
         (then (ret (call cs::emit_err_bytes 6))))
-      (let bin (call pe::pack_pe64_x86_64 final_code (subslice_bytes ro_buf 0 rlen)))
+      (let need_ws2 (or (call cs::is_rt_used ctx 35) (call cs::is_rt_used ctx 36) (call cs::is_rt_used ctx 37) (call cs::is_rt_used ctx 38) (call cs::is_rt_used ctx 39) (call cs::is_rt_used ctx 57) (call cs::is_rt_used ctx 58)))
+      (let need_bcrypt (call cs::is_rt_used ctx 55))
+      (let bin (call pe::pack_pe64_x86_64_opts final_code (subslice_bytes ro_buf 0 rlen) need_ws2 need_bcrypt))
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_pe64_x86_64
@@ -104,7 +114,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let ctx (call prepare_harness_x64_pe source))
+      (let ctx (call prepare_inner_x64_pe source true))
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))

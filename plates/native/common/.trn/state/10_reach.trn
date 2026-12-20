@@ -1,0 +1,237 @@
+; Entry-point reachability & referenced OS/DB runtime stub analysis for native tree shaking.
+(module native/common/state
+
+  (fn host_op_rt_slot_io_fs
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (call span_eq_lit src off ln "io.write_i64") (then (ret 10)))
+      (if (call span_eq_lit src off ln "io.write_bytes") (then (ret 45)))
+      (if (call span_eq_lit src off ln "io.args") (then (ret 26)))
+      (if (call span_eq_lit src off ln "io.write_err") (then (ret 27)))
+      (if (call span_eq_lit src off ln "io.read_stdin") (then (ret 28)))
+      (if (call span_eq_lit src off ln "io.read_line") (then (ret 50)))
+      (if (call span_eq_lit src off ln "io.is_tty") (then (ret 51)))
+      (if (call span_eq_lit src off ln "io.env_get") (then (ret 52)))
+      (if (call span_eq_lit src off ln "fs.write_bytes") (then (ret 21)))
+      (if (call span_eq_lit src off ln "fs.read_bytes") (then (ret 22)))
+      (if (call span_eq_lit src off ln "fs.exists") (then (ret 23)))
+      (if (call span_eq_lit src off ln "fs.delete") (then (ret 24)))
+      (if (call span_eq_lit src off ln "fs.mkdir") (then (ret 29)))
+      (if (call span_eq_lit src off ln "fs.chmod_exec") (then (ret 31)))
+      (if (call span_eq_lit src off ln "fs.list") (then (ret 32)))
+      (if (call span_eq_lit src off ln "fs.exec") (then (ret 33)))
+      (if (call span_eq_lit src off ln "fs.exec_args") (then (ret 34)))
+      (if (call span_eq_lit src off ln "fs.exec_replace") (then (ret 44)))
+      (if (call span_eq_lit src off ln "fs.self_exe") (then (ret 47)))
+      (if (call span_eq_lit src off ln "fs.spawn_args") (then (ret 48)))
+      (if (call span_eq_lit src off ln "fs.wait_pid") (then (ret 49)))
+      (if (call span_eq_lit src off ln "fs.rename") (then (ret 56)))
+      (ret -1)))
+
+  (fn host_op_rt_slot_sys
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (call span_eq_lit src off ln "smt.z3") (then (ret 30)))
+      (if (call span_eq_lit src off ln "net.tcp_listen") (then (ret 35)))
+      (if (call span_eq_lit src off ln "net.tcp_accept") (then (ret 36)))
+      (if (call span_eq_lit src off ln "net.tcp_read") (then (ret 37)))
+      (if (call span_eq_lit src off ln "net.tcp_write") (then (ret 38)))
+      (if (call span_eq_lit src off ln "net.tcp_close") (then (ret 39)))
+      (if (call span_eq_lit src off ln "net.tcp_connect") (then (ret 57)))
+      (if (call span_eq_lit src off ln "net.udp_exchange") (then (ret 58)))
+      (if (call span_eq_lit src off ln "http.tls_fetch") (then (ret 59)))
+      (if (call span_eq_lit src off ln "db.has") (then (ret 40)))
+      (if (call span_eq_lit src off ln "db.get") (then (ret 41)))
+      (if (call span_eq_lit src off ln "db.put") (then (ret 42)))
+      (if (call span_eq_lit src off ln "db.delete") (then (ret 43)))
+      (if (call span_eq_lit src off ln "clock.now") (then (ret 53)))
+      (if (call span_eq_lit src off ln "clock.sleep_ms") (then (ret 54)))
+      (if (call span_eq_lit src off ln "rng.next_i64") (then (ret 55)))
+      (if (call span_eq_lit src off ln "fs.open_direct") (then (ret 60)))
+      (if (call span_eq_lit src off ln "fs.close_fd") (then (ret 61)))
+      (if (call span_eq_lit src off ln "fs.fallocate") (then (ret 62)))
+      (if (call span_eq_lit src off ln "fs.pwritev") (then (ret 63)))
+      (if (call span_eq_lit src off ln "fs.pread") (then (ret 64)))
+      (if (call span_eq_lit src off ln "fs.fdatasync") (then (ret 65)))
+      (ret -1)))
+
+  (fn host_op_rt_slot
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let s1 (call host_op_rt_slot_io_fs src off ln))
+      (if (ge s1 0) (then (ret s1)))
+      (ret (call host_op_rt_slot_sys src off ln))))
+
+  (fn mark_rt_slot
+    (params (mut ctx EmitState) (val slot i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (lt slot 0) (ge slot 128)) (then (ret unit)))
+      (let t (get ctx tables))
+      (store t (add OFF_RT_USED slot) 1)
+      ; fs.{write_bytes,read_bytes,exists,delete} (21..24) share rt_cstr (25) on x86_64/darwin
+      (if (and (ge slot 21) (le slot 24))
+        (then (store t (add OFF_RT_USED 25) 1)))))
+
+  (fn is_rt_used
+    (params (ref ctx EmitState) (val slot i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt slot 0) (ge slot 128)) (then (ret false)))
+      (ret (eq (load (get ctx tables) (add OFF_RT_USED slot)) 1))))
+
+  (fn is_fn_reachable
+    (params (ref ctx EmitState) (val fidx i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret false)))
+      (ret (eq (load (get ctx tables) (add OFF_FN_REACH fidx)) 1))))
+
+  (fn mark_all_reachable
+    (params (mut ctx EmitState) (val fcnt i64))
+    (eff)
+    (ret unit)
+    (body
+      (let t (get ctx tables))
+      (let flim (select (gt fcnt MAX_FNS) MAX_FNS (select (lt fcnt 0) 0 fcnt)))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi flim)))
+        (decreases (sub flim fi))
+        (lt fi flim)
+        (store t (add OFF_FN_REACH fi) 1)
+        (set fi (add fi 1)))
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si 128)))
+        (decreases (sub 128 si))
+        (lt si 128)
+        (store t (add OFF_RT_USED si) 1)
+        (set si (add si 1)))))
+
+  ; Iterative DFS scan of a function body AST node; records calls into worklist `q` and host ops into `OFF_RT_USED`.
+  ; Returns updated `q_tail`, or `-1` if the traversal stack overflowed (caller falls back to marking everything live).
+  (fn scan_body_reach
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val body_n i64) (mut stk buf) (mut q buf) (val qt_in i64) (val discover_fns bool))
+    (eff)
+    (req (and (ge (len stk) 8192) (ge (len q) MAX_FNS) (ge qt_in 0) (le qt_in MAX_FNS)))
+    (ens (and (ge result -1) (le result MAX_FNS) (or (lt result 0) (ge result qt_in))))
+    (ret i64)
+    (body
+      (if (or (lt body_n 0) (ne (call ast_kind ast body_n) 1)) (then (ret qt_in)))
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (le nc 0) (gt nc 1000000)) (then (ret qt_in)))
+      (let t (get ctx tables))
+      (let_mut qt qt_in)
+      (let_mut sp 1)
+      (store stk 0 body_n)
+      (let_mut steps 0)
+      (while
+        (inv (and (ge sp 0) (le sp 8192) (ge steps 0) (le steps nc) (ge qt qt_in) (le qt MAX_FNS)))
+        (decreases (sub nc steps))
+        (and (gt sp 0) (lt steps nc))
+        (set sp (sub sp 1))
+        (let cur (load stk sp))
+        (set steps (add steps 1))
+        (let hd (call ast_a ast cur))
+        (if (eq (call ast_kind ast hd) 0)
+          (then
+            (let ho (call ast_a ast hd))
+            (let hl (call ast_b ast hd))
+            (if (and discover_fns (call span_eq_lit src ho hl "call"))
+              (then
+                (let cn (call ast_next ast hd))
+                (if (eq (call ast_kind ast cn) 0)
+                  (then
+                    (let fidx (call find_fn ctx src (call ast_a ast cn) (call ast_b ast cn)))
+                    (if (and (ge fidx 0) (lt fidx MAX_FNS))
+                      (then
+                        (if (eq (load t (add OFF_FN_REACH fidx)) 0)
+                          (then
+                            (store t (add OFF_FN_REACH fidx) 1)
+                            (if (lt qt MAX_FNS)
+                              (then
+                                (store q qt fidx)
+                                (set qt (add qt 1))))))))))))
+            (if (call span_eq_lit src ho hl "host")
+              (then
+                (let op_n (call ast_next ast hd))
+                (if (eq (call ast_kind ast op_n) 0)
+                  (then
+                    (let rslot (call host_op_rt_slot src (call ast_a ast op_n) (call ast_b ast op_n)))
+                    (if (ge rslot 0) (then (do (call mark_rt_slot ctx rslot))))))))))
+        (let_mut ch hd)
+        (let_mut cg 0)
+        (while
+          (inv (and (ge cg 0) (le cg nc) (ge sp 0) (le sp 8192)))
+          (decreases (sub nc cg))
+          (and (ge ch 0) (lt cg nc))
+          (if (eq (call ast_kind ast ch) 1)
+            (then
+              (if (ge sp 8192) (then (ret -1)))
+              (store stk sp ch)
+              (set sp (add sp 1))))
+          (set ch (call ast_next ast ch))
+          (set cg (add cg 1))))
+      (if (gt sp 0) (then (ret -1)))
+      (ret qt)))
+
+  (fn analyze_reachability
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val prune_fns bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let fcnt (load st 2))
+      (let main_idx (load st 11))
+      (let t (get ctx tables))
+      ; Core always-needed runtime stubs: alloc_zero (15), copy_bytes (16), io.args (26, called by _start)
+      (do (call mark_rt_slot ctx 15))
+      (do (call mark_rt_slot ctx 16))
+      (do (call mark_rt_slot ctx 26))
+      (if (or (le fcnt 0) (gt fcnt MAX_FNS))
+        (then (do (call mark_all_reachable ctx fcnt)) (ret unit)))
+      (let stk (alloc 8192))
+      (let q (alloc MAX_FNS))
+      (if (and prune_fns (ge main_idx 0) (lt main_idx fcnt))
+        (then
+          (store t (add OFF_FN_REACH main_idx) 1)
+          (store q 0 main_idx)
+          (let_mut qh 0)
+          (let_mut qt 1)
+          (while
+            (inv (and (ge qh 0) (le qh MAX_FNS) (ge qt 0) (le qt MAX_FNS) (le qh qt)))
+            (decreases (sub MAX_FNS qh))
+            (and (lt qh qt) (lt qh MAX_FNS))
+            (let fi (load q qh))
+            (set qh (add qh 1))
+            (if (and (ge fi 0) (lt fi fcnt))
+              (then
+                (let body_n (load t (add OFF_FN (add (mul fi 7) 3))))
+                (let nqt (call scan_body_reach ctx src ast body_n stk q qt true))
+                (if (lt nqt 0)
+                  (then (do (call mark_all_reachable ctx fcnt)) (ret unit)))
+                (set qt nqt)))))
+        (else
+          (let_mut fi 0)
+          (while
+            (inv (and (ge fi 0) (le fi fcnt)))
+            (decreases (sub fcnt fi))
+            (lt fi fcnt)
+            (store t (add OFF_FN_REACH fi) 1)
+            (let body_n (load t (add OFF_FN (add (mul fi 7) 3))))
+            (let ok (call scan_body_reach ctx src ast body_n stk q 0 false))
+            (if (lt ok 0)
+              (then (do (call mark_all_reachable ctx fcnt)) (ret unit)))
+            (set fi (add fi 1)))))))
+)

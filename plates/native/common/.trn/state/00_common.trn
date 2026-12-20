@@ -32,6 +32,10 @@
   (const OFF_ENUM i64 237056)
   (const OFF_VAR i64 237312)
   (const OFF_IAT_REL i64 239360)
+  (const OFF_FN_REACH i64 243456)
+  (const OFF_RT_USED i64 247552)
+  (const OFF_RO_HASH i64 247680)
+  (const RO_HASH_CAP i64 8192)
 
   ; Packed codegen state (`st` buf, 128 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
@@ -397,7 +401,40 @@
       (store res 1 (select neg (neg acc) acc))
       (ret true)))
 
-  ; Append decoded string literal `"..."` into ctx.ro; returns (start_off << 32) | byte_len, or -1.
+  (fn ro_hash_slice
+    (params (ref ro bytes) (val off i64) (val slen i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len ro)) (le slen (sub (len ro) off))))
+    (ens (and (ge result 0) (lt result RO_HASH_CAP)))
+    (ret i64)
+    (body
+      (let_mut h 5381)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i slen) (ge h 0) (le h 2147483647)))
+        (decreases (sub slen i))
+        (lt i slen)
+        (let b (load_u8 ro (add off i)))
+        (set h (band (add (mul h 33) b) 2147483647))
+        (set i (add i 1)))
+      (ret (band h 8191))))
+
+  (fn ro_slice_eq
+    (params (ref ro bytes) (val o1 i64) (val o2 i64) (val slen i64))
+    (eff)
+    (req (and (ge o1 0) (ge o2 0) (ge slen 0) (le o1 (len ro)) (le o2 (len ro)) (le slen (sub (len ro) o1)) (le slen (sub (len ro) o2))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i slen)))
+        (decreases (sub slen i))
+        (lt i slen)
+        (if (ne (load_u8 ro (add o1 i)) (load_u8 ro (add o2 i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Decode and hash-deduplicate string literal `"..."` inside ctx.ro; returns (start_off << 32) | byte_len, or -1.
   (fn intern_str_lit
     (params (mut ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
     (eff)
@@ -416,7 +453,7 @@
       (let_mut i 1)
       (let end (sub ln 1))
       (while
-        (inv (and (ge i 1) (le i end) (ge pos 0) (le pos (len ro))))
+        (inv (and (ge i 1) (le i end) (ge pos start) (le pos (len ro))))
         (decreases (sub end i))
         (lt i end)
         (if (ge pos (len ro)) (then (do (call fail_emit ctx 3)) (ret -1)))
@@ -443,11 +480,37 @@
             (store_u8 ro pos ch)
             (set pos (add pos 1))
             (set i (add i 1)))))
-      (store st 13 pos)
       (let slen (sub pos start))
       (if (or (lt start 0) (gt start MAX_RO) (lt slen 0) (gt slen MAX_RO))
         (then (do (call fail_emit ctx 3)) (ret -1)))
-      (ret (bor (shl start 32) slen))))
+      (let packed (bor (shl start 32) slen))
+      (let t (get ctx tables))
+      (let h (call ro_hash_slice ro start slen))
+      (let_mut p 0)
+      (while
+        (inv (and (ge p 0) (le p 32)))
+        (decreases (sub 32 p))
+        (lt p 32)
+        (let slot (band (add h p) 8191))
+        (let ent (load t (add OFF_RO_HASH slot)))
+        (if (eq ent 0)
+          (then
+            (if (and (ge packed 0) (lt packed 9223372036854775807))
+              (then (store t (add OFF_RO_HASH slot) (add packed 1))))
+            (store st 13 pos)
+            (ret packed)))
+        (if (gt ent 0)
+          (then
+            (let cand (sub ent 1))
+            (let cs (shr_u cand 32))
+            (let cl (band cand 4294967295))
+            (if (and (eq cl slen) (ge cs 0) (le cs (len ro)) (le cl (sub (len ro) cs)))
+              (then
+                (if (call ro_slice_eq ro cs start slen)
+                  (then (ret cand)))))))
+        (set p (add p 1)))
+      (store st 13 pos)
+      (ret packed)))
 
   (fn find_local
     (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))

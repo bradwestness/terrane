@@ -157,7 +157,7 @@
       (store rvas 46 0)))
 
   (fn build_idata
-    (params (val idata_rva i64))
+    (params (val idata_rva i64) (val need_ws2 bool) (val need_bcrypt bool))
     (eff alloc)
     (req (and (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret bytes)
@@ -178,11 +178,18 @@
       (do (call populate_net_rng_imports names rvas idata_rva))
 
       (let id (call sb::str_buf_new 2048))
-      ; 4 x IMAGE_IMPORT_DESCRIPTOR (3 DLLs + null = 80 bytes)
+      ; Up to 3 active IMAGE_IMPORT_DESCRIPTORs + null terminator padded to 80 bytes
       (do (call push_import_desc id (add idata_rva ILT_OFFSET_IN_IDATA) k32_rva (add idata_rva IAT_OFFSET_IN_IDATA)))
-      (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 264)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 264))))
-      (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
-      (do (call push_zeros id 20))
+      (let_mut desc_cnt 1)
+      (if need_ws2
+        (then
+          (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 264)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 264))))
+          (set desc_cnt (add desc_cnt 1))))
+      (if need_bcrypt
+        (then
+          (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
+          (set desc_cnt (add desc_cnt 1))))
+      (do (call push_zeros id (mul (sub 4 desc_cnt) 20)))
       ; ILT (48 x 8 = 384 bytes, offset 80..464)
       (let_mut i 0)
       (while
@@ -220,8 +227,8 @@
       (do (call sb::str_buf_push_u32_le b 0))
       (do (call sb::str_buf_push_u32_le b chars))))
 
-  (fn pack_pe64_x86_64
-    (params (ref code bytes) (ref rodata bytes))
+  (fn pack_pe64_x86_64_opts
+    (params (ref code bytes) (ref rodata bytes) (val need_ws2 bool) (val need_bcrypt bool))
     (eff alloc)
     (req (and (le (len code) 67108864) (le (len rodata) 262144)))
     (ret bytes)
@@ -237,7 +244,7 @@
       (let text_tail_pad (sub text_raw text_vsize))
       (let text_v_aligned (mul (div (add text_vsize 4095) SECT_ALIGN) SECT_ALIGN))
       (let idata_rva (add TEXT_RVA text_v_aligned))
-      (let idata (call build_idata idata_rva))
+      (let idata (call build_idata idata_rva need_ws2 need_bcrypt))
       (let idata_vsize (len idata))
       (if (or (eq idata_vsize 0) (gt idata_vsize 8192)) (then (ret (alloc_bytes 0))))
       (let idata_raw (mul (div (add idata_vsize 511) FILE_ALIGN) FILE_ALIGN))
@@ -312,4 +319,12 @@
       (do (call sb::str_buf_push_bytes b idata))
       (do (call push_zeros b idata_tail_pad))
       (ret (call sb::str_buf_finish b))))
+
+  (fn pack_pe64_x86_64
+    (params (ref code bytes) (ref rodata bytes))
+    (eff alloc)
+    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
+    (ret bytes)
+    (body
+      (ret (call pack_pe64_x86_64_opts code rodata true true))))
 )

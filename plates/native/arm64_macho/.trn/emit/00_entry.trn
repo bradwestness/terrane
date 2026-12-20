@@ -4,8 +4,8 @@
   (use native/common/a64_isa as a64)
   (use native/common/macho as macho)
 
-  (fn prepare_harness_a64_macho
-    (params (ref source bytes))
+  (fn prepare_inner_a64_macho
+    (params (ref source bytes) (val prune_fns bool))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
@@ -23,6 +23,7 @@
       (if (ne (load st 1) 1) (then (ret ctx)))
       (let main_idx (load st 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
+      (do (call cs::analyze_reachability ctx source ast prune_fns))
       ; _start: SYS_mmap arena -> x27; bl rt_io_args -> x0; bl main; SYS_exit(x0)
       (do (call a64_emit_mmap_init ctx))
       (let args_bl (load st 0))
@@ -44,6 +45,13 @@
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))
       (ret ctx)))
+
+  (fn prepare_harness_a64_macho
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_a64_macho source false))))
 
   (fn finalize_harness_a64_macho
     (params (ref ctx cs::EmitState) (mut final_code bytes))
@@ -70,7 +78,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let ctx (call prepare_harness_a64_macho source))
+      (let ctx (call prepare_inner_a64_macho source true))
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
