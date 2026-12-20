@@ -396,7 +396,12 @@
       (if (eq cmd 5)
         (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 31) is_json use_cache))))
       (if (eq cmd 6)
-        (then (ret (call run_native_exec file (call tlv::collect_tlv_bytes_nul res 20)))))
+        (then
+          (if (call u::has_suffix file ".wasm")
+            (then
+              (ret (call run_wasm_file file (call tlv::find_tlv_bytes res 12) (call tlv::find_tlv_bytes res 15) (call tlv::find_tlv_bytes res 17) (call tlv::find_tlv_bytes res 16) (call tlv::collect_tlv_bytes_nul res 20) is_json)))
+            (else
+              (ret (call run_native_exec file (call tlv::collect_tlv_bytes_nul res 20)))))))
       (if (eq cmd 8)
         (then (ret (call run_bootstrap_native (call tlv::find_tlv_bytes res 18) (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 8)))))
       (if (eq cmd 22)

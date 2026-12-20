@@ -683,6 +683,180 @@ class NativeCliSuite:
             assert v_ser["passed"] is True and v_par["passed"] is True
             assert v_ser["summary"] == v_par["summary"]
 
+    def test_wasm_runtime_and_wasi(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    break
+                out.append(b | 0x80)
+            return bytes(out)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_vec: bytes, code: bytes) -> bytes:
+            b = locals_vec + code + b"\x0b"
+            return uleb(len(b)) + b
+
+        with tempfile.TemporaryDirectory(prefix="terrane_wasm_rt_") as td:
+            out_dir = Path(td)
+            # 1. Terrane-emitted Plate `.wasm` (`plates/greeter`) running via pure-Terrane Wasm runtime.
+            greeter_wasm = out_dir / "greeter.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root)
+            assert b"Hello, Terrane!" in gr1.stdout
+            gr2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--", "Wasm"], cwd=self.repo_root)
+            assert b"Hello, Wasm!" in gr2.stdout
+
+            # 2. Terrane-emitted pure `.wasm` export invocation (`--fn`, `--args`, `--json`).
+            ring_wasm = out_dir / "ring_math.wasm"
+            run_cmd(
+                [self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "-o", str(ring_wasm)],
+                cwd=self.repo_root,
+            )
+            rm = json.loads(
+                run_cmd(
+                    [self.terrane, "run", str(ring_wasm), "--fn", "clamp_add", "--args", "7,8,10", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert rm["ok"] is True and rm["return"] == 10 and rm["fuel_used"] > 0
+
+            # 3. Polyglot WASI Preview 1 + call_indirect + br_table + memory.grow/fill/copy + fuel trap.
+            t_sec = sec(
+                1,
+                vec([
+                    b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f",
+                    b"\x60\x02\x7f\x7f\x01\x7f",
+                    b"\x60\x01\x7f\x00",
+                    b"\x60\x00\x00",
+                    b"\x60\x02\x7e\x7e\x01\x7e",
+                    b"\x60\x03\x7e\x7e\x7e\x01\x7e",
+                    b"\x60\x01\x7e\x01\x7e",
+                ]),
+            )
+            imp_sec = sec(
+                2,
+                vec([
+                    wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("args_sizes_get") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("args_get") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("proc_exit") + b"\x00" + uleb(2),
+                ]),
+            )
+            fn_sec = sec(3, vec([uleb(3), uleb(4), uleb(4), uleb(5), uleb(6), uleb(6), uleb(6)]))
+            tbl_sec = sec(4, vec([b"\x70\x00\x02"]))
+            mem_sec = sec(5, vec([b"\x01\x01\x08"]))
+            exp_sec = sec(
+                7,
+                vec([
+                    wname("memory") + b"\x02" + uleb(0),
+                    wname("_start") + b"\x00" + uleb(4),
+                    wname("indirect_calc") + b"\x00" + uleb(7),
+                    wname("spin") + b"\x00" + uleb(8),
+                    wname("br_table_test") + b"\x00" + uleb(9),
+                    wname("mem_ops_test") + b"\x00" + uleb(10),
+                ]),
+            )
+            elem_sec = sec(9, vec([b"\x00\x41\x00\x0b" + vec([uleb(5), uleb(6)])]))
+            b_start = fn_body(
+                b"\x01\x03\x7f",
+                b"\x41" + sleb(0x200) + b"\x41" + sleb(0x100) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x204) + b"\x41" + sleb(5) + b"\x36\x02\x00"
+                + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                + b"\x41" + sleb(0x300) + b"\x41" + sleb(0x304) + b"\x10\x01\x1a"
+                + b"\x41" + sleb(0x400) + b"\x41" + sleb(0x500) + b"\x10\x02\x1a"
+                + b"\x41" + sleb(0x300) + b"\x28\x02\x00\x21\x02"
+                + b"\x20\x02\x41\x02\x4e\x04\x40"
+                + b"\x41" + sleb(0x404) + b"\x28\x02\x00\x21\x00"
+                + b"\x41\x00\x21\x01"
+                + b"\x02\x40\x03\x40"
+                + b"\x20\x00\x20\x01\x6a\x2d\x00\x00\x45\x0d\x01"
+                + b"\x20\x01\x41\x01\x6a\x21\x01\x0c\x00"
+                + b"\x0b\x0b"
+                + b"\x41" + sleb(0x200) + b"\x20\x00\x36\x02\x00"
+                + b"\x41" + sleb(0x204) + b"\x20\x01\x36\x02\x00"
+                + b"\x41\x01\x41" + sleb(0x200) + b"\x41\x01\x41" + sleb(0x210) + b"\x10\x00\x1a"
+                + b"\x0b"
+                + b"\x41" + sleb(42) + b"\x41\x00\x20\x02\x41\x03\x46\x1b\x10\x03",
+            )
+            b_add = fn_body(b"\x00", b"\x20\x00\x20\x01\x7c")
+            b_mul = fn_body(b"\x00", b"\x20\x00\x20\x01\x7e")
+            b_ind = fn_body(b"\x00", b"\x20\x01\x20\x02\x20\x00\xa7\x11" + uleb(4) + uleb(0))
+            b_spin = fn_body(
+                b"\x01\x01\x7e",
+                b"\x02\x40\x03\x40\x20\x00\x50\x0d\x01\x20\x01\x20\x00\x7c\x21\x01\x20\x00\x42\x01\x7d\x21\x00\x0c\x00\x0b\x0b\x20\x01",
+            )
+            b_brt = fn_body(
+                b"\x00",
+                b"\x02\x40\x02\x40\x02\x40\x20\x00\xa7\x0e\x02\x00\x01\x02\x0b\x42"
+                + sleb(100) + b"\x0f\x0b\x42" + sleb(200) + b"\x0f\x0b\x42" + sleb(300),
+            )
+            b_mem = fn_body(
+                b"\x00",
+                b"\x20\x00\xa7\x40\x00\x1a"
+                + b"\x41" + sleb(0x1000) + b"\x41" + sleb(42) + b"\x41\x10\xfc\x0b\x00"
+                + b"\x41" + sleb(0x1008) + b"\x41" + sleb(0x1000) + b"\x41\x10\xfc\x0a\x00\x00"
+                + b"\x3f\x00\xad\x42" + sleb(1000) + b"\x7e"
+                + b"\x41" + sleb(0x1017) + b"\x31\x00\x00\x7c",
+            )
+            code_sec = sec(10, vec([b_start, b_add, b_mul, b_ind, b_spin, b_brt, b_mem]))
+            data_sec = sec(11, vec([b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(5) + b"WASI:"]))
+            poly_wasm = out_dir / "poly_wasi.wasm"
+            poly_wasm.write_bytes(
+                b"\x00asm\x01\x00\x00\x00" + t_sec + imp_sec + fn_sec + tbl_sec + mem_sec + exp_sec + elem_sec + code_sec + data_sec
+            )
+
+            w1 = run_cmd([self.terrane, "run", str(poly_wasm), "--", "hello"], cwd=out_dir)
+            assert w1.stdout == b"WASI:hello"
+            w2 = run_cmd([self.terrane, "run", str(poly_wasm), "--", "alpha", "beta"], cwd=out_dir, expect_ok=False)
+            assert w2.returncode == 42 and w2.stdout == b"WASI:alpha"
+
+            ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
+            ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
+            assert ci0["return"] == 42 and ci1["return"] == 42
+
+            for x, expected in [(0, 100), (1, 200), (99, 300)]:
+                br = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "br_table_test", "--args", str(x), "--json"], cwd=out_dir).stdout)
+                assert br["return"] == expected
+
+            mm = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "mem_ops_test", "--args", "2", "--json"], cwd=out_dir).stdout)
+            assert mm["return"] == 3042 and mm["memory_pages"] == 3
+
+            sp_ok = json.loads(run_cmd([self.terrane, "run", str(poly_wasm), "--fn", "spin", "--args", "100", "--json"], cwd=out_dir).stdout)
+            assert sp_ok["return"] == 5050
+            sp_trap = run_cmd(
+                [self.terrane, "run", str(poly_wasm), "--fn", "spin", "--args", "10000", "--fuel", "50", "--json"],
+                cwd=out_dir,
+                expect_ok=False,
+            )
+            assert sp_trap.returncode != 0
+            dj = json.loads(sp_trap.stdout)
+            assert dj["ok"] is False and "fuel" in dj["error"]
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -697,6 +871,7 @@ class NativeCliSuite:
             self.test_affected_plates_planner,
             self.test_batched_z3_and_witness,
             self.test_parallel_spawn_and_verify,
+            self.test_wasm_runtime_and_wasi,
         ]
         t0 = time.monotonic()
         for fn in tests:

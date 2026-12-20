@@ -1,0 +1,330 @@
+; Pure WebAssembly 1.0 i32/i64 arithmetic, bitwise, shift, rotate, comparison, and sign-extension ops.
+(module runtime/wasm/ops
+  (const OP_MASK32 i64 4294967295)
+  (const OP_SIGN32 i64 2147483648)
+  (const OP_I32_MIN_S i64 -2147483648)
+  (const OP_I64_MIN_S i64 -9223372036854775808)
+
+  (fn mask32
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body (ret (band v OP_MASK32))))
+
+  (fn sext32
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v OP_MASK32))
+      (ret (select (ge u OP_SIGN32) (sub u 4294967296) u))))
+
+  (fn i32_extend8_s
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let b (band v 255))
+      (let s (select (ge b 128) (sub b 256) b))
+      (ret (band s OP_MASK32))))
+
+  (fn i32_extend16_s
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let h (band v 65535))
+      (let s (select (ge h 32768) (sub h 65536) h))
+      (ret (band s OP_MASK32))))
+
+  (fn i64_extend8_s
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let b (band v 255))
+      (ret (select (ge b 128) (sub b 256) b))))
+
+  (fn i64_extend16_s
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let h (band v 65535))
+      (ret (select (ge h 32768) (sub h 65536) h))))
+
+  (fn i32_clz
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v OP_MASK32))
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 32) (ge n 0) (le n i))) (decreases (sub 32 i)) (lt i 32)
+        (let bit (band (shr_u u (sub 31 i)) 1))
+        (if (ne bit 0) (then (break)))
+        (set n (add n 1))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn i32_ctz
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v OP_MASK32))
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 32) (ge n 0) (le n i))) (decreases (sub 32 i)) (lt i 32)
+        (let bit (band (shr_u u i) 1))
+        (if (ne bit 0) (then (break)))
+        (set n (add n 1))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn i32_popcnt
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v OP_MASK32))
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 32) (ge n 0) (le n i))) (decreases (sub 32 i)) (lt i 32)
+        (let bit (band (shr_u u i) 1))
+        (if (ne bit 0) (then (set n (add n 1))))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn i64_clz
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64) (ge n 0) (le n i))) (decreases (sub 64 i)) (lt i 64)
+        (let bit (band (shr_u v (sub 63 i)) 1))
+        (if (ne bit 0) (then (break)))
+        (set n (add n 1))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn i64_ctz
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64) (ge n 0) (le n i))) (decreases (sub 64 i)) (lt i 64)
+        (let bit (band (shr_u v i) 1))
+        (if (ne bit 0) (then (break)))
+        (set n (add n 1))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn i64_popcnt
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64) (ge n 0) (le n i))) (decreases (sub 64 i)) (lt i 64)
+        (let bit (band (shr_u v i) 1))
+        (if (ne bit 0) (then (set n (add n 1))))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn u64_lt
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret bool)
+    (body (ret (lt (bxor a OP_I64_MIN_S) (bxor b OP_I64_MIN_S)))))
+
+  (fn u64_div
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (ne b 0))
+    (ret i64)
+    (body
+      (if (and (ge a 0) (ge b 0)) (then (ret (div a b))))
+      (if (lt b 0) (then (ret (select (call u64_lt a b) 0 1))))
+      (let_mut q 0)
+      (let_mut r 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64))) (decreases (sub 64 i)) (lt i 64)
+        (let bit (band (shr_u a (sub 63 i)) 1))
+        (set r (bor (shl r 1) bit))
+        (set q (shl q 1))
+        (if (not (call u64_lt r b))
+          (then
+            (set r (sub r b))
+            (set q (bor q 1))))
+        (set i (add i 1)))
+      (ret q)))
+
+  (fn u64_rem
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (ne b 0))
+    (ret i64)
+    (body
+      (if (and (ge a 0) (ge b 0)) (then (ret (rem a b))))
+      (if (lt b 0) (then (ret (select (call u64_lt a b) a (sub a b)))))
+      (let_mut r 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64))) (decreases (sub 64 i)) (lt i 64)
+        (let bit (band (shr_u a (sub 63 i)) 1))
+        (set r (bor (shl r 1) bit))
+        (if (not (call u64_lt r b))
+          (then (set r (sub r b))))
+        (set i (add i 1)))
+      (ret r)))
+
+  (fn eval_i32_unop
+    (params (val op i64) (val a i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band a OP_MASK32))
+      (switch op
+        (case 69 (ret (select (eq u 0) 1 0)))
+        (case 103 (ret (call i32_clz u)))
+        (case 104 (ret (call i32_ctz u)))
+        (case 105 (ret (call i32_popcnt u)))
+        (case 192 (ret (call i32_extend8_s u)))
+        (case 193 (ret (call i32_extend16_s u)))
+        (default (ret 0)))))
+
+  (fn eval_i64_unop
+    (params (val op i64) (val a i64))
+    (eff)
+    (ret i64)
+    (body
+      (switch op
+        (case 80 (ret (select (eq a 0) 1 0)))
+        (case 121 (ret (call i64_clz a)))
+        (case 122 (ret (call i64_ctz a)))
+        (case 123 (ret (call i64_popcnt a)))
+        (case 194 (ret (call i64_extend8_s a)))
+        (case 195 (ret (call i64_extend16_s a)))
+        (case 196 (ret (call sext32 a)))
+        (default (ret 0)))))
+
+  (fn eval_i32_divrem
+    (params (val op i64) (val a i64) (val b i64) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (let ua (band a OP_MASK32))
+      (let ub (band b OP_MASK32))
+      (if (eq ub 0)
+        (then (store err 0 3) (ret 0)))
+      (if (eq op 110) (then (ret (div ua ub))))
+      (if (eq op 112) (then (ret (rem ua ub))))
+      (let sa (call sext32 ua))
+      (let sb (call sext32 ub))
+      (if (eq sb 0)
+        (then (store err 0 3) (ret 0)))
+      (if (or (and (eq sa OP_I32_MIN_S) (eq sb -1)) (and (eq sa OP_I64_MIN_S) (eq sb -1)))
+        (then
+          (if (eq op 109) (then (store err 0 4)))
+          (ret 0)))
+      (if (eq op 109) (then (ret (band (div sa sb) OP_MASK32))))
+      (ret (band (rem sa sb) OP_MASK32))))
+
+  (fn eval_i32_binop
+    (params (val op i64) (val a i64) (val b i64) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (let ua (band a OP_MASK32))
+      (let ub (band b OP_MASK32))
+      (let sa (call sext32 ua))
+      (let sb (call sext32 ub))
+      (let k (band ub 31))
+      (switch op
+        (case 70 (ret (select (eq ua ub) 1 0)))
+        (case 71 (ret (select (ne ua ub) 1 0)))
+        (case 72 (ret (select (lt sa sb) 1 0)))
+        (case 73 (ret (select (lt ua ub) 1 0)))
+        (case 74 (ret (select (gt sa sb) 1 0)))
+        (case 75 (ret (select (gt ua ub) 1 0)))
+        (case 76 (ret (select (le sa sb) 1 0)))
+        (case 77 (ret (select (le ua ub) 1 0)))
+        (case 78 (ret (select (ge sa sb) 1 0)))
+        (case 79 (ret (select (ge ua ub) 1 0)))
+        (case 106 (ret (band (add ua ub) OP_MASK32)))
+        (case 107 (ret (band (sub ua ub) OP_MASK32)))
+        (case 108 (ret (band (mul ua ub) OP_MASK32)))
+        (case 109 (ret (call eval_i32_divrem op ua ub err)))
+        (case 110 (ret (call eval_i32_divrem op ua ub err)))
+        (case 111 (ret (call eval_i32_divrem op ua ub err)))
+        (case 112 (ret (call eval_i32_divrem op ua ub err)))
+        (case 113 (ret (band ua ub)))
+        (case 114 (ret (bor ua ub)))
+        (case 115 (ret (bxor ua ub)))
+        (case 116 (ret (band (shl ua k) OP_MASK32)))
+        (case 117 (ret (band (shr sa k) OP_MASK32)))
+        (case 118 (ret (shr_u ua k)))
+        (case 119 (ret (band (bor (shl ua k) (shr_u ua (band (sub 32 k) 31))) OP_MASK32)))
+        (case 120 (ret (band (bor (shr_u ua k) (shl ua (band (sub 32 k) 31))) OP_MASK32)))
+        (default (ret 0)))))
+
+  (fn eval_i64_divrem
+    (params (val op i64) (val a i64) (val b i64) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (if (eq b 0)
+        (then (store err 0 3) (ret 0)))
+      (if (eq op 128) (then (ret (call u64_div a b))))
+      (if (eq op 130) (then (ret (call u64_rem a b))))
+      (if (and (eq a OP_I64_MIN_S) (eq b -1))
+        (then
+          (if (eq op 127) (then (store err 0 4)))
+          (ret 0)))
+      (if (eq op 127) (then (ret (div a b))))
+      (ret (rem a b))))
+
+  (fn eval_i64_binop
+    (params (val op i64) (val a i64) (val b i64) (mut err buf))
+    (eff)
+    (req (ge (len err) 1))
+    (ret i64)
+    (body
+      (let k (band b 63))
+      (switch op
+        (case 81 (ret (select (eq a b) 1 0)))
+        (case 82 (ret (select (ne a b) 1 0)))
+        (case 83 (ret (select (lt a b) 1 0)))
+        (case 84 (ret (select (call u64_lt a b) 1 0)))
+        (case 85 (ret (select (gt a b) 1 0)))
+        (case 86 (ret (select (call u64_lt b a) 1 0)))
+        (case 87 (ret (select (le a b) 1 0)))
+        (case 88 (ret (select (not (call u64_lt b a)) 1 0)))
+        (case 89 (ret (select (ge a b) 1 0)))
+        (case 90 (ret (select (not (call u64_lt a b)) 1 0)))
+        (case 124 (ret (add a b)))
+        (case 125 (ret (sub a b)))
+        (case 126 (ret (mul a b)))
+        (case 127 (ret (call eval_i64_divrem op a b err)))
+        (case 128 (ret (call eval_i64_divrem op a b err)))
+        (case 129 (ret (call eval_i64_divrem op a b err)))
+        (case 130 (ret (call eval_i64_divrem op a b err)))
+        (case 131 (ret (band a b)))
+        (case 132 (ret (bor a b)))
+        (case 133 (ret (bxor a b)))
+        (case 134 (ret (shl a k)))
+        (case 135 (ret (shr a k)))
+        (case 136 (ret (shr_u a k)))
+        (case 137 (ret (bor (shl a k) (shr_u a (band (sub 64 k) 63)))))
+        (case 138 (ret (bor (shr_u a k) (shl a (band (sub 64 k) 63)))))
+        (default (ret 0)))))
+)
