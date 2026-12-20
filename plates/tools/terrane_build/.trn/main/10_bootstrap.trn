@@ -106,7 +106,15 @@
             (let seed (host fs.read_bytes seed_path))
             (if (not (call cur::bytes_eq fresh seed))
               (then
-                (do (host io.write_err "bootstrap seed drift on '") (host io.write_err name) (host io.write_err "': seed=") (host io.write_i64 (len seed)) (host io.write_err "B vs fresh=") (host io.write_i64 flen) (host io.write_err "B\n"))
+                (let db (call sb::str_buf_new 128))
+                (do (call sb::str_buf_push_bytes db "bootstrap seed drift on '"))
+                (do (call sb::str_buf_push_bytes db name))
+                (do (call sb::str_buf_push_bytes db "': seed="))
+                (do (call sb::str_buf_push_i64 db (len seed)))
+                (do (call sb::str_buf_push_bytes db "B vs fresh="))
+                (do (call sb::str_buf_push_i64 db flen))
+                (do (call sb::str_buf_push_bytes db "B\n"))
+                (do (host io.write_err (call sb::str_buf_finish db)))
                 (ret 1))))
           (else
             (if (not (host fs.write_bytes seed_path fresh))
@@ -126,7 +134,13 @@
               (let seed_cli (host fs.read_bytes cli_seed_path))
               (if (not (call cur::bytes_eq fresh_cli seed_cli))
                 (then
-                  (do (host io.write_err "bootstrap seed drift on 'cli.wasm': seed=") (host io.write_i64 (len seed_cli)) (host io.write_err "B vs fresh=") (host io.write_i64 cli_len) (host io.write_err "B\n"))
+                  (let db (call sb::str_buf_new 128))
+                  (do (call sb::str_buf_push_bytes db "bootstrap seed drift on 'cli.wasm': seed="))
+                  (do (call sb::str_buf_push_i64 db (len seed_cli)))
+                  (do (call sb::str_buf_push_bytes db "B vs fresh="))
+                  (do (call sb::str_buf_push_i64 db cli_len))
+                  (do (call sb::str_buf_push_bytes db "B\n"))
+                  (do (host io.write_err (call sb::str_buf_finish db)))
                   (ret 1))))
             (else
               (if (not (host fs.write_bytes cli_seed_path fresh_cli))

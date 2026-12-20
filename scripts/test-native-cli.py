@@ -1178,6 +1178,21 @@ class NativeCliSuite:
             )
             rsc_v = run_cmd([self.terrane, "verify", "plates/sc/short.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
             assert rsc_v.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_v.stderr, f"unexpected sc verify stderr: {rsc_v.stderr!r}"
+
+            # 7. Single-file `terrane lint` and `terrane emit` static-check errors emit full `code=... line=...`
+            #    on stderr with zero stdout leakage.
+            bad_spec = ws / "bad.trn.v.md"
+            bad_spec.write_text("# bad\n\n## Limits\n- NotARealLimit: 99\n", encoding="utf-8")
+            rl_single = run_cmd([self.terrane, "lint", str(bad_spec), "--profile", "wasm"], cwd=ws, expect_ok=False)
+            assert rl_single.returncode != 0 and rl_single.stdout == b"", f"unexpected lint stdout: {rl_single.stdout!r}"
+            assert b"lint failed:" in rl_single.stderr and b"code=" in rl_single.stderr and b"line=" in rl_single.stderr, (
+                f"expected code/line on stderr: {rl_single.stderr!r}"
+            )
+            bad_mod = ws / "bad_arity.trn"
+            bad_mod.write_text("(module bad_arity\n  (fn g (params (val x i64)) (eff) (ret i64) (body (ret x)))\n  (fn f (params (val x i64)) (eff) (ret i64) (body (ret (call g x 2)))))\n", encoding="utf-8")
+            re_bad = run_cmd([self.terrane, "emit", str(bad_mod), "-o", str(ws / "bad.wasm")], cwd=ws, expect_ok=False)
+            assert re_bad.returncode != 0 and re_bad.stdout == b"", f"unexpected emit stdout: {re_bad.stdout!r}"
+            assert b"diag: code=" in re_bad.stderr and b"line=" in re_bad.stderr, f"expected diag code/line on stderr: {re_bad.stderr!r}"
             rsc_p = run_cmd([self.terrane, "prove", "plates/sc/.trn/short.trn", "--no-cache"], cwd=ws, expect_ok=False)
             assert rsc_p.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_p.stderr, f"unexpected sc prove stderr: {rsc_p.stderr!r}"
 

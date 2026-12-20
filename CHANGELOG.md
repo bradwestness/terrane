@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Unified `stderr` Diagnostics Across `terrane lint`, `terrane build`/`emit`, `terrane test`, and `terrane bootstrap` (`plates/tools/{terrane_verify,terrane_build}`):**
+  - Eliminated split `stderr`/`stdout` output wherever `(host io.write_i64 ...)` was previously called inside error lines (`lint`, `build`/`emit` static-check diagnostics, `test FAILED`, and `bootstrap` seed drift), and included `code=<N> line=<L>` in single-file `terrane lint <file>` failures.
+
 ### Added
 - **Standard Library Text Utilities (`std/text/str`) & Crash-Safe Durable File-Backed KV Store (`std/db/file_store`):**
   - Added Z3-verified `plates/std/text/str` (`Only: alloc`, `253/253` proofs, `74` scenarios, `7.1 KB` Wasm, registered in `plates/std/_plate.trn.v.md`) providing `trim_start`, `trim_end`, `trim`, `starts_with`, `ends_with`, `index_of`, `contains`, `to_lower`, `to_upper`, `replace`, `split_count`, `split_at`, `url_decode`, `format_i64`, `is_valid_i64`, `parse_i64` (overflow-checked including `I64_MIN`), and exact UTC `format_iso8601_utc` (Howard Hinnant civil-from-days algorithm across leap years) with `plates/std/text/tests/text_suite`.
