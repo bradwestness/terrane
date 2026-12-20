@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Spec Constant Drift Check & Native Host Op Verification (`compiler/spec_verify`, `compiler/wasm_emit`, `cli/verify`, `tools/overlay`):**
+  - Added `compiler/spec_verify::check_spec_constants` and wired it into both Stage-0 `cli/verify/driver` and bare-metal `tools/overlay/spec` so `terrane verify` rejects any `.trn` `(const NAME ...)` whose value contradicts `## Constants` in its own `.trn.v.md` specification (covering `int`, `bool`, and `bytes` constants).
+  - Added typed WebAssembly host imports for all 15 native-only host ops (`io.args`, `io.write_err`, `io.read_stdin`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.exec_replace`, `fs.self_exe`, `smt.z3`, `net.tcp_listen`, `net.tcp_accept`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close`) in `compiler/wasm_emit` (while refactoring `emit_expr` host dispatch into `lookup_host_call`), enabling full Z3 + complexity + `wasmparser` verification of native-targeting Plates such as `tools/common/os` and `tools/terrane/main`.
 - **Capability-Scoped Tool Sub-Binaries (`plates/tools/*`, `plates/cli/argv/{router,tlv}`, `fs.self_exe`):**
   - Added the direct-kernel / Win32 `(host fs.self_exe) -> bytes` host op to `compiler/ir_checker` and all four target-isolated native backends (`x86_64_elf` via `SYS_readlink("/proc/self/exe")`, `arm64_elf` via `SYS_readlinkat`, `arm64_macho` via `LC_MAIN` `apple[0]` `executable_path=` with `argv[0]` fallback, and `x86_64_pe` via `GetModuleFileNameA` in `pe64`'s `kernel32.dll` IAT).
   - Added `upgrade [--check] [--version <ver>] [--rollback] [--json]`, `tool_for_cmd`, and verified TLV decoders (`cli/argv/tlv`) to `plates/cli/argv`, plus reusable `plates/tools/{common,plate_link,overlay}` library Plates.

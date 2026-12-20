@@ -175,6 +175,7 @@ fn verify_module_raw(spec: &Spec, module: &Module, cfg: &VerifyConfig) -> Verify
         do_emit: true,
         invs_tlv: invs_tlv.as_deref(),
         exports_tlv: Some(&spec.exports_overlay_tlv),
+        consts_tlv: (!spec.constants_tlv.is_empty()).then_some(spec.constants_tlv.as_slice()),
         filter_exports: Some(&public_exports),
         smt_mode: cfg
             .smt_mode

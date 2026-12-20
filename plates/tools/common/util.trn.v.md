@@ -18,7 +18,7 @@ Pure string, path, JSON escaping, SMT query scanning, and sibling binary resolut
 
 Returns the Terrane release version string (`"0.6.0"`).
 
-- Returns `len(result) >= 5`
+- Returns `5 <= len(result) and len(result) <= 64`
 
 | returns |
 | --- |

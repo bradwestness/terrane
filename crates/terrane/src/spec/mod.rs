@@ -66,7 +66,7 @@ pub struct SpecParseError {
     pub message: String,
 }
 /// A parsed `.trn.v.md` specification defining the human-audited boundary of a Terrane module.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
     /// Target module/world name.
     pub name: String,
@@ -83,6 +83,9 @@ pub struct Spec {
     /// Shared spec-level constants (`## Constants`) substituted into contracts and examples.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub constants: BTreeMap<String, TypedVal>,
+    /// Raw hydrated `## Constants` TLV slice from `cli/spec/hydrate` for `spec_verify::check_spec_constants`.
+    #[serde(default, skip)]
+    pub(crate) constants_tlv: Vec<u8>,
     /// Module-level struct invariants (`## Invariants`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<TypeInvariant>,
@@ -303,28 +306,7 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
             })
         })
         .transpose()?;
-    let (deps, constants, invariants, exports, bindings, routes) = decode_spec_sections(r)?;
-    let (scenarios_tlv, exports_overlay_tlv, invariants_overlay_entries) =
-        (r.read_bytes()?, r.read_bytes()?, r.read_bytes()?);
-    let scenario_count = scenarios_tlv
-        .get(..4)
-        .and_then(|b| <[u8; 4]>::try_from(b).ok())
-        .map_or(0, |b| u32::from_le_bytes(b) as usize);
-    let [
-        max_fn_params,
-        max_fn_branches,
-        max_loop_depth,
-        max_fn_lines,
-        max_file_lines,
-    ] = if r.rest().is_empty() {
-        [None; 5]
-    } else {
-        crate::spec::policy::read_complexity_limits(r)?
-    };
-    let (v02_flags, [v02_imports_tlv, v02_implements_tlv, v03_seq_meta_tlv]) =
-        decode_v02_v03_trailers(r)?;
-    r.expect_eof()?;
-    Ok(Spec {
+    let mut spec = Spec {
         name,
         version: "v1".to_owned(),
         doc,
@@ -333,36 +315,48 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
             allow: mask_to_effects(allow_mask),
             deny: mask_to_effects(deny_mask),
         },
-        deps,
-        constants,
-        invariants,
-        exports,
         budget: Budget {
             max_wasm_bytes: (max_wasm >= 0).then(|| usize::try_from(max_wasm).unwrap_or(0)),
             max_arena_bytes: (max_arena >= 0).then(|| u32::try_from(max_arena).unwrap_or(0)),
             max_fuel: (max_fuel >= 0).then(|| u64::try_from(max_fuel).unwrap_or(0)),
             smt_mode: smt_explicit.then(|| SmtMode::from_bits(u64::from(smt_bits))),
-            max_fn_params,
-            max_fn_branches,
-            max_loop_depth,
-            max_fn_lines,
-            max_file_lines,
+            ..Budget::default()
         },
-        scenario_count,
-        scenarios_tlv,
-        exports_overlay_tlv,
-        invariants_overlay_entries,
-        auto_test_exports: Vec::new(),
         is_test_spec,
         is_interface,
-        bindings,
         expect_failure,
-        routes,
-        v02_flags,
-        v02_imports_tlv,
-        v02_implements_tlv,
-        v03_seq_meta_tlv,
-    })
+        ..Spec::default()
+    };
+    decode_spec_sections(r, &mut spec)?;
+    (
+        spec.scenarios_tlv,
+        spec.exports_overlay_tlv,
+        spec.invariants_overlay_entries,
+    ) = (r.read_bytes()?, r.read_bytes()?, r.read_bytes()?);
+    spec.scenario_count = spec
+        .scenarios_tlv
+        .get(..4)
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .map_or(0, |b| u32::from_le_bytes(b) as usize);
+    if !r.rest().is_empty() {
+        let [max_p, max_b, max_d, max_l, max_f] = crate::spec::policy::read_complexity_limits(r)?;
+        (
+            spec.budget.max_fn_params,
+            spec.budget.max_fn_branches,
+            spec.budget.max_loop_depth,
+            spec.budget.max_fn_lines,
+            spec.budget.max_file_lines,
+        ) = (max_p, max_b, max_d, max_l, max_f);
+    }
+    let (v02_flags, [imports, ifaces, seq]) = decode_v02_v03_trailers(r)?;
+    (
+        spec.v02_flags,
+        spec.v02_imports_tlv,
+        spec.v02_implements_tlv,
+        spec.v03_seq_meta_tlv,
+    ) = (v02_flags, imports, ifaces, seq);
+    r.expect_eof()?;
+    Ok(spec)
 }
 fn decode_v02_v03_trailers(r: &mut TlvReader<'_>) -> Result<(u8, [Vec<u8>; 3]), RuntimeError> {
     let flags = if r.rest().is_empty() { 0 } else { r.read_u8()? };
@@ -398,26 +392,16 @@ fn decode_v02_v03_trailers(r: &mut TlvReader<'_>) -> Result<(u8, [Vec<u8>; 3]), 
     })?;
     Ok((flags, [imports, ifaces, seq]))
 }
-type SpecSections = (
-    Vec<DepSpec>,
-    BTreeMap<String, TypedVal>,
-    Vec<TypeInvariant>,
-    Vec<ExportSpec>,
-    BTreeMap<String, String>,
-    Vec<RouteSpec>,
-);
-
-fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeError> {
+fn decode_spec_sections(r: &mut TlvReader<'_>, spec: &mut Spec) -> Result<(), RuntimeError> {
     use crate::spec::policy::mask_to_effects;
-    let deps = r.read_vec(|r| {
+    spec.deps = r.read_vec(|r| {
         let (plate, hash, m) = (r.read_str()?, r.read_opt_str()?, r.read_u32()?);
-        Ok(DepSpec {
-            plate,
-            hash,
-            allow: (m != u32::MAX as usize).then(|| mask_to_effects(u16::try_from(m).unwrap_or(0))),
-        })
+        let allow =
+            (m != u32::MAX as usize).then(|| mask_to_effects(u16::try_from(m).unwrap_or(0)));
+        Ok(DepSpec { plate, hash, allow })
     })?;
-    let constants = r
+    let c_before = r.rest();
+    spec.constants = r
         .read_vec(|r| {
             Ok((
                 r.read_str()?,
@@ -426,13 +410,14 @@ fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeEr
         })?
         .into_iter()
         .collect();
-    let invariants = r.read_vec(|r| {
+    spec.constants_tlv = c_before[..c_before.len() - r.remaining()].to_vec();
+    spec.invariants = r.read_vec(|r| {
         Ok(TypeInvariant {
             type_name: r.read_str()?,
             expr: r.read_str()?,
         })
     })?;
-    let exports = r.read_vec(|r| {
+    spec.exports = r.read_vec(|r| {
         let (name, doc) = (r.read_str()?, r.read_opt_str()?);
         let params = r.read_vec(|r| {
             Ok(ParamSpec {
@@ -450,13 +435,13 @@ fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeEr
             ensures: r.read_str_list()?,
         })
     })?;
-    let bindings = r.read_str_map()?;
-    let routes = r.read_vec(|r| {
+    spec.bindings = r.read_str_map()?;
+    spec.routes = r.read_vec(|r| {
         Ok(RouteSpec {
             method: r.read_str()?,
             path: r.read_str()?,
             handler: r.read_str()?,
         })
     })?;
-    Ok((deps, constants, invariants, exports, bindings, routes))
+    Ok(())
 }
