@@ -2259,6 +2259,103 @@ class NativeCliSuite:
             assert (out_dir / "state.dat").read_text(encoding="utf-8") == "atomic-ok"
             assert not (out_dir / "state.dat.tmp").exists()
 
+    def test_std_text_and_durable_file_store(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_text_fstore_") as td:
+            out_dir = Path(td)
+            ws_dir = out_dir / "ws"
+            for sub in ("core", "alloc", "cli", "time", "fs", "text", "db"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
+            plate_dir = ws_dir / "plates" / "kv_cli"
+            (plate_dir / ".trn").mkdir(parents=True)
+            (plate_dir / "_plate.trn.v.md").write_text(
+                "# kv_cli\n\n## Permissions\n- Only: `alloc, io, clock, fs`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / "main.trn.v.md").write_text(
+                "# kv_cli/main\n\n## Permissions\n- Only: `alloc, io, clock, fs`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/time` (allow: `clock`)\n"
+                "- `std/text` (allow: `alloc`)\n"
+                "- `std/db` (allow: `alloc, fs`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / ".trn/main.trn").write_text(
+                """(module kv_cli/main
+  (use std/core/cursor as cur)
+  (use std/cli/args as cli)
+  (use std/time/clock as clk)
+  (use std/text/str as str)
+  (use std/db/file_store as store)
+
+  (fn main (params (ref args bytes)) (eff alloc io clock fs) (ret i64) (body
+    (let vflags "--db\\x00-d")
+    (let cmd (call cli::positional_at args 0 vflags))
+    (let db_path (call cli::option_str args "--db" "-d" "store.tkv"))
+    (if (call cur::bytes_eq cmd "put")
+      (then
+        (let k (call cli::positional_at args 1 vflags))
+        (let v_raw (call cli::positional_at args 2 vflags))
+        (let v (call str::url_decode v_raw))
+        (if (call store::put db_path k v)
+          (then (do (host io.write_bytes "ok\\n")) (ret 0)))
+        (ret 1)))
+    (if (call cur::bytes_eq cmd "get")
+      (then
+        (let k (call cli::positional_at args 1 vflags))
+        (let v (call store::get_or_default db_path k "<missing>"))
+        (do (host io.write_bytes v) (host io.write_bytes "\\n"))
+        (ret 0)))
+    (if (call cur::bytes_eq cmd "del")
+      (then
+        (let k (call cli::positional_at args 1 vflags))
+        (if (call store::delete db_path k)
+          (then (do (host io.write_bytes "deleted\\n")) (ret 0)))
+        (ret 1)))
+    (if (call cur::bytes_eq cmd "list")
+      (then
+        (let pfx (call cli::positional_at args 1 vflags))
+        (let cnt (call store::count_prefix db_path pfx))
+        (let keys (call store::list_prefix db_path pfx))
+        (do (host io.write_bytes (call str::format_i64 cnt)) (host io.write_bytes "\\n"))
+        (if (gt (len keys) 0) (then (do (host io.write_bytes keys) (host io.write_bytes "\\n"))))
+        (ret 0)))
+    (if (call cur::bytes_eq cmd "now")
+      (then
+        (let iso (call str::format_iso8601_utc (call clk::now_ms)))
+        (do (host io.write_bytes iso) (host io.write_bytes "\\n"))
+        (ret 0)))
+    (ret 2))))
+""",
+                encoding="utf-8",
+            )
+            bin_path = out_dir / exe("kv_cli_bin")
+            run_cmd([self.terrane, "build", "plates/kv_cli", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws_dir)
+            db_file = out_dir / "todos.tkv"
+
+            # Process 1: create entries (including URL-decoded spaces + newlines)
+            assert run_cmd([str(bin_path), "--db", str(db_file), "put", "todo:1", "Buy+milk%0A2%25"], cwd=out_dir).stdout == b"ok\n"
+            assert run_cmd([str(bin_path), "--db", str(db_file), "put", "todo:2", "Ship+Terrane%21"], cwd=out_dir).stdout == b"ok\n"
+            assert run_cmd([str(bin_path), "--db", str(db_file), "put", "meta:ver", "1"], cwd=out_dir).stdout == b"ok\n"
+
+            # Process 2 (fresh restart): update todo:1, delete todo:2, verify prefix list
+            assert run_cmd([str(bin_path), "--db", str(db_file), "put", "todo:1", "Buy+oat+milk%0Aupdated"], cwd=out_dir).stdout == b"ok\n"
+            assert run_cmd([str(bin_path), "--db", str(db_file), "del", "todo:2"], cwd=out_dir).stdout == b"deleted\n"
+            lst = run_cmd([str(bin_path), "--db", str(db_file), "list", "todo:"], cwd=out_dir).stdout.decode("utf-8")
+            assert lst == "1\ntodo:1\n", f"unexpected list output: {lst!r}"
+
+            # Process 3 (fresh restart): read back persisted value + missing fallback + live ISO-8601 UTC timestamp
+            assert run_cmd([str(bin_path), "--db", str(db_file), "get", "todo:1"], cwd=out_dir).stdout == b"Buy oat milk\nupdated\n"
+            assert run_cmd([str(bin_path), "--db", str(db_file), "get", "todo:2"], cwd=out_dir).stdout == b"<missing>\n"
+            assert run_cmd([str(bin_path), "--db", str(db_file), "get", "meta:ver"], cwd=out_dir).stdout == b"1\n"
+            iso = run_cmd([str(bin_path), "now"], cwd=out_dir).stdout.decode("utf-8").strip()
+            assert len(iso) == 20 and iso[4] == "-" and iso[7] == "-" and iso[10] == "T" and iso[19] == "Z", f"bad ISO-8601: {iso!r}"
+            assert int(iso[:4]) >= 2024, f"unexpected UTC year in {iso!r}"
+            assert db_file.is_file() and not (out_dir / "todos.tkv.tmp").exists()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2278,6 +2375,7 @@ class NativeCliSuite:
             self.test_wasm_float_wasi_fs_and_components,
             self.test_wasm_aot_and_z3_wasm,
             self.test_native_clock_rng_and_fs_rename,
+            self.test_std_text_and_durable_file_store,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

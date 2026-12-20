@@ -1,0 +1,342 @@
+; Tier 2 standard library (`std/db/file_store`): crash-safe, binary-safe durable file-backed
+; key-value store using length-prefixed `"TKV1"` frames committed atomically via `std/fs/file::write_atomic`.
+(module std/db/file_store
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/fs/file as fs)
+
+  ; Magic header: "TKV1" = [84, 75, 86, 49]
+  (const MAGIC_0 i64 84)
+  (const MAGIC_1 i64 75)
+  (const MAGIC_2 i64 86)
+  (const MAGIC_3 i64 49)
+  (const CH_LF i64 10)
+  (const MAX_FIELD i64 16777216)
+
+  ; Returns true iff `raw` begins with the 4-byte `"TKV1"` magic header.
+  (fn has_magic
+    (params (ref raw bytes))
+    (eff)
+    (ens (or (not result) (ge (len raw) 4)))
+    (ret bool)
+    (body
+      (if (lt (len raw) 4) (then (ret false)))
+      (ret (and (eq (load_u8 raw 0) MAGIC_0)
+                (eq (load_u8 raw 1) MAGIC_1)
+                (eq (load_u8 raw 2) MAGIC_2)
+                (eq (load_u8 raw 3) MAGIC_3)))))
+
+  ; Writes the 4-byte `"TKV1"` magic header to `out`.
+  (fn push_magic
+    (params (mut out sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out MAGIC_0))
+      (do (call sb::str_buf_push_u8 out MAGIC_1))
+      (do (call sb::str_buf_push_u8 out MAGIC_2))
+      (do (call sb::str_buf_push_u8 out MAGIC_3))))
+
+  ; Decodes one record at `pos` into `spans[0..4) = [k_start, k_len, v_start, v_len]`.
+  ; Returns the next record offset (`> pos`), or `-1` on EOF/truncation.
+  (fn read_record
+    (params (ref raw bytes) (val pos i64) (mut spans buf))
+    (eff)
+    (req (and (ge pos 4) (le pos (len raw)) (ge (len spans) 4)))
+    (ens (or (eq result -1) (and (gt result pos) (le result (len raw)))))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (gt (add pos 4) n) (then (ret -1)))
+      (let klen (call cur::read_u32_le raw pos))
+      (let ks (add pos 4))
+      (if (or (le klen 0) (gt klen MAX_FIELD) (gt klen (sub n ks))) (then (ret -1)))
+      (let vp0 (add ks klen))
+      (if (gt (add vp0 4) n) (then (ret -1)))
+      (let vlen (call cur::read_u32_le raw vp0))
+      (let vs (add vp0 4))
+      (if (or (lt vlen 0) (gt vlen MAX_FIELD) (gt vlen (sub n vs))) (then (ret -1)))
+      (store spans 0 ks)
+      (store spans 1 klen)
+      (store spans 2 vs)
+      (store spans 3 vlen)
+      (ret (add vs vlen))))
+
+  ; Returns true iff `"TKV1"` buffer `raw` contains `key`.
+  (fn buf_has
+    (params (ref raw bytes) (ref key bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let klen (len key))
+      (if (or (eq klen 0) (not (call has_magic raw))) (then (ret false)))
+      (let n (len raw))
+      (let sp (alloc 4))
+      (let_mut pos 4)
+      (while
+        (inv (and (ge pos 4) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nxt (call read_record raw pos sp))
+        (if (lt nxt 0) (then (ret false)))
+        (if (call cur::slices_eq raw (load sp 0) (load sp 1) key 0 klen)
+          (then (ret true)))
+        (set pos nxt))
+      (ret false)))
+
+  ; Returns the value for `key` in `"TKV1"` buffer `raw`, or `""` if absent.
+  (fn buf_get
+    (params (ref raw bytes) (ref key bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let klen (len key))
+      (if (or (eq klen 0) (not (call has_magic raw))) (then (ret (alloc_bytes 0))))
+      (let n (len raw))
+      (let sp (alloc 4))
+      (let_mut pos 4)
+      (while
+        (inv (and (ge pos 4) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nxt (call read_record raw pos sp))
+        (if (lt nxt 0) (then (ret (alloc_bytes 0))))
+        (if (call cur::slices_eq raw (load sp 0) (load sp 1) key 0 klen)
+          (then
+            (let vs (load sp 2))
+            (let vl (load sp 3))
+            (if (and (ge vs 0) (ge vl 0) (le vs n) (le vl (sub n vs)))
+              (then
+                (let out (alloc_bytes vl))
+                (if (gt vl 0) (then (copy_bytes out 0 raw vs vl)))
+                (ret out)))
+            (ret (alloc_bytes 0))))
+        (set pos nxt))
+      (ret (alloc_bytes 0))))
+
+  ; Returns a new `"TKV1"` buffer with `key -> val` inserted or updated in place.
+  (fn buf_put
+    (params (ref raw bytes) (ref key bytes) (ref value bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let klen (len key))
+      (let vlen (len value))
+      (if (or (eq klen 0) (gt klen MAX_FIELD) (gt vlen MAX_FIELD))
+        (then (ret (alloc_bytes 0))))
+      (let n (len raw))
+      (let cap0 (select (gt n 65536) 65536 (select (gt n 64) n 64)))
+      (let out (call sb::str_buf_new cap0))
+      (do (call push_magic out))
+      (let_mut replaced false)
+      (if (call has_magic raw)
+        (then
+          (let sp (alloc 4))
+          (let_mut pos 4)
+          (while
+            (inv (and (ge pos 4) (le pos n)))
+            (decreases (sub n pos))
+            (lt pos n)
+            (let nxt (call read_record raw pos sp))
+            (if (lt nxt 0) (then (break)))
+            (let ks (load sp 0))
+            (let kl (load sp 1))
+            (let vs (load sp 2))
+            (let vl (load sp 3))
+            (if (call cur::slices_eq raw ks kl key 0 klen)
+              (then
+                (if (not replaced)
+                  (then
+                    (do (call sb::str_buf_push_u32_bytes out key))
+                    (do (call sb::str_buf_push_u32_bytes out value))
+                    (set replaced true))))
+              (else
+                (do (call sb::str_buf_push_u32_slice out raw ks kl))
+                (do (call sb::str_buf_push_u32_slice out raw vs vl))))
+            (set pos nxt))))
+      (if (not replaced)
+        (then
+          (do (call sb::str_buf_push_u32_bytes out key))
+          (do (call sb::str_buf_push_u32_bytes out value))))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Returns a new `"TKV1"` buffer with any entry matching `key` removed.
+  (fn buf_delete
+    (params (ref raw bytes) (ref key bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let klen (len key))
+      (let n (len raw))
+      (let cap0 (select (gt n 65536) 65536 (select (gt n 64) n 64)))
+      (let out (call sb::str_buf_new cap0))
+      (do (call push_magic out))
+      (if (call has_magic raw)
+        (then
+          (let sp (alloc 4))
+          (let_mut pos 4)
+          (while
+            (inv (and (ge pos 4) (le pos n)))
+            (decreases (sub n pos))
+            (lt pos n)
+            (let nxt (call read_record raw pos sp))
+            (if (lt nxt 0) (then (break)))
+            (let ks (load sp 0))
+            (let kl (load sp 1))
+            (let vs (load sp 2))
+            (let vl (load sp 3))
+            (if (or (eq klen 0) (not (call cur::slices_eq raw ks kl key 0 klen)))
+              (then
+                (do (call sb::str_buf_push_u32_slice out raw ks kl))
+                (do (call sb::str_buf_push_u32_slice out raw vs vl))))
+            (set pos nxt))))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Lists all keys in `"TKV1"` buffer `raw` starting with `prefix`, separated by `\n`.
+  (fn buf_list_prefix
+    (params (ref raw bytes) (ref prefix bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (not (call has_magic raw)) (then (ret (alloc_bytes 0))))
+      (let n (len raw))
+      (let plen (len prefix))
+      (let out (call sb::str_buf_new 128))
+      (let sp (alloc 4))
+      (let_mut pos 4)
+      (let_mut first true)
+      (while
+        (inv (and (ge pos 4) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nxt (call read_record raw pos sp))
+        (if (lt nxt 0) (then (break)))
+        (let ks (load sp 0))
+        (let kl (load sp 1))
+        (if (and (ge kl plen) (call cur::slices_eq raw ks plen prefix 0 plen))
+          (then
+            (if (not first) (then (do (call sb::str_buf_push_u8 out CH_LF))))
+            (do (call sb::str_buf_push_slice out raw ks kl))
+            (set first false)))
+        (set pos nxt))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Counts keys in `"TKV1"` buffer `raw` starting with `prefix`.
+  (fn buf_count_prefix
+    (params (ref raw bytes) (ref prefix bytes))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (not (call has_magic raw)) (then (ret 0)))
+      (let n (len raw))
+      (let plen (len prefix))
+      (let sp (alloc 4))
+      (let_mut cnt 0)
+      (let_mut pos 4)
+      (while
+        (inv (and (ge pos 4) (le pos n) (ge cnt 0) (le cnt pos)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nxt (call read_record raw pos sp))
+        (if (lt nxt 0) (then (break)))
+        (let ks (load sp 0))
+        (let kl (load sp 1))
+        (if (and (ge kl plen) (call cur::slices_eq raw ks plen prefix 0 plen))
+          (then (set cnt (add cnt 1))))
+        (set pos nxt))
+      (ret cnt)))
+
+  ; Returns true iff durable store file `path` exists and contains `key`.
+  (fn has
+    (params (ref path bytes) (ref key bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (or (eq (len path) 0) (eq (len key) 0)) (then (ret false)))
+      (if (not (call fs::exists path)) (then (ret false)))
+      (let raw (call fs::read_bytes path))
+      (ret (call buf_has raw key))))
+
+  ; Reads value for `key` from durable store file `path`, or `""` if absent.
+  (fn get
+    (params (ref path bytes) (ref key bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (eq (len path) 0) (eq (len key) 0)) (then (ret (alloc_bytes 0))))
+      (if (not (call fs::exists path)) (then (ret (alloc_bytes 0))))
+      (let raw (call fs::read_bytes path))
+      (ret (call buf_get raw key))))
+
+  ; Returns value for `key` in `path` if present, otherwise a copy of `fallback`.
+  (fn get_or_default
+    (params (ref path bytes) (ref key bytes) (ref fallback bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (and (gt (len path) 0) (gt (len key) 0) (call fs::exists path))
+        (then
+          (let raw (call fs::read_bytes path))
+          (if (call buf_has raw key)
+            (then (ret (call buf_get raw key))))))
+      (let flen (len fallback))
+      (let out (alloc_bytes flen))
+      (if (gt flen 0) (then (copy_bytes out 0 fallback 0 flen)))
+      (ret out)))
+
+  ; Atomically inserts or updates `key -> value` in durable store file `path`.
+  (fn put
+    (params (ref path bytes) (ref key bytes) (ref value bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (or (eq (len path) 0) (eq (len key) 0)) (then (ret false)))
+      (let raw (select (call fs::exists path) (call fs::read_bytes path) (alloc_bytes 0)))
+      (let next_b (call buf_put raw key value))
+      (if (eq (len next_b) 0) (then (ret false)))
+      (ret (call fs::write_atomic path next_b))))
+
+  ; Atomically removes `key` from durable store file `path` iff present.
+  (fn delete
+    (params (ref path bytes) (ref key bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (or (eq (len path) 0) (eq (len key) 0)) (then (ret false)))
+      (if (not (call fs::exists path)) (then (ret false)))
+      (let raw (call fs::read_bytes path))
+      (if (not (call buf_has raw key)) (then (ret false)))
+      (let next_b (call buf_delete raw key))
+      (ret (call fs::write_atomic path next_b))))
+
+  ; Lists all keys in durable store file `path` starting with `prefix`, separated by `\n`.
+  (fn list_prefix
+    (params (ref path bytes) (ref prefix bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (eq (len path) 0) (not (call fs::exists path)))
+        (then (ret (alloc_bytes 0))))
+      (let raw (call fs::read_bytes path))
+      (ret (call buf_list_prefix raw prefix))))
+
+  ; Counts keys in durable store file `path` starting with `prefix`.
+  (fn count_prefix
+    (params (ref path bytes) (ref prefix bytes))
+    (eff alloc fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (or (eq (len path) 0) (not (call fs::exists path)))
+        (then (ret 0)))
+      (let raw (call fs::read_bytes path))
+      (ret (call buf_count_prefix raw prefix))))
+)

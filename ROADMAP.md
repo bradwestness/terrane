@@ -4,13 +4,10 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Real-World App Primitives (`clock`, `rng`, `fs.rename`, `std/text`, & Durable File-Backed Store):**
-   - Wire real wall-clock timestamps (`clock.now`), sleep (`clock.sleep_ms`), OS CSPRNG (`rng.next_i64` / `getrandom` / `arc4random` / `BCryptGenRandom`), and atomic `fs.rename` across all 4 native backends (`x86_64_elf`, `arm64_elf`, `arm64_macho`, `x86_64_pe`).
-   - Add ergonomic string/text utilities (`std/text`: `trim`, `split`, `contains`, `starts_with`, `ends_with`, `replace`, URL percent-decoding, ISO-8601 formatting) and a durable, crash-safe file-backed KV/log store with prefix listing in `std/db`.
-2. **Standalone Native HTTP/1.1 Server (`std/http/serve`) & Dual-Mode `examples/todo` App:**
+1. **Standalone Native HTTP/1.1 Server (`std/http/serve`) & Dual-Mode `examples/todo` App:**
    - Build a Z3-verified HTTP/1.1 request parser, response serializer (keep-alive, chunked transfer, headers, static/HTML/JSON helpers), and constant-memory `(arena_scope ...)` serve loop in `plates/std/http/` on top of native `net.tcp_*`.
    - Ship a real, self-contained single-file native `examples/todo` application (shared verified domain logic + durable file store exposed simultaneously as a TTY-styled CLI, live HTMX + Pico CSS web app, and JSON API) and enable standalone `--native` server builds for `examples/orders_api`.
-3. **Real Outbound Networking (`net.tcp_connect` + Native HTTP/1.1 Client, Host-Backed TLS):**
+2. **Real Outbound Networking (`net.tcp_connect` + Native HTTP/1.1 Client, Host-Backed TLS):**
    - Wire `net.tcp_connect` (and DNS resolution) across all 4 native backends and back `std/http/client` with a real HTTP/1.1 client (keep-alive, chunked responses, retries/backoff) plus a capability-confined host/OS TLS boundary for outbound HTTPS (without reimplementing TLS crypto from scratch).
 
 ## Next

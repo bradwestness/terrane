@@ -1,0 +1,33 @@
+; Native Terrane unit tests for `std/db/file_store` pure `"TKV1"` binary-safe codec.
+(module std/db/tests/file_store_suite
+  (use std/core/cursor as cur)
+  (use std/db/file_store as fsdb)
+
+  (fn test_tkv1_codec_roundtrip_and_prefix
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b0 (call fsdb::buf_put "" "todo:1" "line1\nline2\x00bin"))
+      (let b1 (call fsdb::buf_put b0 "todo:2" "ship it"))
+      (let b2 (call fsdb::buf_put b1 "meta:seq" "2"))
+      ; Update existing key in place
+      (let b3 (call fsdb::buf_put b2 "todo:1" "updated\nvalue"))
+      (if (not (call fsdb::buf_has b3 "todo:1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call fsdb::buf_get b3 "todo:1") "updated\nvalue")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call fsdb::buf_get b3 "todo:2") "ship it")) (then (ret false)))
+      (if (ne (call fsdb::buf_count_prefix b3 "todo:") 2) (then (ret false)))
+      (if (not (call cur::bytes_eq (call fsdb::buf_list_prefix b3 "todo:") "todo:1\ntodo:2")) (then (ret false)))
+      ; Delete key and verify remaining prefix list
+      (let b4 (call fsdb::buf_delete b3 "todo:1"))
+      (if (call fsdb::buf_has b4 "todo:1") (then (ret false)))
+      (if (ne (call fsdb::buf_count_prefix b4 "todo:") 1) (then (ret false)))
+      (if (not (call cur::bytes_eq (call fsdb::buf_list_prefix b4 "todo:") "todo:2")) (then (ret false)))
+      ; Empty key must be rejected
+      (if (ne (len (call fsdb::buf_put b4 "" "nope")) 0) (then (ret false)))
+      ; Truncated tail must not break preceding intact records
+      (if (lt (len b4) 2) (then (ret false)))
+      (let trunc (subslice_bytes b4 0 (sub (len b4) 2)))
+      (if (not (call fsdb::buf_has trunc "todo:2")) (then (ret false)))
+      (ret true)))
+)

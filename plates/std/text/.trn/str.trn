@@ -1,0 +1,419 @@
+; Tier 2 standard library (`std/text/str`): ergonomic string/text utilities, URL decoding,
+; signed 64-bit decimal parsing/formatting, and RFC 3339 / ISO-8601 UTC timestamp formatting.
+(module std/text/str
+  (use std/core/cursor as cur)
+  (use std/core/fmt as fmt)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_EPOCH_MS i64 253402300799999)
+  (const LIM_NEG_DIV10 i64 -922337203685477580)
+
+  ; Copies slice `s[start..end)` into a freshly allocated `bytes`.
+  (fn slice_copy
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff alloc)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ens (eq (len result) (sub end start)))
+    (ret bytes)
+    (body
+      (let ln (sub end start))
+      (let out (alloc_bytes ln))
+      (if (gt ln 0) (then (copy_bytes out 0 s start ln)))
+      (ret out)))
+
+  ; Returns a copy of `s` with leading ASCII whitespace removed.
+  (fn trim_start
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (len result) 0) (le (len result) (len s))))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let st (call cur::trim_start s 0 n))
+      (ret (call slice_copy s st n))))
+
+  ; Returns a copy of `s` with trailing ASCII whitespace removed.
+  (fn trim_end
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (len result) 0) (le (len result) (len s))))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let en (call cur::trim_end s 0 n))
+      (ret (call slice_copy s 0 en))))
+
+  ; Returns a copy of `s` with leading and trailing ASCII whitespace removed.
+  (fn trim
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (len result) 0) (le (len result) (len s))))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let st (call cur::trim_start s 0 n))
+      (let en (call cur::trim_end s st n))
+      (ret (call slice_copy s st en))))
+
+  ; Returns true iff `s` starts with `prefix`.
+  (fn starts_with
+    (params (ref s bytes) (ref prefix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let plen (len prefix))
+      (if (gt plen (len s)) (then (ret false)))
+      (ret (call cur::slices_eq s 0 plen prefix 0 plen))))
+
+  ; Returns true iff `s` ends with `suffix`.
+  (fn ends_with
+    (params (ref s bytes) (ref suffix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let slen (len s))
+      (let xlen (len suffix))
+      (if (gt xlen slen) (then (ret false)))
+      (ret (call cur::slices_eq s (sub slen xlen) xlen suffix 0 xlen))))
+
+  ; Returns first byte offset of `needle` in `hay`, or `-1` if absent (`0` if `needle` is empty).
+  (fn index_of
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 0) (le (add result (len needle)) (len hay)))))
+    (ret i64)
+    (body
+      (ret (call cur::index_of_slice hay 0 needle))))
+
+  ; Returns true iff `needle` appears anywhere inside `hay`.
+  (fn contains
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call cur::index_of_slice hay 0 needle) 0))))
+
+  ; Returns a copy of `s` with ASCII `A..Z` lowercased.
+  (fn to_lower
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (eq (len result) (len s)))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 s i))
+        (let lo (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
+        (store_u8 out i lo)
+        (set i (add i 1)))
+      (ret out)))
+
+  ; Returns a copy of `s` with ASCII `a..z` uppercased.
+  (fn to_upper
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (eq (len result) (len s)))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 s i))
+        (let up (select (and (ge ch 97) (le ch 122)) (sub ch 32) ch))
+        (store_u8 out i up)
+        (set i (add i 1)))
+      (ret out)))
+
+  ; Replaces all non-overlapping occurrences of `old` in `s` with `rep`.
+  (fn replace
+    (params (ref s bytes) (ref old bytes) (ref rep bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let slen (len s))
+      (let olen (len old))
+      (if (or (eq olen 0) (eq slen 0) (gt olen slen))
+        (then (ret (call slice_copy s 0 slen))))
+      (let cap0 (select (gt slen 65536) 65536 slen))
+      (let out (call sb::str_buf_new cap0))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos slen)))
+        (decreases (sub slen pos))
+        (lt pos slen)
+        (let hit (call cur::index_of_slice s pos old))
+        (if (lt hit 0)
+          (then
+            (do (call sb::str_buf_push_slice out s pos (sub slen pos)))
+            (set pos slen))
+          (else
+            (if (gt hit pos)
+              (then (do (call sb::str_buf_push_slice out s pos (sub hit pos)))))
+            (do (call sb::str_buf_push_bytes out rep))
+            (set pos (add hit olen)))))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Returns the count of segments when splitting `s` by `sep` (`>= 1`).
+  (fn split_count
+    (params (ref s bytes) (ref sep bytes))
+    (eff)
+    (ens (ge result 1))
+    (ret i64)
+    (body
+      (let slen (len s))
+      (let dlen (len sep))
+      (if (or (eq dlen 0) (eq slen 0) (gt dlen slen)) (then (ret 1)))
+      (let_mut cnt 1)
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos slen) (ge cnt 1) (le cnt (add pos 1))))
+        (decreases (sub slen pos))
+        (lt pos slen)
+        (let hit (call cur::index_of_slice s pos sep))
+        (if (lt hit 0)
+          (then (set pos slen))
+          (else
+            (set cnt (add cnt 1))
+            (set pos (add hit dlen)))))
+      (ret cnt)))
+
+  ; Returns the `idx`-th segment (0-based) of `s` split by `sep`, or `""` if out of range.
+  (fn split_at
+    (params (ref s bytes) (ref sep bytes) (val idx i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt idx 0) (then (ret (alloc_bytes 0))))
+      (let slen (len s))
+      (let dlen (len sep))
+      (if (or (eq dlen 0) (gt dlen slen))
+        (then
+          (if (eq idx 0) (then (ret (call slice_copy s 0 slen))))
+          (ret (alloc_bytes 0))))
+      (let_mut cur_idx 0)
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos slen) (ge cur_idx 0) (le cur_idx pos)))
+        (decreases (sub slen pos))
+        (le pos slen)
+        (let hit (call cur::index_of_slice s pos sep))
+        (if (lt hit 0)
+          (then
+            (if (eq cur_idx idx) (then (ret (call slice_copy s pos slen))))
+            (ret (alloc_bytes 0)))
+          (else
+            (if (eq cur_idx idx) (then (ret (call slice_copy s pos hit))))
+            (set cur_idx (add cur_idx 1))
+            (set pos (add hit dlen)))))
+      (ret (alloc_bytes 0))))
+
+  ; Decodes a single ASCII hex digit (`0-9`, `a-f`, `A-F`) to `0..15`, or `-1`.
+  (fn hex_val
+    (params (val ch i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge ch 48) (le ch 57)) (then (ret (sub ch 48))))
+      (if (and (ge ch 65) (le ch 70)) (then (ret (sub ch 55))))
+      (if (and (ge ch 97) (le ch 102)) (then (ret (sub ch 87))))
+      (ret -1)))
+
+  ; Decodes `application/x-www-form-urlencoded` / `%XX` percent-encoded bytes.
+  (fn url_decode
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (len result) 0) (le (len result) (len s))))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let tmp (alloc_bytes n))
+      (let_mut i 0)
+      (let_mut w 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge w 0) (le w i)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 s i))
+        (if (eq ch 43)
+          (then
+            (store_u8 tmp w 32)
+            (set w (add w 1))
+            (set i (add i 1)))
+          (elif (and (eq ch 37) (le (add i 3) n))
+            (let hi (call hex_val (load_u8 s (add i 1))))
+            (let lo (call hex_val (load_u8 s (add i 2))))
+            (if (and (ge hi 0) (ge lo 0))
+              (then
+                (store_u8 tmp w (bor (shl hi 4) lo))
+                (set w (add w 1))
+                (set i (add i 3)))
+              (else
+                (store_u8 tmp w ch)
+                (set w (add w 1))
+                (set i (add i 1)))))
+          (else
+            (store_u8 tmp w ch)
+            (set w (add w 1))
+            (set i (add i 1)))))
+      (if (eq w n) (then (ret tmp)))
+      (let out (alloc_bytes w))
+      (if (gt w 0) (then (copy_bytes out 0 tmp 0 w)))
+      (ret out)))
+
+  ; Formats signed 64-bit integer `v` in decimal ASCII.
+  (fn format_i64
+    (params (val v i64))
+    (eff alloc)
+    (ens (and (ge (len result) 1) (le (len result) 20)))
+    (ret bytes)
+    (body
+      (let n (call fmt::i64_decimal_len v))
+      (let out (alloc_bytes n))
+      (let _end (call fmt::write_i64 out 0 v))
+      (ret out)))
+
+  ; Parses trimmed ASCII signed decimal into `out_val[0]`, returning `true` iff valid and in `i64` range.
+  (fn parse_i64_inner
+    (params (ref s bytes) (mut out_val buf))
+    (eff)
+    (req (ge (len out_val) 1))
+    (ret bool)
+    (body
+      (store out_val 0 0)
+      (let n (len s))
+      (let st0 (call cur::trim_start s 0 n))
+      (let en (call cur::trim_end s st0 n))
+      (if (ge st0 en) (then (ret false)))
+      (let_mut pos st0)
+      (let_mut neg false)
+      (let first (load_u8 s pos))
+      (if (eq first 45)
+        (then (set neg true) (set pos (add pos 1)))
+        (elif (eq first 43) (set pos (add pos 1))))
+      (if (ge pos en) (then (ret false)))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge pos st0) (le pos en) (le acc 0)
+                  (or neg (ge acc -9223372036854775807))))
+        (decreases (sub en pos))
+        (lt pos en)
+        (let ch (load_u8 s pos))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret false)))
+        (let d (sub ch 48))
+        (if (lt acc LIM_NEG_DIV10) (then (ret false)))
+        (if (eq acc LIM_NEG_DIV10)
+          (then
+            (let max_d (select neg 8 7))
+            (if (gt d max_d) (then (ret false)))))
+        (set acc (sub (mul acc 10) d))
+        (set pos (add pos 1)))
+      (if neg
+        (then (store out_val 0 acc))
+        (else (store out_val 0 (sub 0 acc))))
+      (ret true)))
+
+  ; Returns true iff trimmed `s` is a valid signed 64-bit base-10 integer.
+  (fn is_valid_i64
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let out (alloc 1))
+      (ret (call parse_i64_inner s out))))
+
+  ; Parses trimmed signed 64-bit base-10 integer, returning `0` on invalid or out-of-range input.
+  (fn parse_i64
+    (params (ref s bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let out (alloc 1))
+      (if (not (call parse_i64_inner s out)) (then (ret 0)))
+      (ret (load out 0))))
+
+  ; Writes two zero-padded ASCII decimal digits for `v` (`0..99`) at `dst[pos..pos+2)`.
+  (fn put_2d
+    (params (mut dst bytes) (val pos i64) (val v i64))
+    (eff)
+    (req (and (ge pos 0) (le (add pos 2) (len dst)) (ge v 0) (le v 99)))
+    (ret unit)
+    (body
+      (store_u8 dst pos (add 48 (div v 10)))
+      (store_u8 dst (add pos 1) (add 48 (rem v 10)))))
+
+  ; Converts days since 1970-01-01 (`0..2932896`) into `[year, month, day]` in `out_ymd[0..3)`.
+  (fn days_to_ymd
+    (params (val days i64) (mut out_ymd buf))
+    (eff)
+    (req (and (ge days 0) (le days 2932896) (ge (len out_ymd) 3)))
+    (ret unit)
+    (body
+      (let z (add days 719468))
+      (let era (div z 146097))
+      (let doe (sub z (mul era 146097)))
+      (let t1 (sub doe (div doe 1460)))
+      (let t2 (add t1 (div doe 36524)))
+      (let t3 (sub t2 (div doe 146096)))
+      (let yoe (div t3 365))
+      (let y (add yoe (mul era 400)))
+      (let d1 (add (mul 365 yoe) (div yoe 4)))
+      (let d2 (sub d1 (div yoe 100)))
+      (let doy (sub doe d2))
+      (let mp (div (add (mul 5 doy) 2) 153))
+      (let day (add (sub doy (div (add (mul 153 mp) 2) 5)) 1))
+      (let month (select (lt mp 10) (add mp 3) (sub mp 9)))
+      (let year (select (le month 2) (add y 1) y))
+      (store out_ymd 0 year)
+      (store out_ymd 1 month)
+      (store out_ymd 2 day)))
+
+  ; Formats Unix epoch ms (`[0, 253402300799999]`) as 20-byte `YYYY-MM-DDTHH:MM:SSZ`.
+  (fn format_iso8601_utc
+    (params (val epoch_ms i64))
+    (eff alloc)
+    (ens (eq (len result) 20))
+    (ret bytes)
+    (body
+      (let ms0 (select (lt epoch_ms 0) 0 (select (gt epoch_ms MAX_EPOCH_MS) MAX_EPOCH_MS epoch_ms)))
+      (let total_sec (div ms0 1000))
+      (let days (div total_sec 86400))
+      (let rem_sec (sub total_sec (mul days 86400)))
+      (let hh (div rem_sec 3600))
+      (let mm (div (sub rem_sec (mul hh 3600)) 60))
+      (let ss (rem rem_sec 60))
+      (let ymd (alloc 3))
+      (do (call days_to_ymd days ymd))
+      (let y0 (load ymd 0))
+      (let m0 (load ymd 1))
+      (let d0 (load ymd 2))
+      (let y_clamped (select (lt y0 0) 0 (select (gt y0 9999) 9999 y0)))
+      (let m_clamped (select (lt m0 1) 1 (select (gt m0 12) 12 m0)))
+      (let d_clamped (select (lt d0 1) 1 (select (gt d0 31) 31 d0)))
+      (let out (alloc_bytes 20))
+      (do (call put_2d out 0 (div y_clamped 100)))
+      (do (call put_2d out 2 (rem y_clamped 100)))
+      (store_u8 out 4 45)
+      (do (call put_2d out 5 m_clamped))
+      (store_u8 out 7 45)
+      (do (call put_2d out 8 d_clamped))
+      (store_u8 out 10 84)
+      (do (call put_2d out 11 hh))
+      (store_u8 out 13 58)
+      (do (call put_2d out 14 mm))
+      (store_u8 out 16 58)
+      (do (call put_2d out 17 ss))
+      (store_u8 out 19 90)
+      (ret out)))
+)
