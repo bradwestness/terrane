@@ -4,8 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Lock-Free Zero-Copy Async Storage Pipeline (`O_DIRECT`/`fallocate`/`pwritev`, Linux `io_uring`, OS Threads & Atomics):**
-   - **Phase 2 (Direct Positional/Vectored I/O):** 4 KB-aligned allocation plus `fs.open_direct`, `fs.fallocate`, `fs.pwritev`, `fs.pread`, and `fs.fdatasync` across Linux (`O_DIRECT`/`fallocate`/`pwritev2`), macOS (`F_NOCACHE`/`F_PREALLOCATE`), and Windows (`FILE_FLAG_NO_BUFFERING`/`WriteFileGather`) writing `std/fs/log_arena` batches directly to disk.
+1. **Lock-Free Zero-Copy Async Storage Pipeline (Linux `io_uring`, OS Threads & Atomics):**
    - **Phase 3 (Linux `io_uring`):** Pure-Terrane raw-syscall `io_uring_setup`/`io_uring_register` (`IORING_REGISTER_BUFFERS` zero-copy DMA)/`io_uring_enter` (`IORING_OP_WRITE_FIXED`/`WRITEV`) with automatic `pwritev` fallback on non-Linux/restricted kernels.
    - **Phase 4 (OS Threads & Hardware Atomics):** Native `atomic.fetch_add` (`lock xadd`/`ldaddal`), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example.
 2. **HTTP Request/Response Compression (`std/compress/*`, `std/http/encoding`) & First-Party Extensions Library (`plates/ext/`):**

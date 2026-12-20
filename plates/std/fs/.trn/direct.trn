@@ -1,0 +1,122 @@
+; Native direct positional and vectored file I/O primitives (`std/fs/direct`).
+(module std/fs/direct
+
+  (const FLAG_CREAT i64 1)
+  (const FLAG_TRUNC i64 2)
+  (const FLAG_DIRECT i64 4)
+  (const FLAG_RDONLY i64 8)
+  (const MAX_READ_LEN i64 4194304)
+
+  (fn open_flags
+    (params (val creat bool) (val trunc bool) (val direct bool) (val rdonly bool))
+    (eff)
+    (ens (and (ge result 0) (le result 15)))
+    (ret i64)
+    (body
+      (let f0 (select creat FLAG_CREAT 0))
+      (let f1 (select trunc FLAG_TRUNC 0))
+      (let f2 (select direct FLAG_DIRECT 0))
+      (let f3 (select rdonly FLAG_RDONLY 0))
+      (ret (add (add f0 f1) (add f2 f3)))))
+
+  (fn open_direct
+    (params (ref path bytes) (val flags i64))
+    (eff fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (eq (len path) 0) (lt flags 0) (gt flags 15)) (then (ret -1)))
+      (let fd (host fs.open_direct path flags))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn open_rw_direct
+    (params (ref path bytes) (val trunc bool))
+    (eff fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let flags (call open_flags true trunc true false))
+      (ret (call open_direct path flags))))
+
+  (fn open_ro_direct
+    (params (ref path bytes))
+    (eff fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let flags (call open_flags false false true true))
+      (ret (call open_direct path flags))))
+
+  (fn preallocate
+    (params (val fd i64) (val size_bytes i64))
+    (eff fs)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (le size_bytes 0)) (then (ret false)))
+      (ret (host fs.fallocate fd size_bytes))))
+
+  (fn pwrite
+    (params (val fd i64) (val offset i64) (ref data bytes))
+    (eff alloc fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (lt offset 0)) (then (ret -1)))
+      (if (eq (len data) 0) (then (ret 0)))
+      (let fd_off (alloc 2))
+      (store fd_off 0 fd)
+      (store fd_off 1 offset)
+      (let n (host fs.pwritev fd_off data ""))
+      (if (lt n 0) (then (ret -1)))
+      (ret n)))
+
+  (fn pwritev2
+    (params (val fd i64) (val offset i64) (ref b0 bytes) (ref b1 bytes))
+    (eff alloc fs)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (lt offset 0)) (then (ret -1)))
+      (if (and (eq (len b0) 0) (eq (len b1) 0)) (then (ret 0)))
+      (let fd_off (alloc 2))
+      (store fd_off 0 fd)
+      (store fd_off 1 offset)
+      (if (eq (len b0) 0)
+        (then
+          (let n1 (host fs.pwritev fd_off b1 ""))
+          (if (lt n1 0) (then (ret -1)))
+          (ret n1)))
+      (let n (host fs.pwritev fd_off b0 b1))
+      (if (lt n 0) (then (ret -1)))
+      (ret n)))
+
+  (fn pread
+    (params (val fd i64) (val offset i64) (val max_len i64))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt fd 0) (lt offset 0) (le max_len 0)) (then (ret (alloc_bytes 0))))
+      (let cap (select (gt max_len MAX_READ_LEN) MAX_READ_LEN max_len))
+      (let fd_off (alloc 2))
+      (store fd_off 0 fd)
+      (store fd_off 1 offset)
+      (ret (host fs.pread fd_off cap))))
+
+  (fn fdatasync
+    (params (val fd i64))
+    (eff fs)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (ret (host fs.fdatasync fd))))
+
+  (fn close_fd
+    (params (val fd i64))
+    (eff fs)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (ret (host fs.close_fd fd))))
+)

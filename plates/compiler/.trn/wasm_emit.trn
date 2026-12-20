@@ -12,7 +12,7 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 6368)
+  (const MOD_INFO_WORDS i64 6400)
   (const NATIVE_HOST_BASE i64 6336)
   (const CONSTS_BASE i64 2080)
   (const MAX_CONSTS i64 1024)
@@ -1029,7 +1029,12 @@
             (and (eq hlen 9) (eq hh 8110018996129946))
             (and (eq hlen 9) (eq hh 6675103734692535))
             (and (eq hlen 14) (eq hh 6979577074317786))
-            (and (eq hlen 8) (eq hh 6494109454372098)))
+            (and (eq hlen 8) (eq hh 6494109454372098))
+            (and (eq hlen 9) (eq hh 8084680301495))
+            (and (eq hlen 9) (eq hh 3674846274177118))
+            (and (eq hlen 11) (eq hh 3746609892489797))
+            (and (eq hlen 12) (eq hh 5108049751559431))
+            (and (eq hlen 12) (eq hh 7038949121973619)))
             (then (ret 127)))
           (ret 126)))
       ; (race lhs rhs) -> type of lhs
@@ -1733,11 +1738,17 @@
               (if (and (ge harity 1) (ge harg 0) (lt harg node_count))
                 (then
                   (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
-                  (if (eq harity 2)
+                  (if (ge harity 2)
                     (then
                       (let harg2 (load ast (add 7 (mul harg 4))))
                       (if (and (ge harg2 0) (lt harg2 node_count))
-                        (then (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos))))))))
+                        (then
+                          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos))
+                          (if (ge harity 3)
+                            (then
+                              (let harg3 (load ast (add 7 (mul harg2 4))))
+                              (if (and (ge harg3 0) (lt harg3 node_count))
+                                (then (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg3 out pos))))))))))))
               (if (and (ge hslot 0) (lt hslot MOD_INFO_WORDS))
                 (then
                   (let idx (load mod_info hslot))
@@ -3268,9 +3279,9 @@
       (let_mut use_mem 0)
       (let_mut ninit 0)
       (while
-        (inv (and (ge ninit 0) (le ninit 25)))
-        (decreases (sub 25 ninit))
-        (lt ninit 25)
+        (inv (and (ge ninit 0) (le ninit 31)))
+        (decreases (sub 31 ninit))
+        (lt ninit 31)
         (store mod_info (add NATIVE_HOST_BASE ninit) 0)
         (set ninit (add ninit 1)))
       (let_mut i 0)
@@ -3388,7 +3399,7 @@
                 (set use_arena_scope 1)
                 (set use_mem 1)))
             (let nslot (call native_host_slot h length))
-            (if (and (ge nslot 0) (lt nslot 25))
+            (if (and (ge nslot 0) (lt nslot 31))
               (then
                 (store mod_info (add NATIVE_HOST_BASE nslot) 1)
                 (if (ne nslot 20) (then (set use_mem 1)))))
@@ -3573,9 +3584,9 @@
         (else (store mod_info 2079 -1)))
       (let_mut ni 0)
       (while
-        (inv (and (ge ni 0) (le ni 25) (ge imp 0)))
-        (decreases (sub 25 ni))
-        (lt ni 25)
+        (inv (and (ge ni 0) (le ni 31) (ge imp 0)))
+        (decreases (sub 31 ni))
+        (lt ni 31)
         (if (eq (load mod_info (add NATIVE_HOST_BASE ni)) 1)
           (then
             (store mod_info (add NATIVE_HOST_BASE ni) imp)
@@ -3989,6 +4000,7 @@
       (set tpos (call write_u8 type_sec tpos n_params))
       (if (ge n_params 1) (then (set tpos (call write_u8 type_sec tpos p0))))
       (if (ge n_params 2) (then (set tpos (call write_u8 type_sec tpos p1))))
+      (if (ge n_params 3) (then (set tpos (call write_u8 type_sec tpos p1))))
       (set tpos (call write_u8 type_sec tpos n_res))
       (if (ge n_res 1) (then (set tpos (call write_u8 type_sec tpos r0))))
       (set ipos (call write_env_name imp_sec ipos))
@@ -4069,13 +4081,19 @@
       (if (ge (load mod_info 6358) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.tcp_connect" 2 126 126 1 126))))
       (if (ge (load mod_info 6359) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.udp_exchange" 2 126 126 1 126))))
       (if (ge (load mod_info 6360) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "http.tls_fetch" 2 126 126 1 126))))
+      (if (ge (load mod_info 6361) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.open_direct" 2 126 126 1 126))))
+      (if (ge (load mod_info 6362) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.close_fd" 1 126 0 1 127))))
+      (if (ge (load mod_info 6363) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.fallocate" 2 126 126 1 127))))
+      (if (ge (load mod_info 6364) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.pwritev" 3 126 126 1 126))))
+      (if (ge (load mod_info 6365) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.pread" 2 126 126 1 126))))
+      (if (ge (load mod_info 6366) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.fdatasync" 1 126 0 1 127))))
       (ret unit)))
 
-  ; Maps a native-only host op hash/len to slot `0..24` (or `-1` if not a native-only op).
+  ; Maps a native-only host op hash/len to slot `0..30` (or `-1` if not a native-only op).
   (fn native_host_slot
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result -1) (le result 24)))
+    (ens (and (ge result -1) (le result 30)))
     (ret i64)
     (body
       (if (and (eq length 7) (eq h 5250219796104072)) (then (ret 0)))
@@ -4103,23 +4121,30 @@
       (if (and (eq length 15) (eq h 8314358849830366)) (then (ret 22)))
       (if (and (eq length 16) (eq h 7820106989940563)) (then (ret 23)))
       (if (and (eq length 14) (eq h 5223985977659665)) (then (ret 24)))
+      (if (and (eq length 14) (eq h 1983110417363710)) (then (ret 25)))
+      (if (and (eq length 11) (eq h 3746609892489797)) (then (ret 26)))
+      (if (and (eq length 12) (eq h 5108049751559431)) (then (ret 27)))
+      (if (and (eq length 10) (eq h 4013889216559695)) (then (ret 28)))
+      (if (and (eq length 8) (eq h 1265682133654966)) (then (ret 29)))
+      (if (and (eq length 12) (eq h 7038949121973619)) (then (ret 30)))
       (ret -1)))
 
   (fn native_host_arity
     (params (val slot i64))
     (eff)
-    (ens (and (ge result 0) (le result 2)))
+    (ens (and (ge result 0) (le result 3)))
     (ret i64)
     (body
       (if (or (eq slot 0) (eq slot 2) (eq slot 8) (eq slot 17)) (then (ret 0)))
-      (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24)) (then (ret 2)))
+      (if (eq slot 28) (then (ret 3)))
+      (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24) (eq slot 25) (eq slot 27) (eq slot 29)) (then (ret 2)))
       (ret 1)))
 
   ; Maps any `(host <op> ...)` hash/len to `arity * 10000 + mod_info_slot` (or `-1`).
   (fn lookup_host_call
     (params (val hh i64) (val hlen i64))
     (eff)
-    (ens (and (ge result -1) (lt result 30000)))
+    (ens (and (ge result -1) (lt result 40000)))
     (ret i64)
     (body
       (if (and (eq hlen 12) (eq hh 5215548067070484)) (then (ret 10002)))
@@ -4154,7 +4179,7 @@
       (if (and (eq hlen 9) (eq hh 7353409677200226)) (then (ret 22077)))
       (if (and (eq hlen 12) (eq hh 4170996395583738)) (then (ret 12079)))
       (let nslot (call native_host_slot hh hlen))
-      (if (and (ge nslot 0) (lt nslot 25))
+      (if (and (ge nslot 0) (lt nslot 31))
         (then (ret (add (mul (call native_host_arity nslot) 10000) (add NATIVE_HOST_BASE nslot)))))
       (ret -1)))
 
