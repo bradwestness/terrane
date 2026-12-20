@@ -7,6 +7,7 @@ on:
       - 'site/**'
       - 'assets/**'
       - 'plates/**'
+      - 'examples/**'
       - 'scripts/build-site.sh'
       - 'scripts/bootstrap-stage0.sh'
       - 'scripts/stage0-toolchain.lock'
@@ -35,7 +36,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .terrane/cache
-          key: terrane-site-cache-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          key: terrane-site-cache-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md', 'examples/**/*.trn', 'examples/**/*.trn.v.md') }}
           restore-keys: |
             terrane-site-cache-
 

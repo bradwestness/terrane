@@ -63,7 +63,7 @@ terrane doc -o ./api-docs
 Every `.trn.v.md` spec also exports documented WebAssembly Interface Types (`/// ...` comments) via:
 
 ```bash
-terrane wit plates/examples/arena_sum.trn.v.md
+terrane wit examples/snippets/arena_sum.trn.v.md
 ```
 
 ### Rich Typed Example Tables

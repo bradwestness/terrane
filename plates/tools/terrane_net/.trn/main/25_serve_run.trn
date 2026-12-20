@@ -21,12 +21,7 @@
       (let port (call srv_parse_u16_port port_raw))
       (if (lt port 0)
         (then (do (host io.write_err "serve error: invalid --port\n")) (ret 1)))
-      (let plate_name (call pl::normalize_plate_name target))
-      (if (or (eq (len plate_name) 0) (gt (len plate_name) 256))
-        (then (do (host io.write_err "serve error: target plate required\n")) (ret 1)))
-      (let_mut plan (call cli/plate/resolver::resolve_plate_at "plates" plate_name))
-      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
-        (then (set plan (call cli/plate/resolver::resolve_plate_at "" plate_name))))
+      (let plan (call pl::resolve_plate_plan (select (gt (len target) 0) target ".")))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
         (then
           (do (host io.write_err "serve error: failed to resolve plate\n"))

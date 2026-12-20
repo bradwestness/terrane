@@ -180,11 +180,18 @@ class NativeCliSuite:
                 cwd=self.repo_root,
             ).stdout
         )
-        assert lint_j["ok"] is True and lint_j["checked"] >= 200 and lint_j["failed"] == 0
+        assert lint_j["ok"] is True and lint_j["checked"] >= 180 and lint_j["failed"] == 0
+        lint_ex = json.loads(
+            run_cmd(
+                [self.terrane, "lint", "examples", "--profile", "wasm", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert lint_ex["ok"] is True and lint_ex["checked"] >= 20 and lint_ex["failed"] == 0
 
         ord_j = json.loads(
             run_cmd(
-                [self.terrane, "verify", "plates/orders_api/api.trn.v.md", "--json"],
+                [self.terrane, "verify", "examples/orders_api/api.trn.v.md", "--json"],
                 cwd=self.repo_root,
             ).stdout
         )
@@ -196,7 +203,7 @@ class NativeCliSuite:
 
         ring_j = json.loads(
             run_cmd(
-                [self.terrane, "verify", "plates/examples/ring_math.trn.v.md", "--json"],
+                [self.terrane, "verify", "examples/snippets/ring_math.trn.v.md", "--json"],
                 cwd=self.repo_root,
             ).stdout
         )
@@ -213,18 +220,25 @@ class NativeCliSuite:
         assert clk_j["summary"]["examples_checked"] == 24
 
         run_cmd([self.terrane, "verify", "plates/std/core"], cwd=self.repo_root)
-        run_cmd([self.terrane, "verify", "plates/examples"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/std/cli"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/std/io"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "examples/snippets"], cwd=self.repo_root)
         run_cmd([self.terrane, "plate", "verify", "greeter"], cwd=self.repo_root)
 
         tst_j = json.loads(
             run_cmd([self.terrane, "test", "plates", "--json"], cwd=self.repo_root).stdout
         )
         assert tst_j["passed"] is True and tst_j["specs_passed"] == tst_j["specs_run"]
-        assert tst_j["specs_run"] >= 20
+        assert tst_j["specs_run"] >= 18
+        tst_ex = json.loads(
+            run_cmd([self.terrane, "test", "examples", "--json"], cwd=self.repo_root).stdout
+        )
+        assert tst_ex["passed"] is True and tst_ex["specs_passed"] == tst_ex["specs_run"]
+        assert tst_ex["specs_run"] >= 4
 
     def test_wit_openapi_doc_and_components(self) -> None:
         wit = run_cmd(
-            [self.terrane, "wit", "plates/examples/ring_math.trn.v.md"],
+            [self.terrane, "wit", "examples/snippets/ring_math.trn.v.md"],
             cwd=self.repo_root,
         )
         assert b"world ring-math" in wit.stdout
@@ -233,7 +247,7 @@ class NativeCliSuite:
             out_dir = Path(td)
             oa_path = out_dir / "openapi.json"
             run_cmd(
-                [self.terrane, "openapi", "plates/orders_api", "-o", str(oa_path)],
+                [self.terrane, "openapi", "examples/orders_api", "-o", str(oa_path)],
                 cwd=self.repo_root,
             )
             oa = json.loads(oa_path.read_text(encoding="utf-8"))
@@ -241,7 +255,7 @@ class NativeCliSuite:
 
             doc_dir = out_dir / "docs"
             run_cmd(
-                [self.terrane, "doc", "plates/greeter", "-o", str(doc_dir)],
+                [self.terrane, "doc", "examples/greeter", "-o", str(doc_dir)],
                 cwd=self.repo_root,
             )
             assert (doc_dir / "index.html").is_file()
@@ -250,7 +264,7 @@ class NativeCliSuite:
             f_comp = out_dir / "fmt.comp.wasm"
             c_comp = out_dir / "composed.comp.wasm"
             run_cmd(
-                [self.terrane, "build", "plates/greeter", "--component", "-o", str(g_comp)],
+                [self.terrane, "build", "examples/greeter", "--component", "-o", str(g_comp)],
                 cwd=self.repo_root,
             )
             run_cmd(
@@ -279,10 +293,28 @@ class NativeCliSuite:
             )
             assert c_comp.read_bytes().startswith(b"\x00asm\x0d\x00\x01\x00")
 
-            g1 = run_cmd([self.terrane, "run", "plates/greeter"], cwd=self.repo_root)
-            assert b"Hello" in g1.stdout
-            g2 = run_cmd([self.terrane, "run", "plates/greeter", "--", "World"], cwd=self.repo_root)
-            assert b"World" in g2.stdout
+            g1 = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root)
+            assert g1.stdout.decode().strip() == "Hello, Terrane!"
+            g2 = run_cmd([self.terrane, "run", "examples/greeter", "--", "World"], cwd=self.repo_root)
+            assert g2.stdout.decode().strip() == "Hello, World!"
+
+            # Standalone single-file native CLI executable built from INSIDE examples/greeter/!
+            greeter_dir = self.repo_root / "examples" / "greeter"
+            run_cmd([self.terrane, "verify", "."], cwd=greeter_dir)
+            g_bin = out_dir / exe("greeter_cli")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-cache", "-o", str(g_bin)], cwd=greeter_dir)
+            r_def = run_cmd([str(g_bin)], cwd=out_dir)
+            assert r_def.stdout.decode().strip() == "Hello, Terrane!"
+            r_ver = run_cmd([str(g_bin), "--version"], cwd=out_dir)
+            assert r_ver.stdout.decode().strip() == "greeter 0.1.0"
+            r_help = run_cmd([str(g_bin), "--help"], cwd=out_dir)
+            assert b"Usage: greeter" in r_help.stdout
+            r_rich = run_cmd([str(g_bin), "--greeting", "Howdy", "--loud", "-n", "2", "Alice"], cwd=out_dir)
+            assert r_rich.stdout.decode().splitlines() == ["HOWDY, ALICE!", "HOWDY, ALICE!"]
+            r_dd = run_cmd([str(g_bin), "--", "-Alice"], cwd=out_dir)
+            assert r_dd.stdout.decode().strip() == "Hello, -Alice!"
+            r_bad = run_cmd([str(g_bin), "--bogus"], cwd=out_dir, expect_ok=False)
+            assert r_bad.returncode == 2 and b"unknown option '--bogus'" in r_bad.stderr
 
     def test_trno_and_proof_incremental_cache(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_cache_") as td:
@@ -418,7 +450,7 @@ class NativeCliSuite:
                 "jsonrpc": "2.0",
                 "id": 7,
                 "method": "tools/call",
-                "params": {"name": "terrane_verify_file", "arguments": {"spec_path": "plates/examples/ring_math.trn.v.md"}},
+                "params": {"name": "terrane_verify_file", "arguments": {"spec_path": "examples/snippets/ring_math.trn.v.md"}},
             },
         ]
         payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
@@ -554,7 +586,7 @@ class NativeCliSuite:
                     "--event",
                     "pull_request",
                     "--changed-file",
-                    "plates/examples/ring_math.trn.v.md",
+                    "examples/snippets/ring_math.trn.v.md",
                     "--json",
                 ],
                 cwd=self.repo_root,
@@ -724,9 +756,9 @@ class NativeCliSuite:
 
         with tempfile.TemporaryDirectory(prefix="terrane_wasm_rt_") as td:
             out_dir = Path(td)
-            # 1. Terrane-emitted Plate `.wasm` (`plates/greeter`) running via pure-Terrane Wasm runtime.
+            # 1. Terrane-emitted Plate `.wasm` (`examples/greeter`) running via pure-Terrane Wasm runtime.
             greeter_wasm = out_dir / "greeter.wasm"
-            run_cmd([self.terrane, "build", "plates/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "examples/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
             gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root)
             assert b"Hello, Terrane!" in gr1.stdout
             gr2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--", "Wasm"], cwd=self.repo_root)
@@ -735,7 +767,7 @@ class NativeCliSuite:
             # 2. Terrane-emitted pure `.wasm` export invocation (`--fn`, `--args`, `--json`).
             ring_wasm = out_dir / "ring_math.wasm"
             run_cmd(
-                [self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "-o", str(ring_wasm)],
+                [self.terrane, "emit", "examples/snippets/.trn/ring_math.trn", "-o", str(ring_wasm)],
                 cwd=self.repo_root,
             )
             rm = json.loads(
@@ -1220,12 +1252,12 @@ class NativeCliSuite:
 
             # 3. WebAssembly Component Model execution (standalone, kebab-case, composed, & isolated cross-call).
             greeter_comp = out_dir / "greeter.comp.wasm"
-            run_cmd([self.terrane, "build", "plates/greeter", "--component", "--no-cache", "-o", str(greeter_comp)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "examples/greeter", "--component", "--no-cache", "-o", str(greeter_comp)], cwd=self.repo_root)
             rc1 = run_cmd([self.terrane, "run", str(greeter_comp), "--", "Component"], cwd=self.repo_root)
             assert rc1.stdout.strip() == b"Hello, Component!", f"unexpected component output: {rc1.stdout!r}"
 
             ring_comp = out_dir / "ring.comp.wasm"
-            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            run_cmd([self.terrane, "emit", "examples/snippets/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
             rc2 = json.loads(
                 run_cmd([self.terrane, "run", str(ring_comp), "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=self.repo_root).stdout
             )
@@ -1304,7 +1336,7 @@ class NativeCliSuite:
 
             # 1. Standalone native AOT build from Core .wasm and Component .wasm + cached `terrane run --aot`.
             greeter_wasm = out_dir / "greeter.wasm"
-            run_cmd([self.terrane, "build", "plates/greeter", "--no-cache", "-o", str(greeter_wasm)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "examples/greeter", "--no-cache", "-o", str(greeter_wasm)], cwd=self.repo_root)
             greeter_aot = out_dir / f"greeter_aot{exe_ext}"
             run_cmd([self.terrane, "build", str(greeter_wasm), "--native", "--no-cache", "-o", str(greeter_aot)], cwd=out_dir)
             r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
@@ -1316,7 +1348,7 @@ class NativeCliSuite:
             assert r_cached2.stdout.strip() == b"Hello, CacheHit!"
 
             ring_comp = out_dir / "ring.comp.wasm"
-            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            run_cmd([self.terrane, "emit", "examples/snippets/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
             r_comp = json.loads(
                 run_cmd([self.terrane, "run", str(ring_comp), "--aot", "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=out_dir).stdout
             )
@@ -1552,7 +1584,7 @@ class NativeCliSuite:
                 wb = w_out.read_bytes()
                 assert len(wb) > 4096 and hdr_ok(wb), f"bad wasm AOT header for --target {tgt_name}: {wb[:20]!r}"
                 g_out = out_dir / f"greeter_{tgt_name}.bin"
-                run_cmd([self.terrane, "build", "plates/greeter", "--target", tgt_name, "--no-cache", "-o", str(g_out)], cwd=self.repo_root)
+                run_cmd([self.terrane, "build", "examples/greeter", "--target", tgt_name, "--no-cache", "-o", str(g_out)], cwd=self.repo_root)
                 gb = g_out.read_bytes()
                 assert len(gb) > 4096 and hdr_ok(gb), f"bad Plate header for --target {tgt_name}: {gb[:20]!r}"
             bad_tgt = run_cmd([self.terrane, "build", str(p2_wasm), "--target", "bogus", "-o", str(out_dir / "bad.bin")], cwd=out_dir, expect_ok=False)

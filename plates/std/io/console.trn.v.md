@@ -1,13 +1,13 @@
 # std/io/console
 
-UTF-8 console output primitives (`print`, `println`, `print_i64`, `println_i64`, `print_kv`)
-built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes`.
+UTF-8 console output primitives (`print`, `println`, `eprint`, `eprintln`, `print_i64`, `println_i64`, `print_kv`)
+built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes` / `io.write_err`.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 
 ## Limits
-- Wasm size: <= 2 KB
+- Wasm size: <= 4 KB
 
 ## Behavior
 
@@ -28,6 +28,14 @@ Writes UTF-8 bytes `msg` followed by a newline (`\n`) to `stdout`.
 | --- | --- |
 | "" | "\n" |
 | "hello" | "hello\n" |
+
+### `eprint(msg: bytes) -> unit`
+
+Writes UTF-8 bytes `msg` directly to `stderr` without a trailing newline.
+
+### `eprintln(msg: bytes) -> unit`
+
+Writes UTF-8 bytes `msg` followed by a newline (`\n`) to `stderr`.
 
 ### `print_i64(v: int) -> unit`
 

@@ -1,0 +1,294 @@
+; Standard library CLI argument parser (`std/cli/args`): flags, options, positionals, subcommands, validation.
+(module std/cli/args
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+
+  ; Returns exclusive end offset of token starting at `pos` in NUL-delimited `src`.
+  (fn tok_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let z (call cur::index_of_byte src pos n 0))
+      (if (and (ge z pos) (le z n)) (then (ret z)))
+      (ret n)))
+
+  ; Returns `true` if `src[s..e]` appears as an exact NUL-delimited entry in `list_nul`.
+  (fn list_contains
+    (params (ref list_nul bytes) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let ln (len list_nul))
+      (if (eq ln 0) (then (ret false)))
+      (let tlen (sub e s))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos ln))) (decreases (sub ln pos)) (lt pos ln)
+        (let te (call tok_end list_nul pos))
+        (if (call cur::slices_eq list_nul pos (sub te pos) src s tlen)
+          (then (ret true)))
+        (if (lt te ln) (then (set pos (add te 1))) (else (set pos ln))))
+      (ret false)))
+
+  (fn is_dash_dash
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (ret (call cur::slices_eq src s (sub e s) "--" 0 2))))
+
+  (fn is_flag_tok
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (ret (and (ge (sub e s) 2) (eq (load_u8 src s) 45)))))
+
+  (fn slice_copy
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bytes)
+    (body
+      (let n (sub e s))
+      (let out (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes out 0 src s n)))
+      (ret out)))
+
+  ; Matches `src[s..e]` against `flag` (non-empty) exactly.
+  (fn matches_flag_exact
+    (params (ref src bytes) (val s i64) (val e i64) (ref flag bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let fl (len flag))
+      (if (eq fl 0) (then (ret false)))
+      (ret (call cur::slices_eq src s (sub e s) flag 0 fl))))
+
+  ; Matches `src[s..e]` against `<flag>=<val>`; returns value start offset or `-1`.
+  (fn match_flag_eq
+    (params (ref src bytes) (val s i64) (val e i64) (ref flag bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result -1) (le result e)))
+    (ret i64)
+    (body
+      (let fl (len flag))
+      (let tl (sub e s))
+      (if (or (eq fl 0) (le tl fl)) (then (ret -1)))
+      (if (and (call cur::slices_eq src s fl flag 0 fl) (eq (load_u8 src (add s fl)) 61))
+        (then (ret (add (add s fl) 1))))
+      (ret -1)))
+
+  (fn arg_count
+    (params (ref args bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len args))
+      (if (eq n 0) (then (ret 0)))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt pos))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (set cnt (add cnt 1))
+        (if (lt te n) (then (set pos (add te 1))) (else (set pos n))))
+      (ret cnt)))
+
+  (fn arg_at
+    (params (ref args bytes) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (if (or (eq n 0) (lt idx 0)) (then (ret (alloc_bytes 0))))
+      (let_mut pos 0)
+      (let_mut cur_i 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cur_i 0) (le cur_i pos))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (if (eq cur_i idx) (then (ret (call slice_copy args pos te))))
+        (set cur_i (add cur_i 1))
+        (if (lt te n) (then (set pos (add te 1))) (else (set pos n))))
+      (ret (alloc_bytes 0))))
+
+  (fn has_flag
+    (params (ref args bytes) (ref long_flag bytes) (ref short_flag bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len args))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (if (call is_dash_dash args pos te) (then (ret false)))
+        (if (or (call matches_flag_exact args pos te long_flag) (call matches_flag_exact args pos te short_flag))
+          (then (ret true)))
+        (if (lt te n) (then (set pos (add te 1))) (else (set pos n))))
+      (ret false)))
+
+  (fn has_help
+    (params (ref args bytes))
+    (eff)
+    (ret bool)
+    (body (ret (call has_flag args "--help" "-h"))))
+
+  (fn has_version
+    (params (ref args bytes))
+    (eff)
+    (ret bool)
+    (body (ret (call has_flag args "--version" "-V"))))
+
+  (fn option_str
+    (params (ref args bytes) (ref long_flag bytes) (ref short_flag bytes) (ref default_val bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (let_mut found_s -1)
+      (let_mut found_e 0)
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge found_s -1) (le found_s n) (ge found_e 0) (le found_e n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let te (call tok_end args pos))
+        (if (call is_dash_dash args pos te) (then (break)))
+        (let eq_s1 (call match_flag_eq args pos te long_flag))
+        (let eq_s2 (call match_flag_eq args pos te short_flag))
+        (if (ge eq_s1 0)
+          (then (set found_s eq_s1) (set found_e te) (set pos (select (lt te n) (add te 1) n)))
+          (elif (ge eq_s2 0)
+            (set found_s eq_s2) (set found_e te) (set pos (select (lt te n) (add te 1) n)))
+          (elif (or (call matches_flag_exact args pos te long_flag) (call matches_flag_exact args pos te short_flag))
+            (if (lt te n)
+              (then
+                (let vs (add te 1))
+                (let ve (call tok_end args vs))
+                (set found_s vs)
+                (set found_e ve)
+                (set pos (select (lt ve n) (add ve 1) n)))
+              (else (set pos n))))
+          (else (set pos (select (lt te n) (add te 1) n)))))
+      (if (and (ge found_s 0) (le found_s found_e))
+        (then (ret (call slice_copy args found_s found_e))))
+      (ret (call slice_copy default_val 0 (len default_val)))))
+
+  (fn option_i64
+    (params (ref args bytes) (ref long_flag bytes) (ref short_flag bytes) (val default_val i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let raw (call option_str args long_flag short_flag ""))
+      (let rn (len raw))
+      (if (eq rn 0) (then (ret default_val)))
+      (let pe (call prs::parse_i64_end raw 0))
+      (if (ne pe rn) (then (ret default_val)))
+      (ret (call prs::parse_i64_at raw 0 default_val))))
+
+  (fn positional_count
+    (params (ref args bytes) (ref value_flags_nul bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len args))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (let_mut after_dd false)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt pos))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (if after_dd
+          (then
+            (set cnt (add cnt 1))
+            (set pos (select (lt te n) (add te 1) n)))
+          (elif (call is_dash_dash args pos te)
+            (set after_dd true)
+            (set pos (select (lt te n) (add te 1) n)))
+          (elif (call is_flag_tok args pos te)
+            (let next_p (select (lt te n) (add te 1) n))
+            (if (and (call list_contains value_flags_nul args pos te) (lt next_p n))
+              (then
+                (let ve (call tok_end args next_p))
+                (set pos (select (lt ve n) (add ve 1) n)))
+              (else (set pos next_p))))
+          (else
+            (set cnt (add cnt 1))
+            (set pos (select (lt te n) (add te 1) n)))))
+      (ret cnt)))
+
+  (fn positional_at
+    (params (ref args bytes) (val idx i64) (ref value_flags_nul bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (if (or (eq n 0) (lt idx 0)) (then (ret (alloc_bytes 0))))
+      (let_mut pos 0)
+      (let_mut cur_i 0)
+      (let_mut after_dd false)
+      (while (inv (and (ge pos 0) (le pos n) (ge cur_i 0) (le cur_i pos))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (if after_dd
+          (then
+            (if (eq cur_i idx) (then (ret (call slice_copy args pos te))))
+            (set cur_i (add cur_i 1))
+            (set pos (select (lt te n) (add te 1) n)))
+          (elif (call is_dash_dash args pos te)
+            (set after_dd true)
+            (set pos (select (lt te n) (add te 1) n)))
+          (elif (call is_flag_tok args pos te)
+            (let next_p (select (lt te n) (add te 1) n))
+            (if (and (call list_contains value_flags_nul args pos te) (lt next_p n))
+              (then
+                (let ve (call tok_end args next_p))
+                (set pos (select (lt ve n) (add ve 1) n)))
+              (else (set pos next_p))))
+          (else
+            (if (eq cur_i idx) (then (ret (call slice_copy args pos te))))
+            (set cur_i (add cur_i 1))
+            (set pos (select (lt te n) (add te 1) n)))))
+      (ret (alloc_bytes 0))))
+
+  (fn subcommand
+    (params (ref args bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let te (call tok_end args 0))
+      (if (or (eq te 0) (eq (load_u8 args 0) 45)) (then (ret (alloc_bytes 0))))
+      (ret (call slice_copy args 0 te))))
+
+  (fn unknown_flag
+    (params (ref args bytes) (ref known_flags_nul bytes) (ref value_flags_nul bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let te (call tok_end args pos))
+        (if (call is_dash_dash args pos te) (then (ret (alloc_bytes 0))))
+        (if (call is_flag_tok args pos te)
+          (then
+            (let eqp (call cur::index_of_byte args pos te 61))
+            (let name_e (select (and (ge eqp pos) (lt eqp te)) eqp te))
+            (if (not (call list_contains known_flags_nul args pos name_e))
+              (then (ret (call slice_copy args pos name_e))))
+            (let next_p (select (lt te n) (add te 1) n))
+            (if (and (eq name_e te) (call list_contains value_flags_nul args pos te) (lt next_p n))
+              (then
+                (let ve (call tok_end args next_p))
+                (set pos (select (lt ve n) (add ve 1) n)))
+              (else (set pos next_p))))
+          (else (set pos (select (lt te n) (add te 1) n)))))
+      (ret (alloc_bytes 0))))
+)

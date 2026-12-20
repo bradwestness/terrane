@@ -8,7 +8,7 @@ Read the monograph and try the live in-browser WebAssembly compiler + `z3.wasm` 
 
 ## Quick Example
 
-Humans write and review readable VerifiedMark specs like [`plates/greeter/main.trn.v.md`](https://github.com/bradwestness/terrane/blob/main/plates/greeter/main.trn.v.md)—never raw `.trn` S-expressions:
+Humans write and review readable VerifiedMark specs like [`examples/greeter/main.trn.v.md`](https://github.com/bradwestness/terrane/blob/main/examples/greeter/main.trn.v.md)—never raw `.trn` S-expressions:
 
 ````markdown
 # greeter/main
@@ -37,7 +37,7 @@ and returns exit code `0`.
 | "World" | 0 | "Hello, World!\n" |
 ````
 
-An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify plates/greeter` proves the contract in Z3, checks every example, and emits a **231-byte** `.wasm` or standalone native executable runnable via `terrane run plates/greeter -- Alice`.
+An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`examples/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `examples/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify examples/greeter` proves the contract in Z3, checks every example, and emits a **231-byte** `.wasm` or standalone native executable runnable via `terrane run examples/greeter -- Alice`.
 
 ## Install
 
@@ -75,16 +75,16 @@ Requires only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_W
 export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 
 # Run or build an executable Plate, or execute any Wasm 1.0, WASI Preview 1, or Component `.wasm` natively
-terrane run plates/greeter
-terrane run plates/greeter -- Alice
-terrane build plates/greeter --native -o /tmp/greeter
-terrane build plates/greeter -o /tmp/greeter.wasm && terrane run /tmp/greeter.wasm -- Wasm
-terrane build plates/greeter --component -o /tmp/greeter.comp.wasm && terrane run /tmp/greeter.comp.wasm -- Component
+terrane run examples/greeter
+terrane run examples/greeter -- Alice
+terrane build examples/greeter --native -o /tmp/greeter
+terrane build examples/greeter -o /tmp/greeter.wasm && terrane run /tmp/greeter.wasm -- Wasm
+terrane build examples/greeter --component -o /tmp/greeter.comp.wasm && terrane run /tmp/greeter.comp.wasm -- Component
 terrane build /tmp/greeter.wasm --native -o /tmp/greeter-aot && /tmp/greeter-aot NativeAOT
 terrane run app.wasm --aot --fn compute --args 10,20 --fs-root ./sandbox --fs-read-only --json
 
 # Verify a single spec, a Plate directory, or run all 23 Plate test suites
-terrane verify plates/examples/ring_math.trn.v.md
+terrane verify examples/snippets/ring_math.trn.v.md
 terrane verify plates/std/core
 terrane test plates
 
@@ -111,7 +111,7 @@ Terrane is **100% self-hosted** across Linux (`x86_64`, `aarch64`), macOS (`arm6
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `475 KB` bit-exact fixed-point `.wasm` fallback seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `plates/greeter/`, `plates/orders_api/`, `plates/htmx/`, `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `475 KB` bit-exact fixed-point `.wasm` fallback seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `examples/greeter/`, `examples/orders_api/`, `examples/htmx/`, `examples/snippets/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
 | [`scripts/`](https://github.com/bradwestness/terrane/tree/main/scripts) | Pinned-release self-hosted Stage-0 bootstrap (`bootstrap-stage0.sh` / `bootstrap-stage0.ps1` + `stage0-toolchain.lock`), standalone cross-platform CLI & MCP integration test suite (`test-native-cli.py`), Plate-DAG CI scope planner (`affected-plates.py`), and Wasm playground site builder (`build-site.sh`) |
 
 ## Documentation
