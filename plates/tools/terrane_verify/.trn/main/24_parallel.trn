@@ -83,7 +83,7 @@
       (let exp_fail (gt (len exp_stg) 0))
       (let sname (call spec_title_bytes raw parsed))
       (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache 1 metrics))
-      (let_mut ok (select exp_fail (not v_ok) v_ok))
+      (let_mut ok v_ok)
       (let_mut ran 0)
       (if (and ok (not exp_fail))
         (then
@@ -298,7 +298,13 @@
           (do (host io.write_bytes "verify dir ok: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 count) (host io.write_bytes " spec(s) passed\n"))
           (ret 0))
         (else
-          (do (host io.write_err "verify dir failed: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 count) (host io.write_bytes " spec(s) passed\n"))
+          (let eb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes eb "verify dir failed: "))
+          (do (call sb::str_buf_push_i64 eb passed))
+          (do (call sb::str_buf_push_bytes eb "/"))
+          (do (call sb::str_buf_push_i64 eb count))
+          (do (call sb::str_buf_push_bytes eb " spec(s) passed\n"))
+          (do (host io.write_err (call sb::str_buf_finish eb)))
           (ret 1)))))
 
   (fn run_test_dir_parallel

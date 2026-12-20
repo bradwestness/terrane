@@ -857,6 +857,89 @@ class NativeCliSuite:
             dj = json.loads(sp_trap.stdout)
             assert dj["ok"] is False and "fuel" in dj["error"]
 
+    def test_verify_diagnostics_and_prove_fn(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="terrane_diag_") as td:
+            ws = Path(td)
+            # 1. `terrane prove --fn` filtering, `first_failure`, missing fn, and clean stderr.
+            p = ws / "p.trn"
+            p.write_text(
+                "(module p\n"
+                "  (fn ok_fn (params (val x i64)) (eff) (req (and (ge x 0) (le x 10))) (ens (ge result 1)) (ret i64)\n"
+                "    (body (ret (add x 1))))\n"
+                "  (fn bad_fn (params (val x i64)) (eff) (req (ge x 0)) (ens (gt result 100)) (ret i64)\n"
+                "    (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_ok = run_cmd([self.terrane, "prove", str(p), "--fn", "ok_fn", "--no-cache"], cwd=ws)
+            assert b"prove ok: 1/1 proved" in r_ok.stdout
+
+            r_bad = run_cmd([self.terrane, "prove", str(p), "--fn", "bad_fn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_bad.returncode != 0 and r_bad.stdout == b"" and b"bad_fn|" in r_bad.stderr
+
+            r_bad_j = json.loads(
+                run_cmd(
+                    [self.terrane, "prove", str(p), "--fn", "bad_fn", "--no-cache", "--json"],
+                    cwd=ws,
+                    expect_ok=False,
+                ).stdout
+            )
+            assert r_bad_j["passed"] is False and r_bad_j["total"] == 1
+            assert "bad_fn|" in r_bad_j.get("first_failure", "")
+
+            r_miss = run_cmd([self.terrane, "prove", str(p), "--fn", "no_such_fn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_miss.returncode != 0 and r_miss.stdout == b"" and b"not found" in r_miss.stderr
+
+            # 2. `terrane verify` rich diagnostics for complexity (E0401), static check (E0101),
+            #    capability ceiling, and proof failure location (no silent 0/0 proved or stdout/stderr mix).
+            (ws / "plates/diag/.trn").mkdir(parents=True)
+            (ws / "plates/diag/_plate.trn.v.md").write_text(
+                "# diag\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Max fn params: <= 2\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/comp.trn.v.md").write_text(
+                "# diag/comp\n\n## Behavior\n\n### `f(a: int, b: int, c: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/comp.trn").write_text(
+                "(module diag/comp\n  (fn f (params (val a i64) (val b i64) (val c i64)) (eff) (ret i64) (body (ret a))))\n",
+                encoding="utf-8",
+            )
+            rc = run_cmd([self.terrane, "verify", "plates/diag/comp.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rc.returncode != 0 and rc.stdout == b"" and b"E0401" in rc.stderr and b"3 > 2" in rc.stderr
+
+            (ws / "plates/diag/undef.trn.v.md").write_text(
+                "# diag/undef\n\n## Behavior\n\n### `g(a: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/undef.trn").write_text(
+                "(module diag/undef\n  (fn g (params (val a i64)) (eff) (ret i64) (body (ret missing_var))))\n",
+                encoding="utf-8",
+            )
+            ru = run_cmd([self.terrane, "verify", "plates/diag/undef.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert ru.returncode != 0 and ru.stdout == b"" and b"E0101" in ru.stderr
+
+            (ws / "plates/diag/cap.trn.v.md").write_text(
+                "# diag/cap\n\n## Behavior\n\n### `h() -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/cap.trn").write_text(
+                "(module diag/cap\n  (fn h (params) (eff alloc) (ret i64) (body (let b (alloc 1)) (ret (len b)))))\n",
+                encoding="utf-8",
+            )
+            rcap = run_cmd([self.terrane, "verify", "plates/diag/cap.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rcap.returncode != 0 and rcap.stdout == b"" and b"capability ceiling violated" in rcap.stderr
+
+            (ws / "plates/diag/pf.trn.v.md").write_text(
+                "# diag/pf\n\n## Behavior\n\n### `bad_mid(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result > 50`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/pf.trn").write_text(
+                "(module diag/pf\n  (fn bad_mid (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            rpf = run_cmd([self.terrane, "verify", "plates/diag/pf.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rpf.returncode != 0 and rpf.stdout == b"" and b"proof failed in bad_mid" in rpf.stderr
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -872,6 +955,7 @@ class NativeCliSuite:
             self.test_batched_z3_and_witness,
             self.test_parallel_spawn_and_verify,
             self.test_wasm_runtime_and_wasi,
+            self.test_verify_diagnostics_and_prove_fn,
         ]
         t0 = time.monotonic()
         for fn in tests:
