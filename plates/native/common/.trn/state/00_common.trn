@@ -33,13 +33,13 @@
   (const OFF_VAR i64 237312)
   (const OFF_IAT_REL i64 239360)
 
-  ; Packed codegen state (`st` buf, 64 slots):
+  ; Packed codegen state (`st` buf, 128 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
   ;  4: loc_cnt        5: call_reloc_cnt     6: ro_reloc_cnt   7: loop_depth
   ;  8: brk_cnt        9: cont_cnt          10: rt_i64_off    11: main_fn_idx
   ; 12: node_cnt      13: ro_pos            14: err_code      15: rt_alloc_off
   ; 16: rt_copy_off   17: struct_cnt        18: field_cnt     19: enum_cnt
-  ; 20: var_cnt       21..45: OS/runtime fn offsets           46: iat_reloc_cnt
+  ; 20: var_cnt       21..45,50..59: OS/runtime fn offsets    46: iat_reloc_cnt
   (struct EmitState
     (field st buf)
     (field code bytes)
@@ -52,7 +52,7 @@
     (req (ge node_cnt 0))
     (ret EmitState)
     (body
-      (let st (alloc 64))
+      (let st (alloc 128))
       (store st 1 1)
       (store st 11 -1)
       (store st 12 node_cnt)

@@ -9,6 +9,12 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
    - **Phase 2 (Direct Positional/Vectored I/O):** 4 KB-aligned allocation plus `fs.open_direct`, `fs.fallocate`, `fs.pwritev`, `fs.pread`, and `fs.fdatasync` across Linux (`O_DIRECT`/`fallocate`/`pwritev2`), macOS (`F_NOCACHE`/`F_PREALLOCATE`), and Windows (`FILE_FLAG_NO_BUFFERING`/`WriteFileGather`).
    - **Phase 3 (Linux `io_uring`):** Pure-Terrane raw-syscall `io_uring_setup`/`io_uring_register` (`IORING_REGISTER_BUFFERS` zero-copy DMA)/`io_uring_enter` (`IORING_OP_WRITE_FIXED`/`WRITEV`) with automatic `pwritev` fallback on non-Linux/restricted kernels.
    - **Phase 4 (OS Threads & Hardware Atomics):** Native `atomic.fetch_add` (`lock xadd`/`ldaddal`), `atomic.cas`, thread-local bump arenas, timer-driven tail-latency flusher, and a multi-writer WAL benchmark example.
+2. **HTTP Request/Response Compression (`std/compress/*`, `std/http/encoding`) & First-Party Extensions Library (`plates/ext/`):**
+   - **Phase 1 (Compression Codecs & HTTP Negotiation):** Z3-verified pure-Terrane `std/compress/{crc32,deflate,gzip}` and `std/compress/zstd`, opt-in `std/compress/brotli` (keeping its 122 KB static dictionary dead-code-stripped unless explicitly imported), plus `std/http/encoding` (`Accept-Encoding` q-value negotiation preferring `zstd > br > gzip > deflate`, `Content-Encoding` framing, `Vary: Accept-Encoding`, and strict Z3-proved decompression-bomb ceilings).
+   - **Phase 2 (`plates/ext/` Ergonomic 90% Layer):** First-party verified Plates built strictly on `std/` with zero compiler magic:
+     - `ext/resilience`: Full-jitter exponential backoff (`std/rand` + `std/time/clock`), `Retry-After` parsing, and Z3-verified circuit-breaker / rate-limiter state machines.
+     - `ext/http/{client,server}`: Opinionated HTTP client config (base URL, default headers/auth, automatic request/response compression, JSON helpers, default resilience policy) and HTTP server middleware (auto-negotiated response compression with size thresholds, bomb-capped request decompression, CORS, security headers, structured access logging).
+     - `ext/cli` & `ext/storage`: Opinionated subcommand/flag/TTY-error runner and high-level WAL/KV storage wrapper over `std/fs/log_arena`.
 
 ## Next
 

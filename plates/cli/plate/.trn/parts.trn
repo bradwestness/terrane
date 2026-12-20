@@ -109,6 +109,52 @@
           (do (call sb::str_buf_push_slice out src (shr_u sp 32) (band sp MASK32)))))
       (ret unit)))
 
+  (fn collect_part_uses
+    (params (ref src bytes) (ref ast buf) (val nc i64) (val first_item i64))
+    (eff alloc)
+    (req (and (ge nc 0) (le nc 10000000) (le (add 4 (mul nc 4)) (len ast))))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (let last_line (alloc 1))
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge (len last_line) 1)
+                  (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (if (call cur::slices_eq src (shr_u hsp 32) (band hsp MASK32) "use" 0 3)
+                  (then
+                    (store last_line 0 (band (shr_u (load ast cb) 28) 268435455))
+                    (do (call sb::str_buf_push_bytes out "\n  "))
+                    (do (call emit_sexpr_raw src ast nc cur 0 last_line out))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn inject_uses_into_part
+    (params (ref raw_part bytes) (val ns_end i64) (ref base_uses bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rn (len raw_part))
+      (let un (len base_uses))
+      (if (or (lt ns_end 0) (gt ns_end rn) (eq un 0) (gt rn MAX_LEX_BYTES) (gt un (sub MAX_LEX_BYTES rn)))
+        (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 4096))
+      (do (call sb::str_buf_push_slice out raw_part 0 ns_end))
+      (do (call sb::str_buf_push_bytes out base_uses))
+      (do (call sb::str_buf_push_slice out raw_part ns_end (sub rn ns_end)))
+      (ret (call sb::str_buf_finish out))))
+
   (fn has_use_item
     (params (ref src bytes) (ref ast buf) (val nc i64) (val first_item i64))
     (eff)
@@ -237,6 +283,7 @@
       (let enums_sb (call sb::str_buf_new 256))
       (let fns_sb (call sb::str_buf_new 4096))
       (let_mut expected_ns (alloc_bytes 0))
+      (let_mut base_uses (alloc_bytes 0))
       (let_mut pos 4)
       (let_mut pi 0)
       (while
@@ -287,15 +334,35 @@
                     (let mns0 (load ast0 (add 7 (mul mkw0 4))))
                     (if (and (ge mns0 0) (lt mns0 nc0))
                       (then
-                        (if (call has_use_item raw_part ast0 nc0 (load ast0 (add 7 (mul mns0 4))))
+                        (let first_it0 (load ast0 (add 7 (mul mns0 4))))
+                        (if (call has_use_item raw_part ast0 nc0 first_it0)
                           (then
+                            (if (eq pi 0)
+                              (then (set base_uses (call collect_part_uses raw_part ast0 nc0 first_it0))))
                             (let exp (call pl::expand_module_uses raw_part ast0))
                             (if (or (eq (len exp) 0) (gt (len exp) MAX_LEX_BYTES))
                               (then (ret (call err_part "invalid (use ...) in module part '" path "'"))))
                             (let etoks (call lex::tokenize exp))
                             (let east (call par::parse_tokens etoks))
                             (set eff_src exp)
-                            (set eff_ast east)))))))))))
+                            (set eff_ast east))
+                          (else
+                            (if (and (gt pi 0) (gt (len base_uses) 0))
+                              (then
+                                (let nsp0 (load ast0 (add 5 (mul mns0 4))))
+                                (let ns_end (add (shr_u nsp0 32) (band nsp0 MASK32)))
+                                (let aug (call inject_uses_into_part raw_part ns_end base_uses))
+                                (if (or (eq (len aug) 0) (gt (len aug) MAX_LEX_BYTES))
+                                  (then (ret (call err_part "failed to inherit (use ...) in module part '" path "'"))))
+                                (let atoks (call lex::tokenize aug))
+                                (let aast (call par::parse_tokens atoks))
+                                (let exp2 (call pl::expand_module_uses aug aast))
+                                (if (or (eq (len exp2) 0) (gt (len exp2) MAX_LEX_BYTES))
+                                  (then (ret (call err_part "invalid inherited (use ...) in module part '" path "'"))))
+                                (let etoks2 (call lex::tokenize exp2))
+                                (let east2 (call par::parse_tokens etoks2))
+                                (set eff_src exp2)
+                                (set eff_ast east2)))))))))))))
 
         (let ierr (call ingest_part_items path eff_src eff_ast consts_sb structs_sb enums_sb fns_sb))
         (if (gt (len ierr) 0) (then (ret ierr)))

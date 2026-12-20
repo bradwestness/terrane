@@ -574,7 +574,11 @@
           (elif (le (len sub_name) 256)
             (let plan (call discover_plate_bound root_count sub_name binds))
             (if (ne (load_u8 plan 0) 0)
-              (then (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))
+              (then
+                ; Hash-pinned transitive deps always fail closed; unpinned transitive deps of
+                ; unused sibling modules are deferred so Phase 3 fails closed iff actually called.
+                (if (gt (len sub_hash) 0)
+                  (then (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))))
               (else
                 (let np (call ingest_plate_plan plan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
                 (if (ge np 0)

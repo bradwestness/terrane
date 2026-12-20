@@ -20,8 +20,9 @@ items into one canonical `(module <ns> ...)` source before checking, proving, an
 
 Merges 1..=64 `(path, src)` Terrane module fragments encoded in `req_tlv`
 (`[u32_le count]([u32_le path_len][path][u32_le src_len][src])*`) into `[0][merged_module_src]` or
-`[1][error_msg]`. Expands per-part `(use ...)` aliases independently and verifies every fragment
-declares the same `(module <ns> ...)` namespace.
+`[1][error_msg]`. Expands per-part `(use ...)` aliases (with later fragments that omit `(use ...)`
+inheriting the first fragment's `(use ...)` aliases) and verifies every fragment declares the same
+`(module <ns> ...)` namespace.
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
