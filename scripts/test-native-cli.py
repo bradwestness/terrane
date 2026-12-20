@@ -2813,9 +2813,12 @@ class NativeCliSuite:
         t_tcp.start()
 
         try:
-            with tempfile.TemporaryDirectory(prefix="terrane_net_cli_") as td:
+            with tempfile.TemporaryDirectory(prefix="trn_net_") as td:
                 ws = Path(td)
-                proj = ws / "net_probe"
+                for sub in ("core", "alloc", "net"):
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+                shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+                proj = ws / "plates" / "net_probe"
                 (proj / ".trn").mkdir(parents=True)
                 (proj / "_plate.trn.v.md").write_text(
                     "# net_probe\n\n## Permissions\n- Only: `alloc, io, fs, net`\n\n## Limits\n- Overflow: checked\n",
@@ -2823,7 +2826,7 @@ class NativeCliSuite:
                 )
                 (proj / "main.trn.v.md").write_text(
                     "# net_probe/main\n\n## Permissions\n- Only: `alloc, io, fs, net`\n\n"
-                    "## Dependencies\n- `std` (allow: `alloc, io, fs, net`)\n\n"
+                    "## Dependencies\n- `std/net` (allow: `alloc, fs, net`)\n\n"
                     "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
                     encoding="utf-8",
                 )
@@ -2847,8 +2850,8 @@ class NativeCliSuite:
                 )
                 bin_path = ws / exe("net_probe_bin")
                 run_cmd(
-                    [self.terrane, "build", str(proj), "--native", "--no-cache", "-o", str(bin_path)],
-                    cwd=self.repo_root,
+                    [self.terrane, "build", "net_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                    cwd=ws,
                 )
                 res = run_cmd([str(bin_path)], cwd=ws)
                 assert res.stdout == b"ECHO:hello-tcp", f"unexpected echo reply: {res.stdout!r}"
@@ -2861,8 +2864,8 @@ class NativeCliSuite:
                     ("windows-x86_64", "p_win64.exe"),
                 ]:
                     run_cmd(
-                        [self.terrane, "build", str(proj), "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
-                        cwd=self.repo_root,
+                        [self.terrane, "build", "net_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                        cwd=ws,
                     )
         finally:
             dns_sock.close()
