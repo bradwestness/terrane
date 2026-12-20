@@ -182,4 +182,12 @@
     (eff io)
     (ret bool)
     (body
-      (ret (host io.is_tty 2)))))
+      (ret (host io.is_tty 2))))
+
+  ; Reads process environment variable `name`, returning `""` if unset, empty, or invalid.
+  (fn env_get
+    (params (ref name bytes))
+    (eff io)
+    (ret bytes)
+    (body
+      (ret (host io.env_get name)))))

@@ -19,6 +19,35 @@
     (body
       (ret (or (eq b 32) (or (eq b 9) (or (eq b 13) (eq b 10)))))))
 
+  (fn eq_dumb
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (len s) 4) (then (ret false)))
+      (ret (and (eq (load_u8 s 0) 100)
+                (and (eq (load_u8 s 1) 117)
+                     (and (eq (load_u8 s 2) 109)
+                          (eq (load_u8 s 3) 98)))))))
+
+  ; Returns `true` iff ANSI SGR color should be emitted on stream `fd` (`NO_COLOR` > `CLICOLOR_FORCE` > `TERM=dumb` > `is_tty`).
+  (fn use_color
+    (params (val fd i64))
+    (eff io)
+    (ret bool)
+    (body
+      (let nc (call con::env_get "NO_COLOR"))
+      (if (gt (len nc) 0) (then (ret false)))
+      (let cf (call con::env_get "CLICOLOR_FORCE"))
+      (let cfn (len cf))
+      (if (gt cfn 0)
+        (then
+          (if (not (and (eq cfn 1) (eq (load_u8 cf 0) 48)))
+            (then (ret true)))))
+      (let tm (call con::env_get "TERM"))
+      (if (call eq_dumb tm) (then (ret false)))
+      (ret (call con::is_tty fd))))
+
   ; Builds `\x1b[<sgr>m` for `1 <= sgr <= 97`.
   (fn sgr_prefix
     (params (val sgr i64))
@@ -40,7 +69,7 @@
     (eff alloc io)
     (ret unit)
     (body
-      (if (and (call con::is_stdout_tty) (and (ge sgr 1) (le sgr 97)))
+      (if (and (call use_color 1) (and (ge sgr 1) (le sgr 97)))
         (then
           (let pfx (call sgr_prefix sgr))
           (do (call con::print pfx))
@@ -64,7 +93,7 @@
     (eff alloc io)
     (ret unit)
     (body
-      (if (and (call con::is_stderr_tty) (and (ge sgr 1) (le sgr 97)))
+      (if (and (call use_color 2) (and (ge sgr 1) (le sgr 97)))
         (then
           (let pfx (call sgr_prefix sgr))
           (do (call con::eprint pfx))

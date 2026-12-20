@@ -2,8 +2,8 @@
 
 UTF-8 console I/O primitives (`print`, `println`, `eprint`, `eprintln`, `print_i64`, `println_i64`,
 `print_kv`, `read_line`, `read_all`, `prompt`, `prompt_default`, `is_tty`, `is_stdin_tty`,
-`is_stdout_tty`, `is_stderr_tty`) built on zero-alloc `std/core/fmt` and virtualized
-`io.write_bytes` / `io.write_err` / `io.read_line` / `io.read_stdin` / `io.is_tty`.
+`is_stdout_tty`, `is_stderr_tty`, `env_get`) built on zero-alloc `std/core/fmt` and virtualized
+`io.write_bytes` / `io.write_err` / `io.read_line` / `io.read_stdin` / `io.is_tty` / `io.env_get`.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -103,3 +103,8 @@ Returns `true` iff `stdout` (`fd = 1`) is attached to an interactive terminal.
 ### `is_stderr_tty() -> bool`
 
 Returns `true` iff `stderr` (`fd = 2`) is attached to an interactive terminal.
+
+### `env_get(name: bytes) -> bytes`
+
+Reads process environment variable `name` (up to 255 bytes, no `=` or NUL) and returns its UTF-8
+value bytes, or empty bytes (`""`) if unset, empty, invalid, or running in a sandboxed Wasm host.
