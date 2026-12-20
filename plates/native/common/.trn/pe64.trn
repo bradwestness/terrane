@@ -5,7 +5,7 @@
   (const FILE_ALIGN i64 512)
   (const SECT_ALIGN i64 4096)
   (const TEXT_RVA i64 4096)
-  (const MAX_BODY i64 3407872)
+  (const MAX_BODY i64 6553600)
   (const IAT_OFFSET_IN_IDATA i64 336)
   (const ILT_OFFSET_IN_IDATA i64 64)
   (const STR_OFFSET_IN_IDATA i64 608)
@@ -180,7 +180,7 @@
   (fn pack_pe64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 3145728) (le (len rodata) 262144)))
+    (req (and (le (len code) 6291456) (le (len rodata) 262144)))
     (ret bytes)
     (body
       (let clen (len code))

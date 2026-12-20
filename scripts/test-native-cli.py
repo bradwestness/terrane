@@ -970,6 +970,21 @@ class NativeCliSuite:
             assert rmul.returncode != 0 and b"E0103 (invalid operator) in bad_op_fn" in rmul.stderr, f"unexpected multi stderr: {rmul.stderr!r}"
             assert b"line=1" not in rmul.stderr.split(b"line=")[1][:2] or int(rmul.stderr.split(b"line=")[1].split(b"]")[0]) >= 10, f"expected preserved line >= 10: {rmul.stderr!r}"
 
+            # 6. Short-circuit mut/mv call reports distinct E0204 message with `in <fn>` in both verify and prove.
+            (ws / "plates/sc/.trn").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/sc/_plate.trn.v.md").write_text("# sc\n\n## Permissions\n- Only: `alloc`\n", encoding="utf-8")
+            (ws / "plates/sc/short.trn.v.md").write_text("# sc/short\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `sc_bad(flag: bool) -> bool`\n", encoding="utf-8")
+            (ws / "plates/sc/.trn/short.trn").write_text(
+                "(module sc/short\n"
+                "  (fn bump (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret bool) (body (store b 0 1) (ret true)))\n"
+                "  (fn sc_bad (params (val flag bool)) (eff alloc) (ret bool) (body (let b (alloc 1)) (ret (or flag (call bump b))))))\n",
+                encoding="utf-8",
+            )
+            rsc_v = run_cmd([self.terrane, "verify", "plates/sc/short.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsc_v.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_v.stderr, f"unexpected sc verify stderr: {rsc_v.stderr!r}"
+            rsc_p = run_cmd([self.terrane, "prove", "plates/sc/.trn/short.trn", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsc_p.returncode != 0 and b"E0204 (mut/mv call inside short-circuit and/or) in sc_bad" in rsc_p.stderr, f"unexpected sc prove stderr: {rsc_p.stderr!r}"
+
     def test_wasm_float_wasi_fs_and_components(self) -> None:
         def uleb(n: int) -> bytes:
             out = bytearray()
@@ -1364,8 +1379,8 @@ class NativeCliSuite:
             poly_aot_wasm = out_dir / "poly_aot.wasm"
             poly_aot_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + t_sec + fn_sec + tbl_sec + mem_sec + glob_sec + exp_sec + elem_sec + code_sec)
 
-            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "100000", "--json"], cwd=out_dir).stdout)
-            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 5000050000, f"unexpected AOT spin: {a_spin}"
+            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "1000000", "--json"], cwd=out_dir).stdout)
+            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 500000500000, f"unexpected AOT spin: {a_spin}"
             a_ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
             a_ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
             assert a_ci0["return"] == 42 and a_ci1["return"] == 42
@@ -1376,6 +1391,25 @@ class NativeCliSuite:
             assert a_mm["return"] == 3042 and a_mm["memory_pages"] == 3
             a_fl = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "float_hypot", "--json"], cwd=out_dir).stdout)
             assert a_fl["return"] == 8, f"unexpected AOT float_hypot: {a_fl}"
+
+            # 2b. Scaled AOT capacity (>512 functions) + leaf direct-call & local.tee lowering.
+            n_many = 600
+            m_tsec = sec(1, vec([b"\x60\x01\x7e\x01\x7e"]))
+            m_fsec = sec(3, vec([uleb(0)] * n_many))
+            m_esec = sec(7, vec([wname("entry") + b"\x00" + uleb(n_many - 1)]))
+            # f_0..f_598: (x) -> x + i; f_599 (entry): tee local 1 = x+1, return f_10(local1) + f_598(x)
+            m_bodies = [fn_body(b"\x00", b"\x20\x00\x42" + sleb(i) + b"\x7c") for i in range(n_many - 1)]
+            m_entry = fn_body(
+                b"\x01\x01\x7e",
+                b"\x20\x00\x42\x01\x7c\x22\x01\x10" + uleb(10)
+                + b"\x20\x00\x10" + uleb(598) + b"\x7c\x20\x01\x7c",
+            )
+            m_bodies.append(m_entry)
+            many_wasm = out_dir / "many_fns.wasm"
+            many_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + m_tsec + m_fsec + m_esec + sec(10, vec(m_bodies)))
+            a_many = json.loads(run_cmd([self.terrane, "run", str(many_wasm), "--aot", "--fn", "entry", "--args", "40", "--json"], cwd=out_dir).stdout)
+            # local1 = 41; f_10(41) = 51; f_598(40) = 638; 51 + 638 + 41 = 730
+            assert a_many["ok"] is True and a_many["aot"] is True and a_many["return"] == 730, f"unexpected many-fn AOT result: {a_many}"
 
             # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
             # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences

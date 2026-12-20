@@ -99,7 +99,7 @@
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then
           (let eb (call sb::str_buf_new 128))
-          (do (call format_ir_checker_diag chk "prove failed: " eb))
+          (do (call format_ir_checker_diag_ctx src ast chk "prove failed: " eb))
           (do (call sb::str_buf_push_bytes eb "\n"))
           (do (host io.write_err (call sb::str_buf_finish eb)))
           (ret 1)))

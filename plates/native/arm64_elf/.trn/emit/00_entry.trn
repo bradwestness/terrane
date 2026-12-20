@@ -7,7 +7,7 @@
   (fn emit_native_elf64_arm64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 3145728))
+    (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body

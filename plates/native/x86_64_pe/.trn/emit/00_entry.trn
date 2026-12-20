@@ -7,7 +7,7 @@
   (fn patch_pe_iat_relocs
     (params (mut ctx cs::EmitState) (val idata_delta i64))
     (eff)
-    (req (and (ge idata_delta 0) (le idata_delta 3670016)))
+    (req (and (ge idata_delta 0) (le idata_delta 6815744)))
     (ret unit)
     (body
       (let st (get ctx st))
@@ -32,7 +32,7 @@
   (fn emit_native_pe64_x86_64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 3145728))
+    (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -74,7 +74,7 @@
       ; Patch RIP-relative IAT calls targeting .idata + IAT_OFFSET_IN_IDATA
       (let code_aligned (mul (div (add clen 15) 16) 16))
       (let text_vsize (add code_aligned rlen))
-      (if (gt text_vsize 3407872) (then (ret (call cs::emit_err_bytes 3))))
+      (if (gt text_vsize 6553600) (then (ret (call cs::emit_err_bytes 3))))
       (let idata_delta (mul (div (add text_vsize 4095) 4096) 4096))
       (do (call patch_pe_iat_relocs ctx idata_delta))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))

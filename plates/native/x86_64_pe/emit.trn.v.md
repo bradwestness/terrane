@@ -25,7 +25,7 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone Wind
 PE32+ executable importing `kernel32.dll` and `ws2_32.dll` via IAT. Returns `[0][pe64_bytes]`
 on success or `[1][utf8_error]` on parse/compile failure.
 
-- Given `len(source) <= 3145728`
+- Given `len(source) <= 4194303`
 - Returns `len(result) >= 1`
 
 | source | returns |
