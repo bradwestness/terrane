@@ -57,16 +57,13 @@
       (ret (or (call u::has_substring p "/tests/")
                (and (ge (len p) 6) (call cur::slices_eq p 0 6 "tests/" 0 6))))))
 
-  (fn spec_has_native_bool_tests
+  (fn spec_has_tests_section
     (params (ref sbuf buf))
     (eff)
     (ret bool)
     (body
       (let slen (len sbuf))
       (if (lt slen 16) (then (ret false)))
-      (let cap_flags (load sbuf 4))
-      (if (or (eq (band cap_flags 1) 0) (ne (band (shr_u cap_flags 1) 65532) 0))
-        (then (ret false)))
       (let rc (load sbuf 8))
       (let_mut ri 0)
       (while
@@ -78,6 +75,15 @@
         (if (eq (load sbuf rb) 33) (then (ret true)))
         (set ri (add ri 1)))
       (ret false)))
+
+  (fn spec_caps_allow_native_tests
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (if (lt (len sbuf) 16) (then (ret false)))
+      (let cap_flags (load sbuf 4))
+      (ret (and (ne (band cap_flags 1) 0) (eq (band (shr_u cap_flags 1) 65532) 0)))))
 
   (fn find_last_rparen
     (params (ref src bytes))
@@ -93,14 +99,14 @@
         (set i (sub i 1)))
       (ret -1)))
 
-  ; Compiles & natively executes all zero-arg `-> bool` `## Tests` exports for a pure/`alloc`/`io` test suite.
-  ; Returns `> 0` (test count passed), `0` (no zero-arg bool tests), or `-1` (test failure).
+  ; Compiles & natively executes all zero-arg `-> bool`/`-> unit` `## Tests` exports for pure/`alloc`/`io` suites.
+  ; Returns `> 0` (passed), `0` (none), `-1` (failure), or `-100 - count` (skipped due to host capabilities).
   (fn run_native_bool_tests
     (params (ref spec_path bytes) (ref raw_spec bytes) (ref parsed buf))
     (eff alloc io fs)
     (ret i64)
     (body
-      (if (not (call spec_has_native_bool_tests parsed)) (then (ret 0)))
+      (if (not (call spec_has_tests_section parsed)) (then (ret 0)))
       (let slen (len parsed))
       (let rc (load parsed 8))
       (let body_sb (call sb::str_buf_new 512))
@@ -137,6 +143,7 @@
                     (set tcnt (add tcnt 1))))))))
         (set ri (add ri 1)))
       (if (eq tcnt 0) (then (ret 0)))
+      (if (not (call spec_caps_allow_native_tests parsed)) (then (ret (sub -100 tcnt))))
       (let mod_path (call u::resolve_companion_trn spec_path))
       (if (gt (len mod_path) 2048) (then (ret -1)))
       (let mod_res (call cli/plate/parts::read_module_at_path mod_path))

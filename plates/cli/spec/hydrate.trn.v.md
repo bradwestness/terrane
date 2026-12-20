@@ -17,8 +17,9 @@ composing `compiler/{spec_parser,spec_values,spec_verify,orchestrator,plate_link
 
 ### `parse_spec_full(md_in: bytes) -> bytes`
 
-Parses and hydrates a `.trn.v.md` specification document into a single self-contained `Spec`
-binary TLV (`[0x00][spec_tlv...]`) or structured error (`[0x01][u32_le line][utf8_msg...]`).
+Parses and hydrates a `.trn.v.md` specification document (stripping an optional UTF-8 BOM and
+normalizing `\r\n` / `\r` line endings to `\n`) into a single self-contained `Spec` binary TLV
+(`[0x00][spec_tlv...]`) or structured error (`[0x01][u32_le line][utf8_msg...]`).
 
 - Given `len(md_in) <= 16777216`
 - Returns `len(result) >= 1`

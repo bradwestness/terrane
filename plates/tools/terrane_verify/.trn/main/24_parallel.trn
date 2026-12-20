@@ -88,7 +88,7 @@
       (if (and ok (not exp_fail))
         (then
           (set ran (call run_native_bool_tests p raw parsed))
-          (if (lt ran 0) (then (set ok false) (set ran 0)))))
+          (if (eq ran -1) (then (set ok false) (set ran 0)))))
       (let sc_n (select exp_fail (select ok 1 0) (select (gt ran 0) ran (load metrics 4))))
       (let w (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_u8 w (select ok 1 0)))
@@ -417,12 +417,21 @@
             (do (call sb::str_buf_push_i64 jsuites pr_n))
             (do (call sb::str_buf_push_bytes jsuites ",\"obligations_total\":"))
             (do (call sb::str_buf_push_i64 jsuites tot_n))
+            (if (le ran -100)
+              (then
+                (do (call sb::str_buf_push_bytes jsuites ",\"native_tests_skipped\":"))
+                (do (call sb::str_buf_push_i64 jsuites (sub -100 ran)))))
             (do (call sb::str_buf_push_u8 jsuites 125)))
           (else
             (if ok
-              (then (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 pr_n) (host io.write_bytes "/") (host io.write_i64 tot_n) (host io.write_bytes ")\n")))
+              (then
+                (if (le ran -100)
+                  (then
+                    (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=0 [skipped ") (host io.write_i64 (sub -100 ran)) (host io.write_bytes ": host caps], proofs=") (host io.write_i64 pr_n) (host io.write_bytes "/") (host io.write_i64 tot_n) (host io.write_bytes ")\n")))
+                  (else
+                    (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 pr_n) (host io.write_bytes "/") (host io.write_i64 tot_n) (host io.write_bytes ")\n")))))
               (else
-                (do (host io.write_bytes "  [FAIL] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 pr_n) (host io.write_bytes "/") (host io.write_i64 tot_n) (host io.write_bytes ")\n"))
+                (do (host io.write_bytes "  [FAIL] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 (select (lt ran 0) 0 ran)) (host io.write_bytes ", proofs=") (host io.write_i64 pr_n) (host io.write_bytes "/") (host io.write_i64 tot_n) (host io.write_bytes ")\n"))
                 (if (and exp_fail v_ok)
                   (then (do (host io.write_bytes "    [test] expected failure at stage '") (host io.write_bytes exp_stg) (host io.write_bytes "', but verification passed\n"))))))))
         (set ri (add ri 1)))

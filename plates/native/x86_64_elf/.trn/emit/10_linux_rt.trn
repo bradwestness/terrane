@@ -26,7 +26,7 @@
       (do (call x64::x64_emit4 ctx 76 137 104 8))
       (do (call x64::x64_emit4 ctx 73 137 199 76))
       (do (call x64::x64_emit3 ctx 141 176 0))
-      (do (call x64::x64_emit3 ctx 0 1 0))))
+      (do (call x64::x64_emit3 ctx 0 64 0))))
 
   (fn x64_emit_rt_io_write_bytes
     (params (mut ctx cs::EmitState))
