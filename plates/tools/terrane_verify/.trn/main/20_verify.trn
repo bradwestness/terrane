@@ -111,20 +111,20 @@
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
-    (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true out))))
+    (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true 1 out))))
 
   (fn verify_one_spec_metrics_cached
-    (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (mut out buf))
+    (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (val smt_jobs i64) (mut out buf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
     (body
       (let dw (call sb::str_buf_new 8))
       (let de (call sb::str_buf_new 8))
-      (ret (call verify_one_spec_with_wit spec_path mode_override "" use_cache out dw de))))
+      (ret (call verify_one_spec_with_wit spec_path mode_override "" use_cache smt_jobs out dw de))))
 
   (fn verify_one_spec_with_wit
-    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
@@ -151,13 +151,13 @@
                 (then (do (call sb::str_buf_push_slice err_sb hyd 5 (sub (len hyd) 5))))
                 (else (do (call sb::str_buf_push_bytes err_sb "spec hydrate parse error"))))
               (ret false)))))
-      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache out wit_sb err_sb))
+      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache smt_jobs out wit_sb err_sb))
       (if (call spec_has_record_kind parsed 32)
         (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
       (ret raw_ok)))
 
   (fn verify_one_spec_core
-    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (and (ge (len parsed) 16) (ge (len out) 5)))
     (ret bool)
@@ -224,7 +224,7 @@
       (if (or (lt (len chk) 2) (gt (load chk 0) 0)) (then (ret false)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast eff_mode))
       (if (gt (len smt) 134217728) (then (ret false)))
-      (if (not (call verify_smt_bundle_native smt use_cache out wit_sb)) (then (ret false)))
+      (if (not (call verify_smt_bundle_native smt use_cache smt_jobs out wit_sb)) (then (ret false)))
       (let opt_src (call compiler/ir_opt::optimize_ir src ast0))
       (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
       (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
@@ -254,16 +254,18 @@
     (ret bytes)
     (body
       (let n (len p))
-      (if (and (gt n 0) (eq (load_u8 p 0) 47))
+      (let is_win_abs (and (ge n 3) (eq (load_u8 p 1) 58) (or (eq (load_u8 p 2) 92) (eq (load_u8 p 2) 47))))
+      (if (or (and (gt n 0) (eq (load_u8 p 0) 47)) is_win_abs)
         (then
           (let_mut sl -1)
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
-            (if (eq (load_u8 p i) 47) (then (set sl i)))
+            (let ch (load_u8 p i))
+            (if (or (eq ch 47) (eq ch 92)) (then (set sl i)))
             (set i (add i 1)))
           (if (and (ge sl 0) (lt (add sl 1) n))
             (then (ret (subslice_bytes p (add sl 1) (sub n (add sl 1))))))))
-      (if (and (ge n 2) (eq (load_u8 p 0) 46) (eq (load_u8 p 1) 47))
+      (if (and (ge n 2) (eq (load_u8 p 0) 46) (or (eq (load_u8 p 1) 47) (eq (load_u8 p 1) 92)))
         (then (ret (subslice_bytes p 2 (sub n 2)))))
       (ret p)))
 
@@ -358,7 +360,7 @@
         (then
           (let wit_sb (call sb::str_buf_new 64))
           (let err_sb (call sb::str_buf_new 64))
-          (let ok (call verify_one_spec_with_wit p mode_override att_path use_cache out wit_sb err_sb))
+          (let ok (call verify_one_spec_with_wit p mode_override att_path use_cache jobs out wit_sb err_sb))
           (let err_msg (call sb::str_buf_finish err_sb))
           (if json_out
             (then

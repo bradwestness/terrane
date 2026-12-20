@@ -11,7 +11,7 @@
   (use tools/overlay/spec as ov)
 
   (fn run_prove
-    (params (ref path bytes) (val mode i64) (val json_out bool) (val use_cache bool))
+    (params (ref path bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -26,16 +26,14 @@
         (then (do (host io.write_err "prove failed: static check error\n")) (ret 1)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast mode))
       (let n (len smt))
-      (let bmeta (alloc 64))
-      (let batch_sb (call sb::str_buf_new 4096))
-      (let_mut bcnt 0)
+      (let umeta (alloc 4096))
+      (let_mut ucnt 0)
       (let_mut qstart (call u::find_next_query smt 0))
       (let_mut total 0)
       (let_mut proved 0)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g 2048) (ge bcnt 0) (le bcnt SMT_BATCH_MAX_COUNT)
-                  (ge (get batch_sb count) 0) (le (get batch_sb count) (len (get batch_sb data)))))
+        (inv (and (ge g 0) (le g 2048) (ge ucnt 0) (le ucnt 2048)))
         (decreases (sub 2048 g))
         (and (ge qstart 0) (lt qstart n) (lt g 2048))
         (let nxt (call u::find_next_query smt (add qstart 8)))
@@ -47,20 +45,15 @@
         (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
           (then (set proved (add proved 1)))
           (else
-            (if (and (gt bcnt 0) (or (ge bcnt SMT_BATCH_MAX_COUNT) (gt (add (get batch_sb count) (add qlen 9)) SMT_BATCH_MAX_BYTES)))
+            (if (lt ucnt 2048)
               (then
-                (set proved (add proved (call flush_prove_batch smt bmeta bcnt (call sb::str_buf_as_bytes batch_sb) use_cache)))
-                (set_field batch_sb count 0)
-                (set bcnt 0)))
-            (if (gt bcnt 0) (then (do (call sb::str_buf_push_bytes batch_sb "\n(reset)\n"))))
-            (do (call sb::str_buf_push_bytes batch_sb query))
-            (store bmeta (mul bcnt 2) qstart)
-            (store bmeta (add (mul bcnt 2) 1) qlen)
-            (set bcnt (add bcnt 1))))
+                (store umeta (mul ucnt 2) qstart)
+                (store umeta (add (mul ucnt 2) 1) qlen)
+                (set ucnt (add ucnt 1))))))
         (set qstart nxt)
         (set g (add g 1)))
-      (if (gt bcnt 0)
-        (then (set proved (add proved (call flush_prove_batch smt bmeta bcnt (call sb::str_buf_as_bytes batch_sb) use_cache)))))
+      (if (gt ucnt 0)
+        (then (set proved (add proved (call run_prove_batches_exec smt umeta ucnt jobs use_cache)))))
       (let ok (eq proved total))
       (if json_out
         (then
@@ -106,16 +99,31 @@
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (eq cmd 12)
         (then
+          (let pstat (select (ge (len ast) 2) (load ast 0) 1))
           (let nnodes (select (ge (len ast) 2) (load ast 1) 0))
+          (let pok (eq pstat 0))
           (if json_out
             (then
               (let jb (call sb::str_buf_new 64))
-              (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"nodes\":"))
-              (do (call sb::str_buf_push_i64 jb nnodes))
+              (do (call sb::str_buf_push_bytes jb "{\"ok\":"))
+              (do (call sb::str_buf_push_bytes jb (select pok "true" "false")))
+              (if pok
+                (then
+                  (do (call sb::str_buf_push_bytes jb ",\"nodes\":"))
+                  (do (call sb::str_buf_push_i64 jb nnodes)))
+                (else
+                  (do (call sb::str_buf_push_bytes jb ",\"status\":"))
+                  (do (call sb::str_buf_push_i64 jb pstat))))
               (do (call sb::str_buf_push_bytes jb "}\n"))
-              (do (host io.write_bytes (call sb::str_buf_finish jb))))
-            (else (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))))
-          (ret 0)))
+              (do (host io.write_bytes (call sb::str_buf_finish jb)))
+              (ret (select pok 0 1))))
+          (if pok
+            (then
+              (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))
+              (ret 0))
+            (else
+              (do (host io.write_err "parse failed: syntax error (status=") (host io.write_i64 pstat) (host io.write_bytes ")\n"))
+              (ret 1)))))
       (let chk (call compiler/ir_checker::check_module src ast))
       (let errs (select (ge (len chk) 2) (load chk 0) 1))
       (let fns (select (ge (len chk) 2) (load chk 1) 0))
@@ -280,7 +288,7 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_prove file mode is_json use_cache))))
+          (ret (call run_prove file mode is_json use_cache jobs))))
       (if (eq cmd 3) (then (ret (call run_graph_native file is_json))))
       (if (eq cmd 7)
         (then

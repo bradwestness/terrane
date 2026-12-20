@@ -223,7 +223,10 @@
         (then (do (host io.write_err "error: invalid plate name\n")) (ret (alloc_bytes 0))))
       (let_mut plan (call cli/plate/resolver::resolve_plate_at "plates" plate_name))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
-        (then (set plan (call cli/plate/resolver::resolve_plate_at "" plate_name))))
+        (then
+          (let plan2 (call cli/plate/resolver::resolve_plate_at "" plate_name))
+          (if (and (gt (len plan2) 0) (eq (load_u8 plan2 0) 0))
+            (then (set plan plan2)))))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
         (then
           (do (host io.write_err "build failed: "))
@@ -260,7 +263,19 @@
         (then (do (host io.write_err "build failed: link request exceeds 4 MiB\n")) (ret (alloc_bytes 0))))
       (let link_res (call cli/plate/linker::link_module link_req))
       (if (or (lt (len link_res) 5) (ne (load_u8 link_res 0) 0))
-        (then (do (host io.write_err "build failed: dependency linking failed\n")) (ret (alloc_bytes 0))))
+        (then
+          (do (host io.write_err "build failed: "))
+          (let_mut printed false)
+          (if (ge (len link_res) 9)
+            (then
+              (let ml (call tlv::read_u32_le link_res 5))
+              (if (and (gt ml 0) (le ml (sub (len link_res) 9)))
+                (then
+                  (do (host io.write_err (subslice_bytes link_res 9 ml)))
+                  (set printed true)))))
+          (if (not printed) (then (do (host io.write_err "dependency linking failed"))))
+          (do (host io.write_err "\n"))
+          (ret (alloc_bytes 0))))
       (let linked_len (call tlv::read_u32_le link_res 1))
       (if (or (le linked_len 0) (gt (add 5 linked_len) (len link_res)))
         (then (do (host io.write_err "build failed: empty linked module\n")) (ret (alloc_bytes 0))))

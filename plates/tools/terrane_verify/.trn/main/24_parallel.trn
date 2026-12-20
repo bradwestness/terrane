@@ -82,7 +82,7 @@
       (let exp_stg (call spec_expected_fail_stage raw parsed))
       (let exp_fail (gt (len exp_stg) 0))
       (let sname (call spec_title_bytes raw parsed))
-      (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache metrics))
+      (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache 1 metrics))
       (let_mut ok (select exp_fail (not v_ok) v_ok))
       (let_mut ran 0)
       (if (and ok (not exp_fail))
@@ -107,6 +107,7 @@
   ; Internal parallel workers:
   ;   `__worker_verify\0<spec>\0<mode>\0<cache01>\0<res_path>`
   ;   `__worker_test\0<spec>\0<cache01>\0<res_path>`
+  ;   `__worker_smt_batch\0<in_path>\0<out_path>`
   (fn try_internal_worker
     (params (ref argv bytes))
     (eff alloc io fs smt)
@@ -117,12 +118,22 @@
       (if (le z1 0) (then (ret -1)))
       (let is_v (call cur::slices_eq argv 0 z1 "__worker_verify" 0 15))
       (let is_t (call cur::slices_eq argv 0 z1 "__worker_test" 0 13))
-      (if (and (not is_v) (not is_t)) (then (ret -1)))
+      (let is_b (call cur::slices_eq argv 0 z1 "__worker_smt_batch" 0 18))
+      (if (and (not is_v) (not is_t) (not is_b)) (then (ret -1)))
       (let s1 (add z1 1))
       (let z2 (call cur::index_of_byte argv s1 n 0))
       (if (le z2 s1) (then (ret 1)))
       (let sp (subslice_bytes argv s1 (sub z2 s1)))
       (let s2 (add z2 1))
+      (if is_b
+        (then
+          (if (ge s2 n) (then (ret 1)))
+          (let out_p (subslice_bytes argv s2 (sub n s2)))
+          (if (not (host fs.exists sp)) (then (ret 1)))
+          (let scr (host fs.read_bytes sp))
+          (let ans (host smt.z3 scr))
+          (let _wr (host fs.write_bytes out_p ans))
+          (ret 0)))
       (let z3 (call cur::index_of_byte argv s2 n 0))
       (if (le z3 s2) (then (ret 1)))
       (if is_t
@@ -143,7 +154,7 @@
       (if (ge s4 n) (then (ret 1)))
       (let rp (subslice_bytes argv s4 (sub n s4)))
       (let out (alloc 5))
-      (let ok_v (call verify_one_spec_metrics_cached sp mode use_c out))
+      (let ok_v (call verify_one_spec_metrics_cached sp mode use_c 4 out))
       (do (call write_verify_worker_res rp ok_v out))
       (ret (select ok_v 0 1))))
 
@@ -226,7 +237,7 @@
             (if (gt pid 0)
               (then (store pids slot pid))
               (else
-                (let ok_fb (call verify_one_spec_metrics_cached sp mode_override use_cache out))
+                (let ok_fb (call verify_one_spec_metrics_cached sp mode_override use_cache 1 out))
                 (do (call write_verify_worker_res rp ok_fb out))))
             (set si (add si 1)))
           (let_mut wi 0)
@@ -258,7 +269,7 @@
                     (store out 4 (call cur::read_i64_le rb 32)))
                   (else (store out 1 0) (store out 2 0) (store out 3 0) (store out 4 0))))
               (else (store out 1 0) (store out 2 0) (store out 3 0) (store out 4 0))))
-          (else (set ok (call verify_one_spec_metrics_cached full mode_override use_cache out))))
+          (else (set ok (call verify_one_spec_metrics_cached full mode_override use_cache jobs out))))
         (set sum_proved (add sum_proved (load out 1)))
         (set sum_total (add sum_total (load out 2)))
         (set sum_ex (add sum_ex (load out 4)))

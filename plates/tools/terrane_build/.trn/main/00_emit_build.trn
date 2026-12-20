@@ -175,7 +175,15 @@
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then (do (host io.write_err err_prefix)) (ret 1)))
+        (then
+          (do (host io.write_err err_prefix))
+          (if (and (ge (len chk) 9) (gt (load chk 2) 0))
+            (then
+              (let dcode (load chk 6))
+              (let dmeta (load chk 7))
+              (let dline (band (shr_u dmeta 28) 268435455))
+              (do (host io.write_err "  diag: code=") (host io.write_i64 dcode) (host io.write_bytes " line=") (host io.write_i64 dline) (host io.write_bytes "\n"))))
+          (ret 1)))
       (let_mut payload (alloc_bytes 0))
       (if is_native
         (then (set payload (call emit_native_bytes src)))
