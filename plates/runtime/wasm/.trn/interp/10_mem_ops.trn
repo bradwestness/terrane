@@ -1,6 +1,7 @@
 ; WebAssembly 1.0 linear memory load/store, memory.size/grow, and 0xfc bulk memory instructions.
 (module runtime/wasm/interp
   (use runtime/wasm/ops as wo)
+  (use runtime/wasm/float as wf)
   (use runtime/wasm/memory as wm)
   (use runtime/wasm/decode as wd)
 
@@ -15,6 +16,8 @@
       (switch op
         (case 40 (set v (call wm::mem_load_u32 mem ea (get vm tmp))))
         (case 41 (set v (call wm::mem_load_i64 mem ea (get vm tmp))))
+        (case 42 (set v (call wm::mem_load_u32 mem ea (get vm tmp))))
+        (case 43 (set v (call wm::mem_load_i64 mem ea (get vm tmp))))
         (case 44 (set v (call wo::i32_extend8_s (call wm::mem_load_u8 mem ea (get vm tmp)))))
         (case 45 (set v (call wm::mem_load_u8 mem ea (get vm tmp))))
         (case 46 (set v (call wo::i32_extend16_s (call wm::mem_load_u16 mem ea (get vm tmp)))))
@@ -41,6 +44,8 @@
       (switch op
         (case 54 (set ok (call wm::mem_store_u32 mem ea sval)))
         (case 55 (set ok (call wm::mem_store_i64 mem ea sval)))
+        (case 56 (set ok (call wm::mem_store_u32 mem ea sval)))
+        (case 57 (set ok (call wm::mem_store_i64 mem ea sval)))
         (case 58 (set ok (call wm::mem_store_u8 mem ea sval)))
         (case 59 (set ok (call wm::mem_store_u16 mem ea sval)))
         (case 60 (set ok (call wm::mem_store_u8 mem ea sval)))
@@ -63,6 +68,12 @@
       (let sub_op (load (get vm tmp) 0))
       (let p1 (load (get vm tmp) 1))
       (if (or (lt p1 pc_in) (gt p1 body_end)) (then (set_field vm trap 13) (ret -1)))
+      (if (and (ge sub_op 0) (le sub_op 7))
+        (then
+          (let a (call vm_pop vm))
+          (if (ne (get vm trap) 0) (then (ret -1)))
+          (if (not (call vm_push vm (call wf::eval_trunc_sat sub_op a))) (then (ret -1)))
+          (ret p1)))
       (if (eq sub_op 10)
         (then
           (if (gt 2 (sub body_end p1)) (then (set_field vm trap 13) (ret -1)))

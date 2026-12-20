@@ -11,7 +11,7 @@ WebAssembly runtime.
 - Only: `alloc, io, fs`
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 384 KB
 - Memory: <= 64 MB
 - Fuel: <= 500,000,000
 - Max fn params: <= 12

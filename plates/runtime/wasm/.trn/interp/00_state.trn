@@ -40,7 +40,9 @@
     (field trap i64)
     (field tmp buf)
     (field iargs buf)
-    (field ires buf))
+    (field ires buf)
+    (field yield_unknown i64)
+    (field pend buf))
 
   (fn trap_message
     (params (val code i64))
@@ -86,7 +88,7 @@
         (alloc (mul MAX_CTRLS CTRL_W)) 0
         -1 0 0 0 0 0 0 0
         fl 0 0
-        (alloc 4) (alloc 8) (alloc 2)))))
+        (alloc 4) (alloc 12) (alloc 2) 0 (alloc 16)))))
 
   (fn vm_push
     (params (mut vm VmState) (val v i64))

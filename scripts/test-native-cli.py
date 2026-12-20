@@ -18,6 +18,7 @@ import platform
 import shutil
 import socketserver
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -940,6 +941,283 @@ class NativeCliSuite:
             rpf = run_cmd([self.terrane, "verify", "plates/diag/pf.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
             assert rpf.returncode != 0 and rpf.stdout == b"" and b"proof failed in bad_mid" in rpf.stderr
 
+    def test_wasm_float_wasi_fs_and_components(self) -> None:
+        def uleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        def sleb(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                    out.append(b)
+                    return bytes(out)
+                out.append(b | 0x80)
+
+        def vec(items: list[bytes]) -> bytes:
+            return uleb(len(items)) + b"".join(items)
+
+        def sec(sid: int, payload: bytes) -> bytes:
+            return bytes([sid]) + uleb(len(payload)) + payload
+
+        def wname(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return uleb(len(b)) + b
+
+        def fn_body(locals_b: bytes, code_b: bytes) -> bytes:
+            body = locals_b + code_b + b"\x0b"
+            return uleb(len(body)) + body
+
+        with tempfile.TemporaryDirectory(prefix="terrane_wasm_v2_") as td:
+            out_dir = Path(td)
+
+            # 1. IEEE-754 f32/f64 arithmetic, globals, load/store, comparisons, trunc_sat, trapping trunc.
+            f64_3 = struct.pack("<d", 3.0)
+            f64_4 = struct.pack("<d", 4.0)
+            f64_25 = struct.pack("<d", 2.5)
+            f32_9 = struct.pack("<f", 9.0)
+            f64_nan = struct.pack("<Q", 0x7FF8000000000000)
+            f64_neg0 = struct.pack("<Q", 0x8000000000000000)
+            f64_pos0 = struct.pack("<Q", 0)
+            f64_big = struct.pack("<d", 1e20)
+
+            ft_sec = sec(
+                1,
+                vec([
+                    b"\x60\x00\x01\x7e",  # 0: () -> i64
+                ]),
+            )
+            ffn_sec = sec(3, vec([uleb(0), uleb(0), uleb(0)]))
+            fmem_sec = sec(5, vec([b"\x00\x01"]))
+            # Global 0: f64 = 4.0 (const), Global 1: f32 = 9.0 (const)
+            fglob_sec = sec(
+                6,
+                vec([
+                    b"\x7c\x00\x44" + f64_4 + b"\x0b",
+                    b"\x7d\x00\x43" + f32_9 + b"\x0b",
+                ]),
+            )
+            fexp_sec = sec(
+                7,
+                vec([
+                    wname("hypot_and_mem") + b"\x00" + uleb(0),
+                    wname("cmp_and_sat") + b"\x00" + uleb(1),
+                    wname("trap_nan") + b"\x00" + uleb(2),
+                ]),
+            )
+            # hypot_and_mem: store f64 3.0 at [0], reload, compute sqrt(3^2 + g0^2) (=5.0),
+            # add f64.promote_f32(f32.sqrt(g1)) (=3.0) -> 8.0, add f64.nearest(2.5) (=2.0) -> 10.0,
+            # trunc to i64 -> 10!
+            fb0 = fn_body(
+                b"\x00",
+                b"\x41\x00\x44" + f64_3 + b"\x39\x03\x00"  # f64.store [0] = 3.0
+                + b"\x41\x00\x2b\x03\x00\x41\x00\x2b\x03\x00\xa2"  # 3.0 * 3.0
+                + b"\x23\x00\x23\x00\xa2\xa0\x9f"  # + 4.0 * 4.0 -> sqrt -> 5.0
+                + b"\x23\x01\x91\xbb\xa0"  # + promote(sqrt(9.0f)) = 8.0
+                + b"\x44" + f64_25 + b"\x9e\xa0"  # + nearest(2.5)=2.0 -> 10.0
+                + b"\xb0",  # i64.trunc_f64_s -> 10
+            )
+            # cmp_and_sat:
+            # (-0.0 == +0.0) [1] + (NaN != NaN) [1]*2 + (NaN < 3.0 == 0) [1]*4
+            # + (i32.trunc_sat_f64_s(NaN) == 0) [1]*8 + (i32.trunc_sat_f64_s(1e20) == 2147483647) [1]*16
+            # -> expected bitmask 31
+            fb1 = fn_body(
+                b"\x00",
+                b"\x44" + f64_neg0 + b"\x44" + f64_pos0 + b"\x61"  # 1
+                + b"\x44" + f64_nan + b"\x44" + f64_nan + b"\x62\x41\x02\x6c\x6a"  # +2
+                + b"\x44" + f64_nan + b"\x44" + f64_3 + b"\x63\x45\x41\x04\x6c\x6a"  # +4
+                + b"\x44" + f64_nan + b"\xfc\x02\x45\x41\x08\x6c\x6a"  # +8
+                + b"\x44" + f64_big + b"\xfc\x02\x41" + sleb(2147483647) + b"\x46\x41\x10\x6c\x6a"  # +16
+                + b"\xad",  # i64.extend_i32_u -> 31
+            )
+            # trap_nan: i64.trunc_f64_s(NaN) -> must trap with integer overflow
+            fb2 = fn_body(b"\x00", b"\x44" + f64_nan + b"\xb0")
+            fcode_sec = sec(10, vec([fb0, fb1, fb2]))
+            flt_wasm = out_dir / "float_test.wasm"
+            flt_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + ft_sec + ffn_sec + fmem_sec + fglob_sec + fexp_sec + fcode_sec)
+
+            r_hyp = json.loads(run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "hypot_and_mem", "--json"], cwd=out_dir).stdout)
+            assert r_hyp["ok"] is True and r_hyp["return"] == 10, f"unexpected hypot: {r_hyp}"
+            r_cmp = json.loads(run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "cmp_and_sat", "--json"], cwd=out_dir).stdout)
+            assert r_cmp["ok"] is True and r_cmp["return"] == 31, f"unexpected cmp_sat: {r_cmp}"
+            r_trp = run_cmd([self.terrane, "run", str(flt_wasm), "--fn", "trap_nan", "--json"], cwd=out_dir, expect_ok=False)
+            assert r_trp.returncode != 0 and json.loads(r_trp.stdout)["ok"] is False
+
+            # 2. Full WASI Preview 1 filesystem sandbox (--fs-root and --fs-read-only + traversal block).
+            # Imports:
+            # 0: fd_prestat_get(i32,i32)->i32
+            # 1: fd_prestat_dir_name(i32,i32,i32)->i32
+            # 2: path_open(i32,i32,i32,i32,i32,i64,i64,i32,i32)->i32
+            # 3: fd_write(i32,i32,i32,i32)->i32
+            # 4: fd_seek(i32,i64,i32,i32)->i32
+            # 5: fd_read(i32,i32,i32,i32)->i32
+            # 6: fd_filestat_get(i32,i32)->i32
+            # 7: fd_readdir(i32,i32,i32,i64,i32)->i32
+            # 8: fd_close(i32)->i32
+            wt_sec = sec(
+                1,
+                vec([
+                    b"\x60\x02\x7f\x7f\x01\x7f",  # 0: (i32,i32)->i32
+                    b"\x60\x03\x7f\x7f\x7f\x01\x7f",  # 1: (i32,i32,i32)->i32
+                    b"\x60\x09\x7f\x7f\x7f\x7f\x7f\x7e\x7e\x7f\x7f\x01\x7f",  # 2: path_open
+                    b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f",  # 3: fd_write / fd_read
+                    b"\x60\x04\x7f\x7e\x7f\x7f\x01\x7f",  # 4: fd_seek
+                    b"\x60\x05\x7f\x7f\x7f\x7e\x7f\x01\x7f",  # 5: fd_readdir
+                    b"\x60\x01\x7f\x01\x7f",  # 6: fd_close
+                    b"\x60\x00\x01\x7e",  # 7: exported test fn () -> i64
+                ]),
+            )
+            wimp_sec = sec(
+                2,
+                vec([
+                    wname("wasi_snapshot_preview1") + wname("fd_prestat_get") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("fd_prestat_dir_name") + b"\x00" + uleb(1),
+                    wname("wasi_snapshot_preview1") + wname("path_open") + b"\x00" + uleb(2),
+                    wname("wasi_snapshot_preview1") + wname("fd_write") + b"\x00" + uleb(3),
+                    wname("wasi_snapshot_preview1") + wname("fd_seek") + b"\x00" + uleb(4),
+                    wname("wasi_snapshot_preview1") + wname("fd_read") + b"\x00" + uleb(3),
+                    wname("wasi_snapshot_preview1") + wname("fd_filestat_get") + b"\x00" + uleb(0),
+                    wname("wasi_snapshot_preview1") + wname("fd_readdir") + b"\x00" + uleb(5),
+                    wname("wasi_snapshot_preview1") + wname("fd_close") + b"\x00" + uleb(6),
+                ]),
+            )
+            wfn_sec = sec(3, vec([uleb(7), uleb(7), uleb(7)]))
+            wmem_sec = sec(5, vec([b"\x00\x01"]))
+            wexp_sec = sec(
+                7,
+                vec([
+                    wname("memory") + b"\x02" + uleb(0),
+                    wname("fs_roundtrip") + b"\x00" + uleb(9),
+                    wname("fs_traversal") + b"\x00" + uleb(10),
+                    wname("fs_read_only_check") + b"\x00" + uleb(11),
+                ]),
+            )
+            # Data: 0x100 = "note.txt" (8), 0x110 = "hello-fs!" (9), 0x120 = "../escape.txt" (13)
+            # fs_roundtrip:
+            # - prestat_get(3, 0x200) == 0, prestat_dir_name(3, 0x210, 1) == 0
+            # - path_open(3, 0, 0x100, 8, 9 (CREAT|TRUNC), 0, 0, 0, 0x220) == 0
+            # - fd = [0x220]; write "hello-fs!" (9 B) -> seek(fd, 0, 0, 0x240) -> read into 0x300
+            # - filestat_get(fd, 0x400) -> size at [0x420] == 9
+            # - fd_readdir(3, 0x500, 256, 0, 0x260) -> bufused > 24
+            # - fd_close(fd)
+            # returns (nread * 1000 + size * 10 + (first_byte == 'h') + (readdir_used > 24) * 2) => 9093
+            wb_rt = fn_body(
+                b"\x01\x01\x7f",  # local 0: fd
+                b"\x41\x03\x41" + sleb(0x200) + b"\x10\x00\x1a"
+                + b"\x41\x03\x41" + sleb(0x210) + b"\x41\x01\x10\x01\x1a"
+                + b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x09\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\x1a"
+                + b"\x41" + sleb(0x220) + b"\x28\x02\x00\x21\x00"  # local0 = fd
+                + b"\x41" + sleb(0x230) + b"\x41" + sleb(0x110) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x234) + b"\x41\x09\x36\x02\x00"
+                + b"\x20\x00\x41" + sleb(0x230) + b"\x41\x01\x41" + sleb(0x238) + b"\x10\x03\x1a"  # fd_write
+                + b"\x20\x00\x42\x00\x41\x00\x41" + sleb(0x240) + b"\x10\x04\x1a"  # fd_seek(0, SET)
+                + b"\x41" + sleb(0x250) + b"\x41" + sleb(0x300) + b"\x36\x02\x00"
+                + b"\x41" + sleb(0x254) + b"\x41\x10\x36\x02\x00"
+                + b"\x20\x00\x41" + sleb(0x250) + b"\x41\x01\x41" + sleb(0x258) + b"\x10\x05\x1a"  # fd_read
+                + b"\x20\x00\x41" + sleb(0x400) + b"\x10\x06\x1a"  # fd_filestat_get
+                + b"\x41\x03\x41" + sleb(0x500) + b"\x41" + sleb(256) + b"\x42\x00\x41" + sleb(0x260) + b"\x10\x07\x1a"  # fd_readdir
+                + b"\x20\x00\x10\x08\x1a"  # fd_close
+                + b"\x41" + sleb(0x258) + b"\x28\x02\x00\xad\x42" + sleb(1000) + b"\x7e"  # nread * 1000
+                + b"\x41" + sleb(0x420) + b"\x29\x03\x00\x42\x0a\x7e\x7c"  # + size * 10
+                + b"\x41" + sleb(0x300) + b"\x2d\x00\x00\x41" + sleb(ord("h")) + b"\x46\xad\x7c"  # + (buf[0]=='h')
+                + b"\x41" + sleb(0x260) + b"\x28\x02\x00\x41\x18\x4a\xad\x42\x02\x7e\x7c",  # + (bufused > 24) * 2
+            )
+            # fs_traversal: path_open(3, "../escape.txt", O_CREAT) -> returns errno (expect 76 ENOTCAPABLE)
+            wb_tr = fn_body(
+                b"\x00",
+                b"\x41\x03\x41\x00\x41" + sleb(0x120) + b"\x41\x0d\x41\x01\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\xad",
+            )
+            # fs_read_only_check: path_open("note.txt", O_CREAT) -> EROFS(69), then path_open("note.txt", 0) -> 0
+            # returns (err_creat * 100 + err_ro) -> 6900
+            wb_ro = fn_body(
+                b"\x00",
+                b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x01\x42\x00\x42\x00\x41\x00\x41" + sleb(0x220) + b"\x10\x02\xad\x42" + sleb(100) + b"\x7e"
+                + b"\x41\x03\x41\x00\x41" + sleb(0x100) + b"\x41\x08\x41\x00\x42\x00\x42\x00\x41\x00\x41" + sleb(0x224) + b"\x10\x02\xad\x7c",
+            )
+            wcode_sec = sec(10, vec([wb_rt, wb_tr, wb_ro]))
+            wdata_sec = sec(
+                11,
+                vec([
+                    b"\x00\x41" + sleb(0x100) + b"\x0b" + uleb(8) + b"note.txt",
+                    b"\x00\x41" + sleb(0x110) + b"\x0b" + uleb(9) + b"hello-fs!",
+                    b"\x00\x41" + sleb(0x120) + b"\x0b" + uleb(13) + b"../escape.txt",
+                ]),
+            )
+            fs_wasm = out_dir / "wasi_fs.wasm"
+            fs_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + wt_sec + wimp_sec + wfn_sec + wmem_sec + wexp_sec + wcode_sec + wdata_sec)
+
+            sandbox = out_dir / "sandbox"
+            sandbox.mkdir()
+            r_fs = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_roundtrip", "--fs-root", str(sandbox), "--json"], cwd=out_dir).stdout
+            )
+            assert r_fs["ok"] is True and r_fs["return"] == 9093, f"unexpected fs_roundtrip: {r_fs}"
+            assert (sandbox / "note.txt").read_bytes() == b"hello-fs!"
+
+            r_tr = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_traversal", "--fs-root", str(sandbox), "--json"], cwd=out_dir).stdout
+            )
+            assert r_tr["ok"] is True and r_tr["return"] == 76, f"expected ENOTCAPABLE(76): {r_tr}"
+            assert not (out_dir / "escape.txt").exists()
+
+            r_ro = json.loads(
+                run_cmd([self.terrane, "run", str(fs_wasm), "--fn", "fs_read_only_check", "--fs-root", str(sandbox), "--fs-read-only", "--json"], cwd=out_dir).stdout
+            )
+            assert r_ro["ok"] is True and r_ro["return"] == 6900, f"expected EROFS*100+0=6900: {r_ro}"
+
+            # 3. WebAssembly Component Model execution (standalone, kebab-case, composed, & isolated cross-call).
+            greeter_comp = out_dir / "greeter.comp.wasm"
+            run_cmd([self.terrane, "build", "plates/greeter", "--component", "--no-cache", "-o", str(greeter_comp)], cwd=self.repo_root)
+            rc1 = run_cmd([self.terrane, "run", str(greeter_comp), "--", "Component"], cwd=self.repo_root)
+            assert rc1.stdout.strip() == b"Hello, Component!", f"unexpected component output: {rc1.stdout!r}"
+
+            ring_comp = out_dir / "ring.comp.wasm"
+            run_cmd([self.terrane, "emit", "plates/examples/.trn/ring_math.trn", "--component", "--no-cache", "-o", str(ring_comp)], cwd=self.repo_root)
+            rc2 = json.loads(
+                run_cmd([self.terrane, "run", str(ring_comp), "--fn", "clamp-add", "--args", "7,8,10", "--json"], cwd=self.repo_root).stdout
+            )
+            assert rc2["ok"] is True and rc2["return"] == 10, f"unexpected kebab-case component call: {rc2}"
+
+            # Cross-component isolated-memory composed Component:
+            # Provider core module: writes 999 to its own mem[0], returns a * 10 + b
+            prov_core = (
+                b"\x00asm\x01\x00\x00\x00"
+                + sec(1, vec([b"\x60\x02\x7e\x7e\x01\x7e"]))
+                + sec(3, vec([uleb(0)]))
+                + sec(5, vec([b"\x00\x01"]))
+                + sec(7, vec([wname("add_scaled") + b"\x00" + uleb(0)]))
+                + sec(10, vec([fn_body(b"\x00", b"\x41\x00\x42" + sleb(999) + b"\x37\x03\x00\x20\x00\x42\x0a\x7e\x20\x01\x7c")]))
+            )
+            # Consumer core module: imports prov::add-scaled, writes 10000 to its own mem[0], calls add-scaled(4, 2) -> 42,
+            # reloads its own mem[0] (must still be 10000!) and returns 10000 + 42 = 10042!
+            cons_core = (
+                b"\x00asm\x01\x00\x00\x00"
+                + sec(1, vec([b"\x60\x02\x7e\x7e\x01\x7e", b"\x60\x00\x01\x7e"]))
+                + sec(2, vec([wname("prov") + wname("add-scaled") + b"\x00" + uleb(0)]))
+                + sec(3, vec([uleb(1)]))
+                + sec(5, vec([b"\x00\x01"]))
+                + sec(7, vec([wname("run_cross") + b"\x00" + uleb(1)]))
+                + sec(10, vec([fn_body(b"\x00", b"\x41\x00\x42" + sleb(10000) + b"\x37\x03\x00\x42\x04\x42\x02\x10\x00\x41\x00\x29\x03\x00\x7c")]))
+            )
+            prov_comp = b"\x00asm\x0d\x00\x01\x00" + sec(1, prov_core)
+            cons_comp = b"\x00asm\x0d\x00\x01\x00" + sec(1, cons_core)
+            composed = b"\x00asm\x0d\x00\x01\x00" + sec(4, prov_comp) + sec(4, cons_comp)
+            cross_wasm = out_dir / "cross.comp.wasm"
+            cross_wasm.write_bytes(composed)
+            rc3 = json.loads(
+                run_cmd([self.terrane, "run", str(cross_wasm), "--fn", "run-cross", "--json"], cwd=out_dir).stdout
+            )
+            assert rc3["ok"] is True and rc3["return"] == 10042, f"unexpected isolated cross-component result: {rc3}"
+
     def run_all(self) -> None:
         tests = [
             self.test_version_help_and_errors,
@@ -956,6 +1234,7 @@ class NativeCliSuite:
             self.test_parallel_spawn_and_verify,
             self.test_wasm_runtime_and_wasi,
             self.test_verify_diagnostics_and_prove_fn,
+            self.test_wasm_float_wasi_fs_and_components,
         ]
         t0 = time.monotonic()
         for fn in tests:
