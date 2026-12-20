@@ -4,10 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Standalone Native HTTP/1.1 Server (`std/http/serve`) & Dual-Mode `examples/todo` App:**
-   - Build a Z3-verified HTTP/1.1 request parser, response serializer (keep-alive, chunked transfer, headers, static/HTML/JSON helpers), and constant-memory `(arena_scope ...)` serve loop in `plates/std/http/` on top of native `net.tcp_*`.
-   - Ship a real, self-contained single-file native `examples/todo` application (shared verified domain logic + durable file store exposed simultaneously as a TTY-styled CLI, live HTMX + Pico CSS web app, and JSON API) and enable standalone `--native` server builds for `examples/orders_api`.
-2. **Real Outbound Networking (`net.tcp_connect` + Native HTTP/1.1 Client, Host-Backed TLS):**
+1. **Real Outbound Networking (`net.tcp_connect` + Native HTTP/1.1 Client, Host-Backed TLS):**
    - Wire `net.tcp_connect` (and DNS resolution) across all 4 native backends and back `std/http/client` with a real HTTP/1.1 client (keep-alive, chunked responses, retries/backoff) plus a capability-confined host/OS TLS boundary for outbound HTTPS (without reimplementing TLS crypto from scratch).
 
 ## Next
