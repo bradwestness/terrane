@@ -1084,7 +1084,10 @@
               (if (eq (load_u8 splan 0) 0)
                 (then
                   (set spidx (call ingest_plate_plan splan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
-                  (set binds (call cli/plate/parts::harvest_plate_bindings root_count self_plate binds))))))
+                  (set binds (call cli/plate/parts::harvest_plate_bindings root_count self_plate binds)))
+                (else
+                  (if (gt (len splan) 1)
+                    (then (do (call push_err err_spans err_cnt err_sb (call copy_slice splan 1 (sub (len splan) 1))))))))))
           (if (and (ge spidx 0) (lt spidx MAX_PLATES))
             (then
               (let csnap (get cat_sb data))

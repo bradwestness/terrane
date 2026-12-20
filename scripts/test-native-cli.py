@@ -941,6 +941,35 @@ class NativeCliSuite:
             rpf = run_cmd([self.terrane, "verify", "plates/diag/pf.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
             assert rpf.returncode != 0 and rpf.stdout == b"" and b"proof failed in bad_mid" in rpf.stderr
 
+            # 4. Self-plate missing sibling reports exact missing implementation (not misleading dep error).
+            (ws / "plates/sib/.trn").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/sib/_plate.trn.v.md").write_text("# sib\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
+            (ws / "plates/sib/helper.trn.v.md").write_text("# sib/helper\n\n## Behavior\n\n### `id(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/.trn/helper.trn").write_text("(module sib/helper\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n", encoding="utf-8")
+            (ws / "plates/sib/unimpl.trn.v.md").write_text("# sib/unimpl\n\n## Behavior\n\n### `todo() -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/caller.trn.v.md").write_text("# sib/caller\n\n## Behavior\n\n### `go(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/.trn/caller.trn").write_text(
+                "(module sib/caller\n  (use sib/helper as h)\n  (fn go (params (val x i64)) (eff) (ret i64) (body (ret (call h::id x)))))\n",
+                encoding="utf-8",
+            )
+            rsib = run_cmd([self.terrane, "verify", "plates/sib/caller.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rsib.returncode != 0 and b"missing implementation" in rsib.stderr and b"sib/unimpl" in rsib.stderr, f"unexpected sib stderr: {rsib.stderr!r}"
+
+            # 5. Multi-file module static-check error preserves line breaks and reports enclosing fn name.
+            (ws / "plates/diag/.trn/multi").mkdir(parents=True, exist_ok=True)
+            (ws / "plates/diag/multi.trn.v.md").write_text("# diag/multi\n\n## Behavior\n\n### `bad_op_fn(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/diag/.trn/multi/00_a.trn").write_text(
+                "(module diag/multi\n  (fn ok_first\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body\n      (let a (add x 1))\n      (let b (add a 2))\n      (ret b))))\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/multi/10_b.trn").write_text(
+                "(module diag/multi\n  (fn bad_op_fn\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body\n      (let a (add x 1))\n      (ret (shr_s a 1)))))\n",
+                encoding="utf-8",
+            )
+            rmul = run_cmd([self.terrane, "verify", "plates/diag/multi.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rmul.returncode != 0 and b"E0103 (invalid operator) in bad_op_fn" in rmul.stderr, f"unexpected multi stderr: {rmul.stderr!r}"
+            assert b"line=1" not in rmul.stderr.split(b"line=")[1][:2] or int(rmul.stderr.split(b"line=")[1].split(b"]")[0]) >= 10, f"expected preserved line >= 10: {rmul.stderr!r}"
+
     def test_wasm_float_wasi_fs_and_components(self) -> None:
         def uleb(n: int) -> bytes:
             out = bytearray()
