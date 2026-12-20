@@ -177,7 +177,7 @@
 
   ; `terrane-native test [dir] [--filter <sub_str>] [--json] [-j <N>]`
   (fn run_test_native
-    (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64))
+    (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -187,5 +187,5 @@
           (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let root (select (gt (len target) 0) target (call os::default_plates_root)))
       (let listing (host fs.list root))
-      (ret (call run_test_dir_parallel listing filter json_out use_cache jobs))))
+      (ret (call run_test_dir_parallel listing filter json_out use_cache jobs z3_wasm))))
 )

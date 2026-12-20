@@ -31,6 +31,11 @@ Creates a deterministic host context with no preopened filesystem root.
 Creates a deterministic host context with an optional path-confined preopened directory `fs_root`
 (mapped to WASI preopen `fd = 3`) and read-only enforcement flag `fs_ro`.
 
+### `host_ctx_new_stdio(cli_args_nul: bytes, seed: int, stdin_data: bytes) -> HostCtx`
+
+Creates a deterministic host context preloaded with `stdin_data` for WASI `fd_read(0)` and
+in-memory stdout capture for WASI `fd_write(1)` (read back via `hctx.stdout_buf`).
+
 ### `alloc_terrane_bytes(mem: runtime/wasm/memory::WasmMem, globals: buf, n_globals: int, payload: bytes, ok: buf) -> int`
 
 Allocates `payload` into Wasm linear memory using global 0 (`__terrane_heap_ptr`), growing memory

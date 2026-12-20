@@ -56,3 +56,12 @@ isolated linear memories to matching provider exports (trying exact and kebab-to
 a shared deterministic fuel cap.
 
 - Given `len(out_metrics) >= 6 and 0 <= argc <= len(args_i64)`
+
+### `run_wasm_stdio(wasm: bytes, cli_args_nul: bytes, stdin_data: bytes, fuel_limit: int, mem_limit_pages: int, seed: int, out_metrics: buf) -> bytes`
+
+Executes a WASI Preview 1 `.wasm` module (`_start` or `main`) with `stdin_data` supplied on `fd = 0`
+and `fd = 1` stdout captured in memory. Returns `[0][captured_stdout]` on success or clean
+`proc_exit(0)`, or `[1][error_message]` on decode/runtime trap or non-zero exit.
+
+- Given `len(out_metrics) >= 6`
+- Returns `len(result) >= 1`

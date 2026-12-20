@@ -58,3 +58,11 @@ Looks up an exported function named `name` in `m`, returning its Wasm function i
 `-1` if not found.
 
 - Returns `result >= -1`
+
+### `skip_imm(src: bytes, op: int, pos: int, end: int, tmp: buf) -> int`
+
+Advances `pos` past any immediate operands of Wasm opcode `op` within `src[pos..end]`, returning
+the next byte offset or `-1` on truncated/invalid immediates.
+
+- Given `len(tmp) >= 3 and 0 <= pos <= end <= len(src)`
+- Returns `-1 <= result <= end`

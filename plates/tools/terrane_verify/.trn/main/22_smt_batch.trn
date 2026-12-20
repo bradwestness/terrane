@@ -12,6 +12,79 @@
   (const SMT_BATCH_MAX_BYTES i64 131072)
   (const SMT_MAX_JOBS i64 16)
 
+  ; Resolves `--z3 <spec>` into `""` (native Z3), a verified `.wasm` path, or `"!"` on error (message in `err_sb`).
+  (fn resolve_z3_wasm_path
+    (params (ref z3_flag bytes) (mut err_sb sb::StrBuf))
+    (eff alloc fs smt)
+    (ret bytes)
+    (body
+      (let zl (len z3_flag))
+      (if (or (eq zl 0) (call cur::slices_eq z3_flag 0 zl "native" 0 6))
+        (then (ret (alloc_bytes 0))))
+      (if (call u::has_suffix z3_flag ".wasm")
+        (then
+          (if (host fs.exists z3_flag) (then (ret z3_flag)))
+          (do (call sb::str_buf_push_bytes err_sb "wasm SMT solver not found: "))
+          (do (call sb::str_buf_push_bytes err_sb z3_flag))
+          (ret "!")))
+      (let is_wasm (call cur::slices_eq z3_flag 0 zl "wasm" 0 4))
+      (let is_auto (call cur::slices_eq z3_flag 0 zl "auto" 0 4))
+      (if (and (not is_wasm) (not is_auto))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "invalid --z3 value (expected native, wasm, auto, or <path.wasm>)"))
+          (ret "!")))
+      (if is_auto
+        (then
+          (let probe (host smt.z3 "(check-sat)\n"))
+          (if (gt (len probe) 0) (then (ret (alloc_bytes 0))))))
+      (if (host fs.exists ".terrane/z3.wasm") (then (ret ".terrane/z3.wasm")))
+      (let self_exe (host fs.self_exe))
+      (let sn (len self_exe))
+      (if (gt sn 0)
+        (then
+          (let_mut sep (sub sn 1))
+          (while (inv (and (ge sep -1) (lt sep sn))) (decreases (add sep 1)) (ge sep 0)
+            (let c (load_u8 self_exe sep))
+            (if (or (eq c 47) (eq c 92)) (then (break)))
+            (set sep (sub sep 1)))
+          (if (gt sep 0)
+            (then
+              (let dir_p (subslice_bytes self_exe 0 sep))
+              (let sib_z3 (call u::path_join2 dir_p "z3.wasm"))
+              (if (host fs.exists sib_z3) (then (ret sib_z3)))))))
+      (do (call sb::str_buf_push_bytes err_sb "--z3 wasm could not locate z3.wasm (place .terrane/z3.wasm, place z3.wasm beside terrane, or pass --z3 <path/to/solver.wasm>)"))
+      (ret "!")))
+
+  ; Executes SMT-LIB2 `script` via native `(host smt.z3)` when `z3_wasm` is empty, or via
+  ; sibling `terrane-build __run_wasm_stdio <z3_wasm> <in_file> <out_file>` when `z3_wasm` is set.
+  (fn solve_smt_query
+    (params (ref script bytes) (ref z3_wasm bytes))
+    (eff alloc io fs smt)
+    (ret bytes)
+    (body
+      (if (eq (len z3_wasm) 0) (then (ret (host smt.z3 script))))
+      (let hfull (call std/alloc/blake3::blake3_hex script))
+      (let h16 (select (ge (len hfull) 16) (subslice_bytes hfull 0 16) hfull))
+      (let in_p (call smt_batch_tmp_path "terrane_z3i_" h16 0))
+      (let out_p (call smt_batch_tmp_path "terrane_z3o_" h16 0))
+      (let _rm0 (host fs.delete out_p))
+      (if (not (host fs.write_bytes in_p script)) (then (ret (alloc_bytes 0))))
+      (let ab (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes ab "__run_wasm_stdio"))
+      (do (call sb::str_buf_push_u8 ab 0))
+      (do (call sb::str_buf_push_bytes ab z3_wasm))
+      (do (call sb::str_buf_push_u8 ab 0))
+      (do (call sb::str_buf_push_bytes ab in_p))
+      (do (call sb::str_buf_push_u8 ab 0))
+      (do (call sb::str_buf_push_bytes ab out_p))
+      (let ec (call os::exec_sibling_tool "terrane-build" (call sb::str_buf_finish ab)))
+      (let_mut ans (alloc_bytes 0))
+      (if (and (eq ec 0) (host fs.exists out_p))
+        (then (set ans (host fs.read_bytes out_p))))
+      (let _rm1 (host fs.delete in_p))
+      (let _rm2 (host fs.delete out_p))
+      (ret ans)))
+
   (fn cache_proof_ok_if_missing
     (params (ref script bytes) (val use_cache bool))
     (eff alloc fs)
@@ -48,8 +121,8 @@
 
   (fn collect_sat_witness
     (params (ref parsed bytes) (ref script bytes) (val sym_start i64) (val sym_end i64)
-            (val scnt i64) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
-    (eff alloc smt)
+            (val scnt i64) (ref z3_wasm bytes) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
+    (eff alloc io fs smt)
     (req (ge (len got_wit_b) 1))
     (ret unit)
     (body
@@ -60,7 +133,7 @@
           (let qgv (call sb::str_buf_new (add (len script) (add (len gv) 16))))
           (do (call sb::str_buf_push_bytes qgv script))
           (do (call sb::str_buf_push_bytes qgv gv))
-          (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
+          (let ans2 (call solve_smt_query (call sb::str_buf_finish qgv) z3_wasm))
           (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
           (do (call sb::str_buf_push_u32_le req (len ans2)))
           (do (call sb::str_buf_push_bytes req ans2))
@@ -76,22 +149,22 @@
 
   (fn verify_smt_single_fallback
     (params (ref parsed bytes) (val scr_s i64) (val scr_l i64) (val sym_start i64) (val sym_end i64)
-            (val scnt i64) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
-    (eff alloc fs smt)
+            (val scnt i64) (val use_cache bool) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
+    (eff alloc io fs smt)
     (req (and (ge (len out) 5) (ge (len got_wit_b) 1)))
     (ret bool)
     (body
       (let pn (len parsed))
       (if (or (lt scr_s 0) (lt scr_l 0) (gt (add scr_s scr_l) pn)) (then (ret false)))
       (let script (subslice_bytes parsed scr_s scr_l))
-      (let ans (host smt.z3 script))
+      (let ans (call solve_smt_query script z3_wasm))
       (if (call u::is_unsat_response ans)
         (then
           (do (call cache_proof_ok_if_missing script use_cache))
           (ret true)))
       (if (and (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
         (then
-          (do (call collect_sat_witness parsed script sym_start sym_end scnt wit_sb got_wit_b))
+          (do (call collect_sat_witness parsed script sym_start sym_end scnt z3_wasm wit_sb got_wit_b))
           (ret false)))
       (store out 0 4)
       (ret false)))
@@ -144,8 +217,8 @@
 
   (fn eval_smt_batch_ans
     (params (ref parsed bytes) (ref umeta buf) (val b_start i64) (val b_cnt i64) (ref ans bytes)
-            (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
-    (eff alloc fs smt)
+            (val use_cache bool) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
+    (eff alloc io fs smt)
     (req (and (ge b_start 0) (ge b_cnt 0) (le b_cnt SMT_BATCH_MAX_COUNT) (le (mul (add b_start b_cnt) 5) (len umeta))
               (ge (len out) 5) (ge (len got_wit_b) 1)))
     (ret i64)
@@ -178,7 +251,7 @@
                     (let sat_scr (subslice_bytes parsed ss sl))
                     (do (call collect_sat_witness parsed sat_scr
                               (load umeta (add base 2)) (load umeta (add base 3)) (load umeta (add base 4))
-                              wit_sb got_wit_b)))))
+                              z3_wasm wit_sb got_wit_b)))))
               (else
                 (if (and (ge (len got_wit_b) 2) (lt (load got_wit_b 1) 0))
                   (then (store got_wit_b 1 (add b_start ci))))
@@ -191,7 +264,7 @@
         (let base (mul (add b_start fi) 5))
         (if (call verify_smt_single_fallback parsed (load umeta base) (load umeta (add base 1))
                   (load umeta (add base 2)) (load umeta (add base 3)) (load umeta (add base 4))
-                  use_cache out wit_sb got_wit_b)
+                  use_cache z3_wasm out wit_sb got_wit_b)
           (then (set ok_n (add ok_n 1)))
           (else
             (if (and (ge (len got_wit_b) 2) (lt (load got_wit_b 1) 0))
@@ -237,8 +310,8 @@
 
   (fn run_smt_batches_exec
     (params (ref parsed bytes) (ref umeta buf) (ref b_starts buf) (ref b_cnts buf) (val nb i64)
-            (ref smt_h16 bytes) (val smt_jobs i64) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
-    (eff alloc fs smt)
+            (ref smt_h16 bytes) (val smt_jobs i64) (val use_cache bool) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
+    (eff alloc io fs smt)
     (req (and (ge nb 0) (le nb 256) (ge (len b_starts) 256) (ge (len b_cnts) 256) (ge (len umeta) 20480)
               (ge (len out) 5) (ge (len got_wit_b) 1)))
     (ret i64)
@@ -246,7 +319,7 @@
       (let self_exe (host fs.self_exe))
       (let w0 (select (gt smt_jobs SMT_MAX_JOBS) SMT_MAX_JOBS smt_jobs))
       (let w (select (gt w0 nb) nb w0))
-      (let use_par (and (ge nb 2) (ge w 2) (gt (len self_exe) 0)))
+      (let use_par (and (eq (len z3_wasm) 0) (ge nb 2) (ge w 2) (gt (len self_exe) 0)))
       (if (not use_par)
         (then
           (let_mut ok_s 0)
@@ -258,8 +331,8 @@
               (then
                 (let scr1 (call build_smt_batch_script parsed umeta 5 bs1 bc1))
                 (let_mut ans1 (alloc_bytes 0))
-                (if (gt bc1 1) (then (set ans1 (host smt.z3 scr1))))
-                (set ok_s (add ok_s (call eval_smt_batch_ans parsed umeta bs1 bc1 ans1 use_cache out wit_sb got_wit_b)))))
+                (if (gt bc1 1) (then (set ans1 (call solve_smt_query scr1 z3_wasm))))
+                (set ok_s (add ok_s (call eval_smt_batch_ans parsed umeta bs1 bc1 ans1 use_cache z3_wasm out wit_sb got_wit_b)))))
             (set bi (add bi 1)))
           (ret ok_s)))
       (let pids (alloc 16))
@@ -303,7 +376,7 @@
             (let _rmo (host fs.delete outp3))))
         (let _rmi (host fs.delete inp3))
         (if (and (ge bs3 0) (gt bc3 0) (le bc3 SMT_BATCH_MAX_COUNT) (le (add bs3 bc3) 4096))
-          (then (set ok_p (add ok_p (call eval_smt_batch_ans parsed umeta bs3 bc3 ans3 use_cache out wit_sb got_wit_b)))))
+          (then (set ok_p (add ok_p (call eval_smt_batch_ans parsed umeta bs3 bc3 ans3 use_cache z3_wasm out wit_sb got_wit_b)))))
         (set ri (add ri 1)))
       (ret ok_p)))
 
@@ -342,8 +415,8 @@
   ; batching up to 32 uncached queries per `(reset)` Z3 invocation and fanning out
   ; multiple batches across `smt_jobs` parallel workers when `nbatches >= 2`.
   (fn verify_smt_bundle_native
-    (params (ref smt bytes) (val use_cache bool) (val smt_jobs i64) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
-    (eff alloc fs smt)
+    (params (ref smt bytes) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
     (body
@@ -406,7 +479,7 @@
           (let nb (call plan_smt_batches umeta 5 ucnt b_starts b_cnts))
           (let hfull (call std/alloc/blake3::blake3_hex smt))
           (let smt_h16 (select (ge (len hfull) 16) (subslice_bytes hfull 0 16) hfull))
-          (set proved (add proved (call run_smt_batches_exec parsed umeta b_starts b_cnts nb smt_h16 smt_jobs use_cache out wit_sb got_wit_b)))))
+          (set proved (add proved (call run_smt_batches_exec parsed umeta b_starts b_cnts nb smt_h16 smt_jobs use_cache z3_wasm out wit_sb got_wit_b)))))
       (store out 1 proved)
       (store out 2 total)
       (if (ne proved total)
@@ -417,8 +490,8 @@
       (ret (eq proved total))))
 
   (fn eval_prove_batch_ans
-    (params (ref smt bytes) (ref umeta buf) (val b_start i64) (val b_cnt i64) (ref ans bytes) (val use_cache bool) (mut fail_b buf))
-    (eff alloc fs smt)
+    (params (ref smt bytes) (ref umeta buf) (val b_start i64) (val b_cnt i64) (ref ans bytes) (val use_cache bool) (ref z3_wasm bytes) (mut fail_b buf))
+    (eff alloc io fs smt)
     (req (and (ge b_start 0) (ge b_cnt 0) (le b_cnt SMT_BATCH_MAX_COUNT) (le (mul (add b_start b_cnt) 2) (len umeta)) (ge (len fail_b) 1)))
     (ret i64)
     (body
@@ -453,7 +526,7 @@
         (if (and (ge qs 0) (ge ql 0) (le (add qs ql) sn))
           (then
             (let q (subslice_bytes smt qs ql))
-            (if (call u::is_unsat_response (host smt.z3 q))
+            (if (call u::is_unsat_response (call solve_smt_query q z3_wasm))
               (then
                 (set ok_n (add ok_n 1))
                 (do (call cache_proof_ok_if_missing q use_cache)))
@@ -463,8 +536,8 @@
       (ret ok_n)))
 
   (fn run_prove_batches_exec
-    (params (ref smt bytes) (ref umeta buf) (val ucnt i64) (val smt_jobs i64) (val use_cache bool) (mut fail_b buf))
-    (eff alloc fs smt)
+    (params (ref smt bytes) (ref umeta buf) (val ucnt i64) (val smt_jobs i64) (val use_cache bool) (ref z3_wasm bytes) (mut fail_b buf))
+    (eff alloc io fs smt)
     (req (and (ge ucnt 0) (le ucnt 2048) (ge (len umeta) 4096) (ge (len fail_b) 1)))
     (ret i64)
     (body
@@ -475,7 +548,7 @@
       (let self_exe (host fs.self_exe))
       (let w0 (select (gt smt_jobs SMT_MAX_JOBS) SMT_MAX_JOBS smt_jobs))
       (let w (select (gt w0 nb) nb w0))
-      (let use_par (and (ge nb 2) (ge w 2) (gt (len self_exe) 0)))
+      (let use_par (and (eq (len z3_wasm) 0) (ge nb 2) (ge w 2) (gt (len self_exe) 0)))
       (if (not use_par)
         (then
           (let_mut ok_s 0)
@@ -487,8 +560,8 @@
               (then
                 (let scr1 (call build_smt_batch_script smt umeta 2 bs1 bc1))
                 (let_mut ans1 (alloc_bytes 0))
-                (if (gt bc1 1) (then (set ans1 (host smt.z3 scr1))))
-                (set ok_s (add ok_s (call eval_prove_batch_ans smt umeta bs1 bc1 ans1 use_cache fail_b)))))
+                (if (gt bc1 1) (then (set ans1 (call solve_smt_query scr1 z3_wasm))))
+                (set ok_s (add ok_s (call eval_prove_batch_ans smt umeta bs1 bc1 ans1 use_cache z3_wasm fail_b)))))
             (set bi (add bi 1)))
           (ret ok_s)))
       (let hfull (call std/alloc/blake3::blake3_hex smt))
@@ -528,7 +601,7 @@
           (then (set ans3 (host fs.read_bytes outp3)) (let _rmo (host fs.delete outp3))))
         (let _rmi (host fs.delete inp3))
         (if (and (ge bs3 0) (gt bc3 0) (le bc3 SMT_BATCH_MAX_COUNT) (le (add bs3 bc3) 2048))
-          (then (set ok_p (add ok_p (call eval_prove_batch_ans smt umeta bs3 bc3 ans3 use_cache fail_b)))))
+          (then (set ok_p (add ok_p (call eval_prove_batch_ans smt umeta bs3 bc3 ans3 use_cache z3_wasm fail_b)))))
         (set ri (add ri 1)))
       (ret ok_p)))
 )

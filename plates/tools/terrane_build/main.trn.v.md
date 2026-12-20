@@ -15,6 +15,7 @@ Entrypoint for `terrane-build` (`emit`, `build`, `run`, `plate compose`, `bootst
 - `compiler` (allow: `alloc`)
 - `native` (allow: `alloc`)
 - `runtime/wasm` (allow: `alloc, io, fs`)
+- `runtime/wasm_aot` (allow: `alloc`)
 - `tools/common` (allow: `alloc, io, fs`)
 - `tools/plate_link` (allow: `alloc, io, fs`)
 

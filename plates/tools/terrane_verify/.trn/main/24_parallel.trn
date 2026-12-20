@@ -72,7 +72,7 @@
       (ret unit)))
 
   (fn exec_one_test_suite_to_res
-    (params (ref p bytes) (val use_cache bool) (ref res_path bytes))
+    (params (ref p bytes) (val use_cache bool) (ref z3_wasm bytes) (ref res_path bytes))
     (eff alloc io fs smt)
     (ret bool)
     (body
@@ -82,7 +82,7 @@
       (let exp_stg (call spec_expected_fail_stage raw parsed))
       (let exp_fail (gt (len exp_stg) 0))
       (let sname (call spec_title_bytes raw parsed))
-      (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache 1 metrics))
+      (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache 1 z3_wasm metrics))
       (let_mut ok v_ok)
       (let_mut ran 0)
       (if (and ok (not exp_fail))
@@ -142,7 +142,7 @@
           (let s3 (add z3 1))
           (if (ge s3 n) (then (ret 1)))
           (let rp (subslice_bytes argv s3 (sub n s3)))
-          (let ok_t (call exec_one_test_suite_to_res sp use_c rp))
+          (let ok_t (call exec_one_test_suite_to_res sp use_c "" rp))
           (ret (select ok_t 0 1))))
       (let mode_b (subslice_bytes argv s2 (sub z3 s2)))
       (let mode (call parse_signed_i64_simple mode_b))
@@ -154,7 +154,7 @@
       (if (ge s4 n) (then (ret 1)))
       (let rp (subslice_bytes argv s4 (sub n s4)))
       (let out (alloc 5))
-      (let ok_v (call verify_one_spec_metrics_cached sp mode use_c 4 out))
+      (let ok_v (call verify_one_spec_metrics_cached sp mode use_c 4 "" out))
       (do (call write_verify_worker_res rp ok_v out))
       (ret (select ok_v 0 1))))
 
@@ -191,7 +191,7 @@
       (ret (host fs.spawn_args self_exe (call sb::str_buf_finish a)))))
 
   (fn run_verify_dir_parallel
-    (params (ref listing bytes) (ref p bytes) (val mode_override i64) (val json_out bool) (val use_cache bool) (val jobs i64))
+    (params (ref listing bytes) (ref p bytes) (val mode_override i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -221,7 +221,7 @@
       (let w (select (gt w0 count) count w0))
       (let pids (alloc 16))
       (let out (alloc 5))
-      (if (and (ge count 2) (ge w 2) (gt (len self_exe) 0))
+      (if (and (eq (len z3_wasm) 0) (ge count 2) (ge w 2) (gt (len self_exe) 0))
         (then
           (let_mut si 0)
           (while (inv (and (ge si 0) (le si count))) (decreases (sub count si)) (lt si count)
@@ -237,7 +237,7 @@
             (if (gt pid 0)
               (then (store pids slot pid))
               (else
-                (let ok_fb (call verify_one_spec_metrics_cached sp mode_override use_cache 1 out))
+                (let ok_fb (call verify_one_spec_metrics_cached sp mode_override use_cache 1 z3_wasm out))
                 (do (call write_verify_worker_res rp ok_fb out))))
             (set si (add si 1)))
           (let_mut wi 0)
@@ -248,7 +248,7 @@
       (let_mut sum_proved 0)
       (let_mut sum_total 0)
       (let_mut sum_ex 0)
-      (let used_par (and (ge count 2) (ge w 2) (gt (len self_exe) 0)))
+      (let used_par (and (eq (len z3_wasm) 0) (ge count 2) (ge w 2) (gt (len self_exe) 0)))
       (let_mut ri 0)
       (while (inv (and (ge ri 0) (le ri count))) (decreases (sub count ri)) (lt ri count)
         (let full (subslice_bytes listing (load starts ri) (load lens ri)))
@@ -269,7 +269,7 @@
                     (store out 4 (call cur::read_i64_le rb 32)))
                   (else (store out 1 0) (store out 2 0) (store out 3 0) (store out 4 0))))
               (else (store out 1 0) (store out 2 0) (store out 3 0) (store out 4 0))))
-          (else (set ok (call verify_one_spec_metrics_cached full mode_override use_cache jobs out))))
+          (else (set ok (call verify_one_spec_metrics_cached full mode_override use_cache jobs z3_wasm out))))
         (set sum_proved (add sum_proved (load out 1)))
         (set sum_total (add sum_total (load out 2)))
         (set sum_ex (add sum_ex (load out 4)))
@@ -308,7 +308,7 @@
           (ret 1)))))
 
   (fn run_test_dir_parallel
-    (params (ref listing bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64))
+    (params (ref listing bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -336,7 +336,7 @@
       (let w0 (select (gt jobs PAR_MAX_JOBS) PAR_MAX_JOBS jobs))
       (let w (select (gt w0 total) total w0))
       (let pids (alloc 16))
-      (let used_par (and (ge total 2) (ge w 2) (gt (len self_exe) 0)))
+      (let used_par (and (eq (len z3_wasm) 0) (ge total 2) (ge w 2) (gt (len self_exe) 0)))
       (if used_par
         (then
           (let_mut si 0)
@@ -352,7 +352,7 @@
             (let pid (call spawn_test_worker self_exe sp use_cache rp))
             (if (gt pid 0)
               (then (store pids slot pid))
-              (else (let _fb (call exec_one_test_suite_to_res sp use_cache rp))))
+              (else (let _fb (call exec_one_test_suite_to_res sp use_cache z3_wasm rp))))
             (set si (add si 1)))
           (let_mut wi 0)
           (while (inv (and (ge wi 0) (le wi w))) (decreases (sub w wi)) (lt wi w)
@@ -365,7 +365,7 @@
       (while (inv (and (ge ri 0) (le ri total) (ge passed 0) (le passed total))) (decreases (sub total ri)) (lt ri total)
         (let p (subslice_bytes listing (load starts ri) (load lens ri)))
         (let rp (call worker_res_path "terrane_wt_" p))
-        (if (not used_par) (then (let _sr (call exec_one_test_suite_to_res p use_cache rp))))
+        (if (not used_par) (then (let _sr (call exec_one_test_suite_to_res p use_cache z3_wasm rp))))
         (let_mut ok false)
         (let_mut v_ok false)
         (let_mut exp_fail false)
