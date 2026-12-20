@@ -586,7 +586,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             res = run_cmd(
-                [self.terrane, "verify", str(ws / "mixed.trn.v.md"), "--no-cache", "--json"],
+                [self.terrane, "verify", "mixed.trn.v.md", "--no-cache", "--json"],
                 cwd=ws,
                 expect_ok=False,
             )
