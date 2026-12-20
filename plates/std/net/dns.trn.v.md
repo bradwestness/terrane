@@ -1,7 +1,7 @@
 # std/net/dns
 
 Z3-verified RFC 1035 IPv4 (`A` record) DNS codec, `/etc/hosts` & `/etc/resolv.conf` parsers,
-and native UDP DNS resolver (`parse_ipv4`, `format_ipv4`, `build_a_query`, `parse_a_response`,
+and native UDP DNS resolver (`format_ipv4`, `build_a_query`, `parse_a_response`,
 `lookup_hosts_file`, `parse_resolv_conf`, `resolve_ipv4_via`, `resolve_ipv4`) built on
 `net.udp_exchange` with zero libc dependencies.
 
@@ -26,22 +26,6 @@ flowchart LR
 - Overflow: checked
 
 ## Behavior
-
-### `parse_ipv4(s: bytes) -> int`
-
-Parses an IPv4 dotted-quad (`"127.0.0.1"`) or `"localhost"` into a host-order unsigned 32-bit
-integer (`0..=4294967295`), returning `-1` on invalid input.
-
-- Returns `result >= -1 and result <= 4294967295`
-
-| s | returns |
-| --- | --- |
-| "127.0.0.1" | 2130706433 |
-| "localhost" | 2130706433 |
-| "0.0.0.0" | 0 |
-| "255.255.255.255" | 4294967295 |
-| "256.0.0.1" | -1 |
-| "example.com" | -1 |
 
 ### `format_ipv4(ip_u32: int) -> bytes`
 

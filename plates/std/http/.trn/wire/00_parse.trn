@@ -49,47 +49,6 @@
         (set i (add i 1)))
       (ret false)))
 
-  ; Parses IPv4 dotted quad or `"localhost"` into host-order u32, or `-1`.
-  (fn parse_ipv4
-    (params (ref host bytes))
-    (eff)
-    (ens (and (ge result -1) (le result 4294967295)))
-    (ret i64)
-    (body
-      (let n (len host))
-      (if (eq n 0) (then (ret -1)))
-      (if (and (eq n 9) (call slices_eq_ci host 0 9 "localhost" 0 9))
-        (then (ret 2130706433)))
-      (let_mut acc 0)
-      (let_mut oct 0)
-      (let_mut digits 0)
-      (let_mut dots 0)
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n) (ge oct 0) (le oct 255) (ge dots 0) (le dots 3) (ge acc 0) (le acc 16777215)))
-        (decreases (sub n i))
-        (lt i n)
-        (let c (load_u8 host i))
-        (if (eq c 46)
-          (then
-            (if (or (eq digits 0) (ge dots 3)) (then (ret -1)))
-            (if (and (eq dots 0) (gt acc 0)) (then (ret -1)))
-            (if (and (eq dots 1) (gt acc 255)) (then (ret -1)))
-            (if (and (eq dots 2) (gt acc 65535)) (then (ret -1)))
-            (set acc (add (mul acc 256) oct))
-            (set oct 0)
-            (set digits 0)
-            (set dots (add dots 1)))
-          (else
-            (if (or (lt c 48) (gt c 57) (ge digits 3)) (then (ret -1)))
-            (let nxt (add (mul oct 10) (sub c 48)))
-            (if (gt nxt 255) (then (ret -1)))
-            (set oct nxt)
-            (set digits (add digits 1))))
-        (set i (add i 1)))
-      (if (or (ne dots 3) (eq digits 0)) (then (ret -1)))
-      (ret (add (mul acc 256) oct))))
-
   ; Returns offset right after `\r\n\r\n` or `\n\n`, or `-1` if absent.
   (fn find_header_end
     (params (ref b bytes))

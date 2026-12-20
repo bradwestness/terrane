@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Consolidated `parse_ipv4` & Mechanical `std`/`ext` Layering + Export-Overlap CI Guardrails (`plates/std/core`, `plates/std/{http,net}`, `scripts/check-file-sizes.sh`, `AGENTS.md`):**
+  - Promoted `parse_ipv4_slice` and `parse_ipv4` into `std/core/parse` (`Only: pure`) and deduplicated `std/http/wire`, `std/http/serve`, `std/net/dns`, and `tools/plate_link/serve_synth` onto the single Z3-verified implementation.
+  - Extended `scripts/check-file-sizes.sh` to mechanically enforce unidirectional `std`/toolchain vs `ext` layering and fail CI on duplicate exported function signatures across `plates/std/` and `plates/ext/`, and documented Engineering Invariant #8 in `AGENTS.md`.
 - **Multi-Fragment `(use ...)` Inheritance, Selective Transitive Plate Loading, & 128-Slot Native Runtime State (`plates/cli/plate`, `plates/native/common`):**
   - Updated `cli/plate/parts::merge_module_parts` so later fragments (`10_*.trn`, `20_*.trn`, ...) that omit `(use ...)` automatically inherit the first fragment's `(use ...)` aliases while preserving explicit per-fragment overrides.
   - Updated `cli/plate/linker::resolve_transitive_deps` to defer unpinned missing transitive dependencies of unused sibling modules so minimal standalone workspaces (e.g. using only `std/http/serve`) do not require unrelated sibling dependencies on disk while still failing closed whenever any hash-pinned or actually called dependency is missing.

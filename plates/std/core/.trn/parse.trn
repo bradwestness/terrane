@@ -277,4 +277,71 @@
         (set digits (add digits 1))
         (set i (add i 1)))
       (if (eq digits 0) (then (ret fallback)))
-      (ret acc))))
+      (ret acc)))
+
+  (fn is_localhost_ci
+    (params (ref s bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 9) (len s))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 9)))
+        (decreases (sub 9 i))
+        (lt i 9)
+        (let c (load_u8 s (add off i)))
+        (let lo (select (and (ge c 65) (le c 90)) (add c 32) c))
+        (if (ne lo (load_u8 "localhost" i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Parses an IPv4 dotted-quad slice `s[off..off+n]` or `"localhost"` into host-order u32, or `-1`.
+  (fn parse_ipv4_slice
+    (params (ref s bytes) (val off i64) (val n i64))
+    (eff)
+    (req (and (ge off 0) (ge n 0) (le off (len s)) (le n (sub (len s) off))))
+    (ens (and (ge result NO_PARSE) (le result 4294967295)))
+    (ret i64)
+    (body
+      (if (or (eq n 0) (gt n 15)) (then (ret NO_PARSE)))
+      (if (and (eq n 9) (call is_localhost_ci s off))
+        (then (ret 2130706433)))
+      (let_mut acc 0)
+      (let_mut oct 0)
+      (let_mut digits 0)
+      (let_mut dots 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 16777215)
+                  (ge oct 0) (le oct 255) (ge dots 0) (le dots 3) (ge digits 0) (le digits i)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 s (add off i)))
+        (if (eq c 46)
+          (then
+            (if (or (eq digits 0) (ge dots 3)) (then (ret NO_PARSE)))
+            (set acc (bor (shl (band acc 65535) 8) oct))
+            (set oct 0)
+            (set digits 0)
+            (set dots (add dots 1)))
+          (else
+            (if (or (lt c ASCII_ZERO) (gt c ASCII_NINE)) (then (ret NO_PARSE)))
+            (let no (add (mul oct 10) (sub c ASCII_ZERO)))
+            (if (gt no 255) (then (ret NO_PARSE)))
+            (set oct no)
+            (set digits (add digits 1))))
+        (set i (add i 1)))
+      (if (or (ne dots 3) (eq digits 0)) (then (ret NO_PARSE)))
+      (let res (bor (shl acc 8) oct))
+      (if (or (lt res 0) (gt res 4294967295)) (then (ret NO_PARSE)))
+      (ret res)))
+
+  ; Parses an IPv4 dotted-quad or `"localhost"` into host-order u32, or `-1`.
+  (fn parse_ipv4
+    (params (ref host bytes))
+    (eff)
+    (ens (and (ge result NO_PARSE) (le result 4294967295)))
+    (ret i64)
+    (body
+      (ret (call parse_ipv4_slice host 0 (len host))))))
