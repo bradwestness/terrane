@@ -1,119 +1,35 @@
 #!/usr/bin/env bash
-# Source file line-count gate (Bash 3.2+ / macOS / Linux / Git Bash compatible).
-# - Every production source file under SEARCH_DIRS must stay <= MAX_LINES (default 500).
-# - If scripts/file-size-baseline.txt exists, listed legacy files may never grow past
-#   their recorded cap (format: "<cap> <relative/path>"), while all new files must stay <= MAX_LINES.
+# Zero-Rust hygiene & LOC budget gate.
+# Terrane is 100% self-hosted in `.trn` Plates (0 LOC Rust); `plates/` size,
+# complexity, and Wasm/Memory/Fuel budgets are enforced natively by `terrane verify`.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BASELINE_FILE="$ROOT_DIR/scripts/file-size-baseline.txt"
 RUST_BUDGET_FILE="$ROOT_DIR/scripts/rust-loc-budget.txt"
-MAX_LINES="${MAX_LINES:-500}"
 
-# Customize per repository: space-separated relative directories (globs expanded below).
-# Examples:
-#   Rust single crate:   SEARCH_GLOBS=("src")
-#   Rust workspace:      SEARCH_GLOBS=("crates/*/src")
-#   .NET solution:       SEARCH_GLOBS=("src")
-SEARCH_GLOBS=("src" "crates/*/src")
-
-if [[ ! "$MAX_LINES" =~ ^[1-9][0-9]{0,8}$ ]]; then
-  echo "ERROR: MAX_LINES must be a positive integer (got: '$MAX_LINES')." >&2
-  exit 2
-fi
-
-lookup_baseline() {
-  local target="$1"
-  if [[ ! -f "$BASELINE_FILE" ]]; then
-    return 1
-  fi
-  awk -v key="$target" '
-    /^[[:space:]]*(#|$)/ { next }
-    {
-      cap = $1
-      sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "")
-      if ($0 == key) { print cap; found = 1; exit 0 }
-    }
-    END { if (!found) exit 1 }
-  ' "$BASELINE_FILE"
-}
-
-tmp_list="$(mktemp)"
-trap 'rm -f "$tmp_list"' EXIT
-
-shopt -s nullglob
-search_dirs=()
-for pattern in "${SEARCH_GLOBS[@]}"; do
-  for match in "$ROOT_DIR"/$pattern; do
-    [[ -d "$match" ]] && search_dirs+=("$match")
-  done
-done
-shopt -u nullglob
-
-if (( ${#search_dirs[@]} == 0 )); then
-  echo "ERROR: no source directories matched SEARCH_GLOBS under $ROOT_DIR." >&2
-  exit 1
-fi
-
-find "${search_dirs[@]}" -type f \
-  \( -name '*.rs' -o -name '*.cs' -o -name '*.kt' -o -name '*.ts' \) \
-  ! -name '*.g.cs' ! -name '*.Designer.cs' ! -name '*.d.ts' ! -name '*.test.ts' \
-  -print0 > "$tmp_list"
-
-checked=0
-failures=0
-total_rust_lines=0
-
-while IFS= read -r -d '' file; do
-  rel="${file#"$ROOT_DIR/"}"
-  lines="$(awk 'END { print NR }' < "$file")"
-  checked=$((checked + 1))
-  if [[ "$rel" == *.rs ]]; then
-    total_rust_lines=$((total_rust_lines + lines))
-  fi
-
-  if baseline_cap="$(lookup_baseline "$rel")"; then
-    cap="$baseline_cap"
-    is_baselined=1
-  else
-    cap="$MAX_LINES"
-    is_baselined=0
-  fi
-
-  if (( lines > cap )); then
-    printf 'FAIL  %5d > %5d  %s\n' "$lines" "$cap" "$rel"
-    failures=$((failures + 1))
-  elif (( is_baselined == 1 && lines + 25 <= cap )); then
-    printf 'TIP   %5d <= %5d  %s (can ratchet baseline down!)\n' "$lines" "$cap" "$rel"
-  fi
-done < "$tmp_list"
-
-if (( checked == 0 )); then
-  echo "ERROR: File-size gate checked 0 source files under $ROOT_DIR." >&2
-  exit 1
-fi
-
-if (( failures > 0 )); then
-  echo ""
-  echo "File-size gate failed: $failures file(s) exceeded their line limit (default $MAX_LINES)."
-  echo "Decompose large modules into cohesive files by responsibility."
-  exit 1
-fi
-
+rust_budget=0
 if [[ -f "$RUST_BUDGET_FILE" ]]; then
   rust_budget="$(awk '/^[[:space:]]*(#|$)/ { next } { print $1; exit }' "$RUST_BUDGET_FILE")"
   if [[ ! "$rust_budget" =~ ^[0-9]+$ ]]; then
     echo "ERROR: invalid budget in $RUST_BUDGET_FILE (got: '$rust_budget')." >&2
     exit 2
   fi
-  if (( total_rust_lines > rust_budget )); then
-    echo "FAIL  Rust LOC budget exceeded: ${total_rust_lines} > ${rust_budget} lines."
-    echo "Write new logic in self-hosted .trn Plates instead of expanding Stage-0 Rust."
-    exit 1
-  elif (( total_rust_lines < rust_budget )); then
-    echo "TIP   Rust LOC is ${total_rust_lines} < budget ${rust_budget} (ratchet scripts/rust-loc-budget.txt down!)."
-  fi
-  echo "File-size gate passed (${checked} source files checked; default ceiling ${MAX_LINES} lines; Rust LOC ${total_rust_lines}/${rust_budget})."
-else
-  echo "File-size gate passed (${checked} source files checked; default ceiling ${MAX_LINES} lines)."
 fi
+
+rust_files=0
+total_rust_lines=0
+while IFS= read -r -d '' file; do
+  lines="$(awk 'END { print NR }' < "$file")"
+  rust_files=$((rust_files + 1))
+  total_rust_lines=$((total_rust_lines + lines))
+done < <(find "$ROOT_DIR" \
+  \( -path "$ROOT_DIR/.git" -o -path "$ROOT_DIR/.terrane" -o -path "$ROOT_DIR/target" -o -path "$ROOT_DIR/site-dist" -o -path "$ROOT_DIR/_verifiedmark" \) -prune \
+  -o -type f -name '*.rs' -print0)
+
+if (( total_rust_lines > rust_budget )); then
+  echo "FAIL  Rust LOC budget exceeded: ${total_rust_lines} > ${rust_budget} lines (${rust_files} .rs file(s))." >&2
+  echo "Terrane is 100% zero-Rust — write all compiler, CLI, and tooling logic in verified .trn Plates." >&2
+  exit 1
+fi
+
+echo "Zero-Rust hygiene gate passed (0 Rust files required; Rust LOC ${total_rust_lines}/${rust_budget})."

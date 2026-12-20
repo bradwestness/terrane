@@ -27,15 +27,15 @@ if [[ -d "$ROOT/assets" ]]; then
 fi
 echo "terrane.westness.cc" > "$OUT/CNAME"
 
-# Build terrane CLI once, then emit every .wasm component fresh from source
-CARGO_FLAGS=()
-BIN="$ROOT/target/debug/terrane"
-if [[ "$PROFILE" == "release" ]]; then
-  CARGO_FLAGS+=(--release)
-  BIN="$ROOT/target/release/terrane"
+# Bootstrap zero-Rust terrane CLI if TERRANE_BIN is not provided, then emit every .wasm fresh from source
+if [[ -n "${TERRANE_BIN:-}" && -x "${TERRANE_BIN}" ]]; then
+  BIN="$TERRANE_BIN"
+else
+  BIN="$ROOT/.terrane/bootstrap/bin/terrane"
+  if [[ ! -x "$BIN" ]]; then
+    "$ROOT/scripts/bootstrap-stage0.sh" --out-dir "$ROOT/.terrane/bootstrap"
+  fi
 fi
-
-cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane --bin terrane "${CARGO_FLAGS[@]}"
 
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"

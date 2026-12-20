@@ -67,42 +67,48 @@ terrane upgrade --rollback
 
 ## Quick Start
 
-Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify`.
+Requires zero Rust / Cargo — only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_WITH_Z3=1`) for `prove`/`verify`.
 
 ```bash
-# Run or build an executable Plate (zero flags in single-Plate or multi-Plate workspaces)
-cargo run -- run
-cargo run -- run -- Alice
-cargo run -- build greeter --verify
+# Bootstrap all 5 zero-Rust native binaries from source (Stage 0 vN-1 -> Stage 1 == Stage 2)
+./scripts/bootstrap-stage0.sh
+export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 
-# Verify a single spec, a Plate directory, or the entire workspace
-cargo run -- verify plates/examples/ring_math.trn.v.md
-cargo run -- verify plates/compiler
-cargo run -- verify
+# Run or build an executable Plate (zero flags in single-Plate or multi-Plate workspaces)
+terrane run plates/greeter
+terrane run plates/greeter -- Alice
+terrane build plates/greeter --native -o /tmp/greeter
+
+# Verify a single spec, a Plate directory, or run all 23 Plate test suites
+terrane verify plates/examples/ring_math.trn.v.md
+terrane verify plates/std/core
+terrane test plates
 
 # Inspect or verify a capability-bounded Plate / meta-plate
-cargo run -- plate inspect std
-cargo run -- plate verify std
+terrane plate inspect std
+terrane plate verify greeter
 
-# Confirm bit-exact 3-stage self-hosted fixed point across all 12 compiler passes (415 KB)
-cargo run --release -- bootstrap --check
+# Confirm bit-exact fixed point across all 12 compact .wasm compiler seeds (475 KB)
+terrane bootstrap --check
 
 # Export a .wit interface or generate searchable static HTML API docs
-cargo run -- wit plates/compiler/sexpr_lexer.trn.v.md
-cargo run -- doc -o /tmp/terrane-api-docs
+terrane wit plates/compiler/sexpr_lexer.trn.v.md
+terrane doc plates -o /tmp/terrane-api-docs
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for AI coding agents
-cargo run -- mcp
+terrane mcp
 ```
 
 See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Started) for the complete CLI walkthrough.
 
 ## Architecture
 
+Terrane is **100% self-hosted (`0` LOC Rust)** across Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped zero-Rust native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `plates/greeter/` & `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
-| [`crates/terrane`](https://github.com/bradwestness/terrane/tree/main/crates/terrane) | Single minimal safe-Rust native host kernel (`ir`, `smt`, `wasm`, `spec`, `cli` — 7 external dependencies total): Wasmtime + Cranelift sandbox & host-FS backend, Z3 solver bridge + proof cache, VerifiedMark verification harness, and thin CLI/MCP driver executing `cli.wasm` |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `475 KB` bit-exact fixed-point `.wasm` fallback seeds in `plates/compiler/.trn/bootstrap/`; `plates/native/` — target-isolated ARM64 Mach-O, Linux x86-64/ARM64 ELF64, and Windows x86-64 PE64 backends; `plates/cli/` — reusable CLI/MCP library Plates + `cli.wasm` seed; `plates/tools/` — five capability-scoped zero-Rust native binaries: `terrane` router, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`; `plates/greeter/`, `plates/orders_api/`, `plates/htmx/`, `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`scripts/`](https://github.com/bradwestness/terrane/tree/main/scripts) | Pinned-release zero-Rust Stage-0 bootstrap (`bootstrap-stage0.sh` / `bootstrap-stage0.ps1` + `stage0-toolchain.lock`), standalone cross-platform CLI & MCP integration test suite (`test-native-cli.py`), Plate-DAG CI scope planner (`affected-plates.py`), and zero-Rust Wasm playground site builder (`build-site.sh`) |
 
 ## Documentation
 

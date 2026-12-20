@@ -1,1 +1,3 @@
-13425
+# Maximum allowed Rust LOC in the repository.
+# Terrane completed the full zero-Rust cutover: 0 LOC Rust forever!
+0

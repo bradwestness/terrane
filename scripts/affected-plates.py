@@ -30,7 +30,6 @@ DOCS_ONLY_FILES = {
 }
 
 CROSS_PLATFORM_PREFIXES = (
-    "crates/",
     "plates/native/",
     "plates/tools/",
     "plates/cli/",
@@ -41,8 +40,6 @@ CROSS_PLATFORM_PREFIXES = (
 )
 
 CROSS_PLATFORM_EXACT = {
-    "Cargo.toml",
-    "Cargo.lock",
     "install.sh",
     "install.ps1",
 }

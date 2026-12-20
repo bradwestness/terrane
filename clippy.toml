@@ -1,5 +1,0 @@
-# Complexity and function-size guardrails (enforced via `-D warnings`).
-cognitive-complexity-threshold = 30
-too-many-lines-threshold = 100
-too-many-arguments-threshold = 7
-doc-valid-idents = ["VerifiedMark", ".."]
