@@ -1415,6 +1415,129 @@ class NativeCliSuite:
             # l1=41; f_10(41)=51; f_4998(40)=5038; l1=41; 100/7=14; 100%7=2; l20=0 -> 5146
             assert a_many["ok"] is True and a_many["aot"] is True and a_many["return"] == 5146, f"unexpected 5000-fn streaming AOT result: {a_many}"
 
+            # 2c. Streaming AOT Phase 2 tests: inline bounds-checked loads/stores (all widths & signedness),
+            #     OOB traps (including 32-bit wrap-around), memory.grow cache refresh across calls,
+            #     VStack VK_LOCAL aliasing on local.set/tee, nested VK_ACC spilling, immediate shifts/ALU,
+            #     and tight inline linear-memory scan kernel.
+            p2_tsec = sec(
+                1,
+                vec([
+                    b"\x60\x00\x01\x7e",  # 0: () -> i64
+                    b"\x60\x01\x7e\x01\x7e",  # 1: (i64) -> i64
+                    b"\x60\x01\x7f\x01\x7f",  # 2: (i32) -> i32
+                    b"\x60\x04\x7e\x7e\x7e\x7e\x01\x7e",  # 3: (i64,i64,i64,i64) -> i64
+                ]),
+            )
+            p2_fsec = sec(3, vec([uleb(0), uleb(1), uleb(1), uleb(2), uleb(0), uleb(3), uleb(1)]))
+            p2_msec = sec(5, vec([b"\x01\x01\x08"]))  # 1 page min, 8 max
+            p2_esec = sec(
+                7,
+                vec([
+                    wname("mem_widths") + b"\x00" + uleb(0),
+                    wname("mem_oob_load") + b"\x00" + uleb(1),
+                    wname("mem_oob_store") + b"\x00" + uleb(2),
+                    wname("grow_via_callee") + b"\x00" + uleb(4),
+                    wname("vstack_alias") + b"\x00" + uleb(5),
+                    wname("mem_scan") + b"\x00" + uleb(6),
+                ]),
+            )
+            # fn 0: mem_widths() -> exercises i32/i64 load8_s/u, load16_s/u, load32_s/u, load64, store8/16/32/64 with non-zero offsets
+            b_p2_widths = fn_body(
+                b"\x00",
+                # store8 0x85 at 0x100 + off=3
+                b"\x41" + sleb(0x100) + b"\x41" + sleb(0x85) + b"\x3a\x00" + uleb(3)
+                # store16 0x8002 at 0x100 + off=8
+                + b"\x41" + sleb(0x100) + b"\x41" + sleb(0x8002) + b"\x3b\x01" + uleb(8)
+                # store32 -2147483643 (0x80000005) at 0x100 + off=16
+                + b"\x41" + sleb(0x100) + b"\x41" + sleb(-2147483643) + b"\x36\x02" + uleb(16)
+                # store64 0x0102030405060708 at 0x100 + off=24
+                + b"\x41" + sleb(0x100) + b"\x42" + sleb(0x0102030405060708) + b"\x37\x03" + uleb(24)
+                # sum: i32.load8_s(sext64) + i32.load8_u(zext64) + i64.load8_s + i64.load8_u
+                + b"\x41" + sleb(0x100) + b"\x2c\x00" + uleb(3) + b"\xac"
+                + b"\x41" + sleb(0x100) + b"\x2d\x00" + uleb(3) + b"\xad\x7c"
+                + b"\x41" + sleb(0x100) + b"\x30\x00" + uleb(3) + b"\x7c"
+                + b"\x41" + sleb(0x100) + b"\x31\x00" + uleb(3) + b"\x7c"
+                # + i32.load16_s(sext64) + i32.load16_u(zext64) + i64.load16_s + i64.load16_u
+                + b"\x41" + sleb(0x100) + b"\x2e\x01" + uleb(8) + b"\xac\x7c"
+                + b"\x41" + sleb(0x100) + b"\x2f\x01" + uleb(8) + b"\xad\x7c"
+                + b"\x41" + sleb(0x100) + b"\x32\x01" + uleb(8) + b"\x7c"
+                + b"\x41" + sleb(0x100) + b"\x33\x01" + uleb(8) + b"\x7c"
+                # + i64.load32_s + i64.load32_u + i64.load
+                + b"\x41" + sleb(0x100) + b"\x34\x02" + uleb(16) + b"\x7c"
+                + b"\x41" + sleb(0x100) + b"\x35\x02" + uleb(16) + b"\x7c"
+                + b"\x41" + sleb(0x100) + b"\x29\x03" + uleb(24) + b"\x7c",
+            )
+            # fn 1: mem_oob_load(addr: i64) -> i64: i32.load(wrap(addr), off=0) zext64
+            b_p2_oob_ld = fn_body(b"\x00", b"\x20\x00\xa7\x28\x02\x00\xad")
+            # fn 2: mem_oob_store(addr: i64) -> i64: i32.store(wrap(addr), off=8, 77); return 77
+            b_p2_oob_st = fn_body(b"\x00", b"\x20\x00\xa7\x41" + sleb(77) + b"\x36\x02" + uleb(8) + b"\x42" + sleb(77))
+            # fn 3: do_grow(pages: i32) -> i32: memory.grow(pages)
+            b_p2_dogrow = fn_body(b"\x00", b"\x20\x00\x40\x00")
+            # fn 4: grow_via_callee() -> calls do_grow(2) then inline stores/loads at page 2 (0x20000)
+            b_p2_growcall = fn_body(
+                b"\x00",
+                b"\x41\x02\x10" + uleb(3) + b"\x1a"
+                + b"\x41" + sleb(0x20000) + b"\x42" + sleb(987654321) + b"\x37\x03\x00"
+                + b"\x41" + sleb(0x20000) + b"\x29\x03\x00",
+            )
+            # fn 5: vstack_alias(a, b, c, d) -> tests VK_LOCAL aliasing on set/tee, nested VK_ACC spill, & imm shifts/ALU
+            # locals: p0=a, p1=b, p2=c, p3=d, l4, l5
+            b_p2_alias = fn_body(
+                b"\x01\x02\x7e",
+                # l4 = old_a + (set a = 99) -> actually: push a; a=99; push a -> old_a*100 + 99
+                b"\x20\x00\x42" + sleb(99) + b"\x21\x00\x42" + sleb(100) + b"\x7e\x20\x00\x7c\x21\x04"
+                # l5 = old_b + (tee b = 7) -> old_b + 7, and b is now 7
+                + b"\x20\x01\x42\x07\x22\x01\x7c\x21\x05"
+                # nested VK_ACC: ((c + 3) * (d - 2)) + ((l4 << 1) ^ 5) + l5 + b
+                + b"\x20\x02\x42\x03\x7c\x20\x03\x42\x02\x7d\x7e"
+                + b"\x20\x04\x42\x01\x86\x42\x05\x85\x7c"
+                + b"\x20\x05\x7c\x20\x01\x7c",
+            )
+            # fn 6: mem_scan(cnt: i64) -> writes a[i]=i*3+1 (i32.store) and sums a[0..cnt-1] (i32.load)
+            # locals: p0=cnt, l1=i, l2=sum
+            b_p2_scan = fn_body(
+                b"\x01\x02\x7e",
+                b"\x03\x40"
+                + b"\x20\x01\xa7\x41\x02\x74"
+                + b"\x20\x01\xa7\x41\x03\x6c\x41\x01\x6a\x36\x02\x00"
+                + b"\x20\x01\x42\x01\x7c\x22\x01\x20\x00\x53\x0d\x00\x0b"
+                + b"\x42\x00\x21\x01"
+                + b"\x03\x40"
+                + b"\x20\x02\x20\x01\xa7\x41\x02\x74\x28\x02\x00\xad\x7c\x21\x02"
+                + b"\x20\x01\x42\x01\x7c\x22\x01\x20\x00\x53\x0d\x00\x0b"
+                + b"\x20\x02",
+            )
+            p2_wasm = out_dir / "phase2_aot.wasm"
+            p2_wasm.write_bytes(
+                b"\x00asm\x01\x00\x00\x00"
+                + p2_tsec + p2_fsec + p2_msec + p2_esec
+                + sec(10, vec([b_p2_widths, b_p2_oob_ld, b_p2_oob_st, b_p2_dogrow, b_p2_growcall, b_p2_alias, b_p2_scan]))
+            )
+            # Check all 23 load/store width & signedness results:
+            # (-123+133)*2 + (-32766+32770)*2 + (-2147483643+2147483653) + 0x0102030405060708
+            exp_widths = 20 + 8 + 10 + 0x0102030405060708
+            r_w = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "mem_widths", "--json"], cwd=out_dir).stdout)
+            assert r_w["ok"] is True and r_w["return"] == exp_widths, f"unexpected mem_widths: {r_w} vs {exp_widths}"
+            # Check exact boundary valid vs OOB traps (including 0xffffffff wrap-around!)
+            r_ok_edge = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "mem_oob_load", "--args", "65532", "--json"], cwd=out_dir).stdout)
+            assert r_ok_edge["ok"] is True and r_ok_edge["return"] == 0
+            for oob_fn, oob_arg in [("mem_oob_load", "65533"), ("mem_oob_store", "65525"), ("mem_oob_store", "4294967295")]:
+                r_oob = run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", oob_fn, "--args", oob_arg, "--json"], cwd=out_dir, expect_ok=False)
+                assert r_oob.returncode != 0, f"expected OOB trap for {oob_fn}({oob_arg}), got {r_oob.stdout}"
+                dj = json.loads(r_oob.stdout)
+                assert dj["ok"] is False and dj["trap"] == 2, f"expected trap=2 for {oob_fn}({oob_arg}), got {dj}"
+            # Check memory.grow inside callee refreshes caller's pinned (mem_base, mem_len) cache
+            r_gc = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "grow_via_callee", "--json"], cwd=out_dir).stdout)
+            assert r_gc["ok"] is True and r_gc["return"] == 987654321 and r_gc["memory_pages"] == 3, f"unexpected grow_via_callee: {r_gc}"
+            # Check VStack VK_LOCAL aliasing & nested VK_ACC spilling: a=10, b=20, c=5, d=9
+            # l4 = 10*100+99 = 1099; l5 = 20+7 = 27; b=7; ((5+3)*(9-2)) + ((1099<<1)^5) + 27 + 7 = 56 + (2198^5) + 34 = 56 + 2195 + 34 = 2285
+            r_al = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "vstack_alias", "--args", "10,20,5,9", "--json"], cwd=out_dir).stdout)
+            assert r_al["ok"] is True and r_al["return"] == 2285, f"unexpected vstack_alias: {r_al}"
+            # Check tight inline linear-memory scan kernel (16,384 i32s = 64 KiB full page!)
+            exp_scan = sum(i * 3 + 1 for i in range(16384))
+            r_sc = json.loads(run_cmd([self.terrane, "run", str(p2_wasm), "--aot", "--fn", "mem_scan", "--args", "16384", "--json"], cwd=out_dir).stdout)
+            assert r_sc["ok"] is True and r_sc["return"] == exp_scan, f"unexpected mem_scan: {r_sc} vs {exp_scan}"
+
             # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
             # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences
             # (so total queries = resets + 1), and emits `<verdict>\n` once per query on fd_write(1).

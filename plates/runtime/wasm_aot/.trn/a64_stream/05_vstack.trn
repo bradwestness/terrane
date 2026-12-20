@@ -1,0 +1,271 @@
+; Streaming Wasm-to-AArch64 compiler: contiguous-prefix Virtual Operand Stack (VStack).
+(module runtime/wasm_aot/a64_stream
+  (use native/common/grow_code as gc)
+
+  ; VStack buffer layout (len >= 516):
+  ;   vst[0] = depth (logical stack height, 0..65536)
+  ;   vst[1] = n_phys (contiguous prefix on native CPU stack, 0 <= n_phys <= depth)
+  ;   vst[2] = reserved (0)
+  ;   vst[3] = acc_idx (-1 if no VK_ACC live, else n_phys <= acc_idx < depth in x0)
+  ;   entry i (n_phys <= i < depth, i < 252):
+  ;     vst[4 + i*2] = kind (1=AVS_IMM, 2=AVS_LOC, 3=AVS_ACC)
+  ;     vst[5 + i*2] = val  (immediate i64 or local index)
+  (const AVS_LEN i64 516)
+  (const AVS_CAP i64 252)
+  (const AVS_IMM i64 1)
+  (const AVS_LOC i64 2)
+  (const AVS_ACC i64 3)
+
+  (fn a_vs_depth
+    (params (ref vst buf))
+    (eff)
+    (req (ge (len vst) AVS_LEN))
+    (ens (and (ge result 0) (le result 65536)))
+    (ret i64)
+    (body
+      (let d (load vst 0))
+      (ret (select (lt d 0) 0 (select (gt d 65536) 65536 d)))))
+
+  (fn a_vs_init
+    (params (mut vst buf))
+    (eff)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (store vst 0 0)
+      (store vst 1 0)
+      (store vst 2 0)
+      (store vst 3 -1)
+      (ret unit)))
+
+  (fn a_vs_reset
+    (params (mut vst buf) (val depth i64))
+    (eff)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (select (lt depth 0) 0 (select (gt depth 65536) 65536 depth)))
+      (store vst 0 d)
+      (store vst 1 d)
+      (store vst 3 -1)
+      (ret unit)))
+
+  ; Flush virtual entries [n_phys .. target-1] onto CPU stack using x9 as scratch (NEVER clobbers x0!)
+  (fn a_vs_spill_to
+    (params (mut g gc::GrowCode) (mut vst buf) (val target i64))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let depth (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (let lim (select (gt target depth) depth target))
+      (if (or (lt nphys 0) (le lim nphys) (gt lim AVS_CAP)) (then (ret unit)))
+      (let_mut i nphys)
+      (while (inv (and (ge i nphys) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let base (add 4 (mul i 2)))
+        (let k (load vst base))
+        (let v (load vst (add base 1)))
+        (if (eq k AVS_ACC)
+          (then
+            (do (call a_push_reg g 0))
+            (store vst 3 -1))
+          (elif (eq k AVS_IMM)
+            (do (call a_mov_i64 g 9 v))
+            (do (call a_push_reg g 9)))
+          (else
+            (if (and (ge v 0) (le v 4095))
+              (then (do (call a_load_local g 9 v)))
+              (else (do (call a_mov_i64 g 9 0))))
+            (do (call a_push_reg g 9))))
+        (set i (add i 1)))
+      (store vst 1 lim)
+      (ret unit)))
+
+  (fn a_vs_spill_all
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (do (call a_vs_spill_to g vst d))
+      (ret unit)))
+
+  (fn a_vs_spill_acc
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let ai (load vst 3))
+      (if (and (ge ai 0) (lt ai AVS_CAP))
+        (then (do (call a_vs_spill_to g vst (add ai 1)))))
+      (ret unit)))
+
+  ; Spill any live VK_ACC sitting strictly below the top `keep` entries (so writing x0 won't clobber it)
+  (fn a_vs_spill_acc_below
+    (params (mut g gc::GrowCode) (mut vst buf) (val keep i64))
+    (eff alloc)
+    (req (and (ge (len vst) AVS_LEN) (ge keep 0) (le keep 16)))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (let ai (load vst 3))
+      (if (and (ge d keep) (ge ai 0) (lt ai (sub d keep)) (lt ai AVS_CAP))
+        (then (do (call a_vs_spill_to g vst (add ai 1)))))
+      (ret unit)))
+
+  ; Spill any VK_LOCAL(lidx) below index `limit` BEFORE overwriting local `lidx`
+  (fn a_vs_spill_local
+    (params (mut g gc::GrowCode) (mut vst buf) (val lidx i64) (val limit i64))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (let lim (select (gt limit d) d limit))
+      (if (or (lt nphys 0) (le lim nphys) (gt lim AVS_CAP)) (then (ret unit)))
+      (let_mut last -1)
+      (let_mut i nphys)
+      (while (inv (and (ge i nphys) (le i lim) (ge last -1) (lt last AVS_CAP))) (decreases (sub lim i)) (lt i lim)
+        (let base (add 4 (mul i 2)))
+        (if (and (eq (load vst base) AVS_LOC) (eq (load vst (add base 1)) lidx))
+          (then (set last i)))
+        (set i (add i 1)))
+      (if (ge last 0) (then (do (call a_vs_spill_to g vst (add last 1)))))
+      (ret unit)))
+
+  (fn a_vs_push_imm
+    (params (mut g gc::GrowCode) (mut vst buf) (val v i64))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (if (ge d 65536) (then (ret unit)))
+      (if (ge d AVS_CAP)
+        (then
+          (do (call a_vs_spill_all g vst))
+          (do (call a_mov_i64 g 9 v))
+          (do (call a_push_reg g 9))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base AVS_IMM)
+      (store vst (add base 1) v)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  (fn a_vs_push_local
+    (params (mut g gc::GrowCode) (mut vst buf) (val lidx i64))
+    (eff alloc)
+    (req (and (ge (len vst) AVS_LEN) (ge lidx 0) (le lidx 4095)))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (if (ge d 65536) (then (ret unit)))
+      (if (ge d AVS_CAP)
+        (then
+          (do (call a_vs_spill_all g vst))
+          (do (call a_load_local g 9 lidx))
+          (do (call a_push_reg g 9))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base AVS_LOC)
+      (store vst (add base 1) lidx)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  (fn a_vs_push_acc
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (if (ge d 65536) (then (ret unit)))
+      (if (ge d AVS_CAP)
+        (then
+          (do (call a_push_reg g 0))
+          (store vst 0 (add d 1))
+          (store vst 1 (add d 1))
+          (ret unit)))
+      (let base (add 4 (mul d 2)))
+      (store vst base AVS_ACC)
+      (store vst (add base 1) 0)
+      (store vst 3 d)
+      (store vst 0 (add d 1))
+      (ret unit)))
+
+  ; Pop top entry directly into AArch64 register `dst` (0..11)
+  (fn a_vs_pop_reg
+    (params (mut g gc::GrowCode) (mut vst buf) (val dst i64))
+    (eff alloc)
+    (req (and (ge (len vst) AVS_LEN) (ge dst 0) (le dst 15)))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (le d 0)
+        (then (do (call a_pop_reg g dst)) (ret unit)))
+      (let top (sub d 1))
+      (store vst 0 top)
+      (if (or (lt nphys 0) (lt top nphys) (ge top AVS_CAP))
+        (then
+          (if (gt nphys top) (then (store vst 1 top)))
+          (do (call a_pop_reg g dst))
+          (ret unit)))
+      (let base (add 4 (mul top 2)))
+      (let k (load vst base))
+      (let v (load vst (add base 1)))
+      (if (eq k AVS_ACC)
+        (then
+          (store vst 3 -1)
+          (do (call a_mov_reg g dst 0)))
+        (elif (eq k AVS_IMM)
+          (do (call a_mov_i64 g dst v)))
+        (else
+          (if (and (ge v 0) (le v 4095))
+            (then (do (call a_load_local g dst v)))
+            (else (do (call a_mov_i64 g dst 0))))))
+      (ret unit)))
+
+  (fn a_vs_top_is_imm
+    (params (ref vst buf) (mut tmp buf))
+    (eff)
+    (req (and (ge (len vst) AVS_LEN) (ge (len tmp) 1)))
+    (ret bool)
+    (body
+      (let d (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (or (le d 0) (le d nphys) (gt d AVS_CAP)) (then (ret false)))
+      (let top (sub d 1))
+      (let base (add 4 (mul top 2)))
+      (if (ne (load vst base) AVS_IMM) (then (ret false)))
+      (store tmp 0 (load vst (add base 1)))
+      (ret true)))
+
+  (fn a_vs_drop
+    (params (mut g gc::GrowCode) (mut vst buf))
+    (eff alloc)
+    (req (ge (len vst) AVS_LEN))
+    (ret unit)
+    (body
+      (let d (call a_vs_depth vst))
+      (let nphys (load vst 1))
+      (if (le d 0) (then (do (call a_add_sp g 16)) (ret unit)))
+      (let top (sub d 1))
+      (store vst 0 top)
+      (if (lt top nphys)
+        (then
+          (store vst 1 top)
+          (do (call a_add_sp g 16)))
+        (else
+          (if (eq (load vst 3) top) (then (store vst 3 -1)))))
+      (ret unit)))
+)

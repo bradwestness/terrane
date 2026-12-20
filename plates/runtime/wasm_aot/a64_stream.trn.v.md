@@ -2,9 +2,11 @@
 
 Direct streaming WebAssembly-to-AArch64 machine-code compiler targeting both Linux ARM64 ELF64
 and Apple Silicon ARM64 Mach-O via `native/common/grow_code`. Compiles every defined Wasm
-function directly from bytecode into growable native AArch64 machine code with direct ±128 MiB
-`b`/`bl`/`cbz` structured control flow, stack-frame locals, native 16-byte-aligned operand stack,
-parametric AArch64 ISA bit-encoders, and zero heap allocations per call.
+function directly from bytecode into growable native AArch64 machine code with pinned
+callee-saved linear-memory and hot-local registers (`x19 = rt`, `x20 = mem_base`, `x21 = mem_len`,
+`x22..x25 = l0..l3`), inline bounds-checked native loads/stores, compile-time virtual operand
+stack (`VStack`), immediate-operand ALU fast paths, direct ±128 MiB `b`/`bl`/`cbz` structured
+control flow, parametric AArch64 ISA bit-encoders, and zero heap allocations per call.
 
 ## Permissions
 - Only: `alloc`
@@ -99,6 +101,46 @@ Encodes `CSEL Rd, Rn, Rm, cond`.
 | sf | rm | cond | rn | rd | returns |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 1 | 1 | 0 | 0 | 0x9a811000 |
+
+### `a64_enc_ldst_reg(size: int, opc: int, rm: int, rn: int, rt: int) -> int`
+
+Encodes an AArch64 register-offset load/store instruction (`LDR`/`LDRB`/`LDRH`/`LDRSB`/`LDRSH`/`LDRSW`/`STR`/`STRB`/`STRH` `Rt, [Xn, Xm]`).
+
+| size | opc | rm | rn | rt | returns |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 1 | 20 | 2 | 0x38216a82 |
+| 0 | 1 | 1 | 20 | 0 | 0x38616a80 |
+| 0 | 2 | 1 | 20 | 0 | 0x38a16a80 |
+| 0 | 3 | 1 | 20 | 0 | 0x38e16a80 |
+| 1 | 0 | 1 | 20 | 2 | 0x78216a82 |
+| 1 | 1 | 1 | 20 | 0 | 0x78616a80 |
+| 1 | 2 | 1 | 20 | 0 | 0x78a16a80 |
+| 1 | 3 | 1 | 20 | 0 | 0x78e16a80 |
+| 2 | 0 | 1 | 20 | 2 | 0xb8216a82 |
+| 2 | 1 | 1 | 20 | 0 | 0xb8616a80 |
+| 2 | 2 | 1 | 20 | 0 | 0xb8a16a80 |
+| 3 | 0 | 1 | 20 | 2 | 0xf8216a82 |
+| 3 | 1 | 1 | 20 | 0 | 0xf8616a80 |
+
+### `a64_enc_bcond(imm_insns: int, cond: int) -> int`
+
+Encodes an AArch64 conditional branch `B.<cond> #(imm_insns * 4)`.
+
+| imm_insns | cond | returns |
+| --- | --- | --- |
+| 2 | 9 | 0x54000049 |
+| 11 | 9 | 0x54000169 |
+
+### `a64_enc_addsub_imm(sf: int, op: int, s: int, imm12: int, rn: int, rd: int) -> int`
+
+Encodes an AArch64 immediate `ADD`/`SUB`/`SUBS` (`CMP`) instruction.
+
+| sf | op | s | imm12 | rn | rd | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0 | 1 | 1 | 9 | 0x91000429 |
+| 1 | 0 | 0 | 8 | 1 | 9 | 0x91002029 |
+| 0 | 1 | 1 | 0 | 0 | 31 | 0x7100001f |
+| 1 | 1 | 1 | 0 | 0 | 31 | 0xf100001f |
 
 ### `compile_wasm_a64(ctx: native/common/state::EmitState, harness_src: bytes, wasm: bytes) -> bytes`
 

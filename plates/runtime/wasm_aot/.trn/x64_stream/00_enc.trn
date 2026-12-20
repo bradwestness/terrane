@@ -1,4 +1,4 @@
-; Streaming Wasm-to-x86-64 compiler: parametric REX/ModRM encoders & hex-literal GrowCode emitters.
+; Streaming Wasm-to-x86-64 compiler: parametric REX/ModRM/SIB encoders, pinned memory cache & inline load/store emitters.
 (module runtime/wasm_aot/x64_stream
   (use native/common/grow_code as gc)
 
@@ -6,7 +6,7 @@
   (const X64_MAX_PATCH i64 8192)
   (const X64_MASK32 i64 0xffffffff)
 
-  ; Common x86-64 condition codes (0x0f <cc> for Jcc / SETcc):
+  ; Common x86-64 condition codes (0x0f <cc> for SETcc):
   (const X64_CC_B i64 0x92)
   (const X64_CC_AE i64 0x93)
   (const X64_CC_E i64 0x94)
@@ -33,6 +33,23 @@
     (ret i64)
     (body
       (ret (bor (shl (band md 3) 6) (bor (shl (band reg 7) 3) (band rm 7))))))
+
+  (fn x64_enc_sib
+    (params (val scale i64) (val index i64) (val base i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (bor (shl (band scale 3) 6) (bor (shl (band index 7) 3) (band base 7))))))
+
+  (fn x64_mem_width
+    (params (val op i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (eq op 44) (eq op 45) (eq op 48) (eq op 49) (eq op 58) (eq op 60)) (then (ret 1)))
+      (if (or (eq op 46) (eq op 47) (eq op 50) (eq op 51) (eq op 59) (eq op 61)) (then (ret 2)))
+      (if (or (eq op 41) (eq op 43) (eq op 55) (eq op 57)) (then (ret 8)))
+      (ret 4)))
 
   (fn x_e2
     (params (mut g gc::GrowCode) (val b0 i64) (val b1 i64))
@@ -64,125 +81,115 @@
       (do (call gc::gc_u8 g b3))
       (ret unit)))
 
-  (fn x_mov_rax_i64
-    (params (mut g gc::GrowCode) (val v i64))
+  ; Move 64-bit immediate into x86-64 hardware register `hw` (0=rax,1=rcx,2=rdx,6=rsi,7=rdi,8..11=r8..r11)
+  (fn x_mov_hw_i64
+    (params (mut g gc::GrowCode) (val hw i64) (val v i64))
     (eff alloc)
+    (req (and (ge hw 0) (le hw 11)))
     (ret unit)
     (body
+      (let b (shr_u hw 3))
+      (let lo (band hw 7))
       (if (eq v 0)
-        (then (do (call x_e2 g 0x31 0xc0)) (ret unit)))
+        (then
+          (if (ne b 0) (then (do (call gc::gc_u8 g 0x45))))
+          (do (call x_e2 g 0x31 (call x64_enc_modrm 3 lo lo)))
+          (ret unit)))
       (if (and (ge v 0) (le v 0x7fffffff))
-        (then (do (call gc::gc_u8 g 0xb8)) (do (call gc::gc_u32_le g v)) (ret unit)))
-      (do (call x_e2 g 0x48 0xb8))
+        (then
+          (if (ne b 0) (then (do (call gc::gc_u8 g 0x41))))
+          (do (call gc::gc_u8 g (add 0xb8 lo)))
+          (do (call gc::gc_u32_le g v))
+          (ret unit)))
+      (do (call x_e2 g (call x64_enc_rex 1 0 0 b) (add 0xb8 lo)))
       (do (call gc::gc_i64_le g v))
       (ret unit)))
 
-  (fn x_mov_rcx_i64
-    (params (mut g gc::GrowCode) (val v i64))
+  (fn x_mov_hw_from_rax
+    (params (mut g gc::GrowCode) (val dst i64))
     (eff alloc)
+    (req (and (ge dst 0) (le dst 11)))
     (ret unit)
     (body
-      (if (and (ge v 0) (le v 0x7fffffff))
-        (then (do (call gc::gc_u8 g 0xb9)) (do (call gc::gc_u32_le g v)) (ret unit)))
-      (do (call x_e2 g 0x48 0xb9))
-      (do (call gc::gc_i64_le g v))
+      (if (eq dst 0) (then (ret unit)))
+      (let b (shr_u dst 3))
+      (let lo (band dst 7))
+      (do (call x_e3 g (call x64_enc_rex 1 0 0 b) 0x89 (call x64_enc_modrm 3 0 lo)))
       (ret unit)))
 
-  (fn x_mov_rdx_i64
-    (params (mut g gc::GrowCode) (val v i64))
+  (fn x_pop_hw
+    (params (mut g gc::GrowCode) (val dst i64))
     (eff alloc)
+    (req (and (ge dst 0) (le dst 11)))
     (ret unit)
     (body
-      (do (call gc::gc_u8 g 0xba))
-      (do (call gc::gc_u32_le g v))
+      (if (ge dst 8) (then (do (call gc::gc_u8 g 0x41))))
+      (do (call gc::gc_u8 g (add 0x58 (band dst 7))))
       (ret unit)))
 
-  (fn x_mov_rdi_i64
-    (params (mut g gc::GrowCode) (val v i64))
-    (eff alloc)
-    (ret unit)
+  (fn x_call_arg_hw
+    (params (val k i64))
+    (eff)
+    (ens (and (ge result 0) (le result 11)))
+    (ret i64)
     (body
-      (do (call gc::gc_u8 g 0xbf))
-      (do (call gc::gc_u32_le g v))
-      (ret unit)))
+      (switch k
+        (case 1 (ret 6))
+        (case 2 (ret 2))
+        (case 3 (ret 1))
+        (case 4 (ret 8))
+        (case 5 (ret 9))
+        (case 6 (ret 10))
+        (case 7 (ret 11))
+        (default (ret 0)))))
 
-  (fn x_mov_rsi_i64
-    (params (mut g gc::GrowCode) (val v i64))
+  ; Load Wasm local `lidx` into hardware register `dst` (uses r8..r11 when reg_locs==1 and lidx<4, else [rbp-8*(lidx+4)])
+  (fn x_load_local_hw
+    (params (mut g gc::GrowCode) (val lidx i64) (val dst i64) (val reg_locs i64))
     (eff alloc)
+    (req (and (ge lidx 0) (le lidx 4095) (ge dst 0) (le dst 11)))
     (ret unit)
     (body
-      (do (call gc::gc_u8 g 0xbe))
-      (do (call gc::gc_u32_le g v))
-      (ret unit)))
-
-  ; Load/store local slot `slot` (slot 0 = rt at [rbp-8], Wasm local k = slot k+1 at [rbp-8*(k+2)])
-  (fn x_load_slot_rax
-    (params (mut g gc::GrowCode) (val slot i64))
-    (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
-    (ret unit)
-    (body
-      (let disp (neg (mul (add slot 1) 8)))
-      (do (call x_e3 g 0x48 0x8b (call x64_enc_modrm 2 0 5)))
+      (if (and (eq reg_locs 1) (lt lidx 4))
+        (then
+          (let b (shr_u dst 3))
+          (let lo (band dst 7))
+          (do (call x_e3 g (call x64_enc_rex 1 1 0 b) 0x89 (call x64_enc_modrm 3 lidx lo)))
+          (ret unit)))
+      (let disp (neg (mul (add lidx 4) 8)))
+      (let r (shr_u dst 3))
+      (let lo (band dst 7))
+      (do (call x_e3 g (call x64_enc_rex 1 r 0 0) 0x8b (call x64_enc_modrm 2 lo 5)))
       (do (call gc::gc_u32_le g disp))
       (ret unit)))
 
-  (fn x_load_slot_rdi
-    (params (mut g gc::GrowCode) (val slot i64))
+  ; Store `rax` into Wasm local `lidx`
+  (fn x_store_local_rax
+    (params (mut g gc::GrowCode) (val lidx i64) (val reg_locs i64))
     (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
+    (req (and (ge lidx 0) (le lidx 4095)))
     (ret unit)
     (body
-      (let disp (neg (mul (add slot 1) 8)))
-      (do (call x_e3 g 0x48 0x8b (call x64_enc_modrm 2 7 5)))
-      (do (call gc::gc_u32_le g disp))
-      (ret unit)))
-
-  (fn x_store_slot_rax
-    (params (mut g gc::GrowCode) (val slot i64))
-    (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
-    (ret unit)
-    (body
-      (let disp (neg (mul (add slot 1) 8)))
+      (if (and (eq reg_locs 1) (lt lidx 4))
+        (then (do (call x_mov_hw_from_rax g (add 8 lidx))) (ret unit)))
+      (let disp (neg (mul (add lidx 4) 8)))
       (do (call x_e3 g 0x48 0x89 (call x64_enc_modrm 2 0 5)))
       (do (call gc::gc_u32_le g disp))
       (ret unit)))
 
-  (fn x_store_param_reg
-    (params (mut g gc::GrowCode) (val reg_idx i64) (val slot i64))
+  ; Store incoming parameter register `reg_idx` (1=rsi..7=r11) into stack local `lidx` ([rbp-8*(lidx+4)])
+  (fn x_store_param_stack
+    (params (mut g gc::GrowCode) (val reg_idx i64) (val lidx i64))
     (eff alloc)
-    (req (and (ge slot 0) (le slot 4096)))
+    (req (and (ge lidx 0) (le lidx 4095)))
     (ret unit)
     (body
-      (let disp (neg (mul (add slot 1) 8)))
-      (switch reg_idx
-        (case 0 (do (call x_e3 g 0x48 0x89 0xbd)) (do (call gc::gc_u32_le g disp)))
-        (case 1 (do (call x_e3 g 0x48 0x89 0xb5)) (do (call gc::gc_u32_le g disp)))
-        (case 2 (do (call x_e3 g 0x48 0x89 0x95)) (do (call gc::gc_u32_le g disp)))
-        (case 3 (do (call x_e3 g 0x48 0x89 0x8d)) (do (call gc::gc_u32_le g disp)))
-        (case 4 (do (call x_e3 g 0x4c 0x89 0x85)) (do (call gc::gc_u32_le g disp)))
-        (case 5 (do (call x_e3 g 0x4c 0x89 0x8d)) (do (call gc::gc_u32_le g disp)))
-        (case 6 (do (call x_e3 g 0x4c 0x89 0x95)) (do (call gc::gc_u32_le g disp)))
-        (case 7 (do (call x_e3 g 0x4c 0x89 0x9d)) (do (call gc::gc_u32_le g disp)))
-        (default (set_field g err 4)))
-      (ret unit)))
-
-  (fn x_pop_param_reg
-    (params (mut g gc::GrowCode) (val reg_idx i64))
-    (eff alloc)
-    (ret unit)
-    (body
-      (switch reg_idx
-        (case 0 (do (call gc::gc_u8 g 0x5f)))
-        (case 1 (do (call gc::gc_u8 g 0x5e)))
-        (case 2 (do (call gc::gc_u8 g 0x5a)))
-        (case 3 (do (call gc::gc_u8 g 0x59)))
-        (case 4 (do (call x_e2 g 0x41 0x58)))
-        (case 5 (do (call x_e2 g 0x41 0x59)))
-        (case 6 (do (call x_e2 g 0x41 0x5a)))
-        (case 7 (do (call x_e2 g 0x41 0x5b)))
-        (default (set_field g err 4)))
+      (let hw (call x_call_arg_hw reg_idx))
+      (let disp (neg (mul (add lidx 4) 8)))
+      (let r (shr_u hw 3))
+      (let lo (band hw 7))
+      (do (call x_e3 g (call x64_enc_rex 1 r 0 0) 0x89 (call x64_enc_modrm 2 lo 5)))
+      (do (call gc::gc_u32_le g disp))
       (ret unit)))
 
   (fn x_load_rsp_param_reg
@@ -190,15 +197,11 @@
     (eff alloc)
     (ret unit)
     (body
-      (switch reg_idx
-        (case 1 (do (call x_e4 g 0x48 0x8b 0xb4 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 2 (do (call x_e4 g 0x48 0x8b 0x94 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 3 (do (call x_e4 g 0x48 0x8b 0x8c 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 4 (do (call x_e4 g 0x4c 0x8b 0x84 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 5 (do (call x_e4 g 0x4c 0x8b 0x8c 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 6 (do (call x_e4 g 0x4c 0x8b 0x94 0x24)) (do (call gc::gc_u32_le g disp)))
-        (case 7 (do (call x_e4 g 0x4c 0x8b 0x9c 0x24)) (do (call gc::gc_u32_le g disp)))
-        (default (set_field g err 4)))
+      (let hw (call x_call_arg_hw reg_idx))
+      (let r (shr_u hw 3))
+      (let lo (band hw 7))
+      (do (call x_e4 g (call x64_enc_rex 1 r 0 0) 0x8b (call x64_enc_modrm 2 lo 4) (call x64_enc_sib 0 4 4)))
+      (do (call gc::gc_u32_le g disp))
       (ret unit)))
 
   (fn x_add_rsp
@@ -212,25 +215,40 @@
         (else (do (call x_e3 g 0x48 0x81 0xc4)) (do (call gc::gc_u32_le g nbytes))))
       (ret unit)))
 
+  ; Refresh cached (r12=mem_base, r13=mem_len) from pinned rbx=rt (uses rcx, preserves rax!)
+  (fn x_reload_mem_cache
+    (params (mut g gc::GrowCode))
+    (eff alloc)
+    (ret unit)
+    (body
+      ; mov rcx, [rbx]; mov r13, [rcx]; mov r12, [rcx+8]
+      (do (call x_e3 g 0x48 0x8b 0x0b))
+      (do (call x_e3 g 0x4c 0x8b 0x29))
+      (do (call x_e4 g 0x4c 0x8b 0x61 0x08))
+      (ret unit)))
+
+  ; Restore callee-saved rbx/r12/r13, tear down frame, ret (17 bytes)
   (fn x_epilogue
     (params (mut g gc::GrowCode))
     (eff alloc)
     (ret unit)
     (body
-      ; mov rsp, rbp; pop rbp; ret
+      ; mov rbx, [rbp-8]; mov r12, [rbp-16]; mov r13, [rbp-24]; mov rsp, rbp; pop rbp; ret
+      (do (call x_e4 g 0x48 0x8b 0x5d 0xf8))
+      (do (call x_e4 g 0x4c 0x8b 0x65 0xf0))
+      (do (call x_e4 g 0x4c 0x8b 0x6d 0xe8))
       (do (call x_e3 g 0x48 0x89 0xec))
       (do (call x_e2 g 0x5d 0xc3))
       (ret unit)))
 
-  ; Set rt->trap = code; return 0
+  ; Set rt->trap = code via pinned rbx; return 0
   (fn x_emit_trap
     (params (mut g gc::GrowCode) (val code i64))
     (eff alloc)
     (ret unit)
     (body
-      ; mov rcx, [rbp-8]; mov qword ptr [rcx+96], code; xor eax, eax; epilogue
-      (do (call x_e4 g 0x48 0x8b 0x4d 0xf8))
-      (do (call x_e4 g 0x48 0xc7 0x41 0x60))
+      ; mov qword ptr [rbx+0x60], code; xor eax, eax; epilogue
+      (do (call x_e4 g 0x48 0xc7 0x43 0x60))
       (do (call gc::gc_u32_le g code))
       (do (call x_e2 g 0x31 0xc0))
       (do (call x_epilogue g))
@@ -242,11 +260,10 @@
     (eff alloc)
     (ret unit)
     (body
-      ; mov rcx, [rbp-8]; cmp qword ptr [rcx+96], 0; je +7; xor eax, eax; epilogue
-      (do (call x_e4 g 0x48 0x8b 0x4d 0xf8))
-      (do (call x_e4 g 0x48 0x83 0x79 0x60))
+      ; cmp qword ptr [rbx+0x60], 0; je +19 (2B xor + 17B epilogue)
+      (do (call x_e4 g 0x48 0x83 0x7b 0x60))
       (do (call gc::gc_u8 g 0x00))
-      (do (call x_e2 g 0x74 0x07))
+      (do (call x_e2 g 0x74 0x13))
       (do (call x_e2 g 0x31 0xc0))
       (do (call x_epilogue g))
       (ret unit)))
@@ -275,18 +292,6 @@
       (do (call gc::gc_u32_le g 0))
       (ret pos)))
 
-  (fn x_vs_adj
-    (params (mut vs buf) (val delta i64))
-    (eff)
-    (req (and (ge (len vs) 1) (ge delta -32) (le delta 32)))
-    (ret unit)
-    (body
-      (let cur (load vs 0))
-      (let clamped (select (lt cur 0) 0 (select (gt cur 65536) 65536 cur)))
-      (let nv (add clamped delta))
-      (store vs 0 (select (lt nv 0) 0 nv))
-      (ret unit)))
-
   (fn x_patch_here
     (params (mut g gc::GrowCode) (val disp_off i64))
     (eff)
@@ -305,4 +310,54 @@
       (let pos (get g clen))
       (do (call gc::gc_u32_le g 0))
       (ret pos)))
+
+  ; Emit inline bounds-checked load from [r12 + rsi] into rax/eax for op 40..53
+  (fn x_emit_inline_load
+    (params (mut g gc::GrowCode) (val op i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let w (call x64_mem_width op))
+      ; lea rax, [rsi + w]; cmp rax, r13; jbe ok; trap 2; ok:
+      (do (call x_e4 g 0x48 0x8d 0x46 w))
+      (do (call x_e3 g 0x4c 0x39 0xe8))
+      (let jok (call x_jcc32 g 0x86))
+      (do (call x_emit_trap g 2))
+      (do (call x_patch_here g jok))
+      (let sib (call x64_enc_sib 0 6 4))
+      (switch op
+        (case 41 (do (call x_e4 g 0x49 0x8b 0x04 sib)))
+        (case 43 (do (call x_e4 g 0x49 0x8b 0x04 sib)))
+        (case 44 (do (call x_e4 g 0x41 0x0f 0xbe 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 45 (do (call x_e4 g 0x41 0x0f 0xb6 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 46 (do (call x_e4 g 0x41 0x0f 0xbf 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 47 (do (call x_e4 g 0x41 0x0f 0xb7 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 48 (do (call x_e4 g 0x49 0x0f 0xbe 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 49 (do (call x_e4 g 0x41 0x0f 0xb6 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 50 (do (call x_e4 g 0x49 0x0f 0xbf 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 51 (do (call x_e4 g 0x41 0x0f 0xb7 0x04)) (do (call gc::gc_u8 g sib)))
+        (case 52 (do (call x_e4 g 0x49 0x63 0x04 sib)))
+        (default (do (call x_e4 g 0x41 0x8b 0x04 sib))))
+      (ret unit)))
+
+  ; Emit inline bounds-checked store of rdx/edx/dx/dl to [r12 + rsi] for op 54..62
+  (fn x_emit_inline_store
+    (params (mut g gc::GrowCode) (val op i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let w (call x64_mem_width op))
+      ; lea rax, [rsi + w]; cmp rax, r13; jbe ok; trap 2; ok:
+      (do (call x_e4 g 0x48 0x8d 0x46 w))
+      (do (call x_e3 g 0x4c 0x39 0xe8))
+      (let jok (call x_jcc32 g 0x86))
+      (do (call x_emit_trap g 2))
+      (do (call x_patch_here g jok))
+      (let sib (call x64_enc_sib 0 6 4))
+      (if (eq w 1)
+        (then (do (call x_e4 g 0x41 0x88 0x14 sib)))
+        (elif (eq w 2) (do (call x_e4 g 0x66 0x41 0x89 0x14)) (do (call gc::gc_u8 g sib)))
+        (elif (eq w 8) (do (call x_e4 g 0x49 0x89 0x14 sib)))
+        (else (do (call x_e4 g 0x41 0x89 0x14 sib))))
+      (ret unit)))
 )
