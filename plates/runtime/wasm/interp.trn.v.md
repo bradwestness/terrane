@@ -1,0 +1,42 @@
+# runtime/wasm/interp
+
+Core WebAssembly 1.0 stack-machine interpreter with O(1) pre-indexed structured control flow,
+Z3-verified bounds-checked linear memory, deterministic fuel and memory metering, and full
+`wasi_snapshot_preview1` + Terrane `env` host import support.
+
+## Permissions
+- Only: `alloc, io, fs`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+
+## Limits
+- Wasm size: <= 96 KB
+- Fuel: <= 500,000,000
+- Overflow: checked
+
+## Behavior
+
+### `trap_message(code: int) -> bytes`
+
+Maps an interpreter trap/error status code to a concise human-readable diagnostic message.
+
+| code | returns |
+| --- | --- |
+| 0 | "ok" |
+| 1 | "wasm trap: unreachable" |
+| 2 | "wasm trap: out of bounds memory access" |
+| 3 | "wasm trap: integer divide by zero" |
+| 4 | "wasm trap: integer overflow" |
+| 5 | "wasm trap: out of fuel" |
+
+### `run_wasm_module(wasm: bytes, fn_name: bytes, args_i64: buf, argc: int, cli_args_nul: bytes, fuel_limit: int, mem_limit_pages: int, seed: int, out_metrics: buf) -> bytes`
+
+Decodes, instantiates, and executes `wasm`, invoking export `fn_name` (or `"_start"` / `"main"`
+when `fn_name` is empty) with `args_i64[0..argc]`, CLI args `cli_args_nul`, deterministic fuel cap
+`fuel_limit`, linear memory cap `mem_limit_pages`, and PRNG `seed`.
+
+Writes `[status_code, ret_val, fuel_used, mem_pages, exit_code, has_ret]` into `out_metrics[0..6]`.
+Returns empty bytes on success or clean WASI `proc_exit`, or a diagnostic message on decode/runtime trap.
+
+- Given `len(out_metrics) >= 6 and 0 <= argc <= len(args_i64)`

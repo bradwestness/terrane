@@ -31,6 +31,7 @@ DOCS_ONLY_FILES = {
 
 CROSS_PLATFORM_PREFIXES = (
     "plates/native/",
+    "plates/runtime/",
     "plates/tools/",
     "plates/cli/",
     "plates/compiler/",
