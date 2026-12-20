@@ -307,3 +307,9 @@ Incremental builds cache content-addressed module objects (`.terrane/cache/trno/
 | `E0200`–`E0205` | Ownership & Regions | `val` on resource (`E0200`), use-after-move (`E0201`), mutation through `ref` (`E0202`), mutation of immutable `let`/`const` (`E0203`), exclusive `mut`/async aliasing (`E0204`), or resource escaping `arena_scope` (`E0205`). |
 | `E0301`–`E0302` | Capabilities | Missing required effect in `(eff ...)` (`E0301`) or impure operation inside a contract (`E0302`). |
 | `E0401`–`E0405` | Complexity Ceilings | Exceeded `_plate.trn.v.md` limits: `Max fn params` (`E0401`), `Max fn branches` (`E0402`), `Max loop depth` (`E0403`), `Max fn lines` (`E0404`), or `Max file lines` (`E0405`). |
+
+---
+
+## 13. Content-Addressed BLAKE3 Semantic Graph
+
+`terrane graph` formats each function canonically (stripping comments and whitespace differences) and hashes it with **BLAKE3**. The semantic graph tracks active `name -> hash` bindings, call-graph edges, and transitive reverse dependents invalidated by any atomic function edit—driving incremental `terrane mcp` patches and `.terrane/cache/` `.trno` / Z3 proof caches.

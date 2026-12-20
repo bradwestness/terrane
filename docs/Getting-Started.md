@@ -68,16 +68,22 @@ terrane wit examples/snippets/arena_sum.trn.v.md
 terrane graph examples/snippets/.trn/ring_math.trn
 ```
 
-### 6. Run & Build Executable Plates (Native, `.wasm`, or Component)
+### 6. Run, Cross-Compile, & AOT-Compile Plates or `.wasm` Binaries
 
 ```bash
-# Run an executable Plate natively
+# Run an executable Plate natively (interactive TTY prompt when no name is passed)
 terrane run examples/greeter
 terrane run examples/greeter -- Alice
 
-# Build a standalone native executable, WebAssembly module, or Component
+# Build a standalone native executable (host or cross-target), Wasm module, or Component
 terrane build examples/greeter --native -o /tmp/greeter
+terrane build examples/greeter --target macos-arm64 -o /tmp/greeter-macos
 terrane build examples/greeter --component -o /tmp/greeter.component.wasm
+
+# Run or streaming-AOT-compile any Core Wasm 1.0, WASI Preview 1, or Component .wasm
+terrane run /tmp/greeter.component.wasm -- Component
+terrane build /tmp/greeter.component.wasm --native -o /tmp/greeter-aot && /tmp/greeter-aot NativeAOT
+terrane run app.wasm --aot --fn compute --args 10,20 --fs-root ./sandbox --fs-read-only --json
 
 # Emit individual `.trn` modules directly
 terrane emit examples/snippets/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
