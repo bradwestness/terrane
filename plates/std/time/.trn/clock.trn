@@ -30,4 +30,13 @@
     (ret bool)
     (body
       (let elapsed (call elapsed_ms start_ms))
-      (ret (ge elapsed timeout_ms)))))
+      (ret (ge elapsed timeout_ms))))
+
+  ; Suspends execution for `ms` milliseconds (`<= 0` returns immediately).
+  (fn sleep_ms
+    (params (val ms i64))
+    (eff clock)
+    (ret unit)
+    (body
+      (do (host clock.sleep_ms ms))
+      (ret unit))))

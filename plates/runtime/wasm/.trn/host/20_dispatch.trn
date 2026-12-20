@@ -336,6 +336,14 @@
           (if (le t 9000000000000000000) (then (set_field hctx clock_ns (add t 1000000))))
           (store out_res 0 (div t 1000000))
           (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "clock.sleep_ms" 0 14)
+        (then
+          (let ms (load args 0))
+          (if (and (gt ms 0) (le ms 3600000))
+            (then
+              (let t (get hctx clock_ns))
+              (if (le t 8000000000000000000) (then (set_field hctx clock_ns (add t (mul ms 1000000)))))))
+          (ret 0)))
       (if (call cur::slices_eq wasm fn_off fn_len "rng.next_i64" 0 12)
         (then (store out_res 0 (call next_rng hctx)) (ret 0)))
       (if (call cur::slices_eq wasm fn_off fn_len "fs.exists" 0 9)
@@ -366,6 +374,22 @@
           (let p (call read_terrane_bytes mem (load args 0) ok))
           (if (eq (load ok 0) 0) (then (ret 2)))
           (store out_res 0 (select (host fs.delete p) 1 0))
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "fs.rename" 0 9)
+        (then
+          (let src_p (call read_terrane_bytes mem (load args 0) ok))
+          (if (eq (load ok 0) 0) (then (ret 2)))
+          (let dst_p (call read_terrane_bytes mem (load args 1) ok))
+          (if (eq (load ok 0) 0) (then (ret 2)))
+          (let_mut rok 0)
+          (if (host fs.exists src_p)
+            (then
+              (let d (host fs.read_bytes src_p))
+              (if (host fs.write_bytes dst_p d)
+                (then
+                  (let _del (host fs.delete src_p))
+                  (set rok 1)))))
+          (store out_res 0 rok)
           (ret 0)))
       (if (call cur::slices_eq wasm fn_off fn_len "fs.list" 0 7)
         (then

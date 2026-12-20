@@ -1,6 +1,6 @@
 # std/fs/file
 
-Capability-confined virtual filesystem primitives (`exists`, `read_bytes`, `write_bytes`, `delete`, `list_files`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line`) backed by deterministic `SimFs` (`env.fs.*`) with automatic path-traversal rejection.
+Capability-confined virtual filesystem primitives (`exists`, `read_bytes`, `write_bytes`, `delete`, `rename`, `write_atomic`, `list_files`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line`) backed by deterministic `SimFs` (`env.fs.*`) with automatic path-traversal rejection.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -129,3 +129,29 @@ Appends `line` followed by a newline (`\n`) to `path` (creating the file if abse
 | --- | --- | --- |
 | "logs/events.log" | "boot ok" | true |
 | "../bad.log" | "nope" | false |
+
+### `rename(src: bytes, dst: bytes) -> bool`
+
+Atomically renames or replaces the file at `src` to `dst`, returning `true` on success or `false` if `src` is missing or either path is invalid / escapes the sandbox.
+
+- Param `src`: Source virtual path.
+- Param `dst`: Destination virtual path.
+
+| src | dst | returns |
+| --- | --- | --- |
+| "missing.txt" | "dst.txt" | false |
+| "../escape.txt" | "dst.txt" | false |
+| "a.txt" | "../escape.txt" | false |
+
+### `write_atomic(path: bytes, data: bytes) -> bool`
+
+Writes `data` to a sibling temporary path `<path>.tmp` and atomically renames it to `path`, cleaning up the temporary file if renaming fails. Rejects empty paths, paths longer than `1019` bytes, or invalid / sandbox-escaping paths.
+
+- Param `path`: Target virtual path.
+- Param `data`: Payload bytes to store atomically.
+
+| path | data | returns |
+| --- | --- | --- |
+| "state/db.dat" | "v1" | true |
+| "../escape.dat" | "no" | false |
+| "" | "no" | false |

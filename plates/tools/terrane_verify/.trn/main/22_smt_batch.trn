@@ -33,7 +33,7 @@
       (do (call sb::str_buf_push_bytes gv_sb "\n(get-value ("))
       (let_mut pos sym_start)
       (let_mut si 0)
-      (while (inv (and (ge si 0) (le si 64))) (decreases (sub 64 si)) (and (lt si scnt) (lt si 64))
+      (while (inv (and (ge si 0) (le si 256))) (decreases (sub 256 si)) (and (lt si scnt) (lt si 256))
         (set pos (call u::skip_u32_str parsed pos))
         (if (or (lt pos 0) (gt (add pos 4) pn)) (then (break)))
         (let sl (call tlv::read_u32_le parsed pos))
@@ -349,7 +349,14 @@
     (body
       (let parsed (call cli/workspace/paths::smt_parse_bundle smt))
       (let pn (len parsed))
-      (if (or (lt pn 21) (ne (load_u8 parsed 0) 0)) (then (ret false)))
+      (if (or (lt pn 21) (ne (load_u8 parsed 0) 0))
+        (then
+          (if (and (ge pn 5) (ne (load_u8 parsed 0) 0))
+            (then
+              (let el (call tlv::read_u32_le parsed 1))
+              (if (and (gt el 0) (le (add 5 el) pn))
+                (then (do (call sb::str_buf_push_slice err_sb parsed 5 el))))))
+          (ret false)))
       (let qcnt (call tlv::read_u32_le parsed 17))
       (let umeta (alloc 20480))
       (let qoffs (alloc 4096))
@@ -368,7 +375,7 @@
         (let sym_start (add pos 4))
         (set pos sym_start)
         (let_mut si 0)
-        (while (inv (and (ge si 0) (le si 64))) (decreases (sub 64 si)) (and (lt si scnt) (lt si 64))
+        (while (inv (and (ge si 0) (le si 256))) (decreases (sub 256 si)) (and (lt si scnt) (lt si 256))
           (set pos (call u::skip_u32_str parsed pos))
           (set pos (call u::skip_u32_str parsed pos))
           (if (lt pos 0) (then (ret false)))

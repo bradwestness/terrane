@@ -245,6 +245,11 @@
       (if (or (eq (len spec_src) 0) (gt (len spec_src) 16777216)) (then (ret true)))
       (if (call u::has_substring linked_src "(fn main ") (then (ret true)))
       (if (call u::has_substring linked_src "(fn main\n") (then (ret true)))
+      ; Modules using virtualized clock/rng/fs specs require SimClock/SimRng/SimFs, not ambient host OS calls.
+      (if (or (call u::has_substring linked_src "(host clock.")
+              (call u::has_substring linked_src "(host rng.")
+              (call u::has_substring linked_src "(host fs."))
+        (then (ret true)))
       (let hyd (call cli/spec/hydrate::parse_spec_full spec_src))
       (let spans (alloc 10))
       (if (not (call ov::parse_spec_overlay_spans hyd spans)) (then (ret true)))

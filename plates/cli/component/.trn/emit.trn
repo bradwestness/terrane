@@ -140,7 +140,7 @@
             (mut scalar_caps buf) (mut mem_caps buf) (mut counts buf))
     (eff alloc)
     (req (and (ge start 0) (le start end) (le end (len wasm))
-              (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len counts) 8)))
+              (ge (len scalar_caps) 64) (ge (len mem_caps) 64) (ge (len counts) 8)))
     (ret i64)
     (body
       (let pair (alloc 2))
@@ -209,12 +209,12 @@
         (if (call cli/component/caps::cap_needs_memory cid)
           (then
             (let mc (load counts 1))
-            (if (and (ge mc 0) (lt mc 32))
+            (if (and (ge mc 0) (lt mc 64))
               (then (store mem_caps mc cid) (store counts 1 (add mc 1)))
               (else (ret 3))))
           (else
             (let sc (load counts 0))
-            (if (and (ge sc 0) (lt sc 32))
+            (if (and (ge sc 0) (lt sc 64))
               (then (store scalar_caps sc cid) (store counts 0 (add sc 1)))
               (else (ret 3)))))
         (set i (add i 1)))
@@ -268,7 +268,7 @@
   (fn inspect_core_wasm
     (params (ref wasm bytes) (mut scalar_caps buf) (mut mem_caps buf) (mut core_exps buf) (mut counts buf))
     (eff alloc)
-    (req (and (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len core_exps) 512) (ge (len counts) 8)))
+    (req (and (ge (len scalar_caps) 64) (ge (len mem_caps) 64) (ge (len core_exps) 512) (ge (len counts) 8)))
     (ret i64)
     (body
       (let n (len wasm))
@@ -1108,8 +1108,8 @@
             (ref scalar_caps buf) (val scalar_cnt i64) (ref mem_caps buf) (val mem_cnt i64))
     (eff alloc)
     (req (and (ge (len res_tbl) 1024) (ge (len out_cnts) 4)
-              (ge scalar_cnt 0) (le scalar_cnt 32) (ge (len scalar_caps) 32)
-              (ge mem_cnt 0) (le mem_cnt 32) (ge (len mem_caps) 32)))
+              (ge scalar_cnt 0) (le scalar_cnt 64) (ge (len scalar_caps) 64)
+              (ge mem_cnt 0) (le mem_cnt 64) (ge (len mem_caps) 64)))
     (ret unit)
     (body
       (let_mut rc (load out_cnts 1))
@@ -1120,7 +1120,7 @@
         (decreases (sub scalar_cnt i))
         (lt i scalar_cnt)
         (let cid (load scalar_caps i))
-        (if (and (ge cid 0) (le cid 31) (lt rc 512))
+        (if (and (ge cid 0) (le cid 33) (lt rc 512))
           (then
             (let wn (call cli/component/caps::cap_wit_name cid))
             (let wo (get str_pool_sb count))
@@ -1135,7 +1135,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 31) (lt rc 512))
+        (if (and (ge cid 0) (le cid 33) (lt rc 512))
           (then
             (let wn (call cli/component/caps::cap_wit_name cid))
             (let wo (get str_pool_sb count))
@@ -1162,8 +1162,8 @@
       (let core_wasm (alloc_bytes core_len))
       (copy_bytes core_wasm 0 req_tlv 4 core_len)
 
-      (let scalar_caps (alloc 32))
-      (let mem_caps (alloc 32))
+      (let scalar_caps (alloc 64))
+      (let mem_caps (alloc 64))
       (let core_exps (alloc 512))
       (let counts (alloc 8))
       (let ic_rc (call inspect_core_wasm core_wasm scalar_caps mem_caps core_exps counts))
@@ -1204,7 +1204,7 @@
 
       (let scalar_cnt (load counts 0))
       (let mem_cnt (load counts 1))
-      (if (or (lt scalar_cnt 0) (gt scalar_cnt 32) (lt mem_cnt 0) (gt mem_cnt 32))
+      (if (or (lt scalar_cnt 0) (gt scalar_cnt 64) (lt mem_cnt 0) (gt mem_cnt 64))
         (then (ret (call err_reply "too many host capability imports"))))
       (do (call append_host_reserved_names str_pool_sb res_tbl out_cnts scalar_caps scalar_cnt mem_caps mem_cnt))
 

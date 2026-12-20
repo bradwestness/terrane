@@ -2126,6 +2126,139 @@ class NativeCliSuite:
             rz_miss = run_cmd([self.terrane, "prove", str(p_trn), "--z3", str(out_dir / "missing.wasm")], cwd=out_dir, expect_ok=False)
             assert rz_miss.returncode != 0 and b"wasm SMT solver not found" in rz_miss.stderr
 
+    def test_native_clock_rng_and_fs_rename(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_clk_rng_ren_") as td:
+            out_dir = Path(td)
+            mod_trn = out_dir / "prim_probe.trn"
+            mod_trn.write_text(
+                """(module prim_probe
+  (fn print_kv (params (ref k bytes) (val v i64)) (eff io) (ret unit) (body
+    (do (host io.write_bytes k))
+    (do (host io.write_bytes "="))
+    (do (host io.write_i64 v))
+    (do (host io.write_bytes "\\n"))))
+  (fn main (params (ref args bytes)) (eff io clock rng alloc fs) (ret i64) (body
+    (let t0 (host clock.now))
+    (do (host clock.sleep_ms 0))
+    (do (host clock.sleep_ms -5))
+    (do (host clock.sleep_ms 30))
+    (let t1 (host clock.now))
+    (let r0 (host rng.next_i64))
+    (let r1 (host rng.next_i64))
+    (let r2 (host rng.next_i64))
+    (let w1 (host fs.write_bytes "a.txt" "hello-v1"))
+    (let rn1 (host fs.rename "a.txt" "b.txt"))
+    (let ex_a (host fs.exists "a.txt"))
+    (let b1 (host fs.read_bytes "b.txt"))
+    ; Atomic overwrite: write b.txt.tmp -> rename over existing b.txt
+    (let w2 (host fs.write_bytes "b.txt.tmp" "hello-v2-atomic"))
+    (let rn2 (host fs.rename "b.txt.tmp" "b.txt"))
+    (let ex_tmp (host fs.exists "b.txt.tmp"))
+    (let b2 (host fs.read_bytes "b.txt"))
+    (let rn_miss (host fs.rename "missing.txt" "c.txt"))
+    (let rn_empty1 (host fs.rename "" "c.txt"))
+    (let rn_empty2 (host fs.rename "b.txt" ""))
+    (let rn_nul (host fs.rename "b.txt\\x00bad" "c.txt"))
+    (do (call print_kv "t0" t0))
+    (do (call print_kv "t1" t1))
+    (do (call print_kv "r0" r0))
+    (do (call print_kv "r1" r1))
+    (do (call print_kv "r2" r2))
+    (do (call print_kv "w1" (select w1 1 0)))
+    (do (call print_kv "rn1" (select rn1 1 0)))
+    (do (call print_kv "ex_a" (select ex_a 1 0)))
+    (do (call print_kv "w2" (select w2 1 0)))
+    (do (call print_kv "rn2" (select rn2 1 0)))
+    (do (call print_kv "ex_tmp" (select ex_tmp 1 0)))
+    (do (call print_kv "rn_miss" (select rn_miss 1 0)))
+    (do (call print_kv "rn_empty1" (select rn_empty1 1 0)))
+    (do (call print_kv "rn_empty2" (select rn_empty2 1 0)))
+    (do (call print_kv "rn_nul" (select rn_nul 1 0)))
+    (do (host io.write_bytes "b1=")) (do (host io.write_bytes b1)) (do (host io.write_bytes "\\n"))
+    (do (host io.write_bytes "b2=")) (do (host io.write_bytes b2)) (do (host io.write_bytes "\\n"))
+    (ret 0))))
+""",
+                encoding="utf-8",
+            )
+            bin_path = out_dir / ("prim_probe.exe" if IS_WINDOWS else "prim_probe")
+            run_cmd([self.terrane, "emit", str(mod_trn), "--native", "-o", str(bin_path)], cwd=out_dir)
+            res = run_cmd([str(bin_path)], cwd=out_dir)
+            kv: dict[str, str] = {}
+            for line in res.stdout.decode("utf-8").splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    kv[k] = v
+            t0 = int(kv["t0"])
+            t1 = int(kv["t1"])
+            assert t0 >= 1_700_000_000_000, f"expected real Unix epoch ms, got t0={t0}"
+            assert t1 - t0 >= 15, f"expected sleep_ms(30) to advance clock >= 15ms, got delta={t1 - t0} (t0={t0}, t1={t1})"
+            rvals = {int(kv["r0"]), int(kv["r1"]), int(kv["r2"])}
+            assert len(rvals) >= 2, f"expected CSPRNG entropy across 3 calls, got {rvals}"
+            assert kv["w1"] == "1" and kv["rn1"] == "1" and kv["ex_a"] == "0", f"rename failed: {kv}"
+            assert kv["b1"] == "hello-v1", f"unexpected b1: {kv}"
+            assert kv["w2"] == "1" and kv["rn2"] == "1" and kv["ex_tmp"] == "0", f"atomic replace failed: {kv}"
+            assert kv["b2"] == "hello-v2-atomic", f"unexpected b2: {kv}"
+            assert kv["rn_miss"] == "0" and kv["rn_empty1"] == "0" and kv["rn_empty2"] == "0" and kv["rn_nul"] == "0", (
+                f"invalid rename should fail: {kv}"
+            )
+            assert (out_dir / "b.txt").read_text(encoding="utf-8") == "hello-v2-atomic"
+            assert not (out_dir / "a.txt").exists() and not (out_dir / "b.txt.tmp").exists()
+
+            # Cross-compile for all 4 OS/arch targets and verify executable headers
+            target_checks = [
+                ("linux-x86_64", lambda b: b[:4] == b"\x7fELF" and b[18] == 62 and b[19] == 0),
+                ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18] == 183 and b[19] == 0),
+                ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+                ("windows-x86_64", lambda b: b[:2] == b"MZ"),
+            ]
+            for tgt_name, hdr_ok in target_checks:
+                t_out = out_dir / f"prim_{tgt_name}.bin"
+                run_cmd([self.terrane, "emit", str(mod_trn), "--target", tgt_name, "-o", str(t_out)], cwd=out_dir)
+                tb = t_out.read_bytes()
+                assert len(tb) > 2048 and hdr_ok(tb), f"bad header for {tgt_name}: {tb[:16]!r}"
+
+            # Also verify std/fs/file::write_atomic & std/time/clock::sleep_ms via a real linked Plate
+            ws_dir = out_dir / "ws"
+            for sub in ("core", "time", "rand", "fs"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
+            plate_dir = ws_dir / "plates" / "app_plate"
+            (plate_dir / ".trn").mkdir(parents=True)
+            (plate_dir / "_plate.trn.v.md").write_text(
+                "# app_plate\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / "main.trn.v.md").write_text(
+                "# app_plate/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs`\n\n"
+                "## Dependencies\n- `std/time` (allow: `clock`)\n- `std/rand` (allow: `rng`)\n- `std/fs` (allow: `alloc, fs`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / ".trn/main.trn").write_text(
+                """(module app_plate/main
+  (use std/time/clock as clk)
+  (use std/rand/prng as prng)
+  (use std/fs/file as fs)
+  (fn main (params (ref args bytes)) (eff alloc io clock rng fs) (ret i64) (body
+    (let t0 (call clk::now_ms))
+    (do (call clk::sleep_ms 20))
+    (let el (call clk::elapsed_ms t0))
+    (let b (call prng::next_bounded 1000))
+    (let ok1 (call fs::write_atomic "state.dat" "atomic-ok"))
+    (let got (call fs::read_bytes "state.dat"))
+    (if (and ok1 (ge el 10) (ge b 0) (lt b 1000) (eq (len got) 9))
+      (then (do (host io.write_bytes got)) (ret 0)))
+    (ret 1))))
+""",
+                encoding="utf-8",
+            )
+            p_bin = out_dir / exe("app_plate_bin")
+            run_cmd([self.terrane, "build", "plates/app_plate", "--native", "--no-cache", "-o", str(p_bin)], cwd=ws_dir)
+            p_res = run_cmd([str(p_bin)], cwd=out_dir)
+            assert p_res.stdout == b"atomic-ok", f"unexpected app_plate output: {p_res.stdout!r}"
+            assert (out_dir / "state.dat").read_text(encoding="utf-8") == "atomic-ok"
+            assert not (out_dir / "state.dat.tmp").exists()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2144,6 +2277,7 @@ class NativeCliSuite:
             self.test_verify_diagnostics_and_prove_fn,
             self.test_wasm_float_wasi_fs_and_components,
             self.test_wasm_aot_and_z3_wasm,
+            self.test_native_clock_rng_and_fs_rename,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

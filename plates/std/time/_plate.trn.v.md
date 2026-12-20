@@ -1,6 +1,6 @@
 # std/time
 
-Virtualized monotonic clock host plate (`now_ms`, `elapsed_ms`, `deadline_reached`).
+Virtualized monotonic clock host plate (`now_ms`, `elapsed_ms`, `deadline_reached`, `sleep_ms`).
 
 ## Permissions
 - Only: `clock`
