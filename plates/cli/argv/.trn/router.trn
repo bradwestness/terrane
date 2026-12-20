@@ -79,7 +79,7 @@
   (const M_JSON i64 64453870)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
-  (const M_NO_CACHE i64 4)
+  (const M_NO_CACHE i64 278708)
   (const M_AOT i64 48)
   (const M_VERIFY i64 524320)
   (const M_CHECK i64 33554688)

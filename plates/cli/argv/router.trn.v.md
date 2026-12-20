@@ -94,6 +94,11 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"upgrade\x00--rollback" | "0.1.0" | 0 |
 | b"upgrade\x00--source\x00http://127.0.0.1:8080" | "0.1.0" | 0 |
 | b"upgrade\x00--bogus" | "0.1.0" | 2 |
+| b"build\x00greeter\x00--native\x00--no-cache" | "0.1.0" | 0 |
+| b"emit\x00a.trn\x00-o\x00a.wasm\x00--no-cache" | "0.1.0" | 0 |
+| b"verify\x00plates\x00--no-cache" | "0.1.0" | 0 |
+| b"test\x00plates\x00--no-cache" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--no-cache" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 

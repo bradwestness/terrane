@@ -6,7 +6,19 @@
   (use cli/argv/tlv as tlv)
   (use tools/common/util as u)
   (use tools/common/os as os)
+  (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
+
+  (fn ensure_build_cache_dirs
+    (params (val use_cache bool))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (if use_cache
+        (then
+          (do (call os::mkdir_p ".terrane/cache/trno"))
+          (do (call os::mkdir_p ".terrane/cache/artifacts"))))
+      (ret unit)))
 
   (fn emit_native_for_host
     (params (ref src bytes))
@@ -22,29 +34,37 @@
         (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
       (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 src))))
 
-  (fn emit_native_quiet
-    (params (ref src bytes) (ref out_path bytes))
+  (fn emit_native_bytes
+    (params (ref src bytes))
     (eff alloc io fs)
-    (ret i64)
+    (ret bytes)
     (body
       (let res (call emit_native_for_host src))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (if (gt (len res) 1)
             (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
-          (ret -1)))
-      (let payload (subslice_bytes res 1 (sub (len res) 1)))
+          (ret (alloc_bytes 0))))
+      (ret (subslice_bytes res 1 (sub (len res) 1)))))
+
+  (fn emit_native_quiet
+    (params (ref src bytes) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let payload (call emit_native_bytes src))
+      (if (eq (len payload) 0) (then (ret -1)))
       (if (not (host fs.write_bytes out_path payload))
         (then (do (host io.write_err "error: failed writing output\n")) (ret -1)))
       (let _cm (host fs.chmod_exec out_path))
       (ret (len payload))))
 
   (fn emit_build_json
-    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool))
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val cached bool))
     (eff alloc io)
     (ret unit)
     (body
-      (let jb (call sb::str_buf_new 192))
+      (let jb (call sb::str_buf_new 224))
       (do (call sb::str_buf_push_bytes jb "{\"out\":"))
       (do (call u::push_json_str jb out_path 0 (len out_path)))
       (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
@@ -53,25 +73,43 @@
       (do (call sb::str_buf_push_bytes jb (select is_native "true" "false")))
       (do (call sb::str_buf_push_bytes jb ",\"component\":"))
       (do (call sb::str_buf_push_bytes jb (select is_comp "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"cached\":"))
+      (do (call sb::str_buf_push_bytes jb (select cached "true" "false")))
       (do (call sb::str_buf_push_bytes jb "}\n"))
       (do (host io.write_bytes (call sb::str_buf_finish jb)))
       (ret unit)))
 
-  (fn emit_component_quiet
-    (params (ref src bytes) (ref ast buf) (ref out_path bytes))
-    (eff alloc io fs)
-    (ret i64)
+  (fn emit_build_summary
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val json_out bool) (val cached bool))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (if json_out
+        (then (do (call emit_build_json out_path nbytes is_native is_comp cached)) (ret unit)))
+      (let lbl (select is_native "native emit ok: " (select is_comp "component emit ok: " "wasm emit ok: ")))
+      (do
+        (host io.write_bytes lbl)
+        (host io.write_bytes out_path)
+        (host io.write_bytes " (")
+        (host io.write_i64 nbytes)
+        (host io.write_bytes (select cached " bytes, cached)\n" " bytes)\n")))
+      (ret unit)))
+
+  (fn emit_component_bytes
+    (params (ref src bytes) (ref ast buf))
+    (eff alloc io)
+    (ret bytes)
     (body
       (let wasm (call compiler/wasm_emit::emit_module src ast))
-      (if (eq (len wasm) 0) (then (do (host io.write_err "error: wasm emission failed\n")) (ret -1)))
+      (if (eq (len wasm) 0) (then (do (host io.write_err "error: wasm emission failed\n")) (ret (alloc_bytes 0))))
       (if (or (gt (len wasm) 33554432) (gt (len src) 4194303))
-        (then (do (host io.write_err "error: module exceeds component input limit\n")) (ret -1)))
+        (then (do (host io.write_err "error: module exceeds component input limit\n")) (ret (alloc_bytes 0))))
       (let req_env (call cli/spec/ir_meta::encode_component_req wasm src))
       (if (or (lt (len req_env) 2) (ne (load_u8 req_env 0) 0))
-        (then (do (host io.write_err "error: component metadata encode failed\n")) (ret -1)))
+        (then (do (host io.write_err "error: component metadata encode failed\n")) (ret (alloc_bytes 0))))
       (let req (subslice_bytes req_env 1 (sub (len req_env) 1)))
       (if (gt (len req) 67108864)
-        (then (do (host io.write_err "error: component request exceeds 64 MiB\n")) (ret -1)))
+        (then (do (host io.write_err "error: component request exceeds 64 MiB\n")) (ret (alloc_bytes 0))))
       (let comp_env (call cli/component/emit::emit_component req))
       (if (or (lt (len comp_env) 2) (ne (load_u8 comp_env 0) 0))
         (then
@@ -79,72 +117,102 @@
           (if (gt (len comp_env) 1)
             (then (do (host io.write_err (subslice_bytes comp_env 1 (sub (len comp_env) 1))))))
           (do (host io.write_err "\n"))
-          (ret -1)))
-      (let comp (subslice_bytes comp_env 1 (sub (len comp_env) 1)))
+          (ret (alloc_bytes 0))))
+      (ret (subslice_bytes comp_env 1 (sub (len comp_env) 1)))))
+
+  (fn emit_component_quiet
+    (params (ref src bytes) (ref ast buf) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let comp (call emit_component_bytes src ast))
+      (if (eq (len comp) 0) (then (ret -1)))
       (if (not (host fs.write_bytes out_path comp))
         (then (do (host io.write_err "error: failed writing component\n")) (ret -1)))
       (ret (len comp))))
 
-  (fn emit_checked_src
-    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool))
+  (fn try_load_cached_artifact
+    (params (ref art_key bytes) (ref triple bytes) (ref out_path bytes) (val is_native bool))
+    (eff alloc fs)
+    (ret i64)
+    (body
+      (let art_path (call trno::trno_cache_path "artifacts" art_key ".trno"))
+      (if (or (eq (len art_path) 0) (not (host fs.exists art_path))) (then (ret -1)))
+      (let blob (host fs.read_bytes art_path))
+      (let payload (call trno::decode_trno_artifact blob art_key triple))
+      (if (eq (len payload) 0) (then (ret -1)))
+      (if (not (host fs.write_bytes out_path payload)) (then (ret -1)))
+      (if is_native (then (let _cm (host fs.chmod_exec out_path))))
+      (ret (len payload))))
+
+  (fn save_cached_artifact
+    (params (ref art_key bytes) (ref triple bytes) (ref payload bytes))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (let art_path (call trno::trno_cache_path "artifacts" art_key ".trno"))
+      (if (eq (len art_path) 0) (then (ret unit)))
+      (let enc (call trno::encode_trno_artifact art_key triple payload))
+      (if (gt (len enc) 0) (then (let _w (host fs.write_bytes art_path enc))))
+      (ret unit)))
+
+  (fn compile_or_load_src
+    (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref err_prefix bytes))
     (eff alloc io fs)
     (ret i64)
     (body
+      (let triple (select is_native (call os::host_target_triple) "wasm32"))
+      (let fmt_tag (select is_native "native" (select is_comp "component" "wasm")))
+      (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) src))
+      (if use_cache
+        (then
+          (let hit_len (call try_load_cached_artifact art_key triple out_path is_native))
+          (if (gt hit_len 0)
+            (then
+              (do (call emit_build_summary out_path hit_len is_native is_comp json_out true))
+              (ret 0)))))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+        (then (do (host io.write_err err_prefix)) (ret 1)))
+      (let_mut payload (alloc_bytes 0))
       (if is_native
-        (then
-          (let plen (call emit_native_quiet src out_path))
-          (if (lt plen 0) (then (ret 1)))
-          (if json_out
-            (then (do (call emit_build_json out_path plen true false)))
-            (else (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 plen) (host io.write_bytes " bytes)\n"))))
-          (ret 0)))
-      (if is_comp
-        (then
-          (let clen (call emit_component_quiet src ast out_path))
-          (if (lt clen 0) (then (ret 1)))
-          (if json_out
-            (then (do (call emit_build_json out_path clen false true)))
-            (else (do (host io.write_bytes "component emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 clen) (host io.write_bytes " bytes)\n"))))
-          (ret 0)))
-      (let wasm (call compiler/wasm_emit::emit_module src ast))
-      (if (eq (len wasm) 0) (then (do (host io.write_err "error: wasm emission failed\n")) (ret 1)))
-      (if (not (host fs.write_bytes out_path wasm))
-        (then (do (host io.write_err "error: failed writing wasm\n")) (ret 1)))
-      (if json_out
-        (then (do (call emit_build_json out_path (len wasm) false false)))
-        (else (do (host io.write_bytes "wasm emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len wasm)) (host io.write_bytes " bytes)\n"))))
+        (then (set payload (call emit_native_bytes src)))
+        (elif is_comp (set payload (call emit_component_bytes src ast)))
+        (else
+          (set payload (call compiler/wasm_emit::emit_module src ast))
+          (if (eq (len payload) 0) (then (do (host io.write_err "error: wasm emission failed\n"))))))
+      (if (eq (len payload) 0) (then (ret 1)))
+      (if (not (host fs.write_bytes out_path payload))
+        (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
+      (if is_native (then (let _cm (host fs.chmod_exec out_path))))
+      (if use_cache (then (do (call save_cached_artifact art_key triple payload))))
+      (do (call emit_build_summary out_path (len payload) is_native is_comp json_out false))
       (ret 0)))
 
   (fn run_emit
-    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool))
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool))
     (eff alloc io fs)
     (ret i64)
     (body
       (if (or (eq (len out_path) 0) (not (host fs.exists path)))
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
+      (do (call ensure_build_cache_dirs use_cache))
       (let src (host fs.read_bytes path))
-      (let toks (call compiler/sexpr_lexer::tokenize src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (let chk (call compiler/ir_checker::check_module src ast))
-      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
-      (ret (call emit_checked_src src ast out_path is_native is_comp false))))
+      (ret (call compile_or_load_src src out_path is_native is_comp false use_cache "emit failed: static check error\n"))))
 
   (fn run_build_plate
-    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool))
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool))
     (eff alloc io fs)
     (ret i64)
     (body
       (if (or (eq (len target) 0) (eq (len out_path) 0))
         (then (do (host io.write_err "error: build requires <plate> and -o <out>\n")) (ret 1)))
+      (do (call ensure_build_cache_dirs use_cache))
       (let linked_src (call pl::load_linked_plate_src target))
       (if (eq (len linked_src) 0) (then (ret 1)))
-      (let toks (call compiler/sexpr_lexer::tokenize linked_src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (let chk (call compiler/ir_checker::check_module linked_src ast))
-      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then (do (host io.write_err "build failed: static check error\n")) (ret 1)))
-      (ret (call emit_checked_src linked_src ast out_path is_native is_comp json_out))))
+      (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache "build failed: static check error\n"))))
 
   (fn run_native_exec
     (params (ref target bytes) (ref argv_nul bytes))
@@ -311,10 +379,11 @@
       (let cmd (load_u8 res 1))
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))
+      (let use_cache (not (call tlv::has_tlv_tag res 5)))
       (if (eq cmd 4)
-        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 31)))))
+        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 31) use_cache))))
       (if (eq cmd 5)
-        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 31) is_json))))
+        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 31) is_json use_cache))))
       (if (eq cmd 6)
         (then (ret (call run_native_exec file (call tlv::collect_tlv_bytes_nul res 20)))))
       (if (eq cmd 8)

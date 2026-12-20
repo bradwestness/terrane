@@ -1,0 +1,164 @@
+; Content-addressed `.trno` binary envelope and BLAKE3 cache key/path helpers.
+(module tools/common/trno
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+
+  (const TRNO_VERSION i64 1)
+  (const TRNO_KIND_ARTIFACT i64 2)
+
+  (fn is_hex64
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (len s) 64) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 64)))
+        (decreases (sub 64 i))
+        (lt i 64)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 97) (le c 102))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_safe_segment
+    (params (ref s bytes) (val max_len i64) (val allow_dot bool))
+    (eff)
+    (req (and (ge max_len 0) (le max_len 64)))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (gt n max_len) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 s i))
+        (let ok_alnum (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)) (eq c 95) (eq c 45)))
+        (let ok_dot (and allow_dot (eq c 46)))
+        (if (and (not ok_alnum) (not ok_dot)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn trno_module_key
+    (params (ref ns bytes) (ref spec_src bytes) (ref mod_src bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (let buf_sb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes buf_sb "terrane-trno-mod-v1"))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb ns))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb spec_src))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb mod_src))
+      (ret (call b3::blake3_hex (call sb::str_buf_finish buf_sb)))))
+
+  (fn trno_artifact_key
+    (params (ref target_triple bytes) (ref fmt_tag bytes) (ref compiler_ver bytes) (ref linked_src bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (let buf_sb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes buf_sb "terrane-trno-art-v1"))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb target_triple))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb fmt_tag))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb compiler_ver))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb linked_src))
+      (ret (call b3::blake3_hex (call sb::str_buf_finish buf_sb)))))
+
+  (fn trno_proof_key
+    (params (ref smt_script bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (let buf_sb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes buf_sb "terrane-z3-v1"))
+      (do (call sb::str_buf_push_u8 buf_sb 0))
+      (do (call sb::str_buf_push_bytes buf_sb smt_script))
+      (ret (call b3::blake3_hex (call sb::str_buf_finish buf_sb)))))
+
+  (fn trno_cache_path
+    (params (ref subdir bytes) (ref key_hex bytes) (ref ext bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (eq (len subdir) 0) (not (call is_safe_segment subdir 32 false))) (then (ret (alloc_bytes 0))))
+      (if (not (call is_hex64 key_hex)) (then (ret (alloc_bytes 0))))
+      (if (not (call is_safe_segment ext 16 true)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out ".terrane/cache/"))
+      (do (call sb::str_buf_push_bytes out subdir))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out key_hex))
+      (do (call sb::str_buf_push_bytes out ext))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn encode_trno_artifact
+    (params (ref key_hex bytes) (ref target_triple bytes) (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (not (call is_hex64 key_hex)) (gt (len target_triple) 128))
+        (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "TRNO"))
+      (do (call sb::str_buf_push_u32_le out TRNO_VERSION))
+      (do (call sb::str_buf_push_u8 out TRNO_KIND_ARTIFACT))
+      (do (call sb::str_buf_push_bytes out key_hex))
+      (do (call sb::str_buf_push_u32_bytes out target_triple))
+      (do (call sb::str_buf_push_u32_bytes out payload))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn decode_trno_artifact
+    (params (ref blob bytes) (ref expected_key bytes) (ref expected_target bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len blob))
+      (if (or (lt n 81) (not (call is_hex64 expected_key)) (gt (len expected_target) 128))
+        (then (ret (alloc_bytes 0))))
+      (if (not (call cur::slices_eq blob 0 4 "TRNO" 0 4)) (then (ret (alloc_bytes 0))))
+      (if (ne (call cur::read_u32_le blob 4) TRNO_VERSION) (then (ret (alloc_bytes 0))))
+      (if (ne (load_u8 blob 8) TRNO_KIND_ARTIFACT) (then (ret (alloc_bytes 0))))
+      (if (not (call cur::slices_eq blob 9 64 expected_key 0 64)) (then (ret (alloc_bytes 0))))
+      (let tlen (call cur::read_u32_le blob 73))
+      (if (or (lt tlen 0) (gt tlen 128) (gt (add 77 tlen) (sub n 4))) (then (ret (alloc_bytes 0))))
+      (if (not (call cur::slices_eq blob 77 tlen expected_target 0 (len expected_target)))
+        (then (ret (alloc_bytes 0))))
+      (let poff (add 77 tlen))
+      (let plen (call cur::read_u32_le blob poff))
+      (let pstart (add poff 4))
+      (if (or (lt plen 0) (ne (add pstart plen) n)) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes blob pstart plen))))
+
+  (fn roundtrip_trno_artifact_ok
+    (params (ref target_triple bytes) (ref fmt_tag bytes) (ref ver bytes) (ref src bytes) (ref payload bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let key (call trno_artifact_key target_triple fmt_tag ver src))
+      (let enc (call encode_trno_artifact key target_triple payload))
+      (let dec (call decode_trno_artifact enc key target_triple))
+      (if (not (call cur::slices_eq dec 0 (len dec) payload 0 (len payload))) (then (ret false)))
+      (let bad_tgt (call decode_trno_artifact enc key "other-target"))
+      (if (ne (len bad_tgt) 0) (then (ret false)))
+      (let bad_key (call trno_artifact_key target_triple fmt_tag ver "(module other)"))
+      (let dec2 (call decode_trno_artifact enc bad_key target_triple))
+      (ret (eq (len dec2) 0))))
+)

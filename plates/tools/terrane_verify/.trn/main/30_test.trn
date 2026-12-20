@@ -168,10 +168,14 @@
 
   ; `terrane-native test [dir] [--filter <sub_str>] [--json]`
   (fn run_test_native
-    (params (ref target bytes) (ref filter bytes) (val json_out bool))
+    (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool))
     (eff alloc io fs smt)
     (ret i64)
     (body
+      (if use_cache
+        (then
+          (do (call os::mkdir_p ".terrane/cache/trno"))
+          (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let root (select (gt (len target) 0) target (call os::default_plates_root)))
       (let listing (host fs.list root))
       (let ln (len listing))
@@ -204,7 +208,7 @@
                 (let exp_stg (call spec_expected_fail_stage raw parsed))
                 (let exp_fail (gt (len exp_stg) 0))
                 (let sname (call spec_title_bytes raw parsed))
-                (let v_ok (call verify_one_spec_metrics p -1 metrics))
+                (let v_ok (call verify_one_spec_metrics_cached p -1 use_cache metrics))
                 (let_mut ok (select exp_fail (not v_ok) v_ok))
                 (let_mut ran 0)
                 (if (and ok (not exp_fail))

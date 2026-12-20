@@ -5,8 +5,9 @@ transitive `## Dependencies` plates across one or more capability-confined files
 verifies BLAKE3 Merkle hash pins on every edge, expands `(use <module> as <alias>)` module aliases,
 imports referenced public `## Constants` (`ns::CONST` / `alias::CONST`), enforces visibility and
 monotonic per-call-edge capability attenuation (`allow: ...`), overlays imported `.trn.v.md`
-contracts and `## Invariants`, rewrites dependency IR namespaces, and merges only transitively
-reachable functions, structs, and enums into a linked `.trn` module.
+contracts and `## Invariants`, rewrites dependency IR namespaces, caches rewritten module objects in
+`.terrane/cache/trno/<blake3>.trno` when writable, and merges only transitively reachable functions,
+structs, and enums into a linked `.trn` module.
 
 ## Dependencies
 - `std` (allow: `alloc, fs`)

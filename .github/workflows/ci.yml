@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,58 +17,126 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: rust
+  plan:
+    name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      run_ci: ${{ steps.scope.outputs.run_ci }}
+      run_cross_platform: ${{ steps.scope.outputs.run_cross_platform }}
+      scope: ${{ steps.scope.outputs.scope }}
+      affected_plates: ${{ steps.scope.outputs.affected_plates }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Check changed paths
-        id: changes
+      - name: Compute Plate-DAG CI scope
+        id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
-            echo "Could not compute PR diff; running full CI."
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -z "$CHANGED" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          RUN_CI=false
-          while IFS= read -r path; do
-            [ -z "$path" ] && continue
-            case "$path" in
-              *.v.md)
-                RUN_CI=true
-                break
-                ;;
-              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE)
-                ;;
-              *)
-                RUN_CI=true
-                break
-                ;;
-            esac
-          done <<< "$CHANGED"
-          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
-          if [ "$RUN_CI" = "false" ]; then
-            echo "Pure docs/prose PR detected; skipping heavy Rust and self-hosting steps."
-          fi
+          python3 scripts/affected-plates.py \
+            --event "$EVENT_NAME" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT" \
+            --json
+
+  hygiene:
+    name: hygiene
+    needs: [plan]
+    if: needs.plan.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Check out the pinned VerifiedMark corpus
-        if: steps.changes.outputs.run_ci == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: bradwestness/verifiedmark
+          ref: ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025 # v0.3.0
+          path: _verifiedmark
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: hygiene
+
+      - name: File-size and Rust LOC budget gate
+        run: ./scripts/check-file-sizes.sh
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace --lib
+
+      - name: VerifiedMark portable linter check
+        run: |
+          cargo run --release --bin terrane -- lint plates --profile wasm
+          cargo run --release --bin terrane -- lint _verifiedmark/conformance/valid --profile core
+          cargo run --release --bin terrane -- lint _verifiedmark/conformance/profiles/wasm --profile wasm
+
+  tests-core:
+    name: tests-core
+    needs: [plan]
+    if: needs.plan.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-core
+
+      - name: Run unit and core integration test suites
+        run: |
+          set -euo pipefail
+          args=(--lib)
+          for f in crates/terrane/tests/*.rs; do
+            name=$(basename "$f" .rs)
+            case "$name" in
+              verifiedmark_conformance|core_03_conformance|markdown_spec_tests|terrane_test_runner_tests|examples_e2e|scenarios_and_di|native_emit_e2e|install_upgrade_e2e|incremental_cache_e2e)
+                ;;
+              *)
+                args+=(--test "$name")
+                ;;
+            esac
+          done
+          cargo test --workspace "${args[@]}"
+
+  tests-conformance:
+    name: tests-conformance
+    needs: [plan]
+    if: needs.plan.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out the pinned VerifiedMark corpus
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
@@ -73,60 +144,84 @@ jobs:
           path: _verifiedmark
 
       - name: Install Z3 solver
-        if: steps.changes.outputs.run_ci == 'true'
         run: sudo apt-get update && sudo apt-get install -y z3
 
       - name: Install Rust toolchain
-        if: steps.changes.outputs.run_ci == 'true'
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
       - name: Cache cargo build
-        if: steps.changes.outputs.run_ci == 'true'
         uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-conformance
 
-      - name: File-size gate
-        if: steps.changes.outputs.run_ci == 'true'
-        run: ./scripts/check-file-sizes.sh
-
-      - name: Format check
-        if: steps.changes.outputs.run_ci == 'true'
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        if: steps.changes.outputs.run_ci == 'true'
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Rustdoc
-        if: steps.changes.outputs.run_ci == 'true'
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace --lib
-
-      - name: Test
-        if: steps.changes.outputs.run_ci == 'true'
+      - name: Run conformance, spec, and scenario test suites
         env:
           VERIFIEDMARK_CONFORMANCE_DIR: ${{ github.workspace }}/_verifiedmark/conformance
-        run: cargo test --workspace
-
-      - name: VerifiedMark portable linter check
-        if: steps.changes.outputs.run_ci == 'true'
         run: |
-          cargo run --release --bin terrane -- lint plates --profile wasm
-          cargo run --release --bin terrane -- lint _verifiedmark/conformance/valid --profile core
-          cargo run --release --bin terrane -- lint _verifiedmark/conformance/profiles/wasm --profile wasm
+          cargo test --workspace \
+            --test verifiedmark_conformance \
+            --test core_03_conformance \
+            --test markdown_spec_tests \
+            --test terrane_test_runner_tests \
+            --test examples_e2e \
+            --test scenarios_and_di
 
       - name: Check shared proof and execution verdicts
-        if: steps.changes.outputs.run_ci == 'true'
         run: |
+          cargo build --release --bin terrane
           python3 _verifiedmark/scripts/check-shared-execution.py wasm "$PWD/target/release/terrane" verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm "$PWD/target/release/terrane" verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm "$PWD/target/release/terrane" verify --json
 
-      - name: Zero-Rust bare-metal self-hosting gate
-        if: steps.changes.outputs.run_ci == 'true'
+  native-linux-x86_64:
+    name: native-linux-x86_64
+    needs: [plan]
+    if: needs.plan.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out the pinned VerifiedMark corpus
+        uses: actions/checkout@v7
+        with:
+          repository: bradwestness/verifiedmark
+          ref: ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025 # v0.3.0
+          path: _verifiedmark
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: native-linux-x86_64
+
+      - name: Cache per-Plate .trno objects and Z3 proofs
+        uses: actions/cache@v4
+        with:
+          path: .terrane/cache
+          key: terrane-cache-${{ runner.os }}-x64-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          restore-keys: |
+            terrane-cache-${{ runner.os }}-x64-
+
+      - name: Run native, installer, and incremental cache E2E suites
         run: |
+          cargo build --release --bin terrane
+          cargo test --workspace \
+            --test native_emit_e2e \
+            --test install_upgrade_e2e \
+            --test incremental_cache_e2e
+
+      - name: Zero-Rust Linux x86-64 ELF64 Stage 1 == Stage 2 self-hosting gate
+        env:
+          AFFECTED_PLATES: ${{ needs.plan.outputs.affected_plates }}
+          CI_SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          set -euo pipefail
           mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
@@ -134,7 +229,7 @@ jobs:
           done
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
-            /tmp/terrane-s1/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s2/$b"
+            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
             cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
           done
           ls -lh /tmp/terrane-s2/
@@ -145,6 +240,14 @@ jobs:
           /tmp/terrane-s2/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
           /tmp/terrane-s2/terrane verify plates/std/core
           /tmp/terrane-s2/terrane verify plates/examples
+          if [ "$CI_SCOPE" = "plate-leaf" ] && [ -n "$AFFECTED_PLATES" ]; then
+            echo "Verifying PR-affected Plate subgraph: $AFFECTED_PLATES"
+            for pdir in $AFFECTED_PLATES; do
+              if [ -d "$pdir" ]; then
+                /tmp/terrane-s2/terrane verify "$pdir"
+              fi
+            done
+          fi
           /tmp/terrane-s2/terrane run plates/greeter
           /tmp/terrane-s2/terrane run plates/greeter -- World
           python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-s2/terrane verify --json
@@ -158,57 +261,57 @@ jobs:
           /tmp/terrane-s2/terrane emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
           /tmp/terrane-s2/terrane plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
 
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    needs: [plan, hygiene, tests-core, tests-conformance, native-linux-x86_64]
+    if: always()
+    steps:
+      - name: Verify required host CI lanes
+        env:
+          R_PLAN: ${{ needs.plan.result }}
+          R_HYGIENE: ${{ needs.hygiene.result }}
+          R_CORE: ${{ needs.tests-core.result }}
+          R_CONF: ${{ needs.tests-conformance.result }}
+          R_NATIVE: ${{ needs.native-linux-x86_64.result }}
+        run: |
+          echo "plan=$R_PLAN hygiene=$R_HYGIENE tests-core=$R_CORE tests-conformance=$R_CONF native-linux-x86_64=$R_NATIVE"
+          for r in "$R_PLAN" "$R_HYGIENE" "$R_CORE" "$R_CONF" "$R_NATIVE"; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "error: required CI lane failed with status '$r'" >&2
+              exit 1
+            fi
+          done
+
   native-linux-arm64:
     name: native-linux-arm64
+    needs: [plan]
+    if: needs.plan.outputs.run_cross_platform == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Check changed paths
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          RUN_CI=false
-          while IFS= read -r path; do
-            [ -z "$path" ] && continue
-            case "$path" in
-              *.v.md) RUN_CI=true; break ;;
-              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE) ;;
-              *) RUN_CI=true; break ;;
-            esac
-          done <<< "$CHANGED"
-          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
 
       - name: Install Z3 solver
-        if: steps.changes.outputs.run_ci == 'true'
         run: sudo apt-get update && sudo apt-get install -y z3
 
       - name: Install Rust toolchain
-        if: steps.changes.outputs.run_ci == 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo build
-        if: steps.changes.outputs.run_ci == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           key: linux-arm64
 
+      - name: Cache per-Plate .trno objects and Z3 proofs
+        uses: actions/cache@v4
+        with:
+          path: .terrane/cache
+          key: terrane-cache-${{ runner.os }}-arm64-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          restore-keys: |
+            terrane-cache-${{ runner.os }}-arm64-
+
       - name: Build release terrane and run native ARM64 ELF64 E2E tests
-        if: steps.changes.outputs.run_ci == 'true'
         run: |
           cargo build --release --bin terrane
           cargo test --test native_emit_e2e native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64
@@ -218,8 +321,8 @@ jobs:
           cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
 
       - name: Zero-Rust Linux ARM64 ELF64 Stage 1 == Stage 2 self-hosting gate
-        if: steps.changes.outputs.run_ci == 'true'
         run: |
+          set -euo pipefail
           mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
@@ -227,7 +330,67 @@ jobs:
           done
           for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
             p="${spec%%:*}"; b="${spec##*:}"
-            /tmp/terrane-s1/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s2/$b"
+            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
+            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
+          done
+          /tmp/terrane-s2/terrane upgrade --check --json
+          /tmp/terrane-s2/terrane bootstrap --check
+          /tmp/terrane-s2/terrane verify plates/std/core
+          /tmp/terrane-s2/terrane verify plates/examples
+          /tmp/terrane-s2/terrane run plates/greeter
+          /tmp/terrane-s2/terrane run plates/greeter -- World
+          /tmp/terrane-s2/terrane test plates
+
+  native-macos-arm64:
+    name: native-macos-arm64
+    needs: [plan]
+    if: needs.plan.outputs.run_cross_platform == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install z3
+          z3 --version
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-arm64
+
+      - name: Cache per-Plate .trno objects and Z3 proofs
+        uses: actions/cache@v4
+        with:
+          path: .terrane/cache
+          key: terrane-cache-${{ runner.os }}-arm64-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          restore-keys: |
+            terrane-cache-${{ runner.os }}-arm64-
+
+      - name: Build release terrane and run native macOS ARM64 Mach-O E2E tests
+        run: |
+          cargo build --release --bin terrane
+          cargo test --test native_emit_e2e native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64
+          cargo test --test native_emit_e2e native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point
+          cargo test --test native_emit_e2e cli_emit_and_build_native_produce_runnable_executables
+          cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
+          cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
+
+      - name: Zero-Rust macOS ARM64 Mach-O Stage 1 == Stage 2 self-hosting gate
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+          done
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            /tmp/terrane-s1/terrane build "plates/tools/$p" --native --no-cache -o "/tmp/terrane-s2/$b"
             cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
           done
           /tmp/terrane-s2/terrane upgrade --check --json
@@ -240,42 +403,14 @@ jobs:
 
   native-windows-x86_64:
     name: native-windows-x86_64
+    needs: [plan]
+    if: needs.plan.outputs.run_cross_platform == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Check changed paths
-        id: changes
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          RUN_CI=false
-          while IFS= read -r path; do
-            [ -z "$path" ] && continue
-            case "$path" in
-              *.v.md) RUN_CI=true; break ;;
-              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE) ;;
-              *) RUN_CI=true; break ;;
-            esac
-          done <<< "$CHANGED"
-          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
 
       - name: Install Z3 solver
-        if: steps.changes.outputs.run_ci == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -287,17 +422,22 @@ jobs:
           & "$z3bin\z3.exe" --version
 
       - name: Install Rust toolchain
-        if: steps.changes.outputs.run_ci == 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo build
-        if: steps.changes.outputs.run_ci == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           key: windows-x86_64
 
+      - name: Cache per-Plate .trno objects and Z3 proofs
+        uses: actions/cache@v4
+        with:
+          path: .terrane/cache
+          key: terrane-cache-${{ runner.os }}-x64-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          restore-keys: |
+            terrane-cache-${{ runner.os }}-x64-
+
       - name: Build release terrane and run native Windows PE64 E2E tests
-        if: steps.changes.outputs.run_ci == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -309,7 +449,6 @@ jobs:
           cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
 
       - name: Zero-Rust Windows x86-64 PE64 Stage 1 == Stage 2 self-hosting gate
-        if: steps.changes.outputs.run_ci == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -328,7 +467,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Stage 1 build failed for $($t[0]) ($LASTEXITCODE)" }
           }
           foreach ($t in $tools) {
-            & "$s1\terrane.exe" build "plates/tools/$($t[0])" --native -o "$s2\$($t[1])"
+            & "$s1\terrane.exe" build "plates/tools/$($t[0])" --native --no-cache -o "$s2\$($t[1])"
             if ($LASTEXITCODE -ne 0) { throw "Stage 1 self-rebuild failed for $($t[0]) ($LASTEXITCODE)" }
             $h1 = (Get-FileHash "$s1\$($t[1])" -Algorithm SHA256).Hash
             $h2 = (Get-FileHash "$s2\$($t[1])" -Algorithm SHA256).Hash

@@ -6,6 +6,7 @@
   (use cli/argv/tlv as tlv)
   (use tools/common/util as u)
   (use tools/common/os as os)
+  (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
   (use tools/overlay/spec as ov)
 
@@ -39,8 +40,8 @@
   ; On the first `sat` counterexample, runs `(get-value ...)` and appends `[u32 cnt]([u32 k][u32 v])*`
   ; witness TLV into `wit_sb` via `cli/workspace/paths::smt_parse_get_value`.
   (fn verify_smt_bundle_native
-    (params (ref smt bytes) (mut out buf) (mut wit_sb sb::StrBuf))
-    (eff alloc smt)
+    (params (ref smt bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf))
+    (eff alloc fs smt)
     (ret bool)
     (body
       (let parsed (call cli/workspace/paths::smt_parse_bundle smt))
@@ -81,31 +82,37 @@
         (if (or (lt scr_l 0) (gt (add scr_s scr_l) pn)) (then (ret false)))
         (let script (subslice_bytes parsed scr_s scr_l))
         (set pos (add scr_s scr_l))
-        (let ans (host smt.z3 script))
         (set total (add total 1))
-        (if (call u::is_unsat_response ans)
+        (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok") (alloc_bytes 0)))
+        (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
           (then (set proved (add proved 1)))
           (else
-            (if (and (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
+            (let ans (host smt.z3 script))
+            (if (call u::is_unsat_response ans)
               (then
-                (if (and (not got_wit) (gt scnt 0))
+                (set proved (add proved 1))
+                (if (and use_cache (gt (len pfile) 0)) (then (let _pw (host fs.write_bytes pfile "1")))))
+              (else
+                (if (and (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
                   (then
-                    (let qgv (call sb::str_buf_new (add scr_l 160)))
-                    (do (call sb::str_buf_push_bytes qgv script))
-                    (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
-                    (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
-                    (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
-                    (do (call sb::str_buf_push_u32_le req (len ans2)))
-                    (do (call sb::str_buf_push_bytes req ans2))
-                    (do (call sb::str_buf_push_u32_le req scnt))
-                    (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
-                    (let req_b (call sb::str_buf_finish req))
-                    (if (le (len req_b) 1048576)
+                    (if (and (not got_wit) (gt scnt 0))
                       (then
-                        (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
-                        (do (call sb::str_buf_push_bytes wit_sb wtlv))
-                        (set got_wit true))))))
-              (else (store out 0 4)))))
+                        (let qgv (call sb::str_buf_new (add scr_l 160)))
+                        (do (call sb::str_buf_push_bytes qgv script))
+                        (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
+                        (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
+                        (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
+                        (do (call sb::str_buf_push_u32_le req (len ans2)))
+                        (do (call sb::str_buf_push_bytes req ans2))
+                        (do (call sb::str_buf_push_u32_le req scnt))
+                        (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
+                        (let req_b (call sb::str_buf_finish req))
+                        (if (le (len req_b) 1048576)
+                          (then
+                            (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
+                            (do (call sb::str_buf_push_bytes wit_sb wtlv))
+                            (set got_wit true))))))
+                  (else (store out 0 4)))))))
         (set qi (add qi 1)))
       (store out 1 proved)
       (store out 2 total)
@@ -186,13 +193,20 @@
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
+    (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true out))))
+
+  (fn verify_one_spec_metrics_cached
+    (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (mut out buf))
+    (eff alloc io fs smt)
+    (req (ge (len out) 5))
+    (ret bool)
     (body
       (let dw (call sb::str_buf_new 8))
       (let de (call sb::str_buf_new 8))
-      (ret (call verify_one_spec_with_wit spec_path mode_override "" out dw de))))
+      (ret (call verify_one_spec_with_wit spec_path mode_override "" use_cache out dw de))))
 
   (fn verify_one_spec_with_wit
-    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
@@ -205,13 +219,13 @@
       (let spec_src (host fs.read_bytes spec_path))
       (let parsed (call compiler/spec_parser::parse_spec_md spec_src))
       (if (or (lt (len parsed) 16) (ne (load parsed 0) 0)) (then (ret false)))
-      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path out wit_sb err_sb))
+      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache out wit_sb err_sb))
       (if (call spec_has_record_kind parsed 32)
         (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
       (ret raw_ok)))
 
   (fn verify_one_spec_core
-    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (and (ge (len parsed) 16) (ge (len out) 5)))
     (ret bool)
@@ -278,7 +292,7 @@
       (if (or (lt (len chk) 2) (gt (load chk 0) 0)) (then (ret false)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast eff_mode))
       (if (gt (len smt) 134217728) (then (ret false)))
-      (if (not (call verify_smt_bundle_native smt out wit_sb)) (then (ret false)))
+      (if (not (call verify_smt_bundle_native smt use_cache out wit_sb)) (then (ret false)))
       (let opt_src (call compiler/ir_opt::optimize_ir src ast0))
       (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
       (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
@@ -394,20 +408,24 @@
     (params (ref target bytes) (val mode_override i64))
     (eff alloc io fs smt)
     (ret i64)
-    (body (ret (call run_verify_target_fmt target mode_override false ""))))
+    (body (ret (call run_verify_target_fmt target mode_override false "" true))))
 
   (fn run_verify_target_fmt
-    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes))
+    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool))
     (eff alloc io fs smt)
     (ret i64)
     (body
+      (if use_cache
+        (then
+          (do (call os::mkdir_p ".terrane/cache/trno"))
+          (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let p (select (gt (len target) 0) target (call os::default_plates_root)))
       (let out (alloc 5))
       (if (host fs.exists p)
         (then
           (let wit_sb (call sb::str_buf_new 64))
           (let err_sb (call sb::str_buf_new 64))
-          (let ok (call verify_one_spec_with_wit p mode_override att_path out wit_sb err_sb))
+          (let ok (call verify_one_spec_with_wit p mode_override att_path use_cache out wit_sb err_sb))
           (let err_msg (call sb::str_buf_finish err_sb))
           (if json_out
             (then
@@ -450,7 +468,7 @@
             (if (call is_verifiable_dir_spec full)
               (then
                 (set checked (add checked 1))
-                (let ok (call verify_one_spec_metrics full mode_override out))
+                (let ok (call verify_one_spec_metrics_cached full mode_override use_cache out))
                 (set sum_proved (add sum_proved (load out 1)))
                 (set sum_total (add sum_total (load out 2)))
                 (set sum_ex (add sum_ex (load out 4)))
