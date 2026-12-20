@@ -33,49 +33,6 @@
     (field json bytes)
     (field err_msg bytes))
 
-  (fn hex_upper
-    (params (val nib i64))
-    (eff)
-    (req (and (ge nib 0) (le nib 15)))
-    (ens (and (ge result 48) (le result 70)))
-    (ret i64)
-    (body
-      (if (lt nib 10) (then (ret (add 48 nib))))
-      (ret (add 55 nib))))
-
-  (fn is_unreserved
-    (params (val c i64))
-    (eff)
-    (ret bool)
-    (body
-      (if (and (ge c 65) (le c 90)) (then (ret true)))
-      (if (and (ge c 97) (le c 122)) (then (ret true)))
-      (if (and (ge c 48) (le c 57)) (then (ret true)))
-      (ret (or (eq c 45) (eq c 46) (eq c 95) (eq c 126)))))
-
-  (fn url_encode
-    (params (ref src bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let raw_n (len src))
-      (let n (select (gt raw_n 512) 512 raw_n))
-      (let out (call sb::str_buf_new (add n 16)))
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n)
-                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
-        (decreases (sub n i))
-        (lt i n)
-        (let c (load_u8 src i))
-        (if (call is_unreserved c)
-          (then (do (call sb::str_buf_push_u8 out c)))
-          (else
-            (do (call sb::str_buf_push_u8 out 37))
-            (do (call sb::str_buf_push_u8 out (call hex_upper (div c 16))))
-            (do (call sb::str_buf_push_u8 out (call hex_upper (rem c 16))))))
-        (set i (add i 1)))
-      (ret (call sb::str_buf_finish out))))
-
   (fn clean_field
     (params (ref src bytes) (val max_len i64))
     (eff alloc)
@@ -162,7 +119,7 @@
       (let u (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes u geo_base))
       (do (call sb::str_buf_push_bytes u "/v1/search?name="))
-      (do (call sb::str_buf_push_bytes u (call url_encode q)))
+      (do (call sb::str_buf_push_bytes u (call str::url_encode q)))
       (do (call sb::str_buf_push_bytes u "&count=6&language=en&format=json"))
       (ret (call fetch_json_compressed (call sb::str_buf_finish u)))))
 
@@ -174,9 +131,9 @@
       (let u (call sb::str_buf_new 320))
       (do (call sb::str_buf_push_bytes u api_base))
       (do (call sb::str_buf_push_bytes u "/v1/forecast?latitude="))
-      (do (call sb::str_buf_push_bytes u (call url_encode lat)))
+      (do (call sb::str_buf_push_bytes u (call str::url_encode lat)))
       (do (call sb::str_buf_push_bytes u "&longitude="))
-      (do (call sb::str_buf_push_bytes u (call url_encode lon)))
+      (do (call sb::str_buf_push_bytes u (call str::url_encode lon)))
       (do (call sb::str_buf_push_bytes u "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"))
       (do (call sb::str_buf_push_bytes u "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"))
       (do (call sb::str_buf_push_bytes u "&temperature_unit="))
@@ -350,81 +307,4 @@
       (if (or (lt start 0) (lt end start) (gt end (len src)) (lt (len out_span) 2))
         (then (ret false)))
       (ret (eq (call jp::object_find_span src start end key out_span) 1))))
-
-  (fn json_raw_field
-    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let sp (alloc 2))
-      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (ret (call str::trim (subslice_bytes src s (sub e s))))))
-
-  (fn json_str_field
-    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let sp (alloc 2))
-      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (if (ne (call jp::value_kind src s e) jp::JSON_STRING) (then (ret fallback)))
-      (ret (call jp::unescape_string src s e))))
-
-  (fn json_i64_field
-    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (val fallback i64))
-    (eff alloc)
-    (ret i64)
-    (body
-      (let sp (alloc 2))
-      (if (not (call json_span_obj src start end key sp)) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (ret (call jp::parse_i64_span src s e fallback))))
-
-  (fn json_arr_raw
-    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (ref fallback bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
-      (let sp (alloc 2))
-      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (ret (call str::trim (subslice_bytes src s (sub e s))))))
-
-  (fn json_arr_str
-    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (ref fallback bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
-      (let sp (alloc 2))
-      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (if (ne (call jp::value_kind src s e) jp::JSON_STRING) (then (ret fallback)))
-      (ret (call jp::unescape_string src s e))))
-
-  (fn json_arr_i64
-    (params (ref src bytes) (val start i64) (val end i64) (val idx i64) (val fallback i64))
-    (eff alloc)
-    (ret i64)
-    (body
-      (if (or (lt start 0) (lt end start) (gt end (len src)) (lt idx 0)) (then (ret fallback)))
-      (let sp (alloc 2))
-      (if (ne (call jp::array_get_span src start end idx sp) 1) (then (ret fallback)))
-      (let s (load sp 0))
-      (let e (load sp 1))
-      (if (or (lt s 0) (lt e s) (gt e (len src))) (then (ret fallback)))
-      (ret (call jp::parse_i64_span src s e fallback))))
 )
