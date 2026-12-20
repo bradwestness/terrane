@@ -3988,6 +3988,294 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_example_weather_dashboard_and_compression(self) -> None:
+        import gzip
+        import http.server
+        import threading
+        import zlib
+
+        def recv_http(sock: socket.socket, buf: bytearray) -> tuple[bytes, bytes]:
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise AssertionError(f"EOF waiting for headers; got {bytes(buf)!r}")
+                buf.extend(chunk)
+            sep = buf.index(b"\r\n\r\n")
+            hdrs = bytes(buf[:sep])
+            del buf[: sep + 4]
+            cl = 0
+            for line in hdrs.split(b"\r\n")[1:]:
+                if line.lower().startswith(b"content-length:"):
+                    cl = int(line.split(b":", 1)[1].strip())
+            while len(buf) < cl:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise AssertionError(f"EOF waiting for body ({len(buf)}/{cl})")
+                buf.extend(chunk)
+            body = bytes(buf[:cl])
+            del buf[:cl]
+            return hdrs, body
+
+        state_lock = threading.Lock()
+        counters = {"geo_hits": 0, "forecast_hits": 0, "saw_accept_enc": False}
+
+        geo_json = json.dumps(
+            {
+                "results": [
+                    {
+                        "id": 5809844,
+                        "name": "Seattle",
+                        "latitude": 47.6062,
+                        "longitude": -122.3321,
+                        "country": "United States",
+                        "admin1": "Washington",
+                    },
+                    {
+                        "id": 9999,
+                        "name": "<script>alert(1)</script>",
+                        "latitude": 10.0,
+                        "longitude": 20.0,
+                        "country": "Testland",
+                        "admin1": "Xss",
+                    },
+                ]
+            }
+        ).encode("utf-8")
+
+        forecast_json = json.dumps(
+            {
+                "latitude": 47.61,
+                "longitude": -122.33,
+                "timezone": "America/Los_Angeles",
+                "current": {
+                    "time": "2026-12-20T12:00",
+                    "temperature_2m": 54.5,
+                    "relative_humidity_2m": 78,
+                    "apparent_temperature": 51.2,
+                    "weather_code": 2,
+                    "wind_speed_10m": 8.4,
+                    "is_day": 1,
+                },
+                "daily": {
+                    "time": [
+                        "2026-12-20",
+                        "2026-12-21",
+                        "2026-12-22",
+                        "2026-12-23",
+                        "2026-12-24",
+                        "2026-12-25",
+                        "2026-12-26",
+                    ],
+                    "weather_code": [2, 61, 3, 0, 71, 3, 95],
+                    "temperature_2m_max": [56.0, 52.1, 50.4, 49.0, 44.2, 48.5, 51.0],
+                    "temperature_2m_min": [43.2, 41.0, 39.8, 36.5, 33.1, 37.0, 40.2],
+                    "precipitation_probability_max": [20, 85, 30, 5, 70, 25, 90],
+                },
+            }
+        ).encode("utf-8")
+
+        class MockOpenMeteo(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self) -> None:
+                ae = self.headers.get("Accept-Encoding", "")
+                if "gzip" in ae and "deflate" in ae:
+                    with state_lock:
+                        counters["saw_accept_enc"] = True
+                if self.path.startswith("/v1/search"):
+                    with state_lock:
+                        counters["geo_hits"] += 1
+                    payload = gzip.compress(geo_json)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                elif self.path.startswith("/v1/forecast"):
+                    with state_lock:
+                        counters["forecast_hits"] += 1
+                        hit = counters["forecast_hits"]
+                    if hit == 1:
+                        # Inject transient 503 on first call to prove request_with_retry recovery
+                        msg = b"temporarily overloaded"
+                        self.send_response(503)
+                        self.send_header("Content-Length", str(len(msg)))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(msg)
+                        return
+                    payload = zlib.compress(forecast_json)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Encoding", "deflate")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        mock_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockOpenMeteo)
+        mock_port = mock_srv.server_address[1]
+        mock_base = f"http://127.0.0.1:{mock_port}"
+        t_mock = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+        t_mock.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_weather_") as td:
+                ws = Path(td)
+                db_path = ws / "weather.tkv"
+                w_bin = ws / exe("weather")
+
+                # 1. Verify Plate specs and compile standalone native weather binary
+                run_cmd([self.terrane, "verify", "examples/weather"], cwd=self.repo_root)
+                run_cmd(
+                    [self.terrane, "build", "examples/weather", "--native", "--no-cache", "-o", str(w_bin)],
+                    cwd=self.repo_root,
+                )
+
+                # 2. CLI `now Seattle` mode: retries 503, decompresses gzip + deflate, caches locally
+                cli_out = run_cmd(
+                    [
+                        str(w_bin),
+                        "--db", str(db_path),
+                        "--geo-base", mock_base,
+                        "--api-base", mock_base,
+                        "now", "Seattle",
+                    ],
+                    cwd=ws,
+                ).stdout.decode("utf-8")
+                assert "Seattle, United States" in cli_out, f"unexpected CLI output: {cli_out!r}"
+                assert "Now: 54.5 F | Partly cloudy" in cli_out, f"missing current weather: {cli_out!r}"
+                assert "2026-12-21: Light rain" in cli_out, f"missing outlook: {cli_out!r}"
+                assert counters["saw_accept_enc"], "client did not send Accept-Encoding: gzip, deflate"
+                assert counters["forecast_hits"] == 2, f"expected 503 + retry = 2 hits, got {counters['forecast_hits']}"
+
+                # 3. Live HTMX Dashboard server mode with zstd/gzip/deflate response compression + caching + favorites
+                proc = subprocess.Popen(
+                    [
+                        str(w_bin),
+                        "serve",
+                        "--host", "127.0.0.1",
+                        "--port", "0",
+                        "--db", str(db_path),
+                        "--geo-base", mock_base,
+                        "--api-base", mock_base,
+                    ],
+                    cwd=ws,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert proc.stdout is not None
+                    banner = proc.stdout.readline()
+                    m = re.search(rb"http://127\.0\.0\.1:(\d+)", banner)
+                    assert m, f"missing weather server port in banner: {banner!r}"
+                    port = int(m.group(1))
+
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                        rbuf = bytearray()
+
+                        # 3a. /health + security headers
+                        s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        h0, b0 = recv_http(s, rbuf)
+                        assert b"200 OK" in h0 and json.loads(b0) == {"service": "weather", "status": "ok"}
+                        assert b"X-Content-Type-Options: nosniff" in h0
+                        assert b"Referrer-Policy: no-referrer" in h0
+                        assert b"X-Frame-Options: DENY" in h0
+                        assert b"Vary: Accept-Encoding" in h0
+
+                        # 3b. GET / with Accept-Encoding: gzip, deflate, zstd -> zstd response + MISS -> populates cache
+                        s.sendall(
+                            b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, deflate, zstd\r\n\r\n"
+                        )
+                        h1, b1 = recv_http(s, rbuf)
+                        assert b"200 OK" in h1 and b"Content-Encoding: zstd" in h1
+                        assert b"X-Cache: MISS" in h1 and b"Vary: Accept-Encoding" in h1
+                        assert b1[:4] == b"\x28\xb5\x2f\xfd", f"expected Zstd frame magic, got {b1[:4]!r}"
+                        zstd_cli = shutil.which("zstd")
+                        if zstd_cli:
+                            html1 = subprocess.check_output([zstd_cli, "-d", "-c"], input=b1)
+                            assert b"Terrane Weather" in html1 and b"Minneapolis" in html1 and b"7-Day Forecast" in html1
+                        hits_after_root = counters["forecast_hits"]
+                        assert hits_after_root == 3
+
+                        # 3c. Repeat GET / with Accept-Encoding: gzip -> gzip response + X-Cache: HIT (no upstream call!)
+                        s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n")
+                        h2, b2 = recv_http(s, rbuf)
+                        assert b"200 OK" in h2 and b"Content-Encoding: gzip" in h2 and b"X-Cache: HIT" in h2
+                        assert counters["forecast_hits"] == hits_after_root, "TTL cache HIT should not hit upstream"
+                        html2 = gzip.decompress(b2)
+                        assert b"Terrane Weather" in html2 and b"Cached" in html2
+                        assert b'stroke="currentColor"' in html2 and b'hx-get="/search"' in html2
+
+                        # 3d. HTMX /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
+                        s.sendall(
+                            b"GET /search?q=Seattle&unit=f HTTP/1.1\r\nHost: localhost\r\n"
+                            b"HX-Request: true\r\nAccept-Encoding: deflate\r\n\r\n"
+                        )
+                        h3, b3 = recv_http(s, rbuf)
+                        assert b"200 OK" in h3 and b"Content-Encoding: deflate" in h3
+                        html3 = zlib.decompress(b3)
+                        assert b"Seattle" in html3 and b"Washington, United States" in html3
+                        assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in html3
+                        assert b"<script>alert(1)</script>" not in html3
+
+                        # 3e. HTMX partial /forecast for Seattle -> cached from CLI `now Seattle`, no <!DOCTYPE html>
+                        s.sendall(
+                            b"GET /forecast?lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f HTTP/1.1\r\n"
+                            b"Host: localhost\r\nHX-Request: true\r\n\r\n"
+                        )
+                        h4, b4 = recv_http(s, rbuf)
+                        assert b"200 OK" in h4 and b"X-Cache: HIT" in h4
+                        assert b'<article id="forecast-panel">' in b4 and b"<!DOCTYPE html>" not in b4
+                        assert b"54.5 F" in b4 and b"Partly cloudy" in b4
+
+                        # 3f. POST /favorites adds Seattle; POST /favorites/remove removes London
+                        add_body = b"lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f"
+                        s.sendall(
+                            f"POST /favorites HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(add_body)}\r\n\r\n".encode()
+                            + add_body
+                        )
+                        h5, b5 = recv_http(s, rbuf)
+                        assert b"200 OK" in h5 and b"Seattle" in b5 and b"Minneapolis" in b5
+
+                        rm_body = b"lat=51.51&lon=-0.13&unit=f"
+                        s.sendall(
+                            f"POST /favorites/remove HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(rm_body)}\r\n\r\n".encode()
+                            + rm_body
+                        )
+                        h6, b6 = recv_http(s, rbuf)
+                        assert b"200 OK" in h6 and b"Seattle" in b6 and b"London" not in b6
+
+                        # 3g. /api/forecast JSON endpoint
+                        s.sendall(
+                            b"GET /api/forecast?lat=44.98&lon=-93.26&unit=f HTTP/1.1\r\n"
+                            b"Host: localhost\r\nConnection: close\r\n\r\n"
+                        )
+                        h7, b7 = recv_http(s, rbuf)
+                        assert b"200 OK" in h7 and b"X-Cache: HIT" in h7
+                        j7 = json.loads(b7)
+                        assert j7["current"]["temperature_2m"] == 54.5
+                finally:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5.0)
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4019,6 +4307,7 @@ class NativeCliSuite:
             self.test_std_compress_deflate_zlib_gzip_interop,
             self.test_std_compress_zstd_interop,
             self.test_std_http_encoding_and_optin_brotli,
+            self.test_example_weather_dashboard_and_compression,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
