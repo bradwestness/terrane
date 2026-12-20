@@ -11,7 +11,7 @@ Z3-verified bounds-checked linear memory, deterministic fuel and memory metering
 - `std/core` (allow: `pure`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 192 KB
 - Fuel: <= 500,000,000
 - Overflow: checked
 
@@ -32,11 +32,27 @@ Maps an interpreter trap/error status code to a concise human-readable diagnosti
 
 ### `run_wasm_module(wasm: bytes, fn_name: bytes, args_i64: buf, argc: int, cli_args_nul: bytes, fuel_limit: int, mem_limit_pages: int, seed: int, out_metrics: buf) -> bytes`
 
+Decodes, instantiates, and executes `wasm` without a preopened WASI filesystem root.
+
+- Given `len(out_metrics) >= 6 and 0 <= argc <= len(args_i64)`
+
+### `run_wasm_module_fs(wasm: bytes, fn_name: bytes, args_i64: buf, argc: int, cli_args_nul: bytes, fs_root: bytes, fs_ro: bool, fuel_limit: int, mem_limit_pages: int, seed: int, out_metrics: buf) -> bytes`
+
 Decodes, instantiates, and executes `wasm`, invoking export `fn_name` (or `"_start"` / `"main"`
-when `fn_name` is empty) with `args_i64[0..argc]`, CLI args `cli_args_nul`, deterministic fuel cap
-`fuel_limit`, linear memory cap `mem_limit_pages`, and PRNG `seed`.
+when `fn_name` is empty) with `args_i64[0..argc]`, CLI args `cli_args_nul`, optional sandboxed WASI
+preopen `fs_root` (read-only when `fs_ro` is `true`), deterministic fuel cap `fuel_limit`, linear
+memory cap `mem_limit_pages`, and PRNG `seed`.
 
 Writes `[status_code, ret_val, fuel_used, mem_pages, exit_code, has_ret]` into `out_metrics[0..6]`.
 Returns empty bytes on success or clean WASI `proc_exit`, or a diagnostic message on decode/runtime trap.
+
+- Given `len(out_metrics) >= 6 and 0 <= argc <= len(args_i64)`
+
+### `run_wasm_module_comp(wasm: bytes, prov_pack: bytes, fn_name: bytes, args_i64: buf, argc: int, cli_args_nul: bytes, fs_root: bytes, fs_ro: bool, fuel_limit: int, mem_limit_pages: int, seed: int, out_metrics: buf) -> bytes`
+
+Executes consumer Core Wasm module `wasm` alongside length-prefixed provider Core Wasm modules packed
+in `prov_pack` (`[u32_le len][core_wasm]...`). Non-WASI/non-`env` imports are dispatched across
+isolated linear memories to matching provider exports (trying exact and kebab-to-snake names) under
+a shared deterministic fuel cap.
 
 - Given `len(out_metrics) >= 6 and 0 <= argc <= len(args_i64)`

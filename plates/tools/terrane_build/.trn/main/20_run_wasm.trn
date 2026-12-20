@@ -6,6 +6,7 @@
   (use tools/common/util as u)
   (use runtime/wasm/decode as wd)
   (use runtime/wasm/interp as wi)
+  (use runtime/wasm/component as wc)
 
   ; Parses comma-separated signed 64-bit integers from `csv` into `out_args[0..max_args]`.
   ; Returns parsed count (`0..=max_args`), or `-1` on invalid syntax.
@@ -51,9 +52,9 @@
           (do (call sb::str_buf_push_bytes b plate_args_nul))))
       (ret (call sb::str_buf_finish b))))
 
-  ; Executes a binary `.wasm` module using `runtime/wasm/interp` with WASI P1 and Terrane host imports.
+  ; Executes a binary `.wasm` core module or Component using `runtime/wasm`.
   (fn run_wasm_file
-    (params (ref target bytes) (ref fn_name bytes) (ref args_csv bytes) (ref fuel_str bytes) (ref seed_str bytes) (ref plate_args_nul bytes) (val json_out bool))
+    (params (ref target bytes) (ref fn_name bytes) (ref args_csv bytes) (ref fuel_str bytes) (ref seed_str bytes) (ref fs_root bytes) (val fs_ro bool) (ref plate_args_nul bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -62,9 +63,11 @@
           (do (host io.write_err "error: wasm file not found: ") (host io.write_err target) (host io.write_err "\n"))
           (ret 1)))
       (let wasm (host fs.read_bytes target))
-      (if (not (call wd::has_wasm_magic wasm))
+      (let is_core (call wd::has_wasm_magic wasm))
+      (let is_comp (call wc::has_component_magic wasm))
+      (if (and (not is_core) (not is_comp))
         (then
-          (do (host io.write_err "error: unsupported or invalid core .wasm binary (expected \\0asm v1)\n"))
+          (do (host io.write_err "error: unsupported or invalid .wasm binary (expected core v1 or component)\n"))
           (ret 1)))
       (let args_i64 (alloc 64))
       (let argc (call parse_csv_i64 args_csv args_i64 64))
@@ -86,11 +89,16 @@
             (then (do (host io.write_err "error: invalid --seed; expected integer\n")) (ret 1)))
           (set seed_val (call prs::parse_i64_at seed_str 0 0))))
       (let_mut guest_argv plate_args_nul)
-      (let dm (call wd::decode_module wasm))
-      (if (and (eq (get dm err_code) 0) (eq (len fn_name) 0) (ge (call wd::find_export_func wasm dm "_start") 0))
-        (then (set guest_argv (call build_wasi_argv_nul target plate_args_nul))))
+      (if is_core
+        (then
+          (let dm (call wd::decode_module wasm))
+          (if (and (eq (get dm err_code) 0) (eq (len fn_name) 0) (ge (call wd::find_export_func wasm dm "_start") 0))
+            (then (set guest_argv (call build_wasi_argv_nul target plate_args_nul))))))
       (let metrics (alloc 8))
-      (let err (call wi::run_wasm_module wasm fn_name args_i64 argc guest_argv fuel_lim 512 seed_val metrics))
+      (let_mut err (alloc_bytes 0))
+      (if is_comp
+        (then (set err (call wc::run_component_module wasm fn_name args_i64 argc guest_argv fs_root fs_ro fuel_lim 512 seed_val metrics)))
+        (else (set err (call wi::run_wasm_module_fs wasm fn_name args_i64 argc guest_argv fs_root fs_ro fuel_lim 512 seed_val metrics))))
       (let status (load metrics 0))
       (let rval (load metrics 1))
       (let fused (load metrics 2))

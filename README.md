@@ -74,12 +74,13 @@ Requires only [`z3`](https://github.com/Z3Prover/z3) (or install with `TERRANE_W
 ./scripts/bootstrap-stage0.sh
 export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 
-# Run or build an executable Plate, or execute any Wasm 1.0 / WASI Preview 1 `.wasm` natively
+# Run or build an executable Plate, or execute any Wasm 1.0, WASI Preview 1, or Component `.wasm` natively
 terrane run plates/greeter
 terrane run plates/greeter -- Alice
 terrane build plates/greeter --native -o /tmp/greeter
 terrane build plates/greeter -o /tmp/greeter.wasm && terrane run /tmp/greeter.wasm -- Wasm
-terrane run app.wasm --fn compute --args 10,20 --fuel 1000000 --json
+terrane build plates/greeter --component -o /tmp/greeter.comp.wasm && terrane run /tmp/greeter.comp.wasm -- Component
+terrane run app.wasm --fn compute --args 10,20 --fs-root ./sandbox --fs-read-only --fuel 1000000 --json
 
 # Verify a single spec, a Plate directory, or run all 23 Plate test suites
 terrane verify plates/examples/ring_math.trn.v.md
