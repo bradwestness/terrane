@@ -92,6 +92,7 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"upgrade\x00--check\x00--json" | "0.1.0" | 0 |
 | b"upgrade\x00--version\x000.6.0" | "0.1.0" | 0 |
 | b"upgrade\x00--rollback" | "0.1.0" | 0 |
+| b"upgrade\x00--source\x00http://127.0.0.1:8080" | "0.1.0" | 0 |
 | b"upgrade\x00--bogus" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`

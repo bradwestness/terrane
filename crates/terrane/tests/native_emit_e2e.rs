@@ -1282,11 +1282,11 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
             concat!("terrane ", env!("CARGO_PKG_VERSION"), "\n")
         );
 
-        let upg = run_cli(&["upgrade", "--check", "--json"]);
+        let upg = run_cli(&["upgrade", "--check", "--version", "0.6.0", "--json"]);
         assert_eq!(upg.status.code(), Some(0));
         let upg_s = String::from_utf8_lossy(&upg.stdout);
         assert!(
-            upg_s.contains("\"ok\":true") && upg_s.contains("\"check_only\":true"),
+            upg_s.contains("\"ok\":true") && upg_s.contains("\"action\":\"check\""),
             "upgrade stdout={upg_s}"
         );
 
@@ -1296,7 +1296,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
         let lint_all = run_cli(&["lint", "plates"]);
         assert_eq!(lint_all.status.code(), Some(0));
         assert!(
-            String::from_utf8_lossy(&lint_all.stdout).contains("210 spec(s)"),
+            String::from_utf8_lossy(&lint_all.stdout).contains("211 spec(s)"),
             "lint stdout={}",
             String::from_utf8_lossy(&lint_all.stdout)
         );

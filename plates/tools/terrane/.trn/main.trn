@@ -15,7 +15,7 @@
         (then
           (do (host io.write_err "error: argv too large\n"))
           (ret 2)))
-      (let res (call rtr::parse_argv argv (call u::release_version)))
+      (let res (call rtr::parse_argv argv (call os::active_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))
       (if (eq st 1)

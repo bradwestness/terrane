@@ -2,12 +2,26 @@
 (module tools/common/os
   (use std/alloc/str_buf as sb)
   (use tools/common/util as u)
+  (use tools/common/install as inst)
 
   (fn host_is_windows
     (params)
     (eff fs)
     (ret bool)
     (body (ret (host fs.exists "C:\\Windows\\System32\\kernel32.dll"))))
+
+  (fn host_target_triple
+    (params)
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (call host_is_windows) (then (ret "x86_64-pc-windows-msvc")))
+      (if (host fs.exists "/System/Library/CoreServices/SystemVersion.plist")
+        (then (ret "aarch64-apple-darwin")))
+      (let exe (host fs.read_bytes "/proc/self/exe"))
+      (if (and (ge (len exe) 20) (eq (load_u8 exe 18) 183) (eq (load_u8 exe 19) 0))
+        (then (ret "aarch64-unknown-linux-gnu")))
+      (ret "x86_64-unknown-linux-gnu")))
 
   (fn host_tmp_path
     (params (ref name bytes) (val is_exe bool))
@@ -45,11 +59,52 @@
         (inv (and (ge i 1) (le i (add n 1))))
         (decreases (sub (add n 1) i))
         (lt i n)
-        (if (eq (load_u8 path i) 47)
+        (let c (load_u8 path i))
+        (if (or (eq c 47) (and (eq c 92) (not (and (eq i 2) (eq (load_u8 path 1) 58)))))
           (then (let _m (host fs.mkdir (subslice_bytes path 0 i)))))
         (set i (add i 1)))
       (if (gt n 0) (then (let _m2 (host fs.mkdir path))))
       (ret unit)))
+
+  (fn active_version
+    (params)
+    (eff alloc fs)
+    (ens (le (len result) 64))
+    (ret bytes)
+    (body
+      (let self_exe (host fs.self_exe))
+      (let is_win (call host_is_windows))
+      (let root (call inst::toolchain_root_from_exe self_exe))
+      (if (gt (len root) 0)
+        (then
+          (let cur_file (call inst::root_file_path root "current" is_win))
+          (if (and (gt (len cur_file) 0) (host fs.exists cur_file))
+            (then
+              (let ver (call inst::trim_ascii_ws (host fs.read_bytes cur_file)))
+              (if (and (call inst::is_safe_version_str ver) (le (len ver) 64))
+                (then (ret ver)))))))
+      (ret (call u::release_version))))
+
+  (fn resolve_sibling_or_current
+    (params (ref self_exe bytes) (ref tool_name bytes) (val is_win bool))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let sib (call u::sibling_tool_path self_exe tool_name is_win))
+      (if (and (gt (len sib) 0) (host fs.exists sib))
+        (then (ret sib)))
+      (let root (call inst::toolchain_root_from_exe self_exe))
+      (if (gt (len root) 0)
+        (then
+          (let cur_file (call inst::root_file_path root "current" is_win))
+          (if (and (gt (len cur_file) 0) (host fs.exists cur_file))
+            (then
+              (let raw_ver (host fs.read_bytes cur_file))
+              (let ver (call inst::trim_ascii_ws raw_ver))
+              (let vpath (call inst::versioned_tool_path root ver tool_name is_win))
+              (if (and (gt (len vpath) 0) (host fs.exists vpath))
+                (then (ret vpath)))))))
+      (ret sib)))
 
   (fn exec_sibling_tool
     (params (ref tool_name bytes) (ref argv_nul bytes))
@@ -57,14 +112,14 @@
     (ret i64)
     (body
       (let self_exe (host fs.self_exe))
-      (let sib (call u::sibling_tool_path self_exe tool_name (call host_is_windows)))
-      (if (or (eq (len sib) 0) (not (host fs.exists sib)))
+      (let target (call resolve_sibling_or_current self_exe tool_name (call host_is_windows)))
+      (if (or (eq (len target) 0) (not (host fs.exists target)))
         (then
           (do (host io.write_err "error: sibling tool not found: "))
-          (do (host io.write_err sib))
+          (do (host io.write_err target))
           (do (host io.write_err "\n"))
           (ret 127)))
-      (ret (host fs.exec_args sib argv_nul))))
+      (ret (host fs.exec_args target argv_nul))))
 
   ; Compiles Terrane IR `src` to a native executable at `out_bin` via sibling `terrane-build __emit_native`.
   ; Keeps `terrane-verify`, `terrane-net`, and `terrane-mcp` completely free of `native/*` codegen!

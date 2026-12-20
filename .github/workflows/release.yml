@@ -207,6 +207,20 @@ jobs:
           sha256sum terrane-* | LC_ALL=C sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Generate Homebrew, Scoop, and Winget manifests
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 deploy/packaging/generate_manifests.py \
+            --version "$VERSION" \
+            --sha256sums release-assets/SHA256SUMS.txt \
+            --out-dir release-manifests
+          cp release-manifests/homebrew/Formula/terrane.rb release-assets/terrane.rb
+          cp release-manifests/scoop/bucket/terrane.json release-assets/terrane.json
+          tar -C release-manifests/winget -czf "release-assets/terrane-winget-manifests-${TAG}.tar.gz" manifests
+
       - name: Extract release notes from CHANGELOG.md
         env:
           TAG: ${{ needs.validate.outputs.tag }}
@@ -253,3 +267,50 @@ jobs:
               --title "$TAG" \
               --generate-notes
           fi
+
+      - name: Update Homebrew tap formula
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/bradwestness/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Formula
+          cp release-manifests/homebrew/Formula/terrane.rb /tmp/homebrew-tap/Formula/terrane.rb
+          cd /tmp/homebrew-tap
+          git config user.name "terrane-release-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/terrane.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "terrane ${VERSION}"
+            git push origin HEAD
+          fi
+
+      - name: Update Scoop bucket manifest
+        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+        env:
+          BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          git clone "https://x-access-token:${BUCKET_TOKEN}@github.com/bradwestness/scoop-bucket.git" /tmp/scoop-bucket
+          mkdir -p /tmp/scoop-bucket/bucket
+          cp release-manifests/scoop/bucket/terrane.json /tmp/scoop-bucket/bucket/terrane.json
+          cd /tmp/scoop-bucket
+          git config user.name "terrane-release-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/terrane.json
+          if ! git diff --cached --quiet; then
+            git commit -m "terrane ${VERSION}"
+            git push origin HEAD
+          fi
+
+      - name: Submit Winget manifest PR
+        if: ${{ secrets.WINGET_TOKEN != '' }}
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "Winget manifests generated at release-manifests/winget/manifests/b/bradwestness/terrane/${VERSION} and attached to GitHub Release."
