@@ -60,6 +60,7 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"test\x00plates\x00--filter\x00json\x00--json" | "0.1.0" | 0 |
 | b"test\x00plates\x00-j\x004" | "0.1.0" | 0 |
 | b"verify\x00plates/std\x00--jobs\x008" | "0.1.0" | 0 |
+| b"prove\x00a.trn\x00-j\x004" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--jobs\x004" | "0.1.0" | 2 |
 | b"test\x00--bogus" | "0.1.0" | 2 |
 | b"serve\x00orders_api\x00--port\x008080\x00--verify" | "0.1.0" | 0 |

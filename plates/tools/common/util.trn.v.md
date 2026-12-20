@@ -69,7 +69,7 @@ Joins `a` and `b` with `'/'`, returning `b` when `a` is empty or `"."`.
 
 ### `resolve_companion_trn(spec_path: bytes) -> bytes`
 
-Derives `<dir>/.trn/<stem>.trn` from `<dir>/<stem>.trn.v.md`.
+Derives `<dir>/.trn/<stem>.trn` (or `<dir>\.trn\<stem>.trn` for backslash-separated Windows paths) from `<dir>/<stem>.trn.v.md`.
 
 - Returns `len(result) >= 9`
 
@@ -77,6 +77,7 @@ Derives `<dir>/.trn/<stem>.trn` from `<dir>/<stem>.trn.v.md`.
 | --- | --- |
 | "plates/std/core/fmt.trn.v.md" | "plates/std/core/.trn/fmt.trn" |
 | "math.trn.v.md" | ".trn/math.trn" |
+| "C:\\repo\\math.trn.v.md" | "C:\\repo\\.trn\\math.trn" |
 
 ### `resolve_companion_stem(spec_path: bytes) -> bytes`
 

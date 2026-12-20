@@ -585,8 +585,9 @@ class NativeCliSuite:
                 "  (fn ok3 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 3)) (ret i64) (body (ret (add x 3)))))\n",
                 encoding="utf-8",
             )
+            # Verify with full absolute path (exercises Windows '\' companion resolution & JSON escaping).
             res = run_cmd(
-                [self.terrane, "verify", "mixed.trn.v.md", "--no-cache", "--json"],
+                [self.terrane, "verify", str(ws / "mixed.trn.v.md"), "--no-cache", "--json"],
                 cwd=ws,
                 expect_ok=False,
             )
@@ -597,6 +598,46 @@ class NativeCliSuite:
             assert rep["summary"]["proofs_proved"] == rep["extensions"]["obligations_total"] - 1
             diags = rep.get("diagnostics", [])
             assert diags and diags[0].get("witness"), f"expected counterexample witness in {rep}"
+
+            # Multi-batch single-spec parallel Z3 proving (111 proofs = 4 batches).
+            big = json.loads(
+                run_cmd(
+                    [self.terrane, "verify", "plates/std/core/parse.trn.v.md", "-j", "4", "--no-cache", "--json"],
+                    cwd=self.repo_root,
+                ).stdout
+            )
+            assert big["passed"] is True and big["summary"]["proofs_proved"] == 111
+
+            # Syntax error diagnostics: `terrane parse` fails cleanly and `terrane build` preserves fragment parse error.
+            bad_trn = ws / "bad_syntax.trn"
+            bad_trn.write_text("(module bad/syn (fn f (params) (ret i64) (body (ret 1)))))\n", encoding="utf-8")
+            p_err = run_cmd([self.terrane, "parse", str(bad_trn), "--json"], cwd=ws, expect_ok=False)
+            assert p_err.returncode != 0
+            pj = json.loads(p_err.stdout)
+            assert pj["ok"] is False and pj["status"] != 0
+
+            bad_plate = ws / "plates/badfrag/.trn/main"
+            bad_plate.mkdir(parents=True)
+            (ws / "plates/badfrag/_plate.trn.v.md").write_text(
+                "# badfrag\n\n## Permissions\n- Only: `pure`\n\n## Entrypoint\n- `badfrag/main::main`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/badfrag/main.trn.v.md").write_text(
+                "# badfrag/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_plate / "00_bad.trn").write_text(
+                "(module badfrag/main (fn main (params) (eff) (ret i64) (body (ret 0)))))\n",
+                encoding="utf-8",
+            )
+            b_err = run_cmd(
+                [self.terrane, "build", "plates/badfrag", "--native", "-o", str(ws / exe("badfrag"))],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert b_err.returncode != 0
+            assert b"does not exist" not in b_err.stderr, f"masked resolver error: {b_err.stderr!r}"
+            assert b"parse" in b_err.stderr.lower(), f"expected fragment parse error in {b_err.stderr!r}"
 
     def test_parallel_spawn_and_verify(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_par_") as td:
