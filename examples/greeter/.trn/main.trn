@@ -1,11 +1,14 @@
-; Standalone CLI sample project (`examples/greeter`) built on `std/cli/args` + `std/io/console`.
+; Standalone CLI sample project (`examples/greeter`) built on `std/cli/args`, `std/io/console`, and `std/io/term`.
 (module greeter/main
   (use std/cli/args as cli)
   (use std/io/console as con)
+  (use std/io/term as term)
 
   (const DEFAULT_GREETING bytes "Hello")
   (const DEFAULT_NAME bytes "Terrane")
   (const PROMPT_NAME bytes "What is your name? [Terrane]: ")
+  (const PROMPT_LOUD bytes "Shout it loud?")
+  (const INTERACTIVE_BANNER bytes "greeter interactive mode (TTY detected)")
   (const VERSION_LINE bytes "greeter 0.1.0")
   (const HELP_TEXT bytes "greeter - Standalone Terrane CLI example\n\nUsage: greeter [OPTIONS] [NAME]\n\nIf NAME is omitted, greeter prompts interactively on stdin.\n\nOptions:\n  -g, --greeting <WORD>  Custom greeting word (default: Hello)\n  -n, --count <N>        Repeat greeting N times (1..=100, default: 1)\n  -l, --loud             Print in uppercase\n  -h, --help             Print help\n  -V, --version          Print version")
   (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--loud\x00-l\x00--count\x00-n\x00--greeting\x00-g")
@@ -31,6 +34,27 @@
         (set i (add i 1)))
       (ret out)))
 
+  ; Formats `<greet>, <name>!` into a single byte slice for clean TTY-aware styling.
+  (fn format_greeting
+    (params (ref greet bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let gl (len greet))
+      (let nl (len name))
+      (if (or (gt gl 65536) (gt nl 65536))
+        (then
+          (let fb (alloc_bytes 14))
+          (copy_bytes fb 0 "Hello, Terrane" 0 14)
+          (ret fb)))
+      (let out (alloc_bytes (add (add gl nl) 3)))
+      (if (gt gl 0) (then (copy_bytes out 0 greet 0 gl)))
+      (store_u8 out gl 44)
+      (store_u8 out (add gl 1) 32)
+      (if (gt nl 0) (then (copy_bytes out (add gl 2) name 0 nl)))
+      (store_u8 out (add (add gl nl) 2) 33)
+      (ret out)))
+
   (fn main
     (params (ref args bytes))
     (eff alloc io)
@@ -44,26 +68,30 @@
       (let bad (call cli::unknown_flag args KNOWN_FLAGS VALUE_FLAGS))
       (if (gt (len bad) 0)
         (then
-          (do (call con::eprint "error: unknown option '"))
-          (do (call con::eprint bad))
-          (do (call con::eprintln "' (run 'greeter --help')"))
+          (do (call term::eprint_styled term::STYLE_RED "error: unknown option '"))
+          (do (call term::eprint_styled term::STYLE_RED bad))
+          (do (call term::eprintln_err "' (run 'greeter --help')"))
           (ret 2)))
-      (let loud (call cli::has_flag args "--loud" "-l"))
+      (let_mut loud (call cli::has_flag args "--loud" "-l"))
       (let raw_cnt (call cli::option_i64 args "--count" "-n" 1))
       (let count (select (lt raw_cnt 1) 1 (select (gt raw_cnt 100) 100 raw_cnt)))
       (let raw_greet (call cli::option_str args "--greeting" "-g" DEFAULT_GREETING))
       (let pos_name (call cli::positional_at args 0 VALUE_FLAGS))
       (let_mut raw_name pos_name)
       (if (eq (len raw_name) 0)
-        (then (set raw_name (call con::prompt_default PROMPT_NAME DEFAULT_NAME))))
+        (then
+          (let interactive (call con::is_stdin_tty))
+          (if interactive (then (do (call term::println_dim INTERACTIVE_BANNER))))
+          (set raw_name (call term::prompt_tty PROMPT_NAME DEFAULT_NAME))
+          (if (and interactive (not loud))
+            (then (set loud (call term::confirm PROMPT_LOUD false))))))
       (let greet (call maybe_upper raw_greet loud))
       (let name (call maybe_upper raw_name loud))
+      (let line (call format_greeting greet name))
+      (let style (select loud term::STYLE_BOLD term::STYLE_GREEN))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
-        (do (call con::print greet))
-        (do (call con::print ", "))
-        (do (call con::print name))
-        (do (call con::println "!"))
+        (do (call term::println_styled style line))
         (set i (add i 1)))
       (ret 0)))
 )

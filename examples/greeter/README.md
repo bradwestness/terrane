@@ -28,7 +28,8 @@ terrane run -- --greeting Howdy --loud -n 2 Alice
 
 # 3. Build a standalone single-file native executable
 terrane build . --native -o greeter
-./greeter                                 # prompts interactively: "What is your name? [Terrane]: "
+./greeter                                 # live TTY: dim banner, cyan prompt, [y/N] confirm, ANSI greeting
+echo "Brad" | ./greeter                   # piped stdin: clean "Hello, Brad!" with no prompts or ANSI escapes
 ./greeter --help
 ./greeter --greeting Howdy --loud -n 2 Alice
 

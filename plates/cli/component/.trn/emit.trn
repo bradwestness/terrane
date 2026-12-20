@@ -1120,7 +1120,7 @@
         (decreases (sub scalar_cnt i))
         (lt i scalar_cnt)
         (let cid (load scalar_caps i))
-        (if (and (ge cid 0) (le cid 29) (lt rc 512))
+        (if (and (ge cid 0) (le cid 30) (lt rc 512))
           (then
             (let wn (call cli/component/caps::cap_wit_name cid))
             (let wo (get str_pool_sb count))
@@ -1135,7 +1135,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 29) (lt rc 512))
+        (if (and (ge cid 0) (le cid 30) (lt rc 512))
           (then
             (let wn (call cli/component/caps::cap_wit_name cid))
             (let wo (get str_pool_sb count))

@@ -318,6 +318,10 @@
           (if (eq (load ok 0) 0) (then (ret 2)))
           (store out_res 0 h)
           (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "io.is_tty" 0 9)
+        (then
+          (store out_res 0 0)
+          (ret 0)))
       (if (call cur::slices_eq wasm fn_off fn_len "clock.now" 0 9)
         (then
           (let t (get hctx clock_ns))

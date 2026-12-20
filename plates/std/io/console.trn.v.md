@@ -1,8 +1,9 @@
 # std/io/console
 
 UTF-8 console I/O primitives (`print`, `println`, `eprint`, `eprintln`, `print_i64`, `println_i64`,
-`print_kv`, `read_line`, `read_all`, `prompt`, `prompt_default`) built on zero-alloc `std/core/fmt`
-and virtualized `io.write_bytes` / `io.write_err` / `io.read_line` / `io.read_stdin`.
+`print_kv`, `read_line`, `read_all`, `prompt`, `prompt_default`, `is_tty`, `is_stdin_tty`,
+`is_stdout_tty`, `is_stderr_tty`) built on zero-alloc `std/core/fmt` and virtualized
+`io.write_bytes` / `io.write_err` / `io.read_line` / `io.read_stdin` / `io.is_tty`.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -84,3 +85,21 @@ Writes `msg` to `stdout` without a trailing newline and reads a single line from
 Writes `msg` to `stdout` without a trailing newline, reads a single line from `stdin`, trims leading
 and trailing ASCII whitespace (` `, `\t`, `\r`, `\n`), and returns `default_val` if the trimmed input
 is empty.
+
+### `is_tty(fd: int) -> bool`
+
+Returns `true` if standard stream `fd` (`0=stdin`, `1=stdout`, `2=stderr`) is attached to an
+interactive terminal (TTY/ConPTY), and `false` for pipes, redirected files, Wasm sandboxes, or
+out-of-range file descriptors.
+
+### `is_stdin_tty() -> bool`
+
+Returns `true` iff `stdin` (`fd = 0`) is attached to an interactive terminal.
+
+### `is_stdout_tty() -> bool`
+
+Returns `true` iff `stdout` (`fd = 1`) is attached to an interactive terminal.
+
+### `is_stderr_tty() -> bool`
+
+Returns `true` iff `stderr` (`fd = 2`) is attached to an interactive terminal.

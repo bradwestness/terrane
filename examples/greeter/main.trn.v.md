@@ -1,9 +1,9 @@
 # greeter/main
 
-Standalone CLI greeter supporting interactive terminal prompts when no `NAME` argument is supplied,
-flags (`--help`, `--version`, `--loud`/`-l`), options (`--greeting`/`-g`, `--count`/`-n`), `--`
-end-of-options, positional name arguments, and strict unknown-flag validation backed by
-`std/cli/args` and `std/io/console`.
+Standalone CLI greeter supporting TTY-aware interactive prompts & ANSI styling via `std/io/term`
+when no `NAME` argument is supplied, flags (`--help`, `--version`, `--loud`/`-l`), options
+(`--greeting`/`-g`, `--count`/`-n`), `--` end-of-options, positional name arguments, and strict
+unknown-flag validation backed by `std/cli/args`, `std/io/console`, and `std/io/term`.
 
 ## Dependencies
 - `std` (allow: `alloc, io`)
@@ -12,17 +12,18 @@ end-of-options, positional name arguments, and strict unknown-flag validation ba
 
 ### `main(args: string) -> int`
 
-Parses NUL-delimited CLI arguments `args`, prompts on `stdin` via `std/io/console::prompt_default`
-when no positional `NAME` is supplied (defaulting to `"Terrane"` on blank input / EOF), prints the
-formatted greeting line(s) to `stdout` (or usage/error messages), and returns exit code `0` on
-success or `2` on invalid flags.
+Parses NUL-delimited CLI arguments `args`, reads a name via `std/io/term::prompt_tty` when no
+positional `NAME` is supplied (on a live TTY, shows a dim interactive banner, cyan name prompt,
+and `std/io/term::confirm` yes/no loudness prompt; when piped, reads silently and defaults to
+`"Terrane"` on blank input / EOF), prints the formatted greeting line(s) to `stdout` (styled when
+`stdout` is a TTY, plain when piped), and returns exit code `0` on success or `2` on invalid flags.
 
 - Param `args`: NUL-delimited CLI arguments forwarded by `terrane run -- ...` or OS `argv`.
 - Returns `result == 0 or result == 2`
 
 | args | returns | stdout |
 | --- | --- | --- |
-| "" | 0 | "What is your name? [Terrane]: Hello, Terrane!\n" |
+| "" | 0 | "Hello, Terrane!\n" |
 | "Alice" | 0 | "Hello, Alice!\n" |
 | "World" | 0 | "Hello, World!\n" |
 | "--version" | 0 | "greeter 0.1.0\n" |

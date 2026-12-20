@@ -265,7 +265,7 @@ Every function declares its exact effect set in `(eff ...)`. Effects propagate t
 | :--- | :--- | :--- |
 | *(none)* | — | Pure computation, stack/borrowed buffer reads & writes, math, enums. |
 | `alloc` | `(alloc n)`, `(alloc_bytes n)`, `(new ...)`, payload `(make ...)` | Deterministic bump-arena memory allocation. |
-| `io` | `io.write_i64`, `io.write_bytes`, `io.write_err`, `io.read_line`, `io.read_stdin`, `io.args` | Standard output/error, line-oriented & full stdin, and NUL-delimited process CLI arguments. |
+| `io` | `io.write_i64`, `io.write_bytes`, `io.write_err`, `io.read_line`, `io.read_stdin`, `io.is_tty`, `io.args` | Standard output/error, line-oriented & full stdin, TTY detection, and NUL-delimited process CLI arguments. |
 | `clock` | `clock.now` | Monotonic / virtual millisecond timestamp (`i64`). |
 | `rng` | `rng.next_i64` | Seeded deterministic `xorshift64*` PRNG (`i64`). |
 | `async` | `async.sleep_ms`, `async.yield`, `chan.new`, `chan.send`, `chan.recv`, `chan.close`, `chan.len`, `chan.is_closed` | Structured `scope`/`join`/`race` concurrency and bounded typed channels. |

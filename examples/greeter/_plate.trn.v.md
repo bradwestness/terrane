@@ -1,8 +1,8 @@
 # greeter
 
 Standalone capability-confined CLI application demonstrating `std/cli/args`, `std/io/console`,
-convention `main.trn.v.md` entrypoints, and single-file native executable builds
-(`terrane build . --native -o greeter`).
+`std/io/term` (TTY-aware prompts & ANSI styling), convention `main.trn.v.md` entrypoints, and
+single-file native executable builds (`terrane build . --native -o greeter`).
 
 ## Permissions
 - Only: `alloc, io`

@@ -100,6 +100,8 @@
         (then (do (call sb::str_buf_push_bytes out " (ret (call aot_alloc_bytes rt (host io.read_stdin)))")) (ret unit)))
       (if (call cur::slices_eq wasm fo fl "io.read_line" 0 12)
         (then (do (call sb::str_buf_push_bytes out " (ret (call aot_alloc_bytes rt (host io.read_line)))")) (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "io.is_tty" 0 9)
+        (then (do (call sb::str_buf_push_bytes out " (ret (select (host io.is_tty a0) 1 0))")) (ret unit)))
       (if (call cur::slices_eq wasm fo fl "clock.now" 0 9)
         (then (do (call sb::str_buf_push_bytes out " (let t (get rt clk)) (set_field rt clk (add t 1000000)) (ret (div t 1000000))")) (ret unit)))
       (if (call cur::slices_eq wasm fo fl "rng.next_i64" 0 12)
