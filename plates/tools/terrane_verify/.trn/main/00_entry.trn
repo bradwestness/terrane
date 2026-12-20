@@ -330,7 +330,18 @@
                       (then
                         (set errs (add errs 1))
                         (if (not json_out)
-                          (then (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))))
+                          (then
+                            (let lb (call sb::str_buf_new 128))
+                            (do (call sb::str_buf_push_bytes lb "lint failed: "))
+                            (do (call sb::str_buf_push_bytes lb full))
+                            (if (ge (len parsed) 2)
+                              (then
+                                (do (call sb::str_buf_push_bytes lb " code="))
+                                (do (call sb::str_buf_push_i64 lb (load parsed 0)))
+                                (do (call sb::str_buf_push_bytes lb " line="))
+                                (do (call sb::str_buf_push_i64 lb (load parsed 1)))))
+                            (do (call sb::str_buf_push_u8 lb 10))
+                            (do (host io.write_err (call sb::str_buf_finish lb)))))))))))
             (set pos (select (lt nl n) (add nl 1) n))
             (set g (add g 1)))
           (if json_out (then (ret (call emit_lint_json core_only checked errs))))
@@ -350,7 +361,17 @@
           (do (host io.write_bytes "lint ok: ") (host io.write_bytes p) (host io.write_bytes "\n"))
           (ret 0))
         (else
-          (do (host io.write_err "lint failed: ") (host io.write_err p) (host io.write_err "\n"))
+          (let lb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes lb "lint failed: "))
+          (do (call sb::str_buf_push_bytes lb p))
+          (if (ge (len parsed) 2)
+            (then
+              (do (call sb::str_buf_push_bytes lb " code="))
+              (do (call sb::str_buf_push_i64 lb (load parsed 0)))
+              (do (call sb::str_buf_push_bytes lb " line="))
+              (do (call sb::str_buf_push_i64 lb (load parsed 1)))))
+          (do (call sb::str_buf_push_u8 lb 10))
+          (do (host io.write_err (call sb::str_buf_finish lb)))
           (ret 1)))))
 
   ; Internal sibling fast-path: `__verify_file_json <spec_path> <out_path>` for `terrane-mcp`.

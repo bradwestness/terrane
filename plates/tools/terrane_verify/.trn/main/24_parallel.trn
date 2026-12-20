@@ -447,6 +447,12 @@
         (then
           (do (host io.write_bytes "test ok: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " test suite(s) passed\n"))
           (ret 0)))
-      (do (host io.write_err "test FAILED: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_err " test suite(s) passed\n"))
+      (let fb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes fb "test FAILED: "))
+      (do (call sb::str_buf_push_i64 fb passed))
+      (do (call sb::str_buf_push_u8 fb 47))
+      (do (call sb::str_buf_push_i64 fb total))
+      (do (call sb::str_buf_push_bytes fb " test suite(s) passed\n"))
+      (do (host io.write_err (call sb::str_buf_finish fb)))
       (ret 1)))
 )
