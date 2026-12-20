@@ -149,9 +149,9 @@
         (then (ret rval)))
       (ret 0)))
 
-  (fn emit_wasm_streaming_for_host
-    (params (ref wasm bytes))
-    (eff alloc fs)
+  (fn emit_wasm_streaming_for_target
+    (params (ref wasm bytes) (ref triple bytes))
+    (eff alloc)
     (ret bytes)
     (body
       (let core (call wa::extract_core_wasm wasm))
@@ -161,20 +161,20 @@
       (let hlen (sub (len hres) 1))
       (if (gt hlen 4194303) (then (ret "\x01wasm_aot: harness IR exceeds 4 MiB")))
       (let hsrc (subslice_bytes hres 1 hlen))
-      (if (call os::host_is_windows)
+      (let tn (len triple))
+      (if (call cur::slices_eq triple 0 tn "x86_64-pc-windows-msvc" 0 22)
         (then
           (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe hsrc))
           (let fc (call x64s::compile_wasm_x64 ctx hsrc core))
           (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
           (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
-      (if (host fs.exists "/System/Library/CoreServices/SystemVersion.plist")
+      (if (call cur::slices_eq triple 0 tn "aarch64-apple-darwin" 0 20)
         (then
           (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho hsrc))
           (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
           (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
           (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
-      (let self_exe (host fs.read_bytes "/proc/self/exe"))
-      (if (and (ge (len self_exe) 20) (eq (load_u8 self_exe 18) 183))
+      (if (call cur::slices_eq triple 0 tn "aarch64-unknown-linux-gnu" 0 25)
         (then
           (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf hsrc))
           (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
@@ -185,15 +185,24 @@
       (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
       (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
 
+  (fn emit_wasm_streaming_for_host
+    (params (ref wasm bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let triple (call os::host_target_triple))
+      (ret (call emit_wasm_streaming_for_target wasm triple))))
+
   (fn build_wasm_aot_target
-    (params (ref wasm_path bytes) (ref out_path bytes) (val json_out bool) (val use_cache bool))
+    (params (ref wasm_path bytes) (ref out_path bytes) (val json_out bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
     (ret i64)
     (body
       (if (not (host fs.exists wasm_path))
         (then (do (host io.write_err "error: wasm file not found: ") (host io.write_err wasm_path) (host io.write_err "\n")) (ret 1)))
       (let wasm (host fs.read_bytes wasm_path))
-      (let res (call emit_wasm_streaming_for_host wasm))
+      (let triple (call resolve_native_target target_opt))
+      (let res (call emit_wasm_streaming_for_target wasm triple))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (do (host io.write_err "error: "))

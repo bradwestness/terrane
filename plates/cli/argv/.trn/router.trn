@@ -75,6 +75,7 @@
   (const TAG_ROLLBACK i64 37)
   (const TAG_SOURCE i64 38)
   (const TAG_JOBS i64 39)
+  (const TAG_TARGET i64 40)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 64453870)
@@ -110,7 +111,7 @@
   (const M_UPGRADE_ONLY i64 33554432)
   (const M_JOBS i64 278660)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or AOT (.cwasm) (--component, --aot, --release)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or .cwasm (--component, --aot, --release)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --component, --aot)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --component, --aot)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -295,6 +296,7 @@
       (let _38 (call std/alloc/str_map::str_map_insert m "--source" (call pack_flag 1 TAG_SOURCE M_UPGRADE_ONLY)))
       (let _39 (call std/alloc/str_map::str_map_insert m "-j" (call pack_flag 1 TAG_JOBS M_JOBS)))
       (let _40 (call std/alloc/str_map::str_map_insert m "--jobs" (call pack_flag 1 TAG_JOBS M_JOBS)))
+      (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_NATIVE)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -328,6 +330,16 @@
     (ret bool)
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "core" 0 4) (call std/core/cursor::slices_eq src s l "wasm" 0 4)))))
+
+  ; Returns `true` if `src[s..s+l]` is a supported native cross-compilation `--target`.
+  (fn is_valid_native_target
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (let is_short (or (call std/core/cursor::slices_eq src s l "linux-x86_64" 0 12) (call std/core/cursor::slices_eq src s l "linux-arm64" 0 11) (call std/core/cursor::slices_eq src s l "macos-arm64" 0 11) (call std/core/cursor::slices_eq src s l "windows-x86_64" 0 14)))
+      (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22)))
+      (ret (or is_short is_triple))))
 
   ; Computes `1 << cmd_id` for `1 <= cmd_id <= 25` without shifting overflow.
   (fn cmd_bit
@@ -574,6 +586,10 @@
                           (then
                             (if (not (call is_valid_lint_profile argv_nul vs vl))
                               (then (ret (call make_err_slice "error: invalid --profile '" argv_nul vs vl "' (expected core or wasm)\n"))))))
+                        (if (eq tag TAG_TARGET)
+                          (then
+                            (if (not (call is_valid_native_target argv_nul vs vl))
+                              (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, or windows-x86_64)\n"))))))
                         (do (call emit_tlv out tag argv_nul vs vl)))))
                   (else
                     (do (call emit_tlv out TAG_POS argv_nul ts tl))
