@@ -31,6 +31,10 @@ target-isolated native backends.
 - `OFF_ENUM = 237056`
 - `OFF_VAR = 237312`
 - `OFF_IAT_REL = 239360`
+- `OFF_FN_REACH = 243456`
+- `OFF_RT_USED = 247552`
+- `OFF_RO_HASH = 247680`
+- `RO_HASH_CAP = 8192`
 
 ## Permissions
 - Only: `alloc`
@@ -157,7 +161,11 @@ Parses a decimal, `0x` hex, or boolean literal at `src[off..off+ln]` into `res[1
 
 ### `intern_str_lit(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
-Decodes and appends a quoted string literal into `ctx.ro`, returning `(start_off << 32) | byte_len` or `-1`.
+Decodes and hash-deduplicates a quoted string literal inside `ctx.ro`, returning `(start_off << 32) | byte_len` or `-1`.
+
+### `resolve_bytes_const(ctx: EmitState, src: bytes, ci: int) -> int`
+
+Lazily interns and caches `bytes` constant `ci` into `ctx.ro`, returning `(start_off << 32) | byte_len` or `-1` so unused `bytes` constants occupy zero `.rodata` bytes.
 
 ### `find_local(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
@@ -222,3 +230,17 @@ Registers top-level `struct`, `enum`, `const`, and `fn` declarations from `mod_n
 Resolves a `switch` case key (literal or integer constant) into `res[1]`.
 
 - Given `len(res) >= 2`
+
+### `analyze_reachability(ctx: EmitState, src: bytes, ast: buf, prune_fns: bool) -> unit`
+
+Computes reachable functions (seeded at `main` when `prune_fns` is `true`, or all module
+functions when `prune_fns` is `false` for Wasm AOT harnesses) and records the exact set of
+referenced OS/DB runtime stub slots in `OFF_RT_USED`.
+
+### `is_fn_reachable(ctx: EmitState, fidx: int) -> bool`
+
+Returns `true` iff function `fidx` was marked reachable by `analyze_reachability`.
+
+### `is_rt_used(ctx: EmitState, slot: int) -> bool`
+
+Returns `true` iff runtime stub `slot` (`0..127`) is required by `_start` or a reachable function.

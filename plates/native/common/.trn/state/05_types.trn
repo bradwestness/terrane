@@ -360,13 +360,12 @@
                         (let vl (call ast_b ast n_val))
                         (if (call node_eq_lit src ast n_ty "bytes")
                           (then
-                            (let packed (call intern_str_lit ctx src vo vl))
-                            (if (ge packed 0)
+                            (if (and (ge vo 0) (ge vl 2) (le vo 4294967295) (le vl 4294967295))
                               (then
                                 (store t cb (call ast_a ast n_id))
                                 (store t (add cb 1) (call ast_b ast n_id))
-                                (store t (add cb 2) packed)
-                                (store t (add cb 3) 1)
+                                (store t (add cb 2) (bor (shl vo 32) vl))
+                                (store t (add cb 3) 2)
                                 (store st 3 (add cc 1)))))
                           (else
                             (if (call try_parse_int src vo vl tmp)
@@ -389,6 +388,27 @@
           (then (do (call register_fn_decl ctx src ast cur))))
         (set cur (call ast_next ast cur))
         (set g (add g 1)))))
+
+  (fn resolve_bytes_const
+    (params (mut ctx EmitState) (ref src bytes) (val ci i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt ci 0) (ge ci MAX_CONSTS)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let cb (add OFF_CONST (mul ci 4)))
+      (let ck (load t (add cb 3)))
+      (if (eq ck 1) (then (ret (load t (add cb 2)))))
+      (if (ne ck 2) (then (ret -1)))
+      (let raw (load t (add cb 2)))
+      (let vo (shr_u raw 32))
+      (let vl (band raw 4294967295))
+      (let packed (call intern_str_lit ctx src vo vl))
+      (if (ge packed 0)
+        (then
+          (store t (add cb 2) packed)
+          (store t (add cb 3) 1)))
+      (ret packed)))
 
   ; Evaluate a switch case key atom (integer/hex literal or int const); sets res[0]=1, res[1]=val.
   (fn resolve_switch_key

@@ -7,6 +7,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 59)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 59 base)

@@ -35,6 +35,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 45)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 45 base)
@@ -48,6 +49,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 10)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 10 base)
@@ -61,6 +63,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 25)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 25 base)
@@ -72,6 +75,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 21)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 21 base)
@@ -90,6 +94,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 22)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 22 base)
@@ -108,6 +113,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 23)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 23 base)
@@ -121,6 +127,7 @@
     (eff)
     (ret unit)
     (body
+      (if (not (call cs::is_rt_used ctx 24)) (then (ret unit)))
       (let st (get ctx st))
       (let base (load st 0))
       (store st 24 base)

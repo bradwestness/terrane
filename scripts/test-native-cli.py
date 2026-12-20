@@ -3279,6 +3279,58 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_native_tree_shaking_and_rodata_dedup(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_shake_") as td:
+            ws = Path(td)
+            src = ws / "hello_shake.trn"
+            src.write_text(
+                "(module hello_shake\n"
+                '  (const UNUSED_BIG bytes "' + ("Q" * 4096) + '")\n'
+                '  (const USED_TAG bytes "TAG_OK")\n'
+                "  (fn dead_helper (params (val x i64)) (eff fs net http) (ret i64) (body\n"
+                '    (let _f (host fs.exists "never_referenced"))\n'
+                "    (let _n (host net.tcp_connect 0 80))\n"
+                '    (let _h (host http.tls_fetch "never" ""))\n'
+                "    (ret (add x 1))))\n"
+                "  (fn main (params (ref args bytes)) (eff io) (ret i64) (body\n"
+                '    (do (host io.write_bytes "Hello, Terrane!\\n"))\n'
+                '    (do (host io.write_bytes "Hello, Terrane!\\n"))\n'
+                "    (do (host io.write_bytes USED_TAG))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            host_bin = ws / exe("hello_shake_host")
+            run_cmd([self.terrane, "emit", str(src), "--native", "--no-cache", "-o", str(host_bin)], cwd=ws)
+            res = run_cmd([str(host_bin)], cwd=ws)
+            assert res.stdout == b"Hello, Terrane!\nHello, Terrane!\nTAG_OK", f"unexpected stdout: {res.stdout!r}"
+
+            expected_max = {
+                "linux-x86_64": 2048,
+                "linux-arm64": 6144,
+                "macos-arm64": 20480,
+                "windows-x86_64": 5120,
+            }
+            for tgt, name in [
+                ("linux-x86_64", "hs_lin64"),
+                ("linux-arm64", "hs_arm64"),
+                ("macos-arm64", "hs_mac64"),
+                ("windows-x86_64", "hs_win64.exe"),
+            ]:
+                out = ws / name
+                run_cmd([self.terrane, "emit", str(src), "--target", tgt, "--no-cache", "-o", str(out)], cwd=ws)
+                raw = out.read_bytes()
+                assert len(raw) <= expected_max[tgt], f"{tgt} binary too large ({len(raw)} > {expected_max[tgt]})"
+                assert b"QQQQ" not in raw, f"{tgt}: unused 4KB const bytes leaked into binary"
+                assert b"never_referenced" not in raw, f"{tgt}: unreachable fn literal leaked into binary"
+                assert raw.count(b"Hello, Terrane!\n") == 1, f"{tgt}: duplicate string literal not deduplicated"
+                assert raw.count(b"TAG_OK") == 1, f"{tgt}: used const bytes missing"
+                if tgt == "linux-x86_64":
+                    # mov r10d, 0x4022 (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE)
+                    assert b"\x41\xba\x22\x40\x00\x00" in raw, "linux-x86_64 missing MAP_NORESERVE mmap flag"
+                if tgt == "linux-arm64":
+                    # movz x3, #0x4022 (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE)
+                    assert b"\x43\x04\x88\xd2" in raw, "linux-arm64 missing MAP_NORESERVE mmap flag"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -3304,6 +3356,7 @@ class NativeCliSuite:
             self.test_native_tcp_connect_and_udp_dns,
             self.test_native_http_client_keepalive_chunked_retry_and_tls,
             self.test_native_direct_fs_pwritev_fallocate_and_log_arena,
+            self.test_native_tree_shaking_and_rodata_dedup,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
