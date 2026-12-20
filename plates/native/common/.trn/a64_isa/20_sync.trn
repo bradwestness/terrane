@@ -1,0 +1,60 @@
+; OS-agnostic a64 hardware atomic stubs (st[70..73]).
+(module native/common/a64_isa
+  (use native/common/state as cs)
+
+  (fn a64_emit_rt_atomic_load
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 70)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 70 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x40\x01\x00\xb4\x3f\x00\x00\xf1\x0b\x01\x00\x54\x02\x00\x40\xf9\x3f\x00\x02\xeb\xaa\x00\x00\x54\x03\x04\x40\xf9\x64\x0c\x01\x8b\x80\xfc\xdf\xc8\xc0\x03\x5f\xd6\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_atomic_store
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 71)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 71 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x20\x01\x00\xb4\x3f\x00\x00\xf1\xeb\x00\x00\x54\x03\x00\x40\xf9\x3f\x00\x03\xeb\x8a\x00\x00\x54\x04\x04\x40\xf9\x84\x0c\x01\x8b\x82\xfc\x9f\xc8\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_atomic_fetch_add
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 72)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 72 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\xc0\x01\x00\xb4\x3f\x00\x00\xf1\x8b\x01\x00\x54\x03\x00\x40\xf9\x3f\x00\x03\xeb\x2a\x01\x00\x54\x04\x04\x40\xf9\x84\x0c\x01\x8b\x83\xfc\x5f\xc8\x65\x00\x02\x8b\x85\xfc\x06\xc8\xa6\xff\xff\x35\xe0\x03\x03\xaa\xc0\x03\x5f\xd6\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_atomic_cas
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 73)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 73 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x00\x02\x00\xb4\x3f\x00\x00\xf1\xcb\x01\x00\x54\x04\x00\x40\xf9\x3f\x00\x04\xeb\x6a\x01\x00\x54\x04\x04\x40\xf9\x84\x0c\x01\x8b\x85\xfc\x5f\xc8\xbf\x00\x02\xeb\xa1\x00\x00\x54\x83\xfc\x06\xc8\x86\xff\xff\x35\x20\x00\x80\xd2\xc0\x03\x5f\xd6\x5f\x3f\x03\xd5"))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (ret unit)))
+
+  (fn a64_emit_rt_atomics
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call a64_emit_rt_atomic_load ctx))
+      (do (call a64_emit_rt_atomic_store ctx))
+      (do (call a64_emit_rt_atomic_fetch_add ctx))
+      (do (call a64_emit_rt_atomic_cas ctx))
+      (ret unit)))
+)

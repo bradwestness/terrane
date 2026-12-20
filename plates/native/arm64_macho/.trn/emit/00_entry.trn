@@ -42,6 +42,7 @@
       (do (call a64_emit_rt_http_tls_fetch ctx))
       (do (call a64_emit_rt_direct_fs ctx))
       (do (call a64_emit_rt_io_uring ctx))
+      (do (call a64_emit_rt_threads ctx))
       (do (call a64::a64_patch_bl ctx args_bl (load st 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))
@@ -54,6 +55,22 @@
     (ret cs::EmitState)
     (body (ret (call prepare_inner_a64_macho source false))))
 
+  (fn a64_patch_got_adrp_x9
+    (params (mut code bytes) (val patch_off i64) (val data_rel_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (le patch_off 0) (gt patch_off (sub (len code) 4)) (lt data_rel_off 0)) (then (ret unit)))
+      (let pdelta (sub (shr_u data_rel_off 12) (shr_u patch_off 12)))
+      (let immlo (band pdelta 3))
+      (let immhi (band (shr pdelta 2) 524287))
+      (let w0 (bor (bor 2415919113 (shl immlo 29)) (shl immhi 5)))
+      (store_u8 code patch_off (band w0 255))
+      (store_u8 code (add patch_off 1) (band (shr_u w0 8) 255))
+      (store_u8 code (add patch_off 2) (band (shr_u w0 16) 255))
+      (store_u8 code (add patch_off 3) (band (shr_u w0 24) 255))
+      (ret unit)))
+
   (fn finalize_harness_a64_macho
     (params (ref ctx cs::EmitState) (mut final_code bytes))
     (eff alloc)
@@ -63,13 +80,23 @@
     (body
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
+      (let clen (len final_code))
       (let rlen (load st 13))
       (let ro_buf (get ctx ro))
-      (if (or (eq (len final_code) 0) (lt rlen 0) (gt rlen (len ro_buf)))
+      (if (or (eq clen 0) (lt rlen 0) (gt rlen (len ro_buf)))
         (then (ret (call cs::emit_err_bytes 3))))
       (if (not (call a64::a64_repatch_ro_relocs final_code ctx))
         (then (ret (call cs::emit_err_bytes 6))))
-      (let bin (call macho::pack_macho_arm64 final_code (subslice_bytes ro_buf 0 rlen)))
+      (let need_pt (or (call cs::is_rt_used ctx 74) (call cs::is_rt_used ctx 75)))
+      (if need_pt
+        (then
+          (let code_aligned (mul (div (add clen 15) 16) 16))
+          (let raw_end (add 4096 (add code_aligned rlen)))
+          (let text_sz (mul (div (add raw_end 16383) 16384) 16384))
+          (let data_rel (sub text_sz 4096))
+          (do (call a64_patch_got_adrp_x9 final_code (load st 76) data_rel))
+          (do (call a64_patch_got_adrp_x9 final_code (load st 77) data_rel))))
+      (let bin (call macho::pack_macho_arm64_opts final_code (subslice_bytes ro_buf 0 rlen) need_pt))
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_macho_arm64
@@ -83,11 +110,10 @@
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
-      (let rlen (load st 13))
       (let code_buf (get ctx code))
-      (let ro_buf (get ctx ro))
-      (if (or (le clen 0) (gt clen (len code_buf)) (lt rlen 0) (gt rlen (len ro_buf)))
+      (if (or (le clen 0) (gt clen (len code_buf)))
         (then (ret (call cs::emit_err_bytes 3))))
-      (let bin (call macho::pack_macho_arm64 (subslice_bytes code_buf 0 clen) (subslice_bytes ro_buf 0 rlen)))
-      (ret (call cs::finish_emit_binary bin))))
+      (let fc (alloc_bytes clen))
+      (copy_bytes fc 0 code_buf 0 clen)
+      (ret (call finalize_harness_a64_macho ctx fc))))
 )

@@ -41,6 +41,8 @@
   (const IAT_SET_FILE_POINTER_EX i64 27)
   (const IAT_SET_END_OF_FILE i64 28)
   (const IAT_FLUSH_FILE_BUFFERS i64 29)
+  (const IAT_CREATE_THREAD i64 30)
+  (const IAT_VIRTUAL_FREE i64 31)
   (const IAT_WSA_STARTUP i64 33)
   (const IAT_SOCKET i64 34)
   (const IAT_SETSOCKOPT i64 35)
@@ -100,7 +102,7 @@
     (req (and (ge (len rvas) 48) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
-      ; kernel32.dll imports (slots 0..29, 30..32=0 reserved headroom)
+      ; kernel32.dll imports (slots 0..31, 32=0 terminator)
       (do (call push_hint_name names rvas 0 idata_rva "ExitProcess"))
       (do (call push_hint_name names rvas 1 idata_rva "VirtualAlloc"))
       (do (call push_hint_name names rvas 2 idata_rva "GetStdHandle"))
@@ -131,7 +133,9 @@
       (do (call push_hint_name names rvas 27 idata_rva "SetFilePointerEx"))
       (do (call push_hint_name names rvas 28 idata_rva "SetEndOfFile"))
       (do (call push_hint_name names rvas 29 idata_rva "FlushFileBuffers"))
-      (store rvas 30 0)))
+      (do (call push_hint_name names rvas 30 idata_rva "CreateThread"))
+      (do (call push_hint_name names rvas 31 idata_rva "VirtualFree"))
+      (store rvas 32 0)))
 
   (fn populate_net_rng_imports
     (params (mut names sb::StrBuf) (mut rvas buf) (val idata_rva i64))

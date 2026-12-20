@@ -61,6 +61,12 @@
       (if (call span_eq_lit src off ln "fs.uring_register_bufs") (then (ret 67)))
       (if (call span_eq_lit src off ln "fs.uring_submit_batch") (then (ret 68)))
       (if (call span_eq_lit src off ln "fs.uring_close") (then (ret 69)))
+      (if (call span_eq_lit src off ln "atomic.load") (then (ret 70)))
+      (if (call span_eq_lit src off ln "atomic.store") (then (ret 71)))
+      (if (call span_eq_lit src off ln "atomic.fetch_add") (then (ret 72)))
+      (if (call span_eq_lit src off ln "atomic.cas") (then (ret 73)))
+      (if (call span_eq_lit src off ln "thread.spawn") (then (ret 74)))
+      (if (call span_eq_lit src off ln "thread.join") (then (ret 75)))
       (ret -1)))
 
   (fn host_op_rt_slot
@@ -173,7 +179,23 @@
                 (if (eq (call ast_kind ast op_n) 0)
                   (then
                     (let rslot (call host_op_rt_slot src (call ast_a ast op_n) (call ast_b ast op_n)))
-                    (if (ge rslot 0) (then (do (call mark_rt_slot ctx rslot))))))))))
+                    (if (ge rslot 0) (then (do (call mark_rt_slot ctx rslot))))
+                    ; For `(host thread.spawn worker_fn arg)`, mark `worker_fn` reachable!
+                    (if (and discover_fns (eq rslot 74))
+                      (then
+                        (let wfn_n (call ast_next ast op_n))
+                        (if (eq (call ast_kind ast wfn_n) 0)
+                          (then
+                            (let wfidx (call find_fn ctx src (call ast_a ast wfn_n) (call ast_b ast wfn_n)))
+                            (if (and (ge wfidx 0) (lt wfidx MAX_FNS))
+                              (then
+                                (if (eq (load t (add OFF_FN_REACH wfidx)) 0)
+                                  (then
+                                    (store t (add OFF_FN_REACH wfidx) 1)
+                                    (if (lt qt MAX_FNS)
+                                      (then
+                                        (store q qt wfidx)
+                                        (set qt (add qt 1))))))))))))))))))
         (let_mut ch hd)
         (let_mut cg 0)
         (while

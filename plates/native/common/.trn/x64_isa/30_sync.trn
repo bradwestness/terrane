@@ -1,0 +1,59 @@
+; OS-agnostic x64 hardware atomic stubs (st[70..73]).
+(module native/common/x64_isa
+  (use native/common/state as cs)
+
+  (fn x64_emit_rt_atomic_load
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 70)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 70 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xff\x74\x16\x48\x85\xf6\x78\x11\x48\x3b\x37\x7d\x0c\x48\x8b\x4f\x08\x48\x8b\x04\xf1\x0f\xae\xe8\xc3\x31\xc0\xc3"))
+      (ret unit)))
+
+  (fn x64_emit_rt_atomic_store
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 71)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 71 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xff\x74\x18\x48\x85\xf6\x78\x13\x48\x3b\x37\x7d\x0e\x48\x8b\x4f\x08\x0f\xae\xf8\x48\x89\x14\xf1\x0f\xae\xf0\x31\xc0\xc3"))
+      (ret unit)))
+
+  (fn x64_emit_rt_atomic_fetch_add
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 72)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 72 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xff\x74\x18\x48\x85\xf6\x78\x13\x48\x3b\x37\x7d\x0e\x48\x8b\x4f\x08\x48\x89\xd0\xf0\x48\x0f\xc1\x04\xf1\xc3\x31\xc0\xc3"))
+      (ret unit)))
+
+  (fn x64_emit_rt_atomic_cas
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 73)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 73 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xff\x74\x1e\x48\x85\xf6\x78\x19\x48\x3b\x37\x7d\x14\x4c\x8b\x47\x08\x48\x89\xd0\xf0\x49\x0f\xb1\x0c\xf0\x0f\x94\xc0\x0f\xb6\xc0\xc3\x31\xc0\xc3"))
+      (ret unit)))
+
+  (fn x64_emit_rt_atomics
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call x64_emit_rt_atomic_load ctx))
+      (do (call x64_emit_rt_atomic_store ctx))
+      (do (call x64_emit_rt_atomic_fetch_add ctx))
+      (do (call x64_emit_rt_atomic_cas ctx))
+      (ret unit)))
+)
