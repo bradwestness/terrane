@@ -1,12 +1,12 @@
 # std/db
 
-Capability-confined virtualized key-value/table database plate (`SimDb`) with prefix confinement, compare-and-swap primitives, and DST fault injection.
+Capability-confined key-value database plate bundling virtualized `SimDb` (`store`, `Only: alloc, db`) and durable, crash-safe file-backed key-value storage (`file_store`, `Only: alloc, fs`) with prefix listing.
 
 ## Permissions
-- Only: `alloc, db`
+- Only: `alloc, db, fs`
 
 ## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 64 KB
-- Fuel: <= 20,000
+- Wasm size: <= 12 KB
+- Memory: <= 256 KB
+- Fuel: <= 100,000
 - Overflow: checked

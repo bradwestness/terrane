@@ -2,6 +2,9 @@
 
 Capability-confined virtual database primitives (`has`, `get`, `put`, `delete`, `get_or_default`, `put_if_absent`, `put_and_verify`, `compare_and_swap`) backed by deterministic `SimDb` (`env.db.*`) with key sanitization, prefix confinement, and DST fault injection.
 
+## Permissions
+- Only: `alloc, db`
+
 ## Dependencies
 - `std/core` (allow: `pure`)
 

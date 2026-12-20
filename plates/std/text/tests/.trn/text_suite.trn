@@ -1,0 +1,38 @@
+; Native Terrane unit tests for `std/text/str`.
+(module std/text/tests/text_suite
+  (use std/core/cursor as cur)
+  (use std/text/str as str)
+
+  (fn test_text_ops_and_url_decode
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call cur::bytes_eq (call str::trim "  hello \r\n") "hello")) (then (ret false)))
+      (if (not (call str::starts_with "todo:42" "todo:")) (then (ret false)))
+      (if (not (call str::ends_with "app.html" ".html")) (then (ret false)))
+      (if (not (call str::contains "a=1&b=2" "b=2")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::to_lower "HTTP/1.1 OK") "http/1.1 ok")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::to_upper "get /api") "GET /API")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::replace "foo-bar-foo" "foo" "baz") "baz-bar-baz")) (then (ret false)))
+      (if (ne (call str::split_count "x,y,z" ",") 3) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::split_at "x,y,z" "," 1) "y")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::url_decode "Buy+milk+%26+eggs%21") "Buy milk & eggs!")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::url_decode "keep%ZZ%2") "keep%ZZ%2")) (then (ret false)))
+      (ret true)))
+
+  (fn test_i64_and_iso8601_edge_cases
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call cur::bytes_eq (call str::format_i64 -9223372036854775808) "-9223372036854775808")) (then (ret false)))
+      (if (not (call str::is_valid_i64 "-9223372036854775808")) (then (ret false)))
+      (if (ne (call str::parse_i64 "-9223372036854775808") -9223372036854775808) (then (ret false)))
+      (if (call str::is_valid_i64 "-9223372036854775809") (then (ret false)))
+      (if (call str::is_valid_i64 "9223372036854775808") (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::format_iso8601_utc 0) "1970-01-01T00:00:00Z")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::format_iso8601_utc 951782400000) "2000-02-29T00:00:00Z")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call str::format_iso8601_utc 1700000000000) "2023-11-14T22:13:20Z")) (then (ret false)))
+      (ret true)))
+)

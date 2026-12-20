@@ -1,12 +1,33 @@
 ; Tier 2 standard library (`std/db/store`): capability-confined virtual database primitives
 ; backed by deterministic `SimDb` (`env.db.*`) and pure `std/core/slice::bytes_eq`.
 (module std/db/store
+  ; Validates `SimDb` key sanitization rules (non-empty, no leading `:`/`.`, no path separators or control bytes).
+  (fn is_valid_key
+    (params (ref key bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len key))
+      (if (or (eq n 0) (gt n 512)) (then (ret false)))
+      (let c0 (load_u8 key 0))
+      (if (or (eq c0 58) (eq c0 46) (eq c0 47) (eq c0 92)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 key i))
+        (if (or (lt ch 32) (eq ch 47) (eq ch 92)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   ; Returns true iff `key` exists in the scoped virtual database.
   (fn has
     (params (ref key bytes))
     (eff db)
     (ret bool)
     (body
+      (if (not (call is_valid_key key)) (then (ret false)))
       (ret (host db.has key))))
 
   ; Reads the value stored at `key` (empty slice if missing, invalid, or blocked).
@@ -16,6 +37,7 @@
     (ens (ge (len result) 0))
     (ret bytes)
     (body
+      (if (not (call is_valid_key key)) (then (ret (host db.get ""))))
       (ret (host db.get key))))
 
   ; Stores `val` at `key`, returning true on success.
@@ -24,6 +46,7 @@
     (eff db)
     (ret bool)
     (body
+      (if (not (call is_valid_key key)) (then (ret false)))
       (ret (host db.put key val))))
 
   ; Deletes `key`, returning true iff a record existed and was removed.
@@ -32,6 +55,7 @@
     (eff db)
     (ret bool)
     (body
+      (if (not (call is_valid_key key)) (then (ret false)))
       (ret (host db.delete key))))
 
   ; Returns the value stored at `key` when present, otherwise copies and returns `fallback`.
@@ -41,7 +65,7 @@
     (ens (ge (len result) 0))
     (ret bytes)
     (body
-      (if (host db.has key)
+      (if (and (call is_valid_key key) (host db.has key))
         (then (ret (host db.get key))))
       (let flen (len fallback))
       (let out (alloc_bytes flen))
@@ -54,7 +78,7 @@
     (eff db)
     (ret bool)
     (body
-      (if (host db.has key)
+      (if (or (not (call is_valid_key key)) (host db.has key))
         (then (ret false)))
       (ret (host db.put key val))))
 
@@ -64,6 +88,7 @@
     (eff db)
     (ret bool)
     (body
+      (if (not (call is_valid_key key)) (then (ret false)))
       (if (not (host db.put key val))
         (then (ret false)))
       (let back (host db.get key))
@@ -75,7 +100,7 @@
     (eff db)
     (ret bool)
     (body
-      (if (not (host db.has key))
+      (if (or (not (call is_valid_key key)) (not (host db.has key)))
         (then (ret false)))
       (let cur (host db.get key))
       (if (not (call std/core/slice::bytes_eq cur expected))
