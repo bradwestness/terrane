@@ -2,7 +2,8 @@
 
 Ergonomic TTY-aware terminal helpers built on `std/io/console` and `std/core/fmt`. Automatically
 emits ANSI SGR styles (`\x1b[<code>m...\x1b[0m`) and interactive prompts when attached to a live
-terminal, while degrading cleanly to plain, unpolluted output when piped or redirected.
+terminal, honoring `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM=dumb`, while degrading cleanly to plain,
+unpolluted output when piped or redirected.
 
 ## Constants
 - `STYLE_BOLD = 1`
@@ -23,9 +24,17 @@ terminal, while degrading cleanly to plain, unpolluted output when piped or redi
 
 ## Behavior
 
+### `use_color(fd: int) -> bool`
+
+Returns `true` iff ANSI color styling should be emitted on stream `fd` (`1=stdout`, `2=stderr`):
+1. If `NO_COLOR` is set and non-empty, returns `false`.
+2. Else if `CLICOLOR_FORCE` is set, non-empty, and not `"0"`, returns `true`.
+3. Else if `TERM` equals `"dumb"`, returns `false`.
+4. Otherwise returns `is_tty(fd)`.
+
 ### `print_styled(sgr: int, msg: bytes) -> unit`
 
-Writes `msg` to `stdout`. When `stdout` is a TTY and `1 <= sgr <= 97`, wraps `msg` in
+Writes `msg` to `stdout`. When `use_color(1)` is `true` and `1 <= sgr <= 97`, wraps `msg` in
 `\x1b[<sgr>m...\x1b[0m`; otherwise writes plain `msg` with no ANSI escape codes.
 
 ### `println_styled(sgr: int, msg: bytes) -> unit`
@@ -34,7 +43,7 @@ Writes `msg` to `stdout` via `print_styled` followed by a newline (`\n`).
 
 ### `eprint_styled(sgr: int, msg: bytes) -> unit`
 
-Writes `msg` to `stderr`. When `stderr` is a TTY and `1 <= sgr <= 97`, wraps `msg` in
+Writes `msg` to `stderr`. When `use_color(2)` is `true` and `1 <= sgr <= 97`, wraps `msg` in
 `\x1b[<sgr>m...\x1b[0m`; otherwise writes plain `msg` with no ANSI escape codes.
 
 ### `eprintln_styled(sgr: int, msg: bytes) -> unit`

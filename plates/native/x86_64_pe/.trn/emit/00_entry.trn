@@ -21,7 +21,7 @@
         (let rb (add cs::OFF_IAT_REL (mul i 2)))
         (let doff (load t rb))
         (let iat_idx (load t (add rb 1)))
-        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 34))
+        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 48))
           (then
             (let tgt (add (add idata_delta pe::IAT_OFFSET_IN_IDATA) (mul iat_idx 8)))
             (let rel (sub tgt (add doff 4)))

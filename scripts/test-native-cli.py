@@ -75,7 +75,14 @@ def run_cmd(
     return res
 
 
-def run_pty_unix(cmd: list[str], *, cwd: Path, input_data: bytes = b"", timeout: float = 15.0) -> tuple[int, bytes]:
+def run_pty_unix(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    input_data: bytes = b"",
+    timeout: float = 15.0,
+) -> tuple[int, bytes]:
     """Run a command attached to a real Unix pseudo-terminal (Linux & macOS)."""
     import pty
     import select
@@ -89,6 +96,7 @@ def run_pty_unix(cmd: list[str], *, cwd: Path, input_data: bytes = b"", timeout:
         proc = subprocess.Popen(
             cmd,
             cwd=str(cwd),
+            env=env,
             stdin=slave_fd,
             stdout=slave_fd,
             stderr=slave_fd,
@@ -409,17 +417,47 @@ class NativeCliSuite:
             r_rl = run_cmd([str(rl_bin)], cwd=out_dir, input_data=b"first line\r\n\nthird")
             assert r_rl.stdout.decode() == "1:first line|2:|3:third|4:|tty:00000\n", f"bad read_line: {r_rl.stdout!r}"
 
+            # Environment variable lookup (`io.env_get`) + `NO_COLOR` / `CLICOLOR_FORCE` precedence on all 4 OSes!
+            env_base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "CLICOLOR_FORCE", "TERM")}
+            r_cf1 = run_cmd([str(g_bin), "Color"], cwd=out_dir, env={**env_base, "CLICOLOR_FORCE": "1"})
+            assert r_cf1.stdout == b"\x1b[32mHello, Color!\x1b[0m\n", f"CLICOLOR_FORCE=1 failed: {r_cf1.stdout!r}"
+            r_cf0 = run_cmd([str(g_bin), "Plain"], cwd=out_dir, env={**env_base, "CLICOLOR_FORCE": "0"})
+            assert r_cf0.stdout == b"Hello, Plain!\n", f"CLICOLOR_FORCE=0 should stay plain: {r_cf0.stdout!r}"
+            r_nc = run_cmd([str(g_bin), "NoColor"], cwd=out_dir, env={**env_base, "NO_COLOR": "1", "CLICOLOR_FORCE": "1"})
+            assert r_nc.stdout == b"Hello, NoColor!\n", f"NO_COLOR should override CLICOLOR_FORCE: {r_nc.stdout!r}"
+
+            env_src = out_dir / "env_probe.trn"
+            env_src.write_text(
+                "(module env_probe\n"
+                "  (fn main (params (ref args bytes)) (eff io) (ret i64) (body\n"
+                "    (do (host io.write_bytes \"v:\") (host io.write_bytes (host io.env_get \"TERRANE_TEST_ENV\")))\n"
+                "    (do (host io.write_bytes \"|u:\") (host io.write_bytes (host io.env_get \"TERRANE_UNSET_XYZ\")))\n"
+                "    (do (host io.write_bytes \"|e:\") (host io.write_bytes (host io.env_get \"\")))\n"
+                "    (do (host io.write_bytes \"|q:\") (host io.write_bytes (host io.env_get \"A=B\")))\n"
+                "    (do (host io.write_bytes \"\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            env_bin = out_dir / exe("env_probe")
+            run_cmd([self.terrane, "emit", str(env_src), "--native", "--no-cache", "-o", str(env_bin)], cwd=out_dir)
+            r_ep = run_cmd([str(env_bin)], cwd=out_dir, env={**env_base, "TERRANE_TEST_ENV": "hello_world"})
+            assert r_ep.stdout.decode() == "v:hello_world|u:|e:|q:\n", f"bad env_probe: {r_ep.stdout!r}"
+
             # Real PTY test on Linux & macOS: verify `io.is_tty` == true and `std/io/term` banner, prompt, confirm, & ANSI styling!
             if sys.platform != "win32":
-                rc_p, out_p = run_pty_unix([str(g_bin)], cwd=out_dir, input_data=b"PtyUser\n\n")
+                rc_p, out_p = run_pty_unix([str(g_bin)], cwd=out_dir, env=env_base, input_data=b"PtyUser\n\n")
                 assert rc_p == 0, f"PTY greeter failed ({rc_p}): {out_p!r}"
                 assert b"\x1b[2mgreeter interactive mode (TTY detected)\x1b[0m" in out_p, f"missing dim TTY banner: {out_p!r}"
                 assert b"\x1b[36mWhat is your name? [Terrane]: \x1b[0m" in out_p, f"missing cyan PTY prompt: {out_p!r}"
                 assert b"\x1b[36mShout it loud?\x1b[0m\x1b[2m [y/N]: \x1b[0m" in out_p, f"missing confirm PTY prompt: {out_p!r}"
                 assert b"\x1b[32mHello, PtyUser!\x1b[0m" in out_p, f"missing green PTY greeting: {out_p!r}"
-                rc_pl, out_pl = run_pty_unix([str(g_bin)], cwd=out_dir, input_data=b"PtyLoud\ny\n")
+                rc_pl, out_pl = run_pty_unix([str(g_bin)], cwd=out_dir, env=env_base, input_data=b"PtyLoud\ny\n")
                 assert rc_pl == 0 and b"\x1b[1mHELLO, PTYLOUD!\x1b[0m" in out_pl, f"missing bold loud PTY greeting ({rc_pl}): {out_pl!r}"
-                rc_e, out_e = run_pty_unix([str(g_bin), "--bogus"], cwd=out_dir)
+                rc_pnc, out_pnc = run_pty_unix([str(g_bin)], cwd=out_dir, env={**env_base, "NO_COLOR": "1"}, input_data=b"PlainPty\n\n")
+                assert rc_pnc == 0 and b"Hello, PlainPty!" in out_pnc and b"\x1b[" not in out_pnc, f"NO_COLOR in PTY failed ({rc_pnc}): {out_pnc!r}"
+                rc_pd, out_pd = run_pty_unix([str(g_bin), "DumbPty"], cwd=out_dir, env={**env_base, "TERM": "dumb"})
+                assert rc_pd == 0 and b"Hello, DumbPty!" in out_pd and b"\x1b[" not in out_pd, f"TERM=dumb in PTY failed ({rc_pd}): {out_pd!r}"
+                rc_e, out_e = run_pty_unix([str(g_bin), "--bogus"], cwd=out_dir, env=env_base)
                 assert rc_e == 2 and b"\x1b[31merror: unknown option '\x1b[0m" in out_e, f"missing red PTY stderr: {out_e!r}"
                 # Also verify `is_tty(0/1/2)=1` and `is_tty(-1/99)=0` on a live PTY!
                 tty_src = out_dir / "tty_probe.trn"
