@@ -7,6 +7,7 @@ Thin native OS capability helpers (`host_is_windows`, `host_tmp_path`, `default_
 
 ## Dependencies
 - `std` (allow: `alloc`)
+- `tools/common` (allow: `alloc, io, fs`)
 
 ## Limits
 - Overflow: checked

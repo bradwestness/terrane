@@ -11,6 +11,10 @@
     (ret i64)
     (body
       (let argv (host io.args))
+      (if (gt (len argv) 65536)
+        (then
+          (do (host io.write_err "error: argv too large\n"))
+          (ret 2)))
       (let res (call rtr::parse_argv argv (call u::release_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))

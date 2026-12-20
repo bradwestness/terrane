@@ -3,7 +3,7 @@
 Self-hosted `.trn.v.md` verification analysis pass: parses canonical `#### Fuzz` headings and single-backtick relational/boolean rules, generates deterministic corpus + mutated fuzz batches (`XorShift64`), synthesizes valid extremal boundary corners from `Given` (`requires`) contracts, and validates/overlays spec-authoritative `(req ...)` / `(ens ...)` contracts directly on S-expression module ASTs.
 
 ## Limits
-- Wasm size: <= 62 KB
+- Wasm size: <= 68 KB
 
 ## Behavior
 
@@ -70,5 +70,11 @@ Performs full spec-authoritative contract overlay for exported functions, inject
 ### `expand_spec_invariants(mod_src: bytes, mod_ast: buf, invs_tlv: bytes, exports_tlv: bytes) -> bytes`
 
 Validates every module-level `## Invariants` struct target against `mod_ast` and expands matching struct invariants (capture-avoiding over `(forall ...)`, `(get ...)`, `(is ...)`, and `(call ...)`) into preconditions on matching parameters and postconditions on matching `mut` parameters and return values, returning `[0, expanded_exports_tlv...]` or `[1, u32 err_count, (u32-str msg)...]`.
+
+- Returns `len(result) >= 1`
+
+### `check_spec_constants(mod_src: bytes, mod_ast: buf, spec_consts_tlv: bytes) -> bytes`
+
+Verifies that every top-level `(const NAME ...)` in `mod_ast` whose name also appears in `spec_consts_tlv` (encoded `[u32 count]([u32 name_len][name][TypedVal])*`) matches the spec-declared `## Constants` value, returning `[0]` on success or `[1, msg...]` on contradiction.
 
 - Returns `len(result) >= 1`

@@ -198,6 +198,8 @@ pub struct CompileVerifyRequest<'a> {
     pub invs_tlv: Option<&'a [u8]>,
     /// Optional spec exports TLV payload (for `do_overlay`).
     pub exports_tlv: Option<&'a [u8]>,
+    /// Optional hydrated `## Constants` TLV payload (for `do_overlay` constant consistency checks).
+    pub consts_tlv: Option<&'a [u8]>,
     /// Optional allowlist of public function exports (enables `filter_wasm_exports` when `Some`).
     pub filter_exports: Option<&'a BTreeSet<String>>,
     /// SMT arithmetic proof mode passed to `smt_vcgen.wasm`.
@@ -220,6 +222,7 @@ impl<'a> CompileVerifyRequest<'a> {
             do_emit: false,
             invs_tlv: None,
             exports_tlv: None,
+            consts_tlv: None,
             filter_exports: None,
             smt_mode: SmtMode::Int,
             proof_targets: None,
@@ -286,6 +289,9 @@ pub fn run_compile_verify_self_hosted(
     }
     w.push_u32_bytes(&tw.into_vec());
     w.push_u32_bytes(&encode_allow_exports_uleb(req.filter_exports)?);
+    if let Some(consts) = req.consts_tlv.filter(|c| !c.is_empty()) {
+        w.push_u32_bytes(consts);
+    }
 
     let (fs_files, checker_len) = mount_compile_verify_seeds(req);
     let default_z3 = Z3Config::default();

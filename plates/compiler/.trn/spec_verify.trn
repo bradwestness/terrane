@@ -4420,4 +4420,247 @@
       (let used (load wr 0))
       (if (or (ne (load wr 1) 0) (le used 1) (gt used (len out)))
         (then (ret (call mk_err "invariant expansion output buffer overflow"))))
-      (ret (call trim_out out used)))))
+      (ret (call trim_out out used))))
+
+  ; Evaluates a module `(const ...)` integer literal node (atom or `(neg <atom>)`) into `out_val[0]`.
+  (fn parse_mod_const_int
+    (params (ref src bytes) (ref ast buf) (val nc i64) (val nid i64) (mut out_val buf))
+    (eff)
+    (req (and (ge nc 0) (le (add 4 (mul nc 4)) (len ast)) (ge (len out_val) 1)))
+    (ret bool)
+    (body
+      (if (or (lt nid 0) (ge nid nc)) (then (ret false)))
+      (let kind (shr_u (load ast (add 4 (mul nid 4))) 56))
+      (if (eq kind 3)
+        (then
+          (let sw (load ast (add 5 (mul nid 4))))
+          (let s (shr_u sw 32))
+          (let l (band sw MASK_U32))
+          (if (or (lt s 0) (lt l 1) (gt s (len src)) (gt l (sub (len src) s))) (then (ret false)))
+          (ret (call parse_i64_lit src s (add s l) out_val))))
+      (if (eq kind 1)
+        (then
+          (let fc (load ast (add 6 (mul nid 4))))
+          (if (and (ge fc 0) (lt fc nc) (call ast_atom_eq src ast nc fc "neg"))
+            (then
+              (let a1 (load ast (add 7 (mul fc 4))))
+              (if (and (ge a1 0) (lt a1 nc) (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3))
+                (then
+                  (let sw (load ast (add 5 (mul a1 4))))
+                  (let s (shr_u sw 32))
+                  (let l (band sw MASK_U32))
+                  (if (or (lt s 0) (lt l 1) (gt s (len src)) (gt l (sub (len src) s))) (then (ret false)))
+                  (if (call parse_i64_lit src s (add s l) out_val)
+                    (then
+                      (let v (load out_val 0))
+                      (if (eq v I64_MIN) (then (ret false)))
+                      (store out_val 0 (sub 0 v))
+                      (ret true)))))))))
+      (ret false)))
+
+  ; Compares a quoted `.trn` string literal `src[s..e]` (with escapes) against raw `want[ws..ws+wl]`.
+  (fn str_lit_eq_bytes
+    (params (ref src bytes) (val s i64) (val e i64) (ref want bytes) (val ws i64) (val wl i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge ws 0) (ge wl 0) (le ws (len want)) (le wl (sub (len want) ws))))
+    (ret bool)
+    (body
+      (if (or (lt (sub e s) 2) (ne (load_u8 src s) 34) (ne (load_u8 src (sub e 1)) 34)) (then (ret false)))
+      (let_mut i (add s 1))
+      (let end (sub e 1))
+      (let_mut j 0)
+      (while
+        (inv (and (ge i (add s 1)) (le i end) (ge j 0) (le j wl)))
+        (decreases (sub end i))
+        (lt i end)
+        (if (ge j wl) (then (ret false)))
+        (let c (load_u8 src i))
+        (let_mut b c)
+        (if (eq c 92)
+          (then
+            (if (ge (add i 1) end) (then (ret false)))
+            (let ec (load_u8 src (add i 1)))
+            (if (eq ec 110) (then (set b 10) (set i (add i 2)))
+              (else (if (eq ec 114) (then (set b 13) (set i (add i 2)))
+                (else (if (eq ec 116) (then (set b 9) (set i (add i 2)))
+                  (else (if (eq ec 48) (then (set b 0) (set i (add i 2)))
+                    (else (if (or (eq ec 92) (eq ec 34)) (then (set b ec) (set i (add i 2)))
+                      (else (if (and (eq ec 120) (le (add i 4) end))
+                        (then
+                          (let hi (call hex_digit (load_u8 src (add i 2))))
+                          (let lo (call hex_digit (load_u8 src (add i 3))))
+                          (if (or (lt hi 0) (lt lo 0)) (then (ret false)))
+                          (set b (bor (shl hi 4) lo))
+                          (set i (add i 4)))
+                        (else (ret false))))))))))))))
+          (else (set i (add i 1))))
+        (if (ne b (load_u8 want (add ws j))) (then (ret false)))
+        (set j (add j 1)))
+      (ret (eq j wl))))
+
+  (fn mk_const_mismatch_err
+    (params (ref spec bytes) (val ns i64) (val nl i64) (val is_int bool) (val sv i64) (val mv i64))
+    (eff alloc)
+    (req (and (ge ns 0) (ge nl 0) (le ns (len spec)) (le nl (sub (len spec) ns))))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 512))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_u8 out wr 1))
+      (do (call w_lit out wr "constant '"))
+      (let cl (select (gt nl 128) 128 nl))
+      (do (call w_slice out wr spec ns (add ns cl)))
+      (do (call w_lit out wr "' contradicts ## Constants in spec"))
+      (if is_int
+        (then
+          (do (call w_lit out wr " (spec="))
+          (do (call w_i64_dec out wr sv))
+          (do (call w_lit out wr ", module="))
+          (do (call w_i64_dec out wr mv))
+          (do (call w_u8 out wr 41))))
+      (let used (load wr 0))
+      (if (or (le used 1) (gt used (len out))) (then (ret (call mk_err "constant contradicts ## Constants in spec"))))
+      (ret (call trim_out out used))))
+
+  ; Verifies that every `(const NAME ...)` in `mod_ast` matching a `## Constants` entry in `spec_consts_tlv`
+  ; has an identical value. Returns `[0]` on success or `[1, msg...]` on contradiction.
+  (fn check_spec_constants
+    (params (ref mod_src bytes) (ref mod_ast buf) (ref spec_consts_tlv bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let slen (len spec_consts_tlv))
+      (if (lt slen 4) (then (ret "\x00")))
+      (let scnt (call r_u32_le spec_consts_tlv 0))
+      (if (le scnt 0) (then (ret "\x00")))
+      (if (or (lt (len mod_ast) 4) (ne (load mod_ast 0) 0)) (then (ret "\x00")))
+      (let nc (load mod_ast 1))
+      (let root (load mod_ast 2))
+      (if (or (lt nc 1) (lt root 0) (ge root nc) (lt (len mod_ast) (add 4 (mul nc 4)))) (then (ret "\x00")))
+      (let mkw (load mod_ast (add 6 (mul root 4))))
+      (if (or (lt mkw 0) (ge mkw nc)) (then (ret "\x00")))
+      (let mns (load mod_ast (add 7 (mul mkw 4))))
+      (if (or (lt mns 0) (ge mns nc)) (then (ret "\x00")))
+      ; Collect top-level `(const <name> <ty> <val>)`: up to 1024 consts, 3 words each [name_s, name_e, val_nid]
+      (let ctbl (alloc 3072))
+      (let_mut ccnt 0)
+      (let_mut cur (load mod_ast (add 7 (mul mns 4))))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge ccnt 0) (le ccnt 1024)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt cur nc) (lt g nc))
+        (if (eq (shr_u (load mod_ast (add 4 (mul cur 4))) 56) 1)
+          (then
+            (let fc (load mod_ast (add 6 (mul cur 4))))
+            (if (and (ge fc 0) (lt fc nc) (call ast_atom_eq mod_src mod_ast nc fc "const"))
+              (then
+                (let n_nm (load mod_ast (add 7 (mul fc 4))))
+                (if (and (ge n_nm 0) (lt n_nm nc) (lt ccnt 1024))
+                  (then
+                    (let n_ty (load mod_ast (add 7 (mul n_nm 4))))
+                    (if (and (ge n_ty 0) (lt n_ty nc))
+                      (then
+                        (let n_val (load mod_ast (add 7 (mul n_ty 4))))
+                        (let sw (load mod_ast (add 5 (mul n_nm 4))))
+                        (let ns (shr_u sw 32))
+                        (let nl (band sw MASK_U32))
+                        (if (and (ge ns 0) (gt nl 0) (le ns (len mod_src)) (le nl (sub (len mod_src) ns)) (ge n_val 0) (lt n_val nc))
+                          (then
+                            (let cb (mul ccnt 3))
+                            (store ctbl cb ns)
+                            (store ctbl (add cb 1) (add ns nl))
+                            (store ctbl (add cb 2) n_val)
+                            (set ccnt (add ccnt 1))))))))))))
+        (set cur (load mod_ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (if (eq ccnt 0) (then (ret "\x00")))
+
+      ; Walk `spec_consts_tlv` entries and compare any constant also declared in `mod_ast`.
+      (let mval_buf (alloc 1))
+      (let_mut pos 4)
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si 1024) (ge pos 4) (le pos slen)))
+        (decreases (sub 1024 si))
+        (and (lt si scnt) (lt si 1024) (le pos (sub slen 4)))
+        (let nl (call r_u32_le spec_consts_tlv pos))
+        (let ns (add pos 4))
+        (if (or (lt nl 0) (gt nl (sub slen ns))) (then (break)))
+        (let tpos (add ns nl))
+        (if (ge tpos slen) (then (break)))
+        (let tag (load_u8 spec_consts_tlv tpos))
+        (let vp (add tpos 1))
+        ; Find matching constant in `ctbl`
+        (let_mut found_nid -1)
+        (let_mut ci 0)
+        (while
+          (inv (and (ge ci 0) (le ci ccnt)))
+          (decreases (sub ccnt ci))
+          (lt ci ccnt)
+          (let cb (mul ci 3))
+          (let mns_s (load ctbl cb))
+          (let mns_e (load ctbl (add cb 1)))
+          (if (and (ge mns_s 0) (le mns_s mns_e) (le mns_e (len mod_src))
+                   (call slice_eq mod_src mns_s mns_e spec_consts_tlv ns (add ns nl)))
+            (then
+              (set found_nid (load ctbl (add cb 2)))
+              (break)))
+          (set ci (add ci 1)))
+        (switch tag
+          (case 1
+            (if (or (lt slen 8) (gt vp (sub slen 8))) (then (break)))
+            (let sv (call r_i64_le spec_consts_tlv vp))
+            (if (ge found_nid 0)
+              (then
+                (if (not (call parse_mod_const_int mod_src mod_ast nc found_nid mval_buf))
+                  (then (ret (call mk_const_mismatch_err spec_consts_tlv ns nl false 0 0))))
+                (let mv (load mval_buf 0))
+                (if (ne mv sv)
+                  (then (ret (call mk_const_mismatch_err spec_consts_tlv ns nl true sv mv))))))
+            (set pos (add vp 8)))
+          (case 2
+            (if (ge vp slen) (then (break)))
+            (let sb_v (load_u8 spec_consts_tlv vp))
+            (if (ge found_nid 0)
+              (then
+                (let ok_b (select (ne sb_v 0) (call ast_atom_eq mod_src mod_ast nc found_nid "true") (call ast_atom_eq mod_src mod_ast nc found_nid "false")))
+                (if (not ok_b)
+                  (then (ret (call mk_const_mismatch_err spec_consts_tlv ns nl false 0 0))))))
+            (set pos (add vp 1)))
+          (case 3 (set pos vp))
+          (case 4
+            (if (or (lt slen 5) (gt vp (sub slen 5))) (then (break)))
+            (let bl (call r_u32_le spec_consts_tlv (add vp 1)))
+            (let bs (add vp 5))
+            (if (or (lt bl 0) (gt bl (sub slen bs))) (then (break)))
+            (if (and (ge found_nid 0) (lt found_nid nc) (eq (shr_u (load mod_ast (add 4 (mul found_nid 4))) 56) 3))
+              (then
+                (let sw (load mod_ast (add 5 (mul found_nid 4))))
+                (let vs (shr_u sw 32))
+                (let vl (band sw MASK_U32))
+                (if (or (lt vs 0) (lt vl 2) (gt vs (len mod_src)) (gt vl (sub (len mod_src) vs))
+                        (not (call str_lit_eq_bytes mod_src vs (add vs vl) spec_consts_tlv bs bl)))
+                  (then (ret (call mk_const_mismatch_err spec_consts_tlv ns nl false 0 0))))))
+            (set pos (add bs bl)))
+          (case 5
+            (if (or (lt slen 4) (gt vp (sub slen 4))) (then (break)))
+            (let bl (call r_u32_le spec_consts_tlv vp))
+            (if (or (lt bl 0) (gt bl 1048576)) (then (break)))
+            (let p2 (add vp 4))
+            (let bbytes (mul bl 9))
+            (if (gt bbytes (sub slen p2)) (then (break)))
+            (set pos (add p2 bbytes)))
+          (case 8
+            (if (or (lt slen 4) (gt vp (sub slen 4))) (then (break)))
+            (let il (call r_u32_le spec_consts_tlv vp))
+            (let is0 (add vp 4))
+            (if (or (lt il 0) (gt il (sub slen is0))) (then (break)))
+            (set pos (add is0 il)))
+          (default (break)))
+        (set si (add si 1)))
+      (ret "\x00"))))

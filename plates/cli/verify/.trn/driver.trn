@@ -406,6 +406,19 @@
       (do (call req_arg_bytes sb exports_tlv))
       (ret (call exec_pass spec_verify_wasm (call std/alloc/str_buf::str_buf_as_bytes sb) metrics M_TOTAL_FUEL))))
 
+  (fn call_check_spec_constants
+    (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref consts_tlv bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "check_spec_constants" OUT_BYTES 0 PASS_FUEL 3 (add 48 (add (add (len mod_src) (len ast_raw)) (len consts_tlv)))))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (do (call req_arg_bytes sb consts_tlv))
+      (ret (call exec_pass spec_verify_wasm (call std/alloc/str_buf::str_buf_as_bytes sb) metrics M_TOTAL_FUEL))))
+
   (fn call_smt_solve_raw
     (params (ref target_section bytes) (ref smt_bundle bytes))
     (eff alloc smt)
@@ -811,12 +824,21 @@
       (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated allow_exports"))))
       (let allow_off (load pos 2))
       (let allow_len (load pos 3))
+      (let_mut consts_off 0)
+      (let_mut consts_len 0)
+      (if (lt (load pos 0) rlen)
+        (then
+          (do (call tlv_read_slice_pos req_tlv pos))
+          (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated consts_tlv"))))
+          (set consts_off (load pos 2))
+          (set consts_len (load pos 3))))
 
       (if (or (lt mod_off 0) (lt mod_len 0) (gt mod_off rlen) (gt mod_len (sub rlen mod_off))
               (lt invs_off 0) (lt invs_len 0) (gt invs_off rlen) (gt invs_len (sub rlen invs_off))
               (lt exps_off 0) (lt exps_len 0) (gt exps_off rlen) (gt exps_len (sub rlen exps_off))
               (lt tgt_off 0) (lt tgt_len 0) (gt tgt_off rlen) (gt tgt_len (sub rlen tgt_off))
-              (lt allow_off 0) (lt allow_len 0) (gt allow_off rlen) (gt allow_len (sub rlen allow_off)))
+              (lt allow_off 0) (lt allow_len 0) (gt allow_off rlen) (gt allow_len (sub rlen allow_off))
+              (lt consts_off 0) (lt consts_len 0) (gt consts_off rlen) (gt consts_len (sub rlen consts_off)))
         (then (ret (call err_wrap "compile_verify: invalid slice bounds"))))
 
       (let mod_src (subslice_bytes req_tlv mod_off mod_len))
@@ -824,6 +846,7 @@
       (let exports_tlv (subslice_bytes req_tlv exps_off exps_len))
       (let target_section (subslice_bytes req_tlv tgt_off tgt_len))
       (let allow_exports (subslice_bytes req_tlv allow_off allow_len))
+      (let consts_tlv (subslice_bytes req_tlv consts_off consts_len))
 
       (let do_overlay (ne (band mode_flags OPT_OVERLAY) 0))
       (let do_prove (ne (band mode_flags OPT_PROVE) 0))
@@ -869,6 +892,18 @@
           (let sv_wasm (call load_seed "seed/spec_verify.wasm"))
           (if (eq (len sv_wasm) 0)
             (then (ret (call err_wrap "compile_verify: missing seed/spec_verify.wasm"))))
+          (if (ge (len consts_tlv) 4)
+            (then
+              (let c_res (call call_check_spec_constants sv_wasm mod_src ast_raw consts_tlv metrics))
+              (if (ne (load_u8 c_res 0) 0) (then (ret c_res)))
+              (let c_len (sub (len c_res) 1))
+              (if (and (ge c_len 1) (eq (load_u8 c_res 1) 1))
+                (then
+                  (let c_msg (subslice_bytes c_res 2 (sub c_len 1)))
+                  (let esb (call sb_with_cap (add 16 (len c_msg))))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_le esb 1))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_bytes esb c_msg))
+                  (ret (call encode_compile_verify_resp OUTCOME_OVERLAY_FAIL metrics chk_raw (call std/alloc/str_buf::str_buf_as_bytes esb) empty empty empty empty empty))))))
           (let_mut has_expanded false)
           (if (gt (len invs_tlv) 0)
             (then

@@ -269,3 +269,114 @@ fn rejects_duplicate_capabilities_budget_and_export_sections() {
         report.failures
     );
 }
+
+#[test]
+fn rejects_module_const_contradicting_spec_constants() {
+    let spec_src = r#"
+# const_check
+
+## Permissions
+- Only: pure
+
+## Constants
+- OFFSET = 336
+- ENABLED = true
+- TAG = "pe64"
+
+## Behavior
+
+### `get_offset() -> i64`
+- Returns `result == 336`
+"#;
+    let spec = parse_spec(spec_src).expect("parse spec with constants");
+
+    let matching = parse_module(
+        r#"(module const_check
+          (const OFFSET i64 336)
+          (const ENABLED bool true)
+          (const TAG bytes "pe64")
+          (fn get_offset (params) (eff) (ret i64) (body (ret OFFSET))))"#,
+    )
+    .expect("parse matching module");
+    let ok_report = verify_module_against_spec(&spec, &matching, &VerifyConfig::default());
+    assert!(
+        ok_report.passed,
+        "matching constants should pass: {:?}",
+        ok_report.failures
+    );
+
+    for (label, bad_src) in [
+        (
+            "int mismatch",
+            r"(module const_check
+              (const OFFSET i64 320)
+              (fn get_offset (params) (eff) (ret i64) (body (ret 336))))",
+        ),
+        (
+            "bool mismatch",
+            r"(module const_check
+              (const OFFSET i64 336)
+              (const ENABLED bool false)
+              (fn get_offset (params) (eff) (ret i64) (body (ret OFFSET))))",
+        ),
+        (
+            "bytes mismatch",
+            r#"(module const_check
+              (const OFFSET i64 336)
+              (const TAG bytes "elf64")
+              (fn get_offset (params) (eff) (ret i64) (body (ret OFFSET))))"#,
+        ),
+    ] {
+        let bad_mod = parse_module(bad_src).expect("parse mismatched module");
+        let bad_report = verify_module_against_spec(&spec, &bad_mod, &VerifyConfig::default());
+        assert!(!bad_report.passed, "{label} must fail spec verification");
+        assert!(
+            bad_report
+                .failures
+                .iter()
+                .any(|f| f.message.contains("contradicts ## Constants in spec")),
+            "{label} expected constant mismatch diagnostic, got: {:?}",
+            bad_report.failures
+        );
+    }
+}
+
+#[test]
+fn verifies_module_using_native_only_host_ops() {
+    let spec_src = r"
+# native_host_check
+
+## Permissions
+- Only: alloc, io, fs, smt
+
+## Behavior
+
+### `probe() -> i64`
+- Returns `result >= 0`
+";
+    let spec = parse_spec(spec_src).expect("parse native host spec");
+    let module = parse_module(
+        r#"(module native_host_check
+          (fn probe (params) (eff alloc io fs smt) (ret i64)
+            (body
+              (let a (host io.args))
+              (let exe (host fs.self_exe))
+              (let _mk (host fs.mkdir "/tmp/terrane_noop"))
+              (let _ch (host fs.chmod_exec exe))
+              (let _out (host fs.exec_args exe a))
+              (let _z (host smt.z3 "(check-sat)\n"))
+              (do (host io.write_err "ok\n"))
+              (ret (len exe)))))"#,
+    )
+    .expect("parse native host module");
+    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        report.passed,
+        "native-only host ops should verify and emit valid Wasm: {:?}",
+        report.failures
+    );
+    assert!(
+        report.wasm_bytes.unwrap_or(0) > 0,
+        "expected non-empty validated Wasm output"
+    );
+}
