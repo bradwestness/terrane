@@ -4,12 +4,12 @@ on:
   push:
     branches: [main]
     paths:
-      - 'Cargo.toml'
       - 'site/**'
       - 'assets/**'
       - 'plates/**'
-      - 'crates/**'
       - 'scripts/build-site.sh'
+      - 'scripts/bootstrap-stage0.sh'
+      - 'scripts/stage0-toolchain.lock'
       - '.github/workflows/publish-site.yml'
   release:
     types: [published]
@@ -31,13 +31,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Cache per-Plate .trno objects
+        uses: actions/cache@v4
+        with:
+          path: .terrane/cache
+          key: terrane-site-cache-${{ hashFiles('plates/**/*.trn', 'plates/**/*.trn.v.md') }}
+          restore-keys: |
+            terrane-site-cache-
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Assemble site & compile Terrane .wasm components
+      - name: Assemble site & compile Terrane .wasm components (zero-Rust)
         run: ./scripts/build-site.sh ./site-dist
 
       - name: Setup Deno

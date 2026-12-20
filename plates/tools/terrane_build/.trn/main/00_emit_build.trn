@@ -196,10 +196,13 @@
     (eff alloc io fs)
     (ret i64)
     (body
-      (if (or (eq (len out_path) 0) (not (host fs.exists path)))
+      (if (or (eq (len out_path) 0) (eq (len path) 0) (gt (len path) 2048))
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
       (do (call ensure_build_cache_dirs use_cache))
-      (let src (host fs.read_bytes path))
+      (let mod_res (call cli/plate/parts::read_module_at_path path))
+      (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0))
+        (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
+      (let src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
       (ret (call compile_or_load_src src out_path is_native is_comp false use_cache "emit failed: static check error\n"))))
 
   (fn run_build_plate

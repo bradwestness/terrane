@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Full Zero-Rust Cutover (`13,425 -> 0` LOC Rust):**
+  - Pinned the `v0.7.0` 4-platform 5-tool native release SHA-256 checksums (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) in `scripts/stage0-toolchain.lock`.
+  - Switched CI (`.github/workflows/ci.yml`), Release (`.github/workflows/release.yml`), and GitHub Pages site builds (`scripts/build-site.sh`, `.github/workflows/publish-site.yml`) to 100% zero-Rust execution via `scripts/bootstrap-stage0.{sh,ps1}` (`Stage 0 vN-1 -> Stage 1 == Stage 2` bit-exact) + `scripts/test-native-cli.py`, retaining `plates/compiler/.trn/bootstrap/*.wasm` (`475 KB`) as the architecture-neutral new-target fallback.
+  - Enabled `terrane-build emit` (`plates/tools/terrane_build/.trn/main/00_emit_build.trn`) to read multi-file `.trn/<stem>/` module directories via `cli/plate/parts::read_module_at_path`.
+  - Retired `crates/terrane/`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `rustfmt.toml`, and `cargo` Dependabot config, ratcheting `scripts/rust-loc-budget.txt` and `scripts/check-file-sizes.sh` to **`0` LOC Rust**.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

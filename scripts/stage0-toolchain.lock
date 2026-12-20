@@ -3,13 +3,9 @@
 # download and SHA-256-verify the previous GitHub Release (`vN-1`) 5-tool
 # native archive (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`,
 # `terrane-mcp`) with zero Rust / Cargo required.
-#
-# Populate these SHA-256 digests from `SHA256SUMS.txt` immediately after cutting
-# `v0.7.0` (the first release publishing all 4 5-tool native archives), then
-# switch CI and `release.yml` off Stage-0 Rust permanently.
 STAGE0_VERSION=0.7.0
 STAGE0_REPO=bradwestness/terrane
-SHA256_x86_64_unknown_linux_gnu=PENDING_V0_7_0_RELEASE
-SHA256_aarch64_unknown_linux_gnu=PENDING_V0_7_0_RELEASE
-SHA256_aarch64_apple_darwin=PENDING_V0_7_0_RELEASE
-SHA256_x86_64_pc_windows_msvc=PENDING_V0_7_0_RELEASE
+SHA256_x86_64_unknown_linux_gnu=ae281f9e5e4a21f12b87184cd051c9e93e9167ad6735c037e43d24da732a9d72
+SHA256_aarch64_unknown_linux_gnu=e3bad942fb410e7de5587796226fc3318f70e84d8e2f592320b9d20d235c56d5
+SHA256_aarch64_apple_darwin=7827743e234fc142be74de5d8c0770a288f6e2c1259a6f5d39b5cbfb875610f5
+SHA256_x86_64_pc_windows_msvc=115851a8baeed5c594a72cb72f8c4f474b1ba9a04980d23f3634e60d1bf59fb6

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish (e.g. v0.1.0)'
+        description: 'Release tag to build and publish (e.g. v0.8.0)'
         required: true
         type: string
 
@@ -48,14 +48,14 @@ jobs:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           fetch-depth: 1
 
-      - name: Verify Cargo.toml version matches tag
+      - name: Verify tools/common/util release_version matches tag
         env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
-          CARGO_VER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
-          if [[ "$CARGO_VER" != "$VERSION" ]]; then
-            echo "::error::Cargo.toml version ($CARGO_VER) does not match tag version ($VERSION)"
+          UTIL_VER=$(sed -n 's/.*(body (ret "\([^"]*\)")).*/\1/p' plates/tools/common/.trn/util.trn | head -n 1)
+          if [[ "$UTIL_VER" != "$VERSION" ]]; then
+            echo "::error::plates/tools/common/.trn/util.trn release_version ($UTIL_VER) does not match tag version ($VERSION)"
             exit 1
           fi
 
@@ -75,9 +75,6 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            archive: tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
@@ -88,91 +85,32 @@ jobs:
         with:
           ref: refs/tags/${{ needs.validate.outputs.tag }}
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.target }}
-
-      - name: Build release binary
-        run: cargo build --release --locked --bin terrane --target ${{ matrix.target }}
-
-      - name: Package Unix archive
+      - name: Build and verify zero-Rust native toolchain (Stage 0 -> Stage 1 == Stage 2, Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
           set -euo pipefail
+          ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-rel
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/terrane" dist/terrane
-          chmod +x dist/terrane
-          tar -C dist -czf "dist/terrane-${{ matrix.target }}.tar.gz" terrane
-          rm -f dist/terrane
+          tar -C /tmp/terrane-rel/bin -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
+            terrane terrane-verify terrane-build terrane-net terrane-mcp
 
-      - name: Package Windows archive
+      - name: Build and verify zero-Rust native toolchain (Stage 0 -> Stage 1 == Stage 2, Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $rel = "$env:TEMP\terrane-rel"
+          .\scripts\bootstrap-stage0.ps1 -OutDir $rel
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap-stage0.ps1 failed ($LASTEXITCODE)" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/terrane.exe" dist/terrane.exe
-          Compress-Archive -Path dist/terrane.exe -DestinationPath "dist/terrane-${{ matrix.target }}.zip" -Force
-          Remove-Item dist/terrane.exe
-
-      - name: Build and verify zero-Rust native toolchain (Stage 1 == Stage 2, Unix)
-        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist/s1 dist/native-bin
-          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
-            p="${spec%%:*}"; b="${spec##*:}"
-            "target/${{ matrix.target }}/release/terrane" build "plates/tools/$p" --native -o "dist/s1/$b"
-          done
-          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
-            p="${spec%%:*}"; b="${spec##*:}"
-            ./dist/s1/terrane build "plates/tools/$p" --native -o "dist/native-bin/$b"
-            cmp "dist/s1/$b" "dist/native-bin/$b"
-            chmod +x "dist/native-bin/$b"
-          done
-          tar -C dist/native-bin -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" terrane terrane-verify terrane-build terrane-net terrane-mcp
-          rm -rf dist/s1 dist/native-bin
-
-      - name: Build and verify zero-Rust native toolchain (Stage 1 == Stage 2, Windows)
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist/s1, dist/native-bin | Out-Null
-          $tools = @(
-            @("terrane", "terrane.exe"),
-            @("terrane_verify", "terrane-verify.exe"),
-            @("terrane_build", "terrane-build.exe"),
-            @("terrane_net", "terrane-net.exe"),
-            @("terrane_mcp", "terrane-mcp.exe")
-          )
-          foreach ($t in $tools) {
-            & "target\${{ matrix.target }}\release\terrane.exe" build "plates/tools/$($t[0])" --native -o "dist/s1/$($t[1])"
-            if ($LASTEXITCODE -ne 0) { throw "Windows Stage 1 build failed for $($t[0])" }
-          }
-          foreach ($t in $tools) {
-            & "dist\s1\terrane.exe" build "plates/tools/$($t[0])" --native -o "dist/native-bin/$($t[1])"
-            if ($LASTEXITCODE -ne 0) { throw "Windows Stage 1 self-rebuild failed for $($t[0])" }
-            $h1 = (Get-FileHash "dist/s1/$($t[1])" -Algorithm SHA256).Hash
-            $h2 = (Get-FileHash "dist/native-bin/$($t[1])" -Algorithm SHA256).Hash
-            if ($h1 -ne $h2) { throw "Windows Stage 1 ($h1) != Stage 2 ($h2) for $($t[1])" }
-          }
-          Compress-Archive -Path dist/native-bin/*.exe -DestinationPath "dist/terrane-native-${{ matrix.target }}.zip" -Force
-          Remove-Item -Recurse -Force dist/s1, dist/native-bin
+          Compress-Archive -Path "$rel\bin\*.exe" -DestinationPath "dist/terrane-native-${{ matrix.target }}.zip" -Force
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
-          path: dist/terrane*-${{ matrix.target }}.${{ matrix.archive }}
+          path: dist/terrane-native-${{ matrix.target }}.${{ matrix.archive }}
 
   publish:
     name: Publish GitHub Release
