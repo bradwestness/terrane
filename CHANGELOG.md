@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
 ### Added
 - **Zero-Rust Cutover Preparation (`plates/tools/terrane_verify`, `scripts/bootstrap-stage0.{sh,ps1}`, `scripts/stage0-toolchain.lock`, `scripts/test-native-cli.py`, `.github/workflows/ci.yml`):**
   - Closed the final VerifiedMark `0.3` bare-metal verification gaps in `terrane-verify` (`20_verify.trn`, `28_scenarios_run.trn`): exact `parse`-stage reporting for `spec_parser` and `hydrate` rejections and native execution of `#### Simulate` blocks with immutable `let` bindings (`stage: "simulate"` on falsification), achieving 100% pass across `wasm`, `--wide`, `--probe-03` (11/11), and `--probe-fuzz` on bare-metal `terrane`.
