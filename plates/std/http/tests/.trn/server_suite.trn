@@ -79,4 +79,20 @@
         (then (ret false)))
       (let v (call std/http/server::form_param "item=Coffee+Beans&note=100%25+fresh" "note"))
       (if (not (call std/core/cursor::bytes_eq v "100% fresh")) (then (ret false)))
+
+      ; `with_body` preserves status, Content-Type, and all custom headers verbatim
+      (let h5 (call std/http/server::with_body h2 "compressed-bytes"))
+      (if (ne (call std/http/server::response_status h5) 200) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_content_type h5) "text/html; charset=utf-8"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body h5) "compressed-bytes"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header h5 "cache-control") "no-store"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header h5 "vary") "Accept"))
+        (then (ret false)))
+
+      ; `query_param_decoded` decodes `+` and `%XX`
+      (let qd (call std/http/server::query_param_decoded "/search?city=New+York%2C+NY&u=f" "city"))
+      (if (not (call std/core/cursor::bytes_eq qd "New York, NY")) (then (ret false)))
       (ret true))))

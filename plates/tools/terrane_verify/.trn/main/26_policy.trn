@@ -138,6 +138,7 @@
         (case 35 (ret "E0403 (max loop depth)"))
         (case 36 (ret "E0404 (max fn lines)"))
         (case 37 (ret "E0405 (max file lines)"))
+        (case 38 (ret "E0002 (reserved literal name: cannot bind true/false/unit)"))
         (default (ret "static check error")))))
 
   ; Finds the name of the top-level `(fn <name> ...)` enclosing `target_line` in `ast` (or empty bytes).

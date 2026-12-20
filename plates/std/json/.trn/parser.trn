@@ -853,4 +853,132 @@
           (let fb (alloc_bytes (len fallback)))
           (copy_bytes fb 0 fallback 0 (len fallback))
           (ret fb)))
-      (ret (call unescape_string json vs ve)))))
+      (ret (call unescape_string json vs ve))))
+
+  ; Pure helper: locates element `index` of JSON array `src[start..end)` and returns its
+  ; trimmed start offset, or `-1` if out of range / malformed / not an array.
+  (fn array_find_start
+    (params (ref src bytes) (val start i64) (val end i64) (val index i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result -1) (le result end)))
+    (ret i64)
+    (body
+      (if (lt index 0) (then (ret -1)))
+      (let p0 (call skip_ws_bound src start end))
+      (if (or (ge p0 end) (ne (load_u8 src p0) 91)) (then (ret -1)))
+      (let_mut i (call skip_ws_bound src (add p0 1) end))
+      (if (ge i end) (then (ret -1)))
+      (if (eq (load_u8 src i) 93) (then (ret -1)))
+      (let_mut idx 0)
+      (let_mut found -1)
+      (while
+        (inv (and (ge i start) (le i end) (ge idx 0) (le idx (sub i start))
+                  (ge found -1) (le found end)))
+        (decreases (sub end i))
+        (lt i end)
+        (let es (call skip_ws_bound src i end))
+        (let ee (call skip_value src es end))
+        (if (lt ee 0) (then (ret -1)))
+        (if (eq idx index) (then (set found es)))
+        (set idx (add idx 1))
+        (let sep (call skip_ws_bound src ee end))
+        (if (ge sep end) (then (ret -1)))
+        (let sc (load_u8 src sep))
+        (if (eq sc 44)
+          (then (set i (add sep 1)))
+          (elif (eq sc 93)
+            (let tail (call skip_ws_bound src (add sep 1) end))
+            (if (ne tail end) (then (ret -1)))
+            (ret found))
+          (else (ret -1))))
+      (ret -1)))
+
+  (fn copy_bytes_slice
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff alloc)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ret bytes)
+    (body
+      (let ln (sub end start))
+      (let out (alloc_bytes ln))
+      (if (gt ln 0) (then (copy_bytes out 0 src start ln)))
+      (ret out)))
+
+  (fn get_raw_at
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let vs (call object_find_start src start end key))
+      (if (lt vs 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let ve (call skip_value src vs end))
+      (if (lt ve 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (ret (call copy_bytes_slice src vs (call trim_end_ws src vs ve)))))
+
+  (fn get_string_at
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let vs (call object_find_start src start end key))
+      (if (lt vs 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let ve (call skip_value src vs end))
+      (if (or (lt ve 0) (ge vs end) (ne (load_u8 src vs) 34))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (ret (call unescape_string src vs ve))))
+
+  (fn get_i64_at
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src))) (then (ret fallback)))
+      (let vs (call object_find_start src start end key))
+      (if (lt vs 0) (then (ret fallback)))
+      (let ve (call skip_value src vs end))
+      (if (lt ve 0) (then (ret fallback)))
+      (ret (call parse_i64_span src vs ve fallback))))
+
+  (fn array_raw_at
+    (params (ref src bytes) (val start i64) (val end i64) (val index i64) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let es (call array_find_start src start end index))
+      (if (lt es 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let ee (call skip_value src es end))
+      (if (lt ee 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (ret (call copy_bytes_slice src es (call trim_end_ws src es ee)))))
+
+  (fn array_string_at
+    (params (ref src bytes) (val start i64) (val end i64) (val index i64) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src)))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let es (call array_find_start src start end index))
+      (if (lt es 0) (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (let ee (call skip_value src es end))
+      (if (or (lt ee 0) (ge es end) (ne (load_u8 src es) 34))
+        (then (ret (call copy_bytes_slice fallback 0 (len fallback)))))
+      (ret (call unescape_string src es ee))))
+
+  (fn array_i64_at
+    (params (ref src bytes) (val start i64) (val end i64) (val index i64) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt start 0) (lt end start) (gt end (len src))) (then (ret fallback)))
+      (let es (call array_find_start src start end index))
+      (if (lt es 0) (then (ret fallback)))
+      (let ee (call skip_value src es end))
+      (if (lt ee 0) (then (ret fallback)))
+      (ret (call parse_i64_span src es ee fallback)))))

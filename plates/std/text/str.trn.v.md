@@ -2,7 +2,7 @@
 
 Ergonomic string & text utilities (`trim_start`, `trim_end`, `trim`, `starts_with`, `ends_with`,
 `index_of`, `contains`, `to_lower`, `to_upper`, `replace`, `split_count`, `split_at`,
-`url_decode`, `format_i64`, `is_valid_i64`, `parse_i64`, `format_iso8601_utc`) built on
+`url_encode`, `url_decode`, `format_i64`, `is_valid_i64`, `parse_i64`, `format_iso8601_utc`) built on
 `std/core/cursor`, `std/core/fmt`, and `std/alloc/str_buf`.
 
 ## Dependencies
@@ -174,6 +174,19 @@ Returns the `idx`-th segment (0-based) produced by splitting `s` on `sep`, or em
 | "a,b,c" | "," | -1 | "" |
 | "a::b::c" | "::" | 1 | "b" |
 | "only" | "" | 0 | "only" |
+
+### `url_encode(s: bytes) -> bytes`
+
+RFC 3986 percent-encodes `s` for safe inclusion in URL query parameters and path segments: preserves unreserved ASCII bytes (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) unchanged and encodes all other bytes as uppercase `%XX`.
+
+- Returns `len(result) >= 0`
+
+| s | returns |
+| --- | --- |
+| "Minneapolis" | "Minneapolis" |
+| "New York" | "New%20York" |
+| "a+b&c=1/d~_.-" | "a%2Bb%26c%3D1%2Fd~_.-" |
+| "" | "" |
 
 ### `url_decode(s: bytes) -> bytes`
 

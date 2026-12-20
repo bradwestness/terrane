@@ -1117,6 +1117,17 @@ class NativeCliSuite:
             ru = run_cmd([self.terrane, "verify", "plates/diag/undef.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
             assert ru.returncode != 0 and ru.stdout == b"" and b"E0101" in ru.stderr
 
+            (ws / "plates/diag/reslit.trn.v.md").write_text(
+                "# diag/reslit\n\n## Behavior\n\n### `r(unit: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (ws / "plates/diag/.trn/reslit.trn").write_text(
+                "(module diag/reslit\n  (fn r (params (val unit i64)) (eff) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            rrl = run_cmd([self.terrane, "verify", "plates/diag/reslit.trn.v.md", "--no-cache"], cwd=ws, expect_ok=False)
+            assert rrl.returncode != 0 and rrl.stdout == b"" and b"reserved literal name" in rrl.stderr
+
             (ws / "plates/diag/cap.trn.v.md").write_text(
                 "# diag/cap\n\n## Behavior\n\n### `h() -> int`\n",
                 encoding="utf-8",

@@ -355,6 +355,47 @@
       (if (gt vl 0) (then (copy_bytes out (add vp 2) value 0 vl)))
       (ret out)))
 
+  ; Replaces the body of a valid response envelope while preserving status, Content-Type,
+  ; and all trailing custom headers verbatim.
+  (fn with_body
+    (params (ref resp bytes) (ref new_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len resp))
+      (let body_end (call envelope_body_end resp))
+      (if (or (lt body_end 8) (gt body_end n))
+        (then
+          (let cp (alloc_bytes n))
+          (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+          (ret cp)))
+      (let ct_len (call std/core/cursor::read_u16_le resp 2))
+      (let prefix_len (add 4 ct_len))
+      (if (gt (add prefix_len 4) body_end)
+        (then
+          (let cp (alloc_bytes n))
+          (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+          (ret cp)))
+      (let trailer_len (sub n body_end))
+      (let raw_nb (len new_body))
+      (let nb_len (select (le raw_nb 4194304) raw_nb 4194304))
+      (if (gt trailer_len 65536)
+        (then
+          (let cp (alloc_bytes n))
+          (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+          (ret cp)))
+      (let out_len (add (add (add prefix_len 4) nb_len) trailer_len))
+      (let out (alloc_bytes out_len))
+      (copy_bytes out 0 resp 0 prefix_len)
+      (store_u8 out prefix_len (band nb_len 255))
+      (store_u8 out (add prefix_len 1) (band (shr_u nb_len 8) 255))
+      (store_u8 out (add prefix_len 2) (band (shr_u nb_len 16) 255))
+      (store_u8 out (add prefix_len 3) (band (shr_u nb_len 24) 255))
+      (let body_off (add prefix_len 4))
+      (if (gt nb_len 0) (then (copy_bytes out body_off new_body 0 nb_len)))
+      (if (gt trailer_len 0) (then (copy_bytes out (add body_off nb_len) resp body_end trailer_len)))
+      (ret out)))
+
   (fn see_other
     (params (ref location bytes))
     (eff alloc)
@@ -669,6 +710,15 @@
         (if (lt amp 0) (then (break)))
         (set pos (add amp 1)))
       (ret (alloc_bytes 0))))
+
+  ; Extracts and URL-decodes query parameter `key` from `target` (`+` -> space, `%XX` -> byte).
+  (fn query_param_decoded
+    (params (ref target bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (call query_param target key))
+      (ret (call url_decode_slice raw 0 (len raw)))))
 
   ; Parses one ASCII hex digit into `0..=15`, or `-1`.
   (fn hex_val

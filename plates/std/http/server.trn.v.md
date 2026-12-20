@@ -2,10 +2,10 @@
 
 Z3-verified HTTP server response envelope builders (`response`, `json_response`, `html_response`,
 `text_response`, `ok_json`, `ok_html`, `created_json`, `no_content`, `see_other`, `with_header`,
-`error_json`, `bad_request`, `not_found`, `conflict`), response decoders (`response_status`,
+`with_body`, `error_json`, `bad_request`, `not_found`, `conflict`), response decoders (`response_status`,
 `response_content_type`, `response_body`, `response_header`), request header lookup (`header_value`),
-URL path/query matchers (`path_match`, `path_param`, `query_param`), and `application/x-www-form-urlencoded`
-decoding (`form_param`).
+URL path/query matchers (`path_match`, `path_param`, `query_param`, `query_param_decoded`), and
+`application/x-www-form-urlencoded` decoding (`form_param`).
 
 Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: u32_le][body]`
 optionally followed by `[hdr_count: u16_le]([name_len: u16_le][name][val_len: u16_le][value])*`.
@@ -96,6 +96,12 @@ Encodes a `303 See Other` empty response with a sanitized `Location` header (ign
 Appends a custom HTTP response header `(name, value)` to the optional headers trailer of `resp`, validating RFC 9110 header token syntax, rejecting hop-by-hop/framing overrides (`Content-Length`, `Transfer-Encoding`, `Connection`), and rejecting CRLF/NUL injection in `value`. Returns `resp` unchanged if `resp`, `name`, or `value` is invalid.
 
 - Returns `len(result) >= len(resp)`
+
+### `with_body(resp: bytes, new_body: bytes) -> bytes`
+
+Replaces the body payload of a valid response envelope `resp` with `new_body` (clamped to `4 MiB`), preserving `status`, `Content-Type`, and all trailing custom headers verbatim (ideal for response compression middleware). Returns `resp` unchanged if `resp` is malformed.
+
+- Returns `len(result) >= 0`
 
 ### `error_json(status: int, message: bytes) -> bytes`
 
@@ -190,6 +196,17 @@ Extracts the value of query parameter `key` from a URL target (e.g. `"/orders?st
 | "/orders?status=paid&limit=10" | "limit" | "10" |
 | "/orders?status=paid" | "missing" | "" |
 | "/orders" | "status" | "" |
+
+### `query_param_decoded(target: bytes, key: bytes) -> bytes`
+
+Extracts and URL-decodes (`+` -> space, `%XX` -> byte) query parameter `key` from a URL target, or returns empty bytes if absent.
+
+| target | key | returns |
+| --- | --- | --- |
+| "/search?q=New+York&unit=f" | "q" | "New York" |
+| "/forecast?name=San%20Francisco%2C%20CA" | "name" | "San Francisco, CA" |
+| "/search?q=ok" | "missing" | "" |
+| "/search" | "q" | "" |
 
 ### `form_param(body: bytes, key: bytes) -> bytes`
 
