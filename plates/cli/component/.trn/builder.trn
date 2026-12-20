@@ -506,7 +506,7 @@
     (eff alloc)
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
-              (ge cid 0) (le cid 27)))
+              (ge cid 0) (le cid 29)))
     (ret i64)
     (body
       (let pc (call cli/component/caps::cap_param_count cid))
@@ -729,7 +729,7 @@
         (decreases (sub scalar_cnt i))
         (lt i scalar_cnt)
         (let cid (load scalar_caps i))
-        (if (and (ge cid 0) (le cid 27))
+        (if (and (ge cid 0) (le cid 29))
           (then
             (let fty (call emit_host_func_type out st str_pool_sb res_tbl nominal_tys ty_tbl ty_cnt items_tbl vpay_tbl cid))
             (let wn (call cli/component/caps::cap_wit_name cid))
@@ -742,7 +742,7 @@
         (decreases (sub mem_cnt i))
         (lt i mem_cnt)
         (let cid (load mem_caps i))
-        (if (and (ge cid 0) (le cid 27))
+        (if (and (ge cid 0) (le cid 29))
           (then
             (let fty (call emit_host_func_type out st str_pool_sb res_tbl nominal_tys ty_tbl ty_cnt items_tbl vpay_tbl cid))
             (let wn (call cli/component/caps::cap_wit_name cid))
@@ -773,7 +773,7 @@
         (decreases (sub scalar_cnt i))
         (lt i scalar_cnt)
         (let cid (load scalar_caps i))
-        (if (and (ge cid 0) (le cid 27))
+        (if (and (ge cid 0) (le cid 29))
           (then
             (let core_fn (call emit_canon_lower out st (load host_comp_fns cid) -1 -1))
             (let cn (call cli/component/caps::cap_core_name cid))
@@ -792,7 +792,7 @@
             (decreases (sub mem_cnt i))
             (lt i mem_cnt)
             (let cid (load mem_caps i))
-            (if (and (ge cid 0) (le cid 27))
+            (if (and (ge cid 0) (le cid 29))
               (then
                 (let cn (call cli/component/caps::cap_core_name cid))
                 (if (le (len cn) 65536)
@@ -912,7 +912,7 @@
             (decreases (sub mem_cnt i))
             (lt i mem_cnt)
             (let cid (load mem_caps i))
-            (if (and (ge cid 0) (le cid 27))
+            (if (and (ge cid 0) (le cid 29))
               (then
                 (let rty (call cli/component/caps::cap_ret_type cid))
                 (let_mut r_opt -1)

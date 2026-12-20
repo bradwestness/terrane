@@ -46,6 +46,21 @@
       (do (call cs::add_iat_reloc ctx (add base 31) 2))
       (do (call cs::add_iat_reloc ctx (add base 96) 4))))
 
+  (fn win_emit_rt_io_read_line
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let base (load st 0))
+      (store st 50 base)
+      (if (or (lt base 0) (gt base cs::MAX_CODE)) (then (ret unit)))
+      (do (call cs::emit_raw_bytes ctx "\x55\x48\x89\xe5\x53\x41\x54\x41\x55\x48\x83\xe4\xf0\x48\x83\xec\x40\x4d\x89\xf4\x4d\x8d\x6e\x10\xb9\xf6\xff\xff\xff\xff\x15\x00\x00\x00\x00\x48\x89\x44\x24\x38\x31\xdb\x48\x81\xfb\x00\x00\x01\x00\x7d\x3c\x48\x8b\x4c\x24\x38\x49\x8d\x54\x1d\x00\x41\xb8\x01"))
+      (do (call cs::emit_raw_bytes ctx "\x00\x00\x00\x4c\x8d\x4c\x24\x30\x48\xc7\x44\x24\x20\x00\x00\x00\x00\xff\x15\x00\x00\x00\x00\x85\xc0\x74\x14\x83\x7c\x24\x30\x01\x75\x0d\x41\x80\x7c\x1d\x00\x0a\x74\x05\x48\xff\xc3\xeb\xbb\x48\x85\xdb\x74\x0b\x41\x80\x7c\x1d\xff\x0d\x75\x03\x48\xff\xcb\x49"))
+      (do (call cs::emit_raw_bytes ctx "\x89\x1c\x24\x4d\x89\x6c\x24\x08\x48\x8d\x43\x1f\x48\x83\xe0\xf0\x4d\x8d\x34\x04\x4c\x89\xe0\x48\x8d\x65\xe8\x41\x5d\x41\x5c\x5b\x5d\xc3"))
+      (do (call cs::add_iat_reloc ctx (add base 31) 2))
+      (do (call cs::add_iat_reloc ctx (add base 83) 4))))
+
   (fn win_emit_rt_fs_mkdir
     (params (mut ctx cs::EmitState))
     (eff)
@@ -326,6 +341,7 @@
       (do (call win_emit_rt_io_args ctx))
       (do (call win_emit_rt_io_write_err ctx))
       (do (call win_emit_rt_io_read_stdin ctx))
+      (do (call win_emit_rt_io_read_line ctx))
       (do (call win_emit_rt_fs_mkdir ctx))
       (do (call win_emit_rt_smt_z3 ctx))
       (do (call win_emit_rt_fs_chmod_exec ctx))

@@ -5,8 +5,9 @@
 
   (const DEFAULT_GREETING bytes "Hello")
   (const DEFAULT_NAME bytes "Terrane")
+  (const PROMPT_NAME bytes "What is your name? [Terrane]: ")
   (const VERSION_LINE bytes "greeter 0.1.0")
-  (const HELP_TEXT bytes "greeter - Standalone Terrane CLI example\n\nUsage: greeter [OPTIONS] [NAME]\n\nOptions:\n  -g, --greeting <WORD>  Custom greeting word (default: Hello)\n  -n, --count <N>        Repeat greeting N times (1..=100, default: 1)\n  -l, --loud             Print in uppercase\n  -h, --help             Print help\n  -V, --version          Print version")
+  (const HELP_TEXT bytes "greeter - Standalone Terrane CLI example\n\nUsage: greeter [OPTIONS] [NAME]\n\nIf NAME is omitted, greeter prompts interactively on stdin.\n\nOptions:\n  -g, --greeting <WORD>  Custom greeting word (default: Hello)\n  -n, --count <N>        Repeat greeting N times (1..=100, default: 1)\n  -l, --loud             Print in uppercase\n  -h, --help             Print help\n  -V, --version          Print version")
   (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--loud\x00-l\x00--count\x00-n\x00--greeting\x00-g")
   (const VALUE_FLAGS bytes "--count\x00-n\x00--greeting\x00-g")
 
@@ -52,7 +53,9 @@
       (let count (select (lt raw_cnt 1) 1 (select (gt raw_cnt 100) 100 raw_cnt)))
       (let raw_greet (call cli::option_str args "--greeting" "-g" DEFAULT_GREETING))
       (let pos_name (call cli::positional_at args 0 VALUE_FLAGS))
-      (let raw_name (select (gt (len pos_name) 0) pos_name DEFAULT_NAME))
+      (let_mut raw_name pos_name)
+      (if (eq (len raw_name) 0)
+        (then (set raw_name (call con::prompt_default PROMPT_NAME DEFAULT_NAME))))
       (let greet (call maybe_upper raw_greet loud))
       (let name (call maybe_upper raw_name loud))
       (let_mut i 0)

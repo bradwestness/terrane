@@ -293,8 +293,10 @@ class NativeCliSuite:
             )
             assert c_comp.read_bytes().startswith(b"\x00asm\x0d\x00\x01\x00")
 
-            g1 = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root)
-            assert g1.stdout.decode().strip() == "Hello, Terrane!"
+            g1 = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root, input_data=b"")
+            assert g1.stdout.decode() == "What is your name? [Terrane]: Hello, Terrane!\n"
+            g1_in = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root, input_data=b"  Ada  \r\n")
+            assert g1_in.stdout.decode() == "What is your name? [Terrane]: Hello, Ada!\n"
             g2 = run_cmd([self.terrane, "run", "examples/greeter", "--", "World"], cwd=self.repo_root)
             assert g2.stdout.decode().strip() == "Hello, World!"
 
@@ -303,8 +305,12 @@ class NativeCliSuite:
             run_cmd([self.terrane, "verify", "."], cwd=greeter_dir)
             g_bin = out_dir / exe("greeter_cli")
             run_cmd([self.terrane, "build", ".", "--native", "--no-cache", "-o", str(g_bin)], cwd=greeter_dir)
-            r_def = run_cmd([str(g_bin)], cwd=out_dir)
-            assert r_def.stdout.decode().strip() == "Hello, Terrane!"
+            r_def = run_cmd([str(g_bin)], cwd=out_dir, input_data=b"")
+            assert r_def.stdout.decode() == "What is your name? [Terrane]: Hello, Terrane!\n"
+            r_prompt = run_cmd([str(g_bin)], cwd=out_dir, input_data=b"Brad\n")
+            assert r_prompt.stdout.decode() == "What is your name? [Terrane]: Hello, Brad!\n"
+            r_prompt_flags = run_cmd([str(g_bin), "--greeting", "Howdy", "--loud"], cwd=out_dir, input_data=b"  Grace \r\n")
+            assert r_prompt_flags.stdout.decode() == "What is your name? [Terrane]: HOWDY, GRACE!\n"
             r_ver = run_cmd([str(g_bin), "--version"], cwd=out_dir)
             assert r_ver.stdout.decode().strip() == "greeter 0.1.0"
             r_help = run_cmd([str(g_bin), "--help"], cwd=out_dir)
@@ -315,6 +321,27 @@ class NativeCliSuite:
             assert r_dd.stdout.decode().strip() == "Hello, -Alice!"
             r_bad = run_cmd([str(g_bin), "--bogus"], cwd=out_dir, expect_ok=False)
             assert r_bad.returncode == 2 and b"unknown option '--bogus'" in r_bad.stderr
+
+            # Multi-line sequential `io.read_line` native test (LF, CRLF, EOF, no over-buffering).
+            rl_src = out_dir / "read_lines.trn"
+            rl_src.write_text(
+                "(module read_lines\n"
+                "  (fn main (params (ref args bytes)) (eff io) (ret i64) (body\n"
+                "    (let a (host io.read_line))\n"
+                "    (let b (host io.read_line))\n"
+                "    (let c (host io.read_line))\n"
+                "    (let d (host io.read_line))\n"
+                "    (do (host io.write_bytes \"1:\") (host io.write_bytes a) (host io.write_bytes \"|\"))\n"
+                "    (do (host io.write_bytes \"2:\") (host io.write_bytes b) (host io.write_bytes \"|\"))\n"
+                "    (do (host io.write_bytes \"3:\") (host io.write_bytes c) (host io.write_bytes \"|\"))\n"
+                "    (do (host io.write_bytes \"4:\") (host io.write_bytes d) (host io.write_bytes \"\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            rl_bin = out_dir / exe("read_lines")
+            run_cmd([self.terrane, "emit", str(rl_src), "--native", "--no-cache", "-o", str(rl_bin)], cwd=out_dir)
+            r_rl = run_cmd([str(rl_bin)], cwd=out_dir, input_data=b"first line\r\n\nthird")
+            assert r_rl.stdout.decode() == "1:first line|2:|3:third|4:\n", f"bad read_line: {r_rl.stdout!r}"
 
     def test_trno_and_proof_incremental_cache(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_cache_") as td:
@@ -759,8 +786,10 @@ class NativeCliSuite:
             # 1. Terrane-emitted Plate `.wasm` (`examples/greeter`) running via pure-Terrane Wasm runtime.
             greeter_wasm = out_dir / "greeter.wasm"
             run_cmd([self.terrane, "build", "examples/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
-            gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root)
-            assert b"Hello, Terrane!" in gr1.stdout
+            gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root, input_data=b"")
+            assert b"What is your name? [Terrane]: Hello, Terrane!" in gr1.stdout
+            gr1_in = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root, input_data=b"WasmUser\r\n")
+            assert b"What is your name? [Terrane]: Hello, WasmUser!" in gr1_in.stdout
             gr2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--", "Wasm"], cwd=self.repo_root)
             assert b"Hello, Wasm!" in gr2.stdout
 
@@ -1341,6 +1370,8 @@ class NativeCliSuite:
             run_cmd([self.terrane, "build", str(greeter_wasm), "--native", "--no-cache", "-o", str(greeter_aot)], cwd=out_dir)
             r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
             assert r_dir.stdout.strip() == b"Hello, NativeAOT!", f"unexpected direct AOT output: {r_dir.stdout!r}"
+            r_dir_in = run_cmd([str(greeter_aot)], cwd=out_dir, input_data=b"AotUser\n")
+            assert r_dir_in.stdout == b"What is your name? [Terrane]: Hello, AotUser!\n", f"unexpected interactive AOT output: {r_dir_in.stdout!r}"
 
             r_cached1 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CachedAOT"], cwd=out_dir)
             assert r_cached1.stdout.strip() == b"Hello, CachedAOT!"

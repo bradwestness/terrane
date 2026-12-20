@@ -1,4 +1,4 @@
-; Canonical WIT host capability import catalog (all 28 Terrane env::<op> imports).
+; Canonical WIT host capability import catalog (all 30 Terrane env::<op> imports).
 (module cli/component/caps
   (const TYPE_UNIT i64 0)
   (const TYPE_BOOL i64 1)
@@ -9,7 +9,7 @@
   (fn cap_core_name
     (params (val id i64))
     (eff)
-    (req (and (ge id 0) (le id 27)))
+    (req (and (ge id 0) (le id 29)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -40,12 +40,14 @@
       (if (eq id 24) (then (ret "net.send")))
       (if (eq id 25) (then (ret "net.recv")))
       (if (eq id 26) (then (ret "net.close")))
-      (ret "io.write_err")))
+      (if (eq id 27) (then (ret "io.write_err")))
+      (if (eq id 28) (then (ret "io.read_stdin")))
+      (ret "io.read_line")))
 
   (fn cap_wit_name
     (params (val id i64))
     (eff)
-    (req (and (ge id 0) (le id 27)))
+    (req (and (ge id 0) (le id 29)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -76,20 +78,22 @@
       (if (eq id 24) (then (ret "net-send")))
       (if (eq id 25) (then (ret "net-recv")))
       (if (eq id 26) (then (ret "net-close")))
-      (ret "io-write-err")))
+      (if (eq id 27) (then (ret "io-write-err")))
+      (if (eq id 28) (then (ret "io-read-stdin")))
+      (ret "io-read-line")))
 
   (fn lookup_cap_by_core
     (params (ref core_name bytes))
     (eff)
     (req (le (len core_name) 256))
-    (ens (and (ge result -1) (le result 27)))
+    (ens (and (ge result -1) (le result 29)))
     (ret i64)
     (body
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 28)))
-        (decreases (sub 28 i))
-        (lt i 28)
+        (inv (and (ge i 0) (le i 30)))
+        (decreases (sub 30 i))
+        (lt i 30)
         (if (call std/core/cursor::bytes_eq core_name (call cap_core_name i))
           (then (ret i)))
         (set i (add i 1)))
@@ -99,14 +103,14 @@
     (params (ref wit_name bytes))
     (eff)
     (req (le (len wit_name) 256))
-    (ens (and (ge result -1) (le result 27)))
+    (ens (and (ge result -1) (le result 29)))
     (ret i64)
     (body
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 28)))
-        (decreases (sub 28 i))
-        (lt i 28)
+        (inv (and (ge i 0) (le i 30)))
+        (decreases (sub 30 i))
+        (lt i 30)
         (if (call std/core/cursor::bytes_eq wit_name (call cap_wit_name i))
           (then (ret i)))
         (set i (add i 1)))
@@ -115,11 +119,11 @@
   (fn cap_param_count
     (params (val id i64))
     (eff)
-    (req (and (ge id 0) (le id 27)))
+    (req (and (ge id 0) (le id 29)))
     (ens (and (ge result 0) (le result 2)))
     (ret i64)
     (body
-      (if (or (eq id 2) (or (eq id 3) (or (eq id 5) (eq id 18))))
+      (if (or (eq id 2) (or (eq id 3) (or (eq id 5) (or (eq id 18) (or (eq id 28) (eq id 29))))))
         (then (ret 0)))
       (if (or (eq id 7) (or (eq id 14) (or (eq id 17) (or (eq id 21) (eq id 24)))))
         (then (ret 2)))
@@ -128,7 +132,7 @@
   (fn cap_param_name
     (params (val id i64) (val idx i64))
     (eff)
-    (req (and (ge id 0) (le id 27) (ge idx 0) (le idx 1)))
+    (req (and (ge id 0) (le id 29) (ge idx 0) (le idx 1)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -153,7 +157,7 @@
   (fn cap_param_type
     (params (val id i64) (val idx i64))
     (eff)
-    (req (and (ge id 0) (le id 27) (ge idx 0) (le idx 1)))
+    (req (and (ge id 0) (le id 29) (ge idx 0) (le idx 1)))
     (ens (and (ge result 0) (le result 4)))
     (ret i64)
     (body
@@ -169,7 +173,7 @@
   (fn cap_ret_type
     (params (val id i64))
     (eff)
-    (req (and (ge id 0) (le id 27)))
+    (req (and (ge id 0) (le id 29)))
     (ens (and (ge result 0) (le result 4)))
     (ret i64)
     (body
@@ -177,14 +181,14 @@
         (then (ret TYPE_UNIT)))
       (if (or (eq id 7) (or (eq id 11) (or (eq id 12) (or (eq id 14) (or (eq id 15) (or (eq id 19) (or (eq id 21) (or (eq id 22) (eq id 24)))))))))
         (then (ret TYPE_BOOL)))
-      (if (or (eq id 8) (or (eq id 13) (or (eq id 16) (or (eq id 17) (or (eq id 20) (eq id 25))))))
+      (if (or (eq id 8) (or (eq id 13) (or (eq id 16) (or (eq id 17) (or (eq id 20) (or (eq id 25) (or (eq id 28) (eq id 29))))))))
         (then (ret TYPE_LIST_U8)))
       (ret TYPE_S64)))
 
   (fn cap_needs_memory
     (params (val id i64))
     (eff)
-    (req (and (ge id 0) (le id 27)))
+    (req (and (ge id 0) (le id 29)))
     (ret bool)
     (body
       (if (eq (call cap_ret_type id) TYPE_LIST_U8) (then (ret true)))

@@ -378,7 +378,7 @@
   (fn emit_host_import
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val cap_id i64))
     (eff alloc)
-    (req (and (ge (len st) 5) (ge cap_id 0) (le cap_id 27)))
+    (req (and (ge (len st) 5) (ge cap_id 0) (le cap_id 29)))
     (ret i64)
     (body
       (let fbody (call std/alloc/str_buf::str_buf_new 128))
@@ -478,7 +478,7 @@
               (ge (len imps) (mul MAX_ITEMS 3))
               (ge (len exps) (mul MAX_ITEMS 3))
               (ge (len comp_spans) (mul (add MAX_PROVS 1) 4))
-              (ge (len host_needed) 28)))
+              (ge (len host_needed) 30)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -502,12 +502,12 @@
       (store st 3 0)
       (store st 4 -1)
 
-      (let host_fn_idx (alloc 28))
+      (let host_fn_idx (alloc 30))
       (let_mut hi 0)
       (while
-        (inv (and (ge hi 0) (le hi 28)))
-        (decreases (sub 28 hi))
-        (lt hi 28)
+        (inv (and (ge hi 0) (le hi 30)))
+        (decreases (sub 30 hi))
+        (lt hi 30)
         (store host_fn_idx hi -1)
         (if (eq (load host_needed hi) 1)
           (then
@@ -830,13 +830,13 @@
       (let pn_total (load prov_names_cnt 0))
 
       ; Determine forwarded Terrane WIT host capabilities needed by providers and consumer.
-      (let host_needed (alloc 28))
-      (let host_fn_idx (alloc 28))
+      (let host_needed (alloc 30))
+      (let host_fn_idx (alloc 30))
       (let_mut hi 0)
       (while
-        (inv (and (ge hi 0) (le hi 28)))
-        (decreases (sub 28 hi))
-        (lt hi 28)
+        (inv (and (ge hi 0) (le hi 30)))
+        (decreases (sub 30 hi))
+        (lt hi 30)
         (store host_needed hi 0)
         (store host_fn_idx hi -1)
         (set hi (add hi 1)))

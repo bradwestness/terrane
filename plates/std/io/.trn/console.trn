@@ -1,4 +1,4 @@
-; Tier 2 standard library (`std/io/console`): hardened UTF-8 console output backed by `std/core/fmt` + `io.write_bytes`.
+; Tier 2 standard library (`std/io/console`): hardened UTF-8 console I/O backed by `std/core/fmt` + `io.*`.
 (module std/io/console
   ; Writes UTF-8 bytes directly to the host console (`stdout`).
   (fn print
@@ -90,4 +90,64 @@
       (copy_bytes out (add l_len 1) tmp 0 n)
       (store_u8 out (add (add l_len 1) n) 10)
       (do (host io.write_bytes out))
-      (ret unit))))
+      (ret unit)))
+
+  ; Reads a single line from `stdin` (without trailing `\r\n` or `\n`); returns `""` on EOF.
+  (fn read_line
+    (params)
+    (eff io)
+    (ret bytes)
+    (body
+      (ret (host io.read_line))))
+
+  ; Reads all remaining bytes from `stdin` until EOF.
+  (fn read_all
+    (params)
+    (eff io)
+    (ret bytes)
+    (body
+      (ret (host io.read_stdin))))
+
+  ; Prints `msg` without a trailing newline and reads one line from `stdin`.
+  (fn prompt
+    (params (ref msg bytes))
+    (eff io)
+    (ret bytes)
+    (body
+      (do (host io.write_bytes msg))
+      (ret (host io.read_line))))
+
+  (fn is_ascii_ws
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq b 32) (or (eq b 9) (or (eq b 13) (eq b 10)))))))
+
+  ; Prints `msg` without a trailing newline, reads one line, trims ASCII whitespace, and falls back to `default_val` if empty.
+  (fn prompt_default
+    (params (ref msg bytes) (ref default_val bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (do (host io.write_bytes msg))
+      (let line (host io.read_line))
+      (let n (len line))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n))) (decreases (sub n s))
+        (and (lt s n) (call is_ascii_ws (load_u8 line s)))
+        (set s (add s 1)))
+      (let_mut e n)
+      (while (inv (and (ge e s) (le e n))) (decreases (sub e s))
+        (and (gt e s) (call is_ascii_ws (load_u8 line (sub e 1))))
+        (set e (sub e 1)))
+      (let tlen (sub e s))
+      (if (gt tlen 0)
+        (then
+          (let out (alloc_bytes tlen))
+          (copy_bytes out 0 line s tlen)
+          (ret out)))
+      (let dlen (len default_val))
+      (let def_out (alloc_bytes dlen))
+      (if (gt dlen 0) (then (copy_bytes def_out 0 default_val 0 dlen)))
+      (ret def_out))))

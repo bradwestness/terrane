@@ -109,6 +109,10 @@
         (then
           (do (call a64_call_rt ctx 28))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "io.read_line")
+        (then
+          (do (call a64_call_rt ctx 50))
+          (ret true)))
       (if (call cs::node_eq_lit src ast op_n "fs.mkdir")
         (then
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))

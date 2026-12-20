@@ -1,7 +1,8 @@
 # std/io/console
 
-UTF-8 console output primitives (`print`, `println`, `eprint`, `eprintln`, `print_i64`, `println_i64`, `print_kv`)
-built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes` / `io.write_err`.
+UTF-8 console I/O primitives (`print`, `println`, `eprint`, `eprintln`, `print_i64`, `println_i64`,
+`print_kv`, `read_line`, `read_all`, `prompt`, `prompt_default`) built on zero-alloc `std/core/fmt`
+and virtualized `io.write_bytes` / `io.write_err` / `io.read_line` / `io.read_stdin`.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -64,3 +65,22 @@ Writes a formatted `label=value\n` telemetry line to `stdout`.
 | --- | --- | --- |
 | "samples" | 12 | "samples=12\n" |
 | "delta" | -7 | "delta=-7\n" |
+
+### `read_line() -> bytes`
+
+Reads a single UTF-8 line from `stdin` up to `\n` or EOF, stripping any trailing `\r\n` or `\n`.
+Returns empty bytes (`""`) on EOF or a blank line.
+
+### `read_all() -> bytes`
+
+Reads all remaining bytes from `stdin` until EOF.
+
+### `prompt(msg: bytes) -> bytes`
+
+Writes `msg` to `stdout` without a trailing newline and reads a single line from `stdin` via `read_line`.
+
+### `prompt_default(msg: bytes, default_val: bytes) -> bytes`
+
+Writes `msg` to `stdout` without a trailing newline, reads a single line from `stdin`, trims leading
+and trailing ASCII whitespace (` `, `\t`, `\r`, `\n`), and returns `default_val` if the trimmed input
+is empty.
