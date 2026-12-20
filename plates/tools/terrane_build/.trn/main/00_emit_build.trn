@@ -151,7 +151,7 @@
     (ret unit)
     (body
       (let art_path (call trno::trno_cache_path "artifacts" art_key ".trno"))
-      (if (eq (len art_path) 0) (then (ret unit)))
+      (if (or (eq (len art_path) 0) (host fs.exists art_path)) (then (ret unit)))
       (let enc (call trno::encode_trno_artifact art_key triple payload))
       (if (gt (len enc) 0) (then (let _w (host fs.write_bytes art_path enc))))
       (ret unit)))

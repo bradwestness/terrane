@@ -36,88 +36,6 @@
     (ret bool)
     (body (ret (call spec_has_record_kind sbuf 35))))
 
-  ; Runs all SMT-LIB2 queries in `smt` via `cli/workspace/paths::smt_parse_bundle` + `(host smt.z3 ...)`.
-  ; On the first `sat` counterexample, runs `(get-value ...)` and appends `[u32 cnt]([u32 k][u32 v])*`
-  ; witness TLV into `wit_sb` via `cli/workspace/paths::smt_parse_get_value`.
-  (fn verify_smt_bundle_native
-    (params (ref smt bytes) (val use_cache bool) (mut out buf) (mut wit_sb sb::StrBuf))
-    (eff alloc fs smt)
-    (ret bool)
-    (body
-      (let parsed (call cli/workspace/paths::smt_parse_bundle smt))
-      (let pn (len parsed))
-      (if (or (lt pn 21) (ne (load_u8 parsed 0) 0)) (then (ret false)))
-      (let qcnt (call tlv::read_u32_le parsed 17))
-      (let_mut pos 21)
-      (let_mut total 0)
-      (let_mut proved 0)
-      (let_mut got_wit false)
-      (let_mut qi 0)
-      (while (inv (and (ge qi 0) (le qi 4096))) (decreases (sub 4096 qi)) (and (lt qi qcnt) (lt qi 4096))
-        (set pos (call u::skip_u32_str parsed pos))
-        (set pos (call u::skip_u32_str parsed pos))
-        (if (or (lt pos 0) (gt (add pos 12) pn)) (then (ret false)))
-        (set pos (add pos 8))
-        (let scnt (call tlv::read_u32_le parsed pos))
-        (let sym_start (add pos 4))
-        (set pos sym_start)
-        (let gv_sb (call sb::str_buf_new 128))
-        (do (call sb::str_buf_push_bytes gv_sb "\n(get-value ("))
-        (let_mut si 0)
-        (while (inv (and (ge si 0) (le si 64))) (decreases (sub 64 si)) (and (lt si scnt) (lt si 64))
-          (set pos (call u::skip_u32_str parsed pos))
-          (if (or (lt pos 0) (gt (add pos 4) pn)) (then (ret false)))
-          (let sl (call tlv::read_u32_le parsed pos))
-          (let ss (add pos 4))
-          (if (or (lt sl 0) (gt (add ss sl) pn)) (then (ret false)))
-          (if (gt si 0) (then (do (call sb::str_buf_push_u8 gv_sb 32))))
-          (do (call sb::str_buf_push_slice gv_sb parsed ss sl))
-          (set pos (add ss sl))
-          (set si (add si 1)))
-        (let sym_end pos)
-        (do (call sb::str_buf_push_bytes gv_sb "))\n"))
-        (if (gt (add pos 4) pn) (then (ret false)))
-        (let scr_l (call tlv::read_u32_le parsed pos))
-        (let scr_s (add pos 4))
-        (if (or (lt scr_l 0) (gt (add scr_s scr_l) pn)) (then (ret false)))
-        (let script (subslice_bytes parsed scr_s scr_l))
-        (set pos (add scr_s scr_l))
-        (set total (add total 1))
-        (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok") (alloc_bytes 0)))
-        (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
-          (then (set proved (add proved 1)))
-          (else
-            (let ans (host smt.z3 script))
-            (if (call u::is_unsat_response ans)
-              (then
-                (set proved (add proved 1))
-                (if (and use_cache (gt (len pfile) 0)) (then (let _pw (host fs.write_bytes pfile "1")))))
-              (else
-                (if (and (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
-                  (then
-                    (if (and (not got_wit) (gt scnt 0))
-                      (then
-                        (let qgv (call sb::str_buf_new (add scr_l 160)))
-                        (do (call sb::str_buf_push_bytes qgv script))
-                        (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
-                        (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
-                        (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
-                        (do (call sb::str_buf_push_u32_le req (len ans2)))
-                        (do (call sb::str_buf_push_bytes req ans2))
-                        (do (call sb::str_buf_push_u32_le req scnt))
-                        (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
-                        (let req_b (call sb::str_buf_finish req))
-                        (if (le (len req_b) 1048576)
-                          (then
-                            (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
-                            (do (call sb::str_buf_push_bytes wit_sb wtlv))
-                            (set got_wit true))))))
-                  (else (store out 0 4)))))))
-        (set qi (add qi 1)))
-      (store out 1 proved)
-      (store out 2 total)
-      (ret (eq proved total))))
-
   ; Verifies one `.trn.v.md` spec (with multi-file `.trn/` and cross-plate dependency linking).
   ; Writes `[ok(1|0), proved, total, wasm_bytes, examples]` into `out[0..5]`.
   (fn verify_spec_imports_native
@@ -423,10 +341,10 @@
     (params (ref target bytes) (val mode_override i64))
     (eff alloc io fs smt)
     (ret i64)
-    (body (ret (call run_verify_target_fmt target mode_override false "" true))))
+    (body (ret (call run_verify_target_fmt target mode_override false "" true PAR_DEFAULT_JOBS))))
 
   (fn run_verify_target_fmt
-    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool))
+    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -456,63 +374,7 @@
               (do (host io.write_err "verify failed: ") (host io.write_err p) (host io.write_err " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proved)\n"))
               (ret 1)))))
       (let listing (host fs.list p))
-      (let n (len listing))
-      (if (eq n 0)
+      (if (eq (len listing) 0)
         (then (do (host io.write_err "error: spec or directory not found\n")) (ret 1)))
-      (let_mut checked 0)
-      (let_mut passed 0)
-      (let_mut sum_proved 0)
-      (let_mut sum_total 0)
-      (let_mut sum_ex 0)
-      (let_mut pos 0)
-      (let_mut g 0)
-      (while
-        (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096)))
-        (decreases (sub 4096 g))
-        (and (lt pos n) (lt g 4096))
-        (let_mut nl pos)
-        (while
-          (inv (and (ge nl pos) (le nl n)))
-          (decreases (sub n nl))
-          (and (lt nl n) (ne (load_u8 listing nl) 10))
-          (set nl (add nl 1)))
-        (let elen (sub nl pos))
-        (if (gt elen 0)
-          (then
-            (let full (subslice_bytes listing pos elen))
-            (if (call is_verifiable_dir_spec full)
-              (then
-                (set checked (add checked 1))
-                (let ok (call verify_one_spec_metrics_cached full mode_override use_cache out))
-                (set sum_proved (add sum_proved (load out 1)))
-                (set sum_total (add sum_total (load out 2)))
-                (set sum_ex (add sum_ex (load out 4)))
-                (if ok
-                  (then
-                    (set passed (add passed 1))
-                    (if (not json_out)
-                      (then (do (host io.write_bytes "  [OK] ") (host io.write_bytes full) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n")))))
-                  (else
-                    (if (not json_out)
-                      (then (do (host io.write_err "  [FAILED] ") (host io.write_err full) (host io.write_err "\n"))))))))))
-        (set pos (select (lt nl n) (add nl 1) n))
-        (set g (add g 1)))
-      (let all_ok (and (gt checked 0) (eq passed checked)))
-      (if json_out
-        (then
-          (let dir_out (alloc 5))
-          (store dir_out 1 sum_proved)
-          (store dir_out 2 sum_total)
-          (store dir_out 3 0)
-          (store dir_out 4 sum_ex)
-          (let msg (select all_ok "directory specs verified on bare metal" "directory spec verification failed"))
-          (do (call emit_vm_report_json all_ok p msg checked dir_out (alloc_bytes 0)))
-          (ret (select all_ok 0 1))))
-      (if all_ok
-        (then
-          (do (host io.write_bytes "verify dir ok: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 checked) (host io.write_bytes " spec(s) passed\n"))
-          (ret 0))
-        (else
-          (do (host io.write_err "verify dir failed: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 checked) (host io.write_bytes " spec(s) passed\n"))
-          (ret 1)))))
+      (ret (call run_verify_dir_parallel listing p mode_override json_out use_cache jobs))))
 )

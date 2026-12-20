@@ -135,6 +135,26 @@ Returns `true` iff `out` begins with `"unsat"`.
 | "unsat\n" | true |
 | "sat\n" | false |
 
+### `is_all_unsat_lines(out: bytes, expected: int) -> bool`
+
+Returns `true` iff `out` contains exactly `expected` (`1..=4096`) `"unsat"` response lines (LF or CRLF) with no extra non-whitespace output.
+
+| out | expected | returns |
+| --- | --- | --- |
+| "unsat\n" | 1 | true |
+| "unsat\nunsat\n" | 2 | true |
+| "unsat\r\nunsat\r\n" | 2 | true |
+| "unsat\nsat\n" | 2 | false |
+| "unsat\n" | 2 | false |
+| "unsat\nunsat\n" | 1 | false |
+| "unsatx\n" | 1 | false |
+
+### `parse_smt_batch_statuses(out: bytes, expected: int, dst: buf) -> bool`
+
+Parses `out` as exactly `expected` (`1..=4096`) Z3 status lines (`"unsat"` -> `1`, `"sat"` -> `2`, `"unknown"` -> `3`) into `dst[0..expected]`, returning `false` on any malformed line or count mismatch.
+
+- Given `len(dst) >= expected`
+
 ### `find_next_query(smt: bytes, from: int) -> int`
 
 Finds the next `;@@QUERY` line header starting at or after `from`, returning `-1` if none exists.

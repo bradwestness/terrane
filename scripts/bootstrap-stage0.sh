@@ -65,7 +65,7 @@ sha256_file() {
   fi
 }
 
-mkdir -p "${OUT_DIR}/stage1" "${OUT_DIR}/stage2" "${OUT_DIR}/bin"
+mkdir -p "${OUT_DIR}/stage1" "${OUT_DIR}/stage2" "${OUT_DIR}/stage3" "${OUT_DIR}/bin"
 
 if [ -z "$STAGE0_DIR" ]; then
   if [ ! -f "$LOCK_FILE" ]; then
@@ -104,6 +104,10 @@ if [ ! -x "${STAGE0_DIR}/terrane" ]; then
   exit 1
 fi
 
+CORE_TOOLS=(
+  "terrane:terrane"
+  "terrane_build:terrane-build"
+)
 TOOLS=(
   "terrane:terrane"
   "terrane_verify:terrane-verify"
@@ -113,25 +117,52 @@ TOOLS=(
 )
 
 cd "$ROOT_DIR"
+mkdir -p .terrane/cache/trno .terrane/cache/artifacts
 
-echo "==> Stage 0 -> Stage 1 (using ${STAGE0_DIR}/terrane)"
-for spec in "${TOOLS[@]}"; do
-  plate="${spec%%:*}"
-  bin="${spec##*:}"
-  "${STAGE0_DIR}/terrane" build "plates/tools/${plate}" --native -o "${OUT_DIR}/stage1/${bin}"
-  chmod +x "${OUT_DIR}/stage1/${bin}"
-done
+build_parallel() {
+  local cli="$1"
+  local out_sub="$2"
+  local extra_flag="$3"
+  shift 3
+  local pids=()
+  local bins=()
+  local spec plate bin
+  for spec in "$@"; do
+    plate="${spec%%:*}"
+    bin="${spec##*:}"
+    if [ -n "$extra_flag" ]; then
+      "$cli" build "plates/tools/${plate}" --native "$extra_flag" -o "${out_sub}/${bin}" &
+    else
+      "$cli" build "plates/tools/${plate}" --native -o "${out_sub}/${bin}" &
+    fi
+    pids+=("$!")
+    bins+=("$bin")
+  done
+  local i
+  for i in "${!pids[@]}"; do
+    if ! wait "${pids[$i]}"; then
+      echo "error: build failed for ${bins[$i]} in ${out_sub}" >&2
+      exit 1
+    fi
+    chmod +x "${out_sub}/${bins[$i]}"
+  done
+}
 
-echo "==> Stage 1 -> Stage 2 (--no-cache, bit-exact fixed-point verification)"
+echo "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using ${STAGE0_DIR}/terrane)"
+build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "" "${CORE_TOOLS[@]}"
+
+echo "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache)"
+build_parallel "${OUT_DIR}/stage1/terrane" "${OUT_DIR}/stage2" "--no-cache" "${TOOLS[@]}"
+
+echo "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache, bit-exact fixed-point verification)"
+build_parallel "${OUT_DIR}/stage2/terrane" "${OUT_DIR}/stage3" "--no-cache" "${TOOLS[@]}"
+
 for spec in "${TOOLS[@]}"; do
-  plate="${spec%%:*}"
   bin="${spec##*:}"
-  "${OUT_DIR}/stage1/terrane" build "plates/tools/${plate}" --native --no-cache -o "${OUT_DIR}/stage2/${bin}"
-  chmod +x "${OUT_DIR}/stage2/${bin}"
-  cmp "${OUT_DIR}/stage1/${bin}" "${OUT_DIR}/stage2/${bin}"
-  cp "${OUT_DIR}/stage2/${bin}" "${OUT_DIR}/bin/${bin}"
+  cmp "${OUT_DIR}/stage2/${bin}" "${OUT_DIR}/stage3/${bin}"
+  cp "${OUT_DIR}/stage3/${bin}" "${OUT_DIR}/bin/${bin}"
   chmod +x "${OUT_DIR}/bin/${bin}"
-  echo "  [OK] ${bin} Stage 1 == Stage 2 ($(sha256_file "${OUT_DIR}/bin/${bin}" | cut -c1-16)...)"
+  echo "  [OK] ${bin} Stage 2 == Stage 3 ($(sha256_file "${OUT_DIR}/bin/${bin}" | cut -c1-16)...)"
 done
 
 if [ "$SKIP_WASM_CHECK" -eq 0 ]; then

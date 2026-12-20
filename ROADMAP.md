@@ -16,4 +16,4 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Later
 
-- **Native Incremental Linking & Parallel Multi-Core Plate Builds:** Parallelize independent Plate verification and `.trno` compilation across host CPU cores directly inside `terrane-build` and `terrane-verify`.
+- **Native Incremental Linking & Parallel Multi-Core Plate Builds:** Parallelize multi-Plate dependency builds (`terrane build --all`) and `.trno` compilation directly inside `terrane-build` (multi-core `terrane verify`/`test` `-j`/`--jobs` and batched `(reset)` Z3 proving are now shipped).

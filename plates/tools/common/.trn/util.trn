@@ -230,6 +230,81 @@
     (body
       (ret (and (ge (len out) 5) (call cur::slices_eq out 0 5 "unsat" 0 5)))))
 
+  (fn is_all_unsat_lines
+    (params (ref out bytes) (val expected i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (le expected 0) (gt expected 4096)) (then (ret false)))
+      (let n (len out))
+      (if (gt n 1048576) (then (ret false)))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt expected)))
+        (decreases (sub n pos))
+        (and (lt pos n) (lt cnt expected))
+        (if (gt (add pos 5) n) (then (ret false)))
+        (if (not (call cur::slices_eq out pos 5 "unsat" 0 5)) (then (ret false)))
+        (set pos (add pos 5))
+        (if (and (lt pos n) (eq (load_u8 out pos) 13)) (then (set pos (add pos 1))))
+        (if (lt pos n)
+          (then
+            (if (ne (load_u8 out pos) 10) (then (ret false)))
+            (set pos (add pos 1))))
+        (set cnt (add cnt 1)))
+      (if (ne cnt expected) (then (ret false)))
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let c (load_u8 out pos))
+        (if (and (ne c 10) (ne c 13) (ne c 32)) (then (ret false)))
+        (set pos (add pos 1)))
+      (ret true)))
+
+  (fn parse_smt_batch_statuses
+    (params (ref out bytes) (val expected i64) (mut dst buf))
+    (eff)
+    (req (ge (len dst) expected))
+    (ret bool)
+    (body
+      (if (or (le expected 0) (gt expected 4096)) (then (ret false)))
+      (let n (len out))
+      (if (gt n 1048576) (then (ret false)))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt expected)))
+        (decreases (sub n pos))
+        (and (lt pos n) (lt cnt expected))
+        (let_mut st 0)
+        (let_mut adv 0)
+        (if (and (le (add pos 5) n) (call cur::slices_eq out pos 5 "unsat" 0 5))
+          (then (set st 1) (set adv 5))
+          (elif (and (le (add pos 3) n) (call cur::slices_eq out pos 3 "sat" 0 3))
+            (set st 2) (set adv 3))
+          (elif (and (le (add pos 7) n) (call cur::slices_eq out pos 7 "unknown" 0 7))
+            (set st 3) (set adv 7))
+          (else (ret false)))
+        (set pos (add pos adv))
+        (if (and (lt pos n) (eq (load_u8 out pos) 13)) (then (set pos (add pos 1))))
+        (if (lt pos n)
+          (then
+            (if (ne (load_u8 out pos) 10) (then (ret false)))
+            (set pos (add pos 1))))
+        (store dst cnt st)
+        (set cnt (add cnt 1)))
+      (if (ne cnt expected) (then (ret false)))
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let c (load_u8 out pos))
+        (if (and (ne c 10) (ne c 13) (ne c 32)) (then (ret false)))
+        (set pos (add pos 1)))
+      (ret true)))
+
   (fn find_next_query
     (params (ref smt bytes) (val from i64))
     (eff)

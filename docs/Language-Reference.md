@@ -269,7 +269,7 @@ Every function declares its exact effect set in `(eff ...)`. Effects propagate t
 | `clock` | `clock.now` | Monotonic / virtual millisecond timestamp (`i64`). |
 | `rng` | `rng.next_i64` | Seeded deterministic `xorshift64*` PRNG (`i64`). |
 | `async` | `async.sleep_ms`, `async.yield`, `chan.new`, `chan.send`, `chan.recv`, `chan.close`, `chan.len`, `chan.is_closed` | Structured `scope`/`join`/`race` concurrency and bounded typed channels. |
-| `fs` | `fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.list`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.exec_replace`, `fs.self_exe` | Path-confined filesystem I/O, directory traversal, executable path resolution, and controlled subprocess execution. |
+| `fs` | `fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.list`, `fs.mkdir`, `fs.chmod_exec`, `fs.exec`, `fs.exec_args`, `fs.spawn_args`, `fs.wait_pid`, `fs.exec_replace`, `fs.self_exe` | Path-confined filesystem I/O, directory traversal, executable path resolution, and controlled synchronous or parallel subprocess execution. |
 | `http` | `http.get`, `http.post`, `http.request`, `http.last_status` | Host-allowlisted HTTP/1.1 client requests. |
 | `db` | `db.has`, `db.get`, `db.put`, `db.delete` | Prefix-confined key-value storage. |
 | `net` | `net.connect`, `net.send`, `net.recv`, `net.close`, `net.tcp_listen`, `net.tcp_accept`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close` | Address-confined TCP client and server sockets. |
