@@ -241,7 +241,7 @@
       (let chk0 (call compiler/ir_checker::check_module src ast0))
       (if (or (lt (len chk0) 5) (gt (load chk0 0) 0))
         (then
-          (do (call format_ir_checker_diag chk0 "static check failed: " err_sb))
+          (do (call format_ir_checker_diag_ctx src ast0 chk0 "static check failed: " err_sb))
           (ret false)))
       (let mod_cap_mask (call map_checker_eff_to_cap (load chk0 4)))
       (if (and (ge eff_caps 0) (ne (call compiler/plate_linker::check_module_caps eff_caps mod_cap_mask) 0))
@@ -259,7 +259,7 @@
       (let chk (call compiler/ir_checker::check_module contracted ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then
-          (do (call format_ir_checker_diag chk "post-overlay check failed: " err_sb))
+          (do (call format_ir_checker_diag_ctx contracted ast chk "post-overlay check failed: " err_sb))
           (ret false)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast eff_mode))
       (if (gt (len smt) 134217728)

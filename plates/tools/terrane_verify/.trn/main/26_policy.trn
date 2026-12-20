@@ -140,9 +140,56 @@
         (case 37 (ret "E0405 (max file lines)"))
         (default (ret "static check error")))))
 
-  ; Appends the first `ir_checker` diagnostic (`code`, `line`, and optional complexity actual>limit) into `err_sb`.
-  (fn format_ir_checker_diag
-    (params (ref chk buf) (ref prefix bytes) (mut err_sb sb::StrBuf))
+  ; Finds the name of the top-level `(fn <name> ...)` enclosing `target_line` in `ast` (or empty bytes).
+  (fn find_fn_at_line
+    (params (ref src bytes) (ref ast buf) (val target_line i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (le target_line 0) (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret "")))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc) (lt (len ast) (add 4 (mul nc 4))))
+        (then (ret "")))
+      (let mkw (load ast (add 6 (mul root 4))))
+      (if (or (lt mkw 0) (ge mkw nc)) (then (ret "")))
+      (let mns (load ast (add 7 (mul mkw 4))))
+      (if (or (lt mns 0) (ge mns nc)) (then (ret "")))
+      (let_mut best_s -1)
+      (let_mut best_n 0)
+      (let_mut best_line 0)
+      (let_mut cur (load ast (add 7 (mul mns 4))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g nc))) (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (let meta (load ast cb))
+        (let ln (band (shr_u meta 28) 268435455))
+        (if (and (eq (shr_u meta 56) 1) (le ln target_line) (ge ln best_line))
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (let hs (shr_u hsp 32))
+                (let hn (band hsp 4294967295))
+                (if (call cur::slices_eq src hs hn "fn" 0 2)
+                  (then
+                    (let nm (load ast (add 7 (mul hd 4))))
+                    (if (and (ge nm 0) (lt nm nc))
+                      (then
+                        (let nsp (load ast (add 5 (mul nm 4))))
+                        (set best_s (shr_u nsp 32))
+                        (set best_n (band nsp 4294967295))
+                        (set best_line ln)))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (if (and (ge best_s 0) (gt best_n 0) (le best_s (len src)) (le best_n (sub (len src) best_s)))
+        (then (ret (subslice_bytes src best_s best_n))))
+      (ret "")))
+
+  ; Appends the first `ir_checker` diagnostic (`code`, enclosing `fn`, `line`, and optional complexity actual>limit) into `err_sb`.
+  (fn format_ir_checker_diag_ctx
+    (params (ref src bytes) (ref ast buf) (ref chk buf) (ref prefix bytes) (mut err_sb sb::StrBuf))
     (eff alloc)
     (ret unit)
     (body
@@ -154,6 +201,11 @@
           (let detail (load chk 8))
           (let line (band (shr_u meta 28) 268435455))
           (do (call sb::str_buf_push_bytes err_sb (call ir_diag_label code)))
+          (let fnm (call find_fn_at_line src ast line))
+          (if (gt (len fnm) 0)
+            (then
+              (do (call sb::str_buf_push_bytes err_sb " in "))
+              (do (call sb::str_buf_push_bytes err_sb fnm))))
           (do (call sb::str_buf_push_bytes err_sb " [code="))
           (do (call sb::str_buf_push_i64 err_sb code))
           (do (call sb::str_buf_push_bytes err_sb ", line="))
@@ -169,6 +221,15 @@
           (do (call sb::str_buf_push_bytes err_sb "]")))
         (else
           (do (call sb::str_buf_push_bytes err_sb "malformed AST or checker failure"))))
+      (ret unit)))
+
+  (fn format_ir_checker_diag
+    (params (ref chk buf) (ref prefix bytes) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let empty_ast (alloc 1))
+      (do (call format_ir_checker_diag_ctx "" empty_ast chk prefix err_sb))
       (ret unit)))
 
   (fn check_src_complexity_native
