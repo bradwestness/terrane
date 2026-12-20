@@ -18,6 +18,10 @@ Thin native OS capability helpers (`host_is_windows`, `host_tmp_path`, `default_
 
 Detects whether the current host OS is Windows by checking for `C:\Windows\System32\kernel32.dll`.
 
+### `host_target_triple() -> bytes`
+
+Detects the current host target triple (`"x86_64-pc-windows-msvc"`, `"aarch64-apple-darwin"`, `"aarch64-unknown-linux-gnu"`, or `"x86_64-unknown-linux-gnu"`).
+
 ### `host_tmp_path(name: bytes, is_exe: bool) -> bytes`
 
 Returns a platform-appropriate temporary path for `name` (`.terrane_tmp_<name>[.exe]` on Windows, `/tmp/<name>` on Unix).
@@ -28,11 +32,21 @@ Returns `"."` if `./_plate.trn.v.md` exists without a `plates/` subdirectory, ot
 
 ### `mkdir_p(path: bytes) -> unit`
 
-Recursively creates directory components for `path` via `(host fs.mkdir ...)`.
+Recursively creates directory components for `path` (supporting `'/'` and `'\\'`) via `(host fs.mkdir ...)`.
+
+### `active_version() -> bytes`
+
+Returns the active version from `<root>/current` when running inside a versioned `~/.terrane` layout, or falls back to `tools/common/util::release_version()`.
+
+- Returns `len(result) <= 64`
+
+### `resolve_sibling_or_current(self_exe: bytes, tool_name: bytes, is_windows: bool) -> bytes`
+
+Resolves `tool_name` either as `<self_dir>/<tool_name>[.exe]` directly beside `self_exe` or, for versioned `<root>/bin/terrane[.exe]` shims, via `<root>/current` -> `<root>/toolchains/<ver>/bin/<tool_name>[.exe]`.
 
 ### `exec_sibling_tool(tool_name: bytes, argv_nul: bytes) -> int`
 
-Locates `<self_dir>/<tool_name>[.exe]` via `(host fs.self_exe)` and executes it with NUL-delimited `argv_nul` via `(host fs.exec_args)`, returning the child exit code (or `127` if the sibling tool is missing).
+Locates `tool_name` via `resolve_sibling_or_current` and executes it with NUL-delimited `argv_nul` via `(host fs.exec_args)`, returning the child exit code (or `127` if the tool is missing).
 
 ### `emit_native_via_builder(src: bytes, tmp_tag: bytes, out_bin: bytes) -> int`
 

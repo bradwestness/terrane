@@ -39,6 +39,32 @@ and returns exit code `0`.
 
 An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
 
+## Install
+
+Install the versioned zero-Rust native toolchain (`~/.terrane/toolchains/<ver>/bin/*` behind `~/.terrane/bin/terrane`, verified against `SHA256SUMS.txt`):
+
+```bash
+# Linux (x86-64 / ARM64) and macOS (ARM64 / x86-64)
+curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | sh
+
+# Optional: also install a pinned sibling Z3 solver into toolchains/<ver>/bin/z3
+curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
+```
+
+```powershell
+# Windows (x86-64, installs into %LOCALAPPDATA%\terrane)
+irm https://raw.githubusercontent.com/bradwestness/terrane/main/install.ps1 | iex
+```
+
+Keep your installation up to date (or roll back atomically):
+
+```bash
+terrane upgrade --check
+terrane upgrade
+terrane upgrade --version 0.6.0
+terrane upgrade --rollback
+```
+
 ## Quick Start
 
 Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify`.

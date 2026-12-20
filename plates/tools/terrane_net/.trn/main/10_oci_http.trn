@@ -90,17 +90,18 @@
         (set i (add i 1)))
       (ret (subslice_bytes hdrs_tlv 0 0))))
 
-  ; Executes a single HTTP/HTTPS hop via `/usr/bin/curl` + `cli/http/wire::http_build_live_req`.
+  ; Executes a single HTTP/HTTPS hop via system `curl` + `cli/http/wire::http_build_live_req`.
   ; Returns `[0][u16 status][u32 hcnt, (u32 k, u32 v)*][u32 body_len][body]` or `[1][err]`.
   (fn oci_curl_once
     (params (ref method bytes) (ref url bytes) (ref hdrs_tlv bytes) (val has_body bool) (ref body bytes))
     (eff alloc io fs)
     (ret bytes)
     (body
-      (let req_path "/tmp/terrane_oci_req.bin")
-      (let cfg_path "/tmp/terrane_oci_cfg.txt")
-      (let hdr_path "/tmp/terrane_oci_hdr.txt")
-      (let out_path "/tmp/terrane_oci_out.bin")
+      (let is_win (call os::host_is_windows))
+      (let req_path (call os::host_tmp_path "terrane_oci_req.bin" false))
+      (let cfg_path (call os::host_tmp_path "terrane_oci_cfg.txt" false))
+      (let hdr_path (call os::host_tmp_path "terrane_oci_hdr.txt" false))
+      (let out_path (call os::host_tmp_path "terrane_oci_out.bin" false))
       (let _d0 (host fs.delete hdr_path))
       (let _d1 (host fs.delete out_path))
       (if has_body
@@ -125,7 +126,20 @@
         (then (ret "\x01truncated curl config")))
       (if (not (host fs.write_bytes cfg_path (subslice_bytes built 5 clen)))
         (then (ret "\x01failed writing curl config")))
-      (let rc (host fs.exec_args "/usr/bin/curl" "--config\x00/tmp/terrane_oci_cfg.txt\x00--dump-header\x00/tmp/terrane_oci_hdr.txt\x00--output\x00/tmp/terrane_oci_out.bin"))
+      (let curl_exe (select is_win "C:\\Windows\\System32\\curl.exe" "/usr/bin/curl"))
+      (let ca (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes ca "--config"))
+      (do (call sb::str_buf_push_u8 ca 0))
+      (do (call sb::str_buf_push_bytes ca cfg_path))
+      (do (call sb::str_buf_push_u8 ca 0))
+      (do (call sb::str_buf_push_bytes ca "--dump-header"))
+      (do (call sb::str_buf_push_u8 ca 0))
+      (do (call sb::str_buf_push_bytes ca hdr_path))
+      (do (call sb::str_buf_push_u8 ca 0))
+      (do (call sb::str_buf_push_bytes ca "--output"))
+      (do (call sb::str_buf_push_u8 ca 0))
+      (do (call sb::str_buf_push_bytes ca out_path))
+      (let rc (host fs.exec_args curl_exe (call sb::str_buf_finish ca)))
       (let _d2 (host fs.delete cfg_path))
       (let _d3 (host fs.delete req_path))
       (if (ne rc 0)

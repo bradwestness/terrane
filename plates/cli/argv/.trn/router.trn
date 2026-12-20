@@ -73,6 +73,7 @@
   (const TAG_ATTESTATIONS i64 35)
   (const TAG_VERSION i64 36)
   (const TAG_ROLLBACK i64 37)
+  (const TAG_SOURCE i64 38)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 64453870)
@@ -288,6 +289,7 @@
       (let _35 (call std/alloc/str_map::str_map_insert m "--attestations" (call pack_flag 1 TAG_ATTESTATIONS M_ATTESTATIONS)))
       (let _36 (call std/alloc/str_map::str_map_insert m "--version" (call pack_flag 1 TAG_VERSION M_UPGRADE_ONLY)))
       (let _37 (call std/alloc/str_map::str_map_insert m "--rollback" (call pack_flag 0 TAG_ROLLBACK M_UPGRADE_ONLY)))
+      (let _38 (call std/alloc/str_map::str_map_insert m "--source" (call pack_flag 1 TAG_SOURCE M_UPGRADE_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
