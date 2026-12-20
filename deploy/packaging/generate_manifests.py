@@ -31,14 +31,12 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
     base = f"{HOMEPAGE}/releases/download/{tag}"
 
     arm_mac = sums.get("terrane-native-aarch64-apple-darwin.tar.gz")
-    x64_mac = sums.get("terrane-x86_64-apple-darwin.tar.gz")
     arm_lin = sums.get("terrane-native-aarch64-unknown-linux-gnu.tar.gz")
     x64_lin = sums.get("terrane-native-x86_64-unknown-linux-gnu.tar.gz")
     missing = [
         name
         for name, digest in [
             ("terrane-native-aarch64-apple-darwin.tar.gz", arm_mac),
-            ("terrane-x86_64-apple-darwin.tar.gz", x64_mac),
             ("terrane-native-aarch64-unknown-linux-gnu.tar.gz", arm_lin),
             ("terrane-native-x86_64-unknown-linux-gnu.tar.gz", x64_lin),
         ]
@@ -59,10 +57,6 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
     on_arm do
       url "{base}/terrane-native-aarch64-apple-darwin.tar.gz"
       sha256 "{arm_mac}"
-    end
-    on_intel do
-      url "{base}/terrane-x86_64-apple-darwin.tar.gz"
-      sha256 "{x64_mac}"
     end
   end
 
