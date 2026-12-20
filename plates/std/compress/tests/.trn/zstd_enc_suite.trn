@@ -1,0 +1,49 @@
+; Native Terrane unit tests for std/compress/zstd_enc compressor.
+(module std/compress/tests/zstd_enc_suite
+  (use std/core/cursor as cur)
+  (use std/compress/zstd_fse as zf)
+  (use std/compress/zstd_enc as ze)
+
+  (fn make_repeated
+    (params (ref pat bytes) (val reps i64))
+    (eff alloc)
+    (req (and (ge reps 0) (le reps 64) (le (len pat) 128)))
+    (ret bytes)
+    (body
+      (let plen (len pat))
+      (let total (mul plen reps))
+      (let out (alloc_bytes total))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i reps))) (decreases (sub reps i)) (lt i reps)
+        (if (gt plen 0) (then (copy_bytes out (mul i plen) pat 0 plen)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn test_zstd_compress_frame_structure_and_ratios
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty frame: 4B magic + 1B FHD + 1B FCS(0) + 3B final raw block + 4B XXH64 = 13 B
+      (let e (call ze::zstd_compress ""))
+      (if (or (not (get e ok)) (ne (len (get e data)) 13)) (then (ret false)))
+      (if (ne (call cur::read_u32_le (get e data) 0) 4247762216) (then (ret false)))
+      (if (ne (call cur::read_u32_le (get e data) 9) (call zf::xxh64_low32 "")) (then (ret false)))
+
+      ; 2. RLE frame: 500 identical bytes -> 15 B total!
+      (let rle_in (call make_repeated "ZZZZZZZZZZ" 50))
+      (let rle_out (call ze::zstd_compress rle_in))
+      (if (or (not (get rle_out ok)) (gt (len (get rle_out data)) 20)) (then (ret false)))
+      (let rlen (len (get rle_out data)))
+      (if (lt rlen 12) (then (ret false)))
+      (if (ne (call cur::read_u32_le (get rle_out data) (sub rlen 4)) (call zf::xxh64_low32 rle_in)) (then (ret false)))
+
+      ; 3. Repetitive text compresses via LZ77 + Predefined FSE (< 25% of original!)
+      (let rep_in (call make_repeated "Terrane Z3 verified Zstandard frame! " 16))
+      (let rep_out (call ze::zstd_compress rep_in))
+      (if (or (not (get rep_out ok)) (ge (len (get rep_out data)) 150)) (then (ret false)))
+      (let plen (len (get rep_out data)))
+      (if (lt plen 12) (then (ret false)))
+      (if (ne (call cur::read_u32_le (get rep_out data) (sub plen 4)) (call zf::xxh64_low32 rep_in)) (then (ret false)))
+      (ret true)))
+)

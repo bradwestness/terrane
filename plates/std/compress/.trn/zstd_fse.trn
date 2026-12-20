@@ -1,0 +1,486 @@
+; RFC 8878 Zstandard — core types, overflow-safe XXH64, bounded OutBuf, and predefined tables.
+(module std/compress/zstd_fse
+  (use std/core/cursor as cur)
+
+  (const ERR_OK i64 0)
+  (const ERR_INVALID i64 1)
+  (const ERR_TRUNCATED i64 2)
+  (const ERR_LIMIT i64 3)
+  (const ERR_CHECKSUM i64 4)
+  (const ERR_UNSUPPORTED i64 5)
+  (const MAX_DECOMPRESS_BYTES i64 67108864)
+  (const MASK32 i64 4294967295)
+  (const MASK16 i64 65535)
+
+  ; XXH64 prime constants split into unsigned 32-bit (hi, lo) or signed i64 bit-exact values.
+  ; P1=0x9E3779B185EBCA87, P2=0xC2B2AE3D27D4EB4F, P3=0x165667B19E3779F9,
+  ; P4=0x85EBCA77C2B2AE63, P5=0x27D4EB2F165667C5
+  (const XXH_P1 i64 -7046029288634856825)
+  (const XXH_P2 i64 -4417276706812531889)
+  (const XXH_P3 i64 1609587929392839161)
+  (const XXH_P4 i64 -8796714831421723037)
+  (const XXH_P5 i64 2870177450012600261)
+  (const XXH_NEG_P1 i64 7046029288634856825)
+
+  (const LL_BASE bytes "\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\x00\x00\x00\x05\x00\x00\x00\x06\x00\x00\x00\x07\x00\x00\x00\x08\x00\x00\x00\x09\x00\x00\x00\x0a\x00\x00\x00\x0b\x00\x00\x00\x0c\x00\x00\x00\x0d\x00\x00\x00\x0e\x00\x00\x00\x0f\x00\x00\x00\x10\x00\x00\x00\x12\x00\x00\x00\x14\x00\x00\x00\x16\x00\x00\x00\x18\x00\x00\x00\x1c\x00\x00\x00\x20\x00\x00\x00\x28\x00\x00\x00\x30\x00\x00\x00\x40\x00\x00\x00\x80\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x04\x00\x00\x00\x08\x00\x00\x00\x10\x00\x00\x00\x20\x00\x00\x00\x40\x00\x00\x00\x80\x00\x00\x00\x00\x01\x00")
+  (const LL_BITS bytes "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x01\x01\x02\x02\x03\x03\x04\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10")
+  (const ML_BASE bytes "\x03\x00\x00\x00\x04\x00\x00\x00\x05\x00\x00\x00\x06\x00\x00\x00\x07\x00\x00\x00\x08\x00\x00\x00\x09\x00\x00\x00\x0a\x00\x00\x00\x0b\x00\x00\x00\x0c\x00\x00\x00\x0d\x00\x00\x00\x0e\x00\x00\x00\x0f\x00\x00\x00\x10\x00\x00\x00\x11\x00\x00\x00\x12\x00\x00\x00\x13\x00\x00\x00\x14\x00\x00\x00\x15\x00\x00\x00\x16\x00\x00\x00\x17\x00\x00\x00\x18\x00\x00\x00\x19\x00\x00\x00\x1a\x00\x00\x00\x1b\x00\x00\x00\x1c\x00\x00\x00\x1d\x00\x00\x00\x1e\x00\x00\x00\x1f\x00\x00\x00\x20\x00\x00\x00\x21\x00\x00\x00\x22\x00\x00\x00\x23\x00\x00\x00\x25\x00\x00\x00\x27\x00\x00\x00\x29\x00\x00\x00\x2b\x00\x00\x00\x2f\x00\x00\x00\x33\x00\x00\x00\x3b\x00\x00\x00\x43\x00\x00\x00\x53\x00\x00\x00\x63\x00\x00\x00\x83\x00\x00\x00\x03\x01\x00\x00\x03\x02\x00\x00\x03\x04\x00\x00\x03\x08\x00\x00\x03\x10\x00\x00\x03\x20\x00\x00\x03\x40\x00\x00\x03\x80\x00\x00\x03\x00\x01\x00")
+  (const ML_BITS bytes "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x01\x01\x02\x02\x03\x03\x04\x04\x05\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10")
+  (const PREDEF_LL bytes "\x04\x03\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x02\x02\x03\x02\x01\x01\x01\x01\x01\xff\xff\xff\xff")
+  (const PREDEF_OF bytes "\x01\x01\x01\x01\x01\x01\x02\x02\x02\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xff\xff\xff\xff\xff")
+  (const PREDEF_ML bytes "\x01\x04\x03\x02\x02\x02\x02\x02\x02\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xff\xff\xff\xff\xff\xff\xff")
+
+  
+
+  (struct OutBuf
+    (field data bytes)
+    (field pos i64)
+    (field max_out i64))
+
+  
+
+  ; Bounded bit-mask helpers keep `int2bv` out of nonlinear `u64_mul` SMT queries.
+  (fn mask16
+    (params (val x i64))
+    (eff)
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body
+      (let v (band x MASK16))
+      (if (or (lt v 0) (gt v 65535)) (then (ret 0)))
+      (ret v)))
+
+  (fn mask32
+    (params (val x i64))
+    (eff)
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let v (band x MASK32))
+      (if (or (lt v 0) (gt v 4294967295)) (then (ret 0)))
+      (ret v)))
+
+  ; Overflow-safe 64-bit wrapping addition, multiplication, and left rotation for XXH64.
+  (fn u64_add
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (let lo_sum (add (call mask32 a) (call mask32 b)))
+      (let lo (call mask32 lo_sum))
+      (let carry (call mask32 (shr_u lo_sum 32)))
+      (let hi_sum (add (add (call mask32 (shr_u a 32)) (call mask32 (shr_u b 32))) carry))
+      (ret (bor lo (shl (call mask32 hi_sum) 32)))))
+
+  (fn u64_mul
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a0l (call mask16 a))
+      (let a0h (call mask16 (shr_u a 16)))
+      (let a1l (call mask16 (shr_u a 32)))
+      (let a1h (call mask16 (shr_u a 48)))
+      (let b0 (call mask32 b))
+      (let b0l (call mask16 b))
+      (let b0h (call mask16 (shr_u b 16)))
+      (let b1l (call mask16 (shr_u b 32)))
+      (let b1h (call mask16 (shr_u b 48)))
+      (let p0 (mul a0l b0))
+      (let p1 (mul a0h b0))
+      (let lo_sum (add (call mask32 p0) (mul (call mask16 p1) 65536)))
+      (let lo (call mask32 lo_sum))
+      (let hi_p (add (add (call mask32 (shr_u p0 32)) (call mask32 (shr_u p1 16))) (call mask16 (shr_u lo_sum 32))))
+      (let c1_hi (call mask16 (add (mul a0l b1h) (mul a0h b1l))))
+      (let c1 (add (mul a0l b1l) (mul c1_hi 65536)))
+      (let c2_hi (call mask16 (add (mul a1l b0h) (mul a1h b0l))))
+      (let c2 (add (mul a1l b0l) (mul c2_hi 65536)))
+      (let hi (call mask32 (add (add (call mask32 hi_p) (call mask32 c1)) (call mask32 c2))))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn u64_rotl
+    (params (val x i64) (val r i64))
+    (eff)
+    (req (and (ge r 1) (le r 63)))
+    (ret i64)
+    (body (ret (bor (shl x r) (shr_u x (sub 64 r))))))
+
+  (fn xxh64_round
+    (params (val acc i64) (val inp i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a1 (call u64_add acc (call u64_mul inp XXH_P2)))
+      (ret (call u64_mul (call u64_rotl a1 31) XXH_P1))))
+
+  (fn xxh64_merge
+    (params (val acc i64) (val val_in i64))
+    (eff)
+    (ret i64)
+    (body
+      (let v (call xxh64_round 0 val_in))
+      (ret (call u64_add (call u64_mul (bxor acc v) XXH_P1) XXH_P4))))
+
+  (fn xxh64_low32
+    (params (ref src bytes))
+    (eff)
+    (ens (and (ge result 0) (le result MASK32)))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut pos 0)
+      (let_mut h XXH_P5)
+      (if (ge n 32)
+        (then
+          (let_mut v1 (call u64_add XXH_P1 XXH_P2))
+          (let_mut v2 XXH_P2)
+          (let_mut v3 0)
+          (let_mut v4 XXH_NEG_P1)
+          (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (le 32 (sub n pos))
+            (set v1 (call xxh64_round v1 (call cur::read_i64_le src pos)))
+            (set v2 (call xxh64_round v2 (call cur::read_i64_le src (add pos 8))))
+            (set v3 (call xxh64_round v3 (call cur::read_i64_le src (add pos 16))))
+            (set v4 (call xxh64_round v4 (call cur::read_i64_le src (add pos 24))))
+            (set pos (add pos 32)))
+          (set h (call u64_add (call u64_add (call u64_rotl v1 1) (call u64_rotl v2 7))
+                               (call u64_add (call u64_rotl v3 12) (call u64_rotl v4 18))))
+          (set h (call xxh64_merge h v1))
+          (set h (call xxh64_merge h v2))
+          (set h (call xxh64_merge h v3))
+          (set h (call xxh64_merge h v4))))
+      (set h (call u64_add h n))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (le 8 (sub n pos))
+        (let k1 (call xxh64_round 0 (call cur::read_i64_le src pos)))
+        (set h (call u64_add (call u64_mul (call u64_rotl (bxor h k1) 27) XXH_P1) XXH_P4))
+        (set pos (add pos 8)))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (le 4 (sub n pos))
+        (let w (call cur::read_u32_le src pos))
+        (if (ge w 0)
+          (then
+            (let k1 (call u64_mul w XXH_P1))
+            (set h (call u64_add (call u64_mul (call u64_rotl (bxor h k1) 23) XXH_P2) XXH_P3))))
+        (set pos (add pos 4)))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let b (load_u8 src pos))
+        (set h (call u64_mul (call u64_rotl (bxor h (call u64_mul b XXH_P5)) 11) XXH_P1))
+        (set pos (add pos 1)))
+      (set h (call u64_mul (bxor h (shr_u h 33)) XXH_P2))
+      (set h (call u64_mul (bxor h (shr_u h 29)) XXH_P3))
+      (set h (bxor h (shr_u h 32)))
+      (ret (band h MASK32))))
+
+  (fn out_new
+    (params (val init_cap i64) (val max_out i64))
+    (eff alloc)
+    (req (and (ge max_out 0) (le max_out MAX_DECOMPRESS_BYTES)))
+    (ret OutBuf)
+    (body
+      (let_mut cap init_cap)
+      (if (lt cap 0) (then (set cap 0)))
+      (if (gt cap max_out) (then (set cap max_out)))
+      (ret (new OutBuf (alloc_bytes cap) 0 max_out))))
+
+  (fn out_ensure
+    (params (mut o OutBuf) (val needed i64))
+    (eff alloc)
+    (req (and (ge needed 0) (le needed MAX_DECOMPRESS_BYTES)))
+    (ret i64)
+    (body
+      (let pos (get o pos))
+      (let max_out (get o max_out))
+      (if (or (lt pos 0) (lt max_out 0) (gt max_out MAX_DECOMPRESS_BYTES) (gt pos max_out))
+        (then (ret ERR_LIMIT)))
+      (if (gt needed (sub max_out pos)) (then (ret ERR_LIMIT)))
+      (let d (get o data))
+      (let cur_cap (len d))
+      (if (and (le pos cur_cap) (le needed (sub cur_cap pos))) (then (ret ERR_OK)))
+      (let req_cap (add pos needed))
+      (let_mut new_cap (select (gt cur_cap 64) cur_cap 64))
+      (if (le new_cap (div MAX_DECOMPRESS_BYTES 2))
+        (then (set new_cap (mul new_cap 2)))
+        (else (set new_cap MAX_DECOMPRESS_BYTES)))
+      (if (lt new_cap req_cap) (then (set new_cap req_cap)))
+      (if (gt new_cap max_out) (then (set new_cap max_out)))
+      (let nb (alloc_bytes new_cap))
+      (if (and (gt pos 0) (le pos cur_cap) (le pos new_cap))
+        (then (copy_bytes nb 0 d 0 pos)))
+      (set_field o data nb)
+      (ret ERR_OK)))
+
+  (fn out_append_slice
+    (params (mut o OutBuf) (ref src bytes) (val off i64) (val slen i64))
+    (eff alloc)
+    (req (and (ge off 0) (ge slen 0) (le slen MAX_DECOMPRESS_BYTES) (le off (len src)) (le slen (sub (len src) off))))
+    (ret i64)
+    (body
+      (if (eq slen 0) (then (ret ERR_OK)))
+      (let rc (call out_ensure o slen))
+      (if (ne rc ERR_OK) (then (ret rc)))
+      (let pos (get o pos))
+      (let d (get o data))
+      (let dlen (len d))
+      (if (or (lt pos 0) (gt pos dlen) (gt slen (sub dlen pos))) (then (ret ERR_LIMIT)))
+      (copy_bytes d pos src off slen)
+      (set_field o pos (add pos slen))
+      (ret ERR_OK)))
+
+  (fn out_append_rle
+    (params (mut o OutBuf) (val byte_val i64) (val cnt i64))
+    (eff alloc)
+    (req (and (ge cnt 0) (le cnt MAX_DECOMPRESS_BYTES)))
+    (ret i64)
+    (body
+      (if (eq cnt 0) (then (ret ERR_OK)))
+      (let rc (call out_ensure o cnt))
+      (if (ne rc ERR_OK) (then (ret rc)))
+      (let pos (get o pos))
+      (let d (get o data))
+      (let dlen (len d))
+      (if (or (lt pos 0) (gt pos dlen) (gt cnt (sub dlen pos))) (then (ret ERR_LIMIT)))
+      (let bv (band byte_val 255))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (store_u8 d (add pos i) bv)
+        (set i (add i 1)))
+      (set_field o pos (add pos cnt))
+      (ret ERR_OK)))
+
+  (fn out_copy_match
+    (params (mut o OutBuf) (val dist i64) (val mlen i64))
+    (eff alloc)
+    (req (and (ge mlen 0) (le mlen 131072)))
+    (ret i64)
+    (body
+      (let pos (get o pos))
+      (if (or (le dist 0) (lt pos 0) (gt pos MAX_DECOMPRESS_BYTES) (gt dist pos))
+        (then (ret ERR_INVALID)))
+      (let rc (call out_ensure o mlen))
+      (if (ne rc ERR_OK) (then (ret rc)))
+      (let d (get o data))
+      (let dlen (len d))
+      (if (or (gt pos dlen) (gt mlen (sub dlen pos))) (then (ret ERR_LIMIT)))
+      (let_mut dst_i pos)
+      (let_mut src_i (sub pos dist))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k mlen) (eq dst_i (add pos k)) (ge src_i 0) (le src_i dst_i) (le dst_i dlen)))
+        (decreases (sub mlen k))
+        (and (lt k mlen) (lt dst_i dlen) (lt src_i dlen))
+        (store_u8 d dst_i (load_u8 d src_i))
+        (set src_i (add src_i 1))
+        (set dst_i (add dst_i 1))
+        (set k (add k 1)))
+      (set_field o pos dst_i)
+      (ret ERR_OK)))
+
+  (fn out_finish
+    (params (ref o OutBuf) (val max_out i64))
+    (eff alloc)
+    (req (and (ge max_out 0) (le max_out MAX_DECOMPRESS_BYTES)))
+    (ens (le (len result) max_out))
+    (ret bytes)
+    (body
+      (let pos (get o pos))
+      (let d (get o data))
+      (if (or (le pos 0) (gt pos (len d)) (gt pos max_out)) (then (ret "")))
+      (let res (alloc_bytes pos))
+      (copy_bytes res 0 d 0 pos)
+      (ret res)))
+
+  (struct FseTable
+    (field ok bool)
+    (field alog i64)
+    (field sym buf)
+    (field nbits buf)
+    (field base buf))
+
+  (fn pow2_24
+    (params (val k i64))
+    (eff)
+    (req (and (ge k 0) (le k 24)))
+    (ens (and (ge result 1) (le result 16777216)))
+    (ret i64)
+    (body
+      (let v (shl 1 k))
+      (if (or (lt v 1) (gt v 16777216)) (then (ret 1)))
+      (ret v)))
+
+  (fn floor_log2
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 1) (le x 65536)))
+    (ens (and (ge result 0) (le result 16)))
+    (ret i64)
+    (body
+      (let_mut v x)
+      (let_mut b 0)
+      (while (inv (and (ge b 0) (le b 16) (ge v 1))) (decreases (sub 16 b)) (and (gt v 1) (lt b 16))
+        (set v (shr_u v 1))
+        (set b (add b 1)))
+      (ret b)))
+
+  (fn fse_empty
+    (params)
+    (eff alloc)
+    (ret FseTable)
+    (body (ret (new FseTable false 0 (alloc 1) (alloc 1) (alloc 1)))))
+
+  (fn fse_build_rle
+    (params (val sym_val i64))
+    (eff alloc)
+    (ret FseTable)
+    (body
+      (let s (alloc 1))
+      (let nb (alloc 1))
+      (let bs (alloc 1))
+      (store s 0 sym_val)
+      (store nb 0 0)
+      (store bs 0 0)
+      (ret (new FseTable true 0 s nb bs))))
+
+  (fn fse_build
+    (params (ref norm buf) (val n_syms i64) (val alog i64))
+    (eff alloc)
+    (req (and (ge n_syms 1) (le n_syms 256) (le n_syms (len norm)) (ge alog 0) (le alog 9)))
+    (ret FseTable)
+    (body
+      (let tsize (shl 1 alog))
+      (let sym (alloc tsize))
+      (let nbits (alloc tsize))
+      (let base (alloc tsize))
+      (let nxt (alloc n_syms))
+      (let_mut hi (sub tsize 1))
+      (let_mut total 0)
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n_syms) (ge total 0) (le total 65536) (ge hi -1) (lt hi tsize))) (decreases (sub n_syms s)) (lt s n_syms)
+        (let nv (load norm s))
+        (if (eq nv -1)
+          (then
+            (if (lt hi 0) (then (ret (call fse_empty))))
+            (store sym hi s)
+            (set hi (sub hi 1))
+            (store nxt s 1)
+            (set total (add total 1)))
+          (else
+            (if (gt nv 0)
+              (then
+                (if (gt nv tsize) (then (ret (call fse_empty))))
+                (store nxt s nv)
+                (set total (add total nv)))
+              (else
+                (if (lt nv -1) (then (ret (call fse_empty))))))))
+        (if (gt total tsize) (then (ret (call fse_empty))))
+        (set s (add s 1)))
+      (if (ne total tsize) (then (ret (call fse_empty))))
+      (let step (add (add (shr_u tsize 1) (shr_u tsize 3)) 3))
+      (let mask (sub tsize 1))
+      (let_mut pos 0)
+      (let_mut s2 0)
+      (while (inv (and (ge s2 0) (le s2 n_syms) (ge pos 0) (lt pos tsize))) (decreases (sub n_syms s2)) (lt s2 n_syms)
+        (let nv (load norm s2))
+        (if (and (gt nv 0) (le nv tsize))
+          (then
+            (let_mut k 0)
+            (while (inv (and (ge k 0) (le k nv) (ge pos 0) (lt pos tsize))) (decreases (sub nv k)) (lt k nv)
+              (if (le pos hi)
+                (then (store sym pos s2)))
+              (set pos (band (add pos step) mask))
+              (let_mut skip 0)
+              (while (inv (and (ge skip 0) (le skip tsize) (ge pos 0) (lt pos tsize))) (decreases (sub tsize skip)) (and (gt pos hi) (lt skip tsize))
+                (set pos (band (add pos step) mask))
+                (set skip (add skip 1)))
+              (set k (add k 1)))))
+        (set s2 (add s2 1)))
+      (if (ne pos 0) (then (ret (call fse_empty))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i tsize))) (decreases (sub tsize i)) (lt i tsize)
+        (let sv (load sym i))
+        (if (or (lt sv 0) (ge sv n_syms)) (then (ret (call fse_empty))))
+        (let ns (load nxt sv))
+        (if (or (lt ns 1) (ge ns (mul 2 tsize))) (then (ret (call fse_empty))))
+        (store nxt sv (add ns 1))
+        (let lg (call floor_log2 ns))
+        (if (gt lg alog) (then (ret (call fse_empty))))
+        (let nb (sub alog lg))
+        (store nbits i nb)
+        (store base i (sub (shl ns nb) tsize))
+        (set i (add i 1)))
+      (ret (new FseTable true alog sym nbits base))))
+
+  (fn fse_build_predef
+    (params (ref tbl bytes) (val alog i64))
+    (eff alloc)
+    (req (and (ge (len tbl) 1) (le (len tbl) 256) (ge alog 0) (le alog 9)))
+    (ret FseTable)
+    (body
+      (let n (len tbl))
+      (let norm (alloc n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let b (load_u8 tbl i))
+        (store norm i (select (eq b 255) -1 b))
+        (set i (add i 1)))
+      (ret (call fse_build norm n alog))))
+
+  (fn fse_predef_ll
+    (params)
+    (eff alloc)
+    (ret FseTable)
+    (body (ret (call fse_build_predef PREDEF_LL 6))))
+
+  (fn fse_predef_of
+    (params)
+    (eff alloc)
+    (ret FseTable)
+    (body (ret (call fse_build_predef PREDEF_OF 5))))
+
+  (fn fse_predef_ml
+    (params)
+    (eff alloc)
+    (ret FseTable)
+    (body (ret (call fse_build_predef PREDEF_ML 6))))
+
+  (fn ll_base_at
+    (params (val code i64))
+    (eff)
+    (req (and (ge code 0) (le code 35)))
+    (ens (and (ge result 0) (le result 65536)))
+    (ret i64)
+    (body
+      (let v (call cur::read_u32_le LL_BASE (mul code 4)))
+      (if (or (lt v 0) (gt v 65536)) (then (ret 0)))
+      (ret v)))
+
+  (fn ll_bits_at
+    (params (val code i64))
+    (eff)
+    (req (and (ge code 0) (le code 35)))
+    (ens (and (ge result 0) (le result 16)))
+    (ret i64)
+    (body
+      (let v (load_u8 LL_BITS code))
+      (if (gt v 16) (then (ret 0)))
+      (ret v)))
+
+  (fn ml_base_at
+    (params (val code i64))
+    (eff)
+    (req (and (ge code 0) (le code 52)))
+    (ens (and (ge result 3) (le result 65539)))
+    (ret i64)
+    (body
+      (let v (call cur::read_u32_le ML_BASE (mul code 4)))
+      (if (or (lt v 3) (gt v 65539)) (then (ret 3)))
+      (ret v)))
+
+  (fn ml_bits_at
+    (params (val code i64))
+    (eff)
+    (req (and (ge code 0) (le code 52)))
+    (ens (and (ge result 0) (le result 16)))
+    (ret i64)
+    (body
+      (let v (load_u8 ML_BITS code))
+      (if (gt v 16) (then (ret 0)))
+      (ret v)))
+)
