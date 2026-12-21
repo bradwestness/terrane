@@ -4238,6 +4238,46 @@ class NativeCliSuite:
                     assert b"Terrane Weather" in html2 and b"Cached" in html2
                     assert b'stroke="currentColor"' in html2 and b'hx-get="/search"' in html2
 
+                    # 3c2. Compile-time verified static assets (`## Assets` + `weather/assets`):
+                    # fingerprinted URL, immutable caching, ETag + 304 Not Modified, gzip compression, and inline SVGs
+                    m_css = re.search(rb'href="(/static/app\.([0-9a-f]{8})\.css)"', html2)
+                    assert m_css, f"expected fingerprinted /static/app.<hash8>.css link in HTML: {html2[:1000]!r}"
+                    css_url = m_css.group(1)
+                    css_hash = m_css.group(2)
+                    expected_etag = b'"' + css_hash + b'"'
+                    expected_css = (self.repo_root / "examples" / "weather" / "assets" / "app.css").read_bytes()
+
+                    hc1, bc1 = w_req(
+                        b"GET " + css_url + b" HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n"
+                    )
+                    assert b"200 OK" in hc1, f"expected 200 for {css_url!r}, got {hc1!r}"
+                    assert b"Content-Type: text/css; charset=utf-8" in hc1
+                    assert b"Cache-Control: public, max-age=31536000, immutable" in hc1
+                    assert b"ETag: " + expected_etag in hc1
+                    assert b"Content-Encoding: gzip" in hc1
+                    assert gzip.decompress(bc1) == expected_css
+
+                    # Conditional GET with matching If-None-Match -> 304 Not Modified with empty body
+                    hc304, bc304 = w_req(
+                        b"GET " + css_url + b" HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: "
+                        + expected_etag + b"\r\n\r\n"
+                    )
+                    assert b"304 Not Modified" in hc304, f"expected 304, got {hc304!r}"
+                    assert b"ETag: " + expected_etag in hc304
+                    assert bc304 == b"", f"304 response must have empty body, got {bc304!r}"
+
+                    # Un-fingerprinted asset URL works with no-cache revalidation + ETag
+                    hc_raw, bc_raw = w_req(b"GET /static/app.css HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    assert b"200 OK" in hc_raw and b"Cache-Control: public, no-cache" in hc_raw
+                    assert b"ETag: " + expected_etag in hc_raw and bc_raw == expected_css
+
+                    # SVG asset serves with image/svg+xml and unknown asset falls through to 404
+                    h_svg, b_svg = w_req(b"GET /static/icons/sun.svg HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    assert b"200 OK" in h_svg and b"Content-Type: image/svg+xml" in h_svg
+                    assert b_svg == (self.repo_root / "examples" / "weather" / "assets" / "icons" / "sun.svg").read_bytes()
+                    h_404, _ = w_req(b"GET /static/does-not-exist.css HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    assert b"404 Not Found" in h_404
+
                     # 3d. HTMX /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
                     h3, b3 = w_req(
                         b"GET /search?q=Seattle&unit=f HTTP/1.1\r\nHost: localhost\r\n"

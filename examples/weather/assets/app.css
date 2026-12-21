@@ -1,0 +1,144 @@
+body {
+  max-width: 920px;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+}
+
+.top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.unit-toggle {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.unit-toggle button {
+  margin: 0;
+  padding: 0.35rem 0.7rem;
+  width: auto;
+}
+
+.fav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  align-items: center;
+}
+
+.fav-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--pico-muted-border-color, #cbd5e1);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.fav-chip button {
+  margin: 0;
+  padding: 0.3rem 0.65rem;
+  border: none;
+  border-radius: 0;
+  width: auto;
+  font-size: 0.85rem;
+}
+
+fieldset[role="group"] button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.search-hit {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--pico-muted-border-color, #e2e8f0);
+}
+
+.search-hit:last-child {
+  border-bottom: none;
+}
+
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.hero-temp {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.hero-num {
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.metric-box {
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--pico-muted-border-color, #e2e8f0);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--pico-muted-border-color, #cbd5e1);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.actions button {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.cond-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}

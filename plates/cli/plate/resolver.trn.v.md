@@ -1,7 +1,8 @@
 # cli/plate/resolver
 
 Resolves a standalone Terrane Plate (directory Plate or single-module `<ns>.trn.v.md` target,
-including recursive `## Includes` sub-plates with cycle detection), composes ancestor
+including recursive `## Includes` sub-plates with cycle detection and virtual `<plate>/assets`
+modules synthesized in memory from `## Assets` mounts), composes ancestor
 `_plate.trn.v.md` policy ceilings, enforces capability ceilings against parsed `.trn` function
 effects, skips spec-only `## Interface` members (rejecting forbidden `.trn` implementations for
 them), resolves executable `## Entrypoint` declarations, and computes deterministic
