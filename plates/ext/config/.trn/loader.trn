@@ -1,0 +1,319 @@
+; Layered 12-factor configuration loader with fail-fast validation and secret guardrails.
+(module ext/config/loader
+  (use std/core/slice as sl)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as ts)
+  (use std/cli/args as cli)
+  (use std/toml/parser as tp)
+  (use std/fs/file as fsf)
+  (use std/io/console as con)
+  (use ext/config/secret as sec)
+  (use ext/config/dotenv as env)
+
+  (struct ConfigSource
+    (field toml_doc tp::TomlDoc)
+    (field has_toml bool)
+    (field dotenv_map env::EnvMap)
+    (field has_dotenv bool)
+    (field cli_args bytes)
+    (field env_prefix bytes)
+    (field allow_toml_secrets bool)
+    (field errors sb::StrBuf)
+    (field err_count i64))
+
+  (fn config_new
+    (params (ref cli_args bytes) (ref env_prefix bytes))
+    (eff alloc)
+    (ret ConfigSource)
+    (body
+      (ret (new ConfigSource
+        (call tp::toml_parse "") false
+        (call env::dotenv_parse "") false
+        cli_args env_prefix false
+        (call sb::str_buf_new 128) 0))))
+
+  (fn config_allow_toml_secrets
+    (params (mut cfg ConfigSource) (val allow bool))
+    (eff)
+    (ret unit)
+    (body (set_field cfg allow_toml_secrets allow)))
+
+  (fn add_err
+    (params (mut cfg ConfigSource) (ref key bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let eb (get cfg errors))
+      (if (and (ge (get eb count) 0) (le (get eb count) (len (get eb data))))
+        (then
+          (do (call sb::str_buf_push_bytes eb "config error ["))
+          (do (call sb::str_buf_push_bytes eb key))
+          (do (call sb::str_buf_push_bytes eb "]: "))
+          (do (call sb::str_buf_push_bytes eb msg))
+          (do (call sb::str_buf_push_u8 eb 10))))
+      (let ec (get cfg err_count))
+      (if (and (ge ec 0) (lt ec 1000000))
+        (then (set_field cfg err_count (add ec 1))))))
+
+  (fn config_load_toml_str
+    (params (mut cfg ConfigSource) (ref src bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let doc (call tp::toml_parse src))
+      (if (not (call tp::toml_ok doc))
+        (then
+          (do (call add_err cfg "toml" (get doc err_msg)))
+          (ret false)))
+      (set_field cfg toml_doc doc)
+      (set_field cfg has_toml true)
+      (ret true)))
+
+  (fn config_load_toml_file
+    (params (mut cfg ConfigSource) (ref path bytes) (val required bool))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (not (call fsf::exists path))
+        (then
+          (if required (then (do (call add_err cfg path "required config file not found")) (ret false)))
+          (ret true)))
+      (let raw (call fsf::read_bytes path))
+      (ret (call config_load_toml_str cfg raw))))
+
+  (fn config_load_dotenv_str
+    (params (mut cfg ConfigSource) (ref src bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (set_field cfg dotenv_map (call env::dotenv_parse src))
+      (set_field cfg has_dotenv true)
+      (ret true)))
+
+  (fn config_load_dotenv_file
+    (params (mut cfg ConfigSource) (ref path bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (not (call fsf::exists path)) (then (ret true)))
+      (let raw (call fsf::read_bytes path))
+      (ret (call config_load_dotenv_str cfg raw))))
+
+  (fn build_env_name
+    (params (ref prefix bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len prefix) 0) (then (ret name)))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b prefix))
+      (do (call sb::str_buf_push_bytes b name))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn lookup_env_layered
+    (params (ref cfg ConfigSource) (ref env_key bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (if (eq (len env_key) 0) (then (ret "")))
+      (let pref (get cfg env_prefix))
+      (if (gt (len pref) 0)
+        (then
+          (let full (call build_env_name pref env_key))
+          (let pv (call con::env_get full))
+          (if (gt (len pv) 0) (then (ret pv)))))
+      (let v (call con::env_get env_key))
+      (if (gt (len v) 0) (then (ret v)))
+      (if (get cfg has_dotenv)
+        (then
+          (let dm (get cfg dotenv_map))
+          (if (gt (len pref) 0)
+            (then
+              (let full (call build_env_name pref env_key))
+              (if (call env::dotenv_has dm full) (then (ret (call env::dotenv_get dm full ""))))))
+          (if (call env::dotenv_has dm env_key) (then (ret (call env::dotenv_get dm env_key ""))))))
+      (ret "")))
+
+  (fn config_get_str
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes) (ref default_val bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      ; 1. CLI flag
+      (if (and (gt (len flag) 0) (gt (len (get cfg cli_args)) 0))
+        (then
+          (let cv (call cli::option_str (get cfg cli_args) flag "" ""))
+          (if (gt (len cv) 0) (then (ret cv)))))
+      ; 2. Process ENV > .env
+      (let ev (call lookup_env_layered cfg env_key))
+      (if (gt (len ev) 0) (then (ret ev)))
+      ; 3. config.toml
+      (if (and (get cfg has_toml) (gt (len key) 0) (call tp::toml_has_key (get cfg toml_doc) key))
+        (then (ret (call tp::toml_get_str (get cfg toml_doc) key default_val))))
+      (ret default_val)))
+
+  (fn config_get_str_required
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (let v (call config_get_str cfg key env_key flag ""))
+      (if (eq (len v) 0)
+        (then (do (call add_err cfg key "required value is missing or empty"))))
+      (ret v)))
+
+  (fn config_get_int
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes) (val default_val i64) (val min_val i64) (val max_val i64))
+    (eff alloc io)
+    (req (and (le min_val default_val) (le default_val max_val)))
+    (ens (and (ge result min_val) (le result max_val)))
+    (ret i64)
+    (body
+      (let_mut raw "")
+      (let_mut from_toml_int false)
+      (let_mut parsed default_val)
+      (if (and (gt (len flag) 0) (gt (len (get cfg cli_args)) 0))
+        (then (set raw (call cli::option_str (get cfg cli_args) flag "" ""))))
+      (if (eq (len raw) 0)
+        (then (set raw (call lookup_env_layered cfg env_key))))
+      (if (gt (len raw) 0)
+        (then
+          (let tr (call ts::trim raw))
+          (if (not (call ts::is_valid_i64 tr))
+            (then
+              (do (call add_err cfg key "expected integer value"))
+              (ret default_val)))
+          (set parsed (call ts::parse_i64 tr)))
+        (else
+          (if (and (get cfg has_toml) (gt (len key) 0) (call tp::toml_has_key (get cfg toml_doc) key))
+            (then
+              (if (eq (call tp::toml_value_kind (get cfg toml_doc) key) tp::TOML_VAL_INT)
+                (then
+                  (set parsed (call tp::toml_get_int (get cfg toml_doc) key default_val))
+                  (set from_toml_int true))
+                (else
+                  (do (call add_err cfg key "expected integer value in toml"))
+                  (ret default_val)))))))
+      (if (or (lt parsed min_val) (gt parsed max_val))
+        (then
+          (do (call add_err cfg key "integer value out of allowed bounds"))
+          (ret default_val)))
+      (ret parsed)))
+
+  (fn parse_bool_str
+    (params (ref raw bytes) (mut ok_out buf))
+    (eff alloc)
+    (req (ge (len ok_out) 1))
+    (ret bool)
+    (body
+      (let lo (call ts::to_lower (call ts::trim raw)))
+      (if (or (call sl::bytes_eq lo "true") (call sl::bytes_eq lo "1")
+              (call sl::bytes_eq lo "yes") (call sl::bytes_eq lo "on"))
+        (then (store ok_out 0 1) (ret true)))
+      (if (or (call sl::bytes_eq lo "false") (call sl::bytes_eq lo "0")
+              (call sl::bytes_eq lo "no") (call sl::bytes_eq lo "off"))
+        (then (store ok_out 0 1) (ret false)))
+      (store ok_out 0 0)
+      (ret false)))
+
+  (fn config_get_bool
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes) (val default_val bool))
+    (eff alloc io)
+    (ret bool)
+    (body
+      (if (and (gt (len flag) 0) (gt (len (get cfg cli_args)) 0)
+               (call cli::has_flag (get cfg cli_args) flag ""))
+        (then (ret true)))
+      (let ev (call lookup_env_layered cfg env_key))
+      (if (gt (len ev) 0)
+        (then
+          (let okb (alloc 1))
+          (let bv (call parse_bool_str ev okb))
+          (if (eq (load okb 0) 0)
+            (then (do (call add_err cfg key "expected boolean value")) (ret default_val)))
+          (ret bv)))
+      (if (and (get cfg has_toml) (gt (len key) 0) (call tp::toml_has_key (get cfg toml_doc) key))
+        (then
+          (if (eq (call tp::toml_value_kind (get cfg toml_doc) key) tp::TOML_VAL_BOOL)
+            (then (ret (call tp::toml_get_bool (get cfg toml_doc) key default_val))))
+          (do (call add_err cfg key "expected boolean value in toml"))
+          (ret default_val)))
+      (ret default_val)))
+
+  (fn read_secret_file_trimmed
+    (params (ref path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (or (eq (len path) 0) (not (call fsf::exists path))) (then (ret "")))
+      (ret (call ts::trim (call fsf::read_bytes path)))))
+
+  (fn config_get_secret
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref cred_name bytes) (val required bool))
+    (eff alloc fs io)
+    (ret sec::Secret)
+    (body
+      ; Guardrail: warn/fail if secret is stored plaintext in config.toml unless explicitly opted in.
+      (let in_toml (and (get cfg has_toml) (gt (len key) 0) (call tp::toml_has_key (get cfg toml_doc) key)))
+      (if (and in_toml (not (get cfg allow_toml_secrets)))
+        (then (do (call add_err cfg key "secret must not be stored in plaintext config.toml (use ENV, *_FILE, or CREDENTIALS_DIRECTORY)"))))
+      ; 1. $<ENV>_FILE
+      (if (gt (len env_key) 0)
+        (then
+          (let fk_sb (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes fk_sb env_key))
+          (do (call sb::str_buf_push_bytes fk_sb "_FILE"))
+          (let fp (call lookup_env_layered cfg (call sb::str_buf_finish fk_sb)))
+          (if (gt (len fp) 0)
+            (then
+              (let fv (call read_secret_file_trimmed fp))
+              (if (gt (len fv) 0) (then (ret (call sec::secret_new fv))))))))
+      ; 2. $CREDENTIALS_DIRECTORY/<cred_name> (systemd LoadCredential / Docker / K8s secret mount)
+      (if (gt (len cred_name) 0)
+        (then
+          (let cdir (call con::env_get "CREDENTIALS_DIRECTORY"))
+          (if (gt (len cdir) 0)
+            (then
+              (let cp_sb (call sb::str_buf_new 96))
+              (do (call sb::str_buf_push_bytes cp_sb cdir))
+              (do (call sb::str_buf_push_u8 cp_sb 47))
+              (do (call sb::str_buf_push_bytes cp_sb cred_name))
+              (let cv (call read_secret_file_trimmed (call sb::str_buf_finish cp_sb)))
+              (if (gt (len cv) 0) (then (ret (call sec::secret_new cv))))))))
+      ; 3. Process ENV > .env
+      (let ev (call lookup_env_layered cfg env_key))
+      (if (gt (len ev) 0) (then (ret (call sec::secret_new ev))))
+      ; 4. Opt-in dev-only config.toml fallback
+      (if (and in_toml (get cfg allow_toml_secrets))
+        (then
+          (let tv (call tp::toml_get_str (get cfg toml_doc) key ""))
+          (if (gt (len tv) 0) (then (ret (call sec::secret_new tv))))))
+      (if required
+        (then (do (call add_err cfg key "required secret is missing"))))
+      (ret (call sec::secret_empty))))
+
+  (fn config_is_ok
+    (params (ref cfg ConfigSource))
+    (eff)
+    (ret bool)
+    (body (ret (eq (get cfg err_count) 0))))
+
+  (fn config_error_count
+    (params (ref cfg ConfigSource))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let c (get cfg err_count))
+      (ret (select (ge c 0) c 0))))
+
+  (fn config_error_report
+    (params (ref cfg ConfigSource))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let eb (get cfg errors))
+      (if (and (ge (get eb count) 0) (le (get eb count) (len (get eb data))))
+        (then (ret (call sb::str_buf_as_bytes eb))))
+      (ret "")))
+)

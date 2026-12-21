@@ -1,0 +1,43 @@
+; Native unit tests for ext/config/secret and ext/config/dotenv.
+(module ext/config/tests/config_suite
+  (use std/core/slice as sl)
+  (use ext/config/secret as sec)
+  (use ext/config/dotenv as env)
+
+  (fn test_secret_hygiene
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let s (call sec::secret_new "tok_live_987654"))
+      (if (call sec::secret_is_empty s) (then (ret false)))
+      (if (ne (call sec::secret_len s) 15) (then (ret false)))
+      (if (not (call sl::bytes_eq (call sec::secret_redacted s) "[REDACTED]")) (then (ret false)))
+      (if (not (call sec::secret_eq_bytes s "tok_live_987654")) (then (ret false)))
+      (if (call sec::secret_eq_bytes s "tok_live_987655") (then (ret false)))
+      (let s2 (call sec::secret_new "tok_live_987654"))
+      (if (not (call sec::secret_eq s s2)) (then (ret false)))
+      (if (not (call sec::secret_check_bearer "authorization: Bearer tok_live_987654\n" s)) (then (ret false)))
+      (if (call sec::secret_check_bearer "authorization: Bearer wrong\n" s) (then (ret false)))
+      (if (not (call sl::bytes_eq (call sec::secret_expose s) "tok_live_987654")) (then (ret false)))
+      (do (call sec::secret_zeroize s))
+      (if (not (call sec::secret_is_empty s)) (then (ret false)))
+      (if (ne (call sec::secret_len s) 0) (then (ret false)))
+      (if (call sec::secret_eq_bytes s "tok_live_987654") (then (ret false)))
+      (if (ne (len (call sec::secret_expose s)) 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_dotenv_parsing
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "# dev env\nAPP_PORT=9090\nexport API_KEY=\"sk_1\\n2\" \nSINGLE='a # b'\nAPP_PORT=8081 # override\n")
+      (let m (call env::dotenv_parse src))
+      (if (ne (call env::dotenv_count m) 3) (then (ret false)))
+      (if (not (call sl::bytes_eq (call env::dotenv_get m "APP_PORT" "") "8081")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call env::dotenv_get m "API_KEY" "") "sk_1\n2")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call env::dotenv_get m "SINGLE" "") "a # b")) (then (ret false)))
+      (if (call env::dotenv_has m "NOPE") (then (ret false)))
+      (ret true)))
+)

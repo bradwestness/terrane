@@ -19,6 +19,9 @@ Wasm ceiling.
 - `ext/sqlite`
 - `ext/bench`
 - `ext/otel`
+- `ext/config`
+- `ext/log`
+- `ext/host`
 
 ## Limits
 - Wasm size: <= 320 KB

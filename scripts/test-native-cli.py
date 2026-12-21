@@ -5900,6 +5900,195 @@ class NativeCliSuite:
                                 assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8
                         pos += 1
 
+    def test_app_framework_phase1_config_log_host(self) -> None:
+        """Suite #40: std/toml, ext/config (Secret + layered loader), ext/log, and ext/host."""
+        for spec in (
+            "plates/std/toml/parser.trn.v.md",
+            "plates/std/toml/tests/toml_suite.trn.v.md",
+            "plates/ext/config/secret.trn.v.md",
+            "plates/ext/config/dotenv.trn.v.md",
+            "plates/ext/config/loader.trn.v.md",
+            "plates/ext/config/tests/config_suite.trn.v.md",
+            "plates/ext/log/record.trn.v.md",
+            "plates/ext/log/logger.trn.v.md",
+            "plates/ext/log/tests/log_suite.trn.v.md",
+            "plates/ext/host/lifecycle.trn.v.md",
+            "plates/ext/host/scope.trn.v.md",
+            "plates/ext/host/tests/host_suite.trn.v.md",
+        ):
+            r = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
+            assert b"verify ok:" in r.stdout, f"verify failed for {spec}:\n{r.stdout}\n{r.stderr}"
+
+        with tempfile.TemporaryDirectory(prefix="terrane-phase1-") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+            plate = root / "plates" / "demo_app"
+            (plate / ".trn").mkdir(parents=True)
+            (plate / "_plate.trn.v.md").write_text(
+                "# demo_app\n\nPhase 1 framework end-to-end integration test.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n",
+                encoding="utf-8",
+            )
+            (plate / "main.trn.v.md").write_text(
+                "# demo_app/main\n\nRuns layered config, secret hygiene, structured logging, and host lifecycle.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                "- `ext` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns assertions and returns `0`.\n",
+                encoding="utf-8",
+            )
+            (plate / ".trn" / "main.trn").write_text(
+                """(module demo_app/main
+  (use std/core/slice as sl)
+  (use std/text/str as ts)
+  (use std/http/server as hs)
+  (use std/io/console as con)
+  (use ext/http/middleware as mw)
+  (use ext/config/secret as sec)
+  (use ext/config/loader as cfg)
+  (use ext/log/record as lrec)
+  (use ext/log/logger as llog)
+  (use ext/host/lifecycle as life)
+  (use ext/host/scope as hsc)
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let c (call cfg::config_new args "APP_"))
+      (let tpath (call con::env_get "DEMO_TOML"))
+      (let epath (call con::env_get "DEMO_DOTENV"))
+      (if (not (call cfg::config_load_toml_file c tpath true)) (then (ret 10)))
+      (if (not (call cfg::config_load_dotenv_file c epath)) (then (ret 11)))
+      ; Precedence checks: CLI --host > ENV > .env > toml > default
+      (let host (call cfg::config_get_str c "server.host" "HOST" "--host" "0.0.0.0"))
+      (if (not (call sl::bytes_eq host "127.0.0.1")) (then (ret 12)))
+      ; ENV overrides .env and toml for port
+      (let port (call cfg::config_get_int c "server.port" "PORT" "--port" 8080 1 65535))
+      (if (ne port 9123) (then (ret 13)))
+      ; .env overrides toml for mode
+      (let mode (call cfg::config_get_str c "app.mode" "MODE" "--mode" "dev"))
+      (if (not (call sl::bytes_eq mode "staging")) (then (ret 14)))
+      ; toml provides tls=true
+      (let tls (call cfg::config_get_bool c "server.tls" "TLS" "--tls" false))
+      (if (not tls) (then (ret 15)))
+      ; Secret from *_FILE
+      (let api_key (call cfg::config_get_secret c "auth.api_key" "API_KEY" "" true))
+      (if (not (call sec::secret_eq_bytes api_key "file_secret_xyz")) (then (ret 16)))
+      (if (not (call sl::bytes_eq (call sec::secret_redacted api_key) "[REDACTED]")) (then (ret 17)))
+      ; Secret from $CREDENTIALS_DIRECTORY/db_pass
+      (let db_pass (call cfg::config_get_secret c "db.pass" "DB_PASS" "db_pass" true))
+      (if (not (call sec::secret_eq_bytes db_pass "systemd_cred_99")) (then (ret 18)))
+      (if (not (call cfg::config_is_ok c)) (then (ret 19)))
+
+      ; Fail-fast validation: plaintext secret in toml + out-of-range int
+      (let bad (call cfg::config_new "" ""))
+      (do (call cfg::config_load_toml_str bad "port = 99999\\nsecret_tok = \\"leaked\\"\\n"))
+      (let _bp (call cfg::config_get_int bad "port" "" "" 8080 1 65535))
+      (let _bs (call cfg::config_get_secret bad "secret_tok" "NO_ENV" "" true))
+      (if (call cfg::config_is_ok bad) (then (ret 20)))
+      (if (lt (call cfg::config_error_count bad) 2) (then (ret 21)))
+      (let rep (call cfg::config_error_report bad))
+      (if (not (call ts::contains rep "plaintext config.toml")) (then (ret 22)))
+
+      ; Host lifecycle + memory logger + RequestScope
+      (let rt (call hsc::host_runtime_new "demo-svc" 2000 (call mw::server_mw_new mw::MW_DEFAULT_SERVER)))
+      (let mlog (call llog::logger_new lrec::LVL_INFO llog::SINK_MEMORY "demo-svc" "demo"))
+      (do (call hsc::host_runtime_with_logger rt mlog))
+      (let st (get rt state))
+      (if (ne (call hs::response_status (call life::readyz_response st)) 503) (then (ret 23)))
+      (if (not (call life::host_begin_start st)) (then (ret 24)))
+      (do (call life::host_service_started st))
+      (if (not (call life::host_mark_started st)) (then (ret 25)))
+      (if (ne (call hs::response_status (call life::readyz_response st)) 200) (then (ret 26)))
+
+      ; RequestScope with inbound traceparent, Bearer secret auth, pure-alloc LogBuf, Server-Timing
+      (let hdrs "authorization: Bearer file_secret_xyz\\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\\n")
+      (let sc (call hsc::scope_begin rt "GET" "/items" hdrs 5000))
+      (if (not (call hsc::scope_authenticate_bearer sc api_key "alice")) (then (ret 27)))
+      (do (call hsc::scope_log_debug sc "handler" "filtered_debug"))
+      (do (call hsc::scope_log_info sc "handler" "loaded_items"))
+      (do (call hsc::scope_add_timing sc "db;dur=0.75"))
+      (let resp (call hsc::scope_end rt sc (call hs::ok_json "{\\"ok\\":true}")))
+      (if (ne (call hs::response_status resp) 200) (then (ret 28)))
+      (if (not (call sl::bytes_eq (call hs::response_header resp "X-Request-Id") "req-1")) (then (ret 29)))
+      (let st_hdr (call hs::response_header resp "Server-Timing"))
+      (if (not (call ts::contains st_hdr "db;dur=0.75")) (then (ret 30)))
+      (let tp_hdr (call hs::response_header resp "traceparent"))
+      (if (not (call ts::contains tp_hdr "4bf92f3577b34da6a3ce929d0e0e4736")) (then (ret 31)))
+
+      ; Verify captured memory logs (debug filtered, info + access log emitted with trace & principal)
+      (let lg (get rt log))
+      (let mem (call llog::logger_memory_output lg))
+      (if (call ts::contains mem "filtered_debug") (then (ret 32)))
+      (if (not (call ts::contains mem "loaded_items")) (then (ret 33)))
+      (if (not (call ts::contains mem "\\"principal\\":\\"alice\\"")) (then (ret 34)))
+      (if (not (call ts::contains mem "4bf92f3577b34da6a3ce929d0e0e4736")) (then (ret 35)))
+      (if (ne (call llog::logger_dropped_count lg) 1) (then (ret 36)))
+      (if (ne (call llog::logger_emitted_count lg) 2) (then (ret 37)))
+
+      ; Prometheus metrics & shutdown + secret zeroize
+      (let met (call hsc::host_metrics_response rt))
+      (if (not (call ts::contains (call hs::response_body met) "http_requests_total 1")) (then (ret 38)))
+      (do (call sec::secret_zeroize api_key))
+      (do (call sec::secret_zeroize db_pass))
+      (if (not (call sec::secret_is_empty api_key)) (then (ret 39)))
+      (if (not (call hsc::host_shutdown_flush rt)) (then (ret 40)))
+      (if (ne (call hs::response_status (call life::healthz_response st)) 503) (then (ret 41)))
+      (do (call con::println "PHASE1_E2E_OK"))
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+
+            toml_path = root / "config.toml"
+            toml_path.write_text(
+                '[server]\nhost = "10.0.0.1"\nport = 7000\ntls = true\n[app]\nmode = "prod"\n',
+                encoding="utf-8",
+            )
+            dotenv_path = root / ".env"
+            dotenv_path.write_text(
+                'APP_PORT=7777\nAPP_MODE="staging"\n',
+                encoding="utf-8",
+            )
+            sec_file = root / "api.secret"
+            sec_file.write_text("  file_secret_xyz\n", encoding="utf-8")
+            cred_dir = root / "creds"
+            cred_dir.mkdir()
+            (cred_dir / "db_pass").write_text("systemd_cred_99\n", encoding="utf-8")
+
+            out_bin = root / ("demo_app.exe" if os.name == "nt" else "demo_app")
+            run_cmd(
+                [self.terrane, "build", "plates/demo_app", "--native", "--no-cache", "-o", str(out_bin)],
+                cwd=root,
+            )
+            env = os.environ.copy()
+            env["DEMO_TOML"] = str(toml_path)
+            env["DEMO_DOTENV"] = str(dotenv_path)
+            env["APP_PORT"] = "9123"
+            env["APP_API_KEY_FILE"] = str(sec_file)
+            env["CREDENTIALS_DIRECTORY"] = str(cred_dir)
+            r = run_cmd([str(out_bin), "--host", "127.0.0.1"], cwd=root, env=env)
+            assert b"PHASE1_E2E_OK" in r.stdout, f"unexpected output:\n{r.stdout}\n{r.stderr}"
+
+            # Cross-target emit smoke check across all 4 targets
+            for tgt, magic in (
+                ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                ("x86_64-pc-windows-msvc", b"MZ"),
+            ):
+                tbin = root / f"demo_{tgt}"
+                run_cmd(
+                    [self.terrane, "build", "plates/demo_app", "--native", "--no-cache", "--target", tgt, "-o", str(tbin)],
+                    cwd=root,
+                )
+                assert tbin.read_bytes()[: len(magic)] == magic, f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -5941,6 +6130,7 @@ class NativeCliSuite:
             self.test_std_proc_piped_subprocesses_and_z3_pipes,
             self.test_clock_now_ns_and_ext_otel_stack,
             self.test_native_codegen_optimizer_and_4target_parity,
+            self.test_app_framework_phase1_config_log_host,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

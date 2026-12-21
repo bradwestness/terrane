@@ -1,0 +1,188 @@
+; Pure-alloc structured log formatters (JSONL + ANSI pretty TTY) and scoped LogBuf.
+(module ext/log/record
+  (use std/core/slice as sl)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as ts)
+  (use ext/otel/context as octx)
+
+  (const LVL_DEBUG i64 5)
+  (const LVL_INFO i64 9)
+  (const LVL_WARN i64 13)
+  (const LVL_ERROR i64 17)
+  (const LVL_OFF i64 99)
+  (const MAX_BUF_ENTRIES i64 512)
+
+  (struct LogBuf
+    (field count i64)
+    (field data sb::StrBuf))
+
+  (fn parse_log_level
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let lo (call ts::to_lower (call ts::trim raw)))
+      (if (call sl::bytes_eq lo "debug") (then (ret LVL_DEBUG)))
+      (if (call sl::bytes_eq lo "info") (then (ret LVL_INFO)))
+      (if (or (call sl::bytes_eq lo "warn") (call sl::bytes_eq lo "warning")) (then (ret LVL_WARN)))
+      (if (call sl::bytes_eq lo "error") (then (ret LVL_ERROR)))
+      (if (call sl::bytes_eq lo "off") (then (ret LVL_OFF)))
+      (ret LVL_INFO)))
+
+  (fn log_level_name
+    (params (val level i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (le level LVL_DEBUG) (then (ret "DEBUG")))
+      (if (le level LVL_INFO) (then (ret "INFO")))
+      (if (le level LVL_WARN) (then (ret "WARN")))
+      (if (le level LVL_ERROR) (then (ret "ERROR")))
+      (ret "OFF")))
+
+  (fn format_log_json_line
+    (params (val ts_ns i64) (val level i64) (ref target bytes) (ref msg bytes) (ref fields_json bytes) (ref trace octx::TraceCtx) (ref req_id bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes b "{\"timestamp_ns\":"))
+      (do (call sb::str_buf_push_i64 b ts_ns))
+      (do (call sb::str_buf_push_bytes b ",\"level\":"))
+      (do (call sb::str_buf_push_json_str b (call log_level_name level)))
+      (if (gt (len target) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b ",\"target\":"))
+          (do (call sb::str_buf_push_json_str b target))))
+      (do (call sb::str_buf_push_bytes b ",\"msg\":"))
+      (do (call sb::str_buf_push_json_str b msg))
+      (if (gt (len req_id) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b ",\"req_id\":"))
+          (do (call sb::str_buf_push_json_str b req_id))))
+      (if (get trace valid)
+        (then
+          (do (call sb::str_buf_push_bytes b ",\"trace_id\":\""))
+          (do (call sb::str_buf_push_bytes b (call octx::format_trace_id trace)))
+          (do (call sb::str_buf_push_bytes b "\",\"span_id\":\""))
+          (do (call sb::str_buf_push_bytes b (call octx::format_span_id trace)))
+          (do (call sb::str_buf_push_u8 b 34))))
+      (if (and (gt (len fields_json) 1) (eq (load_u8 fields_json 0) 123))
+        (then
+          (do (call sb::str_buf_push_bytes b ",\"fields\":"))
+          (do (call sb::str_buf_push_bytes b fields_json))))
+      (do (call sb::str_buf_push_bytes b "}\n"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret "{}\n")))
+      (ret out)))
+
+  (fn format_log_pretty_line
+    (params (val ts_ns i64) (val level i64) (ref target bytes) (ref msg bytes) (ref fields_json bytes) (ref trace octx::TraceCtx) (ref req_id bytes) (val use_color bool))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 160))
+      (if use_color
+        (then
+          (let code (select (le level LVL_DEBUG) "\x1b[2m"
+                      (select (le level LVL_INFO) "\x1b[36m"
+                        (select (le level LVL_WARN) "\x1b[33m" "\x1b[31m"))))
+          (do (call sb::str_buf_push_bytes b code))
+          (do (call sb::str_buf_push_bytes b (call log_level_name level)))
+          (do (call sb::str_buf_push_bytes b "\x1b[0m")))
+        (else
+          (do (call sb::str_buf_push_u8 b 91))
+          (do (call sb::str_buf_push_bytes b (call log_level_name level)))
+          (do (call sb::str_buf_push_u8 b 93))))
+      (if (gt (len target) 0)
+        (then
+          (do (call sb::str_buf_push_u8 b 32))
+          (do (call sb::str_buf_push_bytes b target))
+          (do (call sb::str_buf_push_bytes b ": ")))
+        (else
+          (do (call sb::str_buf_push_u8 b 32))))
+      (do (call sb::str_buf_push_bytes b msg))
+      (if (gt (len req_id) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " req_id="))
+          (do (call sb::str_buf_push_bytes b req_id))))
+      (if (get trace valid)
+        (then
+          (let tid (call octx::format_trace_id trace))
+          (let tlen (select (gt (len tid) 8) 8 (len tid)))
+          (do (call sb::str_buf_push_bytes b " trace="))
+          (do (call sb::str_buf_push_slice b tid 0 tlen))))
+      (if (gt (len fields_json) 0)
+        (then
+          (do (call sb::str_buf_push_u8 b 32))
+          (do (call sb::str_buf_push_bytes b fields_json))))
+      (do (call sb::str_buf_push_u8 b 10))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret " \n")))
+      (ret out)))
+
+  (fn log_buf_new
+    (params)
+    (eff alloc)
+    (ret LogBuf)
+    (body (ret (new LogBuf 0 (call sb::str_buf_new 256)))))
+
+  (fn log_buf_push
+    (params (mut b LogBuf) (val level i64) (ref target bytes) (ref msg bytes) (ref fields_json bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (ge cnt MAX_BUF_ENTRIES)) (then (ret unit)))
+      (let d (get b data))
+      (if (or (lt (get d count) 0) (gt (get d count) (len (get d data)))) (then (ret unit)))
+      (let lv (select (lt level 0) 0 (select (gt level 255) 255 level)))
+      (do (call sb::str_buf_push_u8 d lv))
+      (do (call sb::str_buf_push_u32_bytes d target))
+      (do (call sb::str_buf_push_u32_bytes d msg))
+      (do (call sb::str_buf_push_u32_bytes d fields_json))
+      (set_field b count (add cnt 1))))
+
+  (fn log_buf_debug
+    (params (mut b LogBuf) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call log_buf_push b LVL_DEBUG target msg ""))))
+
+  (fn log_buf_info
+    (params (mut b LogBuf) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call log_buf_push b LVL_INFO target msg ""))))
+
+  (fn log_buf_warn
+    (params (mut b LogBuf) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call log_buf_push b LVL_WARN target msg ""))))
+
+  (fn log_buf_error
+    (params (mut b LogBuf) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call log_buf_push b LVL_ERROR target msg ""))))
+
+  (fn log_buf_count
+    (params (ref b LogBuf))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let c (get b count))
+      (ret (select (ge c 0) c 0))))
+
+  (fn log_buf_clear
+    (params (mut b LogBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (set_field b count 0)
+      (set_field b data (call sb::str_buf_new 256))))
+)
