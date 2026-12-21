@@ -170,6 +170,90 @@
         (set g (add g 1)))
       (ret -1)))
 
+  ; Recursively merges struct fields (`key >= 0`) and variant payloads (`key <= -100`) from `tv` and `ev` onto `phi`.
+  (fn merge_struct_fields_rec
+    (params (mut st buf) (mut pool bytes) (val c_h i64) (val tv i64) (val ev i64) (val phi i64) (val depth i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (or (gt depth 8) (lt tv 0) (lt ev 0) (lt phi 0) (eq tv ev)) (then (ret 0)))
+      (let_mut fn0 (load st 12))
+      (if (lt fn0 0) (then (set fn0 0)))
+      (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi fn0)))
+        (decreases (sub fn0 fi))
+        (lt fi fn0)
+        (let fb (add ST_FLD_BASE (mul fi 3)))
+        (let ftgt (load st fb))
+        (let fk (load st (add fb 1)))
+        (if (and (or (eq ftgt tv) (eq ftgt ev)) (or (ge fk 0) (le fk -100)))
+          (then
+            (if (lt (call fld_get st phi fk) 0)
+              (then
+                (let t_fv (call fld_get st tv fk))
+                (let e_fv (call fld_get st ev fk))
+                (if (and (ge t_fv 0) (ge e_fv 0))
+                  (then
+                    (if (eq t_fv e_fv)
+                      (then (let _pfs0 (call fld_set st phi fk t_fv)))
+                      (else
+                        (let fsort (call sym_sort st pool t_fv))
+                        (let pfv (call pool_fresh st pool "phi_fld" fsort))
+                        (let fite (call pool_sexpr3 st pool "ite" c_h t_fv e_fv))
+                        (let feq (call pool_sexpr2 st pool "=" pfv fite))
+                        (let _pfa (call asm_push st feq))
+                        (let _pfs (call fld_set st phi fk pfv))
+                        (let t_fbl (call blen_get st t_fv))
+                        (let e_fbl (call blen_get st e_fv))
+                        (if (or (ge t_fbl 0) (ge e_fbl 0))
+                          (then
+                            (let tbl (select (ge t_fbl 0) t_fbl (call blen_get_or_init st pool t_fv)))
+                            (let ebl (select (ge e_fbl 0) e_fbl (call blen_get_or_init st pool e_fv)))
+                            (if (eq tbl ebl)
+                              (then (let _pfbl0 (call blen_set st pfv tbl)))
+                              (else
+                                (let pfbl (call pool_fresh st pool "phi_len" 0))
+                                (let fblite (call pool_sexpr3 st pool "ite" c_h tbl ebl))
+                                (let fbleq (call pool_sexpr2 st pool "=" pfbl fblite))
+                                (let _pfbla (call asm_push st fbleq))
+                                (let _pfbls (call blen_set st pfv pfbl)))))
+                          (else
+                            (if (lt depth 8)
+                              (then (let _mr (call merge_struct_fields_rec st pool c_h t_fv e_fv pfv (add depth 1))))))))))
+                  (else
+                    (let single_fv (select (ge t_fv 0) t_fv e_fv))
+                    (if (ge single_fv 0)
+                      (then
+                        (if (ge fk 0)
+                          (then
+                            (let fsort (call sym_sort st pool single_fv))
+                            (let fresh_other (call pool_fresh st pool "fld" fsort))
+                            (let pfv (call pool_fresh st pool "phi_fld" fsort))
+                            (let lhs_v (select (ge t_fv 0) t_fv fresh_other))
+                            (let rhs_v (select (ge e_fv 0) e_fv fresh_other))
+                            (let fite (call pool_sexpr3 st pool "ite" c_h lhs_v rhs_v))
+                            (let feq (call pool_sexpr2 st pool "=" pfv fite))
+                            (let _pfa2 (call asm_push st feq))
+                            (let _pfs2 (call fld_set st phi fk pfv))
+                            (let s_fbl (call blen_get st single_fv))
+                            (if (ge s_fbl 0)
+                              (then
+                                (let o_fbl (call blen_get_or_init st pool fresh_other))
+                                (let lhs_bl (select (ge t_fv 0) s_fbl o_fbl))
+                                (let rhs_bl (select (ge t_fv 0) o_fbl s_fbl))
+                                (let pfbl2 (call pool_fresh st pool "phi_len" 0))
+                                (let fblite2 (call pool_sexpr3 st pool "ite" c_h lhs_bl rhs_bl))
+                                (let fbleq2 (call pool_sexpr2 st pool "=" pfbl2 fblite2))
+                                (let _pfbla2 (call asm_push st fbleq2))
+                                (let _pfbls2 (call blen_set st pfv pfbl2)))))
+                          (else
+                            (let _pfs3 (call fld_set st phi fk single_fv))))))))))))
+        (set fi (add fi 1)))
+      (ret 0)))
+
   ; Walks a linked list of statements; returns 1 if control unconditionally exited (ret/break/continue).
   (fn walk_block
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val first_stmt i64))
@@ -439,82 +523,12 @@
                 (let teq (call pool_sexpr2 st pool "=" ptag tite))
                 (let _pta (call asm_push st teq))
                 (let _ptf (call fld_set st phi -1 ptag))))
-            ; Merge struct fields (`key >= 0`) and variant payloads (`key <= -100`) from `tv` and `ev`
-            (let_mut fn0 (load st 12))
-            (if (lt fn0 0) (then (set fn0 0)))
-            (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
-            (let_mut fi 0)
-            (while
-              (inv (and (ge fi 0) (le fi fn0)))
-              (decreases (sub fn0 fi))
-              (lt fi fn0)
-              (let fb (add ST_FLD_BASE (mul fi 3)))
-              (let ftgt (load st fb))
-              (let fk (load st (add fb 1)))
-              (if (and (or (eq ftgt tv) (eq ftgt ev)) (or (ge fk 0) (le fk -100)))
-                (then
-                  (if (lt (call fld_get st phi fk) 0)
-                    (then
-                      (let t_fv (call fld_get st tv fk))
-                      (let e_fv (call fld_get st ev fk))
-                      (if (and (ge t_fv 0) (ge e_fv 0))
-                        (then
-                          (if (eq t_fv e_fv)
-                            (then (let _pfs0 (call fld_set st phi fk t_fv)))
-                            (else
-                              (let fsort (call sym_sort st pool t_fv))
-                              (let pfv (call pool_fresh st pool "phi_fld" fsort))
-                              (let fite (call pool_sexpr3 st pool "ite" c_h t_fv e_fv))
-                              (let feq (call pool_sexpr2 st pool "=" pfv fite))
-                              (let _pfa (call asm_push st feq))
-                              (let _pfs (call fld_set st phi fk pfv))
-                              (let t_fbl (call blen_get st t_fv))
-                              (let e_fbl (call blen_get st e_fv))
-                              (if (or (ge t_fbl 0) (ge e_fbl 0))
-                                (then
-                                  (let tbl (select (ge t_fbl 0) t_fbl (call blen_get_or_init st pool t_fv)))
-                                  (let ebl (select (ge e_fbl 0) e_fbl (call blen_get_or_init st pool e_fv)))
-                                  (if (eq tbl ebl)
-                                    (then (let _pfbl0 (call blen_set st pfv tbl)))
-                                    (else
-                                      (let pfbl (call pool_fresh st pool "phi_len" 0))
-                                      (let fblite (call pool_sexpr3 st pool "ite" c_h tbl ebl))
-                                      (let fbleq (call pool_sexpr2 st pool "=" pfbl fblite))
-                                      (let _pfbla (call asm_push st fbleq))
-                                      (let _pfbls (call blen_set st pfv pfbl)))))))))
-                        (else
-                          (let single_fv (select (ge t_fv 0) t_fv e_fv))
-                          (if (ge single_fv 0)
-                            (then
-                              (if (ge fk 0)
-                                (then
-                                  (let fsort (call sym_sort st pool single_fv))
-                                  (let fresh_other (call pool_fresh st pool "fld" fsort))
-                                  (let pfv (call pool_fresh st pool "phi_fld" fsort))
-                                  (let lhs_v (select (ge t_fv 0) t_fv fresh_other))
-                                  (let rhs_v (select (ge e_fv 0) e_fv fresh_other))
-                                  (let fite (call pool_sexpr3 st pool "ite" c_h lhs_v rhs_v))
-                                  (let feq (call pool_sexpr2 st pool "=" pfv fite))
-                                  (let _pfa2 (call asm_push st feq))
-                                  (let _pfs2 (call fld_set st phi fk pfv))
-                                  (let s_fbl (call blen_get st single_fv))
-                                  (if (ge s_fbl 0)
-                                    (then
-                                      (let o_fbl (call blen_get_or_init st pool fresh_other))
-                                      (let lhs_bl (select (ge t_fv 0) s_fbl o_fbl))
-                                      (let rhs_bl (select (ge t_fv 0) o_fbl s_fbl))
-                                      (let pfbl2 (call pool_fresh st pool "phi_len" 0))
-                                      (let fblite2 (call pool_sexpr3 st pool "ite" c_h lhs_bl rhs_bl))
-                                      (let fbleq2 (call pool_sexpr2 st pool "=" pfbl2 fblite2))
-                                      (let _pfbla2 (call asm_push st fbleq2))
-                                      (let _pfbls2 (call blen_set st pfv pfbl2)))))
-                                (else
-                                  (let _pfs3 (call fld_set st phi fk single_fv))))))))))))
-              (set fi (add fi 1))))
+            ; Merge struct fields (`key >= 0`) and variant payloads (`key <= -100`) recursively from `tv` and `ev`
+            (let _msf (call merge_struct_fields_rec st pool c_h tv ev phi 0)))
           (else
             (store st (add 2354 (mul i 3)) tv)))
         (set i (add i 1)))
-      ; Merge modified pre-existing struct fields (and any buffer lengths) across then/else branches
+      ; Merge modified pre-existing struct fields (and any buffer lengths / nested sub-fields) across then/else branches
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
@@ -543,7 +557,9 @@
                     (let fblite (call pool_sexpr3 st pool "ite" c_h tbl ebl))
                     (let fbleq (call pool_sexpr2 st pool "=" pfbl fblite))
                     (let _pfbla (call asm_push st fbleq))
-                    (let _pfbls (call blen_set st pfv pfbl)))))))
+                    (let _pfbls (call blen_set st pfv pfbl)))))
+              (else
+                (let _msf2 (call merge_struct_fields_rec st pool c_h tfv efv pfv 0)))))
           (else
             (store st (add ST_FLD_VAL_BASE (mul i 3)) tfv)))
         (set i (add i 1)))

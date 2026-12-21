@@ -63,13 +63,13 @@ Validates all spec-declared export signatures against `mod_ast` (duplicate expor
 
 ### `overlay_spec_contracts_with_invs(mod_src: bytes, mod_ast: buf, exports_tlv: bytes, invs_tlv: bytes) -> bytes`
 
-Performs full spec-authoritative contract overlay for exported functions, injects matching struct `## Invariants` from `invs_tlv` onto non-exported internal functions (preserving their existing `(req ...)` / `(ens ...)` clauses), and automatically injects `(inv ...)` loop invariants onto `(while ...)` and `(loop ...)` blocks for live struct variables whose types declare `## Invariants` and that are mutated inside the loop via `mut` calls or struct-returning `(set ...)` reassignments.
+Performs full spec-authoritative contract overlay for exported functions, injects matching struct `## Invariants` from `invs_tlv` (including transitively nested struct-typed fields inside wrapper structs up to depth 8) onto non-exported internal functions (preserving their existing `(req ...)` / `(ens ...)` clauses), and automatically injects `(inv ...)` loop invariants onto `(while ...)` and `(loop ...)` blocks for live struct variables whose types (or nested struct-typed fields) declare `## Invariants` and that are mutated inside the loop via `mut` calls or struct-returning `(set ...)` reassignments.
 
 - Returns `len(result) >= 1`
 
 ### `expand_spec_invariants(mod_src: bytes, mod_ast: buf, invs_tlv: bytes, exports_tlv: bytes) -> bytes`
 
-Validates every module-level `## Invariants` struct target against `mod_ast` and expands matching struct invariants (capture-avoiding over `(forall ...)`, `(get ...)`, `(is ...)`, and `(call ...)`) into preconditions on matching parameters and postconditions on matching `mut` parameters and return values, returning `[0, expanded_exports_tlv...]` or `[1, u32 err_count, (u32-str msg)...]`.
+Validates every module-level `## Invariants` struct target against `mod_ast` and expands matching struct invariants (capture-avoiding over `(forall ...)`, `(get ...)`, `(is ...)`, and `(call ...)`, and recursively expanding invariants for struct-typed fields nested inside wrapper structs via `(get <target> <field>)` up to depth 8) into preconditions on matching parameters and postconditions on matching `mut` parameters and return values, returning `[0, expanded_exports_tlv...]` or `[1, u32 err_count, (u32-str msg)...]`.
 
 - Returns `len(result) >= 1`
 

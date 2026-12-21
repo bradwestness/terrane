@@ -126,4 +126,82 @@
       (if (ne (load_u8 bs 0) 65) (then (ret false)))
       (if (ne (load_u8 bs 3) 68) (then (ret false)))
       (ret true)))
+
+  ; Wrapper structs with ZERO manual `## Invariants` (relying on nested propagation from `StrBuf`).
+  (struct BufWrapper
+    (field buf std/alloc/str_buf::StrBuf)
+    (field tag i64))
+
+  (struct OuterWrapper
+    (field wrap BufWrapper)
+    (field id i64))
+
+  (fn append_wrapped_bang
+    (params (mut w BufWrapper))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/alloc/str_buf::str_buf_push_u8 (get w buf) 33))
+      (ret unit)))
+
+  ; Private helper mutating a 2-level nested `(get (get o wrap) buf)` across `if` and `while` with zero invariant boilerplate.
+  (fn push_outer_repeated
+    (params (mut o OuterWrapper) (val byte i64) (val count i64) (val add_sep bool))
+    (eff alloc)
+    (req (and (ge count 0) (le count 8)))
+    (ret unit)
+    (body
+      (if add_sep
+        (then (do (call std/alloc/str_buf::str_buf_push_u8 (get (get o wrap) buf) 45))))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (decreases (sub count i))
+        (lt i count)
+        (do (call std/alloc/str_buf::str_buf_push_u8 (get (get o wrap) buf) byte))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn make_outer_wrapper
+    (params (val id i64))
+    (eff alloc)
+    (ret OuterWrapper)
+    (body
+      (let w (new BufWrapper (call std/alloc/str_buf::str_buf_new 8) 7))
+      (ret (new OuterWrapper w id))))
+
+  (fn test_nested_struct_invariants
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1-level wrapper across export + conditional + loop
+      (let w (new BufWrapper (call std/alloc/str_buf::str_buf_new 8) 1))
+      (do (call std/alloc/str_buf::str_buf_push_bytes (get w buf) "ok"))
+      (do (call append_wrapped_bang w))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 2)))
+        (decreases (sub 2 i))
+        (lt i 2)
+        (do (call std/alloc/str_buf::str_buf_push_u8 (get w buf) 63))
+        (set i (add i 1)))
+      (let w_out (call std/alloc/str_buf::str_buf_finish (get w buf)))
+      (if (ne (len w_out) 5) (then (ret false)))
+      (if (ne (load_u8 w_out 2) 33) (then (ret false)))
+      (if (ne (load_u8 w_out 4) 63) (then (ret false)))
+
+      ; 2-level nested wrapper across constructor, helper, `if`, and `while`
+      (let o (call make_outer_wrapper 42))
+      (do (call std/alloc/str_buf::str_buf_push_bytes (get (get o wrap) buf) "go"))
+      (do (call push_outer_repeated o 120 3 true))
+      (if (eq (get o id) 42)
+        (then (do (call push_outer_repeated o 33 1 false))))
+      (let o_out (call std/alloc/str_buf::str_buf_finish (get (get o wrap) buf)))
+      ; Expected: "go-xxx!" (7 bytes)
+      (if (ne (len o_out) 7) (then (ret false)))
+      (if (ne (load_u8 o_out 2) 45) (then (ret false)))
+      (if (ne (load_u8 o_out 3) 120) (then (ret false)))
+      (if (ne (load_u8 o_out 6) 33) (then (ret false)))
+      (ret true)))
 )
