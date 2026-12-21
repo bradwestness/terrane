@@ -6594,7 +6594,7 @@ class NativeCliSuite:
             # 2. Multi-plate `terrane build examples/greeter --target llvm --json`
             greeter_ll = ws / "greeter.ll"
             bld_r = run_cmd(
-                [self.terrane, "build", str(self.repo_root / "examples" / "greeter"), "--target", "llvm", "--json", "--no-cache", "-o", str(greeter_ll)],
+                [self.terrane, "build", "examples/greeter", "--target", "llvm", "--json", "--no-cache", "-o", str(greeter_ll)],
                 cwd=self.repo_root,
             )
             bjson = json.loads(bld_r.stdout.decode("utf-8").strip())
