@@ -1,0 +1,239 @@
+; Core HTTP/1.1 server helpers, ConnPool struct, and shared bounds helpers (`ext/http/server`).
+(module ext/http/server
+  (use std/core/parse as cp)
+  (use std/io/console as con)
+  (use std/time/clock as clk)
+  (use std/http/wire as hw)
+  (use std/http/serve as http)
+  (use ext/http/middleware as mw)
+
+  (const POOL_IN_CAP i64 8192)
+  (const POOL_OUT_CAP i64 32768)
+  (const POOL_COMPACT_IN_CAP i64 2048)
+  (const POOL_COMPACT_OUT_CAP i64 4096)
+  (const POOL_MAX_SLOTS i64 16384)
+  (const POOL_MAX_EVENTS i64 128)
+  (const POLL_IN i64 1)
+  (const POLL_OUT i64 4)
+  (const POLL_ERR i64 8)
+  (const POLL_HUP i64 16)
+  (const MUX_ADD i64 1)
+  (const MUX_DEL i64 2)
+  (const MUX_MOD i64 3)
+  (const WRITE_EAGAIN i64 -2)
+  (const URING_OP_ACCEPT_MULTI i64 1)
+  (const URING_OP_RECV i64 2)
+  (const URING_OP_SEND i64 3)
+  (const URING_OP_POLL_ADD i64 4)
+  (const URING_OP_CLOSE i64 5)
+  (const URING_OP_CANCEL i64 6)
+  (const URING_CQE_F_MORE i64 2)
+  (const URING_KIND_ACCEPT i64 1)
+  (const URING_KIND_SIG i64 2)
+  (const URING_KIND_RECV i64 3)
+  (const URING_KIND_SEND i64 4)
+  (const URING_KIND_CLOSE i64 5)
+  (const URING_KIND_CANCEL i64 6)
+  (const URING_TAG_ACCEPT i64 281474976710656)
+  (const URING_TAG_SIG i64 562949953421312)
+  (const URING_EAGAIN i64 -11)
+
+  (struct ServerListener
+    (field ok bool)
+    (field fd i64)
+    (field port i64))
+
+  (struct ConnPool
+    (field lfd i64)
+    (field sig_fd i64)
+    (field mux_fd i64)
+    (field cap i64)
+    (field in_cap i64)
+    (field out_cap i64)
+    (field fds buf)
+    (field in_len buf)
+    (field out_off buf)
+    (field out_len buf)
+    (field watched_out buf)
+    (field free_stack buf)
+    (field free_top i64)
+    (field active_count i64)
+    (field in_slab bytes)
+    (field out_slab bytes)
+    (field events_buf buf)
+    (field poll_fds buf)
+    (field poll_slots buf)
+    (field date_sec i64)
+    (field date_hdr bytes)
+    (field uring i64)
+    (field uring_slots buf)
+    (field uring_sqe buf)
+    (field uring_cqe buf)
+    (field uring_flags buf))
+
+  (fn bind_server
+    (params (ref host bytes) (val port i64))
+    (eff alloc net)
+    (ret ServerListener)
+    (body
+      (if (or (lt port 0) (gt port 65535))
+        (then (ret (new ServerListener false -1 -1))))
+      (let packed (call http::listen host port))
+      (if (lt packed 0)
+        (then (ret (new ServerListener false -1 -1))))
+      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
+
+  (fn bind_reuseport
+    (params (ref host bytes) (val port i64))
+    (eff alloc net)
+    (ret ServerListener)
+    (body
+      (if (or (lt port 0) (gt port 65535))
+        (then (ret (new ServerListener false -1 -1))))
+      (let packed (call http::listen_reuseport host port))
+      (if (lt packed 0)
+        (then (ret (new ServerListener false -1 -1))))
+      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
+
+  (fn close_server
+    (params (ref listener ServerListener))
+    (eff net)
+    (ret unit)
+    (body
+      (if (ge (get listener fd) 0)
+        (then (do (call http::close (get listener fd)))))
+      (ret unit)))
+
+  (fn send_with_middleware
+    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes) (val keep_alive bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let out (call mw::apply_server_middleware mw_cfg req_headers resp_env))
+      (ret (call http::write_envelope cfd out keep_alive))))
+
+  (fn read_single_request
+    (params (val cfd i64))
+    (eff alloc net)
+    (ret http::HttpRequest)
+    (body
+      (ret (call http::read_request cfd (alloc_bytes 0)))))
+
+  (fn send_single_response
+    (params (val cfd i64) (ref resp_env bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (ret (call http::write_envelope cfd resp_env false))))
+
+  (fn send_single_with_middleware
+    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (ret (call send_with_middleware cfd mw_cfg req_headers resp_env false))))
+
+  (fn log_request
+    (params (ref method bytes) (ref target bytes) (val status i64) (val start_ms i64))
+    (eff alloc io clock)
+    (ret unit)
+    (body
+      (let elapsed (call clk::elapsed_ms start_ms))
+      (do (call con::println (call mw::format_access_log method target status elapsed)))
+      (ret unit)))
+
+  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=64.
+  (fn default_worker_count
+    (params)
+    (eff alloc fs)
+    (ens (and (ge result 1) (le result 64)))
+    (ret i64)
+    (body
+      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
+      (let n (len raw))
+      (if (eq n 0) (then (ret 4)))
+      (let_mut tot 0)
+      (let_mut cur 0)
+      (let_mut rstart 0)
+      (let_mut in_num false)
+      (let_mut has_range false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
+            (set in_num true))
+          (elif (eq c 45)
+            (if in_num
+              (then
+                (set rstart cur)
+                (set has_range true)
+                (set cur 0)
+                (set in_num false))))
+          (else
+            (if in_num
+              (then
+                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+                (let nt (add tot span))
+                (set tot (select (le nt 1024) nt 1024))
+                (set cur 0)
+                (set rstart 0)
+                (set in_num false)
+                (set has_range false)))))
+        (set i (add i 1)))
+      (if in_num
+        (then
+          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+          (let nt (add tot span))
+          (set tot (select (le nt 1024) nt 1024))))
+      (if (le tot 0) (then (ret 4)))
+      (if (gt tot 64) (then (ret 64)))
+      (ret tot)))
+
+  (fn pool_eff_cap
+    (params (ref pool ConnPool))
+    (eff)
+    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len))) (le result (len (get pool watched_out))) (le result (len (get pool free_stack)))))
+    (ret i64)
+    (body
+      (let c0 (get pool cap))
+      (let c1 (select (lt c0 0) 0 (select (gt c0 POOL_MAX_SLOTS) POOL_MAX_SLOTS c0)))
+      (let c2 (select (lt c1 (len (get pool fds))) c1 (len (get pool fds))))
+      (let c3 (select (lt c2 (len (get pool in_len))) c2 (len (get pool in_len))))
+      (let c4 (select (lt c3 (len (get pool out_off))) c3 (len (get pool out_off))))
+      (let c5 (select (lt c4 (len (get pool out_len))) c4 (len (get pool out_len))))
+      (let c6 (select (lt c5 (len (get pool watched_out))) c5 (len (get pool watched_out))))
+      (ret (select (lt c6 (len (get pool free_stack))) c6 (len (get pool free_stack))))))
+
+  (fn pool_uring_cap
+    (params (ref pool ConnPool))
+    (eff)
+    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len))) (le result (len (get pool free_stack))) (le (mul result 4) (len (get pool uring_slots)))))
+    (ret i64)
+    (body
+      (let c0 (call pool_eff_cap pool))
+      (let us (div (len (get pool uring_slots)) 4))
+      (ret (select (lt c0 us) c0 us))))
+
+  (fn pool_slot_in_cap
+    (params (ref pool ConnPool))
+    (eff)
+    (ens (and (ge result 512) (le result 16384)))
+    (ret i64)
+    (body
+      (let v (get pool in_cap))
+      (ret (select (lt v 512) 512 (select (gt v 16384) 16384 v)))))
+
+  (fn pool_eff_out_cap
+    (params (ref pool ConnPool))
+    (eff)
+    (ens (and (ge result 512) (le result 32768)))
+    (ret i64)
+    (body
+      (let v (get pool out_cap))
+      (ret (select (lt v 512) 512 (select (gt v 32768) 32768 v)))))
+)

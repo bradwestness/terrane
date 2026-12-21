@@ -32,6 +32,8 @@
     (field sig_fd i64)
     (field max_conns i64)
     (field worker_count i64)
+    (field use_uring bool)
+    (field uring_active at::AtomicI64)
     (field ready_count at::AtomicI64)
     (field stop_flag at::AtomicI64)
     (field total_reqs at::AtomicI64))
@@ -272,11 +274,44 @@
                     (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))))))))
       (if close_after
         (then
-          (let oo (get pool out_off))
-          (let ol (get pool out_len))
-          (if (and (lt slot (len oo)) (lt slot (len ol)) (ge (load oo slot) (load ol slot)))
-            (then (do (call xsrv::pool_close_slot pool slot))))))
+          (do (call xsrv::pool_close_after_send pool slot)))
+        (else
+          (if (call xsrv::pool_using_uring pool)
+            (then
+              (if (not (call xsrv::pool_rearm_recv pool slot))
+                (then (do (call xsrv::pool_close_slot pool slot))))))))
       (ret unit)))
+
+  ; Acquires readable byte count for `slot` (`io_uring` already populated `in_slab`; epoll/poll reads into `rx_tmp`).
+  ; Writes `meta[0] = direct (0/1)`, returns `cur_len > 0` or `<= 0` when nothing to parse (slot closed on EOF/error).
+  (fn acquire_slot_input
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (mut rx_tmp bytes) (mut meta buf))
+    (eff net)
+    (req (and (ge slot 0) (le slot 16384) (ge (len meta) 1)))
+    (ret i64)
+    (body
+      (store meta 0 0)
+      (let in_lens (get pool in_len))
+      (if (ge slot (len in_lens)) (then (ret 0)))
+      (if (call xsrv::pool_using_uring pool)
+        (then
+          (let ul (load in_lens slot))
+          (if (le ul 0)
+            (then
+              (if (not (call xsrv::pool_rearm_recv pool slot))
+                (then (do (call xsrv::pool_close_slot pool slot))))
+              (ret 0)))
+          (ret ul)))
+      (let nr (call http::recv_into cfd rx_tmp))
+      (if (eq nr RECV_EAGAIN) (then (ret 0)))
+      (if (le nr 0) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (let prev_in (load in_lens slot))
+      (let direct (and (eq prev_in 0) (le nr (len rx_tmp))))
+      (if direct
+        (then (store meta 0 1) (ret nr)))
+      (if (not (call xsrv::pool_append_in pool slot rx_tmp nr))
+        (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (ret (load in_lens slot))))
 
   ; Processes all complete pipelined HTTP/1.1 requests buffered in `pool` slot `slot`, with zero permanent heap growth!
   (fn process_slot_readable
@@ -307,17 +342,10 @@
               (lt (len w_ids) 500) (lt (len w_rns) 500)
               (lt (len f_ids) 64) (lt (len f_offs) 64) (lt (len f_lens) 64))
         (then (ret 0)))
-      (let nr (call http::recv_into cfd rx_tmp))
-      (if (eq nr RECV_EAGAIN) (then (ret 0)))
-      (if (le nr 0) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
-      (let prev_in (load in_lens slot))
-      (let direct (and (eq prev_in 0) (le nr (len rx_tmp))))
-      (if (not direct)
-        (then
-          (if (not (call xsrv::pool_append_in pool slot rx_tmp nr))
-            (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))))
-      (let cur_len0 (select direct nr (load in_lens slot)))
-      (if (or (lt cur_len0 0) (gt cur_len0 65536)) (then (ret 0)))
+      (let is_u (call xsrv::pool_using_uring pool))
+      (let cur_len0 (call acquire_slot_input pool slot cfd rx_tmp meta))
+      (if (or (le cur_len0 0) (gt cur_len0 65536)) (then (ret 0)))
+      (let direct (ne (load meta 0) 0))
       (let cur_len cur_len0)
       (let icap (call xsrv::pool_slot_in_cap pool))
       (let base (select direct 0 (mul slot icap)))
@@ -325,7 +353,7 @@
       (let slen (len src_buf))
       (store tx_st 0 0)
       (store tx_st 1 0)
-      (let out_pending (lt (load oo slot) (load ol slot)))
+      (let out_pending (or is_u (lt (load oo slot) (load ol slot))))
       (store tx_st 2 (select out_pending 1 0))
       (store tx_st 3 0)
       (let_mut pos 0)

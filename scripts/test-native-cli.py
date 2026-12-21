@@ -6622,6 +6622,103 @@ class NativeCliSuite:
                 opt_text = opt_ll.read_text(encoding="utf-8")
                 assert ("vector.body" in opt_text or "<2 x i64>" in opt_text or "<4 x i64>" in opt_text), "expected LLVM -O3 SIMD vectorization on saxpy_sum"
 
+    def test_socket_io_uring_multishot_and_fallback(self) -> None:
+        """Opt-in Linux socket io_uring multishot accept/recv/send/close + transparent cross-platform fallback + 4-target build."""
+        import concurrent.futures
+        import re
+        import signal
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="trn_net_uring_") as td:
+            ws = Path(td)
+            # 1. Cross-compile examples/tfb_bench across all 4 native targets (verifying st[95..98] emission & fallbacks)
+            tfb_native = ws / exe("tfb_uring")
+            run_cmd(
+                [self.terrane, "build", "examples/tfb_bench", "--native", "--no-cache", "-o", str(tfb_native)],
+                cwd=self.repo_root,
+            )
+            for tgt, name in [
+                ("linux-x86_64", "tfb_u_lin64"),
+                ("linux-arm64", "tfb_u_arm64"),
+                ("macos-arm64", "tfb_u_mac64"),
+                ("windows-x86_64", "tfb_u_win64.exe"),
+            ]:
+                out_p = ws / name
+                run_cmd(
+                    [self.terrane, "build", "examples/tfb_bench", "--native", "--target", tgt, "--no-cache", "-o", str(out_p)],
+                    cwd=self.repo_root,
+                )
+                assert out_p.stat().st_size > 1_000_000, f"unexpectedly small {tgt} binary: {out_p.stat().st_size}"
+
+            # 2. Launch tfb_bench --uring: exercises real multishot io_uring on permitted Linux kernels,
+            #    and transparent epoll/kqueue/WSAPoll fallback on macOS, Windows, or restricted Linux sandboxes.
+            proc = subprocess.Popen(
+                [str(tfb_native), "--host", "127.0.0.1", "--port", "0", "--threads", "2", "--max-conns", "128", "--uring"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=ws,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                m = re.search(r"TFB_READY http://127\.0\.0\.1:(\d+) workers=2 io=(\S+)", banner)
+                assert m, f"unexpected --uring banner: {banner!r} stderr={proc.stderr.read() if proc.stderr else ''!r}"
+                port = int(m.group(1))
+                io_mode = m.group(2)
+                if sys.platform != "linux":
+                    assert io_mode == "mux", f"expected mux fallback on {sys.platform}, got {io_mode}"
+                else:
+                    assert io_mode in ("io_uring", "mux"), f"unexpected Linux io_mode: {io_mode}"
+
+                # Verify core HTTP + SQLite + Pave routes under --uring
+                for path, expected in [
+                    ("/plaintext", "Hello, World!"),
+                    ("/json", '"Hello, World!"'),
+                    ("/db", '"randomNumber"'),
+                    ("/fortunes", "Additional fortune added at request time."),
+                    ("/health", '"ok":true'),
+                ]:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
+                        body = resp.read().decode("utf-8")
+                        assert resp.status == 200 and expected in body, f"{path}: {resp.status} {body!r}"
+
+                # Verify 32 concurrent pipelined keep-alive + Connection: close sockets
+                def _hammer(cid: int) -> int:
+                    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+                    try:
+                        req = b"GET /plaintext HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n" * 4
+                        for _ in range(3):
+                            s.sendall(req)
+                            got = b""
+                            while got.count(b"Hello, World!") < 4:
+                                ch = s.recv(4096)
+                                assert ch, f"early EOF on socket {cid}: {got!r}"
+                                got += ch
+                        s.sendall(b"GET /json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        tail = b""
+                        while True:
+                            ch = s.recv(4096)
+                            if not ch:
+                                break
+                            tail += ch
+                        assert b'"Hello, World!"' in tail, f"missing /json close body on socket {cid}: {tail!r}"
+                        return 13
+                    finally:
+                        s.close()
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=32) as ex:
+                    total = sum(ex.map(_hammer, range(32)))
+                assert total == 32 * 13
+            finally:
+                if sys.platform != "win32":
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=5)
+                    assert rc == 0, f"expected clean SIGTERM exit 0 under --uring, got {rc}"
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -6667,6 +6764,7 @@ class NativeCliSuite:
             self.test_declarative_app_wiring_phase2,
             self.test_high_concurrency_event_loop_and_write_slice,
             self.test_llvm_ir_backend_and_o3_vectorization,
+            self.test_socket_io_uring_multishot_and_fallback,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

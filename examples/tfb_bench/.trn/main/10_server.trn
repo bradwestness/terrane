@@ -1,45 +1,36 @@
 ; Worker event loop and CLI entrypoint (`tfb_bench/main`).
 (module tfb_bench/main
-  ; Per-core OS worker thread: binds own SO_REUSEPORT listener, warms up SQLite, runs non-blocking poll() loop.
-  (fn server_worker
-    (params (ref arg WorkerArg))
-    (eff alloc async clock fs io net)
-    (ret i64)
+  (fn make_worker_pool
+    (params (val lfd i64) (ref sh ServerShared))
+    (eff alloc async net)
+    (ret xsrv::ConnPool)
     (body
-      (let sh (get arg shared))
-      (let wid (get arg worker_id))
-      (let_mut own_lfd false)
-      (let_mut lfd (get sh lfd0))
-      (if (gt wid 0)
+      (if (get sh use_uring)
         (then
-          (let lst (call xsrv::bind_reuseport (get sh host) (get sh port)))
-          (if (get lst ok)
-            (then (set lfd (get lst fd)) (set own_lfd true)))))
-      ; Seed per-worker SQLite 3.55.0 DB & warm up page cache BEFORE entering request loop!
-      (let db (call tdb::open_and_seed (get arg rng_seed)))
-      (let rng (alloc 1))
-      (store rng 0 (get arg rng_seed))
-      (let w_ids (alloc 500))
-      (let w_rns (alloc 500))
-      (let f_ids (alloc 64))
-      (let f_offs (alloc 64))
-      (let f_lens (alloc 64))
-      (let f_slab (alloc_bytes 4096))
+          (let up (call xsrv::pool_new_uring lfd (get sh sig_fd) (get sh max_conns)))
+          (if (call xsrv::pool_using_uring up)
+            (then (let _ua (call at::atomic_fetch_add (get sh uring_active) 1))))
+          (ret up)))
+      (ret (call xsrv::pool_new lfd (get sh sig_fd) (get sh max_conns)))))
+
+  (fn warm_worker_db
+    (params (mut db tdb::TfbDb) (mut rng buf) (mut w_ids buf) (mut w_rns buf) (mut f_ids buf) (mut f_offs buf) (mut f_lens buf) (mut f_slab bytes))
+    (eff alloc fs io)
+    (ret unit)
+    (body
       (if (get db ok)
         (then
           (let _w1 (call tdb::query_worlds_into db rng 20 w_ids w_rns))
           (let _w2 (call tdb::fetch_fortunes_into db f_ids f_offs f_lens f_slab))
           (let _w3 (call tdb::update_worlds_into db rng 20 w_ids w_rns))))
-      (let pool (call xsrv::pool_new lfd (get sh sig_fd) (get sh max_conns)))
-      (let_mut date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
-      (let rx_tmp (alloc_bytes 16384))
-      (let tx_buf (alloc_bytes 32768))
-      (let sp (alloc 8))
-      (let meta (alloc 3))
-      (let tx_st (alloc 4))
-      (let sc (new WorkerScratch rx_tmp sp meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf tx_st))
-      (let _rdy (call at::atomic_fetch_add (get sh ready_count) 1))
+      (ret unit)))
 
+  (fn worker_event_loop
+    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch))
+    (eff alloc async clock fs io net)
+    (ret i64)
+    (body
+      (let_mut date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
       (let_mut loc_reqs 0)
       (let_mut tick 0)
       (while (inv (and (ge tick 0) (le tick 2000000000))) (decreases (sub 2000000000 tick)) (lt tick 2000000000)
@@ -87,7 +78,43 @@
           (set pi (add pi 1)))
         (if got_stop (then (break)))
         (set tick (add tick 1)))
+      (ret loc_reqs)))
 
+  ; Per-core OS worker thread: binds own SO_REUSEPORT listener, warms up SQLite, runs non-blocking poll()/io_uring loop.
+  (fn server_worker
+    (params (ref arg WorkerArg))
+    (eff alloc async clock fs io net)
+    (ret i64)
+    (body
+      (let sh (get arg shared))
+      (let wid (get arg worker_id))
+      (let_mut own_lfd false)
+      (let_mut lfd (get sh lfd0))
+      (if (gt wid 0)
+        (then
+          (let lst (call xsrv::bind_reuseport (get sh host) (get sh port)))
+          (if (get lst ok)
+            (then (set lfd (get lst fd)) (set own_lfd true)))))
+      ; Seed per-worker SQLite 3.55.0 DB & warm up page cache BEFORE entering request loop!
+      (let db (call tdb::open_and_seed (get arg rng_seed)))
+      (let rng (alloc 1))
+      (store rng 0 (get arg rng_seed))
+      (let w_ids (alloc 500))
+      (let w_rns (alloc 500))
+      (let f_ids (alloc 64))
+      (let f_offs (alloc 64))
+      (let f_lens (alloc 64))
+      (let f_slab (alloc_bytes 4096))
+      (do (call warm_worker_db db rng w_ids w_rns f_ids f_offs f_lens f_slab))
+      (let pool (call make_worker_pool lfd sh))
+      (let rx_tmp (alloc_bytes 16384))
+      (let tx_buf (alloc_bytes 32768))
+      (let sp (alloc 8))
+      (let meta (alloc 3))
+      (let tx_st (alloc 4))
+      (let sc (new WorkerScratch rx_tmp sp meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf tx_st))
+      (let _rdy (call at::atomic_fetch_add (get sh ready_count) 1))
+      (let loc_reqs (call worker_event_loop sh pool db rng sc))
       (do (call xsrv::pool_close_all pool))
       (if own_lfd (then (do (call http::close lfd))))
       (do (call tdb::close_tfb_db db))
@@ -181,6 +208,7 @@
       (let nw (select (lt nw0 1) 1 (select (gt nw0 32) 32 nw0)))
       (let mc0 (call parse_int_or (call arg_value args "--max-conns" "64") 64))
       (let mc (select (lt mc0 4) 4 (select (gt mc0 16384) 16384 mc0)))
+      (let use_uring (call has_flag args "--uring"))
 
       ; Install async-signal-safe SIGINT/SIGTERM watch BEFORE spawning worker threads
       (let sig_fd (call http::signal_fd))
@@ -190,7 +218,7 @@
           (do (host io.write_err "tfb_bench: failed to bind listener\n"))
           (ret 1)))
       (let actual_port (get lst0 port))
-      (let sh (new ServerShared host actual_port (get lst0 fd) sig_fd mc nw (call at::atomic_new 0) (call at::atomic_new 0) (call at::atomic_new 0)))
+      (let sh (new ServerShared host actual_port (get lst0 fd) sig_fd mc nw use_uring (call at::atomic_new 0) (call at::atomic_new 0) (call at::atomic_new 0) (call at::atomic_new 0)))
 
       (let handles (alloc nw))
       (let_mut wi 0)
@@ -215,7 +243,7 @@
       (do (call sb::str_buf_push_i64 banner actual_port))
       (do (call sb::str_buf_push_bytes banner " workers="))
       (do (call sb::str_buf_push_i64 banner nw))
-      (do (call sb::str_buf_push_u8 banner 10))
+      (do (call sb::str_buf_push_bytes banner (select (gt (call at::atomic_load (get sh uring_active)) 0) " io=io_uring\n" " io=mux\n")))
       (do (host io.write_bytes (call sb::str_buf_finish banner)))
 
       (set wi 0)

@@ -360,6 +360,10 @@
       (if (and (eq length 12) (eq h 3762584382593406)) (then (ret 256)))
       (if (and (eq length 13) (eq h 6509788498556135)) (then (ret 256)))
       (if (and (eq length 19) (eq h 3586109166709694)) (then (ret 256)))
+      (if (and (eq length 15) (eq h 5656622634788257)) (then (ret 256)))
+      (if (and (eq length 15) (eq h 5656622081500445)) (then (ret 256)))
+      (if (and (eq length 15) (eq h 5656618532020088)) (then (ret 256)))
+      (if (and (eq length 15) (eq h 5656617938440080)) (then (ret 256)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -461,6 +465,10 @@
       (if (and (eq length 12) (eq h 3762584382593406)) (then (ret 2)))
       (if (and (eq length 13) (eq h 6509788498556135)) (then (ret 2)))
       (if (and (eq length 19) (eq h 3586109166709694)) (then (ret 2)))
+      (if (and (eq length 15) (eq h 5656622634788257)) (then (ret 2)))
+      (if (and (eq length 15) (eq h 5656622081500445)) (then (ret 2)))
+      (if (and (eq length 15) (eq h 5656618532020088)) (then (ret 2)))
+      (if (and (eq length 15) (eq h 5656617938440080)) (then (ret 2)))
       (ret 0)))
 
   (fn is_reserved_lit

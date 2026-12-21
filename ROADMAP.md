@@ -4,8 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Optional Linux Socket `io_uring` Multishot Ring:** Extend the `epoll`/`kqueue` event loop with opt-in Linux `io_uring` multishot `IORING_OP_ACCEPT` / `IORING_OP_RECV` / `IORING_OP_SEND` submission/completion batching on kernels where `io_uring_setup` is permitted.
-2. **Nested Struct Invariant Propagation (`spec_verify`):** Automatically expand imported `## Invariants` for struct-typed fields nested inside wrapper structs so wrapper state types do not need separate parameter passing to satisfy callee preconditions.
+1. **Nested Struct Invariant Propagation (`spec_verify`):** Automatically expand imported `## Invariants` for struct-typed fields nested inside wrapper structs so wrapper state types do not need separate parameter passing to satisfy callee preconditions.
 
 ## Next
 

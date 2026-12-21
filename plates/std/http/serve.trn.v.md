@@ -162,3 +162,46 @@ HTTP/1.1 pipelining. Writes the consumed byte count into `out_consumed[0]` (`> 0
 request, `0` if more bytes are needed, `-1` on malformed request with error status in `result.status`).
 
 - Given `len(out_consumed) >= 1`
+
+### `uring_open(entries: int) -> int`
+
+Creates an opt-in Linux `io_uring` socket submission/completion ring (`16 <= entries <= 4096`) via
+`net.uring_setup`. Returns an opaque positive ring handle (`> 0`) on Linux kernels where
+`io_uring_setup` is permitted, or `-1` on macOS, Windows, restricted seccomp sandboxes, or invalid
+`entries`.
+
+### `uring_pack_sqe(ops: buf, idx: int, op_kind: int, fd: int, off: int, length: int, tag: int) -> bool`
+
+Packs one 4-word SQE descriptor `[op_kind, fd, (off << 32) | (length & 0xFFFFFFFF), tag]` into
+`ops[idx*4 .. idx*4+3]` (`op_kind`: `URING_OP_ACCEPT_MULTI = 1`, `URING_OP_RECV = 2`,
+`URING_OP_SEND = 3`, `URING_OP_POLL_ADD = 4`, `URING_OP_CLOSE = 5`, `URING_OP_CANCEL = 6`).
+Returns `false` if `idx`, `off`, or `length` is out of range.
+
+### `uring_queue(ring: int, ops: buf, count: int, slab: bytes) -> int`
+
+Queues up to `count` packed SQE descriptors from `ops` into `ring`'s user-space submission queue
+without performing any syscall (`URING_OP_RECV` and `URING_OP_SEND` slice bounds are validated
+against `slab`). Returns queued SQE count (`0..=count`) or `-1` on invalid ring/bounds.
+
+### `uring_enter(ring: int, cqe_out: buf, max_cqes: int, timeout_ms: int) -> int`
+
+Publishes queued SQEs, submits and/or waits up to `timeout_ms` milliseconds (`0` = non-blocking,
+`< 0` = wait indefinitely) via `io_uring_enter` (`IORING_ENTER_EXT_ARG` for timed waits), and
+reaps up to `min(max_cqes, len(cqe_out) / 3, 256)` completions into `cqe_out` as 3-word records
+`[tag, res, flags]`. Returns reaped CQE count (`>= 0`) or `-1` on error.
+
+### `uring_cqe_tag(cqe_out: buf, idx: int) -> int`
+
+Returns the 64-bit user `tag` (`user_data`) of completion `idx` in `cqe_out`, or `0` if out of bounds.
+
+### `uring_cqe_res(cqe_out: buf, idx: int) -> int`
+
+Returns the signed 32-bit kernel result `res` of completion `idx` in `cqe_out`, or `-1` if out of bounds.
+
+### `uring_cqe_flags(cqe_out: buf, idx: int) -> int`
+
+Returns the 32-bit CQE `flags` bitmask (`URING_CQE_F_MORE = 2`) of completion `idx` in `cqe_out`, or `0` if out of bounds.
+
+### `uring_close(ring: int) -> unit`
+
+Unmaps the SQ/CQ/SQE rings and closes `ring`'s kernel file descriptor (no-op if `ring <= 0`).
