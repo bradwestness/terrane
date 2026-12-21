@@ -39,6 +39,27 @@
       (let out (call mw::apply_server_middleware mw_cfg req_headers resp_env))
       (ret (call http::write_envelope cfd out keep_alive))))
 
+  (fn read_single_request
+    (params (val cfd i64))
+    (eff alloc net)
+    (ret http::HttpRequest)
+    (body
+      (ret (call http::read_request cfd (alloc_bytes 0)))))
+
+  (fn send_single_response
+    (params (val cfd i64) (ref resp_env bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (ret (call http::write_envelope cfd resp_env false))))
+
+  (fn send_single_with_middleware
+    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (ret (call send_with_middleware cfd mw_cfg req_headers resp_env false))))
+
   (fn log_request
     (params (ref method bytes) (ref target bytes) (val status i64) (val start_ms i64))
     (eff alloc io clock)

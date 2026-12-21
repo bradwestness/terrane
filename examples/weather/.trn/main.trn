@@ -172,22 +172,15 @@
     (eff alloc clock rng fs http net)
     (ret unit)
     (body
-      (let_mut leftover (alloc_bytes 0))
-      (let_mut keep true)
-      (let_mut rcnt 0)
-      (while (inv (and (ge rcnt 0) (le rcnt 256))) (decreases (sub 256 rcnt)) (and keep (lt rcnt 256))
-        (let req (call http::read_request cfd leftover))
-        (if (get req eof) (then (break)))
-        (if (not (get req ok))
-          (then
-            (let _e (call http::write_error cfd (get req status) false "bad request"))
-            (break)))
-        (set leftover (get req leftover))
-        (set keep (get req keep_alive))
-        (let env (call web::handle_http_request geo_base api_base db_path cache_ttl_s boot_id
-                       (get req method) (get req target) (get req headers) (get req body)))
-        (if (not (call http::write_envelope cfd env keep)) (then (break)))
-        (set rcnt (add rcnt 1)))
+      (let req (call xsrv::read_single_request cfd))
+      (if (get req eof) (then (ret unit)))
+      (if (not (get req ok))
+        (then
+          (let _e (call http::write_error cfd (get req status) false "bad request"))
+          (ret unit)))
+      (let env (call web::handle_http_request geo_base api_base db_path cache_ttl_s boot_id
+                     (get req method) (get req target) (get req headers) (get req body)))
+      (let _w (call xsrv::send_single_response cfd env))
       (ret unit)))
 
   (fn cmd_serve

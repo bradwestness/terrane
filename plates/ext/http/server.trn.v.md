@@ -35,6 +35,21 @@ Closes `listener.fd` if open (`fd >= 0`).
 Applies `ext/http/middleware::apply_server_middleware` to `resp_env` and writes the resulting
 HTTP/1.1 response over socket `cfd` via `std/http/serve::write_envelope`.
 
+### `read_single_request(cfd: int) -> std/http/serve::HttpRequest`
+
+Reads one HTTP/1.1 request from an accepted socket `cfd` (empty leftover buffer) for
+single-threaded accept loops.
+
+### `send_single_response(cfd: int, resp_env: bytes) -> bool`
+
+Writes `resp_env` over `cfd` with `Connection: close` so single-threaded servers do not stall
+concurrent browser sockets waiting on keep-alive reuse.
+
+### `send_single_with_middleware(cfd: int, mw: ext/http/middleware::ServerMiddleware, req_headers: bytes, resp_env: bytes) -> bool`
+
+Applies `ext/http/middleware::apply_server_middleware` to `resp_env` and writes the response with
+`Connection: close` for single-threaded browser-facing servers.
+
 ### `log_request(method: bytes, target: bytes, status: int, start_ms: int) -> unit`
 
 Computes elapsed milliseconds since `start_ms` via `std/time/clock::elapsed_ms` and prints a

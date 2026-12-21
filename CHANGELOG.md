@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Browser-Safe Single-Threaded HTTP Serving & `SO_RCVTIMEO` on `net.tcp_accept` (`plates/native/*`, `plates/ext/http/server`, `plates/tools/plate_link/serve_synth`, `examples/{weather,todo}`):**
+  - Updated `net.tcp_accept` across all four native backends (`x86_64_elf`, `arm64_elf`, `arm64_macho`, `x86_64_pe`) to configure a `2 s` `SO_RCVTIMEO` on accepted client sockets so 0-byte browser speculative preconnect sockets cannot wedge single-threaded servers indefinitely.
+  - Added `read_single_request`, `send_single_response`, and `send_single_with_middleware` (`Connection: close`) to `plates/ext/http/server` and updated `examples/weather`, `examples/todo`, and `## Routes` (`serve_synth`) single-threaded loops to avoid browser keep-alive starvation across parallel connections (while preserving full keep-alive & pipelining in `std/http/serve`).
+  - Added `/favicon.ico` (`204 No Content`) and horizontal `Search` button alignment in `examples/weather`.
 - **Unified Compiler Nominal-Type Capacities (`plates/compiler/{ir_checker,wasm_emit,smt_vcgen}`):**
   - Raised `ir_checker`, `wasm_emit`, and `smt_vcgen` table ceilings to `64` structs, `512` struct fields, `64` enums, `256` enum variants, and `512` variant payload fields (matching `ir_opt` and `plates/native/common`), unblocking real-world multi-plate apps composing `std/net/tls` + `std/compress` + `plates/ext/*`.
 - **Consolidated `parse_ipv4` & Mechanical `std`/`ext` Layering + Export-Overlap CI Guardrails (`plates/std/core`, `plates/std/{http,net}`, `scripts/check-file-sizes.sh`, `AGENTS.md`):**
