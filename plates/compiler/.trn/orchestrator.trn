@@ -790,6 +790,15 @@
         (then
           (set pos (call append_str tmp pos "  // capability: nested Wasmtime sandbox (wasm) enabled\n"))
           (set pos (call append_str tmp pos "  import wasm-exec: func(wasm: list<u8>, req: list<u8>) -> list<u8>;\n"))))
+      (if (ne (band eff_allow 2048) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: subprocess management (proc) enabled\n"))
+          (set pos (call append_str tmp pos "  import proc-spawn-piped: func(exe: list<u8>, argv: list<u8>) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import proc-pipe-write: func(fd: s64, data: list<u8>) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import proc-pipe-read: func(fd: s64, max-bytes: s64) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import proc-pipe-close: func(fd: s64) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import proc-wait: func(pid: s64) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import proc-kill: func(pid: s64) -> s64;\n"))))
       (ret pos)))
 
   ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.

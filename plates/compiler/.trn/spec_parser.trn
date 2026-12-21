@@ -127,7 +127,7 @@
   (const CAP_DB i64 128)
   (const CAP_NET i64 256)
   (const CAP_PROC i64 2048)
-  (const ALL_CORE_CAPS i64 2047)
+  (const ALL_CORE_CAPS i64 4095)
 
   ; ASCII constants
   (const CH_TAB i64 9)

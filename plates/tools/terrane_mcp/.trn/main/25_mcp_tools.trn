@@ -132,7 +132,7 @@
   ; executes it via `(host fs.exec ...)` and returns JSON `{"function":"...","return_value":"...","exit_code":0}`.
   (fn mcp_tool_run
     (params (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bytes)
     (body
       (let fn_name (call std/json/parser::get_string_or args_raw "function" ""))
@@ -202,7 +202,7 @@
       (let _rm0 (host fs.delete ret_p))
       (if (lt (call os::emit_native_via_builder wrapped "terrane_mcp_run_src.trn" bin_p) 0)
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "failed to compile function natively" true))))
-      (let rc (host fs.exec bin_p))
+      (let rc (host proc.exec bin_p ""))
       (let _rm1 (host fs.delete bin_p))
       (let ret_txt (select (host fs.exists ret_p) (host fs.read_bytes ret_p) ""))
       (let _rm2 (host fs.delete ret_p))
@@ -218,7 +218,7 @@
 
   (fn mcp_dispatch_tool_stateful
     (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret bytes)
     (body
       (if (eq tool_id 2)
@@ -291,7 +291,7 @@
 
   (fn run_mcp_stdio
     (params)
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let input (host io.read_stdin))

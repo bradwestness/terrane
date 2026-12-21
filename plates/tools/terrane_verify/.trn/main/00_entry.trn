@@ -84,7 +84,7 @@
 
   (fn run_prove
     (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (if (not (host fs.exists path))
@@ -377,7 +377,7 @@
   ; Internal sibling fast-path: `__verify_file_json <spec_path> <out_path>` for `terrane-mcp`.
   (fn try_internal_verify_file_json
     (params (ref argv bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let n (len argv))
@@ -408,7 +408,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let argv (host io.args))

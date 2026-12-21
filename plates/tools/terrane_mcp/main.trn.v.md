@@ -3,10 +3,10 @@
 Entrypoint for `terrane-mcp` (`mcp`, `doc`, `init`, `openapi`, `wit`, `std list`, `plate inspect`).
 
 ## Permissions
-- Only: `alloc, io, fs, smt`
+- Only: `alloc, io, fs, smt, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, fs`)
+- `std` (allow: `alloc, fs, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/init` (allow: `alloc, fs`)

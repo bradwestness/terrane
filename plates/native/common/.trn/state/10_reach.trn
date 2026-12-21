@@ -73,6 +73,15 @@
       (if (call span_eq_lit src off ln "atomic.cas") (then (ret 73)))
       (if (call span_eq_lit src off ln "thread.spawn") (then (ret 74)))
       (if (call span_eq_lit src off ln "thread.join") (then (ret 75)))
+      (if (call span_eq_lit src off ln "proc.spawn") (then (ret 48)))
+      (if (call span_eq_lit src off ln "proc.exec") (then (ret 34)))
+      (if (call span_eq_lit src off ln "proc.exec_replace") (then (ret 44)))
+      (if (call span_eq_lit src off ln "proc.wait") (then (ret 49)))
+      (if (call span_eq_lit src off ln "proc.kill") (then (ret 76)))
+      (if (call span_eq_lit src off ln "proc.spawn_piped") (then (ret 82)))
+      (if (call span_eq_lit src off ln "proc.pipe_write") (then (ret 83)))
+      (if (call span_eq_lit src off ln "proc.pipe_read") (then (ret 84)))
+      (if (call span_eq_lit src off ln "proc.pipe_close") (then (ret 85)))
       (ret -1)))
 
   (fn host_op_rt_slot

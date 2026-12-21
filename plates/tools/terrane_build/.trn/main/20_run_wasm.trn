@@ -304,4 +304,22 @@
       (let payload (select (gt (len resp) 1) (subslice_bytes resp 1 (sub (len resp) 1)) (alloc_bytes 0)))
       (if (not (host fs.write_bytes opath payload)) (then (ret 1)))
       (ret 0)))
+
+  (fn run_internal_wasm_pipe
+    (params (ref argv bytes) (val s1 i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let n (len argv))
+      (if (or (lt s1 0) (ge s1 n)) (then (ret 1)))
+      (let wpath (subslice_bytes argv s1 (sub n s1)))
+      (if (not (host fs.exists wpath)) (then (ret 1)))
+      (let wasm (host fs.read_bytes wpath))
+      (let in_data (host io.read_stdin))
+      (let metrics (alloc 8))
+      (let resp (call wi::run_wasm_stdio wasm "z3\0-in" in_data 500000000 512 0 metrics))
+      (if (or (lt (len resp) 1) (ne (load_u8 resp 0) 0)) (then (ret 1)))
+      (if (gt (len resp) 1)
+        (then (do (host io.write_bytes (subslice_bytes resp 1 (sub (len resp) 1))))))
+      (ret 0)))
 )

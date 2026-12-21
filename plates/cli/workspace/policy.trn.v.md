@@ -48,7 +48,7 @@ or `[1, utf8_error]`.
 
 ### `eff_name_for_bit(bit: int) -> bytes`
 
-Returns the canonical lowercase Terrane capability name for a single effect bit (`1..=1024`), or `"unknown"`.
+Returns the canonical lowercase Terrane capability name for a single effect bit (`1..=2048`), or `"unknown"`.
 
 - Returns `len(result) >= 2`
 
@@ -58,6 +58,7 @@ Returns the canonical lowercase Terrane capability name for a single effect bit 
 | 2 | "io" |
 | 64 | "http" |
 | 1024 | "wasm" |
+| 2048 | "proc" |
 | 0 | "unknown" |
 
 ### `format_policy_violations(pol_hdr: buf, pol_label: bytes, child_hdr: buf, res: buf) -> bytes`

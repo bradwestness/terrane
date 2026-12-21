@@ -3,10 +3,10 @@
 Entrypoint for `terrane-net` (`serve`, `dev`, `plate push`, `plate pull`, and `upgrade`).
 
 ## Permissions
-- Only: `alloc, io, fs, clock, net, http`
+- Only: `alloc, io, fs, clock, net, http, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, fs, clock`)
+- `std` (allow: `alloc, fs, clock, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
 - `cli/oci` (allow: `alloc, fs`)

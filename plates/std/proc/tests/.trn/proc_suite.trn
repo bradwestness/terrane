@@ -1,0 +1,22 @@
+; Unit test suite for `std/proc/cmd`.
+(module std/proc/tests/proc_suite
+  (use std/core/cursor as cur)
+  (use std/proc/cmd as cmd)
+
+  (fn test_argv_builders_and_exit_helpers
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call cmd::is_exit_ok 0)) (then (ret false)))
+      (if (call cmd::is_exit_ok 1) (then (ret false)))
+      (if (call cmd::is_exit_ok -1) (then (ret false)))
+      (let a1 (call cmd::argv_push "" "--flag"))
+      (if (not (call cur::bytes_eq a1 "--flag")) (then (ret false)))
+      (let a2 (call cmd::argv_push a1 "val"))
+      (if (not (call cur::bytes_eq a2 "--flag\x00val")) (then (ret false)))
+      (let j2 (call cmd::argv_join2 "run" "app.trn"))
+      (if (not (call cur::bytes_eq j2 "run\x00app.trn")) (then (ret false)))
+      (let j3 (call cmd::argv_join3 "a" "b" "c"))
+      (if (not (call cur::bytes_eq j3 "a\x00b\x00c")) (then (ret false)))
+      (ret true))))

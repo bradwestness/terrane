@@ -911,7 +911,8 @@
       (if (ne (band mask 128) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "db")) (set first false)))
       (if (ne (band mask 256) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "net")) (set first false)))
       (if (ne (band mask 512) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "smt")) (set first false)))
-      (if (ne (band mask 1024) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "wasm"))))))
+      (if (ne (band mask 1024) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "wasm")) (set first false)))
+      (if (ne (band mask 2048) 0) (then (if (not first) (then (let _c (call std/alloc/str_buf::str_buf_push_bytes sb ", ")))) (let _a (call std/alloc/str_buf::str_buf_push_bytes sb "proc"))))))
 
   (fn push_deps_section
     (params (mut sb std/alloc/str_buf::StrBuf) (ref deps bytes))

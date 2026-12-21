@@ -103,7 +103,7 @@
   ; Returns `> 0` (passed), `0` (none), `-1` (failure), or `-100 - count` (skipped due to host capabilities).
   (fn run_native_bool_tests
     (params (ref spec_path bytes) (ref raw_spec bytes) (ref parsed buf))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (if (not (call spec_has_tests_section parsed)) (then (ret 0)))
@@ -178,14 +178,14 @@
       (do (call sb::str_buf_push_bytes snm th16))
       (do (call sb::str_buf_push_bytes snm ".trn"))
       (if (lt (call os::emit_native_via_builder wrapped (call sb::str_buf_finish snm) tmp) 0) (then (ret -1)))
-      (let ec (host fs.exec tmp))
+      (let ec (host proc.exec tmp ""))
       (let _rm (host fs.delete tmp))
       (ret (select (eq ec 0) tcnt -1))))
 
   ; `terrane-native test [dir] [--filter <sub_str>] [--json] [-j <N>]`
   (fn run_test_native
     (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (if use_cache

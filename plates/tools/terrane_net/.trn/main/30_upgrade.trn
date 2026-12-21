@@ -33,7 +33,7 @@
 
   (fn upg_atomic_write_file
     (params (ref path bytes) (ref content bytes) (val is_win bool))
-    (eff alloc fs)
+    (eff alloc fs proc)
     (ret bool)
     (body
       (if is_win (then (ret (host fs.write_bytes path content))))
@@ -49,14 +49,14 @@
       (do (call sb::str_buf_push_bytes ma tmp_p))
       (do (call sb::str_buf_push_u8 ma 0))
       (do (call sb::str_buf_push_bytes ma path))
-      (let rc (host fs.exec_args mv_exe (call sb::str_buf_finish ma)))
+      (let rc (host proc.exec mv_exe (call sb::str_buf_finish ma)))
       (if (eq rc 0) (then (ret true)))
       (let _rm (host fs.delete tmp_p))
       (ret (host fs.write_bytes path content))))
 
   (fn upg_refresh_unix_shim
     (params (ref root bytes) (ref ver bytes))
-    (eff alloc fs)
+    (eff alloc fs proc)
     (ret unit)
     (body
       (let src_shim (call inst::versioned_tool_path root ver "terrane" false))
@@ -78,7 +78,7 @@
       (do (call sb::str_buf_push_bytes ma tmp_p))
       (do (call sb::str_buf_push_u8 ma 0))
       (do (call sb::str_buf_push_bytes ma dst_shim))
-      (let _rc (host fs.exec_args mv_exe (call sb::str_buf_finish ma)))
+      (let _rc (host proc.exec mv_exe (call sb::str_buf_finish ma)))
       (ret unit)))
 
   (fn upg_chmod_toolchain_unix
@@ -110,7 +110,7 @@
 
   (fn upg_extract_archive
     (params (ref arch_path bytes) (ref dest_dir bytes) (val is_win bool))
-    (eff alloc fs)
+    (eff alloc fs proc)
     (ret bool)
     (body
       (let tar_exe (select is_win "C:\\Windows\\System32\\tar.exe" (select (host fs.exists "/usr/bin/tar") "/usr/bin/tar" "/bin/tar")))
@@ -122,11 +122,11 @@
       (do (call sb::str_buf_push_bytes ta "-C"))
       (do (call sb::str_buf_push_u8 ta 0))
       (do (call sb::str_buf_push_bytes ta dest_dir))
-      (ret (eq (host fs.exec_args tar_exe (call sb::str_buf_finish ta)) 0))))
+      (ret (eq (host proc.exec tar_exe (call sb::str_buf_finish ta)) 0))))
 
   (fn upg_resolve_latest_ver
     (params (ref source_url bytes))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bytes)
     (body
       (let ubuf (call sb::str_buf_new 192))
@@ -144,7 +144,7 @@
 
   (fn upg_run_rollback
     (params (ref root bytes) (ref cur_ver bytes) (val is_win bool) (val json_out bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (if (eq (len root) 0)
@@ -239,7 +239,7 @@
 
   (fn upg_install_release
     (params (ref root bytes) (ref cur_ver bytes) (ref target_ver bytes) (ref source_url bytes) (val is_win bool) (val json_out bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (let triple (call os::host_target_triple))
@@ -314,7 +314,7 @@
   ; Entrypoint for `terrane upgrade [--check] [--version <ver>] [--rollback] [--source <url>] [--json]`.
   (fn run_upgrade
     (params (val check_only bool) (ref req_ver bytes) (val rollback bool) (ref source_url bytes) (val json_out bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (let self_exe (host fs.self_exe))

@@ -73,7 +73,7 @@
 
   (fn exec_one_test_suite_to_res
     (params (ref p bytes) (val use_cache bool) (ref z3_wasm bytes) (ref res_path bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret bool)
     (body
       (let metrics (alloc 5))
@@ -108,12 +108,19 @@
   ;   `__worker_verify\0<spec>\0<mode>\0<cache01>\0<res_path>`
   ;   `__worker_test\0<spec>\0<cache01>\0<res_path>`
   ;   `__worker_smt_batch\0<in_path>\0<out_path>`
+  ;   `__worker_smt_batch_pipe` (reads SMT-LIB2 batch on stdin, writes Z3 output on stdout)
   (fn try_internal_worker
     (params (ref argv bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let n (len argv))
+      (if (call cur::slices_eq argv 0 n "__worker_smt_batch_pipe" 0 23)
+        (then
+          (let scr (host io.read_stdin))
+          (let ans (host smt.z3 scr))
+          (if (gt (len ans) 0) (then (do (host io.write_bytes ans))))
+          (ret 0)))
       (let z1 (call cur::index_of_byte argv 0 n 0))
       (if (le z1 0) (then (ret -1)))
       (let is_v (call cur::slices_eq argv 0 z1 "__worker_verify" 0 15))
@@ -160,7 +167,7 @@
 
   (fn spawn_verify_worker
     (params (ref self_exe bytes) (ref sp bytes) (val mode i64) (val use_cache bool) (ref rp bytes))
-    (eff alloc fs)
+    (eff alloc proc)
     (ret i64)
     (body
       (let a (call sb::str_buf_new 256))
@@ -173,11 +180,11 @@
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a rp))
-      (ret (host fs.spawn_args self_exe (call sb::str_buf_finish a)))))
+      (ret (host proc.spawn self_exe (call sb::str_buf_finish a)))))
 
   (fn spawn_test_worker
     (params (ref self_exe bytes) (ref sp bytes) (val use_cache bool) (ref rp bytes))
-    (eff alloc fs)
+    (eff alloc proc)
     (ret i64)
     (body
       (let a (call sb::str_buf_new 256))
@@ -188,11 +195,11 @@
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a rp))
-      (ret (host fs.spawn_args self_exe (call sb::str_buf_finish a)))))
+      (ret (host proc.spawn self_exe (call sb::str_buf_finish a)))))
 
   (fn run_verify_dir_parallel
     (params (ref listing bytes) (ref p bytes) (val mode_override i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let n (len listing))
@@ -228,7 +235,7 @@
             (let slot (rem si w))
             (if (and (ge si w) (gt (load pids slot) 0))
               (then
-                (let _ec (host fs.wait_pid (load pids slot)))
+                (let _ec (host proc.wait (load pids slot)))
                 (store pids slot 0)))
             (let sp (subslice_bytes listing (load starts si) (load lens si)))
             (let rp (call worker_res_path "terrane_wv_" sp))
@@ -242,7 +249,7 @@
             (set si (add si 1)))
           (let_mut wi 0)
           (while (inv (and (ge wi 0) (le wi w))) (decreases (sub w wi)) (lt wi w)
-            (if (gt (load pids wi) 0) (then (let _ec2 (host fs.wait_pid (load pids wi)))))
+            (if (gt (load pids wi) 0) (then (let _ec2 (host proc.wait (load pids wi)))))
             (set wi (add wi 1)))))
       (let_mut passed 0)
       (let_mut sum_proved 0)
@@ -309,7 +316,7 @@
 
   (fn run_test_dir_parallel
     (params (ref listing bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let ln (len listing))
@@ -344,7 +351,7 @@
             (let slot (rem si w))
             (if (and (ge si w) (gt (load pids slot) 0))
               (then
-                (let _ec (host fs.wait_pid (load pids slot)))
+                (let _ec (host proc.wait (load pids slot)))
                 (store pids slot 0)))
             (let sp (subslice_bytes listing (load starts si) (load lens si)))
             (let rp (call worker_res_path "terrane_wt_" sp))
@@ -356,7 +363,7 @@
             (set si (add si 1)))
           (let_mut wi 0)
           (while (inv (and (ge wi 0) (le wi w))) (decreases (sub w wi)) (lt wi w)
-            (if (gt (load pids wi) 0) (then (let _ec2 (host fs.wait_pid (load pids wi)))))
+            (if (gt (load pids wi) 0) (then (let _ec2 (host proc.wait (load pids wi)))))
             (set wi (add wi 1)))))
       (let jsuites (call sb::str_buf_new 512))
       (let_mut passed 0)

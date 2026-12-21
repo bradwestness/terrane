@@ -1,7 +1,7 @@
 ; `terrane dev` file watcher & hot-reload runner (`tools/terrane_net/main`).
 ; Fingerprints watched `.trn` and `.trn.v.md` files via BLAKE3 inside `(arena_scope ...)`
 ; for constant memory, rebuilds incrementally via sibling `terrane-build`, and cleanly restarts
-; the running child via `(host fs.kill_pid ...)` + `(host fs.wait_pid ...)` only after a build succeeds.
+; the running child via `(host proc.kill ...)` + `(host proc.wait ...)` only after a build succeeds.
 (module tools/terrane_net/main
   (use std/core/cursor as cur)
   (use std/core/parse as prs)
@@ -166,20 +166,20 @@
 
   (fn dev_stop_child
     (params (val pid i64))
-    (eff fs)
+    (eff proc)
     (ret unit)
     (body
       (if (gt pid 0)
         (then
-          (let _k (host fs.kill_pid pid))
-          (let _w (host fs.wait_pid pid))))
+          (let _k (host proc.kill pid))
+          (let _w (host proc.wait pid))))
       (ret unit)))
 
   (fn dev_build_and_restart
     (params (ref target bytes) (ref staged_bin bytes) (ref live_bin bytes)
             (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes)
             (val cur_pid i64) (val gen i64))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (if (not (call dev_build_staged target staged_bin verify_flag no_cache_flag))
@@ -199,7 +199,7 @@
           (do (host io.write_err "dev: failed staging binary\n"))
           (ret -1)))
       (let _cm (host fs.chmod_exec live_bin))
-      (let new_pid (host fs.spawn_args live_bin plate_args_nul))
+      (let new_pid (host proc.spawn live_bin plate_args_nul))
       (if (le new_pid 0)
         (then
           (do (host io.write_err "dev: failed to spawn rebuilt binary\n"))
@@ -216,7 +216,7 @@
   (fn run_dev
     (params (ref target_raw bytes) (ref interval_raw bytes) (ref max_reloads_raw bytes)
             (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes))
-    (eff alloc io fs clock)
+    (eff alloc io fs clock proc)
     (ret i64)
     (body
       (let target (select (gt (len target_raw) 0) target_raw "."))

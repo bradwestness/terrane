@@ -2,6 +2,7 @@
 (module tools/terrane_verify/main
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
+  (use std/proc/cmd as cmd)
   (use tools/common/util as u)
   (use tools/common/os as os)
 
@@ -48,33 +49,21 @@
       (do (call sb::str_buf_push_bytes err_sb "--z3 wasm could not locate z3.wasm (place .terrane/z3.wasm, place z3.wasm beside terrane, or pass --z3 <path/to/solver.wasm>)"))
       (ret "!")))
 
-  ; Executes SMT-LIB2 `script` via native `(host smt.z3)` when `z3_wasm` is empty, or via
-  ; sibling `terrane-build __run_wasm_stdio <z3_wasm> <in_file> <out_file>` when `z3_wasm` is set.
+  ; Executes SMT-LIB2 `script` via native `(host smt.z3)` when `z3_wasm` is empty, or piped over
+  ; stdin/stdout via sibling `terrane-build __run_wasm_pipe <z3_wasm>` (zero temp files).
   (fn solve_smt_query
     (params (ref script bytes) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret bytes)
     (body
       (if (eq (len z3_wasm) 0) (then (ret (host smt.z3 script))))
-      (let hfull (call std/alloc/blake3::blake3_hex script))
-      (let h16 (select (ge (len hfull) 16) (subslice_bytes hfull 0 16) hfull))
-      (let in_p (call smt_batch_tmp_path "terrane_z3i_" h16 0))
-      (let out_p (call smt_batch_tmp_path "terrane_z3o_" h16 0))
-      (let _rm0 (host fs.delete out_p))
-      (if (not (host fs.write_bytes in_p script)) (then (ret (alloc_bytes 0))))
-      (let ab (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes ab "__run_wasm_stdio"))
-      (do (call sb::str_buf_push_u8 ab 0))
-      (do (call sb::str_buf_push_bytes ab z3_wasm))
-      (do (call sb::str_buf_push_u8 ab 0))
-      (do (call sb::str_buf_push_bytes ab in_p))
-      (do (call sb::str_buf_push_u8 ab 0))
-      (do (call sb::str_buf_push_bytes ab out_p))
-      (let ec (call os::exec_sibling_tool "terrane-build" (call sb::str_buf_finish ab)))
-      (let_mut ans (alloc_bytes 0))
-      (if (and (eq ec 0) (host fs.exists out_p))
-        (then (set ans (host fs.read_bytes out_p))))
-      (let _rm1 (host fs.delete in_p))
-      (let _rm2 (host fs.delete out_p))
-      (ret ans)))
+      (let self_exe (host fs.self_exe))
+      (let tb_exe (call os::resolve_sibling_or_current self_exe "terrane-build" (call os::host_is_windows)))
+      (if (or (eq (len tb_exe) 0) (not (host fs.exists tb_exe)))
+        (then (ret (alloc_bytes 0))))
+      (let argv_nul (call cmd::argv_join2 "__run_wasm_pipe" z3_wasm))
+      (let res (call cmd::run_capture tb_exe argv_nul script))
+      (if (and (get res ok) (eq (get res exit_code) 0))
+        (then (ret (get res stdout))))
+      (ret (alloc_bytes 0))))
 )
