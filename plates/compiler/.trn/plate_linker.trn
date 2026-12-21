@@ -2406,10 +2406,22 @@
           (then (set ve (sub ve 1)))
           (else (set go 0))))
       (let vl (sub ve vs))
-      ; Scan param_names (newline-delimited) for exact match and case-insensitive "seed"
+      ; Scan param_names (newline-delimited) for exact match, `after <param>[.<field>]` match, and case-insensitive "seed"
+      (let is_after (and (gt kl 6) (call pl_eq_ci_lit bullet ks 6 "after ")))
+      (let_mut af_s (add ks 6))
+      (let_mut af_l 0)
+      (if is_after
+        (then
+          (while (inv (and (ge af_s ks) (le af_s ke))) (decreases (sub ke af_s)) (and (lt af_s ke) (call pl_is_ws (load_u8 bullet af_s)))
+            (set af_s (add af_s 1)))
+          (let_mut af_e af_s)
+          (while (inv (and (ge af_e af_s) (le af_e ke))) (decreases (sub ke af_e)) (and (lt af_e ke) (ne (load_u8 bullet af_e) 46))
+            (set af_e (add af_e 1)))
+          (set af_l (sub af_e af_s))))
       (let pn (len param_names))
       (let_mut has_seed_param 0)
       (let_mut match_idx -1)
+      (let_mut after_idx -1)
       (let_mut idx 0)
       (let_mut p 0)
       (while
@@ -2429,6 +2441,8 @@
         (if (call pl_eq_ci_lit param_names ps pl "seed") (then (set has_seed_param 1)))
         (if (and (lt match_idx 0) (call pl_slices_eq2 bullet ks kl param_names ps pl))
           (then (set match_idx idx)))
+        (if (and is_after (gt af_l 0) (lt after_idx 0) (call pl_slices_eq2 bullet af_s af_l param_names ps pl))
+          (then (set after_idx idx)))
         (set idx (add idx 1))
         (if (lt p pn) (then (set p (add p 1)))))
       (let_mut tag -1)
@@ -2442,8 +2456,21 @@
               (if (call pl_eq_ci_lit bullet ks kl "stdout")
                 (then (set tag 2))
                 (else
-                  (if (ge match_idx 0)
-                    (then (set tag 3) (set pidx match_idx)))))))))
+                  (if (call pl_eq_ci_lit bullet ks kl "stdin")
+                    (then (set tag 4))
+                    (else
+                      (if (call pl_eq_ci_lit bullet ks kl "stderr")
+                        (then (set tag 5))
+                        (else
+                          (if (or (and (gt kl 8) (call pl_eq_ci_lit bullet ks 8 "returns."))
+                                  (and (gt kl 7) (call pl_eq_ci_lit bullet ks 7 "result.")))
+                            (then (set tag 6))
+                            (else
+                              (if (and is_after (ge after_idx 0))
+                                (then (set tag 7) (set pidx after_idx))
+                                (else
+                                  (if (ge match_idx 0)
+                                    (then (set tag 3) (set pidx match_idx)))))))))))))))))
       (if (lt tag 0)
         (then
           (do (call rw_byte out st 0))

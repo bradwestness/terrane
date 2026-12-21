@@ -35,9 +35,9 @@
       (let_mut first true)
       (let_mut bit 0)
       (while
-        (inv (and (ge bit 0) (le bit 11)))
-        (decreases (sub 11 bit))
-        (lt bit 11)
+        (inv (and (ge bit 0) (le bit 12)))
+        (decreases (sub 12 bit))
+        (lt bit 12)
         (if (ne (band mask (shl 1 bit)) 0)
           (then
             (if (not first) (then (do (host io.write_bytes ","))))
@@ -53,7 +53,8 @@
               (case 7 (do (host io.write_bytes "db")))
               (case 8 (do (host io.write_bytes "net")))
               (case 9 (do (host io.write_bytes "smt")))
-              (default (do (host io.write_bytes "wasm"))))))
+              (case 10 (do (host io.write_bytes "wasm")))
+              (default (do (host io.write_bytes "proc"))))))
         (set bit (add bit 1)))))
 
   (fn skip_ir_meta_preamble

@@ -2138,6 +2138,8 @@
       (let_mut has_seed false)
       (let_mut has_ret false)
       (let_mut has_stdout false)
+      (let_mut has_stdin false)
+      (let_mut has_stderr false)
       (let_mut ci 0)
       (while
         (inv (and (ge ci 0) (le ci ccnt) (le ccnt 256) (ge next_param 0) (le next_param pcnt) (ge cpos 5) (le cpos (len cells))))
@@ -2166,34 +2168,48 @@
                 (do (call w_u8 out wr 3))
                 (do (call w_u16_le out wr 0)))
               (else
-                (if (and (call slice_eq_ci cells ca cb "seed") (not has_seed_param))
+                (if (call slice_eq_ci cells ca cb "stdin")
                   (then
-                    (if has_seed (then (ret (call make_err "duplicate 'seed' column in example table"))))
-                    (set has_seed true)
-                    (do (call w_u8 out wr 4))
+                    (if has_stdin (then (ret (call make_err "duplicate 'stdin' column in example table"))))
+                    (set has_stdin true)
+                    (do (call w_u8 out wr 5))
                     (do (call w_u16_le out wr 0)))
                   (else
-                    (if (lt next_param pcnt)
+                    (if (call slice_eq_ci cells ca cb "stderr")
                       (then
-                        (let ps (load p_starts next_param))
-                        (let pe (load p_ends next_param))
-                        (if (and (ge ps 0) (and (le ps pe) (le pe (len params_tlv))))
+                        (if has_stderr (then (ret (call make_err "duplicate 'stderr' column in example table"))))
+                        (set has_stderr true)
+                        (do (call w_u8 out wr 6))
+                        (do (call w_u16_le out wr 0)))
+                      (else
+                        (if (and (call slice_eq_ci cells ca cb "seed") (not has_seed_param))
                           (then
-                            (if (call slices_eq cells ca cb params_tlv ps pe)
+                            (if has_seed (then (ret (call make_err "duplicate 'seed' column in example table"))))
+                            (set has_seed true)
+                            (do (call w_u8 out wr 4))
+                            (do (call w_u16_le out wr 0)))
+                          (else
+                            (if (lt next_param pcnt)
                               (then
-                                (do (call w_u8 out wr 1))
-                                (do (call w_u16_le out wr next_param))
-                                (set next_param (add next_param 1)))
-                              (else (ret (call make_err "example table column does not match expected parameter")))))
-                          (else (ret (call make_err "internal param span error")))))
-                      (else (ret (call make_err "example table column does not match expected parameter"))))))))))
+                                (let ps (load p_starts next_param))
+                                (let pe (load p_ends next_param))
+                                (if (and (ge ps 0) (and (le ps pe) (le pe (len params_tlv))))
+                                  (then
+                                    (if (call slices_eq cells ca cb params_tlv ps pe)
+                                      (then
+                                        (do (call w_u8 out wr 1))
+                                        (do (call w_u16_le out wr next_param))
+                                        (set next_param (add next_param 1)))
+                                      (else (ret (call make_err "example table column does not match expected parameter")))))
+                                  (else (ret (call make_err "internal param span error")))))
+                              (else (ret (call make_err "example table column does not match expected parameter"))))))))))))))
         (set cpos ce)
         (set ci (add ci 1)))
 
       (if (ne next_param pcnt)
         (then (ret (call make_err "example table is missing parameter(s)"))))
-      (if (and (not has_ret) (not has_stdout))
-        (then (ret (call make_err "example table must include a 'returns'/'result' or 'stdout' column"))))
+      (if (and (not has_ret) (and (not has_stdout) (not has_stderr)))
+        (then (ret (call make_err "example table must include a 'returns'/'result', 'stdout', or 'stderr' column"))))
       (ret out)))
 
   ; Looks up `src[s..e]` in `consts_tlv` (`[u32 count]([u16 len][name][i64 val])*`), storing value in `out_val[0]`.

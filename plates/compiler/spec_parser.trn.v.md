@@ -52,6 +52,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: alloc, fs\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, http, db\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, async, net\n" | STATUS_OK |
+| "# a\n## Permissions\n- Only: alloc, proc\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, smt, wasm\n" | STATUS_OK |
 | "# a\n## Limits\n- Frobs: <= 5\n" | ERR_BAD_LIMIT |
 | "# a\n## Limits\n- Overflow: checked\n" | STATUS_OK |
@@ -120,6 +121,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Behavior\n### `f(x: int) -> int`\n- Then `result >= 0`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/t\n## Tests\n### `ok() -> bool`\n" | STATUS_OK |
 | "# a/tests/neg\n## Expect Failure\n- Stage: `proof`\n- Contains: `precondition`\n## Tests\n### `bad() -> int`\n" | STATUS_OK |
+| "# a/tests/neg\n## Expect Failure\n- Stage: `bogus`\n## Tests\n### `bad() -> int`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/neg\n## Expect Failure\n- Bogus: `x`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/neg\n## Expect Failure\n## Expect Failure\n" | ERR_DUP_SECTION |
 | "# api/orders\n## Routes\n- `GET /health` -> `health`\n- `POST /orders/:id/pay` -> `pay_order`\n## Behavior\n### `health() -> bytes`\n" | STATUS_OK |
@@ -172,7 +174,7 @@ Portable VerifiedMark linter entry point returning the 16-word diagnostic header
 
 ### `lint_spec_status(src: bytes, core_only: bool) -> int`
 
-Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.3 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.3`) when `core_only == false`.
+Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.4 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.4`) when `core_only == false`.
 
 - Returns `result >= 0`
 
@@ -187,6 +189,7 @@ Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid 
 | "# Shop/Api\n## Limits\n- Max file lines: <= 600\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Overflow: bv\n" | true | STATUS_OK |
 | "# Shop/Api\n## Permissions\n- Only: `alloc, smt`\n" | true | ERR_BAD_PERMISSION |
+| "# Shop/Api\n## Permissions\n- Only: `proc`\n" | true | STATUS_OK |
 | "# Invalid/Traversal\n## Behavior\n### `f(s: bytes) -> bytes`\n#### Case: bad\n- `s`: `@file(\"../secret.txt\")`\n" | true | ERR_BAD_CONTRACT |
 
 ### `spec_record_offset(idx: int) -> int`

@@ -179,7 +179,7 @@ Classifies a canonical `.trn.v.md` contract bullet into `[1, 1, expr...]` (`Give
 
 ### `parse_table_header(row: bytes, params_tlv: bytes) -> bytes`
 
-Splits a Markdown example table header row and validates columns against the enclosing export's parameter list (`[u32_le count]([u32_le len][name])*`), returning `[1, u32_le col_count, (kind: u8, param_idx: u16_le)*]` (`1=Param`, `2=Returns`, `3=Stdout`, `4=Seed`) or `[0, utf8 error]`.
+Splits a Markdown example table header row and validates columns against the enclosing export's parameter list (`[u32_le count]([u32_le len][name])*`), returning `[1, u32_le col_count, (kind: u8, param_idx: u16_le)*]` (`1=Param`, `2=Returns`, `3=Stdout`, `4=Seed`, `5=Stdin`, `6=Stderr`) or `[0, utf8 error]`.
 
 - Returns `len(result) > 0`
 
@@ -187,6 +187,7 @@ Splits a Markdown example table header row and validates columns against the enc
 | --- | --- | --- |
 | "| a | b | returns |" | b"\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00b" | b"\x01\x03\x00\x00\x00\x01\x00\x00\x01\x01\x00\x02\x00\x00" |
 | "| a | stdout | seed |" | b"\x01\x00\x00\x00\x01\x00\x00\x00a" | b"\x01\x03\x00\x00\x00\x01\x00\x00\x03\x00\x00\x04\x00\x00" |
+| "| a | stdin | returns | stderr |" | b"\x01\x00\x00\x00\x01\x00\x00\x00a" | b"\x01\x04\x00\x00\x00\x01\x00\x00\x05\x00\x00\x02\x00\x00\x06\x00\x00" |
 
 ### `parse_simulate_heading(heading: bytes, consts_tlv: bytes) -> bytes`
 
