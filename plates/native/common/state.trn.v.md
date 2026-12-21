@@ -35,6 +35,11 @@ target-isolated native backends.
 - `OFF_RT_USED = 247552`
 - `OFF_RO_HASH = 247680`
 - `RO_HASH_CAP = 8192`
+- `OFF_RO_DESC = 256000`
+- `MAX_RO_DESCS = 8192`
+- `OFF_SLOT_REG = 264192`
+- `OFF_PIN_NAME = 264448`
+- `OFF_FN_LEAF = 264512`
 
 ## Permissions
 - Only: `alloc`
@@ -50,7 +55,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 262144 and len(tables) == 262144`
+- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 262144 and len(tables) == 278528`
 
 ## Behavior
 
@@ -161,11 +166,25 @@ Parses a decimal, `0x` hex, or boolean literal at `src[off..off+ln]` into `res[1
 
 ### `intern_str_lit(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
-Decodes and hash-deduplicates a quoted string literal inside `ctx.ro`, returning `(start_off << 32) | byte_len` or `-1`.
+Decodes and hash-deduplicates a quoted string literal inside `ctx.ro` prefixed by an 8-byte-aligned
+16-byte `{len, ptr}` descriptor, returning `(desc_off << 32) | desc_idx` or `-1`.
+
+### `build_patched_rodata(ctx: EmitState, ro_base_va: int) -> bytes`
+
+Returns a copy of `ctx.ro[0..ro_pos]` with every static string descriptor's `ptr` word patched to
+`ro_base_va + desc_off + 16` for fixed-VA ELF64/PE64 executables.
+
+- Given `0 <= ro_base_va <= 1000000000000`
+- Returns `len(result) <= 262144`
+
+### `append_pie_ro_index(ctx: EmitState) -> int`
+
+Appends a 4-byte-aligned `u32_le[ro_desc_cnt]` table of descriptor offsets to `ctx.ro` for PIE
+startup initialization (macOS ARM64), returning the table's offset inside `ctx.ro` or `-1`.
 
 ### `resolve_bytes_const(ctx: EmitState, src: bytes, ci: int) -> int`
 
-Lazily interns and caches `bytes` constant `ci` into `ctx.ro`, returning `(start_off << 32) | byte_len` or `-1` so unused `bytes` constants occupy zero `.rodata` bytes.
+Lazily interns and caches `bytes` constant `ci` into `ctx.ro`, returning `(desc_off << 32) | desc_idx` or `-1` so unused `bytes` constants occupy zero `.rodata` bytes.
 
 ### `find_local(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
@@ -244,3 +263,28 @@ Returns `true` iff function `fidx` was marked reachable by `analyze_reachability
 ### `is_rt_used(ctx: EmitState, slot: int) -> bool`
 
 Returns `true` iff runtime stub `slot` (`0..127`) is required by `_start` or a reachable function.
+
+### `local_slot_reg(ctx: EmitState, slot: int) -> int`
+
+Returns the pinned callee-saved register index (`0..5`) for local `slot`, or `-1` when stored on
+the stack frame.
+
+### `bind_local_reg_if_pinned(ctx: EmitState, src: bytes, slot: int, off: int, ln: int) -> unit`
+
+Assigns local `slot` to its planned callee-saved register in `OFF_SLOT_REG` if `src[off..off+ln]`
+was selected by `plan_fn_reg_locals`.
+
+### `plan_fn_reg_locals(ctx: EmitState, src: bytes, ast: buf, params_n: int, body_n: int, max_regs: int) -> int`
+
+Scans a function's parameter list and body AST once to compute loop-weighted variable hotness,
+pin up to `max_regs` unshadowed hot locals into callee-saved registers (`st[102]`), and size the
+minimal 16-byte-aligned stack frame (`st[103]`). Returns the number of pinned registers.
+
+### `analyze_leaf_inlines(ctx: EmitState, src: bytes, ast: buf) -> unit`
+
+Marks pure, straight-line, small leaf functions (`<= 4` params, `<= 32` AST nodes, no calls or
+allocations) in `OFF_FN_LEAF` for direct inline expansion at call sites.
+
+### `is_fn_leaf_inline(ctx: EmitState, fidx: int) -> bool`
+
+Returns `true` iff function `fidx` was marked safe for direct leaf inlining.

@@ -5667,6 +5667,239 @@ class NativeCliSuite:
             srv.server_close()
             t_srv.join(timeout=2.0)
 
+    def test_native_codegen_optimizer_and_4target_parity(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_opt_") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+
+            proj = ws / "plates" / "opt_verify"
+            (proj / ".trn").mkdir(parents=True)
+            (proj / "_plate.trn.v.md").write_text(
+                "# opt_verify\n\n## Permissions\n- Only: `alloc, clock, io`\n",
+                encoding="utf-8",
+            )
+            (proj / "main.trn.v.md").write_text(
+                "# opt_verify/main\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (proj / ".trn" / "main.trn").write_text(
+                "(module opt_verify/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/time/clock as clk)\n"
+                "  (const TAG bytes \"TERRANE_STATIC_RO_TAG\")\n"
+                "  (enum Box (variant Empty) (variant Val i64))\n"
+                "  ; 0-param, 2-param (with colliding local names), and 4-param pure leaf helpers\n"
+                "  (fn leaf_const (params) (eff) (ret i64) (body (ret 17)))\n"
+                "  (fn mix (params (val acc i64) (val i i64)) (eff)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let t (add (mul acc 31) i))\n"
+                "      (ret (bxor t (shr_u acc 7)))))\n"
+                "  (fn blend4 (params (val a i64) (val b i64) (val c i64) (val d i64)) (eff)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let x (add a b))\n"
+                "      (let y (sub c d))\n"
+                "      (ret (add (mul x 3) y))))\n"
+                "  (fn fib (params (val n i64)) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (if (le n 1) (then (ret n)))\n"
+                "      (ret (add (call fib (sub n 1)) (call fib (sub n 2))))))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc clock io) (ret i64)\n"
+                "    (body\n"
+                "      ; 1. Pinned loop locals + direct leaf inlining + nested inline + name-collision hygiene\n"
+                "      (let_mut acc 0)\n"
+                "      (let_mut i 0)\n"
+                "      (while (lt i 10000)\n"
+                "        (set acc (call mix (call mix acc i) (call leaf_const)))\n"
+                "        (set i (add i 1)))\n"
+                "      (if (ne i 10000) (then (ret 10)))\n"
+                "      (let b4 (call blend4 10 20 50 8))\n"
+                "      (if (ne b4 132) (then (ret 11)))\n"
+                "      ; 2. Callee-saved regs preserved across deep recursion, host calls, and match\n"
+                "      (let_mut keep1 1234567)\n"
+                "      (let_mut keep2 7654321)\n"
+                "      (let_mut k 0)\n"
+                "      (while (lt k 10)\n"
+                "        (let f (call fib 12))\n"
+                "        (if (ne f 144) (then (ret 12)))\n"
+                "        (let _ts (call clk::now_ns))\n"
+                "        (let bx (make Box Val (add k 5)))\n"
+                "        (match bx\n"
+                "          (case (Empty) (ret 13))\n"
+                "          (case (Val v) (set keep1 (add keep1 v))))\n"
+                "        (set keep2 (sub keep2 1))\n"
+                "        (set k (add k 1)))\n"
+                "      (if (ne keep1 1234662) (then (ret 14)))\n"
+                "      (if (ne keep2 7654311) (then (ret 15)))\n"
+                "      ; 3. Shadowed locals must NOT clobber outer variable\n"
+                "      (let outer 42)\n"
+                "      (let_mut inner_sum 0)\n"
+                "      (let_mut s 0)\n"
+                "      (while (lt s 4)\n"
+                "        (if (ge s 2)\n"
+                "          (then (let outer 99) (set inner_sum (add inner_sum outer)))\n"
+                "          (else (set inner_sum (add inner_sum outer))))\n"
+                "        (set s (add s 1)))\n"
+                "      (if (or (ne outer 42) (ne inner_sum 282)) (then (ret 16)))\n"
+                "      ; 4. Static .rodata string & const bytes descriptors (500k iters, zero arena allocs)\n"
+                "      (let_mut slen 0)\n"
+                "      (let_mut j 0)\n"
+                "      (while (lt j 500000)\n"
+                "        (let lit \"TERRANE_STATIC_RO_LIT\")\n"
+                "        (set slen (add slen (add (len lit) (len TAG))))\n"
+                "        (set j (add j 1)))\n"
+                "      (if (ne slen 21000000) (then (ret 17)))\n"
+                "      (if (not (call cur::bytes_eq TAG \"TERRANE_STATIC_RO_TAG\")) (then (ret 18)))\n"
+                "      ; 5. Fused comparison branches (eq/ne/lt/le/gt/ge) across if/elif/select + load_u8\n"
+                "      (let sel_v (select (gt (load_u8 TAG 0) 64) 100 200))\n"
+                "      (if (ne sel_v 100) (then (ret 19)))\n"
+                "      (let_mut cmp_ok 0)\n"
+                "      (if (eq sel_v 99) (then (ret 20))\n"
+                "        (elif (le sel_v 100) (set cmp_ok 1))\n"
+                "        (else (ret 21)))\n"
+                "      (if (ne cmp_ok 1) (then (ret 22)))\n"
+                "      (do (host io.write_bytes \"OPT_VERIFY_OK\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            exe_ext = ".exe" if os.name == "nt" else ""
+            bin_path = ws / f"opt_verify{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/opt_verify", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+            res = run_cmd([str(bin_path)], cwd=ws)
+            assert res.stdout.strip() == b"OPT_VERIFY_OK", f"unexpected output: {res.stdout!r} err={res.stderr!r}"
+
+            # 6. Streaming Wasm-AOT leaf-inlining test (0-arg, 2-arg, 4-arg pure & memory-load leaves)
+            def uleb(n: int) -> bytes:
+                out = bytearray()
+                while True:
+                    b = n & 0x7F
+                    n >>= 7
+                    if n:
+                        out.append(b | 0x80)
+                    else:
+                        out.append(b)
+                        return bytes(out)
+
+            def sleb(n: int) -> bytes:
+                out = bytearray()
+                while True:
+                    b = n & 0x7F
+                    n >>= 7
+                    if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                        out.append(b)
+                        return bytes(out)
+                    out.append(b | 0x80)
+
+            def wsec(sid: int, payload: bytes) -> bytes:
+                return bytes([sid]) + uleb(len(payload)) + payload
+
+            def wvec(items: list[bytes]) -> bytes:
+                return uleb(len(items)) + b"".join(items)
+
+            def wbody(code_b: bytes, locs: bytes = b"\x00") -> bytes:
+                b = locs + code_b + b"\x0b"
+                return uleb(len(b)) + b
+
+            # Types: t0=() -> i32, t1=(i32,i32) -> i32, t2=(i32,i32,i32,i32) -> i32, t3=(i32) -> i32
+            types = wvec([
+                b"\x60\x00\x01\x7f",
+                b"\x60\x02\x7f\x7f\x01\x7f",
+                b"\x60\x04\x7f\x7f\x7f\x7f\x01\x7f",
+                b"\x60\x01\x7f\x01\x7f",
+            ])
+            # f0: () -> 7 (0-arg INLINE_LEAF)
+            # f1: (a, b) -> (a * 3 + b) (2-arg INLINE_LEAF)
+            # f2: (a, b, c, d) -> ((a + b) - (c - d)) (4-arg INLINE_LEAF)
+            # f3: (addr) -> i32.load(addr) (1-arg mem-load INLINE_LEAF)
+            # f4: export "run"(n) -> store 100 at [0], loop n times accumulating f1(acc, f0()) + f2(i, 2, 5, 1) + f3(0)
+            funcs = wvec([b"\x00", b"\x01", b"\x02", b"\x03", b"\x03"])
+            mems = wvec([b"\x00\x01"])
+            exps = wvec([b"\x03run\x00\x04"])
+            f0_b = wbody(b"\x41\x07")
+            f1_b = wbody(b"\x20\x00\x41\x03\x6c\x20\x01\x6a")
+            f2_b = wbody(b"\x20\x00\x20\x01\x6a\x20\x02\x20\x03\x6b\x6b")
+            f3_b = wbody(b"\x20\x00\x28\x02\x00")
+            # f4(p0=n): locals l1=i(i32), l2=acc(i32); [0]=100; loop while i < n: acc += f1(i, f0()) + f2(i, 2, 5, 1) + f3(0); i++
+            f4_code = (
+                b"\x41\x00\x41" + sleb(100) + b"\x36\x02\x00"  # i32.store(0, 100)
+                b"\x03\x40"  # loop
+                b"\x20\x01\x20\x00\x48"  # i < n (i32.lt_s)
+                b"\x04\x40"  # if
+                b"\x20\x02"  # acc
+                b"\x20\x01\x10\x00\x10\x01"  # f1(i, f0()) = 3*i + 7
+                b"\x20\x01\x41\x02\x41\x05\x41\x01\x10\x02"  # f2(i,2,5,1) = (i+2)-(5-1) = i - 2
+                b"\x6a"  # +
+                b"\x41\x00\x10\x03"  # f3(0) = 100
+                b"\x6a\x6a"  # + +
+                b"\x21\x02"  # local.set acc
+                b"\x20\x01\x41\x01\x6a\x21\x01"  # i += 1
+                b"\x0c\x01"  # br 1 (loop)
+                b"\x0b\x0b"  # end if, end loop
+                b"\x20\x02"  # return acc
+            )
+            f4_b = wbody(f4_code, b"\x01\x02\x7f")
+            # Pad with dummy data section >32KB so streaming AOT path (`x64_stream`/`a64_stream`) is forced!
+            data_sec = wvec([b"\x00\x41\x10\x0b" + uleb(34000) + (b"\x00" * 34000)])
+            wasm_bytes = (
+                b"\x00asm\x01\x00\x00\x00"
+                + wsec(1, types)
+                + wsec(3, funcs)
+                + wsec(5, mems)
+                + wsec(7, exps)
+                + wsec(10, wvec([f0_b, f1_b, f2_b, f3_b, f4_b]))
+                + wsec(11, data_sec)
+            )
+            wpath = ws / "leaf_stream.wasm"
+            wpath.write_bytes(wasm_bytes)
+            wbin = ws / f"leaf_stream{exe_ext}"
+            run_cmd([self.terrane, "build", str(wpath), "--native", "--no-cache", "-o", str(wbin)], cwd=ws)
+            wr = json.loads(run_cmd([str(wbin), "--__aot_fn", "run", "--__aot_args", "1000", "--__aot_json"], cwd=ws).stdout)
+            # Expected: sum_{i=0..999} (3*i + 7 + i - 2 + 100) = sum (4*i + 105) = 4*499500 + 105000 = 2103000
+            assert wr["ok"] is True and wr["return"] == 2103000, f"unexpected streaming leaf-inline result: {wr}"
+
+            # 7. Verify all 4 native targets + rodata deduplication + Windows PE64 IAT alignment
+            for triple, magic in [
+                ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                ("x86_64-pc-windows-msvc", b"MZ"),
+            ]:
+                out_p = ws / f"opt_verify_{triple.replace('-', '_')}.bin"
+                run_cmd(
+                    [self.terrane, "build", "plates/opt_verify", "--native", "--no-cache", "--target", triple, "-o", str(out_p)],
+                    cwd=ws,
+                )
+                raw = out_p.read_bytes()
+                assert raw[:len(magic)] == magic, f"bad magic for {triple}"
+                assert raw.count(b"TERRANE_STATIC_RO_TAG") == 1, f"{triple}: TAG not deduplicated"
+                assert raw.count(b"TERRANE_STATIC_RO_LIT") == 1, f"{triple}: LIT not deduplicated"
+                if triple == "x86_64-pc-windows-msvc":
+                    pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
+                    n_secs = struct.unpack_from("<H", raw, pe_off + 6)[0]
+                    opt_sz = struct.unpack_from("<H", raw, pe_off + 20)[0]
+                    sec_off = pe_off + 24 + opt_sz
+                    secs = {}
+                    for si in range(n_secs):
+                        sh = sec_off + si * 40
+                        sname = raw[sh : sh + 8].rstrip(b"\x00")
+                        vsize, vaddr, rsz, roff = struct.unpack_from("<IIII", raw, sh + 8)
+                        secs[sname] = (vsize, vaddr, rsz, roff)
+                    t_vsz, t_va, t_rsz, t_roff = secs[b".text"]
+                    i_vsz, i_va, _, _ = secs[b".idata"]
+                    text_end = t_roff + min(t_vsz, t_rsz)
+                    pos = t_roff
+                    while pos + 6 <= text_end:
+                        if raw[pos] == 0xFF and raw[pos + 1] == 0x15:
+                            disp = struct.unpack_from("<i", raw, pos + 2)[0]
+                            target_rva = t_va + (pos - t_roff) + 6 + disp
+                            if i_va <= target_rva < i_va + i_vsz:
+                                off_in_iat = target_rva - (i_va + 568)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8
+                        pos += 1
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -5707,6 +5940,7 @@ class NativeCliSuite:
             self.test_multicore_http_and_techempower_suite,
             self.test_std_proc_piped_subprocesses_and_z3_pipes,
             self.test_clock_now_ns_and_ext_otel_stack,
+            self.test_native_codegen_optimizer_and_4target_parity,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

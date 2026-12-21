@@ -12,7 +12,7 @@ for `io.*`, `fs.*`, `smt.z3`, `net.tcp_*`, and `db.*`.
 - `native/common` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 96 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Overflow: checked

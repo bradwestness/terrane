@@ -247,7 +247,7 @@
       (ret unit)))
 
   (fn x_compile_one_func
-    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (val def_idx i64) (mut cf buf) (mut po buf) (mut pn buf))
+    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (ref fn_flags buf) (val def_idx i64) (mut cf buf) (mut po buf) (mut pn buf))
     (eff alloc)
     (req (and (ge (len syms) 20) (ge (len cf) (mul X64_MAX_CF 8)) (ge (len po) X64_MAX_PATCH) (ge (len pn) X64_MAX_PATCH)))
     (ret bool)
@@ -387,7 +387,7 @@
             (set unreach 1)
             (set pc next_pc))
           (else
-            (let np2 (call x_emit_simple_op g syms wasm m op next_pc be tot_loc tmp vst))
+            (let np2 (call x_emit_simple_op g syms wasm m fn_flags op next_pc be tot_loc tmp vst))
             (if (or (lt np2 next_pc) (gt np2 be)) (then (ret false)))
             (set pc np2)))
         (set step (add step 1)))
@@ -517,12 +517,14 @@
         (let nm (call x_wf_name sym_prefix ii))
         (do (call gc::gc_set_fn_off g ii (call cs::find_fn_code_off ctx harness_src nm)))
         (set ii (add ii 1)))
+      (let fn_flags (alloc (select (gt tot_fns 0) tot_fns 1)))
+      (do (call x_prescan_mod wasm m fn_flags))
       (let cf (alloc (mul X64_MAX_CF 8)))
       (let po (alloc X64_MAX_PATCH))
       (let pn (alloc X64_MAX_PATCH))
       (let_mut di 0)
       (while (inv (and (ge di 0) (le di ndef))) (decreases (sub ndef di)) (lt di ndef)
-        (if (not (call x_compile_one_func g syms wasm m di cf po pn))
+        (if (not (call x_compile_one_func g syms wasm m fn_flags di cf po pn))
           (then (ret (alloc_bytes 0))))
         (set di (add di 1)))
       (do (call x_patch_harness_stubs g ctx harness_src hclen base_off nimp tot_fns sym_prefix))

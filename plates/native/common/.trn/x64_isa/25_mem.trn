@@ -60,7 +60,7 @@
       (do (call cs::emit_u32_le ctx 0))
       (do (call x64_patch_rel32 ctx doff (load st slot)))))
 
-  ; String literal `"..."` expression -> 16-byte descriptor [ro_len, lea(ro_off)].
+  ; String literal `"..."` expression -> static 16-byte .rodata descriptor (zero arena alloc!).
   (fn x64_emit_str_lit
     (params (mut ctx cs::EmitState) (ref src bytes) (val off i64) (val ln i64))
     (eff)
@@ -68,22 +68,7 @@
     (body
       (let packed (call cs::intern_str_lit ctx src off ln))
       (if (lt packed 0) (then (ret unit)))
-      (let ro_off (shr_u packed 32))
-      (let ro_len (band packed 4294967295))
-      ; mov eax, 16; call __rt_alloc_zero -> rax = hdr
-      (do (call cs::emit_u8 ctx 184))
-      (do (call cs::emit_u32_le ctx 16))
-      (do (call x64_call_rt ctx 15))
-      ; mov rcx, ro_len (48 b9 <i64>); mov [rax], rcx (48 89 08)
-      (do (call x64_emit2 ctx 72 185))
-      (do (call cs::emit_i64_le ctx ro_len))
-      (do (call x64_emit3 ctx 72 137 8))
-      ; lea rsi, [rip + disp32] (48 8d 35 <i32>); mov [rax + 8], rsi (48 89 70 08)
-      (do (call x64_emit3 ctx 72 141 53))
-      (let st (get ctx st))
-      (do (call cs::add_ro_reloc ctx (load st 0) ro_off))
-      (do (call cs::emit_u32_le ctx 0))
-      (do (call x64_emit4 ctx 72 137 112 8))))
+      (do (call x64_emit_ro_bytes_hdr ctx (shr_u packed 32) (band packed 4294967295)))))
 
   ; (alloc n) [is_buf=true] / (alloc_bytes n) [is_buf=false]
   (fn x64_emit_alloc
@@ -116,6 +101,16 @@
     (body
       (let a2 (call cs::ast_next ast a1))
       (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (if (call x64_try_load_atom_rcx ctx src ast a2)
+        (then
+          ; mov rax, [rax+8] (48 8b 40 08)
+          (do (call x64_emit4 ctx 72 139 64 8))
+          (if is_u8
+            ; movzx rax, byte ptr [rax + rcx] (48 0f b6 04 08)
+            (then (do (call x64_emit4 ctx 72 15 182 4)) (do (call cs::emit_u8 ctx 8)))
+            ; mov rax, qword ptr [rax + rcx*8] (48 8b 04 c8)
+            (else (do (call x64_emit4 ctx 72 139 4 200))))
+          (ret unit)))
       (do (call cs::emit_u8 ctx 80))
       (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
       ; pop rcx (59 = b_hdr); mov rcx, [rcx+8] (48 8b 49 08 = data_ptr)

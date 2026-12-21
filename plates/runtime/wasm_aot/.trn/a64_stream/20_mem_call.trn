@@ -110,11 +110,12 @@
       (ret p2)))
 
   (fn a_emit_call_op
-    (params (mut g gc::GrowCode) (ref syms buf) (ref m wd::WasmMod) (val fidx i64) (mut vst buf))
+    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (ref fn_flags buf) (val fidx i64) (mut tmp buf) (mut vst buf))
     (eff alloc)
-    (req (and (ge (len syms) 20) (ge (len vst) AVS_LEN)))
+    (req (and (ge (len syms) 20) (ge (len tmp) 3) (ge (len vst) AVS_LEN)))
     (ret bool)
     (body
+      (if (call a_try_inline_leaf g syms wasm m fidx fn_flags vst tmp) (then (ret true)))
       (let ap (call a_fn_arity_pack m fidx))
       (let np (band (shr_u ap 16) 0xffff))
       (let nr (band ap 0xffff))
@@ -145,8 +146,10 @@
           (do (call gc::gc_add_reloc g pos fidx))
           (do (call a_add_sp g (mul np 16)))
           (do (call a_vs_reset vst (select (ge d np) (sub d np) 0)))))
-      (do (call a_check_trap g))
-      (do (call a_reload_mem_cache g))
+      (let_mut fl 0)
+      (if (and (ge fidx 0) (lt fidx (len fn_flags))) (then (set fl (load fn_flags fidx))))
+      (if (eq (band fl AFL_NO_TRAP) 0) (then (do (call a_check_trap g))))
+      (if (eq (band fl AFL_NO_GROW) 0) (then (do (call a_reload_mem_cache g))))
       (if (gt nr 0) (then (do (call a_vs_push_acc g vst))))
       (ret true)))
 
@@ -237,7 +240,7 @@
       (ret np)))
 
   (fn a_emit_simple_op
-    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (val op i64) (val next_pc i64) (val bend i64) (val tot_loc i64) (mut tmp buf) (mut vst buf))
+    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (ref fn_flags buf) (val op i64) (val next_pc i64) (val bend i64) (val tot_loc i64) (mut tmp buf) (mut vst buf))
     (eff alloc)
     (req (and (ge (len syms) 20) (ge (len tmp) 3) (ge (len vst) AVS_LEN) (ge next_pc 0) (le next_pc bend) (le bend (len wasm)) (ge tot_loc 0) (le tot_loc 4095)))
     (ret i64)
@@ -248,7 +251,7 @@
           (if (not (call wd::read_uleb32 wasm next_pc bend tmp)) (then (ret -1)))
           (let fidx (load tmp 0))
           (let np (load tmp 1))
-          (if (not (call a_emit_call_op g syms m fidx vst)) (then (ret -1)))
+          (if (not (call a_emit_call_op g syms wasm m fn_flags fidx tmp vst)) (then (ret -1)))
           (ret np)))
       (if (eq op 17)
         (then
