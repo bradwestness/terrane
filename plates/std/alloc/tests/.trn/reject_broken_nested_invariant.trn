@@ -1,0 +1,23 @@
+; Negative proof test: must be rejected by Z3 because `BadWrapper` inherits `StrBuf`'s nested invariant.
+(module std/alloc/tests/reject_broken_nested_invariant
+  (struct BadWrapper
+    (field buf std/alloc/str_buf::StrBuf)
+    (field tag i64))
+
+  (fn make_corrupt_wrapper
+    (params)
+    (eff alloc)
+    (ret BadWrapper)
+    (body
+      (let b (call std/alloc/str_buf::str_buf_new 8))
+      (set_field b count -1)
+      (ret (new BadWrapper b 0))))
+
+  (fn test_trigger
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let w (call make_corrupt_wrapper))
+      (ret (eq (get w tag) 0))))
+)

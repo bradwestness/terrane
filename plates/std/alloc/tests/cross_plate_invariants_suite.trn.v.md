@@ -29,3 +29,11 @@ Mutates an imported `std/alloc/str_buf::StrBuf` inside a `while` loop (and a nes
 ### `test_mut_buf_len_preserved_across_helpers() -> bool`
 
 Mutates `buf` and `bytes` buffers through private helpers (directly, inside `if`/`else`, and inside a `while` loop) without manual `(ens (ge (len ...) ...))` postconditions, then verifies subsequent preconditions relying on preserved buffer lengths.
+
+### `append_wrapped_bang(w: BufWrapper) -> unit`
+
+Appends `'!'` to `w.buf` on a wrapper struct declaring zero `## Invariants` of its own, relying on automatic nested invariant propagation from `std/alloc/str_buf::StrBuf`.
+
+### `test_nested_struct_invariants() -> bool`
+
+Exercises 1-level (`BufWrapper { buf: StrBuf }`) and 2-level (`OuterWrapper { wrap: BufWrapper }`) wrapper structs with zero manual invariants across exports, private helpers, conditional `if` branches, and `while` loops.

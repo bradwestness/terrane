@@ -1155,44 +1155,32 @@
                                   (break)))
                               (set ci (sub ci 1))))
                           (else
-                            ; `(get obj fld)` passed to `mut` param: copy-on-write clone `obj` with `fld -> post_h`
+                            ; `(get ... fld)` passed to `mut` param (up to depth 8): copy-on-write clone along the get-chain
                             (if (eq an_tag 1)
                               (then
-                                (let gfc (load ast (add 6 (mul an 4))))
-                                (if (and (ge gfc 0) (lt gfc node_count))
+                                (let gh_buf (alloc 17))
+                                (let gdepth (call peel_get_chain src ast node_count an gh_buf))
+                                (if (gt gdepth 0)
                                   (then
-                                    (let gspan (load ast (add 5 (mul gfc 4))))
-                                    (let glen (band gspan MASK_U32))
-                                    (let gh (call hash_slice src (shr_u gspan 32) glen))
-                                    (if (and (eq glen 3) (eq gh 12098758601))
+                                    (let obj_id (load gh_buf 8))
+                                    (if (and (ge obj_id 0) (lt obj_id node_count))
                                       (then
-                                        (let obj_id (load ast (add 7 (mul gfc 4))))
-                                        (if (and (ge obj_id 0) (lt obj_id node_count) (eq (shr_u (load ast (add 4 (mul obj_id 4))) 56) 3))
-                                          (then
-                                            (let fld_id (load ast (add 7 (mul obj_id 4))))
-                                            (if (and (ge fld_id 0) (lt fld_id node_count) (eq (shr_u (load ast (add 4 (mul fld_id 4))) 56) 3))
-                                              (then
-                                                (let ospan (load ast (add 5 (mul obj_id 4))))
-                                                (let olen (band ospan MASK_U32))
-                                                (let oh (call hash_slice src (shr_u ospan 32) olen))
-                                                (let fspan (load ast (add 5 (mul fld_id 4))))
-                                                (let flen2 (band fspan MASK_U32))
-                                                (let fld_h (call hash_slice src (shr_u fspan 32) flen2))
-                                                (let_mut ci (sub saved_n 1))
-                                                (while
-                                                  (inv (and (ge ci -1) (lt ci saved_n)))
-                                                  (decreases ci)
-                                                  (ge ci 0)
-                                                  (let sb (mul ci 3))
-                                                  (if (and (eq (load saved_env sb) oh) (eq (load saved_env (add sb 1)) olen))
-                                                    (then
-                                                      (let old_obj (load saved_env (add sb 2)))
-                                                      (let new_obj (call pool_fresh st pool "mut_st" 0))
-                                                      (let _cp (call copy_struct_fields st old_obj new_obj))
-                                                      (let _fs (call fld_set st new_obj fld_h post_h))
-                                                      (store saved_env (add sb 2) new_obj)
-                                                      (break)))
-                                                  (set ci (sub ci 1)))))))))))))))))))))
+                                        (let ospan (load ast (add 5 (mul obj_id 4))))
+                                        (let olen (band ospan MASK_U32))
+                                        (let oh (call hash_slice src (shr_u ospan 32) olen))
+                                        (let_mut ci (sub saved_n 1))
+                                        (while
+                                          (inv (and (ge ci -1) (lt ci saved_n)))
+                                          (decreases ci)
+                                          (ge ci 0)
+                                          (let sb (mul ci 3))
+                                          (if (and (eq (load saved_env sb) oh) (eq (load saved_env (add sb 1)) olen))
+                                            (then
+                                              (let old_obj (load saved_env (add sb 2)))
+                                              (let new_obj (call cow_update_get_chain st pool old_obj gh_buf gdepth post_h))
+                                              (store saved_env (add sb 2) new_obj)
+                                              (break)))
+                                          (set ci (sub ci 1)))))))))))))))))
             (set mi (add mi 1)))
 
           ; Bind `result` -> ret_sym and assume callee (ens ...) postconditions (with `old_env` active)
@@ -1245,10 +1233,82 @@
             (set si (add si 1)))))
       (ret ret_sym)))
 
+  ; Peels a `(get (get ... fld_k) ... fld_0)` chain rooted at a variable atom into `gh_buf[0..depth-1]`
+  ; (outermost-to-innermost field hashes) and `gh_buf[8] = root_atom_node_id`. Returns depth (`0..8`).
+  (fn peel_get_chain
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val start_id i64) (mut gh_buf buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len gh_buf) 17)))
+    (ens (and (ge result 0) (le result 8)))
+    (ret i64)
+    (body
+      (let_mut cur start_id)
+      (let_mut depth 0)
+      (while
+        (inv (and (ge depth 0) (le depth 8)))
+        (decreases (sub 8 depth))
+        (and (lt depth 8) (ge cur 0) (lt cur node_count) (eq (shr_u (load ast (add 4 (mul cur 4))) 56) 1))
+        (let gfc (load ast (add 6 (mul cur 4))))
+        (if (or (lt gfc 0) (ge gfc node_count)) (then (ret 0)))
+        (let gspan (load ast (add 5 (mul gfc 4))))
+        (let glen (band gspan MASK_U32))
+        (let gh (call hash_slice src (shr_u gspan 32) glen))
+        (if (or (ne glen 3) (ne gh 12098758601)) (then (ret 0)))
+        (let obj_id (load ast (add 7 (mul gfc 4))))
+        (if (or (lt obj_id 0) (ge obj_id node_count)) (then (ret 0)))
+        (let fld_id (load ast (add 7 (mul obj_id 4))))
+        (if (or (lt fld_id 0) (ge fld_id node_count) (ne (shr_u (load ast (add 4 (mul fld_id 4))) 56) 3))
+          (then (ret 0)))
+        (let fspan (load ast (add 5 (mul fld_id 4))))
+        (store gh_buf depth (call hash_slice src (shr_u fspan 32) (band fspan MASK_U32)))
+        (set depth (add depth 1))
+        (set cur obj_id))
+      (if (and (gt depth 0) (ge cur 0) (lt cur node_count) (eq (shr_u (load ast (add 4 (mul cur 4))) 56) 3))
+        (then
+          (store gh_buf 8 cur)
+          (ret depth)))
+      (ret 0)))
+
+  ; Copy-on-write clones structs along `gh_buf[0..depth-1]` rooted at `root_h` (using `gh_buf[9..17]` as scratch),
+  ; updating the leaf to `leaf_h`.
+  (fn cow_update_get_chain
+    (params (mut st buf) (mut pool bytes) (val root_h i64) (mut gh_buf buf) (val depth i64) (val leaf_h i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge (len gh_buf) 17) (ge depth 1) (le depth 8)))
+    (ret i64)
+    (body
+      (store gh_buf (add 9 (sub depth 1)) root_h)
+      (let_mut d (sub depth 1))
+      (while
+        (inv (and (ge d 0) (lt d depth)))
+        (decreases d)
+        (gt d 0)
+        (let par (load gh_buf (add 9 d)))
+        (let fh (load gh_buf d))
+        (let_mut nxt (call fld_get st par fh))
+        (if (lt nxt 0)
+          (then
+            (set nxt (call pool_fresh st pool "fld" 0))
+            (let _fs0 (call fld_set st par fh nxt))))
+        (store gh_buf (add 9 (sub d 1)) nxt)
+        (set d (sub d 1)))
+      (let_mut cur_h leaf_h)
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k depth)))
+        (decreases (sub depth k))
+        (lt k depth)
+        (let new_obj (call pool_fresh st pool "mut_st" 0))
+        (let _cp (call copy_struct_fields st (load gh_buf (add 9 k)) new_obj))
+        (let _fs (call fld_set st new_obj (load gh_buf k) cur_h))
+        (set cur_h new_obj)
+        (set k (add k 1)))
+      (ret cur_h)))
+
   ; Havocs any caller variables passed to `mut` parameters of `(call callee args...)` inside a loop body.
   (fn havoc_call_mut_args
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (val call_node i64))
-    (eff)
+    (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4)) (ge (len st) ST_WORDS)))
     (ret i64)
     (body
@@ -1305,8 +1365,8 @@
                           (let arg_tag (shr_u (load ast (add 4 (mul arg 4))) 56))
                           (let_mut ah 0)
                           (let_mut alen 0)
-                          (let_mut is_get_fld 0)
-                          (let_mut fld_h 0)
+                          (let_mut gdepth 0)
+                          (let gh_buf (alloc 17))
                           (let_mut target_ok 0)
                           (if (eq arg_tag 3)
                             (then
@@ -1317,33 +1377,31 @@
                             (else
                               (if (eq arg_tag 1)
                                 (then
-                                  (let gfc (load ast (add 6 (mul arg 4))))
-                                  (if (and (ge gfc 0) (lt gfc node_count))
+                                  (set gdepth (call peel_get_chain src ast node_count arg gh_buf))
+                                  (if (gt gdepth 0)
                                     (then
-                                      (let gspan (load ast (add 5 (mul gfc 4))))
-                                      (let glen (band gspan MASK_U32))
-                                      (let gh (call hash_slice src (shr_u gspan 32) glen))
-                                      (if (and (eq glen 3) (eq gh 12098758601))
+                                      (let obj_id (load gh_buf 8))
+                                      (if (and (ge obj_id 0) (lt obj_id node_count))
                                         (then
-                                          (let obj_id (load ast (add 7 (mul gfc 4))))
-                                          (if (and (ge obj_id 0) (lt obj_id node_count) (eq (shr_u (load ast (add 4 (mul obj_id 4))) 56) 3))
-                                            (then
-                                              (let fld_id (load ast (add 7 (mul obj_id 4))))
-                                              (if (and (ge fld_id 0) (lt fld_id node_count) (eq (shr_u (load ast (add 4 (mul fld_id 4))) 56) 3))
-                                                (then
-                                                  (let ospan (load ast (add 5 (mul obj_id 4))))
-                                                  (set alen (band ospan MASK_U32))
-                                                  (set ah (call hash_slice src (shr_u ospan 32) alen))
-                                                  (let fspan (load ast (add 5 (mul fld_id 4))))
-                                                  (set fld_h (call hash_slice src (shr_u fspan 32) (band fspan MASK_U32)))
-                                                  (set is_get_fld 1)
-                                                  (set target_ok 1)))))))))))))
+                                          (let ospan (load ast (add 5 (mul obj_id 4))))
+                                          (set alen (band ospan MASK_U32))
+                                          (set ah (call hash_slice src (shr_u ospan 32) alen))
+                                          (set target_ok 1)))))))))
                           (if (eq target_ok 1)
                             (then
                               (let old_root (call env_get st ah alen))
                               (if (ge old_root 0)
                                 (then
-                                  (let old_h (select (eq is_get_fld 1) (call fld_get st old_root fld_h) old_root))
+                                  (let_mut old_h old_root)
+                                  (if (gt gdepth 0)
+                                    (then
+                                      (let_mut rd (sub gdepth 1))
+                                      (while
+                                        (inv (and (ge rd -1) (lt rd gdepth)))
+                                        (decreases (add rd 1))
+                                        (and (ge rd 0) (ge old_h 0))
+                                        (set old_h (call fld_get st old_h (load gh_buf rd)))
+                                        (set rd (sub rd 1)))))
                                   (let name_id (load ast (add 7 (mul pfc 4))))
                                   (let_mut is_buf 0)
                                   (let_mut psort 0)
@@ -1382,11 +1440,9 @@
                                             (then (let _lie (call init_enum_sym st pool new_h pe_idx))))))))
                                   (if (ge new_h 0)
                                     (then
-                                      (if (eq is_get_fld 1)
+                                      (if (gt gdepth 0)
                                         (then
-                                          (let new_obj (call pool_fresh st pool "loop_st" 0))
-                                          (let _cp (call copy_struct_fields st old_root new_obj))
-                                          (let _fs (call fld_set st new_obj fld_h new_h))
+                                          (let new_obj (call cow_update_get_chain st pool old_root gh_buf gdepth new_h))
                                           (let _le (call env_set st ah alen new_obj)))
                                         (else (let _le (call env_set st ah alen new_h))))))))))))))
                   (set pn (load ast (add 7 (mul pn 4))))
@@ -1400,7 +1456,7 @@
   ; Havocs every variable assigned by `(set x ...)`, `(set_field ...)`, `store*`, or `mut` call args inside a loop body.
   (fn havoc_mutated_vars
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (val first_stmt i64))
-    (eff)
+    (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4)) (ge (len st) ST_WORDS)))
     (ret i64)
     (body
