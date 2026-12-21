@@ -231,7 +231,7 @@
   (fn pack_macho_arm64_opts
     (params (ref code bytes) (ref rodata bytes) (val need_pthreads bool))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 262144)))
+    (req (and (le (len code) 65011712) (le (len rodata) 524288)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -282,7 +282,7 @@
   (fn pack_macho_arm64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 262144)))
+    (req (and (le (len code) 65011712) (le (len rodata) 524288)))
     (ret bytes)
     (body (ret (call pack_macho_arm64_opts code rodata false))))
 )

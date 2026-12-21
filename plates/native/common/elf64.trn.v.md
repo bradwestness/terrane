@@ -24,7 +24,7 @@ Packs x86-64 machine `code` (placed at file offset `0x78`, `vaddr = 0x400078`) a
 (`ET_EXEC`, `EM_X86_64`, single `PT_LOAD` `PF_R | PF_X` segment at `0x400000`).
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `67371008` bytes.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 262144`
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -39,7 +39,7 @@ following `code` into a standalone static ELF64 executable (`ET_EXEC`, `EM_AARCH
 `PT_LOAD` `PF_R | PF_X` segment at `0x400000`, `p_align = 0x10000`).
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `67371008` bytes.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 262144`
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |

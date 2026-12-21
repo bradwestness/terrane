@@ -250,7 +250,7 @@
   (fn pack_pe64_x86_64_opts
     (params (ref code bytes) (ref rodata bytes) (val need_ws2 bool) (val need_bcrypt bool))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -343,7 +343,7 @@
   (fn pack_pe64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
     (ret bytes)
     (body
       (ret (call pack_pe64_x86_64_opts code rodata true true))))

@@ -5,7 +5,7 @@
   (use compiler/sexpr_parser as par)
 
   (const MAX_CODE i64 6291456)
-  (const MAX_RO i64 262144)
+  (const MAX_RO i64 524288)
   (const MAX_FNS i64 4096)
   (const MAX_CONSTS i64 2048)
   (const MAX_LOCALS i64 256)
