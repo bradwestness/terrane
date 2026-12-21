@@ -5,7 +5,9 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 ## Now
 
 1. **Cross-Platform Piped Subprocess Management (`std/proc` + `eff proc`):** Once VerifiedMark [#94](https://github.com/bradwestness/verifiedmark/issues/94) adds the dedicated `proc` capability, separate process spawn/wait/kill from `fs` into `eff proc`, add cross-platform piped `stdin`/`stdout`/`stderr` streaming across all 4 native backends, and switch `terrane-verify`'s `z3` invocations from temp files to pipes.
-2. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
+2. **Native Codegen Optimizer (Register Allocation, Static `.rodata` String Descriptors & Leaf Inlining):** Pin hot loop locals in callee-saved registers (`plates/native/common/{x64_isa,a64_isa}`), emit immutable 16-byte `{len, ptr}` string-literal descriptors statically in `.rodata` (zero arena allocations per literal evaluation), and inline small leaf helpers across both Terrane IR and streaming Wasm-AOT for 2×–4× language-wide throughput gains.
+3. **High-Concurrency Event Loop (`epoll` / `kqueue` / Socket `io_uring`):** Add `O(ready)` readiness multiplexing (`epoll` on Linux, `kqueue` on macOS, plus optional Linux `io_uring` multishot `accept`/`recv`/`send`) and length-bounded `net.tcp_write_slice` to `std/http/serve` and `ext/http/server` so servers scale cleanly to 10,000+ concurrent connections without per-tick `pollfd` array rebuilds.
+4. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
 
 ## Next
 

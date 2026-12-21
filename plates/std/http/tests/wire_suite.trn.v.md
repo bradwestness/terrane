@@ -32,3 +32,7 @@ Exercises multi-chunk RFC 9112 decoding (with extensions, trailers, incomplete/m
 ### `test_http_date_and_dated_response() -> bool`
 
 Verifies RFC 7231 IMF-fixdate formatting (`format_http_date` across epoch, leap day 2024-02-29, and 2026-12-20) plus `format_http_response_dated` and `push_fast_response` (`Server` + `Date` headers).
+
+### `test_parse_request_span_and_slice_response() -> bool`
+
+Exercises zero-allocation `parse_request_span_at` across pipelined HTTP/1.1 requests, query-string splitting, `Connection: close`, HTTP/1.0, `TE+CL` smuggling rejection, incomplete buffers, and zero-copy `push_fast_response_slice`.

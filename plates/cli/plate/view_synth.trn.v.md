@@ -59,13 +59,15 @@ into a valid Terrane module namespace (`<cur_name>/views/<stem>`), or empty byte
 ### `synthesize_view_spec(ns: bytes, view_src: bytes) -> bytes`
 
 Parses the optional `<!-- @params ... -->` or `@params ...` header from `view_src` and returns the
-canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting `render(...) -> bytes`, or
-empty bytes if the `@params` header is malformed.
+canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting `render(...) -> bytes` and
+zero-copy streaming `render_into(_d: bytes, _c: buf, ...) -> bytes`, or empty bytes if the
+`@params` header is malformed.
 
 ### `synthesize_view_module(ns: bytes, plate_dir: bytes, view_path: bytes, view_src: bytes) -> bytes`
 
 Compiles `view_src` (using format mode inferred from `view_path`) into a dependency-free,
-Z3-verifiable Terrane `.trn` module implementing `render(...) -> bytes`, resolving `@asset(...)`
+Z3-verifiable Terrane `.trn` module implementing `render(...) -> bytes` and streaming
+`render_into(_d: bytes, _c: buf, ...) -> bytes`, resolving `@asset(...)`
 and `@svg(...)` against `plate_dir/_plate.trn.v.md`. Returns `[0, module_bytes...]` on success or
 `[1, utf8_error...]` on compile-time template error.
 

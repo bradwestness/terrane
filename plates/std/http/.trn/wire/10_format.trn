@@ -248,21 +248,25 @@
     (body
       (ret (call format_http_response_dated env keep_alive "" ""))))
 
-  ; Zero-envelope fast-path HTTP/1.1 response serializer appending directly into `out`.
-  (fn push_fast_response
-    (params (mut out sb::StrBuf) (val status i64) (ref content_type bytes) (ref body bytes) (val keep_alive bool) (ref server_name bytes) (ref date_hdr bytes))
+  ; Zero-copy fast-path HTTP/1.1 response serializer appending directly into `out` from `body_buf[body_off..body_off+body_len)`.
+  (fn push_fast_response_slice
+    (params (mut out sb::StrBuf) (val status i64) (ref content_type bytes) (ref body_buf bytes) (val body_off i64) (val body_len i64) (val keep_alive bool) (ref server_name bytes) (ref date_hdr bytes))
     (eff alloc)
+    (req (and (ge body_off 0) (ge body_len 0) (le body_off (len body_buf)) (le body_len (sub (len body_buf) body_off))))
     (ret unit)
     (body
-      (let st (select (and (ge status 100) (le status 599)) status 500))
-      (do (call sb::str_buf_push_bytes out "HTTP/1.1 "))
-      (do (call sb::str_buf_push_i64 out st))
-      (do (call sb::str_buf_push_u8 out 32))
-      (do (call sb::str_buf_push_bytes out (call status_reason st)))
-      (do (call sb::str_buf_push_bytes out "\r\nContent-Type: "))
+      (if (eq status 200)
+        (then (do (call sb::str_buf_push_bytes out "HTTP/1.1 200 OK\r\nContent-Type: ")))
+        (else
+          (let st (select (and (ge status 100) (le status 599)) status 500))
+          (do (call sb::str_buf_push_bytes out "HTTP/1.1 "))
+          (do (call sb::str_buf_push_i64 out st))
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_bytes out (call status_reason st)))
+          (do (call sb::str_buf_push_bytes out "\r\nContent-Type: "))))
       (do (call sb::str_buf_push_bytes out content_type))
       (do (call sb::str_buf_push_bytes out "\r\nContent-Length: "))
-      (do (call sb::str_buf_push_i64 out (len body)))
+      (do (call sb::str_buf_push_i64 out body_len))
       (if (gt (len server_name) 0)
         (then
           (do (call sb::str_buf_push_bytes out "\r\nServer: "))
@@ -272,8 +276,17 @@
           (do (call sb::str_buf_push_bytes out "\r\nDate: "))
           (do (call sb::str_buf_push_bytes out date_hdr))))
       (do (call sb::str_buf_push_bytes out (select keep_alive "\r\nConnection: keep-alive\r\n\r\n" "\r\nConnection: close\r\n\r\n")))
-      (if (gt (len body) 0)
-        (then (do (call sb::str_buf_push_bytes out body))))
+      (if (gt body_len 0)
+        (then (do (call sb::str_buf_push_slice out body_buf body_off body_len))))
+      (ret unit)))
+
+  ; Zero-envelope fast-path HTTP/1.1 response serializer appending directly into `out`.
+  (fn push_fast_response
+    (params (mut out sb::StrBuf) (val status i64) (ref content_type bytes) (ref body bytes) (val keep_alive bool) (ref server_name bytes) (ref date_hdr bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_fast_response_slice out status content_type body 0 (len body) keep_alive server_name date_hdr))
       (ret unit)))
 
   (fn store_2d

@@ -11,8 +11,9 @@ runtime dependencies.
   `4096`) with kernel-level connection sharding and `TCP_NODELAY` + `MSG_NOSIGNAL`/`SO_NOSIGPIPE`.
 - **Non-Blocking `poll()` Multiplexing & HTTP/1.1 Pipelining:** Each worker owns a fixed-capacity
   `ConnPool` with pre-allocated read/write slabs (`8 KB` / `32 KB` per slot), zero-allocation
-  `recv_into`, pipelined request parsing (`parse_buffered_request_at`), batched write coalescing,
-  and per-batch `(arena_scope ...)` O(1) memory reclamation (**0 bytes/sec permanent heap growth**).
+  `recv_into`, zero-allocation span request parsing (`std/http/wire::parse_request_span_at`),
+  batched write coalescing (`push_fast_response_slice`), and per-batch `(arena_scope ...)` O(1)
+  memory reclamation (**0 bytes/sec permanent heap growth**).
 - **1 Hz Cached RFC 7231 `Date` Header:** `std/http/wire::format_http_date` refreshes the 29-byte
   IMF-fixdate header in-place at most once per second per worker alongside `Server: Terrane`.
 - **Async-Signal-Safe Graceful Shutdown:** `std/http/serve::signal_fd` (`signalfd4` on Linux,
@@ -53,11 +54,11 @@ Measured with `python3 scripts/bench-techempower.py` (16 server workers, 8 clien
 
 | Benchmark | Throughput | Completed (3s) | Errors | p50 | p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Plaintext (`p=16` pipelined)** | **5,199,866 req/s** | 15,599,600 | 0 | 1ms | 2ms |
-| **Plaintext (`p=1` keep-alive)** | **1,351,975 req/s** | 4,055,927 | 0 | 1ms | 1ms |
-| **JSON (`p=1` dynamic)** | **1,227,575 req/s** | 3,682,727 | 0 | 1ms | 1ms |
-| **Single DB (SQLite 3.55)** | **792,520 req/s** | 2,377,561 | 0 | 1ms | 1ms |
-| **20 Queries (SQLite 3.55)** | **143,651 req/s** | 430,953 | 0 | 1ms | 1ms |
-| **Fortunes (SQLite + Pave HTML)** | **298,638 req/s** | 895,916 | 0 | 1ms | 1ms |
-| **20 Updates (SQLite 3.55)** | **55,347 req/s** | 166,043 | 0 | 1ms | 4ms |
-| **Graceful `SIGTERM` shutdown** | **5.2 ms** (exit `0`) | — | — | — | — |
+| **Plaintext (`p=16` pipelined)** | **7,493,722 req/s** | 22,481,168 | 0 | 1ms | 1ms |
+| **Plaintext (`p=1` keep-alive)** | **1,325,882 req/s** | 3,977,648 | 0 | 1ms | 1ms |
+| **JSON (`p=1` dynamic)** | **1,222,930 req/s** | 3,668,792 | 0 | 1ms | 1ms |
+| **Single DB (SQLite 3.55)** | **860,784 req/s** | 2,582,354 | 0 | 1ms | 1ms |
+| **20 Queries (SQLite 3.55)** | **151,196 req/s** | 453,588 | 0 | 1ms | 2ms |
+| **Fortunes (SQLite + Pave HTML)** | **379,564 req/s** | 1,138,694 | 0 | 1ms | 1ms |
+| **20 Updates (SQLite 3.55)** | **61,179 req/s** | 183,537 | 0 | 1ms | 4ms |
+| **Graceful `SIGTERM` shutdown** | **5.7 ms** (exit `0`) | — | — | — | — |
