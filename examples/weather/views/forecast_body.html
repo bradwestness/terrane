@@ -1,0 +1,15 @@
+<!-- @params feels_s: bytes, hum_s: bytes, wind_s: bytes, t_unit: bytes, w_unit: bytes, daily_rows: raw -->
+<div class="metrics">
+  <div class="metric-box">@svg('icons/thermo.svg')<div><small>Feels like</small><div><strong>{{ feels_s }}{{ t_unit }}</strong></div></div></div>
+  <div class="metric-box">@svg('icons/droplets.svg')<div><small>Humidity</small><div><strong>{{ hum_s }}%</strong></div></div></div>
+  <div class="metric-box">@svg('icons/wind.svg')<div><small>Wind</small><div><strong>{{ wind_s }}{{ w_unit }}</strong></div></div></div>
+</div>
+@if (daily_rows)
+<h3>7-Day Forecast</h3>
+<table>
+  <thead>
+    <tr><th>Date</th><th>Condition</th><th>High</th><th>Low</th><th>Precip</th></tr>
+  </thead>
+  <tbody>@raw(daily_rows)</tbody>
+</table>
+@endif

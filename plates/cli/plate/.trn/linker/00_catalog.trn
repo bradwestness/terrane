@@ -975,6 +975,14 @@
         (then
           (let vns (call copy_slice spec_rel 16 (sub (len spec_rel) 16)))
           (set sraw (call cli/plate/assets_synth::synthesize_assets_spec vns)))
+        (elif (and (ge (len spec_rel) 14) (call std/core/cursor::slices_eq spec_rel 0 14 "__view_spec__:" 0 14))
+          (let sep (call std/core/cursor::index_of_byte spec_rel 14 (len spec_rel) 124))
+          (if (and (gt sep 14) (lt (add sep 1) (len spec_rel)))
+            (then
+              (let vns (call copy_slice spec_rel 14 (sub sep 14)))
+              (let vp (call copy_slice spec_rel (add sep 1) (sub (len spec_rel) (add sep 1))))
+              (let vraw (call strip_bom (call std/fs/file::read_bytes vp)))
+              (set sraw (call cli/plate/view_synth::synthesize_view_spec vns vraw)))))
         (else
           (set sraw (call strip_bom (call std/fs/file::read_bytes spec_rel)))))
       (let sbuf (call compiler/spec_parser::parse_spec_md sraw))
@@ -1594,6 +1602,22 @@
             (then
               (do (call push_err err_spans err_cnt err_sb "failed to synthesize ## Assets dependency module"))
               (ret -1))))
+        (elif (and (ge (len mod_rel) 9) (call std/core/cursor::slices_eq mod_rel 0 9 "__view__:" 0 9))
+          (let sep (call std/core/cursor::index_of_byte mod_rel 9 (len mod_rel) 124))
+          (if (or (lt sep 9) (ge (add sep 1) (len mod_rel)))
+            (then
+              (do (call push_err err_spans err_cnt err_sb "malformed virtual view path"))
+              (ret -1)))
+          (let pdir (call copy_slice mod_rel 9 (sub sep 9)))
+          (let vp (call copy_slice mod_rel (add sep 1) (sub (len mod_rel) (add sep 1))))
+          (let vraw (call strip_bom (call std/fs/file::read_bytes vp)))
+          (set spec_clean (call cli/plate/view_synth::synthesize_view_spec ns vraw))
+          (let vres (call cli/plate/view_synth::synthesize_view_module ns pdir vraw))
+          (if (ne (load_u8 vres 0) 0)
+            (then
+              (do (call push_err err_spans err_cnt err_sb (call copy_slice vres 1 (sub (len vres) 1))))
+              (ret -1)))
+          (set mod_raw0 (call copy_slice vres 1 (sub (len vres) 1))))
         (else
           (let mod_res (call cli/plate/parts::read_module_at_path mod_rel))
           (if (ne (load_u8 mod_res 0) 0)

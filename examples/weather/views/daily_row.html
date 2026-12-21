@@ -1,0 +1,8 @@
+<!-- @params day_s: bytes, icon_svg: raw, cond_lbl: bytes, high_s: bytes, low_s: bytes, t_unit: bytes, precip_s: bytes -->
+<tr>
+  <td>{{ day_s }}</td>
+  <td><span class="cond-cell">@raw(icon_svg){{ cond_lbl }}</span></td>
+  <td>{{ high_s }}{{ t_unit }}</td>
+  <td>{{ low_s }}{{ t_unit }}</td>
+  <td>{{ precip_s }}%</td>
+</tr>
