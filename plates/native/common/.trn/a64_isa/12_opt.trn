@@ -112,11 +112,11 @@
           (ret true)))
       (if (and (eq op 10) (ge imm 1) (le imm 63))
         (then
-          (do (call a64_insn ctx (bor 2470444032 (shl imm 16))))
+          (do (call a64_insn ctx (bor 0x9340fc00 (shl imm 16))))
           (ret true)))
       (if (and (eq op 11) (ge imm 1) (le imm 63))
         (then
-          (do (call a64_insn ctx (bor 3544251392 (shl imm 16))))
+          (do (call a64_insn ctx (bor 0xd340fc00 (shl imm 16))))
           (ret true)))
       (ret false)))
 

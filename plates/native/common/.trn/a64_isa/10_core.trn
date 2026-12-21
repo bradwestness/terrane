@@ -101,9 +101,9 @@
     (ret unit)
     (body
       (let used (load (get ctx st) 102))
-      (if (ge used 1) (then (do (call a64_insn ctx 2843702195))))
-      (if (ge used 3) (then (do (call a64_insn ctx 2843638709))))
-      (if (ge used 5) (then (do (call a64_insn ctx 2843575223))))
+      (if (ge used 1) (then (do (call a64_insn ctx 0xa97f53b3))))
+      (if (ge used 3) (then (do (call a64_insn ctx 0xa97e5bb5))))
+      (if (ge used 5) (then (do (call a64_insn ctx 0xa97d63b7))))
       ; mov sp, x29; ldp x29, x30, [sp], #16; ret
       (do (call a64_insn ctx 2432697279))
       (do (call a64_insn ctx 2831252477))
@@ -628,9 +628,9 @@
             (do (call a64_insn ctx 2847898621))
             (do (call a64_insn ctx 2432697341))
             (do (call a64_insn ctx (bor 3506439167 (shl fsz 10))))
-            (if (ge used 1) (then (do (call a64_insn ctx 2839507891))))
-            (if (ge used 3) (then (do (call a64_insn ctx 2839444405))))
-            (if (ge used 5) (then (do (call a64_insn ctx 2839380919))))
+            (if (ge used 1) (then (do (call a64_insn ctx 0xa93f53b3))))
+            (if (ge used 3) (then (do (call a64_insn ctx 0xa93e5bb5))))
+            (if (ge used 5) (then (do (call a64_insn ctx 0xa93d63b7))))
             (if (gt pcnt 0)
               (then
                 (let plim (select (gt pcnt 8) 8 pcnt))
