@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-21
+
 ### Added
-- **VerifiedMark Core `0.4` & `verifiedmark-wasm/0.4` Support (`plates/compiler/{spec_parser,plate_linker,spec_values,doc_emit}`, `plates/cli/{spec,verify,workspace}`, `plates/tools/terrane_verify`):**
+- **VerifiedMark Core `0.4` & `verifiedmark-wasm/0.4` Support (`plates/compiler/{spec_parser,plate_linker,spec_values,doc_emit}`, `plates/cli/{spec,verify,workspace}`, `plates/tools/terrane_verify`, pinned to frozen `v0.4.0` / `e2b7189c`):**
   - Updated verification JSON reports (`vm_report`) and `evidence[]` attestation receipts to emit `verifiedmark-report/0.4`, `verifiedmark-core/0.4`, and `verifiedmark-wasm/0.4` (while continuing to accept `verifiedmark-report/0.3` receipts during cross-profile federation).
   - Added canonical Core `0.4` `proc` capability (`bit 11` / `2048`) across `spec_parser`, `ir_meta`, `vm_report`, `doc_emit`, `imports`, and `10_graph`.
   - Added `stdin` and `stderr` support in inline example tables, `#### Case`, and `#### Scenario`, `#### Case` `returns.<field>` (mutually exclusive with bare `returns`) and `after <param>[.<field>]` validation, `#### Scenario` `fs dir` / `proc` / `http request` / `http response` parsing and validation, and strict `## Expect Failure` `- Stage:` validation in `spec_parser`.
