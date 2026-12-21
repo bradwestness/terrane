@@ -19,12 +19,12 @@ Lightweight in-process microbenchmark timer and JSON reporter (`timer_start`, `t
 
 ### `timer_start(name: bytes) -> BenchTimer`
 
-Starts a millisecond microbenchmark timer labeled `name` using `std/time/clock::now_ms`.
+Starts a nanosecond microbenchmark timer labeled `name` using `std/time/clock::now_ns`.
 
 ### `timer_finish(t: BenchTimer, iters: int) -> BenchReport`
 
-Stops timer `t`, computes elapsed milliseconds, throughput (`ops_per_sec`), and latency
-(`ns_per_op`) for `iters` completed iterations, and returns a `BenchReport`.
+Stops timer `t`, computes elapsed nanoseconds & milliseconds, throughput (`ops_per_sec`), and
+nanosecond latency (`ns_per_op`) for `iters` completed iterations, and returns a `BenchReport`.
 
 ### `report_to_json(r: BenchReport) -> bytes`
 

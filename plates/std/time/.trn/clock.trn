@@ -39,4 +39,26 @@
     (ret unit)
     (body
       (do (host clock.sleep_ms ms))
-      (ret unit))))
+      (ret unit)))
+
+  ; Reads the host clock in nanoseconds (`clock.now_ns`).
+  (fn now_ns
+    (params)
+    (eff clock)
+    (ret i64)
+    (body (ret (host clock.now_ns))))
+
+  ; Returns saturating elapsed nanoseconds since `start_ns` (`>= 0`).
+  (fn elapsed_ns
+    (params (val start_ns i64))
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cur (host clock.now_ns))
+      (if (lt cur start_ns) (then (ret 0)))
+      (if (lt start_ns 0)
+        (then
+          (if (gt cur (add 9223372036854775807 start_ns))
+            (then (ret 9223372036854775807)))))
+      (ret (sub cur start_ns)))))

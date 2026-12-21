@@ -1,0 +1,84 @@
+; Trace-correlated structured JSON logging & OTLP LogRecord encoding (`ext/otel/log`).
+(module ext/otel/log
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use ext/otel/context as tc)
+
+  (const SEV_DEBUG i64 5)
+  (const SEV_INFO i64 9)
+  (const SEV_WARN i64 13)
+  (const SEV_ERROR i64 17)
+
+  (fn sev_text
+    (params (val sev i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (ge sev SEV_ERROR) (then (ret "ERROR")))
+      (if (ge sev SEV_WARN) (then (ret "WARN")))
+      (if (ge sev SEV_INFO) (then (ret "INFO")))
+      (ret "DEBUG")))
+
+  (fn format_json_log_at
+    (params (val ts_ns i64) (val sev i64) (ref ctx tc::TraceCtx) (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes out "{\"timestamp_ns\":"))
+      (do (call sb::str_buf_push_i64 out (select (ge ts_ns 0) ts_ns 0)))
+      (do (call sb::str_buf_push_bytes out ",\"severity\":\""))
+      (do (call sb::str_buf_push_bytes out (call sev_text sev)))
+      (do (call sb::str_buf_push_bytes out "\",\"body\":"))
+      (do (call sb::str_buf_push_json_str out msg))
+      (if (get ctx valid)
+        (then
+          (do (call sb::str_buf_push_bytes out ",\"trace_id\":\""))
+          (do (call sb::str_buf_push_bytes out (call tc::format_trace_id ctx)))
+          (do (call sb::str_buf_push_bytes out "\",\"span_id\":\""))
+          (do (call sb::str_buf_push_bytes out (call tc::format_span_id ctx)))
+          (do (call sb::str_buf_push_bytes out "\",\"trace_flags\":"))
+          (do (call sb::str_buf_push_i64 out (band (get ctx flags) 255)))))
+      (do (call sb::str_buf_push_bytes out "}\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 2) (then (ret "{}\n")))
+      (ret res)))
+
+  (fn format_json_log
+    (params (val sev i64) (ref ctx tc::TraceCtx) (ref msg bytes))
+    (eff alloc clock)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (ret (call format_json_log_at (call clk::now_ns) sev ctx msg))))
+
+  (fn format_otlp_log_record
+    (params (val ts_ns i64) (val sev i64) (ref ctx tc::TraceCtx) (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes out "{\"timeUnixNano\":\""))
+      (do (call sb::str_buf_push_i64 out (select (ge ts_ns 0) ts_ns 0)))
+      (do (call sb::str_buf_push_bytes out "\",\"severityNumber\":"))
+      (do (call sb::str_buf_push_i64 out sev))
+      (do (call sb::str_buf_push_bytes out ",\"severityText\":\""))
+      (do (call sb::str_buf_push_bytes out (call sev_text sev)))
+      (do (call sb::str_buf_push_bytes out "\",\"body\":{\"stringValue\":"))
+      (do (call sb::str_buf_push_json_str out msg))
+      (do (call sb::str_buf_push_u8 out 125))
+      (if (get ctx valid)
+        (then
+          (do (call sb::str_buf_push_bytes out ",\"traceId\":\""))
+          (do (call sb::str_buf_push_bytes out (call tc::format_trace_id ctx)))
+          (do (call sb::str_buf_push_bytes out "\",\"spanId\":\""))
+          (do (call sb::str_buf_push_bytes out (call tc::format_span_id ctx)))
+          (do (call sb::str_buf_push_bytes out "\",\"flags\":"))
+          (do (call sb::str_buf_push_i64 out (band (get ctx flags) 255)))))
+      (do (call sb::str_buf_push_u8 out 125))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+)

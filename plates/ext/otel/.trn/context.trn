@@ -1,0 +1,247 @@
+; Pure-allocation Z3-verified W3C Trace Context & Server-Timing (`ext/otel/context`).
+(module ext/otel/context
+  (use std/alloc/str_buf as sb)
+
+  (const TRACE_FLAG_NONE i64 0)
+  (const TRACE_FLAG_SAMPLED i64 1)
+
+  (struct TraceCtx
+    (field trace_hi i64)
+    (field trace_lo i64)
+    (field span_id i64)
+    (field parent_span_id i64)
+    (field flags i64)
+    (field valid bool))
+
+  (fn hex_nibble
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 15)))
+    (ens (and (ge result 48) (le result 102)))
+    (ret i64)
+    (body
+      (if (lt n 10) (then (ret (add 48 n))))
+      (ret (add 87 n))))
+
+  (fn parse_hex_nibble
+    (params (val c i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 97) (le c 102)) (then (ret (sub c 87))))
+      (ret -1)))
+
+  (fn write_hex64_at
+    (params (mut out bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 16) (len out))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
+        (let shift (mul (sub 15 i) 4))
+        (let nib (band (shr_u v shift) 15))
+        (store_u8 out (add off i) (call hex_nibble nib))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn parse_hex_range
+    (params (ref s bytes) (val off i64) (val cnt i64) (mut ok_b buf))
+    (eff)
+    (req (and (ge off 0) (ge cnt 1) (le cnt 16) (le (add off cnt) (len s)) (ge (len ok_b) 1)))
+    (ret i64)
+    (body
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let d (call parse_hex_nibble (load_u8 s (add off i))))
+        (if (lt d 0)
+          (then (store ok_b 0 0) (ret 0)))
+        (set acc (bor (shl acc 4) d))
+        (set i (add i 1)))
+      (store ok_b 0 1)
+      (ret acc)))
+
+  (fn trace_ctx_empty
+    (params)
+    (eff alloc)
+    (ret TraceCtx)
+    (body (ret (new TraceCtx 0 0 0 0 0 false))))
+
+  (fn trace_ctx_new
+    (params (val trace_hi i64) (val trace_lo i64) (val span_id i64) (val parent_span_id i64) (val flags i64))
+    (eff alloc)
+    (ret TraceCtx)
+    (body
+      (let ok (and (or (ne trace_hi 0) (ne trace_lo 0)) (ne span_id 0)))
+      (ret (new TraceCtx trace_hi trace_lo span_id parent_span_id (band flags 255) ok))))
+
+  (fn trace_ctx_child
+    (params (ref parent TraceCtx) (val new_span_id i64))
+    (eff alloc)
+    (ret TraceCtx)
+    (body
+      (if (or (not (get parent valid)) (eq new_span_id 0))
+        (then (ret (call trace_ctx_empty))))
+      (ret (new TraceCtx (get parent trace_hi) (get parent trace_lo) new_span_id
+                         (get parent span_id) (get parent flags) true))))
+
+  (fn is_sampled
+    (params (ref ctx TraceCtx))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (get ctx valid) (ne (band (get ctx flags) TRACE_FLAG_SAMPLED) 0)))))
+
+  (fn format_hex64
+    (params (val v i64))
+    (eff alloc)
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 16))
+      (do (call write_hex64_at out 0 v))
+      (ret out)))
+
+  (fn format_trace_id
+    (params (ref ctx TraceCtx))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 32))
+      (do (call write_hex64_at out 0 (get ctx trace_hi)))
+      (do (call write_hex64_at out 16 (get ctx trace_lo)))
+      (ret out)))
+
+  (fn format_span_id
+    (params (ref ctx TraceCtx))
+    (eff alloc)
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 16))
+      (do (call write_hex64_at out 0 (get ctx span_id)))
+      (ret out)))
+
+  (fn format_traceparent
+    (params (ref ctx TraceCtx))
+    (eff alloc)
+    (ens (or (eq (len result) 0) (eq (len result) 55)))
+    (ret bytes)
+    (body
+      (if (not (get ctx valid)) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 55))
+      (store_u8 out 0 48)
+      (store_u8 out 1 48)
+      (store_u8 out 2 45)
+      (do (call write_hex64_at out 3 (get ctx trace_hi)))
+      (do (call write_hex64_at out 19 (get ctx trace_lo)))
+      (store_u8 out 35 45)
+      (do (call write_hex64_at out 36 (get ctx span_id)))
+      (store_u8 out 52 45)
+      (let fl (band (get ctx flags) 255))
+      (store_u8 out 53 (call hex_nibble (band (shr_u fl 4) 15)))
+      (store_u8 out 54 (call hex_nibble (band fl 15)))
+      (ret out)))
+
+  (fn is_ws
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq c 32) (eq c 9) (eq c 13) (eq c 10)))))
+
+  (fn parse_traceparent
+    (params (ref hdr bytes))
+    (eff alloc)
+    (ret TraceCtx)
+    (body
+      (let n (len hdr))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n))) (decreases (sub n s)) (and (lt s n) (call is_ws (load_u8 hdr s)))
+        (set s (add s 1)))
+      (let_mut e n)
+      (while (inv (and (ge e s) (le e n))) (decreases (sub e s)) (and (gt e s) (call is_ws (load_u8 hdr (sub e 1))))
+        (set e (sub e 1)))
+      (if (ne (sub e s) 55) (then (ret (call trace_ctx_empty))))
+      (if (or (ne (load_u8 hdr s) 48) (ne (load_u8 hdr (add s 1)) 48)
+              (ne (load_u8 hdr (add s 2)) 45) (ne (load_u8 hdr (add s 35)) 45)
+              (ne (load_u8 hdr (add s 52)) 45))
+        (then (ret (call trace_ctx_empty))))
+      (let ok_b (alloc 1))
+      (let thi (call parse_hex_range hdr (add s 3) 16 ok_b))
+      (if (eq (load ok_b 0) 0) (then (ret (call trace_ctx_empty))))
+      (let tlo (call parse_hex_range hdr (add s 19) 16 ok_b))
+      (if (eq (load ok_b 0) 0) (then (ret (call trace_ctx_empty))))
+      (let sid (call parse_hex_range hdr (add s 36) 16 ok_b))
+      (if (eq (load ok_b 0) 0) (then (ret (call trace_ctx_empty))))
+      (let fl (call parse_hex_range hdr (add s 53) 2 ok_b))
+      (if (eq (load ok_b 0) 0) (then (ret (call trace_ctx_empty))))
+      (ret (call trace_ctx_new thi tlo sid 0 fl))))
+
+  (fn ascii_lower
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
+      (ret c)))
+
+  (fn line_has_traceparent_key
+    (params (ref hdrs bytes) (val ls i64) (val le_pos i64))
+    (eff)
+    (req (and (ge ls 0) (le ls le_pos) (le le_pos (len hdrs))))
+    (ret i64)
+    (body
+      ; Matches "traceparent:" (12 bytes) case-insensitively at `ls`, returning offset after ':'.
+      (if (lt (sub le_pos ls) 12) (then (ret -1)))
+      (let pat "traceparent:")
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 12))) (decreases (sub 12 i)) (lt i 12)
+        (if (ne (call ascii_lower (load_u8 hdrs (add ls i))) (load_u8 pat i))
+          (then (ret -1)))
+        (set i (add i 1)))
+      (ret (add ls 12))))
+
+  (fn extract_traceparent_from_headers
+    (params (ref req_headers bytes))
+    (eff alloc)
+    (ret TraceCtx)
+    (body
+      (let n (len req_headers))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let_mut nl pos)
+        (while (inv (and (ge nl pos) (le nl n))) (decreases (sub n nl)) (and (lt nl n) (ne (load_u8 req_headers nl) 10))
+          (set nl (add nl 1)))
+        (let val_off (call line_has_traceparent_key req_headers pos nl))
+        (if (and (ge val_off pos) (le val_off nl))
+          (then (ret (call parse_traceparent (subslice_bytes req_headers val_off (sub nl val_off))))))
+        (set pos (select (lt nl n) (add nl 1) n)))
+      (ret (call trace_ctx_empty))))
+
+  (fn format_server_timing
+    (params (ref metric_name bytes) (val dur_ns i64))
+    (eff alloc)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let d (select (gt dur_ns 0) dur_ns 0))
+      (let hund (div d 10000))
+      (let ms_part (div hund 100))
+      (let frac (rem hund 100))
+      (let out (call sb::str_buf_new 64))
+      (if (gt (len metric_name) 0)
+        (then (do (call sb::str_buf_push_bytes out metric_name)))
+        (else (do (call sb::str_buf_push_bytes out "app"))))
+      (do (call sb::str_buf_push_bytes out ";dur="))
+      (do (call sb::str_buf_push_i64 out ms_part))
+      (do (call sb::str_buf_push_u8 out 46))
+      (do (call sb::str_buf_push_u8 out (add 48 (div frac 10))))
+      (do (call sb::str_buf_push_u8 out (add 48 (rem frac 10))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 6) (then (ret "app;dur=0.00")))
+      (ret res)))
+)

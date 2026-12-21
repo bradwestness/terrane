@@ -108,6 +108,10 @@
         (then
           (do (call x64_call_rt ctx 53))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "clock.now_ns")
+        (then
+          (do (call x64_call_rt ctx 86))
+          (ret true)))
       (if (call cs::node_eq_lit src ast op_n "clock.sleep_ms")
         (then
           (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))

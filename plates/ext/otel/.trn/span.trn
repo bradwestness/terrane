@@ -1,0 +1,280 @@
+; OpenTelemetry nanosecond spans, attributes, sampling & bounded batching (`ext/otel/span`).
+(module ext/otel/span
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use std/rand/prng as prng)
+  (use ext/otel/context as tc)
+
+  (const SPAN_KIND_INTERNAL i64 1)
+  (const SPAN_KIND_SERVER i64 2)
+  (const SPAN_KIND_CLIENT i64 3)
+  (const SPAN_KIND_PRODUCER i64 4)
+  (const SPAN_KIND_CONSUMER i64 5)
+  (const SPAN_STATUS_UNSET i64 0)
+  (const SPAN_STATUS_OK i64 1)
+  (const SPAN_STATUS_ERROR i64 2)
+
+  (struct Span
+    (field ctx tc::TraceCtx)
+    (field name bytes)
+    (field kind i64)
+    (field start_ns i64)
+    (field end_ns i64)
+    (field status i64)
+    (field status_msg bytes)
+    (field attrs_sb sb::StrBuf)
+    (field attr_count i64))
+
+  (struct SpanBatch
+    (field service_name bytes)
+    (field spans_sb sb::StrBuf)
+    (field count i64)
+    (field dropped i64)
+    (field max_spans i64))
+
+  (fn should_sample_ratio
+    (params (val trace_lo i64) (val basis_pts i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (le basis_pts 0) (then (ret false)))
+      (if (ge basis_pts 10000) (then (ret true)))
+      (let bucket (rem (band trace_lo 9223372036854775807) 10000))
+      (ret (lt bucket basis_pts))))
+
+  (fn next_nonzero_id
+    (params)
+    (eff rng)
+    (ret i64)
+    (body
+      (let v (call prng::next_i64))
+      (if (ne v 0) (then (ret v)))
+      (ret 1)))
+
+  (fn mint_trace_ctx
+    (params (val sampled bool))
+    (eff alloc rng)
+    (ret tc::TraceCtx)
+    (body
+      (let hi (call next_nonzero_id))
+      (let lo (call next_nonzero_id))
+      (let sid (call next_nonzero_id))
+      (ret (call tc::trace_ctx_new hi lo sid 0 (select sampled tc::TRACE_FLAG_SAMPLED tc::TRACE_FLAG_NONE)))))
+
+  (fn mint_child_ctx
+    (params (ref parent tc::TraceCtx))
+    (eff alloc rng)
+    (ret tc::TraceCtx)
+    (body
+      (if (not (get parent valid))
+        (then (ret (call mint_trace_ctx true))))
+      (let sid (call next_nonzero_id))
+      (ret (call tc::trace_ctx_child parent sid))))
+
+  (fn span_start_at
+    (params (ref ctx tc::TraceCtx) (ref name bytes) (val kind i64) (val start_ns i64))
+    (eff alloc)
+    (ret Span)
+    (body
+      (let k (select (and (ge kind 1) (le kind 5)) kind SPAN_KIND_INTERNAL))
+      (let st (select (ge start_ns 0) start_ns 0))
+      (ret (new Span ctx name k st st SPAN_STATUS_UNSET "" (call sb::str_buf_new 128) 0))))
+
+  (fn span_start
+    (params (ref ctx tc::TraceCtx) (ref name bytes) (val kind i64))
+    (eff alloc clock)
+    (ret Span)
+    (body
+      (let now (call clk::now_ns))
+      (ret (call span_start_at ctx name kind now))))
+
+  (fn push_attr_prefix
+    (params (mut s Span) (ref key bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let ab (get s attrs_sb))
+      (if (or (lt (get ab count) 0) (gt (get ab count) (len (get ab data)))) (then (ret unit)))
+      (let ac (get s attr_count))
+      (if (gt ac 0) (then (do (call sb::str_buf_push_u8 ab 44))))
+      (do (call sb::str_buf_push_bytes ab "{\"key\":"))
+      (do (call sb::str_buf_push_json_str ab key))
+      (do (call sb::str_buf_push_bytes ab ",\"value\":{"))
+      (if (and (ge ac 0) (lt ac 1000000)) (then (set_field s attr_count (add ac 1))))
+      (ret unit)))
+
+  (fn span_attr_str
+    (params (mut s Span) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let ab (get s attrs_sb))
+      (if (or (lt (get ab count) 0) (gt (get ab count) (len (get ab data)))) (then (ret unit)))
+      (do (call push_attr_prefix s key))
+      (let ab2 (get s attrs_sb))
+      (if (or (lt (get ab2 count) 0) (gt (get ab2 count) (len (get ab2 data)))) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes ab2 "\"stringValue\":"))
+      (do (call sb::str_buf_push_json_str ab2 val))
+      (do (call sb::str_buf_push_bytes ab2 "}}"))
+      (ret unit)))
+
+  (fn span_attr_i64
+    (params (mut s Span) (ref key bytes) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let ab (get s attrs_sb))
+      (if (or (lt (get ab count) 0) (gt (get ab count) (len (get ab data)))) (then (ret unit)))
+      (do (call push_attr_prefix s key))
+      (let ab2 (get s attrs_sb))
+      (if (or (lt (get ab2 count) 0) (gt (get ab2 count) (len (get ab2 data)))) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes ab2 "\"intValue\":\""))
+      (do (call sb::str_buf_push_i64 ab2 v))
+      (do (call sb::str_buf_push_bytes ab2 "\"}}"))
+      (ret unit)))
+
+  (fn span_attr_bool
+    (params (mut s Span) (ref key bytes) (val v bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let ab (get s attrs_sb))
+      (if (or (lt (get ab count) 0) (gt (get ab count) (len (get ab data)))) (then (ret unit)))
+      (do (call push_attr_prefix s key))
+      (let ab2 (get s attrs_sb))
+      (if (or (lt (get ab2 count) 0) (gt (get ab2 count) (len (get ab2 data)))) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes ab2 "\"boolValue\":"))
+      (do (call sb::str_buf_push_bytes ab2 (select v "true" "false")))
+      (do (call sb::str_buf_push_bytes ab2 "}}"))
+      (ret unit)))
+
+  (fn span_set_ok
+    (params (mut s Span))
+    (eff)
+    (ret unit)
+    (body
+      (set_field s status SPAN_STATUS_OK)
+      (ret unit)))
+
+  (fn span_set_error
+    (params (mut s Span) (ref msg bytes))
+    (eff)
+    (ret unit)
+    (body
+      (set_field s status SPAN_STATUS_ERROR)
+      (set_field s status_msg msg)
+      (ret unit)))
+
+  (fn span_end_at
+    (params (mut s Span) (val end_ns i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let st (get s start_ns))
+      (let_mut en st)
+      (if (and (ge st 0) (gt end_ns st)) (then (set en end_ns)))
+      (set_field s end_ns en)
+      (if (and (ge st 0) (ge en st)) (then (ret (sub en st))))
+      (ret 0)))
+
+  (fn span_end
+    (params (mut s Span))
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let now (call clk::now_ns))
+      (ret (call span_end_at s now))))
+
+  (fn span_to_otlp_json
+    (params (ref s Span))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let ctx (get s ctx))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "{\"traceId\":\""))
+      (do (call sb::str_buf_push_bytes out (call tc::format_trace_id ctx)))
+      (do (call sb::str_buf_push_bytes out "\",\"spanId\":\""))
+      (do (call sb::str_buf_push_bytes out (call tc::format_span_id ctx)))
+      (if (ne (get ctx parent_span_id) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "\",\"parentSpanId\":\""))
+          (do (call sb::str_buf_push_bytes out (call tc::format_hex64 (get ctx parent_span_id))))))
+      (do (call sb::str_buf_push_bytes out "\",\"name\":"))
+      (do (call sb::str_buf_push_json_str out (get s name)))
+      (do (call sb::str_buf_push_bytes out ",\"kind\":"))
+      (do (call sb::str_buf_push_i64 out (get s kind)))
+      (do (call sb::str_buf_push_bytes out ",\"startTimeUnixNano\":\""))
+      (do (call sb::str_buf_push_i64 out (get s start_ns)))
+      (do (call sb::str_buf_push_bytes out "\",\"endTimeUnixNano\":\""))
+      (do (call sb::str_buf_push_i64 out (get s end_ns)))
+      (do (call sb::str_buf_push_bytes out "\",\"attributes\":["))
+      (let ab (get s attrs_sb))
+      (let alen (get ab count))
+      (let adat (get ab data))
+      (if (and (gt alen 0) (le alen (len adat)))
+        (then (do (call sb::str_buf_push_slice out adat 0 alen))))
+      (do (call sb::str_buf_push_bytes out "],\"status\":{\"code\":"))
+      (do (call sb::str_buf_push_i64 out (get s status)))
+      (if (gt (len (get s status_msg)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out ",\"message\":"))
+          (do (call sb::str_buf_push_json_str out (get s status_msg)))))
+      (do (call sb::str_buf_push_bytes out "}}"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+
+  (fn span_batch_new
+    (params (ref service_name bytes) (val max_spans i64))
+    (eff alloc)
+    (ret SpanBatch)
+    (body
+      (let cap (select (lt max_spans 1) 1 (select (gt max_spans 4096) 4096 max_spans)))
+      (ret (new SpanBatch service_name (call sb::str_buf_new 1024) 0 0 cap))))
+
+  (fn span_batch_push
+    (params (mut b SpanBatch) (ref s Span))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call tc::is_sampled (get s ctx))) (then (ret false)))
+      (let cnt (get b count))
+      (let mx (get b max_spans))
+      (if (or (lt cnt 0) (ge cnt mx) (ge cnt 4096))
+        (then
+          (let dr (get b dropped))
+          (if (and (ge dr 0) (lt dr 1000000000)) (then (set_field b dropped (add dr 1))))
+          (ret false)))
+      (let sb0 (get b spans_sb))
+      (if (or (lt (get sb0 count) 0) (gt (get sb0 count) (len (get sb0 data)))) (then (ret false)))
+      (if (gt cnt 0) (then (do (call sb::str_buf_push_u8 sb0 44))))
+      (do (call sb::str_buf_push_bytes sb0 (call span_to_otlp_json s)))
+      (set_field b count (add cnt 1))
+      (ret true)))
+
+  (fn span_batch_clear
+    (params (mut b SpanBatch))
+    (eff)
+    (ret unit)
+    (body
+      (set_field b count 0)
+      (set_field b dropped 0)
+      (set_field (get b spans_sb) count 0)
+      (ret unit)))
+
+  (fn span_batch_spans_json
+    (params (ref b SpanBatch))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb0 (get b spans_sb))
+      (let slen (get sb0 count))
+      (let sdat (get sb0 data))
+      (if (and (gt slen 0) (le slen (len sdat)))
+        (then (ret (subslice_bytes sdat 0 slen))))
+      (ret (alloc_bytes 0))))
+)

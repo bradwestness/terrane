@@ -6,7 +6,7 @@ Virtualized deterministic monotonic clock and deadline checks.
 - `DEFAULT_NOW_MS = 1000`
 
 ## Limits
-- Wasm size: <= 1 KB
+- Wasm size: <= 2 KB
 
 ## Behavior
 
@@ -45,3 +45,13 @@ Returns `true` if at least `timeout_ms` virtual milliseconds have elapsed since 
 ### `sleep_ms(ms: int) -> unit`
 
 Suspends execution for `ms` milliseconds via the host `clock` capability (`clock.sleep_ms`). Non-positive values (`ms <= 0`) return immediately.
+
+### `now_ns() -> int`
+
+Reads the current Unix / virtual timestamp in nanoseconds from the host `clock` capability (`clock.now_ns`).
+
+### `elapsed_ns(start_ns: int) -> int`
+
+Returns saturating nanoseconds elapsed since `start_ns` (`0` if `start_ns` is in the future).
+
+- Returns `result >= 0`
