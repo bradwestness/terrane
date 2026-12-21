@@ -73,7 +73,7 @@
       (do (call sb::str_buf_push_bytes w "        (do (call __srv_send_err cfd (get req status) \"\" \"bad request\" false))\n"))
       (do (call sb::str_buf_push_bytes w "        (break)))\n"))
       (do (call sb::str_buf_push_bytes w "      (set leftover (get req leftover))\n"))
-      (do (call sb::str_buf_push_bytes w "      (set keep (get req keep_alive))\n"))
+      (do (call sb::str_buf_push_bytes w "      (set keep false)\n"))
       (do (call sb::str_buf_push_bytes w "      (let meth (get req method))\n"))
       (do (call sb::str_buf_push_bytes w "      (let targ (get req target))\n"))
       (do (call sb::str_buf_push_bytes w "      (let hdrs (get req headers))\n"))

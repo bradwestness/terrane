@@ -2615,31 +2615,33 @@ class NativeCliSuite:
                 m = re.search(rb"http://127\.0\.0\.1:(\d+)", banner)
                 assert m, f"missing todo server port in banner: {banner!r}"
                 port = int(m.group(1))
-                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
-                    rbuf = bytearray()
-                    s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                    h1, b1 = recv_http(s, rbuf)
-                    assert b"200 OK" in h1 and b"text/html" in h1
-                    assert b'hx-post="/ui/todos"' in b1 and b'stroke="currentColor"' in b1
-                    assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
+                def todo_req(raw: bytes) -> tuple[bytes, bytes]:
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                        s.sendall(raw)
+                        return recv_http(s, bytearray())
 
-                    form = b"title=Added+via+HTMX"
-                    s.sendall(f"POST /ui/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(form)}\r\n\r\n".encode() + form)
-                    h2, b2 = recv_http(s, rbuf)
-                    assert b"200 OK" in h2 and b"Added via HTMX" in b2 and b'hx-swap-oob="true"' in b2
+                h1, b1 = todo_req(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: close" in h1
+                assert b'hx-post="/ui/todos"' in b1 and b'stroke="currentColor"' in b1
+                assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
 
-                    jb = b'{"title":"Added via JSON"}'
-                    s.sendall(f"POST /api/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(jb)}\r\n\r\n".encode() + jb)
-                    h3, b3 = recv_http(s, rbuf)
-                    assert b"201 Created" in h3 and json.loads(b3)["id"] == 4
+                form = b"title=Added+via+HTMX"
+                h2, b2 = todo_req(
+                    f"POST /ui/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(form)}\r\n\r\n".encode() + form
+                )
+                assert b"200 OK" in h2 and b"Added via HTMX" in b2 and b'hx-swap-oob="true"' in b2
 
-                    s.sendall(b"POST /api/todos/4/toggle HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
-                    h4, b4 = recv_http(s, rbuf)
-                    assert b"200 OK" in h4 and json.loads(b4)["done"] is True
+                jb = b'{"title":"Added via JSON"}'
+                h3, b3 = todo_req(
+                    f"POST /api/todos HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(jb)}\r\n\r\n".encode() + jb
+                )
+                assert b"201 Created" in h3 and json.loads(b3)["id"] == 4
 
-                    s.sendall(b"DELETE /api/todos/2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                    h5, _ = recv_http(s, rbuf)
-                    assert b"204 No Content" in h5
+                h4, b4 = todo_req(b"POST /api/todos/4/toggle HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+                assert b"200 OK" in h4 and json.loads(b4)["done"] is True
+
+                h5, _ = todo_req(b"DELETE /api/todos/2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert b"204 No Content" in h5
             finally:
                 proc.terminate()
                 try:
@@ -2674,35 +2676,32 @@ class NativeCliSuite:
                 om = re.search(rb"http://127\.0\.0\.1:(\d+)", obanner)
                 assert om, f"missing orders_api port in banner: {obanner!r}"
                 oport = int(om.group(1))
-                with socket.create_connection(("127.0.0.1", oport), timeout=5.0) as s:
-                    rbuf = bytearray()
-                    s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                    oh1, ob1 = recv_http(s, rbuf)
-                    assert b"200 OK" in oh1 and b'"status":"ok"' in ob1
+                def orders_req(raw: bytes) -> tuple[bytes, bytes]:
+                    with socket.create_connection(("127.0.0.1", oport), timeout=5.0) as s:
+                        s.sendall(raw)
+                        return recv_http(s, bytearray())
 
-                    obody = b'{"id":"ord-9","cents":4200}'
-                    s.sendall(f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(obody)}\r\nConnection: close\r\n\r\n".encode() + obody)
-                    oh2, ob2 = recv_http(s, rbuf)
-                    assert b"201 Created" in oh2 and json.loads(ob2)["paid"] is False
+                oh1, ob1 = orders_req(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"200 OK" in oh1 and b"Connection: close" in oh1 and b'"status":"ok"' in ob1
 
-                # Second TCP connection (after first connection's `(arena_scope ...)` reset!) proves persistent KV storage.
-                with socket.create_connection(("127.0.0.1", oport), timeout=5.0) as s:
-                    rbuf = bytearray()
-                    s.sendall(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                    oh2b, ob2b = recv_http(s, rbuf)
-                    assert b"200 OK" in oh2b and json.loads(ob2b)["cents"] == 4200
+                obody = b'{"id":"ord-9","cents":4200}'
+                oh2, ob2 = orders_req(
+                    f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(obody)}\r\n\r\n".encode() + obody
+                )
+                assert b"201 Created" in oh2 and json.loads(ob2)["paid"] is False
 
-                    s.sendall(b"POST /orders/ord-9/pay HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
-                    oh3, ob3 = recv_http(s, rbuf)
-                    assert b"200 OK" in oh3 and json.loads(ob3)["paid"] is True
+                # Subsequent TCP connections (after `(arena_scope ...)` reset!) prove persistent KV storage.
+                oh2b, ob2b = orders_req(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"200 OK" in oh2b and json.loads(ob2b)["cents"] == 4200
 
-                    s.sendall(b"DELETE /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                    oh4, _ = recv_http(s, rbuf)
-                    assert b"204 No Content" in oh4
+                oh3, ob3 = orders_req(b"POST /orders/ord-9/pay HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+                assert b"200 OK" in oh3 and json.loads(ob3)["paid"] is True
 
-                    s.sendall(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                    oh5, _ = recv_http(s, rbuf)
-                    assert b"404 Not Found" in oh5
+                oh4, _ = orders_req(b"DELETE /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"204 No Content" in oh4
+
+                oh5, _ = orders_req(b"GET /orders/ord-9 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert b"404 Not Found" in oh5
             finally:
                 oproc.terminate()
                 try:
@@ -4192,95 +4191,100 @@ class NativeCliSuite:
                     assert m, f"missing weather server port in banner: {banner!r}"
                     port = int(m.group(1))
 
-                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
-                        rbuf = bytearray()
+                    def w_req(raw: bytes, p_num: int = port) -> tuple[bytes, bytes]:
+                        with socket.create_connection(("127.0.0.1", p_num), timeout=5.0) as s:
+                            s.sendall(raw)
+                            return recv_http(s, bytearray())
 
-                        # 3a. /health + security headers
-                        s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                        h0, b0 = recv_http(s, rbuf)
+                    # 3a. /health + security headers + browser-safe parallel socket check (keep-alive doesn't block socket 2)
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s1:
+                        s1.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+                        h0, b0 = recv_http(s1, bytearray())
                         assert b"200 OK" in h0 and json.loads(b0) == {"service": "weather", "status": "ok"}
+                        assert b"Connection: close" in h0
                         assert b"X-Content-Type-Options: nosniff" in h0
                         assert b"Referrer-Policy: no-referrer" in h0
                         assert b"X-Frame-Options: DENY" in h0
                         assert b"Vary: Accept-Encoding" in h0
+                        # While s1 is still open on the client side, a parallel socket (/favicon.ico) must respond immediately
+                        hfav, _ = w_req(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        assert b"204 No Content" in hfav
 
-                        # 3b. GET / with Accept-Encoding: gzip, deflate, zstd -> zstd response + MISS -> populates cache
-                        s.sendall(
-                            b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, deflate, zstd\r\n\r\n"
-                        )
-                        h1, b1 = recv_http(s, rbuf)
-                        assert b"200 OK" in h1 and b"Content-Encoding: zstd" in h1
-                        assert b"X-Cache: MISS" in h1 and b"Vary: Accept-Encoding" in h1
-                        assert b1[:4] == b"\x28\xb5\x2f\xfd", f"expected Zstd frame magic, got {b1[:4]!r}"
-                        zstd_cli = shutil.which("zstd")
-                        if zstd_cli:
-                            html1 = subprocess.check_output([zstd_cli, "-d", "-c"], input=b1)
-                            assert b"Terrane Weather" in html1 and b"Minneapolis" in html1 and b"7-Day Forecast" in html1
-                        hits_after_root = counters["forecast_hits"]
-                        assert hits_after_root == 3
+                    # 3a2. 0-byte speculative preconnect socket must time out via SO_RCVTIMEO (~2s) without wedging server
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s_idle:
+                        h_after_idle, _ = w_req(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        assert b"200 OK" in h_after_idle
+                        _ = s_idle
 
-                        # 3c. Repeat GET / with Accept-Encoding: gzip -> gzip response + X-Cache: HIT (no upstream call!)
-                        s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n")
-                        h2, b2 = recv_http(s, rbuf)
-                        assert b"200 OK" in h2 and b"Content-Encoding: gzip" in h2 and b"X-Cache: HIT" in h2
-                        assert counters["forecast_hits"] == hits_after_root, "TTL cache HIT should not hit upstream"
-                        html2 = gzip.decompress(b2)
-                        assert b"Terrane Weather" in html2 and b"Cached" in html2
-                        assert b'stroke="currentColor"' in html2 and b'hx-get="/search"' in html2
+                    # 3b. GET / with Accept-Encoding: gzip, deflate, zstd -> zstd response + MISS -> populates cache
+                    h1, b1 = w_req(
+                        b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, deflate, zstd\r\n\r\n"
+                    )
+                    assert b"200 OK" in h1 and b"Content-Encoding: zstd" in h1
+                    assert b"X-Cache: MISS" in h1 and b"Vary: Accept-Encoding" in h1
+                    assert b1[:4] == b"\x28\xb5\x2f\xfd", f"expected Zstd frame magic, got {b1[:4]!r}"
+                    zstd_cli = shutil.which("zstd")
+                    if zstd_cli:
+                        html1 = subprocess.check_output([zstd_cli, "-d", "-c"], input=b1)
+                        assert b"Terrane Weather" in html1 and b"Minneapolis" in html1 and b"7-Day Forecast" in html1
+                    hits_after_root = counters["forecast_hits"]
+                    assert hits_after_root == 3
 
-                        # 3d. HTMX /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
-                        s.sendall(
-                            b"GET /search?q=Seattle&unit=f HTTP/1.1\r\nHost: localhost\r\n"
-                            b"HX-Request: true\r\nAccept-Encoding: deflate\r\n\r\n"
-                        )
-                        h3, b3 = recv_http(s, rbuf)
-                        assert b"200 OK" in h3 and b"Content-Encoding: deflate" in h3
-                        html3 = zlib.decompress(b3)
-                        assert b"Seattle" in html3 and b"Washington, United States" in html3
-                        assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in html3
-                        assert b"<script>alert(1)</script>" not in html3
+                    # 3c. Repeat GET / with Accept-Encoding: gzip -> gzip response + X-Cache: HIT (no upstream call!)
+                    h2, b2 = w_req(b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n")
+                    assert b"200 OK" in h2 and b"Content-Encoding: gzip" in h2 and b"X-Cache: HIT" in h2
+                    assert counters["forecast_hits"] == hits_after_root, "TTL cache HIT should not hit upstream"
+                    html2 = gzip.decompress(b2)
+                    assert b"Terrane Weather" in html2 and b"Cached" in html2
+                    assert b'stroke="currentColor"' in html2 and b'hx-get="/search"' in html2
 
-                        # 3e. HTMX partial /forecast for Seattle -> cached from CLI `now Seattle`, no <!DOCTYPE html>
-                        s.sendall(
-                            b"GET /forecast?lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f HTTP/1.1\r\n"
-                            b"Host: localhost\r\nHX-Request: true\r\n\r\n"
-                        )
-                        h4, b4 = recv_http(s, rbuf)
-                        assert b"200 OK" in h4 and b"X-Cache: HIT" in h4
-                        assert b'<article id="forecast-panel">' in b4 and b"<!DOCTYPE html>" not in b4
-                        assert b"54.5 F" in b4 and b"Partly cloudy" in b4
+                    # 3d. HTMX /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
+                    h3, b3 = w_req(
+                        b"GET /search?q=Seattle&unit=f HTTP/1.1\r\nHost: localhost\r\n"
+                        b"HX-Request: true\r\nAccept-Encoding: deflate\r\n\r\n"
+                    )
+                    assert b"200 OK" in h3 and b"Content-Encoding: deflate" in h3
+                    html3 = zlib.decompress(b3)
+                    assert b"Seattle" in html3 and b"Washington, United States" in html3
+                    assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in html3
+                    assert b"<script>alert(1)</script>" not in html3
 
-                        # 3f. POST /favorites adds Seattle; POST /favorites/remove removes London
-                        add_body = b"lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f"
-                        s.sendall(
-                            f"POST /favorites HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(add_body)}\r\n\r\n".encode()
-                            + add_body
-                        )
-                        h5, b5 = recv_http(s, rbuf)
-                        assert b"200 OK" in h5 and b"Seattle" in b5 and b"Minneapolis" in b5
+                    # 3e. HTMX partial /forecast for Seattle -> cached from CLI `now Seattle`, no <!DOCTYPE html>
+                    h4, b4 = w_req(
+                        b"GET /forecast?lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f HTTP/1.1\r\n"
+                        b"Host: localhost\r\nHX-Request: true\r\n\r\n"
+                    )
+                    assert b"200 OK" in h4 and b"X-Cache: HIT" in h4
+                    assert b'<article id="forecast-panel">' in b4 and b"<!DOCTYPE html>" not in b4
+                    assert b"54.5 F" in b4 and b"Partly cloudy" in b4
 
-                        rm_body = b"lat=51.51&lon=-0.13&unit=f"
-                        s.sendall(
-                            f"POST /favorites/remove HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(rm_body)}\r\n\r\n".encode()
-                            + rm_body
-                        )
-                        h6, b6 = recv_http(s, rbuf)
-                        assert b"200 OK" in h6 and b"Seattle" in b6 and b"London" not in b6
+                    # 3f. POST /favorites adds Seattle; POST /favorites/remove removes London
+                    add_body = b"lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f"
+                    h5, b5 = w_req(
+                        f"POST /favorites HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(add_body)}\r\n\r\n".encode()
+                        + add_body
+                    )
+                    assert b"200 OK" in h5 and b"Seattle" in b5 and b"Minneapolis" in b5
 
-                        # 3g. /api/forecast JSON endpoint + confirm /__dev/boot is 404 when --dev is omitted
-                        s.sendall(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                        h_dev_off, _ = recv_http(s, rbuf)
-                        assert b"404 Not Found" in h_dev_off
-                        assert b"/__dev/boot" not in html2
+                    rm_body = b"lat=51.51&lon=-0.13&unit=f"
+                    h6, b6 = w_req(
+                        f"POST /favorites/remove HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(rm_body)}\r\n\r\n".encode()
+                        + rm_body
+                    )
+                    assert b"200 OK" in h6 and b"Seattle" in b6 and b"London" not in b6
 
-                        s.sendall(
-                            b"GET /api/forecast?lat=44.98&lon=-93.26&unit=f HTTP/1.1\r\n"
-                            b"Host: localhost\r\nConnection: close\r\n\r\n"
-                        )
-                        h7, b7 = recv_http(s, rbuf)
-                        assert b"200 OK" in h7 and b"X-Cache: HIT" in h7
-                        j7 = json.loads(b7)
-                        assert j7["current"]["temperature_2m"] == 54.5
+                    # 3g. /api/forecast JSON endpoint + confirm /__dev/boot is 404 when --dev is omitted
+                    h_dev_off, _ = w_req(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    assert b"404 Not Found" in h_dev_off
+                    assert b"/__dev/boot" not in html2
+
+                    h7, b7 = w_req(
+                        b"GET /api/forecast?lat=44.98&lon=-93.26&unit=f HTTP/1.1\r\n"
+                        b"Host: localhost\r\nConnection: close\r\n\r\n"
+                    )
+                    assert b"200 OK" in h7 and b"X-Cache: HIT" in h7
+                    j7 = json.loads(b7)
+                    assert j7["current"]["temperature_2m"] == 54.5
                 finally:
                     proc.terminate()
                     try:
@@ -4311,15 +4315,11 @@ class NativeCliSuite:
                     dm = re.search(rb"http://127\.0\.0\.1:(\d+)", dban)
                     assert dm and b"dev-reload=on" in dban, f"unexpected --dev banner: {dban!r}"
                     dport = int(dm.group(1))
-                    with socket.create_connection(("127.0.0.1", dport), timeout=5.0) as ds:
-                        dbuf = bytearray()
-                        ds.sendall(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                        dh0, db0 = recv_http(ds, dbuf)
-                        assert b"200 OK" in dh0 and b"Cache-Control: no-store" in dh0
-                        assert db0.isdigit(), f"expected numeric boot_id, got {db0!r}"
-                        ds.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                        dh1, db1 = recv_http(ds, dbuf)
-                        assert b"200 OK" in dh1 and b"fetch('/__dev/boot'" in db1
+                    dh0, db0 = w_req(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n", dport)
+                    assert b"200 OK" in dh0 and b"Cache-Control: no-store" in dh0
+                    assert db0.isdigit(), f"expected numeric boot_id, got {db0!r}"
+                    dh1, db1 = w_req(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", dport)
+                    assert b"200 OK" in dh1 and b"fetch('/__dev/boot'" in db1
                 finally:
                     dproc.terminate()
                     try:

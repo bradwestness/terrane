@@ -187,21 +187,14 @@
     (eff alloc fs clock net)
     (ret unit)
     (body
-      (let_mut leftover (alloc_bytes 0))
-      (let_mut keep true)
-      (let_mut rcnt 0)
-      (while (inv (and (ge rcnt 0) (le rcnt 256))) (decreases (sub 256 rcnt)) (and keep (lt rcnt 256))
-        (let req (call http::read_request cfd leftover))
-        (if (get req eof) (then (break)))
-        (if (not (get req ok))
-          (then
-            (let _e (call http::write_error cfd (get req status) false "bad request"))
-            (break)))
-        (set leftover (get req leftover))
-        (set keep (get req keep_alive))
-        (let env (call web::handle_http_request db_path (get req method) (get req target) (get req body)))
-        (if (not (call http::write_envelope cfd env keep)) (then (break)))
-        (set rcnt (add rcnt 1)))
+      (let req (call http::read_request cfd (alloc_bytes 0)))
+      (if (get req eof) (then (ret unit)))
+      (if (not (get req ok))
+        (then
+          (let _e (call http::write_error cfd (get req status) false "bad request"))
+          (ret unit)))
+      (let env (call web::handle_http_request db_path (get req method) (get req target) (get req body)))
+      (let _w (call http::write_envelope cfd env false))
       (ret unit)))
 
   (fn cmd_serve
