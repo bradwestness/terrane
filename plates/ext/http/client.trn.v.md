@@ -1,0 +1,90 @@
+# ext/http/client
+
+Opinionated, middleware-configured HTTP/HTTPS JSON & REST client built on `std/http/fetch`,
+`ext/http/middleware`, and `ext/resilience/{backoff,breaker}`. Supports base URLs, default
+`User-Agent`, Bearer auth, opt-in outbound request compression, transparent `gzip`/`deflate`/`zstd`
+response decompression under Z3-proved bomb ceilings, `Retry-After`-aware full-jitter backoff,
+and optional Circuit Breaker fail-fast protection.
+
+## Permissions
+- Only: `alloc, clock, rng, fs, http, net`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/json` (allow: `alloc`)
+- `std/time` (allow: `clock`)
+- `std/http` (allow: `alloc, clock, fs, http, net`)
+- `ext/resilience` (allow: `alloc, clock, rng`)
+
+## Limits
+- Wasm size: <= 160 KB
+- Memory: <= 2 MB
+- Fuel: <= 2,000,000
+- Overflow: checked
+
+## Behavior
+
+### `client_new(base_url: bytes) -> HttpClient`
+
+Creates an `HttpClient` anchored at `base_url` with production defaults (`max_attempts = 3`,
+`base_backoff_ms = 150`, `max_backoff_ms = 5000`, `auto_decompress = true`,
+`max_decompress_bytes = 4194304`, `user_agent = "terrane-http/0.1"`).
+
+### `client_with_bearer(c: HttpClient, token: bytes) -> HttpClient`
+
+Returns a copy of `c` attaching `Authorization: Bearer <token>` to outbound requests.
+
+### `client_with_user_agent(c: HttpClient, ua: bytes) -> HttpClient`
+
+Returns a copy of `c` with custom `User-Agent` header value `ua`.
+
+### `client_with_retry(c: HttpClient, max_attempts: int, base_ms: int, max_ms: int, retry_500: bool) -> HttpClient`
+
+Returns a copy of `c` with clamped retry configuration (`max_attempts` in `1..=8`, `base_ms` in
+`1..=60000`, `max_ms` in `base_ms..=300000`).
+
+### `client_with_request_compression(c: HttpClient, enc_code: int) -> HttpClient`
+
+Returns a copy of `c` enabling outbound request-body compression (`ENC_IDENTITY`, `ENC_DEFLATE`,
+`ENC_GZIP`, or `ENC_ZSTD`).
+
+### `client_with_max_decompress(c: HttpClient, max_bytes: int) -> HttpClient`
+
+Returns a copy of `c` with response decompression cap clamped to `[4096, 67108864]`.
+
+### `client_resolve_url(base_url: bytes, path_or_url: bytes) -> bytes`
+
+Returns `path_or_url` unchanged if it already starts with `http://` or `https://`; otherwise joins
+`base_url` and `path_or_url` with a single `/` separator.
+
+| base_url | path_or_url | returns |
+| --- | --- | --- |
+| "https://api.example.com" | "/v1/items" | "https://api.example.com/v1/items" |
+| "https://api.example.com/" | "/v1/items" | "https://api.example.com/v1/items" |
+| "https://api.example.com" | "v1/items" | "https://api.example.com/v1/items" |
+| "https://api.example.com" | "https://other.test/x" | "https://other.test/x" |
+
+### `client_send(c: HttpClient, method: bytes, path_or_url: bytes, req_headers: bytes, body: bytes) -> ClientResult`
+
+Executes an HTTP/HTTPS request through the configured client middleware pipeline: URL resolution,
+default/auth/compression headers, optional request-body compression, validated redirect following,
+`Retry-After`-aware full-jitter retry loop, and bomb-capped response decompression.
+
+### `client_send_with_breaker(c: HttpClient, cb: ext/resilience/breaker::CircuitBreaker, method: bytes, path_or_url: bytes, req_headers: bytes, body: bytes) -> ClientResult`
+
+Guards `client_send` with a `CircuitBreaker`, failing fast with `status == 503` when the circuit is
+open and recording success/failure transitions automatically.
+
+### `client_get(c: HttpClient, path_or_url: bytes) -> ClientResult`
+
+Convenience `GET` helper calling `client_send(c, "GET", path_or_url, "", "")`.
+
+### `client_get_json(c: HttpClient, path_or_url: bytes) -> ClientResult`
+
+Executes `GET` with `Accept: application/json`, decompresses the response, and validates RFC 8259
+JSON syntax via `std/json/parser::validate`.
+
+### `client_post_json(c: HttpClient, path_or_url: bytes, json_body: bytes) -> ClientResult`
+
+Executes `POST` with `Content-Type: application/json` and `Accept: application/json`.

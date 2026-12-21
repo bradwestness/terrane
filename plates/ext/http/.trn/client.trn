@@ -1,0 +1,262 @@
+; Opinionated HTTP/HTTPS JSON & REST client with pluggable middleware, compression,
+; Retry-After full-jitter backoff, and Circuit Breaker protection (`ext/http/client`).
+(module ext/http/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use std/time/clock as clk)
+  (use std/http/encoding as enc)
+  (use std/http/fetch as hf)
+  (use ext/resilience/backoff as bo)
+  (use ext/resilience/breaker as br)
+  (use ext/http/middleware as mw)
+
+  (const DEFAULT_UA bytes "terrane-http/0.1")
+  (const DEFAULT_ACCEPT_ENC bytes "gzip, deflate, zstd")
+
+  (struct HttpClient
+    (field base_url bytes)
+    (field user_agent bytes)
+    (field bearer_token bytes)
+    (field max_attempts i64)
+    (field base_backoff_ms i64)
+    (field max_backoff_ms i64)
+    (field auto_decompress bool)
+    (field compress_req_enc i64)
+    (field max_decompress_bytes i64)
+    (field retry_500 bool))
+
+  (struct ClientResult
+    (field ok bool)
+    (field status i64)
+    (field headers bytes)
+    (field body bytes)
+    (field attempts i64)
+    (field err_msg bytes))
+
+  (fn client_new
+    (params (ref base_url bytes))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (ret (new HttpClient base_url DEFAULT_UA "" 3 150 5000 true enc::ENC_IDENTITY 4194304 false))))
+
+  (fn client_with_bearer
+    (params (ref c HttpClient) (ref token bytes))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (ret (new HttpClient (get c base_url) (get c user_agent) token
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)))))
+
+  (fn client_with_user_agent
+    (params (ref c HttpClient) (ref ua bytes))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (ret (new HttpClient (get c base_url) ua (get c bearer_token)
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)))))
+
+  (fn client_with_retry
+    (params (ref c HttpClient) (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val retry_500 bool))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (let ma (select (lt max_attempts 1) 1 (select (gt max_attempts 8) 8 max_attempts)))
+      (let bm (select (lt base_ms 1) 1 (select (gt base_ms 60000) 60000 base_ms)))
+      (let mm0 (select (lt max_ms bm) bm max_ms))
+      (let mm (select (gt mm0 bo::MAX_BACKOFF_MS) bo::MAX_BACKOFF_MS mm0))
+      (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
+                ma bm mm
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) retry_500))))
+
+  (fn client_with_request_compression
+    (params (ref c HttpClient) (val enc_code i64))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) enc_code (get c max_decompress_bytes) (get c retry_500)))))
+
+  (fn client_with_max_decompress
+    (params (ref c HttpClient) (val max_bytes i64))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (let mb (select (lt max_bytes 4096) 4096 (select (gt max_bytes enc::MAX_BOMB_CEILING) enc::MAX_BOMB_CEILING max_bytes)))
+      (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) (get c compress_req_enc) mb (get c retry_500)))))
+
+  (fn is_abs_http_url
+    (params (ref u bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len u))
+      (if (and (ge n 7) (call cur::slices_eq u 0 7 "http://" 0 7)) (then (ret true)))
+      (ret (and (ge n 8) (call cur::slices_eq u 0 8 "https://" 0 8)))))
+
+  (fn client_resolve_url
+    (params (ref base_url bytes) (ref path_or_url bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (call is_abs_http_url path_or_url) (eq (len base_url) 0))
+        (then (ret path_or_url)))
+      (let blen (len base_url))
+      (let plen (len path_or_url))
+      (let b_slash (and (gt blen 0) (eq (load_u8 base_url (sub blen 1)) 47)))
+      (let p_slash (and (gt plen 0) (eq (load_u8 path_or_url 0) 47)))
+      (let out (call sb::str_buf_new 192))
+      (if b_slash
+        (then (do (call sb::str_buf_push_slice out base_url 0 (sub blen 1))))
+        (else (do (call sb::str_buf_push_bytes out base_url))))
+      (if (not p_slash) (then (do (call sb::str_buf_push_u8 out 47))))
+      (do (call sb::str_buf_push_bytes out path_or_url))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_hdr_line
+    (params (mut b sb::StrBuf) (ref name bytes) (ref val_s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (if (gt (get b count) 0) (then (do (call sb::str_buf_push_bytes b "\r\n"))))
+      (do (call sb::str_buf_push_bytes b name))
+      (do (call sb::str_buf_push_bytes b ": "))
+      (do (call sb::str_buf_push_bytes b val_s))
+      (ret unit)))
+
+  (fn build_req_headers
+    (params (ref c HttpClient) (ref req_headers bytes) (val sent_enc i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (if (gt (len (get c user_agent)) 0)
+        (then (do (call push_hdr_line b "User-Agent" (get c user_agent)))))
+      (if (gt (len (get c bearer_token)) 0)
+        (then
+          (let ab (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes ab "Bearer "))
+          (do (call sb::str_buf_push_bytes ab (get c bearer_token)))
+          (do (call push_hdr_line b "Authorization" (call sb::str_buf_finish ab)))))
+      (if (get c auto_decompress)
+        (then (do (call push_hdr_line b "Accept-Encoding" DEFAULT_ACCEPT_ENC))))
+      (if (gt sent_enc enc::ENC_IDENTITY)
+        (then (do (call push_hdr_line b "Content-Encoding" (call enc::encoding_name sent_enc)))))
+      (if (gt (len req_headers) 0)
+        (then
+          (if (gt (get b count) 0) (then (do (call sb::str_buf_push_bytes b "\r\n"))))
+          (do (call sb::str_buf_push_bytes b req_headers))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn client_send
+    (params (ref c HttpClient) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
+    (eff alloc clock rng fs http net)
+    (ret ClientResult)
+    (body
+      (let url (call client_resolve_url (get c base_url) path_or_url))
+      (let_mut send_body body)
+      (let_mut sent_enc enc::ENC_IDENTITY)
+      (if (and (gt (get c compress_req_enc) enc::ENC_IDENTITY) (gt (len body) 0))
+        (then
+          (let comp (call mw::compress_http_body body (get c compress_req_enc)))
+          (if (gt (len comp) 0)
+            (then
+              (set send_body comp)
+              (set sent_enc (get c compress_req_enc))))))
+      (let hdrs (call build_req_headers c req_headers sent_enc))
+      (let raw_ma (get c max_attempts))
+      (let ma (select (lt raw_ma 1) 1 (select (gt raw_ma 8) 8 raw_ma)))
+      (let raw_bm (get c base_backoff_ms))
+      (let bm (select (lt raw_bm 1) 1 (select (gt raw_bm 60000) 60000 raw_bm)))
+      (let raw_mm (get c max_backoff_ms))
+      (let mm0 (select (lt raw_mm bm) bm raw_mm))
+      (let mm (select (gt mm0 bo::MAX_BACKOFF_MS) bo::MAX_BACKOFF_MS mm0))
+      (let_mut attempt 0)
+      (let_mut last_ok false)
+      (let_mut last_status 0)
+      (let_mut last_hdrs (alloc_bytes 0))
+      (let_mut last_body (alloc_bytes 0))
+      (while (inv (and (ge attempt 0) (le attempt ma))) (decreases (sub ma attempt)) (lt attempt ma)
+        (let resp (call hf::request method url hdrs send_body))
+        (set last_ok (get resp ok))
+        (set last_status (get resp status))
+        (set last_hdrs (get resp headers))
+        (set last_body (get resp body))
+        (let retry_need (or (not last_ok) (call bo::should_retry_http last_status (get c retry_500))))
+        (if (or (not retry_need) (ge (add attempt 1) ma))
+          (then
+            (set attempt (add attempt 1))
+            (break)))
+        (let ra (call hf::response_header resp "retry-after"))
+        (let delay (call bo::compute_retry_delay_ms attempt bm mm ra))
+        (do (call bo::sleep_backoff_ms delay))
+        (set attempt (add attempt 1)))
+      (if (not last_ok)
+        (then (ret (new ClientResult false 0 last_hdrs "" attempt "HTTP transport failure"))))
+      (if (not (get c auto_decompress))
+        (then (ret (new ClientResult true last_status last_hdrs last_body attempt ""))))
+      (let ce (call hf::response_header (new hf::HttpResponse true last_status last_hdrs last_body) "content-encoding"))
+      (let dec (call mw::decompress_http_body last_body ce (get c max_decompress_bytes) enc::DEFAULT_MAX_RATIO))
+      (if (not (get dec ok))
+        (then (ret (new ClientResult false last_status last_hdrs "" attempt (get dec err_msg)))))
+      (ret (new ClientResult true last_status last_hdrs (get dec data) attempt ""))))
+
+  (fn client_send_with_breaker
+    (params (ref c HttpClient) (mut cb br::CircuitBreaker) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
+    (eff alloc clock rng fs http net)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ens (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ret ClientResult)
+    (body
+      (let now0 (call clk::now_ms))
+      (if (not (call br::breaker_allow cb now0))
+        (then (ret (new ClientResult false 503 "" "" 0 "circuit breaker open"))))
+      (let res (call client_send c method path_or_url req_headers body))
+      (let now1 (call clk::now_ms))
+      (if (or (not (get res ok)) (ge (get res status) 500) (eq (get res status) 429))
+        (then (do (call br::breaker_on_failure cb now1)))
+        (else (do (call br::breaker_on_success cb))))
+      (ret res)))
+
+  (fn client_get
+    (params (ref c HttpClient) (ref path_or_url bytes))
+    (eff alloc clock rng fs http net)
+    (ret ClientResult)
+    (body (ret (call client_send c "GET" path_or_url "" ""))))
+
+  (fn client_get_json
+    (params (ref c HttpClient) (ref path_or_url bytes))
+    (eff alloc clock rng fs http net)
+    (ret ClientResult)
+    (body
+      (let res (call client_send c "GET" path_or_url "Accept: application/json" ""))
+      (if (not (get res ok)) (then (ret res)))
+      (if (or (lt (get res status) 200) (ge (get res status) 300))
+        (then (ret (new ClientResult false (get res status) (get res headers) (get res body) (get res attempts) "non-2xx HTTP response"))))
+      (if (not (call jp::validate (get res body)))
+        (then (ret (new ClientResult false (get res status) (get res headers) "" (get res attempts) "invalid JSON response"))))
+      (ret res)))
+
+  (fn client_post_json
+    (params (ref c HttpClient) (ref path_or_url bytes) (ref json_body bytes))
+    (eff alloc clock rng fs http net)
+    (ret ClientResult)
+    (body
+      (ret (call client_send c "POST" path_or_url "Content-Type: application/json\r\nAccept: application/json" json_body))))
+)
