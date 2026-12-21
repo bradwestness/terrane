@@ -14,7 +14,8 @@ It pairs Terrane's compile-time verified multi-format templates (`views/*.{html,
 ## Documentation & Examples
 
 - **Full Guide:** [`docs/Pave-Web-Framework.md`](../../../docs/Pave-Web-Framework.md)
-- **Dual-Mode Todo App:** [`examples/todo/`](../../../examples/todo/) (`views/*.html` + `assets/` + `ext/pave/page` + JSON API + CLI)
+- **Full-Stack Notes App (Pave + SQLite + CLI + JSON API):** [`examples/notes/`](../../../examples/notes/) (`views/*.html` + `assets/` + `ext/pave/page` + embedded SQLite 3.55.0 + JSON REST API + CLI)
+- **Polyglot Full-Text Search UI:** [`examples/polyglot/`](../../../examples/polyglot/) (`views/*.html` + `assets/` + AOT-compiled Rust `fst` + Snowball + BM25 search engine)
 - **Weather Dashboard:** [`examples/weather/`](../../../examples/weather/) (`views/*.{html,xml}` + `assets/` + `ext/pave/{page,hx,dev}` + `ext/http/{client,middleware,server}` + `ext/storage/cache`)
 
 ## Verify & Test

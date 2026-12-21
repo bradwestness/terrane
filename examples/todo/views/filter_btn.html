@@ -1,6 +1,0 @@
-<!-- @params label: bytes, href: bytes, active: bool -->
-@if (active)
-<button type="button" hx-get="{{ href }}" hx-target="#todo-list" hx-swap="outerHTML">{{ label }}</button>
-@else
-<button type="button" class="outline secondary" hx-get="{{ href }}" hx-target="#todo-list" hx-swap="outerHTML">{{ label }}</button>
-@endif

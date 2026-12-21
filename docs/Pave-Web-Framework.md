@@ -142,11 +142,11 @@ When building HTML fragments programmatically via `std/html/builder::HtmlBuilder
 terrane dev examples/weather -- serve --dev --port 8080
 
 # Verify all Z3 contracts, view templates, and assets
-terrane verify examples/todo
+terrane verify examples/notes
 
-# Compile to a standalone zero-dependency native executable (templates + CSS + SVGs baked in)
-terrane build examples/todo --native -o todo
-./todo serve --port 8080
+# Compile to a standalone zero-dependency native executable (templates + CSS + SVGs + SQLite baked in)
+terrane build examples/notes --native -o notes
+./notes --port 8080 --db-dir ./notes_data
 ```
 
 Compose `ext/pave` with `ext/http/middleware` (`MW_DEFAULT_SERVER`) in your HTTP handler to automatically add negotiated `zstd > gzip > deflate` response compression (`Vary: Accept-Encoding`) and standard security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) across both rendered pages and static assets.
@@ -173,6 +173,6 @@ For relational persistence without standing up an external database server, pair
 
 ## 8. Reference Examples
 
-- **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Flagship **Pave + SQLite** web app pairing `views/*.html`, `## Assets` CSS & Lucide SVGs, `ext/pave/{page,dev}`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) in a single self-contained native binary.
-- **[`examples/todo/`](https://github.com/bradwestness/terrane/tree/main/examples/todo)** — Dual-mode single-binary Todo app (TTY CLI + Pave HTMX/Pico CSS web app with `views/*.html`, `assets/app.css`, 5 Lucide SVGs, out-of-band stats updates, and JSON REST API).
+- **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Flagship dual-mode **Pave + SQLite + CLI + JSON API** app pairing `views/*.html`, `## Assets` CSS & Lucide SVGs, `ext/pave/{page,dev}`, declarative `## Config`/`## Services`/`## Routes`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) in a single self-contained native binary.
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — Full Open-Meteo 7-day weather dashboard using Pave (`views/*.html`, strict XML RSS 2.0 `views/feed.xml`, `assets/` CSS + 16 weather icons, `ext/pave/{page,hx,dev}`), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app`.
+- **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text documentation search engine pairing a BLAKE3-pinned Rust `## Wasm` library (`fst` v0.4.7 + `rust-stemmers` v1.2.0 + Okapi BM25, `Only: alloc`) with a live Pave + HTMX search-as-you-type web UI.

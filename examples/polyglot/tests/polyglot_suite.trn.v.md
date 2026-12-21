@@ -1,7 +1,8 @@
 # polyglot/tests/polyglot_suite
 
-Native test suite exercising the pure Rust-compiled `text_kit.wasm` library imported via `## Wasm`
-(`polyglot/wasm/text_kit`) and wrapped by `polyglot/text` under `Only: alloc`.
+Native test suite verifying the AOT-compiled Rust Lucene-style search engine (`polyglot/engine` ->
+`wasm/search_engine.wasm`: BurntSushi `fst` + `rust-stemmers` Snowball Porter2 + Okapi BM25) under
+strict `Only: alloc` confinement.
 
 ## Permissions
 - Only: `alloc`
@@ -11,17 +12,17 @@ Native test suite exercising the pure Rust-compiled `text_kit.wasm` library impo
 - `polyglot` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
-- Memory: <= 2 MB
+- Wasm size: <= 512 KB
+- Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked
 
 ## Tests
 
-### `test_slugify_and_words() -> bool`
+### `test_bm25_stemming_and_fst_fuzzy() -> bool`
 
-Verifies slugify and word counting over guest linear memory via lifted `text_kit.wasm`.
-
-### `test_levenshtein_and_fnv1a() -> bool`
-
-Verifies Levenshtein edit distance and FNV-1a hashing via lifted `text_kit.wasm`.
+Indexes a multi-document corpus into the AOT-compiled Rust `search_engine.wasm` library and asserts:
+1. Snowball Porter2 stemming (`running` -> `run`, `proving` -> `prove`, `verification` -> `verif`).
+2. Okapi BM25 ranks the most relevant document first even when query terms use inflected forms.
+3. BurntSushi `fst` Levenshtein fuzzy search suggests `"verification"` for typo `"verificaton"`.
+4. `reset` clears all docs and terms cleanly.

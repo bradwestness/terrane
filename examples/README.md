@@ -1,34 +1,44 @@
 # Terrane Examples
 
-Standalone sample projects and VerifiedMark demos illustrating real Terrane applications.
-The core Terrane standard library, compiler, native backends, Wasm runtime, and CLI live under
-[`plates/`](../plates/).
+Curated, substantial sample applications demonstrating how real-world CLIs, full-stack Pave web
+apps, polyglot AOT WebAssembly libraries, and high-concurrency network servers are built, verified
+with Z3, and compiled into standalone native executables in **Terrane**.
 
-## Sample Projects
+The core standard library, extension plates, compiler, native backends, Wasm runtime, and CLI live
+under [`plates/`](../plates/).
 
-| Project | Description | Capabilities |
+## Flagship Examples
+
+| Project | What It Demonstrates | Capabilities |
 | --- | --- | --- |
-| [`examples/tfb_bench/`](tfb_bench/) | Multi-core **TechEmpower Framework Benchmarks** HTTP/1.1 server & native load generator (`SO_REUSEPORT`, non-blocking `poll()` `ConnPool`, HTTP/1.1 keep-alive + pipelining, `SIGINT`/`SIGTERM` graceful shutdown, Pave `views/*.html` Fortunes, and embedded SQLite 3.55.0). | `alloc, async, clock, fs, io, net, rng` |
-| [`examples/notes/`](notes/) | Flagship **Pave + SQLite** web app pairing compile-time verified `views/*.html`, `## Assets` CSS + Lucide SVGs, `ext/pave/{page,dev}`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) compiled into a single native binary. | `alloc, io, fs, clock, net` |
-| [`examples/weather/`](weather/) | Real-world Open-Meteo weather & 7-day forecast dashboard built with **Pave** (`ext/pave/{page,hx,dev}`, `## Assets`, `views/*.{html,xml}` templates), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app` (HTML + HTMX + RSS feed + CLI). | `alloc, clock, rng, fs, http, io, net` |
-| [`examples/todo/`](todo/) | Dual-mode single-file native app sharing Z3-verified domain logic and atomic `std/db/file_store` persistence across a TTY-styled CLI, a **Pave** web app (`ext/pave/page`, `views/*.html`, `## Assets`, HTMX + Pico CSS), and a JSON REST API via `std/http/serve`. | `alloc, io, fs, clock, net` |
-| [`examples/polyglot/`](polyglot/) | Polyglot `## Wasm` library import showcase lifting real Rust-compiled pure (`text_kit.wasm`, `Only: alloc`) and WASI Preview 1 (`wasi_kv.wasm`, sandboxed preopen FS) `.wasm` libraries ahead-of-time into a single-file native executable across all 4 targets. | `alloc, io, fs` |
-| [`examples/greeter/`](greeter/) | Single-file native CLI app with TTY-aware interactive prompts, `--help`, `--version`, flags, options, positionals, and strict validation via `std/cli/args`, `std/io/console`, and `std/io/term`. | `alloc, io` |
-| [`examples/orders_api/`](orders_api/) | Capability-confined HTTP JSON API (`## Routes`) with OpenAPI 3.1 export, contract scenarios, and standalone single-file native HTTP/1.1 server builds (`terrane build examples/orders_api --native -o orders_api`). | `alloc, db` |
-| [`examples/payments/`](payments/) | Interface-bound payment gateway & deterministic stub demonstrating `## Bindings` dependency injection. | `alloc` |
-| [`examples/snippets/`](snippets/) | Single-module VerifiedMark specs powering the docs & interactive WebAssembly playground (`order_fsm`, `async_hedged_fetch`, `retry_broker`, `telemetry_sim`, `ring_math`, `geometry`, `caesar_cipher`, etc.). | varies |
+| [`examples/greeter/`](greeter/README.md) | **60-Second Verified CLI** — TTY-aware interactive prompts, `--help`/`--version`, flags/options, Z3 proofs, and native / Wasm / Component / `--target llvm` builds. | `alloc, io` |
+| [`examples/notes/`](notes/README.md) | **Full-Stack Local-First Web + CLI App** — **Pave** HTMX UI (`views/*.html`, `## Assets` CSS + Lucide SVGs), embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`), declarative `## Config` + `## Services` + `## Routes` (`/healthz`/`/readyz`), JSON REST API, and dual-mode CLI (`add`/`list`/`delete`). | `alloc, io, fs, clock, net` |
+| [`examples/weather/`](weather/README.md) | **External-API Dashboard + RSS Feed + CLI** — Live Open-Meteo HTTPS client (`ext/http/client` with retries, circuit breaker, and bomb-capped compression), disk TTL cache with stale fallback (`ext/storage/cache`), Pave HTML + strict XML RSS 2.0 templates, and `terrane dev` hot reload. | `alloc, clock, rng, fs, http, io, net` |
+| [`examples/polyglot/`](polyglot/README.md) | **Polyglot Full-Text Search Engine (`## Wasm` AOT)** — Imports a real BLAKE3-pinned Rust Lucene-style search engine (**BurntSushi `fst` v0.4.7** + **`rust-stemmers` v1.2.0** Snowball Porter2 + **Okapi BM25**) under strict `Only: alloc` confinement, compiled ahead-of-time into a single native CLI + live Pave/HTMX search server. | `alloc, io, fs, clock, net` *(engine: `Only: alloc`)* |
+| [`examples/tfb_bench/`](tfb_bench/README.md) | **High-Concurrency Systems & Benchmarks** — Multi-core `SO_REUSEPORT` TechEmpower HTTP/1.1 server (`epoll`/`kqueue` + opt-in Linux `io_uring` multishot `--uring`, C10K single-worker, Pave streaming templates, embedded SQLite 3.55.0, and built-in `ext/bench/http` load generator). | `alloc, async, clock, fs, io, net, rng` |
+| [`examples/snippets/`](snippets/README.md) | **VerifiedMark Language & Playground Specs** — Single-module specs powering the docs and interactive browser WebAssembly playground (`order_fsm`, `async_hedged_fetch`, `retry_broker`, `telemetry_sim`, `ring_math`, etc.). | varies |
 
 ## Quick Start
 
 ```bash
-# Build & run the dual-mode Todo app (CLI + live HTMX web UI + JSON API)
-cd examples/todo
-terrane verify .
-terrane build . --native -o todo
-./todo add "Try Terrane's standalone HTTP/1.1 server"
-./todo serve --port 8080
+# 1. Verify and run the 60-second CLI starter
+terrane verify examples/greeter
+terrane run examples/greeter -- --greeting Howdy --loud Alice
 
-# Build a standalone native HTTP/1.1 server directly from a ## Routes Plate
-terrane build examples/orders_api --native -o orders_api
-./orders_api --port 8080
+# 2. Search Terrane's own docs/ using the AOT-compiled Rust FST + Snowball + BM25 search engine
+terrane build examples/polyglot --native -o /tmp/polyglot
+/tmp/polyglot search --dir docs "formal verification proofs"
+/tmp/polyglot suggest --dir docs "webassemby"
+/tmp/polyglot serve --dir docs --port 8080
+
+# 3. Run the Pave + SQLite Notes app (CLI + Web UI + JSON API)
+terrane build examples/notes --native -o /tmp/notes
+/tmp/notes add "Ship Terrane 1.0" --tag milestone --db-dir /tmp/notes_data
+/tmp/notes --port 8080 --db-dir /tmp/notes_data
+
+# 4. Run the Open-Meteo Weather dashboard with live hot reload
+terrane dev examples/weather -- serve --dev --port 8080
+
+# 5. Benchmark multi-core epoll / Linux io_uring HTTP/1.1 throughput
+python3 scripts/bench-techempower.py
 ```
