@@ -1,0 +1,318 @@
+; Capability-confined cross-platform subprocess management (`std/proc/cmd`).
+(module std/proc/cmd
+  (const MAX_CHUNK i64 1048576)
+  (const READ_CHUNK i64 65536)
+  (const MAX_CAPTURE_STDOUT i64 16777216)
+  (const MAX_CAPTURE_STDERR i64 4194304)
+
+  (struct Child
+    (field pid i64)
+    (field stdin_fd i64)
+    (field stdout_fd i64)
+    (field stderr_fd i64)
+    (field ok bool))
+
+  (struct Output
+    (field exit_code i64)
+    (field stdout bytes)
+    (field stderr bytes)
+    (field ok bool))
+
+  (fn is_exit_ok
+    (params (val exit_code i64))
+    (eff)
+    (ens (eq result (eq exit_code 0)))
+    (ret bool)
+    (body
+      (ret (eq exit_code 0))))
+
+  (fn argv_push
+    (params (ref argv_nul bytes) (ref arg bytes))
+    (eff alloc)
+    (req (le (add (add (len argv_nul) (len arg)) 1) 65536))
+    (ens (and (ge (len result) (len arg)) (le (len result) (add (add (len argv_nul) 1) (len arg)))))
+    (ret bytes)
+    (body
+      (let al (len argv_nul))
+      (let bl (len arg))
+      (if (eq al 0)
+        (then
+          (let out (alloc_bytes bl))
+          (if (gt bl 0) (then (copy_bytes out 0 arg 0 bl)))
+          (ret out)))
+      (let out (alloc_bytes (add (add al 1) bl)))
+      (copy_bytes out 0 argv_nul 0 al)
+      (store_u8 out al 0)
+      (if (gt bl 0) (then (copy_bytes out (add al 1) arg 0 bl)))
+      (ret out)))
+
+  (fn argv_join2
+    (params (ref a0 bytes) (ref a1 bytes))
+    (eff alloc)
+    (req (le (add (add (len a0) (len a1)) 1) 65536))
+    (ens (eq (len result) (add (add (len a0) 1) (len a1))))
+    (ret bytes)
+    (body
+      (let l0 (len a0))
+      (let l1 (len a1))
+      (let out (alloc_bytes (add (add l0 1) l1)))
+      (if (gt l0 0) (then (copy_bytes out 0 a0 0 l0)))
+      (store_u8 out l0 0)
+      (if (gt l1 0) (then (copy_bytes out (add l0 1) a1 0 l1)))
+      (ret out)))
+
+  (fn argv_join3
+    (params (ref a0 bytes) (ref a1 bytes) (ref a2 bytes))
+    (eff alloc)
+    (req (le (add (add (add (len a0) (len a1)) (len a2)) 2) 65536))
+    (ens (eq (len result) (add (add (add (add (len a0) 1) (len a1)) 1) (len a2))))
+    (ret bytes)
+    (body
+      (let l0 (len a0))
+      (let l1 (len a1))
+      (let l2 (len a2))
+      (let p1 (add l0 1))
+      (let p2 (add (add p1 l1) 1))
+      (let out (alloc_bytes (add p2 l2)))
+      (if (gt l0 0) (then (copy_bytes out 0 a0 0 l0)))
+      (store_u8 out l0 0)
+      (if (gt l1 0) (then (copy_bytes out p1 a1 0 l1)))
+      (store_u8 out (add p1 l1) 0)
+      (if (gt l2 0) (then (copy_bytes out p2 a2 0 l2)))
+      (ret out)))
+
+  (fn spawn_piped
+    (params (ref exe bytes) (ref argv_nul bytes))
+    (eff alloc proc)
+    (ret Child)
+    (body
+      (if (eq (len exe) 0)
+        (then (ret (new Child -1 -1 -1 -1 false))))
+      (let fds (alloc 3))
+      (store fds 0 -1)
+      (store fds 1 -1)
+      (store fds 2 -1)
+      (let pid (host proc.spawn_piped exe argv_nul fds))
+      (if (lt pid 0)
+        (then (ret (new Child -1 -1 -1 -1 false))))
+      (ret (new Child pid (load fds 0) (load fds 1) (load fds 2) true))))
+
+  (fn write_stdin
+    (params (ref c Child) (ref data bytes))
+    (eff proc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let fd (get c stdin_fd))
+      (if (lt fd 0) (then (ret -1)))
+      (if (eq (len data) 0) (then (ret 0)))
+      (let w (host proc.pipe_write fd data))
+      (if (lt w 0) (then (ret -1)))
+      (ret w)))
+
+  (fn write_stdin_all
+    (params (ref c Child) (ref data bytes))
+    (eff alloc proc)
+    (ret bool)
+    (body
+      (let fd (get c stdin_fd))
+      (if (lt fd 0) (then (ret false)))
+      (let n (len data))
+      (if (eq n 0) (then (ret true)))
+      (let_mut off 0)
+      (let_mut it 0)
+      (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 16384)))
+        (decreases (sub 16384 it))
+        (and (lt off n) (lt it 16384))
+        (let chunk (subslice_bytes data off (sub n off)))
+        (let w (host proc.pipe_write fd chunk))
+        (if (le w 0) (then (ret false)))
+        (if (gt w (sub n off)) (then (ret true)))
+        (set off (add off w))
+        (set it (add it 1)))
+      (ret (eq off n))))
+
+  (fn close_stdin
+    (params (mut c Child))
+    (eff proc)
+    (ret unit)
+    (body
+      (let fd (get c stdin_fd))
+      (if (ge fd 0)
+        (then
+          (let _r (host proc.pipe_close fd))
+          (set_field c stdin_fd -1)))
+      (ret unit)))
+
+  (fn read_stdout_chunk
+    (params (ref c Child) (val max_bytes i64))
+    (eff alloc proc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let fd (get c stdout_fd))
+      (if (or (lt fd 0) (le max_bytes 0)) (then (ret (alloc_bytes 0))))
+      (let cap (select (gt max_bytes MAX_CHUNK) MAX_CHUNK max_bytes))
+      (ret (host proc.pipe_read fd cap))))
+
+  (fn read_stderr_chunk
+    (params (ref c Child) (val max_bytes i64))
+    (eff alloc proc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let fd (get c stderr_fd))
+      (if (or (lt fd 0) (le max_bytes 0)) (then (ret (alloc_bytes 0))))
+      (let cap (select (gt max_bytes MAX_CHUNK) MAX_CHUNK max_bytes))
+      (ret (host proc.pipe_read fd cap))))
+
+  (fn read_all_pipe
+    (params (val fd i64) (val max_total i64))
+    (eff alloc proc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt fd 0) (le max_total 0)) (then (ret (alloc_bytes 0))))
+      (let limit (select (gt max_total MAX_CAPTURE_STDOUT) MAX_CAPTURE_STDOUT max_total))
+      (let_mut out (alloc_bytes 256))
+      (let_mut out_len 0)
+      (let_mut it 0)
+      (let_mut done false)
+      (while (inv (and (ge it 0) (le it 16384)
+                       (ge out_len 0) (le out_len (len out)) (le out_len limit)))
+        (decreases (sub 16384 it))
+        (and (not done) (lt it 16384) (lt out_len limit))
+        (let rem (sub limit out_len))
+        (let ask (select (gt rem READ_CHUNK) READ_CHUNK rem))
+        (let chunk (host proc.pipe_read fd ask))
+        (let clen (len chunk))
+        (if (le clen 0)
+          (then (set done true))
+          (else
+            (let take (select (gt clen rem) rem clen))
+            (let need (add out_len take))
+            (if (gt need (len out))
+              (then
+                (let dbl (select (gt (len out) 8388608) MAX_CAPTURE_STDOUT (mul (len out) 2)))
+                (let ncap0 (select (gt dbl need) dbl need))
+                (let ncap (select (gt ncap0 MAX_CAPTURE_STDOUT) MAX_CAPTURE_STDOUT ncap0))
+                (let next (alloc_bytes ncap))
+                (if (gt out_len 0) (then (copy_bytes next 0 out 0 out_len)))
+                (set out next)))
+            (copy_bytes out out_len chunk 0 take)
+            (set out_len need)))
+        (set it (add it 1)))
+      (ret (subslice_bytes out 0 out_len))))
+
+  (fn close_pipes
+    (params (mut c Child))
+    (eff proc)
+    (ret unit)
+    (body
+      (let fd0 (get c stdin_fd))
+      (if (ge fd0 0)
+        (then
+          (let _r0 (host proc.pipe_close fd0))
+          (set_field c stdin_fd -1)))
+      (let fd1 (get c stdout_fd))
+      (if (ge fd1 0)
+        (then
+          (let _r1 (host proc.pipe_close fd1))
+          (set_field c stdout_fd -1)))
+      (let fd2 (get c stderr_fd))
+      (if (ge fd2 0)
+        (then
+          (let _r2 (host proc.pipe_close fd2))
+          (set_field c stderr_fd -1)))
+      (ret unit)))
+
+  (fn wait
+    (params (mut c Child))
+    (eff proc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (do (call close_pipes c))
+      (let pid (get c pid))
+      (if (lt pid 0) (then (ret -1)))
+      (let rc (host proc.wait pid))
+      (set_field c pid -1)
+      (if (lt rc 0) (then (ret -1)))
+      (ret rc)))
+
+  (fn kill
+    (params (mut c Child))
+    (eff proc)
+    (ret bool)
+    (body
+      (let pid (get c pid))
+      (if (lt pid 0) (then (ret false)))
+      (let rc (host proc.kill pid))
+      (ret (eq rc 0))))
+
+  (fn run_capture
+    (params (ref exe bytes) (ref argv_nul bytes) (ref stdin_data bytes))
+    (eff alloc proc)
+    (ret Output)
+    (body
+      (let c (call spawn_piped exe argv_nul))
+      (if (not (get c ok))
+        (then (ret (new Output -1 (alloc_bytes 0) (alloc_bytes 0) false))))
+      (if (gt (len stdin_data) 0)
+        (then (let _w (call write_stdin_all c stdin_data))))
+      (do (call close_stdin c))
+      (let out_b (call read_all_pipe (get c stdout_fd) MAX_CAPTURE_STDOUT))
+      (let err_b (call read_all_pipe (get c stderr_fd) MAX_CAPTURE_STDERR))
+      (let rc (call wait c))
+      (ret (new Output rc out_b err_b (ge rc 0)))))
+
+  (fn spawn_inherit
+    (params (ref exe bytes) (ref argv_nul bytes))
+    (eff proc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (eq (len exe) 0) (then (ret -1)))
+      (let pid (host proc.spawn exe argv_nul))
+      (if (lt pid 0) (then (ret -1)))
+      (ret pid)))
+
+  (fn exec_inherit
+    (params (ref exe bytes) (ref argv_nul bytes))
+    (eff proc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (eq (len exe) 0) (then (ret -1)))
+      (let rc (host proc.exec exe argv_nul))
+      (if (lt rc 0) (then (ret -1)))
+      (ret rc)))
+
+  (fn exec_replace
+    (params (ref exe bytes))
+    (eff proc)
+    (ret i64)
+    (body
+      (if (eq (len exe) 0) (then (ret -1)))
+      (ret (host proc.exec_replace exe))))
+
+  (fn wait_pid
+    (params (val pid i64))
+    (eff proc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (lt pid 0) (then (ret -1)))
+      (let rc (host proc.wait pid))
+      (if (lt rc 0) (then (ret -1)))
+      (ret rc)))
+
+  (fn kill_pid
+    (params (val pid i64))
+    (eff proc)
+    (ret bool)
+    (body
+      (if (lt pid 0) (then (ret false)))
+      (let rc (host proc.kill pid))
+      (ret (eq rc 0))))
+)

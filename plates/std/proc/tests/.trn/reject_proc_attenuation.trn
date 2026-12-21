@@ -1,0 +1,8 @@
+; Negative test: `allow: alloc, fs` rejects `std/proc/cmd`.
+(module std/proc/tests/reject_proc_attenuation
+  (fn try_spawn_without_proc
+    (params)
+    (eff alloc fs)
+    (ret i64)
+    (body
+      (ret (call std/proc/cmd::spawn_inherit "/bin/true" "")))))

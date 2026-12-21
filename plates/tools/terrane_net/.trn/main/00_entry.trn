@@ -11,7 +11,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs clock)
+    (eff alloc io fs clock proc)
     (ret i64)
     (body
       (let argv (host io.args))

@@ -108,14 +108,14 @@
 
   (fn verify_one_spec_metrics
     (params (ref spec_path bytes) (val mode_override i64) (mut out buf))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (req (ge (len out) 5))
     (ret bool)
     (body (ret (call verify_one_spec_metrics_cached spec_path mode_override true 1 "" out))))
 
   (fn verify_one_spec_metrics_cached
     (params (ref spec_path bytes) (val mode_override i64) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (req (ge (len out) 5))
     (ret bool)
     (body
@@ -125,7 +125,7 @@
 
   (fn verify_one_spec_with_wit
     (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (req (ge (len out) 5))
     (ret bool)
     (body
@@ -158,7 +158,7 @@
 
   (fn verify_one_spec_core
     (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (req (and (ge (len parsed) 16) (ge (len out) 5)))
     (ret bool)
     (body
@@ -391,13 +391,13 @@
 
   (fn run_verify_target
     (params (ref target bytes) (val mode_override i64))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body (ret (call run_verify_target_fmt target mode_override false "" true PAR_DEFAULT_JOBS ""))))
 
   (fn run_verify_target_fmt
     (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (if use_cache

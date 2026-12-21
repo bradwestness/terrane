@@ -94,7 +94,7 @@
   ; Returns `[0][u16 status][u32 hcnt, (u32 k, u32 v)*][u32 body_len][body]` or `[1][err]`.
   (fn oci_curl_once
     (params (ref method bytes) (ref url bytes) (ref hdrs_tlv bytes) (val has_body bool) (ref body bytes))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bytes)
     (body
       (let is_win (call os::host_is_windows))
@@ -139,7 +139,7 @@
       (do (call sb::str_buf_push_bytes ca "--output"))
       (do (call sb::str_buf_push_u8 ca 0))
       (do (call sb::str_buf_push_bytes ca out_path))
-      (let rc (host fs.exec_args curl_exe (call sb::str_buf_finish ca)))
+      (let rc (host proc.exec curl_exe (call sb::str_buf_finish ca)))
       (let _d2 (host fs.delete cfg_path))
       (let _d3 (host fs.delete req_path))
       (if (ne rc 0)
@@ -163,7 +163,7 @@
 
   (fn oci_http_follow
     (params (ref method bytes) (ref url0 bytes) (ref k1 bytes) (ref v1 bytes) (ref bearer0 bytes) (val has_body bool) (ref body bytes))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bytes)
     (body
       (let_mut cur_url url0)
@@ -270,7 +270,7 @@
 
   (fn oci_upload_blob
     (params (ref scheme bytes) (ref reg bytes) (ref repo bytes) (ref digest bytes) (ref data bytes))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bool)
     (body
       (let hb (call sb::str_buf_new 128))

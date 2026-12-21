@@ -238,7 +238,7 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 1024)))
+    (ens (and (ge result 0) (le result 2048)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
@@ -252,12 +252,13 @@
       (if (and (eq length 3) (eq h 12098878728)) (then (ret 256)))
       (if (and (eq length 3) (eq h 12098965581)) (then (ret 512)))
       (if (and (eq length 4) (eq h 1584973277521)) (then (ret 1024)))
+      (if (and (eq length 4) (eq h 1584957832087)) (then (ret 2048)))
       (ret 0)))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 1024)))
+    (ens (and (ge result 0) (le result 2048)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -344,6 +345,15 @@
       (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 512)))
       (if (and (eq length 6) (eq h 177977868538334)) (then (ret 512)))
       (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 1024)))
+      (if (and (eq length 10) (eq h 5040380676406424)) (then (ret 2048)))
+      (if (and (eq length 9) (eq h 5951599331902164)) (then (ret 2048)))
+      (if (and (eq length 17) (eq h 6776176222565557)) (then (ret 2048)))
+      (if (and (eq length 9) (eq h 5951599371973640)) (then (ret 2048)))
+      (if (and (eq length 9) (eq h 5951599345134221)) (then (ret 2048)))
+      (if (and (eq length 16) (eq h 7836178831393931)) (then (ret 2048)))
+      (if (and (eq length 15) (eq h 6054817252973949)) (then (ret 2048)))
+      (if (and (eq length 14) (eq h 1077578660856676)) (then (ret 2048)))
+      (if (and (eq length 15) (eq h 6054811349589818)) (then (ret 2048)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -430,6 +440,15 @@
       (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 7)))
       (if (and (eq length 6) (eq h 177977868538334)) (then (ret 7)))
       (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 7)))
+      (if (and (eq length 10) (eq h 5040380676406424)) (then (ret 2)))
+      (if (and (eq length 9) (eq h 5951599331902164)) (then (ret 2)))
+      (if (and (eq length 17) (eq h 6776176222565557)) (then (ret 2)))
+      (if (and (eq length 9) (eq h 5951599371973640)) (then (ret 2)))
+      (if (and (eq length 9) (eq h 5951599345134221)) (then (ret 2)))
+      (if (and (eq length 16) (eq h 7836178831393931)) (then (ret 2)))
+      (if (and (eq length 15) (eq h 6054817252973949)) (then (ret 2)))
+      (if (and (eq length 14) (eq h 1077578660856676)) (then (ret 7)))
+      (if (and (eq length 15) (eq h 6054811349589818)) (then (ret 2)))
       (ret 0)))
 
   (fn is_reserved_lit

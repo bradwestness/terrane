@@ -4,11 +4,11 @@ Capability-scoped zero-Rust native verifier executable (`terrane-verify`) handli
 `prove`, `verify`, `test`, `plate verify`, `lex`, `parse`, and `graph` (plus internal
 `__verify_file_json` for `terrane-mcp`).
 
-Strictly isolated to `alloc, io, fs, smt` — zero `net`, zero `http`, and zero `native/*` codegen
+Strictly isolated to `alloc, io, fs, smt, proc` — zero `net`, zero `http`, and zero `native/*` codegen
 (delegates native test/scenario harness compilation to sibling `terrane-build`).
 
 ## Permissions
-- Only: `alloc, io, fs, smt`
+- Only: `alloc, io, fs, smt, proc`
 
 ## Entrypoint
 - `tools/terrane_verify/main::main`

@@ -247,7 +247,7 @@
   ; Stores `examples_checked` into `out[4]`; on fuzz falsification writes witness TLV to `wit_sb` and sets `out[0] = 2`.
   (fn run_native_spec_scenarios
     (params (ref spec_src bytes) (ref linked_src bytes) (mut out buf) (mut wit_sb sb::StrBuf))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret bool)
     (body
       (store out 4 0)
@@ -337,7 +337,7 @@
       (do (call sb::str_buf_push_bytes h "        (if (ne (load_u8 hay (add i j)) (load_u8 ndl j)) (then (set ok false) (break))) (set j (add j 1)))\n"))
       (do (call sb::str_buf_push_bytes h "      (if ok (then (ret true))) (set i (add i 1))) (ret false)))\n"))
       (do (call sb::str_buf_push_bytes h (call sb::str_buf_finish helpers_sb)))
-      (do (call sb::str_buf_push_bytes h "  (fn main (params (ref args bytes)) (eff io clock rng alloc async fs http db net) (ret i64) (body\n"))
+      (do (call sb::str_buf_push_bytes h "  (fn main (params (ref args bytes)) (eff io clock rng alloc async fs http db net proc) (ret i64) (body\n"))
       (do (call sb::str_buf_push_bytes h (call sb::str_buf_finish body_sb)))
       (do (call sb::str_buf_push_bytes h "    (ret 0)))\n)\n"))
       (let full_src (call sb::str_buf_finish h))
@@ -355,7 +355,7 @@
       (do (call sb::str_buf_push_bytes src_nm ".trn"))
       (if (lt (call os::emit_native_via_builder full_src (call sb::str_buf_finish src_nm) tmp) 0) (then (ret true)))
       (let _rm0 (host fs.delete wit_path))
-      (let rc (host fs.exec tmp))
+      (let rc (host proc.exec tmp ""))
       (let _rm (host fs.delete tmp))
       (if (ne rc 0)
         (then

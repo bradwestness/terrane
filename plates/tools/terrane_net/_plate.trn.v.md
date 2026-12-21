@@ -8,7 +8,7 @@ contains zero `smt` solver code and zero `native/*` codegen (delegating `--verif
 `terrane-verify` and server/component compilation to sibling `terrane-build`).
 
 ## Permissions
-- Only: `alloc, io, fs, clock, net, http`
+- Only: `alloc, io, fs, clock, net, http, proc`
 
 ## Entrypoint
 - `tools/terrane_net/main::main`

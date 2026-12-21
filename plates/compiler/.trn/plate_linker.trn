@@ -2249,6 +2249,7 @@
       (if (eq bit 8) (then (do (call rw_lit out st "net")) (ret unit)))
       (if (eq bit 9) (then (do (call rw_lit out st "smt")) (ret unit)))
       (if (eq bit 10) (then (do (call rw_lit out st "wasm")) (ret unit)))
+      (if (eq bit 11) (then (do (call rw_lit out st "proc")) (ret unit)))
       (do (call rw_lit out st "unknown"))
       (ret unit)))
 
@@ -2264,9 +2265,9 @@
       (let_mut first 1)
       (let_mut bit 0)
       (while
-        (inv (and (ge bit 0) (le bit 11)))
-        (decreases (sub 11 bit))
-        (lt bit 11)
+        (inv (and (ge bit 0) (le bit 12)))
+        (decreases (sub 12 bit))
+        (lt bit 12)
         (if (ne (band mask (shl 1 bit)) 0)
           (then
             (if (eq first 0) (then (do (call rw_lit out st ", "))))

@@ -5194,6 +5194,223 @@ class NativeCliSuite:
                     srv.kill()
                     srv.wait()
 
+    def test_std_proc_piped_subprocesses_and_z3_pipes(self) -> None:
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane_proc_") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+
+            # 1. Build a standalone Terrane child helper supporting --echo <tag>, --stream, and --sleep.
+            child_dir = ws / "plates" / "proc_child"
+            (child_dir / ".trn").mkdir(parents=True)
+            (child_dir / "_plate.trn.v.md").write_text(
+                "# proc_child\n\n## Permissions\n- Only: `alloc, io, clock`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (child_dir / "main.trn.v.md").write_text(
+                "# proc_child/main\n\n## Permissions\n- Only: `alloc, io, clock`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (child_dir / ".trn" / "main.trn").write_text(
+                "(module proc_child/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc io clock)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let argv (host io.args))\n"
+                "      (let n (len argv))\n"
+                "      (if (and (ge n 7) (call cur::slices_eq argv 0 7 \"--sleep\" 0 7))\n"
+                "        (then\n"
+                "          (let_mut i 0)\n"
+                "          (while (inv (and (ge i 0) (le i 200))) (decreases (sub 200 i)) (lt i 200)\n"
+                "            (do (host clock.sleep_ms 50))\n"
+                "            (set i (add i 1)))\n"
+                "          (ret 0)))\n"
+                "      (if (and (ge n 8) (call cur::slices_eq argv 0 8 \"--stream\" 0 8))\n"
+                "        (then\n"
+                "          (let inp (host io.read_stdin))\n"
+                "          (do (host io.write_bytes \"LEN:\"))\n"
+                "          (do (host io.write_i64 (len inp)))\n"
+                "          (do (host io.write_err \"STREAM_ERR\"))\n"
+                "          (ret 0)))\n"
+                "      (if (and (ge n 8) (call cur::slices_eq argv 0 6 \"--echo\" 0 6))\n"
+                "        (then\n"
+                "          (let tag (subslice_bytes argv 7 (sub n 7)))\n"
+                "          (let inp (host io.read_stdin))\n"
+                "          (do (host io.write_bytes \"OUT:\"))\n"
+                "          (do (host io.write_bytes tag))\n"
+                "          (do (host io.write_bytes \":\"))\n"
+                "          (do (host io.write_bytes inp))\n"
+                "          (do (host io.write_err \"ERR:\"))\n"
+                "          (do (host io.write_err tag))\n"
+                "          (do (host io.write_err \"\\n\"))\n"
+                "          (ret 42)))\n"
+                "      (ret 1))))\n",
+                encoding="utf-8",
+            )
+            child_bin = ws / f"proc_child{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/proc_child", "--native", "--no-cache", "-o", str(child_bin)], cwd=ws)
+
+            # 2. Build a parent plate with ONLY `alloc, io, proc` (NO `fs`!) exercising run_capture,
+            #    streaming spawn_piped/write_stdin/close_stdin/read_stdout_chunk/read_stderr_chunk/wait, and kill.
+            parent_dir = ws / "plates" / "proc_parent"
+            (parent_dir / ".trn").mkdir(parents=True)
+            (parent_dir / "_plate.trn.v.md").write_text(
+                "# proc_parent\n\n## Permissions\n- Only: `alloc, io, proc`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (parent_dir / "main.trn.v.md").write_text(
+                "# proc_parent/main\n\n## Permissions\n- Only: `alloc, io, proc`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, proc`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (parent_dir / ".trn" / "main.trn").write_text(
+                "(module proc_parent/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/proc/cmd as cmd)\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc io proc)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let child (host io.args))\n"
+                "      (if (eq (len child) 0) (then (ret 10)))\n"
+                "      ; Test A: run_capture with 12 KB stdin, separate stdout/stderr, and exit code 42\n"
+                "      (let payload (alloc_bytes 12000))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 12000))) (decreases (sub 12000 i)) (lt i 12000)\n"
+                "        (store_u8 payload i (add 65 (rem i 26)))\n"
+                "        (set i (add i 1)))\n"
+                "      (let out (call cmd::run_capture child (call cmd::argv_join2 \"--echo\" \"hello\") payload))\n"
+                "      (if (not (get out ok)) (then (ret 11)))\n"
+                "      (if (ne (get out exit_code) 42) (then (ret 12)))\n"
+                "      (let so (get out stdout))\n"
+                "      (if (ne (len so) 12010) (then (ret 13)))\n"
+                "      (if (not (call cur::slices_eq so 0 10 \"OUT:hello:\" 0 10)) (then (ret 14)))\n"
+                "      (if (ne (load_u8 so 10) 65) (then (ret 15)))\n"
+                "      (if (ne (load_u8 so 12009) (add 65 (rem 11999 26))) (then (ret 16)))\n"
+                "      (if (not (call cur::bytes_eq (get out stderr) \"ERR:hello\\n\")) (then (ret 17)))\n"
+                "      ; Test B: streaming spawn_piped + multi-chunk write_stdin + close_stdin + chunked reads\n"
+                "      (let c (call cmd::spawn_piped child \"--stream\"))\n"
+                "      (if (not (get c ok)) (then (ret 20)))\n"
+                "      (if (ne (call cmd::write_stdin c \"aaaa\") 4) (then (ret 21)))\n"
+                "      (if (ne (call cmd::write_stdin c \"bbbb\") 4) (then (ret 22)))\n"
+                "      (if (not (call cmd::write_stdin_all c \"cccc\")) (then (ret 23)))\n"
+                "      (do (call cmd::close_stdin c))\n"
+                "      (let s_out (call cmd::read_all_pipe (get c stdout_fd) 4096))\n"
+                "      (let s_err (call cmd::read_all_pipe (get c stderr_fd) 4096))\n"
+                "      (let s_rc (call cmd::wait c))\n"
+                "      (if (ne s_rc 0) (then (ret 24)))\n"
+                "      (if (not (call cur::bytes_eq s_out \"LEN:12\")) (then (ret 25)))\n"
+                "      (if (not (call cur::bytes_eq s_err \"STREAM_ERR\")) (then (ret 26)))\n"
+                "      ; Test C: spawn_piped + kill + wait terminates sleeping child promptly\n"
+                "      (let slp (call cmd::spawn_piped child \"--sleep\"))\n"
+                "      (if (not (get slp ok)) (then (ret 30)))\n"
+                "      (if (not (call cmd::kill slp)) (then (ret 31)))\n"
+                "      (let k_rc (call cmd::wait slp))\n"
+                "      (if (eq k_rc 0) (then (ret 32)))\n"
+                "      (do (host io.write_bytes \"PROC_OK\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            parent_bin = ws / f"proc_parent{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/proc_parent", "--native", "--no-cache", "-o", str(parent_bin)], cwd=ws)
+
+            t0 = time.monotonic()
+            pr = run_cmd([str(parent_bin), str(child_bin)], cwd=ws)
+            elapsed = time.monotonic() - t0
+            assert pr.stdout.strip() == b"PROC_OK", f"unexpected output: {pr.stdout!r} err={pr.stderr!r}"
+            assert elapsed < 5.0, f"kill+wait took too long: {elapsed:.2f}s"
+
+            # 3. Verify all 4 native cross-compilation targets + Windows PE64 IAT relocation alignment.
+            for triple, magic in [
+                ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                ("x86_64-pc-windows-msvc", b"MZ"),
+            ]:
+                out_p = ws / f"parent_{triple.replace('-', '_')}.bin"
+                run_cmd(
+                    [self.terrane, "build", "plates/proc_parent", "--native", "--no-cache", "--target", triple, "-o", str(out_p)],
+                    cwd=ws,
+                )
+                raw = out_p.read_bytes()
+                assert raw[:len(magic)] == magic, f"bad magic for {triple}"
+                if triple == "x86_64-pc-windows-msvc":
+                    pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
+                    n_secs = struct.unpack_from("<H", raw, pe_off + 6)[0]
+                    opt_sz = struct.unpack_from("<H", raw, pe_off + 20)[0]
+                    sec_off = pe_off + 24 + opt_sz
+                    secs = {}
+                    for si in range(n_secs):
+                        sh = sec_off + si * 40
+                        sname = raw[sh : sh + 8].rstrip(b"\x00")
+                        vsize, vaddr, rsz, roff = struct.unpack_from("<IIII", raw, sh + 8)
+                        secs[sname] = (vsize, vaddr, rsz, roff)
+                    assert b".text" in secs and b".idata" in secs
+                    t_vsz, t_va, t_rsz, t_roff = secs[b".text"]
+                    i_vsz, i_va, _, _ = secs[b".idata"]
+                    iat_hits = 0
+                    text_end = t_roff + min(t_vsz, t_rsz)
+                    pos = t_roff
+                    while pos + 6 <= text_end:
+                        if raw[pos] == 0xFF and raw[pos + 1] == 0x15:
+                            disp = struct.unpack_from("<i", raw, pos + 2)[0]
+                            target_rva = t_va + (pos - t_roff) + 6 + disp
+                            if i_va <= target_rva < i_va + i_vsz:
+                                off_in_iat = target_rva - (i_va + 568)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8, (
+                                    f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
+                                )
+                                iat_hits += 1
+                        pos += 1
+                    assert iat_hits >= 6, f"expected >= 6 Win32 IAT calls in proc_parent, found {iat_hits}"
+
+            # 4. Negative capability attenuation: `Only: alloc, fs` (no `proc`) cannot call std/proc/cmd or raw proc.* ops.
+            neg_dir = ws / "plates" / "deny_proc"
+            (neg_dir / ".trn").mkdir(parents=True)
+            (neg_dir / "_plate.trn.v.md").write_text(
+                "# deny_proc\n\n## Permissions\n- Only: `alloc, fs`\n",
+                encoding="utf-8",
+            )
+            (neg_dir / "bad_std.trn.v.md").write_text(
+                "# deny_proc/bad_std\n\n## Permissions\n- Only: `alloc, fs`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, fs`)\n\n"
+                "## Behavior\n\n### `nope() -> int`\n",
+                encoding="utf-8",
+            )
+            (neg_dir / ".trn" / "bad_std.trn").write_text(
+                "(module deny_proc/bad_std\n"
+                "  (fn nope (params) (eff alloc fs) (ret i64)\n"
+                "    (body (ret (call std/proc/cmd::spawn_inherit \"/bin/true\" \"\")))))\n",
+                encoding="utf-8",
+            )
+            r_neg1 = run_cmd([self.terrane, "verify", "plates/deny_proc/bad_std.trn.v.md"], cwd=ws, expect_ok=False)
+            assert r_neg1.returncode != 0 and b"std/proc" in (r_neg1.stdout + r_neg1.stderr), (
+                f"expected std/proc attenuation rejection, got: {r_neg1.stdout!r} {r_neg1.stderr!r}"
+            )
+
+            (neg_dir / "bad_raw.trn.v.md").write_text(
+                "# deny_proc/bad_raw\n\n## Permissions\n- Only: `alloc, fs`\n\n"
+                "## Behavior\n\n### `nope() -> int`\n",
+                encoding="utf-8",
+            )
+            (neg_dir / ".trn" / "bad_raw.trn").write_text(
+                "(module deny_proc/bad_raw\n"
+                "  (fn nope (params) (eff alloc fs proc) (ret i64)\n"
+                "    (body (ret (host proc.spawn \"/bin/true\" \"\")))))\n",
+                encoding="utf-8",
+            )
+            r_neg2 = run_cmd([self.terrane, "verify", "plates/deny_proc/bad_raw.trn.v.md"], cwd=ws, expect_ok=False)
+            assert r_neg2.returncode != 0 and b"capability ceiling violated" in (r_neg2.stdout + r_neg2.stderr), (
+                f"expected capability ceiling rejection, got: {r_neg2.stdout!r} {r_neg2.stderr!r}"
+            )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -5232,6 +5449,7 @@ class NativeCliSuite:
             self.test_wasm_library_imports,
             self.test_ext_sqlite_and_pave_notes_app,
             self.test_multicore_http_and_techempower_suite,
+            self.test_std_proc_piped_subprocesses_and_z3_pipes,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

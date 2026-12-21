@@ -7,7 +7,7 @@
 
   (fn run_serve
     (params (ref target bytes) (ref host_raw bytes) (ref port_raw bytes) (val verify_flag bool) (val release_flag bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (let host_str (select (gt (len host_raw) 0) host_raw "127.0.0.1"))
@@ -37,7 +37,7 @@
       (let bin_path (call os::host_tmp_path (call sb::str_buf_finish nm_sb) true))
       (if (lt (call os::emit_native_via_builder full_src "terrane_net_srv_src.trn" bin_path) 0)
         (then (do (host io.write_err "serve error: native server codegen failed\n")) (ret 1)))
-      (let rc (host fs.exec_replace bin_path))
+      (let rc (host proc.exec_replace bin_path))
       (let _rm (host fs.delete bin_path))
       (ret 1)))
 )

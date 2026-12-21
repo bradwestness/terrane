@@ -229,7 +229,7 @@
       (do (call sb::str_buf_push_u8 req EXEC_V2))
       (do (call sb::str_buf_push_u32_bytes req fn_name))
       (do (call sb::str_buf_push_i64_le req fuel_lim))
-      (do (call sb::str_buf_push_i64_le req 2047))
+      (do (call sb::str_buf_push_i64_le req 4095))
       (do (call sb::str_buf_push_u8 req (load vh 0)))
       (do (call sb::str_buf_push_i64_le req (load vh 1)))
       (do (call sb::str_buf_push_i64_le req (load vh 2)))

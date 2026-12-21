@@ -168,7 +168,8 @@
         (elif (call std/core/cursor::slices_eq src s n "db" 0 2) (ret 128))
         (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256))
         (elif (call std/core/cursor::slices_eq src s n "smt" 0 3) (ret 512))
-        (elif (call std/core/cursor::slices_eq src s n "wasm" 0 4) (ret 1024)))
+        (elif (call std/core/cursor::slices_eq src s n "wasm" 0 4) (ret 1024))
+        (elif (call std/core/cursor::slices_eq src s n "proc" 0 4) (ret 2048)))
       (ret 0)))
 
   (fn effect_name_for_bit
@@ -186,20 +187,21 @@
         (elif (eq bit 128) (ret "db"))
         (elif (eq bit 256) (ret "net"))
         (elif (eq bit 512) (ret "smt"))
-        (elif (eq bit 1024) (ret "wasm")))
+        (elif (eq bit 1024) (ret "wasm"))
+        (elif (eq bit 2048) (ret "proc")))
       (ret "unknown")))
 
-  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net, smt, wasm`).
+  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net, smt, wasm, proc`).
   (fn format_effects_sb
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64))
     (eff alloc)
     (ret unit)
     (body
-      (if (eq (band mask 2047) 0)
+      (if (eq (band mask 4095) 0)
         (then
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "none"))
           (ret unit)))
-      (let order (alloc 11))
+      (let order (alloc 12))
       (store order 0 2)
       (store order 1 4)
       (store order 2 8)
@@ -211,12 +213,13 @@
       (store order 8 256)
       (store order 9 512)
       (store order 10 1024)
+      (store order 11 2048)
       (let_mut first 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 11) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-        (decreases (sub 11 i))
-        (lt i 11)
+        (inv (and (ge i 0) (le i 12) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub 12 i))
+        (lt i 12)
         (let bit (load order i))
         (if (ne (band mask bit) 0)
           (then

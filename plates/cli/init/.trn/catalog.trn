@@ -35,7 +35,7 @@
           (let out (alloc_bytes 13))
           (copy_bytes out 0 "unconstrained" 0 13)
           (ret out)))
-      (let mask (band (shr_u cap_flags 1) 2047))
+      (let mask (band (shr_u cap_flags 1) 4095))
       (if (eq mask 0)
         (then
           (let out (alloc_bytes 4))
@@ -54,6 +54,7 @@
       (do (call push_cap_if sb mask 256 "net" wrote))
       (do (call push_cap_if sb mask 512 "smt" wrote))
       (do (call push_cap_if sb mask 1024 "wasm" wrote))
+      (do (call push_cap_if sb mask 2048 "proc" wrote))
       (let res (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len res) 4)
         (then

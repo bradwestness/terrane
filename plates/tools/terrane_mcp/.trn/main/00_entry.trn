@@ -10,7 +10,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs smt)
+    (eff alloc io fs smt proc)
     (ret i64)
     (body
       (let argv (host io.args))

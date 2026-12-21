@@ -43,6 +43,7 @@
         (case 256 (ret "net"))
         (case 512 (ret "smt"))
         (case 1024 (ret "wasm"))
+        (case 2048 (ret "proc"))
         (default (ret "unknown")))))
 
   (fn smt_mode_name
@@ -123,9 +124,9 @@
 
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 11)))
-        (decreases (sub 11 bi))
-        (lt bi 11)
+        (inv (and (ge bi 0) (le bi 12)))
+        (decreases (sub 12 bi))
+        (lt bi 12)
         (let bit (shl 1 bi))
         (if (ne (band off_cap bit) 0)
           (then
@@ -524,9 +525,9 @@
       (if (eq bad 0) (then (ret unit)))
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 11)))
-        (decreases (sub 11 bi))
-        (lt bi 11)
+        (inv (and (ge bi 0) (le bi 12)))
+        (decreases (sub 12 bi))
+        (lt bi 12)
         (let bit (shl 1 bi))
         (if (ne (band bad bit) 0)
           (then

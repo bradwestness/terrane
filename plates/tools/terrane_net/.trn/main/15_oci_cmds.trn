@@ -11,7 +11,7 @@
 
   (fn run_plate_push
     (params (ref plate_arg bytes) (ref oci_ref_raw bytes) (ref plates_dir bytes) (val include_comp bool) (val json_out bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (if (or (eq (len plate_arg) 0) (eq (len oci_ref_raw) 0) (gt (len oci_ref_raw) 4096))
@@ -138,7 +138,7 @@
 
   (fn run_plate_pull
     (params (ref oci_ref_raw bytes) (ref expected_hash bytes) (ref out_dir bytes) (val json_out bool))
-    (eff alloc io fs)
+    (eff alloc io fs proc)
     (ret i64)
     (body
       (if (or (eq (len oci_ref_raw) 0) (gt (len oci_ref_raw) 4096))
