@@ -11,6 +11,7 @@ via `std/http/serve` inside per-connection `(arena_scope ...)`.
 
 ## Dependencies
 - `std` (allow: `alloc, io, fs, clock, net`)
+- `ext/pave` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB

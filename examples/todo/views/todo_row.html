@@ -1,0 +1,11 @@
+<!-- @params title: bytes, done: bool, tog_url: bytes, del_url: bytes -->
+<div class="todo-row">
+  @if (done)
+  <button type="button" class="outline secondary icon-btn" aria-label="Reopen todo" hx-post="{{ tog_url }}" hx-target="#todo-list" hx-swap="outerHTML">@svg('icons/check.svg')</button>
+  <span class="todo-title todo-done">{{ title }}</span>
+  @else
+  <button type="button" class="outline secondary icon-btn" aria-label="Complete todo" hx-post="{{ tog_url }}" hx-target="#todo-list" hx-swap="outerHTML">@svg('icons/circle.svg')</button>
+  <span class="todo-title">{{ title }}</span>
+  @endif
+  <button type="button" class="outline contrast icon-btn" aria-label="Delete todo" hx-delete="{{ del_url }}" hx-target="#todo-list" hx-swap="outerHTML">@svg('icons/trash.svg')</button>
+</div>

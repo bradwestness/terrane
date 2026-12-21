@@ -1,5 +1,5 @@
-; Negative diamond-dependency test: Z3 must reject `ext/htmx/attrs::hx_post` when `in_open_tag == 0`.
-(module ext/htmx/tests/reject_hx_after_text
+; Negative diamond-dependency test: Z3 must reject `ext/pave/attrs::hx_post` when `in_open_tag == 0`.
+(module ext/pave/tests/reject_hx_after_text
   (fn bad_hx_order
     (params)
     (eff alloc)
@@ -8,7 +8,7 @@
       (let h (call std/html/builder::html_new 64))
       (do (call std/html/builder::html_open h "form"))
       (do (call std/html/builder::html_text h "oops"))
-      (do (call ext/htmx/attrs::hx_post h "/todos"))
+      (do (call ext/pave/attrs::hx_post h "/todos"))
       (do (call std/html/builder::html_close h "form"))
       (ret (call std/html/builder::html_finish h))))
 )

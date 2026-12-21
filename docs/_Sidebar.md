@@ -8,6 +8,7 @@
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]
+- [[Pave Web Framework|Pave-Web-Framework]]
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 

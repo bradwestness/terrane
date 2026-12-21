@@ -1,5 +1,5 @@
-; First-party extension Plate (`ext/htmx/attrs`) composing `std/html/builder::HtmlBuilder`.
-(module ext/htmx/attrs
+; Pave declarative HTMX attribute helpers (`ext/pave/attrs`) composing `std/html/builder::HtmlBuilder`.
+(module ext/pave/attrs
   (fn hx_get
     (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
     (eff alloc)

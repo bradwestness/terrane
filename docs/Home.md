@@ -33,6 +33,7 @@
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
 - [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`/`SimChan`, and DST.
+- [[Pave Web Framework|Pave-Web-Framework]] — The paved path for compile-time verified Terrane web apps (`plates/ext/pave/`, `views/*.{html,xml,svg}`, `## Assets`, HTMX progressive enhancement, and `terrane dev` live reload).
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), pure-Terrane Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT (hardware SSE2/ARM64 FP), and 4-platform native cross-compilation.
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.

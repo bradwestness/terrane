@@ -1,0 +1,30 @@
+<!-- @params stats: raw, filters: raw, list: raw -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terrane Todo</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <link rel="stylesheet" href="@asset('app.css')">
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>@svg('icons/list.svg') Terrane Todo</h1>
+      @raw(stats)
+    </header>
+    <form hx-post="/ui/todos" hx-target="#todo-list" hx-swap="outerHTML" hx-on::after-request="this.reset()">
+      <fieldset role="group">
+        <input type="text" name="title" placeholder="Add a verified todo..." required>
+        <button type="submit">@svg('icons/plus.svg') Add</button>
+      </fieldset>
+    </form>
+    <div class="filters">
+      @raw(filters)
+    </div>
+    @raw(list)
+  </main>
+</body>
+</html>

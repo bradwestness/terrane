@@ -1,0 +1,30 @@
+; Pave `terrane dev` live-reload helpers (`ext/pave/dev`).
+(module ext/pave/dev
+  (use std/core/cursor as cur)
+  (use std/http/server as srv)
+
+  (const DEV_RELOAD_JS bytes "(function(){var id=null;setInterval(function(){fetch('/__dev/boot',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(!t)return;if(id===null)id=t;else if(t!==id)location.reload();}).catch(function(){});},500);})();")
+
+  (fn is_dev_boot_request
+    (params (ref method bytes) (ref path bytes) (ref boot_id bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (eq (len boot_id) 0) (then (ret false)))
+      (if (not (call cur::bytes_eq method "GET")) (then (ret false)))
+      (ret (call cur::bytes_eq path "/__dev/boot"))))
+
+  (fn dev_boot_response
+    (params (ref boot_id bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (ret (call srv::with_header (call srv::text_response 200 boot_id) "Cache-Control" "no-store"))))
+
+  (fn dev_reload_script
+    (params)
+    (eff)
+    (ret bytes)
+    (body (ret DEV_RELOAD_JS)))
+)

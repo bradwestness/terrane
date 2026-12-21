@@ -2624,6 +2624,10 @@ class NativeCliSuite:
                 assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: close" in h1
                 assert b'hx-post="/ui/todos"' in b1 and b'stroke="currentColor"' in b1
                 assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
+                m_css = re.search(rb'href="(/static/app\.[0-9a-f]{8}\.css)"', b1)
+                assert m_css, f"missing fingerprinted Pave CSS link in todo index: {b1[:600]!r}"
+                h_css, b_css = todo_req(b"GET " + m_css.group(1) + b" HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"200 OK" in h_css and b"text/css" in h_css and b"immutable" in h_css and b".todo-row" in b_css
 
                 form = b"title=Added+via+HTMX"
                 h2, b2 = todo_req(

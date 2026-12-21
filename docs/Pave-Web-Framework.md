@@ -1,0 +1,159 @@
+# Pave — The Paved Path for Terrane Web Apps
+
+**Pave** (`plates/ext/pave/`) is Terrane's opinionated, compile-time verified MVC / hypermedia web framework. It combines human-readable templates (`views/`), BLAKE3-fingerprinted static assets (`## Assets`), server-rendered HTML with progressive HTMX enhancement, and single-binary native AOT deployment—without Node.js, JavaScript bundlers, or runtime template engines.
+
+> **Why Pave?** In Terrane, human-authored specs (`.trn.v.md`) and top-level layout files (`views/*.html`, `assets/*.css`, `assets/icons/*.svg`) stay clean and reviewable in pull requests, while the compiler mechanically verifies XSS safety, safe URL schemes, balanced markup, asset existence, capability confinement, and Z3 contracts before a single byte of machine code is emitted.
+
+---
+
+## 1. Architecture & One-Way Layering
+
+Pave sits cleanly at the top of Terrane's strictly unidirectional library stack:
+
+```text
+  Your App Plate (views/*.{html,xml,svg} + assets/ + controllers)
+       │
+       ├──► ext/pave       (MVC / hypermedia web layer: page, hx, attrs, dev)
+       │        │
+       ├──► ext/http       (pure HTTP transport: compression, CORS, Bearer auth, client/server)
+       │        │
+       └──► std            (low-level primitives: std/http, std/html, std/json, std/db, std/compress)
+```
+
+- **`plates/std/`** stays minimal and unopinionated (`std/http`, `std/html/builder`, `std/json`, `std/db/file_store`).
+- **`plates/ext/http/`** owns pure HTTP protocol middleware and transport ergonomics (`zstd > gzip > deflate` negotiation, security headers, CORS, Bearer auth, retries, circuit breaker, access logs) with zero HTML or browser knowledge.
+- **`plates/ext/pave/`** owns the web application layer: page vs partial responses, HTMX headers and attributes, safe redirects, query/form extraction, and `terrane dev` browser live-reload.
+
+---
+
+## 2. Standard Pave Project Layout
+
+```text
+my_app/
+├── _plate.trn.v.md          # Permissions ceiling, ## Assets, ## Dependencies, ## Limits
+├── domain.trn.v.md          # Z3-verified domain logic & storage
+├── web.trn.v.md             # Pave HTTP router & controller specs
+├── main.trn.v.md            # CLI + HTTP/1.1 server entrypoint
+├── assets/                  # Top-level static files (compiled into <plate>/assets)
+│   ├── app.css
+│   └── icons/
+│       └── check.svg
+├── views/                   # Top-level compile-time verified templates (<plate>/views/<stem>)
+│   ├── page.html
+│   ├── item_row.html
+│   └── feed.xml
+└── .trn/                    # Agent-authored canonical Terrane IR implementations
+```
+
+All files under `views/` and `assets/` are compiled **in memory** during `terrane verify` / `terrane build` / `terrane dev`—zero generated code is checked into git.
+
+---
+
+## 3. Compile-Time Verified Templates (`views/`)
+
+Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module `<plate>/views/<stem>` exporting `render(...) -> bytes`. Template escaping and structural rules are selected automatically by file extension:
+
+| Extension | Escaping & Compile-Time Verification Rules |
+| :--- | :--- |
+| `.html` | HTML5 auto-escaping (`&`, `<`, `>`, `"`, `'`), balanced start/end tags (aware of HTML5 void tags), safe URL filtering on `href`/`src`/`action`/`formaction`/`hx-*` (neutralizing `javascript:`/`data:` -> `#`), `@asset('...')`, `@svg('...')` |
+| `.xml`, `.rss`, `.atom` | Strict case-sensitive XML (no HTML void-tag shortcuts), XML `&apos;` escaping, `<?xml ...?>` declarations, `<![CDATA[...]]>` sections |
+| `.svg` | Strict XML disallowing `<script>` tags and filtering unsafe `href`/`xlink:href` URLs |
+| `.json` | RFC 8259 JSON string escaping for `{{ var }}` interpolations |
+| `.txt`, `.md` | Plain UTF-8 interpolation without markup escaping |
+
+### Template Directives
+
+```html
+<!-- @params title: bytes, done: bool, tog_url: bytes, rows: raw -->
+<div class="todo-row">
+  @if (done)
+  <button hx-post="{{ tog_url }}" hx-target="#todo-list">@svg('icons/check.svg')</button>
+  <span class="todo-done">{{ title }}</span>
+  @else
+  <button hx-post="{{ tog_url }}" hx-target="#todo-list">@svg('icons/circle.svg')</button>
+  <span>{{ title }}</span>
+  @endif
+  @raw(rows)
+</div>
+```
+
+- **`<!-- @params name: type, ... -->`** — Declares the exact typed signature of `render(...)`. Supported types: `bytes` (auto-escaped), `raw` (pre-verified trusted fragment), `bool`, and `int`.
+- **`{{ expr }}`** — Context-aware auto-escaped interpolation. Inside URL attributes (`href`, `src`, `action`, `hx-get`, `hx-post`, etc.), unsafe schemes are neutralized automatically.
+- **`@raw(var)`** — Splices a `raw` parameter directly (for composing child view outputs).
+- **`@if (cond)` / `@if (!cond)` / `@else` / `@endif`** — Conditional blocks verified for balanced tags across every branch.
+- **`@asset('app.css')`** — Compile-time folds to the BLAKE3-fingerprinted URL (e.g., `/static/app.a1b2c3d4.css`); fails compilation if the file does not exist in `assets/`.
+- **`@svg('icons/check.svg')`** — Compile-time inlines a validated SVG from `assets/` (rejecting `<script>` tags at compile time).
+
+---
+
+## 4. Fingerprinted Static Assets (`## Assets`)
+
+Declare a static asset directory in `_plate.trn.v.md`:
+
+```markdown
+## Assets
+- `/static/` <- `assets/`
+```
+
+Terrane synthesizes `<plate>/assets` with O(1) lookup and zero runtime filesystem I/O:
+- `assets::url("app.css")` -> `"/static/app.<8-hex-blake3>.css"`
+- `assets::inline("icons/sun.svg")` -> raw asset bytes (for dynamic SVG selection)
+- `assets::etag("app.css")` / `assets::mime("app.css")`
+- `assets::serve(target, req_headers)` -> `std/http/server` response envelope handling:
+  - `200 OK` with exact MIME type and `ETag`
+  - `304 Not Modified` when `If-None-Match` matches
+  - `Cache-Control: public, max-age=31536000, immutable` for fingerprinted URLs (`Cache-Control: public, no-cache` for un-fingerprinted paths)
+  - Empty bytes when `target` is not an asset route (fall through to your controller)
+
+---
+
+## 5. `plates/ext/pave/` Modules
+
+### `ext/pave/page` — MVC Responses, Full-vs-Partial Negotiation & Input Helpers
+
+- `route_path(target)` — Strips `?query` from an HTTP request target.
+- `query_or(target, key, fallback)` / `form_or(body, key, fallback)` — URL-decoded query and `application/x-www-form-urlencoded` field extraction with defaults.
+- `html_ok(body)` / `partial_ok(body)` — `200 OK` `text/html; charset=utf-8` responses (`partial_ok` attaches `Vary: HX-Request`).
+- `xml_ok(body)` / `rss_ok(body)` — `200 OK` `application/xml` and `application/rss+xml` responses for feeds and sitemaps.
+- `page_or_partial(req_headers, full_html, partial_html)` — Returns `partial_ok(partial_html)` for non-boosted HTMX requests and `html_ok(full_html)` (with `Vary: HX-Request`) for full browser navigations.
+- `redirect_see_other(url)` / `redirect_smart(req_headers, url)` — Safe `303 See Other` (or `HX-Redirect` for HTMX requests) that neutralizes unsafe schemes like `javascript:` to `/`.
+
+### `ext/pave/hx` — HTMX Request Inspection & Response Headers
+
+- Request inspection: `is_hx_request(headers)`, `is_hx_boosted(headers)`, `hx_target_header(headers)`, `hx_trigger_id(headers)`.
+- Response headers: `hx_redirect(url)`, `hx_with_trigger(resp, event)`, `hx_with_reswap(resp, strategy)`, `hx_with_retarget(resp, selector)`, `hx_with_push_url(resp, url)`.
+
+### `ext/pave/attrs` — Programmatic `HtmlBuilder` HTMX Attributes
+
+When building HTML fragments programmatically via `std/html/builder::HtmlBuilder`, `ext/pave/attrs` provides Z3-verified `hx_get`, `hx_post`, `hx_put`, `hx_patch`, `hx_delete`, `hx_target`, `hx_swap`, `hx_swap_oob`, `hx_trigger`, `hx_vals`, `hx_confirm`, and `hx_boost`. Z3 statically enforces `h.in_open_tag == 1` across Plates so attributes can never be emitted after closing a start tag.
+
+### `ext/pave/dev` — `terrane dev` Browser Live-Reload
+
+- `is_dev_boot_request(method, path, boot_id)` — Matches `GET /__dev/boot` when `--dev` mode is active.
+- `dev_boot_response(boot_id)` — Serves `boot_id` with `Cache-Control: no-store`.
+- `dev_reload_script()` — Compact inline script polling `/__dev/boot` every 500 ms so browsers automatically reload whenever `terrane dev` swaps in a rebuilt binary.
+
+---
+
+## 6. Fast Dev Loop & Single-Binary Production Deploy
+
+```bash
+# Watch .trn, .trn.v.md, views/, and assets/ with automatic rebuild + browser reload
+terrane dev examples/weather -- serve --dev --port 8080
+
+# Verify all Z3 contracts, view templates, and assets
+terrane verify examples/todo
+
+# Compile to a standalone zero-dependency native executable (templates + CSS + SVGs baked in)
+terrane build examples/todo --native -o todo
+./todo serve --port 8080
+```
+
+Compose `ext/pave` with `ext/http/middleware` (`MW_DEFAULT_SERVER`) in your HTTP handler to automatically add negotiated `zstd > gzip > deflate` response compression (`Vary: Accept-Encoding`) and standard security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) across both rendered pages and static assets.
+
+---
+
+## 7. Reference Examples
+
+- **[`examples/todo/`](https://github.com/bradwestness/terrane/tree/main/examples/todo)** — Dual-mode single-binary Todo app (TTY CLI + Pave HTMX/Pico CSS web app with `views/*.html`, `assets/app.css`, 5 Lucide SVGs, out-of-band stats updates, and JSON REST API).
+- **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — Full Open-Meteo 7-day weather dashboard using Pave (`views/*.html`, strict XML RSS 2.0 `views/feed.xml`, `assets/` CSS + 16 weather icons, `ext/pave/{page,hx,dev}`), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app`.
