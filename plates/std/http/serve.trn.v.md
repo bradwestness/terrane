@@ -116,6 +116,38 @@ EOF, `-1` on `EAGAIN`/`EWOULDBLOCK`, or `-2` on socket error.
 Writes `data` to `fd` with `MSG_NOSIGNAL` (Linux) / `SO_NOSIGPIPE` (macOS), returning bytes written
 (`>= 0`), `-2` on `EAGAIN`/`EWOULDBLOCK` before any byte was written, or `-1` on socket error.
 
+### `write_slice(fd: int, data: bytes, off: int, length: int) -> int`
+
+Zero-copy, length-bounded socket write of `data[off..off+length)` with `MSG_NOSIGNAL` (Linux) /
+`SO_NOSIGPIPE` (macOS) / Winsock `send` (Windows). Validates `0 <= off <= len(data)` and
+`0 <= length <= len(data) - off` before issuing the syscall. Returns bytes written (`>= 0`), `-2`
+(`WRITE_EAGAIN`) on non-blocking backpressure before any byte was written, or `-1` (`WRITE_ERR`) on
+invalid range or socket error.
+
+### `mux_create() -> int`
+
+Creates an `O(ready)` OS readiness multiplexer (`epoll_create1(EPOLL_CLOEXEC)` on Linux, `kqueue()`
+with `FD_CLOEXEC` on macOS) and returns its descriptor (`>= 0`), or `-1` on platforms that fall back
+to `poll_fds` (Windows).
+
+### `mux_ctl(mux_fd: int, op: int, fd: int, events: int, tag: int) -> bool`
+
+Registers (`op = MUX_ADD = 1`), removes (`op = MUX_DEL = 2`), or updates (`op = MUX_MOD = 3`)
+descriptor `fd` inside `mux_fd` with portable interest mask `events` (`POLL_IN = 1`, `POLL_OUT = 4`,
+optional `MUX_ET = 256`) and opaque 64-bit user `tag` returned verbatim by `mux_wait`. Returns
+`true` on success.
+
+### `mux_wait(mux_fd: int, out_buf: buf, max_events: int, timeout_ms: int) -> int`
+
+Waits up to `timeout_ms` milliseconds (`< 0` = block indefinitely) for ready events on `mux_fd` in
+`O(ready)` time, writing up to `min(max_events, len(out_buf) / 2, 128)` pairs `[tag, revents]` into
+`out_buf` (`out_buf[2*i] = tag`, `out_buf[2*i+1] = revents`). Returns ready event count (`>= 0`) or
+`-1` on error/signal interruption.
+
+### `mux_close(mux_fd: int) -> unit`
+
+Closes an `O(ready)` readiness multiplexer descriptor created by `mux_create` (no-op if `< 0`).
+
 ### `signal_fd() -> int`
 
 Registers async-signal-safe `SIGINT`/`SIGTERM` graceful shutdown watching (and blocks `SIGPIPE` on

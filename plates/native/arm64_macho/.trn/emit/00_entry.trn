@@ -48,6 +48,7 @@
       (do (call a64_emit_rt_io_uring ctx))
       (do (call a64_emit_rt_threads ctx))
       (do (call a64_emit_rt_proc ctx))
+      (do (call a64_emit_rt_mux ctx))
       (do (call a64::a64_patch_bl ctx args_bl (load st 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))

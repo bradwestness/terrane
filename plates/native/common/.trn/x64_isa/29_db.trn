@@ -608,6 +608,8 @@
         (then
           (do (call x64_call_rt ctx 81))
           (ret true)))
+      (if (call x64_emit_net_mux_host ctx src ast op_n arg_n depth)
+        (then (ret true)))
       (ret (call x64_emit_proc_host ctx src ast op_n arg_n depth))))
 
   (fn x64_emit_proc_host

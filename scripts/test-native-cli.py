@@ -6293,6 +6293,196 @@ class NativeCliSuite:
                 f"unexpected lifecycle order/output: {lines!r}\nstderr={res.stderr!r}"
             )
 
+    def test_high_concurrency_event_loop_and_write_slice(self) -> None:
+        """Suite #42: O(ready) epoll/kqueue mux + Windows WSAPoll fallback, zero-copy write_slice, O(1) ConnPool, and 4-target parity."""
+        import signal as _signal
+        import socket as _sock
+        import struct as _struct
+
+        with tempfile.TemporaryDirectory(prefix="terrane-mux-e2e-") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            pdir = ws / "plates" / "mux_demo"
+            (pdir / ".trn").mkdir(parents=True, exist_ok=True)
+            (pdir / "_plate.trn.v.md").write_text(
+                "# mux_demo\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, io, clock, fs, net`\n\n"
+                "## Entrypoint\n"
+                "- `main`\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 256 KB\n"
+                "- Memory: <= 4 MB\n"
+                "- Fuel: <= 10,000,000\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# mux_demo/main\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, io, clock, fs, net`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/http` (allow: `alloc, io, clock, fs, net`)\n\n"
+                "## Behavior\n\n"
+                "### `main(args: bytes) -> int`\n\n"
+                "Runs an O(ready) ConnPool HTTP server testing write_slice bounds, queued slice flushes, and concurrent sockets.\n",
+                encoding="utf-8",
+            )
+            (pdir / ".trn" / "main.trn").write_text(
+                "(module mux_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/http/serve as http)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io net) (ret i64) (body\n"
+                "    (let sample \"PREFIX_HELLO_SLICE_SUFFIX\")\n"
+                "    (if (ne (call http::write_slice -1 sample 0 5) -1) (then (ret 10)))\n"
+                "    (if (ne (call http::write_slice 1 sample -1 5) -1) (then (ret 11)))\n"
+                "    (if (ne (call http::write_slice 1 sample 0 -1) -1) (then (ret 12)))\n"
+                "    (if (ne (call http::write_slice 1 sample 20 10) -1) (then (ret 13)))\n"
+                "    (if (ne (call http::write_slice 1 sample 0 0) 0) (then (ret 14)))\n"
+                "    (let lst (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "    (if (not (get lst ok)) (then (ret 15)))\n"
+                "    (let sig_fd (call http::signal_fd))\n"
+                "    (let pool (call xsrv::pool_new_sized (get lst fd) sig_fd 1024 2048 4096))\n"
+                "    (let b (call sb::str_buf_new 96))\n"
+                "    (do (call sb::str_buf_push_bytes b \"MUX_READY http://127.0.0.1:\"))\n"
+                "    (do (call sb::str_buf_push_i64 b (get lst port)))\n"
+                "    (do (call sb::str_buf_push_bytes b \" mux=\"))\n"
+                "    (do (call sb::str_buf_push_i64 b (select (call xsrv::pool_using_mux pool) 1 0)))\n"
+                "    (do (call sb::str_buf_push_u8 b 10))\n"
+                "    (do (host io.write_bytes (call sb::str_buf_finish b)))\n"
+                "    (let rx (alloc_bytes 2048))\n"
+                "    (let resp_frame \"XXXXHTTP/1.1 200 OK\\r\\nContent-Length: 11\\r\\nConnection: keep-alive\\r\\n\\r\\nHELLO_SLICEYYYY\")\n"
+                "    (let_mut stop false)\n"
+                "    (let_mut tick 0)\n"
+                "    (while (inv (and (ge tick 0) (le tick 100000))) (decreases (sub 100000 tick)) (and (not stop) (lt tick 100000))\n"
+                "      (let n (call xsrv::pool_wait pool 100))\n"
+                "      (if (gt n 0)\n"
+                "        (then\n"
+                "          (let lim (select (gt n 128) 128 n))\n"
+                "          (let_mut i 0)\n"
+                "          (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)\n"
+                "            (let slot (call xsrv::pool_ready_slot pool i))\n"
+                "            (let rev (call xsrv::pool_ready_events pool i))\n"
+                "            (if (eq slot -2) (then (set stop true) (break)))\n"
+                "            (if (eq slot -1)\n"
+                "              (then (let _a (call xsrv::pool_accept_all pool)))\n"
+                "              (else\n"
+                "                (if (ne (band rev 24) 0)\n"
+                "                  (then (do (call xsrv::pool_close_slot pool slot)))\n"
+                "                  (else\n"
+                "                    (if (ne (band rev 4) 0)\n"
+                "                      (then\n"
+                "                        (let fl (call xsrv::pool_flush_out pool slot))\n"
+                "                        (if (lt fl 0) (then (do (call xsrv::pool_close_slot pool slot))))))\n"
+                "                    (if (ne (band rev 1) 0)\n"
+                "                      (then\n"
+                "                        (let fds (get pool fds))\n"
+                "                        (if (and (ge slot 0) (lt slot (len fds)))\n"
+                "                          (then\n"
+                "                            (let cfd (load fds slot))\n"
+                "                            (let nr (call http::recv_into cfd rx))\n"
+                "                            (if (eq nr 0)\n"
+                "                              (then (do (call xsrv::pool_close_slot pool slot)))\n"
+                "                              (elif (gt nr 0)\n"
+                "                                (if (and (ge nr 9) (eq (load_u8 rx 5) 113))\n"
+                "                                  (then\n"
+                "                                    (let _w0 (call http::write_slice cfd resp_frame 4 74))\n"
+                "                                    (set stop true)\n"
+                "                                    (break))\n"
+                "                                  (elif (and (ge nr 9) (eq (load_u8 rx 5) 102))\n"
+                "                                    (let _q (call xsrv::pool_queue_out_slice pool slot resp_frame 4 74)))\n"
+                "                                  (else\n"
+                "                                    (let _w1 (call http::write_slice cfd resp_frame 4 74))))))))))))))\n"
+                "            (set i (add i 1)))))\n"
+                "      (set tick (add tick 1)))\n"
+                "    (do (call xsrv::pool_close_all pool))\n"
+                "    (do (call xsrv::close_server lst))\n"
+                "    (if (ge sig_fd 0) (then (do (call http::close sig_fd))))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            exe = ws / ("mux_demo.exe" if sys.platform == "win32" else "mux_demo")
+            run_cmd([self.terrane, "build", "plates/mux_demo", "--native", "-o", str(exe)], cwd=ws)
+            proc = subprocess.Popen(
+                [str(exe)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=str(ws),
+            )
+            socks = []
+            try:
+                assert proc.stdout is not None
+                ready = proc.stdout.readline().strip()
+                assert ready.startswith("MUX_READY http://127.0.0.1:"), f"unexpected banner: {ready!r}"
+                parts = ready.split()
+                port = int(parts[1].rsplit(":", 1)[1])
+                using_mux = int(parts[2].split("=")[1])
+                if sys.platform == "win32":
+                    assert using_mux == 0, f"expected WSAPoll fallback on Windows, got {ready!r}"
+                else:
+                    assert using_mux == 1, f"expected epoll/kqueue mux on POSIX, got {ready!r}"
+                # Open 96 simultaneous keep-alive connections and verify direct write_slice + queued POLL_OUT flush!
+                for _ in range(96):
+                    s = _sock.create_connection(("127.0.0.1", port), timeout=5)
+                    s.settimeout(5)
+                    socks.append(s)
+                # Direct write_slice on first, middle, last sockets while all 96 stay open
+                for idx in (0, 47, 95):
+                    socks[idx].sendall(b"GET /ping HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    data = socks[idx].recv(4096)
+                    assert b"200 OK" in data and data.endswith(b"HELLO_SLICE"), (idx, data)
+                # Queued pool_queue_out_slice + POLL_OUT mux_ctl arm/flush/disarm path (`/flush`)
+                socks[12].sendall(b"GET /flush HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                data_f = socks[12].recv(4096)
+                assert b"200 OK" in data_f and data_f.endswith(b"HELLO_SLICE"), data_f
+                # Clean shutdown via SIGTERM on POSIX (tests sig_fd inside epoll/kqueue) or /quit on Windows
+                if sys.platform == "win32":
+                    socks[0].sendall(b"GET /quit HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    _ = socks[0].recv(4096)
+                else:
+                    proc.send_signal(_signal.SIGTERM)
+                for s in socks:
+                    s.close()
+                socks.clear()
+                proc.wait(timeout=10)
+                assert proc.returncode == 0, f"mux_demo exited with {proc.returncode}"
+            finally:
+                for s in socks:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+            # 4-target cross-compilation parity + Windows PE64 ws2_32.dll IAT check
+            for target, magic in [
+                ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-unknown-linux-gnu", b"\x7fELF"),
+                ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                ("x86_64-pc-windows-msvc", b"MZ"),
+            ]:
+                out_bin = ws / f"mux_{target}"
+                run_cmd(
+                    [self.terrane, "build", "plates/mux_demo", "--native", "--target", target, "-o", str(out_bin)],
+                    cwd=ws,
+                )
+                raw = out_bin.read_bytes()
+                assert raw[:len(magic)] == magic, f"bad magic for {target}"
+                if target == "x86_64-pc-windows-msvc":
+                    assert b"ws2_32.dll" in raw, "PE64 binary missing ws2_32.dll import for tcp_write_slice"
+                    # Verify PE header sanity
+                    pe_off = _struct.unpack_from("<I", raw, 0x3C)[0]
+                    assert raw[pe_off:pe_off + 4] == b"PE\x00\x00"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -6336,6 +6526,7 @@ class NativeCliSuite:
             self.test_native_codegen_optimizer_and_4target_parity,
             self.test_app_framework_phase1_config_log_host,
             self.test_declarative_app_wiring_phase2,
+            self.test_high_concurrency_event_loop_and_write_slice,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

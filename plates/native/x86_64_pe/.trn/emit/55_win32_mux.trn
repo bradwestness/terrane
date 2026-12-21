@@ -1,0 +1,72 @@
+; Windows x86-64 mux fallback (-1 -> WSAPoll) & zero-copy Winsock tcp_write_slice stubs (st[90..94]).
+(module native/x86_64_pe/emit
+  (use native/common/state as cs)
+
+  (fn win_emit_rt_mux_create
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 90)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 90 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\xc7\xc0\xff\xff\xff\xff\xc3"))))
+
+  (fn win_emit_rt_mux_ctl
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 91)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 91 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\xc7\xc0\xff\xff\xff\xff\xc3"))))
+
+  (fn win_emit_rt_mux_wait
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 92)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 92 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x48\xc7\xc0\xff\xff\xff\xff\xc3"))))
+
+  (fn win_emit_rt_mux_close
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 93)) (then (ret unit)))
+      (let st (get ctx st))
+      (store st 93 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x31\xc0\xc3"))))
+
+  (fn win_emit_rt_tcp_write_slice
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 94)) (then (ret unit)))
+      (let st (get ctx st))
+      (let base (load st 0))
+      (store st 94 base)
+      (if (or (lt base 0) (gt base cs::MAX_CODE)) (then (ret unit)))
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xff\x0f\x88\xbe\x00\x00\x00\x48\x85\xc9\x0f\x88\xb5\x00\x00\x00\x0f\x84\xac\x00\x00\x00\x48\x85\xd2\x0f\x88\xa6\x00\x00\x00\x48\x8b\x06\x48\x39\xc2\x0f\x8f\x9a\x00\x00\x00\x48\x29\xd0\x48\x39\xc1\x0f\x8f\x8e\x00\x00\x00\x55\x48\x89\xe5\x53\x41\x54"))
+      (do (call cs::emit_raw_bytes ctx "\x41\x55\x48\x83\xe4\xf0\x48\x83\xec\x30\x48\x89\x7c\x24\x20\x49\x89\xcc\x4c\x8b\x6e\x08\x49\x01\xd5\x31\xdb\x4c\x39\xe3\x7d\x56\x48\x8b\x4c\x24\x20\x49\x8d\x54\x1d\x00\x4d\x89\xe0\x49\x29\xd8\xb8\x00\x00\x10\x00\x49\x39\xc0\x4c\x0f\x4f\xc0\x45\x31\xc9\xff"))
+      (do (call cs::emit_raw_bytes ctx "\x15\x00\x00\x00\x00\x48\x63\xc0\x48\x85\xc0\x7f\x24\xff\x15\x00\x00\x00\x00\x3d\x33\x27\x00\x00\x74\x09\x48\xc7\xc0\xff\xff\xff\xff\xeb\x16\x48\x85\xdb\x7f\x0e\x48\xc7\xc0\xfe\xff\xff\xff\xeb\x08\x48\x01\xc3\xeb\xa5\x48\x89\xd8\x48\x8d\x65\xe8\x41\x5d\x41"))
+      (do (call cs::emit_raw_bytes ctx "\x5c\x5b\x5d\xc3\x31\xc0\xc3\x48\xc7\xc0\xff\xff\xff\xff\xc3"))
+      (do (call cs::add_iat_reloc ctx (add base 129) 41))
+      (do (call cs::add_iat_reloc ctx (add base 143) 52))))
+
+  (fn win_emit_rt_mux
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call win_emit_rt_mux_create ctx))
+      (do (call win_emit_rt_mux_ctl ctx))
+      (do (call win_emit_rt_mux_wait ctx))
+      (do (call win_emit_rt_mux_close ctx))
+      (do (call win_emit_rt_tcp_write_slice ctx))))
+)

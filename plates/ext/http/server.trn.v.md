@@ -68,11 +68,35 @@ macOS/Windows or restricted environments) and clamps the result to `1..=64`.
 
 - Returns `1 <= result <= 64`
 
+### `pool_new_sized(lfd: int, sig_fd: int, max_conns: int, in_cap: int, out_cap: int) -> ConnPool`
+
+Allocates a high-concurrency per-worker non-blocking event-loop connection pool (`max_conns` clamped
+to `1..=16384`, `in_cap` clamped to `512..=16384` / `<= 4096` above `2048` slots, `out_cap` clamped
+to `512..=32768` / `<= 4096` above `2048` slots) backed by an `O(ready)` kernel readiness
+multiplexer (`epoll` on Linux, `kqueue` on macOS, automatic `WSAPoll` fallback on Windows), an `O(1)`
+free-slot stack, pre-allocated flat read/write slabs, cached RFC 7231 `Date` header, and non-blocking
+mode enabled on `lfd`. Automatically registers `sig_fd` (tag `-2`) and `lfd` (tag `-1`) in the mux.
+
 ### `pool_new(lfd: int, sig_fd: int, max_conns: int) -> ConnPool`
 
-Allocates a fixed-capacity per-worker non-blocking `poll()` connection table (`max_conns` clamped
-to `1..=256`) with pre-allocated flat read (`8 KB`/conn) and write (`16 KB`/conn) slabs, an initial
-cached RFC 7231 `Date` header, and non-blocking mode enabled on `lfd`.
+Convenience constructor delegating to `pool_new_sized` with full slabs (`8 KB` read / `32 KB` write)
+when `max_conns <= 512` and compact slabs (`2 KB` read / `4 KB` write) when `max_conns > 512` so
+10,000+ concurrent connections fit comfortably within memory bounds.
+
+### `pool_using_mux(pool: ConnPool) -> bool`
+
+Returns `true` when `pool` is backed by a live `O(ready)` kernel readiness multiplexer (`epoll` /
+`kqueue`), or `false` when using the portable `poll()` fallback (Windows).
+
+### `pool_active_count(pool: ConnPool) -> int`
+
+Returns the current number of active client connections in `pool` in `O(1)` time.
+
+### `pool_slot_in_cap(pool: ConnPool) -> int`
+
+Returns the effective per-slot input slab capacity in bytes (`512 <= result <= 16384`).
+
+- Returns `512 <= result <= 16384`
 
 ### `pool_update_date(pool: ConnPool, now_ms: int) -> bytes`
 
@@ -81,40 +105,69 @@ the cached 29-byte RFC 7231 IMF-fixdate header value.
 
 ### `pool_accept_all(pool: ConnPool) -> int`
 
-Drains all currently queued incoming TCP connections from `pool.lfd` (`accept` until `EAGAIN`),
-enables `O_NONBLOCK` on each accepted socket, inserts it into a free slot (closing immediately if
-at capacity), and returns the number of newly accepted connections.
+Drains incoming TCP connections from `pool.lfd` (`accept` until `EAGAIN`, up to 512 per tick),
+enables `O_NONBLOCK` on each accepted socket, allocates a free slot in `O(1)` via the free-slot
+stack (closing immediately if at capacity), registers the socket in `pool.mux_fd` (when active), and
+returns the number of newly accepted connections.
+
+### `pool_wait(pool: ConnPool, timeout_ms: int) -> int`
+
+Waits up to `timeout_ms` milliseconds for I/O readiness across `pool.sig_fd`, `pool.lfd`, and all
+active client connections in `O(ready)` time via `std/http/serve::mux_wait` (or automatically falls
+back to `pool_build_poll` + `std/http/serve::poll_fds` when `pool.mux_fd < 0`). Populates
+`pool.events_buf` with ready `(slot, revents)` pairs readable via `pool_ready_slot` and
+`pool_ready_events`, returning ready count (`>= 0`) or `-1` on error/signal interruption.
+
+### `pool_ready_slot(pool: ConnPool, idx: int) -> int`
+
+Returns the ready slot tag at event index `idx` from the last `pool_wait` call (`-2` = signal fd,
+`-1` = listener fd, `>= 0` = client slot, or `-3` if out of range).
+
+### `pool_ready_events(pool: ConnPool, idx: int) -> int`
+
+Returns the portable readiness bitmask (`POLL_IN | POLL_OUT | POLL_ERR | POLL_HUP`) at event index
+`idx` from the last `pool_wait` call (or `0` if out of range).
 
 ### `pool_build_poll(pool: ConnPool) -> int`
 
-Populates `pool.poll_fds` and `pool.poll_slots` with `pool.sig_fd` (if `>= 0`), `pool.lfd`, and
-every active client connection (`POLL_IN`, plus `POLL_OUT` when unsent write bytes are pending),
-returning the total descriptor count ready for `std/http/serve::poll_fds`.
+Legacy fallback helper populating `pool.poll_fds` and `pool.poll_slots` with `pool.sig_fd` (if `>= 0`),
+`pool.lfd`, and every active client connection (`POLL_IN`, plus `POLL_OUT` when unsent write bytes
+are pending), returning the total descriptor count ready for `std/http/serve::poll_fds`.
 
 ### `pool_close_slot(pool: ConnPool, slot: int) -> unit`
 
-Closes the client socket in `slot` (if open) and resets its input/output cursors.
+Unregisters `slot`'s client socket from `pool.mux_fd` (when active), closes it (if open), returns
+`slot` to the `O(1)` free-slot stack, and resets its input/output cursors. Safe against double-close.
 
 ### `pool_close_all(pool: ConnPool) -> unit`
 
-Gracefully closes every active client socket in `pool` (leaving `lfd` and `sig_fd` for the caller).
+Gracefully closes every active client socket in `pool` and closes `pool.mux_fd` (leaving `lfd` and
+`sig_fd` for the caller).
 
 ### `pool_append_in(pool: ConnPool, slot: int, chunk: bytes, chunk_len: int) -> bool`
 
 Appends `chunk[0..chunk_len)` into `slot`'s slice of the pre-allocated input slab; returns `false`
-if the slot buffer would overflow its 8 KB cap.
+if the slot buffer would overflow `pool.in_cap`.
 
 ### `pool_compact_in(pool: ConnPool, slot: int, consumed: int) -> unit`
 
 Discards the first `consumed` bytes from `slot`'s input buffer, shifting any trailing pipelined
 bytes to the start of the slot slice.
 
+### `pool_queue_out_slice(pool: ConnPool, slot: int, data: bytes, start: int, length: int) -> bool`
+
+Zero-copy queues `data[start..start+length)` into `slot`'s pre-allocated output slab and arms
+`POLL_OUT` in `pool.mux_fd` (if not already armed) so the next writable wakeup flushes them
+non-blockingly.
+
 ### `pool_queue_out(pool: ConnPool, slot: int, data: bytes, start: int) -> bool`
 
-Queues unsent tail bytes `data[start..len(data))` into `slot`'s pre-allocated output slab so the
-next `POLL_OUT` wakeup flushes them non-blockingly.
+Queues unsent tail bytes `data[start..len(data))` into `slot`'s pre-allocated output slab via
+`pool_queue_out_slice` and arms `POLL_OUT` when using `mux_fd`.
 
 ### `pool_flush_out(pool: ConnPool, slot: int) -> int`
 
-Attempts a non-blocking write of any queued output bytes for `slot`, returning `0` when completely
-flushed, `1` if more bytes remain (`EAGAIN`, keep `POLL_OUT` armed), or `-1` on socket error.
+Attempts a zero-copy, zero-allocation non-blocking write of any queued output bytes for `slot` via
+`std/http/serve::write_slice`, disarming `POLL_OUT` in `pool.mux_fd` once completely drained.
+Returns `0` when completely flushed, `1` if more bytes remain (`EAGAIN`, keep `POLL_OUT` armed), or
+`-1` on socket error.

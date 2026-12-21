@@ -586,6 +586,8 @@
         (then
           (do (call a64_call_rt ctx 81))
           (ret true)))
+      (if (call a64_emit_net_mux_host ctx src ast op_n arg_n depth)
+        (then (ret true)))
       (ret (call a64_emit_proc_host ctx src ast op_n arg_n depth))))
 
   (fn a64_emit_proc_host
