@@ -24,7 +24,7 @@
       (let main_idx (load st 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       (do (call cs::analyze_reachability ctx source ast prune_fns))
-      ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x10000] populated once at _start.
+      ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x400000] populated once at _start (disjoint from db arena).
       (store st 101 1)
       ; _start: SYS_mmap arena -> x27; bl ro_init; bl rt_io_args -> x0; bl main; SYS_exit(x0)
       (do (call a64_emit_mmap_init ctx))
@@ -65,8 +65,8 @@
               (do (call cs::add_ro_reloc ctx (load st 0) idx_off))
               (do (call a64::a64_insn ctx 2415919114))
               (do (call a64::a64_insn ctx 2432696650))
-              ; add x11, x26, #16, lsl #12; movz x12, #dcnt
-              (do (call a64::a64_insn ctx 2436907851))
+              ; add x11, x26, #0x400, lsl #12 (x26 + 4 MiB, disjoint from db arena); movz x12, #dcnt
+              (do (call a64::a64_insn ctx 0x9150034b))
               (do (call a64::a64_insn ctx (bor 3531603980 (shl (band dcnt 65535) 5))))
               ; loop: ldr w13,[x10],#4; add x14,x9,x13; ldr x15,[x14]; add x14,x14,#16; stp x15,x14,[x11],#16; subs x12,x12,#1; b.ne -24; ret
               (do (call a64::a64_insn ctx 3091219789))

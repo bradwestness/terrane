@@ -4,7 +4,7 @@
 
   ; Load address of static 16-byte descriptor into x0 (zero arena alloc!).
   ; Linux ELF64 (`st[101]==0`): `adrp x0, page; add x0, x0, #lo12` directly into .rodata.
-  ; macOS MH_PIE (`st[101]==1`): `x26 + 65536 + desc_idx * 16` populated once at `_start`.
+  ; macOS MH_PIE (`st[101]==1`): `x26 + 0x400000 + desc_idx * 16` populated once at `_start` (disjoint from db arena).
   (fn a64_emit_ro_bytes_hdr
     (params (mut ctx cs::EmitState) (val desc_off i64) (val desc_idx i64))
     (eff)
@@ -14,7 +14,7 @@
       (if (eq (load st 101) 1)
         (then
           (if (or (lt desc_idx 0) (ge desc_idx cs::MAX_RO_DESCS)) (then (ret unit)))
-          (do (call a64_mov_i64_reg ctx 0 (add 65536 (mul desc_idx 16))))
+          (do (call a64_mov_i64_reg ctx 0 (add 4194304 (mul desc_idx 16))))
           (do (call a64_insn ctx 2332033856))
           (ret unit)))
       (do (call cs::add_ro_reloc ctx (load st 0) desc_off))
