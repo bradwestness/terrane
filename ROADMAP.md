@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Multi-Core HTTP Serving & TechEmpower Framework Benchmarks:** Add `SO_REUSEPORT` / OS worker-thread pooling (and `poll()`/non-blocking I/O + `SIGINT`/`SIGTERM` graceful shutdown) to `std/http/serve` & `ext/http/server` for full concurrent HTTP/1.1 keep-alive + pipelining, and add a reproducible TechEmpower Framework Benchmark suite (`/plaintext`, `/json`, `/db`, `/queries`, `/fortunes`, `/updates`).
-2. **Cross-Platform Piped Subprocess Management (`std/proc` + `eff proc`):** Once VerifiedMark [#94](https://github.com/bradwestness/verifiedmark/issues/94) adds the dedicated `proc` capability, separate process spawn/wait/kill from `fs` into `eff proc`, add cross-platform piped `stdin`/`stdout`/`stderr` streaming across all 4 native backends, and switch `terrane-verify`'s `z3` invocations from temp files to pipes.
-3. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
+1. **Cross-Platform Piped Subprocess Management (`std/proc` + `eff proc`):** Once VerifiedMark [#94](https://github.com/bradwestness/verifiedmark/issues/94) adds the dedicated `proc` capability, separate process spawn/wait/kill from `fs` into `eff proc`, add cross-platform piped `stdin`/`stdout`/`stderr` streaming across all 4 native backends, and switch `terrane-verify`'s `z3` invocations from temp files to pipes.
+2. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
 
 ## Next
 

@@ -113,6 +113,11 @@ Returns the 64-bit integer value of 0-based column `col` on the current row of `
 
 Returns the UTF-8 text value of 0-based column `col` on the current row of `stmt`.
 
+### `col_text_into(db: SqliteDb, stmt: int, col: int, dst: bytes, dst_off: int) -> int`
+
+Copies the UTF-8 text value of 0-based column `col` directly from SQLite linear memory into
+`dst[dst_off..]` with zero heap allocation, returning the number of bytes copied (`>= 0`).
+
 ### `query_json(db: SqliteDb, stmt: int) -> bytes`
 
 Steps prepared statement `stmt` to completion and formats all result rows as a JSON array of objects

@@ -110,10 +110,35 @@
         (set j (add j 1)))
       (ret -1)))
 
-  ; Infer struct_idx for an expression node (`-1` if not a known struct).
-  (fn infer_expr_struct
-    (params (ref ctx EmitState) (ref src bytes) (ref ast buf) (val n i64))
+  ; Look up the AST type-name node of field `(off, ln)` inside struct `sidx` (or `-1`).
+  (fn resolve_field_type_node
+    (params (ref ctx EmitState) (ref src bytes) (val sidx i64) (val off i64) (val ln i64))
     (eff)
+    (ret i64)
+    (body
+      (let t (get ctx tables))
+      (if (and (ge sidx 0) (lt sidx MAX_STRUCTS))
+        (then
+          (let sb (add OFF_STRUCT (mul sidx 4)))
+          (let fstart (load t (add sb 2)))
+          (let fcnt (load t (add sb 3)))
+          (if (and (ge fstart 0) (le fstart MAX_FIELDS) (ge fcnt 0) (le fcnt MAX_FIELDS) (le (add fstart fcnt) MAX_FIELDS))
+            (then
+              (let_mut i 0)
+              (while
+                (inv (and (ge i 0) (le i fcnt)))
+                (decreases (sub fcnt i))
+                (lt i fcnt)
+                (let fb (add OFF_FIELD (mul (add fstart i) 4)))
+                (if (call src_span_eq src (load t fb) (load t (add fb 1)) off ln) (then (ret (load t (add fb 3)))))
+                (set i (add i 1)))))))
+      (ret -1)))
+
+  ; Depth-bounded struct_idx inference for expressions (supports locals, `new`, `call`, and nested `get`).
+  (fn infer_expr_struct_d
+    (params (ref ctx EmitState) (ref src bytes) (ref ast buf) (val n i64) (val depth i64))
+    (eff)
+    (req (and (ge depth 0) (le depth 8)))
     (ret i64)
     (body
       (let t (get ctx tables))
@@ -134,7 +159,26 @@
           (let fidx (call find_fn ctx src (call ast_a ast a1) (call ast_b ast a1)))
           (if (and (ge fidx 0) (lt fidx MAX_FNS))
             (then (ret (load t (add OFF_FN (add (mul fidx 7) 6))))))))
+      (if (and (lt depth 8) (call node_eq_lit src ast hd "get"))
+        (then
+          (let a2 (call ast_next ast a1))
+          (if (eq (call ast_kind ast a2) 0)
+            (then
+              (let osidx (call infer_expr_struct_d ctx src ast a1 (add depth 1)))
+              (if (ge osidx 0)
+                (then
+                  (let tn (call resolve_field_type_node ctx src osidx (call ast_a ast a2) (call ast_b ast a2)))
+                  (if (and (ge tn 0) (eq (call ast_kind ast tn) 0))
+                    (then (ret (call find_struct ctx src (call ast_a ast tn) (call ast_b ast tn)))))))))))
       (ret -1)))
+
+  ; Infer struct_idx for an expression node (`-1` if not a known struct).
+  (fn infer_expr_struct
+    (params (ref ctx EmitState) (ref src bytes) (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (call infer_expr_struct_d ctx src ast n 0))))
 
   (fn register_struct_decl
     (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val node i64))
@@ -166,10 +210,11 @@
             (if (and (eq (call ast_kind ast fn_n) 0) (lt fpos MAX_FIELDS))
               (then
                 (let fb (add OFF_FIELD (mul fpos 4)))
+                (let ft_n (call ast_next ast fn_n))
                 (store t fb (call ast_a ast fn_n))
                 (store t (add fb 1) (call ast_b ast fn_n))
                 (store t (add fb 2) fc)
-                (store t (add fb 3) sc)
+                (store t (add fb 3) ft_n)
                 (set fc (add fc 1))))))
         (set cur (call ast_next ast cur))
         (set g (add g 1)))

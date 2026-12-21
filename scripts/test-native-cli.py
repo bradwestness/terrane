@@ -5073,6 +5073,127 @@ class NativeCliSuite:
                 except subprocess.TimeoutExpired:
                     proc2.kill()
 
+    def test_multicore_http_and_techempower_suite(self) -> None:
+        """Suite #36: Multi-core SO_REUSEPORT + poll() HTTP/1.1 pipelining, all 6 TechEmpower endpoints, SIGTERM shutdown, and 4-target cross-compilation."""
+        import signal
+        import urllib.request
+
+        # 1. Lint & Z3 verify examples/tfb_bench
+        run_cmd(
+            [self.terrane, "lint", "examples/tfb_bench", "--profile", "wasm"],
+            cwd=self.repo_root,
+        )
+        ver = run_cmd(
+            [self.terrane, "verify", "examples/tfb_bench/db.trn.v.md"],
+            cwd=self.repo_root,
+        )
+        assert b"verify ok:" in ver.stdout, ver.stdout
+
+        with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-") as td:
+            td_path = Path(td)
+            tfb_bin = td_path / exe("tfb_bench")
+            run_cmd(
+                [self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)],
+                cwd=self.repo_root,
+            )
+            assert tfb_bin.exists() and tfb_bin.stat().st_size > 100000
+
+            # 2. Cross-compilation check across all 4 native targets (ELF x64/arm64, Mach-O arm64, PE64 x64)
+            target_checks = [
+                ("linux-x86_64", td_path / "tfb_x64_linux", lambda b: b[:4] == b"\x7fELF" and b[18] == 62 and b[19] == 0),
+                ("linux-arm64", td_path / "tfb_a64_linux", lambda b: b[:4] == b"\x7fELF" and b[18] == 183 and b[19] == 0),
+                ("macos-arm64", td_path / "tfb_a64_macos", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+                ("windows-x86_64", td_path / "tfb_x64_win.exe", lambda b: b[:2] == b"MZ"),
+            ]
+            for tgt, out_p, hdr_ok in target_checks:
+                run_cmd(
+                    [self.terrane, "build", "examples/tfb_bench", "--native", "--target", tgt, "-o", str(out_p)],
+                    cwd=self.repo_root,
+                )
+                xb = out_p.read_bytes()
+                assert len(xb) > 1000000 and hdr_ok(xb), f"{tgt}: unexpected header {xb[:20]!r}"
+
+            # 3. Start multi-core SO_REUSEPORT + poll() server and validate all 6 TFB endpoints + headers
+            srv = subprocess.Popen(
+                [str(tfb_bin), "--host", "127.0.0.1", "--port", "0", "--threads", "4", "--max-conns", "32"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert srv.stdout is not None
+                banner = srv.stdout.readline().strip()
+                assert banner.startswith("TFB_READY http://127.0.0.1:"), f"unexpected banner: {banner!r}"
+                port = int(banner.split(":")[2].split()[0])
+                base = f"http://127.0.0.1:{port}"
+
+                with urllib.request.urlopen(base + "/health", timeout=5) as r:
+                    assert r.status == 200
+                    assert r.headers.get("Server") == "Terrane"
+                    assert (r.headers.get("Date") or "").endswith(" GMT")
+                    h_obj = json.loads(r.read().decode("utf-8"))
+                    assert h_obj["ok"] is True and h_obj["workers"] == 4
+
+                with urllib.request.urlopen(base + "/plaintext", timeout=5) as r:
+                    assert r.status == 200 and r.headers.get("Content-Type") == "text/plain"
+                    assert r.read() == b"Hello, World!"
+
+                with urllib.request.urlopen(base + "/json", timeout=5) as r:
+                    assert r.status == 200 and r.headers.get("Content-Type") == "application/json"
+                    assert json.loads(r.read().decode("utf-8")) == {"message": "Hello, World!"}
+
+                with urllib.request.urlopen(base + "/db", timeout=5) as r:
+                    obj = json.loads(r.read().decode("utf-8"))
+                    assert 1 <= obj["id"] <= 10000 and 1 <= obj["randomNumber"] <= 10000
+
+                for q_arg, expect_n in [("20", 20), ("0", 1), ("foo", 1), ("999", 500)]:
+                    with urllib.request.urlopen(f"{base}/queries?queries={q_arg}", timeout=5) as r:
+                        arr = json.loads(r.read().decode("utf-8"))
+                        assert len(arr) == expect_n, (q_arg, len(arr))
+
+                with urllib.request.urlopen(base + "/fortunes", timeout=5) as r:
+                    assert r.status == 200 and "text/html" in (r.headers.get("Content-Type") or "")
+                    html = r.read().decode("utf-8")
+                    assert "&lt;script&gt;alert(&quot;" in html and "<script>" not in html
+                    assert "フレームワークのベンチマーク" in html
+                    assert "Additional fortune added at request time." in html
+                    assert html.index("Additional fortune") < html.index("Computers make") < html.index("フレームワーク")
+
+                with urllib.request.urlopen(base + "/updates?queries=10", timeout=5) as r:
+                    arr = json.loads(r.read().decode("utf-8"))
+                    assert len(arr) == 10
+
+                # 4. Exercise built-in multi-threaded HTTP/1.1 keep-alive & 16-deep pipelining loadgen
+                for path, pipe in [("/plaintext", 16), ("/json", 1), ("/db", 1), ("/fortunes", 1), ("/updates?queries=5", 1)]:
+                    br = subprocess.run(
+                        [
+                            str(tfb_bin), "--bench",
+                            "--host", "127.0.0.1", "--port", str(port),
+                            "--path", path,
+                            "--threads", "2", "--conns", "16",
+                            "--pipeline", str(pipe), "--duration", "250",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                    assert br.returncode == 0, f"bench {path} failed: rc={br.returncode} out={br.stdout!r} err={br.stderr!r}"
+                    stat = json.loads(br.stdout.strip())
+                    assert stat["requests"] > 0 and stat["errors"] == 0, stat
+
+                # 5. Graceful SIGTERM shutdown -> exit 0 on POSIX
+                if os.name != "nt":
+                    srv.send_signal(signal.SIGTERM)
+                    rc = srv.wait(timeout=5)
+                    assert rc == 0, f"expected graceful SIGTERM exit 0, got {rc}"
+                else:
+                    srv.terminate()
+                    srv.wait(timeout=5)
+            finally:
+                if srv.poll() is None:
+                    srv.kill()
+                    srv.wait()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -5110,6 +5231,7 @@ class NativeCliSuite:
             self.test_compile_time_html_views_and_rejections,
             self.test_wasm_library_imports,
             self.test_ext_sqlite_and_pave_notes_app,
+            self.test_multicore_http_and_techempower_suite,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

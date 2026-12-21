@@ -125,3 +125,34 @@ Serializes a `std/http/server` binary response envelope (`ok_json`, `ok_html`, `
 Serializes an HTTP/1.1 response using `Transfer-Encoding: chunked` framing (`<hex>\r\n<chunk>\r\n0\r\n\r\n`).
 
 - Returns `len(result) >= 16`
+
+### `format_http_date(epoch_sec: int) -> bytes`
+
+Formats a UTC Unix timestamp `epoch_sec` (clamped to `0..=253402300799`, years `1970..9999`) as a
+29-byte RFC 7231 IMF-fixdate string (e.g. `"Thu, 01 Jan 1970 00:00:00 GMT"`).
+
+- Returns `len(result) == 29`
+
+| epoch_sec | returns |
+| --- | --- |
+| 0 | "Thu, 01 Jan 1970 00:00:00 GMT" |
+| 1797806894 | "Sun, 20 Dec 2026 22:48:14 GMT" |
+
+### `push_http_response_dated(out: std/alloc/str_buf::StrBuf, env: bytes, keep_alive: bool, server_name: bytes, date_hdr: bytes) -> unit`
+
+Appends a serialized `std/http/server` response envelope directly to `out` (avoiding intermediate
+allocations during pipelined batch flushes), emitting `Server: <server_name>` and
+`Date: <date_hdr>` when non-empty.
+
+### `format_http_response_dated(env: bytes, keep_alive: bool, server_name: bytes, date_hdr: bytes) -> bytes`
+
+Serializes a `std/http/server` response envelope with optional `Server` and `Date` headers into
+complete HTTP/1.1 wire bytes.
+
+- Returns `len(result) >= 16`
+
+### `push_fast_response(out: std/alloc/str_buf::StrBuf, status: int, content_type: bytes, body: bytes, keep_alive: bool, server_name: bytes, date_hdr: bytes) -> unit`
+
+Zero-envelope fast-path serializer that appends a complete HTTP/1.1 response (`status`,
+`Content-Type`, `Content-Length`, `Connection`, optional `Server`/`Date`, and `body`) directly into
+`out` for high-throughput keep-alive and pipelined serving.

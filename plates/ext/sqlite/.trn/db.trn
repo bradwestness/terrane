@@ -233,6 +233,22 @@
       (if (or (eq p 0) (le n 0) (gt n 16777216)) (then (ret "")))
       (ret (call sq::mem_read (get db rt) p n))))
 
+  (fn col_text_into
+    (params (mut db SqliteDb) (val stmt i64) (val col i64) (mut dst bytes) (val dst_off i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (or (le stmt 0) (lt dst_off 0) (gt dst_off (len dst))) (then (ret 0)))
+      (let rt (get db rt))
+      (let p (band (call sq::sq_col_text_ptr rt stmt col) 4294967295))
+      (let n (call sext32 (call sq::sq_col_text_len rt stmt col)))
+      (let mem (get rt mem))
+      (let mlen (len mem))
+      (let avail (sub (len dst) dst_off))
+      (if (or (eq p 0) (le n 0) (gt n avail) (gt p mlen) (gt n (sub mlen p))) (then (ret 0)))
+      (copy_bytes dst dst_off mem p n)
+      (ret n)))
+
   (fn query_json
     (params (mut db SqliteDb) (val stmt i64))
     (eff alloc io fs)

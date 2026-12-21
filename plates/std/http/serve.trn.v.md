@@ -74,3 +74,59 @@ Formats and writes a `Transfer-Encoding: chunked` HTTP/1.1 response to `cfd`.
 ### `write_error(cfd: int, status: int, keep_alive: bool, message: bytes) -> bool`
 
 Formats a JSON error envelope via `std/http/server::error_json(status, message)` and writes it to `cfd`.
+
+### `listen_reuseport(host: bytes, port: int) -> int`
+
+Binds a TCP listener on `(host, port)` with `SO_REUSEADDR` and `SO_REUSEPORT` (Linux/macOS;
+`SO_REUSEADDR` on Windows) and a `4096`-entry listen backlog so multiple OS worker threads can
+accept connections in parallel on the same port. Returns packed `(actual_port << 32) | fd` or `-1`.
+
+### `set_nonblock(fd: int, enable: bool) -> bool`
+
+Enables (`enable == true`) or disables (`enable == false`) non-blocking I/O (`O_NONBLOCK` /
+`FIONBIO`) on socket `fd`. Returns `true` on success.
+
+### `pack_poll_fd(fd: int, events: int) -> int`
+
+Packs `(fd, events)` into the portable 64-bit `poll()` word layout (`fd` in low 32 bits, `events`
+in bits `32..47`, `revents` cleared in bits `48..63`).
+
+### `poll_entry_fd(entry: int) -> int`
+
+Extracts the signed 32-bit file descriptor from a 64-bit `poll()` entry.
+
+### `poll_entry_revents(entry: int) -> int`
+
+Extracts the 16-bit returned event bitmask (`POLL_IN = 1`, `POLL_OUT = 4`, `POLL_ERR = 8`,
+`POLL_HUP = 16`) from a 64-bit `poll()` entry.
+
+### `poll_fds(fds: buf, count: int, timeout_ms: int) -> int`
+
+Waits up to `timeout_ms` milliseconds for I/O readiness across the first `count` (`<= 1024`) packed
+entries in `fds`, updating each entry's returned event mask in place. Returns ready count (`>= 0`)
+or `-1` on error/signal interruption.
+
+### `recv_into(fd: int, dst: bytes) -> int`
+
+Performs a zero-allocation non-blocking read into `dst`, returning bytes read (`> 0`), `0` on clean
+EOF, `-1` on `EAGAIN`/`EWOULDBLOCK`, or `-2` on socket error.
+
+### `write_raw(fd: int, data: bytes) -> int`
+
+Writes `data` to `fd` with `MSG_NOSIGNAL` (Linux) / `SO_NOSIGPIPE` (macOS), returning bytes written
+(`>= 0`), `-2` on `EAGAIN`/`EWOULDBLOCK` before any byte was written, or `-1` on socket error.
+
+### `signal_fd() -> int`
+
+Registers async-signal-safe `SIGINT`/`SIGTERM` graceful shutdown watching (and blocks `SIGPIPE` on
+Linux/macOS), returning a pollable descriptor (`signalfd4` on Linux, `kqueue` `EVFILT_SIGNAL` on
+macOS) or `-1` on platforms without pollable signal fds (Windows).
+
+### `parse_buffered_request_at(raw: bytes, start: int, end_pos: int, out_consumed: buf) -> HttpRequest`
+
+Parses one complete HTTP/1.1 (or HTTP/1.0) request directly from `raw[start..end_pos)` without any
+socket I/O, supporting both `Content-Length` and `Transfer-Encoding: chunked` bodies as well as
+HTTP/1.1 pipelining. Writes the consumed byte count into `out_consumed[0]` (`> 0` on complete
+request, `0` if more bytes are needed, `-1` on malformed request with error status in `result.status`).
+
+- Given `len(out_consumed) >= 1`
