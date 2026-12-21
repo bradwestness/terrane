@@ -3309,9 +3309,9 @@
       (let_mut use_mem 0)
       (let_mut ninit 0)
       (while
-        (inv (and (ge ninit 0) (le ninit 56)))
-        (decreases (sub 56 ninit))
-        (lt ninit 56)
+        (inv (and (ge ninit 0) (le ninit 57)))
+        (decreases (sub 57 ninit))
+        (lt ninit 57)
         (store mod_info (add NATIVE_HOST_BASE ninit) 0)
         (set ninit (add ninit 1)))
       (let_mut i 0)
@@ -3429,7 +3429,7 @@
                 (set use_arena_scope 1)
                 (set use_mem 1)))
             (let nslot (call native_host_slot h length))
-            (if (and (ge nslot 0) (lt nslot 56))
+            (if (and (ge nslot 0) (lt nslot 57))
               (then
                 (store mod_info (add NATIVE_HOST_BASE nslot) 1)
                 (if (ne nslot 20) (then (set use_mem 1)))))
@@ -3614,9 +3614,9 @@
         (else (store mod_info 2079 -1)))
       (let_mut ni 0)
       (while
-        (inv (and (ge ni 0) (le ni 56) (ge imp 0)))
-        (decreases (sub 56 ni))
-        (lt ni 56)
+        (inv (and (ge ni 0) (le ni 57) (ge imp 0)))
+        (decreases (sub 57 ni))
+        (lt ni 57)
         (if (eq (load mod_info (add NATIVE_HOST_BASE ni)) 1)
           (then
             (store mod_info (add NATIVE_HOST_BASE ni) imp)
@@ -4143,13 +4143,14 @@
       (if (ge (load mod_info 6389) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "proc.pipe_write" 2 126 126 1 126))))
       (if (ge (load mod_info 6390) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "proc.pipe_read" 2 126 126 1 126))))
       (if (ge (load mod_info 6391) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "proc.pipe_close" 1 126 0 1 126))))
+      (if (ge (load mod_info 6392) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "clock.now_ns" 0 0 0 1 126))))
       (ret unit)))
 
-  ; Maps a native-only host op hash/len to slot `0..55` (or `-1` if not a native-only op).
+  ; Maps a native-only host op hash/len to slot `0..56` (or `-1` if not a native-only op).
   (fn native_host_slot
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result -1) (le result 55)))
+    (ens (and (ge result -1) (le result 56)))
     (ret i64)
     (body
       (if (and (eq length 7) (eq h 5250219796104072)) (then (ret 0)))
@@ -4208,6 +4209,7 @@
       (if (and (eq length 15) (eq h 6054817252973949)) (then (ret 53)))
       (if (and (eq length 14) (eq h 1077578660856676)) (then (ret 54)))
       (if (and (eq length 15) (eq h 6054811349589818)) (then (ret 55)))
+      (if (and (eq length 12) (eq h 5852228845764099)) (then (ret 56)))
       (ret -1)))
 
   (fn native_host_arity
@@ -4216,7 +4218,7 @@
     (ens (and (ge result 0) (le result 4)))
     (ret i64)
     (body
-      (if (or (eq slot 0) (eq slot 2) (eq slot 8) (eq slot 17) (eq slot 46)) (then (ret 0)))
+      (if (or (eq slot 0) (eq slot 2) (eq slot 8) (eq slot 17) (eq slot 46) (eq slot 56)) (then (ret 0)))
       (if (eq slot 38) (then (ret 4)))
       (if (or (eq slot 28) (eq slot 32) (eq slot 33) (eq slot 36) (eq slot 37) (eq slot 44) (eq slot 52)) (then (ret 3)))
       (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24) (eq slot 25) (eq slot 27) (eq slot 29) (eq slot 35) (eq slot 39) (eq slot 42) (eq slot 43) (eq slot 45) (eq slot 47) (eq slot 48) (eq slot 53) (eq slot 54)) (then (ret 2)))
@@ -4261,7 +4263,7 @@
       (if (and (eq hlen 9) (eq hh 7353409677200226)) (then (ret 22077)))
       (if (and (eq hlen 12) (eq hh 4170996395583738)) (then (ret 12079)))
       (let nslot (call native_host_slot hh hlen))
-      (if (and (ge nslot 0) (lt nslot 56))
+      (if (and (ge nslot 0) (lt nslot 57))
         (then (ret (add (mul (call native_host_arity nslot) 10000) (add NATIVE_HOST_BASE nslot)))))
       (ret -1)))
 

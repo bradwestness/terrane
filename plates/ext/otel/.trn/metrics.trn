@@ -1,0 +1,218 @@
+; Lock-free atomic OTel counters, gauges, explicit-bucket histograms & Prometheus exposition (`ext/otel/metrics`).
+(module ext/otel/metrics
+  (use std/alloc/str_buf as sb)
+  (use std/async/atomic as at)
+
+  (const HIST_BOUND_COUNT i64 10)
+  (const HIST_BUCKET_SLOTS i64 11)
+
+  (struct AtomicCounter
+    (field name bytes)
+    (field help bytes)
+    (field val at::AtomicI64))
+
+  (struct AtomicGauge
+    (field name bytes)
+    (field help bytes)
+    (field val at::AtomicI64))
+
+  (struct AtomicHist
+    (field name bytes)
+    (field help bytes)
+    (field bounds buf)
+    (field buckets buf)
+    (field count at::AtomicI64)
+    (field sum at::AtomicI64))
+
+  (fn counter_new
+    (params (ref name bytes) (ref help bytes))
+    (eff alloc)
+    (ret AtomicCounter)
+    (body (ret (new AtomicCounter name help (call at::atomic_new 0)))))
+
+  (fn counter_add
+    (params (mut c AtomicCounter) (val delta i64))
+    (eff async)
+    (ret i64)
+    (body
+      (if (le delta 0) (then (ret (call at::atomic_load (get c val)))))
+      (ret (call at::atomic_fetch_add (get c val) delta))))
+
+  (fn counter_get
+    (params (ref c AtomicCounter))
+    (eff async)
+    (ret i64)
+    (body (ret (call at::atomic_load (get c val)))))
+
+  (fn gauge_new
+    (params (ref name bytes) (ref help bytes))
+    (eff alloc)
+    (ret AtomicGauge)
+    (body (ret (new AtomicGauge name help (call at::atomic_new 0)))))
+
+  (fn gauge_set
+    (params (mut g AtomicGauge) (val val_in i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call at::atomic_store (get g val) val_in))
+      (ret unit)))
+
+  (fn gauge_add
+    (params (mut g AtomicGauge) (val delta i64))
+    (eff async)
+    (ret i64)
+    (body (ret (call at::atomic_fetch_add (get g val) delta))))
+
+  (fn gauge_get
+    (params (ref g AtomicGauge))
+    (eff async)
+    (ret i64)
+    (body (ret (call at::atomic_load (get g val)))))
+
+  (fn hist_default_ms
+    (params (ref name bytes) (ref help bytes))
+    (eff alloc)
+    (ret AtomicHist)
+    (body
+      (let b (alloc HIST_BOUND_COUNT))
+      (store b 0 1)
+      (store b 1 5)
+      (store b 2 10)
+      (store b 3 25)
+      (store b 4 50)
+      (store b 5 100)
+      (store b 6 250)
+      (store b 7 500)
+      (store b 8 1000)
+      (store b 9 5000)
+      (let bkts (alloc HIST_BUCKET_SLOTS))
+      (ret (new AtomicHist name help b bkts (call at::atomic_new 0) (call at::atomic_new 0)))))
+
+  (fn hist_find_bucket
+    (params (ref bounds buf) (val val_ms i64))
+    (eff)
+    (req (ge (len bounds) HIST_BOUND_COUNT))
+    (ens (and (ge result 0) (le result HIST_BOUND_COUNT)))
+    (ret i64)
+    (body
+      (let v (select (gt val_ms 0) val_ms 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i HIST_BOUND_COUNT))) (decreases (sub HIST_BOUND_COUNT i)) (lt i HIST_BOUND_COUNT)
+        (if (le v (load bounds i)) (then (ret i)))
+        (set i (add i 1)))
+      (ret HIST_BOUND_COUNT)))
+
+  (fn hist_observe
+    (params (mut h AtomicHist) (val val_ms i64))
+    (eff async)
+    (ret unit)
+    (body
+      (let v (select (gt val_ms 0) val_ms 0))
+      (let bnds (get h bounds))
+      (let bkts (get h buckets))
+      (if (or (lt (len bnds) HIST_BOUND_COUNT) (lt (len bkts) HIST_BUCKET_SLOTS)) (then (ret unit)))
+      (let idx (call hist_find_bucket bnds v))
+      (let _b (host atomic.fetch_add bkts idx 1))
+      (let _c (call at::atomic_fetch_add (get h count) 1))
+      (let _s (call at::atomic_fetch_add (get h sum) v))
+      (ret unit)))
+
+  (fn hist_count
+    (params (ref h AtomicHist))
+    (eff async)
+    (ret i64)
+    (body (ret (call at::atomic_load (get h count)))))
+
+  (fn hist_sum
+    (params (ref h AtomicHist))
+    (eff async)
+    (ret i64)
+    (body (ret (call at::atomic_load (get h sum)))))
+
+  (fn prom_push_counter
+    (params (mut out sb::StrBuf) (ref c AtomicCounter))
+    (eff alloc async)
+    (ret unit)
+    (body
+      (let nm (get c name))
+      (do (call sb::str_buf_push_bytes out "# HELP "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out (get c help)))
+      (do (call sb::str_buf_push_bytes out "\n# TYPE "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out " counter\n"))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_i64 out (call counter_get c)))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret unit)))
+
+  (fn prom_push_gauge
+    (params (mut out sb::StrBuf) (ref g AtomicGauge))
+    (eff alloc async)
+    (ret unit)
+    (body
+      (let nm (get g name))
+      (do (call sb::str_buf_push_bytes out "# HELP "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out (get g help)))
+      (do (call sb::str_buf_push_bytes out "\n# TYPE "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out " gauge\n"))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_i64 out (call gauge_get g)))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret unit)))
+
+  (fn prom_push_hist
+    (params (mut out sb::StrBuf) (ref h AtomicHist))
+    (eff alloc async)
+    (ret unit)
+    (body
+      (let nm (get h name))
+      (let bnds (get h bounds))
+      (let bkts (get h buckets))
+      (if (or (lt (len bnds) HIST_BOUND_COUNT) (lt (len bkts) HIST_BUCKET_SLOTS)) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes out "# HELP "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out (get h help)))
+      (do (call sb::str_buf_push_bytes out "\n# TYPE "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out " histogram\n"))
+      (let_mut cum 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i HIST_BOUND_COUNT) (ge cum 0) (le cum (mul i 1000000000000))))
+        (decreases (sub HIST_BOUND_COUNT i))
+        (lt i HIST_BOUND_COUNT)
+        (let bv0 (host atomic.load bkts i))
+        (let bv (select (lt bv0 0) 0 (select (gt bv0 1000000000000) 1000000000000 bv0)))
+        (set cum (add cum bv))
+        (do (call sb::str_buf_push_bytes out nm))
+        (do (call sb::str_buf_push_bytes out "_bucket{le=\""))
+        (do (call sb::str_buf_push_i64 out (load bnds i)))
+        (do (call sb::str_buf_push_bytes out "\"} "))
+        (do (call sb::str_buf_push_i64 out cum))
+        (do (call sb::str_buf_push_u8 out 10))
+        (set i (add i 1)))
+      (let ov0 (host atomic.load bkts HIST_BOUND_COUNT))
+      (let ov (select (lt ov0 0) 0 (select (gt ov0 1000000000000) 1000000000000 ov0)))
+      (set cum (add cum ov))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out "_bucket{le=\"+Inf\"} "))
+      (do (call sb::str_buf_push_i64 out cum))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out "_sum "))
+      (do (call sb::str_buf_push_i64 out (call at::atomic_load (get h sum))))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out "_count "))
+      (do (call sb::str_buf_push_i64 out (call at::atomic_load (get h count))))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret unit)))
+)

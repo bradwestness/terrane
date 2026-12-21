@@ -1,0 +1,170 @@
+; One-way OTel instrumentation adapters for HTTP, Pave, SQLite/DB, and CLI (`ext/otel/http`).
+(module ext/otel/http
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/http/server as hs)
+  (use ext/http/client as hc)
+  (use ext/pave/hx as hx)
+  (use ext/otel/context as tc)
+  (use ext/otel/span as sp)
+  (use ext/otel/metrics as met)
+
+  (fn inject_traceparent_header
+    (params (ref req_headers bytes) (ref ctx tc::TraceCtx))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let tp (call tc::format_traceparent ctx))
+      (if (eq (len tp) 0)
+        (then
+          (let out0 (alloc_bytes (len req_headers)))
+          (if (gt (len req_headers) 0) (then (copy_bytes out0 0 req_headers 0 (len req_headers))))
+          (ret out0)))
+      (let out (call sb::str_buf_new (add (select (le (len req_headers) 60000) (len req_headers) 256) 80)))
+      (if (gt (len req_headers) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out req_headers))
+          (if (ne (load_u8 req_headers (sub (len req_headers) 1)) 10)
+            (then (do (call sb::str_buf_push_u8 out 10))))))
+      (do (call sb::str_buf_push_bytes out "traceparent: "))
+      (do (call sb::str_buf_push_bytes out tp))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn prometheus_metrics_response
+    (params (ref body_text bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call hs::response hs::STATUS_OK "text/plain; version=0.0.4; charset=utf-8" body_text))))
+
+  (fn begin_http_request
+    (params (ref req_headers bytes) (ref method bytes) (ref path bytes))
+    (eff alloc clock rng)
+    (ret sp::Span)
+    (body
+      (let parent (call tc::extract_traceparent_from_headers req_headers))
+      (let ctx (call sp::mint_child_ctx parent))
+      (let nm (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes nm method))
+      (do (call sb::str_buf_push_u8 nm 32))
+      (do (call sb::str_buf_push_bytes nm path))
+      (let s (call sp::span_start ctx (call sb::str_buf_finish nm) sp::SPAN_KIND_SERVER))
+      (do (call sp::span_attr_str s "http.request.method" method))
+      (do (call sp::span_attr_str s "url.path" path))
+      (if (call hx::is_hx_request req_headers)
+        (then
+          (do (call sp::span_attr_bool s "hx.request" true))
+          (let tgt (call hx::hx_target_header req_headers))
+          (if (gt (len tgt) 0) (then (do (call sp::span_attr_str s "hx.target" tgt))))
+          (let trig (call hx::hx_trigger_id req_headers))
+          (if (gt (len trig) 0) (then (do (call sp::span_attr_str s "hx.trigger" trig))))))
+      (ret s)))
+
+  (fn finish_http_response
+    (params (mut s sp::Span) (ref resp_env bytes) (mut batch sp::SpanBatch)
+            (mut req_counter met::AtomicCounter) (mut dur_hist met::AtomicHist) (ref extra_timing bytes))
+    (eff alloc async clock)
+    (ens (ge (len result) (len resp_env)))
+    (ret bytes)
+    (body
+      (let dur_ns (call sp::span_end s))
+      (let status (call hs::response_status resp_env))
+      (do (call sp::span_attr_i64 s "http.response.status_code" status))
+      (if (ge status 500)
+        (then (do (call sp::span_set_error s "http 5xx")))
+        (else (do (call sp::span_set_ok s))))
+      (let _p (call sp::span_batch_push batch s))
+      (let _c (call met::counter_add req_counter 1))
+      (do (call met::hist_observe dur_hist (div dur_ns 1000000)))
+      (let app_t (call tc::format_server_timing "app" dur_ns))
+      (let_mut st_val app_t)
+      (if (gt (len extra_timing) 0)
+        (then
+          (let tb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes tb app_t))
+          (do (call sb::str_buf_push_bytes tb ", "))
+          (do (call sb::str_buf_push_bytes tb extra_timing))
+          (set st_val (call sb::str_buf_finish tb))))
+      (let r1 (call hs::with_header resp_env "Server-Timing" st_val))
+      (let tp (call tc::format_traceparent (get s ctx)))
+      (if (gt (len tp) 0)
+        (then (ret (call hs::with_header r1 "traceparent" tp))))
+      (ret r1)))
+
+  (fn traced_client_send
+    (params (ref c hc::HttpClient) (ref parent tc::TraceCtx) (mut batch sp::SpanBatch)
+            (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
+    (eff alloc clock rng fs http net)
+    (ret hc::ClientResult)
+    (body
+      (let ctx (call sp::mint_child_ctx parent))
+      (let nm (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes nm "HTTP "))
+      (do (call sb::str_buf_push_bytes nm method))
+      (let s (call sp::span_start ctx (call sb::str_buf_finish nm) sp::SPAN_KIND_CLIENT))
+      (do (call sp::span_attr_str s "http.request.method" method))
+      (do (call sp::span_attr_str s "url.full" path_or_url))
+      (let hdrs (call inject_traceparent_header req_headers ctx))
+      (let res (call hc::client_send c method path_or_url hdrs body))
+      (let st (get res status))
+      (do (call sp::span_attr_i64 s "http.response.status_code" st))
+      (let att (get res attempts))
+      (if (gt att 1) (then (do (call sp::span_attr_i64 s "http.request.resend_count" (sub att 1)))))
+      (if (or (lt st 200) (ge st 400))
+        (then (do (call sp::span_set_error s (select (gt (len (get res err_msg)) 0) (get res err_msg) "http error"))))
+        (else (do (call sp::span_set_ok s))))
+      (let _d (call sp::span_end s))
+      (let _p (call sp::span_batch_push batch s))
+      (ret res)))
+
+  (fn begin_db_span
+    (params (ref parent tc::TraceCtx) (ref db_system bytes) (ref operation bytes))
+    (eff alloc clock rng)
+    (ret sp::Span)
+    (body
+      (let ctx (call sp::mint_child_ctx parent))
+      (let s (call sp::span_start ctx operation sp::SPAN_KIND_CLIENT))
+      (do (call sp::span_attr_str s "db.system" db_system))
+      (do (call sp::span_attr_str s "db.operation.name" operation))
+      (ret s)))
+
+  (fn finish_db_span
+    (params (mut s sp::Span) (mut batch sp::SpanBatch) (val ok bool) (ref err_msg bytes))
+    (eff alloc clock)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let dur_ns (call sp::span_end s))
+      (if ok
+        (then (do (call sp::span_set_ok s)))
+        (else (do (call sp::span_set_error s err_msg))))
+      (let _p (call sp::span_batch_push batch s))
+      (ret (call tc::format_server_timing "db" dur_ns))))
+
+  (fn begin_cli_span
+    (params (ref cmd_name bytes))
+    (eff alloc clock io rng)
+    (ret sp::Span)
+    (body
+      (let env_tp (call con::env_get "TRACEPARENT"))
+      (let parent (call tc::parse_traceparent env_tp))
+      (let ctx (call sp::mint_child_ctx parent))
+      (let s (call sp::span_start ctx cmd_name sp::SPAN_KIND_INTERNAL))
+      (do (call sp::span_attr_str s "cli.command" cmd_name))
+      (ret s)))
+
+  (fn finish_cli_span
+    (params (mut s sp::Span) (mut batch sp::SpanBatch) (val exit_code i64))
+    (eff alloc clock)
+    (ret i64)
+    (body
+      (do (call sp::span_attr_i64 s "process.exit.code" exit_code))
+      (if (eq exit_code 0)
+        (then (do (call sp::span_set_ok s)))
+        (else (do (call sp::span_set_error s "non-zero exit"))))
+      (let _d (call sp::span_end s))
+      (let _p (call sp::span_batch_push batch s))
+      (ret exit_code)))
+)

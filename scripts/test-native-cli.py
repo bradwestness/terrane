@@ -5411,6 +5411,262 @@ class NativeCliSuite:
                 f"expected capability ceiling rejection, got: {r_neg2.stdout!r} {r_neg2.stderr!r}"
             )
 
+    def test_clock_now_ns_and_ext_otel_stack(self) -> None:
+        import gzip
+        import http.server
+        import threading
+
+        captured: dict[str, list[dict]] = {"traces": [], "metrics": [], "logs": [], "upstream": []}
+        lock = threading.Lock()
+
+        class OtlpCollectorHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path == "/upstream":
+                    with lock:
+                        captured["upstream"].append({"traceparent": self.headers.get("traceparent", "")})
+                    body = b'{"upstream":"ok"}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                ce = (self.headers.get("Content-Encoding") or "").lower()
+                if ce == "gzip":
+                    raw = gzip.decompress(raw)
+                payload = json.loads(raw.decode("utf-8"))
+                rec = {
+                    "content_type": self.headers.get("Content-Type", ""),
+                    "content_encoding": ce,
+                    "token": self.headers.get("X-Otel-Token", ""),
+                    "body": payload,
+                }
+                with lock:
+                    if self.path == "/v1/traces":
+                        captured["traces"].append(rec)
+                    elif self.path == "/v1/metrics":
+                        captured["metrics"].append(rec)
+                    elif self.path == "/v1/logs":
+                        captured["logs"].append(rec)
+                resp = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OtlpCollectorHandler)
+        port = srv.server_address[1]
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_otel_") as td:
+                ws = Path(td)
+                shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+
+                demo_dir = ws / "plates" / "otel_demo"
+                (demo_dir / ".trn").mkdir(parents=True)
+                (demo_dir / "_plate.trn.v.md").write_text(
+                    "# otel_demo\n\n## Permissions\n- Only: `alloc, async, clock, rng, fs, http, io, net`\n",
+                    encoding="utf-8",
+                )
+                (demo_dir / "main.trn.v.md").write_text(
+                    "# otel_demo/main\n\n## Permissions\n- Only: `alloc, async, clock, rng, fs, http, io, net`\n\n"
+                    "## Dependencies\n- `std` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n"
+                    "- `ext` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n\n"
+                    "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n- Overflow: checked\n\n"
+                    "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+                (demo_dir / ".trn" / "main.trn").write_text(
+                    "(module otel_demo/main\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use std/alloc/str_buf as sb)\n"
+                    "  (use std/time/clock as clk)\n"
+                    "  (use std/http/server as hs)\n"
+                    "  (use ext/bench/runner as br)\n"
+                    "  (use ext/http/client as hc)\n"
+                    "  (use ext/otel/context as tc)\n"
+                    "  (use ext/otel/span as sp)\n"
+                    "  (use ext/otel/log as lg)\n"
+                    "  (use ext/otel/metrics as met)\n"
+                    "  (use ext/otel/otlp as otlp)\n"
+                    "  (use ext/otel/export as oexp)\n"
+                    "  (use ext/otel/http as ohttp)\n"
+                    "  (fn main (params (ref args bytes)) (eff alloc async clock rng fs http io net) (ret i64) (body\n"
+                    "    ; 1. Verify clock.now_ns real epoch precision & monotonicity + ext/bench/runner nanosecond timing\n"
+                    "    (let t0 (call clk::now_ns))\n"
+                    "    (let t1 (call clk::now_ns))\n"
+                    "    (if (lt t0 1700000000000000000) (then (ret 10)))\n"
+                    "    (if (lt t1 t0) (then (ret 11)))\n"
+                    "    (let bt (call br::timer_start \"ns_probe\"))\n"
+                    "    (let brep (call br::timer_finish bt 1))\n"
+                    "    (if (lt (get brep elapsed_ns) 0) (then (ret 12)))\n"
+                    "    ; 2. Read OTEL_* env config\n"
+                    "    (let cfg (call oexp::config_from_env \"fallback-svc\"))\n"
+                    "    (let batch (call sp::span_batch_new (get cfg service_name) 32))\n"
+                    "    (let req_cnt (call met::counter_new \"http_requests_total\" \"Total HTTP requests\"))\n"
+                    "    (let active_g (call met::gauge_new \"http_active_requests\" \"Active HTTP requests\"))\n"
+                    "    (let dur_h (call met::hist_default_ms \"http_req_ms\" \"Request latency ms\"))\n"
+                    "    (do (call met::gauge_set active_g 1))\n"
+                    "    ; 3. Trace an inbound Pave/HTMX HTTP request -> DB span -> outbound HTTP client span\n"
+                    "    (let in_hdrs \"traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\\nHX-Request: true\\nHX-Target: #notes\\n\")\n"
+                    "    (let s_req (call ohttp::begin_http_request in_hdrs \"GET\" \"/notes\"))\n"
+                    "    (let s_db (call ohttp::begin_db_span (get s_req ctx) \"sqlite\" \"SELECT notes\"))\n"
+                    "    (let db_st (call ohttp::finish_db_span s_db batch true \"\"))\n"
+                    "    (let c (call hc::client_new (get cfg endpoint)))\n"
+                    "    (let cres (call ohttp::traced_client_send c (get s_req ctx) batch \"GET\" \"/upstream\" \"\" \"\"))\n"
+                    "    (if (or (not (get cres ok)) (ne (get cres status) 200)) (then (ret 20)))\n"
+                    "    (let raw_resp (call hs::response hs::STATUS_OK \"text/html; charset=utf-8\" \"<div>ok</div>\"))\n"
+                    "    (let resp (call ohttp::finish_http_response s_req raw_resp batch req_cnt dur_h db_st))\n"
+                    "    (if (lt (call cur::index_of_slice resp 0 \"Server-Timing\") 0) (then (ret 21)))\n"
+                    "    (if (lt (call cur::index_of_slice resp 0 \"app;dur=\") 0) (then (ret 211)))\n"
+                    "    (if (lt (call cur::index_of_slice resp 0 \"db;dur=\") 0) (then (ret 22)))\n"
+                    "    (if (lt (call cur::index_of_slice resp 0 \"traceparent\") 0) (then (ret 231)))\n"
+                    "    (if (lt (call cur::index_of_slice resp 0 \"4bf92f3577b34da6a3ce929d0e0e4736\") 0) (then (ret 23)))\n"
+                    "    ; 4. Render Prometheus /metrics exposition & wrap in HTTP response\n"
+                    "    (let pb (call sb::str_buf_new 512))\n"
+                    "    (do (call met::prom_push_counter pb req_cnt))\n"
+                    "    (do (call met::prom_push_gauge pb active_g))\n"
+                    "    (do (call met::prom_push_hist pb dur_h))\n"
+                    "    (let ptxt (call sb::str_buf_finish pb))\n"
+                    "    (let penv (call ohttp::prometheus_metrics_response ptxt))\n"
+                    "    (if (ne (call hs::response_status penv) 200) (then (ret 24)))\n"
+                    "    (if (lt (call cur::index_of_slice ptxt 0 \"# TYPE http_requests_total counter\\nhttp_requests_total 1\\n\") 0) (then (ret 25)))\n"
+                    "    (if (lt (call cur::index_of_slice ptxt 0 \"http_req_ms_bucket{le=\\\"+Inf\\\"} 1\\n\") 0) (then (ret 26)))\n"
+                    "    ; 5. CLI span inheriting TRACEPARENT env var\n"
+                    "    (let s_cli (call ohttp::begin_cli_span \"deploy\"))\n"
+                    "    (let _ec (call ohttp::finish_cli_span s_cli batch 0))\n"
+                    "    ; 6. Export traces, metrics, and logs over OTLP/HTTP JSON (gzipped)\n"
+                    "    (if (not (call oexp::export_traces_http cfg batch)) (then (ret 30)))\n"
+                    "    (let met_js (call otlp::encode_counter_metric_json (get cfg service_name) t1 \"http_requests_total\" \"Total HTTP requests\" (call met::counter_get req_cnt)))\n"
+                    "    (if (not (call oexp::export_metrics_json_http cfg met_js)) (then (ret 31)))\n"
+                    "    (let lrec (call lg::format_otlp_log_record t1 lg::SEV_INFO (get s_req ctx) \"handled /notes\"))\n"
+                    "    (let log_js (call otlp::encode_logs_json (get cfg service_name) lrec))\n"
+                    "    (if (not (call oexp::export_logs_json_http cfg log_js)) (then (ret 32)))\n"
+                    "    (do (host io.write_bytes \"OTEL_STACK_OK\\n\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+                exe_ext = ".exe" if os.name == "nt" else ""
+                bin_path = ws / f"otel_demo{exe_ext}"
+                run_cmd(
+                    [self.terrane, "build", "plates/otel_demo", "--native", "--no-cache", "-o", str(bin_path)],
+                    cwd=ws,
+                )
+                env = dict(os.environ)
+                env["OTEL_SERVICE_NAME"] = "terrane-otel-e2e"
+                env["OTEL_EXPORTER_OTLP_ENDPOINT"] = f"http://127.0.0.1:{port}"
+                env["OTEL_EXPORTER_OTLP_HEADERS"] = "X-Otel-Token=secret%20token"
+                env["OTEL_EXPORTER_OTLP_COMPRESSION"] = "gzip"
+                env["TRACEPARENT"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-1122334455667788-01"
+                res = run_cmd([str(bin_path)], cwd=ws, env=env)
+                assert res.stdout.strip() == b"OTEL_STACK_OK", f"unexpected stdout: {res.stdout!r} err={res.stderr!r}"
+
+                # Validate upstream W3C traceparent propagation
+                assert len(captured["upstream"]) == 1, f"expected 1 upstream call, got {captured['upstream']}"
+                up_tp = captured["upstream"][0]["traceparent"]
+                assert up_tp.startswith("00-4bf92f3577b34da6a3ce929d0e0e4736-") and up_tp.endswith("-01"), (
+                    f"unexpected propagated traceparent: {up_tp!r}"
+                )
+                assert up_tp != "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+                # Validate OTLP/HTTP JSON traces (gzipped + auth header + 4 correlated spans)
+                assert len(captured["traces"]) == 1
+                tr = captured["traces"][0]
+                assert tr["content_encoding"] == "gzip", f"expected gzip OTLP traces, got {tr['content_encoding']!r}"
+                assert tr["token"] == "secret token", f"expected percent-decoded header, got {tr['token']!r}"
+                rspan = tr["body"]["resourceSpans"][0]
+                svc_attrs = {a["key"]: a["value"]["stringValue"] for a in rspan["resource"]["attributes"]}
+                assert svc_attrs.get("service.name") == "terrane-otel-e2e"
+                spans = rspan["scopeSpans"][0]["spans"]
+                assert len(spans) == 4, f"expected 4 spans (db, client, server, cli), got {len(spans)}: {[s['name'] for s in spans]}"
+                by_name = {s["name"]: s for s in spans}
+                assert set(by_name.keys()) == {"SELECT notes", "HTTP GET", "GET /notes", "deploy"}
+                for s in spans:
+                    assert s["traceId"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+                    assert int(s["startTimeUnixNano"]) >= 1700000000000000000
+                    assert int(s["endTimeUnixNano"]) >= int(s["startTimeUnixNano"])
+                srv_attrs = {a["key"]: a["value"] for a in by_name["GET /notes"]["attributes"]}
+                assert srv_attrs["http.request.method"] == {"stringValue": "GET"}
+                assert srv_attrs["hx.request"] == {"boolValue": True}
+                assert srv_attrs["hx.target"] == {"stringValue": "#notes"}
+                assert srv_attrs["http.response.status_code"] == {"intValue": "200"}
+                assert by_name["GET /notes"]["parentSpanId"] == "00f067aa0ba902b7"
+                assert by_name["deploy"]["parentSpanId"] == "1122334455667788"
+
+                # Validate OTLP/HTTP JSON metrics & logs
+                assert len(captured["metrics"]) == 1 and captured["metrics"][0]["content_encoding"] == "gzip"
+                rm = captured["metrics"][0]["body"]["resourceMetrics"][0]
+                m0 = rm["scopeMetrics"][0]["metrics"][0]
+                assert m0["name"] == "http_requests_total"
+                assert m0["sum"]["dataPoints"][0]["asInt"] == "1"
+
+                assert len(captured["logs"]) == 1 and captured["logs"][0]["content_encoding"] == "gzip"
+                rl = captured["logs"][0]["body"]["resourceLogs"][0]
+                lr0 = rl["scopeLogs"][0]["logRecords"][0]
+                assert lr0["traceId"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+                assert lr0["body"]["stringValue"] == "handled /notes"
+
+                # Verify 4-target cross-compilation + Windows PE64 IAT relocation alignment (clock.now_ns + http + net)
+                for triple, magic in [
+                    ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                    ("aarch64-unknown-linux-gnu", b"\x7fELF"),
+                    ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                    ("x86_64-pc-windows-msvc", b"MZ"),
+                ]:
+                    out_p = ws / f"otel_demo_{triple.replace('-', '_')}.bin"
+                    run_cmd(
+                        [self.terrane, "build", "plates/otel_demo", "--native", "--no-cache", "--target", triple, "-o", str(out_p)],
+                        cwd=ws,
+                    )
+                    raw = out_p.read_bytes()
+                    assert raw[:len(magic)] == magic, f"bad magic for {triple}"
+                    if triple == "x86_64-pc-windows-msvc":
+                        pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
+                        n_secs = struct.unpack_from("<H", raw, pe_off + 6)[0]
+                        opt_sz = struct.unpack_from("<H", raw, pe_off + 20)[0]
+                        sec_off = pe_off + 24 + opt_sz
+                        secs = {}
+                        for si in range(n_secs):
+                            sh = sec_off + si * 40
+                            sname = raw[sh : sh + 8].rstrip(b"\x00")
+                            vsize, vaddr, rsz, roff = struct.unpack_from("<IIII", raw, sh + 8)
+                            secs[sname] = (vsize, vaddr, rsz, roff)
+                        t_vsz, t_va, t_rsz, t_roff = secs[b".text"]
+                        i_vsz, i_va, _, _ = secs[b".idata"]
+                        iat_hits = 0
+                        text_end = t_roff + min(t_vsz, t_rsz)
+                        pos = t_roff
+                        while pos + 6 <= text_end:
+                            if raw[pos] == 0xFF and raw[pos + 1] == 0x15:
+                                disp = struct.unpack_from("<i", raw, pos + 2)[0]
+                                target_rva = t_va + (pos - t_roff) + 6 + disp
+                                if i_va <= target_rva < i_va + i_vsz:
+                                    off_in_iat = target_rva - (i_va + 568)
+                                    assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8, (
+                                        f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
+                                    )
+                                    iat_hits += 1
+                            pos += 1
+                        assert iat_hits >= 10, f"expected >= 10 Win32 IAT calls in otel_demo, found {iat_hits}"
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t_srv.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -5450,6 +5706,7 @@ class NativeCliSuite:
             self.test_ext_sqlite_and_pave_notes_app,
             self.test_multicore_http_and_techempower_suite,
             self.test_std_proc_piped_subprocesses_and_z3_pipes,
+            self.test_clock_now_ns_and_ext_otel_stack,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

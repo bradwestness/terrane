@@ -5,12 +5,13 @@
 
   (struct BenchTimer
     (field name bytes)
-    (field start_ms i64))
+    (field start_ns i64))
 
   (struct BenchReport
     (field name bytes)
     (field iters i64)
     (field elapsed_ms i64)
+    (field elapsed_ns i64)
     (field ops_per_sec i64)
     (field ns_per_op i64))
 
@@ -19,7 +20,7 @@
     (eff alloc clock)
     (ret BenchTimer)
     (body
-      (let now (call clk::now_ms))
+      (let now (call clk::now_ns))
       (ret (new BenchTimer name now))))
 
   (fn timer_finish
@@ -27,14 +28,15 @@
     (eff alloc clock)
     (ret BenchReport)
     (body
-      (let now (call clk::now_ms))
-      (let start (get t start_ms))
-      (let_mut raw_el 1)
-      (if (and (ge start 0) (gt now start)) (then (set raw_el (sub now start))))
+      (let el_ns0 (call clk::elapsed_ns (get t start_ns)))
+      (let el_ns (select (gt el_ns0 0) el_ns0 1))
+      (let raw_el_ms (div el_ns 1000000))
+      (let el_ms (select (gt raw_el_ms 0) raw_el_ms 1))
       (let it (select (gt iters 0) iters 0))
-      (let ops (call st::ops_per_sec it raw_el))
-      (let nsp (call st::ns_per_op raw_el it))
-      (ret (new BenchReport (get t name) it raw_el ops nsp))))
+      (let ops (call st::ops_per_sec it el_ms))
+      (let_mut nsp 0)
+      (if (gt it 0) (then (set nsp (div el_ns it))))
+      (ret (new BenchReport (get t name) it el_ms el_ns ops nsp))))
 
   (fn report_to_json
     (params (ref r BenchReport))

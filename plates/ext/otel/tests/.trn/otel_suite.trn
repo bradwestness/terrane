@@ -1,0 +1,116 @@
+; Pure-allocation unit tests for `ext/otel/{context,span,log,otlp}`.
+(module ext/otel/tests/otel_suite
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use std/compress/gzip as gz)
+  (use std/http/server as hs)
+  (use ext/otel/context as tc)
+  (use ext/otel/span as sp)
+  (use ext/otel/log as lg)
+  (use ext/otel/otlp as otlp)
+  (use ext/otel/export as oexp)
+  (use ext/otel/http as ohttp)
+
+  (fn test_traceparent_roundtrip_and_rejection
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tp "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+      (let ctx (call tc::parse_traceparent tp))
+      (if (not (get ctx valid)) (then (ret false)))
+      (if (not (call tc::is_sampled ctx)) (then (ret false)))
+      (let out (call tc::format_traceparent ctx))
+      (if (not (call cur::bytes_eq out tp)) (then (ret false)))
+      ; Header extraction (case-insensitive)
+      (let hdrs "Host: example.com\nTraceParent:  00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 \nAccept: */*\n")
+      (let ext (call tc::extract_traceparent_from_headers hdrs))
+      (if (not (get ext valid)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call tc::format_traceparent ext) tp)) (then (ret false)))
+      ; Child derivation preserves trace_id & sets parent_span_id
+      (let child (call tc::trace_ctx_child ctx 305419896))
+      (if (not (get child valid)) (then (ret false)))
+      (if (ne (get child parent_span_id) (get ctx span_id)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call tc::format_trace_id child) "4bf92f3577b34da6a3ce929d0e0e4736")) (then (ret false)))
+      ; Reject all-zero trace_id, all-zero span_id, bad version, bad length
+      (if (get (call tc::parse_traceparent "00-00000000000000000000000000000000-00f067aa0ba902b7-01") valid) (then (ret false)))
+      (if (get (call tc::parse_traceparent "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01") valid) (then (ret false)))
+      (if (get (call tc::parse_traceparent "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01") valid) (then (ret false)))
+      (if (get (call tc::parse_traceparent "short") valid) (then (ret false)))
+      ; Server-Timing formatting
+      (if (not (call cur::bytes_eq (call tc::format_server_timing "db" 1250000) "db;dur=1.25")) (then (ret false)))
+      (ret true)))
+
+  (fn test_span_batch_otlp_json_and_logs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let root_ctx (call tc::trace_ctx_new 100 200 300 0 tc::TRACE_FLAG_SAMPLED))
+      (let child_ctx (call tc::trace_ctx_child root_ctx 400))
+      (let unsampled (call tc::trace_ctx_new 100 200 500 0 tc::TRACE_FLAG_NONE))
+      (let s1 (call sp::span_start_at root_ctx "GET /notes" sp::SPAN_KIND_SERVER 1000000))
+      (do (call sp::span_attr_str s1 "http.request.method" "GET"))
+      (do (call sp::span_attr_i64 s1 "http.response.status_code" 200))
+      (do (call sp::span_attr_bool s1 "hx.request" true))
+      (do (call sp::span_set_ok s1))
+      (let dur1 (call sp::span_end_at s1 2500000))
+      (if (ne dur1 1500000) (then (ret false)))
+      (let s2 (call sp::span_start_at child_ctx "SELECT notes" sp::SPAN_KIND_CLIENT 1200000))
+      (do (call sp::span_attr_str s2 "db.system" "sqlite"))
+      (do (call sp::span_set_error s2 "busy"))
+      (let _d2 (call sp::span_end_at s2 1800000))
+      (let s3 (call sp::span_start_at unsampled "dropped" sp::SPAN_KIND_INTERNAL 1000))
+      (let batch (call sp::span_batch_new "terrane-notes" 16))
+      (if (not (call sp::span_batch_push batch s1)) (then (ret false)))
+      (if (not (call sp::span_batch_push batch s2)) (then (ret false)))
+      ; Unsampled span must not be enqueued or counted as dropped
+      (if (call sp::span_batch_push batch s3) (then (ret false)))
+      (if (ne (get batch count) 2) (then (ret false)))
+      (if (ne (get batch dropped) 0) (then (ret false)))
+      (let traces_js (call otlp::encode_traces_json batch))
+      (if (not (call jp::validate traces_js)) (then (ret false)))
+      ; Gzip round-trip of OTLP JSON
+      (let gz_b (call otlp::compress_otlp_gzip traces_js))
+      (if (eq (len gz_b) 0) (then (ret false)))
+      (let dec (call gz::gzip_decompress gz_b 65536))
+      (if (not (get dec ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get dec data) traces_js)) (then (ret false)))
+      ; Trace-correlated JSON log & OTLP log envelope
+      (let jlog (call lg::format_json_log_at 1000000 lg::SEV_INFO root_ctx "served /notes"))
+      (if (not (call jp::validate jlog)) (then (ret false)))
+      (let orec (call lg::format_otlp_log_record 1000000 lg::SEV_INFO root_ctx "served /notes"))
+      (let ologs (call otlp::encode_logs_json "terrane-notes" orec))
+      (if (not (call jp::validate ologs)) (then (ret false)))
+      ; Counter OTLP JSON
+      (let omet (call otlp::encode_counter_metric_json "terrane-notes" 1000000 "http_requests_total" "Total HTTP requests" 42))
+      (if (not (call jp::validate omet)) (then (ret false)))
+      (ret true)))
+
+  (fn test_headers_sampling_and_http_helpers
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Sampling ratios
+      (if (call sp::should_sample_ratio 12345 0) (then (ret false)))
+      (if (not (call sp::should_sample_ratio 12345 10000)) (then (ret false)))
+      (if (not (call sp::should_sample_ratio 100 5000)) (then (ret false)))
+      (if (call sp::should_sample_ratio 9999 5000) (then (ret false)))
+      ; OTLP headers parsing with percent-decoding & whitespace trimming
+      (let h1 (call oexp::parse_otlp_headers_env "Authorization=Bearer%20tok, X-Tenant = acme , malformed"))
+      (if (not (call cur::bytes_eq h1 "Authorization: Bearer tok\nX-Tenant: acme\n")) (then (ret false)))
+      (if (ne (len (call oexp::parse_otlp_headers_env "")) 0) (then (ret false)))
+      ; inject_traceparent_header with valid & invalid contexts
+      (let tp "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+      (let ctx (call tc::parse_traceparent tp))
+      (let inj (call ohttp::inject_traceparent_header "Accept: */*" ctx))
+      (let exp_inj "Accept: */*\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\n")
+      (if (not (call cur::bytes_eq inj exp_inj)) (then (ret false)))
+      (let inv (call tc::parse_traceparent ""))
+      (let unchanged (call ohttp::inject_traceparent_header "Accept: */*\n" inv))
+      (if (not (call cur::bytes_eq unchanged "Accept: */*\n")) (then (ret false)))
+      ; Prometheus response envelope
+      (let penv (call ohttp::prometheus_metrics_response "# TYPE up gauge\nup 1\n"))
+      (if (ne (call hs::response_status penv) 200) (then (ret false)))
+      (ret true))))

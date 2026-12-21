@@ -1,0 +1,169 @@
+; OTLP/HTTP JSON & stdout exporters with OTEL_* env config (`ext/otel/export`).
+(module ext/otel/export
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/http/encoding as enc)
+  (use ext/http/client as hc)
+  (use ext/otel/span as sp)
+  (use ext/otel/otlp as otlp)
+
+  (struct OtlpConfig
+    (field service_name bytes)
+    (field endpoint bytes)
+    (field headers bytes)
+    (field use_gzip bool))
+
+  (fn is_trim_ws
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq c 32) (eq c 9) (eq c 13) (eq c 10)))))
+
+  (fn hex_val
+    (params (val c i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add (sub c 97) 10))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add (sub c 65) 10))))
+      (ret -1)))
+
+  (fn push_pct_decoded
+    (params (mut out sb::StrBuf) (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 src i))
+        (if (and (eq c 37) (le (add i 3) e))
+          (then
+            (let hi (call hex_val (load_u8 src (add i 1))))
+            (let lo (call hex_val (load_u8 src (add i 2))))
+            (if (and (ge hi 0) (ge lo 0))
+              (then
+                (do (call sb::str_buf_push_u8 out (bor (shl hi 4) lo)))
+                (set i (add i 3)))
+              (else
+                (do (call sb::str_buf_push_u8 out c))
+                (set i (add i 1)))))
+          (else
+            (do (call sb::str_buf_push_u8 out c))
+            (set i (add i 1)))))
+      (ret unit)))
+
+  (fn parse_otlp_headers_env
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (select (le n 4096) (add n 32) 256)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let_mut comma pos)
+        (while (inv (and (ge comma pos) (le comma n))) (decreases (sub n comma)) (and (lt comma n) (ne (load_u8 raw comma) 44))
+          (set comma (add comma 1)))
+        (let_mut eq_pos pos)
+        (while (inv (and (ge eq_pos pos) (le eq_pos comma))) (decreases (sub comma eq_pos)) (and (lt eq_pos comma) (ne (load_u8 raw eq_pos) 61))
+          (set eq_pos (add eq_pos 1)))
+        (if (and (gt eq_pos pos) (lt eq_pos comma))
+          (then
+            (let_mut ks pos)
+            (while (inv (and (ge ks pos) (le ks eq_pos))) (decreases (sub eq_pos ks)) (and (lt ks eq_pos) (call is_trim_ws (load_u8 raw ks)))
+              (set ks (add ks 1)))
+            (let_mut ke eq_pos)
+            (while (inv (and (ge ke ks) (le ke eq_pos))) (decreases (sub ke ks)) (and (gt ke ks) (call is_trim_ws (load_u8 raw (sub ke 1))))
+              (set ke (sub ke 1)))
+            (let_mut vs (add eq_pos 1))
+            (while (inv (and (ge vs (add eq_pos 1)) (le vs comma))) (decreases (sub comma vs)) (and (lt vs comma) (call is_trim_ws (load_u8 raw vs)))
+              (set vs (add vs 1)))
+            (let_mut ve comma)
+            (while (inv (and (ge ve vs) (le ve comma))) (decreases (sub ve vs)) (and (gt ve vs) (call is_trim_ws (load_u8 raw (sub ve 1))))
+              (set ve (sub ve 1)))
+            (if (gt ke ks)
+              (then
+                (do (call sb::str_buf_push_slice out raw ks (sub ke ks)))
+                (do (call sb::str_buf_push_bytes out ": "))
+                (if (gt ve vs) (then (do (call push_pct_decoded out raw vs ve))))
+                (do (call sb::str_buf_push_u8 out 10))))))
+        (set pos (select (lt comma n) (add comma 1) n)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn config_new
+    (params (ref service_name bytes) (ref endpoint bytes) (ref headers bytes) (val use_gzip bool))
+    (eff alloc)
+    (ret OtlpConfig)
+    (body (ret (new OtlpConfig service_name endpoint headers use_gzip))))
+
+  (fn config_from_env
+    (params (ref default_service bytes))
+    (eff alloc io)
+    (ret OtlpConfig)
+    (body
+      (let env_svc (call con::env_get "OTEL_SERVICE_NAME"))
+      (let svc (select (gt (len env_svc) 0) env_svc default_service))
+      (let ep (call con::env_get "OTEL_EXPORTER_OTLP_ENDPOINT"))
+      (let raw_h (call con::env_get "OTEL_EXPORTER_OTLP_HEADERS"))
+      (let hdrs (call parse_otlp_headers_env raw_h))
+      (let comp (call con::env_get "OTEL_EXPORTER_OTLP_COMPRESSION"))
+      (let gz (and (eq (len comp) 4) (call cur::bytes_eq comp "gzip")))
+      (ret (new OtlpConfig svc ep hdrs gz))))
+
+  (fn post_otlp_json
+    (params (ref cfg OtlpConfig) (ref suffix bytes) (ref payload bytes))
+    (eff alloc clock rng fs http net)
+    (ret bool)
+    (body
+      (let ep (get cfg endpoint))
+      (if (or (eq (len ep) 0) (eq (len payload) 0)) (then (ret true)))
+      (let c0 (call hc::client_new ep))
+      (let c1 (call hc::client_with_retry c0 2 100 1000 false))
+      (let c2 (select (get cfg use_gzip) (call hc::client_with_request_compression c1 enc::ENC_GZIP) c1))
+      (let hsb (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes hsb "Content-Type: application/json\nAccept: application/json\n"))
+      (if (gt (len (get cfg headers)) 0)
+        (then (do (call sb::str_buf_push_bytes hsb (get cfg headers)))))
+      (let res (call hc::client_send c2 "POST" suffix (call sb::str_buf_finish hsb) payload))
+      (let st (get res status))
+      (ret (and (ge st 200) (lt st 300)))))
+
+  (fn export_traces_http
+    (params (ref cfg OtlpConfig) (mut batch sp::SpanBatch))
+    (eff alloc clock rng fs http net)
+    (ret bool)
+    (body
+      (if (le (get batch count) 0) (then (ret true)))
+      (if (eq (len (get cfg endpoint)) 0) (then (ret true)))
+      (let payload (call otlp::encode_traces_json batch))
+      (let ok (call post_otlp_json cfg "/v1/traces" payload))
+      (if ok (then (do (call sp::span_batch_clear batch))))
+      (ret ok)))
+
+  (fn export_metrics_json_http
+    (params (ref cfg OtlpConfig) (ref otlp_json bytes))
+    (eff alloc clock rng fs http net)
+    (ret bool)
+    (body (ret (call post_otlp_json cfg "/v1/metrics" otlp_json))))
+
+  (fn export_logs_json_http
+    (params (ref cfg OtlpConfig) (ref otlp_json bytes))
+    (eff alloc clock rng fs http net)
+    (ret bool)
+    (body (ret (call post_otlp_json cfg "/v1/logs" otlp_json))))
+
+  (fn export_traces_stdout
+    (params (mut batch sp::SpanBatch))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (if (le (get batch count) 0) (then (ret unit)))
+      (do (call con::println (call otlp::encode_traces_json batch)))
+      (do (call sp::span_batch_clear batch))
+      (ret unit)))
+)

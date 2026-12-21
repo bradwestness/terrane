@@ -55,6 +55,7 @@
       (if (call span_eq_lit src off ln "db.put") (then (ret 42)))
       (if (call span_eq_lit src off ln "db.delete") (then (ret 43)))
       (if (call span_eq_lit src off ln "clock.now") (then (ret 53)))
+      (if (call span_eq_lit src off ln "clock.now_ns") (then (ret 86)))
       (if (call span_eq_lit src off ln "clock.sleep_ms") (then (ret 54)))
       (if (call span_eq_lit src off ln "rng.next_i64") (then (ret 55)))
       (if (call span_eq_lit src off ln "fs.open_direct") (then (ret 60)))
