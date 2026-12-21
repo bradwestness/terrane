@@ -1,6 +1,6 @@
-# htmx
+# ext/htmx
 
-Standalone HTMX extension Plate composing pure HTML5 `std/html/builder::HtmlBuilder` and pure HTTP
+First-party HTMX extension Plate composing pure HTML5 `std/html/builder::HtmlBuilder` and pure HTTP
 `std/http/server` without baking framework helpers into `std`. Demonstrates cross-plate `ns::Type`
 export signatures, diamond-dependency struct identity, and inherited `## Invariants`.
 

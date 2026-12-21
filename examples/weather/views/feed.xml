@@ -1,0 +1,10 @@
+<!-- @params city: bytes, region: bytes, tz: bytes, link: bytes, items_xml: raw -->
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Terrane Weather - {{ city }}</title>
+    <link>{{ link }}</link>
+    <description>7-day forecast for {{ city }} ({{ region }}, {{ tz }})</description>
+    @raw(items_xml)
+  </channel>
+</rss>

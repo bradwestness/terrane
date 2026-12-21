@@ -1,5 +1,5 @@
-; XSS-safe MASH-stack Weather & 7-Day Forecast UI, HTTP router, security headers,
-; and negotiated zstd/gzip/deflate response compression (`weather/web`).
+; XSS-safe Terrane Web (compile-time verified hypermedia) Weather & 7-Day Forecast UI, HTTP router,
+; security headers, and negotiated zstd/gzip/deflate response compression (`weather/web`).
 ; All HTML markup lives in compile-time verified `views/*.html` templates and static
 ; CSS/SVG assets live in `assets/` (`## Assets`).
 (module weather/web
@@ -9,6 +9,7 @@
   (use std/json/parser as jp)
   (use std/http/server as srv)
   (use ext/http/middleware as mw)
+  (use ext/htmx/http as hx)
   (use weather/api as api)
   (use weather/assets as assets)
   (use weather/views/page as v_page)
@@ -20,6 +21,8 @@
   (use weather/views/forecast_error as v_fc_err)
   (use weather/views/search_hit as v_hit)
   (use weather/views/search_results as v_search)
+  (use weather/views/feed as v_feed)
+  (use weather/views/feed_item as v_feed_item)
 
   (fn eq_lit
     (params (ref a bytes) (ref b bytes))
@@ -288,6 +291,53 @@
       (let dev_js (select dev_mode (call mw::dev_reload_script) ""))
       (ret (call v_page::render href_f href_c is_c tunit favs_html fc_html dev_mode dev_js))))
 
+  (fn render_rss_feed
+    (params (ref fc api::ForecastResult) (ref lat bytes) (ref lon bytes)
+            (ref name bytes) (ref region bytes) (ref tunit bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let is_c (call eq_lit tunit "c"))
+      (let t_unit (select is_c " C" " F"))
+      (let json (get fc json))
+      (let jn (len json))
+      (let tz (call jp::get_string_at json 0 jn "timezone" "UTC"))
+      (let link (call build_forecast_href lat lon name region tunit false))
+      (let items (call sb::str_buf_new 1024))
+      (let sp_day (alloc 2))
+      (if (call api::json_span_obj json 0 jn "daily" sp_day)
+        (then
+          (let ds (load sp_day 0)) (let de (load sp_day 1))
+          (let sp_t (alloc 2)) (let sp_c (alloc 2)) (let sp_hi (alloc 2)) (let sp_lo (alloc 2)) (let sp_pr (alloc 2))
+          (let ok_t (call api::json_span_obj json ds de "time" sp_t))
+          (let ok_c (call api::json_span_obj json ds de "weather_code" sp_c))
+          (let ok_hi (call api::json_span_obj json ds de "temperature_2m_max" sp_hi))
+          (let ok_lo (call api::json_span_obj json ds de "temperature_2m_min" sp_lo))
+          (let ok_pr (call api::json_span_obj json ds de "precipitation_probability_max" sp_pr))
+          (if (and ok_t ok_c ok_hi ok_lo)
+            (then
+              (let ts (load sp_t 0)) (let te (load sp_t 1))
+              (let cs (load sp_c 0)) (let ce (load sp_c 1))
+              (let his (load sp_hi 0)) (let hie (load sp_hi 1))
+              (let los (load sp_lo 0)) (let loe (load sp_lo 1))
+              (let prs (select ok_pr (load sp_pr 0) 0)) (let pre (select ok_pr (load sp_pr 1) 0))
+              (let_mut i 0)
+              (while (inv (and (ge i 0) (le i 7)
+                               (ge (get items count) 0) (le (get items count) (len (get items data)))))
+                (decreases (sub 7 i))
+                (lt i 7)
+                (let day_s (call jp::array_string_at json ts te i ""))
+                (if (gt (len day_s) 0)
+                  (then
+                    (let dcode (call jp::array_i64_at json cs ce i 0))
+                    (let dhi (call jp::array_raw_at json his hie i "--"))
+                    (let dlo (call jp::array_raw_at json los loe i "--"))
+                    (let dpr (select ok_pr (call jp::array_raw_at json prs pre i "0") "0"))
+                    (do (call sb::str_buf_push_bytes items
+                      (call v_feed_item::render day_s (call wmo_label dcode) dhi dlo t_unit dpr)))))
+                (set i (add i 1)))))))
+      (ret (call v_feed::render name region tz link (call sb::str_buf_finish items)))))
+
   (fn cache_header_val
     (params (ref fc api::ForecastResult))
     (eff)
@@ -328,6 +378,18 @@
           (if (not (get fc ok))
             (then (ret (call srv::error_json 502 (get fc err_msg)))))
           (ret (call srv::with_header (call srv::ok_json (get fc json)) "X-Cache" (call cache_header_val fc)))))
+      (if (and is_get (call eq_lit path "/feed.xml"))
+        (then
+          (let lat (call qp_or target "lat" "44.98"))
+          (let lon (call qp_or target "lon" "-93.26"))
+          (let name (call qp_or target "name" "Minneapolis"))
+          (let reg (call qp_or target "region" "Minnesota, US"))
+          (let u (call qp_or target "unit" "f"))
+          (let fc (call api::get_forecast_cached api_base db_path cache_ttl_s lat lon u false))
+          (if (not (get fc ok))
+            (then (ret (call srv::error_json 502 (get fc err_msg)))))
+          (let rss (call render_rss_feed fc lat lon name reg u))
+          (ret (call srv::with_header (call srv::response 200 "application/rss+xml; charset=utf-8" rss) "X-Cache" (call cache_header_val fc)))))
       (if (and is_post (call eq_lit path "/favorites"))
         (then
           (let lat (call srv::form_param body "lat"))
@@ -376,7 +438,7 @@
           (let static_env (call assets::serve target headers))
           (if (ge (len static_env) 8)
             (then (ret (call mw::apply_server_middleware cfg headers static_env))))))
-      (let is_hx (call mw::req_is_htmx headers))
+      (let is_hx (call hx::is_hx_request headers))
       (let raw_env (call route_request geo_base api_base db_path cache_ttl_s boot_id method target is_hx body))
       (ret (call mw::apply_server_middleware cfg headers raw_env))))
 )

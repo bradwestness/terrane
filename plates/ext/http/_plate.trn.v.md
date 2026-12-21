@@ -6,7 +6,7 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `ext/http/middleware` (`Only: alloc`) — opt-in server & client middleware transforms:
   negotiated `zstd > gzip > deflate` compression (`with_body` + `Vary: Accept-Encoding`),
   bomb-capped `gzip`/`deflate`/`zstd` decompression, security headers, CORS + preflight,
-  constant-time Bearer auth, HTMX & `terrane dev` live-reload helpers, and access log formatting
+  constant-time Bearer auth, `terrane dev` live-reload helpers, and access log formatting
 - `ext/http/client` (`Only: alloc, clock, rng, fs, http, net`) — opinionated JSON/REST client
   with base URLs, default headers, Bearer auth, opt-in request compression, transparent response
   decompression, `Retry-After`-aware full-jitter retries, and Circuit Breaker integration

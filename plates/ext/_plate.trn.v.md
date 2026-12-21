@@ -12,6 +12,7 @@ Wasm ceiling.
 ## Includes
 - `ext/brotli`
 - `ext/resilience`
+- `ext/htmx`
 - `ext/http`
 - `ext/cli`
 - `ext/storage`

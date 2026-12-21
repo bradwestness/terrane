@@ -1,6 +1,6 @@
 # weather/web
 
-XSS-safe MASH-stack (compile-time verified `views/*.html` templates + `## Assets` + HTMX + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
+XSS-safe Terrane Web (compile-time verified `views/*.{html,xml}` templates + `## Assets` + `ext/htmx` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
@@ -13,6 +13,7 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `std/json` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
+- `ext/htmx` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 192 KB
@@ -38,8 +39,9 @@ Maps an Open-Meteo WMO weather interpretation code (`0..=99`) to a concise human
 ### `handle_http_request(geo_base: bytes, api_base: bytes, db_path: bytes, cache_ttl_s: int, boot_id: bytes, method: bytes, target: bytes, headers: bytes, body: bytes) -> bytes`
 
 Routes HTTP/1.1 requests (`/`, `/static/*` fingerprinted compile-time assets with `ETag`,
-`304 Not Modified`, and `Cache-Control: immutable`, `/search`, `/forecast`, `/favorites`,
-`/favorites/remove`, `/api/forecast`, `/health`, and `/__dev/boot` when `boot_id` is non-empty
-for `terrane dev` browser live-reload), renders HTMX partials when `HX-Request: true` is
-present, attaches security headers, and negotiates `zstd > gzip > deflate` response compression
+`304 Not Modified`, and `Cache-Control: immutable`, `/feed.xml` RSS 2.0 feed compiled from
+strict XML templates `views/feed.xml` + `views/feed_item.xml`, `/search`, `/forecast`,
+`/favorites`, `/favorites/remove`, `/api/forecast`, `/health`, and `/__dev/boot` when `boot_id`
+is non-empty for `terrane dev` browser live-reload), renders HTMX partials when `HX-Request: true`
+is present, attaches security headers, and negotiates `zstd > gzip > deflate` response compression
 via `std/http/server::with_body` + `Vary: Accept-Encoding`.

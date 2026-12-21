@@ -1,5 +1,5 @@
-; Standalone extension Plate (`htmx/http`) built purely on `std/http/server` and `std/html/builder`.
-(module htmx/http
+; First-party extension Plate (`ext/htmx/http`) built purely on `std/http/server` and `std/html/builder`.
+(module ext/htmx/http
   (fn is_hx_request
     (params (ref headers bytes))
     (eff alloc)

@@ -1,4 +1,4 @@
-# htmx/attrs
+# ext/htmx/attrs
 
 Declarative HTMX attribute helpers extending `std/html/builder::HtmlBuilder`. Inherits
 `HtmlBuilder`'s representation invariant automatically across Plates and preserves Z3-verified
