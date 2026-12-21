@@ -15,6 +15,7 @@ templates for `/fortunes`, and embedded native-AOT **SQLite 3.55.0** (`ext/sqlit
 - `ext/pave` (allow: `alloc`)
 - `ext/http` (allow: `alloc, clock, fs, io, net`)
 - `ext/sqlite` (allow: `alloc, fs, io`)
+- `ext/bench` (allow: `alloc, async, clock, fs, io, net`)
 
 ## Entrypoint
 - `main`

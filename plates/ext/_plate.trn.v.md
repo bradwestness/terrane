@@ -17,6 +17,7 @@ Wasm ceiling.
 - `ext/cli`
 - `ext/storage`
 - `ext/sqlite`
+- `ext/bench`
 
 ## Limits
 - Wasm size: <= 320 KB

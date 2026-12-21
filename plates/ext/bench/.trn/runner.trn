@@ -1,0 +1,54 @@
+; In-process microbenchmark timer & JSON reporter (`ext/bench/runner`).
+(module ext/bench/runner
+  (use std/time/clock as clk)
+  (use ext/bench/stats as st)
+
+  (struct BenchTimer
+    (field name bytes)
+    (field start_ms i64))
+
+  (struct BenchReport
+    (field name bytes)
+    (field iters i64)
+    (field elapsed_ms i64)
+    (field ops_per_sec i64)
+    (field ns_per_op i64))
+
+  (fn timer_start
+    (params (ref name bytes))
+    (eff alloc clock)
+    (ret BenchTimer)
+    (body
+      (let now (call clk::now_ms))
+      (ret (new BenchTimer name now))))
+
+  (fn timer_finish
+    (params (ref t BenchTimer) (val iters i64))
+    (eff alloc clock)
+    (ret BenchReport)
+    (body
+      (let now (call clk::now_ms))
+      (let start (get t start_ms))
+      (let_mut raw_el 1)
+      (if (and (ge start 0) (gt now start)) (then (set raw_el (sub now start))))
+      (let it (select (gt iters 0) iters 0))
+      (let ops (call st::ops_per_sec it raw_el))
+      (let nsp (call st::ns_per_op raw_el it))
+      (ret (new BenchReport (get t name) it raw_el ops nsp))))
+
+  (fn report_to_json
+    (params (ref r BenchReport))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (ret (call st::format_micro_summary_json (get r name) (get r iters) (get r elapsed_ms)))))
+
+  (fn print_report_json
+    (params (ref r BenchReport))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (do (host io.write_bytes (call report_to_json r)))
+      (ret unit)))
+)

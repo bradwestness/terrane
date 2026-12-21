@@ -16,6 +16,7 @@ entrypoint (`--host`, `--port`, `--threads`, `--max-conns`, `--bench`).
 - `ext/http` (allow: `alloc, clock, fs, io, net`)
 - `ext/pave` (allow: `alloc`)
 - `ext/sqlite` (allow: `alloc, fs, io`)
+- `ext/bench` (allow: `alloc, async, clock, fs, io, net`)
 
 ## Limits
 - Wasm size: <= 512 KB

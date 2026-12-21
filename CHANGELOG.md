@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Reusable Benchmarking Extension Plate (`plates/ext/bench/`, refactored `examples/tfb_bench/`):**
+  - Extracted reusable benchmarking primitives into **`plates/ext/bench/`** (included in `plates/ext/`): `ext/bench/stats` (`Only: alloc`, 129/129 Z3 proofs, `Histogram` with cross-plate `len(counts) == 64` invariant, `p50`/`p95`/`p99` quantiles, overflow-safe `ops_per_sec` & `ns_per_op`, and JSON/Markdown summary formatters), `ext/bench/runner` (`Only: alloc, clock, io`, in-process `BenchTimer` & JSON reporter), and `ext/bench/http` (`Only: alloc, async, clock, fs, io, net`, 229/229 Z3 proofs, multi-threaded non-blocking HTTP/1.1 keep-alive & pipelining load generator returning structured `Summary`), plus native unit tests (`plates/ext/bench/tests/bench_suite`).
+  - Refactored `examples/tfb_bench/` onto `ext/bench/http::run_http_bench_json`, removing the duplicated example-local `loadgen` module.
 - **Cross-Platform Piped Subprocess Management (`eff proc`, `plates/std/proc/`, `plates/native/*`, `plates/tools/*`):**
   - Wired dedicated `eff proc` (capability bit `11` / `2048`, matching VerifiedMark Core `0.4`) across `compiler/{ir_checker,spec_parser,plate_linker,wasm_emit,orchestrator}` and `cli/{plate,workspace,verify,init}` with full 12-bit capability attenuation, policy ceiling enforcement, and WIT import emission.
   - Added 9 tree-shaken `proc.*` host ops (`proc.spawn`, `proc.exec`, `proc.exec_replace`, `proc.wait`, `proc.kill`, `proc.spawn_piped`, `proc.pipe_write`, `proc.pipe_read`, `proc.pipe_close`) across all 4 native backends (`linux-x86_64`, `linux-arm64`, `macos-arm64` via `pipe`/`fork`/`dup2`/`execve`, and `windows-x86_64` via `CreatePipe` + `SetHandleInformation` + `CreateProcessA` + `WriteFile`/`ReadFile`/`CloseHandle`).

@@ -1,7 +1,7 @@
 # `examples/tfb_bench` — Multi-Core HTTP/1.1 & TechEmpower Framework Benchmarks
 
-Full **TechEmpower Framework Benchmarks (TFB)** server and built-in native multi-threaded
-HTTP/1.1 keep-alive/pipelining load generator, 100% self-hosted in Terrane with zero libc or
+Full **TechEmpower Framework Benchmarks (TFB)** server using `ext/bench/http` for multi-threaded
+HTTP/1.1 keep-alive/pipelining load generation, 100% self-hosted in Terrane with zero libc or
 runtime dependencies.
 
 ## Architecture
