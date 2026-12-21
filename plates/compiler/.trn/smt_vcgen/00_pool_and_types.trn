@@ -3,8 +3,21 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 17490)
+  (const ST_WORDS i64 20900)
   (const ST_OVERFLOW i64 17489)
+  (const MAX_STRUCTS i64 64)
+  (const MAX_FIELDS i64 512)
+  (const MAX_ENUMS i64 64)
+  (const MAX_VARIANTS i64 256)
+  (const MAX_VFIELDS i64 512)
+  (const ST_STRUCTS_BASE i64 17504)
+  (const ST_FIELDS_BASE i64 17760)
+  (const ST_ENUMS_BASE i64 18784)
+  (const ST_ENUMS_PAY_BASE i64 18788)
+  (const ST_VARIANTS_BASE i64 19104)
+  (const ST_VARIANTS_TAG_BASE i64 19106)
+  (const ST_VARIANTS_META_BASE i64 19107)
+  (const ST_VFIELDS_BASE i64 20384)
   (const ST_OLD_ENV_N i64 11144)
   (const ST_OLD_ENV_BASE i64 11145)
   (const MAX_OLD_ENV i64 64)
