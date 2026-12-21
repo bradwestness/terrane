@@ -4,19 +4,11 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **First-Party Extensions Library (`plates/ext/`) — Ergonomic 90% Layer & Pluggable Middleware:**
-   - First-party verified Plates built strictly on `std/` with zero compiler magic (building on `plates/ext/brotli`):
-     - `ext/resilience`: Full-jitter exponential backoff (`std/rand` + `std/time/clock`), `Retry-After` parsing, and Z3-verified circuit-breaker / rate-limiter state machines.
-     - `ext/http/{middleware,client,server}`: Pluggable, capability-confined middleware/interceptor pipelines for both client and server (opt-in auth/bearer, request/response compression with size thresholds & bomb caps, retry/resilience, CORS, security headers, and structured logging), plus opinionated client config (base URL, default headers, JSON helpers) and per-connection `(arena_scope ...)` server wiring. Slim `std/http/fetch` down to policy-free transport (`connect_http`, `conn_request`, `tls_request`, `request_once`) once retry/redirect policies move into `ext/http/middleware`.
-     - `ext/cli` & `ext/storage`: Opinionated subcommand/flag/TTY-error runner and high-level WAL/KV storage wrapper over `std/fs/log_arena` (consolidating `std/db/file_store` into `ext/storage` to avoid split storage layers).
+1. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
+2. **Grammar-Constrained Decoding & RL Oracle Harness (`terrane oracle`):** Export canonical EBNF/GBNF grammar masks for `.trn` / `.trn.v.md` and a fast JSONL batch verification oracle backed by the batched Z3 worker pool for training agent models directly against the Terrane compiler.
 
 ## Next
 
-- **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
-- **Grammar-Constrained Decoding & RL Oracle Harness (`terrane oracle`):** Export canonical EBNF/GBNF grammar masks for `.trn` / `.trn.v.md` and a fast JSONL batch verification oracle backed by the batched Z3 worker pool for training agent models directly against the Terrane compiler.
 - **External Plate & Wasm Component Dependency Lockfile (`terrane fetch`):** Pull BLAKE3-pinned external Plates and polyglot `.wasm` Components (from GitHub Releases or OCI registries) via `_plate.trn.v.md` + lockfile with monotonic capability attenuation.
-
-## Later
-
 - **Concurrent / Non-Blocking Native I/O & Graceful Shutdown:** Add `poll()` / non-blocking sockets (or OS threads) and `SIGINT`/`SIGTERM` handling for multi-connection native servers.
 - **Wasm SIMD128 & Parallel Multi-Core Plate Builds:** Add SIMD128 lowering for vector-heavy `.wasm` modules and parallelize multi-Plate dependency builds (`terrane build --all`) directly inside `terrane-build`.

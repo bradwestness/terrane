@@ -1,0 +1,52 @@
+; Native Terrane unit tests for `ext/storage/wal_kv`.
+(module ext/storage/tests/storage_suite
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/fs/log_arena as la)
+  (use ext/storage/wal_kv as wkv)
+
+  (fn test_wal_kv_put_overwrite_delete_and_torn_tail_recovery
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Block 1: PUT city=Minneapolis, PUT unit=f
+      (let a1 (call la::arena_new 1))
+      (if (not (call la::arena_append a1 wkv::OP_PUT 0 (call wkv::wal_encode_put "city" "Minneapolis"))) (then (ret false)))
+      (if (not (call la::arena_append a1 wkv::OP_PUT 1 (call wkv::wal_encode_put "unit" "f"))) (then (ret false)))
+      (let _s1 (call la::arena_seal_aligned a1))
+      (let b1 (call la::arena_flush_bytes a1))
+
+      ; Block 2: Overwrite city=Seattle, DELETE unit
+      (let a2 (call la::arena_new 1))
+      (if (not (call la::arena_append a2 wkv::OP_PUT 2 (call wkv::wal_encode_put "city" "Seattle"))) (then (ret false)))
+      (if (not (call la::arena_append a2 wkv::OP_DELETE 3 (call wkv::wal_encode_delete "unit"))) (then (ret false)))
+      (let _s2 (call la::arena_seal_aligned a2))
+      (let b2 (call la::arena_flush_bytes a2))
+
+      ; Block 3: Corrupt torn tail (bad CRC / garbage bytes trying to overwrite city=CORRUPT)
+      (let a3 (call la::arena_new 1))
+      (if (not (call la::arena_append a3 wkv::OP_PUT 4 (call wkv::wal_encode_put "city" "CORRUPT"))) (then (ret false)))
+      (let _s3 (call la::arena_seal_aligned a3))
+      (let b3 (call la::arena_flush_bytes a3))
+      (if (lt (len b3) 32) (then (ret false)))
+      (store_u8 b3 25 (bxor (load_u8 b3 25) 255))
+
+      (let img (call sb::str_buf_new 12288))
+      (do (call sb::str_buf_push_bytes img b1))
+      (do (call sb::str_buf_push_bytes img b2))
+      (do (call sb::str_buf_push_bytes img b3))
+      (let full (call sb::str_buf_finish img))
+
+      ; Replay recovers committed_watermark = 8192 (blocks 1+2), ignoring corrupt block 3!
+      (let r_city (call wkv::wal_replay_get full "city"))
+      (if (or (not (get r_city found))
+              (not (call cur::bytes_eq (get r_city value) "Seattle"))
+              (ne (get r_city committed_watermark) 8192)
+              (ne (get r_city valid_frames) 4))
+        (then (ret false)))
+
+      (let r_unit (call wkv::wal_replay_get full "unit"))
+      (if (get r_unit found) (then (ret false)))
+      (ret true)))
+)

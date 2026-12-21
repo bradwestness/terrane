@@ -3,17 +3,17 @@
 Real-world Terrane Weather & 7-Day Forecast Dashboard backed by the live Open-Meteo HTTPS API
 (`geocoding-api.open-meteo.com` + `api.open-meteo.com`).
 
-Demonstrates end-to-end Terrane web application architecture:
-- MASH-stack UI (`std/http/serve` + `std/html/builder` + HTMX + Pico CSS + inline Lucide SVGs)
-- Outbound HTTPS JSON client (`std/http/fetch`) with `Accept-Encoding: gzip, deflate`, automatic
-  response decompression (`std/compress/{gzip,deflate,zstd}`) with Z3-proved bomb ceilings, and
-  transient retry/backoff
-- Inbound HTTP/1.1 server response compression (`std/http/encoding`: `zstd > gzip > deflate`
-  with `Vary: Accept-Encoding`), security headers, and per-connection `(arena_scope ...)` keep-alive
-- Persistent local favorite cities & TTL response cache (`std/db/file_store`)
+Demonstrates end-to-end Terrane web application architecture using `plates/ext/`:
+- MASH-stack UI (`ext/http/{middleware,server}` + `std/html/builder` + HTMX + Pico CSS + inline Lucide SVGs)
+- Outbound HTTPS JSON client (`ext/http/client`) with automatic `gzip`/`deflate`/`zstd`
+  decompression under Z3-proved bomb ceilings and `Retry-After`-aware full-jitter backoff
+- Inbound HTTP/1.1 middleware (`ext/http/middleware`: `zstd > gzip > deflate` response
+  compression, `Vary: Accept-Encoding`, security headers, HTMX detection, and `--dev` live-reload)
+- Persistent local TTL cache with stale-on-error fallback (`ext/storage/cache`) and favorites (`std/db/file_store`)
+- Ergonomic CLI flag/command handling (`ext/cli/app`)
 
 ## Permissions
-- Only: `alloc, clock, fs, http, io, net`
+- Only: `alloc, clock, rng, fs, http, io, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -25,11 +25,13 @@ Demonstrates end-to-end Terrane web application architecture:
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/db` (allow: `alloc, fs`)
-- `std/compress` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
+- `ext/http` (allow: `alloc, io, clock, rng, fs, http, net`)
+- `ext/storage` (allow: `alloc, clock, fs`)
+- `ext/cli` (allow: `alloc, io`)
 
 ## Limits
-- Wasm size: <= 128 KB
+- Wasm size: <= 192 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10

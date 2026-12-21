@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Unified Compiler Nominal-Type Capacities (`plates/compiler/{ir_checker,wasm_emit,smt_vcgen}`):**
+  - Raised `ir_checker`, `wasm_emit`, and `smt_vcgen` table ceilings to `64` structs, `512` struct fields, `64` enums, `256` enum variants, and `512` variant payload fields (matching `ir_opt` and `plates/native/common`), unblocking real-world multi-plate apps composing `std/net/tls` + `std/compress` + `plates/ext/*`.
 - **Consolidated `parse_ipv4` & Mechanical `std`/`ext` Layering + Export-Overlap CI Guardrails (`plates/std/core`, `plates/std/{http,net}`, `scripts/check-file-sizes.sh`, `AGENTS.md`):**
   - Promoted `parse_ipv4_slice` and `parse_ipv4` into `std/core/parse` (`Only: pure`) and deduplicated `std/http/wire`, `std/http/serve`, `std/net/dns`, and `tools/plate_link/serve_synth` onto the single Z3-verified implementation.
   - Extended `scripts/check-file-sizes.sh` to mechanically enforce unidirectional `std`/toolchain vs `ext` layering and fail CI on duplicate exported function signatures across `plates/std/` and `plates/ext/`, and documented Engineering Invariant #8 in `AGENTS.md`.
@@ -23,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Eliminated split `stderr`/`stdout` output wherever `(host io.write_i64 ...)` was previously called inside error lines (`lint`, `build`/`emit` static-check diagnostics, `test FAILED`, and `bootstrap` seed drift), and included `code=<N> line=<L>` in single-file `terrane lint <file>` failures.
 
 ### Added
+- **First-Party Extensions Library — CLI App Runner & Durable Cache/WAL Storage (`plates/ext/cli/`, `plates/ext/storage/`) + `examples/weather/` Refactor:**
+  - Added Z3-verified `plates/ext/cli/app` (`30/30` proofs, `7.6 KB` Wasm) providing standard `--help`/`--version`/unknown-flag dispatch (`handle_common_flags`), multi-word positional joining (`join_positionals`), validated TCP port parsing (`require_port`), and styled unknown-command errors (`die_unknown_cmd`).
+  - Added Z3-verified `plates/ext/storage/cache` (`18/18` proofs, `8.9 KB` Wasm) providing a durable TTL key-value cache with age tracking and stale-on-error fallback over `std/db/file_store` + `std/time/clock`.
+  - Added Z3-verified `plates/ext/storage/wal_kv` (`51/51` proofs, `13.8 KB` Wasm) providing a crash-safe, Castagnoli CRC-32C checksummed, 4 KB block-aligned append-only WAL key-value engine over `std/fs/log_arena` with `scan_log_recovery` torn-tail recovery, covered by native unit suite `plates/ext/storage/tests/storage_suite` (`18/18` proofs).
+  - Refactored `examples/weather/` onto the complete `plates/ext/` stack (`ext/http/{middleware,client,server}`, `ext/storage/cache`, `ext/cli/app`), eliminating another ~180 lines of application boilerplate.
 - **First-Party Extensions Library — Pluggable HTTP Middleware, Client, & Server (`plates/ext/http/`):**
   - Added Z3-verified `plates/ext/http/middleware` (`Only: alloc`, `48/48` proofs, `74.8 KB` Wasm) providing composable opt-in server & client middleware: negotiated `zstd > gzip > deflate` compression (`with_body` + `Vary: Accept-Encoding`), bomb-capped `gzip`/`deflate`/`zstd` decompression, security headers, CORS + preflight (`204`), constant-time Bearer token authentication, HTMX detection, `terrane dev` `/__dev/boot` live-reload helpers, and access-log formatting.
   - Added Z3-verified `plates/ext/http/client` (`50/50` proofs) providing an ergonomic JSON/REST client with base-URL resolution, default `User-Agent`, Bearer auth, opt-in outbound request-body compression, transparent response decompression, `Retry-After`-aware full-jitter retries (`ext/resilience/backoff`), and `CircuitBreaker` fail-fast protection (`client_send_with_breaker`).
