@@ -1,0 +1,100 @@
+; Full-jitter exponential backoff, Retry-After delta-seconds parsing, and retryable HTTP status checks.
+(module ext/resilience/backoff
+  (use std/core/cursor as cur)
+  (use std/rand/prng as prng)
+  (use std/time/clock as clk)
+
+  (const MAX_BACKOFF_MS i64 300000)
+  (const MAX_ATTEMPTS i64 16)
+
+  (fn should_retry_http
+    (params (val status i64) (val retry_500 bool))
+    (eff)
+    (ret bool)
+    (body
+      (if (and retry_500 (eq status 500)) (then (ret true)))
+      (ret (or (eq status 0) (eq status 408) (eq status 429)
+               (eq status 502) (eq status 503) (eq status 504)))))
+
+  (fn exp_backoff_cap
+    (params (val attempt i64) (val base_ms i64) (val max_ms i64))
+    (eff)
+    (req (and (ge attempt 0) (le attempt 32)
+              (ge base_ms 1) (le base_ms MAX_BACKOFF_MS)
+              (ge max_ms base_ms) (le max_ms MAX_BACKOFF_MS)))
+    (ens (and (ge result base_ms) (le result max_ms)))
+    (ret i64)
+    (body
+      (let_mut cur_v base_ms)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i attempt) (ge cur_v base_ms) (le cur_v max_ms)))
+        (decreases (sub attempt i))
+        (and (lt i attempt) (lt cur_v max_ms))
+        (if (ge cur_v (div max_ms 2))
+          (then (set cur_v max_ms))
+          (else (set cur_v (mul cur_v 2))))
+        (set i (add i 1)))
+      (ret cur_v)))
+
+  (fn parse_retry_after_ms
+    (params (ref header_val bytes) (val max_ms i64))
+    (eff)
+    (req (and (ge max_ms 0) (le max_ms MAX_BACKOFF_MS)))
+    (ens (and (ge result -1) (le result max_ms)))
+    (ret i64)
+    (body
+      (let n (len header_val))
+      (let s (call cur::trim_start header_val 0 n))
+      (let e (call cur::trim_end header_val s n))
+      (if (ge s e) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (ge acc 0) (le acc 1000000)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 header_val i))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret -1)))
+        (let d (sub ch 48))
+        (if (lt acc 100000)
+          (then (set acc (add (mul acc 10) d)))
+          (else (set acc 1000000)))
+        (set i (add i 1)))
+      (let ms (mul acc 1000))
+      (ret (select (gt ms max_ms) max_ms ms))))
+
+  (fn full_jitter_delay_ms
+    (params (val attempt i64) (val base_ms i64) (val max_ms i64))
+    (eff rng)
+    (req (and (ge attempt 0) (le attempt 32)
+              (ge base_ms 1) (le base_ms MAX_BACKOFF_MS)
+              (ge max_ms base_ms) (le max_ms MAX_BACKOFF_MS)))
+    (ens (and (ge result 0) (le result max_ms)))
+    (ret i64)
+    (body
+      (let cap (call exp_backoff_cap attempt base_ms max_ms))
+      (ret (call prng::next_bounded (add cap 1)))))
+
+  (fn compute_retry_delay_ms
+    (params (val attempt i64) (val base_ms i64) (val max_ms i64) (ref retry_after_hdr bytes))
+    (eff rng)
+    (req (and (ge attempt 0) (le attempt 32)
+              (ge base_ms 1) (le base_ms MAX_BACKOFF_MS)
+              (ge max_ms base_ms) (le max_ms MAX_BACKOFF_MS)))
+    (ens (and (ge result 0) (le result max_ms)))
+    (ret i64)
+    (body
+      (let ra (call parse_retry_after_ms retry_after_hdr max_ms))
+      (if (ge ra 0) (then (ret ra)))
+      (ret (call full_jitter_delay_ms attempt base_ms max_ms))))
+
+  (fn sleep_backoff_ms
+    (params (val delay_ms i64))
+    (eff clock)
+    (ret unit)
+    (body
+      (let clamped (select (le delay_ms 0) 0 (select (gt delay_ms MAX_BACKOFF_MS) MAX_BACKOFF_MS delay_ms)))
+      (if (gt clamped 0) (then (do (call clk::sleep_ms clamped))))
+      (ret unit)))
+)

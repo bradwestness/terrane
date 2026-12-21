@@ -1,0 +1,72 @@
+; Native Terrane unit tests for `ext/resilience/{backoff,breaker}`.
+(module ext/resilience/tests/resilience_suite
+  (use ext/resilience/backoff as bo)
+  (use ext/resilience/breaker as br)
+
+  (fn test_circuit_breaker_lifecycle
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Verify pure backoff helpers too
+      (if (ne (call bo::exp_backoff_cap 3 100 5000) 800) (then (ret false)))
+      (if (ne (call bo::parse_retry_after_ms "3" 10000) 3000) (then (ret false)))
+      (if (not (call bo::should_retry_http 503 false)) (then (ret false)))
+      (if (call bo::should_retry_http 500 false) (then (ret false)))
+      (if (not (call bo::should_retry_http 500 true)) (then (ret false)))
+      (if (call bo::should_retry_http 404 true) (then (ret false)))
+
+      ; 1. Starts CLOSED and allows calls
+      (let cb (call br::breaker_new 2 5000))
+      (if (ne (call br::breaker_state cb) br::STATE_CLOSED) (then (ret false)))
+      (if (not (call br::breaker_allow cb 1000)) (then (ret false)))
+
+      ; 2. First failure keeps it CLOSED; second failure trips OPEN until t=6000
+      (do (call br::breaker_on_failure cb 1000))
+      (if (ne (call br::breaker_state cb) br::STATE_CLOSED) (then (ret false)))
+      (do (call br::breaker_on_failure cb 1000))
+      (if (ne (call br::breaker_state cb) br::STATE_OPEN) (then (ret false)))
+
+      ; 3. Rejects during cooldown (t=5999), allows single HALF_OPEN probe at t=6000
+      (if (call br::breaker_allow cb 5999) (then (ret false)))
+      (if (not (call br::breaker_allow cb 6000)) (then (ret false)))
+      (if (ne (call br::breaker_state cb) br::STATE_HALF_OPEN) (then (ret false)))
+      ; Second concurrent probe MUST be rejected
+      (if (call br::breaker_allow cb 6001) (then (ret false)))
+
+      ; 4. Probe failure immediately re-opens until t=11000
+      (do (call br::breaker_on_failure cb 6000))
+      (if (ne (call br::breaker_state cb) br::STATE_OPEN) (then (ret false)))
+      (if (call br::breaker_allow cb 10999) (then (ret false)))
+
+      ; 5. Probe success closes the circuit and resets failures
+      (if (not (call br::breaker_allow cb 11000)) (then (ret false)))
+      (do (call br::breaker_on_success cb))
+      (if (ne (call br::breaker_state cb) br::STATE_CLOSED) (then (ret false)))
+      (if (not (call br::breaker_allow cb 11001)) (then (ret false)))
+      (ret true)))
+
+  (fn test_token_bucket_refill_and_cap
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Capacity 3, rate 2 tokens/sec (2 millitokens/ms) starting at t=1000
+      (let tb (call br::bucket_new 3 2 1000))
+      (if (ne (call br::bucket_available tb) 3) (then (ret false)))
+      ; Consume burst of 3
+      (if (not (call br::bucket_allow tb 2 1000)) (then (ret false)))
+      (if (not (call br::bucket_allow tb 1 1000)) (then (ret false)))
+      ; Now empty -> reject
+      (if (call br::bucket_allow tb 1 1000) (then (ret false)))
+      ; After 499ms -> 998 millitokens (< 1000) -> still rejected
+      (if (call br::bucket_allow tb 1 1499) (then (ret false)))
+      ; After 500ms -> 1000 millitokens -> allowed!
+      (if (not (call br::bucket_allow tb 1 1500)) (then (ret false)))
+      ; After 60 seconds -> capped at capacity (3), not 120
+      (if (not (call br::bucket_allow tb 3 61500)) (then (ret false)))
+      (if (call br::bucket_allow tb 1 61500) (then (ret false)))
+      ; Non-monotonic timestamp does not crash or grant free tokens
+      (if (call br::bucket_allow tb 1 500) (then (ret false)))
+      (ret true)))
+)

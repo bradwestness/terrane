@@ -1,0 +1,203 @@
+; Z3-verified 3-state Circuit Breaker and millitoken-precision Token-Bucket Rate Limiter.
+(module ext/resilience/breaker
+  (const STATE_CLOSED i64 0)
+  (const STATE_OPEN i64 1)
+  (const STATE_HALF_OPEN i64 2)
+  (const MAX_NOW_MS i64 4000000000000)
+
+  (struct CircuitBreaker
+    (field state i64)
+    (field failures i64)
+    (field threshold i64)
+    (field open_until_ms i64)
+    (field cooldown_ms i64)
+    (field probe_in_flight bool))
+
+  (struct TokenBucket
+    (field tokens_milli i64)
+    (field cap_milli i64)
+    (field rate_per_sec i64)
+    (field last_ms i64))
+
+  (fn clamp_now
+    (params (val now_ms i64))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_NOW_MS)))
+    (ret i64)
+    (body
+      (ret (select (lt now_ms 0) 0 (select (gt now_ms MAX_NOW_MS) MAX_NOW_MS now_ms)))))
+
+  (fn breaker_new
+    (params (val threshold i64) (val cooldown_ms i64))
+    (eff alloc)
+    (ens (and (eq (get result state) 0)
+              (eq (get result failures) 0)
+              (not (get result probe_in_flight))
+              (ge (get result threshold) 1) (le (get result threshold) 1000)
+              (ge (get result cooldown_ms) 1) (le (get result cooldown_ms) 3600000)
+              (ge (get result open_until_ms) 0)))
+    (ret CircuitBreaker)
+    (body
+      (let th (select (lt threshold 1) 1 (select (gt threshold 1000) 1000 threshold)))
+      (let cd (select (lt cooldown_ms 1) 1 (select (gt cooldown_ms 3600000) 3600000 cooldown_ms)))
+      (ret (new CircuitBreaker STATE_CLOSED 0 th 0 cd false))))
+
+  (fn breaker_state
+    (params (ref cb CircuitBreaker))
+    (eff)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body (ret (get cb state))))
+
+  (fn breaker_allow
+    (params (mut cb CircuitBreaker) (val now_ms i64))
+    (eff)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ens (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ret bool)
+    (body
+      (let st (get cb state))
+      (if (eq st STATE_CLOSED) (then (ret true)))
+      (let now_c (call clamp_now now_ms))
+      (if (eq st STATE_OPEN)
+        (then
+          (if (ge now_c (get cb open_until_ms))
+            (then
+              (set_field cb state STATE_HALF_OPEN)
+              (set_field cb probe_in_flight true)
+              (ret true)))
+          (ret false)))
+      (if (not (get cb probe_in_flight))
+        (then
+          (set_field cb probe_in_flight true)
+          (ret true)))
+      (ret false)))
+
+  (fn breaker_on_success
+    (params (mut cb CircuitBreaker))
+    (eff)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ens (and (eq (get cb state) 0)
+              (eq (get cb failures) 0)
+              (not (get cb probe_in_flight))
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ret unit)
+    (body
+      (set_field cb state STATE_CLOSED)
+      (set_field cb failures 0)
+      (set_field cb open_until_ms 0)
+      (set_field cb probe_in_flight false)
+      (ret unit)))
+
+  (fn breaker_on_failure
+    (params (mut cb CircuitBreaker) (val now_ms i64))
+    (eff)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ens (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ret unit)
+    (body
+      (let now_c (call clamp_now now_ms))
+      (let until (add now_c (get cb cooldown_ms)))
+      (let st (get cb state))
+      (if (eq st STATE_HALF_OPEN)
+        (then
+          (set_field cb state STATE_OPEN)
+          (set_field cb failures (get cb threshold))
+          (set_field cb open_until_ms until)
+          (set_field cb probe_in_flight false)
+          (ret unit)))
+      (if (eq st STATE_OPEN)
+        (then
+          (set_field cb open_until_ms until)
+          (set_field cb probe_in_flight false)
+          (ret unit)))
+      (let nf (add (get cb failures) 1))
+      (if (ge nf (get cb threshold))
+        (then
+          (set_field cb state STATE_OPEN)
+          (set_field cb failures (get cb threshold))
+          (set_field cb open_until_ms until)
+          (set_field cb probe_in_flight false))
+        (else
+          (set_field cb failures nf)))
+      (ret unit)))
+
+  (fn bucket_new
+    (params (val capacity i64) (val rate_per_sec i64) (val now_ms i64))
+    (eff alloc)
+    (ens (and (eq (get result tokens_milli) (get result cap_milli))
+              (ge (get result cap_milli) 1000) (le (get result cap_milli) 1000000000)
+              (ge (get result rate_per_sec) 1) (le (get result rate_per_sec) 1000000)
+              (ge (get result last_ms) 0)))
+    (ret TokenBucket)
+    (body
+      (let cap (select (lt capacity 1) 1 (select (gt capacity 1000000) 1000000 capacity)))
+      (let rate (select (lt rate_per_sec 1) 1 (select (gt rate_per_sec 1000000) 1000000 rate_per_sec)))
+      (let cap_m (mul cap 1000))
+      (let now_c (call clamp_now now_ms))
+      (ret (new TokenBucket cap_m cap_m rate now_c))))
+
+  (fn bucket_available
+    (params (ref tb TokenBucket))
+    (eff)
+    (req (and (ge (get tb tokens_milli) 0) (le (get tb tokens_milli) (get tb cap_milli))))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (div (get tb tokens_milli) 1000))))
+
+  (fn bucket_allow
+    (params (mut tb TokenBucket) (val cost i64) (val now_ms i64))
+    (eff)
+    (req (and (ge (get tb cap_milli) 1000) (le (get tb cap_milli) 1000000000)
+              (ge (get tb tokens_milli) 0) (le (get tb tokens_milli) (get tb cap_milli))
+              (ge (get tb rate_per_sec) 1) (le (get tb rate_per_sec) 1000000)
+              (ge (get tb last_ms) 0)))
+    (ens (and (ge (get tb cap_milli) 1000) (le (get tb cap_milli) 1000000000)
+              (ge (get tb tokens_milli) 0) (le (get tb tokens_milli) (get tb cap_milli))
+              (ge (get tb rate_per_sec) 1) (le (get tb rate_per_sec) 1000000)
+              (ge (get tb last_ms) 0)))
+    (ret bool)
+    (body
+      (let now_c (call clamp_now now_ms))
+      (let cap_m (get tb cap_milli))
+      (if (gt now_c (get tb last_ms))
+        (then
+          (let elapsed (sub now_c (get tb last_ms)))
+          (set_field tb last_ms now_c)
+          (if (ge elapsed 1000000000)
+            (then (set_field tb tokens_milli cap_m))
+            (else
+              (let added (mul elapsed (get tb rate_per_sec)))
+              (let deficit (sub cap_m (get tb tokens_milli)))
+              (if (ge added deficit)
+                (then (set_field tb tokens_milli cap_m))
+                (else (set_field tb tokens_milli (add (get tb tokens_milli) added))))))))
+      (if (or (lt cost 1) (gt cost 1000000)) (then (ret false)))
+      (let cost_m (mul cost 1000))
+      (if (lt (get tb tokens_milli) cost_m) (then (ret false)))
+      (set_field tb tokens_milli (sub (get tb tokens_milli) cost_m))
+      (ret true)))
+)
