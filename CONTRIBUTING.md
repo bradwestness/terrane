@@ -1,6 +1,6 @@
 # Contributing to Terrane
 
-Thank you for your interest in contributing to **Terrane**!
+Thank you for your interest in contributing to **Terrane**! See the full **[Contributing & Self-Hosting Guide](docs/Contributing-and-Self-Hosting.md)** for repository architecture, compiler-pass debugging, and `.wasm` seed refresh details.
 
 ## Workflow
 

@@ -1,109 +1,181 @@
 # Getting Started
 
-## Install
+Go from zero to a Z3-verified, standalone native Terrane binary in five minutes — and see how humans and AI coding agents collaborate around VerifiedMark specs (`.trn.v.md`).
 
-Install the versioned native toolchain (`~/.terrane/toolchains/<ver>/bin/*` behind `~/.terrane/bin/terrane`, verified against `SHA256SUMS.txt`):
+---
+
+## 1. Install Terrane
+
+Install the pre-built native toolchain into `~/.terrane/` (SHA-256 verified against `SHA256SUMS.txt`). Pass `TERRANE_WITH_Z3=1` if you don't already have [`z3`](https://github.com/Z3Prover/z3) installed:
 
 ```bash
 # Linux (x86-64 / ARM64) and macOS (ARM64)
-curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | sh
-
-# Optional: also install a pinned sibling Z3 solver into toolchains/<ver>/bin/z3
 curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
 ```
 
 ```powershell
 # Windows (x86-64, installs into %LOCALAPPDATA%\terrane)
+$env:TERRANE_WITH_Z3 = "1"
 irm https://raw.githubusercontent.com/bradwestness/terrane/main/install.ps1 | iex
 ```
 
-Or bootstrap directly from source (requires only [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify`):
+Verify the installation:
 
 ```bash
-git clone https://github.com/bradwestness/terrane.git
-cd terrane
-./scripts/bootstrap-stage0.sh
-export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
+terrane --version
 ```
 
-## CLI Walkthrough
+*(Want to hack on the compiler or bootstrap from source? See [[Contributing & Self-Hosting|Contributing-and-Self-Hosting]].)*
 
-### 1. Static Type, Ownership & Capability Check
+---
+
+## 2. Create Your First Project
+
+Scaffold a new capability-confined Terrane Plate:
 
 ```bash
-terrane check examples/snippets/.trn/ring_math.trn
-terrane check examples/snippets/.trn/ring_math.trn --json
+terrane init hello_terrane
+cd hello_terrane
 ```
 
-### 2. Formal SMT Verification with Z3
+This creates a clean project layout separating **human-authored specs** at the top level from **agent-authored implementations** in `.trn/`:
+
+```text
+hello_terrane/
+├── _plate.trn.v.md          # Capability sandbox (Only: alloc, io) + size/memory/fuel limits
+├── main.trn.v.md            # Human-readable contract & example tables
+├── .trn/
+│   └── main.trn             # Verified canonical implementation (collapsed in Git diffs)
+├── .mcp.json                # Pre-wired MCP compiler oracle config for AI coding agents
+├── AGENTS.md                # Agent workflow instructions
+├── .gitattributes           # Marks .trn/** as linguist-generated=true
+└── .github/workflows/ci.yml # Ready-to-run CI verification workflow
+```
+
+Open `main.trn.v.md` — this is the boundary humans write and review:
+
+```markdown
+### `clamp_score(value: int, lo: int, hi: int) -> int`
+
+Clamps `value` into the inclusive range `[lo, hi]`.
+
+- Given `lo <= hi`
+- Returns `lo <= result <= hi`
+
+| value | lo | hi | returns |
+| --- | --- | --- | --- |
+| 50 | 0 | 100 | 50 |
+| -5 | 0 | 100 | 0 |
+| 150 | 0 | 100 | 100 |
+```
+
+And `_plate.trn.v.md` enforces its security ceiling (`Only: alloc, io`, `Wasm size: <= 16 KB`, `Overflow: checked`). No module inside this Plate can touch the network or filesystem, even if an AI agent tries.
+
+---
+
+## 3. Verify & Run
+
+Run the full verification pipeline — static type/ownership check, capability confinement, Z3 formal proofs, `.wasm` budget check, and executable example tables:
 
 ```bash
-terrane prove examples/snippets/.trn/arena_sum.trn
+terrane verify
 ```
 
-Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions. Proved verdicts are cached in `.terrane/cache/proofs/` by BLAKE3 hash (bypass with `--no-cache`).
+```text
+  [OK] ./main.trn.v.md (4/4 proofs, 291 B wasm)
+verify dir ok: 1/1 spec(s) passed
+```
 
-### 3. Verify Against a Human `.trn.v.md` Boundary
-
-Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.v.md` specs and `_plate.trn.v.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass a single spec file, a Plate directory, or run all workspace tests:
+Now run it directly (pass program arguments after `--`):
 
 ```bash
-terrane verify examples/snippets/ring_math.trn.v.md
-terrane verify examples/snippets/arena_sum.trn.v.md
-terrane verify plates/std/core
-terrane test plates
+terrane run -- Terrane
+# Hello, Terrane!
 ```
 
-Runs the full verification pipeline: static check → capability confinement → export signatures → anti-cheat Z3 contract proofs → `.wasm` size budget → deterministic scenarios, seeded fuzz properties, and Report `0.3` JSON evidence (`--json`).
+---
 
-### 4. Export a WebAssembly Component `.wit` World
+## 4. Watch Z3 Catch a Bug
+
+To see why Terrane lets you trust agent-written code without reading `.trn` bodies, introduce a subtle bug in `.trn/main.trn` by removing the upper-bound clamp `(if (gt value hi) (then (ret hi)))`, then re-verify:
 
 ```bash
-terrane wit examples/snippets/arena_sum.trn.v.md
+terrane verify main.trn.v.md
 ```
 
-### 5. Inspect the BLAKE3 Content-Addressed Graph
+```text
+verify failed: main.trn.v.md (2/3 proved): proof failed in clamp_score (postcondition, line 3:184)
+```
+
+Even before running any test table, Z3 mathematically disproves `result <= hi`. Put that line back and `terrane verify` goes right back to `4/4 proofs`.
+
+*(Pass `--json` to `terrane verify` or `terrane prove` to see structured counterexamples — the exact same JSON feed AI agents receive through `terrane mcp`.)*
+
+---
+
+## 5. Build a Standalone Native Executable
+
+Compile your verified Plate into a zero-dependency native executable:
 
 ```bash
-terrane graph examples/snippets/.trn/ring_math.trn
+terrane build . --native -o ./hello_terrane
+./hello_terrane Alice
 ```
 
-### 6. Run, Cross-Compile, & AOT-Compile Plates or `.wasm` Binaries
+```text
+native emit ok: ./hello_terrane (730 bytes)
+Hello, Alice!
+```
+
+Cross-compile from any OS to Linux (`x86_64`/`arm64`), macOS (`arm64`), or Windows (`x86_64`) with a single flag:
 
 ```bash
-# Run an executable Plate natively (interactive TTY prompt when no name is passed)
-terrane run examples/greeter
-terrane run examples/greeter -- Alice
-
-# Build a standalone native executable (host or cross-target), Wasm module, or Component
-terrane build examples/greeter --native -o /tmp/greeter
-terrane build examples/greeter --target macos-arm64 -o /tmp/greeter-macos
-terrane build examples/greeter --component -o /tmp/greeter.component.wasm
-
-# Run or streaming-AOT-compile any Core Wasm 1.0, WASI Preview 1, or Component .wasm
-terrane run /tmp/greeter.component.wasm -- Component
-terrane build /tmp/greeter.component.wasm --native -o /tmp/greeter-aot && /tmp/greeter-aot NativeAOT
-terrane run app.wasm --aot --fn compute --args 10,20 --fs-root ./sandbox --fs-read-only --json
-
-# Emit individual `.trn` modules directly
-terrane emit examples/snippets/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
-terrane emit examples/snippets/.trn/arena_sum.trn --component -o /tmp/arena_sum.component.wasm
+terrane build . --target macos-arm64 -o ./hello_terrane-macos
+terrane build . --target windows-x86_64 -o ./hello_terrane.exe
 ```
 
-### 7. Verify the 12-Pass Self-Hosted Compiler & Bootstrap Pipeline
+Or emit a portable WebAssembly module / Component:
 
 ```bash
-terrane lex plates/compiler/.trn/sexpr_lexer.trn
-terrane parse plates/compiler/.trn/sexpr_parser.trn
-terrane check plates/compiler/.trn/ir_checker.trn
-terrane prove plates/compiler/.trn/smt_vcgen.trn
-terrane emit examples/snippets/.trn/hello_world.trn -o /tmp/hello.wasm
-terrane bootstrap --check
+terrane build . -o ./hello_terrane.wasm
+terrane build . --component -o ./hello_terrane.component.wasm
 ```
 
-Confirms bit-exact convergence across all 12 compact `.wasm` compiler seeds in `plates/compiler/.trn/bootstrap/` (`475 KB` total) and `plates/cli/.trn/bootstrap/cli.wasm`. To run the full `Stage 0 (vN-1) -> Stage 1 == Stage 2` self-hosting fixed point and CLI/MCP integration test suite:
+---
 
-```bash
-./scripts/bootstrap-stage0.sh
-python3 scripts/test-native-cli.py --bin-dir .terrane/bootstrap/bin
+## 6. Connect Your AI Coding Agent
+
+`terrane init` already wrote `.mcp.json` in your project root:
+
+```json
+{
+  "mcpServers": {
+    "terrane": {
+      "command": "terrane",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
+
+With the MCP oracle connected, your workflow is simple:
+1. **You** edit `main.trn.v.md` (add a new function signature, contract, capability ceiling, or example table).
+2. **Your AI agent** implements or updates `.trn/main.trn` and iterates against `terrane_check`, `terrane_prove`, and `terrane_verify_file` until every Z3 proof and scenario passes.
+3. **You** review the `.trn.v.md` diff and ship.
+
+See [[MCP Compiler Oracle|MCP-Oracle]] for Claude Code, Cursor, and VS Code setup snippets.
+
+---
+
+## Where to Go Next
+
+- **Browse real apps in [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples):**
+  - [`examples/greeter/`](https://github.com/bradwestness/terrane/tree/main/examples/greeter) — TTY-aware interactive CLI with flags and ANSI styling
+  - [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) — Dual-mode CLI + Pave HTMX web UI + JSON REST API + embedded SQLite 3.55.0
+  - [`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather) — Live Open-Meteo Pave dashboard with TTL caching and `terrane dev` hot reload
+  - [`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot) — Real-world Rust FST + Snowball stemmer + Okapi BM25 search engine imported as a zero-import `.wasm` library
+- **Deepen your knowledge:**
+  - [[Building Apps & Extensions|Building-Apps]] — Config, secrets, lifecycle, SQLite, HTTP middleware, OpenTelemetry, and Polyglot `.wasm`
+  - [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates and HTMX apps
+  - [[Human Spec Format (.trn.v.md)|Spec-Format]] — Full guide to writing contracts, quantifiers, tables, fuzz properties, and Mermaid diagrams
+  - [[CLI Reference|CLI-Reference]] — Every `terrane` command, flag, and environment variable

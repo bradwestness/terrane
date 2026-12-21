@@ -1,0 +1,295 @@
+# CLI Reference
+
+Complete reference for the `terrane` command-line toolchain.
+
+Terrane ships as five capability-scoped native binaries behind the `terrane` entrypoint:
+
+| Binary | Responsibility |
+| :--- | :--- |
+| `terrane` | Thin CLI argument parser and command dispatcher (zero compiler, SMT, or network authority) |
+| `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, and doc/WIT/OpenAPI emitters |
+| `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
+| `terrane-net` | Hot-reload dev watcher (`dev`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
+| `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle for AI coding agents (`mcp`) |
+
+## Global Options
+
+```text
+Usage: terrane <COMMAND> [OPTIONS]
+
+  -h, --help      Print help and exit 0
+  -V, --version   Print toolchain version and exit 0
+```
+
+## Exit Codes
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | Success (all checks, proofs, tests, or build steps passed) |
+| `1` | Verification, proof, test, compilation, or runtime failure |
+| `2` | Invalid CLI usage, unknown flag, or missing required argument |
+
+---
+
+## Project & Discovery
+
+### `terrane init [name]`
+
+Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, `main.trn.v.md`, `.trn/main.trn`, `.mcp.json`, `AGENTS.md`, `.gitattributes`, `.vscode/settings.json`, and CI workflow).
+
+| Flag | Description |
+| :--- | :--- |
+| `--lib` | Scaffold a reusable library Plate instead of an executable entrypoint |
+| `--workspace` | Scaffold a multi-Plate workspace (`plates/` layout) |
+| `--force` | Overwrite existing files in the target directory |
+| `--json` | Emit machine-readable JSON output |
+
+### `terrane std list [filter]`
+
+Browse verified `plates/std/` modules, exported signatures, and required capability effects.
+
+| Flag | Description |
+| :--- | :--- |
+| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`) |
+| `--json` | Emit structured JSON catalog |
+
+---
+
+## Verification & Testing
+
+### `terrane verify [spec] [file]`
+
+Run the full VerifiedMark boundary pipeline: static check, capability confinement, export signatures, anti-cheat Z3 contract proofs, `.wasm` size/memory/fuel budgets, deterministic example tables, seeded fuzz properties, and executable Mermaid diagrams. Defaults to verifying the current directory (`.`) when no path is passed.
+
+| Flag | Description |
+| :--- | :--- |
+| `--z3 <path\|wasm>` | Path to a `z3` binary, `z3.wasm`, or `wasm` to force in-process Wasm Z3 |
+| `--smt-mode <mode>` | SMT integer model: `unbounded`, `checked`, or `bv` |
+| `--overflow` | Enable checked integer overflow verification |
+| `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 proof cache |
+| `--seed <N>` | Override the deterministic fuzz/simulation seed |
+| `-j, --jobs <N>` | Parallel verification worker count |
+| `--attestations <path>` | Write signed/hashed verification attestation output |
+| `--self-hosted` | Force execution via the self-hosted `.wasm` compiler passes |
+| `--json` | Emit VerifiedMark Report `0.3` JSON evidence |
+
+### `terrane test [path]`
+
+Discover and run Plate test suites under `tests/*.trn.v.md` (supports both pure specs and native integration suites declared under `## Tests`).
+
+| Flag | Description |
+| :--- | :--- |
+| `--filter <substr>` | Run only test suites whose path or name matches `<substr>` |
+| `--seed <N>` | Deterministic seed for property and simulation tests |
+| `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
+| `--no-cache` | Bypass proof cache |
+| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`) |
+| `--attestations <path>` | Write test attestation evidence |
+| `-j, --jobs <N>` | Parallel test worker count |
+| `--json` | Emit machine-readable JSON test report |
+
+### `terrane lint [path...]`
+
+Lint VerifiedMark `.trn.v.md` and `_plate.trn.v.md` specs using the portable `spec_parser.wasm` linter (checks syntax, capability syntax, contract grammar, and profile rules without compiling `.trn` bodies).
+
+| Flag | Description |
+| :--- | :--- |
+| `--profile <core\|wasm>` | VerifiedMark profile (`core` for `verifiedmark-core/0.4`, `wasm` for `verifiedmark-wasm/0.4`) |
+| `--json` | Emit structured JSON diagnostics |
+
+### `terrane check <file>`
+
+Run static type, ownership (`val`/`mv`/`mut`/`ref`), arena-region, and capability effect checks on a `.trn` file.
+
+| Flag | Description |
+| :--- | :--- |
+| `--self-hosted` | Force self-hosted `.wasm` checker pass |
+| `--json` | Emit structured JSON diagnostics (including typed-hole contexts) |
+
+### `terrane prove <file>`
+
+Run Z3 SMT verification directly on a `.trn` file (preconditions, postconditions, loop invariants, termination measures, slice bounds, and division safety).
+
+| Flag | Description |
+| :--- | :--- |
+| `--fn <name>` | Prove only a single named function |
+| `--smt-mode <mode>` | SMT integer model: `unbounded`, `checked`, or `bv` |
+| `--overflow` | Require overflow-freedom proof obligations |
+| `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
+| `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 cache |
+| `-j, --jobs <N>` | Parallel prover worker count |
+| `--self-hosted` | Force self-hosted `.wasm` VC generator |
+| `--json` | Emit per-obligation verdicts and concrete JSON counterexamples |
+
+---
+
+## Running & Building
+
+### `terrane run [target] [-- <args...>]`
+
+Run an executable Plate directory, a `.trn` file export, or any Core Wasm 1.0, WASI Preview 1, or WebAssembly Component `.wasm` file. Arguments after `--` are passed to the program.
+
+| Flag | Description |
+| :--- | :--- |
+| `--aot` | Compile and execute via the Streaming Near-Native Wasm-to-Native AOT engine |
+| `--release` | Enable LLVM-assisted / optimized native codegen when available |
+| `--fn <name>` | Invoke a specific exported function instead of `main` |
+| `--args <a,b,...>` | Comma-separated integer/string arguments for `--fn` |
+| `--spec <file>` | Attach a `.trn.v.md` capability spec when running a standalone `.trn` file |
+| `--fs-root <dir>` | Mount `<dir>` as the capability-confined filesystem sandbox root |
+| `--fs-read-only` | Restrict the mounted `--fs-root` sandbox to read-only access |
+| `--seed <N>` | Deterministic seed for virtualized `rng` / async scheduling |
+| `--fuel <N>` | Override maximum execution fuel budget |
+| `--json` | Emit structured execution result JSON |
+
+### `terrane dev [target] [-- <args...>]`
+
+Watch a Plate's `.trn.v.md`, `.trn`, `views/`, and `assets/` files, rebuild natively on save, and restart the process automatically. Integrates with `ext/pave/dev` (`/__dev/boot`) for browser live reload.
+
+| Flag | Description |
+| :--- | :--- |
+| `--interval <ms>` | File watcher polling interval in milliseconds |
+| `--verify` | Re-run Z3 verification before restarting on each change |
+| `--no-cache` | Bypass build and proof caches |
+| `--max-reloads <N>` | Stop after `N` reload cycles (useful in CI/scripts) |
+
+### `terrane serve [target]`
+
+Build and serve a capability-confined HTTP API Plate (including declarative `## Routes` Plates) directly.
+
+| Flag | Description |
+| :--- | :--- |
+| `--host <addr>` | Bind address (default: `127.0.0.1`) |
+| `--port <port>` | TCP port (default: `8080`) |
+| `--verify` | Verify all contracts in Z3 before starting the server |
+| `--release` | Build with optimized native codegen |
+| `--fs-root <dir>` | Sandboxed filesystem root |
+| `--fs-read-only` | Read-only filesystem sandbox |
+| `--z3 <path\|wasm>` | Custom Z3 solver when `--verify` is enabled |
+
+### `terrane build <target> -o <out>`
+
+Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Core Wasm 1.0 module, a WebAssembly Component, or a standalone native executable.
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --out <path>` | Output binary or `.wasm` path *(required)* |
+| `--native` | Emit a standalone zero-dependency native executable |
+| `--target <triple>` | Cross-compile target (implies `--native`): `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, or `llvm` / `llvm-ir` to emit LLVM 18+ IR (full LLVM triples also accepted) |
+| `--component` | Emit a WebAssembly Component (`.component.wasm`) |
+| `--aot` | Force Wasm-to-Native Streaming AOT lowering |
+| `--release` | Enable optimized native codegen |
+| `--verify` | Run full Z3 spec verification before emitting |
+| `--z3 <path\|wasm>` | Custom Z3 solver for `--verify` |
+| `--no-cache` | Bypass `.terrane/cache/` object cache |
+| `--json` | Emit structured build summary JSON |
+
+### `terrane emit <file> -o <out>`
+
+Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a native executable directly from a `.trn` file.
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --out <path>` | Output path *(required)* |
+| `--native` | Emit a native executable |
+| `--target <triple>` | Cross-compilation target (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, or `llvm` / `llvm-ir`) |
+| `--component` | Emit a WebAssembly Component |
+| `--aot` | Emit via Streaming Wasm AOT |
+| `--release` | Optimized native codegen |
+| `--spec <file>` | Attach a `.trn.v.md` boundary spec |
+| `--no-cache` | Bypass build cache |
+| `--self-hosted` | Force self-hosted `.wasm` emitter pass |
+
+---
+
+## Specs, Diagrams & Artifacts
+
+### `terrane wit <spec>`
+
+Export a `.trn.v.md` boundary specification as a WebAssembly Component `.wit` world.
+
+### `terrane openapi [target]`
+
+Generate an **OpenAPI 3.1 + JSON Schema** specification from a Plate or `.trn.v.md` declaring `## Routes`.
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --out <path>` | Write JSON to `<path>` instead of stdout |
+
+### `terrane doc [dir] -o <out>`
+
+Generate searchable static HTML API documentation from all `.trn.v.md` specifications under `[dir]`.
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --out <dir>` | Output HTML directory *(required)* |
+| `--logo <path>` | Custom SVG/image logo to embed in the docs header |
+| `--json` | Emit structured JSON generation summary |
+
+### `terrane graph <file>`
+
+Print the BLAKE3 content-addressed semantic DAG (module hashes, per-function hashes, effects, and call edges).
+
+| Flag | Description |
+| :--- | :--- |
+| `--json` | Emit the graph as JSON |
+
+---
+
+## Plates, Registry & Toolchain
+
+### `terrane plate <subcommand>`
+
+Inspect, verify, compose, and distribute capability-bounded Plates via OCI registries:
+
+| Subcommand | Purpose & Key Flags |
+| :--- | :--- |
+| `plate inspect <name>` | Print Plate permissions, limits, includes, and BLAKE3 Merkle hash (`--plates-dir`, `--json`) |
+| `plate verify <name>` | Verify a Plate and its dependency ceilings (`--plates-dir`, `--z3`, `--no-cache`, `-j/--jobs`, `--json`) |
+| `plate compose <target>` | Compose a WebAssembly Component with explicit `--dep <name=path>` bindings (`-o/--out`, `--json`) |
+| `plate pull <ref>` | Pull a content-addressed Plate artifact from an OCI registry (`-o/--out`, `--hash <blake3>`, `--json`) |
+| `plate push <ref>` | Push a verified Plate or `--component` artifact to an OCI registry (`--plates-dir`, `--json`) |
+
+### `terrane upgrade`
+
+Check for, install, pin, or atomically roll back the self-hosted `~/.terrane/` toolchain.
+
+| Flag | Description |
+| :--- | :--- |
+| `--check` | Check whether a newer GitHub Release is available without modifying disk |
+| `--version <ver>` | Install a specific version (e.g. `0.9.0`) |
+| `--rollback` | Atomically switch `~/.terrane/current` back to the previous installed version |
+| `--source <url>` | Override the release base URL (useful for air-gapped mirrors) |
+| `--json` | Emit structured JSON status |
+
+---
+
+## AI Agent Oracle & Compiler Internals
+
+### `terrane mcp`
+
+Start the JSON-RPC 2.0 stdio **Model Context Protocol (MCP)** compiler oracle server exposing 9 verification, graph, and catalog tools. See [[MCP Compiler Oracle|MCP-Oracle]] for editor and agent setup.
+
+### `terrane lex <file>` / `terrane parse <file>` / `terrane bootstrap`
+
+Low-level compiler-development commands used when hacking on Terrane's self-hosted compiler passes:
+
+- `terrane lex <file> [--json]` — Tokenize a `.trn` file with `sexpr_lexer.wasm`.
+- `terrane parse <file> [--json]` — Parse a `.trn` file into its canonical AST with `sexpr_parser.wasm`.
+- `terrane bootstrap [--check] [-o <dir>] [--compiler-dir <dir>]` — Recompile and verify bit-exact convergence of the 12 `.wasm` compiler seeds in `plates/compiler/.trn/bootstrap/`.
+
+See [[Contributing & Self-Hosting|Contributing-and-Self-Hosting]] for full compiler-contributor workflows.
+
+---
+
+## Environment Variables
+
+| Variable | Used By | Purpose |
+| :--- | :--- | :--- |
+| `TERRANE_HOME` | `install.sh` / `install.ps1` / `upgrade` | Toolchain install root (default: `~/.terrane` on Unix, `%LOCALAPPDATA%\terrane` on Windows) |
+| `TERRANE_VERSION` | `install.sh` / `install.ps1` | Pin a specific release version during installation (e.g. `0.9.0`) |
+| `TERRANE_WITH_Z3=1` | `install.sh` / `install.ps1` | Also download a pinned sibling `z3` binary into `toolchains/<ver>/bin/` |
+| `TERRANE_BASE_URL` | `install.sh` / `install.ps1` | Custom mirror base URL for release artifacts |
+| `TERRANE_RELEASE_URL` | `scripts/bootstrap-stage0.sh` | Custom Stage-0 release mirror when bootstrapping from source |
+| `NO_COLOR` / `CLICOLOR_FORCE` / `TERM` | `std/io/term` | Standard terminal ANSI styling overrides |
+| `OTEL_*` | `ext/otel/export` | OpenTelemetry endpoint, service name, and header configuration |
