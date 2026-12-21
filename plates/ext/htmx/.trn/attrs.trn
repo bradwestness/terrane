@@ -1,5 +1,5 @@
-; Standalone extension Plate (`htmx/attrs`) composing `std/html/builder::HtmlBuilder`.
-(module htmx/attrs
+; First-party extension Plate (`ext/htmx/attrs`) composing `std/html/builder::HtmlBuilder`.
+(module ext/htmx/attrs
   (fn hx_get
     (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
     (eff alloc)

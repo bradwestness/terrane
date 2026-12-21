@@ -38,7 +38,7 @@
       (let dec_d (call mw::decompress_http_body (call srv::response_body out_d) "deflate" 65536 100))
       (if (or (not (get dec_d ok)) (not (call cur::bytes_eq (get dec_d data) html))) (then (ret false)))
 
-      ; 5. CORS preflight + dev boot + Bearer auth + HTMX
+      ; 5. CORS preflight + dev boot + Bearer auth
       (let pre (call mw::cors_preflight_response cfg))
       (if (ne (call srv::response_status pre) 204) (then (ret false)))
       (if (not (call cur::bytes_eq (call srv::response_header pre "Access-Control-Allow-Origin") "https://app.test")) (then (ret false)))
@@ -46,6 +46,5 @@
       (if (or (ne (call srv::response_status boot) 200) (not (call cur::bytes_eq (call srv::response_body boot) "12345"))) (then (ret false)))
       (if (not (call mw::check_bearer_auth "authorization: Bearer top-secret\n" "top-secret")) (then (ret false)))
       (if (call mw::check_bearer_auth "authorization: Bearer wrong\n" "top-secret") (then (ret false)))
-      (if (not (call mw::req_is_htmx "hx-request: true\n")) (then (ret false)))
       (ret true)))
 )

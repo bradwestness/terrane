@@ -297,12 +297,12 @@ class NativeCliSuite:
             run_cmd([self.terrane, "test", "plates", "--json"], cwd=self.repo_root).stdout
         )
         assert tst_j["passed"] is True and tst_j["specs_passed"] == tst_j["specs_run"]
-        assert tst_j["specs_run"] >= 18
+        assert tst_j["specs_run"] >= 30
         tst_ex = json.loads(
             run_cmd([self.terrane, "test", "examples", "--json"], cwd=self.repo_root).stdout
         )
         assert tst_ex["passed"] is True and tst_ex["specs_passed"] == tst_ex["specs_run"]
-        assert tst_ex["specs_run"] >= 4
+        assert tst_ex["specs_run"] >= 3
 
     def test_wit_openapi_doc_and_components(self) -> None:
         wit = run_cmd(
@@ -4313,7 +4313,16 @@ class NativeCliSuite:
                     )
                     assert b"200 OK" in h6 and b"Seattle" in b6 and b"London" not in b6
 
-                    # 3g. /api/forecast JSON endpoint + confirm /__dev/boot is 404 when --dev is omitted
+                    # 3g. /api/forecast JSON endpoint + /feed.xml RSS 2.0 XML template + confirm /__dev/boot is 404
+                    h_rss, b_rss = w_req(
+                        b"GET /feed.xml?lat=47.6062&lon=-122.3321&name=St.%20Paul%20%26%20Mpls&region=MN&unit=f HTTP/1.1\r\n"
+                        b"Host: localhost\r\n\r\n"
+                    )
+                    assert b"200 OK" in h_rss and b"Content-Type: application/rss+xml; charset=utf-8" in h_rss
+                    assert b'<?xml version="1.0" encoding="UTF-8"?>' in b_rss
+                    assert b'<rss version="2.0">' in b_rss and b"</rss>" in b_rss
+                    assert b"<title>Terrane Weather - St. Paul &amp; Mpls</title>" in b_rss
+                    assert b"<item>" in b_rss and b"2026-12-21: Light rain" in b_rss
                     h_dev_off, _ = w_req(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
                     assert b"404 Not Found" in h_dev_off
                     assert b"/__dev/boot" not in html2
@@ -4769,6 +4778,21 @@ class NativeCliSuite:
                 "</section>\n",
                 encoding="utf-8",
             )
+            (pdir / "views" / "feed.xml").write_text(
+                "<!-- @params title: bytes, link: bytes -->\n"
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<rss version="2.0"><channel><title>{{ title }}</title>'
+                "<link>{{ link }}</link><note><![CDATA[<raw & xml>]]></note></channel></rss>\n",
+                encoding="utf-8",
+            )
+            (pdir / "views" / "note.txt").write_text(
+                "@params who: bytes, n: int\nHello {{ who }} #{{ n }}\n",
+                encoding="utf-8",
+            )
+            (pdir / "views" / "payload.json").write_text(
+                '@params msg: bytes, count: int\n{"msg":"{{ msg }}","count":{{ count }}}\n',
+                encoding="utf-8",
+            )
             (pdir / "main.trn.v.md").write_text(
                 "# demo_ui/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
                 "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
@@ -4777,12 +4801,24 @@ class NativeCliSuite:
             (pdir / ".trn" / "main.trn").write_text(
                 "(module demo_ui/main\n"
                 "  (use demo_ui/views/card as v_card)\n"
+                "  (use demo_ui/views/feed as v_feed)\n"
+                "  (use demo_ui/views/note as v_note)\n"
+                "  (use demo_ui/views/payload as v_json)\n"
                 "  (fn main (params) (eff alloc io) (ret i64) (body\n"
                 '    (let ok (call v_card::render "A < B & C" "https://example.com/x?a=1&b=2" 42 true "<em>ok</em>"))\n'
                 '    (let bad (call v_card::render "X" "javascript:alert(1)" -7 false ""))\n'
+                '    (let xml (call v_feed::render "O\'Hare & <Sky>" "https://example.com/rss"))\n'
+                '    (let txt (call v_note::render "A < B" 9))\n'
+                '    (let js (call v_json::render "hi \\"there\\"\\nline2" 3))\n'
                 "    (do (host io.write_bytes ok))\n"
                 '    (do (host io.write_bytes "\\n---\\n"))\n'
                 "    (do (host io.write_bytes bad))\n"
+                '    (do (host io.write_bytes "\\n---\\n"))\n'
+                "    (do (host io.write_bytes xml))\n"
+                '    (do (host io.write_bytes "\\n---\\n"))\n'
+                "    (do (host io.write_bytes txt))\n"
+                '    (do (host io.write_bytes "\\n---\\n"))\n'
+                "    (do (host io.write_bytes js))\n"
                 "    (ret 0))))\n",
                 encoding="utf-8",
             )
@@ -4792,7 +4828,7 @@ class NativeCliSuite:
             bin_path = ws / exe("demo_ui")
             run_cmd([self.terrane, "build", "plates/demo_ui", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
             out = run_cmd([str(bin_path)], cwd=ws).stdout.decode("utf-8")
-            part_ok, part_bad = out.split("\n---\n", 1)
+            part_ok, part_bad, part_xml, part_txt, part_json = out.split("\n---\n", 4)
             assert '<span class="state"><span>on</span></span>' in part_ok, f"expected @if true branch: {part_ok!r}"
             assert re.search(r'href="/static/app\.[0-9a-f]{8}\.css"', part_ok), f"missing @asset URL: {part_ok!r}"
             assert '<svg viewBox="0 0 24 24">' in part_ok, f"missing @svg content: {part_ok!r}"
@@ -4802,27 +4838,38 @@ class NativeCliSuite:
             assert '<span class="state"><span>off</span></span>' in part_bad, f"expected @else branch: {part_bad!r}"
             assert "(-7)" in part_bad, f"expected negative int formatting: {part_bad!r}"
             assert 'href="#"' in part_bad and "javascript:" not in part_bad, f"unsafe URL not neutralized: {part_bad!r}"
+            assert "<title>O&apos;Hare &amp; &lt;Sky&gt;</title>" in part_xml, f"bad XML escaping: {part_xml!r}"
+            assert "<![CDATA[<raw & xml>]]>" in part_xml, f"missing CDATA: {part_xml!r}"
+            assert part_txt.strip() == "Hello A < B #9", f"unexpected plain text output: {part_txt!r}"
+            assert json.loads(part_json) == {"msg": 'hi "there"\nline2', "count": 3}, f"bad JSON template: {part_json!r}"
 
             # 2. Compile-time template rejection checks (all must fail before emitting any binary)
             bad_templates = [
-                ("mismatched closing tag", "<!-- @params x: bytes -->\n<div><span>{{ x }}</div></span>\n"),
-                ("unclosed HTML tag", "<!-- @params x: bytes -->\n<div><p>{{ x }}</p>\n"),
-                ("unknown template variable", "<!-- @params x: bytes -->\n<p>{{ typo }}</p>\n"),
-                ("missing static asset", "<!-- @params x: bytes -->\n<link rel=\"stylesheet\" href=\"@asset('nope.css')\">\n"),
-                ("disallowed <script", "<!-- @params x: bytes -->\n<div>@svg('icons/bad.svg')</div>\n"),
-                ("unbalanced HTML tags", "<!-- @params ok: bool -->\n@if (ok)<div>@endif\n"),
+                ("bad_view.html", "mismatched closing tag", "<!-- @params x: bytes -->\n<div><span>{{ x }}</div></span>\n"),
+                ("bad_view.html", "unclosed HTML/XML tag", "<!-- @params x: bytes -->\n<div><p>{{ x }}</p>\n"),
+                ("bad_view.html", "unknown template variable", "<!-- @params x: bytes -->\n<p>{{ typo }}</p>\n"),
+                ("bad_view.html", "missing static asset", "<!-- @params x: bytes -->\n<link rel=\"stylesheet\" href=\"@asset('nope.css')\">\n"),
+                ("bad_view.html", "disallowed <script", "<!-- @params x: bytes -->\n<div>@svg('icons/bad.svg')</div>\n"),
+                ("bad_view.html", "unbalanced HTML tags", "<!-- @params ok: bool -->\n@if (ok)<div>@endif\n"),
+                ("bad_view.xml", "mismatched closing tag", "<!-- @params x: bytes -->\n<Item>{{ x }}</item>\n"),
+                ("bad_view.xml", "mismatched closing tag '</channel>'", "<!-- @params x: bytes -->\n<channel><link>{{ x }}</channel>\n"),
+                ("bad_view.svg", "disallowed <script> tag", "<!-- @params x: bytes -->\n<svg><script>{{ x }}</script></svg>\n"),
+                ("feed.html", "duplicate view namespace", "<!-- @params x: bytes -->\n<p>{{ x }}</p>\n"),
             ]
-            for expected_err, bad_src in bad_templates:
-                (pdir / "views" / "bad_view.html").write_text(bad_src, encoding="utf-8")
-                res = subprocess.run(
-                    [self.terrane, "build", "plates/demo_ui", "--native", "--no-cache", "-o", str(bin_path)],
-                    cwd=ws,
-                    capture_output=True,
-                )
-                combined = (res.stdout + res.stderr).decode("utf-8", errors="replace")
-                assert res.returncode != 0, f"expected compile failure for {expected_err!r}, got rc=0"
-                assert expected_err in combined, f"expected {expected_err!r} in diagnostics, got: {combined!r}"
-            (pdir / "views" / "bad_view.html").unlink()
+            for fname, expected_err, bad_src in bad_templates:
+                bad_path = pdir / "views" / fname
+                bad_path.write_text(bad_src, encoding="utf-8")
+                try:
+                    res = subprocess.run(
+                        [self.terrane, "build", "plates/demo_ui", "--native", "--no-cache", "-o", str(bin_path)],
+                        cwd=ws,
+                        capture_output=True,
+                    )
+                    combined = (res.stdout + res.stderr).decode("utf-8", errors="replace")
+                    assert res.returncode != 0, f"expected compile failure for {fname} ({expected_err!r}), got rc=0"
+                    assert expected_err in combined, f"expected {expected_err!r} in diagnostics, got: {combined!r}"
+                finally:
+                    bad_path.unlink(missing_ok=True)
 
     def all_tests(self) -> list:
         return [

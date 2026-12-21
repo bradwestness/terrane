@@ -1,0 +1,5 @@
+<!-- @params day_s: bytes, cond_lbl: bytes, high_s: bytes, low_s: bytes, t_unit: bytes, precip_s: bytes -->
+    <item>
+      <title>{{ day_s }}: {{ cond_lbl }} ({{ high_s }}{{ t_unit }} / {{ low_s }}{{ t_unit }})</title>
+      <description>High {{ high_s }}{{ t_unit }}, Low {{ low_s }}{{ t_unit }}, Precipitation {{ precip_s }}%</description>
+    </item>

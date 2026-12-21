@@ -19,6 +19,11 @@
   (const PK_RAW i64 1)
   (const PK_BOOL i64 2)
   (const PK_INT i64 3)
+  (const FMT_HTML i64 0)
+  (const FMT_XML i64 1)
+  (const FMT_SVG i64 2)
+  (const FMT_TEXT i64 3)
+  (const FMT_JSON i64 4)
   (const HEX_DIGITS bytes "0123456789abcdef")
 
   (fn mk_err
@@ -116,19 +121,55 @@
         (set i (add i 1)))
       (ret true)))
 
+  (fn has_ext_ci
+    (params (ref path bytes) (ref ext bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let pn (len path))
+      (let en (len ext))
+      (if (lt pn en) (then (ret false)))
+      (ret (call eq_ci_lit path (sub pn en) en ext))))
+
+  (fn view_format_from_path
+    (params (ref path bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (call has_ext_ci path ".html") (then (ret FMT_HTML)))
+      (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".atom"))
+        (then (ret FMT_XML)))
+      (if (call has_ext_ci path ".svg") (then (ret FMT_SVG)))
+      (if (or (call has_ext_ci path ".txt") (call has_ext_ci path ".md")) (then (ret FMT_TEXT)))
+      (if (call has_ext_ci path ".json") (then (ret FMT_JSON)))
+      (ret -1)))
+
+  (fn view_ext_len
+    (params (ref path bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 8)))
+    (ret i64)
+    (body
+      (if (or (call has_ext_ci path ".html") (call has_ext_ci path ".atom") (call has_ext_ci path ".json"))
+        (then (ret 5)))
+      (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".svg") (call has_ext_ci path ".txt"))
+        (then (ret 4)))
+      (if (call has_ext_ci path ".md") (then (ret 3)))
+      (ret 0)))
+
   (fn view_ns_from_rel
-    (params (ref cur_name bytes) (ref rel_html bytes))
+    (params (ref cur_name bytes) (ref rel_path bytes))
     (eff alloc)
     (ret bytes)
     (body
-      (let rn (len rel_html))
+      (let rn (len rel_path))
       (let cn (len cur_name))
-      (if (or (eq cn 0) (le rn 11) (gt rn 200)) (then (ret (alloc_bytes 0))))
-      (let starts_v (or (call cur::slices_eq rel_html 0 6 "views/" 0 6)
-                        (call cur::slices_eq rel_html 0 6 "views\\" 0 6)))
+      (let ext_n (call view_ext_len rel_path))
+      (if (or (eq cn 0) (eq ext_n 0) (le rn (add 6 ext_n)) (gt rn 200)) (then (ret (alloc_bytes 0))))
+      (let starts_v (or (call cur::slices_eq rel_path 0 6 "views/" 0 6)
+                        (call cur::slices_eq rel_path 0 6 "views\\" 0 6)))
       (if (not starts_v) (then (ret (alloc_bytes 0))))
-      (if (not (call cur::slices_eq rel_html (sub rn 5) 5 ".html" 0 5)) (then (ret (alloc_bytes 0))))
-      (let stem_end (sub rn 5))
+      (let stem_end (sub rn ext_n))
       (let out (call sb::str_buf_new 96))
       (do (call sb::str_buf_push_bytes out cur_name))
       (do (call sb::str_buf_push_bytes out "/views/"))
@@ -138,7 +179,7 @@
                        (ge (get out count) 0) (le (get out count) (len (get out data)))))
         (decreases (sub stem_end i))
         (lt i stem_end)
-        (let c0 (load_u8 rel_html i))
+        (let c0 (load_u8 rel_path i))
         (let c (select (eq c0 92) 47 c0))
         (if (eq c 47)
           (then
@@ -352,6 +393,7 @@
     (ret bool)
     (body
       (if (call eq_ci_lit src s n "href") (then (ret true)))
+      (if (call eq_ci_lit src s n "xlink:href") (then (ret true)))
       (if (call eq_ci_lit src s n "src") (then (ret true)))
       (if (call eq_ci_lit src s n "action") (then (ret true)))
       (if (call eq_ci_lit src s n "formaction") (then (ret true)))

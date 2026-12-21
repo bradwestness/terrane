@@ -57,14 +57,6 @@
       (let clamped (select (lt min_bytes 0) 0 (select (gt min_bytes 1048576) 1048576 min_bytes)))
       (ret (new ServerMiddleware (get mw flags) (get mw cors_origin) clamped (get mw allow_enc_mask)))))
 
-  (fn req_is_htmx
-    (params (ref headers bytes))
-    (eff alloc)
-    (ret bool)
-    (body
-      (let hx (call srv::header_value headers "HX-Request"))
-      (ret (and (eq (len hx) 4) (call cur::slices_eq hx 0 4 "true" 0 4)))))
-
   (fn req_bearer_token
     (params (ref headers bytes))
     (eff alloc)

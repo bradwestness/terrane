@@ -888,7 +888,7 @@
       (let v_spec (call cli/plate/view_synth::synthesize_view_spec vns vraw))
       (if (eq (len v_spec) 0)
         (then (ret (call err_prefix_mid_suffix "malformed @params header in view '" full_path "'"))))
-      (let v_res (call cli/plate/view_synth::synthesize_view_module vns plate_dir vraw))
+      (let v_res (call cli/plate/view_synth::synthesize_view_module vns plate_dir full_path vraw))
       (if (ne (load_u8 v_res 0) 0)
         (then
           (let em (call copy_slice v_res 1 (sub (len v_res) 1)))
@@ -941,7 +941,7 @@
         (lt si safe_cnt)
         (let sb_base (mul si MEM_STRIDE))
         (if (call std/core/cursor::slices_eq snap t_ns_s t_ns_n snap (load mem_meta sb_base) (load mem_meta (add sb_base 1)))
-          (then (set slot si) (break)))
+          (then (ret (call err_prefix_mid_suffix "duplicate view namespace '" vns "' (multiple files share the same stem)"))))
         (set si (add si 1)))
       (if (lt slot MAX_MEMBERS)
         (then

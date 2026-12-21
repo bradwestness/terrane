@@ -1,7 +1,7 @@
-# htmx/tests/htmx_suite
+# ext/htmx/tests/htmx_suite
 
-Native test suite verifying diamond-dependency composition of `std/html`, `std/http`, and `htmx`:
-passes the same `HtmlBuilder` freely across `std/html/builder` and `htmx/attrs`, proves balanced
+Native test suite verifying diamond-dependency composition of `std/html`, `std/http`, and `ext/htmx`:
+passes the same `HtmlBuilder` freely across `std/html/builder` and `ext/htmx/attrs`, proves balanced
 nesting across interleaved calls, verifies XSS neutralization in `hx-post` / `HX-Redirect`, and
 verifies HTMX request/response header composition over `std/http/server`.
 
@@ -12,7 +12,7 @@ verifies HTMX request/response header composition over `std/http/server`.
 - `std/core` (allow: `pure`)
 - `std/html` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
-- `htmx` (allow: `alloc`)
+- `ext/htmx` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -21,7 +21,7 @@ verifies HTMX request/response header composition over `std/http/server`.
 
 ### `test_diamond_html_and_htmx_composition() -> bool`
 
-Interleaves `std/html/builder` and `htmx/attrs` on the same `HtmlBuilder` instance (including a form, OOB swap badge, and neutralized `javascript:` `hx-post`) and asserts exact HTML output.
+Interleaves `std/html/builder` and `ext/htmx/attrs` on the same `HtmlBuilder` instance (including a form, OOB swap badge, and neutralized `javascript:` `hx-post`) and asserts exact HTML output.
 
 ### `test_htmx_http_headers_and_redirect() -> bool`
 

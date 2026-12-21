@@ -1612,7 +1612,7 @@
           (let vp (call copy_slice mod_rel (add sep 1) (sub (len mod_rel) (add sep 1))))
           (let vraw (call strip_bom (call std/fs/file::read_bytes vp)))
           (set spec_clean (call cli/plate/view_synth::synthesize_view_spec ns vraw))
-          (let vres (call cli/plate/view_synth::synthesize_view_module ns pdir vraw))
+          (let vres (call cli/plate/view_synth::synthesize_view_module ns pdir vp vraw))
           (if (ne (load_u8 vres 0) 0)
             (then
               (do (call push_err err_spans err_cnt err_sb (call copy_slice vres 1 (sub (len vres) 1))))

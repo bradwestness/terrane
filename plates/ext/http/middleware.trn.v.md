@@ -2,7 +2,7 @@
 
 Pure-allocation (`Only: alloc`) pluggable HTTP middleware transforms for both servers and clients:
 negotiated `zstd > gzip > deflate` compression, bomb-capped decompression, security headers,
-CORS + preflight, constant-time Bearer token authentication, HTMX detection, `terrane dev`
+CORS + preflight, constant-time Bearer token authentication, `terrane dev`
 live-reload helpers, and access log formatting.
 
 ## Constants
@@ -42,16 +42,6 @@ Returns a copy of `mw` with `MW_CORS` enabled and `Access-Control-Allow-Origin` 
 ### `server_mw_with_min_compress(mw: ServerMiddleware, min_bytes: int) -> ServerMiddleware`
 
 Returns a copy of `mw` with the minimum response body size threshold clamped to `[0, 1048576]`.
-
-### `req_is_htmx(headers: bytes) -> bool`
-
-Returns `true` iff normalized request `headers` contain `HX-Request: true`.
-
-| headers | returns |
-| --- | --- |
-| "host: localhost\nhx-request: true\n" | true |
-| "host: localhost\nhx-request: false\n" | false |
-| "host: localhost\n" | false |
 
 ### `req_bearer_token(headers: bytes) -> bytes`
 

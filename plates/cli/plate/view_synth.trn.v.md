@@ -1,11 +1,15 @@
 # cli/plate/view_synth
 
-Compile-time verified HTML template compiler for Plate `views/*.html` templates.
-Parses typed `<!-- @params ... -->` headers, validates balanced HTML tags, `@if`/`@else`/`@endif`
-branch balance, declared variable references, and compile-time `@asset(...)` / `@svg(...)`
-references against `_plate.trn.v.md` `## Assets`, and synthesizes a 100% dependency-free,
-Z3-verifiable `<plate>/views/<name>` module exporting `render(...) -> bytes` with context-aware
-auto-escaping and safe URL scheme validation on `href`/`src`/`action`/`hx-*` attributes.
+Compile-time verified multi-format template compiler for Plate `views/*` templates (`.html`,
+`.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`).
+Parses typed `<!-- @params ... -->` or leading `@params ...` headers, enforces format-appropriate
+compile-time structural validation (HTML5 balanced tags & void elements for `.html`; strict
+case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for `.xml`/`.rss`/`.atom`/`.svg`;
+disallowing `<script>` in `.svg`), validates `@if`/`@else`/`@endif` branch balance, declared
+variable references, and compile-time `@asset(...)` / `@svg(...)` references against
+`_plate.trn.v.md` `## Assets`, and synthesizes a 100% dependency-free, Z3-verifiable
+`<plate>/views/<name>` module exporting `render(...) -> bytes` with format-aware auto-escaping
+(HTML, XML, JSON, or plain UTF-8) and safe URL scheme validation on HTML/SVG URL attributes.
 
 ## Dependencies
 - `std` (allow: `alloc, fs`)
@@ -17,30 +21,52 @@ auto-escaping and safe URL scheme validation on `href`/`src`/`action`/`hx-*` att
 
 ## Behavior
 
-### `view_ns_from_rel(cur_name: bytes, rel_html: bytes) -> bytes`
+### `view_format_from_path(path: bytes) -> int`
 
-Converts a Plate namespace and a relative path under `views/` ending in `.html` into a valid
-Terrane module namespace (`<cur_name>/views/<stem>`), or empty bytes if invalid.
+Maps a template file path's extension to its format mode (`0` = HTML, `1` = strict XML for
+`.xml`/`.rss`/`.atom`, `2` = SVG, `3` = plain text for `.txt`/`.md`, `4` = JSON), or `-1` if
+unsupported.
 
-| cur_name | rel_html | returns |
+| path | returns |
+| --- | --- |
+| "views/page.html" | 0 |
+| "views/feed.xml" | 1 |
+| "views/feed.rss" | 1 |
+| "views/feed.atom" | 1 |
+| "views/badge.svg" | 2 |
+| "views/email.txt" | 3 |
+| "views/notes.md" | 3 |
+| "views/payload.json" | 4 |
+| "views/style.css" | -1 |
+
+### `view_ns_from_rel(cur_name: bytes, rel_path: bytes) -> bytes`
+
+Converts a Plate namespace and a relative path under `views/` with a supported template extension
+into a valid Terrane module namespace (`<cur_name>/views/<stem>`), or empty bytes if invalid.
+
+| cur_name | rel_path | returns |
 | --- | --- | --- |
 | "weather" | "views/page.html" | "weather/views/page" |
+| "weather" | "views/feed.xml" | "weather/views/feed" |
+| "weather" | "views/feed.rss" | "weather/views/feed" |
 | "weather" | "views/partials/card.html" | "weather/views/partials/card" |
+| "weather" | "views/email.txt" | "weather/views/email" |
+| "weather" | "views/payload.json" | "weather/views/payload" |
 | "weather" | "views/Bad.html" | "" |
 | "weather" | "assets/app.css" | "" |
 | "weather" | "views/.hidden.html" | "" |
 
 ### `synthesize_view_spec(ns: bytes, view_src: bytes) -> bytes`
 
-Parses the optional `<!-- @params ... -->` header from `view_src` and returns the canonical
-virtual `.trn.v.md` specification bytes for `<ns>` exporting `render(...) -> bytes`, or empty
-bytes if the `@params` header is malformed.
+Parses the optional `<!-- @params ... -->` or `@params ...` header from `view_src` and returns the
+canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting `render(...) -> bytes`, or
+empty bytes if the `@params` header is malformed.
 
-### `synthesize_view_module(ns: bytes, plate_dir: bytes, view_src: bytes) -> bytes`
+### `synthesize_view_module(ns: bytes, plate_dir: bytes, view_path: bytes, view_src: bytes) -> bytes`
 
-Compiles `view_src` into a dependency-free, Z3-verifiable Terrane `.trn` module implementing
-`render(...) -> bytes`, resolving `@asset(...)` and `@svg(...)` against `plate_dir/_plate.trn.v.md`.
-Returns `[0, module_bytes...]` on success or `[1, utf8_error...]` on compile-time template error
-(unbalanced tags, unknown variable, missing asset, unsafe SVG, or malformed directive).
+Compiles `view_src` (using format mode inferred from `view_path`) into a dependency-free,
+Z3-verifiable Terrane `.trn` module implementing `render(...) -> bytes`, resolving `@asset(...)`
+and `@svg(...)` against `plate_dir/_plate.trn.v.md`. Returns `[0, module_bytes...]` on success or
+`[1, utf8_error...]` on compile-time template error.
 
 - Returns `len(result) >= 1`
