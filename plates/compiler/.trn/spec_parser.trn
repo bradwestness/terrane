@@ -93,6 +93,8 @@
   ;   46=REC_ASSET         ([46, url_s, url_e, dir_s, dir_e, line_no])
   ;   47=REC_WASM          ([47, alias_s, alias_e, path_s, path_e, line_no])
   ;   48=REC_WASM_HASH     ([48, hash_s, hash_e, line_no, 0, 0])
+  ;   49=REC_CONFIG        ([49, row_s, row_e, line_no, 0, 0])
+  ;   50=REC_SERVICE       ([50, bul_s, bul_e, line_no, 0, 0])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1292,6 +1294,20 @@
           (if (ne (band seen 131072) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 131072))
           (store st ST_SECTION 20)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "config")
+        (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+          (if (ne (band seen 262144) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 262144))
+          (store st ST_SECTION 21)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "services")
+        (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+          (if (ne (band seen 524288) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 524288))
+          (store st ST_SECTION 22)
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
@@ -2821,11 +2837,34 @@
                 (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
               (let_mut rs (call trim_left src (add arrow 2) b))
               (let_mut re (call trim_right src rs b))
+              ; Strip optional trailing `(allow: ...)` annotation on route declarations
+              (if (and (gt re rs) (eq (load_u8 src (sub re 1)) CH_RPAREN))
+                (then
+                  (let lp (call rfind_byte src rs (sub re 1) CH_LPAREN))
+                  (if (ge lp rs)
+                    (then
+                      (let ins (call trim_left src (add lp 1) (sub re 1)))
+                      (let ine (call trim_right src ins (sub re 1)))
+                      (if (call slice_starts_ci src ins ine "allow:")
+                        (then
+                          (let cm (call parse_cap_list src (add ins 6) ine))
+                          (if (lt cm 0) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                          (set re (call trim_right src rs lp))))))))
               (if (and (ge (sub re rs) 2) (eq (load_u8 src rs) CH_BACKTICK) (eq (load_u8 src (sub re 1)) CH_BACKTICK))
                 (then
                   (set rs (call trim_left src (add rs 1) (sub re 1)))
                   (set re (call trim_right src rs (sub re 1)))))
-              (if (or (ge rs re) (not (call is_ident_slice src rs re)))
+              ; Allow either bare `handler` or qualified `mod::handler`
+              (let_mut r_ok false)
+              (if (and (lt rs re) (call is_ident_slice src rs re))
+                (then (set r_ok true))
+                (else
+                  (let c1 (call find_byte src rs re CH_COLON))
+                  (if (and (gt c1 rs) (lt (add c1 2) re) (eq (load_u8 src (add c1 1)) CH_COLON))
+                    (then
+                      (if (and (call is_namespace_slice src rs c1) (call is_ident_slice src (add c1 2) re))
+                        (then (set r_ok true)))))))
+              (if (not r_ok)
                 (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
               (do (call emit_rec out 34 mid ps pe rs re))))
           (ret STATUS_OK)))
@@ -2884,6 +2923,17 @@
       (if (eq sec 20)
         (then
           (if is_bul (then (ret (call handle_wasm_bullet src bs b line_no out))))
+          (ret STATUS_OK)))
+      (if (eq sec 21)
+        (then
+          (if (and (lt a b) (eq (load_u8 src a) CH_PIPE))
+            (then
+              (if (not (call is_table_sep src a b))
+                (then (do (call emit_rec out 49 a b line_no 0 0))))))
+          (ret STATUS_OK)))
+      (if (eq sec 22)
+        (then
+          (if is_bul (then (do (call emit_rec out 50 bs b line_no 0 0))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

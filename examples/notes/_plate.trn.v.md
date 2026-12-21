@@ -13,6 +13,28 @@ SVGs, `ext/pave/{page,hx,dev}` HTMX hypermedia helpers, and embedded file-backed
 - `ext/pave` (allow: `alloc`)
 - `ext/http` (allow: `alloc, io, clock, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
+- `ext/config` (allow: `alloc, fs, io`)
+- `ext/host` (allow: `alloc`)
+
+## Config
+| Key | Type | Default | Env | Flag | Constraints |
+| --- | --- | --- | --- | --- | --- |
+| `host` | `bytes` | `"127.0.0.1"` | `NOTES_HOST` | `--host` | non-empty |
+| `port` | `int` | `8080` | `NOTES_PORT` | `--port` | `0..=65535` |
+| `db_dir` | `bytes` | `".terrane/notes_data"` | `NOTES_DB_DIR` | `--db-dir` | non-empty |
+| `selftest_dir` | `bytes` | `""` | `NOTES_SELFTEST` | `--selftest` | |
+
+## Services
+- `db`: `ext/sqlite/db::SqliteDb` (init: `notes/store::open_notes_db(cfg.db_dir)`, ready: `ext/sqlite/db::is_open`, stop: `ext/sqlite/db::close`)
+
+## Routes
+- `GET /health` -> `handle_request`
+- `GET /api/notes` -> `handle_request`
+- `GET /` -> `handle_request`
+- `GET /notes` -> `handle_request`
+- `POST /notes` -> `handle_request`
+- `POST /notes/:id/pin` -> `handle_request`
+- `POST /notes/:id/delete` -> `handle_request`
 
 ## Assets
 - `/static/` <- `assets/`

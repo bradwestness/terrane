@@ -13,6 +13,8 @@ assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 
 - `ext/pave` (allow: `alloc`)
 - `ext/http` (allow: `alloc, io, clock, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
+- `ext/config` (allow: `alloc, fs, io`)
+- `ext/host` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 512 KB

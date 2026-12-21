@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 ## Now
 
-1. **Declarative Compile-Time App Wiring (`app.trn.v.md` — Framework Phase 2):** Extend `terrane-build` and `ext/pave` to compile `## Config`, `## Services`, `## Lifecycle`, and `## Routes` manifest sections into zero-reflection verified `.trn` config loaders (Z3-proved bounds over `ext/config`), ordered service startup/reverse-order teardown over `ext/host`, static routers with `RequestScope` + `ext/log`, and per-route least-privilege capability verification; refactor `examples/notes` and `examples/weather` onto it.
-2. **High-Concurrency Event Loop (`epoll` / `kqueue` / Socket `io_uring`):** Add `O(ready)` readiness multiplexing (`epoll` on Linux, `kqueue` on macOS, plus optional Linux `io_uring` multishot `accept`/`recv`/`send`) and length-bounded `net.tcp_write_slice` to `std/http/serve` and `ext/http/server` so servers scale cleanly to 10,000+ concurrent connections without per-tick `pollfd` array rebuilds.
-3. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
+1. **High-Concurrency Event Loop (`epoll` / `kqueue` / Socket `io_uring`):** Add `O(ready)` readiness multiplexing (`epoll` on Linux, `kqueue` on macOS, plus optional Linux `io_uring` multishot `accept`/`recv`/`send`) and length-bounded `net.tcp_write_slice` to `std/http/serve` and `ext/http/server` so servers scale cleanly to 10,000+ concurrent connections without per-tick `pollfd` array rebuilds.
+2. **Optional LLVM IR Backend (`--target llvm`):** Emit LLVM IR annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata so CPU-bound kernels can opt into LLVM `-O3` auto-vectorization while keeping the zero-dependency native backends as the default.
 
 ## Next
 

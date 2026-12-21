@@ -6,7 +6,7 @@
 
   (const MAX_PLATES i64 64)
   (const PLATE_STRIDE i64 8)
-  (const MAX_CAT_MEMS i64 256)
+  (const MAX_CAT_MEMS i64 512)
   (const CAT_MEM_STRIDE i64 14)
   (const MAX_MEM_DEPS i64 512)
   (const MEM_DEP_STRIDE i64 6)

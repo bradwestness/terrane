@@ -18,6 +18,18 @@ Demonstrates end-to-end Terrane web application architecture using **Pave** (`pl
 ## Assets
 - `/static/` <- `assets/`
 
+## Config
+| Key | Type | Default | Env | Flag | Constraints |
+| --- | --- | --- | --- | --- | --- |
+| `host` | `bytes` | `"127.0.0.1"` | `WEATHER_HOST` | `--host` | non-empty |
+| `port` | `int` | `8080` | `WEATHER_PORT` | `--port` | `0..=65535` |
+| `db_path` | `bytes` | `"weather.tkv"` | `WEATHER_DB` | `--db` | non-empty |
+| `cache_ttl` | `int` | `600` | `WEATHER_CACHE_TTL` | `--cache-ttl` | `0..=86400` |
+| `geo_base` | `bytes` | `"https://geocoding-api.open-meteo.com"` | `WEATHER_GEO_BASE` | `--geo-base` | non-empty |
+| `api_base` | `bytes` | `"https://api.open-meteo.com"` | `WEATHER_API_BASE` | `--api-base` | non-empty |
+| `unit` | `bytes` | `"f"` | `WEATHER_UNIT` | `--unit` | non-empty |
+| `dev` | `bool` | `false` | `WEATHER_DEV` | `--dev` | |
+
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
@@ -32,9 +44,11 @@ Demonstrates end-to-end Terrane web application architecture using **Pave** (`pl
 - `ext/pave` (allow: `alloc`)
 - `ext/storage` (allow: `alloc, clock, fs`)
 - `ext/cli` (allow: `alloc, io`)
+- `ext/config` (allow: `alloc, fs, io`)
+- `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 192 KB
+- Wasm size: <= 256 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10

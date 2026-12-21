@@ -6089,6 +6089,210 @@ class NativeCliSuite:
                 )
                 assert tbin.read_bytes()[: len(magic)] == magic, f"bad magic for {tgt}"
 
+    def test_declarative_app_wiring_phase2(self) -> None:
+        """Suite #41: Phase 2 declarative ## Config / ## Services / ## Routes compile-time wiring."""
+        r = run_cmd([self.terrane, "verify", "plates/cli/plate/app_synth.trn.v.md"], cwd=self.repo_root)
+        assert b"verify ok:" in r.stdout
+
+        with tempfile.TemporaryDirectory(prefix="terrane-phase2-") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+
+            # 1. Compile-time secret guardrail MUST reject hardcoded default on secret config key
+            bad_sec = ws / "plates" / "bad_sec"
+            (bad_sec / ".trn").mkdir(parents=True)
+            (bad_sec / "_plate.trn.v.md").write_text(
+                "# bad_sec\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, fs, io`)\n- `ext` (allow: `alloc, fs, io`)\n\n"
+                "## Config\n"
+                "| Key | Type | Default | Env | Flag | Constraints |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| `api_key` | `secret` | `\"sk_leaked\"` | `API_KEY` | | |\n",
+                encoding="utf-8",
+            )
+            (bad_sec / "main.trn.v.md").write_text(
+                "# bad_sec/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_sec / ".trn" / "main.trn").write_text(
+                "(module bad_sec/main (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            rb1 = run_cmd([self.terrane, "build", "plates/bad_sec", "--native", "-o", str(ws / "b1")], cwd=ws, expect_ok=False)
+            assert rb1.returncode != 0 and b"compile-time secret guardrail" in (rb1.stdout + rb1.stderr), (
+                f"expected secret guardrail rejection, got rc={rb1.returncode} out={rb1.stdout!r} err={rb1.stderr!r}"
+            )
+
+            # 2. Compile-time int bounds guardrail MUST reject out-of-range default
+            bad_bnd = ws / "plates" / "bad_bnd"
+            (bad_bnd / ".trn").mkdir(parents=True)
+            (bad_bnd / "_plate.trn.v.md").write_text(
+                "# bad_bnd\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Config\n"
+                "| Key | Type | Default | Env | Flag | Constraints |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| `port` | `int` | `99999` | `PORT` | `--port` | `1..=65535` |\n",
+                encoding="utf-8",
+            )
+            (bad_bnd / "main.trn.v.md").write_text(
+                "# bad_bnd/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_bnd / ".trn" / "main.trn").write_text(
+                "(module bad_bnd/main (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            rb2 = run_cmd([self.terrane, "build", "plates/bad_bnd", "--native", "-o", str(ws / "b2")], cwd=ws, expect_ok=False)
+            assert rb2.returncode != 0 and b"out of declared bounds" in (rb2.stdout + rb2.stderr), (
+                f"expected bounds rejection, got rc={rb2.returncode} out={rb2.stdout!r} err={rb2.stderr!r}"
+            )
+
+            # 3. Compile-time unknown cfg.<field> in ## Services MUST be rejected
+            bad_svc = ws / "plates" / "bad_svc"
+            (bad_svc / ".trn").mkdir(parents=True)
+            (bad_svc / "_plate.trn.v.md").write_text(
+                "# bad_svc\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Config\n"
+                "| Key | Type | Default | Env | Flag | Constraints |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| `port` | `int` | `8080` | `PORT` | `--port` | `1..=65535` |\n\n"
+                "## Services\n"
+                "- `db`: `ext/sqlite/db::SqliteDb` (init: `bad_svc/main::open_it(cfg.missing_key)`)\n",
+                encoding="utf-8",
+            )
+            (bad_svc / "main.trn.v.md").write_text(
+                "# bad_svc/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_svc / ".trn" / "main.trn").write_text(
+                "(module bad_svc/main (fn main (params (ref args bytes)) (eff alloc fs io) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            rb3 = run_cmd([self.terrane, "build", "plates/bad_svc", "--native", "-o", str(ws / "b3")], cwd=ws, expect_ok=False)
+            assert rb3.returncode != 0 and b"unknown config key" in (rb3.stdout + rb3.stderr), (
+                f"expected unknown config key rejection, got rc={rb3.returncode} out={rb3.stdout!r} err={rb3.stderr!r}"
+            )
+
+            # 4. Full happy-path declarative app wiring: Config + Secret + Ordered Services + Routes + Probes
+            wired = ws / "plates" / "wired_app"
+            (wired / ".trn").mkdir(parents=True)
+            (wired / "_plate.trn.v.md").write_text(
+                "# wired_app\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, fs, io`)\n"
+                "- `ext/config` (allow: `alloc, fs, io`)\n"
+                "- `ext/host` (allow: `alloc`)\n\n"
+                "## Config\n"
+                "| Key | Type | Default | Env | Flag | Constraints |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| `host` | `bytes` | `\"127.0.0.1\"` | `WIRED_HOST` | `--host` | non-empty |\n"
+                "| `port` | `int` | `8080` | `WIRED_PORT` | `--port` | `1..=65535` |\n"
+                "| `debug` | `bool` | `false` | `WIRED_DEBUG` | `--debug` | |\n"
+                "| `api_key` | `secret` | *(required)* | `WIRED_API_KEY` | | `cred:api_key` |\n\n"
+                "## Services\n"
+                "- `alpha`: `wired_app/svc::SvcHandle` (init: `wired_app/svc::start_alpha(cfg.host)`, ready: `wired_app/svc::is_ready`, stop: `wired_app/svc::stop_svc`)\n"
+                "- `beta`: `wired_app/svc::SvcHandle` (init: `wired_app/svc::start_beta(cfg.port)`, ready: `wired_app/svc::is_ready`, stop: `wired_app/svc::stop_svc`)\n\n"
+                "## Routes\n"
+                "- `GET /health` -> `main`\n"
+                "- `POST /orders/:id/pay` -> `main`\n",
+                encoding="utf-8",
+            )
+            (wired / "svc.trn.v.md").write_text(
+                "# wired_app/svc\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io`)\n\n"
+                "## Behavior\n\n"
+                "### `start_alpha(host: bytes) -> SvcHandle`\n\nStarts alpha.\n\n"
+                "### `start_beta(port: int) -> SvcHandle`\n\nStarts beta.\n\n"
+                "### `is_ready(s: SvcHandle) -> bool`\n\nChecks readiness.\n\n"
+                "### `stop_svc(s: SvcHandle) -> bool`\n\nStops service.\n",
+                encoding="utf-8",
+            )
+            (wired / ".trn" / "svc.trn").write_text(
+                """(module wired_app/svc
+  (use std/io/console as con)
+  (struct SvcHandle (field name bytes) (field ok bool))
+  (fn start_alpha (params (ref host bytes)) (eff alloc io) (ret SvcHandle)
+    (body (do (call con::println "START:alpha")) (ret (new SvcHandle "alpha" (gt (len host) 0)))))
+  (fn start_beta (params (val port i64)) (eff alloc io) (ret SvcHandle)
+    (body (do (call con::println "START:beta")) (ret (new SvcHandle "beta" (gt port 0)))))
+  (fn is_ready (params (ref s SvcHandle)) (eff) (ret bool) (body (ret (get s ok))))
+  (fn stop_svc (params (ref s SvcHandle)) (eff alloc io) (ret bool)
+    (body (do (call con::print "STOP:")) (do (call con::println (get s name))) (ret true)))
+)
+""",
+                encoding="utf-8",
+            )
+            (wired / "main.trn.v.md").write_text(
+                "# wired_app/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, fs, io`)\n"
+                "- `ext/config` (allow: `alloc, fs, io`)\n"
+                "- `ext/host` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (wired / ".trn" / "main.trn").write_text(
+                """(module wired_app/main
+  (use std/core/slice as sl)
+  (use std/text/str as ts)
+  (use std/http/server as hs)
+  (use std/io/console as con)
+  (use ext/config/secret as sec)
+  (use wired_app/app as wapp)
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc fs io)
+    (ret i64)
+    (body
+      (let cfg (call wapp::load_config args))
+      (if (not (get cfg ok)) (then (do (call con::eprintln (get cfg error_report))) (ret 10)))
+      (if (not (call sl::bytes_eq (get cfg host) "127.0.0.1")) (then (ret 11)))
+      (if (ne (get cfg port) 9443) (then (ret 12)))
+      (if (not (get cfg debug)) (then (ret 13)))
+      (if (not (call sec::secret_eq_bytes (get cfg api_key) "wired_secret_42")) (then (ret 14)))
+      (let summ (call wapp::config_summary_json cfg))
+      (if (call ts::contains summ "wired_secret_42") (then (ret 15)))
+      (if (not (call ts::contains summ "\\"[REDACTED]\\"")) (then (ret 16)))
+
+      (let host (call wapp::create_host_state 1000))
+      (if (ne (call hs::response_status (call wapp::probe_response host "GET" "/readyz")) 503) (then (ret 17)))
+      (let svcs (call wapp::start_services host cfg))
+      (if (not (get svcs ok)) (then (ret 18)))
+      (if (ne (call hs::response_status (call wapp::probe_response host "GET" "/readyz")) 200) (then (ret 19)))
+      (if (ne (call hs::response_status (call wapp::probe_response host "GET" "/healthz")) 200) (then (ret 20)))
+
+      (if (ne (call wapp::route_count) 2) (then (ret 21)))
+      (if (ne (call wapp::match_route_id "GET" "/health") 1) (then (ret 22)))
+      (if (ne (call wapp::match_route_id "POST" "/orders/ord-9/pay") 2) (then (ret 23)))
+      (if (ne (call wapp::match_route_id "DELETE" "/nope") 0) (then (ret 24)))
+
+      (do (call wapp::stop_services host svcs cfg))
+      (if (not (call sec::secret_is_empty (get cfg api_key))) (then (ret 25)))
+      (if (ne (call hs::response_status (call wapp::probe_response host "GET" "/healthz")) 503) (then (ret 26)))
+      (do (call con::println "PHASE2_WIRING_OK"))
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+            (ws / "config.toml").write_text('host = "10.0.0.2"\nport = 8081\n', encoding="utf-8")
+            (ws / ".env").write_text("WIRED_DEBUG=true\n", encoding="utf-8")
+            sec_f = ws / "wired.key"
+            sec_f.write_text("wired_secret_42\n", encoding="utf-8")
+
+            run_cmd([self.terrane, "verify", "plates/wired_app"], cwd=ws)
+            out_bin = ws / ("wired_app.exe" if os.name == "nt" else "wired_app")
+            run_cmd([self.terrane, "build", "plates/wired_app", "--native", "--no-cache", "-o", str(out_bin)], cwd=ws)
+            env = os.environ.copy()
+            env["WIRED_PORT"] = "9443"
+            env["WIRED_API_KEY_FILE"] = str(sec_f)
+            res = run_cmd([str(out_bin), "--host", "127.0.0.1"], cwd=ws, env=env)
+            lines = [ln.strip() for ln in res.stdout.decode("utf-8").splitlines() if ln.strip()]
+            assert lines == ["START:alpha", "START:beta", "STOP:beta", "STOP:alpha", "PHASE2_WIRING_OK"], (
+                f"unexpected lifecycle order/output: {lines!r}\nstderr={res.stderr!r}"
+            )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -6131,6 +6335,7 @@ class NativeCliSuite:
             self.test_clock_now_ns_and_ext_otel_stack,
             self.test_native_codegen_optimizer_and_4target_parity,
             self.test_app_framework_phase1_config_log_host,
+            self.test_declarative_app_wiring_phase2,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

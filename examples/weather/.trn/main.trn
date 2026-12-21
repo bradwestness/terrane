@@ -11,6 +11,9 @@
   (use std/http/serve as http)
   (use ext/cli/app as app)
   (use ext/http/server as xsrv)
+  (use ext/pave/page as pave)
+  (use ext/host/lifecycle as life)
+  (use weather/app as wapp)
   (use weather/api as api)
   (use weather/web as web)
 
@@ -168,7 +171,7 @@
       (ret unit)))
 
   (fn handle_conn_scoped
-    (params (val cfd i64) (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64) (ref boot_id bytes))
+    (params (val cfd i64) (ref host_st life::HostState) (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64) (ref boot_id bytes))
     (eff alloc clock rng fs http net)
     (ret unit)
     (body
@@ -178,25 +181,30 @@
         (then
           (let _e (call http::write_error cfd (get req status) false "bad request"))
           (ret unit)))
-      (let env (call web::handle_http_request geo_base api_base db_path cache_ttl_s boot_id
-                     (get req method) (get req target) (get req headers) (get req body)))
+      (let pth (call pave::route_path (get req target)))
+      (let prb (call wapp::probe_response host_st (get req method) pth))
+      (let env (select (gt (len prb) 0) prb
+                 (call web::handle_http_request geo_base api_base db_path cache_ttl_s boot_id
+                       (get req method) (get req target) (get req headers) (get req body))))
       (let _w (call xsrv::send_single_response cfd env))
       (ret unit)))
 
   (fn cmd_serve
-    (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64) (ref args bytes))
+    (params (ref host_s bytes) (val port i64) (val dev_mode bool) (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64))
     (eff alloc clock rng fs http io net)
     (ens (or (eq result 0) (eq result 1) (eq result 2)))
     (ret i64)
     (body
-      (let host_s (call cli::option_str args "--host" "-H" "127.0.0.1"))
-      (let port (call app::require_port args "--port" "-p" 8080))
-      (if (lt port 0) (then (ret 2)))
-      (let dev_mode (call cli::has_flag args "--dev" ""))
+      (let host_st (call wapp::create_host_state 2000))
+      (do (call life::host_begin_start host_st))
       (let boot_id (select dev_mode (call str::format_i64 (call clk::now_ms)) ""))
       (let lst (call xsrv::bind_server host_s port))
       (if (not (get lst ok))
-        (then (do (call term::eprintln_err "error: failed to bind TCP listener")) (ret 1)))
+        (then
+          (do (call life::host_mark_failed host_st))
+          (do (call term::eprintln_err "error: failed to bind TCP listener"))
+          (ret 1)))
+      (do (call life::host_mark_started host_st))
       (let ban (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes ban "weather dashboard listening on http://"))
       (do (call sb::str_buf_push_bytes ban host_s))
@@ -211,9 +219,11 @@
         (let cfd (call http::accept (get lst fd)))
         (if (lt cfd 0) (then (break)))
         (arena_scope
-          (do (call handle_conn_scoped cfd geo_base api_base db_path cache_ttl_s boot_id)))
+          (do (call handle_conn_scoped cfd host_st geo_base api_base db_path cache_ttl_s boot_id)))
         (do (call http::close cfd)))
+      (do (call life::host_begin_stop host_st (call clk::now_ms)))
       (do (call xsrv::close_server lst))
+      (do (call life::host_mark_stopped host_st))
       (ret 0)))
 
   (fn main
@@ -224,15 +234,21 @@
     (body
       (let pre (call app::handle_common_flags args KNOWN_FLAGS VALUE_FLAGS "weather 0.1.0" USAGE_TEXT))
       (if (ge pre 0) (then (ret pre)))
-      (let db_path (call cli::option_str args "--db" "-d" "weather.tkv"))
-      (let cache_ttl_s (call cli::option_i64 args "--cache-ttl" "" 600))
-      (let geo_base (call cli::option_str args "--geo-base" "" DEFAULT_GEO_BASE))
-      (let api_base (call cli::option_str args "--api-base" "" DEFAULT_API_BASE))
-      (let tunit (call cli::option_str args "--unit" "-u" "f"))
+      (let cfg (call wapp::load_config args))
+      (if (not (get cfg ok))
+        (then
+          (do (call term::eprintln_err (get cfg error_report)))
+          (ret 2)))
+      ; Short-flag overrides (-H, -p, -d, -u) layered cleanly on top of compiled AppConfig
+      (let host_s (call cli::option_str args "-H" "" (get cfg host)))
+      (let port (call app::require_port args "-p" "" (get cfg port)))
+      (if (lt port 0) (then (ret 2)))
+      (let db_path (call cli::option_str args "-d" "" (get cfg db_path)))
+      (let tunit (call cli::option_str args "-u" "" (get cfg unit)))
       (let cmd (call cli::positional_at args 0 VALUE_FLAGS))
       (if (or (eq (len cmd) 0) (call eq_lit cmd "serve"))
-        (then (ret (call cmd_serve geo_base api_base db_path cache_ttl_s args))))
+        (then (ret (call cmd_serve host_s port (get cfg dev) (get cfg geo_base) (get cfg api_base) db_path (get cfg cache_ttl)))))
       (if (call eq_lit cmd "now")
-        (then (ret (call cmd_now geo_base api_base db_path cache_ttl_s tunit args))))
+        (then (ret (call cmd_now (get cfg geo_base) (get cfg api_base) db_path (get cfg cache_ttl) tunit args))))
       (ret (call app::die_unknown_cmd cmd))))
 )
