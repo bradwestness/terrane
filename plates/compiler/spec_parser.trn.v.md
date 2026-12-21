@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), compile-time static asset bundles (`## Assets`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -147,6 +147,10 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Behavior\n### `f() -> bool`\n#### Scenario: ok count\n- When `f()`\n- Then `http GET \"https://ex.test\" was called 1 times in last call`\n- Then `fails with \"unreachable\"`\n" | STATUS_OK |
 | "# a\n## Behavior\n### `f() -> bool`\n#### Scenario: bad fault\n- When `f()`\n- Then `fails with`\n" | ERR_BAD_CONTRACT |
 | "# a\n## Sequence: dup\n```mermaid\nsequenceDiagram\n  participant A as x/a\n  participant A as x/b\n  A->>A: f()\n  A-->>A: 0\n```\n" | ERR_BAD_MERMAID |
+| "# app\n## Assets\n- `/static/` <- `assets/`\n" | STATUS_OK |
+| "# app\n## Assets\n- `/static/` <- `../secrets`\n" | ERR_BAD_DEP |
+| "# app\n## Assets\n- `static/` <- `assets/`\n" | ERR_BAD_DEP |
+| "# app\n## Assets\n## Assets\n" | ERR_DUP_SECTION |
 
 #### Case: valid minimal executable spec
 - `src`:
@@ -162,7 +166,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 
 ### `lint_spec_md(src: bytes, core_only: bool) -> buf`
 
-Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`), and self-hosting capabilities (`smt`, `wasm`).
+Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, `## Assets`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`), and self-hosting capabilities (`smt`, `wasm`).
 
 - Returns `len(result) >= HEADER_LEN`
 
@@ -178,6 +182,7 @@ Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid 
 | "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n## Routes\n- `GET /health` -> `h`\n## Behavior\n### `h() -> bytes`\n" | false | STATUS_OK |
 | "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Routes\n- `GET /health` -> `h`\n" | true | ERR_BAD_SUBSECTION |
+| "# Shop/Api\n## Assets\n- `/static/` <- `assets/`\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Limits\n- Wasm size: <= 16 KB\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Max file lines: <= 600\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Overflow: bv\n" | true | STATUS_OK |

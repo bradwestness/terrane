@@ -25,6 +25,29 @@
         (set i (add i 1)))
       (ret false)))
 
+  (fn dev_in_watched_dir
+    (params (ref p bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len p))
+      (if (ge n 7)
+        (then
+          (if (or (call cur::slices_eq p 0 7 "assets/" 0 7) (call cur::slices_eq p 0 7 "assets\\" 0 7)) (then (ret true)))))
+      (if (ge n 6)
+        (then
+          (if (or (call cur::slices_eq p 0 6 "views/" 0 6) (call cur::slices_eq p 0 6 "views\\" 0 6)) (then (ret true)))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (le (add i 8) n)
+          (then
+            (if (or (call cur::slices_eq p i 8 "/assets/" 0 8) (call cur::slices_eq p i 8 "\\assets\\" 0 8)) (then (ret true)))))
+        (if (le (add i 7) n)
+          (then
+            (if (or (call cur::slices_eq p i 7 "/views/" 0 7) (call cur::slices_eq p i 7 "\\views\\" 0 7)) (then (ret true)))))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn dev_is_watched_file
     (params (ref p bytes))
     (eff)
@@ -32,7 +55,8 @@
     (body
       (if (call dev_is_ignored_path p) (then (ret false)))
       (if (call u::has_suffix p ".trn") (then (ret true)))
-      (ret (call u::has_suffix p ".trn.v.md"))))
+      (if (call u::has_suffix p ".trn.v.md") (then (ret true)))
+      (ret (call dev_in_watched_dir p))))
 
   ; Computes an order-independent 256-bit BLAKE3 XOR fingerprint + file count into `out_fp[0..5]`.
   (fn dev_hash_tree

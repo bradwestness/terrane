@@ -4,7 +4,7 @@ Real-world Terrane Weather & 7-Day Forecast Dashboard backed by the live Open-Me
 (`geocoding-api.open-meteo.com` + `api.open-meteo.com`).
 
 Demonstrates end-to-end Terrane web application architecture using `plates/ext/`:
-- MASH-stack UI (`ext/http/{middleware,server}` + `std/html/builder` + HTMX + Pico CSS + inline Lucide SVGs)
+- MASH-stack UI (`ext/http/{middleware,server}` + `std/html/builder` + compile-time verified `## Assets` static bundle + HTMX + Pico CSS + inline Lucide SVGs)
 - Outbound HTTPS JSON client (`ext/http/client`) with automatic `gzip`/`deflate`/`zstd`
   decompression under Z3-proved bomb ceilings and `Retry-After`-aware full-jitter backoff
 - Inbound HTTP/1.1 middleware (`ext/http/middleware`: `zstd > gzip > deflate` response
@@ -14,6 +14,9 @@ Demonstrates end-to-end Terrane web application architecture using `plates/ext/`
 
 ## Permissions
 - Only: `alloc, clock, rng, fs, http, io, net`
+
+## Assets
+- `/static/` <- `assets/`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
