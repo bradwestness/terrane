@@ -338,13 +338,13 @@
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "core" 0 4) (call std/core/cursor::slices_eq src s l "wasm" 0 4)))))
 
-  ; Returns `true` if `src[s..s+l]` is a supported native cross-compilation `--target`.
+  ; Returns `true` if `src[s..s+l]` is a supported native cross-compilation or LLVM IR `--target`.
   (fn is_valid_native_target
     (params (ref src bytes) (val s i64) (val l i64))
     (eff)
     (ret bool)
     (body
-      (let is_short (or (call std/core/cursor::slices_eq src s l "linux-x86_64" 0 12) (call std/core/cursor::slices_eq src s l "linux-arm64" 0 11) (call std/core/cursor::slices_eq src s l "macos-arm64" 0 11) (call std/core/cursor::slices_eq src s l "windows-x86_64" 0 14)))
+      (let is_short (or (call std/core/cursor::slices_eq src s l "linux-x86_64" 0 12) (call std/core/cursor::slices_eq src s l "linux-arm64" 0 11) (call std/core/cursor::slices_eq src s l "macos-arm64" 0 11) (call std/core/cursor::slices_eq src s l "windows-x86_64" 0 14) (call std/core/cursor::slices_eq src s l "llvm" 0 4) (call std/core/cursor::slices_eq src s l "llvm-ir" 0 7)))
       (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22)))
       (ret (or is_short is_triple))))
 
@@ -596,7 +596,7 @@
                         (if (eq tag TAG_TARGET)
                           (then
                             (if (not (call is_valid_native_target argv_nul vs vl))
-                              (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, or windows-x86_64)\n"))))))
+                              (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, or llvm)\n"))))))
                         (do (call emit_tlv out tag argv_nul vs vl)))))
                   (else
                     (do (call emit_tlv out TAG_POS argv_nul ts tl))

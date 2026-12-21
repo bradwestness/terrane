@@ -1,0 +1,76 @@
+; Tree-shaken C-libc runtime helper definitions for io.*, fs.*, clock.*, and rng.*.
+(module native/llvm/emit
+  (use std/alloc/str_buf as sb)
+  (use native/common/state as cs)
+
+  (const RT_CSTR bytes "define internal ptr @trn_rt_cstr(ptr %d) {\nentry:\n  %n = load i64, ptr %d, align 8\n  %s = getelementptr inbounds i8, ptr %d, i64 8\n  %p = load ptr, ptr %s, align 8\n  %n1 = add i64 %n, 1\n  %out = call ptr @trn_rt_alloc(i64 %n1)\n  %ok = icmp sgt i64 %n, 0\n  br i1 %ok, label %cp, label %z\ncp:\n  call void @llvm.memmove.p0.p0.i64(ptr %out, ptr %p, i64 %n, i1 false)\n  br label %z\nz:\n  %end = getelementptr inbounds i8, ptr %out, i64 %n\n  store i8 0, ptr %end, align 1\n  ret ptr %out\n}\n\n")
+
+  (const RT_IO_I64 bytes "@.fmt.i64 = private unnamed_addr constant [5 x i8] c\"%lld\\00\", align 1\ndefine internal i64 @trn_rt_io_write_i64(i64 %v) {\nentry:\n  %buf = alloca [32 x i8], align 1\n  %n32 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt.i64, i64 %v)\n  %n = sext i32 %n32 to i64\n  %pos = icmp sgt i64 %n, 0\n  br i1 %pos, label %wr, label %done\nwr:\n  %_ = call i64 @write(i32 1, ptr %buf, i64 %n)\n  br label %done\ndone:\n  ret i64 0\n}\n\n")
+
+  (const RT_IO_OUT bytes "define internal i64 @trn_rt_io_write_bytes(ptr %d) {\nentry:\n  %n = load i64, ptr %d, align 8\n  %s = getelementptr inbounds i8, ptr %d, i64 8\n  %p = load ptr, ptr %s, align 8\n  %ok = icmp sgt i64 %n, 0\n  br i1 %ok, label %wr, label %done\nwr:\n  %_ = call i64 @write(i32 1, ptr %p, i64 %n)\n  br label %done\ndone:\n  ret i64 0\n}\n\n")
+
+  (const RT_IO_ERR bytes "define internal i64 @trn_rt_io_write_err(ptr %d) {\nentry:\n  %n = load i64, ptr %d, align 8\n  %s = getelementptr inbounds i8, ptr %d, i64 8\n  %p = load ptr, ptr %s, align 8\n  %ok = icmp sgt i64 %n, 0\n  br i1 %ok, label %wr, label %done\nwr:\n  %_ = call i64 @write(i32 2, ptr %p, i64 %n)\n  br label %done\ndone:\n  ret i64 0\n}\n\n")
+
+  (const RT_IO_ENV bytes "define internal ptr @trn_rt_io_env_get(ptr %k) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %k)\n  %v = call ptr @getenv(ptr %cs)\n  %isnull = icmp eq ptr %v, null\n  br i1 %isnull, label %empty, label %found\nempty:\n  %e = call ptr @trn_rt_alloc_bytes(i64 0)\n  ret ptr %e\nfound:\n  %n = call i64 @strlen(ptr %v)\n  %out = call ptr @trn_rt_alloc_bytes(i64 %n)\n  %s = getelementptr inbounds i8, ptr %out, i64 8\n  %dp = load ptr, ptr %s, align 8\n  call void @llvm.memmove.p0.p0.i64(ptr %dp, ptr %v, i64 %n, i1 false)\n  ret ptr %out\n}\n\n")
+
+  (const RT_IO_TTY bytes "define internal i64 @trn_rt_io_is_tty(i64 %fd) {\nentry:\n  %f32 = trunc i64 %fd to i32\n  %r = call i32 @isatty(i32 %f32)\n  %b = icmp ne i32 %r, 0\n  %z = zext i1 %b to i64\n  ret i64 %z\n}\n\n")
+
+  (const RT_IO_LINE bytes "define internal ptr @trn_rt_io_read_line() {\nentry:\n  %len = alloca i64, align 8\n  %ch = alloca i8, align 1\n  %buf = call ptr @trn_rt_alloc_bytes(i64 4096)\n  store i64 0, ptr %len, align 8\n  %ds = getelementptr inbounds i8, ptr %buf, i64 8\n  %dp = load ptr, ptr %ds, align 8\n  br label %loop\nloop:\n  %l = load i64, ptr %len, align 8\n  %room = icmp slt i64 %l, 4096\n  br i1 %room, label %rd, label %done\nrd:\n  %got = call i64 @read(i32 0, ptr %ch, i64 1)\n  %ok = icmp sgt i64 %got, 0\n  br i1 %ok, label %chk, label %done\nchk:\n  %c = load i8, ptr %ch, align 1\n  %isnl = icmp eq i8 %c, 10\n  br i1 %isnl, label %done, label %chkcr\nchkcr:\n  %iscr = icmp eq i8 %c, 13\n  br i1 %iscr, label %loop, label %put\nput:\n  %p = getelementptr inbounds i8, ptr %dp, i64 %l\n  store i8 %c, ptr %p, align 1\n  %nl = add i64 %l, 1\n  store i64 %nl, ptr %len, align 8\n  br label %loop\ndone:\n  %fl = load i64, ptr %len, align 8\n  store i64 %fl, ptr %buf, align 8\n  ret ptr %buf\n}\n\n")
+
+  (const RT_IO_STDIN bytes "define internal ptr @trn_rt_io_read_stdin() {\nentry:\n  %cap = alloca i64, align 8\n  %len = alloca i64, align 8\n  %buf = call ptr @trn_rt_alloc_bytes(i64 65536)\n  store i64 65536, ptr %cap, align 8\n  store i64 0, ptr %len, align 8\n  %ds = getelementptr inbounds i8, ptr %buf, i64 8\n  %dp = load ptr, ptr %ds, align 8\n  br label %loop\nloop:\n  %l = load i64, ptr %len, align 8\n  %c = load i64, ptr %cap, align 8\n  %rem = sub i64 %c, %l\n  %room = icmp sgt i64 %rem, 0\n  br i1 %room, label %rd, label %done\nrd:\n  %p = getelementptr inbounds i8, ptr %dp, i64 %l\n  %got = call i64 @read(i32 0, ptr %p, i64 %rem)\n  %ok = icmp sgt i64 %got, 0\n  br i1 %ok, label %adv, label %done\nadv:\n  %nl = add i64 %l, %got\n  store i64 %nl, ptr %len, align 8\n  br label %loop\ndone:\n  %fl = load i64, ptr %len, align 8\n  store i64 %fl, ptr %buf, align 8\n  ret ptr %buf\n}\n\n")
+
+  (const RT_FS_WR bytes "@.mode.wb = private unnamed_addr constant [3 x i8] c\"wb\\00\", align 1\ndefine internal i64 @trn_rt_fs_write_bytes(ptr %path, ptr %data) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %path)\n  %fp = call ptr @fopen(ptr %cs, ptr @.mode.wb)\n  %ok = icmp ne ptr %fp, null\n  br i1 %ok, label %wr, label %fail\nwr:\n  %n = load i64, ptr %data, align 8\n  %s = getelementptr inbounds i8, ptr %data, i64 8\n  %p = load ptr, ptr %s, align 8\n  %nw = call i64 @fwrite(ptr %p, i64 1, i64 %n, ptr %fp)\n  %_c = call i32 @fclose(ptr %fp)\n  %eq = icmp eq i64 %nw, %n\n  %r = zext i1 %eq to i64\n  ret i64 %r\nfail:\n  ret i64 0\n}\n\n")
+
+  (const RT_FS_RD bytes "define internal ptr @trn_rt_fs_read_bytes(ptr %path) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %path)\n  %fp = call ptr @fopen(ptr %cs, ptr @.mode.rb)\n  %ok = icmp ne ptr %fp, null\n  br i1 %ok, label %rd, label %fail\nrd:\n  %_s1 = call i32 @fseek(ptr %fp, i64 0, i32 2)\n  %sz = call i64 @ftell(ptr %fp)\n  %_s2 = call i32 @fseek(ptr %fp, i64 0, i32 0)\n  %pos = icmp sgt i64 %sz, 0\n  %cl = select i1 %pos, i64 %sz, i64 0\n  %out = call ptr @trn_rt_alloc_bytes(i64 %cl)\n  %s = getelementptr inbounds i8, ptr %out, i64 8\n  %dp = load ptr, ptr %s, align 8\n  %nr = call i64 @fread(ptr %dp, i64 1, i64 %cl, ptr %fp)\n  %_c = call i32 @fclose(ptr %fp)\n  store i64 %nr, ptr %out, align 8\n  ret ptr %out\nfail:\n  %e = call ptr @trn_rt_alloc_bytes(i64 0)\n  ret ptr %e\n}\n\n")
+
+  (const RT_FS_EX bytes "define internal i64 @trn_rt_fs_exists(ptr %path) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %path)\n  %fp = call ptr @fopen(ptr %cs, ptr @.mode.rb)\n  %ok = icmp ne ptr %fp, null\n  br i1 %ok, label %yes, label %no\nyes:\n  %_c = call i32 @fclose(ptr %fp)\n  ret i64 1\nno:\n  ret i64 0\n}\n\n")
+
+  (const RT_FS_DEL bytes "define internal i64 @trn_rt_fs_delete(ptr %path) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %path)\n  %r = call i32 @remove(ptr %cs)\n  %ok = icmp eq i32 %r, 0\n  %z = zext i1 %ok to i64\n  ret i64 %z\n}\n\n")
+
+  (const RT_FS_REN bytes "define internal i64 @trn_rt_fs_rename(ptr %a, ptr %b) {\nentry:\n  %ca = call ptr @trn_rt_cstr(ptr %a)\n  %cb = call ptr @trn_rt_cstr(ptr %b)\n  %r = call i32 @rename(ptr %ca, ptr %cb)\n  %ok = icmp eq i32 %r, 0\n  %z = zext i1 %ok to i64\n  ret i64 %z\n}\n\n")
+
+  (const RT_FS_MK bytes "define internal i64 @trn_rt_fs_mkdir(ptr %path) {\nentry:\n  %cs = call ptr @trn_rt_cstr(ptr %path)\n  %r = call i32 @mkdir(ptr %cs, i32 493)\n  %ok = icmp eq i32 %r, 0\n  %z = zext i1 %ok to i64\n  ret i64 %z\n}\n\n")
+
+  (const RT_CLK_NOW bytes "define internal i64 @trn_rt_clock_now() {\nentry:\n  %t = call i64 @time(ptr null)\n  ret i64 %t\n}\n\n")
+
+  (const RT_CLK_NS bytes "define internal i64 @trn_rt_clock_now_ns() {\nentry:\n  %ts = alloca [2 x i64], align 8\n  %_r = call i32 @clock_gettime(i32 1, ptr %ts)\n  %sec = load i64, ptr %ts, align 8\n  %nsp = getelementptr inbounds i64, ptr %ts, i64 1\n  %ns = load i64, ptr %nsp, align 8\n  %s1 = mul i64 %sec, 1000000000\n  %tot = add i64 %s1, %ns\n  ret i64 %tot\n}\n\n")
+
+  (const RT_CLK_SLP bytes "define internal i64 @trn_rt_clock_sleep_ms(i64 %ms) {\nentry:\n  %pos = icmp sgt i64 %ms, 0\n  br i1 %pos, label %slp, label %done\nslp:\n  %us = mul i64 %ms, 1000\n  %u32 = trunc i64 %us to i32\n  %_r = call i32 @usleep(i32 %u32)\n  br label %done\ndone:\n  ret i64 0\n}\n\n")
+
+  (const RT_RNG bytes "define internal i64 @trn_rt_rng_next_i64() {\nentry:\n  %x0 = load i64, ptr @trn_rng_state, align 8\n  %s1 = lshr i64 %x0, 12\n  %x1 = xor i64 %x0, %s1\n  %s2 = shl i64 %x1, 25\n  %x2 = xor i64 %x1, %s2\n  %s3 = lshr i64 %x2, 27\n  %x3 = xor i64 %x2, %s3\n  store i64 %x3, ptr @trn_rng_state, align 8\n  %res = mul i64 %x3, 2685821657736338717\n  ret i64 %res\n}\n\n")
+
+  (fn emit_host_io_runtime
+    (params (ref ctx cs::EmitState) (mut b sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (call cs::is_rt_used ctx 21) (call cs::is_rt_used ctx 22) (call cs::is_rt_used ctx 23)
+              (call cs::is_rt_used ctx 24) (call cs::is_rt_used ctx 29) (call cs::is_rt_used ctx 52)
+              (call cs::is_rt_used ctx 56))
+        (then (do (call sb::str_buf_push_bytes b RT_CSTR))))
+      (if (call cs::is_rt_used ctx 10) (then (do (call sb::str_buf_push_bytes b RT_IO_I64))))
+      (if (call cs::is_rt_used ctx 45) (then (do (call sb::str_buf_push_bytes b RT_IO_OUT))))
+      (if (call cs::is_rt_used ctx 27) (then (do (call sb::str_buf_push_bytes b RT_IO_ERR))))
+      (if (call cs::is_rt_used ctx 52) (then (do (call sb::str_buf_push_bytes b RT_IO_ENV))))
+      (if (call cs::is_rt_used ctx 51) (then (do (call sb::str_buf_push_bytes b RT_IO_TTY))))
+      (if (call cs::is_rt_used ctx 50) (then (do (call sb::str_buf_push_bytes b RT_IO_LINE))))
+      (if (call cs::is_rt_used ctx 28) (then (do (call sb::str_buf_push_bytes b RT_IO_STDIN))))))
+
+  (fn emit_host_fs_sys_runtime
+    (params (ref ctx cs::EmitState) (mut b sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (call cs::is_rt_used ctx 21) (then (do (call sb::str_buf_push_bytes b RT_FS_WR))))
+      (if (or (call cs::is_rt_used ctx 22) (call cs::is_rt_used ctx 23))
+        (then (do (call sb::str_buf_push_bytes b "@.mode.rb = private unnamed_addr constant [3 x i8] c\"rb\\00\", align 1\n"))))
+      (if (call cs::is_rt_used ctx 22) (then (do (call sb::str_buf_push_bytes b RT_FS_RD))))
+      (if (call cs::is_rt_used ctx 23) (then (do (call sb::str_buf_push_bytes b RT_FS_EX))))
+      (if (call cs::is_rt_used ctx 24) (then (do (call sb::str_buf_push_bytes b RT_FS_DEL))))
+      (if (call cs::is_rt_used ctx 56) (then (do (call sb::str_buf_push_bytes b RT_FS_REN))))
+      (if (call cs::is_rt_used ctx 29) (then (do (call sb::str_buf_push_bytes b RT_FS_MK))))
+      (if (call cs::is_rt_used ctx 53) (then (do (call sb::str_buf_push_bytes b RT_CLK_NOW))))
+      (if (call cs::is_rt_used ctx 86) (then (do (call sb::str_buf_push_bytes b RT_CLK_NS))))
+      (if (call cs::is_rt_used ctx 54) (then (do (call sb::str_buf_push_bytes b RT_CLK_SLP))))
+      (if (call cs::is_rt_used ctx 55) (then (do (call sb::str_buf_push_bytes b RT_RNG))))))
+)

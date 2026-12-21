@@ -6483,6 +6483,145 @@ class NativeCliSuite:
                     pe_off = _struct.unpack_from("<I", raw, 0x3C)[0]
                     assert raw[pe_off:pe_off + 4] == b"PE\x00\x00"
 
+    # 43. Optional LLVM IR backend (`--target llvm`) + Z3 annotations + -O3 SIMD vectorization
+    def test_llvm_ir_backend_and_o3_vectorization(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_llvm_") as td:
+            ws = Path(td)
+            # 1. Single-file `terrane emit --target llvm` covering compute kernel, structs, enums, switch, arena_scope, fs, io.args, and bv wrapping
+            src = ws / "llvm_demo.trn"
+            out_ll = ws / "llvm_demo.ll"
+            tmp_file = ws / "roundtrip.txt"
+            src.write_text(
+                "(module llvm_demo\n"
+                "  (struct Pair (field a i64) (field b bytes))\n"
+                "  (enum Outcome (variant Ok i64) (variant Err bytes))\n"
+                "  (fn saxpy_sum\n"
+                "    (params (mut out buf) (ref a buf) (ref b buf) (val n i64))\n"
+                "    (eff)\n"
+                "    (req (and (ge n 0) (le n (len out)) (le n (len a)) (le n (len b))))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut i 0)\n"
+                "      (let_mut acc 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (let v (add (mul (load a i) 3) (load b i)))\n"
+                "        (store out i v)\n"
+                "        (set acc (add acc v))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret acc)))\n"
+                "  (fn fnv1a64\n"
+                "    (params (ref s bytes))\n"
+                "    (eff)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let n (len s))\n"
+                "      (let_mut h -3750763034362895579)\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (set h (mul (bxor h (load_u8 s i)) 1099511628211))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret h)))\n"
+                "  (fn classify\n"
+                "    (params (val x i64))\n"
+                "    (eff alloc)\n"
+                "    (ret Outcome)\n"
+                "    (body\n"
+                "      (switch x\n"
+                "        (case 1 (ret (make Outcome Ok 100)))\n"
+                "        (case 2 (ret (make Outcome Ok 200)))\n"
+                "        (default (ret (make Outcome Err \"bad\"))))))\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc io fs)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let n 256)\n"
+                "      (let a (alloc n))\n"
+                "      (let b (alloc n))\n"
+                "      (let out (alloc n))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (store a i i)\n"
+                "        (store b i 2)\n"
+                "        (set i (add i 1)))\n"
+                "      (let s (call saxpy_sum out a b n))\n"
+                "      (let p (new Pair 40 \"hi\"))\n"
+                "      (set_field p a (add (get p a) 2))\n"
+                "      (let_mut mval 0)\n"
+                "      (match (call classify 2)\n"
+                "        (case (Ok v) (set mval v))\n"
+                "        (case (Err _e) (set mval -1)))\n"
+                "      (arena_scope\n"
+                "        (let tmp (alloc_bytes 8))\n"
+                "        (copy_bytes tmp 0 \"ok\" 0 2))\n"
+                "      (let h (call fnv1a64 \"terrane\"))\n"
+                "      (let path (subslice_bytes args 0 (len args)))\n"
+                "      (let _w (host fs.write_bytes path \"LLVM_OK\"))\n"
+                "      (let ex (host fs.exists path))\n"
+                "      (let rd (host fs.read_bytes path))\n"
+                "      (let _d (host fs.delete path))\n"
+                "      (do (host io.write_bytes \"sum=\"))\n"
+                "      (do (host io.write_i64 s))\n"
+                "      (do (host io.write_bytes \" pair=\"))\n"
+                "      (do (host io.write_i64 (get p a)))\n"
+                "      (do (host io.write_bytes \" match=\"))\n"
+                "      (do (host io.write_i64 mval))\n"
+                "      (do (host io.write_bytes \" fs=\"))\n"
+                "      (do (host io.write_bytes rd))\n"
+                "      (do (host io.write_bytes \" ex=\"))\n"
+                "      (do (host io.write_i64 (select ex 1 0)))\n"
+                "      (do (host io.write_bytes \" hash=\"))\n"
+                "      (do (host io.write_i64 (band h 65535)))\n"
+                "      (do (host io.write_bytes \"\\n\"))\n"
+                "      (ret 0)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            emit_r = run_cmd([self.terrane, "emit", str(src), "--target", "llvm", "--no-cache", "-o", str(out_ll)], cwd=ws)
+            assert b"llvm ir emit ok:" in emit_r.stdout, emit_r.stdout
+            ir = out_ll.read_text(encoding="utf-8")
+            # Verify Z3-proved LLVM metadata & attributes
+            assert "define internal i64 @trn_fn_saxpy_sum(ptr noalias noundef nonnull align 8 dereferenceable(16) %p0, ptr readonly noundef nonnull align 8 dereferenceable(16) %p1, ptr readonly noundef nonnull align 8 dereferenceable(16) %p2, i64 noundef %p3)" in ir, "missing sound noalias/readonly/dereferenceable(16) on saxpy_sum"
+            assert "add nsw i64" in ir and "mul nsw i64" in ir, "missing Z3-proved nsw annotations"
+            assert "getelementptr inbounds i64, ptr" in ir, "missing inbounds GEP"
+            assert "!invariant.load !0" in ir, "missing !invariant.load metadata on immutable descriptors"
+            assert "call void @llvm.assume(" in ir, "missing @llvm.assume on buffer length"
+            assert "switch i64 " in ir, "missing native LLVM switch instruction"
+            # Verify Overflow: bv fnv1a64 omits nsw on wrapping multiply
+            fnv_sec = ir.split("define internal i64 @trn_fn_fnv1a64(", 1)[1].split("\n}\n", 1)[0]
+            assert "mul i64 " in fnv_sec and "mul nsw i64" not in fnv_sec, f"fnv1a64 should omit nsw:\n{fnv_sec}"
+
+            # 2. Multi-plate `terrane build examples/greeter --target llvm --json`
+            greeter_ll = ws / "greeter.ll"
+            bld_r = run_cmd(
+                [self.terrane, "build", str(self.repo_root / "examples" / "greeter"), "--target", "llvm", "--json", "--no-cache", "-o", str(greeter_ll)],
+                cwd=self.repo_root,
+            )
+            bjson = json.loads(bld_r.stdout.decode("utf-8").strip())
+            assert bjson["llvm"] is True and bjson["native"] is False and bjson["bytes"] > 10000, bjson
+            assert "@trn_fn_main(" in greeter_ll.read_text(encoding="utf-8")
+
+            # 3. Validate + compile with clang -O3 + execute + verify SIMD auto-vectorization (when clang is installed on POSIX)
+            clang_bin = shutil.which("clang")
+            if clang_bin and sys.platform != "win32":
+                demo_bin = ws / "llvm_demo"
+                greeter_bin = ws / "greeter_llvm"
+                opt_ll = ws / "llvm_demo_opt.ll"
+                run_cmd([clang_bin, "-O3", str(out_ll), "-o", str(demo_bin)], cwd=ws)
+                run_cmd([clang_bin, "-O3", str(greeter_ll), "-o", str(greeter_bin)], cwd=ws)
+                run_cmd([clang_bin, "-O3", "-S", "-emit-llvm", str(out_ll), "-o", str(opt_ll)], cwd=ws)
+
+                demo_out = run_cmd([str(demo_bin), str(tmp_file)], cwd=ws).stdout.decode("utf-8").strip()
+                # sum_{i=0..255} (3*i + 2) = 3*(255*256/2) + 2*256 = 97920 + 512 = 98432
+                assert demo_out.startswith("sum=98432 pair=42 match=200 fs=LLVM_OK ex=1 hash="), demo_out
+                assert not tmp_file.exists(), "fs.delete did not remove temp file"
+
+                g_out = run_cmd([str(greeter_bin), "--loud", "Terrane"], cwd=ws).stdout.decode("utf-8").strip()
+                assert g_out == "HELLO, TERRANE!", f"unexpected greeter output: {g_out!r}"
+
+                opt_text = opt_ll.read_text(encoding="utf-8")
+                assert ("vector.body" in opt_text or "<2 x i64>" in opt_text or "<4 x i64>" in opt_text), "expected LLVM -O3 SIMD vectorization on saxpy_sum"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -6527,6 +6666,7 @@ class NativeCliSuite:
             self.test_app_framework_phase1_config_log_host,
             self.test_declarative_app_wiring_phase2,
             self.test_high_concurrency_event_loop_and_write_slice,
+            self.test_llvm_ir_backend_and_o3_vectorization,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

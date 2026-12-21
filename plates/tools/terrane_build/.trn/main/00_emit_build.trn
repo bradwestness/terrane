@@ -31,6 +31,8 @@
     (body
       (let n (len target_opt))
       (if (eq n 0) (then (ret (call os::host_target_triple))))
+      (if (or (call cur::slices_eq target_opt 0 n "llvm" 0 4) (call cur::slices_eq target_opt 0 n "llvm-ir" 0 7))
+        (then (ret "llvm")))
       (if (or (call cur::slices_eq target_opt 0 n "windows-x86_64" 0 14) (call cur::slices_eq target_opt 0 n "x86_64-pc-windows-msvc" 0 22))
         (then (ret "x86_64-pc-windows-msvc")))
       (if (or (call cur::slices_eq target_opt 0 n "macos-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-apple-darwin" 0 20))
@@ -101,7 +103,12 @@
     (ret bytes)
     (body
       (let n (len triple))
+      (let is_llvm (call cur::slices_eq triple 0 n "llvm" 0 4))
       (let has_stream (ge (call find_stream_lib_marker src 0) 0))
+      (if is_llvm
+        (then
+          (if has_stream (then (ret "\x01llvm_emit: streaming wasm libraries require a native binary target")))
+          (ret (call native/llvm/emit::emit_llvm_ir src))))
       (if has_stream
         (then
           (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
@@ -169,17 +176,19 @@
       (ret (len payload))))
 
   (fn emit_build_json
-    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val cached bool))
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val cached bool))
     (eff alloc io)
     (ret unit)
     (body
-      (let jb (call sb::str_buf_new 224))
+      (let jb (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_bytes jb "{\"out\":"))
       (do (call u::push_json_str jb out_path 0 (len out_path)))
       (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
       (do (call sb::str_buf_push_i64 jb nbytes))
       (do (call sb::str_buf_push_bytes jb ",\"native\":"))
-      (do (call sb::str_buf_push_bytes jb (select is_native "true" "false")))
+      (do (call sb::str_buf_push_bytes jb (select (and is_native (not is_llvm)) "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"llvm\":"))
+      (do (call sb::str_buf_push_bytes jb (select is_llvm "true" "false")))
       (do (call sb::str_buf_push_bytes jb ",\"component\":"))
       (do (call sb::str_buf_push_bytes jb (select is_comp "true" "false")))
       (do (call sb::str_buf_push_bytes jb ",\"cached\":"))
@@ -189,13 +198,13 @@
       (ret unit)))
 
   (fn emit_build_summary
-    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val json_out bool) (val cached bool))
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val json_out bool) (val cached bool))
     (eff alloc io)
     (ret unit)
     (body
       (if json_out
-        (then (do (call emit_build_json out_path nbytes is_native is_comp cached)) (ret unit)))
-      (let lbl (select is_native "native emit ok: " (select is_comp "component emit ok: " "wasm emit ok: ")))
+        (then (do (call emit_build_json out_path nbytes is_native is_comp is_llvm cached)) (ret unit)))
+      (let lbl (select is_llvm "llvm ir emit ok: " (select is_native "native emit ok: " (select is_comp "component emit ok: " "wasm emit ok: "))))
       (do
         (host io.write_bytes lbl)
         (host io.write_bytes out_path)
@@ -251,7 +260,8 @@
       (let payload (call trno::decode_trno_artifact blob art_key triple))
       (if (eq (len payload) 0) (then (ret -1)))
       (if (not (host fs.write_bytes out_path payload)) (then (ret -1)))
-      (if is_native (then (let _cm (host fs.chmod_exec out_path))))
+      (if (and is_native (not (call cur::slices_eq triple 0 (len triple) "llvm" 0 4)))
+        (then (let _cm (host fs.chmod_exec out_path))))
       (ret (len payload))))
 
   (fn save_cached_artifact
@@ -271,14 +281,15 @@
     (ret i64)
     (body
       (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
-      (let fmt_tag (select is_native "native" (select is_comp "component" "wasm")))
+      (let is_llvm (call cur::slices_eq triple 0 (len triple) "llvm" 0 4))
+      (let fmt_tag (select is_llvm "llvm" (select is_native "native" (select is_comp "component" "wasm"))))
       (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) src))
       (if use_cache
         (then
           (let hit_len (call try_load_cached_artifact art_key triple out_path is_native))
           (if (gt hit_len 0)
             (then
-              (do (call emit_build_summary out_path hit_len is_native is_comp json_out true))
+              (do (call emit_build_summary out_path hit_len is_native is_comp is_llvm json_out true))
               (ret 0)))))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
@@ -309,9 +320,9 @@
       (if (eq (len payload) 0) (then (ret 1)))
       (if (not (host fs.write_bytes out_path payload))
         (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
-      (if is_native (then (let _cm (host fs.chmod_exec out_path))))
+      (if (and is_native (not is_llvm)) (then (let _cm (host fs.chmod_exec out_path))))
       (if use_cache (then (do (call save_cached_artifact art_key triple payload))))
-      (do (call emit_build_summary out_path (len payload) is_native is_comp json_out false))
+      (do (call emit_build_summary out_path (len payload) is_native is_comp is_llvm json_out false))
       (ret 0)))
 
   (fn run_emit

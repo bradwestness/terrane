@@ -36,7 +36,7 @@ Terrane compiles verified `.trn` modules directly to standalone native executabl
 - **macOS ARM64 (`native/arm64_macho`):** Mach-O 64-bit executables with inline SHA-256 `LC_CODE_SIGNATURE` ad-hoc signing (zero `codesign` required) and Darwin `svc #0x80` syscalls.
 - **Windows x86-64 (`native/x86_64_pe`):** PE32+ console executables importing `kernel32.dll` and `ws2_32.dll` via deterministic `.idata` IAT (zero MSVC / `link.exe` / CRT).
 
-Per-module `.trno` objects (`.terrane/cache/trno/`) and compiled target artifacts (`.terrane/cache/artifacts/`) are cached by BLAKE3 hash (isolated per target) so edits recompile only the affected subgraph. Cross-compilation for any of the four formats works from any host OS via `--target <linux-x86_64|linux-arm64|macos-arm64|windows-x86_64>`.
+Per-module `.trno` objects (`.terrane/cache/trno/`) and compiled target artifacts (`.terrane/cache/artifacts/`) are cached by BLAKE3 hash (isolated per target) so edits recompile only the affected subgraph. Cross-compilation for any of the four native binary formats works from any host OS via `--target <linux-x86_64|linux-arm64|macos-arm64|windows-x86_64>`, and CPU-bound kernels can optionally emit Z3-annotated opaque-pointer LLVM IR via `--target llvm` (compile with `clang -O3 out.ll -o out` for SIMD auto-vectorization).
 
 ## Pure-Terrane Wasm Runtime & Streaming Near-Native Wasm AOT (`plates/runtime/`)
 
