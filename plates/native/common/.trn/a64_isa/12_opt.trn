@@ -1,0 +1,325 @@
+; AArch64 codegen optimizer: direct RHS operands, immediates, fused branches, fast inc, and leaf inlining.
+(module native/common/a64_isa
+  (use native/common/state as cs)
+
+  (fn a64_frame_sz
+    (params (ref ctx cs::EmitState))
+    (eff)
+    (ens (and (ge result 64) (le result 2048)))
+    (ret i64)
+    (body
+      (let fsz (load (get ctx st) 103))
+      (if (and (ge fsz 64) (le fsz 2048)) (then (ret fsz)))
+      (ret 2048)))
+
+  (fn a64_mov_reg
+    (params (mut ctx cs::EmitState) (val rd i64) (val rm i64))
+    (eff)
+    (ret unit)
+    (body
+      ; orr xRd, xzr, xRm (0xaa0003e0 | (rm << 16) | rd)
+      (do (call a64_insn ctx (bor (bor 2852127712 (shl (band rm 31) 16)) (band rd 31))))))
+
+  (fn a64_patch_jfalse
+    (params (mut ctx cs::EmitState) (val insn_off i64) (val target_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let code_b (get ctx code))
+      (if (or (lt insn_off 0) (gt insn_off (sub (len code_b) 4)) (lt target_off 0) (gt target_off cs::MAX_CODE))
+        (then (do (call cs::fail_emit ctx 3)) (ret unit)))
+      (if (eq (load_u8 code_b (add insn_off 3)) 84)
+        (then
+          (let cc (band (load_u8 code_b insn_off) 15))
+          (let rel (shr (sub target_off insn_off) 2))
+          (do (call cs::patch_u32_le ctx insn_off (bor (bor 1409286144 (shl (band rel 524287) 5)) cc)))
+          (ret unit)))
+      (do (call a64_patch_cbz_x0 ctx insn_off target_off))))
+
+  (fn a64_try_const_i64
+    (params (ref ctx cs::EmitState) (ref src bytes) (ref ast buf) (val n i64) (mut out buf))
+    (eff)
+    (req (ge (len out) 2))
+    (ret bool)
+    (body
+      (if (ne (call cs::ast_kind ast n) 0) (then (ret false)))
+      (let off (call cs::ast_a ast n))
+      (let ln (call cs::ast_b ast n))
+      (if (and (ge off 0) (lt off (len src)) (ge ln 2) (eq (load_u8 src off) 34)) (then (ret false)))
+      (if (call cs::try_parse_int src off ln out) (then (ret true)))
+      (let ci (call cs::find_const ctx src off ln))
+      (if (and (ge ci 0) (lt ci cs::MAX_CONSTS))
+        (then
+          (let t (get ctx tables))
+          (let cb (add cs::OFF_CONST (mul ci 4)))
+          (if (eq (load t (add cb 3)) 0)
+            (then
+              (store out 1 (load t (add cb 2)))
+              (ret true)))))
+      (ret false)))
+
+  (fn a64_load_local_reg
+    (params (mut ctx cs::EmitState) (val rd i64) (val slot i64))
+    (eff)
+    (ret unit)
+    (body
+      (let reg (call cs::local_slot_reg ctx slot))
+      (if (and (ge reg 0) (le reg 5))
+        (then (do (call a64_mov_reg ctx rd (add 19 reg))) (ret unit)))
+      (let fsz (call a64_frame_sz ctx))
+      ; sub x9, x29, #fsz; ldr xRd, [x9, #slot*8]
+      (do (call a64_insn ctx (bor 3506439081 (shl fsz 10))))
+      (do (call a64_insn ctx (bor (bor 4181721376 (shl (band slot 255) 10)) (band rd 31))))))
+
+  (fn a64_try_load_atom_reg
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val n i64) (val rd i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (ne (call cs::ast_kind ast n) 0) (then (ret false)))
+      (let off (call cs::ast_a ast n))
+      (let ln (call cs::ast_b ast n))
+      (if (and (ge off 0) (lt off (len src)) (ge ln 2) (eq (load_u8 src off) 34)) (then (ret false)))
+      (let tmp (alloc 2))
+      (if (call cs::try_parse_int src off ln tmp)
+        (then (do (call a64_mov_i64_reg ctx rd (load tmp 1))) (ret true)))
+      (let slot (call cs::find_local ctx src off ln))
+      (if (ge slot 0)
+        (then (do (call a64_load_local_reg ctx rd slot)) (ret true)))
+      (let ci (call cs::find_const ctx src off ln))
+      (if (and (ge ci 0) (lt ci cs::MAX_CONSTS))
+        (then
+          (let t (get ctx tables))
+          (let cb (add cs::OFF_CONST (mul ci 4)))
+          (if (eq (load t (add cb 3)) 0)
+            (then (do (call a64_mov_i64_reg ctx rd (load t (add cb 2)))) (ret true)))))
+      (ret false)))
+
+  (fn a64_emit_alu_imm
+    (params (mut ctx cs::EmitState) (val op i64) (val imm i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (and (eq op 1) (ge imm 0) (le imm 4095))
+        (then (do (call a64_insn ctx (bor 2432696320 (shl imm 10)))) (ret true)))
+      (if (and (eq op 2) (ge imm 0) (le imm 4095))
+        (then (do (call a64_insn ctx (bor 3506438144 (shl imm 10)))) (ret true)))
+      (if (and (eq op 9) (ge imm 1) (le imm 63))
+        (then
+          (let immr (sub 64 imm))
+          (let imms (sub 63 imm))
+          (do (call a64_insn ctx (bor (bor 3544186880 (shl immr 16)) (shl imms 10))))
+          (ret true)))
+      (if (and (eq op 10) (ge imm 1) (le imm 63))
+        (then
+          (do (call a64_insn ctx (bor 2470444032 (shl imm 16))))
+          (ret true)))
+      (if (and (eq op 11) (ge imm 1) (le imm 63))
+        (then
+          (do (call a64_insn ctx (bor 3544251392 (shl imm 16))))
+          (ret true)))
+      (ret false)))
+
+  (fn a64_emit_binop_fast
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val bop i64) (val a1 i64) (val a2 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret unit)
+    (body
+      (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
+      (let tmp (alloc 2))
+      (if (call a64_try_const_i64 ctx src ast a2 tmp)
+        (then
+          (let imm (load tmp 1))
+          (if (call a64_emit_alu_imm ctx bop imm) (then (ret unit)))
+          (if (and (ge bop 12) (le bop 17) (ge imm 0) (le imm 4095))
+            (then
+              (do (call a64_insn ctx (bor 4043309087 (shl imm 10))))
+              (let cset_w (select (eq bop 12) 2594117600 (select (eq bop 13) 2594113504 (select (eq bop 14) 2594154464 (select (eq bop 15) 2594162656 (select (eq bop 16) 2594166752 2594158560))))))
+              (do (call a64_insn ctx cset_w))
+              (ret unit)))))
+      ; Direct atom RHS: move LHS x0 -> x1, load RHS -> x0 (zero stack push/pop!)
+      (if (eq (call cs::ast_kind ast a2) 0)
+        (then
+          (do (call a64_mov_reg ctx 1 0))
+          (if (call a64_try_load_atom_reg ctx src ast a2 0)
+            (then (do (call a64_emit_binop_insn ctx bop)) (ret unit)))
+          (do (call a64_mov_reg ctx 0 1))))
+      (do (call a64_push_x0 ctx))
+      (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+      (do (call a64_pop_reg ctx 1))
+      (do (call a64_emit_binop_insn ctx bop))))
+
+  ; Emit conditional branch when `cond_n` is false; returns instruction offset for `a64_patch_jfalse`.
+  (fn a64_emit_cond_bfalse
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val cond_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (if (eq (call cs::ast_kind ast cond_n) 1)
+        (then
+          (let chd (call cs::ast_a ast cond_n))
+          (if (eq (call cs::ast_kind ast chd) 0)
+            (then
+              (let bop (call a64_binop_code src (call cs::ast_a ast chd) (call cs::ast_b ast chd)))
+              (if (and (ge bop 12) (le bop 17))
+                (then
+                  (let ca1 (call cs::ast_next ast chd))
+                  (let ca2 (call cs::ast_next ast ca1))
+                  (do (call a64_emit_expr ctx src ast ca1 (add depth 1)))
+                  (let tmp (alloc 2))
+                  (let_mut cmp_done false)
+                  (if (call a64_try_const_i64 ctx src ast ca2 tmp)
+                    (then
+                      (let imm (load tmp 1))
+                      (if (and (ge imm 0) (le imm 4095))
+                        (then
+                          (do (call a64_insn ctx (bor 4043309087 (shl imm 10))))
+                          (set cmp_done true)))))
+                  (if (not cmp_done)
+                    (then
+                      (if (call a64_try_load_atom_reg ctx src ast ca2 1)
+                        (then
+                          ; cmp x0, x1 (0xeb01001f = 3942711327)
+                          (do (call a64_insn ctx 3942711327)))
+                        (else
+                          (do (call a64_push_x0 ctx))
+                          (do (call a64_emit_expr ctx src ast ca2 (add depth 1)))
+                          (do (call a64_pop_reg ctx 1))
+                          ; cmp x1, x0 (0xeb00003f = 3942645823)
+                          (do (call a64_insn ctx 3942645823))))))
+                  ; Inverted b.cond: eq->ne(1), ne->eq(0), lt->ge(10), le->gt(12), gt->le(13), ge->lt(11)
+                  (let cc (select (eq bop 12) 1 (select (eq bop 13) 0 (select (eq bop 14) 10 (select (eq bop 15) 12 (select (eq bop 16) 13 11))))))
+                  (let boff (load st 0))
+                  (do (call a64_insn ctx (bor 1409286144 cc)))
+                  (ret boff)))))))
+      (do (call a64_emit_expr ctx src ast cond_n (add depth 1)))
+      (let cbz_off (load st 0))
+      (do (call a64_insn ctx 3019898880))
+      (ret cbz_off)))
+
+  ; Fast single-instruction `add/sub xReg, xReg, #imm12` for `(set v (add/sub v imm12))`.
+  (fn a64_try_emit_set_inc
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val slot i64) (val expr_n i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let reg (call cs::local_slot_reg ctx slot))
+      (if (or (lt reg 0) (gt reg 5)) (then (ret false)))
+      (if (ne (call cs::ast_kind ast expr_n) 1) (then (ret false)))
+      (let hd (call cs::ast_a ast expr_n))
+      (if (ne (call cs::ast_kind ast hd) 0) (then (ret false)))
+      (let is_add (call cs::span_eq_lit src (call cs::ast_a ast hd) (call cs::ast_b ast hd) "add"))
+      (let is_sub (call cs::span_eq_lit src (call cs::ast_a ast hd) (call cs::ast_b ast hd) "sub"))
+      (if (and (not is_add) (not is_sub)) (then (ret false)))
+      (let a1 (call cs::ast_next ast hd))
+      (let a2 (call cs::ast_next ast a1))
+      (if (ne (call cs::ast_kind ast a1) 0) (then (ret false)))
+      (if (ne (call cs::find_local ctx src (call cs::ast_a ast a1) (call cs::ast_b ast a1)) slot) (then (ret false)))
+      (let tmp (alloc 2))
+      (if (not (call a64_try_const_i64 ctx src ast a2 tmp)) (then (ret false)))
+      (let imm (load tmp 1))
+      (if (or (lt imm 0) (gt imm 4095)) (then (ret false)))
+      (let r (add 19 reg))
+      (let base_op (select is_add 2432696320 3506438144))
+      (do (call a64_insn ctx (bor (bor (bor base_op (shl imm 10)) (shl r 5)) r)))
+      (ret true)))
+
+  ; Direct hygienic inlining of pure straight-line leaf helpers (0..4 params, zero bl/ret overhead).
+  (fn a64_try_emit_leaf_inline
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val fidx i64) (val arg0_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (if (or (lt fidx 0) (ge fidx cs::MAX_FNS)) (then (ret false)))
+      (if (not (call cs::is_fn_leaf_inline ctx fidx)) (then (ret false)))
+      (let st (get ctx st))
+      (let idep (load st 105))
+      (if (or (lt idep 0) (ge idep 4) (ge depth (sub cs::MAX_RECUR 8))) (then (ret false)))
+      (let old_loc (load st 4))
+      (if (or (lt old_loc 0) (gt old_loc 220)) (then (ret false)))
+      (let t (get ctx tables))
+      (let base (add cs::OFF_FN (mul fidx 7)))
+      (let params_n (load t (add base 2)))
+      (let body_n (load t (add base 3)))
+      (let p_off (alloc 4))
+      (let p_ln (alloc 4))
+      (let p_sidx (alloc 4))
+      (let_mut pcnt 0)
+      (if (and (ge params_n 0) (eq (call cs::ast_kind ast params_n) 1))
+        (then
+          (let_mut pc (call cs::ast_next ast (call cs::ast_a ast params_n)))
+          (let_mut pg 0)
+          (while (inv (and (ge pcnt 0) (le pcnt 4) (ge pg 0) (le pg 16))) (decreases (sub 16 pg)) (and (ge pc 0) (lt pcnt 4) (lt pg 16))
+            (if (eq (call cs::ast_kind ast pc) 1)
+              (then
+                (let nm (call cs::ast_next ast (call cs::ast_a ast pc)))
+                (let ty (call cs::ast_next ast nm))
+                (store p_off pcnt (call cs::ast_a ast nm))
+                (store p_ln pcnt (call cs::ast_b ast nm))
+                (let_mut sidx -1)
+                (if (eq (call cs::ast_kind ast ty) 0)
+                  (then (set sidx (call cs::find_struct ctx src (call cs::ast_a ast ty) (call cs::ast_b ast ty)))))
+                (store p_sidx pcnt sidx)
+                (set pcnt (add pcnt 1))))
+            (set pc (call cs::ast_next ast pc))
+            (set pg (add pg 1)))))
+      (let arg_alias (alloc 4))
+      (let_mut ac arg0_n)
+      (let_mut ai 0)
+      (while (inv (and (ge ai 0) (le ai pcnt))) (decreases (sub pcnt ai)) (and (ge ac 0) (lt ai pcnt))
+        (store arg_alias ai -1)
+        (let_mut aliased false)
+        (if (eq (call cs::ast_kind ast ac) 0)
+          (then
+            (let sslot (call cs::find_local ctx src (call cs::ast_a ast ac) (call cs::ast_b ast ac)))
+            (if (ge sslot 0)
+              (then
+                (let sreg (call cs::local_slot_reg ctx sslot))
+                (if (ge sreg 0)
+                  (then
+                    (store arg_alias ai sreg)
+                    (set aliased true)))))))
+        (if (not aliased)
+          (then
+            (do (call a64_emit_expr ctx src ast ac (add depth 1)))
+            (do (call a64_push_x0 ctx))))
+        (set ac (call cs::ast_next ast ac))
+        (set ai (add ai 1)))
+      (if (ne ai pcnt) (then (ret false)))
+      (let old_floor (load st 104))
+      (store st 105 (add idep 1))
+      (let_mut bi 0)
+      (while (inv (and (ge bi 0) (le bi pcnt))) (decreases (sub pcnt bi)) (lt bi pcnt)
+        (let sl (call cs::add_local_typed ctx (load p_off bi) (load p_ln bi) (load p_sidx bi)))
+        (let ar (load arg_alias bi))
+        (if (and (ge sl 0) (lt sl cs::MAX_LOCALS) (ge ar 0))
+          (then (store t (add cs::OFF_SLOT_REG sl) ar)))
+        (set bi (add bi 1)))
+      (let_mut pi (sub pcnt 1))
+      (while (inv (and (ge pi -1) (lt pi pcnt))) (decreases (add pi 1)) (ge pi 0)
+        (if (lt (load arg_alias pi) 0)
+          (then
+            (do (call a64_pop_reg ctx 0))
+            (do (call a64_store_local_reg ctx 0 (add old_loc pi)))))
+        (set pi (sub pi 1)))
+      (store st 104 old_loc)
+      (let_mut sc (call cs::ast_next ast (call cs::ast_a ast body_n)))
+      (let_mut sg 0)
+      (while (inv (and (ge sg 0) (le sg 6))) (decreases (sub 6 sg)) (and (ge sc 0) (lt sg 6))
+        (let shd (call cs::ast_a ast sc))
+        (if (call cs::span_eq_lit src (call cs::ast_a ast shd) (call cs::ast_b ast shd) "ret")
+          (then
+            (do (call a64_emit_expr ctx src ast (call cs::ast_next ast shd) (add depth 1)))
+            (break))
+          (else (do (call a64_emit_stmt ctx src ast sc (add depth 1)))))
+        (set sc (call cs::ast_next ast sc))
+        (set sg (add sg 1)))
+      (store st 4 old_loc)
+      (store st 104 old_floor)
+      (store st 105 idep)
+      (ret true)))
+)

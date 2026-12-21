@@ -107,7 +107,8 @@
         (then (ret (call cs::emit_err_bytes 6))))
       (let need_ws2 (or (call cs::is_rt_used ctx 35) (call cs::is_rt_used ctx 36) (call cs::is_rt_used ctx 37) (call cs::is_rt_used ctx 38) (call cs::is_rt_used ctx 39) (call cs::is_rt_used ctx 57) (call cs::is_rt_used ctx 58) (call cs::is_rt_used ctx 77) (call cs::is_rt_used ctx 78) (call cs::is_rt_used ctx 79) (call cs::is_rt_used ctx 80)))
       (let need_bcrypt (call cs::is_rt_used ctx 55))
-      (let bin (call pe::pack_pe64_x86_64_opts final_code (subslice_bytes ro_buf 0 rlen) need_ws2 need_bcrypt))
+      (let ro_patched (call cs::build_patched_rodata ctx (add 5368713216 code_aligned)))
+      (let bin (call pe::pack_pe64_x86_64_opts final_code ro_patched need_ws2 need_bcrypt))
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_pe64_x86_64

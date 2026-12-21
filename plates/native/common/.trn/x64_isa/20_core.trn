@@ -51,55 +51,6 @@
       (do (call cs::emit_u32_le ctx 0))
       (ret pos)))
 
-  (fn x64_mov_rax_imm64
-    (params (mut ctx cs::EmitState) (val v i64))
-    (eff)
-    (ret unit)
-    (body
-      ; movabs rax, imm64 (48 b8 <i64>)
-      (do (call x64_emit2 ctx 72 184))
-      (do (call cs::emit_i64_le ctx v))))
-
-  (fn x64_load_local
-    (params (mut ctx cs::EmitState) (val slot i64))
-    (eff)
-    (ret unit)
-    (body
-      (if (or (lt slot 0) (ge slot cs::MAX_LOCALS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
-      ; mov rax, [rbp - 8*(slot+1)] (48 8b 85 <i32>)
-      (let disp (neg (mul (add slot 1) 8)))
-      (do (call x64_emit3 ctx 72 139 133))
-      (do (call cs::emit_u32_le ctx disp))))
-
-  (fn x64_store_local_rax
-    (params (mut ctx cs::EmitState) (val slot i64))
-    (eff)
-    (ret unit)
-    (body
-      (if (or (lt slot 0) (ge slot cs::MAX_LOCALS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
-      ; mov [rbp - 8*(slot+1)], rax (48 89 85 <i32>)
-      (let disp (neg (mul (add slot 1) 8)))
-      (do (call x64_emit3 ctx 72 137 133))
-      (do (call cs::emit_u32_le ctx disp))))
-
-  (fn x64_store_param_reg
-    (params (mut ctx cs::EmitState) (val idx i64) (val slot i64))
-    (eff)
-    (ret unit)
-    (body
-      (if (or (lt slot 0) (ge slot cs::MAX_LOCALS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
-      (let disp (neg (mul (add slot 1) 8)))
-      (switch idx
-        (case 0 (do (call x64_emit3 ctx 72 137 189)) (do (call cs::emit_u32_le ctx disp)))
-        (case 1 (do (call x64_emit3 ctx 72 137 181)) (do (call cs::emit_u32_le ctx disp)))
-        (case 2 (do (call x64_emit3 ctx 72 137 149)) (do (call cs::emit_u32_le ctx disp)))
-        (case 3 (do (call x64_emit3 ctx 72 137 141)) (do (call cs::emit_u32_le ctx disp)))
-        (case 4 (do (call x64_emit3 ctx 76 137 133)) (do (call cs::emit_u32_le ctx disp)))
-        (case 5 (do (call x64_emit3 ctx 76 137 141)) (do (call cs::emit_u32_le ctx disp)))
-        (case 6 (do (call x64_emit3 ctx 76 137 149)) (do (call cs::emit_u32_le ctx disp)))
-        (case 7 (do (call x64_emit3 ctx 76 137 157)) (do (call cs::emit_u32_le ctx disp)))
-        (default (do (call cs::fail_emit ctx 4))))))
-
   (fn x64_pop_param_reg
     (params (mut ctx cs::EmitState) (val idx i64))
     (eff)
@@ -130,6 +81,10 @@
     (eff)
     (ret unit)
     (body
+      (let used (load (get ctx st) 102))
+      (if (ge used 1) (then (do (call x64_emit4 ctx 72 139 93 248))))
+      (if (ge used 2) (then (do (call x64_emit4 ctx 76 139 101 240))))
+      (if (ge used 3) (then (do (call x64_emit4 ctx 76 139 109 232))))
       ; mov rsp, rbp; pop rbp; ret
       (do (call x64_emit3 ctx 72 137 236))
       (do (call x64_emit2 ctx 93 195))))
@@ -270,7 +225,17 @@
       (if (ne (call cs::ast_kind ast fn_n) 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
       (let fidx (call cs::find_fn ctx src (call cs::ast_a ast fn_n) (call cs::ast_b ast fn_n)))
       (if (lt fidx 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
-      (let_mut cur (call cs::ast_next ast fn_n))
+      (let arg0 (call cs::ast_next ast fn_n))
+      (if (call x64_try_emit_leaf_inline ctx src ast fidx arg0 depth) (then (ret unit)))
+      (if (and (ge arg0 0) (lt (call cs::ast_next ast arg0) 0))
+        (then
+          (do (call x64_emit_expr ctx src ast arg0 (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call cs::emit_u8 ctx 232))
+          (do (call cs::add_call_reloc ctx (load st 0) fidx))
+          (do (call cs::emit_u32_le ctx 0))
+          (ret unit)))
+      (let_mut cur arg0)
       (let_mut argc 0)
       (let_mut g 0)
       (while
@@ -416,11 +381,7 @@
         (then
           (let a2 (call cs::ast_next ast a1))
           (let a3 (call cs::ast_next ast a2))
-          (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
-          (do (call x64_emit3 ctx 72 133 192))
-          (do (call x64_emit2 ctx 15 132))
-          (let jz_off (load st 0))
-          (do (call cs::emit_u32_le ctx 0))
+          (let jz_off (call x64_emit_cond_jfalse ctx src ast a1 depth))
           (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
           (do (call cs::emit_u8 ctx 233))
           (let jmp_off (load st 0))
@@ -433,12 +394,7 @@
       (if (gt bop 0)
         (then
           (let a2 (call cs::ast_next ast a1))
-          (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
-          (do (call cs::emit_u8 ctx 80))
-          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
-          ; mov rcx, rax (48 89 c1); pop rax (58)
-          (do (call x64_emit4 ctx 72 137 193 88))
-          (do (call x64_emit_binop_insn ctx bop))
+          (do (call x64_emit_binop_fast ctx src ast bop a1 a2 depth))
           (ret unit)))
       (do (call cs::fail_emit ctx 4))))
 
@@ -471,11 +427,7 @@
       (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
       (let cond_n (call cs::ast_next ast hd))
       (let then_n (call cs::ast_next ast cond_n))
-      (do (call x64_emit_expr ctx src ast cond_n (add depth 1)))
-      (do (call x64_emit3 ctx 72 133 192))
-      (do (call x64_emit2 ctx 15 132))
-      (let jz_off (load st 0))
-      (do (call cs::emit_u32_le ctx 0))
+      (let jz_off (call x64_emit_cond_jfalse ctx src ast cond_n depth))
       (let saved_loc (load st 4))
       (if (and (eq (call cs::ast_kind ast then_n) 1) (call cs::node_eq_lit src ast (call cs::ast_a ast then_n) "then"))
         (then (do (call x64_emit_stmt_list ctx src ast (call cs::ast_next ast (call cs::ast_a ast then_n)) (add depth 1)))))
@@ -508,11 +460,7 @@
               (then
                 (let ec (call cs::ast_next ast ch))
                 (let et (call cs::ast_next ast ec))
-                (do (call x64_emit_expr ctx src ast ec (add depth 1)))
-                (do (call x64_emit3 ctx 72 133 192))
-                (do (call x64_emit2 ctx 15 132))
-                (set last_jz (load st 0))
-                (do (call cs::emit_u32_le ctx 0))
+                (set last_jz (call x64_emit_cond_jfalse ctx src ast ec depth))
                 (if (and (ge et 0) (eq (call cs::ast_kind ast et) 1) (call cs::node_eq_lit src ast (call cs::ast_a ast et) "then"))
                   (then (do (call x64_emit_stmt_list ctx src ast (call cs::ast_next ast (call cs::ast_a ast et)) (add depth 1))))
                   (else (do (call x64_emit_stmt_list ctx src ast et (add depth 1)))))
@@ -553,11 +501,7 @@
         (set cond_n (call cs::ast_next ast cond_n))
         (set sg (add sg 1)))
       (let head_off (load st 0))
-      (do (call x64_emit_expr ctx src ast cond_n (add depth 1)))
-      (do (call x64_emit3 ctx 72 133 192))
-      (do (call x64_emit2 ctx 15 132))
-      (let exit_jz (load st 0))
-      (do (call cs::emit_u32_le ctx 0))
+      (let exit_jz (call x64_emit_cond_jfalse ctx src ast cond_n depth))
       (let saved_loc (load st 4))
       (do (call x64_emit_stmt_list ctx src ast (call cs::ast_next ast cond_n) (add depth 1)))
       (store st 4 saved_loc)
@@ -613,14 +557,18 @@
           (let sidx (call cs::infer_expr_struct ctx src ast expr_n))
           (do (call x64_emit_expr ctx src ast expr_n (add depth 1)))
           (let slot (call cs::add_local_typed ctx (call cs::ast_a ast a1) (call cs::ast_b ast a1) sidx))
-          (if (ge slot 0) (then (do (call x64_store_local_rax ctx slot))))
+          (if (ge slot 0)
+            (then
+              (do (call cs::bind_local_reg_if_pinned ctx src slot (call cs::ast_a ast a1) (call cs::ast_b ast a1)))
+              (do (call x64_store_local_rax ctx slot))))
           (ret unit)))
       (if (call cs::span_eq_lit src ho hl "set")
         (then
           (let expr_n (call cs::ast_next ast a1))
-          (do (call x64_emit_expr ctx src ast expr_n (add depth 1)))
           (let slot (call cs::find_local ctx src (call cs::ast_a ast a1) (call cs::ast_b ast a1)))
           (if (lt slot 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
+          (if (call x64_try_emit_set_inc ctx src ast slot expr_n) (then (ret unit)))
+          (do (call x64_emit_expr ctx src ast expr_n (add depth 1)))
           (do (call x64_store_local_rax ctx slot))
           (ret unit)))
       (if (call cs::span_eq_lit src ho hl "do")
@@ -671,6 +619,7 @@
     (ret unit)
     (body
       (let st (get ctx st))
+      (do (call cs::analyze_leaf_inlines ctx src ast))
       ; Compile each module function
       (let fcnt (load st 2))
       (if (or (lt fcnt 0) (gt fcnt cs::MAX_FNS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
@@ -686,11 +635,16 @@
             (store t (add base 4) (load st 0))
             (let params_n (load t (add base 2)))
             (let body_n (load t (add base 3)))
+            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n 3))
+            (let fsz (load st 103))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
-            ; Prologue: push rbp; mov rbp, rsp; sub rsp, 2048
+            ; Prologue: push rbp; mov rbp, rsp; sub rsp, fsz; save pinned callee-saved regs
             (do (call x64_emit4 ctx 85 72 137 229))
             (do (call x64_emit3 ctx 72 129 236))
-            (do (call cs::emit_u32_le ctx 2048))
+            (do (call cs::emit_u32_le ctx fsz))
+            (if (ge used 1) (then (do (call x64_emit4 ctx 72 137 93 248))))
+            (if (ge used 2) (then (do (call x64_emit4 ctx 76 137 101 240))))
+            (if (ge used 3) (then (do (call x64_emit4 ctx 76 137 109 232))))
             (if (gt pcnt 0)
               (then
                 (let plim (select (gt pcnt 8) 8 pcnt))

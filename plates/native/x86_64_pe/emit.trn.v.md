@@ -12,7 +12,7 @@ Composes `native/common/{state,x64_isa,pe64}` with Win64 ABI runtime stubs calli
 - `native/common` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 72 KB
+- Wasm size: <= 96 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Overflow: checked

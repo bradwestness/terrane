@@ -24,8 +24,12 @@
       (let main_idx (load st 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       (do (call cs::analyze_reachability ctx source ast prune_fns))
-      ; _start: SYS_mmap arena -> x27; bl rt_io_args -> x0; bl main; SYS_exit(x0)
+      ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x10000] populated once at _start.
+      (store st 101 1)
+      ; _start: SYS_mmap arena -> x27; bl ro_init; bl rt_io_args -> x0; bl main; SYS_exit(x0)
       (do (call a64_emit_mmap_init ctx))
+      (let ro_init_bl (load st 0))
+      (do (call a64::a64_insn ctx 2483027968))
       (let args_bl (load st 0))
       (do (call a64::a64_insn ctx 2483027968))
       (do (call cs::add_call_reloc ctx (load st 0) main_idx))
@@ -47,6 +51,35 @@
       (do (call a64::a64_patch_bl ctx args_bl (load st 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))
+      (let dcnt (load st 100))
+      (if (gt dcnt 0)
+        (then
+          (let idx_off (call cs::append_pie_ro_index ctx))
+          (if (ge idx_off 0)
+            (then
+              (let stub_off (load st 0))
+              ; x9 = &ro[0], x10 = &ro[idx_off] (patched by finalize_harness_a64_macho)
+              (do (call cs::add_ro_reloc ctx (load st 0) 0))
+              (do (call a64::a64_insn ctx 2415919113))
+              (do (call a64::a64_insn ctx 2432696617))
+              (do (call cs::add_ro_reloc ctx (load st 0) idx_off))
+              (do (call a64::a64_insn ctx 2415919114))
+              (do (call a64::a64_insn ctx 2432696650))
+              ; add x11, x26, #16, lsl #12; movz x12, #dcnt
+              (do (call a64::a64_insn ctx 2436907851))
+              (do (call a64::a64_insn ctx (bor 3531603980 (shl (band dcnt 65535) 5))))
+              ; loop: ldr w13,[x10],#4; add x14,x9,x13; ldr x15,[x14]; add x14,x14,#16; stp x15,x14,[x11],#16; subs x12,x12,#1; b.ne -24; ret
+              (do (call a64::a64_insn ctx 3091219789))
+              (do (call a64::a64_insn ctx 2332885294))
+              (do (call a64::a64_insn ctx 4181721551))
+              (do (call a64::a64_insn ctx 2432713166))
+              (do (call a64::a64_insn ctx 2827041135))
+              (do (call a64::a64_insn ctx 4043310476))
+              (do (call a64::a64_insn ctx 1426063169))
+              (do (call a64::a64_insn ctx 3596551104))
+              (do (call a64::a64_patch_bl ctx ro_init_bl stub_off)))))
+        (else
+          (do (call cs::patch_u32_le ctx ro_init_bl 3573751839))))
       (ret ctx)))
 
   (fn prepare_harness_a64_macho

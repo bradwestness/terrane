@@ -2,22 +2,17 @@
 (module native/common/x64_isa
   (use native/common/state as cs)
 
+  ; Load address of static 16-byte .rodata descriptor `lea rax, [rip + disp32]` (7 bytes, 0 allocs).
   (fn x64_emit_ro_bytes_hdr
-    (params (mut ctx cs::EmitState) (val ro_off i64) (val ro_len i64))
+    (params (mut ctx cs::EmitState) (val desc_off i64) (val _desc_idx i64))
     (eff)
     (ret unit)
     (body
-      (do (call cs::emit_u8 ctx 184))
-      (do (call cs::emit_u32_le ctx 16))
-      (do (call x64_call_rt ctx 15))
-      (do (call x64_emit2 ctx 72 185))
-      (do (call cs::emit_i64_le ctx ro_len))
-      (do (call x64_emit3 ctx 72 137 8))
-      (do (call x64_emit3 ctx 72 141 53))
+      ; lea rax, [rip + disp32] (48 8d 05 <i32>)
+      (do (call x64_emit3 ctx 72 141 5))
       (let st (get ctx st))
-      (do (call cs::add_ro_reloc ctx (load st 0) ro_off))
-      (do (call cs::emit_u32_le ctx 0))
-      (do (call x64_emit4 ctx 72 137 112 8))))
+      (do (call cs::add_ro_reloc ctx (load st 0) desc_off))
+      (do (call cs::emit_u32_le ctx 0))))
 
   ; (new StructName f0 f1 ...)
   (fn x64_emit_new

@@ -68,7 +68,9 @@
         (then (ret (call cs::emit_err_bytes 3))))
       (if (not (call a64::a64_repatch_ro_relocs final_code ctx))
         (then (ret (call cs::emit_err_bytes 6))))
-      (let bin (call elf::pack_elf64_arm64 final_code (subslice_bytes ro_buf 0 rlen)))
+      (let code_aligned (mul (div (add (len final_code) 15) 16) 16))
+      (let ro_patched (call cs::build_patched_rodata ctx (add 4198400 code_aligned)))
+      (let bin (call elf::pack_elf64_arm64 final_code ro_patched))
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_elf64_arm64
@@ -87,6 +89,8 @@
       (let ro_buf (get ctx ro))
       (if (or (le clen 0) (gt clen (len code_buf)) (lt rlen 0) (gt rlen (len ro_buf)))
         (then (ret (call cs::emit_err_bytes 3))))
-      (let bin (call elf::pack_elf64_arm64 (subslice_bytes code_buf 0 clen) (subslice_bytes ro_buf 0 rlen)))
+      (let code_aligned (mul (div (add clen 15) 16) 16))
+      (let ro_patched (call cs::build_patched_rodata ctx (add 4198400 code_aligned)))
+      (let bin (call elf::pack_elf64_arm64 (subslice_bytes code_buf 0 clen) ro_patched))
       (ret (call cs::finish_emit_binary bin))))
 )
