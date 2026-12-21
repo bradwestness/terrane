@@ -10,6 +10,7 @@ serialization (`format_http_response` and `format_chunked_response`).
 
 ## Dependencies
 - `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 
 ## Limits
@@ -27,3 +28,7 @@ Exercises HTTP/1.1 keep-alive defaults, HTTP/1.0 close/keep-alive, header normal
 ### `test_chunked_decode_and_response_format() -> bool`
 
 Exercises multi-chunk RFC 9112 decoding (with extensions, trailers, incomplete/malformed detection, and pipelined leftover bytes) plus `format_http_response` and `format_chunked_response`.
+
+### `test_http_date_and_dated_response() -> bool`
+
+Verifies RFC 7231 IMF-fixdate formatting (`format_http_date` across epoch, leap day 2024-02-29, and 2026-12-20) plus `format_http_response_dated` and `push_fast_response` (`Server` + `Date` headers).

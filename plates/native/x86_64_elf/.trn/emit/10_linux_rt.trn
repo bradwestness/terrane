@@ -183,7 +183,7 @@
       (let r_loop (load st 0))
       (do (call x64::x64_emit4 ctx 72 129 188 36))
       (do (call cs::emit_u32_le ctx 536))
-      (do (call cs::emit_u32_le ctx 4194304))
+      (do (call cs::emit_u32_le ctx 16777216))
       (let p_cap (call x64::x64_emit_jcc32 ctx 141))
       (do (call x64::x64_emit4 ctx 72 139 188 36))
       (do (call cs::emit_u32_le ctx 520))

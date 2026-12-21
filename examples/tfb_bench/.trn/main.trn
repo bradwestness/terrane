@@ -1,0 +1,427 @@
+; Multi-core TechEmpower Framework Benchmarks HTTP/1.1 server & load generator (`tfb_bench/main`).
+(module tfb_bench/main
+  (use std/core/cursor as cb)
+  (use std/core/parse as cp)
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/time/clock as clk)
+  (use std/async/atomic as at)
+  (use std/http/wire as hw)
+  (use std/http/serve as http)
+  (use ext/http/server as xsrv)
+  (use ext/pave/page as pg)
+  (use tfb_bench/db as tdb)
+  (use tfb_bench/loadgen as lg)
+
+  (const SERVER_NAME bytes "Terrane")
+  (const CT_PLAIN bytes "text/plain")
+  (const CT_JSON bytes "application/json")
+  (const CT_HTML bytes "text/html; charset=utf-8")
+  (const POOL_IN_CAP i64 8192)
+  (const POLL_IN i64 1)
+  (const POLL_OUT i64 4)
+  (const POLL_ERR i64 8)
+  (const POLL_HUP i64 16)
+  (const RECV_EAGAIN i64 -1)
+  (const WRITE_EAGAIN i64 -2)
+
+  (struct ServerShared
+    (field host bytes)
+    (field port i64)
+    (field lfd0 i64)
+    (field sig_fd i64)
+    (field max_conns i64)
+    (field worker_count i64)
+    (field ready_count at::AtomicI64)
+    (field stop_flag at::AtomicI64)
+    (field total_reqs at::AtomicI64))
+
+  (struct WorkerArg
+    (field shared ServerShared)
+    (field worker_id i64)
+    (field rng_seed i64))
+
+  ; Dynamically serializes `{"message":"Hello, World!"}` per TFB `/json` spec (no hardcoded JSON literal).
+  (fn build_json_hello
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 36))
+      (do (call sb::str_buf_push_bytes b "{\"message\":"))
+      (do (call sb::str_buf_push_json_str b "Hello, World!"))
+      (do (call sb::str_buf_push_u8 b 125))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn build_health_json
+    (params (val workers i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 80))
+      (do (call sb::str_buf_push_bytes b "{\"ok\":true,\"engine\":\"terrane-native-sqlite-3.55\",\"workers\":"))
+      (do (call sb::str_buf_push_i64 b workers))
+      (do (call sb::str_buf_push_u8 b 125))
+      (ret (call sb::str_buf_finish b))))
+
+  ; Parses route kind for one buffered HTTP request without escaping `arena_scope`:
+  ; Returns route code: 1=/plaintext, 2=/json, 3=/db, 4=/queries, 5=/fortunes, 6=/updates, 7=/health, 8=404, 9=err.
+  ; Writes `meta[0]=consumed`, `meta[1]=keep_alive(0/1)`, `meta[2]=queries_n_or_status`.
+  (fn parse_req_meta
+    (params (ref slab bytes) (val start i64) (val end_pos i64) (mut cbuf buf) (mut meta buf))
+    (eff alloc)
+    (req (and (ge (len cbuf) 1) (ge (len meta) 3)))
+    (ret i64)
+    (body
+      (store meta 0 0)
+      (store meta 1 1)
+      (store meta 2 1)
+      (let req (call http::parse_buffered_request_at slab start end_pos cbuf))
+      (let used (load cbuf 0))
+      (store meta 0 used)
+      (if (eq used 0) (then (ret 0)))
+      (if (lt used 0)
+        (then
+          (store meta 1 0)
+          (store meta 2 (select (ge (get req status) 400) (get req status) 400))
+          (ret 9)))
+      (store meta 1 (select (get req keep_alive) 1 0))
+      (let target (get req target))
+      (let path (call pg::route_path target))
+      (if (call cb::bytes_eq path "/plaintext") (then (ret 1)))
+      (if (call cb::bytes_eq path "/json") (then (ret 2)))
+      (if (call cb::bytes_eq path "/db") (then (ret 3)))
+      (if (call cb::bytes_eq path "/queries")
+        (then (store meta 2 (call tdb::parse_queries_count target)) (ret 4)))
+      (if (call cb::bytes_eq path "/fortunes") (then (ret 5)))
+      (if (call cb::bytes_eq path "/updates")
+        (then (store meta 2 (call tdb::parse_queries_count target)) (ret 6)))
+      (if (call cb::bytes_eq path "/health") (then (ret 7)))
+      (ret 8)))
+
+  ; Appends wire bytes for one non-DB or pre-fetched DB route into `batch_out` (100% arena-scope safe!).
+  (fn emit_route_response
+    (params (val rkind i64) (val ka bool) (val arg_v i64) (ref date_hdr bytes) (val workers i64) (ref w_ids buf) (ref w_rns buf) (ref f_ids buf) (ref f_offs buf) (ref f_lens buf) (ref f_slab bytes) (mut batch_out sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (switch rkind
+        (case 1 (do (call hw::push_fast_response batch_out 200 CT_PLAIN "Hello, World!" ka SERVER_NAME date_hdr)))
+        (case 2 (do (call hw::push_fast_response batch_out 200 CT_JSON (call build_json_hello) ka SERVER_NAME date_hdr)))
+        (case 3 (do (call hw::push_fast_response batch_out 200 CT_JSON (call tdb::format_worlds_json w_ids w_rns arg_v false) ka SERVER_NAME date_hdr)))
+        (case 4 (do (call hw::push_fast_response batch_out 200 CT_JSON (call tdb::format_worlds_json w_ids w_rns arg_v true) ka SERVER_NAME date_hdr)))
+        (case 5 (do (call hw::push_fast_response batch_out 200 CT_HTML (call tdb::render_fortunes_html f_ids f_offs f_lens f_slab arg_v) ka SERVER_NAME date_hdr)))
+        (case 6 (do (call hw::push_fast_response batch_out 200 CT_JSON (call tdb::format_worlds_json w_ids w_rns arg_v true) ka SERVER_NAME date_hdr)))
+        (case 7 (do (call hw::push_fast_response batch_out 200 CT_JSON (call build_health_json workers) ka SERVER_NAME date_hdr)))
+        (case 9 (do (call hw::push_fast_response batch_out arg_v CT_PLAIN "Bad Request" false SERVER_NAME date_hdr)))
+        (default (do (call hw::push_fast_response batch_out 404 CT_PLAIN "Not Found" ka SERVER_NAME date_hdr))))
+      (ret unit)))
+
+  ; Processes all complete pipelined HTTP/1.1 requests buffered in `pool` slot `slot`, with zero heap growth!
+  (fn process_slot_readable
+    (params (mut pool xsrv::ConnPool) (val slot i64) (mut db tdb::TfbDb) (mut rng buf) (ref date_hdr bytes) (val workers i64) (mut rx_tmp bytes) (mut cbuf buf) (mut meta buf) (mut w_ids buf) (mut w_rns buf) (mut f_ids buf) (mut f_offs buf) (mut f_lens buf) (mut f_slab bytes) (mut tx_buf bytes))
+    (eff alloc fs io net)
+    (ret i64)
+    (body
+      (let fds (get pool fds))
+      (if (or (lt slot 0) (ge slot (len fds))) (then (ret 0)))
+      (let cfd (load fds slot))
+      (if (lt cfd 0) (then (ret 0)))
+      (let nr (call http::recv_into cfd rx_tmp))
+      (if (eq nr RECV_EAGAIN) (then (ret 0)))
+      (if (le nr 0) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (if (not (call xsrv::pool_append_in pool slot rx_tmp nr))
+        (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (let cur_len (load (get pool in_len) slot))
+      (let base (mul slot POOL_IN_CAP))
+      (let slab (get pool in_slab))
+      (let tx_cap (len tx_buf))
+      (let_mut tx_len 0)
+      (let_mut pos 0)
+      (let_mut handled 0)
+      (let_mut close_after false)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos cur_len) (ge handled 0) (le handled 64) (ge g 0) (le g 64) (ge tx_len 0) (le tx_len tx_cap))) (decreases (sub 64 g)) (and (lt pos cur_len) (lt g 64))
+        (let_mut rkind 0)
+        (arena_scope
+          (set rkind (call parse_req_meta slab (add base pos) (add base cur_len) cbuf meta)))
+        (let used (load meta 0))
+        (if (eq used 0) (then (break)))
+        (let ka (ne (load meta 1) 0))
+        (let_mut arg_v (load meta 2))
+        (if (lt used 0)
+          (then
+            (set close_after true)
+            (set pos cur_len))
+          (else
+            ; Execute zero-Terrane-alloc SQLite operations outside arena_scope
+            (if (eq rkind 3) (then (set arg_v (call tdb::query_worlds_into db rng 1 w_ids w_rns))))
+            (if (eq rkind 4) (then (set arg_v (call tdb::query_worlds_into db rng arg_v w_ids w_rns))))
+            (if (eq rkind 5) (then (set arg_v (call tdb::fetch_fortunes_into db f_ids f_offs f_lens f_slab))))
+            (if (eq rkind 6) (then (set arg_v (call tdb::update_worlds_into db rng arg_v w_ids w_rns))))
+            (set handled (add handled 1))
+            (set pos (add pos used))
+            (if (not ka) (then (set close_after true)))))
+        ; Format HTTP/1.1 response inside arena_scope and copy into reusable worker tx_buf (0 permanent heap growth!)
+        (let_mut overflow false)
+        (arena_scope
+          (let resp_sb (call sb::str_buf_new 256))
+          (do (call emit_route_response rkind ka arg_v date_hdr workers w_ids w_rns f_ids f_offs f_lens f_slab resp_sb))
+          (let rlen (get resp_sb count))
+          (if (le rlen (sub tx_cap tx_len))
+            (then
+              (copy_bytes tx_buf tx_len (get resp_sb data) 0 rlen)
+              (set tx_len (add tx_len rlen)))
+            (else (set overflow true))))
+        (if (or overflow close_after) (then (break)))
+        (set g (add g 1)))
+      (if (gt pos 0) (then (do (call xsrv::pool_compact_in pool slot pos))))
+      (if (gt tx_len 0)
+        (then
+          (let out_off (load (get pool out_off) slot))
+          (let out_len (load (get pool out_len) slot))
+          (if (lt out_off out_len)
+            (then
+              (let wire (subslice_bytes tx_buf 0 tx_len))
+              (if (not (call xsrv::pool_queue_out pool slot wire 0))
+                (then (do (call xsrv::pool_close_slot pool slot)) (ret handled))))
+            (else
+              (let_mut w_res 0)
+              (arena_scope
+                (let wire (subslice_bytes tx_buf 0 tx_len))
+                (set w_res (call http::write_raw cfd wire)))
+              (if (eq w_res WRITE_EAGAIN)
+                (then
+                  (let wire (subslice_bytes tx_buf 0 tx_len))
+                  (if (not (call xsrv::pool_queue_out pool slot wire 0))
+                    (then (do (call xsrv::pool_close_slot pool slot)) (ret handled))))
+                (elif (lt w_res 0)
+                  (do (call xsrv::pool_close_slot pool slot))
+                  (ret handled))
+                (elif (lt w_res tx_len)
+                  (let wire (subslice_bytes tx_buf 0 tx_len))
+                  (if (not (call xsrv::pool_queue_out pool slot wire w_res))
+                    (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))))))))
+      (if close_after
+        (then
+          (if (ge (load (get pool out_off) slot) (load (get pool out_len) slot))
+            (then (do (call xsrv::pool_close_slot pool slot))))))
+      (ret handled)))
+
+  ; Per-core OS worker thread: binds own SO_REUSEPORT listener, warms up SQLite, runs non-blocking poll() loop.
+  (fn server_worker
+    (params (ref arg WorkerArg))
+    (eff alloc async clock fs io net)
+    (ret i64)
+    (body
+      (let sh (get arg shared))
+      (let wid (get arg worker_id))
+      (let_mut own_lfd false)
+      (let_mut lfd (get sh lfd0))
+      (if (gt wid 0)
+        (then
+          (let lst (call xsrv::bind_reuseport (get sh host) (get sh port)))
+          (if (get lst ok)
+            (then (set lfd (get lst fd)) (set own_lfd true)))))
+      ; Seed per-worker SQLite 3.55.0 DB & warm up page cache BEFORE entering request loop!
+      (let db (call tdb::open_and_seed (get arg rng_seed)))
+      (let rng (alloc 1))
+      (store rng 0 (get arg rng_seed))
+      (let w_ids (alloc 500))
+      (let w_rns (alloc 500))
+      (let f_ids (alloc 64))
+      (let f_offs (alloc 64))
+      (let f_lens (alloc 64))
+      (let f_slab (alloc_bytes 4096))
+      (if (get db ok)
+        (then
+          (let _w1 (call tdb::query_worlds_into db rng 20 w_ids w_rns))
+          (let _w2 (call tdb::fetch_fortunes_into db f_ids f_offs f_lens f_slab))
+          (let _w3 (call tdb::update_worlds_into db rng 20 w_ids w_rns))))
+      (let pool (call xsrv::pool_new lfd (get sh sig_fd) (get sh max_conns)))
+      (let rx_tmp (alloc_bytes 16384))
+      (let tx_buf (alloc_bytes 32768))
+      (let cbuf (alloc 1))
+      (let meta (alloc 3))
+      (let _rdy (call at::atomic_fetch_add (get sh ready_count) 1))
+
+      (let_mut loc_reqs 0)
+      (let_mut tick 0)
+      (while (inv (and (ge tick 0) (le tick 2000000000))) (decreases (sub 2000000000 tick)) (lt tick 2000000000)
+        (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
+        (let nfds (call xsrv::pool_build_poll pool))
+        (let pr (call http::poll_fds (get pool poll_fds) nfds 100))
+        (if (lt pr 0)
+          (then
+            (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
+            (set tick (add tick 1))
+            (continue)))
+        (if (eq pr 0) (then (set tick (add tick 1)) (continue)))
+        (let_mut got_stop false)
+        (let date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+        (let pf (get pool poll_fds))
+        (let ps (get pool poll_slots))
+        (let_mut pi 0)
+        (while (inv (and (ge pi 0) (le pi nfds))) (decreases (sub nfds pi)) (lt pi nfds)
+          (let rev (call http::poll_entry_revents (load pf pi)))
+          (if (ne rev 0)
+            (then
+              (let slot (load ps pi))
+              (if (eq slot -2)
+                (then
+                  (do (call at::atomic_store (get sh stop_flag) 1))
+                  (set got_stop true)
+                  (break)))
+              (if (eq slot -1)
+                (then (let _acc (call xsrv::pool_accept_all pool)))
+                (else
+                  (if (ne (band rev (bor POLL_ERR POLL_HUP)) 0)
+                    (then (do (call xsrv::pool_close_slot pool slot)))
+                    (else
+                      (if (ne (band rev POLL_OUT) 0)
+                        (then
+                          (let fl (call xsrv::pool_flush_out pool slot))
+                          (if (lt fl 0) (then (do (call xsrv::pool_close_slot pool slot))))))
+                      (if (ne (band rev POLL_IN) 0)
+                        (then
+                          (let h (call process_slot_readable pool slot db rng date_hdr (get sh worker_count) rx_tmp cbuf meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf))
+                          (if (gt h 0) (then (set loc_reqs (add loc_reqs h))))))))))))
+          (set pi (add pi 1)))
+        (if got_stop (then (break)))
+        (set tick (add tick 1)))
+
+      (do (call xsrv::pool_close_all pool))
+      (if own_lfd (then (do (call http::close lfd))))
+      (do (call tdb::close_tfb_db db))
+      (let _tr (call at::atomic_fetch_add (get sh total_reqs) loc_reqs))
+      (ret loc_reqs)))
+
+  (fn is_arg_sep
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq c 0) (eq c 32)))))
+
+  ; Parses CLI flag value following `flag` inside NUL- or space-separated `args`, or returns `fallback`.
+  (fn arg_value
+    (params (ref args bytes) (ref flag bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len args))
+      (let fl (len flag))
+      (if (or (eq n 0) (eq fl 0)) (then (ret fallback)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (call is_arg_sep (load_u8 args i)))
+          (set i (add i 1)))
+        (let ts i)
+        (while (inv (and (ge i ts) (le i n))) (decreases (sub n i)) (and (lt i n) (not (call is_arg_sep (load_u8 args i))))
+          (set i (add i 1)))
+        (let tl (sub i ts))
+        (if (and (eq tl fl) (call cb::bytes_eq (subslice_bytes args ts tl) flag))
+          (then
+            (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (call is_arg_sep (load_u8 args i)))
+              (set i (add i 1)))
+            (let vs i)
+            (while (inv (and (ge i vs) (le i n))) (decreases (sub n i)) (and (lt i n) (not (call is_arg_sep (load_u8 args i))))
+              (set i (add i 1)))
+            (if (gt i vs) (then (ret (subslice_bytes args vs (sub i vs)))))
+            (ret fallback))))
+      (ret fallback)))
+
+  (fn has_flag
+    (params (ref args bytes) (ref flag bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len args))
+      (let fl (len flag))
+      (if (or (eq n 0) (eq fl 0)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (call is_arg_sep (load_u8 args i)))
+          (set i (add i 1)))
+        (let ts i)
+        (while (inv (and (ge i ts) (le i n))) (decreases (sub n i)) (and (lt i n) (not (call is_arg_sep (load_u8 args i))))
+          (set i (add i 1)))
+        (let tl (sub i ts))
+        (if (and (eq tl fl) (call cb::bytes_eq (subslice_bytes args ts tl) flag))
+          (then (ret true))))
+      (ret false)))
+
+  (fn parse_int_or
+    (params (ref s bytes) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq (len s) 0) (then (ret fallback)))
+      (ret (call cp::parse_i64_at s 0 fallback))))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let host (call arg_value args "--host" "127.0.0.1"))
+      (let port (call parse_int_or (call arg_value args "--port" "8080") 8080))
+      (if (call has_flag args "--bench")
+        (then
+          (let path (call arg_value args "--path" "/plaintext"))
+          (let bt (call parse_int_or (call arg_value args "--threads" "8") 8))
+          (let bc (call parse_int_or (call arg_value args "--conns" "64") 64))
+          (let bp (call parse_int_or (call arg_value args "--pipeline" "1") 1))
+          (let bd (call parse_int_or (call arg_value args "--duration" "3000") 3000))
+          (ret (call lg::run_bench host port path bt bc bp bd))))
+
+      (let def_w (call xsrv::default_worker_count))
+      (let nw0 (call parse_int_or (call arg_value args "--threads" "") def_w))
+      (let nw (select (lt nw0 1) 1 (select (gt nw0 32) 32 nw0)))
+      (let mc0 (call parse_int_or (call arg_value args "--max-conns" "64") 64))
+      (let mc (select (lt mc0 4) 4 (select (gt mc0 256) 256 mc0)))
+
+      ; Install async-signal-safe SIGINT/SIGTERM watch BEFORE spawning worker threads
+      (let sig_fd (call http::signal_fd))
+      (let lst0 (call xsrv::bind_reuseport host port))
+      (if (not (get lst0 ok))
+        (then
+          (do (host io.write_err "tfb_bench: failed to bind listener\n"))
+          (ret 1)))
+      (let actual_port (get lst0 port))
+      (let sh (new ServerShared host actual_port (get lst0 fd) sig_fd mc nw (call at::atomic_new 0) (call at::atomic_new 0) (call at::atomic_new 0)))
+
+      (let handles (alloc nw))
+      (let_mut wi 0)
+      (while (inv (and (ge wi 0) (le wi nw))) (decreases (sub nw wi)) (lt wi nw)
+        (let rseed (bxor (host rng.next_i64) (mul (add wi 1) 2654435761)))
+        (let warg (new WorkerArg sh wi rseed))
+        (let h (host thread.spawn server_worker warg))
+        (store handles wi h)
+        (set wi (add wi 1)))
+
+      ; Wait until all workers have seeded SQLite and entered their poll loops
+      (let_mut wg 0)
+      (while (inv (and (ge wg 0) (le wg 10000))) (decreases (sub 10000 wg)) (lt wg 10000)
+        (if (ge (call at::atomic_load (get sh ready_count)) nw) (then (break)))
+        (do (call clk::sleep_ms 2))
+        (set wg (add wg 1)))
+
+      (let banner (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes banner "TFB_READY http://"))
+      (do (call sb::str_buf_push_bytes banner host))
+      (do (call sb::str_buf_push_u8 banner 58))
+      (do (call sb::str_buf_push_i64 banner actual_port))
+      (do (call sb::str_buf_push_bytes banner " workers="))
+      (do (call sb::str_buf_push_i64 banner nw))
+      (do (call sb::str_buf_push_u8 banner 10))
+      (do (host io.write_bytes (call sb::str_buf_finish banner)))
+
+      (set wi 0)
+      (while (inv (and (ge wi 0) (le wi nw))) (decreases (sub nw wi)) (lt wi nw)
+        (let h (load handles wi))
+        (if (gt h 0) (then (let _r (call at::thread_join h))))
+        (set wi (add wi 1)))
+      (do (call xsrv::close_server lst0))
+      (if (ge sig_fd 0) (then (do (call http::close sig_fd))))
+      (ret 0)))
+)

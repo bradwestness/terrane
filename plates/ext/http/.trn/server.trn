@@ -1,14 +1,41 @@
-; Ergonomic HTTP/1.1 server helpers over `std/http/serve` and `ext/http/middleware`.
+; Ergonomic HTTP/1.1 server helpers over `std/http/serve` and `ext/http/middleware`,
+; including multi-core `SO_REUSEPORT` binding and per-worker non-blocking `poll()` connection pools.
 (module ext/http/server
+  (use std/core/parse as cp)
   (use std/io/console as con)
   (use std/time/clock as clk)
+  (use std/http/wire as hw)
   (use std/http/serve as http)
   (use ext/http/middleware as mw)
+
+  (const POOL_IN_CAP i64 8192)
+  (const POOL_OUT_CAP i64 32768)
+  (const POOL_MAX_SLOTS i64 256)
+  (const POLL_IN i64 1)
+  (const POLL_OUT i64 4)
+  (const POLL_ERR i64 8)
+  (const POLL_HUP i64 16)
+  (const WRITE_EAGAIN i64 -2)
 
   (struct ServerListener
     (field ok bool)
     (field fd i64)
     (field port i64))
+
+  (struct ConnPool
+    (field lfd i64)
+    (field sig_fd i64)
+    (field cap i64)
+    (field fds buf)
+    (field in_len buf)
+    (field out_off buf)
+    (field out_len buf)
+    (field in_slab bytes)
+    (field out_slab bytes)
+    (field poll_fds buf)
+    (field poll_slots buf)
+    (field date_sec i64)
+    (field date_hdr bytes))
 
   (fn bind_server
     (params (ref host bytes) (val port i64))
@@ -18,6 +45,18 @@
       (if (or (lt port 0) (gt port 65535))
         (then (ret (new ServerListener false -1 -1))))
       (let packed (call http::listen host port))
+      (if (lt packed 0)
+        (then (ret (new ServerListener false -1 -1))))
+      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
+
+  (fn bind_reuseport
+    (params (ref host bytes) (val port i64))
+    (eff alloc net)
+    (ret ServerListener)
+    (body
+      (if (or (lt port 0) (gt port 65535))
+        (then (ret (new ServerListener false -1 -1))))
+      (let packed (call http::listen_reuseport host port))
       (if (lt packed 0)
         (then (ret (new ServerListener false -1 -1))))
       (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
@@ -68,4 +107,309 @@
       (let elapsed (call clk::elapsed_ms start_ms))
       (do (call con::println (call mw::format_access_log method target status elapsed)))
       (ret unit)))
+
+  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=64.
+  (fn default_worker_count
+    (params)
+    (eff alloc fs)
+    (ens (and (ge result 1) (le result 64)))
+    (ret i64)
+    (body
+      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
+      (let n (len raw))
+      (if (eq n 0) (then (ret 4)))
+      (let_mut tot 0)
+      (let_mut cur 0)
+      (let_mut rstart 0)
+      (let_mut in_num false)
+      (let_mut has_range false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
+            (set in_num true))
+          (elif (eq c 45)
+            (if in_num
+              (then
+                (set rstart cur)
+                (set has_range true)
+                (set cur 0)
+                (set in_num false))))
+          (else
+            (if in_num
+              (then
+                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+                (let nt (add tot span))
+                (set tot (select (le nt 1024) nt 1024))
+                (set cur 0)
+                (set rstart 0)
+                (set in_num false)
+                (set has_range false)))))
+        (set i (add i 1)))
+      (if in_num
+        (then
+          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+          (let nt (add tot span))
+          (set tot (select (le nt 1024) nt 1024))))
+      (if (le tot 0) (then (ret 4)))
+      (if (gt tot 64) (then (ret 64)))
+      (ret tot)))
+
+  (fn pool_eff_cap
+    (params (ref pool ConnPool))
+    (eff)
+    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len)))))
+    (ret i64)
+    (body
+      (let c0 (get pool cap))
+      (let c1 (select (lt c0 0) 0 (select (gt c0 POOL_MAX_SLOTS) POOL_MAX_SLOTS c0)))
+      (let c2 (select (lt c1 (len (get pool fds))) c1 (len (get pool fds))))
+      (let c3 (select (lt c2 (len (get pool in_len))) c2 (len (get pool in_len))))
+      (let c4 (select (lt c3 (len (get pool out_off))) c3 (len (get pool out_off))))
+      (ret (select (lt c4 (len (get pool out_len))) c4 (len (get pool out_len))))))
+
+  (fn pool_new
+    (params (val lfd i64) (val sig_fd i64) (val max_conns i64))
+    (eff alloc net)
+    (ret ConnPool)
+    (body
+      (let cap (select (lt max_conns 1) 1 (select (gt max_conns POOL_MAX_SLOTS) POOL_MAX_SLOTS max_conns)))
+      (if (ge lfd 0) (then (let _nb (call http::set_nonblock lfd true))))
+      (let fds (alloc cap))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cap))) (decreases (sub cap i)) (lt i cap)
+        (store fds i -1)
+        (set i (add i 1)))
+      (let date_buf (alloc_bytes 29))
+      (let init_d (call hw::format_http_date 0))
+      (copy_bytes date_buf 0 init_d 0 29)
+      (ret (new ConnPool
+        lfd sig_fd cap fds
+        (alloc cap) (alloc cap) (alloc cap)
+        (alloc_bytes (mul cap POOL_IN_CAP))
+        (alloc_bytes (mul cap POOL_OUT_CAP))
+        (alloc (add cap 4))
+        (alloc (add cap 4))
+        -1 date_buf))))
+
+  ; Updates `pool.date_hdr` in-place (safe across `(arena_scope ...)`) at most once per second.
+  (fn pool_update_date
+    (params (mut pool ConnPool) (val now_ms i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sec (select (gt now_ms 0) (div now_ms 1000) 0))
+      (if (ne sec (get pool date_sec))
+        (then
+          (let fmt (call hw::format_http_date sec))
+          (let dst (get pool date_hdr))
+          (if (and (eq (len fmt) 29) (ge (len dst) 29))
+            (then (copy_bytes dst 0 fmt 0 29)))
+          (set_field pool date_sec sec)))
+      (ret (get pool date_hdr))))
+
+  (fn pool_accept_all
+    (params (mut pool ConnPool))
+    (eff net)
+    (ret i64)
+    (body
+      (let lfd (get pool lfd))
+      (if (lt lfd 0) (then (ret 0)))
+      (let cap (call pool_eff_cap pool))
+      (let fds (get pool fds))
+      (let in_len (get pool in_len))
+      (let out_off (get pool out_off))
+      (let out_len (get pool out_len))
+      (let_mut acc 0)
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 64) (ge acc 0) (le acc g))) (decreases (sub 64 g)) (lt g 64)
+        (let cfd (call http::accept lfd))
+        (if (lt cfd 0) (then (break)))
+        (let_mut free_i -1)
+        (let_mut si 0)
+        (while (inv (and (ge si 0) (le si cap) (ge free_i -1) (lt free_i cap))) (decreases (sub cap si)) (lt si cap)
+          (if (lt (load fds si) 0) (then (set free_i si) (break)))
+          (set si (add si 1)))
+        (if (or (lt free_i 0) (ge free_i cap))
+          (then (do (call http::close cfd)))
+          (else
+            (let _nb (call http::set_nonblock cfd true))
+            (store fds free_i cfd)
+            (store in_len free_i 0)
+            (store out_off free_i 0)
+            (store out_len free_i 0)
+            (set acc (add acc 1))))
+        (set g (add g 1)))
+      (ret acc)))
+
+  ; Builds `poll_fds` / `poll_slots`: slot `-2` = signal fd, `-1` = listener fd, `>= 0` = client slot.
+  (fn pool_build_poll
+    (params (mut pool ConnPool))
+    (eff)
+    (ret i64)
+    (body
+      (let pf (get pool poll_fds))
+      (let ps (get pool poll_slots))
+      (let pcap (len pf))
+      (let scap (len ps))
+      (let lim (select (lt pcap scap) pcap scap))
+      (let_mut n 0)
+      (if (and (ge (get pool sig_fd) 0) (lt n lim))
+        (then
+          (store pf n (call http::pack_poll_fd (get pool sig_fd) POLL_IN))
+          (store ps n -2)
+          (set n (add n 1))))
+      (if (and (ge (get pool lfd) 0) (lt n lim))
+        (then
+          (store pf n (call http::pack_poll_fd (get pool lfd) POLL_IN))
+          (store ps n -1)
+          (set n (add n 1))))
+      (let cap (call pool_eff_cap pool))
+      (let fds (get pool fds))
+      (let out_off (get pool out_off))
+      (let out_len (get pool out_len))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cap) (ge n 0) (le n lim))) (decreases (sub cap i)) (lt i cap)
+        (let cfd (load fds i))
+        (if (and (ge cfd 0) (lt n lim))
+          (then
+            (let has_out (lt (load out_off i) (load out_len i)))
+            (let ev (select has_out (bor POLL_IN POLL_OUT) POLL_IN))
+            (store pf n (call http::pack_poll_fd cfd ev))
+            (store ps n i)
+            (set n (add n 1))))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn pool_close_slot
+    (params (mut pool ConnPool) (val slot i64))
+    (eff net)
+    (ret unit)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret unit)))
+      (let fds (get pool fds))
+      (let cfd (load fds slot))
+      (if (ge cfd 0) (then (do (call http::close cfd))))
+      (store fds slot -1)
+      (store (get pool in_len) slot 0)
+      (store (get pool out_off) slot 0)
+      (store (get pool out_len) slot 0)
+      (ret unit)))
+
+  (fn pool_close_all
+    (params (mut pool ConnPool))
+    (eff net)
+    (ret unit)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cap))) (decreases (sub cap i)) (lt i cap)
+        (do (call pool_close_slot pool i))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn pool_append_in
+    (params (mut pool ConnPool) (val slot i64) (ref chunk bytes) (val chunk_len i64))
+    (eff)
+    (ret bool)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (if (or (lt slot 0) (ge slot cap) (lt chunk_len 0) (gt chunk_len (len chunk))) (then (ret false)))
+      (let in_len (get pool in_len))
+      (let cur (load in_len slot))
+      (if (or (lt cur 0) (gt cur POOL_IN_CAP) (gt chunk_len (sub POOL_IN_CAP cur))) (then (ret false)))
+      (let base (mul slot POOL_IN_CAP))
+      (let slab (get pool in_slab))
+      (if (gt (add base POOL_IN_CAP) (len slab)) (then (ret false)))
+      (if (gt chunk_len 0) (then (copy_bytes slab (add base cur) chunk 0 chunk_len)))
+      (store in_len slot (add cur chunk_len))
+      (ret true)))
+
+  (fn pool_compact_in
+    (params (mut pool ConnPool) (val slot i64) (val consumed i64))
+    (eff)
+    (ret unit)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (if (or (lt slot 0) (ge slot cap) (le consumed 0)) (then (ret unit)))
+      (let in_len (get pool in_len))
+      (let cur (load in_len slot))
+      (if (or (le cur 0) (gt cur POOL_IN_CAP) (ge consumed cur))
+        (then (store in_len slot 0) (ret unit)))
+      (let rem (sub cur consumed))
+      (let base (mul slot POOL_IN_CAP))
+      (let slab (get pool in_slab))
+      (if (gt (add base POOL_IN_CAP) (len slab)) (then (store in_len slot 0) (ret unit)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i rem))) (decreases (sub rem i)) (lt i rem)
+        (store_u8 slab (add base i) (load_u8 slab (add base (add consumed i))))
+        (set i (add i 1)))
+      (store in_len slot rem)
+      (ret unit)))
+
+  (fn pool_queue_out
+    (params (mut pool ConnPool) (val slot i64) (ref data bytes) (val start i64))
+    (eff)
+    (ret bool)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (let dlen (len data))
+      (if (or (lt slot 0) (ge slot cap) (lt start 0) (gt start dlen)) (then (ret false)))
+      (let add_n (sub dlen start))
+      (if (eq add_n 0) (then (ret true)))
+      (let out_off (get pool out_off))
+      (let out_len (get pool out_len))
+      (let cur_off (load out_off slot))
+      (let cur_len (load out_len slot))
+      (let base (mul slot POOL_OUT_CAP))
+      (let slab (get pool out_slab))
+      (if (gt (add base POOL_OUT_CAP) (len slab)) (then (ret false)))
+      (let_mut eff_len (select (and (ge cur_len 0) (le cur_len POOL_OUT_CAP)) cur_len 0))
+      (if (and (gt cur_off 0) (le cur_off eff_len))
+        (then
+          (let rem (sub eff_len cur_off))
+          (let_mut k 0)
+          (while (inv (and (ge k 0) (le k rem))) (decreases (sub rem k)) (lt k rem)
+            (store_u8 slab (add base k) (load_u8 slab (add base (add cur_off k))))
+            (set k (add k 1)))
+          (store out_off slot 0)
+          (set eff_len rem)))
+      (if (gt add_n (sub POOL_OUT_CAP eff_len)) (then (ret false)))
+      (copy_bytes slab (add base eff_len) data start add_n)
+      (store out_len slot (add eff_len add_n))
+      (ret true)))
+
+  ; Flushes pending bytes in `slot`'s output buffer: `0` = drained, `1` = EAGAIN (pending), `-1` = error.
+  (fn pool_flush_out
+    (params (mut pool ConnPool) (val slot i64))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret -1)))
+      (let cfd (load (get pool fds) slot))
+      (let out_off (get pool out_off))
+      (let out_len (get pool out_len))
+      (let off (load out_off slot))
+      (let olen (load out_len slot))
+      (if (or (lt cfd 0) (lt off 0) (lt olen 0) (gt olen POOL_OUT_CAP) (ge off olen))
+        (then (store out_off slot 0) (store out_len slot 0) (ret 0)))
+      (let base (mul slot POOL_OUT_CAP))
+      (let slab (get pool out_slab))
+      (let rem (sub olen off))
+      (if (gt (add base olen) (len slab)) (then (ret -1)))
+      (let view (subslice_bytes slab (add base off) rem))
+      (let w (call http::write_raw cfd view))
+      (if (eq w WRITE_EAGAIN) (then (ret 1)))
+      (if (le w 0) (then (ret -1)))
+      (if (ge w rem)
+        (then (store out_off slot 0) (store out_len slot 0) (ret 0)))
+      (store out_off slot (add off w))
+      (ret 1)))
 )

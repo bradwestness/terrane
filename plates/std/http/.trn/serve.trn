@@ -10,6 +10,15 @@
   (const MAX_WRITE_ITERS i64 2048)
   (const MAX_HDR_BYTES i64 16384)
   (const MAX_BODY_BYTES i64 4194304)
+  (const POLL_IN i64 1)
+  (const POLL_OUT i64 4)
+  (const POLL_ERR i64 8)
+  (const POLL_HUP i64 16)
+  (const RECV_EOF i64 0)
+  (const RECV_EAGAIN i64 -1)
+  (const RECV_ERR i64 -2)
+  (const WRITE_ERR i64 -1)
+  (const WRITE_EAGAIN i64 -2)
 
   (struct HttpRequest
     (field ok bool)
@@ -244,4 +253,126 @@
       (do (call sb::str_buf_push_bytes out (select keep_alive "\r\nConnection: keep-alive\r\n\r\n" "\r\nConnection: close\r\n\r\n")))
       (do (call sb::str_buf_push_bytes out body))
       (ret (call write_all cfd (call sb::str_buf_finish out)))))
+
+  (fn listen_reuseport
+    (params (ref host bytes) (val port i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (or (lt port 0) (gt port 65535)) (then (ret -1)))
+      (let ip (call cp::parse_ipv4 host))
+      (if (lt ip 0) (then (ret -1)))
+      (ret (host net.tcp_listen_reuseport ip port))))
+
+  (fn set_nonblock
+    (params (val fd i64) (val enable bool))
+    (eff net)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (ret (eq (host net.tcp_set_nonblock fd (select enable 1 0)) 0))))
+
+  (fn pack_poll_fd
+    (params (val fd i64) (val events i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (bor (band fd 4294967295) (shl (band events 65535) 32)))))
+
+  (fn poll_entry_fd
+    (params (val entry i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band entry 4294967295))
+      (ret (select (ge u 2147483648) (sub u 4294967296) u))))
+
+  (fn poll_entry_revents
+    (params (val entry i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (band (shr_u entry 48) 65535))))
+
+  (fn poll_fds
+    (params (mut fds buf) (val count i64) (val timeout_ms i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (le count 0) (then (ret 0)))
+      (ret (host net.tcp_poll fds count timeout_ms))))
+
+  (fn recv_into
+    (params (val fd i64) (mut dst bytes))
+    (eff net)
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (eq (len dst) 0)) (then (ret RECV_ERR)))
+      (ret (host net.tcp_recv_into fd dst))))
+
+  (fn write_raw
+    (params (val fd i64) (ref data bytes))
+    (eff net)
+    (ret i64)
+    (body
+      (if (lt fd 0) (then (ret WRITE_ERR)))
+      (if (eq (len data) 0) (then (ret 0)))
+      (ret (host net.tcp_write fd data))))
+
+  (fn signal_fd
+    (params)
+    (eff net)
+    (ret i64)
+    (body
+      (ret (host net.signal_fd))))
+
+  ; Parses one complete HTTP/1.1 request from `raw[start..end_pos)` without socket I/O.
+  ; Sets `out_consumed[0]` to `> 0` (consumed bytes), `0` (incomplete), or `-1` (malformed).
+  (fn parse_buffered_request_at
+    (params (ref raw bytes) (val start i64) (val end_pos i64) (mut out_consumed buf))
+    (eff alloc)
+    (req (ge (len out_consumed) 1))
+    (ret HttpRequest)
+    (body
+      (store out_consumed 0 0)
+      (let rlen (len raw))
+      (if (or (lt start 0) (lt end_pos start) (gt end_pos rlen))
+        (then (store out_consumed 0 -1) (ret (call mk_empty_req false 400))))
+      (let avail (sub end_pos start))
+      (if (eq avail 0) (then (ret (call mk_empty_req false 0))))
+      (let view (select (and (eq start 0) (eq end_pos rlen)) raw (subslice_bytes raw start avail)))
+      (let vlen (len view))
+      (let sep (call hw::find_header_end view))
+      (if (lt sep 0)
+        (then
+          (if (gt vlen MAX_HDR_BYTES)
+            (then (store out_consumed 0 -1) (ret (call mk_empty_req false 431))))
+          (ret (call mk_empty_req false 0))))
+      (if (gt sep vlen) (then (store out_consumed 0 -1) (ret (call mk_empty_req false 400))))
+      (let head (subslice_bytes view 0 sep))
+      (let parsed (call hw::parse_request_head head))
+      (if (not (call hw::req_ok parsed))
+        (then
+          (store out_consumed 0 -1)
+          (ret (call mk_empty_req false (call hw::req_status parsed)))))
+      (let tail_len (sub vlen sep))
+      (if (call hw::req_is_chunked parsed)
+        (then
+          (let tail (select (gt tail_len 0) (subslice_bytes view sep tail_len) (alloc_bytes 0)))
+          (let cbuf (alloc 1))
+          (let dec (call hw::decode_chunked_body tail cbuf))
+          (let used (load cbuf 0))
+          (if (eq used -1) (then (ret (call mk_empty_req false 0))))
+          (if (or (lt used 0) (gt used tail_len)) (then (store out_consumed 0 -1) (ret (call mk_empty_req false 400))))
+          (store out_consumed 0 (add sep used))
+          (ret (new HttpRequest true false 200 (call hw::req_keep_alive parsed)
+                    (call hw::req_method parsed) (call hw::req_target parsed)
+                    (call hw::req_headers parsed) dec (alloc_bytes 0)))))
+      (let clen (call hw::req_content_length parsed))
+      (if (or (lt clen 0) (gt clen tail_len)) (then (ret (call mk_empty_req false 0))))
+      (let body (select (gt clen 0) (subslice_bytes view sep clen) (alloc_bytes 0)))
+      (store out_consumed 0 (add sep clen))
+      (ret (new HttpRequest true false 200 (call hw::req_keep_alive parsed)
+                (call hw::req_method parsed) (call hw::req_target parsed)
+                (call hw::req_headers parsed) body (alloc_bytes 0)))))
 )

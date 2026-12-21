@@ -94,8 +94,8 @@
           (let raw_end (add 4096 (add code_aligned rlen)))
           (let text_sz (mul (div (add raw_end 16383) 16384) 16384))
           (let data_rel (sub text_sz 4096))
-          (do (call a64_patch_got_adrp_x9 final_code (load st 76) data_rel))
-          (do (call a64_patch_got_adrp_x9 final_code (load st 77) data_rel))))
+          (do (call a64_patch_got_adrp_x9 final_code (load st 88) data_rel))
+          (do (call a64_patch_got_adrp_x9 final_code (load st 89) data_rel))))
       (let bin (call macho::pack_macho_arm64_opts final_code (subslice_bytes ro_buf 0 rlen) need_pt))
       (ret (call cs::finish_emit_binary bin))))
 

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Multi-Core HTTP/1.1 Serving & TechEmpower Framework Benchmarks (`plates/native/*`, `plates/std/http/{wire,serve}`, `plates/ext/http/server`, `plates/ext/sqlite/db`, `examples/tfb_bench/`, `scripts/bench-techempower.py`):**
+  - Added 5 tree-shaken cross-platform native host ops across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`): `net.tcp_listen_reuseport` (`SO_REUSEPORT` + `4096` backlog), `net.tcp_set_nonblock` (`O_NONBLOCK` / `FIONBIO`), `net.tcp_poll` (`poll` / `ppoll` / `WSAPoll`), `net.tcp_recv_into` (zero-allocation non-blocking receive), and `net.signal_fd` (async-signal-safe `signalfd4` on Linux and `kqueue` `EVFILT_SIGNAL` on macOS for instant `SIGINT`/`SIGTERM` wake-up), plus `TCP_NODELAY`, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`, and `4096` listen backlogs on existing TCP stubs.
+  - Upgraded `std/http/wire` with Z3-verified RFC 7231 IMF-fixdate formatting (`format_http_date`) and direct-to-`StrBuf` pipelined response serializers (`push_http_response_dated`, `format_http_response_dated`, `push_fast_response`); upgraded `std/http/serve` with non-blocking `poll()`, `recv_into`, `write_raw`, `signal_fd`, and zero-copy pipelined `parse_buffered_request_at`; upgraded `ext/http/server` with `bind_reuseport`, `default_worker_count`, and fixed-slab `ConnPool` helpers; added zero-alloc `col_text_into` to `ext/sqlite/db`.
+  - Added **`examples/tfb_bench/`** and **`scripts/bench-techempower.py`** implementing all 6 TechEmpower Framework Benchmarks (`/plaintext`, `/json`, `/db`, `/queries`, `/fortunes` via compile-time verified Pave `views/*.html` templates, `/updates`) over embedded native-AOT SQLite 3.55.0 with a built-in multi-threaded HTTP/1.1 keep-alive/pipelining load generator (`5.20M req/s` pipelined `/plaintext`, `1.23M req/s` `/json`, `792K req/s` `/db`, `299K req/s` `/fortunes`, `5.2 ms` graceful `SIGTERM` shutdown on a 16-core i9-12900KF), covered by `test_multicore_http_and_techempower_suite` in `scripts/test-native-cli.py`.
 - **Streaming Native AOT for Large `## Wasm` Libraries, Embedded SQLite (`plates/ext/sqlite/`), & Flagship Pave + SQLite App (`examples/notes/`):**
   - Added `lift_wasm_library_harness` (`plates/runtime/wasm_aot/lift`) and prefixed streaming native compilation (`compile_wasm_x64_prefixed` / `compile_wasm_a64_prefixed` in `plates/runtime/wasm_aot/{x64_stream,a64_stream}` + marker-driven multi-library chaining in `plates/tools/terrane_build`) so large `.wasm` libraries (`> 32 KB` or `> 64` functions) compile directly from binary Wasm to native x86-64/ARM64 machine code in ~100 ms with zero IR size ceiling across all 4 native targets.
   - Raised Wasm control-flow nesting (`256 -> 1024`), `br_table` target (`256 -> 4096`), patch (`8192 -> 32768`), and `ir_checker` `switch` case-key (`256 -> 2048`) ceilings across `runtime/wasm`, `runtime/wasm_aot`, and `compiler/ir_checker` to support large real-world C/Wasm engines like SQLite's VDBE.
@@ -24,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added dedicated Pave architecture & authoring documentation (`docs/Pave-Web-Framework.md` synced to the GitHub Wiki, plus `plates/ext/pave/README.md`).
 
 ### Fixed
+- **Native Nested Struct-Field Type Inference (`plates/native/common/state`):**
+  - Updated `register_struct_decl` and `infer_expr_struct` to record field type-name AST nodes and recursively infer struct types through nested `(get obj field)` expressions so distinct structs sharing field names always resolve to their exact per-struct field offset.
 - **Cold-Cache Large-Spec SMT Batching (`plates/tools/terrane_verify`):**
   - Raised `SMT_MAX_BATCHES` in `plan_smt_batches` / `run_smt_batches_exec` / `run_prove_batches_exec` from `256` to `4096` so large specs with >256 uncached SMT batches never drop trailing batches on `--no-cache` runs.
 
