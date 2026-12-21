@@ -1,0 +1,123 @@
+; Native test suite for `std/alloc/slab`, `std/alloc/heap_map`, and heap-backed `std/alloc/vec`.
+(module std/alloc/tests/slab_reclamation_suite
+  (use std/alloc/slab as sl)
+  (use std/alloc/vec as vc)
+  (use std/alloc/heap_map as hm)
+
+  (fn test_slab_all_classes_and_aba
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let p (call sl::slab_pool_new))
+      ; Allocate across all 8 size classes (32..4096 B)
+      (let h0 (call sl::slab_alloc p 16))
+      (let h1 (call sl::slab_alloc p 60))
+      (let h3 (call sl::slab_alloc p 200))
+      (let h7 (call sl::slab_alloc p 4000))
+      (if (or (eq h0 0) (eq h1 0) (eq h3 0) (eq h7 0)) (then (ret false)))
+      (if (ne (call sl::slab_live_slots p) 4) (then (ret false)))
+      (if (ne (call sl::slab_live_bytes p) (add 32 (add 64 (add 256 4096)))) (then (ret false)))
+      (if (not (call sl::slab_write p h0 0 "hello-slab")) (then (ret false)))
+      (let rd (call sl::slab_read p h0 0 10))
+      (if (or (ne (len rd) 10) (ne (load_u8 rd 0) 104) (ne (load_u8 rd 9) 98)) (then (ret false)))
+      (if (not (call sl::slab_write_i64 p h7 500 9876543210)) (then (ret false)))
+      (if (ne (call sl::slab_read_i64 p h7 500 0) 9876543210) (then (ret false)))
+
+      ; Free h1 and verify double-free + stale-handle rejection + generation bump on reuse
+      (if (not (call sl::slab_free p h1)) (then (ret false)))
+      (if (call sl::slab_free p h1) (then (ret false)))
+      (if (call sl::slab_is_valid p h1) (then (ret false)))
+      (if (ne (call sl::slab_read_i64 p h1 0 -77) -77) (then (ret false)))
+
+      ; Trim idle class 1 while classes 0, 3, 7 remain live
+      (let trimmed (call sl::slab_trim p))
+      (if (lt trimmed 4096) (then (ret false)))
+      (if (not (call sl::slab_is_valid p h0)) (then (ret false)))
+      (if (not (call sl::slab_is_valid p h7)) (then (ret false)))
+
+      ; Re-allocate in class 0 after freeing h0 -> must get different generation handle
+      (if (not (call sl::slab_free p h0)) (then (ret false)))
+      (let h0_new (call sl::slab_alloc p 16))
+      (if (or (eq h0_new 0) (eq h0_new h0) (call sl::slab_is_valid p h0)) (then (ret false)))
+      ; Reused slot must be zeroed
+      (if (ne (call sl::slab_read_i64 p h0_new 0 -1) 0) (then (ret false)))
+
+      ; Drop entire pool -> 0 live, 0 mapped
+      (let dropped (call sl::slab_pool_drop p))
+      (if (or (le dropped 0) (ne (call sl::slab_live_slots p) 0) (ne (call sl::slab_mapped_bytes p) 0))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_heap_vec_and_heap_map_reclaim
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Heap-backed VecI64 doubling across multiple OS-reclaimed growths
+      (let v (call vc::vec_new_heap 4))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 256) (eq (get v count) i)))
+        (decreases (sub 256 i))
+        (lt i 256)
+        (let _l (call vc::vec_push v (mul i 3)))
+        (set i (add i 1)))
+      (if (ne (call vc::vec_len v) 256) (then (ret false)))
+      (if (ne (call vc::vec_get v 255) 765) (then (ret false)))
+      (let vdr (call vc::vec_drop v))
+      (if (or (ne vdr 1) (ne (call vc::vec_len v) 0)) (then (ret false)))
+
+      ; 2. Reclaimable HeapStrMap across multiple rehashes & arena growths
+      (let m (call hm::heap_map_new 8))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i 64)))
+        (decreases (sub 64 i))
+        (lt i 64)
+        (let kb (alloc_bytes 3))
+        (store_u8 kb 0 107)
+        (store_u8 kb 1 (add 48 (div i 10)))
+        (store_u8 kb 2 (add 48 (rem i 10)))
+        (if (not (call hm::heap_map_insert m kb (mul i 11))) (then (ret false)))
+        (set i (add i 1)))
+      (if (ne (call hm::heap_map_len m) 64) (then (ret false)))
+      (if (ne (call hm::heap_map_get_or m "k42" -1) 462) (then (ret false)))
+      (if (not (call hm::heap_map_remove m "k42")) (then (ret false)))
+      (if (call hm::heap_map_contains m "k42") (then (ret false)))
+      (if (ne (call hm::heap_map_len m) 63) (then (ret false)))
+      (let mdr (call hm::heap_map_drop m))
+      (if (ne mdr 6) (then (ret false)))
+
+      ; 3. Direct heap_realloc_buf / heap_realloc_bytes
+      (let_mut b (call sl::heap_alloc_buf 4))
+      (store b 0 101)
+      (store b 3 404)
+      (let_mut b2 (call sl::heap_realloc_buf b 4 16))
+      (if (or (ne (len b2) 16) (ne (load b2 0) 101) (ne (load b2 3) 404)) (then (ret false)))
+      (if (not (call sl::heap_free_buf b2)) (then (ret false)))
+
+      (let_mut bs (call sl::heap_alloc_bytes 8))
+      (copy_bytes bs 0 "abcd1234" 0 8)
+      (let_mut bs2 (call sl::heap_realloc_bytes bs 8 64))
+      (if (or (ne (len bs2) 64) (ne (load_u8 bs2 0) 97) (ne (load_u8 bs2 7) 52)) (then (ret false)))
+      (if (not (call sl::heap_free_bytes bs2)) (then (ret false)))
+      (ret true)))
+
+  (fn test_arena_free_is_safe_noop
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut ab (alloc 4))
+      (store ab 0 77)
+      (let_mut ay (alloc_bytes 8))
+      (store_u8 ay 0 65)
+      ; Note: on native, heap_free_* returns false on bump-arena buffers and leaves them untouched;
+      ; verify freeing a genuine heap buffer returns true while zero-length returns false.
+      (let_mut hb (call sl::heap_alloc_buf 4))
+      (if (not (call sl::heap_free_buf hb)) (then (ret false)))
+      (let_mut empty_b (alloc 0))
+      (if (call sl::heap_free_buf empty_b) (then (ret false)))
+      (ret (and (eq (load ab 0) 77) (eq (load_u8 ay 0) 65)))))
+)

@@ -1,0 +1,13 @@
+; Negative proof test: Z3 must statically reject reading a buffer after `mem.free_buf`.
+(module std/alloc/tests/reject_use_after_free
+  (fn test_trigger
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut b (host mem.alloc_buf 4))
+      (store b 0 42)
+      (let _fr (host mem.free_buf b))
+      (let bad (load b 0))
+      (ret (eq bad 42))))
+)

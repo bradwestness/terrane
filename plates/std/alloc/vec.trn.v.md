@@ -3,7 +3,7 @@
 Growable `VecI64` dynamic array backed by linear-memory `buf` with Z3-proved bounds.
 
 ## Limits
-- Wasm size: <= 3 KB
+- Wasm size: <= 5 KB
 - Fuel: <= 150,000
 - Overflow: checked
 
@@ -14,11 +14,25 @@ Growable `VecI64` dynamic array backed by linear-memory `buf` with Z3-proved bou
 
 ### `vec_new(cap: int) -> VecI64`
 
-Allocates an empty `VecI64` with initial capacity `cap` (minimum backing capacity 4).
+Allocates an empty bump-arena `VecI64` with initial capacity `cap` (minimum backing capacity 4).
 
 - Param `cap`: Requested initial element capacity (`>= 0`).
 - Given `0 <= cap <= 16384`
 - Returns `result.count == 0`
+
+### `vec_new_heap(cap: int) -> VecI64`
+
+Allocates an empty OS-heap-backed `VecI64` (`mem.alloc_buf`) with initial capacity `cap` (minimum backing capacity 4). Growth automatically frees superseded backing buffers via `mem.free_buf`, and `vec_drop` reclaims the final backing buffer to the OS.
+
+- Param `cap`: Requested initial element capacity (`>= 0`).
+- Given `0 <= cap <= 16384`
+- Returns `result.count == 0`
+
+### `vec_drop(v: VecI64) -> int`
+
+Releases `v`'s OS-heap-backed buffer via `mem.free_buf` (safe no-op on bump-arena vectors) and resets `v` to empty, returning `1` if OS pages were reclaimed or `0` otherwise.
+
+- Returns `v.count == 0 and (result == 0 or result == 1)`
 
 ### `vec_len(v: VecI64) -> int`
 

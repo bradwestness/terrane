@@ -364,6 +364,10 @@
       (if (and (eq length 15) (eq h 5656622081500445)) (then (ret 256)))
       (if (and (eq length 15) (eq h 5656618532020088)) (then (ret 256)))
       (if (and (eq length 15) (eq h 5656617938440080)) (then (ret 256)))
+      (if (and (eq length 13) (eq h 810134134680863)) (then (ret 8)))
+      (if (and (eq length 15) (eq h 4603435202185251)) (then (ret 8)))
+      (if (and (eq length 12) (eq h 3346547808040298)) (then (ret 8)))
+      (if (and (eq length 14) (eq h 204485560234950)) (then (ret 8)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -469,6 +473,10 @@
       (if (and (eq length 15) (eq h 5656622081500445)) (then (ret 2)))
       (if (and (eq length 15) (eq h 5656618532020088)) (then (ret 2)))
       (if (and (eq length 15) (eq h 5656617938440080)) (then (ret 2)))
+      (if (and (eq length 13) (eq h 810134134680863)) (then (ret 6)))
+      (if (and (eq length 15) (eq h 4603435202185251)) (then (ret 7)))
+      (if (and (eq length 12) (eq h 3346547808040298)) (then (ret 2)))
+      (if (and (eq length 14) (eq h 204485560234950)) (then (ret 2)))
       (ret 0)))
 
   (fn is_reserved_lit
@@ -1369,6 +1377,10 @@
           ; For `(host thread.spawn worker_fn arg)`, first arg is a function symbol, not a local variable.
           (if (and (eq hlen 12) (eq hh 8563763931040572) (ge cur 0) (lt cur node_count))
             (then (set cur (load ast (add 7 (mul cur 4))))))
+          ; For `(host mem.free_buf b)` / `(host mem.free_bytes b)`, require mutable target (rejects `ref` borrows & `.rodata`).
+          (if (and (or (and (eq hlen 12) (eq hh 3346547808040298)) (and (eq hlen 14) (eq hh 204485560234950)))
+                   (ge cur 0) (lt cur node_count))
+            (then (let _cmf (call check_mutable_target src ast node_count st out cur fm))))
           (let_mut hg 0)
           (while
             (inv (and (ge hg 0) (le hg node_count)))

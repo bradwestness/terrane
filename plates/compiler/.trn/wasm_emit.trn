@@ -1742,13 +1742,29 @@
               (ret (call write_u8 out pos 132))))
           (ret pos)))
 
-      ; Host ops: standard and native-only host imports via `lookup_host_call`
+      ; Host ops: inline `mem.*` heap ops (zero host imports in Wasm) + standard/native host imports via `lookup_host_call`
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
         (then
           (let hspan (load ast (add 5 (mul arg1 4))))
           (let harg (load ast (add 7 (mul arg1 4))))
           (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
+          (if (and (eq hlen 13) (eq hh 810134134680863) (ge harg 0) (lt harg node_count))
+            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 8 out pos))))
+          (if (and (eq hlen 15) (eq hh 4603435202185251) (ge harg 0) (lt harg node_count))
+            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 1 out pos))))
+          (if (and (or (and (eq hlen 12) (eq hh 3346547808040298)) (and (eq hlen 14) (eq hh 204485560234950)))
+                   (ge harg 0) (lt harg node_count))
+            (then
+              ; Wasm inline free: returns 1 if len(b) > 0 else 0
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (set pos (call write_u8 out pos 66))
+              (set pos (call write_sleb out pos MASK_U32))
+              (set pos (call write_u8 out pos 131))
+              (set pos (call write_u8 out pos 66))
+              (set pos (call write_u8 out pos 0))
+              (set pos (call write_u8 out pos 86))
+              (ret (call write_u8 out pos 173))))
           (let hpack (call lookup_host_call hh hlen))
           (if (ge hpack 0)
             (then
@@ -3450,6 +3466,8 @@
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
+              (and (eq length 13) (eq h 810134134680863))
+              (and (eq length 15) (eq h 4603435202185251))
               (and (eq length 3) (eq h 12098674878))
               (and (eq length 5) (eq h 207625368827322))
               (and (eq length 10) (eq h 5350554302160622)))
