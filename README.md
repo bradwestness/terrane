@@ -61,7 +61,7 @@ Keep your installation up to date (or roll back atomically):
 ```bash
 terrane upgrade --check
 terrane upgrade
-terrane upgrade --version 0.8.0
+terrane upgrade --version 0.9.0
 terrane upgrade --rollback
 ```
 
@@ -124,7 +124,7 @@ Terrane is **100% self-hosted** across Linux (`x86_64`, `aarch64`), macOS (`arm6
 | [API Reference](https://terrane.westness.cc/api/) | Generated static HTML API documentation for all Plates and modules |
 | [Terrane Language Reference (`.trn`)](https://github.com/bradwestness/terrane/wiki/Language-Reference) | Complete `.trn` SSA/ANF syntax, type system, ownership modes, `arena_scope`, host ops, BLAKE3 semantic graph, native targets, and diagnostic codes |
 | [Human Spec Format (`.trn.v.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.v.md` ceilings |
-| [Terrane VerifiedMark Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Implementing [VerifiedMark Core (`verifiedmark-core/0.3`)](https://github.com/bradwestness/verifiedmark) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) |
+| [Terrane VerifiedMark Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Implementing [VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) |
 | [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `12/12` self-hosted compiler |
 | [Modules & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages) | Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking |
 | [Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async) | Capability-stratified `std` meta-plate (44 Terranes across 14 sub-plates), `std/cli`, `std/io/term`, structured `scope`/`join`/`race`, and DST |
