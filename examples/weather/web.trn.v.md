@@ -4,7 +4,7 @@ XSS-safe MASH-stack (HTMX + Pico CSS + inline Lucide SVG icons) Weather & 7-Day 
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
-- Only: `alloc, clock, fs, http, net`
+- Only: `alloc, clock, rng, fs, http, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -12,11 +12,11 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
-- `std/compress` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
+- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
 
 ## Limits
-- Wasm size: <= 128 KB
+- Wasm size: <= 192 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

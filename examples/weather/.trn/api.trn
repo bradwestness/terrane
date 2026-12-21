@@ -1,23 +1,16 @@
-; Open-Meteo HTTPS client, compressed response decoder, persistent TTL cache,
-; favorite cities store, and JSON span helpers (`weather/api`).
+; Open-Meteo HTTPS client (`ext/http/client`), persistent TTL forecast cache (`ext/storage/cache`),
+; and favorite cities store (`weather/api`).
 (module weather/api
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/text/str as str)
   (use std/json/parser as jp)
-  (use std/time/clock as clk)
   (use std/db/file_store as fs_db)
-  (use std/compress/deflate as def)
-  (use std/compress/gzip as gz)
-  (use std/compress/zstd as zd)
-  (use std/http/encoding as enc)
-  (use std/http/fetch as hf)
+  (use ext/http/client as hc)
+  (use ext/storage/cache as cache)
 
-  (const MAX_DECOMPRESS_BYTES i64 2097152)
-  (const MAX_BOMB_RATIO i64 100)
   (const MAX_FAVORITES i64 12)
   (const DEFAULT_FAVS bytes "44.98|-93.26|Minneapolis|Minnesota, US\n35.68|139.65|Tokyo|Japan\n51.51|-0.13|London|United Kingdom")
-  (const REQ_HEADERS bytes "Accept-Encoding: gzip, deflate\r\nUser-Agent: terrane-weather/0.1")
 
   (struct ApiFetch
     (field ok bool)
@@ -54,82 +47,36 @@
         (set i (add i 1)))
       (ret (call sb::str_buf_finish out))))
 
-  (fn decompress_body
-    (params (ref raw bytes) (val enc_code i64))
+  (fn make_api_client
+    (params (ref base_url bytes))
     (eff alloc)
-    (ret ApiFetch)
+    (ret hc::HttpClient)
     (body
-      (if (eq enc_code enc::ENC_IDENTITY)
-        (then (ret (new ApiFetch true 200 raw ""))))
-      (let rlen (len raw))
-      (if (gt rlen enc::MAX_BOMB_CEILING)
-        (then (ret (new ApiFetch false 502 "" "upstream response exceeds safety cap"))))
-      (let cap (call enc::compute_bomb_limit rlen MAX_DECOMPRESS_BYTES MAX_BOMB_RATIO))
-      (if (eq enc_code enc::ENC_GZIP)
-        (then
-          (let gr (call gz::gzip_decompress raw cap))
-          (if (not (get gr ok))
-            (then (ret (new ApiFetch false 502 "" "failed to decompress gzip upstream response"))))
-          (ret (new ApiFetch true 200 (get gr data) ""))))
-      (if (eq enc_code enc::ENC_DEFLATE)
-        (then
-          (let zr (call def::zlib_decompress raw cap))
-          (if (get zr ok)
-            (then (ret (new ApiFetch true 200 (get zr data) ""))))
-          (let dr (call def::deflate_decompress raw cap))
-          (if (get dr ok)
-            (then (ret (new ApiFetch true 200 (get dr data) ""))))
-          (ret (new ApiFetch false 502 "" "failed to decompress deflate upstream response"))))
-      (if (eq enc_code enc::ENC_ZSTD)
-        (then
-          (let sr (call zd::zstd_decompress raw cap))
-          (if (not (get sr ok))
-            (then (ret (new ApiFetch false 502 "" "failed to decompress zstd upstream response"))))
-          (ret (new ApiFetch true 200 (get sr data) ""))))
-      (ret (new ApiFetch false 502 "" "unsupported upstream Content-Encoding"))))
-
-  (fn fetch_json_compressed
-    (params (ref url bytes))
-    (eff alloc clock fs http net)
-    (ret ApiFetch)
-    (body
-      (let resp (call hf::request_with_retry "GET" url REQ_HEADERS "" 3 150))
-      (if (not (get resp ok))
-        (then (ret (new ApiFetch false 502 "" "upstream weather service unreachable"))))
-      (let st (get resp status))
-      (if (ne st 200)
-        (then (ret (new ApiFetch false st "" "upstream weather service returned non-200 status"))))
-      (let ce (call hf::response_header resp "content-encoding"))
-      (let ec (call enc::parse_content_encoding ce))
-      (let dec (call decompress_body (get resp body) ec))
-      (if (not (get dec ok))
-        (then (ret dec)))
-      (if (not (call jp::validate (get dec body)))
-        (then (ret (new ApiFetch false 502 "" "upstream returned invalid JSON"))))
-      (ret (new ApiFetch true 200 (get dec body) ""))))
+      (let c0 (call hc::client_new base_url))
+      (let c1 (call hc::client_with_user_agent c0 "terrane-weather/0.1"))
+      (ret (call hc::client_with_max_decompress c1 2097152))))
 
   (fn search_cities_json
     (params (ref geo_base bytes) (ref query bytes))
-    (eff alloc clock fs http net)
+    (eff alloc clock rng fs http net)
     (ret ApiFetch)
     (body
       (let q (call str::trim query))
       (if (eq (len q) 0)
         (then (ret (new ApiFetch false 400 "" "enter a city name to search"))))
-      (let u (call sb::str_buf_new 192))
-      (do (call sb::str_buf_push_bytes u geo_base))
-      (do (call sb::str_buf_push_bytes u "/v1/search?name="))
-      (do (call sb::str_buf_push_bytes u (call str::url_encode q)))
-      (do (call sb::str_buf_push_bytes u "&count=6&language=en&format=json"))
-      (ret (call fetch_json_compressed (call sb::str_buf_finish u)))))
+      (let p (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes p "/v1/search?name="))
+      (do (call sb::str_buf_push_bytes p (call str::url_encode q)))
+      (do (call sb::str_buf_push_bytes p "&count=6&language=en&format=json"))
+      (let res (call hc::client_get_json (call make_api_client geo_base) (call sb::str_buf_finish p)))
+      (ret (new ApiFetch (get res ok) (get res status) (get res body) (get res err_msg)))))
 
-  (fn build_forecast_url
-    (params (ref api_base bytes) (ref lat bytes) (ref lon bytes) (val is_c bool))
+  (fn build_forecast_path
+    (params (ref lat bytes) (ref lon bytes) (val is_c bool))
     (eff alloc)
     (ret bytes)
     (body
-      (let u (call sb::str_buf_new 320))
-      (do (call sb::str_buf_push_bytes u api_base))
+      (let u (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_bytes u "/v1/forecast?latitude="))
       (do (call sb::str_buf_push_bytes u (call str::url_encode lat)))
       (do (call sb::str_buf_push_bytes u "&longitude="))
@@ -156,59 +103,25 @@
       (do (call sb::str_buf_push_bytes k (select is_c ":c" ":f")))
       (ret (call sb::str_buf_finish k))))
 
-  (fn parse_cache_ts
-    (params (ref rec bytes))
-    (eff alloc)
-    (ret i64)
-    (body
-      (let n (len rec))
-      (let nl (call cur::index_of_byte rec 0 n 10))
-      (if (le nl 0) (then (ret -1)))
-      (let ts_s (subslice_bytes rec 0 nl))
-      (if (not (call str::is_valid_i64 ts_s)) (then (ret -1)))
-      (ret (call str::parse_i64 ts_s))))
-
-  (fn parse_cache_json
-    (params (ref rec bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let n (len rec))
-      (let nl (call cur::index_of_byte rec 0 n 10))
-      (if (or (lt nl 0) (ge (add nl 1) n)) (then (ret (alloc_bytes 0))))
-      (ret (subslice_bytes rec (add nl 1) (sub n (add nl 1))))))
-
   (fn get_forecast_cached
     (params (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref lat bytes) (ref lon bytes) (ref tunit bytes) (val force_refresh bool))
-    (eff alloc clock fs http net)
+    (eff alloc clock rng fs http net)
     (ret ForecastResult)
     (body
       (let is_c (and (eq (len tunit) 1) (or (eq (load_u8 tunit 0) 99) (eq (load_u8 tunit 0) 67))))
       (let ckey (call make_cache_key lat lon is_c))
-      (let now_ms (call clk::now_ms))
-      (let ttl_clamped (select (lt cache_ttl_s 0) 0 (select (gt cache_ttl_s 86400) 86400 cache_ttl_s)))
-      (let ttl_ms (mul ttl_clamped 1000))
-      (let cached_rec (call fs_db::get db_path ckey))
-      (let cached_ts (call parse_cache_ts cached_rec))
-      (let cached_json (call parse_cache_json cached_rec))
-      (let has_cache (and (ge cached_ts 0) (gt (len cached_json) 0)))
-      (if (and has_cache (not force_refresh) (gt ttl_ms 0))
-        (then
-          (if (and (ge now_ms cached_ts) (lt (sub now_ms cached_ts) ttl_ms))
-            (then (ret (new ForecastResult true true false 200 cached_json ""))))))
-      (let url (call build_forecast_url api_base lat lon is_c))
-      (let live (call fetch_json_compressed url))
+      (let hit (call cache::cache_get db_path ckey cache_ttl_s))
+      (if (and (get hit fresh) (not force_refresh))
+        (then (ret (new ForecastResult true true false 200 (get hit value) ""))))
+      (let path (call build_forecast_path lat lon is_c))
+      (let live (call hc::client_get_json (call make_api_client api_base) path))
       (if (get live ok)
         (then
-          (let rec (call sb::str_buf_new 4096))
-          (do (call sb::str_buf_push_i64 rec now_ms))
-          (do (call sb::str_buf_push_u8 rec 10))
-          (do (call sb::str_buf_push_bytes rec (get live body)))
-          (let _saved (call fs_db::put db_path ckey (call sb::str_buf_finish rec)))
+          (let _saved (call cache::cache_put db_path ckey (get live body)))
           (ret (new ForecastResult true false false 200 (get live body) ""))))
-      (if has_cache
-        (then (ret (new ForecastResult true true true 200 cached_json (get live err_msg)))))
+      (if (get hit found)
+        (then (ret (new ForecastResult true true true 200 (get hit value) (get live err_msg)))))
       (ret (new ForecastResult false false false (get live status) "" (get live err_msg)))))
 
   (fn line_matches_coords

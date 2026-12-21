@@ -1,0 +1,58 @@
+; Durable TTL key-value cache with monotonic timestamping and stale-on-error support (`ext/storage/cache`).
+(module ext/storage/cache
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as str)
+  (use std/time/clock as clk)
+  (use std/db/file_store as fs_db)
+
+  (struct CacheLookup
+    (field found bool)
+    (field fresh bool)
+    (field age_ms i64)
+    (field value bytes))
+
+  (fn cache_get
+    (params (ref db_path bytes) (ref key bytes) (val ttl_s i64))
+    (eff alloc clock fs)
+    (ret CacheLookup)
+    (body
+      (let rec (call fs_db::get db_path key))
+      (let n (len rec))
+      (let nl (call cur::index_of_byte rec 0 n 10))
+      (if (or (le nl 0) (ge (add nl 1) n))
+        (then (ret (new CacheLookup false false 0 ""))))
+      (let ts_s (subslice_bytes rec 0 nl))
+      (if (not (call str::is_valid_i64 ts_s))
+        (then (ret (new CacheLookup false false 0 ""))))
+      (let ts_ms (call str::parse_i64 ts_s))
+      (if (lt ts_ms 0) (then (ret (new CacheLookup false false 0 ""))))
+      (let val_len (sub n (add nl 1)))
+      (let val_b (alloc_bytes val_len))
+      (copy_bytes val_b 0 rec (add nl 1) val_len)
+      (let now_ms (call clk::now_ms))
+      (let_mut age 0)
+      (if (ge now_ms ts_ms) (then (set age (sub now_ms ts_ms))))
+      (let ttl_c (select (lt ttl_s 0) 0 (select (gt ttl_s 86400) 86400 ttl_s)))
+      (let ttl_ms (mul ttl_c 1000))
+      (let is_fresh (and (gt ttl_ms 0) (ge now_ms ts_ms) (lt age ttl_ms)))
+      (ret (new CacheLookup true is_fresh age val_b))))
+
+  (fn cache_put
+    (params (ref db_path bytes) (ref key bytes) (ref value bytes))
+    (eff alloc clock fs)
+    (ret bool)
+    (body
+      (let now_ms (call clk::now_ms))
+      (let rec (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_i64 rec now_ms))
+      (do (call sb::str_buf_push_u8 rec 10))
+      (do (call sb::str_buf_push_bytes rec value))
+      (ret (call fs_db::put db_path key (call sb::str_buf_finish rec)))))
+
+  (fn cache_delete
+    (params (ref db_path bytes) (ref key bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body (ret (call fs_db::delete db_path key))))
+)

@@ -1,36 +1,27 @@
 # weather/api
 
-Open-Meteo HTTPS client, compressed response decoder (with Z3-proved bomb limits),
-persistent TTL forecast cache, and favorite cities store (`std/text/str::url_encode` +
-`std/json/parser` span extractors).
+Open-Meteo HTTPS client (`ext/http/client`), persistent TTL forecast cache (`ext/storage/cache`),
+and favorite cities store (`std/db/file_store`).
 
 ## Permissions
-- Only: `alloc, clock, fs, http, net`
+- Only: `alloc, clock, rng, fs, http, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
-- `std/time` (allow: `clock`)
 - `std/db` (allow: `alloc, fs`)
-- `std/compress` (allow: `alloc`)
-- `std/http` (allow: `alloc, clock, fs, http, net`)
+- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
+- `ext/storage` (allow: `alloc, clock, fs`)
 
 ## Limits
-- Wasm size: <= 128 KB
+- Wasm size: <= 160 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked
 
 ## Behavior
-
-### `fetch_json_compressed(url: bytes) -> ApiFetch`
-
-Executes an HTTP/HTTPS `GET` request advertising `Accept-Encoding: gzip, deflate`, retries
-transient transport/5xx/429 responses via `std/http/fetch::request_with_retry`, and
-transparently decompresses `gzip`, `deflate` (RFC 1950 zlib or raw DEFLATE), or `zstd`
-responses under a strict Z3-proved `std/http/encoding::compute_bomb_limit` ceiling.
 
 ### `search_cities_json(geo_base: bytes, query: bytes) -> ApiFetch`
 

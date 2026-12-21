@@ -6,11 +6,8 @@
   (use std/text/str as str)
   (use std/json/parser as jp)
   (use std/html/builder as hb)
-  (use std/compress/deflate as def)
-  (use std/compress/gzip as gz)
-  (use std/compress/zstd_enc as ze)
-  (use std/http/encoding as enc)
   (use std/http/server as srv)
+  (use ext/http/middleware as mw)
   (use weather/api as api)
 
   ; Crisp inline Lucide SVG icons (zero raw Unicode glyphs or emoji for UI icons)
@@ -32,7 +29,6 @@
   (const ICON_ALERT bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/></svg>")
 
   (const INLINE_CSS bytes "body{max-width:920px;margin:1.5rem auto;padding:0 1rem}.top-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;margin-bottom:1rem}.brand{display:inline-flex;align-items:center;gap:.5rem;margin:0}.unit-toggle{display:inline-flex;gap:.35rem}.unit-toggle button{margin:0;padding:.35rem .7rem;width:auto}.fav-bar{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem;align-items:center}.fav-chip{display:inline-flex;align-items:center;border:1px solid var(--pico-muted-border-color,#cbd5e1);border-radius:999px;overflow:hidden}.fav-chip button{margin:0;padding:.3rem .65rem;border:none;border-radius:0;width:auto;font-size:.85rem}.search-hit{display:flex;justify-content:space-between;align-items:center;padding:.55rem .75rem;border-bottom:1px solid var(--pico-muted-border-color,#e2e8f0)}.search-hit:last-child{border-bottom:none}.hero{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:1rem}.hero-temp{display:flex;align-items:center;gap:.75rem}.hero-num{font-size:3rem;font-weight:700;line-height:1}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.75rem;margin:1rem 0}.metric-box{padding:.75rem;border-radius:.5rem;border:1px solid var(--pico-muted-border-color,#e2e8f0);display:flex;align-items:center;gap:.5rem}.badge{display:inline-flex;align-items:center;gap:.3rem;font-size:.75rem;padding:.15rem .55rem;border-radius:999px;border:1px solid var(--pico-muted-border-color,#cbd5e1)}.actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.actions button{margin:0;padding:.4rem .75rem;width:auto;display:inline-flex;align-items:center;gap:.35rem}.cond-cell{display:inline-flex;align-items:center;gap:.45rem}")
-  (const DEV_RELOAD_JS bytes "(function(){var id=null;setInterval(function(){fetch('/__dev/boot',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(!t)return;if(id===null)id=t;else if(t!==id)location.reload();}).catch(function(){});},500);})();")
 
   (fn eq_lit
     (params (ref a bytes) (ref b bytes))
@@ -440,7 +436,7 @@
 
   (fn render_search_results
     (params (ref geo_base bytes) (ref query bytes) (ref tunit bytes))
-    (eff alloc clock fs http net)
+    (eff alloc clock rng fs http net)
     (ret bytes)
     (body
       (let h (call hb::html_new 1024))
@@ -615,62 +611,11 @@
       (if dev_mode
         (then
           (do (call hb::html_open h "script"))
-          (do (call hb::html_raw_trusted h DEV_RELOAD_JS))
+          (do (call hb::html_raw_trusted h (call mw::dev_reload_script)))
           (do (call hb::html_close h "script"))))
       (do (call hb::html_close h "body"))
       (do (call hb::html_close h "html"))
       (ret (call hb::html_finish h))))
-
-  (fn try_compress_payload
-    (params (ref body bytes) (val chosen i64))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (if (eq chosen enc::ENC_ZSTD)
-        (then
-          (let r (call ze::zstd_compress body))
-          (if (and (get r ok) (lt (len (get r data)) (len body)))
-            (then (ret (get r data))))))
-      (if (eq chosen enc::ENC_GZIP)
-        (then
-          (let r (call gz::gzip_compress body))
-          (if (and (get r ok) (lt (len (get r data)) (len body)))
-            (then (ret (get r data))))))
-      (if (eq chosen enc::ENC_DEFLATE)
-        (then
-          (let r (call def::zlib_compress body))
-          (if (and (get r ok) (lt (len (get r data)) (len body)))
-            (then (ret (get r data))))))
-      (ret (alloc_bytes 0))))
-
-  (fn finalize_response
-    (params (ref env bytes) (ref accept_enc bytes))
-    (eff alloc)
-    (ens (ge (len result) 8))
-    (ret bytes)
-    (body
-      (let st (call srv::response_status env))
-      (let ct (call srv::response_content_type env))
-      (let body (call srv::response_body env))
-      (let_mut out_env env)
-      (if (and (ge st 200) (lt st 400)
-               (call enc::is_compressible_content_type ct)
-               (ge (len body) enc::DEFAULT_MIN_COMPRESS))
-        (then
-          (let chosen (call enc::negotiate_encoding accept_enc enc::ALLOW_STANDARD))
-          (if (gt chosen enc::ENC_IDENTITY)
-            (then
-              (let comp (call try_compress_payload body chosen))
-              (if (gt (len comp) 0)
-                (then
-                  (let reb (call srv::with_body env comp))
-                  (set out_env (call srv::with_header reb "Content-Encoding" (call enc::encoding_name chosen)))))))))
-      (let e1 (call srv::with_header out_env "Vary" (call enc::vary_accept_encoding "")))
-      (let e2 (call srv::with_header e1 "X-Content-Type-Options" "nosniff"))
-      (let e3 (call srv::with_header e2 "Referrer-Policy" "no-referrer"))
-      (let e4 (call srv::with_header e3 "X-Frame-Options" "DENY"))
-      (if (lt (len e4) 8) (then (ret (call srv::response 500 "text/plain" "internal error"))))
-      (ret e4)))
 
   (fn cache_header_val
     (params (ref fc api::ForecastResult))
@@ -684,7 +629,7 @@
   (fn route_request
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref boot_id bytes) (ref method bytes) (ref target bytes) (val is_hx bool) (ref body bytes))
-    (eff alloc clock fs http net)
+    (eff alloc clock rng fs http net)
     (ens (ge (len result) 8))
     (ret bytes)
     (body
@@ -694,7 +639,7 @@
       (if (and is_get (call eq_lit path "/health"))
         (then (ret (call srv::ok_json "{\"service\":\"weather\",\"status\":\"ok\"}"))))
       (if (and is_get (gt (len boot_id) 0) (call eq_lit path "/__dev/boot"))
-        (then (ret (call srv::with_header (call srv::text_response 200 boot_id) "Cache-Control" "no-store"))))
+        (then (ret (call mw::dev_boot_response boot_id))))
       (if (and is_get (call eq_lit path "/search"))
         (then
           (let q (call qp_or target "q" ""))
@@ -753,13 +698,12 @@
   (fn handle_http_request
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref boot_id bytes) (ref method bytes) (ref target bytes) (ref headers bytes) (ref body bytes))
-    (eff alloc clock fs http net)
+    (eff alloc clock rng fs http net)
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (let hx (call srv::header_value headers "HX-Request"))
-      (let is_hx (call eq_lit hx "true"))
-      (let accept_enc (call srv::header_value headers "Accept-Encoding"))
+      (let is_hx (call mw::req_is_htmx headers))
       (let raw_env (call route_request geo_base api_base db_path cache_ttl_s boot_id method target is_hx body))
-      (ret (call finalize_response raw_env accept_enc))))
+      (let cfg (call mw::server_mw_new mw::MW_DEFAULT_SERVER))
+      (ret (call mw::apply_server_middleware cfg headers raw_env))))
 )

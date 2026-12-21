@@ -3,7 +3,7 @@
 Standalone native CLI & HTTP/1.1 Weather Dashboard server (`examples/weather`).
 
 ## Permissions
-- Only: `alloc, clock, fs, http, io, net`
+- Only: `alloc, clock, rng, fs, http, io, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -14,9 +14,11 @@ Standalone native CLI & HTTP/1.1 Weather Dashboard server (`examples/weather`).
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
+- `ext/cli` (allow: `alloc, io`)
+- `ext/http` (allow: `alloc, io, clock, rng, fs, http, net`)
 
 ## Limits
-- Wasm size: <= 128 KB
+- Wasm size: <= 192 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

@@ -1,0 +1,79 @@
+; Opinionated CLI application helpers over `std/cli/args`, `std/io/console`, and `std/io/term`.
+(module ext/cli/app
+  (use std/alloc/str_buf as sb)
+  (use std/cli/args as cli)
+  (use std/io/console as con)
+  (use std/io/term as term)
+
+  (fn handle_common_flags
+    (params (ref args bytes) (ref known_flags bytes) (ref value_flags bytes)
+            (ref version_line bytes) (ref usage_text bytes))
+    (eff alloc io)
+    (ens (or (eq result -1) (eq result 0) (eq result 2)))
+    (ret i64)
+    (body
+      (if (call cli::has_help args)
+        (then
+          (do (call con::println usage_text))
+          (ret 0)))
+      (if (call cli::has_version args)
+        (then
+          (do (call con::println version_line))
+          (ret 0)))
+      (let bad (call cli::unknown_flag args known_flags value_flags))
+      (if (gt (len bad) 0)
+        (then
+          (let eb (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes eb "error: unknown flag "))
+          (do (call sb::str_buf_push_bytes eb bad))
+          (do (call term::eprintln_err (call sb::str_buf_finish eb)))
+          (ret 2)))
+      (ret -1)))
+
+  (fn join_positionals
+    (params (ref args bytes) (val start_idx i64) (ref value_flags bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let st (select (lt start_idx 0) 0 start_idx))
+      (let pcnt (call cli::positional_count args value_flags))
+      (if (le pcnt st) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 96))
+      (let_mut i st)
+      (let_mut taken 0)
+      (while (inv (and (ge i st) (ge taken 0) (le taken 32)
+                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub 32 taken))
+        (and (lt i pcnt) (lt taken 32))
+        (if (gt taken 0) (then (do (call sb::str_buf_push_u8 out 32))))
+        (do (call sb::str_buf_push_bytes out (call cli::positional_at args i value_flags)))
+        (set i (add i 1))
+        (set taken (add taken 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn require_port
+    (params (ref args bytes) (ref long_flag bytes) (ref short_flag bytes) (val default_port i64))
+    (eff alloc io)
+    (ens (and (ge result -1) (le result 65535)))
+    (ret i64)
+    (body
+      (let port (call cli::option_i64 args long_flag short_flag default_port))
+      (if (or (lt port 0) (gt port 65535))
+        (then
+          (do (call term::eprintln_err "error: port must be 0..=65535"))
+          (ret -1)))
+      (ret port)))
+
+  (fn die_unknown_cmd
+    (params (ref cmd bytes))
+    (eff alloc io)
+    (ens (eq result 2))
+    (ret i64)
+    (body
+      (let eb (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes eb "error: unknown command '"))
+      (do (call sb::str_buf_push_bytes eb cmd))
+      (do (call sb::str_buf_push_bytes eb "' (try --help)"))
+      (do (call term::eprintln_err (call sb::str_buf_finish eb)))
+      (ret 2)))
+)
