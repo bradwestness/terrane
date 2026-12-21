@@ -1,0 +1,5 @@
+<!-- @params cname: bytes, region: bytes, href: bytes -->
+<div class="search-hit">
+  <span><strong>{{ cname }}</strong>@if (region) - {{ region }}@endif</span>
+  <button type="button" class="outline" hx-get="{{ href }}" hx-target="#forecast-panel" hx-swap="outerHTML">View</button>
+</div>

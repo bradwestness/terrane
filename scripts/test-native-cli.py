@@ -4735,6 +4735,95 @@ class NativeCliSuite:
                     sproc.kill()
                     sproc.wait(timeout=5.0)
 
+    def test_compile_time_html_views_and_rejections(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_views_") as td:
+            ws = Path(td)
+            pdir = ws / "plates" / "demo_ui"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "assets" / "icons").mkdir(parents=True)
+            (pdir / "views").mkdir(parents=True)
+
+            (pdir / "_plate.trn.v.md").write_text(
+                "# demo_ui\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Assets\n- `/static/` <- `assets/`\n\n"
+                "## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (pdir / "assets" / "app.css").write_text("body { color: #111; }\n", encoding="utf-8")
+            (pdir / "assets" / "icons" / "logo.svg").write_text(
+                '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>',
+                encoding="utf-8",
+            )
+            (pdir / "assets" / "icons" / "bad.svg").write_text(
+                "<svg><script>alert(1)</script></svg>",
+                encoding="utf-8",
+            )
+            (pdir / "views" / "card.html").write_text(
+                "<!-- @params title: bytes, link: bytes, count: int, active: bool, extra: raw -->\n"
+                "<section>\n"
+                '  <link rel="stylesheet" href="@asset(\'app.css\')">\n'
+                '  <span class="state">@if (active)<span>on</span>@else<span>off</span>@endif</span>\n'
+                "  <h1>@svg('icons/logo.svg'){{ title }} ({{ count }})</h1>\n"
+                '  <a href="{{ link }}">Go</a>\n'
+                "  <div>@raw(extra)</div>\n"
+                "</section>\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# demo_ui/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (pdir / ".trn" / "main.trn").write_text(
+                "(module demo_ui/main\n"
+                "  (use demo_ui/views/card as v_card)\n"
+                "  (fn main (params) (eff alloc io) (ret i64) (body\n"
+                '    (let ok (call v_card::render "A < B & C" "https://example.com/x?a=1&b=2" 42 true "<em>ok</em>"))\n'
+                '    (let bad (call v_card::render "X" "javascript:alert(1)" -7 false ""))\n'
+                "    (do (host io.write_bytes ok))\n"
+                '    (do (host io.write_bytes "\\n---\\n"))\n'
+                "    (do (host io.write_bytes bad))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            # 1. Verify Z3 proofs and build + run native binary
+            run_cmd([self.terrane, "verify", "plates/demo_ui"], cwd=ws)
+            bin_path = ws / exe("demo_ui")
+            run_cmd([self.terrane, "build", "plates/demo_ui", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+            out = run_cmd([str(bin_path)], cwd=ws).stdout.decode("utf-8")
+            part_ok, part_bad = out.split("\n---\n", 1)
+            assert '<span class="state"><span>on</span></span>' in part_ok, f"expected @if true branch: {part_ok!r}"
+            assert re.search(r'href="/static/app\.[0-9a-f]{8}\.css"', part_ok), f"missing @asset URL: {part_ok!r}"
+            assert '<svg viewBox="0 0 24 24">' in part_ok, f"missing @svg content: {part_ok!r}"
+            assert "A &lt; B &amp; C (42)" in part_ok, f"missing escaped text + int: {part_ok!r}"
+            assert 'href="https://example.com/x?a=1&amp;b=2"' in part_ok, f"bad safe href: {part_ok!r}"
+            assert "<div><em>ok</em></div>" in part_ok, f"missing @raw HTML: {part_ok!r}"
+            assert '<span class="state"><span>off</span></span>' in part_bad, f"expected @else branch: {part_bad!r}"
+            assert "(-7)" in part_bad, f"expected negative int formatting: {part_bad!r}"
+            assert 'href="#"' in part_bad and "javascript:" not in part_bad, f"unsafe URL not neutralized: {part_bad!r}"
+
+            # 2. Compile-time template rejection checks (all must fail before emitting any binary)
+            bad_templates = [
+                ("mismatched closing tag", "<!-- @params x: bytes -->\n<div><span>{{ x }}</div></span>\n"),
+                ("unclosed HTML tag", "<!-- @params x: bytes -->\n<div><p>{{ x }}</p>\n"),
+                ("unknown template variable", "<!-- @params x: bytes -->\n<p>{{ typo }}</p>\n"),
+                ("missing static asset", "<!-- @params x: bytes -->\n<link rel=\"stylesheet\" href=\"@asset('nope.css')\">\n"),
+                ("disallowed <script", "<!-- @params x: bytes -->\n<div>@svg('icons/bad.svg')</div>\n"),
+                ("unbalanced HTML tags", "<!-- @params ok: bool -->\n@if (ok)<div>@endif\n"),
+            ]
+            for expected_err, bad_src in bad_templates:
+                (pdir / "views" / "bad_view.html").write_text(bad_src, encoding="utf-8")
+                res = subprocess.run(
+                    [self.terrane, "build", "plates/demo_ui", "--native", "--no-cache", "-o", str(bin_path)],
+                    cwd=ws,
+                    capture_output=True,
+                )
+                combined = (res.stdout + res.stderr).decode("utf-8", errors="replace")
+                assert res.returncode != 0, f"expected compile failure for {expected_err!r}, got rc=0"
+                assert expected_err in combined, f"expected {expected_err!r} in diagnostics, got: {combined!r}"
+            (pdir / "views" / "bad_view.html").unlink()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4769,6 +4858,7 @@ class NativeCliSuite:
             self.test_example_weather_dashboard_and_compression,
             self.test_fs_kill_pid_and_terrane_dev_hot_reload,
             self.test_ext_http_client_server_middleware_and_breaker,
+            self.test_compile_time_html_views_and_rejections,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

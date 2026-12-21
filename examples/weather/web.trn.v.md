@@ -1,6 +1,6 @@
 # weather/web
 
-XSS-safe MASH-stack (HTMX + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
+XSS-safe MASH-stack (compile-time verified `views/*.html` templates + `## Assets` + HTMX + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
@@ -11,7 +11,6 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
-- `std/html` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
 

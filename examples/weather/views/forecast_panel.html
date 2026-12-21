@@ -1,0 +1,21 @@
+<!-- @params name: bytes, region: bytes, tz: bytes, badge_txt: bytes, ref_href: bytes, fav_vals: bytes, hero_icon: raw, temp_display: bytes, cond_lbl: bytes, body_html: raw -->
+<article id="forecast-panel">
+  <header>
+    <div class="hero">
+      <div>
+        <h2>{{ name }}</h2>
+        <small>{{ region }} | {{ tz }} <span class="badge">{{ badge_txt }}</span></small>
+      </div>
+      <div class="actions">
+        <button type="button" class="outline secondary" hx-get="{{ ref_href }}" hx-target="#forecast-panel" hx-swap="outerHTML">@svg('icons/refresh.svg')Refresh</button>
+        <button type="button" class="outline" hx-post="/favorites" hx-vals="{{ fav_vals }}" hx-target="#favorites-bar" hx-swap="outerHTML">@svg('icons/star.svg')Save</button>
+      </div>
+    </div>
+  </header>
+  <div class="hero-temp">
+    @raw(hero_icon)
+    <span class="hero-num">{{ temp_display }}</span>
+    <span>{{ cond_lbl }}</span>
+  </div>
+  @raw(body_html)
+</article>
