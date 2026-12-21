@@ -1,4 +1,4 @@
-; Pure `verifiedmark-report/0.3` JSON serializer for `terrane verify --json`.
+; Pure `verifiedmark-report/0.4` JSON serializer for `terrane verify --json`.
 (module cli/workspace/vm_report
   (fn read_u32_le
     (params (ref b bytes) (val pos i64))
@@ -165,7 +165,8 @@
         (case 7 (ret "db"))
         (case 8 (ret "net"))
         (case 9 (ret "smt"))
-        (default (ret "wasm")))))
+        (case 10 (ret "wasm"))
+        (default (ret "proc")))))
 
   (fn push_cap_array_json
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64) (val pure_if_empty bool))
@@ -176,9 +177,9 @@
       (let_mut cnt 0)
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 11) (ge cnt 0) (le cnt bi)))
-        (decreases (sub 11 bi))
-        (lt bi 11)
+        (inv (and (ge bi 0) (le bi 12) (ge cnt 0) (le cnt bi)))
+        (decreases (sub 12 bi))
+        (lt bi 12)
         (if (ne (band (shr_u mask bi) 1) 0)
           (then
             (if (gt cnt 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 sb 44))))
@@ -253,7 +254,7 @@
       (do (call push_json_slice sb req so sl))
       (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"spec_digest\":"))
       (do (call push_json_slice sb req do_ dl))
-      (let _2 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"core\":\"verifiedmark-core/0.3\",\"profile\":\"verifiedmark-wasm/0.3\",\"effective_policy\":{\"permissions\":{\"mode\":\""))
+      (let _2 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"core\":\"verifiedmark-core/0.4\",\"profile\":\"verifiedmark-wasm/0.4\",\"effective_policy\":{\"permissions\":{\"mode\":\""))
       (let has_al (ne (band cflags 1) 0))
       (let allow_m (band (shr_u cflags 1) 65535))
       (let deny_m (band (shr_u cflags 17) 65535))
@@ -473,7 +474,7 @@
                 (set evi (add evi 1)))))))
 
       (let out_sb (call std/alloc/str_buf::str_buf_new 512))
-      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.3\",\"profile\":\"verifiedmark-wasm/0.3\",\"tool\":{\"name\":\"terrane\",\"version\":"))
+      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.4\",\"profile\":\"verifiedmark-wasm/0.4\",\"tool\":{\"name\":\"terrane\",\"version\":"))
       (do (call push_json_slice out_sb req ver_o ver_l))
       (let _1 (call std/alloc/str_buf::str_buf_push_bytes out_sb "},\"passed\":"))
       (if passed

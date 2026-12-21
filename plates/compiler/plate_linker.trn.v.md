@@ -164,7 +164,7 @@ Validates a `.trn.v.md` `## Constants` identifier. Returns `0` when valid and no
 
 ### `parse_case_bullet(bullet: bytes, param_names: bytes) -> bytes`
 
-Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param_names`. Returns `[0x01][target_tag:u8][param_idx:u16_le][trimmed_value_bytes]` (where `target_tag` is `0=Seed`, `1=Returns`, `2=Stdout`, `3=Param`), or `[0x00]<utf8 error>` on missing colon or unknown field.
+Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param_names`. Returns `[0x01][target_tag:u8][param_idx:u16_le][trimmed_value_bytes]` (where `target_tag` is `0=Seed`, `1=Returns`, `2=Stdout`, `3=Param`, `4=Stdin`, `5=Stderr`, `6=ReturnsField`, `7=AfterParam`), or `[0x00]<utf8 error>` on missing colon or unknown field.
 
 - Returns `len(result) > 0`
 
@@ -174,6 +174,11 @@ Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param
 | "y: \"hi\"" | "x\ny" | b"\x01\x03\x01\x00\"hi\"" |
 | "returns: 7" | "x\ny" | b"\x01\x01\x00\x007" |
 | "stdout: " | "x" | b"\x01\x02\x00\x00" |
+| "stdin: \"\"" | "x" | b"\x01\x04\x00\x00\"\"" |
+| "stderr: \"\"" | "x" | b"\x01\x05\x00\x00\"\"" |
+| "returns.ok: true" | "x" | b"\x01\x06\x00\x00true" |
+| "after x.count: 2" | "x\ny" | b"\x01\x07\x00\x002" |
+| "after ghost: 1" | "x" | b"\x00unknown field 'after ghost' in '### Case'" |
 | "seed: 99" | "x" | b"\x01\x00\x00\x0099" |
 | "seed: 99" | "seed" | b"\x01\x03\x00\x0099" |
 | "no_colon" | "x" | b"\x00'### Case' bullet must use '- <field>: <value>' syntax" |

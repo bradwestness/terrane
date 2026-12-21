@@ -4,7 +4,7 @@ In Terrane, humans do not review parenthesized `.trn` implementation bodies. Ins
 
 `.trn.v.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + native/WebAssembly enforcement and `.wit` world export.
 
-> Terrane's `.trn.v.md` format implements **[VerifiedMark Core (`verifiedmark-core/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
+> Terrane's `.trn.v.md` format implements **[VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
 
 ---
 
@@ -217,7 +217,7 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 - Supports optional `- Given ...` virtual host pre-state bullets (`db`, `fs`, `http`, `clock`) placed before the property bullets and applied fresh before every seed (`Given seed = ...` is rejected inside `#### Simulate` because the header governs the seed sweep).
 - Automatically runs the first seed twice and asserts bit-identical `(return_val, stdout, fuel_consumed, arena_bytes_used)` replay determinism.
 - Supports `==`, `!=`, `<`, `<=`, `>`, and `>=` invariant checks (with full typed arguments and `## Constants`), enforcing `max_fuel` and `max_arena_bytes` on every seed.
-- On failure, returns `stage: "simulate"` with `witness: { "kind": "simulate", "seed": <failing_seed> }` in `verifiedmark-report/0.3` JSON for instant 1-seed replay (`terrane run --seed <failing_seed>`).
+- On failure, returns `stage: "simulate"` with `witness: { "kind": "simulate", "seed": <failing_seed> }` in `verifiedmark-report/0.4` JSON for instant 1-seed replay (`terrane run --seed <failing_seed>`).
 
 ## Stateful Host Scenarios (`#### Scenario:`)
 
@@ -238,7 +238,7 @@ For capability-confined modules interacting with deterministic `SimDb`, `SimFs`,
 - Then `status == 409`
 ```
 
-Supported clauses (per [VerifiedMark Core `verifiedmark-core/0.3`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
+Supported clauses (per [VerifiedMark Core `verifiedmark-core/0.4`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
 - **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `fs["path"] is absent`, `http METHOD "url" -> <status> "body"`, `http METHOD "url" -> timeout` (deterministic `504` timeout response), `clock = "<rfc3339-utc>"` (pins the virtual clock to a fixed UTC timestamp in ms), `seed = N`.
 - **Invocation (`- When ...`):** `<fn>(args...)` or `advance_clock(<N><ms|s|m|h>)` (one or more sequential steps per scenario, sharing a single persistent `SimDb`/`SimFs`/`SimHttp`/virtual-clock state and invoking any export of the module).
 - **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `stdout contains "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`, `http METHOD "url" was called`, `http METHOD "url" was called with "body"`, `http METHOD "url" was not called`.
@@ -283,7 +283,7 @@ Before linking, Terrane proves **behavioral subtyping** for every bound implemen
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) natively and checks declared resource budgets.
 6. **Canonical Machine-Readable Report (`terrane verify --json`):**
-   - Emits JSON conforming to the canonical [`verifiedmark-report/0.3`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.3.schema.json) schema (`schema_version`, `profile: "verifiedmark-wasm/0.3"`, `tool`, `passed`, `stage`, `message`, `summary`, `diagnostics`, `digests`, `evidence`, optional `reports`, and Terrane telemetry in `extensions`; witnesses live strictly on `diagnostics[].witness`).
+   - Emits JSON conforming to the canonical [`verifiedmark-report/0.4`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.4.schema.json) schema (`schema_version`, `profile: "verifiedmark-wasm/0.4"`, `tool`, `passed`, `stage`, `message`, `summary`, `diagnostics`, `digests`, `evidence`, optional `reports`, and Terrane telemetry in `extensions`; witnesses live strictly on `diagnostics[].witness`).
 
 ## Namespaces & Directory Policies (`_plate.trn.v.md`)
 

@@ -167,7 +167,7 @@
     (params (ref src bytes) (val o i64) (val l i64))
     (eff)
     (req (and (ge o 0) (ge l 0) (le o (len src)) (le l (sub (len src) o))))
-    (ens (and (ge result 0) (le result 1024)))
+    (ens (and (ge result 0) (le result 2048)))
     (ret i64)
     (body
       (if (call slice_eq_lit src o l "alloc") (then (ret 1)))
@@ -181,6 +181,7 @@
       (if (call slice_eq_lit src o l "net") (then (ret 256)))
       (if (call slice_eq_lit src o l "smt") (then (ret 512)))
       (if (call slice_eq_lit src o l "wasm") (then (ret 1024)))
+      (if (call slice_eq_lit src o l "proc") (then (ret 2048)))
       (ret 0)))
 
   (fn param_mode_tag

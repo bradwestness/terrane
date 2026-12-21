@@ -29,11 +29,11 @@
 - [[Getting Started|Getting-Started]] — Install the pre-built toolchain (or bootstrap from source with zero external compilers) and run your first verified workflow.
 - [[Terrane Language Reference|Language-Reference]] — Complete `.trn` language reference: syntax, types, ownership modes, expressions, control flow, `arena_scope`, host operations, native targets, and diagnostic codes.
 - [[Human Spec Format (.trn.v.md)|Spec-Format]] — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, executable Mermaid diagrams, and `.wit` export.
-- [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core (`verifiedmark-core/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
+- [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
 - [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`/`SimChan`, and DST.
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), pure-Terrane Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT (hardware SSE2/ARM64 FP), and 4-platform native cross-compilation.
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.
-- [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.3`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.
+- [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.

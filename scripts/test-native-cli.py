@@ -263,8 +263,8 @@ class NativeCliSuite:
                 cwd=self.repo_root,
             ).stdout
         )
-        assert ord_j["schema_version"] == "verifiedmark-report/0.3"
-        assert ord_j["profile"] == "verifiedmark-wasm/0.3"
+        assert ord_j["schema_version"] == "verifiedmark-report/0.4"
+        assert ord_j["profile"] == "verifiedmark-wasm/0.4"
         assert ord_j["passed"] is True
         assert ord_j["summary"]["examples_checked"] == 8
         assert ord_j["evidence"] and ord_j["evidence"][0]["eligible"] is True

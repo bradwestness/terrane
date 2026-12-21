@@ -213,6 +213,7 @@
       (if (call slice_eq_ci_lit src s e "net") (then (ret 256)))
       (if (call slice_eq_ci_lit src s e "smt") (then (ret 512)))
       (if (call slice_eq_ci_lit src s e "wasm") (then (ret 1024)))
+      (if (call slice_eq_ci_lit src s e "proc") (then (ret 2048)))
       (ret -1)))
 
   (fn parse_cap_csv
