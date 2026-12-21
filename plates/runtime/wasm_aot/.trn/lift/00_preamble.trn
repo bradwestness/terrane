@@ -62,12 +62,14 @@
       (do (call sb::str_buf_push_u8 out 34))
       (ret unit)))
 
-  (fn emit_runtime_mem_and_ops
-    (params (mut out sb::StrBuf))
+  (fn emit_runtime_header
+    (params (mut out sb::StrBuf) (ref mod_ns bytes))
     (eff alloc)
     (ret unit)
     (body
-      (do (call sb::str_buf_push_bytes out "(module wasm_aot_gen\n"))
+      (do (call sb::str_buf_push_bytes out "(module "))
+      (do (call sb::str_buf_push_bytes out mod_ns))
+      (do (call sb::str_buf_push_u8 out 10))
       (do (call sb::str_buf_push_bytes out "  (const M32 i64 4294967295)\n  (const S32 i64 2147483648)\n  (const I64M i64 -9223372036854775808)\n"))
       (do (call sb::str_buf_push_bytes out "  (struct AotRt (field mem bytes) (field pages i64) (field maxp i64) (field globs buf) (field cli bytes) (field sbuf bytes) (field spos i64) (field sload i64) (field rng i64) (field clk i64) (field exited i64) (field ecode i64) (field trap i64) (field froot bytes) (field fro i64) (field ftab buf) (field fpaths bytes))\n"))
       (do (call sb::str_buf_push_bytes out "  (fn rt_new (params (val initp i64) (val maxp i64) (val ng i64) (ref cli bytes) (ref froot bytes) (val fro i64)) (eff alloc) (ret AotRt) (body (let p (select (gt initp 0) initp 0)) (let m (alloc_bytes (mul p 65536))) (let g (alloc (select (gt ng 0) ng 1))) (let ft (alloc 160)) (let_mut rl (len froot)) (while (and (gt rl 1) (or (eq (load_u8 froot (sub rl 1)) 47) (eq (load_u8 froot (sub rl 1)) 92))) (set rl (sub rl 1))) (let rc (alloc_bytes rl)) (if (gt rl 0) (then (copy_bytes rc 0 froot 0 rl) (store ft 15 2) (store ft 17 (select (ne fro 0) 2 0)) (store ft 18 0) (store ft 19 rl))) (ret (new AotRt m p (select (ge maxp 0) maxp 512) g cli (alloc_bytes 0) 0 0 88172645463325252 1000000000 0 0 0 rc fro ft rc))))\n"))
@@ -97,5 +99,13 @@
       (do (call sb::str_buf_push_bytes out "  (fn m_init_hex (params (mut rt AotRt) (val dst i64) (ref hx bytes)) (eff) (ret unit) (body (let d (get rt mem)) (let n (div (len hx) 2)) (let_mut i 0) (while (lt i n) (let b (bor (shl (call hex_val (load_u8 hx (mul i 2))) 4) (call hex_val (load_u8 hx (add (mul i 2) 1))))) (if (and (ge (add dst i) 0) (lt (add dst i) (len d))) (then (store_u8 d (add dst i) b))) (set i (add i 1))) (ret unit)))\n"))
       (do (call sb::str_buf_push_bytes out "  (fn aot_alloc_bytes (params (mut rt AotRt) (ref p bytes)) (eff alloc) (ret i64) (body (let pl (len p)) (let hp (band (add (band (load (get rt globs) 0) M32) 7) -8)) (let need (add hp pl)) (let cb (len (get rt mem))) (if (gt need cb) (then (let dl (add (div (sub (sub need cb) 1) 65536) 1)) (if (eq (call m_grow rt dl) M32) (then (set_field rt trap 2) (ret 0))))) (let _w (call m_write rt hp p 0 pl)) (store (get rt globs) 0 (band (add need 7) -8)) (ret (bor (shl hp 32) pl))))\n"))
       (do (call sb::str_buf_push_bytes out "  (fn aot_next_rng (params (mut rt AotRt)) (eff) (ret i64) (body (let_mut x (get rt rng)) (if (eq x 0) (then (set x 88172645463325252))) (set x (bxor x (shl x 13))) (set x (bxor x (shr_u x 7))) (set x (bxor x (shl x 17))) (set_field rt rng x) (ret x)))\n"))
+      (ret unit)))
+
+  (fn emit_runtime_mem_and_ops
+    (params (mut out sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call emit_runtime_header out "wasm_aot_gen"))
       (ret unit)))
 )

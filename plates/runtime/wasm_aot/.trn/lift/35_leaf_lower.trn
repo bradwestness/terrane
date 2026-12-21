@@ -53,7 +53,7 @@
       (ret flags)))
 
   (fn emit_fn_header
-    (params (mut out sb::StrBuf) (val fidx i64) (val np i64) (val nloc i64) (val direct_locs bool))
+    (params (mut out sb::StrBuf) (val fidx i64) (val np i64) (val nloc i64) (val direct_locs bool) (val has_imp bool))
     (eff alloc)
     (req (and (ge np 0) (le np 16) (ge nloc 0) (le nloc 1024)))
     (ret unit)
@@ -68,9 +68,10 @@
         (do (call sb::str_buf_push_bytes out " i64)"))
         (set pi (add pi 1)))
       (let tot_loc (add np nloc))
+      (let eff_s (select has_imp ") (eff alloc io fs) (ret i64) (body" ") (eff alloc) (ret i64) (body"))
       (if direct_locs
         (then
-          (do (call sb::str_buf_push_bytes out ") (eff alloc io fs) (ret i64) (body"))
+          (do (call sb::str_buf_push_bytes out eff_s))
           (set pi 0)
           (while (inv (and (ge pi 0) (le pi np))) (decreases (sub np pi)) (lt pi np)
             (do (call sb::str_buf_push_bytes out " (let_mut l"))
@@ -86,7 +87,8 @@
             (do (call sb::str_buf_push_bytes out " 0)"))
             (set li (add li 1))))
         (else
-          (do (call sb::str_buf_push_bytes out ") (eff alloc io fs) (ret i64) (body (let locs (alloc "))
+          (do (call sb::str_buf_push_bytes out eff_s))
+          (do (call sb::str_buf_push_bytes out " (let locs (alloc "))
           (do (call sb::str_buf_push_i64 out (select (gt tot_loc 0) tot_loc 1)))
           (do (call sb::str_buf_push_bytes out "))"))
           (set pi 0)
@@ -222,7 +224,7 @@
       (let max_vs (load sm 2))
       (if (or (lt max_vs 0) (gt max_vs 16)) (then (ret false)))
       (if (and (gt nr 0) (or (lt final_vs 1) (gt final_vs 16))) (then (ret false)))
-      (do (call emit_fn_header out fidx np nloc true))
+      (do (call emit_fn_header out fidx np nloc true (gt (get m n_imp_funcs) 0)))
       (if has_call_ind (then (do (call sb::str_buf_push_bytes out " (let ca (alloc 16))"))))
       (let_mut ri 0)
       (while (inv (and (ge ri 0) (le ri max_vs))) (decreases (sub max_vs ri)) (lt ri max_vs)

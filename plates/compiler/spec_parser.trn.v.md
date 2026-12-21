@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), compile-time static asset bundles (`## Assets`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), compile-time static asset bundles (`## Assets`), compile-time WebAssembly library imports (`## Wasm`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -22,7 +22,7 @@ Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces
 - `ERR_BAD_FUZZ = 16`
 
 ## Limits
-- Wasm size: <= 36 KB
+- Wasm size: <= 40 KB
 - Memory: <= 256 KB
 
 ## Behavior
@@ -153,6 +153,13 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# app\n## Assets\n- `/static/` <- `../secrets`\n" | ERR_BAD_DEP |
 | "# app\n## Assets\n- `static/` <- `assets/`\n" | ERR_BAD_DEP |
 | "# app\n## Assets\n## Assets\n" | ERR_DUP_SECTION |
+| "# app\n## Wasm\n- `sqlite` <- `wasm/sqlite3.wasm`\n" | STATUS_OK |
+| "# app\n## Wasm\n- `sqlite` <- `wasm/sqlite3.wasm` (blake3: `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`)\n" | STATUS_OK |
+| "# app\n## Wasm\n- `sqlite` <- `../evil.wasm`\n" | ERR_BAD_DEP |
+| "# app\n## Wasm\n- `sqlite` <- `wasm/not_wasm.bin`\n" | ERR_BAD_DEP |
+| "# app\n## Wasm\n- `1bad` <- `wasm/a.wasm`\n" | ERR_BAD_DEP |
+| "# app\n## Wasm\n- `sqlite` <- `wasm/a.wasm` (blake3: `short`)\n" | ERR_BAD_DEP |
+| "# app\n## Wasm\n## Wasm\n" | ERR_DUP_SECTION |
 
 #### Case: valid minimal executable spec
 - `src`:
@@ -168,7 +175,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 
 ### `lint_spec_md(src: bytes, core_only: bool) -> buf`
 
-Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, `## Assets`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`), and self-hosting capabilities (`smt`, `wasm`).
+Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, `## Assets`, `## Wasm`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`), and self-hosting capabilities (`smt`, `wasm`).
 
 - Returns `len(result) >= HEADER_LEN`
 
@@ -185,6 +192,7 @@ Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid 
 | "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Routes\n- `GET /health` -> `h`\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Assets\n- `/static/` <- `assets/`\n" | true | ERR_BAD_SUBSECTION |
+| "# Shop/Api\n## Wasm\n- `mod` <- `wasm/mod.wasm`\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Limits\n- Wasm size: <= 16 KB\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Max file lines: <= 600\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Overflow: bv\n" | true | STATUS_OK |

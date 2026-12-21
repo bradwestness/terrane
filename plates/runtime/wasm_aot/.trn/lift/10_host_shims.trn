@@ -79,6 +79,51 @@
         (then (do (call sb::str_buf_push_bytes out " (let bp (band a1 M32)) (do (call m_fill rt bp 0 24)) (do (call m_st8 rt bp 2)) (do (call m_st64 rt (add bp 8) 536870911)) (do (call m_st64 rt (add bp 16) 536870911)) (ret 0)")) (ret unit)))
       (if (call cur::slices_eq wasm fo fl "poll_oneoff" 0 11)
         (then (do (call sb::str_buf_push_bytes out " (do (call m_st32 rt (band a3 M32) 0)) (ret 0)")) (ret unit)))
+      (do (call emit_wasi_import_body_ext out wasm fo fl))
+      (ret unit)))
+
+  (fn emit_wasi_import_body_ext
+    (params (mut out sb::StrBuf) (ref wasm bytes) (val fo i64) (val fl i64))
+    (eff alloc)
+    (req (and (ge fo 0) (ge fl 0) (le fo (len wasm)) (le fl (sub (len wasm) fo))))
+    (ret unit)
+    (body
+      (if (call cur::slices_eq wasm fo fl "fd_pread" 0 8)
+        (then
+          (do (call sb::str_buf_push_bytes out " (let ufd (band a0 M32)) (if (or (lt ufd 4) (ge ufd 32) (ne (load (get rt ftab) (mul ufd 5)) 1)) (then (ret 8))) (let p0 (band a1 M32)) (let cnt (band a2 M32)) (let_mut rp a3) (let nrp (band a4 M32)) (let fd (host fs.read_bytes (call fs_fd_path rt ufd))) (let_mut tot 0) (let_mut i 0) (while (lt i cnt) (let bp (call m_ld32 rt (add p0 (mul i 8)))) (let bl (call m_ld32 rt (add (add p0 (mul i 8)) 4))) (if (and (gt bl 0) (ge rp 0) (lt rp (len fd))) (then (let av (sub (len fd) rp)) (let tk (select (lt bl av) bl av)) (let _w (call m_write rt bp fd rp tk)) (set rp (add rp tk)) (set tot (add tot tk)))) (set i (add i 1))) (do (call m_st32 rt nrp tot)) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "fd_pwrite" 0 9)
+        (then
+          (do (call sb::str_buf_push_bytes out " (let ufd (band a0 M32)) (if (or (lt ufd 4) (ge ufd 32) (ne (load (get rt ftab) (mul ufd 5)) 1)) (then (ret 8))) (if (ne (get rt fro) 0) (then (ret 69))) (let p0 (band a1 M32)) (let cnt (band a2 M32)) (let_mut wp a3) (let nwp (band a4 M32)) (let fp (call fs_fd_path rt ufd)) (let_mut cd (host fs.read_bytes fp)) (let_mut tot 0) (let_mut i 0) (while (lt i cnt) (let bp (call m_ld32 rt (add p0 (mul i 8)))) (let bl (call m_ld32 rt (add (add p0 (mul i 8)) 4))) (if (and (gt bl 0) (ge wp 0)) (then (let ch (call m_read rt bp bl)) (let we (add wp bl)) (let nl (select (gt we (len cd)) we (len cd))) (let nb (alloc_bytes nl)) (if (gt (len cd) 0) (then (copy_bytes nb 0 cd 0 (len cd)))) (copy_bytes nb wp ch 0 bl) (set cd nb) (set wp we) (set tot (add tot bl)))) (set i (add i 1))) (let _w (host fs.write_bytes fp cd)) (do (call m_st32 rt nwp tot)) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "fd_tell" 0 7)
+        (then
+          (do (call sb::str_buf_push_bytes out " (let ufd (band a0 M32)) (if (or (lt ufd 4) (ge ufd 32) (ne (load (get rt ftab) (mul ufd 5)) 1)) (then (ret 8))) (do (call m_st64 rt (band a1 M32) (load (get rt ftab) (add (mul ufd 5) 1)))) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "fd_filestat_set_size" 0 20)
+        (then
+          (do (call sb::str_buf_push_bytes out " (let ufd (band a0 M32)) (if (or (lt ufd 4) (ge ufd 32) (ne (load (get rt ftab) (mul ufd 5)) 1)) (then (ret 8))) (if (ne (get rt fro) 0) (then (ret 69))) (let nsz a1) (if (or (lt nsz 0) (gt nsz 67108864)) (then (ret 28))) (let fp (call fs_fd_path rt ufd)) (let cd (host fs.read_bytes fp)) (let nb (alloc_bytes nsz)) (let cp (select (lt (len cd) nsz) (len cd) nsz)) (if (gt cp 0) (then (copy_bytes nb 0 cd 0 cp))) (let _w (host fs.write_bytes fp nb)) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "path_filestat_get" 0 17)
+        (then
+          (do (call sb::str_buf_push_bytes out " (let rel (call m_read rt (band a2 M32) (band a3 M32))) (let eb (alloc 1)) (let full (call fs_resolve rt (band a0 M32) rel eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (if (not (host fs.exists full)) (then (ret 44))) (let bp (band a4 M32)) (do (call m_fill rt bp 0 64)) (let sz (len (host fs.read_bytes full))) (do (call m_st64 rt bp 1)) (do (call m_st64 rt (add bp 8) 1)) (do (call m_st8 rt (add bp 16) 4)) (do (call m_st64 rt (add bp 24) 1)) (do (call m_st64 rt (add bp 32) sz)) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "path_unlink_file" 0 16)
+        (then
+          (do (call sb::str_buf_push_bytes out " (if (ne (get rt fro) 0) (then (ret 69))) (let rel (call m_read rt (band a1 M32) (band a2 M32))) (let eb (alloc 1)) (let full (call fs_resolve rt (band a0 M32) rel eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (if (not (host fs.exists full)) (then (ret 44))) (if (not (host fs.delete full)) (then (ret 29))) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "path_create_directory" 0 21)
+        (then
+          (do (call sb::str_buf_push_bytes out " (if (ne (get rt fro) 0) (then (ret 69))) (let rel (call m_read rt (band a1 M32) (band a2 M32))) (let eb (alloc 1)) (let full (call fs_resolve rt (band a0 M32) rel eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (if (not (host fs.mkdir full)) (then (ret 29))) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "path_remove_directory" 0 21)
+        (then
+          (do (call sb::str_buf_push_bytes out " (if (ne (get rt fro) 0) (then (ret 69))) (let rel (call m_read rt (band a1 M32) (band a2 M32))) (let eb (alloc 1)) (let full (call fs_resolve rt (band a0 M32) rel eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (if (not (host fs.delete full)) (then (ret 29))) (ret 0)"))
+          (ret unit)))
+      (if (call cur::slices_eq wasm fo fl "path_rename" 0 11)
+        (then
+          (do (call sb::str_buf_push_bytes out " (if (ne (get rt fro) 0) (then (ret 69))) (let r1 (call m_read rt (band a1 M32) (band a2 M32))) (let r2 (call m_read rt (band a4 M32) (band a5 M32))) (let eb (alloc 1)) (let f1 (call fs_resolve rt (band a0 M32) r1 eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (let f2 (call fs_resolve rt (band a3 M32) r2 eb)) (if (ne (load eb 0) 0) (then (ret (load eb 0)))) (if (not (host fs.rename f1 f2)) (then (ret 29))) (ret 0)"))
+          (ret unit)))
       (do (call sb::str_buf_push_bytes out " (ret 0)"))
       (ret unit)))
 

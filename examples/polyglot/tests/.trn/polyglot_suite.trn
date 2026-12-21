@@ -1,0 +1,33 @@
+; Native test suite for `examples/polyglot` (`## Wasm` pure Rust library import).
+(module polyglot/tests/polyglot_suite
+  (use std/core/cursor as cur)
+  (use polyglot/text as pt)
+
+  (fn test_slugify_and_words
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call cur::bytes_eq (call pt::slugify_text "Hello, Terrane World!") "hello-terrane-world"))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (call pt::slugify_text "  Polyglot   Wasm + Native AOT  ") "polyglot-wasm-native-aot"))
+        (then (ret false)))
+      (if (ne (call pt::count_words "polyglot wasm native aot") 4)
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_levenshtein_and_fnv1a
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (ne (call pt::edit_distance "kitten" "sitting") 3)
+        (then (ret false)))
+      (if (ne (call pt::edit_distance "terrane" "terrane") 0)
+        (then (ret false)))
+      (if (ne (call pt::hash_fnv1a "terrane") 1272531180)
+        (then (ret false)))
+      (if (ne (call pt::hash_fnv1a "") 2166136261)
+        (then (ret false)))
+      (ret true)))
+)

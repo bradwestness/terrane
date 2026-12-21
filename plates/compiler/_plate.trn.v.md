@@ -8,7 +8,7 @@ Every spec under `plates/compiler/` inherits these bounds and cannot widen them.
 
 ## Limits
 - Wasm size: <= 72 KB
-- Memory: <= 512 KB
+- Memory: <= 1 MB
 - Fuel: <= 25,000
 - Max fn params: <= 18
 - Max fn branches: <= 150

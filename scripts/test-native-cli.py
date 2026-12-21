@@ -4875,6 +4875,92 @@ class NativeCliSuite:
                 finally:
                     bad_path.unlink(missing_ok=True)
 
+    def test_wasm_library_imports(self) -> None:
+        """Verify ## Wasm polyglot library imports: native AOT lifting, WASI sandbox, BLAKE3 pins, & capability ceilings."""
+        # 1. Verify examples/polyglot specs (pure text_kit.wasm executes 11 VerifiedMark examples under Only: alloc)
+        v_text = run_cmd([self.terrane, "verify", "examples/polyglot/text.trn.v.md"], cwd=self.repo_root).stdout.decode("utf-8")
+        assert "11 scenarios" in v_text, f"expected 11 scenarios on lifted text_kit.wasm: {v_text!r}"
+        run_cmd([self.terrane, "verify", "examples/polyglot/main.trn.v.md"], cwd=self.repo_root)
+        t_out = run_cmd([self.terrane, "test", "examples/polyglot"], cwd=self.repo_root).stdout.decode("utf-8")
+        assert "native_tests=2" in t_out and "1/1 test suite(s) passed" in t_out, f"unexpected polyglot test output: {t_out!r}"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # 2. Build examples/polyglot to a standalone native binary and exercise both pure & WASI Rust .wasm libs
+            pg_bin = td / exe("polyglot")
+            run_cmd([self.terrane, "build", "examples/polyglot", "--native", "--no-cache", "-o", str(pg_bin)], cwd=self.repo_root)
+            out_slug = run_cmd([str(pg_bin), "slug", "Hello, Polyglot World!"], cwd=td).stdout.decode("utf-8").strip()
+            assert out_slug == "slug=hello-polyglot-world words=3 fnv1a=178662676", f"unexpected slug output: {out_slug!r}"
+            out_dist = run_cmd([str(pg_bin), "dist", "kitten", "sitting"], cwd=td).stdout.decode("utf-8").strip()
+            assert out_dist == "3", f"unexpected dist output: {out_dist!r}"
+            kv_dir = td / "kv_sandbox"
+            kv_dir.mkdir()
+            out_kv = run_cmd([str(pg_bin), "kv-demo", str(kv_dir)], cwd=td).stdout.decode("utf-8").strip()
+            assert out_kv == "put=0 got=hello from Rust WASI inside Terrane trav_err=76 ro_err=69 del=0 after_get=-44", (
+                f"unexpected WASI kv-demo output: {out_kv!r}"
+            )
+            assert not (td / "escape.txt").exists(), "WASI sandbox path traversal leaked outside preopen dir!"
+
+            # 3. Cross-compile examples/polyglot to all 4 native targets and check executable headers
+            for tgt_name, hdr_ok in [
+                ("linux-x86_64", lambda b: b[:4] == b"\x7fELF" and b[18] == 62 and b[19] == 0),
+                ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18] == 183 and b[19] == 0),
+                ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+                ("windows-x86_64", lambda b: b[:2] == b"MZ"),
+            ]:
+                x_out = td / f"polyglot_{tgt_name}.bin"
+                run_cmd([self.terrane, "build", "examples/polyglot", "--native", "--target", tgt_name, "-o", str(x_out)], cwd=self.repo_root)
+                xb = x_out.read_bytes()
+                assert len(xb) > 4096 and hdr_ok(xb), f"bad header for polyglot --target {tgt_name}: {xb[:20]!r}"
+
+            # 4. Fail-closed BLAKE3 pin mismatch rejection
+            bad_pin_ws = td / "bad_pin"
+            pdir = bad_pin_ws / "plates" / "badpin"
+            (pdir / "wasm").mkdir(parents=True)
+            (pdir / ".trn").mkdir(parents=True)
+            shutil.copy2(self.repo_root / "examples/polyglot/wasm/text_kit.wasm", pdir / "wasm/text_kit.wasm")
+            (pdir / "_plate.trn.v.md").write_text(
+                "# badpin\n\n## Permissions\n- Only: `alloc`\n\n## Wasm\n"
+                f"- `text_kit` <- `wasm/text_kit.wasm` (blake3: `{'0' * 64}`)\n\n## Entrypoint\n- `main`\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# badpin/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (pdir / ".trn/main.trn").write_text(
+                "(module badpin/main (use badpin/wasm/text_kit as tk) (fn main (params) (eff alloc) (ret i64) (body (let rt (call tk::open \"\" false)) (ret (call tk::buf_ptr rt)))))\n",
+                encoding="utf-8",
+            )
+            r_pin = run_cmd([self.terrane, "build", "plates/badpin", "--native", "-o", str(td / "noop")], cwd=bad_pin_ws, expect_ok=False)
+            assert r_pin.returncode != 0 and b"blake3 hash mismatch" in (r_pin.stdout + r_pin.stderr), (
+                f"expected blake3 mismatch failure, got: {r_pin.stdout + r_pin.stderr!r}"
+            )
+
+            # 5. Fail-closed capability ceiling rejection (alloc-only Plate cannot import WASI wasi_kv.wasm)
+            cap_ws = td / "bad_cap"
+            cdir = cap_ws / "plates" / "badcap"
+            (cdir / "wasm").mkdir(parents=True)
+            (cdir / ".trn").mkdir(parents=True)
+            shutil.copy2(self.repo_root / "examples/polyglot/wasm/wasi_kv.wasm", cdir / "wasm/wasi_kv.wasm")
+            (cdir / "_plate.trn.v.md").write_text(
+                "# badcap\n\n## Permissions\n- Only: `alloc`\n\n## Wasm\n"
+                "- `wasi_kv` <- `wasm/wasi_kv.wasm`\n\n## Entrypoint\n- `main`\n",
+                encoding="utf-8",
+            )
+            (cdir / "main.trn.v.md").write_text(
+                "# badcap/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (cdir / ".trn/main.trn").write_text(
+                "(module badcap/main (use badcap/wasm/wasi_kv as kv) (fn main (params) (eff alloc) (ret i64) (body (let rt (call kv::open \"\" false)) (ret (call kv::path_ptr rt)))))\n",
+                encoding="utf-8",
+            )
+            r_cap = run_cmd([self.terrane, "build", "plates/badcap", "--native", "-o", str(td / "noop2")], cwd=cap_ws, expect_ok=False)
+            assert r_cap.returncode != 0 and b"capability" in (r_cap.stdout + r_cap.stderr).lower(), (
+                f"expected capability ceiling failure, got: {r_cap.stdout + r_cap.stderr!r}"
+            )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4910,6 +4996,7 @@ class NativeCliSuite:
             self.test_fs_kill_pid_and_terrane_dev_hot_reload,
             self.test_ext_http_client_server_middleware_and_breaker,
             self.test_compile_time_html_views_and_rejections,
+            self.test_wasm_library_imports,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

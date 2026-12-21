@@ -10,6 +10,7 @@
 
   (const SMT_BATCH_MAX_COUNT i64 32)
   (const SMT_BATCH_MAX_BYTES i64 131072)
+  (const SMT_MAX_BATCHES i64 4096)
   (const SMT_MAX_JOBS i64 16)
 
   (fn cache_proof_ok_if_missing
@@ -203,8 +204,8 @@
     (params (ref umeta buf) (val stride i64) (val ucnt i64) (mut b_starts buf) (mut b_cnts buf))
     (eff)
     (req (and (ge stride 2) (le stride 5) (ge ucnt 0) (le ucnt 4096) (le (mul ucnt stride) (len umeta))
-              (ge (len b_starts) 256) (ge (len b_cnts) 256)))
-    (ens (and (ge result 0) (le result 256)))
+              (ge (len b_starts) SMT_MAX_BATCHES) (ge (len b_cnts) SMT_MAX_BATCHES)))
+    (ens (and (ge result 0) (le result SMT_MAX_BATCHES)))
     (ret i64)
     (body
       (let_mut nb 0)
@@ -212,12 +213,12 @@
       (let_mut bc 0)
       (let_mut bbytes 0)
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i ucnt) (ge nb 0) (le nb 256) (ge bc 0) (le bc SMT_BATCH_MAX_COUNT)))
+      (while (inv (and (ge i 0) (le i ucnt) (ge nb 0) (le nb SMT_MAX_BATCHES) (ge bc 0) (le bc SMT_BATCH_MAX_COUNT)))
         (decreases (sub ucnt i)) (lt i ucnt)
         (let sl (load umeta (add (mul i stride) 1)))
         (if (and (gt bc 0) (or (ge bc SMT_BATCH_MAX_COUNT) (gt (add bbytes (add sl 9)) SMT_BATCH_MAX_BYTES)))
           (then
-            (if (lt nb 256)
+            (if (lt nb SMT_MAX_BATCHES)
               (then
                 (store b_starts nb bs)
                 (store b_cnts nb bc)
@@ -228,7 +229,7 @@
         (set bc (add bc 1))
         (set bbytes (add bbytes (add sl 9)))
         (set i (add i 1)))
-      (if (and (gt bc 0) (lt nb 256))
+      (if (and (gt bc 0) (lt nb SMT_MAX_BATCHES))
         (then
           (store b_starts nb bs)
           (store b_cnts nb bc)
@@ -239,7 +240,7 @@
     (params (ref parsed bytes) (ref umeta buf) (ref b_starts buf) (ref b_cnts buf) (val nb i64)
             (ref smt_h16 bytes) (val smt_jobs i64) (val use_cache bool) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut got_wit_b buf))
     (eff alloc io fs smt)
-    (req (and (ge nb 0) (le nb 256) (ge (len b_starts) 256) (ge (len b_cnts) 256) (ge (len umeta) 20480)
+    (req (and (ge nb 0) (le nb SMT_MAX_BATCHES) (ge (len b_starts) SMT_MAX_BATCHES) (ge (len b_cnts) SMT_MAX_BATCHES) (ge (len umeta) 20480)
               (ge (len out) 5) (ge (len got_wit_b) 1)))
     (ret i64)
     (body
@@ -408,8 +409,8 @@
       (store got_wit_b 1 -1)
       (if (gt ucnt 0)
         (then
-          (let b_starts (alloc 256))
-          (let b_cnts (alloc 256))
+          (let b_starts (alloc SMT_MAX_BATCHES))
+          (let b_cnts (alloc SMT_MAX_BATCHES))
           (let nb (call plan_smt_batches umeta 5 ucnt b_starts b_cnts))
           (let hfull (call std/alloc/blake3::blake3_hex smt))
           (let smt_h16 (select (ge (len hfull) 16) (subslice_bytes hfull 0 16) hfull))
@@ -476,8 +477,8 @@
     (ret i64)
     (body
       (if (eq ucnt 0) (then (ret 0)))
-      (let b_starts (alloc 256))
-      (let b_cnts (alloc 256))
+      (let b_starts (alloc SMT_MAX_BATCHES))
+      (let b_cnts (alloc SMT_MAX_BATCHES))
       (let nb (call plan_smt_batches umeta 2 ucnt b_starts b_cnts))
       (let self_exe (host fs.self_exe))
       (let w0 (select (gt smt_jobs SMT_MAX_JOBS) SMT_MAX_JOBS smt_jobs))
