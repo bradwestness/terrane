@@ -92,3 +92,16 @@ Zero-allocation SQLite `SELECT id, message FROM Fortune` fetcher copying message
 
 Sorts `cnt` fortunes ascending by UTF-8 message and renders them via Pave `views/fortune_row.html`
 and `views/fortunes.html` with automatic XSS escaping, safe to run inside `(arena_scope ...)`.
+
+### `parse_queries_slice(raw: bytes, q_off: int, q_len: int) -> int`
+
+Zero-allocation parser extracting `queries=<n>` directly from the query-string slice
+`raw[q_off..q_off + q_len)` and clamping to `1..=500` per the TechEmpower spec.
+
+- Given `0 <= q_off and 0 <= q_len and q_off <= len(raw) and q_len <= len(raw) - q_off`
+- Returns `1 <= result <= 500`
+
+### `push_worlds_json(out: std/alloc/str_buf::StrBuf, ids: buf, rns: buf, count: int, as_array: bool) -> unit`
+
+Appends the JSON encoding of `ids[0..count)` / `rns[0..count)` (object when `as_array == false`,
+array when `as_array == true`) directly into caller-owned `out` without intermediate allocations.

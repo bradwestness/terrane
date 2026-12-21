@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 512 KB
 - Fuel: <= 200,000
 - Overflow: checked
@@ -156,3 +156,21 @@ complete HTTP/1.1 wire bytes.
 Zero-envelope fast-path serializer that appends a complete HTTP/1.1 response (`status`,
 `Content-Type`, `Content-Length`, `Connection`, optional `Server`/`Date`, and `body`) directly into
 `out` for high-throughput keep-alive and pipelined serving.
+
+### `push_fast_response_slice(out: std/alloc/str_buf::StrBuf, status: int, content_type: bytes, body_buf: bytes, body_off: int, body_len: int, keep_alive: bool, server_name: bytes, date_hdr: bytes) -> unit`
+
+Zero-copy variant of `push_fast_response` that reads the response body directly from
+`body_buf[body_off..body_off + body_len)` without allocating an intermediate `bytes` slice.
+
+- Given `0 <= body_off and 0 <= body_len and body_off <= len(body_buf) and body_len <= len(body_buf) - body_off`
+
+### `parse_request_span_at(raw: bytes, start: int, end_pos: int, out_span: buf) -> int`
+
+Zero-allocation RFC 9112 HTTP/1.1 request parser scanning `raw[start..end_pos)` in place.
+Returns total consumed bytes (`> 0`) on a complete request, `0` when more bytes are needed, or
+`-status` (`-400`, `-413`, `-414`, `-431`, `-505`) on malformed input. On success, populates
+`out_span[0..8)` with `[consumed, flags, method_off, method_len, path_off, path_len, query_off, query_len]`
+where `flags` bit 0 is `keep_alive` and bit 1 is `is_chunked`.
+
+- Given `0 <= start and start <= end_pos and end_pos <= len(raw) and len(out_span) >= 8`
+- Returns `result >= -599 and result <= end_pos - start`
