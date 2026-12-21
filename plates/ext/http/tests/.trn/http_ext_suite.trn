@@ -1,0 +1,51 @@
+; Native Terrane unit tests for `ext/http/middleware`.
+(module ext/http/tests/http_ext_suite
+  (use std/core/cursor as cur)
+  (use std/http/server as srv)
+  (use ext/http/middleware as mw)
+
+  (fn test_middleware_compression_security_cors_and_auth
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Build a compressible HTML response carrying custom X-Cache header
+      (let html "<html><body><h1>Terrane Extensions Middleware Test Payload</h1><p>Repetitive content repetitive content repetitive content repetitive content repetitive content repetitive content repetitive content repetitive content repetitive content repetitive content.</p></body></html>")
+      (let env0 (call srv::with_header (call srv::ok_html html) "X-Cache" "HIT"))
+      (let cfg0 (call mw::server_mw_new mw::MW_DEFAULT_SERVER))
+      (let cfg (call mw::server_mw_with_cors (call mw::server_mw_with_min_compress cfg0 64) "https://app.test"))
+
+      ; 2. Apply middleware with zstd preference -> compressed, preserves X-Cache, adds security + CORS + Vary
+      (let out_z (call mw::apply_server_middleware cfg "accept-encoding: gzip, deflate, zstd\n" env0))
+      (if (ne (call srv::response_status out_z) 200) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header out_z "Content-Encoding") "zstd")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header out_z "X-Cache") "HIT")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header out_z "X-Frame-Options") "DENY")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header out_z "Access-Control-Allow-Origin") "https://app.test")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header out_z "Vary") "Accept-Encoding")) (then (ret false)))
+      (let dec_z (call mw::decompress_http_body (call srv::response_body out_z) "zstd" 65536 100))
+      (if (or (not (get dec_z ok)) (not (call cur::bytes_eq (get dec_z data) html))) (then (ret false)))
+
+      ; 3. Apply middleware with gzip -> roundtrip decompress
+      (let out_g (call mw::apply_server_middleware cfg "accept-encoding: gzip\n" env0))
+      (if (not (call cur::bytes_eq (call srv::response_header out_g "Content-Encoding") "gzip")) (then (ret false)))
+      (let dec_g (call mw::decompress_http_body (call srv::response_body out_g) "gzip" 65536 100))
+      (if (or (not (get dec_g ok)) (not (call cur::bytes_eq (get dec_g data) html))) (then (ret false)))
+
+      ; 4. Apply middleware with deflate -> roundtrip decompress
+      (let out_d (call mw::apply_server_middleware cfg "accept-encoding: deflate\n" env0))
+      (if (not (call cur::bytes_eq (call srv::response_header out_d "Content-Encoding") "deflate")) (then (ret false)))
+      (let dec_d (call mw::decompress_http_body (call srv::response_body out_d) "deflate" 65536 100))
+      (if (or (not (get dec_d ok)) (not (call cur::bytes_eq (get dec_d data) html))) (then (ret false)))
+
+      ; 5. CORS preflight + dev boot + Bearer auth + HTMX
+      (let pre (call mw::cors_preflight_response cfg))
+      (if (ne (call srv::response_status pre) 204) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header pre "Access-Control-Allow-Origin") "https://app.test")) (then (ret false)))
+      (let boot (call mw::dev_boot_response "12345"))
+      (if (or (ne (call srv::response_status boot) 200) (not (call cur::bytes_eq (call srv::response_body boot) "12345"))) (then (ret false)))
+      (if (not (call mw::check_bearer_auth "authorization: Bearer top-secret\n" "top-secret")) (then (ret false)))
+      (if (call mw::check_bearer_auth "authorization: Bearer wrong\n" "top-secret") (then (ret false)))
+      (if (not (call mw::req_is_htmx "hx-request: true\n")) (then (ret false)))
+      (ret true)))
+)

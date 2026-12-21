@@ -1,0 +1,50 @@
+; Ergonomic HTTP/1.1 server helpers over `std/http/serve` and `ext/http/middleware`.
+(module ext/http/server
+  (use std/io/console as con)
+  (use std/time/clock as clk)
+  (use std/http/serve as http)
+  (use ext/http/middleware as mw)
+
+  (struct ServerListener
+    (field ok bool)
+    (field fd i64)
+    (field port i64))
+
+  (fn bind_server
+    (params (ref host bytes) (val port i64))
+    (eff alloc net)
+    (ret ServerListener)
+    (body
+      (if (or (lt port 0) (gt port 65535))
+        (then (ret (new ServerListener false -1 -1))))
+      (let packed (call http::listen host port))
+      (if (lt packed 0)
+        (then (ret (new ServerListener false -1 -1))))
+      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
+
+  (fn close_server
+    (params (ref listener ServerListener))
+    (eff net)
+    (ret unit)
+    (body
+      (if (ge (get listener fd) 0)
+        (then (do (call http::close (get listener fd)))))
+      (ret unit)))
+
+  (fn send_with_middleware
+    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes) (val keep_alive bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let out (call mw::apply_server_middleware mw_cfg req_headers resp_env))
+      (ret (call http::write_envelope cfd out keep_alive))))
+
+  (fn log_request
+    (params (ref method bytes) (ref target bytes) (val status i64) (val start_ms i64))
+    (eff alloc io clock)
+    (ret unit)
+    (body
+      (let elapsed (call clk::elapsed_ms start_ms))
+      (do (call con::println (call mw::format_access_log method target status elapsed)))
+      (ret unit)))
+)

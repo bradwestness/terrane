@@ -4521,6 +4521,180 @@ class NativeCliSuite:
                         proc.kill()
                         proc.wait(timeout=5.0)
 
+    def test_ext_http_client_server_middleware_and_breaker(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_ext_http_") as td:
+            ws = Path(td)
+            for sub in ("core", "alloc", "text", "json", "io", "rand", "time", "net", "compress", "http"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            for sub in ("resilience", "http"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
+
+            # 1. Build a Terrane HTTP/1.1 server powered by ext/http/{middleware,server}
+            srv_dir = ws / "plates" / "ext_srv"
+            (srv_dir / ".trn").mkdir(parents=True)
+            (srv_dir / "_plate.trn.v.md").write_text(
+                "# ext_srv\n\n## Permissions\n- Only: `alloc, io, clock, net`\n\n## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (srv_dir / "main.trn.v.md").write_text(
+                "# ext_srv/main\n\n## Permissions\n- Only: `alloc, io, clock, net`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n- `ext/http` (allow: `alloc, io, clock, net`)\n\n"
+                "## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (srv_dir / ".trn" / "main.trn").write_text(
+                "(module ext_srv/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/http/server as srv)\n"
+                "  (use std/http/serve as http)\n"
+                "  (use ext/http/middleware as mw)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io clock net) (ret i64) (body\n"
+                "    (let lst (call xsrv::bind_server \"127.0.0.1\" 0))\n"
+                "    (if (not (get lst ok)) (then (ret 1)))\n"
+                "    (let b (call sb::str_buf_new 64))\n"
+                "    (do (call sb::str_buf_push_bytes b \"READY http://127.0.0.1:\"))\n"
+                "    (do (call sb::str_buf_push_i64 b (get lst port)))\n"
+                "    (do (call sb::str_buf_push_u8 b 10))\n"
+                "    (do (host io.write_bytes (call sb::str_buf_finish b)))\n"
+                "    (let cfg0 (call mw::server_mw_new mw::MW_DEFAULT_SERVER))\n"
+                "    (let cfg (call mw::server_mw_with_cors (call mw::server_mw_with_min_compress cfg0 64) \"https://demo.test\"))\n"
+                "    (let_mut flaky_n 0)\n"
+                "    (let_mut down_n 0)\n"
+                "    (while (inv true) true\n"
+                "      (let cfd (call http::accept (get lst fd)))\n"
+                "      (if (lt cfd 0) (then (break)))\n"
+                "      (let req (call http::read_request cfd \"\"))\n"
+                "      (if (get req ok)\n"
+                "        (then\n"
+                "          (let m (get req method))\n"
+                "          (let t (get req target))\n"
+                "          (let h (get req headers))\n"
+                "          (let body (get req body))\n"
+                "          (let_mut env (call srv::not_found \"nope\"))\n"
+                "          (if (call cur::bytes_eq m \"OPTIONS\")\n"
+                "            (then (set env (call mw::cors_preflight_response cfg)))\n"
+                "            (elif (call cur::bytes_eq t \"/json\")\n"
+                "              (set env (call srv::ok_json \"{\\\"msg\\\":\\\"hello compressed json payload payload payload payload payload payload payload payload payload payload\\\"}\")))\n"
+                "            (elif (call cur::bytes_eq t \"/echo\")\n"
+                "              (let ce (call srv::header_value h \"Content-Encoding\"))\n"
+                "              (let dec (call mw::decompress_http_body body ce 65536 100))\n"
+                "              (if (get dec ok)\n"
+                "                (then (set env (call srv::ok_json (get dec data))))\n"
+                "                (else (set env (call srv::bad_request (get dec err_msg))))))\n"
+                "            (elif (call cur::bytes_eq t \"/secret\")\n"
+                "              (if (call mw::check_bearer_auth h \"s3cr3t\")\n"
+                "                (then (set env (call srv::ok_json \"{\\\"auth\\\":true}\")))\n"
+                "                (else (set env (call srv::error_json 401 \"unauthorized\")))))\n"
+                "            (elif (call cur::bytes_eq t \"/flaky\")\n"
+                "              (set flaky_n (add flaky_n 1))\n"
+                "              (if (eq flaky_n 1)\n"
+                "                (then (set env (call srv::with_header (call srv::error_json 503 \"retry\") \"Retry-After\" \"0\")))\n"
+                "                (else (set env (call srv::ok_json \"{\\\"flaky\\\":\\\"recovered\\\"}\")))))\n"
+                "            (elif (call cur::bytes_eq t \"/down\")\n"
+                "              (set down_n (add down_n 1))\n"
+                "              (if (le down_n 2)\n"
+                "                (then (set env (call srv::error_json 503 \"down\")))\n"
+                "                (else (set env (call srv::ok_json \"{\\\"down\\\":\\\"healed\\\"}\"))))))\n"
+                "          (let _w (call xsrv::send_with_middleware cfd cfg h env false))))\n"
+                "      (do (call http::close cfd)))\n"
+                "    (do (call xsrv::close_server lst))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            srv_bin = ws / exe("ext_srv")
+            run_cmd([self.terrane, "build", "plates/ext_srv", "--native", "--no-cache", "-o", str(srv_bin)], cwd=ws)
+
+            # 2. Launch the Terrane server
+            sproc = subprocess.Popen([str(srv_bin)], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert sproc.stdout is not None
+                banner = sproc.stdout.readline()
+                m = re.search(rb"http://127\.0\.0\.1:(\d+)", banner)
+                assert m, f"missing ext_srv port in banner: {banner!r}"
+                base_url = f"http://127.0.0.1:{int(m.group(1))}"
+
+                # 3. Build and run a Terrane ext/http/client + CircuitBreaker driver against ext_srv
+                cli_dir = ws / "plates" / "ext_cli"
+                (cli_dir / ".trn").mkdir(parents=True)
+                (cli_dir / "_plate.trn.v.md").write_text(
+                    "# ext_cli\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (cli_dir / "main.trn.v.md").write_text(
+                    "# ext_cli/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n"
+                    "- `std/http` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc, clock, rng`)\n"
+                    "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
+                    "## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+                (cli_dir / ".trn" / "main.trn").write_text(
+                    "(module ext_cli/main\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use std/time/clock as clk)\n"
+                    "  (use std/http/encoding as enc)\n"
+                    "  (use std/http/server as srv)\n"
+                    "  (use ext/resilience/breaker as br)\n"
+                    "  (use ext/http/client as hc)\n"
+                    "  (fn main (params (ref args bytes)) (eff alloc io clock rng fs http net) (ret i64) (body\n"
+                    f"    (let c0 (call hc::client_new \"{base_url}\"))\n"
+                    "    (let c (call hc::client_with_retry c0 3 15 200 false))\n"
+                    "    ; a) GET /json -> zstd compressed on wire, decoded transparently + security/CORS headers\n"
+                    "    (let r1 (call hc::client_get_json c \"/json\"))\n"
+                    "    (if (or (not (get r1 ok)) (ne (get r1 status) 200)) (then (ret 1)))\n"
+                    "    (if (not (call cur::bytes_eq (call srv::header_value (get r1 headers) \"content-encoding\") \"zstd\")) (then (ret 2)))\n"
+                    "    (if (not (call cur::bytes_eq (call srv::header_value (get r1 headers) \"access-control-allow-origin\") \"https://demo.test\")) (then (ret 3)))\n"
+                    "    (if (not (call cur::bytes_eq (call srv::header_value (get r1 headers) \"x-frame-options\") \"DENY\")) (then (ret 4)))\n"
+                    "    ; b) POST /echo with outbound GZIP request compression\n"
+                    "    (let cg (call hc::client_with_request_compression c enc::ENC_GZIP))\n"
+                    "    (let payload \"{\\\"zipped\\\":\\\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\\"}\")\n"
+                    "    (let r2 (call hc::client_post_json cg \"/echo\" payload))\n"
+                    "    (if (or (not (get r2 ok)) (ne (get r2 status) 200) (not (call cur::bytes_eq (get r2 body) payload))) (then (ret 5)))\n"
+                    "    ; c) Bearer auth: unauthenticated 401 -> authenticated 200\n"
+                    "    (let r3 (call hc::client_get c \"/secret\"))\n"
+                    "    (if (ne (get r3 status) 401) (then (ret 6)))\n"
+                    "    (let ca (call hc::client_with_bearer c \"s3cr3t\"))\n"
+                    "    (let r4 (call hc::client_get_json ca \"/secret\"))\n"
+                    "    (if (or (not (get r4 ok)) (ne (get r4 status) 200)) (then (ret 7)))\n"
+                    "    ; d) CORS preflight OPTIONS\n"
+                    "    (let r5 (call hc::client_send c \"OPTIONS\" \"/secret\" \"\" \"\"))\n"
+                    "    (if (ne (get r5 status) 204) (then (ret 8)))\n"
+                    "    ; e) Retry-After + jitter recovery on /flaky (attempts == 2)\n"
+                    "    (let r6 (call hc::client_get_json c \"/flaky\"))\n"
+                    "    (if (or (not (get r6 ok)) (ne (get r6 status) 200) (ne (get r6 attempts) 2)) (then (ret 9)))\n"
+                    "    ; f) CircuitBreaker: 2 failures trip OPEN -> 3rd fails fast (attempts == 0) -> cooldown -> recovers!\n"
+                    "    (let c1 (call hc::client_with_retry c 1 10 50 false))\n"
+                    "    (let cb (call br::breaker_new 2 100))\n"
+                    "    (let d1 (call hc::client_send_with_breaker c1 cb \"GET\" \"/down\" \"\" \"\"))\n"
+                    "    (if (ne (get d1 status) 503) (then (ret 10)))\n"
+                    "    (let d2 (call hc::client_send_with_breaker c1 cb \"GET\" \"/down\" \"\" \"\"))\n"
+                    "    (if (or (ne (get d2 status) 503) (ne (call br::breaker_state cb) br::STATE_OPEN)) (then (ret 11)))\n"
+                    "    (let d3 (call hc::client_send_with_breaker c1 cb \"GET\" \"/down\" \"\" \"\"))\n"
+                    "    (if (or (get d3 ok) (ne (get d3 attempts) 0)) (then (ret 12)))\n"
+                    "    (do (call clk::sleep_ms 130))\n"
+                    "    (let d4 (call hc::client_send_with_breaker c1 cb \"GET\" \"/down\" \"\" \"\"))\n"
+                    "    (if (or (not (get d4 ok)) (ne (get d4 status) 200) (ne (call br::breaker_state cb) br::STATE_CLOSED)) (then (ret 13)))\n"
+                    "    (do (host io.write_bytes \"EXT_HTTP_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                cli_bin = ws / exe("ext_cli")
+                run_cmd([self.terrane, "build", "plates/ext_cli", "--native", "--no-cache", "-o", str(cli_bin)], cwd=ws)
+                res = run_cmd([str(cli_bin)], cwd=ws)
+                assert res.stdout == b"EXT_HTTP_OK", f"unexpected ext_cli stdout: {res.stdout!r}"
+            finally:
+                sproc.terminate()
+                try:
+                    sproc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    sproc.kill()
+                    sproc.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4554,6 +4728,7 @@ class NativeCliSuite:
             self.test_std_http_encoding_and_optin_brotli,
             self.test_example_weather_dashboard_and_compression,
             self.test_fs_kill_pid_and_terrane_dev_hot_reload,
+            self.test_ext_http_client_server_middleware_and_breaker,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

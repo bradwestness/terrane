@@ -1,0 +1,123 @@
+# ext/http/middleware
+
+Pure-allocation (`Only: alloc`) pluggable HTTP middleware transforms for both servers and clients:
+negotiated `zstd > gzip > deflate` compression, bomb-capped decompression, security headers,
+CORS + preflight, constant-time Bearer token authentication, HTMX detection, `terrane dev`
+live-reload helpers, and access log formatting.
+
+## Constants
+- `MW_NONE = 0`
+- `MW_SECURITY_HEADERS = 1`
+- `MW_COMPRESS_STD = 2`
+- `MW_CORS = 4`
+- `MW_DEFAULT_SERVER = 3`
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
+- `std/http` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 128 KB
+- Memory: <= 2 MB
+- Fuel: <= 2,000,000
+- Overflow: checked
+
+## Behavior
+
+### `server_mw_new(flags: int) -> ServerMiddleware`
+
+Creates a `ServerMiddleware` pipeline enabled for bitmask `flags` (`MW_SECURITY_HEADERS`,
+`MW_COMPRESS_STD`, `MW_CORS`), with default `min_compress_bytes = 256`, `allow_enc_mask = 11`
+(`zstd > gzip > deflate`), and `cors_origin = "*"`.
+
+### `server_mw_with_cors(mw: ServerMiddleware, origin: bytes) -> ServerMiddleware`
+
+Returns a copy of `mw` with `MW_CORS` enabled and `Access-Control-Allow-Origin` set to `origin`.
+
+### `server_mw_with_min_compress(mw: ServerMiddleware, min_bytes: int) -> ServerMiddleware`
+
+Returns a copy of `mw` with the minimum response body size threshold clamped to `[0, 1048576]`.
+
+### `req_is_htmx(headers: bytes) -> bool`
+
+Returns `true` iff normalized request `headers` contain `HX-Request: true`.
+
+| headers | returns |
+| --- | --- |
+| "host: localhost\nhx-request: true\n" | true |
+| "host: localhost\nhx-request: false\n" | false |
+| "host: localhost\n" | false |
+
+### `req_bearer_token(headers: bytes) -> bytes`
+
+Extracts the trimmed token from an `Authorization: Bearer <token>` request header (case-insensitive
+`Bearer ` prefix), or returns empty bytes if absent or not a Bearer scheme.
+
+| headers | returns |
+| --- | --- |
+| "authorization: Bearer sec_123\n" | "sec_123" |
+| "authorization: bearer   tok-abc \n" | "tok-abc" |
+| "authorization: Basic dXNlcjpwYXNz\n" | "" |
+| "host: localhost\n" | "" |
+
+### `check_bearer_auth(headers: bytes, expected_token: bytes) -> bool`
+
+Performs constant-time comparison of the request's Bearer token against `expected_token`, returning
+`false` whenever `expected_token` is empty or does not match byte-for-byte.
+
+| headers | expected_token | returns |
+| --- | --- | --- |
+| "authorization: Bearer s3cr3t\n" | "s3cr3t" | true |
+| "authorization: Bearer wrong\n" | "s3cr3t" | false |
+| "authorization: Bearer \n" | "" | false |
+
+### `cors_preflight_response(mw: ServerMiddleware) -> bytes`
+
+Returns a `204 No Content` CORS preflight response with `Access-Control-Allow-Origin`,
+`Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age`.
+
+- Returns `len(result) >= 8`
+
+### `dev_boot_response(boot_id: bytes) -> bytes`
+
+Returns a `200 OK` `text/plain` response carrying `boot_id` and `Cache-Control: no-store` for
+`terrane dev` browser live-reload polling.
+
+- Returns `len(result) >= 32`
+
+### `dev_reload_script() -> bytes`
+
+Returns the compact inline JavaScript live-reload snippet polling `/__dev/boot` every 500 ms.
+
+### `compress_http_body(raw: bytes, enc_code: int) -> bytes`
+
+Compresses `raw` using `ENC_ZSTD` (`4`), `ENC_GZIP` (`2`), or `ENC_DEFLATE` (`1`, RFC 1950 zlib),
+returning empty bytes if encoding is unsupported or compression does not reduce size.
+
+### `decompress_http_body(raw: bytes, content_encoding: bytes, max_bytes: int, max_ratio: int) -> DecodedBody`
+
+Parses `content_encoding` and transparently decodes `identity`, `gzip`, `deflate` (RFC 1950 zlib
+with raw RFC 1951 fallback), or `zstd` under a Z3-proved `std/http/encoding::compute_bomb_limit`
+ceiling.
+
+### `apply_server_middleware(mw: ServerMiddleware, req_headers: bytes, resp_env: bytes) -> bytes`
+
+Applies all enabled transforms in `mw` to response envelope `resp_env`: negotiated response
+compression (`with_body` + `Content-Encoding` + `Vary: Accept-Encoding`, preserving all existing
+custom headers), standard security headers, and CORS headers.
+
+- Returns `len(result) >= 8`
+
+### `format_access_log(method: bytes, target: bytes, status: int, duration_ms: int) -> bytes`
+
+Formats a concise access log line `"<METHOD> <target> <status> <duration_ms>ms"`.
+
+| method | target | status | duration_ms | returns |
+| --- | --- | --- | --- | --- |
+| "GET" | "/health" | 200 | 3 | "GET /health 200 3ms" |
+| "POST" | "/api/items" | 201 | 14 | "POST /api/items 201 14ms" |
