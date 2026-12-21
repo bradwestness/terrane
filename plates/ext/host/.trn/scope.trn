@@ -1,0 +1,253 @@
+; Singleton HostRuntime and per-request RequestScope container.
+(module ext/host/scope
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use std/http/server as hs)
+  (use std/http/serve as srv)
+  (use ext/http/middleware as mw)
+  (use ext/config/secret as sec)
+  (use ext/otel/span as ospan)
+  (use ext/otel/metrics as omet)
+  (use ext/otel/export as oexp)
+  (use ext/otel/http as ohttp)
+  (use ext/log/record as lrec)
+  (use ext/log/logger as llog)
+  (use ext/host/lifecycle as life)
+
+  (struct HostRuntime
+    (field state life::HostState)
+    (field log llog::Logger)
+    (field mw mw::ServerMiddleware)
+    (field otlp oexp::OtlpConfig)
+    (field spans ospan::SpanBatch)
+    (field req_counter omet::AtomicCounter)
+    (field dur_hist omet::AtomicHist)
+    (field sig_fd i64)
+    (field req_seq i64))
+
+  (struct RequestScope
+    (field req_id bytes)
+    (field method bytes)
+    (field path bytes)
+    (field req_headers bytes)
+    (field start_ns i64)
+    (field deadline_ns i64)
+    (field principal bytes)
+    (field authenticated bool)
+    (field admitted bool)
+    (field span ospan::Span)
+    (field logs lrec::LogBuf)
+    (field extra_timing bytes))
+
+  (fn host_runtime_new
+    (params (ref service_name bytes) (val drain_timeout_ms i64) (ref middleware mw::ServerMiddleware))
+    (eff alloc async io net)
+    (ret HostRuntime)
+    (body
+      (let st (call life::host_state_new service_name drain_timeout_ms))
+      (let lg (call llog::logger_from_env service_name service_name))
+      (let oc (call oexp::config_from_env service_name))
+      (let sp (call ospan::span_batch_new service_name 256))
+      (let rc (call omet::counter_new "http_requests_total" "Total HTTP requests handled"))
+      (let dh (call omet::hist_default_ms "http_request_duration_ms" "HTTP request latency in ms"))
+      (let sfd (call srv::signal_fd))
+      (ret (new HostRuntime st lg middleware oc sp rc dh sfd 0))))
+
+  (fn host_runtime_with_logger
+    (params (mut rt HostRuntime) (ref log llog::Logger))
+    (eff)
+    (ret unit)
+    (body (set_field rt log log)))
+
+  (fn host_check_signal
+    (params (mut rt HostRuntime))
+    (eff alloc clock io net)
+    (ret bool)
+    (body
+      (let sfd (get rt sig_fd))
+      (if (lt sfd 0) (then (ret false)))
+      (let pfd (alloc 1))
+      (store pfd 0 (call srv::pack_poll_fd sfd 1))
+      (let r (call srv::poll_fds pfd 1 0))
+      (if (le r 0) (then (ret false)))
+      (let rev (call srv::poll_entry_revents (load pfd 0)))
+      (if (eq (band rev 1) 0) (then (ret false)))
+      (let st (get rt state))
+      (if (call life::host_begin_stop st (call clk::now_ms))
+        (then
+          (let lg (get rt log))
+          (do (call llog::logger_info lg "shutdown signal received; draining in-flight requests"))))
+      (ret true)))
+
+  (fn host_shutdown_flush
+    (params (mut rt HostRuntime))
+    (eff alloc clock rng fs http io net)
+    (ret bool)
+    (body
+      (let st (get rt state))
+      (if (eq (get st phase) life::PHASE_STARTED)
+        (then (do (call life::host_begin_stop st (call clk::now_ms)))))
+      (let lg (get rt log))
+      (let ok_l (call llog::logger_flush_otlp lg))
+      (let oc (get rt otlp))
+      (let sbatch (get rt spans))
+      (let ok_t (call oexp::export_traces_http oc sbatch))
+      (let sfd (get rt sig_fd))
+      (if (ge sfd 0)
+        (then
+          (do (call srv::close sfd))
+          (set_field rt sig_fd -1)))
+      (do (call life::host_mark_stopped st))
+      (ret (and ok_l ok_t))))
+
+  (fn host_metrics_response
+    (params (ref rt HostRuntime))
+    (eff alloc async)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 512))
+      (let rc (get rt req_counter))
+      (let dh (get rt dur_hist))
+      (do (call omet::prom_push_counter b rc))
+      (if (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+               (eq (len (get dh bounds)) 10) (eq (len (get dh buckets)) 11))
+        (then (do (call omet::prom_push_hist b dh))))
+      (if (and (ge (get b count) 0) (le (get b count) (len (get b data))))
+        (then (ret (call ohttp::prometheus_metrics_response (call sb::str_buf_finish b)))))
+      (ret (call ohttp::prometheus_metrics_response ""))))
+
+  (fn scope_begin
+    (params (mut rt HostRuntime) (ref method bytes) (ref path bytes) (ref req_headers bytes) (val timeout_ms i64))
+    (eff alloc clock rng)
+    (ret RequestScope)
+    (body
+      (let seq0 (get rt req_seq))
+      (let_mut seq 1)
+      (if (and (ge seq0 0) (lt seq0 1000000000000)) (then (set seq (add seq0 1))))
+      (set_field rt req_seq seq)
+      (let id_b (call sb::str_buf_new 24))
+      (do (call sb::str_buf_push_bytes id_b "req-"))
+      (do (call sb::str_buf_push_i64 id_b seq))
+      (let req_id (call sb::str_buf_finish id_b))
+      (let admitted (call life::host_enter_request (get rt state)))
+      (let start_ns (call clk::now_ns))
+      (let tms (select (lt timeout_ms 0) 0 (select (gt timeout_ms 3600000) 3600000 timeout_ms)))
+      (let_mut deadline_ns 0)
+      (if (and (gt tms 0) (ge start_ns 0) (le start_ns 9000000000000000000))
+        (then (set deadline_ns (add start_ns (mul tms 1000000)))))
+      (let sp (call ohttp::begin_http_request req_headers method path))
+      (do (call ospan::span_attr_str sp "http.request.id" req_id))
+      (ret (new RequestScope
+        req_id method path req_headers start_ns deadline_ns
+        "" false admitted sp (call lrec::log_buf_new) ""))))
+
+  (fn scope_authenticate_bearer
+    (params (mut sc RequestScope) (ref expected sec::Secret) (ref principal_name bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call sec::secret_check_bearer (get sc req_headers) expected)) (then (ret false)))
+      (set_field sc authenticated true)
+      (set_field sc principal principal_name)
+      (do (call ospan::span_attr_str (get sc span) "enduser.id" principal_name))
+      (ret true)))
+
+  (fn scope_log_debug
+    (params (mut sc RequestScope) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call lrec::log_buf_debug (get sc logs) target msg))))
+
+  (fn scope_log_info
+    (params (mut sc RequestScope) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call lrec::log_buf_info (get sc logs) target msg))))
+
+  (fn scope_log_warn
+    (params (mut sc RequestScope) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call lrec::log_buf_warn (get sc logs) target msg))))
+
+  (fn scope_log_error
+    (params (mut sc RequestScope) (ref target bytes) (ref msg bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call lrec::log_buf_error (get sc logs) target msg))))
+
+  (fn scope_add_timing
+    (params (mut sc RequestScope) (ref timing bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (eq (len timing) 0) (then (ret unit)))
+      (let cur (get sc extra_timing))
+      (if (eq (len cur) 0)
+        (then (set_field sc extra_timing timing) (ret unit)))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b cur))
+      (do (call sb::str_buf_push_bytes b ", "))
+      (do (call sb::str_buf_push_bytes b timing))
+      (set_field sc extra_timing (call sb::str_buf_finish b))))
+
+  (fn scope_is_timed_out
+    (params (ref sc RequestScope))
+    (eff clock)
+    (ret bool)
+    (body
+      (let dl (get sc deadline_ns))
+      (if (le dl 0) (then (ret false)))
+      (ret (ge (call clk::now_ns) dl))))
+
+  (fn scope_end
+    (params (mut rt HostRuntime) (mut sc RequestScope) (ref resp_env bytes))
+    (eff alloc async clock io)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let mw_cfg (get rt mw))
+      (let r_hdrs (get sc req_headers))
+      (let req_id (get sc req_id))
+      (let with_mw (call mw::apply_server_middleware mw_cfg r_hdrs resp_env))
+      (let with_id (call hs::with_header with_mw "X-Request-Id" req_id))
+      (let sp (get sc span))
+      (let sbatch (get rt spans))
+      (let rc (get rt req_counter))
+      (let dh (get rt dur_hist))
+      (let extra_t (get sc extra_timing))
+      (let_mut final_resp with_id)
+      (if (and (eq (len (get dh bounds)) 10) (eq (len (get dh buckets)) 11))
+        (then (set final_resp (call ohttp::finish_http_response sp with_id sbatch rc dh extra_t))))
+      (let lg (get rt log))
+      (let tctx (get sp ctx))
+      (let lbuf (get sc logs))
+      (do (call llog::logger_flush_buf lg lbuf tctx req_id))
+      (let status (call hs::response_status final_resp))
+      (let now_ns (call clk::now_ns))
+      (let s_ns (get sc start_ns))
+      (let_mut dur_ms 0)
+      (if (and (ge now_ns 0) (ge s_ns 0) (ge now_ns s_ns))
+        (then (set dur_ms (div (sub now_ns s_ns) 1000000))))
+      (let flds (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes flds "{\"method\":"))
+      (do (call sb::str_buf_push_json_str flds (get sc method)))
+      (do (call sb::str_buf_push_bytes flds ",\"path\":"))
+      (do (call sb::str_buf_push_json_str flds (get sc path)))
+      (do (call sb::str_buf_push_bytes flds ",\"status\":"))
+      (do (call sb::str_buf_push_i64 flds status))
+      (do (call sb::str_buf_push_bytes flds ",\"dur_ms\":"))
+      (do (call sb::str_buf_push_i64 flds dur_ms))
+      (if (get sc authenticated)
+        (then
+          (do (call sb::str_buf_push_bytes flds ",\"principal\":"))
+          (do (call sb::str_buf_push_json_str flds (get sc principal)))))
+      (do (call sb::str_buf_push_u8 flds 125))
+      (let lvl (select (ge status 500) lrec::LVL_ERROR
+                 (select (ge status 400) lrec::LVL_WARN lrec::LVL_INFO)))
+      (do (call llog::logger_emit lg lvl "http" "request completed" (call sb::str_buf_finish flds) tctx (get sc req_id)))
+      (if (get sc admitted) (then (do (call life::host_leave_request (get rt state)))))
+      (if (lt (len final_resp) 8) (then (ret (call hs::error_json 500 "invalid response"))))
+      (ret final_resp)))
+)

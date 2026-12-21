@@ -1,0 +1,33 @@
+; Native unit tests for ext/log/record.
+(module ext/log/tests/log_suite
+  (use std/text/str as ts)
+  (use ext/otel/context as octx)
+  (use ext/log/record as rec)
+
+  (fn test_log_formatting_and_buf
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tc (call octx::parse_traceparent "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"))
+      (let j (call rec::format_log_json_line 123456 rec::LVL_INFO "orders" "created" "{\"id\":7}" tc "req-42"))
+      (if (not (call ts::contains j "\"level\":\"INFO\"")) (then (ret false)))
+      (if (not (call ts::contains j "\"target\":\"orders\"")) (then (ret false)))
+      (if (not (call ts::contains j "\"req_id\":\"req-42\"")) (then (ret false)))
+      (if (not (call ts::contains j "\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\"")) (then (ret false)))
+      (if (not (call ts::contains j "\"fields\":{\"id\":7}")) (then (ret false)))
+      (let p_plain (call rec::format_log_pretty_line 123456 rec::LVL_WARN "auth" "bad token" "" tc "req-42" false))
+      (if (not (call ts::contains p_plain "[WARN] auth: bad token")) (then (ret false)))
+      (if (not (call ts::contains p_plain "trace=4bf92f35")) (then (ret false)))
+      (let p_color (call rec::format_log_pretty_line 123456 rec::LVL_ERROR "db" "timeout" "" tc "" true))
+      (if (not (call ts::contains p_color "\x1b[31mERROR\x1b[0m")) (then (ret false)))
+      (let b (call rec::log_buf_new))
+      (do (call rec::log_buf_debug b "dom" "d1"))
+      (do (call rec::log_buf_info b "dom" "i1"))
+      (do (call rec::log_buf_warn b "dom" "w1"))
+      (do (call rec::log_buf_error b "dom" "e1"))
+      (if (ne (call rec::log_buf_count b) 4) (then (ret false)))
+      (do (call rec::log_buf_clear b))
+      (if (ne (call rec::log_buf_count b) 0) (then (ret false)))
+      (ret true)))
+)

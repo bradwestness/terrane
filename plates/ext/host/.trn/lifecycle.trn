@@ -1,0 +1,190 @@
+; Z3-verified monotonic application lifecycle state machine and health/readiness probes.
+(module ext/host/lifecycle
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as hs)
+
+  (const PHASE_INIT i64 0)
+  (const PHASE_STARTING i64 1)
+  (const PHASE_STARTED i64 2)
+  (const PHASE_STOPPING i64 3)
+  (const PHASE_STOPPED i64 4)
+
+  (struct HostState
+    (field phase i64)
+    (field service_name bytes)
+    (field drain_timeout_ms i64)
+    (field stop_started_ms i64)
+    (field in_flight i64)
+    (field total_requests i64)
+    (field started_services i64)
+    (field failed bool))
+
+  (fn host_state_new
+    (params (ref service_name bytes) (val drain_timeout_ms i64))
+    (eff alloc)
+    (ret HostState)
+    (body
+      (let dt (select (lt drain_timeout_ms 0) 0
+                (select (gt drain_timeout_ms 600000) 600000 drain_timeout_ms)))
+      (ret (new HostState PHASE_INIT service_name dt 0 0 0 0 false))))
+
+  (fn host_phase_name
+    (params (val phase i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq phase PHASE_INIT) (then (ret "init")))
+      (if (eq phase PHASE_STARTING) (then (ret "starting")))
+      (if (eq phase PHASE_STARTED) (then (ret "started")))
+      (if (eq phase PHASE_STOPPING) (then (ret "stopping")))
+      (ret "stopped")))
+
+  (fn host_begin_start
+    (params (mut h HostState))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (ne (get h phase) PHASE_INIT) (get h failed)) (then (ret false)))
+      (set_field h phase PHASE_STARTING)
+      (ret true)))
+
+  (fn host_service_started
+    (params (mut h HostState))
+    (eff)
+    (ret unit)
+    (body
+      (let n (get h started_services))
+      (if (and (eq (get h phase) PHASE_STARTING) (ge n 0) (lt n 1000000))
+        (then (set_field h started_services (add n 1))))))
+
+  (fn host_mark_started
+    (params (mut h HostState))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (ne (get h phase) PHASE_STARTING) (get h failed)) (then (ret false)))
+      (set_field h phase PHASE_STARTED)
+      (ret true)))
+
+  (fn host_mark_failed
+    (params (mut h HostState))
+    (eff)
+    (ret unit)
+    (body (set_field h failed true)))
+
+  (fn host_begin_stop
+    (params (mut h HostState) (val now_ms i64))
+    (eff)
+    (ret bool)
+    (body
+      (let p (get h phase))
+      (if (and (ne p PHASE_STARTING) (ne p PHASE_STARTED)) (then (ret false)))
+      (set_field h phase PHASE_STOPPING)
+      (set_field h stop_started_ms (select (ge now_ms 0) now_ms 0))
+      (ret true)))
+
+  (fn host_service_stopped
+    (params (mut h HostState))
+    (eff)
+    (ret unit)
+    (body
+      (let n (get h started_services))
+      (if (and (eq (get h phase) PHASE_STOPPING) (gt n 0))
+        (then (set_field h started_services (sub n 1))))))
+
+  (fn host_mark_stopped
+    (params (mut h HostState))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (get h phase) PHASE_STOPPING) (then (ret false)))
+      (set_field h phase PHASE_STOPPED)
+      (ret true)))
+
+  (fn host_is_live
+    (params (ref h HostState))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get h phase) PHASE_STOPPED) (not (get h failed))))))
+
+  (fn host_is_ready
+    (params (ref h HostState))
+    (eff)
+    (ret bool)
+    (body (ret (and (eq (get h phase) PHASE_STARTED) (not (get h failed))))))
+
+  (fn host_should_accept
+    (params (ref h HostState))
+    (eff)
+    (ret bool)
+    (body (ret (call host_is_ready h))))
+
+  (fn host_enter_request
+    (params (mut h HostState))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call host_should_accept h)) (then (ret false)))
+      (let inf (get h in_flight))
+      (let tot (get h total_requests))
+      (if (and (ge inf 0) (lt inf 1000000000)) (then (set_field h in_flight (add inf 1))))
+      (if (and (ge tot 0) (lt tot 1000000000000)) (then (set_field h total_requests (add tot 1))))
+      (ret true)))
+
+  (fn host_leave_request
+    (params (mut h HostState))
+    (eff)
+    (ret unit)
+    (body
+      (let inf (get h in_flight))
+      (if (gt inf 0) (then (set_field h in_flight (sub inf 1))))))
+
+  (fn host_drain_done
+    (params (ref h HostState) (val now_ms i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (get h phase) PHASE_STOPPING) (then (ret false)))
+      (if (le (get h in_flight) 0) (then (ret true)))
+      (let start (get h stop_started_ms))
+      (let dt (get h drain_timeout_ms))
+      (if (and (ge now_ms 0) (ge start 0) (ge now_ms start))
+        (then (ret (ge (sub now_ms start) dt))))
+      (ret false)))
+
+  (fn healthz_response
+    (params (ref h HostState))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let live (call host_is_live h))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "{\"status\":\""))
+      (do (call sb::str_buf_push_bytes b (select live "ok" "unhealthy")))
+      (do (call sb::str_buf_push_bytes b "\",\"service\":"))
+      (do (call sb::str_buf_push_json_str b (get h service_name)))
+      (do (call sb::str_buf_push_bytes b ",\"phase\":\""))
+      (do (call sb::str_buf_push_bytes b (call host_phase_name (get h phase))))
+      (do (call sb::str_buf_push_bytes b "\"}"))
+      (ret (call hs::json_response (select live 200 503) (call sb::str_buf_finish b)))))
+
+  (fn readyz_response
+    (params (ref h HostState))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let ready (call host_is_ready h))
+      (let b (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes b "{\"status\":\""))
+      (do (call sb::str_buf_push_bytes b (select ready "ready" "not_ready")))
+      (do (call sb::str_buf_push_bytes b "\",\"service\":"))
+      (do (call sb::str_buf_push_json_str b (get h service_name)))
+      (do (call sb::str_buf_push_bytes b ",\"phase\":\""))
+      (do (call sb::str_buf_push_bytes b (call host_phase_name (get h phase))))
+      (do (call sb::str_buf_push_bytes b "\",\"in_flight\":"))
+      (do (call sb::str_buf_push_i64 b (select (ge (get h in_flight) 0) (get h in_flight) 0)))
+      (do (call sb::str_buf_push_u8 b 125))
+      (ret (call hs::json_response (select ready 200 503) (call sb::str_buf_finish b)))))
+)

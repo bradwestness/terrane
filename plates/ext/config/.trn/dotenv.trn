@@ -1,0 +1,236 @@
+; Zero-dependency .env parser backed by StrMapI64.
+(module ext/config/dotenv
+  (use std/core/parse as pr)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/str_map as sm)
+
+  (const MAX_ENV_ENTRIES i64 1024)
+  (const MAX_ENV_SRC i64 524288)
+
+  (struct EnvMap
+    (field count i64)
+    (field cap i64)
+    (field index sm::StrMapI64)
+    (field vals sb::StrBuf)
+    (field v_offs buf)
+    (field v_lens buf))
+
+  (fn env_map_new
+    (params)
+    (eff alloc)
+    (ret EnvMap)
+    (body
+      (let cap 64)
+      (ret (new EnvMap 0 cap (call sm::str_map_new 64) (call sb::str_buf_new 256) (alloc cap) (alloc cap)))))
+
+  (fn env_map_put
+    (params (mut m EnvMap) (ref key bytes) (ref val_b bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let idx_map (get m index))
+      (let mc (get idx_map cap))
+      (if (or (le mc 0) (lt (len (get idx_map offs)) mc) (lt (len (get idx_map lens)) mc)
+              (lt (len (get idx_map hashes)) mc) (lt (len (get idx_map vals)) mc)
+              (lt (len (get idx_map states)) mc) (lt (get idx_map arena_len) 0)
+              (gt (get idx_map arena_len) (len (get idx_map arena))))
+        (then (ret false)))
+      (let vbuf (get m vals))
+      (if (or (lt (get vbuf count) 0) (gt (get vbuf count) (len (get vbuf data)))) (then (ret false)))
+      (let vo (get vbuf count))
+      (do (call sb::str_buf_push_bytes vbuf val_b))
+      (let vl (len val_b))
+      (let existing (call sm::str_map_get_or idx_map key -1))
+      (if (and (ge existing 0) (lt existing (get m count)))
+        (then
+          (let voffs (get m v_offs))
+          (let vlens (get m v_lens))
+          (if (and (lt existing (len voffs)) (lt existing (len vlens)))
+            (then (store voffs existing vo) (store vlens existing vl)))
+          (ret true)))
+      (let cnt (get m count))
+      (let cap (get m cap))
+      (if (or (lt cnt 0) (le cap 0) (ge cnt MAX_ENV_ENTRIES)) (then (ret false)))
+      (if (ge cnt cap)
+        (then
+          (if (or (ge cap MAX_ENV_ENTRIES) (gt cnt MAX_ENV_ENTRIES)) (then (ret false)))
+          (let nc0 (mul cap 2))
+          (let ncap (select (gt nc0 MAX_ENV_ENTRIES) MAX_ENV_ENTRIES nc0))
+          (if (lt ncap cnt) (then (ret false)))
+          (let nvo (alloc ncap))
+          (let nvl (alloc ncap))
+          (let ovo (get m v_offs))
+          (let ovl (get m v_lens))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+            (if (and (lt i (len ovo)) (lt i (len ovl)))
+              (then (store nvo i (load ovo i)) (store nvl i (load ovl i))))
+            (set i (add i 1)))
+          (set_field m cap ncap)
+          (set_field m v_offs nvo)
+          (set_field m v_lens nvl)))
+      (let voffs (get m v_offs))
+      (let vlens (get m v_lens))
+      (if (and (lt cnt (len voffs)) (lt cnt (len vlens)))
+        (then
+          (store voffs cnt vo)
+          (store vlens cnt vl)
+          (set_field m count (add cnt 1))
+          (do (call sm::str_map_insert idx_map key cnt))
+          (ret true)))
+      (ret false)))
+
+  (fn skip_ws_line
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (and (ge result pos) (le result end)))
+    (ret i64)
+    (body
+      (let_mut p pos)
+      (while (inv (and (ge p pos) (le p end))) (decreases (sub end p)) (lt p end)
+        (let b (load_u8 src p))
+        (if (or (eq b 32) (eq b 9) (eq b 13))
+          (then (set p (add p 1)))
+          (else (break))))
+      (ret p)))
+
+  (fn parse_env_value
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff alloc)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ret bytes)
+    (body
+      (let p0 (call skip_ws_line src pos end))
+      (if (ge p0 end) (then (ret "")))
+      (let q (load_u8 src p0))
+      (if (or (eq q 34) (eq q 39))
+        (then
+          (let out (call sb::str_buf_new 32))
+          (let_mut p (add p0 1))
+          (while (inv (and (ge p (add p0 1)) (le p end) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub end p)) (lt p end)
+            (let b (load_u8 src p))
+            (if (eq b q) (then (break)))
+            (if (and (eq q 34) (eq b 92) (lt (add p 1) end))
+              (then
+                (set p (add p 1))
+                (let e (load_u8 src p))
+                (let ch (select (eq e 110) 10 (select (eq e 114) 13 (select (eq e 116) 9 e))))
+                (do (call sb::str_buf_push_u8 out ch))
+                (set p (add p 1)))
+              (else
+                (do (call sb::str_buf_push_u8 out b))
+                (set p (add p 1)))))
+          (ret (call sb::str_buf_finish out))))
+      ; Unquoted: stop at inline ' #' or '\t#' or end of line, then trim trailing space
+      (let_mut stop end)
+      (let_mut i p0)
+      (while (inv (and (ge i p0) (le i end) (ge stop p0) (le stop end))) (decreases (sub end i)) (lt i end)
+        (if (and (eq (load_u8 src i) 35) (gt i p0)
+                 (or (eq (load_u8 src (sub i 1)) 32) (eq (load_u8 src (sub i 1)) 9)))
+          (then (set stop i) (break)))
+        (set i (add i 1)))
+      (while (inv (and (ge stop p0) (le stop end))) (decreases (sub stop p0)) (gt stop p0)
+        (let b (load_u8 src (sub stop 1)))
+        (if (or (eq b 32) (eq b 9) (eq b 13))
+          (then (set stop (sub stop 1)))
+          (else (break))))
+      (ret (subslice_bytes src p0 (sub stop p0)))))
+
+  (fn dotenv_parse
+    (params (ref src bytes))
+    (eff alloc)
+    (ret EnvMap)
+    (body
+      (let m (call env_map_new))
+      (let n (len src))
+      (if (gt n MAX_ENV_SRC) (then (ret m)))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let le (call pr::line_end src p))
+        (let p0 (call skip_ws_line src p le))
+        (if (and (lt p0 le) (ne (load_u8 src p0) 35))
+          (then
+            (let_mut ks p0)
+            (if (and (le (add ks 7) le) (call pr::starts_with_at src ks "export "))
+              (then (set ks (call skip_ws_line src (add ks 7) le))))
+            ; Find '='
+            (let_mut eqp -1)
+            (let_mut scan ks)
+            (while (inv (and (ge scan ks) (le scan le))) (decreases (sub le scan)) (lt scan le)
+              (if (eq (load_u8 src scan) 61) (then (set eqp scan) (break)))
+              (set scan (add scan 1)))
+            (if (and (gt eqp ks) (lt eqp le))
+              (then
+                (let_mut ke eqp)
+                (while (inv (and (ge ke ks) (le ke eqp))) (decreases (sub ke ks)) (gt ke ks)
+                  (let b (load_u8 src (sub ke 1)))
+                  (if (or (eq b 32) (eq b 9))
+                    (then (set ke (sub ke 1)))
+                    (else (break))))
+                (if (gt ke ks)
+                  (then
+                    (let key (subslice_bytes src ks (sub ke ks)))
+                    (let val_b (call parse_env_value src (add eqp 1) le))
+                    (do (call env_map_put m key val_b))))))))
+        (set p (select (lt le n) (add le 1) n)))
+      (ret m)))
+
+  (fn dotenv_lookup_idx
+    (params (ref m EnvMap) (ref key bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let idx_map (get m index))
+      (let mc (get idx_map cap))
+      (if (or (le mc 0) (lt (len (get idx_map offs)) mc) (lt (len (get idx_map lens)) mc)
+              (lt (len (get idx_map hashes)) mc) (lt (len (get idx_map vals)) mc)
+              (lt (len (get idx_map states)) mc) (lt (get idx_map arena_len) 0)
+              (gt (get idx_map arena_len) (len (get idx_map arena))))
+        (then (ret -1)))
+      (let idx (call sm::str_map_get_or idx_map key -1))
+      (if (and (ge idx 0) (lt idx (get m count))) (then (ret idx)))
+      (ret -1)))
+
+  (fn dotenv_has
+    (params (ref m EnvMap) (ref key bytes))
+    (eff)
+    (ret bool)
+    (body (ret (ge (call dotenv_lookup_idx m key) 0))))
+
+  (fn dotenv_get
+    (params (ref m EnvMap) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let idx (call dotenv_lookup_idx m key))
+      (let vbuf (get m vals))
+      (if (or (lt (get vbuf count) 0) (gt (get vbuf count) (len (get vbuf data)))) (then (ret fallback)))
+      (let voffs (get m v_offs))
+      (let vlens (get m v_lens))
+      (if (and (ge idx 0) (lt idx (len voffs)) (lt idx (len vlens)))
+        (then
+          (let off (load voffs idx))
+          (let ln (load vlens idx))
+          (let vb (call sb::str_buf_as_bytes vbuf))
+          (if (and (ge off 0) (le off (len vb)) (ge ln 0) (le ln (sub (len vb) off)))
+            (then (ret (subslice_bytes vb off ln))))))
+      (ret fallback)))
+
+  (fn dotenv_count
+    (params (ref m EnvMap))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let c (get m count))
+      (ret (select (ge c 0) c 0))))
+
+  (fn dotenv_probe
+    (params (ref src bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let m (call dotenv_parse src))
+      (ret (call dotenv_get m key "<missing>"))))
+)

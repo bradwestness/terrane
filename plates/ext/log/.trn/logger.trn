@@ -1,0 +1,256 @@
+; Level-filtered structured Logger with pluggable sinks and pure-alloc LogBuf flushing.
+(module ext/log/logger
+  (use std/core/slice as sl)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as ts)
+  (use std/time/clock as clk)
+  (use std/io/console as con)
+  (use std/io/term as term)
+  (use ext/otel/context as octx)
+  (use ext/otel/log as olog)
+  (use ext/otel/otlp as otlp)
+  (use ext/otel/export as oexp)
+  (use ext/log/record as rec)
+
+  (const SINK_NONE i64 0)
+  (const SINK_PRETTY_STDOUT i64 1)
+  (const SINK_JSON_STDOUT i64 2)
+  (const SINK_JSON_STDERR i64 4)
+  (const SINK_MEMORY i64 8)
+  (const SINK_OTLP i64 16)
+  (const SINK_AUTO i64 32)
+  (const MAX_OTLP_BATCH i64 256)
+
+  (struct Logger
+    (field min_level i64)
+    (field sink_mask i64)
+    (field service_name bytes)
+    (field target bytes)
+    (field use_color bool)
+    (field mem_buf sb::StrBuf)
+    (field otlp_cfg oexp::OtlpConfig)
+    (field otlp_csv sb::StrBuf)
+    (field otlp_count i64)
+    (field emitted_count i64)
+    (field dropped_count i64))
+
+  (fn logger_new
+    (params (val min_level i64) (val sink_mask i64) (ref service_name bytes) (ref target bytes))
+    (eff alloc io)
+    (ret Logger)
+    (body
+      (let color (call term::use_color 1))
+      (let_mut eff_mask sink_mask)
+      (if (ne (band eff_mask SINK_AUTO) 0)
+        (then
+          (set eff_mask (band eff_mask 31))
+          (set eff_mask (bor eff_mask (select color SINK_PRETTY_STDOUT SINK_JSON_STDOUT)))))
+      (let ocfg (call oexp::config_new service_name "" "" false))
+      (ret (new Logger
+        min_level eff_mask service_name target color
+        (call sb::str_buf_new 256) ocfg (call sb::str_buf_new 256) 0 0 0))))
+
+  (fn logger_from_env
+    (params (ref service_name bytes) (ref target bytes))
+    (eff alloc io)
+    (ret Logger)
+    (body
+      (let lvl_raw (call con::env_get "LOG_LEVEL"))
+      (let min_lvl (select (gt (len lvl_raw) 0) (call rec::parse_log_level lvl_raw) rec::LVL_INFO))
+      (let fmt_raw (call ts::to_lower (call ts::trim (call con::env_get "LOG_FORMAT"))))
+      (let_mut mask SINK_AUTO)
+      (if (call sl::bytes_eq fmt_raw "json") (then (set mask SINK_JSON_STDOUT)))
+      (if (call sl::bytes_eq fmt_raw "pretty") (then (set mask SINK_PRETTY_STDOUT)))
+      (if (call sl::bytes_eq fmt_raw "stderr") (then (set mask SINK_JSON_STDERR)))
+      (let l (call logger_new min_lvl mask service_name target))
+      (let ocfg (call oexp::config_from_env service_name))
+      (if (gt (len (get ocfg endpoint)) 0)
+        (then (do (call logger_with_otlp l ocfg))))
+      (ret l)))
+
+  (fn logger_set_level
+    (params (mut l Logger) (val min_level i64))
+    (eff)
+    (ret unit)
+    (body (set_field l min_level min_level)))
+
+  (fn logger_with_otlp
+    (params (mut l Logger) (ref cfg oexp::OtlpConfig))
+    (eff)
+    (ret unit)
+    (body
+      (set_field l otlp_cfg cfg)
+      (if (gt (len (get cfg endpoint)) 0)
+        (then (set_field l sink_mask (bor (get l sink_mask) SINK_OTLP))))))
+
+  (fn logger_emit_at
+    (params (mut l Logger) (val ts_ns i64) (val level i64) (ref target_override bytes) (ref msg bytes) (ref fields_json bytes) (ref trace octx::TraceCtx) (ref req_id bytes))
+    (eff alloc io)
+    (ret bool)
+    (body
+      (if (lt level (get l min_level))
+        (then
+          (let dc (get l dropped_count))
+          (if (and (ge dc 0) (lt dc 1000000000)) (then (set_field l dropped_count (add dc 1))))
+          (ret false)))
+      (let tgt (select (gt (len target_override) 0) target_override (get l target)))
+      (let mask (get l sink_mask))
+      (if (ne (band mask SINK_PRETTY_STDOUT) 0)
+        (then
+          (let line (call rec::format_log_pretty_line ts_ns level tgt msg fields_json trace req_id (get l use_color)))
+          (do (call con::print line))))
+      (let need_json (or (ne (band mask SINK_JSON_STDOUT) 0)
+                         (ne (band mask SINK_JSON_STDERR) 0)
+                         (ne (band mask SINK_MEMORY) 0)))
+      (if need_json
+        (then
+          (let jline (call rec::format_log_json_line ts_ns level tgt msg fields_json trace req_id))
+          (if (ne (band mask SINK_JSON_STDOUT) 0) (then (do (call con::print jline))))
+          (if (ne (band mask SINK_JSON_STDERR) 0) (then (do (call con::eprint jline))))
+          (if (ne (band mask SINK_MEMORY) 0)
+            (then
+              (let mb (get l mem_buf))
+              (if (and (ge (get mb count) 0) (le (get mb count) (len (get mb data))))
+                (then (do (call sb::str_buf_push_bytes mb jline))))))))
+      (if (and (ne (band mask SINK_OTLP) 0) (lt (get l otlp_count) MAX_OTLP_BATCH))
+        (then
+          (let oc (get l otlp_csv))
+          (if (and (ge (get oc count) 0) (le (get oc count) (len (get oc data))))
+            (then
+              (if (gt (get l otlp_count) 0) (then (do (call sb::str_buf_push_u8 oc 44))))
+              (let rec_j (call olog::format_otlp_log_record ts_ns level trace msg))
+              (do (call sb::str_buf_push_bytes oc rec_j))
+              (let cnt (get l otlp_count))
+              (if (and (ge cnt 0) (lt cnt MAX_OTLP_BATCH)) (then (set_field l otlp_count (add cnt 1))))))))
+      (let ec (get l emitted_count))
+      (if (and (ge ec 0) (lt ec 1000000000)) (then (set_field l emitted_count (add ec 1))))
+      (ret true)))
+
+  (fn logger_emit
+    (params (mut l Logger) (val level i64) (ref target_override bytes) (ref msg bytes) (ref fields_json bytes) (ref trace octx::TraceCtx) (ref req_id bytes))
+    (eff alloc clock io)
+    (ret bool)
+    (body
+      (let ts_ns (call clk::now_ns))
+      (ret (call logger_emit_at l ts_ns level target_override msg fields_json trace req_id))))
+
+  (fn logger_debug
+    (params (mut l Logger) (ref msg bytes))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit l rec::LVL_DEBUG "" msg "" (call octx::trace_ctx_empty) ""))))
+
+  (fn logger_info
+    (params (mut l Logger) (ref msg bytes))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit l rec::LVL_INFO "" msg "" (call octx::trace_ctx_empty) ""))))
+
+  (fn logger_warn
+    (params (mut l Logger) (ref msg bytes))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit l rec::LVL_WARN "" msg "" (call octx::trace_ctx_empty) ""))))
+
+  (fn logger_error
+    (params (mut l Logger) (ref msg bytes))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit l rec::LVL_ERROR "" msg "" (call octx::trace_ctx_empty) ""))))
+
+  (fn read_u32_le_at
+    (params (ref raw bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le (add pos 4) (len raw))))
+    (ret i64)
+    (body
+      (ret (bor (load_u8 raw pos)
+             (bor (shl (load_u8 raw (add pos 1)) 8)
+               (bor (shl (load_u8 raw (add pos 2)) 16)
+                    (shl (load_u8 raw (add pos 3)) 24)))))))
+
+  (fn logger_flush_buf
+    (params (mut l Logger) (mut b rec::LogBuf) (ref trace octx::TraceCtx) (ref req_id bytes))
+    (eff alloc clock io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let d (get b data))
+      (if (or (lt (get d count) 0) (gt (get d count) (len (get d data))))
+        (then (do (call rec::log_buf_clear b)) (ret 0)))
+      (let raw (call sb::str_buf_as_bytes d))
+      (let n (len raw))
+      (let ts_ns (call clk::now_ns))
+      (let_mut p 0)
+      (let_mut emitted 0)
+      (while (inv (and (ge p 0) (le p n) (ge emitted 0) (le emitted p))) (decreases (sub n p)) (lt p n)
+        (let lvl (load_u8 raw p))
+        (let p1 (add p 1))
+        (if (gt (add p1 4) n) (then (break)))
+        (let tlen (call read_u32_le_at raw p1))
+        (let ts0 (add p1 4))
+        (if (or (lt tlen 0) (gt tlen (sub n ts0))) (then (break)))
+        (let p2 (add ts0 tlen))
+        (if (gt (add p2 4) n) (then (break)))
+        (let mlen (call read_u32_le_at raw p2))
+        (let ms0 (add p2 4))
+        (if (or (lt mlen 0) (gt mlen (sub n ms0))) (then (break)))
+        (let p3 (add ms0 mlen))
+        (if (gt (add p3 4) n) (then (break)))
+        (let flen (call read_u32_le_at raw p3))
+        (let fs0 (add p3 4))
+        (if (or (lt flen 0) (gt flen (sub n fs0))) (then (break)))
+        (let tgt (subslice_bytes raw ts0 tlen))
+        (let msg (subslice_bytes raw ms0 mlen))
+        (let fld (subslice_bytes raw fs0 flen))
+        (if (call logger_emit_at l ts_ns lvl tgt msg fld trace req_id)
+          (then (set emitted (add emitted 1))))
+        (set p (add fs0 flen)))
+      (do (call rec::log_buf_clear b))
+      (ret emitted)))
+
+  (fn logger_flush_otlp
+    (params (mut l Logger))
+    (eff alloc clock rng fs http io net)
+    (ret bool)
+    (body
+      (if (le (get l otlp_count) 0) (then (ret true)))
+      (let oc (get l otlp_csv))
+      (if (or (lt (get oc count) 0) (gt (get oc count) (len (get oc data)))) (then (ret false)))
+      (let csv (call sb::str_buf_as_bytes oc))
+      (let payload (call otlp::encode_logs_json (get l service_name) csv))
+      (let ok (call oexp::export_logs_json_http (get l otlp_cfg) payload))
+      (if ok
+        (then
+          (set_field l otlp_csv (call sb::str_buf_new 256))
+          (set_field l otlp_count 0)))
+      (ret ok)))
+
+  (fn logger_memory_output
+    (params (ref l Logger))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let mb (get l mem_buf))
+      (if (and (ge (get mb count) 0) (le (get mb count) (len (get mb data))))
+        (then (ret (call sb::str_buf_as_bytes mb))))
+      (ret "")))
+
+  (fn logger_emitted_count
+    (params (ref l Logger))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let c (get l emitted_count))
+      (ret (select (ge c 0) c 0))))
+
+  (fn logger_dropped_count
+    (params (ref l Logger))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let c (get l dropped_count))
+      (ret (select (ge c 0) c 0))))
+)

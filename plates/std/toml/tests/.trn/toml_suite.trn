@@ -1,0 +1,46 @@
+; Native tests for std/toml/parser.
+(module std/toml/tests/toml_suite
+  (use std/core/slice as sl)
+  (use std/toml/parser as tp)
+
+  (fn test_toml_full_doc
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "# top comment\nservice = \"terrane-app\"\n[server]\nhost = '127.0.0.1'\nport = 8_080 # inline comment\nmax_hex = 0xff\nneg = -42\ntls = true\ndebug = false\nbanner = \"hi\\n\\t\\\"ok\\\"\"\n[server.cors]\norigins = [\n  \"https://a.example\",\n  'https://b.example',\n]\nports = [80, 443]\n")
+      (let doc (call tp::toml_parse src))
+      (if (not (call tp::toml_ok doc)) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_str doc "service" "") "terrane-app")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_str doc "server.host" "") "127.0.0.1")) (then (ret false)))
+      (if (ne (call tp::toml_get_int doc "server.port" 0) 8080) (then (ret false)))
+      (if (ne (call tp::toml_get_int doc "server.max_hex" 0) 255) (then (ret false)))
+      (if (ne (call tp::toml_get_int doc "server.neg" 0) -42) (then (ret false)))
+      (if (not (call tp::toml_get_bool doc "server.tls" false)) (then (ret false)))
+      (if (call tp::toml_get_bool doc "server.debug" true) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_str doc "server.banner" "") "hi\n\t\"ok\"")) (then (ret false)))
+      (if (ne (call tp::toml_get_array_len doc "server.cors.origins") 2) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_array_item doc "server.cors.origins" 0) "https://a.example")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_array_item doc "server.cors.origins" 1) "https://b.example")) (then (ret false)))
+      (if (ne (call tp::toml_get_array_len doc "server.cors.ports") 2) (then (ret false)))
+      (if (not (call sl::bytes_eq (call tp::toml_get_array_item doc "server.cors.ports" 1) "443")) (then (ret false)))
+      (if (ne (call tp::toml_value_kind doc "server.port") tp::TOML_VAL_INT) (then (ret false)))
+      (if (ne (call tp::toml_value_kind doc "missing") 0) (then (ret false)))
+      (if (lt (call tp::toml_key_count doc) 9) (then (ret false)))
+      (ret true)))
+
+  (fn test_toml_errors
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let d1 (call tp::toml_parse "[broken\n"))
+      (if (call tp::toml_ok d1) (then (ret false)))
+      (let d2 (call tp::toml_parse "k = \"unterminated\n"))
+      (if (call tp::toml_ok d2) (then (ret false)))
+      (let d3 (call tp::toml_parse "k = [1, 2\n"))
+      (if (call tp::toml_ok d3) (then (ret false)))
+      (let d4 (call tp::toml_parse "k = 123 extra\n"))
+      (if (call tp::toml_ok d4) (then (ret false)))
+      (ret true)))
+)
