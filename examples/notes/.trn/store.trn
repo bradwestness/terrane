@@ -1,0 +1,132 @@
+; SQLite 3.55.0 persistence & Pave view renderer for `examples/notes` (`notes/store`).
+(module notes/store
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as str)
+  (use ext/sqlite/db as sq)
+  (use notes/views/note_item as v_item)
+  (use notes/views/notes_list as v_list)
+
+  (fn open_notes_db
+    (params (ref db_dir bytes))
+    (eff alloc io fs)
+    (ret sq::SqliteDb)
+    (body
+      (let db (call sq::open_file db_dir "notes.db"))
+      (if (call sq::is_open db)
+        (then
+          (let _ok (call sq::exec db "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL DEFAULT 'general', pinned INTEGER NOT NULL DEFAULT 0);"))))
+      (ret db)))
+
+  (fn create_note
+    (params (mut db sq::SqliteDb) (ref title_in bytes) (ref body_in bytes) (ref tag_in bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let title (call str::trim title_in))
+      (if (eq (len title) 0) (then (ret 0)))
+      (let body_t (call str::trim body_in))
+      (let tag0 (call str::trim tag_in))
+      (let tag (select (gt (len tag0) 0) tag0 "general"))
+      (let st (call sq::prepare db "INSERT INTO notes(title, body, tag, pinned) VALUES(?1, ?2, ?3, 0)"))
+      (if (le st 0) (then (ret 0)))
+      (let b1 (call sq::bind_text db st 1 title))
+      (let b2 (select b1 (call sq::bind_text db st 2 body_t) false))
+      (let b3 (select b2 (call sq::bind_text db st 3 tag) false))
+      (let rc (select b3 (call sq::step db st) -1))
+      (let _fin (call sq::finalize db st))
+      (if (ne rc sq::SQLITE_DONE) (then (ret 0)))
+      (ret (call sq::last_insert_rowid db))))
+
+  (fn toggle_pin
+    (params (mut db sq::SqliteDb) (val id i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le id 0) (then (ret false)))
+      (ret (call sq::exec_one_int db "UPDATE notes SET pinned = 1 - pinned WHERE id = ?1" id))))
+
+  (fn delete_note
+    (params (mut db sq::SqliteDb) (val id i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le id 0) (then (ret false)))
+      (ret (call sq::exec_one_int db "DELETE FROM notes WHERE id = ?1" id))))
+
+  (fn count_notes
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let c (call sq::query_scalar_int db "SELECT count(*) FROM notes"))
+      (ret (select (lt c 0) 0 c))))
+
+  (fn notes_json
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let out (call sq::query_all_json db "SELECT id, title, body, tag, pinned FROM notes ORDER BY pinned DESC, id DESC"))
+      (if (eq (len out) 0) (then (ret "[]")))
+      (ret out)))
+
+  (fn make_action_url
+    (params (val id i64) (ref suffix bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 48))
+      (do (call sb::str_buf_push_bytes b "/notes/"))
+      (do (call sb::str_buf_push_i64 b id))
+      (do (call sb::str_buf_push_bytes b suffix))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn make_like_pattern
+    (params (ref q bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b 37))
+      (do (call sb::str_buf_push_bytes b q))
+      (do (call sb::str_buf_push_u8 b 37))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn render_notes_list
+    (params (mut db sq::SqliteDb) (ref query_in bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let q (call str::trim query_in))
+      (let_mut st 0)
+      (if (gt (len q) 0)
+        (then
+          (set st (call sq::prepare db "SELECT id, title, body, tag, pinned FROM notes WHERE title LIKE ?1 OR body LIKE ?1 OR tag LIKE ?1 ORDER BY pinned DESC, id DESC"))
+          (if (gt st 0)
+            (then
+              (let pat (call make_like_pattern q))
+              (let _b (call sq::bind_text db st 1 pat)))))
+        (else
+          (set st (call sq::prepare db "SELECT id, title, body, tag, pinned FROM notes ORDER BY pinned DESC, id DESC"))))
+      (if (le st 0)
+        (then (ret (call v_list::render 0 "" true))))
+      (let items (call sb::str_buf_new 512))
+      (let_mut cnt 0)
+      (let_mut guard 0)
+      (while (inv (and (ge cnt 0) (ge guard 0) (le guard 500) (le cnt guard))) (decreases (sub 500 guard)) (lt guard 500)
+        (let rc (call sq::step db st))
+        (if (ne rc sq::SQLITE_ROW) (then (break)))
+        (let nid (call sq::col_int db st 0))
+        (let ntitle (call sq::col_text db st 1))
+        (let nbody (call sq::col_text db st 2))
+        (let ntag (call sq::col_text db st 3))
+        (let npin (ne (call sq::col_int db st 4) 0))
+        (let pin_u (call make_action_url nid "/pin"))
+        (let del_u (call make_action_url nid "/delete"))
+        (let card (call v_item::render nid ntitle nbody ntag npin pin_u del_u))
+        (do (call sb::str_buf_push_bytes items card))
+        (set cnt (add cnt 1))
+        (set guard (add guard 1)))
+      (let _fin (call sq::finalize db st))
+      (ret (call v_list::render cnt (call sb::str_buf_finish items) (eq cnt 0)))))
+)

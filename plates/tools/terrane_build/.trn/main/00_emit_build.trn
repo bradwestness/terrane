@@ -9,6 +9,9 @@
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
   (use tools/plate_link/serve_synth as synth)
+  (use runtime/wasm_aot/lift as wa)
+  (use runtime/wasm_aot/x64_stream as x64s)
+  (use runtime/wasm_aot/a64_stream as a64s)
 
   (fn ensure_build_cache_dirs
     (params (val use_cache bool))
@@ -36,12 +39,93 @@
         (then (ret "aarch64-unknown-linux-gnu")))
       (ret "x86_64-unknown-linux-gnu")))
 
+  (fn find_stream_lib_marker
+    (params (ref src bytes) (val start i64))
+    (eff)
+    (req (and (ge start 0) (le start (len src))))
+    (ens (or (eq result -1) (and (ge result start) (le (add result 21) (len src)))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let mlen 20)
+      (if (gt 21 (sub n start)) (then (ret -1)))
+      (let lim (sub n 21))
+      (let_mut i (select (lt start 2) 2 start))
+      (while (inv (and (ge i start) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
+        (if (and (eq (load_u8 src i) 95)
+                 (eq (load_u8 src (sub i 1)) 34)
+                 (ne (load_u8 src (sub i 2)) 92)
+                 (ge (load_u8 src (add i mlen)) 97)
+                 (le (load_u8 src (add i mlen)) 122)
+                 (call cur::slices_eq src i mlen "__WASM_STREAM_LIB__:" 0 mlen))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn stream_libs_compile
+    (params (ref ctx native/common/state::EmitState) (ref src bytes) (val is_arm64 bool))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let_mut cur_code (alloc_bytes 0))
+      (let_mut pos 0)
+      (let_mut guard 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge guard 0) (le guard 32))) (decreases (sub 32 guard)) (and (lt pos n) (lt guard 32))
+        (let hit (call find_stream_lib_marker src pos))
+        (if (lt hit 0) (then (break)))
+        (let ms (add hit 20))
+        (if (ge ms n) (then (ret (alloc_bytes 0))))
+        (let q (call cur::index_of_byte src ms n 34))
+        (if (le q ms) (then (ret (alloc_bytes 0))))
+        (let p1 (call cur::index_of_byte src ms q 124))
+        (if (or (le p1 ms) (ge (add p1 1) q)) (then (ret (alloc_bytes 0))))
+        (let p2_0 (call cur::index_of_byte src (add p1 1) q 124))
+        (let pe (select (and (gt p2_0 (add p1 1)) (le p2_0 q)) p2_0 q))
+        (let pfx (subslice_bytes src ms (sub p1 ms)))
+        (let wp (subslice_bytes src (add p1 1) (sub pe (add p1 1))))
+        (let wraw (host fs.read_bytes wp))
+        (let core (call wa::extract_core_wasm wraw))
+        (if (eq (len core) 0) (then (ret (alloc_bytes 0))))
+        (if is_arm64
+          (then (set cur_code (call a64s::compile_wasm_a64_prefixed ctx src cur_code core pfx)))
+          (else (set cur_code (call x64s::compile_wasm_x64_prefixed ctx src cur_code core pfx))))
+        (if (eq (len cur_code) 0) (then (ret (alloc_bytes 0))))
+        (set pos (add q 1))
+        (set guard (add guard 1)))
+      (ret cur_code)))
+
   (fn emit_native_for_target
     (params (ref src bytes) (ref triple bytes))
-    (eff alloc)
+    (eff alloc fs)
     (ret bytes)
     (body
       (let n (len triple))
+      (let has_stream (ge (call find_stream_lib_marker src 0) 0))
+      (if has_stream
+        (then
+          (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
+            (then
+              (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe src))
+              (let fc (call stream_libs_compile ctx src false))
+              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
+              (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
+          (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
+            (then
+              (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho src))
+              (let fc (call stream_libs_compile ctx src true))
+              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
+              (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
+          (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
+            (then
+              (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf src))
+              (let fc (call stream_libs_compile ctx src true))
+              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
+              (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
+          (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf src))
+          (let fc (call stream_libs_compile ctx src false))
+          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
+          (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
       (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
         (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
       (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
@@ -60,7 +144,7 @@
 
   (fn emit_native_bytes_for_target
     (params (ref src bytes) (ref triple bytes))
-    (eff alloc io)
+    (eff alloc io fs)
     (ret bytes)
     (body
       (let res (call emit_native_for_target src triple))

@@ -54,6 +54,16 @@ Lifts binary Core Wasm or Component `wasm` into a reusable Terrane library modul
 
 - Returns `len(result) >= 1`
 
+### `lift_wasm_library_harness(wasm: bytes, mod_ns: bytes, wasm_path: bytes) -> bytes`
+
+Emits a compact streaming-AOT Terrane library harness `(module <mod_ns> ...)` for large Wasm
+libraries (`sqlite3.wasm`, etc.) containing `AotRt`, runtime helpers, WASI/env host shims,
+indirect call dispatch, stub entrypoints for exported/table/`start` functions, a symbol-retention
+helper embedding `"__WASM_STREAM_LIB__:<mod_ns>::|<wasm_path>|<hash16>"`, and typed library
+exports, returning `[0][harness_ir]` or `[1][error_message]`.
+
+- Returns `len(result) >= 1`
+
 ### `synthesize_wasm_spec(mod_ns: bytes, wasm: bytes) -> bytes`
 
 Synthesizes the VerifiedMark `.trn.v.md` interface specification for a `## Wasm`-imported library module `# <mod_ns>` with minimal `## Permissions` (`alloc` for pure Wasm, `alloc, io, fs` for WASI/env imports) and `## Behavior` signatures for `AotRt` helpers plus every exported Wasm function (or empty bytes on invalid Wasm).

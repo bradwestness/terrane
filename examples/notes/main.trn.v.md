@@ -1,0 +1,34 @@
+# notes/main
+
+Standalone native **Pave + SQLite** HTTP/1.1 web application (`examples/notes`), serving
+compile-time verified HTMX pages/partials (`notes/views/*`), fingerprinted static CSS/Lucide
+assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 3.55.0 persistence
+(`notes/store`).
+
+## Permissions
+- Only: `alloc, io, fs, clock, net`
+
+## Dependencies
+- `std` (allow: `alloc, io, fs, clock, net`)
+- `ext/pave` (allow: `alloc`)
+- `ext/http` (allow: `alloc, io, clock, net`)
+- `ext/sqlite` (allow: `alloc, io, fs`)
+
+## Limits
+- Wasm size: <= 512 KB
+- Memory: <= 8 MB
+- Fuel: <= 50,000,000
+- Overflow: checked
+
+## Behavior
+
+### `handle_request(db: ext/sqlite/db::SqliteDb, method: bytes, target: bytes, headers: bytes, body: bytes, boot_token: bytes) -> bytes`
+
+Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `/api/notes`, `/`,
+`/notes`, `/notes/:id/pin`, and `/notes/:id/delete`, returning a `std/http/server` response
+envelope.
+
+### `main(args: string) -> int`
+
+CLI entrypoint supporting `--port <N>` (default `8080`), `--db-dir <dir>` (default `.terrane/notes_data`),
+and `--selftest <dir>` for deterministic SQLite + Pave round-trip verification.

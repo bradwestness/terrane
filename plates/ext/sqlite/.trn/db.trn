@@ -1,0 +1,307 @@
+; Embedded SQLite 3.55.0 Terrane extension (`ext/sqlite/db`) backed by `ext/sqlite/wasm/sqlite3`.
+(module ext/sqlite/db
+  (use ext/sqlite/wasm/sqlite3 as sq)
+
+  (const SQLITE_OK i64 0)
+  (const SQLITE_ROW i64 100)
+  (const SQLITE_DONE i64 101)
+  (const COL_INT i64 1)
+  (const COL_FLOAT i64 2)
+  (const COL_TEXT i64 3)
+  (const COL_BLOB i64 4)
+  (const COL_NULL i64 5)
+
+  (struct SqliteDb
+    (field rt sq::AotRt)
+    (field handle i64)
+    (field open_ok bool))
+
+  (fn sext32
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v 4294967295))
+      (ret (select (ge u 2147483648) (sub u 4294967296) u))))
+
+  (fn alloc_cstr
+    (params (mut rt sq::AotRt) (ref s bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let n (len s))
+      (if (gt n 16777216) (then (ret 0)))
+      (let p (band (call sq::sq_alloc rt (add n 1)) 4294967295))
+      (if (eq p 0) (then (ret 0)))
+      (if (not (call sq::mem_write_cstr rt p s))
+        (then
+          (let _f (call sq::sq_free rt p))
+          (ret 0)))
+      (ret p)))
+
+  (fn open_internal
+    (params (ref dir bytes) (ref filename bytes) (val ro bool))
+    (eff alloc io fs)
+    (ret SqliteDb)
+    (body
+      (let rt (call sq::open dir ro))
+      (let p (call alloc_cstr rt filename))
+      (if (eq p 0) (then (ret (new SqliteDb rt 0 false))))
+      (let h (call sext32 (call sq::sq_open rt p)))
+      (let _f (call sq::sq_free rt p))
+      (ret (new SqliteDb rt h (gt h 0)))))
+
+  (fn open_memory
+    (params)
+    (eff alloc io fs)
+    (ret SqliteDb)
+    (body
+      (ret (call open_internal "" ":memory:" false))))
+
+  (fn open_file
+    (params (ref dir bytes) (ref filename bytes))
+    (eff alloc io fs)
+    (ret SqliteDb)
+    (body
+      (if (gt (len dir) 0) (then (let _mk (host fs.mkdir dir))))
+      (ret (call open_internal dir filename false))))
+
+  (fn open_file_readonly
+    (params (ref dir bytes) (ref filename bytes))
+    (eff alloc io fs)
+    (ret SqliteDb)
+    (body
+      (ret (call open_internal dir filename true))))
+
+  (fn is_open
+    (params (ref db SqliteDb))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (get db open_ok) (gt (get db handle) 0)))))
+
+  (fn close
+    (params (mut db SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let h (get db handle))
+      (if (le h 0) (then (ret false)))
+      (let rc (call sext32 (call sq::sq_close (get db rt) h)))
+      (set_field db handle 0)
+      (set_field db open_ok false)
+      (ret (eq rc SQLITE_OK))))
+
+  (fn last_error
+    (params (mut db SqliteDb))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let p (band (call sq::sq_errmsg_ptr (get db rt)) 4294967295))
+      (let n (call sext32 (call sq::sq_errmsg_len (get db rt))))
+      (if (or (eq p 0) (le n 0) (gt n 4096)) (then (ret "")))
+      (ret (call sq::mem_read (get db rt) p n))))
+
+  (fn changes
+    (params (mut db SqliteDb))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let h (get db handle))
+      (if (le h 0) (then (ret 0)))
+      (ret (call sext32 (call sq::sq_changes (get db rt) h)))))
+
+  (fn last_insert_rowid
+    (params (mut db SqliteDb))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let h (get db handle))
+      (if (le h 0) (then (ret 0)))
+      (ret (call sq::sq_last_insert_rowid (get db rt) h))))
+
+  (fn exec
+    (params (mut db SqliteDb) (ref sql bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let h (get db handle))
+      (if (le h 0) (then (ret false)))
+      (let p (call alloc_cstr (get db rt) sql))
+      (if (eq p 0) (then (ret false)))
+      (let rc (call sext32 (call sq::sq_exec (get db rt) h p)))
+      (let _f (call sq::sq_free (get db rt) p))
+      (ret (eq rc SQLITE_OK))))
+
+  (fn prepare
+    (params (mut db SqliteDb) (ref sql bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let h (get db handle))
+      (if (le h 0) (then (ret 0)))
+      (let p (call alloc_cstr (get db rt) sql))
+      (if (eq p 0) (then (ret 0)))
+      (let st (call sext32 (call sq::sq_prepare (get db rt) h p (len sql))))
+      (let _f (call sq::sq_free (get db rt) p))
+      (ret (select (gt st 0) st 0))))
+
+  (fn bind_null
+    (params (mut db SqliteDb) (val stmt i64) (val idx i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le stmt 0) (then (ret false)))
+      (ret (eq (call sext32 (call sq::sq_bind_null (get db rt) stmt idx)) SQLITE_OK))))
+
+  (fn bind_int
+    (params (mut db SqliteDb) (val stmt i64) (val idx i64) (val val_i i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le stmt 0) (then (ret false)))
+      (ret (eq (call sext32 (call sq::sq_bind_int (get db rt) stmt idx val_i)) SQLITE_OK))))
+
+  (fn bind_text
+    (params (mut db SqliteDb) (val stmt i64) (val idx i64) (ref val_s bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le stmt 0) (then (ret false)))
+      (let p (call alloc_cstr (get db rt) val_s))
+      (if (eq p 0) (then (ret false)))
+      (let rc (call sext32 (call sq::sq_bind_text (get db rt) stmt idx p (len val_s))))
+      (let _f (call sq::sq_free (get db rt) p))
+      (ret (eq rc SQLITE_OK))))
+
+  (fn step
+    (params (mut db SqliteDb) (val stmt i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (le stmt 0) (then (ret -1)))
+      (ret (call sext32 (call sq::sq_step (get db rt) stmt)))))
+
+  (fn reset
+    (params (mut db SqliteDb) (val stmt i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le stmt 0) (then (ret false)))
+      (ret (eq (call sext32 (call sq::sq_reset (get db rt) stmt)) SQLITE_OK))))
+
+  (fn finalize
+    (params (mut db SqliteDb) (val stmt i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (le stmt 0) (then (ret false)))
+      (ret (eq (call sext32 (call sq::sq_finalize (get db rt) stmt)) SQLITE_OK))))
+
+  (fn col_count
+    (params (mut db SqliteDb) (val stmt i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (le stmt 0) (then (ret 0)))
+      (ret (call sext32 (call sq::sq_col_count (get db rt) stmt)))))
+
+  (fn col_type
+    (params (mut db SqliteDb) (val stmt i64) (val col i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (le stmt 0) (then (ret COL_NULL)))
+      (ret (call sext32 (call sq::sq_col_type (get db rt) stmt col)))))
+
+  (fn col_int
+    (params (mut db SqliteDb) (val stmt i64) (val col i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (le stmt 0) (then (ret 0)))
+      (ret (call sq::sq_col_int (get db rt) stmt col))))
+
+  (fn col_text
+    (params (mut db SqliteDb) (val stmt i64) (val col i64))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (if (le stmt 0) (then (ret "")))
+      (let p (band (call sq::sq_col_text_ptr (get db rt) stmt col) 4294967295))
+      (let n (call sext32 (call sq::sq_col_text_len (get db rt) stmt col)))
+      (if (or (eq p 0) (le n 0) (gt n 16777216)) (then (ret "")))
+      (ret (call sq::mem_read (get db rt) p n))))
+
+  (fn query_json
+    (params (mut db SqliteDb) (val stmt i64))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (if (le stmt 0) (then (ret "")))
+      (let n (call sext32 (call sq::sq_query_json (get db rt) stmt)))
+      (if (or (le n 0) (gt n 16777216)) (then (ret "")))
+      (let p (band (call sq::sq_out_ptr (get db rt)) 4294967295))
+      (if (eq p 0) (then (ret "")))
+      (ret (call sq::mem_read (get db rt) p n))))
+
+  (fn exec_one_text
+    (params (mut db SqliteDb) (ref sql bytes) (ref arg1 bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret false)))
+      (let ok_b (call bind_text db st 1 arg1))
+      (let rc (select ok_b (call step db st) -1))
+      (let _fin (call finalize db st))
+      (ret (and ok_b (or (eq rc SQLITE_DONE) (eq rc SQLITE_ROW))))))
+
+  (fn exec_one_int
+    (params (mut db SqliteDb) (ref sql bytes) (val arg1 i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret false)))
+      (let ok_b (call bind_int db st 1 arg1))
+      (let rc (select ok_b (call step db st) -1))
+      (let _fin (call finalize db st))
+      (ret (and ok_b (or (eq rc SQLITE_DONE) (eq rc SQLITE_ROW))))))
+
+  (fn exec_two_text
+    (params (mut db SqliteDb) (ref sql bytes) (ref arg1 bytes) (ref arg2 bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret false)))
+      (let ok1 (call bind_text db st 1 arg1))
+      (let ok2 (select ok1 (call bind_text db st 2 arg2) false))
+      (let rc (select ok2 (call step db st) -1))
+      (let _fin (call finalize db st))
+      (ret (and ok2 (or (eq rc SQLITE_DONE) (eq rc SQLITE_ROW))))))
+
+  (fn query_scalar_int
+    (params (mut db SqliteDb) (ref sql bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret -1)))
+      (let rc (call step db st))
+      (let res (select (eq rc SQLITE_ROW) (call col_int db st 0) -1))
+      (let _fin (call finalize db st))
+      (ret res)))
+
+  (fn query_all_json
+    (params (mut db SqliteDb) (ref sql bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret "")))
+      (let out (call query_json db st))
+      (let _fin (call finalize db st))
+      (ret out)))
+)

@@ -304,7 +304,7 @@
       (if (not (call wd::read_uleb32 wasm next_pc be tmp)) (then (ret -1)))
       (let cnt (load tmp 0))
       (let_mut tp (load tmp 1))
-      (if (or (lt cnt 0) (gt cnt 256) (lt tp next_pc) (gt tp be)) (then (ret -1)))
+      (if (or (lt cnt 0) (gt cnt 4096) (lt tp next_pc) (gt tp be)) (then (ret -1)))
       (do (call emit_pop1 out "b" sm))
       (do (call sb::str_buf_push_bytes out " (switch (band b M32)"))
       (let_mut ti2 0)

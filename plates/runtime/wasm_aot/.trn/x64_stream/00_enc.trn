@@ -2,8 +2,8 @@
 (module runtime/wasm_aot/x64_stream
   (use native/common/grow_code as gc)
 
-  (const X64_MAX_CF i64 256)
-  (const X64_MAX_PATCH i64 8192)
+  (const X64_MAX_CF i64 1024)
+  (const X64_MAX_PATCH i64 32768)
   (const X64_MASK32 i64 0xffffffff)
 
   ; Common x86-64 condition codes (0x0f <cc> for SETcc):

@@ -1,0 +1,18 @@
+<!-- @params id: int, title: bytes, body: bytes, tag: bytes, pinned: bool, pin_url: bytes, del_url: bytes -->
+<article class="card">
+  <div class="note-head">
+    <div>
+      <h3 class="note-title">{{ title }}</h3>
+      <span class="pill">{{ tag }}</span>
+    </div>
+    <div class="note-actions">
+      @if (pinned)
+        <button type="button" class="btn btn-pin-on" hx-post="{{ pin_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/pin.svg')<span>Pinned</span></button>
+      @else
+        <button type="button" class="btn" hx-post="{{ pin_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/pin.svg')<span>Pin</span></button>
+      @endif
+      <button type="button" class="btn btn-danger" hx-post="{{ del_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/trash.svg')<span>Delete</span></button>
+    </div>
+  </div>
+  <p class="note-body">{{ body }}</p>
+</article>

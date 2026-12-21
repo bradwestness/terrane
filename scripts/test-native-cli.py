@@ -4961,6 +4961,118 @@ class NativeCliSuite:
                 f"expected capability ceiling failure, got: {r_cap.stdout + r_cap.stderr!r}"
             )
 
+    def test_ext_sqlite_and_pave_notes_app(self) -> None:
+        """Verify ext/sqlite (streaming AOT SQLite 3.55.0) and examples/notes (Pave + SQLite web app)."""
+        # 1. Verify ext/sqlite and examples/notes Z3 contracts & templates
+        run_cmd([self.terrane, "verify", "plates/ext/sqlite/db.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "examples/notes"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            notes_bin = td / exe("notes")
+            run_cmd([self.terrane, "build", "examples/notes", "--native", "--no-cache", "-o", str(notes_bin)], cwd=self.repo_root)
+
+            # 2. Cross-compile examples/notes (with streaming SQLite 3.55.0) to all 4 native targets
+            for tgt_name, hdr_ok in [
+                ("linux-x86_64", lambda b: b[:4] == b"\x7fELF" and b[18] == 62 and b[19] == 0),
+                ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18] == 183 and b[19] == 0),
+                ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+                ("windows-x86_64", lambda b: b[:2] == b"MZ"),
+            ]:
+                x_out = td / f"notes_{tgt_name}.bin"
+                run_cmd([self.terrane, "build", "examples/notes", "--native", "--target", tgt_name, "-o", str(x_out)], cwd=self.repo_root)
+                xb = x_out.read_bytes()
+                assert len(xb) > 1000000 and hdr_ok(xb), f"bad header for notes --target {tgt_name}: {xb[:20]!r}"
+
+            # 3. Deterministic --selftest verifying file-backed SQLite persistence across handles
+            st_dir = td / "selftest_db"
+            st_out = run_cmd([str(notes_bin), "--selftest", str(st_dir)], cwd=td).stdout.decode("utf-8")
+            assert "selftest ok: id1=1 id2=2 cnt=2 reopened=2 after_del=1" in st_out, f"unexpected selftest: {st_out!r}"
+            assert (st_dir / "notes.db").exists() and (st_dir / "notes.db").stat().st_size >= 4096
+
+            # 4. Live HTTP/1.1 Pave + SQLite server test across a restart (proves file persistence!)
+            live_dir = td / "live_db"
+            live_dir.mkdir()
+
+            def start_notes_server():
+                proc = subprocess.Popen(
+                    [str(notes_bin), "--port", "0", "--db-dir", str(live_dir)],
+                    cwd=td,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                assert proc.stdout is not None
+                line = proc.stdout.readline().decode("utf-8", errors="replace")
+                m = re.search(r"http://127\.0\.0\.1:(\d+)", line)
+                assert m, f"failed to read bound port from notes server banner: {line!r}"
+                return proc, int(m.group(1))
+
+            def http_req(port: int, method: str, path: str, headers: dict[str, str] | None = None, body: bytes = b""):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request(method, path, body=body, headers=headers or {})
+                    resp = conn.getresponse()
+                    return resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read()
+                finally:
+                    conn.close()
+
+            proc1, port1 = start_notes_server()
+            try:
+                st, _, hb = http_req(port1, "GET", "/health")
+                assert st == 200 and json.loads(hb) == {"ok": True, "engine": "sqlite-3.55"}
+
+                st, _, page_b = http_req(port1, "GET", "/")
+                page = page_b.decode("utf-8")
+                assert st == 200 and "<!doctype html>" in page.lower() and "Terrane Notes" in page
+                css_m = re.search(r'href="(/static/app\.[0-9a-f]{8}\.css)"', page)
+                assert css_m, f"missing fingerprinted CSS link in page: {page[:400]!r}"
+                st_css, hdr_css, css_b = http_req(port1, "GET", css_m.group(1))
+                assert st_css == 200 and b"--accent" in css_b and "immutable" in hdr_css.get("cache-control", "")
+
+                # Create note via HTMX POST -> receives partial with auto-escaped HTML
+                form = b"title=Buy+Milk&body=2%25+%3Cb%3Eorganic%3C%2Fb%3E&tag=errands"
+                st, _, part_b = http_req(
+                    port1, "POST", "/notes",
+                    headers={"HX-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
+                    body=form,
+                )
+                part = part_b.decode("utf-8")
+                assert st == 200 and "<!doctype html>" not in part.lower()
+                assert "Buy Milk" in part and "&lt;b&gt;organic&lt;/b&gt;" in part and "<b>organic</b>" not in part
+
+                # Search via HTMX GET
+                st, _, q_b = http_req(port1, "GET", "/notes?q=Milk", headers={"HX-Request": "true"})
+                assert st == 200 and b"Buy Milk" in q_b
+
+                # JSON API + pin toggle
+                st, _, api_b = http_req(port1, "GET", "/api/notes")
+                rows = json.loads(api_b)
+                assert st == 200 and len(rows) == 1 and rows[0]["title"] == "Buy Milk" and rows[0]["pinned"] == 0
+                nid = rows[0]["id"]
+                st, _, pin_b = http_req(port1, "POST", f"/notes/{nid}/pin", headers={"HX-Request": "true"})
+                assert st == 200 and b"Pinned" in pin_b
+            finally:
+                proc1.terminate()
+                try:
+                    proc1.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc1.kill()
+
+            # Restart server pointing at the same SQLite directory and verify persistence + delete
+            proc2, port2 = start_notes_server()
+            try:
+                st, _, api2_b = http_req(port2, "GET", "/api/notes")
+                rows2 = json.loads(api2_b)
+                assert st == 200 and len(rows2) == 1 and rows2[0]["title"] == "Buy Milk" and rows2[0]["pinned"] == 1
+                st, _, del_b = http_req(port2, "POST", f"/notes/{rows2[0]['id']}/delete", headers={"HX-Request": "true"})
+                assert st == 200 and b"Showing 0 note(s)" in del_b
+            finally:
+                proc2.terminate()
+                try:
+                    proc2.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc2.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4997,6 +5109,7 @@ class NativeCliSuite:
             self.test_ext_http_client_server_middleware_and_breaker,
             self.test_compile_time_html_views_and_rejections,
             self.test_wasm_library_imports,
+            self.test_ext_sqlite_and_pave_notes_app,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

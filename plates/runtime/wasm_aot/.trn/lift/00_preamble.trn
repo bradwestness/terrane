@@ -7,7 +7,7 @@
 
   (const AOT_MASK32 i64 4294967295)
   (const AOT_MAX_FNS i64 65536)
-  (const AOT_MAX_CF i64 256)
+  (const AOT_MAX_CF i64 1024)
   (const AOT_MAX_BBS i64 1024)
 
   (fn aot_pack

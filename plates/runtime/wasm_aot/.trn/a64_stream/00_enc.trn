@@ -2,8 +2,8 @@
 (module runtime/wasm_aot/a64_stream
   (use native/common/grow_code as gc)
 
-  (const A64_MAX_CF i64 256)
-  (const A64_MAX_PATCH i64 8192)
+  (const A64_MAX_CF i64 1024)
+  (const A64_MAX_PATCH i64 32768)
   (const A64_MASK32 i64 0xffffffff)
 
   ; AArch64 2-source register op bases (combine with `a64_enc_dp2(sf, base, rm, rn, rd)`):

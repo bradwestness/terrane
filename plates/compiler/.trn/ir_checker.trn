@@ -1722,7 +1722,7 @@
         (store merged_mv mi mv0)
         (set mi (add mi 1)))
 
-      (let seen_keys (alloc 256))
+      (let seen_keys (alloc 2048))
       (let ok_box (alloc 1))
       (let_mut seen_cnt 0)
       (let_mut has_default 0)
@@ -1731,7 +1731,7 @@
       (let_mut arm (load ast (add 7 (mul scrut_id 4))))
       (let_mut ag 0)
       (while
-        (inv (and (ge ag 0) (le ag node_count) (ge seen_cnt 0) (le seen_cnt 256)))
+        (inv (and (ge ag 0) (le ag node_count) (ge seen_cnt 0) (le seen_cnt 2048)))
         (decreases (sub node_count ag))
         (and (ge arm 0) (lt arm node_count) (lt ag node_count))
         (let ameta (load ast (add 4 (mul arm 4))))
@@ -1770,7 +1770,7 @@
                         (if (ne dup 0)
                           (then (let _dd (call record_diag out 21 ameta 0)))
                           (else
-                            (if (lt seen_cnt 256)
+                            (if (lt seen_cnt 2048)
                               (then
                                 (store seen_keys seen_cnt kv)
                                 (set seen_cnt (add seen_cnt 1)))

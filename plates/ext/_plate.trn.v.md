@@ -16,9 +16,10 @@ Wasm ceiling.
 - `ext/http`
 - `ext/cli`
 - `ext/storage`
+- `ext/sqlite`
 
 ## Limits
-- Wasm size: <= 200 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10
