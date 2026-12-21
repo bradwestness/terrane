@@ -23,6 +23,13 @@
   (const MUX_DEL i64 2)
   (const MUX_MOD i64 3)
   (const MUX_ET i64 256)
+  (const URING_OP_ACCEPT_MULTI i64 1)
+  (const URING_OP_RECV i64 2)
+  (const URING_OP_SEND i64 3)
+  (const URING_OP_POLL_ADD i64 4)
+  (const URING_OP_CLOSE i64 5)
+  (const URING_OP_CANCEL i64 6)
+  (const URING_CQE_F_MORE i64 2)
 
   (struct HttpRequest
     (field ok bool)
@@ -424,4 +431,78 @@
       (ret (new HttpRequest true false 200 (call hw::req_keep_alive parsed)
                 (call hw::req_method parsed) (call hw::req_target parsed)
                 (call hw::req_headers parsed) body (alloc_bytes 0)))))
+
+  (fn uring_open
+    (params (val entries i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (or (lt entries 16) (gt entries 4096)) (then (ret -1)))
+      (ret (host net.uring_setup entries))))
+
+  (fn uring_pack_sqe
+    (params (mut ops buf) (val idx i64) (val op_kind i64) (val fd i64) (val off i64) (val length i64) (val tag i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt idx 0) (lt off 0) (lt length 0) (gt length 2147483647)) (then (ret false)))
+      (let lim (div (len ops) 4))
+      (if (ge idx lim) (then (ret false)))
+      (let base (mul idx 4))
+      (store ops base op_kind)
+      (store ops (add base 1) fd)
+      (store ops (add base 2) (bor (shl off 32) (band length 4294967295)))
+      (store ops (add base 3) tag)
+      (ret true)))
+
+  (fn uring_queue
+    (params (val ring i64) (ref ops buf) (val count i64) (ref slab bytes))
+    (eff net)
+    (ret i64)
+    (body
+      (if (le ring 0) (then (ret -1)))
+      (if (le count 0) (then (ret 0)))
+      (if (gt count (div (len ops) 4)) (then (ret -1)))
+      (ret (host net.uring_queue ring ops count slab))))
+
+  (fn uring_enter
+    (params (val ring i64) (mut cqe_out buf) (val max_cqes i64) (val timeout_ms i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (le ring 0) (then (ret -1)))
+      (if (or (lt max_cqes 0) (and (gt max_cqes 0) (lt (len cqe_out) 3))) (then (ret 0)))
+      (ret (host net.uring_enter ring cqe_out max_cqes timeout_ms))))
+
+  (fn uring_cqe_tag
+    (params (ref cqe_out buf) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (div (len cqe_out) 3))) (then (ret 0)))
+      (ret (load cqe_out (mul idx 3)))))
+
+  (fn uring_cqe_res
+    (params (ref cqe_out buf) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (div (len cqe_out) 3))) (then (ret -1)))
+      (ret (load cqe_out (add (mul idx 3) 1)))))
+
+  (fn uring_cqe_flags
+    (params (ref cqe_out buf) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (div (len cqe_out) 3))) (then (ret 0)))
+      (ret (load cqe_out (add (mul idx 3) 2)))))
+
+  (fn uring_close
+    (params (val ring i64))
+    (eff net)
+    (ret unit)
+    (body
+      (if (gt ring 0) (then (let _c (host net.uring_close ring))))
+      (ret unit)))
 )

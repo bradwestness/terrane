@@ -1,211 +1,5 @@
-; Ergonomic HTTP/1.1 server helpers over `std/http/serve` and `ext/http/middleware`,
-; including multi-core `SO_REUSEPORT` binding and per-worker non-blocking `poll()` connection pools.
+; Connection pool constructors, epoll/kqueue/poll + io_uring dispatch, and slab I/O (`ext/http/server`).
 (module ext/http/server
-  (use std/core/parse as cp)
-  (use std/io/console as con)
-  (use std/time/clock as clk)
-  (use std/http/wire as hw)
-  (use std/http/serve as http)
-  (use ext/http/middleware as mw)
-
-  (const POOL_IN_CAP i64 8192)
-  (const POOL_OUT_CAP i64 32768)
-  (const POOL_COMPACT_IN_CAP i64 2048)
-  (const POOL_COMPACT_OUT_CAP i64 4096)
-  (const POOL_MAX_SLOTS i64 16384)
-  (const POOL_MAX_EVENTS i64 128)
-  (const POLL_IN i64 1)
-  (const POLL_OUT i64 4)
-  (const POLL_ERR i64 8)
-  (const POLL_HUP i64 16)
-  (const MUX_ADD i64 1)
-  (const MUX_DEL i64 2)
-  (const MUX_MOD i64 3)
-  (const WRITE_EAGAIN i64 -2)
-
-  (struct ServerListener
-    (field ok bool)
-    (field fd i64)
-    (field port i64))
-
-  (struct ConnPool
-    (field lfd i64)
-    (field sig_fd i64)
-    (field mux_fd i64)
-    (field cap i64)
-    (field in_cap i64)
-    (field out_cap i64)
-    (field fds buf)
-    (field in_len buf)
-    (field out_off buf)
-    (field out_len buf)
-    (field watched_out buf)
-    (field free_stack buf)
-    (field free_top i64)
-    (field active_count i64)
-    (field in_slab bytes)
-    (field out_slab bytes)
-    (field events_buf buf)
-    (field poll_fds buf)
-    (field poll_slots buf)
-    (field date_sec i64)
-    (field date_hdr bytes))
-
-  (fn bind_server
-    (params (ref host bytes) (val port i64))
-    (eff alloc net)
-    (ret ServerListener)
-    (body
-      (if (or (lt port 0) (gt port 65535))
-        (then (ret (new ServerListener false -1 -1))))
-      (let packed (call http::listen host port))
-      (if (lt packed 0)
-        (then (ret (new ServerListener false -1 -1))))
-      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
-
-  (fn bind_reuseport
-    (params (ref host bytes) (val port i64))
-    (eff alloc net)
-    (ret ServerListener)
-    (body
-      (if (or (lt port 0) (gt port 65535))
-        (then (ret (new ServerListener false -1 -1))))
-      (let packed (call http::listen_reuseport host port))
-      (if (lt packed 0)
-        (then (ret (new ServerListener false -1 -1))))
-      (ret (new ServerListener true (call http::listener_fd packed) (call http::listener_port packed)))))
-
-  (fn close_server
-    (params (ref listener ServerListener))
-    (eff net)
-    (ret unit)
-    (body
-      (if (ge (get listener fd) 0)
-        (then (do (call http::close (get listener fd)))))
-      (ret unit)))
-
-  (fn send_with_middleware
-    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes) (val keep_alive bool))
-    (eff alloc net)
-    (ret bool)
-    (body
-      (let out (call mw::apply_server_middleware mw_cfg req_headers resp_env))
-      (ret (call http::write_envelope cfd out keep_alive))))
-
-  (fn read_single_request
-    (params (val cfd i64))
-    (eff alloc net)
-    (ret http::HttpRequest)
-    (body
-      (ret (call http::read_request cfd (alloc_bytes 0)))))
-
-  (fn send_single_response
-    (params (val cfd i64) (ref resp_env bytes))
-    (eff alloc net)
-    (ret bool)
-    (body
-      (ret (call http::write_envelope cfd resp_env false))))
-
-  (fn send_single_with_middleware
-    (params (val cfd i64) (ref mw_cfg mw::ServerMiddleware) (ref req_headers bytes) (ref resp_env bytes))
-    (eff alloc net)
-    (ret bool)
-    (body
-      (ret (call send_with_middleware cfd mw_cfg req_headers resp_env false))))
-
-  (fn log_request
-    (params (ref method bytes) (ref target bytes) (val status i64) (val start_ms i64))
-    (eff alloc io clock)
-    (ret unit)
-    (body
-      (let elapsed (call clk::elapsed_ms start_ms))
-      (do (call con::println (call mw::format_access_log method target status elapsed)))
-      (ret unit)))
-
-  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=64.
-  (fn default_worker_count
-    (params)
-    (eff alloc fs)
-    (ens (and (ge result 1) (le result 64)))
-    (ret i64)
-    (body
-      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
-      (let n (len raw))
-      (if (eq n 0) (then (ret 4)))
-      (let_mut tot 0)
-      (let_mut cur 0)
-      (let_mut rstart 0)
-      (let_mut in_num false)
-      (let_mut has_range false)
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
-        (decreases (sub n i))
-        (lt i n)
-        (let c (load_u8 raw i))
-        (if (and (ge c 48) (le c 57))
-          (then
-            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
-            (set in_num true))
-          (elif (eq c 45)
-            (if in_num
-              (then
-                (set rstart cur)
-                (set has_range true)
-                (set cur 0)
-                (set in_num false))))
-          (else
-            (if in_num
-              (then
-                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
-                (let nt (add tot span))
-                (set tot (select (le nt 1024) nt 1024))
-                (set cur 0)
-                (set rstart 0)
-                (set in_num false)
-                (set has_range false)))))
-        (set i (add i 1)))
-      (if in_num
-        (then
-          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
-          (let nt (add tot span))
-          (set tot (select (le nt 1024) nt 1024))))
-      (if (le tot 0) (then (ret 4)))
-      (if (gt tot 64) (then (ret 64)))
-      (ret tot)))
-
-  (fn pool_eff_cap
-    (params (ref pool ConnPool))
-    (eff)
-    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len))) (le result (len (get pool watched_out))) (le result (len (get pool free_stack)))))
-    (ret i64)
-    (body
-      (let c0 (get pool cap))
-      (let c1 (select (lt c0 0) 0 (select (gt c0 POOL_MAX_SLOTS) POOL_MAX_SLOTS c0)))
-      (let c2 (select (lt c1 (len (get pool fds))) c1 (len (get pool fds))))
-      (let c3 (select (lt c2 (len (get pool in_len))) c2 (len (get pool in_len))))
-      (let c4 (select (lt c3 (len (get pool out_off))) c3 (len (get pool out_off))))
-      (let c5 (select (lt c4 (len (get pool out_len))) c4 (len (get pool out_len))))
-      (let c6 (select (lt c5 (len (get pool watched_out))) c5 (len (get pool watched_out))))
-      (ret (select (lt c6 (len (get pool free_stack))) c6 (len (get pool free_stack))))))
-
-  (fn pool_slot_in_cap
-    (params (ref pool ConnPool))
-    (eff)
-    (ens (and (ge result 512) (le result 16384)))
-    (ret i64)
-    (body
-      (let v (get pool in_cap))
-      (ret (select (lt v 512) 512 (select (gt v 16384) 16384 v)))))
-
-  (fn pool_eff_out_cap
-    (params (ref pool ConnPool))
-    (eff)
-    (ens (and (ge result 512) (le result 32768)))
-    (ret i64)
-    (body
-      (let v (get pool out_cap))
-      (ret (select (lt v 512) 512 (select (gt v 32768) 32768 v)))))
 
   (fn pool_new_sized
     (params (val lfd i64) (val sig_fd i64) (val max_conns i64) (val req_in_cap i64) (val req_out_cap i64))
@@ -242,7 +36,8 @@
         (alloc (mul POOL_MAX_EVENTS 2))
         (alloc (add cap 4))
         (alloc (add cap 4))
-        -1 date_buf))))
+        -1 date_buf
+        -1 (alloc 1) (alloc 1) (alloc 1) (alloc 2)))))
 
   (fn pool_new
     (params (val lfd i64) (val sig_fd i64) (val max_conns i64))
@@ -253,11 +48,67 @@
       (let ocap (select (gt max_conns 512) POOL_COMPACT_OUT_CAP POOL_OUT_CAP))
       (ret (call pool_new_sized lfd sig_fd max_conns icap ocap))))
 
+  (fn pool_new_uring_sized
+    (params (val lfd i64) (val sig_fd i64) (val max_conns i64) (val req_in_cap i64) (val req_out_cap i64))
+    (eff alloc net)
+    (ret ConnPool)
+    (body
+      (let cap (select (lt max_conns 1) 1 (select (gt max_conns POOL_MAX_SLOTS) POOL_MAX_SLOTS max_conns)))
+      (let ring_want (mul cap 2))
+      (let ring_ent (select (lt ring_want 256) 256 (select (gt ring_want 4096) 4096 ring_want)))
+      (let ring (call http::uring_open ring_ent))
+      (if (le ring 0)
+        (then (ret (call pool_new_sized lfd sig_fd max_conns req_in_cap req_out_cap))))
+      (let in_hi (select (gt cap 2048) 4096 16384))
+      (let out_hi (select (gt cap 2048) 4096 32768))
+      (let icap (select (lt req_in_cap 512) 512 (select (gt req_in_cap in_hi) in_hi req_in_cap)))
+      (let ocap (select (lt req_out_cap 512) 512 (select (gt req_out_cap out_hi) out_hi req_out_cap)))
+      (if (ge lfd 0) (then (let _nb (call http::set_nonblock lfd true))))
+      (let fds (alloc cap))
+      (let fstack (alloc cap))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cap))) (decreases (sub cap i)) (lt i cap)
+        (store fds i -1)
+        (store fstack i (sub (sub cap 1) i))
+        (set i (add i 1)))
+      (let date_buf (alloc_bytes 29))
+      (let init_d (call hw::format_http_date 0))
+      (copy_bytes date_buf 0 init_d 0 29)
+      (let pool (new ConnPool
+        lfd sig_fd -1 cap icap ocap fds
+        (alloc cap) (alloc cap) (alloc cap) (alloc cap)
+        fstack cap 0
+        (alloc_bytes (mul cap icap))
+        (alloc_bytes (mul cap ocap))
+        (alloc (mul POOL_MAX_EVENTS 2))
+        (alloc 4)
+        (alloc 4)
+        -1 date_buf
+        ring (alloc (mul cap 4)) (alloc 4) (alloc (mul POOL_MAX_EVENTS 3)) (alloc 2)))
+      (let _aa (call uring_arm_accept pool))
+      (let _as (call uring_arm_sig pool))
+      (ret pool)))
+
+  (fn pool_new_uring
+    (params (val lfd i64) (val sig_fd i64) (val max_conns i64))
+    (eff alloc net)
+    (ret ConnPool)
+    (body
+      (let icap (select (gt max_conns 512) POOL_COMPACT_IN_CAP POOL_IN_CAP))
+      (let ocap (select (gt max_conns 512) POOL_COMPACT_OUT_CAP POOL_OUT_CAP))
+      (ret (call pool_new_uring_sized lfd sig_fd max_conns icap ocap))))
+
   (fn pool_using_mux
     (params (ref pool ConnPool))
     (eff)
     (ret bool)
     (body (ret (ge (get pool mux_fd) 0))))
+
+  (fn pool_using_uring
+    (params (ref pool ConnPool))
+    (eff)
+    (ret bool)
+    (body (ret (gt (get pool uring) 0))))
 
   (fn pool_active_count
     (params (ref pool ConnPool))
@@ -287,6 +138,7 @@
     (eff net)
     (ret i64)
     (body
+      (if (gt (get pool uring) 0) (then (ret 0)))
       (let lfd (get pool lfd))
       (if (lt lfd 0) (then (ret 0)))
       (let cap (call pool_eff_cap pool))
@@ -369,12 +221,14 @@
         (set i (add i 1)))
       (ret n)))
 
-  ; Waits for ready events in O(ready) time via `mux_wait` (epoll/kqueue) or portable `poll_fds` fallback.
+  ; Waits for ready events via io_uring (when opt-in active), mux_wait (epoll/kqueue), or poll_fds fallback.
   (fn pool_wait
     (params (mut pool ConnPool) (val timeout_ms i64))
     (eff net)
     (ret i64)
     (body
+      (if (gt (get pool uring) 0)
+        (then (ret (call uring_wait_step pool timeout_ms))))
       (let mux_fd (get pool mux_fd))
       (let evb (get pool events_buf))
       (if (ge mux_fd 0)
@@ -424,6 +278,8 @@
     (eff net)
     (ret unit)
     (body
+      (if (gt (get pool uring) 0)
+        (then (do (call uring_close_slot pool slot)) (ret unit)))
       (let cap (call pool_eff_cap pool))
       (if (or (lt slot 0) (ge slot cap)) (then (ret unit)))
       (let fds (get pool fds))
@@ -453,6 +309,20 @@
     (ret unit)
     (body
       (let cap (call pool_eff_cap pool))
+      (let ring (get pool uring))
+      (if (gt ring 0)
+        (then
+          (let fds (get pool fds))
+          (let_mut ui 0)
+          (while (inv (and (ge ui 0) (le ui cap))) (decreases (sub cap ui)) (lt ui cap)
+            (let cfd (load fds ui))
+            (if (ge cfd 0) (then (do (call http::close cfd))))
+            (store fds ui -1)
+            (set ui (add ui 1)))
+          (set_field pool active_count 0)
+          (do (call http::uring_close ring))
+          (set_field pool uring -1)
+          (ret unit)))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i cap))) (decreases (sub cap i)) (lt i cap)
         (do (call pool_close_slot pool i))
@@ -522,8 +392,13 @@
       (let base (mul slot ocap))
       (let slab (get pool out_slab))
       (if (gt (add base ocap) (len slab)) (then (ret false)))
+      (let use_u (gt (get pool uring) 0))
+      (let us_buf (get pool uring_slots))
+      (let u_si (add (mul slot 4) 2))
+      (let u_sending (and use_u (lt u_si (len us_buf)) (ne (load us_buf u_si) 0)))
       (let_mut eff_len (select (and (ge cur_len 0) (le cur_len ocap)) cur_len 0))
-      (if (and (gt cur_off 0) (le cur_off eff_len))
+      ; Never compact out_slab while an io_uring SEND holds a pointer into out_slab[base + cur_off..]!
+      (if (and (not u_sending) (gt cur_off 0) (le cur_off eff_len))
         (then
           (let rem (sub eff_len cur_off))
           (let_mut k 0)
@@ -535,6 +410,8 @@
       (if (gt add_n (sub ocap eff_len)) (then (ret false)))
       (copy_bytes slab (add base eff_len) data start add_n)
       (store out_len slot (add eff_len add_n))
+      (if use_u
+        (then (ret (call uring_arm_send pool slot))))
       (let mux_fd (get pool mux_fd))
       (let wout (get pool watched_out))
       (if (and (ge mux_fd 0) (eq (load wout slot) 0))
@@ -555,12 +432,14 @@
       (if (or (lt start 0) (gt start dlen)) (then (ret false)))
       (ret (call pool_queue_out_slice pool slot data start (sub dlen start)))))
 
-  ; Zero-copy flush of pending bytes in `slot`'s output buffer: `0` = drained, `1` = EAGAIN (pending), `-1` = error.
+  ; Zero-copy flush of pending bytes in `slot`'s output buffer: `0` = drained, `1` = EAGAIN/in-flight, `-1` = error.
   (fn pool_flush_out
     (params (mut pool ConnPool) (val slot i64))
     (eff net)
     (ret i64)
     (body
+      (if (gt (get pool uring) 0)
+        (then (ret (select (call uring_arm_send pool slot) 1 -1))))
       (let cap (call pool_eff_cap pool))
       (let ocap (call pool_eff_out_cap pool))
       (if (or (lt slot 0) (ge slot cap)) (then (ret -1)))

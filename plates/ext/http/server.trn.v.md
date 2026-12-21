@@ -83,10 +83,40 @@ Convenience constructor delegating to `pool_new_sized` with full slabs (`8 KB` r
 when `max_conns <= 512` and compact slabs (`2 KB` read / `4 KB` write) when `max_conns > 512` so
 10,000+ concurrent connections fit comfortably within memory bounds.
 
+### `pool_new_uring_sized(lfd: int, sig_fd: int, max_conns: int, in_cap: int, out_cap: int) -> ConnPool`
+
+Opt-in Linux `io_uring` multishot connection pool constructor (`IORING_OP_ACCEPT` with
+`IORING_ACCEPT_MULTISHOT`, batched `IORING_OP_RECV`/`IORING_OP_SEND`/`IORING_OP_CLOSE`, and
+`IORING_OP_POLL_ADD` on `sig_fd`). Attempts `std/http/serve::uring_open` with a ring sized to
+`clamp(max_conns * 2, 256, 4096)`; if `io_uring_setup` is unavailable or blocked (macOS, Windows,
+restricted seccomp containers, or older kernels), transparently falls back to `pool_new_sized`
+(`epoll`/`kqueue`/`WSAPoll`).
+
+### `pool_new_uring(lfd: int, sig_fd: int, max_conns: int) -> ConnPool`
+
+Convenience constructor delegating to `pool_new_uring_sized` with the same slab sizing heuristic as
+`pool_new` and transparent fallback to `epoll`/`kqueue`/`WSAPoll`.
+
 ### `pool_using_mux(pool: ConnPool) -> bool`
 
 Returns `true` when `pool` is backed by a live `O(ready)` kernel readiness multiplexer (`epoll` /
-`kqueue`), or `false` when using the portable `poll()` fallback (Windows).
+`kqueue`), or `false` when using `io_uring` or the portable `poll()` fallback (Windows).
+
+### `pool_using_uring(pool: ConnPool) -> bool`
+
+Returns `true` when `pool` is actively backed by a Linux `io_uring` multishot ring, or `false` when
+running on `epoll`/`kqueue`/`WSAPoll`.
+
+### `pool_rearm_recv(pool: ConnPool, slot: int) -> bool`
+
+Queues the next asynchronous `IORING_OP_RECV` directly into `slot`'s slice of `pool.in_slab` when
+`pool_using_uring(pool)` is `true` (no-op returning `true` on `epoll`/`kqueue`/`WSAPoll`). Safe
+against duplicate arming while a receive is already in flight.
+
+### `pool_close_after_send(pool: ConnPool, slot: int) -> unit`
+
+Closes `slot` immediately if no outbound bytes remain, or (when `pool_using_uring(pool)` is `true`)
+marks `slot` to close automatically as soon as its in-flight `IORING_OP_SEND` drains `out_slab`.
 
 ### `pool_active_count(pool: ConnPool) -> int`
 
