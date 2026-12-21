@@ -1,0 +1,132 @@
+# Building Real-World Apps (`plates/ext/` & Polyglot Wasm)
+
+Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives you a first-party, Z3-verified extensions library (**`plates/ext/`**) plus a **zero-import Polyglot Wasm** integration path for building production-style CLIs, APIs, and web applications.
+
+---
+
+## 1. `std/` vs. `ext/` Layering
+
+Terrane keeps a strict, CI-enforced boundary between its standard library and its opinionated application libraries:
+
+- **`plates/std/`** (65 terranes across 18 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
+- **`plates/ext/`** (12 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
+
+| Extension Plate | Capabilities | What It Gives You |
+| :--- | :--- | :--- |
+| `ext/pave` | `alloc` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, fingerprinted `## Assets`, HTMX helpers, live reload). See [[Pave Web Framework|Pave-Web-Framework]]. |
+| `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client with retries, and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
+| `ext/config` | `alloc, fs, io` | Layered 12-factor config (`defaults < config.toml < .env < ENV < *_FILE / $CREDENTIALS_DIRECTORY < CLI`), fail-fast validation, and opaque `Secret` type (always renders `[REDACTED]`, constant-time compare, explicit zeroize). |
+| `ext/host` | `alloc, async, clock, fs, http, io, net, rng` | Z3-verified application lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), graceful drain, `/healthz` & `/readyz` probes, and per-request `RequestScope`. |
+| `ext/sqlite` | `alloc, io, fs` | Embedded **SQLite 3.55.0** backed by AOT-compiled `sqlite3.wasm` — parameterized queries, typed rows, JSON output, and capability-sandboxed file persistence with zero `.so`/`.dll` deps. |
+| `ext/storage` | `alloc, clock, fs` | Durable TTL key-value cache with stale-on-error fallback (`cache`) and crash-safe CRC-32C 4 KB-aligned append-only WAL KV store with torn-tail recovery (`wal_kv`). |
+| `ext/log` | `alloc, clock, io` | Structured JSON and leveled logging with pluggable sinks and trace correlation. |
+| `ext/otel` | `alloc, async, clock, fs, http, io, net, rng` | Capability-tiered **OpenTelemetry**: W3C `traceparent`/`Server-Timing`, nanosecond spans, atomic Prometheus `/metrics`, OTLP/HTTP JSON (`v1/traces`, `v1/metrics`, `v1/logs`), and HTTP/Pave/SQLite instrumentation. |
+| `ext/resilience` | `alloc, clock, rng` | Full-jitter exponential backoff, RFC 9110 `Retry-After` parsing, Z3-proved 3-state Circuit Breaker (`CLOSED`/`OPEN`/`HALF_OPEN`), and millitoken Token-Bucket Rate Limiter. |
+| `ext/cli` | `alloc, io` | Opinionated CLI app runner helpers (`--help`/`--version`/unknown-flag handling, port parsing, styled errors). |
+| `ext/brotli` | `alloc` | Opt-in RFC 7932 Brotli (`Content-Encoding: br`) codec with its 122 KB static dictionary (zero bytes paid if unused). |
+| `ext/bench` | `alloc, async, clock, fs, io, net` | 64-bucket latency histogram (`p50`/`p95`/`p99`), microbenchmark runner, and multi-threaded HTTP/1.1 keep-alive/pipelining load generator. |
+
+---
+
+## 2. Declarative App Specs: `## Config`, `## Services`, and `## Routes`
+
+Terrane lets humans declare application wiring right in `_plate.trn.v.md` and `main.trn.v.md`, so the compiler verifies and synthesizes boilerplate safely:
+
+### Typed Configuration (`## Config`)
+
+Declare typed settings, defaults, and secret flags in your spec; `ext/config` loads them in 12-factor precedence (`defaults < config.toml < .env < ENV < *_FILE < CLI`) and prevents secrets from leaking into logs or plaintext TOML:
+
+```markdown
+## Config
+- `PORT`: `int` (default: `8080`, range: `1..65535`)
+- `DB_PATH`: `string` (default: `notes.db`)
+- `API_TOKEN`: `secret` (optional)
+```
+
+### Lifecycle & Scoped Services (`## Services`)
+
+Declare singletons and per-request scoped dependencies in `_plate.trn.v.md`. `ext/host` drives startup, readiness probes (`/healthz`, `/readyz`), OS signal handling (`SIGINT`/`SIGTERM`), and graceful shutdown in a Z3-verified monotonic state machine:
+
+```markdown
+## Services
+- `db`: singleton `ext/sqlite/db::SqliteDb`
+- `req`: scoped `ext/host/scope::RequestScope`
+```
+
+### Declarative HTTP & OpenAPI 3.1 (`## Routes`)
+
+Declare REST routes in `main.trn.v.md` to get automatic route dispatch and one-command OpenAPI 3.1 + JSON Schema generation:
+
+```bash
+terrane openapi examples/notes -o notes-openapi.json
+```
+
+See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete dual-mode app combining CLI subcommands, a Pave HTMX web UI, a JSON REST API, embedded SQLite 3.55.0, `## Config`, `## Services`, and `## Routes`.
+
+---
+
+## 3. Persistence: SQLite & Crash-Safe Storage
+
+### Embedded SQLite 3.55.0 (`ext/sqlite`)
+
+Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3.wasm` is compiled ahead-of-time directly into your native binary, your shipped executable has **zero dynamic library dependencies** (`libsqlite3.so` is not needed on the target host) and remains confined to the Plate's filesystem capability.
+
+### Durable Cache & WAL (`ext/storage`)
+
+- **`ext/storage/cache`**: TTL-bounded key-value cache with stale-on-error fallback (used by [`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather) so the UI stays responsive when upstream Open-Meteo calls fail).
+- **`ext/storage/wal_kv`**: 4 KB-aligned append-only WAL with Castagnoli CRC-32C checksums and torn-tail recovery on top of `std/fs/log_arena`.
+
+---
+
+## 4. Resilience, Middleware & Observability
+
+### HTTP Server & Client (`ext/http` + `ext/resilience`)
+
+- Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting).
+- Compose inbound middleware cleanly with `ext/http/middleware`: negotiated `zstd > gzip > deflate` compression (with decompression bomb caps), CORS + preflight, security headers, and constant-time Bearer token checks.
+- On Linux, `ext/http/server` supports an opt-in multi-worker `io_uring` socket ring (demonstrated in [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench)).
+
+### Logging & OpenTelemetry (`ext/log` + `ext/otel`)
+
+Zero global state and zero runtime cost when not imported:
+
+- Propagate W3C `traceparent` headers and emit `Server-Timing` automatically via `ext/otel/http`.
+- Expose Prometheus/OpenMetrics `/metrics` from lock-free atomic counters/histograms (`ext/otel/metrics`).
+- Export traces, metrics, and correlated JSON logs over OTLP/HTTP JSON (`ext/otel/export`) configured via standard `OTEL_*` environment variables.
+
+---
+
+## 5. Importing Real-World Polyglot `.wasm` Libraries (`## Wasm`)
+
+Terrane doesn't force you to rewrite mature libraries (SQLite, full-text search, stemmers, codecs) from scratch. Any language that compiles to Core Wasm 1.0 (Rust, C/C++, Zig, MoonBit) can dock into a Terrane Plate via a BLAKE3-pinned `## Wasm` declaration:
+
+```markdown
+## Wasm
+- `search_engine` <- `wasm/search_engine.wasm` (blake3: `0098613c2fa2be79e71f2ff9ee334fac936d0f26f97f5098f392d29ef6caa9d7`)
+```
+
+When the imported `.wasm` has zero host imports, Terrane automatically infers `Only: alloc` — proving the third-party binary physically cannot touch the network, filesystem, or OS — and compiles it ahead-of-time straight into your native executable via Streaming Wasm-to-Native AOT.
+
+See [`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot) for a complete working example importing a **131 KB Rust full-text search engine** (BurntSushi `fst` + Snowball Porter2 stemmer + Okapi BM25) into a Terrane CLI and Pave web search UI.
+
+---
+
+## 6. Cross-Compiling & Deploying
+
+Every Terrane app compiles to a single static-style native executable with zero runtime dependencies across all 4 targets from any host OS:
+
+```bash
+# Host native binary
+terrane build examples/notes --native --release -o dist/notes
+
+# Cross-compile for Linux ARM64 (e.g. Raspberry Pi / AWS Graviton), macOS ARM64, or Windows x86-64
+terrane build examples/notes --target linux-arm64   --release -o dist/notes-linux-arm64
+terrane build examples/notes --target macos-arm64   --release -o dist/notes-macos-arm64
+terrane build examples/notes --target windows-x86_64 --release -o dist/notes-win64.exe
+```
+
+## Related Guides
+
+- [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates, fingerprinted assets, HTMX, and `terrane dev` hot reload
+- [[Standard Library & Async|Standard-Library-and-Async]] — Complete `std/` tier breakdown, structured `scope`/`join`/`race`, and deterministic simulation
+- [[CLI Reference|CLI-Reference]] — Every `terrane` command and flag

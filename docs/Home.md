@@ -1,10 +1,8 @@
-# Terrane
+# Terrane Documentation
 
-**Terrane** is a 100% self-hosted, agent-first systems programming language built for **agentic coding confidence**. Humans author VerifiedMark specs (`.trn.v.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + native bare-metal / WebAssembly execution verify every boundary mechanically.
+**Terrane** is a 100% self-hosted, agent-first systems programming language built for **agentic coding confidence**. Humans author concise VerifiedMark specifications (`.trn.v.md`), AI agents synthesize the hidden canonical `.trn` implementations, and Z3 formal proofs + capability confinement + bare-metal / WebAssembly verification let you ship safely without code-reviewing generated implementations.
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like capability-confined modules docking into a verified Plate.
-
-## Architecture Overview
 
 ```text
   [ Human ]  ──►  .trn.v.md Boundary (capabilities + contracts + budgets + scenarios)
@@ -17,24 +15,32 @@
           (Linux x86-64/ARM64 ELF64 · macOS ARM64 Mach-O · Windows x86-64 PE64)
 ```
 
-## Core Principles
+---
 
-1. **Human Specs, Agent Implementations:** Humans write and review [[`.trn.v.md` boundary specs|Spec-Format]]—capabilities, contracts, resource budgets, examples, fuzz properties, and executable Mermaid diagrams—never `.trn` bodies.
-2. **Hyper-Local Explicitness:** Zero implicit coercions, zero ambient authority, zero hidden allocations. Every function declares parameter ownership (`val`/`mv`/`mut`/`ref`) and capability effects (`alloc`, `io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`, `smt`).
-3. **Proof-Carrying Code:** Preconditions, postconditions, loop invariants, termination measures, quantified slice invariants, division safety, and buffer bounds are proved in **Z3** with structured JSON counterexamples.
-4. **100% Self-Hosted Mechanical Confidence:** All five capability-scoped native toolchain binaries (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp`) bootstrap directly from the pinned previous GitHub Release (`Stage 0 -> Stage 1 == Stage 2` bit-exact across Linux, macOS, and Windows), while the **12 / 12** compact `.wasm` compiler seeds (`475 KB`) remain verified bit-exact as the architecture-neutral new-target fallback. Backed by the [[Five Pillars of Agentic Coding Confidence|Agentic-Confidence]].
+## Start Here
 
-## Reference Index
+- **[[Getting Started|Getting-Started]]** — Install Terrane, scaffold your first Plate with `terrane init`, watch Z3 catch a bug, compile a standalone native binary, and connect your AI agent.
+- **[Flagship Examples](https://github.com/bradwestness/terrane/tree/main/examples)** — Six runnable apps from a 730-byte CLI (`greeter`) to an SQLite + HTMX app (`notes`), live weather dashboard (`weather`), and a real Rust FST + BM25 polyglot search engine (`polyglot`).
+- **[Live Browser Playground](https://terrane.westness.cc)** — Try the WebAssembly compiler + `z3.wasm` verifier in your browser with zero install.
 
-- [[Getting Started|Getting-Started]] — Install the pre-built toolchain (or bootstrap from source with zero external compilers) and run your first verified workflow.
-- [[Terrane Language Reference|Language-Reference]] — Complete `.trn` language reference: syntax, types, ownership modes, expressions, control flow, `arena_scope`, host operations, native targets, and diagnostic codes.
-- [[Human Spec Format (.trn.v.md)|Spec-Format]] — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, executable Mermaid diagrams, and `.wit` export.
-- [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
-- [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
-- [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
-- [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`/`SimChan`, and DST.
-- [[Pave Web Framework|Pave-Web-Framework]] — The paved path for compile-time verified Terrane web apps (`plates/ext/pave/`, `views/*.{html,xml,svg}`, `## Assets`, HTMX progressive enhancement, and `terrane dev` live reload).
-- [[Verification, Wasm & Native AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), pure-Terrane Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT (hardware SSE2/ARM64 FP), and 4-platform native cross-compilation.
-- [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
-- [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.
-- [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.
+## Guides
+
+- **[[Building Apps & Extensions|Building-Apps]]** — Using `plates/ext/` (`ext/http`, `ext/sqlite`, `ext/storage`, `ext/config`, `ext/host`, `ext/log`, `ext/otel`, `ext/resilience`), `## Config`/`## Services`/`## Routes`, Polyglot `.wasm` imports, and cross-compilation.
+- **[[Pave Web Framework|Pave-Web-Framework]]** — The paved path for compile-time verified Terrane web apps: `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted `## Assets`, HTMX, and `terrane dev` hot reload.
+- **[[MCP Compiler Oracle|MCP-Oracle]]** — Wire Claude Code, Cursor, VS Code, or custom agents to `terrane mcp` (9 structured compiler & Z3 tools).
+
+## Reference
+
+- **[[CLI Reference|CLI-Reference]]** — Every `terrane` subcommand, flag, exit code, and environment variable.
+- **[[Human Spec Format (.trn.v.md)|Spec-Format]]** — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, quantifiers, tables, fuzz properties, and executable Mermaid diagrams.
+- **[[Terrane Language Reference (.trn)|Language-Reference]]** — Complete `.trn` SSA/ANF syntax, types, ownership modes, `arena_scope`, host operations, native targets, and diagnostic codes.
+- **[[Standard Library & Async|Standard-Library-and-Async]]** — Capability-stratified `std/` meta-plate (**65** terranes across **18** sub-plates), structured `scope`/`join`/`race`, and deterministic simulation testing.
+- **[Generated API Docs](https://terrane.westness.cc/api/)** — Searchable static HTML API documentation for all Plates and modules.
+
+## Concepts & Internals
+
+- **[[Agentic Confidence (5 Pillars)|Agentic-Confidence]]** — Why mechanical verification replaces manual code-review loops.
+- **[[Terranes & Plates|Modules-and-Packages]]** — Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
+- **[[Verification, Wasm & Native AOT|Verification-and-Wasm]]** — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT, and 4-platform native codegen.
+- **[[Terrane VerifiedMark Profile|Spec-Format-Specification]]** — Conformance to [VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
+- **[[Contributing & Self-Hosting|Contributing-and-Self-Hosting]]** — Bootstrapping the 100% self-hosted compiler (`Stage 0 -> Stage 1 == Stage 2`), `.wasm` compiler seeds, and PR verification gates.

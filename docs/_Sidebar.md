@@ -1,21 +1,30 @@
-### Terrane Wiki
-
+### Start Here
 - [[Home]]
 - [[Getting Started|Getting-Started]]
-- [[Terrane Language Reference|Language-Reference]]
+- [Flagship Examples](https://github.com/bradwestness/terrane/tree/main/examples)
+
+### Guides
+- [[Building Apps & Extensions|Building-Apps]]
+- [[Pave Web Framework|Pave-Web-Framework]]
+- [[MCP Compiler Oracle|MCP-Oracle]]
+
+### Reference
+- [[CLI Reference|CLI-Reference]]
 - [[Human Spec Format (.trn.v.md)|Spec-Format]]
-- [[Terrane VerifiedMark Profile|Spec-Format-Specification]]
+- [[Terrane Language Reference (.trn)|Language-Reference]]
+- [[Standard Library & Async|Standard-Library-and-Async]]
+- [Generated API Docs](https://terrane.westness.cc/api/)
+
+### Concepts & Internals
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
-- [[Standard Library & Async|Standard-Library-and-Async]]
-- [[Pave Web Framework|Pave-Web-Framework]]
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]]
-- [[MCP Compiler Oracle|MCP-Oracle]]
+- [[Terrane VerifiedMark Profile|Spec-Format-Specification]]
+- [[Contributing & Self-Hosting|Contributing-and-Self-Hosting]]
 
 ---
 
-- [Encyclopedia & Playground](https://terrane.westness.cc)
-- [Generated API Docs](https://terrane.westness.cc/api/)
+- [Playground & Monograph](https://terrane.westness.cc)
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases)
 - [VerifiedMark Standard](https://verifiedmark.westness.cc/)
 - [GitHub Repository](https://github.com/bradwestness/terrane)
