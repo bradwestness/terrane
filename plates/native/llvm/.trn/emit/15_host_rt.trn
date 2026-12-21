@@ -39,6 +39,12 @@
 
   (const RT_RNG bytes "define internal i64 @trn_rt_rng_next_i64() {\nentry:\n  %x0 = load i64, ptr @trn_rng_state, align 8\n  %s1 = lshr i64 %x0, 12\n  %x1 = xor i64 %x0, %s1\n  %s2 = shl i64 %x1, 25\n  %x2 = xor i64 %x1, %s2\n  %s3 = lshr i64 %x2, 27\n  %x3 = xor i64 %x2, %s3\n  store i64 %x3, ptr @trn_rng_state, align 8\n  %res = mul i64 %x3, 2685821657736338717\n  ret i64 %res\n}\n\n")
 
+  (const RT_MEM_ALLOC_BUF bytes "define internal noalias align 8 ptr @trn_rt_mem_alloc_buf(i64 %n) {\nentry:\n  %neg = icmp slt i64 %n, 0\n  %cl = select i1 %neg, i64 0, i64 %n\n  %nb = shl i64 %cl, 3\n  %tot = add i64 %nb, 32\n  %hdr = call ptr @calloc(i64 1, i64 %tot)\n  %isnull = icmp eq ptr %hdr, null\n  br i1 %isnull, label %fail, label %ok\nok:\n  store i64 %cl, ptr %hdr, align 8\n  %dp = getelementptr inbounds i8, ptr %hdr, i64 32\n  %s1 = getelementptr inbounds i8, ptr %hdr, i64 8\n  store ptr %dp, ptr %s1, align 8\n  %s2 = getelementptr inbounds i8, ptr %hdr, i64 16\n  store i64 6076003084746002481, ptr %s2, align 8\n  %s3 = getelementptr inbounds i8, ptr %hdr, i64 24\n  store i64 %tot, ptr %s3, align 8\n  ret ptr %hdr\nfail:\n  ret ptr null\n}\n\n")
+
+  (const RT_MEM_ALLOC_BYTES bytes "define internal noalias align 8 ptr @trn_rt_mem_alloc_bytes(i64 %n) {\nentry:\n  %neg = icmp slt i64 %n, 0\n  %cl = select i1 %neg, i64 0, i64 %n\n  %tot = add i64 %cl, 32\n  %hdr = call ptr @calloc(i64 1, i64 %tot)\n  %isnull = icmp eq ptr %hdr, null\n  br i1 %isnull, label %fail, label %ok\nok:\n  store i64 %cl, ptr %hdr, align 8\n  %dp = getelementptr inbounds i8, ptr %hdr, i64 32\n  %s1 = getelementptr inbounds i8, ptr %hdr, i64 8\n  store ptr %dp, ptr %s1, align 8\n  %s2 = getelementptr inbounds i8, ptr %hdr, i64 16\n  store i64 6076003084746002481, ptr %s2, align 8\n  %s3 = getelementptr inbounds i8, ptr %hdr, i64 24\n  store i64 %tot, ptr %s3, align 8\n  ret ptr %hdr\nfail:\n  ret ptr null\n}\n\n")
+
+  (const RT_MEM_FREE bytes "define internal i64 @trn_rt_mem_free(ptr %hdr) {\nentry:\n  %isnull = icmp eq ptr %hdr, null\n  br i1 %isnull, label %nope, label %chk1\nchk1:\n  %s1 = getelementptr inbounds i8, ptr %hdr, i64 8\n  %dp = load ptr, ptr %s1, align 8\n  %exp = getelementptr inbounds i8, ptr %hdr, i64 32\n  %ok1 = icmp eq ptr %dp, %exp\n  br i1 %ok1, label %chk2, label %nope\nchk2:\n  %s2 = getelementptr inbounds i8, ptr %hdr, i64 16\n  %mg = load i64, ptr %s2, align 8\n  %ok2 = icmp eq i64 %mg, 6076003084746002481\n  br i1 %ok2, label %dofree, label %nope\ndofree:\n  store i64 0, ptr %hdr, align 8\n  store i64 0, ptr %s2, align 8\n  call void @free(ptr %hdr)\n  ret i64 1\nnope:\n  ret i64 0\n}\n\n")
+
   (fn emit_host_io_runtime
     (params (ref ctx cs::EmitState) (mut b sb::StrBuf))
     (eff alloc)
@@ -72,5 +78,8 @@
       (if (call cs::is_rt_used ctx 53) (then (do (call sb::str_buf_push_bytes b RT_CLK_NOW))))
       (if (call cs::is_rt_used ctx 86) (then (do (call sb::str_buf_push_bytes b RT_CLK_NS))))
       (if (call cs::is_rt_used ctx 54) (then (do (call sb::str_buf_push_bytes b RT_CLK_SLP))))
-      (if (call cs::is_rt_used ctx 55) (then (do (call sb::str_buf_push_bytes b RT_RNG))))))
+      (if (call cs::is_rt_used ctx 55) (then (do (call sb::str_buf_push_bytes b RT_RNG))))
+      (if (call cs::is_rt_used ctx 106) (then (do (call sb::str_buf_push_bytes b RT_MEM_ALLOC_BUF))))
+      (if (call cs::is_rt_used ctx 107) (then (do (call sb::str_buf_push_bytes b RT_MEM_ALLOC_BYTES))))
+      (if (or (call cs::is_rt_used ctx 108) (call cs::is_rt_used ctx 109)) (then (do (call sb::str_buf_push_bytes b RT_MEM_FREE))))))
 )

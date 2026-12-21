@@ -122,5 +122,25 @@
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
           (do (call a64_call_rt ctx 98))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "mem.alloc_buf")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 106))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "mem.alloc_bytes")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 107))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "mem.free_buf")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 108))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "mem.free_bytes")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 109))
+          (ret true)))
       (ret false)))
 )

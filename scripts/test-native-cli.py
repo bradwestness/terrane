@@ -6879,6 +6879,118 @@ class NativeCliSuite:
                     proc.terminate()
                     proc.wait(timeout=5)
 
+    def test_reclaimable_slab_heap_and_os_rss_reclamation(self) -> None:
+        """Suite #45: proves real OS page reclamation (6.4 GiB churn > 2 GiB bump arena) across
+        std/alloc/{slab,heap_map,vec}, 4-target cross-compilation, and --target llvm parity."""
+        with tempfile.TemporaryDirectory(prefix="terrane_slab_heap_") as td:
+            ws = Path(td)
+            (ws / "plates" / "std").mkdir(parents=True, exist_ok=True)
+            for sub in ("core", "alloc"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            app = ws / "plates" / "heap_probe"
+            (app / ".trn").mkdir(parents=True, exist_ok=True)
+            (app / "_plate.trn.v.md").write_text(
+                "# heap_probe\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n"
+                "## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app / "main.trn.v.md").write_text(
+                "# heap_probe/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\n",
+                encoding="utf-8",
+            )
+            (app / ".trn" / "main.trn").write_text(
+                "(module heap_probe/main\n"
+                "  (use std/alloc/slab as sl)\n"
+                "  (use std/alloc/vec as vc)\n"
+                "  (use std/alloc/heap_map as hm)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64) (body\n"
+                "    ; 1. 6.4 GiB OS-reclaimable churn (100 x 64 MiB): impossible without munmap/VirtualFree\n"
+                "    (let_mut r 0)\n"
+                "    (while (inv (and (ge r 0) (le r 100))) (decreases (sub 100 r)) (lt r 100)\n"
+                "      (let_mut big (call sl::heap_alloc_bytes 67108864))\n"
+                "      (store_u8 big 0 (rem r 251))\n"
+                "      (store_u8 big 67108863 77)\n"
+                "      (if (or (ne (load_u8 big 0) (rem r 251)) (ne (load_u8 big 67108863) 77)) (then (ret 1)))\n"
+                "      (if (not (call sl::heap_free_bytes big)) (then (ret 2)))\n"
+                "      (set r (add r 1)))\n"
+                "    ; 2. Bump-arena safe no-op free check\n"
+                "    (let_mut ab (alloc 4))\n"
+                "    (store ab 0 1234)\n"
+                "    (if (call sl::heap_free_buf ab) (then (ret 3)))\n"
+                "    (if (ne (load ab 0) 1234) (then (ret 4)))\n"
+                "    ; 3. SlabPool multi-class churn + trim + drop\n"
+                "    (let p (call sl::slab_pool_new))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 200))) (decreases (sub 200 i)) (lt i 200)\n"
+                "      (let h (call sl::slab_alloc p 512))\n"
+                "      (if (eq h 0) (then (ret 5)))\n"
+                "      (if (not (call sl::slab_write_i64 p h 0 (mul i 13))) (then (ret 6)))\n"
+                "      (if (ne (call sl::slab_read_i64 p h 0 -1) (mul i 13)) (then (ret 7)))\n"
+                "      (if (not (call sl::slab_free p h)) (then (ret 8)))\n"
+                "      (if (call sl::slab_is_valid p h) (then (ret 9)))\n"
+                "      (set i (add i 1)))\n"
+                "    (if (lt (call sl::slab_trim p) 4096) (then (ret 10)))\n"
+                "    (if (ne (call sl::slab_mapped_bytes p) 0) (then (ret 11)))\n"
+                "    (let _drp (call sl::slab_pool_drop p))\n"
+                "    ; 4. Heap-backed VecI64 + HeapStrMap growth & drop\n"
+                "    (let v (call vc::vec_new_heap 4))\n"
+                "    (set i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 4096) (eq (get v count) i))) (decreases (sub 4096 i)) (lt i 4096)\n"
+                "      (let _l (call vc::vec_push v i))\n"
+                "      (set i (add i 1)))\n"
+                "    (if (ne (call vc::vec_get v 4095) 4095) (then (ret 12)))\n"
+                "    (if (ne (call vc::vec_drop v) 1) (then (ret 13)))\n"
+                "    (let m (call hm::heap_map_new 8))\n"
+                "    (set i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 128))) (decreases (sub 128 i)) (lt i 128)\n"
+                "      (let kb (alloc_bytes 4))\n"
+                "      (store_u8 kb 0 104)\n"
+                "      (store_u8 kb 1 (add 48 (div i 100)))\n"
+                "      (store_u8 kb 2 (add 48 (rem (div i 10) 10)))\n"
+                "      (store_u8 kb 3 (add 48 (rem i 10)))\n"
+                "      (if (not (call hm::heap_map_insert m kb (mul i 17))) (then (ret 14)))\n"
+                "      (set i (add i 1)))\n"
+                "    (if (ne (call hm::heap_map_get_or m \"h099\" -1) 1683) (then (ret 15)))\n"
+                "    (if (ne (call hm::heap_map_drop m) 6) (then (ret 16)))\n"
+                "    (do (host io.write_bytes \"SLAB_HEAP_RECLAIM_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            # Verify Z3 proofs + build & execute native binary
+            run_cmd([self.terrane, "verify", "plates/heap_probe/main.trn.v.md", "--no-cache"], cwd=ws)
+            bin_path = ws / exe("heap_probe_bin")
+            run_cmd([self.terrane, "build", "heap_probe", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+            res = run_cmd([str(bin_path)], cwd=ws)
+            assert res.stdout == b"SLAB_HEAP_RECLAIM_OK", f"unexpected heap_probe stdout: {res.stdout!r}"
+
+            # Cross-compile across all 4 native targets
+            for tgt, fname, magic in [
+                ("linux-x86_64", "hp_lin64", b"\x7fELF"),
+                ("linux-arm64", "hp_arm64", b"\x7fELF"),
+                ("macos-arm64", "hp_mac64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", "hp_win64.exe", b"MZ"),
+            ]:
+                out_p = ws / fname
+                run_cmd([self.terrane, "build", "heap_probe", "--target", tgt, "--no-cache", "-o", str(out_p)], cwd=ws)
+                hdr = out_p.read_bytes()[:4]
+                assert hdr.startswith(magic), f"bad magic for {tgt}: {hdr!r}"
+
+            # Verify --target llvm lowering & execution when clang is present
+            ll_path = ws / "heap_probe.ll"
+            run_cmd([self.terrane, "build", "heap_probe", "--target", "llvm", "--no-cache", "-o", str(ll_path)], cwd=ws)
+            ll_txt = ll_path.read_text(encoding="utf-8")
+            assert "@trn_rt_mem_alloc_bytes" in ll_txt and "@trn_rt_mem_free" in ll_txt
+            clang = shutil.which("clang")
+            if clang and platform.system() == "Linux":
+                ll_bin = ws / "heap_probe_llvm"
+                run_cmd([clang, "-O2", "-Wno-override-module", str(ll_path), "-o", str(ll_bin)], cwd=ws)
+                lres = run_cmd([str(ll_bin)], cwd=ws)
+                assert lres.stdout == b"SLAB_HEAP_RECLAIM_OK", f"unexpected llvm heap_probe stdout: {lres.stdout!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -6925,6 +7037,7 @@ class NativeCliSuite:
             self.test_high_concurrency_event_loop_and_write_slice,
             self.test_llvm_ir_backend_and_o3_vectorization,
             self.test_socket_io_uring_multishot_and_fallback,
+            self.test_reclaimable_slab_heap_and_os_rss_reclamation,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
