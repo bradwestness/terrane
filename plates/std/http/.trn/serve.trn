@@ -19,6 +19,10 @@
   (const RECV_ERR i64 -2)
   (const WRITE_ERR i64 -1)
   (const WRITE_EAGAIN i64 -2)
+  (const MUX_ADD i64 1)
+  (const MUX_DEL i64 2)
+  (const MUX_MOD i64 3)
+  (const MUX_ET i64 256)
 
   (struct HttpRequest
     (field ok bool)
@@ -203,8 +207,7 @@
         (decreases (sub MAX_WRITE_ITERS it))
         (and (lt off n) (lt it MAX_WRITE_ITERS))
         (let rem (sub n off))
-        (let chunk (select (eq off 0) data (subslice_bytes data off rem)))
-        (let w (host net.tcp_write cfd chunk))
+        (let w (host net.tcp_write_slice cfd data off rem))
         (if (le w 0) (then (ret false)))
         (if (gt w rem) (then (set off n)) (else (set off (add off w))))
         (set it (add it 1)))
@@ -318,6 +321,52 @@
       (if (lt fd 0) (then (ret WRITE_ERR)))
       (if (eq (len data) 0) (then (ret 0)))
       (ret (host net.tcp_write fd data))))
+
+  (fn write_slice
+    (params (val fd i64) (ref data bytes) (val off i64) (val length i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (lt fd 0) (then (ret WRITE_ERR)))
+      (if (eq length 0) (then (ret 0)))
+      (let dlen (len data))
+      (if (or (lt off 0) (lt length 0) (gt off dlen) (gt length (sub dlen off)))
+        (then (ret WRITE_ERR)))
+      (ret (host net.tcp_write_slice fd data off length))))
+
+  (fn mux_create
+    (params)
+    (eff net)
+    (ret i64)
+    (body
+      (ret (host net.mux_create))))
+
+  (fn mux_ctl
+    (params (val mux_fd i64) (val op i64) (val fd i64) (val events i64) (val tag i64))
+    (eff net)
+    (ret bool)
+    (body
+      (if (or (lt mux_fd 0) (lt fd 0) (lt op MUX_ADD) (gt op MUX_MOD))
+        (then (ret false)))
+      (let op_ev (bor (shl op 32) (band events 65535)))
+      (ret (eq (host net.mux_ctl mux_fd fd op_ev tag) 0))))
+
+  (fn mux_wait
+    (params (val mux_fd i64) (mut out_buf buf) (val max_events i64) (val timeout_ms i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (lt mux_fd 0) (then (ret -1)))
+      (if (or (le max_events 0) (lt (len out_buf) 2)) (then (ret 0)))
+      (ret (host net.mux_wait mux_fd out_buf max_events timeout_ms))))
+
+  (fn mux_close
+    (params (val mux_fd i64))
+    (eff net)
+    (ret unit)
+    (body
+      (if (ge mux_fd 0) (then (let _c (host net.mux_close mux_fd))))
+      (ret unit)))
 
   (fn signal_fd
     (params)

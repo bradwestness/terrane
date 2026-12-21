@@ -51,7 +51,8 @@
     (field f_offs buf)
     (field f_lens buf)
     (field f_slab bytes)
-    (field tx_buf bytes))
+    (field tx_buf bytes)
+    (field tx_st buf))
 
   ; Dynamically serializes `{"message":"Hello, World!"}` directly into `out` per TFB `/json` spec.
   (fn push_json_hello
@@ -189,7 +190,7 @@
   ; Updates `tx_st[0]=tx_len`, `tx_st[1]=need_flush(0/1)`. Returns `true` on success or `false` on error.
   (fn stage_or_send_resp
     (params (val cfd i64) (ref rdata bytes) (val rlen i64) (val can_direct bool) (mut tx_buf bytes) (mut tx_st buf))
-    (eff alloc net)
+    (eff net)
     (req (and (ge rlen 0) (le rlen (len rdata)) (ge (len tx_st) 2)))
     (ret bool)
     (body
@@ -199,8 +200,7 @@
       (if (or (lt tx_len 0) (gt tx_len tx_cap)) (then (ret false)))
       (if can_direct
         (then
-          (let wire (subslice_bytes rdata 0 rlen))
-          (let w_res (call http::write_raw cfd wire))
+          (let w_res (call http::write_slice cfd rdata 0 rlen))
           (if (eq w_res WRITE_EAGAIN)
             (then
               (if (le rlen tx_cap)
@@ -224,8 +224,8 @@
   (fn finish_slot_io
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (ref sc WorkerScratch)
             (val direct bool) (val pos i64) (val cur_len i64) (ref tx_st buf))
-    (eff alloc net)
-    (req (and (ge slot 0) (le slot 256) (ge pos 0) (le pos cur_len) (ge (len tx_st) 4)))
+    (eff net)
+    (req (and (ge slot 0) (le slot 16384) (ge pos 0) (le pos cur_len) (ge (len tx_st) 4)))
     (ret unit)
     (body
       (let tx_len (load tx_st 0))
@@ -234,16 +234,17 @@
       (let close_after (ne (load tx_st 3) 0))
       (let rx_tmp (get sc rx_tmp))
       (let tx_buf (get sc tx_buf))
+      (let icap (call xsrv::pool_slot_in_cap pool))
       (if direct
         (then
           (if (and (lt pos cur_len) (not close_after) (le cur_len (len rx_tmp)))
             (then
               (let rem_n (sub cur_len pos))
-              (if (le rem_n POOL_IN_CAP)
+              (if (le rem_n icap)
                 (then
                   (let dst_slab (get pool in_slab))
                   (let in_lens (get pool in_len))
-                  (let dbase (mul slot POOL_IN_CAP))
+                  (let dbase (mul slot icap))
                   (if (and (lt slot (len in_lens)) (le rem_n (len dst_slab)) (ge dbase 0) (le dbase (sub (len dst_slab) rem_n)))
                     (then
                       (copy_bytes dst_slab dbase rx_tmp pos rem_n)
@@ -255,25 +256,19 @@
         (then
           (if (or out_pending need_flush_tx)
             (then
-              (let wire (subslice_bytes tx_buf 0 tx_len))
-              (if (not (call xsrv::pool_queue_out pool slot wire 0))
+              (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 tx_len))
                 (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
             (else
-              (let_mut w_res 0)
-              (arena_scope
-                (let wire (subslice_bytes tx_buf 0 tx_len))
-                (set w_res (call http::write_raw cfd wire)))
+              (let w_res (call http::write_slice cfd tx_buf 0 tx_len))
               (if (eq w_res WRITE_EAGAIN)
                 (then
-                  (let wire (subslice_bytes tx_buf 0 tx_len))
-                  (if (not (call xsrv::pool_queue_out pool slot wire 0))
+                  (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 tx_len))
                     (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
                 (elif (lt w_res 0)
                   (do (call xsrv::pool_close_slot pool slot))
                   (ret unit))
                 (elif (lt w_res tx_len)
-                  (let wire (subslice_bytes tx_buf 0 tx_len))
-                  (if (not (call xsrv::pool_queue_out pool slot wire w_res))
+                  (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf w_res (sub tx_len w_res)))
                     (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))))))))
       (if close_after
         (then
@@ -294,7 +289,7 @@
       (let in_lens (get pool in_len))
       (let oo (get pool out_off))
       (let ol (get pool out_len))
-      (if (or (lt slot 0) (ge slot (len fds)) (ge slot (len in_lens)) (ge slot (len oo)) (ge slot (len ol)) (gt slot 256)) (then (ret 0)))
+      (if (or (lt slot 0) (ge slot (len fds)) (ge slot (len in_lens)) (ge slot (len oo)) (ge slot (len ol)) (gt slot 16384)) (then (ret 0)))
       (let cfd (load fds slot))
       (if (lt cfd 0) (then (ret 0)))
       (let rx_tmp (get sc rx_tmp))
@@ -307,7 +302,8 @@
       (let f_lens (get sc f_lens))
       (let f_slab (get sc f_slab))
       (let tx_buf (get sc tx_buf))
-      (if (or (lt (len sp) 8) (lt (len meta) 3) (lt (len rng) 1)
+      (let tx_st (get sc tx_st))
+      (if (or (lt (len sp) 8) (lt (len meta) 3) (lt (len rng) 1) (lt (len tx_st) 4)
               (lt (len w_ids) 500) (lt (len w_rns) 500)
               (lt (len f_ids) 64) (lt (len f_offs) 64) (lt (len f_lens) 64))
         (then (ret 0)))
@@ -323,12 +319,15 @@
       (let cur_len0 (select direct nr (load in_lens slot)))
       (if (or (lt cur_len0 0) (gt cur_len0 65536)) (then (ret 0)))
       (let cur_len cur_len0)
-      (let base (select direct 0 (mul slot POOL_IN_CAP)))
+      (let icap (call xsrv::pool_slot_in_cap pool))
+      (let base (select direct 0 (mul slot icap)))
       (let src_buf (select direct rx_tmp (get pool in_slab)))
       (let slen (len src_buf))
-      (let tx_st (alloc 4))
+      (store tx_st 0 0)
+      (store tx_st 1 0)
       (let out_pending (lt (load oo slot) (load ol slot)))
       (store tx_st 2 (select out_pending 1 0))
+      (store tx_st 3 0)
       (let_mut pos 0)
       (let_mut handled 0)
       (let_mut close_after false)
