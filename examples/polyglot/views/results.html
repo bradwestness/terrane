@@ -1,0 +1,6 @@
+<!-- @params query: bytes, hit_count: i64, suggestions: bytes, hits_html: bytes -->
+<section id="results">
+  <div class="suggest">@svg('icons/sparkles.svg')<span>FST fuzzy suggestions: <code>{{ suggestions }}</code></span></div>
+  <div class="stats">{{ hit_count }} result(s) for <code>{{ query }}</code></div>
+  @raw(hits_html)
+</section>

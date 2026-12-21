@@ -1,33 +1,36 @@
-; Native test suite for `examples/polyglot` (`## Wasm` pure Rust library import).
+; Native test suite for `examples/polyglot` (AOT Rust fst + rust-stemmers + BM25).
 (module polyglot/tests/polyglot_suite
   (use std/core/cursor as cur)
-  (use polyglot/text as pt)
+  (use polyglot/engine as eng)
 
-  (fn test_slugify_and_words
+  (fn test_bm25_stemming_and_fst_fuzzy
     (params)
     (eff alloc)
     (ret bool)
     (body
-      (if (not (call cur::bytes_eq (call pt::slugify_text "Hello, Terrane World!") "hello-terrane-world"))
-        (then (ret false)))
-      (if (not (call cur::bytes_eq (call pt::slugify_text "  Polyglot   Wasm + Native AOT  ") "polyglot-wasm-native-aot"))
-        (then (ret false)))
-      (if (ne (call pt::count_words "polyglot wasm native aot") 4)
-        (then (ret false)))
-      (ret true)))
-
-  (fn test_levenshtein_and_fnv1a
-    (params)
-    (eff alloc)
-    (ret bool)
-    (body
-      (if (ne (call pt::edit_distance "kitten" "sitting") 3)
-        (then (ret false)))
-      (if (ne (call pt::edit_distance "terrane" "terrane") 0)
-        (then (ret false)))
-      (if (ne (call pt::hash_fnv1a "terrane") 1272531180)
-        (then (ret false)))
-      (if (ne (call pt::hash_fnv1a "") 2166136261)
-        (then (ret false)))
+      (let se (call eng::open))
+      (if (not (call cur::bytes_eq (call eng::stem se "running") "run")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call eng::stem se "proving") "prove")) (then (ret false)))
+      (let _1 (call eng::index_doc se 1 "Formal Verification Guide"
+        "Z3 proves memory safety and bounds invariants across every module."))
+      (let _2 (call eng::index_doc se 2 "Linux io_uring Networking"
+        "Multishot io_uring accepts and batches asynchronous socket receives and sends."))
+      (let _3 (call eng::index_doc se 3 "Polyglot WebAssembly Lifting"
+        "Compile Rust and C WebAssembly libraries directly into native executables."))
+      (let tc (call eng::commit se))
+      (if (or (ne (call eng::doc_count se) 3) (lt tc 15)) (then (ret false)))
+      ; Stemmed query "proving verified memory" must rank doc 1 first!
+      (let res (call eng::search_json se "proving verified memory" 3))
+      (if (lt (call cur::index_of_slice res 0 "\"id\":1") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice res 0 "\"Formal Verification Guide\"") 0) (then (ret false)))
+      ; Typo "verificaton" (edit distance 1) must suggest "verification" via BurntSushi fst::automaton::Levenshtein
+      (let sug (call eng::suggest_json se "verificaton" 2 5))
+      (if (lt (call cur::index_of_slice sug 0 "\"verification\"") 0) (then (ret false)))
+      ; Prefix "multish" must suggest "multishot"
+      (let pre (call eng::suggest_json se "multish" 1 5))
+      (if (lt (call cur::index_of_slice pre 0 "\"multishot\"") 0) (then (ret false)))
+      ; Reset clears corpus cleanly
+      (do (call eng::reset se))
+      (if (ne (call eng::doc_count se) 0) (then (ret false)))
       (ret true)))
 )

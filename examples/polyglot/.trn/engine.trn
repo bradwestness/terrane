@@ -1,0 +1,123 @@
+; Pure `Only: alloc` Terrane wrapper over AOT-lifted Rust search_engine.wasm (fst + rust-stemmers + BM25).
+(module polyglot/engine
+  (use polyglot/wasm/search_engine as se)
+
+  (const MAX_TITLE_BYTES i64 4096)
+  (const MAX_IO_BYTES i64 131072)
+
+  (struct SearchEngine
+    (field rt se::AotRt)
+    (field title_ptr i64)
+    (field body_ptr i64)
+    (field out_ptr i64))
+
+  (fn open
+    (params)
+    (eff alloc)
+    (ret SearchEngine)
+    (body
+      (let rt (call se::open "" false))
+      (let tp (call se::title_ptr rt))
+      (let bp (call se::body_ptr rt))
+      (let op (call se::out_ptr rt))
+      (ret (new SearchEngine rt tp bp op))))
+
+  (fn reset
+    (params (mut eng SearchEngine))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let _r (call se::reset_index (get eng rt)))
+      (ret unit)))
+
+  (fn index_doc
+    (params (mut eng SearchEngine) (val doc_id i64) (ref title bytes) (ref body bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let rt (get eng rt))
+      (let tlen (select (gt (len title) MAX_TITLE_BYTES) MAX_TITLE_BYTES (len title)))
+      (let blen (select (gt (len body) MAX_IO_BYTES) MAX_IO_BYTES (len body)))
+      (let tslice (select (eq tlen (len title)) title (subslice_bytes title 0 tlen)))
+      (let bslice (select (eq blen (len body)) body (subslice_bytes body 0 blen)))
+      (let _wt (call se::mem_write rt (get eng title_ptr) tslice))
+      (let _wb (call se::mem_write rt (get eng body_ptr) bslice))
+      (ret (call se::index_doc rt doc_id tlen blen))))
+
+  (fn commit
+    (params (mut eng SearchEngine))
+    (eff alloc)
+    (ret i64)
+    (body
+      (ret (call se::commit_index (get eng rt)))))
+
+  (fn doc_count
+    (params (mut eng SearchEngine))
+    (eff alloc)
+    (ret i64)
+    (body
+      (ret (call se::doc_count (get eng rt)))))
+
+  (fn term_count
+    (params (mut eng SearchEngine))
+    (eff alloc)
+    (ret i64)
+    (body
+      (ret (call se::term_count (get eng rt)))))
+
+  (fn search_json
+    (params (mut eng SearchEngine) (ref query bytes) (val limit i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rt (get eng rt))
+      (let qlen (select (gt (len query) MAX_IO_BYTES) MAX_IO_BYTES (len query)))
+      (if (or (le qlen 0) (le limit 0)) (then (ret "[]")))
+      (let qslice (select (eq qlen (len query)) query (subslice_bytes query 0 qlen)))
+      (let _wq (call se::mem_write rt (get eng body_ptr) qslice))
+      (let n (call se::search_bm25 rt qlen limit))
+      (if (le n 0) (then (ret "[]")))
+      (ret (call se::mem_read rt (get eng out_ptr) n))))
+
+  (fn search_tsv
+    (params (mut eng SearchEngine) (ref query bytes) (val limit i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rt (get eng rt))
+      (let qlen (select (gt (len query) MAX_IO_BYTES) MAX_IO_BYTES (len query)))
+      (if (or (le qlen 0) (le limit 0)) (then (ret "")))
+      (let qslice (select (eq qlen (len query)) query (subslice_bytes query 0 qlen)))
+      (let _wq (call se::mem_write rt (get eng body_ptr) qslice))
+      (let n (call se::search_tsv rt qlen limit))
+      (if (le n 0) (then (ret "")))
+      (ret (call se::mem_read rt (get eng out_ptr) n))))
+
+  (fn suggest_json
+    (params (mut eng SearchEngine) (ref prefix bytes) (val max_dist i64) (val limit i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rt (get eng rt))
+      (let plen (select (gt (len prefix) 256) 256 (len prefix)))
+      (if (or (le plen 0) (le limit 0)) (then (ret "[]")))
+      (let pslice (select (eq plen (len prefix)) prefix (subslice_bytes prefix 0 plen)))
+      (let _wp (call se::mem_write rt (get eng body_ptr) pslice))
+      (let n (call se::suggest_terms rt plen max_dist limit))
+      (if (le n 0) (then (ret "[]")))
+      (ret (call se::mem_read rt (get eng out_ptr) n))))
+
+  (fn stem
+    (params (mut eng SearchEngine) (ref word bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rt (get eng rt))
+      (let wlen (select (gt (len word) 128) 128 (len word)))
+      (if (le wlen 0) (then (ret "")))
+      (let wslice (select (eq wlen (len word)) word (subslice_bytes word 0 wlen)))
+      (let _ww (call se::mem_write rt (get eng body_ptr) wslice))
+      (let n (call se::stem_word rt wlen))
+      (if (le n 0) (then (ret "")))
+      (ret (call se::mem_read rt (get eng out_ptr) n))))
+)

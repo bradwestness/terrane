@@ -30,6 +30,8 @@ SVGs, `ext/pave/{page,hx,dev}` HTMX hypermedia helpers, and embedded file-backed
 ## Routes
 - `GET /health` -> `handle_request`
 - `GET /api/notes` -> `handle_request`
+- `POST /api/notes` -> `handle_request`
+- `DELETE /api/notes/:id` -> `handle_request`
 - `GET /` -> `handle_request`
 - `GET /notes` -> `handle_request`
 - `POST /notes` -> `handle_request`

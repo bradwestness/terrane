@@ -1,28 +1,31 @@
 # polyglot/main
 
-CLI entrypoint composing pure lifted Rust `text_kit.wasm` (`polyglot/text`) with the WASI Preview 1
-sandboxed filesystem library `wasi_kv.wasm` (`polyglot/wasm/wasi_kv`).
+CLI and Pave/HTMX web search entrypoint composing the pure `Only: alloc` Rust full-text search
+engine (`polyglot/engine` -> `wasm/search_engine.wasm`: BurntSushi `fst` + `rust-stemmers` Snowball
+Porter2 + Okapi BM25) with Terrane's filesystem walker, CLI argument parser, and standalone HTTP/1.1
+server.
 
 ## Permissions
-- Only: `alloc, io, fs`
+- Only: `alloc, io, fs, clock, net`
 
 ## Dependencies
-- `std` (allow: `alloc, io, fs`)
+- `std` (allow: `alloc, io, fs, clock, net`)
+- `ext/pave` (allow: `alloc`)
+- `ext/http` (allow: `alloc, io, clock, net`)
 
 ## Limits
-- Wasm size: <= 64 KB
-- Memory: <= 2 MB
+- Wasm size: <= 512 KB
+- Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked
 
 ## Behavior
 
-### `run_kv_sandbox_demo(dir: bytes) -> bytes`
-
-Exercises the lifted Rust WASI Preview 1 `wasi_kv.wasm` library against sandboxed directory `dir`:
-writes and reads back a key, verifies read-only mode rejects writes (`EPERM = 69`), verifies
-`../escape` path traversal is rejected (`ENOTCAPABLE = 76`), and deletes the key cleanly.
-
 ### `main(args: string) -> int`
 
-CLI entrypoint supporting `slug <text>`, `dist <a> <b>`, `kv-demo <dir>`, or default showcase.
+CLI and web search entrypoint supporting `search [--dir <path>] [--json] [--limit N] <query>`
+(Okapi BM25 full-text search with Snowball Porter2 stemming and snippets), `suggest [--dir <path>]
+[--dist 1|2] [--limit N] <term>` (BurntSushi `fst` prefix and Levenshtein fuzzy autocomplete),
+`stem <word>` (Snowball Porter2 English stemming), `serve [--dir <path>] [--host 127.0.0.1]
+[--port 8080]` (live Pave + HTMX search-as-you-type web UI with `/api/search`, `/api/suggest`, and
+`/healthz`), or no arguments for a built-in showcase demo.

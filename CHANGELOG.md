@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Curated Flagship Examples & Real-World Polyglot Full-Text Search Engine (`examples/`):**
+  - Rebuilt **`examples/polyglot/`** from tiny toy Wasm binaries into a real-world **Lucene-style Full-Text Documentation Search Engine** importing a BLAKE3-pinned, zero-import Rust `.wasm` library (`wasm/search_engine.wasm`, 131 KB, `Only: alloc`) built from **BurntSushi `fst` v0.4.7** (Finite State Transducer + Levenshtein fuzzy automaton), **`rust-stemmers` v1.2.0** (Snowball Porter2 English stemmer), and an **Okapi BM25** inverted index with 2× title boost and snippet extraction—exposing `search`, `suggest`, `stem`, and a live Pave + HTMX `serve` web search UI compiled ahead-of-time into a single ~680 KB native executable.
+  - Upgraded **`examples/notes/`** into a dual-mode CLI (`add`/`list`/`delete`) + Pave HTMX web UI + JSON REST API (`GET/POST /api/notes`, `DELETE /api/notes/:id`) + embedded SQLite 3.55.0 flagship app, and retired redundant/toy example directories (`examples/todo/`, `examples/orders_api/`, `examples/payments/`, `examples/wal_bench/`) after migrating their compiler/CLI regression tests to self-contained fixtures in `scripts/test-native-cli.py`.
+  - Added comprehensive, standardized `README.md` guides across every remaining example (`examples/{README,greeter,notes,weather,polyglot,tfb_bench,snippets}/README.md`) documenting architecture, capability sandboxes, configuration, endpoints, and build/cross-compile commands.
+
 ### Added
 - **Optional Linux Socket `io_uring` Multishot Ring (`plates/compiler/`, `plates/native/*`, `plates/std/http/serve`, `plates/ext/http/server`, `examples/tfb_bench/`):**
   - Added 4 tree-shaken `eff net` host operations (`net.uring_setup`, `net.uring_queue`, `net.uring_enter`, `net.uring_close`) across `compiler/{ir_checker,wasm_emit}` (reclaiming `128` unused `mod_info` words at `NATIVE_HOST_BASE = 6208`) and all 4 native backends (`plates/native/{x86_64_elf,arm64_elf}/emit/56_linux_net_uring.trn` raw Linux `io_uring_setup(425)` / `io_uring_enter(426)` with `IORING_ENTER_EXT_ARG` timeouts and `IORING_OP_ACCEPT` + `IORING_ACCEPT_MULTISHOT` + `SOCK_NONBLOCK|SOCK_CLOEXEC`, `IORING_OP_RECV`, `IORING_OP_SEND` + `MSG_NOSIGNAL`, `IORING_OP_POLL_ADD`, `IORING_OP_CLOSE`, `IORING_OP_ASYNC_CANCEL`; clean `-1` fallback stubs on macOS ARM64 & Windows x86-64).

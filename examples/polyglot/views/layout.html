@@ -1,0 +1,25 @@
+<!-- @params query: bytes, docs_count: i64, terms_count: i64, corpus_label: bytes, results_html: bytes -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terrane Polyglot Search — Rust FST + Snowball + BM25</title>
+  <link rel="stylesheet" href="@asset('app.css')">
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">@svg('icons/search.svg')<span>Terrane Polyglot Search</span></div>
+      <span class="pill">Rust fst + Snowball + BM25 (AOT Wasm)</span>
+    </header>
+    <div class="stats">Corpus: <strong>{{ corpus_label }}</strong> &middot; {{ docs_count }} docs &middot; {{ terms_count }} unique terms in FST</div>
+    <form class="search-bar" method="get" action="/search" hx-get="/search" hx-target="#results" hx-swap="outerHTML" hx-trigger="input changed delay:150ms from:input, submit">
+      @svg('icons/search.svg')
+      <input type="search" name="q" value="{{ query }}" placeholder="Search docs (Snowball stemming + Okapi BM25 + fuzzy FST suggestions)...">
+    </form>
+    @raw(results_html)
+  </main>
+</body>
+</html>

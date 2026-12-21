@@ -1,30 +1,90 @@
-# Terrane Notes — Pave + SQLite Web App (`examples/notes`)
+# `examples/notes` — Full-Stack Local-First Web + CLI App (Pave + SQLite)
 
-Flagship full-stack Terrane web application pairing **Pave** (`ext/pave/{page,hx,dev}`,
-compile-time verified `views/*.html` templates, `## Assets` fingerprinted CSS & Lucide SVG icons)
-with embedded, file-backed **SQLite 3.55.0** (`ext/sqlite/db`) compiled ahead-of-time into a
-single self-contained native executable.
+Flagship full-stack Terrane application combining **Pave** (compile-time verified HTML5 templates,
+fingerprinted CSS & Lucide SVG assets, HTMX partial swaps), embedded file-backed **SQLite 3.55.0**
+(`ext/sqlite/db`), declarative **compile-time app wiring** (`## Config`, `## Services`, `## Routes`,
+`/healthz`/`/readyz`), a JSON REST API, and a dual-mode CLI—all compiled into a single
+zero-dependency native executable.
 
-## Features
+## What It Demonstrates
 
-- **Real embedded SQLite 3.55.0 (`ext/sqlite/db`):** File-backed `notes.db` stored inside a
-  sandboxed WASI preopen directory (`--db-dir`), using parameterized SQL bindings (`?1`, `?2`, `?3`)
-  for create, search (`LIKE`), pin/unpin, delete, and direct JSON export (`/api/notes`).
+- **Zero-Runtime-Dependency SQLite 3.55.0 (`ext/sqlite/db`):** File-backed `notes.db` running inside
+  a capability-sandboxed WASI preopen directory (`--db-dir`), using parameterized SQL bindings
+  (`?1`, `?2`, `?3`) to prevent SQL injection by construction.
 - **Pave Hypermedia UI (`ext/pave` + `views/*.html` + `## Assets`):** Zero inline HTML/CSS/SVG
-  strings; compile-time verified HTML5 templates auto-escape user input, swap `#notes-list` live
-  with HTMX on create/search/pin/delete, and serve content-fingerprinted `/static/app.<hash>.css`
-  with `ETag` / `304 Not Modified` / `immutable` caching.
-- **Single-file native deployment:** Zero runtime `.wasm`, `.so`, `.dll`, or external DB server
-  needed.
+  strings in code; templates are checked and compiled at build time with automatic XSS escaping,
+  HTMX live `#notes-list` swaps on create/search/pin/delete, and content-fingerprinted
+  `/static/app.<hash>.css` served with `ETag` / `304 Not Modified` / `immutable` cache headers.
+- **Declarative App Wiring (`_plate.trn.v.md` -> synthesized `notes/app`):** Layered 12-factor
+  config (`CLI flags > env vars > defaults`), ordered service startup/shutdown (`open_notes_db` ->
+  `close`), and built-in Kubernetes-style `/healthz` and `/readyz` probes.
+- **Dual-Mode CLI + Web + JSON API:** Use the exact same binary from your terminal (`notes add`,
+  `notes list`, `notes delete`) or as an HTTP/1.1 web & REST server sharing the same SQLite file.
+- **Strict Least Privilege (`Only: alloc, io, fs, clock, net`, NO `http`):** Even if compromised, the
+  binary has no outbound HTTP capability; `notes/store` is further attenuated to `Only: alloc, io, fs`.
+
+## Project Layout
+
+```text
+examples/notes/
+├── _plate.trn.v.md   # Permissions, ## Config, ## Services, ## Routes, ## Assets
+├── store.trn.v.md    # SQLite 3.55.0 persistence & Pave list renderer (`Only: alloc, io, fs`)
+├── main.trn.v.md     # Dual-mode CLI + HTTP/1.1 router + --selftest entrypoint
+├── views/            # Compile-time verified HTML5 templates (layout, notes_list, note_item)
+├── assets/           # app.css + inline Lucide SVG icons (notebook, plus, search, pin, trash)
+└── .trn/             # Agent-authored hidden Terrane implementations
+```
+
+## Configuration
+
+| Key | CLI Flag | Env Var | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `host` | `--host` | `NOTES_HOST` | `127.0.0.1` | non-empty |
+| `port` | `--port` | `NOTES_PORT` | `8080` | `0..=65535` |
+| `db_dir` | `--db-dir` | `NOTES_DB_DIR` | `.terrane/notes_data` | non-empty |
+| `selftest_dir` | `--selftest` | `NOTES_SELFTEST` | `""` | optional |
+
+## HTTP Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/` or `/notes?q=...` | Full Pave HTML page (or `#notes-list` HTMX partial when `HX-Request: true`) |
+| `POST` | `/notes` | Create a note from form fields (`title`, `body`, `tag`) and return updated HTML |
+| `POST` | `/notes/:id/pin` | Toggle pin state on note `:id` |
+| `POST` | `/notes/:id/delete` | Delete note `:id` |
+| `GET` | `/api/notes` | Return all notes ordered by `pinned DESC, id DESC` as JSON |
+| `POST` | `/api/notes` | Create a note (`201 Created` JSON `{"id":N,"created":true}`) |
+| `DELETE` | `/api/notes/:id` | Delete note `:id` (`200 OK` JSON `{"deleted":true}`) |
+| `GET` | `/health`, `/healthz`, `/readyz` | Service & lifecycle readiness JSON probes |
+| `GET` | `/static/*` | Content-fingerprinted static CSS & assets (`ETag` + `immutable`) |
 
 ## Verify, Build, and Run
 
 ```bash
+# 1. Verify Z3 contracts, Pave HTML templates, assets, and synthesized app wiring
 terrane verify examples/notes
-terrane build examples/notes --native -o notes
-./notes --port 8080 --db-dir ./notes_data
-# Open http://127.0.0.1:8080 (or GET http://127.0.0.1:8080/api/notes)
 
-# Or run live with hot reload:
-terrane dev examples/notes -- --port 8080
+# 2. Build a standalone single-file native executable (SQLite + CSS + SVGs baked in)
+terrane build examples/notes --native -o notes
+
+# 3. Manage notes directly from the CLI
+mkdir -p ./notes_data
+./notes add "Ship Terrane 1.0" --body "Pave + SQLite + CLI in one binary" --tag milestone --db-dir ./notes_data
+./notes list --db-dir ./notes_data
+
+# 4. Serve the live HTMX web UI & JSON REST API over the same SQLite database
+./notes --port 8080 --db-dir ./notes_data
+# Open http://127.0.0.1:8080
+# curl http://127.0.0.1:8080/api/notes
+
+# 5. Live development with automatic rebuild + browser reload on save
+terrane dev examples/notes -- --port 8080 --db-dir ./notes_data
+
+# 6. Run the built-in deterministic SQLite + XSS + persistence self-test
+./notes --selftest /tmp/notes_selftest
+
+# 7. Cross-compile for Linux ARM64, macOS ARM64, or Windows x86-64
+terrane build examples/notes --native --target linux-arm64 -o notes-linux-arm64
+terrane build examples/notes --native --target macos-arm64 -o notes-macos-arm64
+terrane build examples/notes --native --target windows-x86_64 -o notes.exe
 ```

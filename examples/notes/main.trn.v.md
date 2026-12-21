@@ -26,11 +26,12 @@ assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 
 
 ### `handle_request(db: ext/sqlite/db::SqliteDb, method: bytes, target: bytes, headers: bytes, body: bytes, boot_token: bytes) -> bytes`
 
-Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `/api/notes`, `/`,
-`/notes`, `/notes/:id/pin`, and `/notes/:id/delete`, returning a `std/http/server` response
-envelope.
+Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `GET/POST /api/notes`,
+`DELETE /api/notes/:id`, `/`, `/notes`, `/notes/:id/pin`, and `/notes/:id/delete`, returning a
+`std/http/server` response envelope.
 
 ### `main(args: string) -> int`
 
-CLI entrypoint supporting `--port <N>` (default `8080`), `--db-dir <dir>` (default `.terrane/notes_data`),
+Dual-mode CLI and HTTP/1.1 server entrypoint supporting `add <title> [--body <text>] [--tag <tag>]`,
+`list [--json]`, `delete <id>`, `serve [--port <N>]`, `--db-dir <dir>` (default `.terrane/notes_data`),
 and `--selftest <dir>` for deterministic SQLite + Pave round-trip verification.

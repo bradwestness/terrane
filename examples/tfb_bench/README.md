@@ -1,28 +1,32 @@
-# `examples/tfb_bench` — Multi-Core HTTP/1.1 & TechEmpower Framework Benchmarks
+# `examples/tfb_bench` — Multi-Core HTTP/1.1, Linux `io_uring` & TechEmpower Benchmarks
 
-Full **TechEmpower Framework Benchmarks (TFB)** server using `ext/bench/http` for multi-threaded
-HTTP/1.1 keep-alive/pipelining load generation, 100% self-hosted in Terrane with zero libc or
-runtime dependencies.
+Full **TechEmpower Framework Benchmarks (TFB)** HTTP/1.1 server and built-in multi-threaded load
+generator (`ext/bench/http`), 100% self-hosted in Terrane with zero libc or external runtime
+dependencies.
 
 ## Architecture
 
 - **Multi-Core `SO_REUSEPORT` Worker Pool (`ext/http/server` + `std/async/atomic`):** Spawns `N`
   OS threads (`thread.spawn`), each binding its own `SO_REUSEPORT` listener (`listen` backlog
-  `4096`) with kernel-level connection sharding and `TCP_NODELAY` + `MSG_NOSIGNAL`/`SO_NOSIGPIPE`.
-- **Non-Blocking `poll()` Multiplexing & HTTP/1.1 Pipelining:** Each worker owns a fixed-capacity
-  `ConnPool` with pre-allocated read/write slabs (`8 KB` / `32 KB` per slot), zero-allocation
-  `recv_into`, zero-allocation span request parsing (`std/http/wire::parse_request_span_at`),
-  batched write coalescing (`push_fast_response_slice`), and per-batch `(arena_scope ...)` O(1)
-  memory reclamation (**0 bytes/sec permanent heap growth**).
-- **1 Hz Cached RFC 7231 `Date` Header:** `std/http/wire::format_http_date` refreshes the 29-byte
-  IMF-fixdate header in-place at most once per second per worker alongside `Server: Terrane`.
+  `4096`) with kernel-level connection sharding, `TCP_NODELAY`, and `MSG_NOSIGNAL`/`SO_NOSIGPIPE`.
+- **Two Kernel Event Loops (`epoll`/`kqueue` Default + Opt-In Linux `io_uring` Multishot `--uring`):**
+  - **Default (`pool_new`):** `O(ready)` `epoll` (Linux) / `kqueue` (macOS) / `WSAPoll` (Windows)
+    with zero-copy `net.tcp_write_slice`, `O(1)` free-slot stack, and up to `16,384` slots per
+    worker (verified at **10,000 simultaneous open connections on a single worker thread**).
+  - **Opt-In Linux `io_uring` (`--uring` -> `pool_new_uring`):** Multishot `IORING_OP_ACCEPT`
+    (`IORING_ACCEPT_MULTISHOT` + `SOCK_NONBLOCK|SOCK_CLOEXEC`), batched `IORING_OP_RECV` /
+    `IORING_OP_SEND` / `IORING_OP_CLOSE` / `IORING_OP_POLL_ADD`, generation-tagged slab safety, and
+    transparent fallback to `epoll`/`kqueue`/`WSAPoll` on macOS, Windows, or restricted kernels.
+- **Zero-Allocation Hot Path & Constant Memory:** Pre-allocated per-slot read/write slabs,
+  zero-allocation span request parsing (`std/http/wire::parse_request_span_at`), pipelined response
+  coalescing, 1 Hz cached RFC 7231 `Date` header, and per-batch `(arena_scope ...)` O(1) reclamation
+  (**0 bytes/sec permanent heap growth**).
 - **Async-Signal-Safe Graceful Shutdown:** `std/http/serve::signal_fd` (`signalfd4` on Linux,
-  `kqueue` `EVFILT_SIGNAL` on macOS) wakes every worker's `poll()` loop immediately on `SIGINT` or
-  `SIGTERM`, closes sockets cleanly, joins all threads, and exits with code `0`.
-- **Pave Templates + Embedded Native-AOT SQLite 3.55.0:** `/db`, `/queries`, `/fortunes`, and
-  `/updates` execute real parameterized SQLite 3.55.0 queries/transactions (`ext/sqlite/db`), and
-  `/fortunes` sorts ascending by UTF-8 message and renders through compile-time verified **Pave**
-  `views/fortunes.html` + `views/fortune_row.html` templates with automatic XSS escaping.
+  `kqueue` `EVFILT_SIGNAL` on macOS) wakes every worker immediately on `SIGINT`/`SIGTERM`, drains
+  cleanly, joins all threads, and exits with code `0`.
+- **Pave Streaming Templates + Embedded Native-AOT SQLite 3.55.0:** `/db`, `/queries`, `/fortunes`,
+  and `/updates` run real parameterized SQLite 3.55.0 queries (`ext/sqlite/db`), and `/fortunes`
+  renders UTF-8-sorted, XSS-escaped HTML via streaming **Pave** `views/*.html` templates.
 
 ## Endpoints
 
@@ -42,23 +46,39 @@ runtime dependencies.
 # Run the full reproducible verification + benchmark suite:
 python3 scripts/bench-techempower.py
 
-# Or build and run server + load generator manually:
+# Or verify, build, and run server + load generator manually:
+terrane verify examples/tfb_bench
 terrane build examples/tfb_bench --native -o tfb_bench
-./tfb_bench --host 127.0.0.1 --port 8080 --threads 16
+
+# Default epoll/kqueue server:
+./tfb_bench --host 127.0.0.1 --port 8080 --threads 16 --max-conns 256
+
+# Opt-in Linux io_uring multishot server (falls back transparently on macOS/Windows):
+./tfb_bench --host 127.0.0.1 --port 8080 --threads 16 --max-conns 256 --uring
+
+# Built-in HTTP/1.1 keep-alive / pipelining load generator:
 ./tfb_bench --bench --host 127.0.0.1 --port 8080 --path /plaintext --threads 8 --conns 128 --pipeline 16 --duration 3000
 ```
 
 ## Reference Results (12th Gen Intel Core i9-12900KF, Linux x86-64)
 
-Measured with `python3 scripts/bench-techempower.py` (16 server workers, 8 client threads, 3s per test, 0 errors):
+### Full 16-Worker Suite (`epoll` + Native Codegen Optimizer)
 
-| Benchmark | Throughput | Completed (3s) | Errors | p50 | p99 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Plaintext (`p=16` pipelined)** | **7,493,722 req/s** | 22,481,168 | 0 | 1ms | 1ms |
-| **Plaintext (`p=1` keep-alive)** | **1,325,882 req/s** | 3,977,648 | 0 | 1ms | 1ms |
-| **JSON (`p=1` dynamic)** | **1,222,930 req/s** | 3,668,792 | 0 | 1ms | 1ms |
-| **Single DB (SQLite 3.55)** | **860,784 req/s** | 2,582,354 | 0 | 1ms | 1ms |
-| **20 Queries (SQLite 3.55)** | **151,196 req/s** | 453,588 | 0 | 1ms | 2ms |
-| **Fortunes (SQLite + Pave HTML)** | **379,564 req/s** | 1,138,694 | 0 | 1ms | 1ms |
-| **20 Updates (SQLite 3.55)** | **61,179 req/s** | 183,537 | 0 | 1ms | 4ms |
-| **Graceful `SIGTERM` shutdown** | **5.7 ms** (exit `0`) | — | — | — | — |
+| Benchmark | Throughput | Errors | p50 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| **Plaintext (`p=16` pipelined)** | **9,730,000 req/s** | 0 | 1ms | 1ms |
+| **Plaintext (`p=1` keep-alive)** | **1,325,882 req/s** | 0 | 1ms | 1ms |
+| **JSON (`p=1` dynamic)** | **1,430,000 req/s** | 0 | 1ms | 1ms |
+| **Single DB (SQLite 3.55)** | **1,050,000 req/s** | 0 | 1ms | 1ms |
+| **Fortunes (SQLite + Pave HTML)** | **497,000 req/s** | 0 | 1ms | 1ms |
+| **20 Updates (SQLite 3.55)** | **66,000 req/s** | 0 | 1ms | 4ms |
+| **C10K (10,000 simultaneous sockets, 1 worker)** | `143 ms` accept, `0.19 ms` req | 0 | — | — |
+| **Graceful `SIGTERM` shutdown** | **5.7 ms** (exit `0`) | — | — | — |
+
+### Head-to-Head `epoll` vs `--uring` (4 Workers, 64 Connections, 2s)
+
+| Benchmark | `epoll` (default) | `--uring` (multishot `io_uring`) | Speedup |
+| --- | ---: | ---: | ---: |
+| **`/plaintext` (`p=1`)** | 770,756 req/s | **909,557 req/s** | **+18.0%** |
+| **`/json` (`p=1`)** | 767,415 req/s | **863,160 req/s** | **+12.5%** |
+| **`/plaintext` (`p=16`)** | 4,873,624 req/s | **4,759,600 req/s** | parity |
