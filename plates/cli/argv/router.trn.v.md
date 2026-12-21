@@ -88,9 +88,12 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"build\x00greeter\x00--target\x00macos-arm64" | "0.1.0" | 0 |
 | b"build\x00greeter\x00--target\x00windows-x86_64" | "0.1.0" | 0 |
 | b"build\x00greeter\x00--target\x00x86_64-unknown-linux-gnu" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00llvm" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--target\x00llvm-ir" | "0.1.0" | 0 |
 | b"build\x00greeter\x00--target\x00bogus" | "0.1.0" | 2 |
 | b"emit\x00a.trn\x00-o\x00a\x00--native" | "0.1.0" | 0 |
 | b"emit\x00a.trn\x00-o\x00a\x00--target\x00linux-arm64" | "0.1.0" | 0 |
+| b"emit\x00a.trn\x00-o\x00a.ll\x00--target\x00llvm" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--component" | "0.1.0" | 2 |
 | b"check\x00a.trn\x00--native" | "0.1.0" | 2 |
 | b"check\x00a.trn\x00--target\x00linux-arm64" | "0.1.0" | 2 |

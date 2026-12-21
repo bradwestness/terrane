@@ -214,7 +214,7 @@
         (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
       (let _cm (host fs.chmod_exec out_path))
       (if json_out
-        (then (do (call emit_build_json out_path (len payload) true false false)))
+        (then (do (call emit_build_json out_path (len payload) true false false false)))
         (else (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len payload)) (host io.write_bytes " bytes)\n"))))
       (ret 0)))
 

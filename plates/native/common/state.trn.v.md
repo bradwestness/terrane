@@ -6,7 +6,7 @@ target-isolated native backends.
 
 ## Constants
 - `MAX_CODE = 6291456`
-- `MAX_RO = 262144`
+- `MAX_RO = 524288`
 - `MAX_FNS = 4096`
 - `MAX_CONSTS = 2048`
 - `MAX_LOCALS = 256`
@@ -55,7 +55,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 262144 and len(tables) == 278528`
+- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 524288 and len(tables) == 278528`
 
 ## Behavior
 
@@ -175,7 +175,7 @@ Returns a copy of `ctx.ro[0..ro_pos]` with every static string descriptor's `ptr
 `ro_base_va + desc_off + 16` for fixed-VA ELF64/PE64 executables.
 
 - Given `0 <= ro_base_va <= 1000000000000`
-- Returns `len(result) <= 262144`
+- Returns `len(result) <= 524288`
 
 ### `append_pie_ro_index(ctx: EmitState) -> int`
 

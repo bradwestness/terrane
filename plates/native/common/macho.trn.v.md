@@ -25,7 +25,7 @@ Packs ARM64 machine `code` (placed at file offset `0x1000`, `vmaddr = 0x10000100
 ad-hoc SHA-256 signed Mach-O 64-bit executable for `aarch64-apple-darwin`.
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `65273856` bytes.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 262144`
+- Given `len(code) <= 65011712 and len(rodata) <= 524288`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -38,5 +38,5 @@ Packs ARM64 machine `code` and `rodata` into a Mach-O 64-bit executable. When `n
 is `true`, adds a 16 KB `__DATA` (`__got`) segment and `LC_DYLD_INFO_ONLY` bind table binding
 `_pthread_create` (`__DATA+0`) and `_pthread_join` (`__DATA+8`) from `/usr/lib/libSystem.B.dylib`.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 262144`
+- Given `len(code) <= 65011712 and len(rodata) <= 524288`
 - Returns `len(result) >= 0`
