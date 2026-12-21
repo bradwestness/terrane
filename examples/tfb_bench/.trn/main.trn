@@ -11,7 +11,7 @@
   (use ext/http/server as xsrv)
   (use ext/pave/page as pg)
   (use tfb_bench/db as tdb)
-  (use tfb_bench/loadgen as lg)
+  (use ext/bench/http as bh)
 
   (const SERVER_NAME bytes "Terrane")
   (const CT_PLAIN bytes "text/plain")
@@ -518,7 +518,7 @@
           (let bc (call parse_int_or (call arg_value args "--conns" "64") 64))
           (let bp (call parse_int_or (call arg_value args "--pipeline" "1") 1))
           (let bd (call parse_int_or (call arg_value args "--duration" "3000") 3000))
-          (ret (call lg::run_bench host port path bt bc bp bd))))
+          (ret (call bh::run_http_bench_json host port path bt bc bp bd))))
 
       (let def_w (call xsrv::default_worker_count))
       (let nw0 (call parse_int_or (call arg_value args "--threads" "") def_w))
