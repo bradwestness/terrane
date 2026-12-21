@@ -11,6 +11,7 @@ Wasm ceiling.
 
 ## Includes
 - `ext/brotli`
+- `ext/resilience`
 
 ## Limits
 - Wasm size: <= 200 KB

@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Eliminated split `stderr`/`stdout` output wherever `(host io.write_i64 ...)` was previously called inside error lines (`lint`, `build`/`emit` static-check diagnostics, `test FAILED`, and `bootstrap` seed drift), and included `code=<N> line=<L>` in single-file `terrane lint <file>` failures.
 
 ### Added
+- **First-Party Extensions Library — Resilience Primitives (`plates/ext/resilience/`):**
+  - Added Z3-verified `plates/ext/resilience/backoff` (`32/32` proofs, `1.4 KB` Wasm) providing overflow-safe exponential backoff ceilings (`exp_backoff_cap`), AWS-style full-jitter delay calculation (`full_jitter_delay_ms` over `std/rand/prng`), RFC 9110 `Retry-After` delta-seconds parsing (`parse_retry_after_ms`), policy-aware HTTP retry classification (`should_retry_http`), and bounded backoff sleep (`sleep_backoff_ms`).
+  - Added Z3-verified `plates/ext/resilience/breaker` (`31/31` proofs, `2.2 KB` Wasm) providing a formally proved 3-state Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN` with strict single-probe admission) and a millitoken-precision Token-Bucket Rate Limiter (`0 <= tokens_milli <= cap_milli`).
+  - Covered by native Terrane test suite `plates/ext/resilience/tests/resilience_suite` (`2` native tests, `28/28` proofs).
 - **File Watcher & Hot Reload (`terrane dev`) + Cross-Platform Process Termination (`fs.kill_pid`):**
   - Added `eff fs` host op `(host fs.kill_pid pid)` (`st[76]`, tree-shaken to 0 bytes when unused) across `compiler/{ir_checker,wasm_emit}`, `native/common/{state/10_reach,pe64,x64_isa,a64_isa}`, and all four native AOT backends: Linux x86-64 `SYS_kill(62, SIGTERM)`, Linux ARM64 `SYS_kill(129, SIGTERM)`, macOS ARM64 BSD `SYS_kill(37, SIGTERM)`, and Windows x86-64 `TerminateProcess` (IAT slot 47).
   - Added `terrane dev [target] [--interval <ms>] [--verify] [--no-cache] [--max-reloads <n>] [-- <args...>]` (`CMD_DEV = 26` in `cli/argv/router`, implemented in `tools/terrane_net/main/35_dev_watch.trn`):
