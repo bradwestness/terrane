@@ -1,6 +1,6 @@
 # weather/web
 
-XSS-safe Terrane Web (compile-time verified `views/*.{html,xml}` templates + `## Assets` + `ext/htmx` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
+XSS-safe **Pave** (`ext/pave/{page,hx,dev}` + compile-time verified `views/*.{html,xml}` templates + `## Assets` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
@@ -13,7 +13,7 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `std/json` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
-- `ext/htmx` (allow: `alloc`)
+- `ext/pave` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 192 KB

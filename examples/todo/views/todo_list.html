@@ -1,0 +1,8 @@
+<!-- @params is_empty: bool, rows: raw -->
+<article id="todo-list">
+  @if (is_empty)
+  <p>No todos yet. Add one above or via the CLI!</p>
+  @else
+  @raw(rows)
+  @endif
+</article>

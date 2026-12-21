@@ -1,6 +1,6 @@
-# ext/htmx/attrs
+# ext/pave/attrs
 
-Declarative HTMX attribute helpers extending `std/html/builder::HtmlBuilder`. Inherits
+Declarative Pave / HTMX attribute helpers extending `std/html/builder::HtmlBuilder`. Inherits
 `HtmlBuilder`'s representation invariant automatically across Plates and preserves Z3-verified
 open-tag (`in_open_tag == 1`) and balanced nesting (`depth == old(depth)`) framing.
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pave Web Framework (`plates/ext/pave/`, `docs/Pave-Web-Framework.md`, `plates/ext/pave/README.md`):**
+  - Promoted `plates/ext/htmx/` into **Pave** (`plates/ext/pave/`), the paved path for building compile-time verified Terrane MVC / hypermedia web applications, with four focused `Only: alloc` modules: `ext/pave/page` (`html_ok`, `partial_ok`, `xml_ok`, `rss_ok`, `page_or_partial`, `redirect_see_other`, `redirect_smart`, `route_path`, `query_or`, `form_or`), `ext/pave/hx` (HTMX request inspection & `HX-*` headers), `ext/pave/attrs` (Z3-verified `HtmlBuilder` `hx-*` attributes), and `ext/pave/dev` (`/__dev/boot` live-reload helpers moved out of `ext/http/middleware` so `ext/http` stays strictly transport-level).
+  - Migrated `examples/todo/` off inline HTML/CSS/SVG strings onto Pave (`views/*.html`, `## Assets` with `assets/app.css` + 5 Lucide SVGs, `ext/pave/page`), cutting `examples/todo/.trn/web.trn` from 392 to 203 lines, and updated `examples/weather/` onto `ext/pave/{page,hx,dev}`.
+  - Added dedicated Pave architecture & authoring documentation (`docs/Pave-Web-Framework.md` synced to the GitHub Wiki, plus `plates/ext/pave/README.md`).
+
 ## [0.9.0] - 2026-12-21
 
 ### Added

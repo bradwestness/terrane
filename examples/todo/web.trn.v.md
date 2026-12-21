@@ -1,7 +1,8 @@
 # todo/web
 
-Z3-verified XSS-safe HTML5 + HTMX + Pico CSS web UI and JSON REST API router for `todo`,
-built on `todo/domain`, `std/html/builder`, `std/http/server`, `std/json`, and `std/text/str`.
+Z3-verified **Pave** web UI (`ext/pave/page` + compile-time verified `views/*.html` templates +
+`## Assets` static bundle) and JSON REST API router for `todo`, built on `todo/domain`,
+`std/http/server`, `std/json`, and `std/text/str`.
 
 ## Permissions
 - Only: `alloc, fs, clock`
@@ -11,13 +12,13 @@ built on `todo/domain`, `std/html/builder`, `std/http/server`, `std/json`, and `
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
-- `std/html` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 - `std/db` (allow: `alloc, fs`)
 - `std/time` (allow: `clock`)
+- `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 56 KB
+- Wasm size: <= 64 KB
 - Memory: <= 512 KB
 - Fuel: <= 1,000,000
 - Overflow: checked
@@ -27,7 +28,7 @@ built on `todo/domain`, `std/html/builder`, `std/http/server`, `std/json`, and `
 ### `parse_form_title(body: bytes) -> bytes`
 
 Extracts and URL-decodes the `title` field from an `application/x-www-form-urlencoded` request
-body (or returns `""` if absent).
+body (or returns `""` if absent) via `ext/pave/page::form_or`.
 
 - Returns `len(result) >= 0`
 
@@ -52,11 +53,12 @@ defaulting to `"all"`.
 | "/api/todos?filter=done" | "done" |
 | "/api/todos?filter=other" | "all" |
 
-### `handle_http_request(db_path: bytes, method: bytes, target: bytes, body: bytes) -> bytes`
+### `handle_http_request(db_path: bytes, method: bytes, target: bytes, headers: bytes, body: bytes) -> bytes`
 
-Routes an HTTP request (`method`, `target`, `body`) against durable store `db_path` across both
-the HTMX + Pico CSS web UI (`/`, `/ui/todos`, `/ui/todos/:id/toggle`, `/ui/todos/:id`) and the
-JSON REST API (`/health`, `/api/stats`, `/api/todos`, `/api/todos/:id/toggle`, `/api/todos/:id`),
-returning a `std/http/server` response envelope.
+Routes an HTTP request (`method`, `target`, `headers`, `body`) against durable store `db_path`
+across static fingerprinted assets (`/static/*`), the Pave HTMX + Pico CSS web UI (`/`,
+`/ui/todos`, `/ui/todos/:id/toggle`, `/ui/todos/:id`), and the JSON REST API (`/health`,
+`/api/stats`, `/api/todos`, `/api/todos/:id/toggle`, `/api/todos/:id`), returning a
+`std/http/server` response envelope.
 
 - Returns `len(result) >= 8`

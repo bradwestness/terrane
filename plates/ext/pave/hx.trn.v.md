@@ -1,8 +1,8 @@
-# ext/htmx/http
+# ext/pave/hx
 
-HTMX request inspection (`is_hx_request`, `is_hx_boosted`, `hx_target_header`, `hx_trigger_id`)
-and response header helpers (`hx_redirect`, `hx_with_trigger`, `hx_with_reswap`, `hx_with_retarget`,
-`hx_with_push_url`) layered purely on `std/http/server`'s generic header APIs.
+Pave hypermedia (HTMX) request inspection (`is_hx_request`, `is_hx_boosted`, `hx_target_header`,
+`hx_trigger_id`) and response header helpers (`hx_redirect`, `hx_with_trigger`, `hx_with_reswap`,
+`hx_with_retarget`, `hx_with_push_url`) layered purely on `std/http/server`'s generic header APIs.
 
 ## Permissions
 - Only: `alloc`

@@ -2,8 +2,7 @@
 
 Pure-allocation (`Only: alloc`) pluggable HTTP middleware transforms for both servers and clients:
 negotiated `zstd > gzip > deflate` compression, bomb-capped decompression, security headers,
-CORS + preflight, constant-time Bearer token authentication, `terrane dev`
-live-reload helpers, and access log formatting.
+CORS + preflight, constant-time Bearer token authentication, and access log formatting.
 
 ## Constants
 - `MW_NONE = 0`
@@ -72,17 +71,6 @@ Returns a `204 No Content` CORS preflight response with `Access-Control-Allow-Or
 `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age`.
 
 - Returns `len(result) >= 8`
-
-### `dev_boot_response(boot_id: bytes) -> bytes`
-
-Returns a `200 OK` `text/plain` response carrying `boot_id` and `Cache-Control: no-store` for
-`terrane dev` browser live-reload polling.
-
-- Returns `len(result) >= 32`
-
-### `dev_reload_script() -> bytes`
-
-Returns the compact inline JavaScript live-reload snippet polling `/__dev/boot` every 500 ms.
 
 ### `compress_http_body(raw: bytes, enc_code: int) -> bytes`
 

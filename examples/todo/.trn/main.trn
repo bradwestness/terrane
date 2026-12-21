@@ -193,7 +193,7 @@
         (then
           (let _e (call http::write_error cfd (get req status) false "bad request"))
           (ret unit)))
-      (let env (call web::handle_http_request db_path (get req method) (get req target) (get req body)))
+      (let env (call web::handle_http_request db_path (get req method) (get req target) (get req headers) (get req body)))
       (let _w (call http::write_envelope cfd env false))
       (ret unit)))
 

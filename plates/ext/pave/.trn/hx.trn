@@ -1,5 +1,5 @@
-; First-party extension Plate (`ext/htmx/http`) built purely on `std/http/server` and `std/html/builder`.
-(module ext/htmx/http
+; Pave hypermedia (HTMX) request/response helpers (`ext/pave/hx`).
+(module ext/pave/hx
   (fn is_hx_request
     (params (ref headers bytes))
     (eff alloc)

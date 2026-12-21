@@ -1,0 +1,98 @@
+; Pave MVC / hypermedia response and request helpers (`ext/pave/page`).
+(module ext/pave/page
+  (use std/core/cursor as cur)
+  (use std/html/builder as hb)
+  (use std/http/server as srv)
+  (use ext/pave/hx as hx)
+
+  (fn route_path
+    (params (ref target bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len target))
+      (let qm (call cur::index_of_byte target 0 n 63))
+      (if (lt qm 0) (then (ret target)))
+      (ret (subslice_bytes target 0 qm))))
+
+  (fn query_or
+    (params (ref target bytes) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let v (call srv::query_param_decoded target key))
+      (if (eq (len v) 0) (then (ret fallback)))
+      (ret v)))
+
+  (fn form_or
+    (params (ref body bytes) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let v (call srv::form_param body key))
+      (if (eq (len v) 0) (then (ret fallback)))
+      (ret v)))
+
+  (fn html_ok
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call srv::ok_html body))))
+
+  (fn partial_ok
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call srv::with_header (call srv::ok_html body) "Vary" "HX-Request"))))
+
+  (fn xml_ok
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call srv::response 200 "application/xml; charset=utf-8" body))))
+
+  (fn rss_ok
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call srv::response 200 "application/rss+xml; charset=utf-8" body))))
+
+  (fn page_or_partial
+    (params (ref req_headers bytes) (ref full_html bytes) (ref partial_html bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (if (and (call hx::is_hx_request req_headers) (not (call hx::is_hx_boosted req_headers)))
+        (then (ret (call partial_ok partial_html))))
+      (ret (call srv::with_header (call srv::ok_html full_html) "Vary" "HX-Request"))))
+
+  (fn redirect_see_other
+    (params (ref url bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let base (call srv::response 303 "" ""))
+      (if (call hb::html_safe_href url)
+        (then (ret (call srv::with_header base "Location" url)))
+        (else (ret (call srv::with_header base "Location" "/"))))))
+
+  (fn redirect_smart
+    (params (ref req_headers bytes) (ref url bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (if (call hx::is_hx_request req_headers)
+        (then (ret (call hx::hx_redirect url))))
+      (ret (call redirect_see_other url))))
+)

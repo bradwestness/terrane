@@ -5,17 +5,19 @@ single-file native executable** exposing the exact same verified domain logic an
 durable file store (`std/db/file_store`) simultaneously as:
 
 1. **TTY-styled CLI** (`add`, `list`, `toggle`, `delete`, `stats`) via `std/cli/args` + `std/io/term`
-2. **Live HTMX + Pico CSS Web App** (`/`, `/ui/todos`, `/ui/todos/:id/toggle`, `/ui/todos/:id`) built with Z3-verified XSS-safe `std/html/builder` and inline Lucide SVG icons
+2. **Live Pave Web App** (`/`, `/static/*`, `/ui/todos`, `/ui/todos/:id/toggle`, `/ui/todos/:id`) built with `ext/pave/page`, compile-time verified `views/*.html` templates, BLAKE3-fingerprinted `## Assets` (`assets/app.css` + 5 Lucide SVG icons), HTMX, and Pico CSS
 3. **JSON REST API** (`/health`, `/api/stats`, `/api/todos`, `/api/todos/:id/toggle`, `/api/todos/:id`) served over native HTTP/1.1 keep-alive connections via `std/http/serve` inside per-connection `(arena_scope ...)`
 
 ## Project Layout
 
 ```text
 examples/todo/
-├── _plate.trn.v.md          # Capability ceiling (Only: alloc, io, fs, clock, net) & limits
+├── _plate.trn.v.md          # Capability ceiling, ## Assets (/static/ <- assets/), & limits
 ├── domain.trn.v.md          # Z3-verified domain model & atomic std/db/file_store CRUD
-├── web.trn.v.md             # Z3-verified XSS-safe HTML5/HTMX UI & JSON REST API router
+├── web.trn.v.md             # Pave web UI (ext/pave/page + views/ + assets/) & JSON REST API router
 ├── main.trn.v.md            # Dual-mode CLI + constant-memory HTTP/1.1 server entrypoint
+├── assets/                  # Static CSS & Lucide SVG icons (compiled into todo/assets)
+├── views/                   # Compile-time verified HTML5 templates (compiled into todo/views/*)
 ├── tests/todo_suite.trn.v.md # Native unit test suite
 └── .trn/                    # Agent-authored Terrane IR implementations
 ```
