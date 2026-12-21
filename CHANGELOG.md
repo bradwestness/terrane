@@ -8,10 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **General Polyglot `## Wasm` Library Imports & Native AOT Lifting (`plates/compiler/spec_parser`, `plates/runtime/wasm_aot/lift`, `plates/cli/plate/{wasm_synth,resolver,linker}`, `plates/tools/terrane_net`, `examples/polyglot/`):**
+  - Added `## Wasm` (`REC_WASM = 47`, `REC_WASM_HASH = 48`) to `compiler/spec_parser` supporting ``- `<alias>` <- `<rel_path.wasm>` `` and optional 64-hex ``(blake3: `<digest>`)`` content pins with path-traversal and `--core-only` validation.
+  - Added `lift_wasm_library` and `synthesize_wasm_spec` to `runtime/wasm_aot/lift` (plus missing WASI Preview 1 filesystem shims `fd_pread`, `fd_pwrite`, `fd_tell`, `fd_filestat_set_size`, `path_filestat_get`, `path_unlink_file`, `path_create_directory`, `path_remove_directory`, and `path_rename`), minimizing lifted effects to `(eff alloc)` for pure zero-import `.wasm` modules and `(eff alloc io fs)` for WASI/env modules.
+  - Added `cli/plate/wasm_synth` and wired `<plate>/wasm/<alias>` virtual module synthesis, fail-closed `blake3:` verification, capability-ceiling enforcement, `.trno` caching, and `terrane dev` `wasm/` watching across `cli/plate/{resolver,linker}` and `tools/terrane_net`.
+  - Added `examples/polyglot/` demonstrating real Rust-compiled pure (`text_kit.wasm`, `Only: alloc`, 11/11 VerifiedMark examples) and WASI Preview 1 (`wasi_kv.wasm`, sandboxed preopen FS + `fs_ro` + path-traversal enforcement) libraries compiled ahead-of-time into a single native binary across all 4 targets, covered by `test_wasm_library_imports` in `scripts/test-native-cli.py`.
 - **Pave Web Framework (`plates/ext/pave/`, `docs/Pave-Web-Framework.md`, `plates/ext/pave/README.md`):**
   - Promoted `plates/ext/htmx/` into **Pave** (`plates/ext/pave/`), the paved path for building compile-time verified Terrane MVC / hypermedia web applications, with four focused `Only: alloc` modules: `ext/pave/page` (`html_ok`, `partial_ok`, `xml_ok`, `rss_ok`, `page_or_partial`, `redirect_see_other`, `redirect_smart`, `route_path`, `query_or`, `form_or`), `ext/pave/hx` (HTMX request inspection & `HX-*` headers), `ext/pave/attrs` (Z3-verified `HtmlBuilder` `hx-*` attributes), and `ext/pave/dev` (`/__dev/boot` live-reload helpers moved out of `ext/http/middleware` so `ext/http` stays strictly transport-level).
   - Migrated `examples/todo/` off inline HTML/CSS/SVG strings onto Pave (`views/*.html`, `## Assets` with `assets/app.css` + 5 Lucide SVGs, `ext/pave/page`), cutting `examples/todo/.trn/web.trn` from 392 to 203 lines, and updated `examples/weather/` onto `ext/pave/{page,hx,dev}`.
   - Added dedicated Pave architecture & authoring documentation (`docs/Pave-Web-Framework.md` synced to the GitHub Wiki, plus `plates/ext/pave/README.md`).
+
+### Fixed
+- **Cold-Cache Large-Spec SMT Batching (`plates/tools/terrane_verify`):**
+  - Raised `SMT_MAX_BATCHES` in `plan_smt_batches` / `run_smt_batches_exec` / `run_prove_batches_exec` from `256` to `4096` so large specs with >256 uncached SMT batches never drop trailing batches on `--no-cache` runs.
 
 ## [0.9.0] - 2026-12-21
 

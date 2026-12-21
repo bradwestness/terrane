@@ -38,7 +38,10 @@
     (body
       (let tn (get m table_init))
       (if (or (le tn 0) (gt tn AOT_MAX_FNS) (gt tn (len (get m table_elems)))) (then (ret unit)))
-      (do (call sb::str_buf_push_bytes out "  (fn aot_call_ind (params (mut rt AotRt) (val tidx i64) (val wnp i64) (val wnr i64) (ref ca buf)) (eff alloc io fs) (ret i64) (body (switch tidx"))
+      (let has_imp (gt (get m n_imp_funcs) 0))
+      (do (call sb::str_buf_push_bytes out "  (fn aot_call_ind (params (mut rt AotRt) (val tidx i64) (val wnp i64) (val wnr i64) (ref ca buf))"))
+      (do (call sb::str_buf_push_bytes out (select has_imp " (eff alloc io fs)" " (eff alloc)")))
+      (do (call sb::str_buf_push_bytes out " (ret i64) (body (switch tidx"))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i tn))) (decreases (sub tn i)) (lt i tn)
         (let fidx (load (get m table_elems) i))
@@ -354,7 +357,7 @@
         (then
           (if (call lift_leaf_func out wasm m fidx np nr nloc eo be has_call_ind)
             (then (ret true)))))
-      (do (call emit_fn_header out fidx np nloc direct_locs))
+      (do (call emit_fn_header out fidx np nloc direct_locs (gt (get m n_imp_funcs) 0)))
       (do (call sb::str_buf_push_bytes out " (let st (alloc 256)) (let sh (alloc 64))"))
       (if has_call (then (do (call sb::str_buf_push_bytes out " (let ca (alloc 16))"))))
       (do (call sb::str_buf_push_bytes out " (let_mut sp 0) (let_mut a 0) (let_mut b 0) (let_mut c 0) (let_mut bb 0) (while (ge bb 0) (switch bb (case 0"))

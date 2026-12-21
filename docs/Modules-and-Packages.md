@@ -108,6 +108,18 @@ terrane build greeter --verify
 terrane build greeter --aot
 ```
 
+### Importing Polyglot WebAssembly Libraries (`## Wasm`)
+
+Any Plate can import third-party or polyglot `.wasm` libraries (compiled from Rust, C, Zig, Go, or any other language targeting Core Wasm 1.0 or WASI Preview 1) directly in `_plate.trn.v.md` with optional `blake3:` content pinning:
+
+```markdown
+## Wasm
+- `text_kit` <- `wasm/text_kit.wasm` (blake3: `9f35a7b7...`)
+- `wasi_kv` <- `wasm/wasi_kv.wasm` (blake3: `eb6bb851...`)
+```
+
+At compile time, Terrane verifies each `blake3:` digest (failing closed on mismatch), inspects imports to compute minimal capabilities (`Only: alloc` for pure zero-import `.wasm`, `Only: alloc, io, fs` for WASI/env imports — enforced against the Plate's `## Permissions` ceiling), and lifts the `.wasm` binary ahead-of-time via `runtime/wasm_aot/lift::lift_wasm_library` into a typed virtual Terrane module `<plate>/wasm/<alias>` (exposing `AotRt`, `open(fs_root, fs_ro)`, `mem_write`, `mem_read`, `mem_write_cstr`, `mem_read_cstr`, `mem_load32`, `mem_store32`, `trap_code`, `exit_code`, plus one typed wrapper per exported Wasm function). Imported `.wasm` libraries compile directly into single-file native executables across all 4 targets with zero runtime interpreter or shared-library dependencies, and `.terrane/cache/trno/` caches the lifted module automatically. See [`examples/polyglot/`](../examples/polyglot/README.md).
+
 ### Importing Plates with Capability Attenuation (`## Dependencies`)
 
 A consumer imports an entire plate or meta-plate in one line, optionally pinning its BLAKE3 Merkle root and clamping the capabilities it is willing to delegate (`allow: ...`):

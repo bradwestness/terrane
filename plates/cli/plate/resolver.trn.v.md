@@ -2,8 +2,9 @@
 
 Resolves a standalone Terrane Plate (directory Plate or single-module `<ns>.trn.v.md` target,
 including recursive `## Includes` sub-plates with cycle detection, virtual `<plate>/assets`
-modules synthesized in memory from `## Assets` mounts, and virtual `<plate>/views/<name>`
-modules compiled in memory from `views/*.html` templates), composes ancestor
+modules synthesized in memory from `## Assets` mounts, virtual `<plate>/views/<name>`
+modules compiled in memory from `views/*` templates, and virtual `<plate>/wasm/<alias>`
+native AOT library modules lifted from `## Wasm` imports), composes ancestor
 `_plate.trn.v.md` policy ceilings, enforces capability ceilings against parsed `.trn` function
 effects, skips spec-only `## Interface` members (rejecting forbidden `.trn` implementations for
 them), resolves executable `## Entrypoint` declarations, and computes deterministic

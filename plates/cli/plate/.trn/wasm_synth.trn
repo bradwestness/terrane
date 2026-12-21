@@ -1,0 +1,134 @@
+; Compile-time WebAssembly library importer & virtual module synthesizer (`cli/plate/wasm_synth`).
+(module cli/plate/wasm_synth
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use std/fs/file as fs)
+  (use runtime/wasm/decode as wd)
+  (use runtime/wasm_aot/lift as aot)
+
+  (const SPEC_HDR i64 16)
+  (const REC_STRIDE i64 6)
+  (const REC_WASM i64 47)
+
+  (fn pack_res
+    (params (val tag i64) (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (gt (len payload) 33554432) 33554432 (len payload)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 tag)
+      (if (gt n 0) (then (copy_bytes out 1 payload 0 n)))
+      (ret out)))
+
+  (fn manifest_has_wasm
+    (params (ref mbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (let mlen (len mbuf))
+      (if (lt mlen SPEC_HDR) (then (ret false)))
+      (let max_rc (div (sub mlen SPEC_HDR) REC_STRIDE))
+      (let rc0 (load mbuf 8))
+      (let rc (select (lt rc0 0) 0 (select (gt rc0 max_rc) max_rc rc0)))
+      (let_mut ri 0)
+      (while (inv (and (ge ri 0) (le ri rc))) (decreases (sub rc ri)) (lt ri rc)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (le (add rb REC_STRIDE) mlen)
+          (then (if (eq (load mbuf rb) REC_WASM) (then (ret true)))))
+        (set ri (add ri 1)))
+      (ret false)))
+
+  (fn wasm_ns_for_alias
+    (params (ref cur_name bytes) (ref alias bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (eq (len cur_name) 0) (eq (len alias) 0))
+        (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes out cur_name))
+      (do (call sb::str_buf_push_bytes out "/wasm/"))
+      (do (call sb::str_buf_push_bytes out alias))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn wasm_has_imports
+    (params (ref wasm bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let core (call aot::extract_core_wasm wasm))
+      (if (eq (len core) 0) (then (ret false)))
+      (let m (call wd::decode_module_headers core))
+      (if (ne (get m err_code) 0) (then (ret false)))
+      (ret (gt (get m n_imp_funcs) 0))))
+
+  (fn read_and_verify_wasm
+    (params (ref wasm_path bytes) (ref expected_hash bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (not (call fs::exists wasm_path))
+        (then
+          (let es (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes es "missing ## Wasm library file '"))
+          (do (call sb::str_buf_push_bytes es wasm_path))
+          (do (call sb::str_buf_push_bytes es "'"))
+          (ret (call pack_res 1 (call sb::str_buf_finish es)))))
+      (let raw (call fs::read_bytes wasm_path))
+      (if (lt (len raw) 8)
+        (then
+          (let es (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes es "empty or truncated ## Wasm library file '"))
+          (do (call sb::str_buf_push_bytes es wasm_path))
+          (do (call sb::str_buf_push_bytes es "'"))
+          (ret (call pack_res 1 (call sb::str_buf_finish es)))))
+      (if (gt (len expected_hash) 0)
+        (then
+          (let actual (call b3::blake3_hex raw))
+          (if (not (call cur::bytes_eq actual expected_hash))
+            (then
+              (let es (call sb::str_buf_new 256))
+              (do (call sb::str_buf_push_bytes es "blake3 hash mismatch for ## Wasm library '"))
+              (do (call sb::str_buf_push_bytes es wasm_path))
+              (do (call sb::str_buf_push_bytes es "' (expected "))
+              (do (call sb::str_buf_push_bytes es expected_hash))
+              (do (call sb::str_buf_push_bytes es ", got "))
+              (do (call sb::str_buf_push_bytes es actual))
+              (do (call sb::str_buf_push_bytes es ")"))
+              (ret (call pack_res 1 (call sb::str_buf_finish es)))))))
+      (ret (call pack_res 0 raw))))
+
+  (fn synthesize_wasm_spec_file
+    (params (ref ns bytes) (ref wasm_path bytes) (ref expected_hash bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rr (call read_and_verify_wasm wasm_path expected_hash))
+      (if (ne (load_u8 rr 0) 0) (then (ret rr)))
+      (let raw (subslice_bytes rr 1 (sub (len rr) 1)))
+      (let spec (call aot::synthesize_wasm_spec ns raw))
+      (if (eq (len spec) 0)
+        (then
+          (let es (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes es "failed to decode ## Wasm library '"))
+          (do (call sb::str_buf_push_bytes es wasm_path))
+          (do (call sb::str_buf_push_bytes es "'"))
+          (ret (call pack_res 1 (call sb::str_buf_finish es)))))
+      (ret (call pack_res 0 spec))))
+
+  (fn synthesize_wasm_module_file
+    (params (ref ns bytes) (ref wasm_path bytes) (ref expected_hash bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rr (call read_and_verify_wasm wasm_path expected_hash))
+      (if (ne (load_u8 rr 0) 0) (then (ret rr)))
+      (let raw (subslice_bytes rr 1 (sub (len rr) 1)))
+      (ret (call aot::lift_wasm_library raw ns))))
+)

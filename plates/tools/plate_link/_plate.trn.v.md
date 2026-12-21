@@ -7,7 +7,7 @@ Reusable multi-module Plate resolution and cross-plate dependency linking librar
 - Only: `alloc, io, fs`
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 512 KB
 - Memory: <= 32 MB
 - Fuel: <= 100,000,000
 - Max fn params: <= 8

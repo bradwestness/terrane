@@ -37,6 +37,9 @@
       (if (ge n 6)
         (then
           (if (or (call cur::slices_eq p 0 6 "views/" 0 6) (call cur::slices_eq p 0 6 "views\\" 0 6)) (then (ret true)))))
+      (if (ge n 5)
+        (then
+          (if (or (call cur::slices_eq p 0 5 "wasm/" 0 5) (call cur::slices_eq p 0 5 "wasm\\" 0 5)) (then (ret true)))))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (if (le (add i 8) n)
@@ -45,6 +48,9 @@
         (if (le (add i 7) n)
           (then
             (if (or (call cur::slices_eq p i 7 "/views/" 0 7) (call cur::slices_eq p i 7 "\\views\\" 0 7)) (then (ret true)))))
+        (if (le (add i 6) n)
+          (then
+            (if (or (call cur::slices_eq p i 6 "/wasm/" 0 6) (call cur::slices_eq p i 6 "\\wasm\\" 0 6)) (then (ret true)))))
         (set i (add i 1)))
       (ret false)))
 

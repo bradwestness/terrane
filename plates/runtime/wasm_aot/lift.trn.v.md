@@ -47,3 +47,13 @@ stub entrypoints for exported/table/`start` defined Wasm functions) for direct s
 code generation, returning `[0][harness_ir]` or `[1][error_message]`.
 
 - Returns `len(result) >= 1`
+
+### `lift_wasm_library(wasm: bytes, mod_ns: bytes) -> bytes`
+
+Lifts binary Core Wasm or Component `wasm` into a reusable Terrane library module `(module <mod_ns> ...)` exposing `AotRt`, `open`, linear memory helpers (`mem_write`, `mem_read`, `mem_write_cstr`, `mem_read_cstr`, `mem_load32`, `mem_store32`, `trap_code`, `exit_code`), and one typed wrapper per exported Wasm function, returning `[0][ir_source_bytes]` on success or `[1][error_message]` on failure. Pure modules (zero imports) emit `(eff alloc)` only; WASI/env modules emit `(eff alloc io fs)`.
+
+- Returns `len(result) >= 1`
+
+### `synthesize_wasm_spec(mod_ns: bytes, wasm: bytes) -> bytes`
+
+Synthesizes the VerifiedMark `.trn.v.md` interface specification for a `## Wasm`-imported library module `# <mod_ns>` with minimal `## Permissions` (`alloc` for pure Wasm, `alloc, io, fs` for WASI/env imports) and `## Behavior` signatures for `AotRt` helpers plus every exported Wasm function (or empty bytes on invalid Wasm).
