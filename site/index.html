@@ -71,6 +71,7 @@
         <span class="brand-edition">Reference Monograph</span>
       </a>
       <nav class="nav" aria-label="Primary">
+        <a href="#demo-video">Video</a>
         <a href="#playground">Workbench</a>
         <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
@@ -211,6 +212,10 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
               <span>Open Live Workbench</span>
             </a>
+            <a class="btn btn-secondary btn-sm" href="#demo-video">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+              <span>Watch Demo (1:39)</span>
+            </a>
             <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/releases">
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
               <span>Releases</span>
@@ -233,6 +238,31 @@
             <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.v.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.v.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
           </p>
         </div>
+
+        <figure id="demo-video" class="video-exhibit">
+          <div class="video-frame-wrap">
+            <iframe
+              src="https://www.youtube-nocookie.com/embed/9NziWucmIro?rel=0"
+              title="Terrane: A Self-Hosted Systems Language Proved with VerifiedMark and Z3"
+              loading="lazy"
+              credentialless
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <figcaption class="video-figcaption">
+            <div class="video-caption-text">
+              <span class="geo-fig-num">Video Walkthrough</span>
+              99-second tour of Terrane's <code>.trn.v.md</code> specs, Z3 formal verification, tight deterministic agent inner loop, and native/Wasm targets.
+            </div>
+            <div class="video-caption-links">
+              <a href="https://youtu.be/9NziWucmIro" target="_blank" rel="noopener">Watch on YouTube</a>
+              <span aria-hidden="true">·</span>
+              <a href="https://www.youtube.com/watch?v=CkLXpu-cHnE" target="_blank" rel="noopener">VerifiedMark Overview</a>
+            </div>
+          </figcaption>
+        </figure>
 
         <figure id="fig-terrane-strata" class="geo-figure">
           <div class="geo-plate">
