@@ -85,3 +85,11 @@ harness in `ctx`, patches exported/table/`start` harness stub tail-jumps and all
 relocations, and returns the final growable machine-code bytes (or empty bytes on failure).
 
 - Returns `len(result) <= 65011712`
+
+### `compile_wasm_x64_prefixed(ctx: native/common/state::EmitState, harness_src: bytes, prev_code: bytes, wasm: bytes, sym_prefix: bytes) -> bytes`
+
+Appends streamed x86-64 machine code for `wasm` onto `prev_code` (or `ctx.code` when `prev_code`
+is empty), resolving runtime helpers and harness stub functions with namespace prefix `sym_prefix`
+(e.g., `"ext/sqlite/wasm/sqlite3::"` for `## Wasm` library imports, or `""` for standalone binaries).
+
+- Returns `len(result) <= 65011712`

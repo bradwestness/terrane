@@ -1,0 +1,9 @@
+<!-- @params count: int, items_html: bytes, is_empty: bool -->
+<section id="notes-list">
+  <div class="meta">Showing {{ count }} note(s) from SQLite</div>
+  @if (is_empty)
+    <div class="card empty">No notes match yet. Add one above!</div>
+  @else
+    @raw(items_html)
+  @endif
+</section>

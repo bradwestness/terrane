@@ -8,6 +8,7 @@ The core Terrane standard library, compiler, native backends, Wasm runtime, and 
 
 | Project | Description | Capabilities |
 | --- | --- | --- |
+| [`examples/notes/`](notes/) | Flagship **Pave + SQLite** web app pairing compile-time verified `views/*.html`, `## Assets` CSS + Lucide SVGs, `ext/pave/{page,dev}`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) compiled into a single native binary. | `alloc, io, fs, clock, net` |
 | [`examples/weather/`](weather/) | Real-world Open-Meteo weather & 7-day forecast dashboard built with **Pave** (`ext/pave/{page,hx,dev}`, `## Assets`, `views/*.{html,xml}` templates), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app` (HTML + HTMX + RSS feed + CLI). | `alloc, clock, rng, fs, http, io, net` |
 | [`examples/todo/`](todo/) | Dual-mode single-file native app sharing Z3-verified domain logic and atomic `std/db/file_store` persistence across a TTY-styled CLI, a **Pave** web app (`ext/pave/page`, `views/*.html`, `## Assets`, HTMX + Pico CSS), and a JSON REST API via `std/http/serve`. | `alloc, io, fs, clock, net` |
 | [`examples/polyglot/`](polyglot/) | Polyglot `## Wasm` library import showcase lifting real Rust-compiled pure (`text_kit.wasm`, `Only: alloc`) and WASI Preview 1 (`wasi_kv.wasm`, sandboxed preopen FS) `.wasm` libraries ahead-of-time into a single-file native executable across all 4 targets. | `alloc, io, fs` |

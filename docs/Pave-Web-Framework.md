@@ -153,7 +153,26 @@ Compose `ext/pave` with `ext/http/middleware` (`MW_DEFAULT_SERVER`) in your HTTP
 
 ---
 
-## 7. Reference Examples
+## 7. File-Backed Persistence: Pave + `ext/sqlite`
 
+For relational persistence without standing up an external database server, pair **Pave** with **`plates/ext/sqlite/`** (`ext/sqlite/db`) — embedded **SQLite 3.55.0** compiled ahead-of-time via `## Wasm` streaming native codegen straight into your single-file executable (zero `libsqlite3.so` / `sqlite3.dll` dependencies):
+
+```lisp
+(use ext/sqlite/db as sq)
+
+(let db (call sq::open_file "./data" "notes.db"))
+(let _s (call sq::exec db "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT, body TEXT);"))
+(let _i (call sq::exec_two_text db "INSERT INTO notes(title, body) VALUES(?1, ?2)" title body))
+(let json (call sq::query_all_json db "SELECT id, title, body FROM notes ORDER BY id DESC"))
+```
+
+- File-backed databases run through a capability-sandboxed WASI Preview 1 VFS pinned strictly to the directory passed to `open_file(dir, filename)` (`open_file_readonly` enforces `fs_ro = true`).
+- Parameterized statements (`prepare`, `bind_int`, `bind_text`, `bind_null`, `step`, `col_int`, `col_text`, `query_json`) prevent SQL injection by construction.
+
+---
+
+## 8. Reference Examples
+
+- **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Flagship **Pave + SQLite** web app pairing `views/*.html`, `## Assets` CSS & Lucide SVGs, `ext/pave/{page,dev}`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) in a single self-contained native binary.
 - **[`examples/todo/`](https://github.com/bradwestness/terrane/tree/main/examples/todo)** — Dual-mode single-binary Todo app (TTY CLI + Pave HTMX/Pico CSS web app with `views/*.html`, `assets/app.css`, 5 Lucide SVGs, out-of-band stats updates, and JSON REST API).
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — Full Open-Meteo 7-day weather dashboard using Pave (`views/*.html`, strict XML RSS 2.0 `views/feed.xml`, `assets/` CSS + 16 weather icons, `ext/pave/{page,hx,dev}`), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app`.

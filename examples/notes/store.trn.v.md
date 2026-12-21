@@ -1,0 +1,51 @@
+# notes/store
+
+SQLite 3.55.0 persistence layer for `examples/notes` built on `ext/sqlite/db`, handling schema
+migration, parameterized CRUD (`create_note`, `toggle_pin`, `delete_note`, `count_notes`),
+filtered Pave HTML list rendering (`render_notes_list`), and JSON API export (`notes_json`).
+
+## Permissions
+- Only: `alloc, io, fs`
+
+## Dependencies
+- `std` (allow: `alloc, io, fs`)
+- `ext/sqlite` (allow: `alloc, io, fs`)
+
+## Limits
+- Wasm size: <= 512 KB
+- Memory: <= 8 MB
+- Fuel: <= 50,000,000
+- Overflow: checked
+
+## Behavior
+
+### `open_notes_db(db_dir: bytes) -> ext/sqlite/db::SqliteDb`
+
+Opens (or creates) `notes.db` inside sandboxed directory `db_dir` and ensures the `notes` table
+schema exists.
+
+### `create_note(db: ext/sqlite/db::SqliteDb, title: bytes, body: bytes, tag: bytes) -> int`
+
+Inserts a new note using parameterized bindings (`?1`, `?2`, `?3`) and returns its `rowid`
+(`> 0`), or `0` if `title` is blank or insert fails.
+
+### `toggle_pin(db: ext/sqlite/db::SqliteDb, id: int) -> bool`
+
+Flips the `pinned` flag on note `id`.
+
+### `delete_note(db: ext/sqlite/db::SqliteDb, id: int) -> bool`
+
+Deletes note `id` from SQLite.
+
+### `count_notes(db: ext/sqlite/db::SqliteDb) -> int`
+
+Returns the total number of notes stored in `db`.
+
+### `notes_json(db: ext/sqlite/db::SqliteDb) -> bytes`
+
+Returns all notes ordered by `pinned DESC, id DESC` as a JSON array.
+
+### `render_notes_list(db: ext/sqlite/db::SqliteDb, query: bytes) -> bytes`
+
+Queries notes (optionally filtered by `query` across `title`, `body`, and `tag`) and renders the
+compiled `notes/views/notes_list` partial HTML.
