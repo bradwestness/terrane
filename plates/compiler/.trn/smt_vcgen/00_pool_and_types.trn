@@ -3,7 +3,9 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 25200)
+  (const ST_WORDS i64 25344)
+  (const ST_CAP_BASE i64 25200)
+  (const MAX_CAPS i64 64)
   (const ST_FTYPE_COUNT i64 24750)
   (const ST_FTYPES_BASE i64 24752)
   (const MAX_FTYPES i64 128)
@@ -42,6 +44,9 @@
   (const ST_DEC_V0_STACK i64 6976)
   (const ST_DEC_EXPR_STACK i64 7008)
   (const ST_TRACK_ARRAYS i64 7040)
+  (const ST_USED_TDIV i64 7041)
+  (const ST_USED_TREM i64 7042)
+  (const ST_CAP_N i64 7043)
   (const MODE_INT i64 0)
   (const MODE_CHECKED i64 1)
   (const MODE_BV64 i64 2)
@@ -728,8 +733,9 @@
       (ret (call pool_append_str st pool ")"))))
 
   ; Builds `(s64_of_bv (<bvop> <bv(a)> <bv(b)>))` in `pool`, collapsing nested `int2bv(s64_of_bv(...))`.
+  ; When `mask63 == 1`, masks the shift count `(bvand <bv(b)> (_ bv63 64))` to match Wasm/x86-64/ARM64/LLVM hardware.
   (fn pool_bv_binop
-    (params (mut st buf) (mut pool bytes) (ref bvop bytes) (val a i64) (val b i64))
+    (params (mut st buf) (mut pool bytes) (ref bvop bytes) (val a i64) (val b i64) (val mask63 i64))
     (eff)
     (req (ge (len st) ST_WORDS))
     (ret i64)
@@ -740,7 +746,13 @@
       (let _3 (call pool_append_str st pool " "))
       (let _4 (call pool_append_bv_arg st pool a))
       (let _5 (call pool_append_str st pool " "))
-      (let _6 (call pool_append_bv_arg st pool b))
+      (if (ne mask63 0)
+        (then
+          (let _m1 (call pool_append_str st pool "(bvand "))
+          (let _m2 (call pool_append_bv_arg st pool b))
+          (let _m3 (call pool_append_str st pool " (_ bv63 64))")))
+        (else
+          (let _6 (call pool_append_bv_arg st pool b))))
       (let end (call pool_append_str st pool "))"))
       (let length (select (ge end start) (sub end start) 0))
       (ret (bor (shl start 32) (band length MASK_U32)))))
