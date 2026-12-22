@@ -1,0 +1,167 @@
+; Typed browser PWA, Files, Media, Notifications, WebSocket, and WebRTC hooks (`ext/browser/device`).
+(module ext/browser/device
+  (use std/alloc/str_buf as sb)
+  (use ext/browser/dom as dom)
+
+  (fn join2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new (add (add (select (le (len a) 16384) (len a) 256) (select (le (len b) 16384) (len b) 256)) 4)))
+      (do (call sb::str_buf_push_bytes out a))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out b))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn join3
+    (params (ref a bytes) (ref b bytes) (ref c bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let na (select (le (len a) 16384) (len a) 256))
+      (let nb (select (le (len b) 16384) (len b) 256))
+      (let nc (select (le (len c) 16384) (len c) 256))
+      (let out (call sb::str_buf_new (add (add na nb) (add nc 8))))
+      (do (call sb::str_buf_push_bytes out a))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out b))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_bytes out c))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn register_sw
+    (params (ref sw_url bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "swRegister" sw_url cb))))
+
+  (fn pwa_install
+    (params (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "pwaInstallPrompt" "" cb))))
+
+  (fn notify_request
+    (params (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "notifyRequest" "" cb))))
+
+  (fn notify_send
+    (params (ref title bytes) (ref body_txt bytes) (ref tag bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "notifySend" (call join3 title body_txt tag)))))
+
+  (fn clipboard_write
+    (params (ref text bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "clipboardWrite" text cb))))
+
+  (fn clipboard_read
+    (params (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "clipboardRead" "" cb))))
+
+  (fn file_pick
+    (params (ref accept bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "filePick" accept cb))))
+
+  (fn file_save
+    (params (ref name bytes) (ref mime bytes) (ref b64 bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "fileSave" (call join3 name mime b64)))))
+
+  (fn media_start
+    (params (ref local_sel bytes) (val video bool) (val audio bool) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body
+      (let vs (select video "1" "0"))
+      (let as_ (select audio "1" "0"))
+      (ret (call dom::js_call_cb "mediaStart" (call join3 local_sel vs as_) cb))))
+
+  (fn media_stop
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "mediaStop" ""))))
+
+  (fn media_toggle_mic
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "mediaToggleMic" ""))))
+
+  (fn media_toggle_cam
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "mediaToggleCam" ""))))
+
+  (fn ws_connect
+    (params (ref path_or_url bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "wsConnect" path_or_url cb))))
+
+  (fn ws_send
+    (params (ref msg bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "wsSend" msg))))
+
+  (fn ws_close
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "wsClose" ""))))
+
+  (fn rtc_init
+    (params (ref remote_sel bytes) (ref ice_url bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "rtcInit" (call join2 remote_sel ice_url) cb))))
+
+  (fn rtc_create_offer
+    (params (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "rtcCreateOffer" "" cb))))
+
+  (fn rtc_handle_offer
+    (params (ref sdp bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "rtcHandleOffer" sdp cb))))
+
+  (fn rtc_handle_answer
+    (params (ref sdp bytes) (val cb dom::JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call_cb "rtcHandleAnswer" sdp cb))))
+
+  (fn rtc_add_ice
+    (params (ref cand_json bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "rtcAddIce" cand_json))))
+
+  (fn rtc_hangup
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "rtcHangup" ""))))
+
+  (fn location_url
+    (params (ref path_and_query bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body (ret (call dom::js_call "locationUrl" path_and_query))))
+)

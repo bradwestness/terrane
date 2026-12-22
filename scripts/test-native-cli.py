@@ -11162,6 +11162,311 @@ class NativeCliSuite:
                 run_cmd([self.terrane, "build", "plates/sup_demo", "--native", "--target", tgt, "-o", str(tb)], cwd=ws)
                 assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    def test_browser_pwa_device_and_peercall(self) -> None:
+        """Suite #58: ext/browser/{pwa,device} (PWA manifest, Service Worker, Files API, Camera/Mic,
+        Notifications, Clipboard, WebSockets, 1:1 WebRTC) + examples/peercall end-to-end."""
+        import base64
+        import urllib.request
+
+        res_br = run_cmd([self.terrane, "verify", "plates/ext/browser"], cwd=self.repo_root)
+        assert b"verify dir ok:" in res_br.stdout, f"ext/browser verify failed:\n{res_br.stdout}\n{res_br.stderr}"
+        res_bt = run_cmd([self.terrane, "test", "plates/ext/browser"], cwd=self.repo_root)
+        assert b"test ok:" in res_bt.stdout, f"ext/browser test failed:\n{res_bt.stdout}\n{res_bt.stderr}"
+
+        res_pv = run_cmd([self.terrane, "verify", "examples/peercall"], cwd=self.repo_root)
+        assert b"verify dir ok: 2/2" in res_pv.stdout, f"peercall verify failed:\n{res_pv.stdout}\n{res_pv.stderr}"
+
+        with tempfile.TemporaryDirectory(prefix="trn_peercall_") as td:
+            out_dir = Path(td)
+            re_client = out_dir / "client.wasm"
+            run_cmd(
+                [self.terrane, "emit", "examples/peercall/client.trn.v.md", "-o", str(re_client), "--no-cache"],
+                cwd=self.repo_root,
+            )
+            checked_client = (self.repo_root / "examples" / "peercall" / "assets" / "client.wasm").read_bytes()
+            assert re_client.read_bytes() == checked_client, "examples/peercall/assets/client.wasm out of sync"
+            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 32768
+            assert b"dom.js_call_cb" in checked_client and b"__indirect_function_table" in checked_client
+
+            # 1. Live V8 execution of peercall/client.wasm with real TerraneWasm + TerraneDevice bridges
+            js_rt = shutil.which("node") or shutil.which("deno")
+            if js_rt:
+                br_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+                pwa_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "pwa.trn").read_text(encoding="utf-8")
+                m_br = re.search(r'\(const BRIDGE_SRC bytes "(.*)"\)', br_trn)
+                m_dv = re.search(r'\(const DEVICE_BRIDGE_JS bytes "(.*)"\)', pwa_trn)
+                assert m_br and m_dv
+                bridge_js = m_br.group(1).replace('\\"', '"').replace("\\n", "\n")
+                device_js = m_dv.group(1).replace('\\"', '"').replace("\\n", "\n")
+                harness = out_dir / "peercall_v8.mjs"
+                harness.write_text(
+                    "import fs from 'node:fs';\n"
+                    "function mkEl(id) {\n"
+                    "  const ls = {}, classes = new Set();\n"
+                    "  return {\n"
+                    "    id, textContent: '', innerHTML: '', outerHTML: '',\n"
+                    "    value: id === '#room-input' ? 'demo' : id === '#nick-input' ? 'Alice' : '',\n"
+                    "    attrs: {}, classes, srcObject: null, muted: false, playsInline: false,\n"
+                    "    play() { return Promise.resolve(); },\n"
+                    "    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },\n"
+                    "    classList: { add(c) { classes.add(c); }, remove(c) { classes.delete(c); } },\n"
+                    "    insertAdjacentHTML(_m, h) { this.innerHTML += h; },\n"
+                    "    addEventListener(ev, fn) { (ls[ev] = ls[ev] || []).push(fn); },\n"
+                    "    dispatch(ev, e) { for (const fn of (ls[ev] || [])) fn(e || { preventDefault() {} }); },\n"
+                    "  };\n"
+                    "}\n"
+                    "const els = {};\n"
+                    "for (const id of ['#wasm-badge','#conn-badge','#conn-txt','#peer-count','#copy-btn','#notify-btn','#join-form','#room-input','#nick-input','#call-status','#remote-video','#local-video','#stage-empty','#call-btn','#mic-btn','#cam-btn','#hangup-btn','#chat-status','#chat-log','#chat-form','#chat-input','#file-btn','#toast-bar']) els[id] = mkEl(id);\n"
+                    "const log = { sw: [], notif: [], clip: [], wsSent: [], tracksStopped: 0, downloads: [], ice: [] };\n"
+                    "let activeWs = null;\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.location = { protocol: 'https:', host: 'box.ts.net', origin: 'https://box.ts.net', href: 'https://box.ts.net/?room=demo', pathname: '/', search: '?room=demo' };\n"
+                    "globalThis.history = { pushState() {} };\n"
+                    "globalThis.document = {\n"
+                    "  querySelector: (s) => els[s] || null,\n"
+                    "  querySelectorAll: () => [],\n"
+                    "  addEventListener() {},\n"
+                    "  body: { appendChild() {} },\n"
+                    "  createElement(tag) { return { tag, style: {}, click() { if (tag === 'a') log.downloads.push({ href: this.href, download: this.download }); }, remove() {} }; },\n"
+                    "};\n"
+                    "globalThis.URL.createObjectURL = () => 'blob:mock-file';\n"
+                    "globalThis.URL.revokeObjectURL = () => {};\n"
+                    "const mockTracks = [\n"
+                    "  { kind: 'video', enabled: true, stop() { log.tracksStopped++; } },\n"
+                    "  { kind: 'audio', enabled: true, stop() { log.tracksStopped++; } },\n"
+                    "];\n"
+                    "Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {\n"
+                    "  serviceWorker: { register: async (u) => { log.sw.push(u); return { showNotification(t, o) { log.notif.push({ t, b: o.body }); } }; } },\n"
+                    "  clipboard: { writeText: async (t) => { log.clip.push(t); } },\n"
+                    "  mediaDevices: { getUserMedia: async () => ({ getTracks: () => mockTracks, getVideoTracks: () => [mockTracks[0]], getAudioTracks: () => [mockTracks[1]] }) },\n"
+                    "}});\n"
+                    "globalThis.Notification = class MockNotif { static permission = 'default'; static async requestPermission() { this.permission = 'granted'; return 'granted'; } constructor(t, o) { log.notif.push({ t, b: o.body }); } };\n"
+                    "globalThis.WebSocket = class MockWS {\n"
+                    "  constructor(url) { this.url = url; this.readyState = 1; activeWs = this; setTimeout(() => this.onopen && this.onopen(), 0); }\n"
+                    "  send(m) { log.wsSent.push(m); }\n"
+                    "  close() { this.readyState = 3; }\n"
+                    "};\n"
+                    "globalThis.RTCPeerConnection = class MockPC {\n"
+                    "  constructor(cfg) { this.cfg = cfg; this.remoteDescription = null; this.connectionState = 'connected'; }\n"
+                    "  getSenders() { return []; }\n"
+                    "  addTrack() {}\n"
+                    "  async createOffer() { return { type: 'offer', sdp: 'v=0\\r\\ns=offer-alice' }; }\n"
+                    "  async createAnswer() { return { type: 'answer', sdp: 'v=0\\r\\ns=answer-alice' }; }\n"
+                    "  async setLocalDescription(d) { this.localDescription = d; }\n"
+                    "  async setRemoteDescription(d) { this.remoteDescription = d; }\n"
+                    "  async addIceCandidate(c) { log.ice.push(c); }\n"
+                    "  close() {}\n"
+                    "};\n"
+                    "globalThis.showOpenFilePicker = async () => [{ getFile: async () => ({ name: 'hello.txt', type: 'text/plain', size: 5, arrayBuffer: async () => new Uint8Array([72,101,108,108,111]).buffer }) }];\n"
+                    f"{bridge_js}\n"
+                    f"{device_js}\n"
+                    f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(re_client))}));\n"
+                    "const mod = await window.TerraneWasm.load(wasmBytes, { js: window.TerraneDevice.createBridge() });\n"
+                    "const tick = () => new Promise(r => setTimeout(r, 15));\n"
+                    "await tick();\n"
+                    "if (log.sw[0] !== '/sw.js') throw new Error('SW not registered: ' + JSON.stringify(log.sw));\n"
+                    "if (!activeWs || activeWs.url !== 'wss://box.ts.net/ws?room=demo&name=Alice') throw new Error('bad ws url: ' + (activeWs && activeWs.url));\n"
+                    "if (els['#conn-txt'].textContent !== 'CONNECTED') throw new Error('not connected');\n"
+                    "els['#copy-btn'].dispatch('click'); await tick();\n"
+                    "if (log.clip[0] !== 'https://box.ts.net/?room=demo') throw new Error('bad clipboard: ' + JSON.stringify(log.clip));\n"
+                    "els['#notify-btn'].dispatch('click'); await tick();\n"
+                    "if (els['#notify-btn'].textContent !== 'Alerts On') throw new Error('notify not enabled');\n"
+                    "els['#chat-input'].value = 'Hi Bob!'; els['#chat-form'].dispatch('submit'); await tick();\n"
+                    "if (!log.wsSent.includes('chat|Alice|Hi Bob!')) throw new Error('chat not sent: ' + JSON.stringify(log.wsSent));\n"
+                    "activeWs.onmessage({ data: 'chat|Bob|<img src=x onerror=1>' }); await tick();\n"
+                    "if (!els['#chat-log'].innerHTML.includes('&lt;img src=x onerror=1&gt;')) throw new Error('XSS not escaped');\n"
+                    "els['#call-btn'].dispatch('click'); await tick();\n"
+                    "if (!log.wsSent.some(m => m.startsWith('offer|Alice|v=0'))) throw new Error('offer not sent: ' + JSON.stringify(log.wsSent));\n"
+                    "els['#mic-btn'].dispatch('click'); if (!els['#mic-btn'].classes.has('muted')) throw new Error('mic not muted');\n"
+                    "els['#cam-btn'].dispatch('click'); if (!els['#cam-btn'].classes.has('muted')) throw new Error('cam not muted');\n"
+                    "activeWs.onmessage({ data: 'answer|Bob|v=0\\r\\ns=bob-ans' });\n"
+                    "activeWs.onmessage({ data: 'ice|Bob|{\"candidate\":\"a=1\"}' }); await tick();\n"
+                    "if (log.ice.length !== 1) throw new Error('ice not added');\n"
+                    "els['#hangup-btn'].dispatch('click'); await tick();\n"
+                    "if (!log.wsSent.includes('hangup|Alice') || log.tracksStopped < 2) throw new Error('hangup failed');\n"
+                    "activeWs.onmessage({ data: 'offer|Bob|v=0\\r\\ns=bob-call' }); await tick();\n"
+                    "if (!log.wsSent.some(m => m.startsWith('answer|Alice|v=0'))) throw new Error('auto-answer failed');\n"
+                    "els['#file-btn'].dispatch('click'); await tick();\n"
+                    "if (!log.wsSent.includes('file|Alice|hello.txt|text/plain|5|SGVsbG8=')) throw new Error('file not relayed: ' + JSON.stringify(log.wsSent));\n"
+                    "els['#chat-log'].dispatch('click', { target: { value: '0' } }); await tick();\n"
+                    "if (log.downloads.length !== 1 || log.downloads[0].download !== 'hello.txt') throw new Error('fileSave failed: ' + JSON.stringify(log.downloads));\n"
+                    "if (mod.callText('format_size', 2048) !== '2 KB') throw new Error('format_size failed');\n"
+                    "console.log('PEERCALL_V8_OK');\n",
+                    encoding="utf-8",
+                )
+                cmd_js = [js_rt, "run", "--allow-read", str(harness)] if Path(js_rt).name.startswith("deno") else [js_rt, str(harness)]
+                jr = run_cmd(cmd_js, cwd=out_dir)
+                assert b"PEERCALL_V8_OK" in jr.stdout, f"peercall V8 test failed:\n{jr.stdout}\n{jr.stderr}"
+
+            # 2. Build standalone native PeerCall binary, run probe, and test live HTTP + 2-peer WebSocket signaling
+            bin_path = out_dir / exe("peercall")
+            run_cmd(
+                [self.terrane, "build", "examples/peercall", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=self.repo_root,
+            )
+            pr = run_cmd([str(bin_path), "probe"], cwd=out_dir)
+            assert b"peercall probe ok:" in pr.stdout, f"probe failed: {pr.stdout!r} {pr.stderr!r}"
+
+            # Pick free TCP port
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+
+            srv = subprocess.Popen(
+                [str(bin_path), "serve", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=out_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                # Poll /healthz until server is listening
+                deadline = time.monotonic() + 5.0
+                ready = False
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as r:
+                            if r.status == 200 and b'"ok":true' in r.read():
+                                ready = True
+                                break
+                    except Exception:
+                        time.sleep(0.025)
+                assert ready, "peercall server failed to start"
+
+                # Verify PWA routes: /, /manifest.webmanifest, /sw.js, hashed /static/client.*.wasm
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/?room=alpha", timeout=2.0) as r:
+                    html = r.read().decode("utf-8")
+                assert 'value="alpha"' in html and 'rel="manifest"' in html
+                assert "window.TerraneWasm=" in html and "window.TerraneDevice=" in html
+                m_wasm = re.search(r'(/static/client\.[0-9a-f]+\.wasm)', html)
+                assert m_wasm, f"hashed client.wasm not found in HTML"
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{m_wasm.group(1)}", timeout=2.0) as r:
+                    assert r.read() == checked_client
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=2.0) as r:
+                    assert "application/manifest+json" in r.headers.get("Content-Type", "")
+                    man = json.loads(r.read().decode("utf-8"))
+                    assert man["display"] == "standalone" and man["short_name"] == "PeerCall"
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=2.0) as r:
+                    assert r.headers.get("Service-Worker-Allowed") == "/"
+                    sw_body = r.read().decode("utf-8")
+                    assert "notificationclick" in sw_body
+
+                # Helper for minimal RFC 6455 client frames in Python
+                def ws_open(path: str) -> socket.socket:
+                    sock = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+                    key = base64.b64encode(os.urandom(16)).decode("ascii")
+                    req = (
+                        f"GET {path} HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{port}\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n"
+                    ).encode("ascii")
+                    sock.sendall(req)
+                    buf = b""
+                    while b"\r\n\r\n" not in buf:
+                        ch = sock.recv(4096)
+                        assert ch, "EOF during WS upgrade"
+                        buf += ch
+                    assert buf.startswith(b"HTTP/1.1 101 "), f"bad WS upgrade: {buf[:120]!r}"
+                    return sock
+
+                def ws_send(sock: socket.socket, text: str, op: int = 1) -> None:
+                    data = text.encode("utf-8")
+                    mask = os.urandom(4)
+                    hdr = bytearray([0x80 | op])
+                    n = len(data)
+                    if n < 126:
+                        hdr.append(0x80 | n)
+                    elif n < 65536:
+                        hdr.append(0x80 | 126)
+                        hdr.extend(struct.pack("!H", n))
+                    else:
+                        hdr.append(0x80 | 127)
+                        hdr.extend(struct.pack("!Q", n))
+                    hdr.extend(mask)
+                    masked = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+                    sock.sendall(bytes(hdr) + masked)
+
+                def ws_recv_exact(sock: socket.socket, n: int) -> bytes:
+                    out = bytearray()
+                    while len(out) < n:
+                        ch = sock.recv(n - len(out))
+                        assert ch, "unexpected EOF"
+                        out.extend(ch)
+                    return bytes(out)
+
+                def ws_recv_text(sock: socket.socket) -> str:
+                    b0, b1 = ws_recv_exact(sock, 2)
+                    ln = b1 & 0x7F
+                    if ln == 126:
+                        ln = struct.unpack("!H", ws_recv_exact(sock, 2))[0]
+                    elif ln == 127:
+                        ln = struct.unpack("!Q", ws_recv_exact(sock, 8))[0]
+                    return ws_recv_exact(sock, ln).decode("utf-8")
+
+                alice = ws_open("/ws?room=alpha&name=Alice")
+                bob = ws_open("/ws?room=alpha&name=Bob")
+                charlie = ws_open("/ws?room=other&name=Charlie")
+                try:
+                    assert ws_recv_text(alice) == "joined|alpha|1"
+                    assert ws_recv_text(bob) == "joined|alpha|2"
+                    assert ws_recv_text(alice) == "peer_joined|Bob|2"
+                    assert ws_recv_text(charlie) == "joined|other|1"
+
+                    ws_send(alice, "chat|Alice|Hello Bob!")
+                    assert ws_recv_text(bob) == "chat|Alice|Hello Bob!"
+
+                    ws_send(alice, "offer|Alice|v=0\r\ns=peercall")
+                    assert ws_recv_text(bob) == "offer|Alice|v=0\r\ns=peercall"
+
+                    ws_send(bob, "answer|Bob|v=0\r\ns=accepted")
+                    assert ws_recv_text(alice) == "answer|Bob|v=0\r\ns=accepted"
+
+                    ws_send(bob, "file|Bob|hello.txt|text/plain|5|SGVsbG8=")
+                    assert ws_recv_text(alice) == "file|Bob|hello.txt|text/plain|5|SGVsbG8="
+
+                    # Room isolation: Charlie receives nothing from room 'alpha'
+                    charlie.settimeout(0.15)
+                    try:
+                        leaked = charlie.recv(64)
+                        raise AssertionError(f"room isolation violated: {leaked!r}")
+                    except socket.timeout:
+                        pass
+
+                    ws_send(bob, "", op=8)
+                    bob.close()
+                    assert ws_recv_text(alice) == "peer_left|Bob|1"
+                finally:
+                    for sk in (alice, bob, charlie):
+                        try:
+                            sk.close()
+                        except Exception:
+                            pass
+            finally:
+                srv.terminate()
+                try:
+                    srv.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    srv.kill()
+                    srv.wait(timeout=2.0)
+
+            # 3. Cross-compile PeerCall to all 4 native targets
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                tb = out_dir / f"peercall_{tgt}"
+                run_cmd(
+                    [self.terrane, "build", "examples/peercall", "--native", "--target", tgt, "-o", str(tb)],
+                    cwd=self.repo_root,
+                )
+                assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -11221,6 +11526,7 @@ class NativeCliSuite:
             self.test_dom_capability_and_js_interop,
             self.test_db_drivers_postgres_redis_sqlite,
             self.test_datetime_regex_and_worker_supervision,
+            self.test_browser_pwa_device_and_peercall,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
