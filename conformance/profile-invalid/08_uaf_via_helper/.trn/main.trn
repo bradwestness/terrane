@@ -1,0 +1,10 @@
+(module invalid_08/main
+  (fn drop_it (params (mut b buf)) (eff alloc) (ret unit)
+    (body (let _ok (host mem.free_buf b)) (ret unit)))
+  (fn uaf_test (params) (eff alloc) (ens (eq result 7)) (ret i64)
+    (body
+      (let b (host mem.alloc_buf 16))
+      (if (lt (len b) 1) (then (ret 7)))
+      (store b 0 7)
+      (do (call drop_it b))
+      (ret (load b 0)))))

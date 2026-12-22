@@ -1,0 +1,127 @@
+; Verify-by-default gates for native `build --native`, `emit --native`, and `run` (`--no-verify` opt-out).
+(module tools/terrane_build/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/tlv as tlv)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+  (use tools/plate_link/build as pl)
+
+  ; Resolves a sibling `.trn.v.md` spec for `<dir>/.trn/<name>.trn` or `<dir>/<name>.trn`, or empty bytes.
+  (fn find_spec_for_trn
+    (params (ref path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let n (len path))
+      (if (or (lt n 5) (gt n 2048) (not (call u::has_suffix path ".trn"))) (then (ret (alloc_bytes 0))))
+      (let base (subslice_bytes path 0 (sub n 4)))
+      (let direct_sb (call sb::str_buf_new (add n 8)))
+      (do (call sb::str_buf_push_bytes direct_sb base))
+      (do (call sb::str_buf_push_bytes direct_sb ".trn.v.md"))
+      (let direct (call sb::str_buf_finish direct_sb))
+      (if (host fs.exists direct) (then (ret direct)))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (let bn (len base))
+      (while (inv (and (ge i 0) (le i bn) (ge slash -1) (lt slash bn))) (decreases (sub bn i)) (lt i bn)
+        (let ch (load_u8 base i))
+        (if (or (eq ch 47) (eq ch 92)) (then (set slash i)))
+        (set i (add i 1)))
+      (if (and (ge slash 4) (lt slash bn))
+        (then
+          (let p0 (sub slash 4))
+          (if (call cur::slices_eq base p0 4 ".trn" 0 4)
+            (then
+              (let stem (subslice_bytes base (add slash 1) (sub bn (add slash 1))))
+              (let up_sb (call sb::str_buf_new (add bn 12)))
+              (if (and (gt p0 0) (le p0 bn))
+                (then (do (call sb::str_buf_push_slice up_sb base 0 p0))))
+              (do (call sb::str_buf_push_bytes up_sb stem))
+              (do (call sb::str_buf_push_bytes up_sb ".trn.v.md"))
+              (let up (call sb::str_buf_finish up_sb))
+              (if (host fs.exists up) (then (ret up)))))))
+      (ret (alloc_bytes 0))))
+
+  ; Resolves the directory containing a Plate manifest for routes-only Plates without `main.trn.v.md`.
+  (fn resolve_plate_dir_for_verify
+    (params (ref target bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let_mut tn (len target))
+      (while (inv (and (ge tn 0) (le tn (len target)))) (decreases tn)
+        (and (gt tn 1) (or (eq (load_u8 target (sub tn 1)) 47) (eq (load_u8 target (sub tn 1)) 92)))
+        (set tn (sub tn 1)))
+      (let trimmed (subslice_bytes target 0 tn))
+      (if (gt tn 0)
+        (then
+          (let m0 (call u::path_join2 trimmed "_plate.trn.v.md"))
+          (if (host fs.exists m0) (then (ret trimmed)))))
+      (let p1 (call u::path_join2 "plates" trimmed))
+      (if (host fs.exists (call u::path_join2 p1 "_plate.trn.v.md")) (then (ret p1)))
+      (let p2 (call u::path_join2 "examples" trimmed))
+      (if (host fs.exists (call u::path_join2 p2 "_plate.trn.v.md")) (then (ret p2)))
+      (ret (alloc_bytes 0))))
+
+  ; Runs `terrane-verify __verify_quiet` for a Plate target before native build/run.
+  (fn verify_plate_gate
+    (params (ref target bytes) (val use_cache bool) (ref hint_ctx bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let plan (call pl::resolve_plate_plan target))
+      (let_mut vtarget (alloc_bytes 0))
+      (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0))
+        (then
+          (let ep_paths (call pl::extract_entrypoint_paths plan))
+          (if (ge (len ep_paths) 8)
+            (then
+              (let sp_len (call tlv::read_u32_le ep_paths 0))
+              (if (and (gt sp_len 0) (le sp_len (sub (len ep_paths) 8)))
+                (then (set vtarget (subslice_bytes ep_paths 4 sp_len))))))))
+      (if (eq (len vtarget) 0)
+        (then (set vtarget (call resolve_plate_dir_for_verify target))))
+      (if (eq (len vtarget) 0) (then (ret true)))
+      (let ec (call os::verify_quiet_via_sibling vtarget use_cache))
+      (if (eq ec 0) (then (ret true)))
+      (do
+        (host io.write_err "hint: pass --no-verify to skip verification before ")
+        (host io.write_err hint_ctx)
+        (host io.write_err "\n"))
+      (ret false)))
+
+  ; Runs `terrane-verify` quietly before `emit <file> --native`.
+  (fn verify_emit_native_gate
+    (params (ref path bytes) (val use_cache bool))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (call u::has_suffix path ".trn.v.md")
+        (then
+          (let ec (call os::verify_quiet_via_sibling path use_cache))
+          (if (eq ec 0) (then (ret true)))
+          (do (host io.write_err "hint: pass --no-verify to skip verification before native emit\n"))
+          (ret false)))
+      (let sp (call find_spec_for_trn path))
+      (let ec (select (gt (len sp) 0) (call os::verify_quiet_via_sibling sp use_cache) (call os::prove_quiet_via_sibling path use_cache)))
+      (if (eq ec 0) (then (ret true)))
+      (do (host io.write_err "hint: pass --no-verify to skip verification before native emit\n"))
+      (ret false)))
+
+  ; Runs `terrane-verify` quietly before `terrane run <target>`.
+  (fn verify_run_gate
+    (params (ref target bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (call u::has_suffix target ".trn")
+        (then
+          (let sp (call find_spec_for_trn target))
+          (let ec (select (gt (len sp) 0) (call os::verify_quiet_via_sibling sp true) (call os::prove_quiet_via_sibling target true)))
+          (if (eq ec 0) (then (ret true)))
+          (do (host io.write_err "hint: pass --no-verify to skip verification before run\n"))
+          (ret false)))
+      (let tgt (select (gt (len target) 0) target "."))
+      (ret (call verify_plate_gate tgt true "run"))))
+)

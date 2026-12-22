@@ -122,7 +122,7 @@ mkdir -p .terrane/cache/trno .terrane/cache/artifacts
 build_parallel() {
   local cli="$1"
   local out_sub="$2"
-  local extra_flag="$3"
+  local extra_flags="$3"
   shift 3
   local pids=()
   local bins=()
@@ -130,8 +130,9 @@ build_parallel() {
   for spec in "$@"; do
     plate="${spec%%:*}"
     bin="${spec##*:}"
-    if [ -n "$extra_flag" ]; then
-      "$cli" build "plates/tools/${plate}" --native "$extra_flag" -o "${out_sub}/${bin}" &
+    if [ -n "$extra_flags" ]; then
+      # shellcheck disable=SC2086
+      "$cli" build "plates/tools/${plate}" --native $extra_flags -o "${out_sub}/${bin}" &
     else
       "$cli" build "plates/tools/${plate}" --native -o "${out_sub}/${bin}" &
     fi
@@ -151,11 +152,11 @@ build_parallel() {
 echo "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using ${STAGE0_DIR}/terrane)"
 build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "" "${CORE_TOOLS[@]}"
 
-echo "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache)"
-build_parallel "${OUT_DIR}/stage1/terrane" "${OUT_DIR}/stage2" "--no-cache" "${TOOLS[@]}"
+echo "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
+build_parallel "${OUT_DIR}/stage1/terrane" "${OUT_DIR}/stage2" "--no-cache --no-verify" "${TOOLS[@]}"
 
-echo "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache, bit-exact fixed-point verification)"
-build_parallel "${OUT_DIR}/stage2/terrane" "${OUT_DIR}/stage3" "--no-cache" "${TOOLS[@]}"
+echo "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache --no-verify, bit-exact fixed-point verification)"
+build_parallel "${OUT_DIR}/stage2/terrane" "${OUT_DIR}/stage3" "--no-cache --no-verify" "${TOOLS[@]}"
 
 for spec in "${TOOLS[@]}"; do
   bin="${spec##*:}"

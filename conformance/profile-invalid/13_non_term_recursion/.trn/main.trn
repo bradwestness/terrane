@@ -1,0 +1,3 @@
+(module invalid_13/main
+  (fn loop_forever (params (val x i64)) (eff) (ens (and (eq result (add x 1)) (eq result (add x 2)))) (ret i64)
+    (body (ret (call loop_forever x)))))

@@ -1,0 +1,5 @@
+(module invalid_14/main
+  (fn pong (params (val n i64)) (eff) (ret i64)
+    (body (if (le n 0) (then (ret 0))) (ret (call ping (sub n 1)))))
+  (fn ping (params (val n i64)) (eff) (ens (eq result 0)) (ret i64)
+    (body (if (le n 0) (then (ret 0))) (ret (call pong (sub n 1))))))

@@ -1,0 +1,11 @@
+(module invalid_09/main
+  (fn_type Unary (params i64) (eff alloc) (ret i64))
+  (fn write_env (params (mut env buf) (val x i64)) (eff alloc) (req (ge (len env) 1)) (ret i64)
+    (body (store env 0 x) (ret x)))
+  (fn mut_cap (params) (eff alloc) (ens (eq result 0)) (ret i64)
+    (body
+      (let b (alloc 1))
+      (store b 0 0)
+      (let f (closure Unary write_env b))
+      (let _r (call_fn f 1))
+      (ret (load b 0)))))

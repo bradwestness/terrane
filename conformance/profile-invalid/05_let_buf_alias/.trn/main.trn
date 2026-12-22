@@ -1,0 +1,8 @@
+(module invalid_05/main
+  (fn alias_buf (params) (eff alloc) (ens (eq result 1)) (ret i64)
+    (body
+      (let b (alloc 2))
+      (let b2 b)
+      (store b 0 1)
+      (store b2 0 2)
+      (ret (load b 0)))))

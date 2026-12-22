@@ -1,0 +1,5 @@
+(module invalid_19/main
+  (fn bad_form (params (val x i64)) (eff) (ens (eq result x)) (ret i64)
+    (body
+      (bogus_unhandled_form x 42)
+      (ret x))))

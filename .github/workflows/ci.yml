@@ -90,6 +90,12 @@ jobs:
           /tmp/terrane-boot/bin/terrane verify plates -j 4
           /tmp/terrane-boot/bin/terrane verify examples/snippets -j 4
           /tmp/terrane-boot/bin/terrane verify examples/greeter/main.trn.v.md
+          for spec in conformance/profile-invalid/*/main.trn.v.md; do
+            if /tmp/terrane-boot/bin/terrane verify "$spec" --no-cache >/dev/null 2>&1; then
+              echo "error: must-reject conformance fixture unexpectedly passed: $spec" >&2
+              exit 1
+            fi
+          done
           python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm /tmp/terrane-boot/bin/terrane verify --json

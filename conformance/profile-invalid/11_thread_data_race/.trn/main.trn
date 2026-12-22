@@ -1,0 +1,9 @@
+(module invalid_11/main
+  (fn worker (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret i64)
+    (body (store b 0 1) (ret 0)))
+  (fn race_spawn (params) (eff alloc async) (ens (eq result 0)) (ret i64)
+    (body
+      (let b (alloc 1))
+      (let t1 (host thread.spawn worker b))
+      (let _j1 (host thread.join t1))
+      (ret 0))))

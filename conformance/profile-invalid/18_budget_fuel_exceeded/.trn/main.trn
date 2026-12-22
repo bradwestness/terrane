@@ -1,0 +1,7 @@
+(module invalid_18/main
+  (fn spin (params (val n i64)) (eff) (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (or (lt n 0) (le i n)))) (decreases (sub n i)) (lt i n)
+        (set i (add i 1)))
+      (ret i))))

@@ -1,0 +1,8 @@
+(module invalid_12/main
+  (fn worker (params (ref b buf)) (eff) (ret i64)
+    (body (ret (len b))))
+  (fn bad_spawn (params) (eff alloc async) (ens (eq result 0)) (ret i64)
+    (body
+      (let t1 (host thread.spawn worker 12345))
+      (let _j1 (host thread.join t1))
+      (ret 0))))

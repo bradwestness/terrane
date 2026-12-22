@@ -1,0 +1,11 @@
+(module invalid_06/main
+  (struct Inner (field v i64))
+  (struct Outer (field inner Inner))
+  (fn alias_field (params) (eff alloc) (ens (eq result 1)) (ret i64)
+    (body
+      (let c (new Outer (new Inner 0)))
+      (let i (get c inner))
+      (set_field i v 1)
+      (let j (get c inner))
+      (set_field j v 2)
+      (ret (get i v)))))

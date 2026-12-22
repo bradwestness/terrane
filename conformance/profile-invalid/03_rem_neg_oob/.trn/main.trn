@@ -1,0 +1,9 @@
+(module invalid_03/main
+  (fn bucket_put (params (mut table buf) (val h i64) (val v i64)) (eff)
+    (req (eq (len table) 1024))
+    (ens (and (ge result 0) (lt result 1024)))
+    (ret i64)
+    (body
+      (let i (rem h (len table)))
+      (store table i v)
+      (ret i))))

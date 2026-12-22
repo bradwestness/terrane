@@ -26,6 +26,6 @@ Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `test`, `pl
 ### `main() -> int`
 
 Executes `lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`, `parse`, `graph`, or
-internal `__verify_file_json` on bare metal with zero `net`, `http`, or `native/*` codegen.
+internal `__verify_file_json` / `__verify_quiet` / `__prove_quiet` on bare metal with zero `net`, `http`, or `native/*` codegen.
 
 - Returns `result >= 0`

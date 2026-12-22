@@ -4,10 +4,6 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental**. New feature work is paused while we execute a five-phase verification soundness, security, spec-strength, and performance hardening sequence based on an independent adversarial audit.
 
-## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
-
-1. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
-
 ## Now — Phase 3: Security, Memory Safety & Distribution Fixes
 
 1. **HTTP/1.1 parser & server hardening:** Reject whitespace before header `:` (request smuggling), properly handle/consume chunked bodies & extensions, require `Host`, drain >64 pipelined requests per read without stalling, fix the 2B-wakeup worker exit and stale `Date` header, and fuzz the fast parser against the strict parser.

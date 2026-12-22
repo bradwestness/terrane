@@ -1,0 +1,5 @@
+(module invalid_16/main
+  (fn greet (params (ref name bytes)) (eff alloc) (ret bytes)
+    (body (ret "Hello, Terrane!\n")))
+  (fn main (params) (eff alloc) (ret i64)
+    (body (ret 0))))

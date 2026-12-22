@@ -176,7 +176,6 @@
         (then (do (host io.write_err "error: failed writing output\n")) (ret -1)))
       (let _cm (host fs.chmod_exec out_path))
       (ret (len payload))))
-
   (fn emit_build_json
     (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val cached bool))
     (eff alloc io)
@@ -198,7 +197,6 @@
       (do (call sb::str_buf_push_bytes jb "}\n"))
       (do (host io.write_bytes (call sb::str_buf_finish jb)))
       (ret unit)))
-
   (fn emit_build_summary
     (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val json_out bool) (val cached bool))
     (eff alloc io)
@@ -340,7 +338,7 @@
       (ret 0)))
 
   (fn run_emit
-    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (ref target_opt bytes))
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
@@ -350,6 +348,8 @@
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix path ".wasm")
         (then (ret (call build_wasm_aot_target path out_path false use_cache target_opt))))
+      (if (and is_native (not no_verify))
+        (then (if (not (call verify_emit_native_gate path use_cache)) (then (ret 1)))))
       (if (call u::has_suffix path ".trn.v.md")
         (then
           (let linked (call pl::link_spec_path path))
@@ -362,7 +362,7 @@
       (ret (call compile_or_load_src src out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
 
   (fn run_build_plate
-    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes))
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
@@ -372,6 +372,8 @@
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix target ".wasm")
         (then (ret (call build_wasm_aot_target target out_path json_out use_cache target_opt))))
+      (if (and is_native (not no_verify))
+        (then (if (not (call verify_plate_gate target use_cache "native build")) (then (ret 1)))))
       (let_mut linked_src (alloc_bytes 0))
       (if is_native
         (then
@@ -390,11 +392,13 @@
       (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n"))))
 
   (fn run_native_exec
-    (params (ref target bytes) (ref argv_nul bytes))
+    (params (ref target bytes) (ref argv_nul bytes) (val no_verify bool))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
     (body
+      (if (not no_verify)
+        (then (if (not (call verify_run_gate target)) (then (ret 1)))))
       (let_mut src (alloc_bytes 0))
       (if (call u::has_suffix target ".trn")
         (then
@@ -570,12 +574,13 @@
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))
       (let use_cache (not (call tlv::has_tlv_tag res 5)))
+      (let no_verify (call tlv::has_tlv_tag res 45))
       (let target_opt (call tlv::find_tlv_bytes res 40))
       (let is_nat_or_aot (or (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 6) (gt (len target_opt) 0)))
       (if (eq cmd 4)
-        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache target_opt))))
+        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache no_verify target_opt))))
       (if (eq cmd 5)
-        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache target_opt))))
+        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt))))
       (if (eq cmd 6)
         (then
           (if (call u::has_suffix file ".wasm")
@@ -584,7 +589,7 @@
                 (then (ret (call run_wasm_aot_file file (call tlv::find_tlv_bytes res 12) (call tlv::find_tlv_bytes res 15) (call tlv::find_tlv_bytes res 21) (call tlv::has_tlv_tag res 9) (call tlv::collect_tlv_bytes_nul res 20) is_json use_cache)))
                 (else (ret (call run_wasm_file file (call tlv::find_tlv_bytes res 12) (call tlv::find_tlv_bytes res 15) (call tlv::find_tlv_bytes res 17) (call tlv::find_tlv_bytes res 16) (call tlv::find_tlv_bytes res 21) (call tlv::has_tlv_tag res 9) (call tlv::collect_tlv_bytes_nul res 20) is_json)))))
             (else
-              (ret (call run_native_exec file (call tlv::collect_tlv_bytes_nul res 20)))))))
+              (ret (call run_native_exec file (call tlv::collect_tlv_bytes_nul res 20) no_verify))))))
       (if (eq cmd 8)
         (then (ret (call run_bootstrap_native (call tlv::find_tlv_bytes res 18) (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 8)))))
       (if (eq cmd 22)
