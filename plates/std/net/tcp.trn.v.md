@@ -1,7 +1,8 @@
 # std/net/tcp
 
-Native outbound TCP client primitives (`connect_ip`, `connect`, `read`, `write_all`, `close`)
-built on `net.tcp_connect`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close`, and `std/net/dns`.
+Native dual-stack IPv4/IPv6 TCP client and listener primitives (`listen_v6`, `listen_dual_stack`,
+`accept`, `connect_ip`, `connect_ipv6`, `connect`, `connect_timeout`, `read`, `write_all`, `close`)
+built on `net.tcp_*` and `std/net/dns`.
 
 ## Permissions
 - Only: `alloc, fs, net`
@@ -11,7 +12,7 @@ built on `net.tcp_connect`, `net.tcp_read`, `net.tcp_write`, `net.tcp_close`, an
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 256 KB
 - Fuel: <= 250,000
 - Overflow: checked
@@ -79,3 +80,39 @@ returning empty bytes on deadline expiry, EOF, or error.
 
 Applies `set_timeout(fd, timeout_ms)` and writes all bytes of `data` to `fd`, returning `false`
 on deadline expiry or error.
+
+### `listen_v6(ip16: bytes, port: int) -> int`
+
+Binds and listens on 16-byte IPv6 address `ip16` and `port` (`1..=65535`) via `net.tcp_listen_v6`.
+When `ip16` is all zeros (`::`), sets `IPV6_V6ONLY=0` for dual-stack IPv6 + IPv4-mapped clients;
+otherwise binds IPv6-only (`IPV6_V6ONLY=1`). Returns a listener descriptor `>= 0` or `-1`.
+
+- Returns `result >= -1`
+
+### `listen_dual_stack(port: int) -> int`
+
+Binds and listens on `[::]:port` with `IPV6_V6ONLY=0`, accepting both IPv6 and IPv4 connections
+on a single socket. Returns a listener descriptor `>= 0` or `-1`.
+
+- Returns `result >= -1`
+
+### `accept(listen_fd: int) -> int`
+
+Accepts an incoming TCP connection from `listen_fd` via `net.tcp_accept`, returning a connected
+socket descriptor `>= 0` or `-1` on error.
+
+- Returns `result >= -1`
+
+### `connect_ipv6_timeout(ip16: bytes, port: int, timeout_ms: int) -> int`
+
+Opens an outbound IPv6 TCP connection to 16-byte `ip16` on `port` (`1..=65535`) bounded by
+`timeout_ms` (`0..=600000` ms) via `net.tcp_connect_v6`. Returns a socket descriptor `>= 0` or `-1`.
+
+- Returns `result >= -1`
+
+### `connect_ipv6(ip16: bytes, port: int) -> int`
+
+Opens an outbound IPv6 TCP connection to 16-byte `ip16` on `port` (`1..=65535`). Returns a socket
+descriptor `>= 0` or `-1`.
+
+- Returns `result >= -1`

@@ -12,28 +12,28 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 10752)
+  (const MOD_INFO_WORDS i64 18048)
   (const NATIVE_HOST_BASE i64 6208)
   (const CONSTS_BASE i64 2080)
   (const MAX_CONSTS i64 1024)
-  (const MAX_STRUCTS i64 64)
-  (const MAX_FIELDS i64 512)
+  (const MAX_STRUCTS i64 256)
+  (const MAX_FIELDS i64 2048)
   (const MAX_ENUMS i64 64)
   (const MAX_VARIANTS i64 256)
   (const MAX_VFIELDS i64 512)
-  (const TYPE_ENUM_END i64 128)
+  (const TYPE_ENUM_END i64 320)
   (const STRUCTS_BASE i64 6400)
   (const STRUCTS_NF_BASE i64 6403)
-  (const FIELDS_BASE i64 6656)
-  (const FIELDS_PACKED_BASE i64 6658)
-  (const ENUMS_BASE i64 8192)
-  (const ENUMS_PAY_BASE i64 8196)
-  (const VARIANTS_BASE i64 8576)
-  (const VARIANTS_TAG_BASE i64 8578)
-  (const VARIANTS_META_BASE i64 8579)
-  (const VFIELDS_BASE i64 9600)
-  (const STRUCT_VAL_BASE i64 10112)
-  (const FIELD_SCALAR_BASE i64 10176)
+  (const FIELDS_BASE i64 7424)
+  (const FIELDS_PACKED_BASE i64 7426)
+  (const ENUMS_BASE i64 13568)
+  (const ENUMS_PAY_BASE i64 13572)
+  (const VARIANTS_BASE i64 13952)
+  (const VARIANTS_TAG_BASE i64 13954)
+  (const VARIANTS_META_BASE i64 13955)
+  (const VFIELDS_BASE i64 14976)
+  (const STRUCT_VAL_BASE i64 15488)
+  (const FIELD_SCALAR_BASE i64 15744)
   (const LOC_TBL_WORDS i64 5432)
   (const MAX_LOCALS i64 1024)
   (const LOC_STRUCT_BASE i64 3136)
@@ -3344,9 +3344,9 @@
       (let_mut use_mem 0)
       (let_mut ninit 0)
       (while
-        (inv (and (ge ninit 0) (le ninit 71)))
-        (decreases (sub 71 ninit))
-        (lt ninit 71)
+        (inv (and (ge ninit 0) (le ninit 73)))
+        (decreases (sub 73 ninit))
+        (lt ninit 73)
         (store mod_info (add NATIVE_HOST_BASE ninit) 0)
         (set ninit (add ninit 1)))
       (let_mut i 0)
@@ -3527,9 +3527,9 @@
       (set imp (call assign_import_slot mod_info 2079 use_http_req imp))
       (let_mut ni 0)
       (while
-        (inv (and (ge ni 0) (le ni 71) (ge imp 0)))
-        (decreases (sub 71 ni))
-        (lt ni 71)
+        (inv (and (ge ni 0) (le ni 73) (ge imp 0)))
+        (decreases (sub 73 ni))
+        (lt ni 73)
         (if (eq (load mod_info (add NATIVE_HOST_BASE ni)) 1)
           (then
             (store mod_info (add NATIVE_HOST_BASE ni) imp)
@@ -4071,13 +4071,15 @@
       (if (ge (load mod_info 6276) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.tcp_connect_timeout" 3 126 126 1 126))))
       (if (ge (load mod_info 6277) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.udp_exchange_timeout" 3 126 126 1 126))))
       (if (ge (load mod_info 6278) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "sys.mem_stats" 1 126 0 1 126))))
+      (if (ge (load mod_info 6279) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.tcp_listen_v6" 2 126 126 1 126))))
+      (if (ge (load mod_info 6280) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.tcp_connect_v6" 3 126 126 1 126))))
       (ret unit)))
 
-  ; Maps a native-only host op hash/len to slot `0..70` (or `-1` if not a native-only op).
+  ; Maps a native-only host op hash/len to slot `0..72` (or `-1` if not a native-only op).
   (fn native_host_slot
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result -1) (le result 70)))
+    (ens (and (ge result -1) (le result 72)))
     (ret i64)
     (body
       (if (and (eq length 7) (eq h 5250219796104072)) (then (ret 0)))
@@ -4151,6 +4153,8 @@
       (if (and (eq length 23) (eq h 2861929195462416)) (then (ret 68)))
       (if (and (eq length 24) (eq h 5573058588836517)) (then (ret 69)))
       (if (and (eq length 13) (eq h 206632536766343)) (then (ret 70)))
+      (if (and (eq length 17) (eq h 1674648235826088)) (then (ret 71)))
+      (if (and (eq length 18) (eq h 1652410153572441)) (then (ret 72)))
       (ret -1)))
 
   (fn native_host_arity
@@ -4161,8 +4165,8 @@
     (body
       (if (or (eq slot 0) (eq slot 2) (eq slot 8) (eq slot 17) (eq slot 46) (eq slot 56) (eq slot 57) (eq slot 66)) (then (ret 0)))
       (if (or (eq slot 38) (eq slot 58) (eq slot 59) (eq slot 61) (eq slot 63) (eq slot 64)) (then (ret 4)))
-      (if (or (eq slot 28) (eq slot 32) (eq slot 33) (eq slot 36) (eq slot 37) (eq slot 44) (eq slot 52) (eq slot 68) (eq slot 69)) (then (ret 3)))
-      (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24) (eq slot 25) (eq slot 27) (eq slot 29) (eq slot 35) (eq slot 39) (eq slot 42) (eq slot 43) (eq slot 45) (eq slot 47) (eq slot 48) (eq slot 53) (eq slot 54) (eq slot 67)) (then (ret 2)))
+      (if (or (eq slot 28) (eq slot 32) (eq slot 33) (eq slot 36) (eq slot 37) (eq slot 44) (eq slot 52) (eq slot 68) (eq slot 69) (eq slot 72)) (then (ret 3)))
+      (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24) (eq slot 25) (eq slot 27) (eq slot 29) (eq slot 35) (eq slot 39) (eq slot 42) (eq slot 43) (eq slot 45) (eq slot 47) (eq slot 48) (eq slot 53) (eq slot 54) (eq slot 67) (eq slot 71)) (then (ret 2)))
       (ret 1)))
 
   ; Maps any `(host <op> ...)` hash/len to `arity * 10000 + mod_info_slot` (or `-1`).

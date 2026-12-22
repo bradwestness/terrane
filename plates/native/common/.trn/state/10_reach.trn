@@ -68,6 +68,8 @@
       (if (call span_eq_lit src off ln "net.udp_exchange_timeout") (then (ret 113)))
       (if (call span_eq_lit src off ln "sys.panic") (then (ret 114)))
       (if (call span_eq_lit src off ln "sys.mem_stats") (then (ret 115)))
+      (if (call span_eq_lit src off ln "net.tcp_listen_v6") (then (ret 117)))
+      (if (call span_eq_lit src off ln "net.tcp_connect_v6") (then (ret 118)))
       (if (call span_eq_lit src off ln "http.tls_fetch") (then (ret 59)))
       (if (call span_eq_lit src off ln "db.has") (then (ret 40)))
       (if (call span_eq_lit src off ln "db.get") (then (ret 41)))

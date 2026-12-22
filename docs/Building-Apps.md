@@ -8,13 +8,14 @@ Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives
 
 Terrane keeps a strict, CI-enforced boundary between its standard library and its opinionated application libraries:
 
-- **`plates/std/`** (79 terranes across 19 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
-- **`plates/ext/`** (13 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
+- **`plates/std/`** (81 terranes across 19 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
+- **`plates/ext/`** (14 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
 
 | Extension Plate | Capabilities | What It Gives You |
 | :--- | :--- | :--- |
 | `ext/pave` | `alloc` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, fingerprinted `## Assets`, HTMX helpers, live reload). See [[Pave Web Framework|Pave-Web-Framework]]. |
-| `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client with retries, and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
+| `ext/tls` | `alloc, clock, fs, net, rng` | Pure-Terrane RFC 8446 **TLS 1.3** client & server transport (`tls_connect`, `tls_accept`, ALPN `"h2"`/`"http/1.1"`, mutual TLS, OS root CA & custom CA verification) and persistent HTTPS/1.1 keep-alive pooling (`https_connect`/`https_fetch`) with zero OpenSSL/curl dependencies. |
+| `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client over native TLS 1.3 with retries/mTLS, and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
 | `ext/auth` | `alloc, clock, rng, fs, http, net` | Production authentication: JWT/JWS/JWKS verification (`HS256`, `EdDSA`, `ES256`, `RS256`), HKDF + ChaCha20-Poly1305 encrypted cookie sessions with key rotation, HMAC-SHA256 CSRF protection, and OAuth2/OIDC PKCE client helpers. |
 | `ext/config` | `alloc, fs, io` | Layered 12-factor config (`defaults < config.toml < .env < ENV < *_FILE / $CREDENTIALS_DIRECTORY < CLI`), fail-fast validation, and opaque `Secret` type (always renders `[REDACTED]`, constant-time compare, explicit zeroize). |
 | `ext/host` | `alloc, async, clock, fs, http, io, net, rng` | Z3-verified application lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), graceful drain, `/healthz` & `/readyz` probes, and per-request `RequestScope`. |

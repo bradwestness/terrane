@@ -8,13 +8,15 @@ Zero-dependency, Z3-verified production cryptography primitives:
 - `std/crypto/ulid` (`Only: alloc, clock, rng`) — Crockford Base32 ULIDs (`ulid`, `ulid_at`)
 - `std/crypto/mac` (`Only: alloc`) — RFC 2104 HMAC-SHA256 & RFC 5869 HKDF-SHA256
 - `std/crypto/chacha20` (`Only: alloc`) — RFC 8439 ChaCha20-Poly1305 AEAD
-- `std/crypto/aes_gcm` (`Only: alloc`) — NIST SP 800-38D AES-256-GCM AEAD
+- `std/crypto/aes_gcm` (`Only: alloc`) — NIST SP 800-38D AES-128-GCM & AES-256-GCM AEAD
 - `std/crypto/kdf` (`Only: alloc`) — RFC 7693 BLAKE2b, RFC 2898 PBKDF2-HMAC-SHA256,
   RFC 9106 Argon2id, and PHC-formatted password hashing/verification
 - `std/crypto/sha512` (`Only: alloc`) — FIPS 180-4 SHA-512
 - `std/crypto/ed25519` (`Only: alloc`) — RFC 8032 Ed25519 key derivation, signing, and verification
+- `std/crypto/x25519` (`Only: alloc`) — RFC 7748 X25519 Curve25519 Elliptic-Curve Diffie-Hellman
 - `std/crypto/p256` (`Only: alloc`) — FIPS 186-4 ECDSA P-256 (`secp256r1`) signature verification
-- `std/crypto/rsa` (`Only: alloc`) — RFC 8017 RSASSA-PKCS1-v1_5 SHA-256 signature verification
+- `std/crypto/rsa` (`Only: alloc`) — RFC 8017 RSASSA-PKCS1-v1_5 & RSASSA-PSS SHA-256 verification
+- `std/crypto/x509` (`Only: alloc`) — Strict ASN.1 DER / PEM / X.509 v3 / PKCS#8 parser & RFC 6125 hostname matcher
 
 ## Permissions
 - Only: `alloc, clock, rng`

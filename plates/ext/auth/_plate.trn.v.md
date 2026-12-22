@@ -27,7 +27,7 @@ strictly on `std/crypto`, `std/json`, `std/text`, `std/http`, and `ext/http`:
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

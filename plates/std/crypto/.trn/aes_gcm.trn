@@ -1,10 +1,10 @@
-; Tier 1 standard library (`std/crypto/aes_gcm`): FIPS 197 AES-256 + NIST SP 800-38D AES-256-GCM.
+; Tier 1 standard library (`std/crypto/aes_gcm`): FIPS 197 AES-128/256 + NIST SP 800-38D AES-GCM.
 (module std/crypto/aes_gcm
   (use std/crypto/encoding as enc)
 
   (const MASK32 i64 0xFFFF_FFFF)
   (const SBOX bytes "\x63\x7c\x77\x7b\xf2\x6b\x6f\xc5\x30\x01\x67\x2b\xfe\xd7\xab\x76\xca\x82\xc9\x7d\xfa\x59\x47\xf0\xad\xd4\xa2\xaf\x9c\xa4\x72\xc0\xb7\xfd\x93\x26\x36\x3f\xf7\xcc\x34\xa5\xe5\xf1\x71\xd8\x31\x15\x04\xc7\x23\xc3\x18\x96\x05\x9a\x07\x12\x80\xe2\xeb\x27\xb2\x75\x09\x83\x2c\x1a\x1b\x6e\x5a\xa0\x52\x3b\xd6\xb3\x29\xe3\x2f\x84\x53\xd1\x00\xed\x20\xfc\xb1\x5b\x6a\xcb\xbe\x39\x4a\x4c\x58\xcf\xd0\xef\xaa\xfb\x43\x4d\x33\x85\x45\xf9\x02\x7f\x50\x3c\x9f\xa8\x51\xa3\x40\x8f\x92\x9d\x38\xf5\xbc\xb6\xda\x21\x10\xff\xf3\xd2\xcd\x0c\x13\xec\x5f\x97\x44\x17\xc4\xa7\x7e\x3d\x64\x5d\x19\x73\x60\x81\x4f\xdc\x22\x2a\x90\x88\x46\xee\xb8\x14\xde\x5e\x0b\xdb\xe0\x32\x3a\x0a\x49\x06\x24\x5c\xc2\xd3\xac\x62\x91\x95\xe4\x79\xe7\xc8\x37\x6d\x8d\xd5\x4e\xa9\x6c\x56\xf4\xea\x65\x7a\xae\x08\xba\x78\x25\x2e\x1c\xa6\xb4\xc6\xe8\xdd\x74\x1f\x4b\xbd\x8b\x8a\x70\x3e\xb5\x66\x48\x03\xf6\x0e\x61\x35\x57\xb9\x86\xc1\x1d\x9e\xe1\xf8\x98\x11\x69\xd9\x8e\x94\x9b\x1e\x87\xe9\xce\x55\x28\xdf\x8c\xa1\x89\x0d\xbf\xe6\x42\x68\x41\x99\x2d\x0f\xb0\x54\xbb\x16")
-  (const RCON bytes "\x01\x02\x04\x08\x10\x20\x40")
+  (const RCON bytes "\x01\x02\x04\x08\x10\x20\x40\x80\x1b\x36")
 
   (struct AesGcmOpen
     (field ok bool)
@@ -65,6 +65,37 @@
       (let b3 (load_u8 SBOX (band w 255)))
       (ret (bor (bor (shl b0 24) (shl b1 16)) (bor (shl b2 8) b3)))))
 
+  (fn aes128_expand_key
+    (params (ref key bytes))
+    (eff alloc)
+    (req (eq (len key) 16))
+    (ens (eq (len result) 176))
+    (ret bytes)
+    (body
+      (let w (alloc 44))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 4))) (decreases (sub 4 i)) (lt i 4)
+        (store w i (call load_be32 key (mul i 4)))
+        (set i (add i 1)))
+      (let_mut j 4)
+      (while (inv (and (ge j 4) (le j 44))) (decreases (sub 44 j)) (lt j 44)
+        (let_mut tmp (load w (sub j 1)))
+        (if (eq (band j 3) 0)
+          (then
+            (let rot (bor (band (shl tmp 8) MASK32) (shr_u (band tmp MASK32) 24)))
+            (let sw (call sub_word rot))
+            (let rc_idx (sub (shr_u j 2) 1))
+            (let rc (shl (load_u8 RCON rc_idx) 24))
+            (set tmp (bxor sw rc))))
+        (store w j (bxor (load w (sub j 4)) tmp))
+        (set j (add j 1)))
+      (let rk (alloc_bytes 176))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k 44))) (decreases (sub 44 k)) (lt k 44)
+        (do (call store_be32 rk (mul k 4) (load w k)))
+        (set k (add k 1)))
+      (ret rk)))
+
   (fn aes256_expand_key
     (params (ref key bytes))
     (eff alloc)
@@ -112,7 +143,7 @@
   (fn add_round_key
     (params (mut st bytes) (ref rk bytes) (val round i64))
     (eff)
-    (req (and (eq (len st) 16) (eq (len rk) 240) (ge round 0) (le round 14)))
+    (req (and (eq (len st) 16) (ge round 0) (le round 14) (ge (len rk) (mul (add round 1) 16))))
     (ret unit)
     (body
       (let base (mul round 16))
@@ -132,17 +163,14 @@
       (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
         (store_u8 st i (load_u8 SBOX (load_u8 st i)))
         (set i (add i 1)))
-      ; Row 1: left shift 1 (indices 1, 5, 9, 13)
       (let t1 (load_u8 st 1))
       (store_u8 st 1 (load_u8 st 5))
       (store_u8 st 5 (load_u8 st 9))
       (store_u8 st 9 (load_u8 st 13))
       (store_u8 st 13 t1)
-      ; Row 2: left shift 2 (indices 2, 6, 10, 14)
       (let t2a (load_u8 st 2)) (let t2b (load_u8 st 6))
       (store_u8 st 2 (load_u8 st 10)) (store_u8 st 6 (load_u8 st 14))
       (store_u8 st 10 t2a) (store_u8 st 14 t2b)
-      ; Row 3: left shift 3 (indices 3, 7, 11, 15)
       (let t3 (load_u8 st 15))
       (store_u8 st 15 (load_u8 st 11))
       (store_u8 st 11 (load_u8 st 7))
@@ -171,10 +199,10 @@
         (set c (add c 1)))
       (ret unit)))
 
-  (fn aes256_encrypt_rk
-    (params (ref rk bytes) (ref block bytes))
+  (fn aes_encrypt_rk
+    (params (ref rk bytes) (val rounds i64) (ref block bytes))
     (eff alloc)
-    (req (and (eq (len rk) 240) (eq (len block) 16)))
+    (req (and (or (eq rounds 10) (eq rounds 14)) (eq (len rk) (mul (add rounds 1) 16)) (eq (len block) 16)))
     (ens (eq (len result) 16))
     (ret bytes)
     (body
@@ -182,14 +210,24 @@
       (copy_bytes st 0 block 0 16)
       (do (call add_round_key st rk 0))
       (let_mut r 1)
-      (while (inv (and (ge r 1) (le r 14))) (decreases (sub 14 r)) (lt r 14)
+      (while (inv (and (ge r 1) (le r rounds))) (decreases (sub rounds r)) (lt r rounds)
         (do (call sub_and_shift st))
         (do (call mix_columns st))
         (do (call add_round_key st rk r))
         (set r (add r 1)))
       (do (call sub_and_shift st))
-      (do (call add_round_key st rk 14))
+      (do (call add_round_key st rk rounds))
       (ret st)))
+
+  (fn aes128_encrypt_block
+    (params (ref key bytes) (ref block bytes))
+    (eff alloc)
+    (req (and (eq (len key) 16) (eq (len block) 16)))
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (let rk (call aes128_expand_key key))
+      (ret (call aes_encrypt_rk rk 10 block))))
 
   (fn aes256_encrypt_block
     (params (ref key bytes) (ref block bytes))
@@ -199,7 +237,7 @@
     (ret bytes)
     (body
       (let rk (call aes256_expand_key key))
-      (ret (call aes256_encrypt_rk rk block))))
+      (ret (call aes_encrypt_rk rk 14 block))))
 
   ; GF(2^128) multiplication `X = X * H` per NIST SP 800-38D Algorithm 1 (big-endian bit order).
   (fn gf128_mul
@@ -255,9 +293,9 @@
       (ret unit)))
 
   (fn gcm_gctr
-    (params (ref rk bytes) (ref nonce bytes) (ref input bytes) (val in_len i64))
+    (params (ref rk bytes) (val rounds i64) (ref nonce bytes) (ref input bytes) (val in_len i64))
     (eff alloc)
-    (req (and (eq (len rk) 240) (eq (len nonce) 12) (ge in_len 0) (le in_len (len input))))
+    (req (and (or (eq rounds 10) (eq rounds 14)) (eq (len rk) (mul (add rounds 1) 16)) (eq (len nonce) 12) (ge in_len 0) (le in_len (len input))))
     (ens (eq (len result) in_len))
     (ret bytes)
     (body
@@ -268,7 +306,7 @@
       (let_mut off 0)
       (while (inv (and (ge off 0) (le off in_len))) (decreases (sub in_len off)) (lt off in_len)
         (do (call store_be32 cb 12 ctr))
-        (let ks (call aes256_encrypt_rk rk cb))
+        (let ks (call aes_encrypt_rk rk rounds cb))
         (let rem (sub in_len off))
         (let_mut take 16)
         (if (lt rem 16) (then (set take rem)))
@@ -281,15 +319,15 @@
       (ret out)))
 
   (fn gcm_compute_tag
-    (params (ref rk bytes) (ref nonce bytes) (ref aad bytes) (ref ct bytes) (val ct_len i64))
+    (params (ref rk bytes) (val rounds i64) (ref nonce bytes) (ref aad bytes) (ref ct bytes) (val ct_len i64))
     (eff alloc)
-    (req (and (eq (len rk) 240) (eq (len nonce) 12) (ge ct_len 0) (le ct_len (len ct))))
+    (req (and (or (eq rounds 10) (eq rounds 14)) (eq (len rk) (mul (add rounds 1) 16)) (eq (len nonce) 12) (ge ct_len 0) (le ct_len (len ct))))
     (ens (eq (len result) 16))
     (ret bytes)
     (body
       (let zero16 (alloc_bytes 16))
       (do (call enc::zeroize zero16))
-      (let h_bytes (call aes256_encrypt_rk rk zero16))
+      (let h_bytes (call aes_encrypt_rk rk rounds zero16))
       (let h_hi (call load_be64 h_bytes 0))
       (let h_lo (call load_be64 h_bytes 8))
       (let y (alloc 2))
@@ -303,11 +341,63 @@
       (let j0 (alloc_bytes 16))
       (copy_bytes j0 0 nonce 0 12)
       (do (call store_be32 j0 12 1))
-      (let s_mask (call aes256_encrypt_rk rk j0))
+      (let s_mask (call aes_encrypt_rk rk rounds j0))
       (let tag (alloc_bytes 16))
       (do (call store_be64 tag 0 (bxor (load y 0) (call load_be64 s_mask 0))))
       (do (call store_be64 tag 8 (bxor (load y 1) (call load_be64 s_mask 8))))
       (ret tag)))
+
+  (fn gcm_seal_rk
+    (params (ref rk bytes) (val rounds i64) (ref nonce bytes) (ref aad bytes) (ref plaintext bytes))
+    (eff alloc)
+    (req (and (or (eq rounds 10) (eq rounds 14)) (eq (len rk) (mul (add rounds 1) 16)) (eq (len nonce) 12) (le (len plaintext) 33554432)))
+    (ens (eq (len result) (add (len plaintext) 16)))
+    (ret bytes)
+    (body
+      (let plen (len plaintext))
+      (let ct (call gcm_gctr rk rounds nonce plaintext plen))
+      (let tag (call gcm_compute_tag rk rounds nonce aad ct plen))
+      (let out (alloc_bytes (add plen 16)))
+      (if (gt plen 0) (then (copy_bytes out 0 ct 0 plen)))
+      (copy_bytes out plen tag 0 16)
+      (ret out)))
+
+  (fn gcm_open_rk
+    (params (ref rk bytes) (val rounds i64) (ref nonce bytes) (ref aad bytes) (ref ciphertext_and_tag bytes))
+    (eff alloc)
+    (req (and (or (eq rounds 10) (eq rounds 14)) (eq (len rk) (mul (add rounds 1) 16)) (eq (len nonce) 12)))
+    (ret AesGcmOpen)
+    (body
+      (let total (len ciphertext_and_tag))
+      (if (or (lt total 16) (gt total 33554448))
+        (then (ret (new AesGcmOpen false (alloc_bytes 0)))))
+      (let ct_len (sub total 16))
+      (let expected_tag (call gcm_compute_tag rk rounds nonce aad ciphertext_and_tag ct_len))
+      (let got_tag (alloc_bytes 16))
+      (copy_bytes got_tag 0 ciphertext_and_tag ct_len 16)
+      (if (not (call enc::ct_eq expected_tag got_tag))
+        (then (ret (new AesGcmOpen false (alloc_bytes 0)))))
+      (let pt (call gcm_gctr rk rounds nonce ciphertext_and_tag ct_len))
+      (ret (new AesGcmOpen true pt))))
+
+  (fn aes128_gcm_seal
+    (params (ref key bytes) (ref nonce bytes) (ref aad bytes) (ref plaintext bytes))
+    (eff alloc)
+    (req (and (eq (len key) 16) (eq (len nonce) 12) (le (len plaintext) 33554432)))
+    (ens (eq (len result) (add (len plaintext) 16)))
+    (ret bytes)
+    (body
+      (let rk (call aes128_expand_key key))
+      (ret (call gcm_seal_rk rk 10 nonce aad plaintext))))
+
+  (fn aes128_gcm_open
+    (params (ref key bytes) (ref nonce bytes) (ref aad bytes) (ref ciphertext_and_tag bytes))
+    (eff alloc)
+    (req (and (eq (len key) 16) (eq (len nonce) 12)))
+    (ret AesGcmOpen)
+    (body
+      (let rk (call aes128_expand_key key))
+      (ret (call gcm_open_rk rk 10 nonce aad ciphertext_and_tag))))
 
   (fn aes256_gcm_seal
     (params (ref key bytes) (ref nonce bytes) (ref aad bytes) (ref plaintext bytes))
@@ -317,13 +407,7 @@
     (ret bytes)
     (body
       (let rk (call aes256_expand_key key))
-      (let plen (len plaintext))
-      (let ct (call gcm_gctr rk nonce plaintext plen))
-      (let tag (call gcm_compute_tag rk nonce aad ct plen))
-      (let out (alloc_bytes (add plen 16)))
-      (if (gt plen 0) (then (copy_bytes out 0 ct 0 plen)))
-      (copy_bytes out plen tag 0 16)
-      (ret out)))
+      (ret (call gcm_seal_rk rk 14 nonce aad plaintext))))
 
   (fn aes256_gcm_open
     (params (ref key bytes) (ref nonce bytes) (ref aad bytes) (ref ciphertext_and_tag bytes))
@@ -331,16 +415,6 @@
     (req (and (eq (len key) 32) (eq (len nonce) 12)))
     (ret AesGcmOpen)
     (body
-      (let total (len ciphertext_and_tag))
-      (if (or (lt total 16) (gt total 33554448))
-        (then (ret (new AesGcmOpen false (alloc_bytes 0)))))
       (let rk (call aes256_expand_key key))
-      (let ct_len (sub total 16))
-      (let expected_tag (call gcm_compute_tag rk nonce aad ciphertext_and_tag ct_len))
-      (let got_tag (alloc_bytes 16))
-      (copy_bytes got_tag 0 ciphertext_and_tag ct_len 16)
-      (if (not (call enc::ct_eq expected_tag got_tag))
-        (then (ret (new AesGcmOpen false (alloc_bytes 0)))))
-      (let pt (call gcm_gctr rk nonce ciphertext_and_tag ct_len))
-      (ret (new AesGcmOpen true pt))))
+      (ret (call gcm_open_rk rk 14 nonce aad ciphertext_and_tag))))
 )

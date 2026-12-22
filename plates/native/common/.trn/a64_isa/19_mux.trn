@@ -142,6 +142,14 @@
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
           (do (call a64_call_rt ctx 109))
           (ret true)))
+      (ret (call a64_emit_net_v2_host ctx src ast op_n arg_n depth))))
+
+  (fn a64_emit_net_v2_host
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
       (if (call cs::node_eq_lit src ast op_n "clock.mono_ns")
         (then
           (do (call a64_call_rt ctx 110))
@@ -196,6 +204,32 @@
         (then
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
           (do (call a64_call_rt ctx 115))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_listen_v6")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_pop_reg ctx 1))
+          (do (call a64_pop_reg ctx 0))
+          (do (call a64_call_rt ctx 117))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_connect_v6")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (let a3 (call cs::ast_next ast a2))
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast a3 (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_pop_reg ctx 2))
+          (do (call a64_pop_reg ctx 1))
+          (do (call a64_pop_reg ctx 0))
+          (do (call a64_call_rt ctx 118))
           (ret true)))
       (ret false)))
 )

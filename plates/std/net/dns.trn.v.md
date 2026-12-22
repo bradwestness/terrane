@@ -1,9 +1,8 @@
 # std/net/dns
 
-Z3-verified RFC 1035 IPv4 (`A` record) DNS codec, `/etc/hosts` & `/etc/resolv.conf` parsers,
-and native UDP DNS resolver (`format_ipv4`, `build_a_query`, `parse_a_response`,
-`lookup_hosts_file`, `parse_resolv_conf`, `resolve_ipv4_via`, `resolve_ipv4`) built on
-`net.udp_exchange` with zero libc dependencies.
+Z3-verified RFC 1035/3596 IPv4 (`A`) and IPv6 (`AAAA`) DNS codec, RFC 4291/5952 IPv6 address
+parser/formatter, `/etc/hosts` & `/etc/resolv.conf` parsers, and native UDP DNS resolver built
+on `net.udp_exchange_timeout` with zero libc dependencies.
 
 ## Permissions
 - Only: `alloc, fs, net`
@@ -20,7 +19,7 @@ flowchart LR
 ```
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 256 KB
 - Fuel: <= 250,000
 - Overflow: checked
@@ -122,3 +121,80 @@ Like `resolve_ipv4`, but bounds any outbound UDP DNS exchange by `timeout_ms` (`
 so stalled nameservers cannot hang worker threads.
 
 - Returns `result >= -1 and result <= 4294967295`
+
+### `parse_ipv6(s: bytes) -> bytes`
+
+Parses an RFC 4291 / RFC 5952 IPv6 address literal (supporting `::` zero compression and
+IPv4-mapped `::ffff:a.b.c.d`) into a 16-byte big-endian network-order address, or returns empty
+bytes `""` on invalid input.
+
+- Returns `len(result) == 0 or len(result) == 16`
+
+| s | returns |
+| --- | --- |
+| "" | "" |
+| ":::" | "" |
+| "127.0.0.1" | "" |
+
+### `format_ipv6(ip16: bytes) -> bytes`
+
+Formats a 16-byte big-endian IPv6 address into canonical lowercase RFC 5952 ASCII (compressing
+the longest run of 2 or more consecutive zero 16-bit groups with `::`). Returns `""` if
+`len(ip16) != 16`.
+
+- Returns `len(result) >= 0`
+
+| ip16 | returns |
+| --- | --- |
+| "" | "" |
+
+### `build_aaaa_query(txid: int, hostname: bytes) -> bytes`
+
+Encodes an RFC 3596 recursive (`RD=1`) `AAAA`-record (`TYPE=28, CLASS=1`) DNS query packet for
+`hostname` with transaction ID `txid & 0xFFFF`. Returns empty bytes on invalid hostname.
+
+- Returns `len(result) >= 0`
+
+| txid | hostname | returns |
+| --- | --- | --- |
+| 1 | "" | "" |
+
+### `parse_aaaa_response(resp: bytes, expected_txid: int) -> bytes`
+
+Parses an RFC 3596 DNS response matching `expected_txid & 0xFFFF`, `QR=1`, and `RCODE=0`, and
+returns the first IPv6 `AAAA` (`TYPE=28, CLASS=1, RDLENGTH=16`) address as 16 big-endian bytes,
+or empty bytes `""` on error.
+
+- Returns `len(result) == 0 or len(result) == 16`
+
+| resp | expected_txid | returns |
+| --- | --- | --- |
+| "" | 1 | "" |
+
+### `lookup_hosts_file_ipv6(hosts_raw: bytes, hostname: bytes) -> bytes`
+
+Scans `/etc/hosts`-formatted text `hosts_raw` (ignoring `#` comments) for a case-insensitive
+hostname alias match mapped to an IPv6 address and returns its 16-byte big-endian address,
+or empty bytes `""` if absent.
+
+- Returns `len(result) == 0 or len(result) == 16`
+
+### `resolve_ipv6_via_timeout(hostname: bytes, ns_ip: int, ns_port: int, timeout_ms: int) -> bytes`
+
+Resolves `hostname` via a direct RFC 3596 UDP `AAAA`-record query to `(ns_ip, ns_port)` bounded
+by `timeout_ms` (`1..=60000` ms), returning a 16-byte IPv6 address or empty bytes on error.
+
+- Returns `len(result) == 0 or len(result) == 16`
+
+### `resolve_ipv6_timeout(hostname: bytes, timeout_ms: int) -> bytes`
+
+Resolves `hostname` to a 16-byte IPv6 address by checking IPv6 literals, `/etc/hosts` (or
+Windows `hosts`), and an RFC 3596 UDP `AAAA` DNS query bounded by `timeout_ms`.
+
+- Returns `len(result) == 0 or len(result) == 16`
+
+### `resolve_ipv6(hostname: bytes) -> bytes`
+
+Resolves `hostname` to a 16-byte IPv6 address using the default 3-second UDP DNS timeout.
+
+- Returns `len(result) == 0 or len(result) == 16`

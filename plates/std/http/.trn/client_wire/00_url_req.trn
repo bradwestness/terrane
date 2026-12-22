@@ -110,6 +110,37 @@
                (eq c 45)
                (eq c 46)))))
 
+  (fn is_ipv6_host_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 48) (le c 57))
+               (and (ge c 97) (le c 102))
+               (and (ge c 65) (le c 70))
+               (eq c 58)
+               (eq c 46)))))
+
+  (fn is_valid_ipv6_host_slice
+    (params (ref s bytes) (val st i64) (val en i64))
+    (eff)
+    (req (and (ge st 0) (le st en) (le en (len s))))
+    (ret bool)
+    (body
+      (let hl (sub en st))
+      (if (or (lt hl 2) (gt hl 45)) (then (ret false)))
+      (let_mut has_colon false)
+      (let_mut i st)
+      (while
+        (inv (and (ge i st) (le i en)))
+        (decreases (sub en i))
+        (lt i en)
+        (let c (load_u8 s i))
+        (if (not (call is_ipv6_host_char c)) (then (ret false)))
+        (if (eq c 58) (then (set has_colon true)))
+        (set i (add i 1)))
+      (ret has_colon)))
+
   (fn is_valid_host_slice
     (params (ref s bytes) (val st i64) (val en i64))
     (eff)
@@ -212,31 +243,46 @@
         (if (and (eq frag_pos n) (eq ch 35)) (then (set frag_pos i)))
         (set i (add i 1)))
       (if (le auth_end auth_start) (then (ret (call mk_bad_url))))
-      ; Scan authority for optional :port and reject @ or [.
+      ; Parse authority: either RFC 3986 bracketed IPv6 `[...]` or host[:port], rejecting `@`.
+      (let_mut host_start auth_start)
+      (let_mut host_end auth_end)
       (let_mut colon -1)
-      (let_mut ai auth_start)
-      (while
-        (inv (and (ge ai auth_start) (le ai auth_end) (or (eq colon -1) (and (ge colon auth_start) (lt colon auth_end)))))
-        (decreases (sub auth_end ai))
-        (lt ai auth_end)
-        (let ac (load_u8 url ai))
-        (if (or (eq ac 64) (eq ac 91) (eq ac 93)) (then (ret (call mk_bad_url))))
-        (if (eq ac 58)
-          (then
-            (if (ne colon -1) (then (ret (call mk_bad_url))))
-            (set colon ai)))
-        (set ai (add ai 1)))
-      (let host_end (select (ge colon 0) colon auth_end))
-      (if (not (call is_valid_host_slice url auth_start host_end)) (then (ret (call mk_bad_url))))
+      (if (eq (load_u8 url auth_start) 91)
+        (then
+          (let rb (call cur::index_of_byte url (add auth_start 1) auth_end 93))
+          (if (le rb (add auth_start 1)) (then (ret (call mk_bad_url))))
+          (set host_start (add auth_start 1))
+          (set host_end rb)
+          (if (not (call is_valid_ipv6_host_slice url host_start host_end)) (then (ret (call mk_bad_url))))
+          (let after (add rb 1))
+          (if (lt after auth_end)
+            (then
+              (if (ne (load_u8 url after) 58) (then (ret (call mk_bad_url))))
+              (set colon after))))
+        (else
+          (let_mut ai auth_start)
+          (while
+            (inv (and (ge ai auth_start) (le ai auth_end) (or (eq colon -1) (and (ge colon auth_start) (lt colon auth_end)))))
+            (decreases (sub auth_end ai))
+            (lt ai auth_end)
+            (let ac (load_u8 url ai))
+            (if (or (eq ac 64) (eq ac 91) (eq ac 93)) (then (ret (call mk_bad_url))))
+            (if (eq ac 58)
+              (then
+                (if (ne colon -1) (then (ret (call mk_bad_url))))
+                (set colon ai)))
+            (set ai (add ai 1)))
+          (set host_end (select (ge colon 0) colon auth_end))
+          (if (not (call is_valid_host_slice url host_start host_end)) (then (ret (call mk_bad_url))))))
       (let_mut port (select is_https 443 80))
       (if (ge colon 0)
         (then
           (let p (call parse_uint_cap url (add colon 1) auth_end 65535))
           (if (lt p 1) (then (ret (call mk_bad_url))))
           (set port p)))
-      (let hlen (sub host_end auth_start))
+      (let hlen (sub host_end host_start))
       (let host (alloc_bytes hlen))
-      (copy_bytes host 0 url auth_start hlen)
+      (copy_bytes host 0 url host_start hlen)
       ; Build target (always starts with '/', #fragment stripped).
       (let tsb (call sb::str_buf_new 64))
       (if (lt auth_end frag_pos)
@@ -343,9 +389,15 @@
         (then (do (call sb::str_buf_push_bytes out target)))
         (else (do (call sb::str_buf_push_u8 out 47))))
       (do (call sb::str_buf_push_bytes out " HTTP/1.1\r\nHost: "))
-      (if (call is_valid_host_slice host 0 (len host))
-        (then (do (call sb::str_buf_push_bytes out host)))
-        (else (do (call sb::str_buf_push_bytes out "localhost"))))
+      (if (call is_valid_ipv6_host_slice host 0 (len host))
+        (then
+          (do (call sb::str_buf_push_u8 out 91))
+          (do (call sb::str_buf_push_bytes out host))
+          (do (call sb::str_buf_push_u8 out 93)))
+        (else
+          (if (call is_valid_host_slice host 0 (len host))
+            (then (do (call sb::str_buf_push_bytes out host)))
+            (else (do (call sb::str_buf_push_bytes out "localhost"))))))
       (if (and (ge port 1) (le port 65535) (ne port 80) (ne port 443))
         (then
           (do (call sb::str_buf_push_u8 out 58))
@@ -423,7 +475,13 @@
           (if (get bp is_https)
             (then (do (call sb::str_buf_push_bytes out "https://")))
             (else (do (call sb::str_buf_push_bytes out "http://"))))
-          (do (call sb::str_buf_push_bytes out (get bp host)))
+          (let bh (get bp host))
+          (if (call is_valid_ipv6_host_slice bh 0 (len bh))
+            (then
+              (do (call sb::str_buf_push_u8 out 91))
+              (do (call sb::str_buf_push_bytes out bh))
+              (do (call sb::str_buf_push_u8 out 93)))
+            (else (do (call sb::str_buf_push_bytes out bh))))
           (let p (get bp port))
           (let def_p (select (get bp is_https) 443 80))
           (if (ne p def_p)

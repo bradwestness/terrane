@@ -23,6 +23,7 @@ Wasm ceiling.
 - `ext/log`
 - `ext/host`
 - `ext/auth`
+- `ext/tls`
 
 ## Limits
 - Wasm size: <= 320 KB

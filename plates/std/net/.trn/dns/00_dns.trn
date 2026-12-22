@@ -1,4 +1,4 @@
-; Z3-verified RFC 1035 DNS codec, hosts/resolv.conf parsers, and native UDP resolver (`std/net/dns`).
+; Z3-verified RFC 1035/3596 DNS codec, hosts/resolv.conf parsers, and native UDP resolver (`std/net/dns`).
 (module std/net/dns
   (use std/core/cursor as cur)
   (use std/core/parse as cp)
@@ -57,8 +57,8 @@
                    (or (and (ge c 97) (le c 122))
                        (or (eq c 45) (eq c 95))))))))
 
-  (fn build_a_query
-    (params (val txid i64) (ref hostname bytes))
+  (fn build_dns_query
+    (params (val txid i64) (ref hostname bytes) (val qtype i64))
     (eff alloc)
     (ens (ge (len result) 0))
     (ret bytes)
@@ -103,13 +103,27 @@
             (if (eq (add dot 1) n) (then (ret (alloc_bytes 0))))
             (set pos (add dot 1)))
           (else (set pos n))))
-      ; Root terminator (0), QTYPE=A (1), QCLASS=IN (1)
+      ; Root terminator (0), QTYPE, QCLASS=IN (1)
       (do (call sb::str_buf_push_u8 out 0))
-      (do (call sb::str_buf_push_u8 out 0))
-      (do (call sb::str_buf_push_u8 out 1))
+      (do (call sb::str_buf_push_u8 out (band (shr_u qtype 8) 255)))
+      (do (call sb::str_buf_push_u8 out (band qtype 255)))
       (do (call sb::str_buf_push_u8 out 0))
       (do (call sb::str_buf_push_u8 out 1))
       (ret (call sb::str_buf_finish out))))
+
+  (fn build_a_query
+    (params (val txid i64) (ref hostname bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call build_dns_query txid hostname 1))))
+
+  (fn build_aaaa_query
+    (params (val txid i64) (ref hostname bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call build_dns_query txid hostname 28))))
 
   ; Skips an RFC 1035 domain name (handling 0xC0 compression pointers) starting at `pos`, returning next offset or -1.
   (fn skip_dns_name
@@ -159,7 +173,6 @@
       (if (ne rx_id (band expected_txid 65535)) (then (ret -1)))
       (let f0 (load_u8 resp 2))
       (let f1 (load_u8 resp 3))
-      ; QR must be 1 (response) and RCODE (low 4 bits of f1) must be 0 (NOERROR)
       (if (or (eq (band f0 128) 0) (ne (band f1 15) 0)) (then (ret -1)))
       (let qd (call read_u16_be resp 4))
       (let an (call read_u16_be resp 6))
@@ -214,7 +227,6 @@
       (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
         (let nl (call cur::index_of_byte hosts_raw pos n 10))
         (let lend (select (ge nl 0) nl n))
-        ; Find comment `#` if present
         (let hash (call cur::index_of_byte hosts_raw pos lend 35))
         (let cend (select (ge hash 0) hash lend))
         (let_mut p pos)

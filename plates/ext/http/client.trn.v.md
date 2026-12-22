@@ -16,9 +16,10 @@ and optional Circuit Breaker fail-fast protection.
 - `std/time` (allow: `clock`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
+- `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 288 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked
@@ -58,6 +59,16 @@ Returns a copy of `c` enabling outbound request-body compression (`ENC_IDENTITY`
 ### `client_with_max_decompress(c: HttpClient, max_bytes: int) -> HttpClient`
 
 Returns a copy of `c` with response decompression cap clamped to `[4096, 67108864]`.
+
+### `client_with_ca_pem(c: HttpClient, ca_pem: bytes) -> HttpClient`
+
+Returns a copy of `c` verifying native TLS 1.3 HTTPS server certificates against custom PEM root
+CA bundle `ca_pem` instead of the host OS trust store.
+
+### `client_with_mtls(c: HttpClient, cert_pem: bytes, key_pem: bytes) -> HttpClient`
+
+Returns a copy of `c` presenting PEM client certificate chain `cert_pem` and PKCS#8 Ed25519
+private key `key_pem` for mutual TLS (mTLS) HTTPS servers.
 
 ### `client_resolve_url(base_url: bytes, path_or_url: bytes) -> bytes`
 
