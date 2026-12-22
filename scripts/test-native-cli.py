@@ -7742,8 +7742,9 @@ class NativeCliSuite:
       (let c1 (call tls::tls_config_with_ca_pem c0 ca_pem))
       (let c2 (call tls::tls_config_with_identity c1 srv_crt srv_key))
       (let cfg (call tls::tls_config_with_require_client_cert c2 true))
-      (let lfd (host net.tcp_listen 2130706433 port))
-      (if (lt lfd 0) (then (ret 40)))
+      (let packed_lfd (host net.tcp_listen 2130706433 port))
+      (if (lt packed_lfd 0) (then (ret 40)))
+      (let lfd (band packed_lfd 4294967295))
       (do (host io.write_bytes "READY\\n"))
       ; Accept 3 connections: (1) OpenSSL w/o client cert (must fail handshake),
       ; (2) Terrane mTLS client (ALPN h2), (3) OpenSSL mTLS client (ALPN http/1.1)
