@@ -21,7 +21,7 @@ The goal for **Terrane 1.0** is a production-ready, zero-dependency general-purp
 
 ## Later — Post-1.0 Ergonomics, Tooling & Performance
 
-- **Library Language Ergonomics:** Lightweight typed function pointers / callbacks (eliminating switch-table boilerplate for middleware, gRPC interceptors, and DB transactions) and full native `f64` math + fixed-point `Decimal` types for finance/analytics.
+- **Numeric Language Ergonomics:** Full native `f64` math intrinsics and fixed-point `Decimal` types for finance/analytics.
 - **IDE & Human Review Tooling (`terrane lsp`):** Thin Language Server Protocol frontend over the compiler oracle providing live diagnostics, VerifiedMark contract hover, and go-to-definition for `.trn.v.md`, `.trn`, and Pave `views/*.html`.
 - **Grammar-Constrained Decoding & RL Oracle Harness (`terrane oracle`):** Export canonical EBNF/GBNF grammar masks for `.trn` / `.trn.v.md` and a fast JSONL batch verification oracle backed by the batched Z3 worker pool for training agent models directly against the Terrane compiler.
 - **Wasm SIMD128 & Parallel Multi-Core Plate Builds:** Add SIMD128 lowering for vector-heavy `.wasm` modules and parallelize multi-Plate dependency builds (`terrane build --all`) directly inside `terrane-build`.

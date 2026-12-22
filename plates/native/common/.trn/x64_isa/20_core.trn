@@ -357,6 +357,9 @@
       (if (call cs::span_eq_lit src ho hl "get") (then (do (call x64_emit_get ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "make") (then (do (call x64_emit_make ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "call") (then (do (call x64_emit_call ctx src ast hd depth)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "fn_ref") (then (do (call x64_emit_fn_ref ctx src ast a1)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "closure") (then (do (call x64_emit_closure ctx src ast a1 depth)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "call_fn") (then (do (call x64_emit_call_fn ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "host") (then (do (call x64_emit_host ctx src ast hd depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "and") (then (do (call x64_emit_short_circuit ctx src ast hd true depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "or") (then (do (call x64_emit_short_circuit ctx src ast hd false depth)) (ret unit)))
@@ -631,6 +634,8 @@
         (and (lt fi fcnt) (eq (load st 1) 1))
         (if (call cs::is_fn_reachable ctx fi)
           (then
+            ; Ensure every function address is 2-byte aligned (LSB=0) for tagged fn_ref closures
+            (if (ne (band (load st 0) 1) 0) (then (do (call cs::emit_u8 ctx 144))))
             (let base (add cs::OFF_FN (mul fi 7)))
             (store t (add base 4) (load st 0))
             (let params_n (load t (add base 2)))

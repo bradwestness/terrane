@@ -1062,6 +1062,31 @@
           (do (call rw_byte out st 41))
           (ret unit)))
 
+      ; (fn_ref FType target_fn) / (closure FType target_fn env_expr)
+      (if (and (or (call slice_eq_lit src hs hl "fn_ref") (call slice_eq_lit src hs hl "closure")) (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (let cspan (load ast (add 5 (mul a2 4))))
+              (let cs (shr_u cspan 32))
+              (let cl (band cspan 0xFFFF_FFFF))
+              (if (not (call slice_has_qual src cs cl))
+                (then
+                  (do (call rw_slice out st ns 0 (len ns)))
+                  (do (call rw_lit out st "::"))))
+              (do (call rw_slice out st src cs cl))
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (if (and (ge a3 0) (lt a3 node_count))
+                (then
+                  (do (call rw_byte out st 32))
+                  (do (call rw_expr src ast node_count a3 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))))))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
       ; (new StructName args...)
       (if (and (call slice_eq_lit src hs hl "new") (ge a1 0) (lt a1 node_count))
         (then
@@ -1672,6 +1697,20 @@
                                       (do (call rw_byte out st 9))
                                       (do (call rw_slice out st src (shr_u cals 32) (band cals 0xFFFF_FFFF)))
                                       (do (call rw_byte out st 10))))))
+                              (if (or (call slice_eq_lit src (shr_u cspan 32) (band cspan 0xFFFF_FFFF) "fn_ref")
+                                      (call slice_eq_lit src (shr_u cspan 32) (band cspan 0xFFFF_FFFF) "closure"))
+                                (then
+                                  (let fty_a (load ast (add 7 (mul nfc 4))))
+                                  (if (and (ge fty_a 0) (lt fty_a node_count))
+                                    (then
+                                      (let cal (load ast (add 7 (mul fty_a 4))))
+                                      (if (and (ge cal 0) (lt cal node_count))
+                                        (then
+                                          (let cals (load ast (add 5 (mul cal 4))))
+                                          (do (call rw_slice out st src fns fnl))
+                                          (do (call rw_byte out st 9))
+                                          (do (call rw_slice out st src (shr_u cals 32) (band cals 0xFFFF_FFFF)))
+                                          (do (call rw_byte out st 10))))))))
                               (if (call slice_eq_lit src (shr_u cspan 32) (band cspan 0xFFFF_FFFF) "host")
                                 (then
                                   (let hop (load ast (add 7 (mul nfc 4))))
@@ -1968,7 +2007,9 @@
             (let hs (shr_u hspan 32))
             (let hl (band hspan 0xFFFF_FFFF))
             (let a1 (load ast (add 7 (mul ifc 4))))
-            (if (and (or (call slice_eq_lit src hs hl "struct") (call slice_eq_lit src hs hl "enum"))
+            (if (and (or (call slice_eq_lit src hs hl "struct")
+                         (or (call slice_eq_lit src hs hl "enum")
+                             (call slice_eq_lit src hs hl "fn_type")))
                      (ge a1 0) (lt a1 node_count) (lt types_cnt 256))
               (then
                 (let tspan (load ast (add 5 (mul a1 4))))
@@ -2082,6 +2123,50 @@
                           (do (call rw_byte out st 41))))))
                   (set var (load ast (add 7 (mul var 4))))
                   (set vg (add vg 1)))
+                (do (call rw_lit out st ")\n"))))
+            (if (and (call slice_eq_lit src hs hl "fn_type") (ge a1 0) (lt a1 node_count))
+              (then
+                (do (call rw_lit out st "  (fn_type "))
+                (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+                (let_mut cl (load ast (add 7 (mul a1 4))))
+                (let_mut cg 0)
+                (while
+                  (inv (and (ge cg 0) (le cg node_count)))
+                  (decreases (sub node_count cg))
+                  (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+                  (let cfc (load ast (add 6 (mul cl 4))))
+                  (if (and (ge cfc 0) (lt cfc node_count))
+                    (then
+                      (let csp (load ast (add 5 (mul cfc 4))))
+                      (let cks (shr_u csp 32))
+                      (let ckl (band csp 0xFFFF_FFFF))
+                      (let carg (load ast (add 7 (mul cfc 4))))
+                      (if (call slice_eq_lit src cks ckl "params")
+                        (then
+                          (do (call rw_lit out st " (params"))
+                          (let_mut pt carg)
+                          (let_mut pg 0)
+                          (while
+                            (inv (and (ge pg 0) (le pg node_count)))
+                            (decreases (sub node_count pg))
+                            (and (ge pt 0) (lt pt node_count) (lt pg node_count))
+                            (do (call rw_byte out st 32))
+                            (do (call rw_type_node src ast node_count pt ns types_tbl types_cnt out st))
+                            (set pt (load ast (add 7 (mul pt 4))))
+                            (set pg (add pg 1)))
+                          (do (call rw_byte out st 41)))
+                        (elif (call slice_eq_lit src cks ckl "ret")
+                          (do (call rw_lit out st " (ret"))
+                          (if (and (ge carg 0) (lt carg node_count))
+                            (then
+                              (do (call rw_byte out st 32))
+                              (do (call rw_type_node src ast node_count carg ns types_tbl types_cnt out st))))
+                          (do (call rw_byte out st 41)))
+                        (else
+                          (do (call rw_byte out st 32))
+                          (do (call rw_verbatim src ast node_count cl out st 0))))))
+                  (set cl (load ast (add 7 (mul cl 4))))
+                  (set cg (add cg 1)))
                 (do (call rw_lit out st ")\n"))))
             (if (call slice_eq_lit src hs hl "fn")
               (then

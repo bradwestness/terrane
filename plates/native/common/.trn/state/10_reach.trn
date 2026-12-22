@@ -210,6 +210,22 @@
                               (then
                                 (store q qt fidx)
                                 (set qt (add qt 1))))))))))))
+            (if (and discover_fns (or (call span_eq_lit src ho hl "fn_ref") (call span_eq_lit src ho hl "closure")))
+              (then
+                (let ftn (call ast_next ast hd))
+                (let cn (call ast_next ast ftn))
+                (if (eq (call ast_kind ast cn) 0)
+                  (then
+                    (let fidx (call find_fn ctx src (call ast_a ast cn) (call ast_b ast cn)))
+                    (if (and (ge fidx 0) (lt fidx MAX_FNS))
+                      (then
+                        (if (eq (load t (add OFF_FN_REACH fidx)) 0)
+                          (then
+                            (store t (add OFF_FN_REACH fidx) 1)
+                            (if (lt qt MAX_FNS)
+                              (then
+                                (store q qt fidx)
+                                (set qt (add qt 1))))))))))))
             (if (call span_eq_lit src ho hl "host")
               (then
                 (let op_n (call ast_next ast hd))

@@ -22,7 +22,7 @@ When any obligation fails (`sat`), `terrane-verify` queries `(get-value ...)` an
 
 ## Direct WebAssembly Emission (`compiler/wasm_emit`)
 
-- Terrane's self-hosted `plates/compiler/.trn/wasm_emit.trn` directly emits compact, zero-GC WebAssembly 1.0/2.0 binaries.
+- Terrane's self-hosted `plates/compiler/.trn/wasm_emit/` directly emits compact, zero-GC WebAssembly 1.0/2.0 binaries (including Table 0 exported as `__indirect_function_table`, Element section 9, and `call_indirect` for first-class closures).
 - **Automatic runtime `(req ...)` export guards:** Every exported function with `(req ...)` clauses automatically routes external/host calls through a zero-local runtime precondition wrapper (`unreachable` on violation), while Z3-proved intra-module calls target the unguarded internal body at zero overhead.
 - **Checked bump-allocated linear memory arenas:** Modules using `buf`/`bytes`/structs/payload enums emit a growable linear memory (1–64 MiB) plus global `__terrane_heap_ptr` (starting at byte 16), packing buffer handles as `(ptr << 32) | len` in `i64`. Every `alloc`/`alloc_bytes` enforces an unsigned 64 MiB count guard (`i64.gt_u`) before `i32.wrap_i64` to trap negative or 32-bit-wrapping counts before linear memory is touched.
 - **Least-privilege imports & spec-driven visibility:** Pure modules emit **zero** host imports, only invoked host ops are imported from `"env"`, and `plate_linker::filter_wasm_exports` strips private helper functions from Section 7 so only `.trn.v.md`-declared functions are exported.

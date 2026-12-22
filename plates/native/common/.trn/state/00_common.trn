@@ -41,6 +41,9 @@
   (const OFF_SLOT_REG i64 270976)
   (const OFF_PIN_NAME i64 271232)
   (const OFF_FN_LEAF i64 271296)
+  (const OFF_FTYPE i64 275392)
+  (const MAX_FTYPES i64 128)
+  (const FTYPE_SID_BASE i64 1000)
 
   ; Packed codegen state (`st` buf, 128 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt

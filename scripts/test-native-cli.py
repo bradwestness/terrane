@@ -9723,6 +9723,203 @@ class NativeCliSuite:
                 run_cmd([self.terrane, "build", "examples/skypulse", "--target", tgt, "-o", str(out_t)], cwd=self.repo_root)
                 assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    def test_first_class_closures_all_targets(self) -> None:
+        """Suite #53: First-class function pointers & capturing closures across Z3, Wasm, Native x64/arm64, LLVM, and cross-Plate linking."""
+        with tempfile.TemporaryDirectory(prefix="trn_closures_") as td:
+            ws = Path(td)
+            lib_dir = ws / "plates" / "ho_lib"
+            app_dir = ws / "plates" / "ho_app"
+            (lib_dir / ".trn").mkdir(parents=True)
+            (app_dir / ".trn").mkdir(parents=True)
+
+            (lib_dir / "_plate.trn.v.md").write_text(
+                "# ho_lib\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (lib_dir / "ops.trn.v.md").write_text(
+                "# ho_lib/ops\n\nHigher-order closure helpers.\n\n"
+                "## Permissions\n- Only: `alloc`\n\n"
+                "## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `apply_twice(op: IntOp, x: int) -> int`\n\nApplies `op` twice to `x`.\n",
+                encoding="utf-8",
+            )
+            (lib_dir / ".trn" / "ops.trn").write_text(
+                "(module ho_lib/ops\n"
+                "  (fn_type IntOp (params i64) (eff) (ret i64))\n"
+                "  (fn apply_twice (params (val op IntOp) (val x i64)) (eff) (ret i64)\n"
+                "    (body (ret (call_fn op (call_fn op x)))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# ho_app\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Wasm size: <= 64 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# ho_app/main\n\nClosure end-to-end verification.\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `ho_lib` (allow: `alloc`)\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `pure_fn_ref_test(x: int) -> int`\n\nUses zero-alloc fn_ref in pure function.\n\n"
+                "- Given `0 <= x <= 1000`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 7 | 28 |\n\n"
+                "### `run_suite() -> int`\n\nRuns all closure scenarios and returns checksum 1083.\n\n"
+                "| returns |\n"
+                "| --- |\n"
+                "| 1083 |\n\n"
+                "### `main(args: bytes) -> int`\n\nPrints suite checksum.\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module ho_app/main\n"
+                "  (use ho_lib/ops as ho)\n"
+                "  (fn_type IntPred (params i64) (eff) (ret bool))\n"
+                "  (fn_type MutStep (params i64) (eff alloc) (ret i64))\n"
+                "  (struct Counter (field n i64))\n"
+                "  (struct Pipeline (field step ho::IntOp))\n"
+                "  (fn double_val (params (val x i64)) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (if (or (lt x -1000000) (gt x 1000000)) (then (ret 0)))\n"
+                "      (ret (mul x 2))))\n"
+                "  (fn add_with_env (params (val env i64) (val x i64)) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (if (or (lt env -1000000) (gt env 1000000) (lt x -1000000) (gt x 1000000)) (then (ret 0)))\n"
+                "      (ret (add env x))))\n"
+                "  (fn make_adder (params (val k i64)) (eff alloc) (ret ho::IntOp)\n"
+                "    (body (ret (closure ho::IntOp add_with_env k))))\n"
+                "  (fn pure_fn_ref_test (params (val x i64)) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (let f (fn_ref ho::IntOp double_val))\n"
+                "      (ret (call ho::apply_twice f x))))\n"
+                "  (fn run_suite (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      ; 1. Pure fn_ref + cross-plate apply_twice: 7 -> 14 -> 28\n"
+                "      (let r1 (call pure_fn_ref_test 7))\n"
+                "      ; 2. Explicit scalar-env closure factory: 100 + 23 = 123\n"
+                "      (let add100 (call make_adder 100))\n"
+                "      (let r2 (call_fn add100 23))\n"
+                "      ; 3. Zero-capture inline lambda: (x * 3) applied twice on 5 -> 45\n"
+                "      (let triple (lambda ho::IntOp (params (val x i64))\n"
+                "        (if (or (lt x -1000000) (gt x 1000000)) (then (ret 0)))\n"
+                "        (ret (mul x 3))))\n"
+                "      (let r3 (call ho::apply_twice triple 5))\n"
+                "      ; 4. Capturing inline lambda (multi-var cap) stored in struct field: (10 * 4 + 7) = 47\n"
+                "      (let base 7)\n"
+                "      (let scale 4)\n"
+                "      (let affine (lambda ho::IntOp (cap (base i64) (scale i64)) (params (val x i64))\n"
+                "        (if (or (lt x -10000) (gt x 10000) (lt scale -1000) (gt scale 1000) (lt base -10000) (gt base 10000)) (then (ret 0)))\n"
+                "        (ret (add (mul x scale) base))))\n"
+                "      (let pipe (new Pipeline affine))\n"
+                "      (let r4 (call_fn (get pipe step) 10))\n"
+                "      ; 5. Stateful mutable-struct capturing lambda (UI callback pattern): 0 + 30 + 10 = 40\n"
+                "      (let ctr (new Counter 0))\n"
+                "      (let bump (lambda MutStep (cap (ctr Counter)) (params (val d i64))\n"
+                "        (let cur (get ctr n))\n"
+                "        (if (or (lt cur -1000000) (gt cur 1000000) (lt d -1000000) (gt d 1000000)) (then (ret cur)))\n"
+                "        (let nxt (add cur d))\n"
+                "        (set_field ctr n nxt)\n"
+                "        (ret nxt)))\n"
+                "      (let _b1 (call_fn bump 30))\n"
+                "      (let r5 (call_fn bump 10))\n"
+                "      ; 6. Bool-returning predicate closure inside `if`: 800\n"
+                "      (let thresh 10)\n"
+                "      (let gt_t (lambda IntPred (cap (thresh i64)) (params (val x i64)) (ret (gt x thresh))))\n"
+                "      (let_mut r6 0)\n"
+                "      (if (and (call_fn gt_t 15) (not (call_fn gt_t 5))) (then (set r6 800)))\n"
+                "      ; Sum: 28 + 123 + 45 + 47 + 40 + 800 = 1083\n"
+                "      (if (or (lt r1 0) (gt r1 10000) (lt r2 0) (gt r2 10000) (lt r3 0) (gt r3 10000)\n"
+                "              (lt r4 0) (gt r4 10000) (lt r5 0) (gt r5 10000)) (then (ret -1)))\n"
+                "      (ret (add (add (add r1 r2) (add r3 r4)) (add r5 r6)))))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64)\n"
+                "    (body\n"
+                "      (do (host io.write_i64 (call run_suite)))\n"
+                "      (ret 0)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            # 1. Verify both Plates with Z3 + spec examples (checks Pure fn_ref, capturing lambdas, bool closure in if)
+            run_cmd([self.terrane, "verify", "plates/ho_lib/ops.trn.v.md"], cwd=ws)
+            run_cmd([self.terrane, "verify", "plates/ho_app/main.trn.v.md"], cwd=ws)
+
+            # 2. Wasm emission + __indirect_function_table export + live execution via built-in Wasm interpreter
+            wasm_out = ws / "ho_app.wasm"
+            run_cmd([self.terrane, "build", "plates/ho_app", "--no-cache", "-o", str(wasm_out)], cwd=ws)
+            wbytes = wasm_out.read_bytes()
+            assert wbytes[:4] == b"\x00asm", "invalid Wasm magic"
+            assert b"__indirect_function_table" in wbytes, "missing __indirect_function_table export in Wasm"
+            wres = run_cmd([self.terrane, "run", str(wasm_out), "--fn", "run_suite"], cwd=ws)
+            assert b"1083" in wres.stdout, f"unexpected Wasm run_suite output: {wres.stdout!r}"
+
+            # 3. Native host build & execution
+            nat_bin = ws / exe("ho_app_nat")
+            run_cmd([self.terrane, "build", "plates/ho_app", "--native", "--no-cache", "-o", str(nat_bin)], cwd=ws)
+            nres = run_cmd([str(nat_bin)], cwd=ws)
+            assert nres.stdout.strip() == b"1083", f"unexpected native stdout: {nres.stdout!r}"
+
+            # 4. LLVM IR emission (+ clang native compile & execute when clang is available)
+            ll_out = ws / "ho_app.ll"
+            run_cmd([self.terrane, "build", "plates/ho_app", "--target", "llvm", "--no-cache", "-o", str(ll_out)], cwd=ws)
+            ll_txt = ll_out.read_text(encoding="utf-8")
+            assert "@__trn_clos_" in ll_txt and "@__trn_fref_" in ll_txt, "missing LLVM closure thunks"
+            clang = shutil.which("clang")
+            if clang and os.name != "nt":
+                ll_bin = ws / "ho_app_llvm"
+                run_cmd([clang, "-O2", str(ll_out), "-o", str(ll_bin)], cwd=ws)
+                lres = run_cmd([str(ll_bin)], cwd=ws)
+                assert lres.stdout.strip() == b"1083", f"unexpected LLVM native stdout: {lres.stdout!r}"
+
+            # 5. 4-target cross-compilation
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                out_t = ws / f"ho_app_{tgt}"
+                run_cmd([self.terrane, "build", "plates/ho_app", "--target", tgt, "--no-cache", "-o", str(out_t)], cwd=ws)
+                assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
+            # 6. Negative static capability/arity rejection tests
+            bad_eff = ws / "bad_eff.trn"
+            bad_eff.write_text(
+                "(module bad_eff\n"
+                "  (fn_type PureOp (params i64) (eff) (ret i64))\n"
+                "  (fn loud (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret x)))\n"
+                "  (fn f (params) (eff) (ret PureOp) (body (ret (fn_ref PureOp loud))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            r_bad1 = run_cmd([self.terrane, "check", str(bad_eff)], cwd=ws, expect_ok=False)
+            assert r_bad1.returncode != 0, "expected effect-subtyping violation on fn_ref to fail check"
+
+            bad_call_eff = ws / "bad_call_eff.trn"
+            bad_call_eff.write_text(
+                "(module bad_call_eff\n"
+                "  (fn_type AllocOp (params i64) (eff alloc) (ret i64))\n"
+                "  (fn f (params (val cb AllocOp)) (eff) (ret i64) (body (ret (call_fn cb 1))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            r_bad2 = run_cmd([self.terrane, "check", str(bad_call_eff)], cwd=ws, expect_ok=False)
+            assert r_bad2.returncode != 0, "expected calling alloc closure from pure fn to fail check"
+
+            bad_arity = ws / "bad_arity.trn"
+            bad_arity.write_text(
+                "(module bad_arity\n"
+                "  (fn_type PureOp (params i64) (eff) (ret i64))\n"
+                "  (fn f (params (val cb PureOp)) (eff) (ret i64) (body (ret (call_fn cb 1 2))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            r_bad3 = run_cmd([self.terrane, "check", str(bad_arity)], cwd=ws, expect_ok=False)
+            assert r_bad3.returncode != 0, "expected wrong-arity call_fn to fail check"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -9777,6 +9974,7 @@ class NativeCliSuite:
             self.test_native_protobuf_and_grpc_e2e,
             self.test_native_streaming_sse_ws_and_static_assets,
             self.test_example_skypulse_sse_and_browser_wasm,
+            self.test_first_class_closures_all_targets,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
