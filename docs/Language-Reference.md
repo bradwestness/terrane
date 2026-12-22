@@ -145,7 +145,38 @@ Every function parameter explicitly declares one of four ownership modes:
 | `(is expr Variant)` | Returns `bool` testing whether `expr` has discriminant `Variant` (valid in contracts). | pure |
 | `(tag expr)` | Returns 0-based `i64` variant discriminant (valid in contracts). | pure |
 | `(call [ns::]fn arg0 ...)` | Calls a local or cross-plate function (effects propagate transitively). | callee effects |
+| `(fn_ref FType [ns::]fn)` | Zero-allocation closure referencing a top-level function whose effects are a subset of `FType`'s `(eff ...)`. | pure |
+| `(closure FType [ns::]fn env)` | Capturing closure binding `env` to param 0 of `fn` (effect-subtyped against `FType`). | `alloc` |
+| `(lambda FType [(cap (v T)...)] (params ...) body...)` | Inline anonymous closure (pure when `(cap ...)` omitted; requires `alloc` when capturing). Lifted & Z3-verified automatically. | pure / `alloc` |
+| `(call_fn cb arg0 ...)` | Invokes any `fn_type` closure value (propagating `FType`'s declared effects to the caller). | `FType` effects |
 | `(hole ?name)` | Typed hole for iterative agent synthesis (rejected before emission). | pure |
+
+### First-Class Function Types & Closures
+
+Declare named closure types at module top-level (alongside `struct` and `enum`) with explicit parameter types, capability effect ceiling, and return type:
+
+```lisp
+(fn_type IntMapper (params i64) (eff) (ret i64))
+(fn_type ClickHandler (params i64) (eff alloc) (ret i64))
+
+; Zero-allocation function reference (works inside pure `(eff)` functions):
+(let f1 (fn_ref IntMapper double_val))
+
+; Capturing inline lambda (explicitly typed captures verified by ir_checker & Z3):
+(let f2 (lambda IntMapper (cap (base i64) (scale i64)) (params (val x i64))
+  (ret (add (mul x scale) base))))
+
+; Stateful mutable-struct capture (mutates fields on a captured struct handle):
+(let cb (lambda ClickHandler (cap (st Counter)) (params (val delta i64))
+  (let nxt (add (get st n) delta))
+  (set_field st n nxt)
+  (ret nxt)))
+
+; Uniform indirect invocation across Wasm (call_indirect), x86-64, ARM64, and LLVM:
+(let out (call_fn f2 10))
+```
+
+Capability effect-row subtyping is enforced statically: a pure function can satisfy an `(eff alloc)` closure type, while passing an `(eff io)` function to an `(eff)` closure type—or calling an `(eff alloc)` closure from a pure function—fails static checking (`E_MISSING_EFFECT`).
 
 ---
 

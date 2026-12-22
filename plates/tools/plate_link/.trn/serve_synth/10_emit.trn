@@ -282,7 +282,7 @@
       (let spec_src_raw (host fs.read_bytes spec_rel))
       (if (or (eq (len spec_src_raw) 0) (gt (len spec_src_raw) 16777216)) (then (ret (alloc_bytes 0))))
       (let spec_src (call srv_strip_cr spec_src_raw))
-      (let hyd (call cli/spec/hydrate::parse_spec_full spec_src))
+      (let hyd (call cli/spec/hydrate::parse_spec_routes_only spec_src))
       (let spans (alloc 8))
       (if (or (not (call ov::parse_spec_overlay_spans hyd spans))
               (not (call ov::validate_spec_routes_native hyd (load spans 5) (load spans 6) (load spans 7))))

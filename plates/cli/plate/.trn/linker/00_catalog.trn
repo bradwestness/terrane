@@ -1743,6 +1743,17 @@
                       (set contracted csrc)
                       (set c_ast cast)))))))))
 
+      ; 1b. Lift any inline `(lambda ...)` inside dependency module prior to namespace qualification
+      (let lifted_dep (call compiler/ir_opt::lift_closures contracted c_ast))
+      (if (and (gt (len lifted_dep) 0) (le (len lifted_dep) MAX_LEX_BYTES) (ne (len lifted_dep) (len contracted)))
+        (then
+          (let ltoks (call compiler/sexpr_lexer::tokenize lifted_dep))
+          (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))
+          (if (and (ge (len last_) 4) (eq (load last_ 0) 0))
+            (then
+              (set contracted lifted_dep)
+              (set c_ast last_)))))
+
       ; 2. Rewrite structs/enums/consts/intra-module calls via `compiler/plate_linker::rewrite_dep_module`
       (let rw_raw (call compiler/plate_linker::rewrite_dep_module contracted c_ast ns))
       (if (gt (len rw_raw) MAX_LEX_BYTES)
@@ -1799,7 +1810,8 @@
                             (let hsp (load qast (add 5 (mul hd 4))))
                             (let hs (shr_u hsp 32))
                             (let hn (band hsp MASK32))
-                            (let is_st (call std/core/cursor::slices_eq rw_qual hs hn "struct" 0 6))
+                            (let is_st (or (call std/core/cursor::slices_eq rw_qual hs hn "struct" 0 6)
+                                           (call std/core/cursor::slices_eq rw_qual hs hn "fn_type" 0 7)))
                             (let is_en (call std/core/cursor::slices_eq rw_qual hs hn "enum" 0 4))
                             (if (or is_st is_en)
                               (then

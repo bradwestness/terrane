@@ -40,6 +40,9 @@ target-isolated native backends.
 - `OFF_SLOT_REG = 270976`
 - `OFF_PIN_NAME = 271232`
 - `OFF_FN_LEAF = 271296`
+- `OFF_FTYPE = 275392`
+- `MAX_FTYPES = 128`
+- `FTYPE_SID_BASE = 1000`
 
 ## Permissions
 - Only: `alloc`
@@ -295,3 +298,11 @@ allocations) in `OFF_FN_LEAF` for direct inline expansion at call sites.
 ### `is_fn_leaf_inline(ctx: EmitState, fidx: int) -> bool`
 
 Returns `true` iff function `fidx` was marked safe for direct leaf inlining.
+
+### `find_ftype(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
+
+Looks up a registered `(fn_type ...)` index (`0..MAX_FTYPES-1`) by name slice, or `-1`.
+
+### `find_type_sid(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
+
+Looks up a nominal type ID (`0..255` for structs, `1000..1127` for `fn_type`s, or `-1`).

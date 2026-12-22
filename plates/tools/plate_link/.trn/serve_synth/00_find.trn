@@ -140,7 +140,7 @@
             (if (and (gt (len ssrc_raw) 0) (le (len ssrc_raw) 16777216))
               (then
                 (let ssrc (call srv_strip_cr ssrc_raw))
-                (let hyd (call cli/spec/hydrate::parse_spec_full ssrc))
+                (let hyd (call cli/spec/hydrate::parse_spec_routes_only ssrc))
                 (let spn (alloc 8))
                 (if (and (call ov::parse_spec_overlay_spans hyd spn) (gt (load spn 7) 0))
                   (then

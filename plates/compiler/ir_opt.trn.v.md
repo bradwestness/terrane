@@ -6,7 +6,7 @@ Self-hosted IR optimization pass consuming `(src: bytes, ast: buf)` from `compil
 - `compiler/tokens` (allow: `pure`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 
 ## Behavior
 
@@ -36,6 +36,16 @@ Returns the exact shift amount `k` (`1 <= k <= 62`) when `v == (1 << k)` is a po
 ### `optimize_ir(src: bytes, ast: buf) -> bytes`
 
 Optimizes a parsed Terrane `(module ...)` AST into semantics-preserving canonical `.trn` source bytes ready for `compiler/wasm_emit`, preserving all exported function `(req ...)` guards and returning `src` unchanged if `ast` is invalid or empty.
+
+- Returns `len(result) >= 0`
+
+| src | ast | returns |
+| --- | --- | --- |
+| "" | [1, 0, -1, 0] | "" |
+
+### `lift_closures(src: bytes, ast: buf) -> bytes`
+
+Desugars inline `(lambda FType [(cap (v T)...)] (params ...) body...)` expressions into top-level `(struct __LamEnv_N ...)` environment structs, lifted `(fn __lam_N ...)` functions, and `(fn_ref ...)` / `(closure ...)` values so `smt_vcgen`, `ir_opt`, `wasm_emit`, and native backends verify and compile every lambda uniformly. Returns `src` unchanged when no `(lambda ...)` form is present.
 
 - Returns `len(result) >= 0`
 

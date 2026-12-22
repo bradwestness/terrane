@@ -3,7 +3,10 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 24800)
+  (const ST_WORDS i64 25200)
+  (const ST_FTYPE_COUNT i64 24750)
+  (const ST_FTYPES_BASE i64 24752)
+  (const MAX_FTYPES i64 128)
   (const ST_OVERFLOW i64 17489)
   (const MAX_STRUCTS i64 256)
   (const MAX_FIELDS i64 2048)
@@ -46,6 +49,27 @@
   (const MAX_ALLOC_BYTES i64 67108864)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
+
+  ; Looks up `fn_type` return sort (`0`=int, `1`=bool, `2`=f64) or `-1` if not found.
+  (fn lookup_ftype_ret_sort
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st ST_FTYPE_COUNT))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_FTYPES) (then (set n MAX_FTYPES)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add ST_FTYPES_BASE (mul i 3)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
+          (then (ret (load st (add b 2)))))
+        (set i (add i 1)))
+      (ret -1)))
 
   ; 53-bit positive polynomial rolling hash matching `compiler/ir_checker` & `compiler/wasm_emit`.
   (fn hash_slice

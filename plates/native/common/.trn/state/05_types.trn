@@ -39,6 +39,37 @@
         (set i (add i 1)))
       (ret -1)))
 
+  (fn find_ftype
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ens (and (ge result -1) (lt result MAX_FTYPES)))
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 119))
+      (if (or (le cnt 0) (gt cnt MAX_FTYPES)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let b (add OFF_FTYPE (mul i 4)))
+        (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn find_type_sid
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let s (call find_struct ctx src off ln))
+      (if (ge s 0) (then (ret s)))
+      (let ft (call find_ftype ctx src off ln))
+      (if (and (ge ft 0) (lt ft MAX_FTYPES)) (then (ret (add FTYPE_SID_BASE ft))))
+      (ret -1)))
+
   ; Look up field index inside `sidx` (or across all structs when `sidx < 0`).
   (fn resolve_field_idx
     (params (ref ctx EmitState) (ref src bytes) (val sidx i64) (val off i64) (val ln i64))
@@ -154,6 +185,20 @@
       (let a1 (call ast_next ast hd))
       (if (and (call node_eq_lit src ast hd "new") (eq (call ast_kind ast a1) 0))
         (then (ret (call find_struct ctx src (call ast_a ast a1) (call ast_b ast a1)))))
+      (if (and (or (call node_eq_lit src ast hd "fn_ref") (call node_eq_lit src ast hd "closure")) (eq (call ast_kind ast a1) 0))
+        (then
+          (let ft (call find_ftype ctx src (call ast_a ast a1) (call ast_b ast a1)))
+          (if (and (ge ft 0) (lt ft MAX_FTYPES)) (then (ret (add FTYPE_SID_BASE ft))))))
+      (if (and (lt depth 8) (call node_eq_lit src ast hd "call_fn"))
+        (then
+          (let cbs (call infer_expr_struct_d ctx src ast a1 (add depth 1)))
+          (if (and (ge cbs FTYPE_SID_BASE) (lt cbs (add FTYPE_SID_BASE MAX_FTYPES)))
+            (then
+              (let rn (load t (add OFF_FTYPE (add (mul (sub cbs FTYPE_SID_BASE) 4) 3))))
+              (if (and (ge rn 0) (eq (call ast_kind ast rn) 0))
+                (then (ret (call find_type_sid ctx src (call ast_a ast rn) (call ast_b ast rn)))))))))
+      (if (and (lt depth 8) (call node_eq_lit src ast hd "select"))
+        (then (ret (call infer_expr_struct_d ctx src ast (call ast_next ast a1) (add depth 1)))))
       (if (and (call node_eq_lit src ast hd "call") (eq (call ast_kind ast a1) 0))
         (then
           (let fidx (call find_fn ctx src (call ast_a ast a1) (call ast_b ast a1)))
@@ -169,7 +214,7 @@
                 (then
                   (let tn (call resolve_field_type_node ctx src osidx (call ast_a ast a2) (call ast_b ast a2)))
                   (if (and (ge tn 0) (eq (call ast_kind ast tn) 0))
-                    (then (ret (call find_struct ctx src (call ast_a ast tn) (call ast_b ast tn)))))))))))
+                    (then (ret (call find_type_sid ctx src (call ast_a ast tn) (call ast_b ast tn)))))))))))
       (ret -1)))
 
   ; Infer struct_idx for an expression node (`-1` if not a known struct).
@@ -281,6 +326,42 @@
       (store st 19 (add ec 1))
       (store st 20 (add vstart vc))))
 
+  (fn register_ftype_decl
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val node i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
+      (let hd (call ast_a ast node))
+      (let name_n (call ast_next ast hd))
+      (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
+      (let ftc (load st 119))
+      (if (or (lt ftc 0) (ge ftc MAX_FTYPES)) (then (do (call fail_emit ctx 6)) (ret unit)))
+      (let_mut params_n -1)
+      (let_mut ret_n -1)
+      (let_mut cur (call ast_next ast name_n))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let ch (call ast_a ast cur))
+            (if (call node_eq_lit src ast ch "params") (then (set params_n cur)))
+            (if (call node_eq_lit src ast ch "ret") (then (set ret_n (call ast_next ast ch))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (let t (get ctx tables))
+      (let fb (add OFF_FTYPE (mul ftc 4)))
+      (store t fb (call ast_a ast name_n))
+      (store t (add fb 1) (call ast_b ast name_n))
+      (store t (add fb 2) params_n)
+      (store t (add fb 3) ret_n)
+      (store st 119 (add ftc 1))))
+
   (fn register_fn_decl
     (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val fn_node i64))
     (eff)
@@ -310,7 +391,7 @@
               (then
                 (let rty (call ast_next ast ch))
                 (if (eq (call ast_kind ast rty) 0)
-                  (then (set ret_sidx (call find_struct ctx src (call ast_a ast rty) (call ast_b ast rty)))))))))
+                  (then (set ret_sidx (call find_type_sid ctx src (call ast_a ast rty) (call ast_b ast rty)))))))))
         (set cur (call ast_next ast cur))
         (set g (add g 1)))
       (let fc (load st 2))
@@ -355,7 +436,7 @@
               (then
                 (let_mut sidx -1)
                 (if (eq (call ast_kind ast ty_n) 0)
-                  (then (set sidx (call find_struct ctx src (call ast_a ast ty_n) (call ast_b ast ty_n)))))
+                  (then (set sidx (call find_type_sid ctx src (call ast_a ast ty_n) (call ast_b ast ty_n)))))
                 (let s_slot (call add_local_typed ctx (call ast_a ast nm_n) (call ast_b ast nm_n) sidx))
                 (do (call bind_local_reg_if_pinned ctx src s_slot (call ast_a ast nm_n) (call ast_b ast nm_n)))
                 (set cnt (add cnt 1))))))
@@ -390,6 +471,7 @@
             (let hd (call ast_a ast cur))
             (if (call node_eq_lit src ast hd "struct") (then (do (call register_struct_decl ctx src ast cur))))
             (if (call node_eq_lit src ast hd "enum") (then (do (call register_enum_decl ctx src ast cur))))
+            (if (call node_eq_lit src ast hd "fn_type") (then (do (call register_ftype_decl ctx src ast cur))))
             (if (call node_eq_lit src ast hd "const")
               (then
                 (let n_id (call ast_next ast hd))

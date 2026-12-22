@@ -426,6 +426,7 @@
     (body
       (let body_sb (call std/alloc/str_buf::str_buf_new 16384))
       (do (call emit_root_items_of_kind mod_src rast rnc rfirst "struct" body_sb))
+      (do (call emit_root_items_of_kind mod_src rast rnc rfirst "fn_type" body_sb))
       (let_mut si 0)
       (while
         (inv (and (ge si 0) (le si stc) (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))

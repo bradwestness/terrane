@@ -23,3 +23,11 @@ normalizing `\r\n` / `\r` line endings to `\n`) into a single self-contained `Sp
 
 - Given `len(md_in) <= 16777216`
 - Returns `len(result) >= 1`
+
+### `parse_spec_routes_only(md_in: bytes) -> bytes`
+
+Lightweight `.trn.v.md` parser hydrating only header exports, dependencies, and `## Routes` into
+the standard `Spec` binary TLV without parsing verification scenarios or Mermaid diagrams.
+
+- Given `len(md_in) <= 16777216`
+- Returns `len(result) >= 1`

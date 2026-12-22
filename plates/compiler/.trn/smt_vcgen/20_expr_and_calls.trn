@@ -868,6 +868,45 @@
                       (let _o3 (call emit_overflow_check src st pool out "mul_no_overflow" span_meta res3))))))))
           (ret (call encode_binop_tag st pool btag l_h r_h))))
 
+      ; (fn_ref FType target_fn) or (closure FType target_fn env_expr)
+      (if (and (or (and (eq flen 6) (eq fh 177476583627129))
+                   (and (eq flen 7) (eq fh 5219799761782846)))
+               (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let fts (load ast (add 5 (mul arg1 4))))
+          (let ftl (band fts MASK_U32))
+          (let ftrs (call lookup_ftype_ret_sort st (call hash_slice src (shr_u fts 32) ftl) ftl))
+          (if (eq flen 7)
+            (then
+              (let fn_n (load ast (add 7 (mul arg1 4))))
+              (if (and (ge fn_n 0) (lt fn_n node_count))
+                (then
+                  (let env_n (load ast (add 7 (mul fn_n 4))))
+                  (if (and (ge env_n 0) (lt env_n node_count))
+                    (then (let _ev (call encode_expr src ast node_count fn_tbl fn_count st pool out env_n span_meta emit_checks))))))))
+          (let csym (call pool_fresh st pool "clos" 0))
+          (if (ge ftrs 0) (then (let _fs (call fld_set st csym -5 ftrs))))
+          (ret csym)))
+
+      ; (call_fn cb args...)
+      (if (and (eq flen 7) (eq fh 5219374487781180) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let cb_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (let_mut cur (load ast (add 7 (mul arg1 4))))
+          (let_mut cg 0)
+          (while
+            (inv (and (ge cg 0) (le cg node_count)))
+            (decreases (sub node_count cg))
+            (and (ge cur 0) (lt cur node_count) (lt cg node_count))
+            (let _av (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set cg (add cg 1)))
+          (let ftrs (call fld_get st cb_h -5))
+          (let rsort (select (ge ftrs 0) ftrs 0))
+          (let rsym (call pool_fresh st pool "cfn" rsort))
+          (if (eq rsort 0) (then (let _rr (call emit_i64_range_asm st pool rsym))))
+          (ret rsym)))
+
       (let fbr (call pool_fresh st pool "host_ret" 0))
       (let _fbr (call emit_i64_range_asm st pool fbr))
       (ret fbr)))
