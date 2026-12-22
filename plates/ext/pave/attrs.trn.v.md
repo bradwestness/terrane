@@ -100,3 +100,31 @@ Emits `hx-boost="true"` on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `hx_ext(h: std/html/builder::HtmlBuilder, ext_name: bytes) -> unit`
+
+Emits an HTML-escaped `hx-ext` attribute (e.g. `"sse"`) on the currently open HTML start tag.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `sse_connect(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+
+Emits a URL-sanitized `sse-connect` attribute on the currently open HTML start tag (neutralizing unsafe schemes like `javascript:` to `#`).
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `sse_swap(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+
+Emits an HTML-escaped `sse-swap` attribute naming the SSE event to swap into this element.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `sse_close(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+
+Emits an HTML-escaped `sse-close` attribute naming the SSE event that cleanly closes the EventSource.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`

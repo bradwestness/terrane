@@ -95,4 +95,36 @@
     (body
       (do (call std/html/builder::html_attr h "hx-boost" "true"))
       (ret unit)))
+
+  (fn hx_ext
+    (params (mut h std/html/builder::HtmlBuilder) (ref ext_name bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-ext" ext_name))
+      (ret unit)))
+
+  (fn sse_connect
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "sse-connect" url))
+      (ret unit)))
+
+  (fn sse_swap
+    (params (mut h std/html/builder::HtmlBuilder) (ref event_name bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "sse-swap" event_name))
+      (ret unit)))
+
+  (fn sse_close
+    (params (mut h std/html/builder::HtmlBuilder) (ref event_name bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "sse-close" event_name))
+      (ret unit)))
 )

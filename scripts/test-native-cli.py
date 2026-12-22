@@ -9020,6 +9020,587 @@ class NativeCliSuite:
                 run_cmd([self.terrane, "build", "grpc_demo", "--target", tgt, "-o", str(out_t)], cwd=ws)
                 assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    def test_native_streaming_sse_ws_and_static_assets(self) -> None:
+        """Suite #51: Streaming HTTP/1.1 bodies, SSE server & client, RFC 7578 multipart/form-data,
+        RFC 6455 WebSockets over ws:// and TLS 1.3 wss://, ext/pave/static (ETag/304, 206 Range,
+        traversal rejection), and ## Assets (embed)/(disk)/(external) modes."""
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl binary required for wss:// TLS 1.3 WebSocket tests"
+
+        for target_plate in ("plates/ext/http", "plates/ext/pave"):
+            res = run_cmd([self.terrane, "test", target_plate], cwd=self.repo_root)
+            assert b"test ok:" in res.stdout, f"terrane test {target_plate} failed:\n{res.stdout}\n{res.stderr}"
+
+        with tempfile.TemporaryDirectory(prefix="trn_stream_") as td:
+            ws = Path(td)
+            for sub in ("core", "alloc", "text", "json", "io", "time", "rand", "compress", "crypto", "fs", "net", "http", "html"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            for sub in ("resilience", "tls", "http", "pave"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
+
+            # 1. Compile-time rejections for ## Assets modes: unknown mode, disk traversal, non-http external URL
+            for idx, bad_line in enumerate([
+                "- `/a/` <- `assets/` (bogus)",
+                "- `/m/` <- `../escape/` (disk)",
+                "- `/c/` <- `javascript:alert(1)` (external)",
+            ]):
+                bp = ws / "plates" / f"bad_asset_{idx}"
+                (bp / ".trn").mkdir(parents=True)
+                (bp / "_plate.trn.v.md").write_text(
+                    f"# bad_asset_{idx}\n\n## Permissions\n- Only: `alloc`\n\n## Assets\n{bad_line}\n",
+                    encoding="utf-8",
+                )
+                (bp / "main.trn.v.md").write_text(
+                    f"# bad_asset_{idx}/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+                (bp / ".trn" / "main.trn").write_text(
+                    f"(module bad_asset_{idx}/main (fn main (params (ref args bytes)) (eff alloc) (ret i64) (body (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                rb = run_cmd([self.terrane, "build", f"bad_asset_{idx}", "--native", "-o", str(ws / exe(f"bad_{idx}"))], cwd=ws, expect_ok=False)
+                assert rb.returncode != 0, f"expected invalid ## Assets line to be rejected: {bad_line}"
+
+            # 2. Generate ephemeral Ed25519 CA + localhost leaf cert for wss:// TLS 1.3 WebSocket test
+            ca_key, ca_crt = ws / "ca.key", ws / "ca.crt"
+            srv_key, srv_csr, srv_crt, srv_ext = ws / "srv.key", ws / "srv.csr", ws / "srv.crt", ws / "srv.ext"
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(ca_key)], cwd=ws)
+            run_cmd(
+                [
+                    openssl_bin, "req", "-x509", "-new", "-key", str(ca_key),
+                    "-days", "2", "-subj", "/CN=TerraneWsTestCA",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-out", str(ca_crt),
+                ],
+                cwd=ws,
+            )
+            srv_ext.write_text(
+                "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\n"
+                "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n",
+                encoding="utf-8",
+            )
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(srv_key)], cwd=ws)
+            run_cmd([openssl_bin, "req", "-new", "-key", str(srv_key), "-subj", "/CN=localhost", "-out", str(srv_csr)], cwd=ws)
+            run_cmd(
+                [
+                    openssl_bin, "x509", "-req", "-in", str(srv_csr),
+                    "-CA", str(ca_crt), "-CAkey", str(ca_key), "-CAcreateserial",
+                    "-days", "2", "-extfile", str(srv_ext), "-out", str(srv_crt),
+                ],
+                cwd=ws,
+            )
+
+            def pick_free_port() -> int:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.bind(("127.0.0.1", 0))
+                    return int(s.getsockname()[1])
+
+            p_http = pick_free_port()
+            p_sse = pick_free_port()
+            p_ws = pick_free_port()
+            p_wss = pick_free_port()
+
+            # 3. Build `stream_demo` with all 3 ## Assets modes: (embed), (disk), (external)
+            demo = ws / "plates" / "stream_demo"
+            (demo / "assets").mkdir(parents=True)
+            (demo / "public_media").mkdir(parents=True)
+            (demo / ".trn").mkdir(parents=True)
+            (demo / "assets" / "app.css").write_text("body{color:#fff}", encoding="utf-8")
+
+            # Place a 300 KB media file on disk in ws/public_media (served at runtime, NEVER embedded in binary!)
+            disk_dir = ws / "public_media"
+            disk_dir.mkdir(parents=True, exist_ok=True)
+            disk_marker = b"TERRANE_RUNTIME_DISK_ONLY_MARKER_9876543210"
+            media_bytes = disk_marker + bytes((i * 37 + 11) % 251 for i in range(300_000 - len(disk_marker)))
+            (disk_dir / "clip.bin").write_bytes(media_bytes)
+            (disk_dir / ".hidden").write_bytes(b"SECRET_DOTFILE")
+            (ws / "secret.txt").write_bytes(b"OUTSIDE_SANDBOX_SECRET")
+            # Also put a dummy file in demo/public_media to confirm (disk) does NOT embed compile-time files either
+            (demo / "public_media" / "not_embedded.bin").write_bytes(disk_marker * 100)
+
+            demo_deps = (
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/fs` (allow: `alloc, fs`)\n"
+                "- `std/net` (allow: `alloc, fs, net`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `std/crypto` (allow: `alloc, rng`)\n"
+                "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, clock, fs, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, fs, net`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n"
+                "- Max fn branches: <= 60\n- Overflow: checked\n\n"
+            )
+            (demo / "_plate.trn.v.md").write_text(
+                "# stream_demo\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
+                + demo_deps
+                + "## Assets\n"
+                "- `/static/` <- `assets/` (embed)\n"
+                "- `/media/` <- `public_media/` (disk)\n"
+                "- `/cdn/` <- `https://cdn.example.com/v1/` (external)\n",
+                encoding="utf-8",
+            )
+            (demo / "main.trn.v.md").write_text(
+                "# stream_demo/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
+                + demo_deps
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns streaming HTTP/SSE/WS/static probes.\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "main.trn").write_text(
+                f"""(module stream_demo/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use std/http/server as hs)
+  (use std/http/serve as serve)
+  (use ext/tls/conn as tls)
+  (use ext/http/stream as st)
+  (use ext/http/ws as ws)
+  (use ext/pave/static as pstat)
+  (use stream_demo/assets as ast)
+
+  ; Verify ## Assets (embed), (disk), (external) URL & mount_root resolution
+  (fn check_assets
+    (params)
+    (eff alloc io)
+    (ret i64)
+    (body
+      (let u_emb (call ast::url "app.css"))
+      (if (lt (call cur::index_of_slice u_emb 0 "/static/app.") 0) (then (ret 10)))
+      (let u_ext (call ast::url "/cdn/hero.webp"))
+      (if (not (call cur::bytes_eq u_ext "https://cdn.example.com/v1/hero.webp")) (then (ret 11)))
+      (let u_dsk (call ast::url "/media/clip.bin"))
+      (if (not (call cur::bytes_eq u_dsk "/media/clip.bin")) (then (ret 12)))
+      (if (not (call cur::bytes_eq (call ast::mount_root "/media/") "public_media")) (then (ret 13)))
+      (if (not (call cur::bytes_eq (call ast::mount_root "/cdn/") "https://cdn.example.com/v1/")) (then (ret 14)))
+      (let emb_env (call ast::serve u_emb ""))
+      (if (ne (call hs::response_status emb_env) 200) (then (ret 15)))
+      (do (host io.write_bytes "ASSETS_MODES_OK"))
+      (ret 0)))
+
+  ; Streaming HTTP/1.1 server: /upload (streaming body), /multipart, /media/* (ext/pave/static)
+  (fn run_http_srv
+    (params (val port i64))
+    (eff alloc io fs net)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 20)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let_mut conns 0)
+      (while (inv (and (ge conns 0) (le conns 12))) (decreases (sub 12 conns)) (lt conns 12)
+        (let cfd (call serve::accept lfd))
+        (if (lt cfd 0) (then (break)))
+        (let req (call st::stream_read_headers cfd ""))
+        (if (get req ok)
+          (then
+            (let tgt (get req target))
+            (let hdrs (get req headers))
+            (if (call cur::bytes_eq tgt "/upload")
+              (then
+                ; Stream body in 16 KB chunks without full-body RAM buffer; sum bytes & count chunks
+                (let_mut total 0)
+                (let_mut sum_b 0)
+                (let_mut guard 0)
+                (while (inv (and (ge guard 0) (le guard 512) (ge total 0))) (decreases (sub 512 guard)) (lt guard 512)
+                  (let ch (call st::stream_req_next_chunk req 16384))
+                  (if (get ch eof) (then (break)))
+                  (if (not (get ch ok)) (then (break)))
+                  (let d (get ch data))
+                  (let dn (len d))
+                  (set total (add total dn))
+                  (let_mut i 0)
+                  (while (inv (and (ge i 0) (le i dn))) (decreases (sub dn i)) (lt i dn)
+                    (set sum_b (rem (add sum_b (load_u8 d i)) 65521))
+                    (set i (add i 1)))
+                  (set guard (add guard 1)))
+                (let rsb (call sb::str_buf_new 64))
+                (do (call sb::str_buf_push_bytes rsb "total="))
+                (let _t1 (call sb::str_buf_push_u64 rsb total))
+                (do (call sb::str_buf_push_bytes rsb ",sum="))
+                (let _t2 (call sb::str_buf_push_u64 rsb sum_b))
+                (let _w (call serve::write_envelope cfd (call hs::response 200 "text/plain" (call sb::str_buf_finish rsb)) false)))
+              (elif (call cur::bytes_eq tgt "/multipart")
+                (let body_sb (call sb::str_buf_new 256))
+                (let_mut g2 0)
+                (while (inv (and (ge g2 0) (le g2 64) (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+                  (decreases (sub 64 g2)) (lt g2 64)
+                  (let ch (call st::stream_req_next_chunk req 16384))
+                  (if (or (get ch eof) (not (get ch ok))) (then (break)))
+                  (do (call sb::str_buf_push_bytes body_sb (get ch data)))
+                  (set g2 (add g2 1)))
+                (let body (call sb::str_buf_finish body_sb))
+                (let bnd (call st::multipart_boundary (call hs::header_value hdrs "content-type")))
+                (let p1 (call st::multipart_next_part body bnd 0))
+                (let p2 (call st::multipart_next_part body bnd (get p1 next_off)))
+                (let out (call sb::str_buf_new 128))
+                (do (call sb::str_buf_push_bytes out (get p1 name)))
+                (do (call sb::str_buf_push_u8 out 61))
+                (do (call sb::str_buf_push_bytes out (get p1 data)))
+                (do (call sb::str_buf_push_u8 out 59))
+                (do (call sb::str_buf_push_bytes out (get p2 filename)))
+                (do (call sb::str_buf_push_u8 out 61))
+                (do (call sb::str_buf_push_bytes out (get p2 data)))
+                (let _w (call serve::write_envelope cfd (call hs::response 200 "text/plain" (call sb::str_buf_finish out)) false)))
+              (elif (call cur::bytes_eq tgt "/quit")
+                (let _w (call serve::write_envelope cfd (call hs::response 200 "text/plain" "BYE") false))
+                (do (call tcp::close cfd))
+                (break))
+              (else
+                (let root_d (call ast::mount_root "/media/"))
+                (let sc (call pstat::static_serve_file cfd root_d "/media/" tgt hdrs "public, max-age=60" false))
+                (if (eq sc 0)
+                  (then (let _w404 (call serve::write_envelope cfd (call hs::response 404 "text/plain" "no route") false))))))))
+        (do (call tcp::close cfd))
+        (set conns (add conns 1)))
+      (do (call tcp::close lfd))
+      (ret 0)))
+
+  ; SSE server: sends 2 multi-line events + heartbeat comment + closes cleanly
+  (fn run_sse_srv
+    (params (val port i64))
+    (eff alloc io net)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 30)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let cfd (call serve::accept lfd))
+      (if (lt cfd 0) (then (do (call tcp::close lfd)) (ret 31)))
+      (let req (call st::stream_read_headers cfd ""))
+      (if (not (get req ok)) (then (do (call tcp::close cfd)) (do (call tcp::close lfd)) (ret 32)))
+      (let sr (call st::sse_begin cfd "X-Stream: terrane-sse"))
+      (let _c (call st::sse_send_comment sr "ping"))
+      (let _e1 (call st::sse_send sr "post" "<div>hello\\nworld</div>" "1" 2500))
+      (let _e2 (call st::sse_send sr "post" "second-event" "2" 0))
+      (let _fin (call st::stream_resp_finish sr))
+      ; Drain client FIN before closing to avoid TCP RST / macOS SIGPIPE
+      (let _dr (call tcp::read cfd 64))
+      (do (call tcp::close cfd))
+      (do (call tcp::close lfd))
+      (ret 0)))
+
+  (fn run_sse_cli
+    (params (val port i64))
+    (eff alloc io fs net)
+    (ret i64)
+    (body
+      (let sc (call st::sse_client_open "127.0.0.1" port "/events" "" 5000 5000))
+      (if (not (get sc ok)) (then (ret 35)))
+      (let c0 (call st::sse_client_next sc))
+      (let e1 (call st::sse_client_next sc))
+      (let e2 (call st::sse_client_next sc))
+      (let e3 (call st::sse_client_next sc))
+      (do (call st::sse_client_close sc))
+      (if (or (not (get c0 ok)) (not (get e1 ok)) (not (get e2 ok)) (not (get e3 eof))) (then (ret 36)))
+      (if (or (not (call cur::bytes_eq (get e1 event_name) "post"))
+              (not (call cur::bytes_eq (get e1 data) "<div>hello\\nworld</div>"))
+              (not (call cur::bytes_eq (get e1 id) "1"))
+              (ne (get e1 retry_ms) 2500))
+        (then (ret 37)))
+      (if (or (not (call cur::bytes_eq (get e2 data) "second-event"))
+              (not (call cur::bytes_eq (get e2 id) "2")))
+        (then (ret 38)))
+      (do (host io.write_bytes "SSE_E2E_OK"))
+      (ret 0)))
+
+  ; Full-duplex WebSocket echo loop (used for both ws:// and wss://)
+  (fn ws_echo_loop
+    (params (mut conn ws::WsConn))
+    (eff alloc net rng)
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
+        (let m (call ws::ws_recv conn 65536))
+        (if (get m closed) (then (break)))
+        (if (not (get m ok)) (then (ret 45)))
+        (if (eq (get m opcode) ws::WS_OP_TEXT)
+          (then (if (not (call ws::ws_send_text conn (get m data))) (then (ret 46))))
+          (else (if (not (call ws::ws_send_binary conn (get m data))) (then (ret 47)))))
+        (set i (add i 1)))
+      (ret 0)))
+
+  (fn run_ws_srv
+    (params (val port i64))
+    (eff alloc io net rng)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 40)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let cfd (call serve::accept lfd))
+      (if (lt cfd 0) (then (do (call tcp::close lfd)) (ret 41)))
+      (let req (call st::stream_read_headers cfd ""))
+      (if (or (not (get req ok)) (not (call ws::ws_is_upgrade_request (get req method) (get req headers))))
+        (then (do (call tcp::close cfd)) (do (call tcp::close lfd)) (ret 42)))
+      (let conn (call ws::ws_accept_upgrade cfd (get req headers) (call st::stream_req_leftover req) "chat"))
+      (if (not (get conn ok)) (then (do (call tcp::close cfd)) (do (call tcp::close lfd)) (ret 43)))
+      (let rc (call ws_echo_loop conn))
+      (do (call ws::ws_close conn))
+      (do (call tcp::close lfd))
+      (ret rc)))
+
+  (fn run_wss_srv
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let cert (host fs.read_bytes "srv.crt"))
+      (let key (host fs.read_bytes "srv.key"))
+      (let cfg (call tls::tls_config_with_identity (call tls::tls_config_default) cert key))
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 60)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let conn (call ws::ws_accept_tls lfd cfg ""))
+      (if (not (get conn ok)) (then (do (call tcp::close lfd)) (ret 61)))
+      (let rc (call ws_echo_loop conn))
+      (do (call ws::ws_close conn))
+      (do (call tcp::close lfd))
+      (ret rc)))
+
+  (fn run_ws_checks
+    (params (mut conn ws::WsConn))
+    (eff alloc net rng)
+    (ret i64)
+    (body
+      ; 1. Text message echo
+      (if (not (call ws::ws_send_text conn "hello-websocket")) (then (ret 51)))
+      (let m1 (call ws::ws_recv conn 65536))
+      (if (or (not (get m1 ok)) (ne (get m1 opcode) ws::WS_OP_TEXT)
+              (not (call cur::bytes_eq (get m1 data) "hello-websocket")))
+        (then (ret 52)))
+      ; 2. Ping -> server auto-PONG (transparently skipped by ws_recv) + 16-bit extended binary echo (500 bytes)
+      (if (not (call ws::ws_send_ping conn "hb1")) (then (ret 53)))
+      (let bin (alloc_bytes 500))
+      (let_mut bi 0)
+      (while (inv (and (ge bi 0) (le bi 500))) (decreases (sub 500 bi)) (lt bi 500)
+        (store_u8 bin bi (rem (mul bi 7) 251))
+        (set bi (add bi 1)))
+      (if (not (call ws::ws_send_binary conn bin)) (then (ret 54)))
+      (let m2 (call ws::ws_recv conn 65536))
+      (if (or (not (get m2 ok)) (ne (get m2 opcode) ws::WS_OP_BIN)
+              (not (call cur::bytes_eq (get m2 data) bin)))
+        (then (ret 55)))
+      (let _cl (call ws::ws_send_close conn 1000 "done"))
+      ; Read server's close reply before closing transport
+      (let _mc (call ws::ws_recv conn 65536))
+      (ret 0)))
+
+  (fn run_ws_cli
+    (params (val port i64))
+    (eff alloc io fs net rng)
+    (ret i64)
+    (body
+      (let conn (call ws::ws_connect "127.0.0.1" port "/ws" "Sec-WebSocket-Protocol: chat" 5000 5000))
+      (if (not (get conn ok)) (then (ret 50)))
+      (let rc (call run_ws_checks conn))
+      (do (call ws::ws_close conn))
+      (if (eq rc 0) (then (do (host io.write_bytes "WS_PLAIN_OK"))))
+      (ret rc)))
+
+  (fn run_wss_cli
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let ca (host fs.read_bytes "ca.crt"))
+      (let cfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca))
+      (let conn (call ws::ws_connect_tls "localhost" port "/wss" "" cfg))
+      (if (not (get conn ok)) (then (ret 70)))
+      (let rc (call run_ws_checks conn))
+      (do (call ws::ws_close conn))
+      (if (eq rc 0) (then (do (host io.write_bytes "WSS_TLS13_OK"))))
+      (ret rc)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io clock rng fs net)
+    (ret i64)
+    (body
+      (if (call cur::bytes_eq args "check_assets") (then (ret (call check_assets))))
+      (if (call cur::bytes_eq args "srv_http") (then (ret (call run_http_srv {p_http}))))
+      (if (call cur::bytes_eq args "srv_sse") (then (ret (call run_sse_srv {p_sse}))))
+      (if (call cur::bytes_eq args "cli_sse") (then (ret (call run_sse_cli {p_sse}))))
+      (if (call cur::bytes_eq args "srv_ws") (then (ret (call run_ws_srv {p_ws}))))
+      (if (call cur::bytes_eq args "cli_ws") (then (ret (call run_ws_cli {p_ws}))))
+      (if (call cur::bytes_eq args "srv_wss") (then (ret (call run_wss_srv {p_wss}))))
+      (ret (call run_wss_cli {p_wss}))))
+)
+""",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("stream_demo")
+            run_cmd([self.terrane, "build", "stream_demo", "--native", "--no-cache", "-o", str(demo_bin)], cwd=ws)
+
+            # Verify (disk) assets were NOT embedded into the compiled executable!
+            assert disk_marker not in demo_bin.read_bytes(), "disk-mode asset marker leaked into binary!"
+            r_ast = run_cmd([str(demo_bin), "check_assets"], cwd=ws)
+            assert r_ast.stdout == b"ASSETS_MODES_OK", f"check_assets failed: {r_ast.stdout!r} err={r_ast.stderr!r}"
+
+            def start_srv(mode: str) -> subprocess.Popen:
+                p = subprocess.Popen([str(demo_bin), mode], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                assert p.stdout is not None
+                rl = p.stdout.readline()
+                assert rl.strip() == b"READY", f"stream_demo {mode} not ready: {rl!r} err={p.stderr.read() if p.stderr else b''!r}"
+                return p
+
+            def raw_http(port: int, payload: bytes) -> tuple[int, dict[str, str], bytes]:
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    s.sendall(payload)
+                    chunks = []
+                    while True:
+                        d = s.recv(65536)
+                        if not d:
+                            break
+                        chunks.append(d)
+                raw = b"".join(chunks)
+                head, _, body = raw.partition(b"\r\n\r\n")
+                lines = head.decode("latin1").split("\r\n")
+                status = int(lines[0].split(" ")[1])
+                hdrs = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        k, v = ln.split(":", 1)
+                        hdrs[k.strip().lower()] = v.strip()
+                return status, hdrs, body
+
+            # 4. Streaming HTTP/1.1 bodies (Content-Length + chunked), multipart/form-data, and ext/pave/static
+            p_h = start_srv("srv_http")
+            try:
+                # (a) 200 KB Content-Length streaming upload
+                up_data = bytes((i * 13 + 5) % 251 for i in range(200_000))
+                up_sum = sum(up_data) % 65521
+                st1, _, b1 = raw_http(
+                    p_http,
+                    f"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(up_data)}\r\nConnection: close\r\n\r\n".encode()
+                    + up_data,
+                )
+                assert st1 == 200 and b1 == f"total={len(up_data)},sum={up_sum}".encode(), f"CL upload failed: {st1} {b1!r}"
+
+                # (b) 200 KB Transfer-Encoding: chunked streaming upload
+                chunked_wire = bytearray(b"POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                for off in range(0, len(up_data), 25_000):
+                    part = up_data[off : off + 25_000]
+                    chunked_wire += f"{len(part):x}\r\n".encode() + part + b"\r\n"
+                chunked_wire += b"0\r\n\r\n"
+                st2, _, b2 = raw_http(p_http, bytes(chunked_wire))
+                assert st2 == 200 and b2 == f"total={len(up_data)},sum={up_sum}".encode(), f"chunked upload failed: {st2} {b2!r}"
+
+                # (c) RFC 7578 multipart/form-data upload
+                mp = (
+                    b"------WebKitTrn\r\nContent-Disposition: form-data; name=\"author\"\r\n\r\nBrad\r\n"
+                    b"------WebKitTrn\r\nContent-Disposition: form-data; name=\"blob\"; filename=\"demo.txt\"\r\n"
+                    b"Content-Type: text/plain\r\n\r\nTerraneMultipart!\r\n------WebKitTrn--\r\n"
+                )
+                st3, _, b3 = raw_http(
+                    p_http,
+                    f"POST /multipart HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=----WebKitTrn\r\nContent-Length: {len(mp)}\r\nConnection: close\r\n\r\n".encode()
+                    + mp,
+                )
+                assert st3 == 200 and b3 == b"author=Brad;demo.txt=TerraneMultipart!", f"multipart failed: {st3} {b3!r}"
+
+                # (d) ext/pave/static: 200 full 300 KB streamed disk asset + ETag + Accept-Ranges
+                st4, h4, b4 = raw_http(p_http, b"GET /media/clip.bin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert st4 == 200 and b4 == media_bytes, f"static 200 failed: {st4} len={len(b4)}"
+                assert h4.get("accept-ranges") == "bytes" and "etag" in h4, f"missing static headers: {h4}"
+                etag = h4["etag"]
+
+                # (e) 304 Not Modified via If-None-Match
+                st5, _, b5 = raw_http(
+                    p_http,
+                    f"GET /media/clip.bin HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: {etag}\r\nConnection: close\r\n\r\n".encode(),
+                )
+                assert st5 == 304 and b5 == b"", f"expected 304, got {st5} {b5!r}"
+
+                # (f) 206 Partial Content (middle 100 KB slice + suffix 1024 B)
+                st6, h6, b6 = raw_http(
+                    p_http,
+                    b"GET /media/clip.bin HTTP/1.1\r\nHost: localhost\r\nRange: bytes=100000-199999\r\nConnection: close\r\n\r\n",
+                )
+                assert st6 == 206 and h6.get("content-range") == f"bytes 100000-199999/{len(media_bytes)}"
+                assert b6 == media_bytes[100000:200000], f"206 middle range mismatch: len={len(b6)}"
+
+                st7, h7, b7 = raw_http(
+                    p_http,
+                    b"GET /media/clip.bin HTTP/1.1\r\nHost: localhost\r\nRange: bytes=-1024\r\nConnection: close\r\n\r\n",
+                )
+                assert st7 == 206 and b7 == media_bytes[-1024:], f"206 suffix mismatch: {st7} {h7}"
+
+                # (g) 416 Range Not Satisfiable
+                st8, h8, _ = raw_http(
+                    p_http,
+                    b"GET /media/clip.bin HTTP/1.1\r\nHost: localhost\r\nRange: bytes=999999-1000000\r\nConnection: close\r\n\r\n",
+                )
+                assert st8 == 416 and h8.get("content-range") == f"bytes */{len(media_bytes)}", f"expected 416: {st8} {h8}"
+
+                # (h) 403 path traversal & dotfile rejection + 404 missing file
+                st9, _, _ = raw_http(p_http, b"GET /media/..%2fsecret.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert st9 == 403, f"expected 403 traversal, got {st9}"
+                st10, _, _ = raw_http(p_http, b"GET /media/.hidden HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert st10 == 403, f"expected 403 dotfile, got {st10}"
+                st11, _, _ = raw_http(p_http, b"GET /media/missing.bin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert st11 == 404, f"expected 404 missing, got {st11}"
+                raw_http(p_http, b"GET /quit HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert p_h.wait(timeout=5.0) == 0
+            finally:
+                if p_h.poll() is None:
+                    p_h.kill()
+                    p_h.wait(timeout=3.0)
+
+            # 5. Live SSE server <-> Terrane SSE client
+            p_s = start_srv("srv_sse")
+            try:
+                r_sse = run_cmd([str(demo_bin), "cli_sse"], cwd=ws)
+                assert r_sse.stdout == b"SSE_E2E_OK", f"cli_sse failed: {r_sse.stdout!r} err={r_sse.stderr!r}"
+                assert p_s.wait(timeout=5.0) == 0
+            finally:
+                if p_s.poll() is None:
+                    p_s.kill()
+                    p_s.wait(timeout=3.0)
+
+            # 6. Live RFC 6455 WebSocket over cleartext ws://
+            p_w = start_srv("srv_ws")
+            try:
+                r_ws = run_cmd([str(demo_bin), "cli_ws"], cwd=ws)
+                assert r_ws.stdout == b"WS_PLAIN_OK", f"cli_ws failed: {r_ws.stdout!r} err={r_ws.stderr!r}"
+                assert p_w.wait(timeout=5.0) == 0
+            finally:
+                if p_w.poll() is None:
+                    p_w.kill()
+                    p_w.wait(timeout=3.0)
+
+            # 7. Live RFC 6455 WebSocket over pure-Terrane TLS 1.3 wss://
+            p_wt = start_srv("srv_wss")
+            try:
+                r_wss = run_cmd([str(demo_bin), "cli_wss"], cwd=ws)
+                assert r_wss.stdout == b"WSS_TLS13_OK", f"cli_wss failed: {r_wss.stdout!r} err={r_wss.stderr!r}"
+                assert p_wt.wait(timeout=5.0) == 0
+            finally:
+                if p_wt.poll() is None:
+                    p_wt.kill()
+                    p_wt.wait(timeout=3.0)
+
+            # 8. Cross-compile stream_demo to all 4 native targets
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                out_t = ws / f"stream_demo_{tgt}"
+                run_cmd([self.terrane, "build", "stream_demo", "--target", tgt, "-o", str(out_t)], cwd=ws)
+                assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -9072,6 +9653,7 @@ class NativeCliSuite:
             self.test_native_tls13_alpn_mtls_and_ipv6,
             self.test_native_http2_hpack_h2c_and_alpn,
             self.test_native_protobuf_and_grpc_e2e,
+            self.test_native_streaming_sse_ws_and_static_assets,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

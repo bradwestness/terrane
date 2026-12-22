@@ -709,7 +709,7 @@
       (let spec_hash (call std/alloc/blake3::blake3_hex v_spec))
       (let mod_hash (call std/alloc/blake3::blake3_hex v_mod))
       (let exp_s (get text_sb count))
-      (do (call std/alloc/str_buf::str_buf_push_bytes text_sb "url\x00inline\x00etag\x00mime\x00serve\x00"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes text_sb "url\x00inline\x00etag\x00mime\x00serve\x00mount_root\x00"))
       (let exp_n (sub (get text_sb count) exp_s))
       (let t_ns_s (get text_sb count))
       (do (call std/alloc/str_buf::str_buf_push_bytes text_sb assets_ns))
