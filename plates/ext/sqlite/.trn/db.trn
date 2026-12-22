@@ -16,6 +16,8 @@
     (field handle i64)
     (field open_ok bool))
 
+  (fn_type TxFn (params SqliteDb) (eff alloc io fs) (ret i64))
+
   (fn sext32
     (params (val v i64))
     (eff)
@@ -320,4 +322,20 @@
       (let out (call query_json db st))
       (let _fin (call finalize db st))
       (ret out)))
+
+  (fn with_tx
+    (params (mut db SqliteDb) (val body TxFn))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (call is_open db)) (then (ret -1)))
+      (if (not (call exec db "BEGIN")) (then (ret -1)))
+      (let rc (call_fn body db))
+      (if (lt rc 0)
+        (then
+          (let _rb (call exec db "ROLLBACK"))
+          (ret rc)))
+      (if (call exec db "COMMIT") (then (ret rc)))
+      (let _rb2 (call exec db "ROLLBACK"))
+      (ret -1)))
 )

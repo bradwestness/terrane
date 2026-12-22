@@ -8,6 +8,7 @@ invariants.
 - `STATE_CLOSED = 0`
 - `STATE_OPEN = 1`
 - `STATE_HALF_OPEN = 2`
+- `ERR_REJECTED = -2`
 
 ## Permissions
 - Only: `alloc`
@@ -74,3 +75,14 @@ Returns the number of whole tokens currently available in `tb`.
 
 Refills tokens accrued since `tb.last_ms` (capped at `capacity`), advances `tb.last_ms`
 monotonically, and consumes `cost` whole tokens (`1..=1000000`) returning `true` iff available.
+
+### `breaker_call(cb: CircuitBreaker, now_ms: int, op: GuardedOp) -> int`
+
+Evaluates `breaker_allow(cb, now_ms)`; if rejected returns `ERR_REJECTED` (`-2`) without calling
+`op`. Otherwise invokes `op()`, automatically recording `breaker_on_success` when `result >= 0` or
+`breaker_on_failure(cb, now_ms)` when `result < 0`, and returns `op`'s result code.
+
+### `bucket_call(tb: TokenBucket, cost: int, now_ms: int, op: GuardedOp) -> int`
+
+Evaluates `bucket_allow(tb, cost, now_ms)`; if rate-limited returns `ERR_REJECTED` (`-2`) without
+calling `op`, otherwise invokes and returns `op()`.

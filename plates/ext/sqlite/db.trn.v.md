@@ -143,3 +143,9 @@ Executes a single-row integer query (e.g. `SELECT count(*) FROM ...`) and return
 ### `query_all_json(db: SqliteDb, sql: bytes) -> bytes`
 
 Prepares `sql`, executes `query_json`, finalizes, and returns the JSON array bytes.
+
+### `with_tx(db: SqliteDb, body: TxFn) -> int`
+
+Executes closure `body` inside an atomic SQLite transaction (`BEGIN` -> `body(db)` -> `COMMIT`
+when `result >= 0`, or automatic `ROLLBACK` when `result < 0` or `COMMIT` fails). Returns `-1` if
+`db` is closed or `BEGIN`/`COMMIT` fails, otherwise returns `body`'s result code.

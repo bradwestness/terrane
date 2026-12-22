@@ -26,6 +26,15 @@
     (field headers bytes)
     (field trace otel::TraceCtx))
 
+  (struct GrpcUnaryResult
+    (field status_code i64)
+    (field status_msg bytes)
+    (field payload bytes)
+    (field comp_enc i64))
+
+  (fn_type UnaryHandler (params GrpcCall) (eff alloc clock fs net rng) (ret GrpcUnaryResult))
+  (fn_type UnaryInterceptor (params GrpcCall UnaryHandler) (eff alloc clock fs net rng) (ret GrpcUnaryResult))
+
   (fn empty_call
     (params (val is_eof bool))
     (eff alloc)
@@ -268,4 +277,38 @@
       (do (call h2s::h2_server_close h2))
       (set_field gs ok false)
       (ret unit)))
+
+  (fn grpc_unary_ok
+    (params (ref payload bytes))
+    (eff alloc)
+    (ret GrpcUnaryResult)
+    (body (ret (new GrpcUnaryResult 0 "" payload 0))))
+
+  (fn grpc_unary_err
+    (params (val status_code i64) (ref status_msg bytes))
+    (eff alloc)
+    (ret GrpcUnaryResult)
+    (body (ret (new GrpcUnaryResult status_code status_msg (alloc_bytes 0) 0))))
+
+  (fn grpc_chain_interceptor
+    (params (val interceptor UnaryInterceptor) (val next UnaryHandler))
+    (eff alloc)
+    (ret UnaryHandler)
+    (body
+      (ret (lambda UnaryHandler
+             (cap (interceptor UnaryInterceptor) (next UnaryHandler))
+             (params (ref call GrpcCall))
+             (ret (call_fn interceptor call next))))))
+
+  (fn grpc_serve_unary
+    (params (mut gs GrpcServerConn) (ref call GrpcCall) (val handler UnaryHandler))
+    (eff alloc clock fs net rng)
+    (ret bool)
+    (body
+      (if (not (get call ok)) (then (ret false)))
+      (let res (call_fn handler call))
+      (let sid (get call stream_id))
+      (if (eq (get res status_code) 0)
+        (then (ret (call grpc_server_send_unary gs sid (get res payload) 0 (get res status_msg) (get res comp_enc)))))
+      (ret (call grpc_server_send_error gs sid (get res status_code) (get res status_msg)))))
 )

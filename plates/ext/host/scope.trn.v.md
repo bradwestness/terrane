@@ -96,3 +96,17 @@ Finalizes a scoped request: applies `rt.mw` middleware, finishes the OTel span a
 access log through `rt.log`, decrements `rt.state.in_flight`, and returns the final response envelope.
 
 - Returns `len(result) >= 8`
+
+### `with_scope(rt: HostRuntime, method: bytes, path: bytes, req_headers: bytes, timeout_ms: int, handler: ScopedHandler) -> bytes`
+
+Runs `handler(sc)` inside an automatically managed `RequestScope` (`scope_begin` -> `handler(sc)`
+-> `scope_end`), guaranteeing middleware application, OTel span completion, structured log
+flushing, and `in_flight` release on every return path.
+
+- Returns `len(result) >= 8`
+
+### `host_run_startup(rt: HostRuntime, hook: LifecycleHook) -> bool`
+
+Runs `hook()` inside the `PHASE_INIT -> PHASE_STARTING -> PHASE_STARTED` lifecycle transition,
+automatically recording `host_service_started` + `host_mark_started` on `true` or
+`host_mark_failed` on `false`.

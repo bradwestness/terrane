@@ -99,3 +99,18 @@ Formats a concise access log line `"<METHOD> <target> <status> <duration_ms>ms"`
 | --- | --- | --- | --- | --- |
 | "GET" | "/health" | 200 | 3 | "GET /health 200 3ms" |
 | "POST" | "/api/items" | 201 | 14 | "POST /api/items 201 14ms" |
+
+### `chain_middleware(mw: HttpMiddleware, next: HttpHandler) -> HttpHandler`
+
+Composes a higher-order `HttpMiddleware` around `next`, returning a new `HttpHandler` closure that
+invokes `mw(method, target, req_headers, req_body, next)`.
+
+### `wrap_server_mw(mw: ServerMiddleware, next: HttpHandler) -> HttpHandler`
+
+Wraps `next` in a `ServerMiddleware` closure that short-circuits `OPTIONS` CORS preflight requests
+when `MW_CORS` is enabled and applies `apply_server_middleware` to all downstream responses.
+
+### `wrap_bearer_auth(expected_token: bytes, next: HttpHandler) -> HttpHandler`
+
+Wraps `next` in constant-time Bearer token authentication, short-circuiting unauthorized requests
+with a `401 Unauthorized` JSON response without invoking `next`.

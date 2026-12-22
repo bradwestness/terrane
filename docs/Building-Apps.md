@@ -110,6 +110,35 @@ Zero global state and zero runtime cost when not imported:
 - Expose Prometheus/OpenMetrics `/metrics` from lock-free atomic counters/histograms (`ext/otel/metrics`).
 - Export traces, metrics, and correlated JSON logs over OTLP/HTTP JSON (`ext/otel/export`) configured via standard `OTEL_*` environment variables.
 
+### Closure-Powered `ext/` Ergonomics (`lambda`, `fn_ref`, `call_fn`)
+
+Terrane's first-class, capability-checked closures power higher-order patterns directly across `plates/ext/` without sacrificing Z3 verification or zero-GC compilation:
+
+```lisp
+; 1. Atomic SQLite transactions (auto-COMMIT on >= 0, auto-ROLLBACK on < 0)
+(let rc (call sq::with_tx db
+          (lambda sq::TxFn (cap (title bytes)) (params (mut tx sq::SqliteDb))
+            (if (not (call sq::exec_one_text tx "INSERT INTO notes(title) VALUES(?1)" title))
+              (then (ret -1)))
+            (ret (call sq::last_insert_rowid tx)))))
+
+; 2. Composable HTTP middleware pipelines (pure `Only: alloc`)
+(let pipeline (call mw::wrap_server_mw cfg
+                (call mw::wrap_bearer_auth token
+                  (call mw::chain_middleware custom_mw handler))))
+
+; 3. gRPC unary interceptors & automatic response/error dispatch
+(let svc (call gs::grpc_chain_interceptor auth_interceptor base_handler))
+(let _sent (call gs::grpc_serve_unary conn call_in svc))
+
+; 4. Jittered retries, circuit breakers & scoped HTTP request lifetimes
+(let ok_code (call bo::retry_with 3 10 200 retry_op))
+(let guarded (call br::breaker_call cb now_ms op))
+(let resp (call sc::with_scope rt method path headers 5000 scoped_handler))
+```
+
+See [[Language Reference|Language-Reference]] for full `fn_type`, `fn_ref`, `closure`, `lambda`, and capability effect-row subtyping rules.
+
 ---
 
 ## 5. Importing Real-World Polyglot `.wasm` Libraries (`## Wasm`)

@@ -69,4 +69,52 @@
       ; Non-monotonic timestamp does not crash or grant free tokens
       (if (call br::bucket_allow tb 1 500) (then (ret false)))
       (ret true)))
+
+  (fn test_breaker_and_bucket_call_closures
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let cb (call br::breaker_new 2 5000))
+      (let runs (alloc 1))
+      (store runs 0 0)
+      (let fail_op (lambda br::GuardedOp
+                     (cap (runs buf))
+                     (params)
+                     (if (ge (len runs) 1)
+                       (then
+                         (let cur (load runs 0))
+                         (if (and (ge cur 0) (lt cur 1000)) (then (store runs 0 (add cur 1))))))
+                     (ret -1)))
+      (let ok_op (lambda br::GuardedOp
+                   (cap (runs buf))
+                   (params)
+                   (if (ge (len runs) 1)
+                     (then
+                       (let cur (load runs 0))
+                       (if (and (ge cur 0) (lt cur 1000)) (then (store runs 0 (add cur 1))))))
+                   (ret 42)))
+
+      ; Two failures trip the circuit breaker
+      (if (ne (call br::breaker_call cb 1000 fail_op) -1) (then (ret false)))
+      (if (ne (call br::breaker_call cb 1000 fail_op) -1) (then (ret false)))
+      (if (ne (call br::breaker_state cb) br::STATE_OPEN) (then (ret false)))
+      (if (ne (load runs 0) 2) (then (ret false)))
+
+      ; While OPEN, breaker_call returns ERR_REJECTED without running closure
+      (if (ne (call br::breaker_call cb 2000 ok_op) br::ERR_REJECTED) (then (ret false)))
+      (if (ne (load runs 0) 2) (then (ret false)))
+
+      ; After cooldown, HALF_OPEN probe succeeds and closes circuit
+      (if (ne (call br::breaker_call cb 6000 ok_op) 42) (then (ret false)))
+      (if (ne (call br::breaker_state cb) br::STATE_CLOSED) (then (ret false)))
+      (if (ne (load runs 0) 3) (then (ret false)))
+
+      ; Token bucket closure guard
+      (let tb (call br::bucket_new 1 1 1000))
+      (if (ne (call br::bucket_call tb 1 1000 ok_op) 42) (then (ret false)))
+      (if (ne (load runs 0) 4) (then (ret false)))
+      (if (ne (call br::bucket_call tb 1 1000 ok_op) br::ERR_REJECTED) (then (ret false)))
+      (if (ne (load runs 0) 4) (then (ret false)))
+      (ret true)))
 )

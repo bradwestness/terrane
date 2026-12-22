@@ -9,7 +9,7 @@ sleep (`std/time/clock`).
 - `MAX_ATTEMPTS = 16`
 
 ## Permissions
-- Only: `clock, rng`
+- Only: `alloc, clock, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -94,3 +94,9 @@ draws `full_jitter_delay_ms(attempt, base_ms, max_ms)`.
 ### `sleep_backoff_ms(delay_ms: int) -> unit`
 
 Sleeps for `delay_ms` (clamped to `[0, MAX_BACKOFF_MS]`) via `std/time/clock::sleep_ms`.
+
+### `retry_with(max_attempts: int, base_ms: int, max_ms: int, op: RetryOp) -> int`
+
+Invokes closure `op(attempt)` up to `max_attempts` times (clamped to `1..=MAX_ATTEMPTS`),
+returning immediately on the first non-negative result (`>= 0`). Between failed attempts (`< 0`),
+sleeps for a full-jitter exponential backoff delay in `[0, exp_backoff_cap(attempt, base_ms, max_ms)]`.

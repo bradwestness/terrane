@@ -3,7 +3,10 @@
   (const STATE_CLOSED i64 0)
   (const STATE_OPEN i64 1)
   (const STATE_HALF_OPEN i64 2)
+  (const ERR_REJECTED i64 -2)
   (const MAX_NOW_MS i64 4000000000000)
+
+  (fn_type GuardedOp (params) (eff alloc) (ret i64))
 
   (struct CircuitBreaker
     (field state i64)
@@ -200,4 +203,44 @@
       (if (lt (get tb tokens_milli) cost_m) (then (ret false)))
       (set_field tb tokens_milli (sub (get tb tokens_milli) cost_m))
       (ret true)))
+
+  (fn breaker_call
+    (params (mut cb CircuitBreaker) (val now_ms i64) (val op GuardedOp))
+    (eff alloc)
+    (req (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ens (and (ge (get cb state) 0) (le (get cb state) 2)
+              (ge (get cb threshold) 1) (le (get cb threshold) 1000)
+              (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
+              (ge (get cb cooldown_ms) 1) (le (get cb cooldown_ms) 3600000)
+              (ge (get cb open_until_ms) 0)))
+    (ret i64)
+    (body
+      (if (not (call breaker_allow cb now_ms))
+        (then (ret ERR_REJECTED)))
+      (let rc (call_fn op))
+      (if (ge rc 0)
+        (then (do (call breaker_on_success cb)))
+        (else (do (call breaker_on_failure cb now_ms))))
+      (ret rc)))
+
+  (fn bucket_call
+    (params (mut tb TokenBucket) (val cost i64) (val now_ms i64) (val op GuardedOp))
+    (eff alloc)
+    (req (and (ge (get tb cap_milli) 1000) (le (get tb cap_milli) 1000000000)
+              (ge (get tb tokens_milli) 0) (le (get tb tokens_milli) (get tb cap_milli))
+              (ge (get tb rate_per_sec) 1) (le (get tb rate_per_sec) 1000000)
+              (ge (get tb last_ms) 0)))
+    (ens (and (ge (get tb cap_milli) 1000) (le (get tb cap_milli) 1000000000)
+              (ge (get tb tokens_milli) 0) (le (get tb tokens_milli) (get tb cap_milli))
+              (ge (get tb rate_per_sec) 1) (le (get tb rate_per_sec) 1000000)
+              (ge (get tb last_ms) 0)))
+    (ret i64)
+    (body
+      (if (not (call bucket_allow tb cost now_ms))
+        (then (ret ERR_REJECTED)))
+      (ret (call_fn op))))
 )
