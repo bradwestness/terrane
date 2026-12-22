@@ -1,0 +1,150 @@
+; PWA manifest, Service Worker, and browser hardware/device capability bridge (`ext/browser/pwa`).
+(module ext/browser/pwa
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as hs)
+  (use std/html/builder as esc)
+
+  (const DEVICE_BRIDGE_JS bytes "window.TerraneDevice=(()=>{function createBridge(opts){opts=opts||{};const maxFile=opts.maxFileBytes||2097152,iceUrlDefault=opts.iceUrl||'stun:stun.l.google.com:19302';let swReg=null,installEv=null,localStream=null,localVideoEl=null,remoteVideoEl=null,ws=null,pc=null,pendingIce=[];if(typeof window!=='undefined'&&window.addEventListener){window.addEventListener('beforeinstallprompt',(e)=>{e.preventDefault();installEv=e;});}function q(s){return typeof document!=='undefined'&&s?document.querySelector(s):null;}function splitPipe(s,n){const out=[];let i=0;for(let k=0;k<n-1;k++){const p=s.indexOf('|',i);if(p<0){out.push(s.slice(i));i=s.length;break;}out.push(s.slice(i,p));i=p+1;}out.push(s.slice(i));while(out.length<n)out.push('');return out;}function u8ToB64(u8){let bin='',ch=0x8000;for(let i=0;i<u8.length;i+=ch){bin+=String.fromCharCode.apply(null,u8.subarray(i,i+ch));}return btoa(bin);}function b64ToU8(b64){const bin=atob(b64),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);return u8;}function attachTracks(){if(!pc||!localStream)return;const sent=pc.getSenders?pc.getSenders().map(s=>s.track).filter(Boolean):[];for(const t of localStream.getTracks()){if(sent.indexOf(t)<0)pc.addTrack(t,localStream);}}async function flushIce(){if(!pc||!pc.remoteDescription)return;const q0=pendingIce;pendingIce=[];for(const c of q0){try{await pc.addIceCandidate(c);}catch(_){}}}return{swRegister:(url,cb)=>{if(typeof navigator==='undefined'||!navigator.serviceWorker){cb('unsupported');return'unsupported';}navigator.serviceWorker.register(url||'/sw.js').then(r=>{swReg=r;cb('ok');}).catch(e=>cb('err:'+(e&&e.message?e.message:String(e))));return'pending';},pwaInstallPrompt:(_,cb)=>{if(!installEv){cb('unsupported');return'unsupported';}const ev=installEv;installEv=null;ev.prompt();if(ev.userChoice&&ev.userChoice.then){ev.userChoice.then(c=>cb(c&&c.outcome?c.outcome:'done')).catch(()=>cb('err'));}else{cb('prompted');}return'pending';},notifyRequest:(_,cb)=>{if(typeof Notification==='undefined'){cb('unsupported');return'unsupported';}if(Notification.permission==='granted'){cb('granted');return'granted';}Notification.requestPermission().then(p=>cb(String(p))).catch(()=>cb('denied'));return'pending';},notifySend:(payload)=>{if(typeof Notification==='undefined')return'unsupported';if(Notification.permission!=='granted')return'denied';const p=splitPipe(payload,3),title=p[0]||'Notice',body=p[1]||'',tag=p[2]||'terrane';try{if(swReg&&swReg.showNotification){swReg.showNotification(title,{body,tag});}else{new Notification(title,{body,tag});}return'ok';}catch(e){return'err:'+(e&&e.message?e.message:String(e));}},clipboardWrite:(text,cb)=>{const ok=()=>cb('ok'),fail=()=>cb('err');if(typeof navigator!=='undefined'&&navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(ok).catch(fail);return'pending';}try{const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();ok();return'ok';}catch(_){fail();return'err';}},clipboardRead:(_,cb)=>{if(typeof navigator==='undefined'||!navigator.clipboard||!navigator.clipboard.readText){cb('');return'unsupported';}navigator.clipboard.readText().then(t=>cb(String(t||''))).catch(()=>cb(''));return'pending';},filePick:(accept,cb)=>{const handleFile=async(f)=>{if(!f){cb('cancel');return;}if(f.size>maxFile){cb('err:File exceeds '+Math.round(maxFile/1024)+' KB limit');return;}try{const buf=new Uint8Array(await f.arrayBuffer());const safeName=String(f.name||'file.bin').split('|').join('_');const safeMime=String(f.type||'application/octet-stream').split('|').join('');cb('ok|'+safeName+'|'+safeMime+'|'+f.size+'|'+u8ToB64(buf));}catch(e){cb('err:'+(e&&e.message?e.message:String(e)));}};if(typeof window!=='undefined'&&typeof window.showOpenFilePicker==='function'&&opts.useFilePicker!==false){window.showOpenFilePicker({multiple:false}).then(async hs=>{if(!hs||!hs[0]){cb('cancel');return;}await handleFile(await hs[0].getFile());}).catch(e=>{if(e&&e.name==='AbortError')cb('cancel');else cb('err:'+(e&&e.message?e.message:String(e)));});return'pending';}if(typeof document==='undefined'||!document.createElement){cb('unsupported');return'unsupported';}const inp=document.createElement('input');inp.type='file';if(accept)inp.accept=accept;inp.style.display='none';inp.onchange=()=>{const f=inp.files&&inp.files[0];inp.remove();handleFile(f);};document.body.appendChild(inp);inp.click();return'pending';},fileSave:(payload)=>{try{const p=splitPipe(payload,3),name=p[0]||'download.bin',mime=p[1]||'application/octet-stream',u8=b64ToU8(p[2]||'');const blob=new Blob([u8],{type:mime}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.style.display='none';document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(url);},1000);return'ok';}catch(e){return'err:'+(e&&e.message?e.message:String(e));}},mediaStart:(spec,cb)=>{if(typeof navigator==='undefined'||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){cb('err:Camera/mic requires HTTPS or localhost');return'unsupported';}const p=splitPipe(spec,3),sel=p[0],wantV=p[1]!=='0',wantA=p[2]!=='0';const bind=(s)=>{if(localStream&&localStream!==s){for(const t of localStream.getTracks())t.stop();}localStream=s;localVideoEl=q(sel);if(localVideoEl){localVideoEl.srcObject=s;localVideoEl.muted=true;localVideoEl.playsInline=true;if(localVideoEl.play)localVideoEl.play().catch(()=>{});}attachTracks();const hv=s.getVideoTracks().length>0?1:0,ha=s.getAudioTracks().length>0?1:0;cb('ok|cam='+hv+'|mic='+ha);};navigator.mediaDevices.getUserMedia({video:wantV,audio:wantA}).then(bind).catch(()=>{if(wantV&&wantA){navigator.mediaDevices.getUserMedia({video:false,audio:true}).then(bind).catch(e=>cb('err:'+(e&&e.message?e.message:String(e))));}else{cb('err:Permission denied or no device');}});return'pending';},mediaStop:()=>{if(localStream){for(const t of localStream.getTracks())t.stop();localStream=null;}if(localVideoEl){localVideoEl.srcObject=null;}return'ok';},mediaToggleMic:()=>{if(!localStream)return'-1';const ts=localStream.getAudioTracks();if(!ts.length)return'-1';const nxt=!ts[0].enabled;for(const t of ts)t.enabled=nxt;return nxt?'1':'0';},mediaToggleCam:()=>{if(!localStream)return'-1';const ts=localStream.getVideoTracks();if(!ts.length)return'-1';const nxt=!ts[0].enabled;for(const t of ts)t.enabled=nxt;return nxt?'1':'0';},wsConnect:(pathOrUrl,cb)=>{try{if(ws){try{ws.close();}catch(_){}ws=null;}let full=pathOrUrl;if(full.indexOf('ws://')!==0&&full.indexOf('wss://')!==0){const loc=typeof location!=='undefined'?location:{protocol:'http:',host:'localhost'};const proto=loc.protocol==='https:'?'wss:':'ws:';full=proto+'//'+loc.host+(full.charAt(0)==='/'?full:'/'+full);}ws=new WebSocket(full);ws.onopen=()=>cb('open');ws.onmessage=(e)=>cb('msg|'+String(e.data==null?'':e.data));ws.onerror=()=>cb('err');ws.onclose=()=>cb('close');return'pending';}catch(e){cb('err');return'err';}},wsSend:(msg)=>{if(!ws||ws.readyState!==1)return'0';ws.send(msg);return'1';},wsClose:()=>{if(ws){try{ws.close();}catch(_){}ws=null;}return'ok';},rtcInit:(spec,cb)=>{if(typeof RTCPeerConnection==='undefined'){cb('err:WebRTC unsupported');return'unsupported';}if(pc){try{pc.close();}catch(_){}pc=null;}pendingIce=[];const p=splitPipe(spec,2),sel=p[0],iceUrl=p[1]||iceUrlDefault;remoteVideoEl=q(sel);const cfg=iceUrl==='none'?{iceServers:[]}:{iceServers:[{urls:iceUrl}]};pc=new RTCPeerConnection(cfg);attachTracks();pc.onicecandidate=(e)=>{if(e&&e.candidate)cb('ice|'+JSON.stringify(e.candidate));};pc.ontrack=(e)=>{const st=e.streams&&e.streams[0]?e.streams[0]:new MediaStream([e.track]);if(remoteVideoEl){remoteVideoEl.srcObject=st;remoteVideoEl.playsInline=true;if(remoteVideoEl.play)remoteVideoEl.play().catch(()=>{});}cb('track');};pc.onconnectionstatechange=()=>{if(pc)cb('state|'+String(pc.connectionState||''));};return'ok';},rtcCreateOffer:(_,cb)=>{if(!pc){cb('err:no_pc');return'err';}attachTracks();pc.createOffer({offerToReceiveAudio:true,offerToReceiveVideo:true}).then(o=>pc.setLocalDescription(o).then(()=>cb('offer|'+String(o.sdp||'')))).catch(e=>cb('err:'+(e&&e.message?e.message:String(e))));return'pending';},rtcHandleOffer:(sdp,cb)=>{if(!pc){cb('err:no_pc');return'err';}attachTracks();pc.setRemoteDescription({type:'offer',sdp}).then(()=>flushIce()).then(()=>pc.createAnswer()).then(a=>pc.setLocalDescription(a).then(()=>cb('answer|'+String(a.sdp||'')))).catch(e=>cb('err:'+(e&&e.message?e.message:String(e))));return'pending';},rtcHandleAnswer:(sdp,cb)=>{if(!pc){cb('err:no_pc');return'err';}pc.setRemoteDescription({type:'answer',sdp}).then(()=>flushIce()).then(()=>cb('ok')).catch(e=>cb('err:'+(e&&e.message?e.message:String(e))));return'pending';},rtcAddIce:(json)=>{if(!pc||!json)return'0';try{const c=JSON.parse(json);if(pc.remoteDescription){pc.addIceCandidate(c).catch(()=>{});}else{pendingIce.push(c);}return'1';}catch(_){return'0';}},rtcHangup:()=>{if(pc){try{pc.close();}catch(_){}pc=null;}pendingIce=[];if(remoteVideoEl){remoteVideoEl.srcObject=null;}return'ok';},locationUrl:(path)=>{if(typeof location==='undefined')return path||'';const o=location.origin||'';return path?o+(path.charAt(0)==='/'?path:'/'+path):location.href||'';}};}return{createBridge};})();")
+
+  (fn push_json_escaped
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 34)
+          (then (do (call sb::str_buf_push_bytes out "\\\"")))
+          (else
+            (if (eq c 92)
+              (then (do (call sb::str_buf_push_bytes out "\\\\")))
+              (else
+                (if (eq c 10)
+                  (then (do (call sb::str_buf_push_bytes out "\\n")))
+                  (else
+                    (if (eq c 13)
+                      (then (do (call sb::str_buf_push_bytes out "\\r")))
+                      (else
+                        (if (ge c 32)
+                          (then (do (call sb::str_buf_push_u8 out c))))))))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn pwa_manifest_json
+    (params (ref name bytes) (ref short_name bytes) (ref start_url bytes) (ref theme_color bytes) (ref bg_color bytes) (ref icon_url bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes out "{\"name\":\""))
+      (do (call push_json_escaped out name))
+      (do (call sb::str_buf_push_bytes out "\",\"short_name\":\""))
+      (do (call push_json_escaped out short_name))
+      (do (call sb::str_buf_push_bytes out "\",\"start_url\":\""))
+      (do (call push_json_escaped out start_url))
+      (do (call sb::str_buf_push_bytes out "\",\"display\":\"standalone\",\"theme_color\":\""))
+      (do (call push_json_escaped out theme_color))
+      (do (call sb::str_buf_push_bytes out "\",\"background_color\":\""))
+      (do (call push_json_escaped out bg_color))
+      (do (call sb::str_buf_push_bytes out "\",\"icons\":[{\"src\":\""))
+      (do (call push_json_escaped out icon_url))
+      (do (call sb::str_buf_push_bytes out "\",\"sizes\":\"any\",\"type\":\"image/svg+xml\",\"purpose\":\"any maskable\"}]}"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 32) (then (ret "{\"name\":\"Terrane\",\"display\":\"standalone\"}")))
+      (ret res)))
+
+  (fn pwa_manifest_response
+    (params (ref name bytes) (ref short_name bytes) (ref start_url bytes) (ref theme_color bytes) (ref bg_color bytes) (ref icon_url bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let body (call pwa_manifest_json name short_name start_url theme_color bg_color icon_url))
+      (let env0 (call hs::response hs::STATUS_OK "application/manifest+json; charset=utf-8" body))
+      (ret (call hs::with_header env0 "Cache-Control" "public, max-age=3600"))))
+
+  (fn pwa_service_worker_js
+    (params (ref cache_name bytes) (ref precache_csv bytes))
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 768))
+      (do (call sb::str_buf_push_bytes out "const CACHE=\""))
+      (do (call push_json_escaped out cache_name))
+      (do (call sb::str_buf_push_bytes out "\";const PRE=["))
+      (let n (len precache_csv))
+      (let_mut pos 0)
+      (let_mut first true)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let cm (call cur::index_of_byte precache_csv pos n 44))
+        (let end (select (ge cm 0) cm n))
+        (if (gt end pos)
+          (then
+            (if (not first) (then (do (call sb::str_buf_push_u8 out 44))))
+            (set first false)
+            (do (call sb::str_buf_push_u8 out 34))
+            (do (call push_json_escaped out (subslice_bytes precache_csv pos (sub end pos))))
+            (do (call sb::str_buf_push_u8 out 34))))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
+      (do (call sb::str_buf_push_bytes out "];self.addEventListener('install',(e)=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRE)).catch(()=>{}));self.skipWaiting();});self.addEventListener('activate',(e)=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});self.addEventListener('fetch',(e)=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.origin!==self.location.origin||u.pathname.indexOf('/ws')===0)return;e.respondWith(fetch(e.request).then(r=>{if(r&&r.ok){const cl=r.clone();caches.open(CACHE).then(c=>c.put(e.request,cl)).catch(()=>{});}return r;}).catch(()=>caches.match(e.request)));});self.addEventListener('notificationclick',(e)=>{e.notification.close();e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if('focus'in c)return c.focus();}return self.clients.openWindow('/');}));});"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 64) (then (ret "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));")))
+      (ret res)))
+
+  (fn pwa_service_worker_response
+    (params (ref cache_name bytes) (ref precache_csv bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let js (call pwa_service_worker_js cache_name precache_csv))
+      (let env0 (call hs::response hs::STATUS_OK "application/javascript; charset=utf-8" js))
+      (let env1 (call hs::with_header env0 "Cache-Control" "no-cache"))
+      (ret (call hs::with_header env1 "Service-Worker-Allowed" "/"))))
+
+  (fn pwa_head_tags
+    (params (ref manifest_url bytes) (ref theme_color bytes) (ref icon_url bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes out "<link rel=\"manifest\" href=\""))
+      (do (call sb::str_buf_push_bytes out (call esc::html_escape manifest_url)))
+      (do (call sb::str_buf_push_bytes out "\"><meta name=\"theme-color\" content=\""))
+      (do (call sb::str_buf_push_bytes out (call esc::html_escape theme_color)))
+      (do (call sb::str_buf_push_bytes out "\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\"><link rel=\"icon\" type=\"image/svg+xml\" href=\""))
+      (do (call sb::str_buf_push_bytes out (call esc::html_escape icon_url)))
+      (do (call sb::str_buf_push_bytes out "\">"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 32) (then (ret "<link rel=\"manifest\" href=\"/manifest.webmanifest\">")))
+      (ret res)))
+
+  (fn device_bridge_js
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body (ret DEVICE_BRIDGE_JS)))
+
+  (fn device_bridge_script_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 80))
+    (ret bytes)
+    (body
+      (let src (call device_bridge_js))
+      (let out (call sb::str_buf_new (add (select (le (len src) 16384) (len src) 4096) 32)))
+      (do (call sb::str_buf_push_bytes out "<script>"))
+      (do (call sb::str_buf_push_bytes out src))
+      (do (call sb::str_buf_push_bytes out "</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 80) (then (ret "<script>window.TerraneDevice={createBridge:()=>({wsSend:()=>'0',rtcHangup:()=>'ok'})};</script>")))
+      (ret res)))
+)

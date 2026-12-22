@@ -1,8 +1,9 @@
-; Native unit tests for `ext/browser/bridge`.
+; Native unit tests for `ext/browser/bridge` and `ext/browser/pwa`.
 (module ext/browser/tests/browser_suite
   (use std/core/cursor as cur)
   (use std/http/server as hs)
   (use ext/browser/bridge as br)
+  (use ext/browser/pwa as pwa)
 
   (fn test_browser_bridge
     (params)
@@ -19,4 +20,31 @@
       (let tag (call br::bridge_script_tag))
       (if (lt (call cur::index_of_slice tag 0 "<script>window.TerraneWasm=") 0) (then (ret false)))
       (ret (ge (call cur::index_of_slice tag 0 "</script>") 0))))
+
+  (fn test_browser_pwa_and_device_bridge
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let man (call pwa::pwa_manifest_json "PeerCall" "PeerCall" "/" "#0f172a" "#020617" "/static/icon.svg"))
+      (if (lt (call cur::index_of_slice man 0 "\"display\":\"standalone\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice man 0 "\"short_name\":\"PeerCall\"") 0) (then (ret false)))
+      (let mresp (call pwa::pwa_manifest_response "PeerCall" "PeerCall" "/" "#0f172a" "#020617" "/static/icon.svg"))
+      (if (ne (call hs::response_status mresp) 200) (then (ret false)))
+      (let sw (call pwa::pwa_service_worker_js "peercall-v1" "/,/static/app.css,/static/icon.svg"))
+      (if (lt (call cur::index_of_slice sw 0 "self.addEventListener('fetch'") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice sw 0 "notificationclick") 0) (then (ret false)))
+      (let swresp (call pwa::pwa_service_worker_response "peercall-v1" "/,/static/app.css"))
+      (if (ne (call hs::response_status swresp) 200) (then (ret false)))
+      (let head (call pwa::pwa_head_tags "/manifest.webmanifest" "#0f172a" "/static/icon.svg"))
+      (if (lt (call cur::index_of_slice head 0 "rel=\"manifest\"") 0) (then (ret false)))
+      (let djs (call pwa::device_bridge_js))
+      (if (lt (call cur::index_of_slice djs 0 "window.TerraneDevice=") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice djs 0 "mediaStart") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice djs 0 "rtcCreateOffer") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice djs 0 "filePick") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice djs 0 "notifySend") 0) (then (ret false)))
+      (let dtag (call pwa::device_bridge_script_tag))
+      (if (lt (call cur::index_of_slice dtag 0 "<script>window.TerraneDevice=") 0) (then (ret false)))
+      (ret (ge (call cur::index_of_slice dtag 0 "</script>") 0))))
 )
