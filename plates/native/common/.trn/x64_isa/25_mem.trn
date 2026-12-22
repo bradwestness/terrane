@@ -2,7 +2,7 @@
 (module native/common/x64_isa
   (use native/common/state as cs)
 
-  ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed ptr (advances r14).
+  ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed ptr (advances r14; enforces xmm15 arena_end ceiling -> st[120]).
   ; Aligns (ptr + 16) to 4096 B whenever nbytes >= 4112 and (nbytes & 4095) == 16 so
   ; 4 KB-multiple `alloc_bytes` payloads are automatically O_DIRECT / DMA page-aligned.
   (fn x64_emit_rt_alloc_zero
@@ -10,10 +10,12 @@
     (eff)
     (ret unit)
     (body
-      (let st (get ctx st))
-      (store st 15 (load st 0))
-      (do (call cs::emit_raw_bytes ctx "\x48\x85\xc0\x79\x02\x31\xc0\x48\x83\xc0\x0f\x48\x83\xe0\xf0\x49\x89\xc3\x49\x81\xfb\x10\x10\x00\x00\x72\x22\x4d\x89\xda\x49\x81\xe2\xff\x0f\x00\x00\x49\x83\xfa\x10\x75\x12\x4d\x8d\xb6\x0f\x10\x00\x00\x49\x81\xe6\x00\xf0\xff\xff\x49\x83\xee\x10\x4c\x89\xf0"))
-      (do (call cs::emit_raw_bytes ctx "\x4d\x01\xde\x49\x89\xc2\x4d\x85\xdb\x74\x11\x49\xc7\x02\x00\x00\x00\x00\x49\x83\xc2\x08\x49\x83\xeb\x08\x75\xea\xc3"))))
+      (let base (load (get ctx st) 0))
+      (store (get ctx st) 15 base)
+      (do (call cs::emit_raw_bytes ctx "\x48\x85\xc0\x79\x02\x31\xc0\x48\x83\xc0\x0f\x48\x83\xe0\xf0\x49\x89\xc3\x49\x81\xfb\x10\x10\x00\x00\x72\x22\x4d\x89\xda\x49\x81\xe2\xff\x0f\x00\x00\x49\x83\xfa\x10\x75\x12\x4d\x8d\xb6\x0f\x10\x00\x00\x49\x81\xe6\x00\xf0\xff\xff\x49\x83\xee\x10\x66\x4d\x0f"))
+      (do (call cs::emit_raw_bytes ctx "\x7e\xfa\x4c\x89\xf0\x4d\x01\xde\x72\x1f\x4d\x39\xd6\x77\x1a\x49\x89\xc2\x4d\x85\xdb\x74\x11\x49\xc7\x02\x00\x00\x00\x00\x49\x83\xc2\x08\x49\x83\xeb\x08\x75\xea\xc3\x49\x89\xc6\xe9\x00\x00\x00\x00"))
+      (if (and (ge base 0) (le base cs::MAX_CODE))
+        (then (store (get ctx st) 123 (add base 109))))))
 
   ; Emit memmove-safe __rt_copy_bytes(rdi=dst, rsi=doff, rdx=src, rcx=soff, r8=cnt) -> rax=0.
   (fn x64_emit_rt_copy_bytes
@@ -82,8 +84,14 @@
       ; clamp rax >= 0: test rax,rax; jns +2; xor eax,eax
       (do (call x64_emit3 ctx 72 133 192))
       (do (call x64_emit4 ctx 121 2 49 192))
-      ; if is_buf: shl rax, 3 (48 c1 e0 03)
-      (if is_buf (then (do (call x64_emit4 ctx 72 193 224 3))))
+      ; Saturate huge counts so shl/add never wrap past arena bounds (always triggers OOM in __rt_alloc_zero)
+      (if is_buf
+        (then
+          ; mov r10d, 0x10000000; cmp rax, r10; cmovae rax, r10; shl rax, 3
+          (do (call cs::emit_raw_bytes ctx "\x41\xba\x00\x00\x00\x10\x4c\x39\xd0\x49\x0f\x43\xc2\x48\xc1\xe0\x03")))
+        (else
+          ; mov r10d, 0x80000000; cmp rax, r10; cmovae rax, r10
+          (do (call cs::emit_raw_bytes ctx "\x41\xba\x00\x00\x00\x80\x4c\x39\xd0\x49\x0f\x43\xc2"))))
       ; add rax, 16 (48 83 c0 10); call __rt_alloc_zero
       (do (call x64_emit4 ctx 72 131 192 16))
       (do (call x64_call_rt ctx 15))

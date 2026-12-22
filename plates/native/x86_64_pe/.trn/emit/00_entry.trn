@@ -51,8 +51,11 @@
       (let main_idx (load (get ctx st) 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       (do (call cs::analyze_reachability ctx source ast prune_fns))
-      ; _start: VirtualAlloc arena -> r15/r14; call rt_io_args -> rax; mov rdi, rax; call main; ExitProcess(eax)
+      ; _start: VirtualAlloc arena -> r15/r14/xmm15; call rt_crash_init; call rt_io_args -> rax; mov rdi, rax; call main; ExitProcess(eax)
       (do (call win_emit_init ctx))
+      (do (call cs::emit_u8 ctx 232))
+      (let crash_disp (load (get ctx st) 0))
+      (do (call cs::emit_u32_le ctx 0))
       (do (call cs::emit_u8 ctx 232))
       (let args_disp (load (get ctx st) 0))
       (do (call cs::emit_u32_le ctx 0))
@@ -63,6 +66,7 @@
       (do (call win_emit_exit ctx))
       ; Shared ISA core runtime + Win32 IAT stubs
       (do (call x64::x64_emit_rt_core ctx))
+      (do (call win_emit_rt_crash ctx))
       (do (call win_emit_rt_io_fs ctx))
       (do (call win_emit_rt_cli_net ctx))
       (do (call win_emit_rt_http_tls_fetch ctx))
@@ -73,6 +77,7 @@
       (do (call win_emit_rt_mux ctx))
       (do (call win_emit_rt_diag ctx))
       (do (call win_emit_rt_net_ipv6 ctx))
+      (do (call x64::x64_patch_rel32 ctx crash_disp (load (get ctx st) 121)))
       (do (call x64::x64_patch_rel32 ctx args_disp (load (get ctx st) 26)))
       ; Compile all module functions and patch call + RIP-relative rodata relocations
       (do (call x64::x64_compile_fns_and_patch ctx source ast))

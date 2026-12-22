@@ -25,8 +25,11 @@
       (do (call cs::analyze_reachability ctx source ast prune_fns))
       ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x400000] populated once at _start (disjoint from db arena).
       (store (get ctx st) 101 1)
-      ; _start: SYS_mmap arena -> x27; bl ro_init; bl rt_io_args -> x0; bl main; SYS_exit(x0)
+      ; _start: SYS_mmap arena -> x27/x28; bl rt_crash_init(x26+0x3F4000); bl ro_init; bl rt_io_args -> x0; bl main; SYS_exit(x0)
       (do (call a64_emit_mmap_init ctx))
+      (do (call a64::a64_insn ctx 0x914fd340))
+      (let crash_bl (load (get ctx st) 0))
+      (do (call a64::a64_insn ctx 2483027968))
       (let ro_init_bl (load (get ctx st) 0))
       (do (call a64::a64_insn ctx 2483027968))
       (let args_bl (load (get ctx st) 0))
@@ -37,6 +40,7 @@
       (do (call a64::a64_insn ctx 3556773889))
       ; Shared ISA core runtime + Darwin ARM64 OS syscall stubs
       (do (call a64::a64_emit_rt_core ctx))
+      (do (call a64_emit_rt_crash ctx))
       (do (call a64_emit_rt_io_write_bytes ctx))
       (do (call a64_emit_rt_write_i64 ctx))
       (do (call a64_emit_rt_fs ctx))
@@ -48,6 +52,7 @@
       (do (call a64_emit_rt_threads ctx))
       (do (call a64_emit_rt_proc ctx))
       (do (call a64_emit_rt_mux ctx))
+      (do (call a64::a64_patch_bl ctx crash_bl (load (get ctx st) 121)))
       (do (call a64::a64_patch_bl ctx args_bl (load (get ctx st) 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))

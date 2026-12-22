@@ -2,7 +2,7 @@
 (module native/common/a64_isa
   (use native/common/state as cs)
 
-  ; Emit __rt_alloc_zero(x0 = nbytes) -> x0 = zeroed ptr (advances x27).
+  ; Emit __rt_alloc_zero(x0 = nbytes) -> x0 = zeroed ptr (advances x27; enforces x28 arena_end ceiling -> st[120]).
   ; Aligns (ptr + 16) to 4096 B whenever nbytes >= 4112 and (nbytes & 4095) == 16 so
   ; 4 KB-multiple `alloc_bytes` payloads are automatically O_DIRECT / DMA page-aligned.
   (fn a64_emit_rt_alloc_zero
@@ -10,10 +10,12 @@
     (eff)
     (ret unit)
     (body
-      (let st (get ctx st))
-      (store st 15 (load st 0))
-      (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xe0\xb3\x80\x9a\x09\x3c\x00\x91\x29\xed\x7c\x92\x0b\x02\x82\xd2\x3f\x01\x0b\xeb\x03\x01\x00\x54\x2a\x2d\x40\x92\x5f\x41\x00\xf1\xa1\x00\x00\x54\x7b\x07\x40\x91\x7b\x3f\x00\x91\x7b\xcf\x74\x92\x7b\x43\x00\xd1\xe0\x03\x1b\xaa\x7b\x03\x09\x8b\xea\x03\x00\xaa"))
-      (do (call cs::emit_raw_bytes ctx "\x89\x00\x00\xb4\x5f\x85\x00\xf8\x29\x21\x00\xd1\xfd\xff\xff\x17\xc0\x03\x5f\xd6"))))
+      (let base (load (get ctx st) 0))
+      (store (get ctx st) 15 base)
+      (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xe0\xb3\x80\x9a\x09\x3c\x00\x91\x29\xed\x7c\x92\x0b\x02\x82\xd2\x3f\x01\x0b\xeb\x03\x01\x00\x54\x2a\x2d\x40\x92\x5f\x41\x00\xf1\xa1\x00\x00\x54\x7b\x07\x40\x91\x7b\x3f\x00\x91\x7b\xcf\x74\x92\x7b\x43\x00\xd1\xe0\x03\x1b\xaa\x7b\x03\x09\xab"))
+      (do (call cs::emit_raw_bytes ctx "\x22\x01\x00\x54\x7f\x03\x1c\xeb\xe8\x00\x00\x54\xea\x03\x00\xaa\x89\x00\x00\xb4\x5f\x85\x00\xf8\x29\x21\x00\xd1\xfd\xff\xff\x17\xc0\x03\x5f\xd6\xfb\x03\x00\xaa\x00\x00\x00\x14"))
+      (if (and (ge base 0) (le base cs::MAX_CODE))
+        (then (store (get ctx st) 123 (add base 104))))))
 
   ; Emit memmove-safe __rt_copy_bytes(x0=dst, x1=doff, x2=src, x3=soff, x4=cnt) -> x0=0.
   (fn a64_emit_rt_copy_bytes
@@ -78,8 +80,19 @@
       ; Clamp n >= 0: cmp x0,#0; csel x0,xzr,x0,lt
       (do (call a64_insn ctx 4043309087))
       (do (call a64_insn ctx 2592125920))
-      ; if is_buf: lsl x0, x0, #3 (ubfm x0, x0, #61, #60 = 0xd37df000)
-      (if is_buf (then (do (call a64_insn ctx 3548246016))))
+      ; Saturate huge counts so lsl/add never wrap past arena bounds (always triggers OOM in __rt_alloc_zero)
+      (if is_buf
+        (then
+          ; movz x9, #0x1000, lsl #16; cmp x0, x9; csel x0, x9, x0, hs; lsl x0, x0, #3
+          (do (call a64_insn ctx 0xd2a20009))
+          (do (call a64_insn ctx 0xeb09001f))
+          (do (call a64_insn ctx 0x9a802120))
+          (do (call a64_insn ctx 3548246016)))
+        (else
+          ; movz x9, #0x8000, lsl #16; cmp x0, x9; csel x0, x9, x0, hs
+          (do (call a64_insn ctx 0xd2b00009))
+          (do (call a64_insn ctx 0xeb09001f))
+          (do (call a64_insn ctx 0x9a802120))))
       ; add x0, x0, #16 (0x91004000); bl __rt_alloc_zero
       (do (call a64_insn ctx 2432712704))
       (do (call a64_call_rt ctx 15))

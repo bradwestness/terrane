@@ -691,12 +691,21 @@
         (if (and (ge fidx 0) (lt fidx cs::MAX_FNS))
           (then (do (call x64_patch_rel32 ctx doff (load (get ctx tables) (add cs::OFF_FN (add (mul fidx 7) 4)))))))
         (set ri (add ri 1)))
-      ; Append compact .rodata symbol table when `sys.panic` is used
-      (if (and (call cs::is_rt_used ctx 114) (gt (load (get ctx st) 116) 0))
+      ; Patch __rt_alloc_zero OOM branch -> __rt_oom_abort (st[120])
+      (let oom_p (load (get ctx st) 123))
+      (let oom_t (load (get ctx st) 120))
+      (if (and (gt oom_p 0) (gt oom_t 0))
+        (then (do (call x64_patch_rel32 ctx oom_p oom_t))))
+      ; Append compact .rodata symbol table when `sys.panic` or crash/OOM handler is present
+      (let use_116 (and (call cs::is_rt_used ctx 114) (gt (load (get ctx st) 116) 0)))
+      (let p122 (load (get ctx st) 122))
+      (if (or use_116 (gt p122 0))
         (then
           (let sym_ro (call cs::append_panic_symtab ctx src))
           (if (ge sym_ro 0)
-            (then (do (call cs::add_ro_reloc ctx (load (get ctx st) 116) sym_ro))))))
+            (then
+              (if use_116 (then (do (call cs::add_ro_reloc ctx (load (get ctx st) 116) sym_ro))))
+              (if (gt p122 0) (then (do (call cs::add_ro_reloc ctx p122 sym_ro))))))))
       ; Patch RIP-relative rodata relocations
       (let cpos (load (get ctx st) 0))
       (if (or (lt cpos 0) (gt cpos cs::MAX_CODE)) (then (do (call cs::fail_emit ctx 3)) (ret unit)))

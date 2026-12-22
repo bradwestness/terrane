@@ -3382,7 +3382,7 @@ class NativeCliSuite:
                 "linux-x86_64": 2048,
                 "linux-arm64": 6144,
                 "macos-arm64": 20480,
-                "windows-x86_64": 5120,
+                "windows-x86_64": 6144,
             }
             for tgt, name in [
                 ("linux-x86_64", "hs_lin64"),
@@ -13502,6 +13502,144 @@ class NativeCliSuite:
                     srv.kill()
                     srv.wait(timeout=5.0)
 
+    def test_phase3b_native_arena_oom_guard_and_crash_diagnostics(self) -> None:
+        """Suite #69: Phase 3.2 per-thread/main arena limit enforcement, guard pages, and function-name crash/stack-overflow diagnostics."""
+        with tempfile.TemporaryDirectory(prefix="terrane-phase3b-crash-") as td:
+            ws = Path(td)
+            is_win = sys.platform == "win32"
+
+            # 1. Worker thread allocating 264 MiB (audit §4.2 repro) -> clean fatal OOM with worker function name (no corruption / silent segfault!)
+            w_oom_src = ws / "worker_oom.trn"
+            w_oom_bin = ws / exe("worker_oom")
+            w_oom_src.write_text(
+                "(module p\n"
+                "  (fn worker_oom (params (val x i64)) (eff alloc) (ret i64) (body\n"
+                "    (let_mut i 0)\n"
+                "    (let_mut acc 0)\n"
+                "    (while (inv (and (ge i 0) (le i 270))) (decreases (sub 270 i)) (lt i 270)\n"
+                "      (let b (alloc_bytes 1048576))\n"
+                "      (store_u8 b 0 (band i 255))\n"
+                "      (set acc (add acc (load_u8 b 0)))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret acc)))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc async) (ret i64) (body\n"
+                "    (let th (host thread.spawn worker_oom 1))\n"
+                "    (ret (host thread.join th)))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(w_oom_src), "--native", "--no-cache", "--no-verify", "-o", str(w_oom_bin)], cwd=ws)
+            r1 = subprocess.run([str(w_oom_bin)], capture_output=True, text=True, timeout=15)
+            assert r1.returncode == 101, f"worker_oom: expected rc 101, got {r1.returncode}; stderr={r1.stderr!r}"
+            assert "arena out of memory" in r1.stderr and "worker_oom" in r1.stderr and "stack backtrace:" in r1.stderr, r1.stderr
+
+            # 2. Huge (alloc n) count wraparound protection (n = 2^61 would wrap n*8 to 0 without clamp!)
+            huge_src = ws / "huge_alloc.trn"
+            huge_bin = ws / exe("huge_alloc")
+            huge_src.write_text(
+                "(module p\n"
+                "  (fn alloc_huge (params (val n i64)) (eff alloc) (ret i64) (body\n"
+                "    (let_mut s 0)\n"
+                "    (let_mut k 0)\n"
+                "    (while (inv (and (ge k 0) (le k 1))) (decreases (sub 1 k)) (lt k 1)\n"
+                "      (let b (alloc n))\n"
+                "      (set s (len b))\n"
+                "      (set k (add k 1)))\n"
+                "    (ret s)))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc) (ret i64) (body\n"
+                "    (ret (call alloc_huge 2305843009213693952)))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(huge_src), "--native", "--no-cache", "--no-verify", "-o", str(huge_bin)], cwd=ws)
+            r2 = subprocess.run([str(huge_bin)], capture_output=True, text=True, timeout=15)
+            assert r2.returncode == 101, f"huge_alloc: expected rc 101, got {r2.returncode}; stderr={r2.stderr!r}"
+            assert "arena out of memory" in r2.stderr and "alloc_huge" in r2.stderr and "main" in r2.stderr, r2.stderr
+
+            # 3. Verified deep recursion stack overflow on MAIN thread (audit §4.2 repro: 100% Z3-verified!)
+            so_dir = ws / "stack_ovf"
+            (so_dir / ".trn").mkdir(parents=True)
+            (so_dir / "_plate.trn.v.md").write_text(
+                "# stack_ovf\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (so_dir / "main.trn.v.md").write_text(
+                "# stack_ovf/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `deep_rec(n: int) -> int`\n- Given `0 <= n <= 10000000`\n- Returns `0 <= result <= n`\n\n"
+                "### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (so_dir / ".trn" / "main.trn").write_text(
+                "(module stack_ovf/main\n"
+                "  (fn deep_rec (params (val n i64)) (eff) (req (and (ge n 0) (le n 10000000))) (ens (and (ge result 0) (le result n))) (decreases n) (ret i64) (body\n"
+                "    (if (le n 0) (then (ret 0)))\n"
+                "    (ret (add 1 (call deep_rec (sub n 1))))))\n"
+                "  (fn main (params (ref args bytes)) (eff) (ret i64) (body\n"
+                "    (ret (call deep_rec 5000000)))))\n",
+                encoding="utf-8",
+            )
+            so_bin = ws / exe("stack_ovf_bin")
+            # Build WITH default Z3 verification enabled (proves 100% obligations pass, then catches stack overflow cleanly!)
+            run_cmd([self.terrane, "build", "stack_ovf", "--native", "--no-cache", "-o", str(so_bin)], cwd=ws)
+            r3 = subprocess.run([str(so_bin)], capture_output=True, text=True, timeout=15)
+            assert r3.returncode == 139, f"main stack overflow: expected rc 139, got {r3.returncode}; stderr={r3.stderr!r}"
+            expect_so_kind = "STACK_OVERFLOW" if is_win else "SIGSEGV"
+            assert expect_so_kind in r3.stderr and "deep_rec" in r3.stderr and "stack backtrace:" in r3.stderr, r3.stderr
+
+            # 4. Deep recursion stack overflow on a WORKER thread (tests per-thread stack guard + sigaltstack / SetThreadStackGuarantee!)
+            wso_src = ws / "worker_so.trn"
+            wso_bin = ws / exe("worker_so")
+            wso_src.write_text(
+                "(module p\n"
+                "  (fn worker_rec (params (val n i64)) (eff) (req (ge n 0)) (decreases n) (ret i64) (body\n"
+                "    (if (le n 0) (then (ret 0)))\n"
+                "    (ret (add 1 (call worker_rec (sub n 1))))))\n"
+                "  (fn main (params (ref args bytes)) (eff async) (ret i64) (body\n"
+                "    (let th (host thread.spawn worker_rec 200000))\n"
+                "    (ret (host thread.join th)))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(wso_src), "--native", "--no-cache", "--no-verify", "-o", str(wso_bin)], cwd=ws)
+            r4 = subprocess.run([str(wso_bin)], capture_output=True, text=True, timeout=15)
+            assert r4.returncode == 139, f"worker stack overflow: expected rc 139, got {r4.returncode}; stderr={r4.stderr!r}"
+            assert expect_so_kind in r4.stderr and "worker_rec" in r4.stderr and "stack backtrace:" in r4.stderr, r4.stderr
+
+            # 5. Hardware SIGFPE / integer divide-by-zero (x86-64 only — ARM64 sdiv returns 0 without trapping)
+            import platform
+            if platform.machine().lower() in ("x86_64", "amd64"):
+                fpe_src = ws / "div_zero.trn"
+                fpe_bin = ws / exe("div_zero")
+                fpe_src.write_text(
+                    "(module p\n"
+                    "  (fn div_boom (params (val a i64) (val b i64)) (eff) (ret i64) (body\n"
+                    "    (let_mut s 0)\n"
+                    "    (let_mut i 0)\n"
+                    "    (while (inv (and (ge i 0) (le i 1))) (decreases (sub 1 i)) (lt i 1)\n"
+                    "      (set s (div a b))\n"
+                    "      (set i (add i 1)))\n"
+                    "    (ret s)))\n"
+                    "  (fn main (params (ref args bytes)) (eff) (ret i64) (body\n"
+                    "    (ret (call div_boom 42 (len args))))))\n",
+                    encoding="utf-8",
+                )
+                run_cmd([self.terrane, "emit", str(fpe_src), "--native", "--no-cache", "--no-verify", "-o", str(fpe_bin)], cwd=ws)
+                r5 = subprocess.run([str(fpe_bin)], capture_output=True, text=True, timeout=15)
+                exp_fpe_rc = 139 if is_win else 136
+                exp_fpe_kind = "ARITHMETIC_FAULT" if is_win else "SIGFPE"
+                assert r5.returncode == exp_fpe_rc, f"div_zero: expected rc {exp_fpe_rc}, got {r5.returncode}; stderr={r5.stderr!r}"
+                assert exp_fpe_kind in r5.stderr and "div_boom" in r5.stderr and "stack backtrace:" in r5.stderr, r5.stderr
+
+            # 6. Cross-compilation check across all 4 native targets (all embed TRNSYMT1 symbol table!)
+            for tgt, hdr in [
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ]:
+                out_p = ws / f"x_{tgt}"
+                run_cmd([self.terrane, "emit", str(w_oom_src), "--target", tgt, "--no-cache", "--no-verify", "-o", str(out_p)], cwd=ws)
+                xb = out_p.read_bytes()
+                assert xb.startswith(hdr), f"{tgt}: bad binary header {xb[:8]!r}"
+                assert b"1TMYSNRT" in xb and b"worker_oom" in xb, f"{tgt}: missing TRNSYMT1 symbol table"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -13572,6 +13710,7 @@ class NativeCliSuite:
             self.test_phase2d_conformance_and_verify_by_default,
             self.test_phase2d_wasm_vs_native_differential,
             self.test_phase3a_http_smuggling_chunked_pipeline_and_date,
+            self.test_phase3b_native_arena_oom_guard_and_crash_diagnostics,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
