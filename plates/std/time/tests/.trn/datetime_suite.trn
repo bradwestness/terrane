@@ -1,0 +1,46 @@
+; Native unit tests for `std/time/datetime`.
+(module std/time/tests/datetime_suite
+  (use std/core/cursor as cur)
+  (use std/time/datetime as dt)
+
+  (fn test_rfc3339_calendar_and_iana
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. RFC 3339 parse + format round-trip with offset & fractional nanos
+      (let a (call dt::parse_rfc3339 "2024-02-29T23:59:59.25Z"))
+      (if (or (not (get a ok)) (ne (get a year) 2024) (ne (get a month) 2) (ne (get a day) 29) (ne (get a nanos) 250000000)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 a) "2024-02-29T23:59:59.25Z")) (then (ret false)))
+
+      ; 2. Add 1 second crosses leap day -> 2024-03-01T00:00:00.25Z
+      (let b (call dt::add_seconds a 1))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 b) "2024-03-01T00:00:00.25Z")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dt::format_date b) "2024-03-01")) (then (ret false)))
+
+      ; 3. Non-leap Feb 29 rejected
+      (let bad (call dt::parse_rfc3339 "2025-02-29T12:00:00Z"))
+      (if (get bad ok) (then (ret false)))
+
+      ; 4. Fixed offset parsing -> exact UTC conversion
+      (let c (call dt::parse_rfc3339 "2025-07-04T10:30:00-05:00"))
+      (if (or (not (get c ok)) (ne (get c offset_secs) -18000)) (then (ret false)))
+      (let c_utc (call dt::with_offset c 0))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 c_utc) "2025-07-04T15:30:00Z")) (then (ret false)))
+
+      ; 5. IANA timezone DST transitions: America/Chicago winter (-06:00) vs summer (-05:00)
+      (let win_utc (call dt::parse_rfc3339 "2025-01-15T18:00:00Z"))
+      (let win_chi (call dt::in_timezone win_utc "America/Chicago"))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 win_chi) "2025-01-15T12:00:00-06:00")) (then (ret false)))
+      (let sum_utc (call dt::parse_rfc3339 "2025-07-15T18:00:00Z"))
+      (let sum_chi (call dt::in_timezone sum_utc "America/Chicago"))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 sum_chi) "2025-07-15T13:00:00-05:00")) (then (ret false)))
+
+      ; 6. Europe/London (BST +01:00 in summer) & Asia/Kolkata (+05:30)
+      (let sum_lon (call dt::in_timezone sum_utc "Europe/London"))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 sum_lon) "2025-07-15T19:00:00+01:00")) (then (ret false)))
+      (let kol (call dt::in_timezone sum_utc "Asia/Kolkata"))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 kol) "2025-07-15T23:30:00+05:30")) (then (ret false)))
+      (let unk (call dt::in_timezone sum_utc "Mars/Olympus"))
+      (ret (not (get unk ok)))))
+)

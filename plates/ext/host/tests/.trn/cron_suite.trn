@@ -1,0 +1,40 @@
+; Native unit tests for `ext/host/cron`.
+(module ext/host/tests/cron_suite
+  (use std/core/cursor as cur)
+  (use std/time/datetime as dt)
+  (use ext/host/cron as cron)
+
+  (fn test_cron_parse_and_next
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Every 15 minutes during business hours Mon-Fri
+      (let c1 (call cron::cron_parse "*/15 9-17 * * 1-5"))
+      (if (not (call cron::cron_is_valid c1)) (then (ret false)))
+      ; 2025-07-14 is Monday; 09:30:00Z matches, 09:35:00Z does not
+      (let t_mon (call dt::parse_rfc3339 "2025-07-14T09:30:00Z"))
+      (if (not (call cron::cron_matches c1 (get t_mon unix_secs))) (then (ret false)))
+      (let t_nxt (call cron::cron_next_after c1 (get t_mon unix_secs)))
+      (let d_nxt (call dt::from_unix_secs t_nxt 0))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 d_nxt) "2025-07-14T09:45:00Z")) (then (ret false)))
+
+      ; 2. Preset @daily crosses leap day 2024-02-28 -> 2024-02-29T00:00:00Z
+      (let cd (call cron::cron_parse "@daily"))
+      (let t_feb (call dt::parse_rfc3339 "2024-02-28T23:59:30Z"))
+      (let t_leap (call cron::cron_next_after cd (get t_feb unix_secs)))
+      (let d_leap (call dt::from_unix_secs t_leap 0))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 d_leap) "2024-02-29T00:00:00Z")) (then (ret false)))
+
+      ; 3. Preset @yearly crosses 2025 -> 2026-01-01T00:00:00Z
+      (let cy (call cron::cron_parse "@yearly"))
+      (let t_y (call cron::cron_next_after cy (get t_mon unix_secs)))
+      (let d_y (call dt::from_unix_secs t_y 0))
+      (if (not (call cur::bytes_eq (call dt::format_rfc3339 d_y) "2026-01-01T00:00:00Z")) (then (ret false)))
+
+      ; 4. Invalid expressions rejected
+      (if (call cron::cron_is_valid (call cron::cron_parse "60 * * * *")) (then (ret false)))
+      (if (call cron::cron_is_valid (call cron::cron_parse "* * * *")) (then (ret false)))
+      (if (call cron::cron_is_valid (call cron::cron_parse "*/0 * * * *")) (then (ret false)))
+      (ret true)))
+)

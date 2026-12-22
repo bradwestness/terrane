@@ -1,0 +1,265 @@
+; Supervised background workers, cancel tokens, bounded concurrency & graceful SIGTERM drain (`ext/host/worker`).
+(module ext/host/worker
+  (use std/async/atomic as atom)
+  (use std/time/clock as clk)
+  (use std/http/serve as srv)
+  (use ext/host/cron as cron)
+
+  (struct CancelToken
+    (field flag atom::AtomicI64))
+
+  (struct ConcurrencyLimit
+    (field in_flight atom::AtomicI64)
+    (field max_concurrent i64))
+
+  (struct Supervisor
+    (field cancel CancelToken)
+    (field active_workers atom::AtomicI64)
+    (field restarts_total atom::AtomicI64)
+    (field runs_total atom::AtomicI64)
+    (field sig_fd i64)
+    (field drain_timeout_ms i64)
+    (field max_restarts i64)
+    (field backoff_ms i64))
+
+  (fn_type WorkerFn (params CancelToken) (eff alloc async clock fs http io net rng) (ret i64))
+  (fn_type JobTickFn (params CancelToken i64) (eff alloc async clock fs http io net rng) (ret i64))
+
+  (fn cancel_token_new
+    (params)
+    (eff alloc async)
+    (ret CancelToken)
+    (body (ret (new CancelToken (call atom::atomic_new 0)))))
+
+  (fn cancel_trigger
+    (params (ref tok CancelToken))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call atom::atomic_store (get tok flag) 1))
+      (ret unit)))
+
+  (fn cancel_is_requested
+    (params (ref tok CancelToken))
+    (eff async)
+    (ret bool)
+    (body (ret (ne (call atom::atomic_load (get tok flag)) 0))))
+
+  (fn concurrency_limit_new
+    (params (val max_concurrent i64))
+    (eff alloc async)
+    (ret ConcurrencyLimit)
+    (body
+      (let cap (select (lt max_concurrent 1) 1 (select (gt max_concurrent 10000) 10000 max_concurrent)))
+      (ret (new ConcurrencyLimit (call atom::atomic_new 0) cap))))
+
+  (fn concurrency_try_acquire
+    (params (ref lim ConcurrencyLimit))
+    (eff async)
+    (ret bool)
+    (body
+      (let cap (get lim max_concurrent))
+      (let_mut tries 0)
+      (while (inv (and (ge tries 0) (le tries 1024))) (decreases (sub 1024 tries)) (lt tries 1024)
+        (let cur (call atom::atomic_load (get lim in_flight)))
+        (if (or (lt cur 0) (ge cur cap)) (then (ret false)))
+        (if (call atom::atomic_cas (get lim in_flight) cur (add cur 1)) (then (ret true)))
+        (set tries (add tries 1)))
+      (ret false)))
+
+  (fn concurrency_release
+    (params (ref lim ConcurrencyLimit))
+    (eff async)
+    (ret unit)
+    (body
+      (let_mut tries 0)
+      (while (inv (and (ge tries 0) (le tries 1024))) (decreases (sub 1024 tries)) (lt tries 1024)
+        (let cur (call atom::atomic_load (get lim in_flight)))
+        (if (le cur 0) (then (ret unit)))
+        (if (call atom::atomic_cas (get lim in_flight) cur (sub cur 1)) (then (ret unit)))
+        (set tries (add tries 1)))
+      (ret unit)))
+
+  (fn concurrency_in_flight
+    (params (ref lim ConcurrencyLimit))
+    (eff async)
+    (ret i64)
+    (body (ret (call atom::atomic_load (get lim in_flight)))))
+
+  (fn with_concurrency_limit
+    (params (ref lim ConcurrencyLimit) (val tok CancelToken) (val body WorkerFn))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (if (call cancel_is_requested tok) (then (ret -3)))
+      (if (not (call concurrency_try_acquire lim)) (then (ret -2)))
+      (let rc (call_fn body tok))
+      (do (call concurrency_release lim))
+      (ret rc)))
+
+  (fn supervisor_new
+    (params (val drain_timeout_ms i64) (val max_restarts i64) (val backoff_ms i64))
+    (eff alloc async net)
+    (ret Supervisor)
+    (body
+      (let dt (select (lt drain_timeout_ms 0) 0 (select (gt drain_timeout_ms 600000) 600000 drain_timeout_ms)))
+      (let mr (select (lt max_restarts 0) 0 (select (gt max_restarts 1000) 1000 max_restarts)))
+      (let bm (select (lt backoff_ms 1) 1 (select (gt backoff_ms 60000) 60000 backoff_ms)))
+      (let sfd (call srv::signal_fd))
+      (ret (new Supervisor (call cancel_token_new) (call atom::atomic_new 0)
+             (call atom::atomic_new 0) (call atom::atomic_new 0) sfd dt mr bm))))
+
+  (fn supervisor_token
+    (params (ref sup Supervisor))
+    (eff)
+    (ret CancelToken)
+    (body (ret (get sup cancel))))
+
+  (fn supervisor_poll_signal
+    (params (ref sup Supervisor))
+    (eff alloc async net)
+    (ret bool)
+    (body
+      (if (call cancel_is_requested (get sup cancel)) (then (ret true)))
+      (let sfd (get sup sig_fd))
+      (if (lt sfd 0) (then (ret false)))
+      (let fds (alloc 1))
+      (store fds 0 (call srv::pack_poll_fd sfd 1))
+      (let ready (call srv::poll_fds fds 1 0))
+      (if (gt ready 0)
+        (then
+          (do (call cancel_trigger (get sup cancel)))
+          (ret true)))
+      (ret false)))
+
+  (fn supervisor_sleep_cancelable
+    (params (ref sup Supervisor) (val duration_ms i64))
+    (eff alloc async clock net)
+    (ret bool)
+    (body
+      (if (le duration_ms 0) (then (ret (not (call supervisor_poll_signal sup)))))
+      (let dur (select (gt duration_ms 3600000) 3600000 duration_ms))
+      (let_mut rem_ms dur)
+      (let_mut slices 0)
+      (while (inv (and (ge rem_ms 0) (le rem_ms dur) (ge slices 0) (le slices 360000)))
+        (decreases rem_ms)
+        (and (gt rem_ms 0) (lt slices 360000))
+        (if (call supervisor_poll_signal sup) (then (ret false)))
+        (let step (select (lt rem_ms 10) rem_ms 10))
+        (do (call clk::sleep_ms step))
+        (set rem_ms (sub rem_ms step))
+        (set slices (add slices 1)))
+      (ret (not (call supervisor_poll_signal sup)))))
+
+  (fn supervisor_run_supervised
+    (params (ref sup Supervisor) (val body WorkerFn))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let _a (call atom::atomic_fetch_add (get sup active_workers) 1))
+      (let max_r0 (get sup max_restarts))
+      (let max_r (select (and (ge max_r0 0) (le max_r0 1000)) max_r0 0))
+      (let base_b0 (get sup backoff_ms))
+      (let base_b (select (and (ge base_b0 1) (le base_b0 60000)) base_b0 10))
+      (let_mut delay_ms base_b)
+      (let_mut last_rc 0)
+      (let_mut attempt 0)
+      (while (inv (and (ge attempt 0) (le attempt (add max_r 1)) (ge delay_ms 1) (le delay_ms 60000)))
+        (decreases (sub (add max_r 1) attempt))
+        (le attempt max_r)
+        (if (call supervisor_poll_signal sup) (then (set last_rc 0) (break)))
+        (set last_rc (call_fn body (get sup cancel)))
+        (if (or (ge last_rc 0) (call supervisor_poll_signal sup)) (then (break)))
+        (if (lt attempt max_r)
+          (then
+            (let _r (call atom::atomic_fetch_add (get sup restarts_total) 1))
+            (if (not (call supervisor_sleep_cancelable sup delay_ms)) (then (set last_rc 0) (break)))
+            (let doubled (mul delay_ms 2))
+            (set delay_ms (select (gt doubled 60000) 60000 doubled))))
+        (set attempt (add attempt 1)))
+      (let _d (call atom::atomic_fetch_add (get sup active_workers) -1))
+      (ret last_rc)))
+
+  (fn supervisor_run_interval
+    (params (ref sup Supervisor) (val interval_ms i64) (val max_ticks i64) (val body JobTickFn))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let _a (call atom::atomic_fetch_add (get sup active_workers) 1))
+      (let iv (select (lt interval_ms 1) 1 (select (gt interval_ms 3600000) 3600000 interval_ms)))
+      (let lim (select (le max_ticks 0) 1000000 (select (gt max_ticks 1000000) 1000000 max_ticks)))
+      (let_mut ticks 0)
+      (while (inv (and (ge ticks 0) (le ticks lim))) (decreases (sub lim ticks)) (lt ticks lim)
+        (if (call supervisor_poll_signal sup) (then (break)))
+        (let rc (call_fn body (get sup cancel) ticks))
+        (let _rt (call atom::atomic_fetch_add (get sup runs_total) 1))
+        (set ticks (add ticks 1))
+        (if (or (lt rc 0) (ge ticks lim)) (then (break)))
+        (if (not (call supervisor_sleep_cancelable sup iv)) (then (break))))
+      (let _d (call atom::atomic_fetch_add (get sup active_workers) -1))
+      (ret ticks)))
+
+  (fn supervisor_run_cron
+    (params (ref sup Supervisor) (ref expr cron::CronExpr) (val max_runs i64) (val body JobTickFn))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (if (not (call cron::cron_is_valid expr)) (then (ret -1)))
+      (let _a (call atom::atomic_fetch_add (get sup active_workers) 1))
+      (let lim (select (le max_runs 0) 1000000 (select (gt max_runs 1000000) 1000000 max_runs)))
+      (let_mut runs 0)
+      (while (inv (and (ge runs 0) (le runs lim))) (decreases (sub lim runs)) (lt runs lim)
+        (if (call supervisor_poll_signal sup) (then (break)))
+        (let now_s0 (div (call clk::now_ms) 1000))
+        (let now_s (select (lt now_s0 0) 0 (select (gt now_s0 4000000000) 4000000000 now_s0)))
+        (let nxt_s0 (call cron::cron_next_after expr now_s))
+        (if (lt nxt_s0 0) (then (break)))
+        (let nxt_s (select (gt nxt_s0 4200000000) 4200000000 nxt_s0))
+        (let wait_s (select (gt nxt_s now_s) (sub nxt_s now_s) 0))
+        (let wait_ms (select (le wait_s 3600) (mul wait_s 1000) 3600000))
+        (if (gt wait_ms 0)
+          (then
+            (if (not (call supervisor_sleep_cancelable sup wait_ms)) (then (break)))))
+        (let rc (call_fn body (get sup cancel) runs))
+        (let _rt (call atom::atomic_fetch_add (get sup runs_total) 1))
+        (set runs (add runs 1))
+        (if (lt rc 0) (then (break))))
+      (let _d (call atom::atomic_fetch_add (get sup active_workers) -1))
+      (ret runs)))
+
+  (fn supervisor_restarts
+    (params (ref sup Supervisor))
+    (eff async)
+    (ret i64)
+    (body (ret (call atom::atomic_load (get sup restarts_total)))))
+
+  (fn supervisor_runs
+    (params (ref sup Supervisor))
+    (eff async)
+    (ret i64)
+    (body (ret (call atom::atomic_load (get sup runs_total)))))
+
+  (fn supervisor_drain
+    (params (mut sup Supervisor))
+    (eff alloc async clock net)
+    (ret bool)
+    (body
+      (do (call cancel_trigger (get sup cancel)))
+      (let dt0 (get sup drain_timeout_ms))
+      (let dt (select (and (ge dt0 0) (le dt0 600000)) dt0 5000))
+      (let start_ms (call clk::mono_ms))
+      (let_mut drained false)
+      (let_mut tries 0)
+      (while (inv (and (ge tries 0) (le tries 60000))) (decreases (sub 60000 tries)) (lt tries 60000)
+        (if (le (call atom::atomic_load (get sup active_workers)) 0)
+          (then (set drained true) (break)))
+        (let elapsed (call clk::mono_elapsed_ms start_ms))
+        (if (ge elapsed dt) (then (break)))
+        (do (call clk::sleep_ms 10))
+        (set tries (add tries 1)))
+      (if (ge (get sup sig_fd) 0)
+        (then
+          (do (call srv::close (get sup sig_fd)))
+          (set_field sup sig_fd -1)))
+      (ret drained)))
+)

@@ -1,0 +1,53 @@
+; Native unit tests for `std/text/regex` and `std/text/url`.
+(module std/text/tests/regex_url_suite
+  (use std/core/cursor as cur)
+  (use std/text/regex as re)
+  (use std/text/url as url)
+
+  (fn test_linear_regex_and_url
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Anchored classes, escapes, alternation, bounded quantifiers
+      (let r_id (call re::regex_compile "^[a-z_][a-z0-9_]{2,8}$"))
+      (if (or (not (call re::regex_is_valid r_id)) (not (call re::regex_is_match r_id "user_42"))) (then (ret false)))
+      (if (call re::regex_is_match r_id "9bad") (then (ret false)))
+      (if (call re::regex_is_match r_id "ab") (then (ret false)))
+
+      ; 2. Negated class + find + replace_all
+      (let r_num (call re::regex_compile "\\d+"))
+      (let m1 (call re::regex_find r_num "id=1042, next=99" 0))
+      (if (or (not (get m1 matched)) (ne (get m1 start) 3) (ne (get m1 end) 7)) (then (ret false)))
+      (let rep (call re::regex_replace_all r_num "a=12,b=345" "X"))
+      (if (not (call cur::bytes_eq rep "a=X,b=X")) (then (ret false)))
+
+      ; 3. Adversarial ReDoS pattern `(a+)+b` executes in strictly linear O(N) time!
+      (let r_evil (call re::regex_compile "(a+)+b"))
+      (if (call re::regex_is_match r_evil "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac") (then (ret false)))
+      (if (not (call re::regex_is_match r_evil "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab")) (then (ret false)))
+
+      ; 4. Invalid syntax rejected cleanly
+      (if (call re::regex_is_valid (call re::regex_compile "[unclosed")) (then (ret false)))
+      (if (call re::regex_is_valid (call re::regex_compile "(abc")) (then (ret false)))
+
+      ; 5. RFC 3986 URL parse + format (IPv6 + userinfo + port + query + fragment)
+      (let u (call url::url_parse "https://user:pw@[::1]:8443/v1/items?q=hello+world&tag=a%26b#top"))
+      (if (or (not (get u ok)) (not (call cur::bytes_eq (get u scheme) "https"))
+              (not (call cur::bytes_eq (get u userinfo) "user:pw"))
+              (not (call cur::bytes_eq (get u host) "[::1]"))
+              (ne (get u port) 8443)
+              (not (call cur::bytes_eq (get u path) "/v1/items"))
+              (not (call cur::bytes_eq (get u fragment) "top")))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (call url::query_get (get u query) "q") "hello world")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call url::query_get (get u query) "tag") "a&b")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call url::url_format u) "https://user:pw@[::1]:8443/v1/items?q=hello+world&tag=a%26b#top")) (then (ret false)))
+
+      ; 6. QueryBuilder round-trip
+      (let qb (call url::query_builder_new))
+      (do (call url::query_builder_add qb "search" "rust & wasm"))
+      (do (call url::query_builder_add qb "page" "3"))
+      (let qs (call url::query_builder_finish qb))
+      (ret (and (call url::query_has qs "search") (call cur::bytes_eq (call url::query_get qs "search") "rust & wasm")))))
+)

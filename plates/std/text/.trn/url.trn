@@ -1,0 +1,213 @@
+; Pure Z3-verified RFC 3986 URL parser/formatter and query/form codecs (`std/text/url`).
+(module std/text/url
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as str)
+
+  (struct ParsedUrl
+    (field ok bool)
+    (field scheme bytes)
+    (field userinfo bytes)
+    (field host bytes)
+    (field port i64)
+    (field path bytes)
+    (field query bytes)
+    (field fragment bytes))
+
+  (struct QueryBuilder
+    (field buf sb::StrBuf)
+    (field count i64))
+
+  (fn parse_port
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ens (and (ge result -1) (le result 65535)))
+    (ret i64)
+    (body
+      (if (or (eq a b) (gt (sub b a) 5)) (then (ret -1)))
+      (let_mut v 0)
+      (let_mut i a)
+      (while (inv (and (ge i a) (le i b) (ge v 0) (le v 65535))) (decreases (sub b i)) (lt i b)
+        (let ch (load_u8 s i))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret -1)))
+        (if (gt v 6553) (then (ret -1)))
+        (let nv (add (mul v 10) (sub ch 48)))
+        (if (gt nv 65535) (then (ret -1)))
+        (set v nv)
+        (set i (add i 1)))
+      (if (eq v 0) (then (ret -1)))
+      (ret v)))
+
+  (fn url_parse
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret ParsedUrl)
+    (body
+      (let n (len raw))
+      (let sep (call cur::index_of_slice raw 0 "://"))
+      (if (le sep 0) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+      (let scheme (subslice_bytes raw 0 sep))
+      (let auth_s (add sep 3))
+      (if (ge auth_s n) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+      ; Split off #fragment first
+      (let hash_p (call cur::index_of_byte raw auth_s n 35))
+      (let no_frag_e (select (ge hash_p 0) hash_p n))
+      (let_mut frag "")
+      (if (and (ge hash_p 0) (lt hash_p n))
+        (then (set frag (subslice_bytes raw (add hash_p 1) (sub n (add hash_p 1))))))
+      ; Split off ?query
+      (let q_p (call cur::index_of_byte raw auth_s no_frag_e 63))
+      (let no_q_e (select (ge q_p 0) q_p no_frag_e))
+      (let_mut query "")
+      (if (and (ge q_p 0) (lt q_p no_frag_e))
+        (then (set query (subslice_bytes raw (add q_p 1) (sub no_frag_e (add q_p 1))))))
+      ; Split authority vs /path
+      (let sl_p (call cur::index_of_byte raw auth_s no_q_e 47))
+      (let auth_e (select (ge sl_p 0) sl_p no_q_e))
+      (let_mut path "/")
+      (if (and (ge sl_p 0) (le sl_p no_q_e))
+        (then (set path (subslice_bytes raw sl_p (sub no_q_e sl_p)))))
+      (if (le auth_e auth_s) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+      ; Split optional userinfo@
+      (let at_p (call cur::index_of_byte raw auth_s auth_e 64))
+      (let_mut userinfo "")
+      (let_mut host_s auth_s)
+      (if (and (ge at_p auth_s) (lt at_p auth_e))
+        (then
+          (set userinfo (subslice_bytes raw auth_s (sub at_p auth_s)))
+          (set host_s (add at_p 1))))
+      (if (ge host_s auth_e) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+      ; Handle IPv6 [host]:port or host:port
+      (let_mut host "")
+      (let_mut port -1)
+      (if (eq (load_u8 raw host_s) 91)
+        (then
+          (let rb (call cur::index_of_byte raw (add host_s 1) auth_e 93))
+          (if (lt rb 0) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+          (set host (subslice_bytes raw host_s (sub (add rb 1) host_s)))
+          (let after_rb (add rb 1))
+          (if (lt after_rb auth_e)
+            (then
+              (if (ne (load_u8 raw after_rb) 58) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+              (set port (call parse_port raw (add after_rb 1) auth_e))
+              (if (lt port 0) (then (ret (new ParsedUrl false "" "" "" -1 "" "" "")))))))
+        (else
+          (let col (call cur::index_of_byte raw host_s auth_e 58))
+          (if (ge col 0)
+            (then
+              (set host (subslice_bytes raw host_s (sub col host_s)))
+              (set port (call parse_port raw (add col 1) auth_e))
+              (if (lt port 0) (then (ret (new ParsedUrl false "" "" "" -1 "" "" "")))))
+            (else (set host (subslice_bytes raw host_s (sub auth_e host_s)))))))
+      (if (eq (len host) 0) (then (ret (new ParsedUrl false "" "" "" -1 "" "" ""))))
+      (ret (new ParsedUrl true scheme userinfo host port path query frag))))
+
+  (fn url_format
+    (params (ref u ParsedUrl))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (get u ok)) (then (ret "")))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out (get u scheme)))
+      (do (call sb::str_buf_push_bytes out "://"))
+      (if (gt (len (get u userinfo)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out (get u userinfo)))
+          (do (call sb::str_buf_push_u8 out 64))))
+      (do (call sb::str_buf_push_bytes out (get u host)))
+      (if (and (gt (get u port) 0) (le (get u port) 65535))
+        (then
+          (do (call sb::str_buf_push_u8 out 58))
+          (let _p (call sb::str_buf_push_u64 out (get u port)))))
+      (if (gt (len (get u path)) 0) (then (do (call sb::str_buf_push_bytes out (get u path)))))
+      (if (gt (len (get u query)) 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 63))
+          (do (call sb::str_buf_push_bytes out (get u query)))))
+      (if (gt (len (get u fragment)) 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 35))
+          (do (call sb::str_buf_push_bytes out (get u fragment)))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn form_encode_component
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let enc (call str::url_encode s))
+      (ret (call str::replace enc "%20" "+"))))
+
+  (fn form_decode_component
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sp (call str::replace s "+" " "))
+      (ret (call str::url_decode sp))))
+
+  (fn query_has
+    (params (ref query bytes) (ref key bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len query))
+      (let_mut pos (select (and (gt n 0) (eq (load_u8 query 0) 63)) 1 0))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let amp (call cur::index_of_byte query pos n 38))
+        (let e (select (ge amp 0) amp n))
+        (let eqp (call cur::index_of_byte query pos e 61))
+        (let ke (select (ge eqp 0) eqp e))
+        (let k_dec (call form_decode_component (subslice_bytes query pos (sub ke pos))))
+        (if (call cur::bytes_eq k_dec key) (then (ret true)))
+        (if (lt amp 0) (then (break)))
+        (set pos (add amp 1)))
+      (ret false)))
+
+  (fn query_get
+    (params (ref query bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len query))
+      (let_mut pos (select (and (gt n 0) (eq (load_u8 query 0) 63)) 1 0))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let amp (call cur::index_of_byte query pos n 38))
+        (let e (select (ge amp 0) amp n))
+        (let eqp (call cur::index_of_byte query pos e 61))
+        (let ke (select (ge eqp 0) eqp e))
+        (let k_dec (call form_decode_component (subslice_bytes query pos (sub ke pos))))
+        (if (call cur::bytes_eq k_dec key)
+          (then
+            (if (lt eqp 0) (then (ret "")))
+            (ret (call form_decode_component (subslice_bytes query (add eqp 1) (sub e (add eqp 1)))))))
+        (if (lt amp 0) (then (break)))
+        (set pos (add amp 1)))
+      (ret "")))
+
+  (fn query_builder_new
+    (params)
+    (eff alloc)
+    (ret QueryBuilder)
+    (body (ret (new QueryBuilder (call sb::str_buf_new 128) 0))))
+
+  (fn query_builder_add
+    (params (mut qb QueryBuilder) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (gt (get qb count) 0) (then (do (call sb::str_buf_push_u8 (get qb buf) 38))))
+      (do (call sb::str_buf_push_bytes (get qb buf) (call form_encode_component key)))
+      (do (call sb::str_buf_push_u8 (get qb buf) 61))
+      (do (call sb::str_buf_push_bytes (get qb buf) (call form_encode_component val)))
+      (if (lt (get qb count) 1000000) (then (set_field qb count (add (get qb count) 1))))
+      (ret unit)))
+
+  (fn query_builder_finish
+    (params (mut qb QueryBuilder))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call sb::str_buf_finish (get qb buf)))))
+)

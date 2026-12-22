@@ -11008,6 +11008,160 @@ class NativeCliSuite:
                         pass
                 pg_db.close()
 
+    def test_datetime_regex_and_worker_supervision(self) -> None:
+        """Suite #57: End-to-end native verification of std/time/datetime (RFC 3339 + IANA DST),
+        std/text/{regex,url} (Z3-bounded linear-time Thompson NFA ReDoS immunity + RFC 3986 URLs),
+        ext/host/{cron,worker} (5-field cron, CancelToken, ConcurrencyLimit, supervised restart backoff,
+        interval runner, and live OS SIGTERM graceful drain) plus 4-target cross-compilation."""
+        import signal
+
+        run_cmd([self.terrane, "test", "plates/std/time"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/std/text"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/host"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory(prefix="trn_dt_re_wk_") as td:
+            ws = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            app = ws / "plates" / "sup_demo"
+            (app / ".trn").mkdir(parents=True)
+            deps = (
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n"
+                "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+            )
+            (app / "_plate.trn.v.md").write_text(
+                "# sup_demo\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, http, net, rng`\n\n"
+                + deps
+                + "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app / "main.trn.v.md").write_text(
+                "# sup_demo/main\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, http, net, rng`\n\n"
+                + deps
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (app / ".trn" / "main.trn").write_text(
+                "(module sup_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/time/datetime as dt)\n"
+                "  (use std/text/regex as re)\n"
+                "  (use std/text/url as url)\n"
+                "  (use ext/host/cron as cron)\n"
+                "  (use ext/host/worker as wk)\n\n"
+                "  (fn check_dt_regex_url (params) (eff alloc) (ret i64) (body\n"
+                "    (let d1 (call dt::parse_rfc3339 \"2025-07-15T18:00:00.5Z\"))\n"
+                "    (let chi (call dt::in_timezone d1 \"America/Chicago\"))\n"
+                "    (if (not (call cur::bytes_eq (call dt::format_rfc3339 chi) \"2025-07-15T13:00:00.5-05:00\")) (then (ret 10)))\n"
+                "    ; 200-char adversarial ReDoS input against (a+)+b finishes linearly in microseconds!\n"
+                "    (let evil (call sb::str_buf_new 256))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 200))) (decreases (sub 200 i)) (lt i 200)\n"
+                "      (do (call sb::str_buf_push_u8 evil 97))\n"
+                "      (set i (add i 1)))\n"
+                "    (do (call sb::str_buf_push_u8 evil 99))\n"
+                "    (let evil_s (call sb::str_buf_finish evil))\n"
+                "    (let rx (call re::regex_compile \"(a+)+b\"))\n"
+                "    (if (call re::regex_is_match rx evil_s) (then (ret 11)))\n"
+                "    (let u (call url::url_parse \"https://[::1]:9443/api?msg=hi+there\"))\n"
+                "    (if (or (ne (get u port) 9443) (not (call cur::bytes_eq (call url::query_get (get u query) \"msg\") \"hi there\"))) (then (ret 12)))\n"
+                "    (let ce (call cron::cron_parse \"0 12 * * 1-5\"))\n"
+                "    (if (not (call cron::cron_is_valid ce)) (then (ret 13)))\n"
+                "    (ret 0)))\n\n"
+                "  (fn check_supervisor (params) (eff alloc async clock fs http io net rng) (ret i64) (body\n"
+                "    ; 1. Bounded ConcurrencyLimit (cap=2: 2 acquire ok, 3rd returns -2, cancel returns -3)\n"
+                "    (let lim (call wk::concurrency_limit_new 2))\n"
+                "    (if (not (call wk::concurrency_try_acquire lim)) (then (ret 20)))\n"
+                "    (if (not (call wk::concurrency_try_acquire lim)) (then (ret 21)))\n"
+                "    (if (call wk::concurrency_try_acquire lim) (then (ret 22)))\n"
+                "    (let tok (call wk::cancel_token_new))\n"
+                "    (let nop_w (lambda wk::WorkerFn (cap) (params (val _t wk::CancelToken)) (ret 7)))\n"
+                "    (if (ne (call wk::with_concurrency_limit lim tok nop_w) -2) (then (ret 23)))\n"
+                "    (do (call wk::concurrency_release lim))\n"
+                "    (if (ne (call wk::with_concurrency_limit lim tok nop_w) 7) (then (ret 24)))\n"
+                "    (do (call wk::cancel_trigger tok))\n"
+                "    (if (ne (call wk::with_concurrency_limit lim tok nop_w) -3) (then (ret 25)))\n"
+                "    (do (call wk::concurrency_release lim))\n"
+                "    (if (ne (call wk::concurrency_in_flight lim) 0) (then (ret 26)))\n"
+                "    ; 2. Supervised worker fails twice (-1), auto-restarts with backoff, succeeds (42) on 3rd try\n"
+                "    (let sup (call wk::supervisor_new 2000 4 5))\n"
+                "    (let tries (alloc 1))\n"
+                "    (store tries 0 0)\n"
+                "    (let flaky (lambda wk::WorkerFn (cap (tries buf)) (params (val _t wk::CancelToken))\n"
+                "      (if (lt (len tries) 1) (then (ret -1)))\n"
+                "      (let n (add (load tries 0) 1))\n"
+                "      (store tries 0 n)\n"
+                "      (if (lt n 3) (then (ret -1)))\n"
+                "      (ret 42)))\n"
+                "    (let wrc (call wk::supervisor_run_supervised sup flaky))\n"
+                "    (if (or (ne wrc 42) (ne (call wk::supervisor_restarts sup) 2)) (then (ret 27)))\n"
+                "    ; 3. Periodic interval runner executes 3 ticks cleanly\n"
+                "    (let tick_fn (lambda wk::JobTickFn (cap) (params (val _t wk::CancelToken) (val _idx i64)) (ret 0)))\n"
+                "    (let ticks (call wk::supervisor_run_interval sup 5 3 tick_fn))\n"
+                "    (if (or (ne ticks 3) (ne (call wk::supervisor_runs sup) 3)) (then (ret 28)))\n"
+                "    (if (not (call wk::supervisor_drain sup)) (then (ret 29)))\n"
+                "    (ret 0)))\n\n"
+                "  (fn run_sigterm_daemon (params) (eff alloc async clock fs http io net rng) (ret i64) (body\n"
+                "    (let sup (call wk::supervisor_new 3000 0 10))\n"
+                "    (do (host io.write_bytes \"READY\\n\"))\n"
+                "    (let tick_fn (lambda wk::JobTickFn (cap) (params (val _t wk::CancelToken) (val _idx i64)) (ret 0)))\n"
+                "    (let _t (call wk::supervisor_run_interval sup 50 0 tick_fn))\n"
+                "    (if (not (call wk::supervisor_drain sup)) (then (ret 40)))\n"
+                "    (do (host io.write_bytes \"DRAINED_OK\\n\"))\n"
+                "    (ret 0)))\n\n"
+                "  (fn main (params (ref args bytes)) (eff alloc async clock fs http io net rng) (ret i64) (body\n"
+                "    (if (ge (call cur::index_of_slice args 0 \"daemon\") 0)\n"
+                "      (then (ret (call run_sigterm_daemon))))\n"
+                "    (let e1 (call check_dt_regex_url))\n"
+                "    (if (ne e1 0) (then (ret e1)))\n"
+                "    (let e2 (call check_supervisor))\n"
+                "    (if (ne e2 0) (then (ret e2)))\n"
+                "    (do (host io.write_bytes \"DT_REGEX_SUPERVISOR_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            out_bin = ws / exe("sup_demo")
+            run_cmd([self.terrane, "build", "plates/sup_demo", "--native", "--no-cache", "-o", str(out_bin)], cwd=ws)
+            res = run_cmd([str(out_bin)], cwd=ws)
+            assert res.stdout == b"DT_REGEX_SUPERVISOR_OK", f"sup_demo failed: out={res.stdout!r} err={res.stderr!r}"
+
+            # Live POSIX SIGTERM graceful drain test
+            if os.name != "nt":
+                dproc = subprocess.Popen(
+                    [str(out_bin), "daemon"],
+                    cwd=ws,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert dproc.stdout is not None
+                    ready_ln = dproc.stdout.readline()
+                    assert ready_ln.strip() == b"READY", f"expected READY, got {ready_ln!r}"
+                    dproc.send_signal(signal.SIGTERM)
+                    rest_out, rest_err = dproc.communicate(timeout=5.0)
+                    assert dproc.returncode == 0 and b"DRAINED_OK" in rest_out, (
+                        f"SIGTERM drain failed: rc={dproc.returncode} out={rest_out!r} err={rest_err!r}"
+                    )
+                finally:
+                    if dproc.poll() is None:
+                        dproc.kill()
+                        dproc.wait(timeout=3.0)
+
+            # Cross-compile to all 4 native targets
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                tb = ws / f"sup_demo_{tgt}"
+                run_cmd([self.terrane, "build", "plates/sup_demo", "--native", "--target", tgt, "-o", str(tb)], cwd=ws)
+                assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -11066,6 +11220,7 @@ class NativeCliSuite:
             self.test_ext_closure_ergonomics,
             self.test_dom_capability_and_js_interop,
             self.test_db_drivers_postgres_redis_sqlite,
+            self.test_datetime_regex_and_worker_supervision,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
