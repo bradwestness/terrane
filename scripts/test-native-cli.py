@@ -8426,7 +8426,7 @@ class NativeCliSuite:
                         try:
                             c3 = subprocess.run(
                                 [
-                                    curl_bin, "-sS", "--http2", "--tlsv1.3", "--max-time", "8",
+                                    curl_bin, "-sS", "--http2", "--max-time", "8",
                                     "--cacert", str(ca_crt),
                                     "--resolve", f"localhost:{p_tls_curl}:127.0.0.1",
                                     "-w", "\n%{http_version}",
