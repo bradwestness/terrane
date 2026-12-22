@@ -1,0 +1,563 @@
+; Z3-verified Protocol Buffers v3 wire format codec (`std/proto/wire`).
+(module std/proto/wire
+  (use std/alloc/str_buf as sb)
+
+  (const WT_VARINT i64 0)
+  (const WT_I64 i64 1)
+  (const WT_LEN i64 2)
+  (const WT_I32 i64 5)
+
+  (const MAX_FIELD_NUM i64 536870911)
+  (const MAX_NEST_DEPTH i64 64)
+  (const MAX_MSG_BYTES i64 16777216)
+
+  (struct PbVarint
+    (field ok bool)
+    (field value i64)
+    (field next_off i64))
+
+  (struct PbField
+    (field ok bool)
+    (field eof bool)
+    (field field_num i64)
+    (field wire_type i64)
+    (field int_val i64)
+    (field data_off i64)
+    (field data_len i64)
+    (field raw_off i64)
+    (field raw_len i64)
+    (field next_off i64))
+
+  (struct PbInt
+    (field found bool)
+    (field ok bool)
+    (field value i64))
+
+  (struct PbBytes
+    (field found bool)
+    (field ok bool)
+    (field data bytes))
+
+  (fn zigzag_encode_i32
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let lo (band v 4294967295))
+      (let sign_mask (select (ne (band lo 2147483648) 0) 4294967295 0))
+      (ret (band (bxor (shl lo 1) sign_mask) 4294967295))))
+
+  (fn zigzag_decode_i32
+    (params (val u i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u32 (band u 4294967295))
+      (let half (shr_u u32 1))
+      (let neg (sub 0 (band u32 1)))
+      (let raw (bxor half neg))
+      (let lo (band raw 4294967295))
+      (if (ne (band lo 2147483648) 0)
+        (then (ret (sub lo 4294967296))))
+      (ret lo)))
+
+  (fn zigzag_encode_i64
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let mask (select (lt v 0) -1 0))
+      (ret (bxor (shl v 1) mask))))
+
+  (fn zigzag_decode_i64
+    (params (val u i64))
+    (eff)
+    (ret i64)
+    (body
+      (let half (shr_u u 1))
+      (let neg (sub 0 (band u 1)))
+      (ret (bxor half neg))))
+
+  (fn pb_put_varint_raw
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let_mut cur_v v)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 10) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub 10 i))
+        (lt i 10)
+        (let lo (band cur_v 127))
+        (let nxt (shr_u cur_v 7))
+        (if (eq nxt 0)
+          (then
+            (do (call sb::str_buf_push_u8 out lo))
+            (ret unit)))
+        (do (call sb::str_buf_push_u8 out (bor lo 128)))
+        (set cur_v nxt)
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn pb_decode_varint
+    (params (ref src bytes) (val off i64))
+    (eff alloc)
+    (ret PbVarint)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (ge off n)) (then (ret (new PbVarint false 0 off))))
+      (let_mut res 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 10))) (decreases (sub 10 i)) (lt i 10)
+        (if (ge i (sub n off)) (then (ret (new PbVarint false 0 off))))
+        (let b (load_u8 src (add off i)))
+        (if (and (eq i 9) (gt b 1)) (then (ret (new PbVarint false 0 off))))
+        (let chunk (band b 127))
+        (set res (bor res (shl chunk (mul i 7))))
+        (if (eq (band b 128) 0)
+          (then (ret (new PbVarint true res (add (add off i) 1)))))
+        (set i (add i 1)))
+      (ret (new PbVarint false 0 off))))
+
+  (fn valid_wire_type
+    (params (val wt i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq wt WT_VARINT) (eq wt WT_I64) (eq wt WT_LEN) (eq wt WT_I32)))))
+
+  (fn pb_put_tag
+    (params (mut out sb::StrBuf) (val field_num i64) (val wire_type i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (or (lt field_num 1) (gt field_num MAX_FIELD_NUM) (not (call valid_wire_type wire_type)))
+        (then (ret false)))
+      (let tag (bor (shl field_num 3) wire_type))
+      (do (call pb_put_varint_raw out tag))
+      (ret true)))
+
+  (fn pb_put_varint
+    (params (mut out sb::StrBuf) (val field_num i64) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (not (call pb_put_tag out field_num WT_VARINT)) (then (ret false)))
+      (do (call pb_put_varint_raw out v))
+      (ret true)))
+
+  (fn pb_put_bool
+    (params (mut out sb::StrBuf) (val field_num i64) (val v bool))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body (ret (call pb_put_varint out field_num (select v 1 0)))))
+
+  (fn pb_put_sint32
+    (params (mut out sb::StrBuf) (val field_num i64) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body (ret (call pb_put_varint out field_num (call zigzag_encode_i32 v)))))
+
+  (fn pb_put_sint64
+    (params (mut out sb::StrBuf) (val field_num i64) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body (ret (call pb_put_varint out field_num (call zigzag_encode_i64 v)))))
+
+  (fn push_u32_le
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out (band v 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn push_u64_le
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call push_u32_le out v))
+      (do (call push_u32_le out (shr_u v 32)))
+      (ret unit)))
+
+  (fn read_u32_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor b0 (bor (shl b1 8) (bor (shl b2 16) (shl b3 24)))))))
+
+  (fn read_u64_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 8) (len b))))
+    (ret i64)
+    (body
+      (let lo (call read_u32_le b off))
+      (let hi (call read_u32_le b (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn pb_put_fixed32
+    (params (mut out sb::StrBuf) (val field_num i64) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (not (call pb_put_tag out field_num WT_I32)) (then (ret false)))
+      (do (call push_u32_le out v))
+      (ret true)))
+
+  (fn pb_put_fixed64
+    (params (mut out sb::StrBuf) (val field_num i64) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (not (call pb_put_tag out field_num WT_I64)) (then (ret false)))
+      (do (call push_u64_le out v))
+      (ret true)))
+
+  (fn pb_put_bytes
+    (params (mut out sb::StrBuf) (val field_num i64) (ref data bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (not (call pb_put_tag out field_num WT_LEN)) (then (ret false)))
+      (do (call pb_put_varint_raw out (len data)))
+      (if (gt (len data) 0) (then (do (call sb::str_buf_push_bytes out data))))
+      (ret true)))
+
+  (fn pb_put_packed_varints
+    (params (mut out sb::StrBuf) (val field_num i64) (ref vals buf) (val count i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (or (lt count 0) (gt count (len vals)) (gt count 65536)) (then (ret false)))
+      (if (eq count 0) (then (ret true)))
+      (let tmp (call sb::str_buf_new (select (le count 64) (add (mul count 2) 16) 256)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count) (ge (get tmp count) 0) (le (get tmp count) (len (get tmp data)))))
+        (decreases (sub count i))
+        (lt i count)
+        (do (call pb_put_varint_raw tmp (load vals i)))
+        (set i (add i 1)))
+      (ret (call pb_put_bytes out field_num (call sb::str_buf_finish tmp)))))
+
+  (fn pb_put_packed_fixed32
+    (params (mut out sb::StrBuf) (val field_num i64) (ref vals buf) (val count i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (or (lt count 0) (gt count (len vals)) (gt count 65536)) (then (ret false)))
+      (if (eq count 0) (then (ret true)))
+      (if (not (call pb_put_tag out field_num WT_LEN)) (then (ret false)))
+      (do (call pb_put_varint_raw out (mul count 4)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub count i))
+        (lt i count)
+        (do (call push_u32_le out (load vals i)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn pb_put_packed_fixed64
+    (params (mut out sb::StrBuf) (val field_num i64) (ref vals buf) (val count i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (if (or (lt count 0) (gt count (len vals)) (gt count 65536)) (then (ret false)))
+      (if (eq count 0) (then (ret true)))
+      (if (not (call pb_put_tag out field_num WT_LEN)) (then (ret false)))
+      (do (call pb_put_varint_raw out (mul count 8)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub count i))
+        (lt i count)
+        (do (call push_u64_le out (load vals i)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn pb_append_raw
+    (params (mut out sb::StrBuf) (ref raw bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (gt (len raw) 0) (then (do (call sb::str_buf_push_bytes out raw))))
+      (ret unit)))
+
+  (fn bad_field
+    (params (val off i64) (val is_eof bool))
+    (eff alloc)
+    (ret PbField)
+    (body (ret (new PbField false is_eof 0 0 0 0 0 off 0 off))))
+
+  (fn pb_next_field
+    (params (ref src bytes) (val off i64))
+    (eff alloc)
+    (ret PbField)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (gt off n)) (then (ret (call bad_field off false))))
+      (if (eq off n) (then (ret (call bad_field off true))))
+      (let tv (call pb_decode_varint src off))
+      (if (not (get tv ok)) (then (ret (call bad_field off false))))
+      (let tag (get tv value))
+      (let wt (band tag 7))
+      (let fnum (shr_u tag 3))
+      (if (or (lt fnum 1) (gt fnum MAX_FIELD_NUM) (not (call valid_wire_type wt)))
+        (then (ret (call bad_field off false))))
+      (let p (get tv next_off))
+      (if (or (lt p off) (gt p n)) (then (ret (call bad_field off false))))
+      (if (eq wt WT_VARINT)
+        (then
+          (let vv (call pb_decode_varint src p))
+          (if (not (get vv ok)) (then (ret (call bad_field off false))))
+          (let no (get vv next_off))
+          (if (or (lt no off) (gt no n)) (then (ret (call bad_field off false))))
+          (ret (new PbField true false fnum wt (get vv value) 0 0 off (sub no off) no))))
+      (if (eq wt WT_I64)
+        (then
+          (if (lt (sub n p) 8) (then (ret (call bad_field off false))))
+          (let v64 (call read_u64_le src p))
+          (let no (add p 8))
+          (ret (new PbField true false fnum wt v64 p 8 off (sub no off) no))))
+      (if (eq wt WT_I32)
+        (then
+          (if (lt (sub n p) 4) (then (ret (call bad_field off false))))
+          (let v32 (call read_u32_le src p))
+          (let no (add p 4))
+          (ret (new PbField true false fnum wt v32 p 4 off (sub no off) no))))
+      ; WT_LEN
+      (let lv (call pb_decode_varint src p))
+      (if (not (get lv ok)) (then (ret (call bad_field off false))))
+      (let dlen (get lv value))
+      (let doff (get lv next_off))
+      (if (or (lt doff off) (gt doff n) (lt dlen 0) (gt dlen MAX_MSG_BYTES) (gt dlen (sub n doff)))
+        (then (ret (call bad_field off false))))
+      (let no (add doff dlen))
+      (ret (new PbField true false fnum wt 0 doff dlen off (sub no off) no))))
+
+  (fn pb_validate
+    (params (ref src bytes) (val max_depth i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len src))
+      (if (or (lt max_depth 1) (gt n MAX_MSG_BYTES)) (then (ret false)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let f (call pb_next_field src pos))
+        (if (get f eof) (then (ret true)))
+        (if (not (get f ok)) (then (ret false)))
+        (let no (get f next_off))
+        (if (or (le no pos) (gt no n)) (then (ret false)))
+        (set pos no))
+      (ret true)))
+
+  (fn pb_field_bytes
+    (params (ref src bytes) (ref f PbField))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let off (get f data_off))
+      (let dlen (get f data_len))
+      (if (or (lt off 0) (lt dlen 0) (gt off n) (gt dlen (sub n off)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes dlen))
+      (if (gt dlen 0) (then (copy_bytes out 0 src off dlen)))
+      (ret out)))
+
+  (fn pb_field_raw
+    (params (ref src bytes) (ref f PbField))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let off (get f raw_off))
+      (let rlen (get f raw_len))
+      (if (or (lt off 0) (lt rlen 0) (gt off n) (gt rlen (sub n off)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes rlen))
+      (if (gt rlen 0) (then (copy_bytes out 0 src off rlen)))
+      (ret out)))
+
+  (fn get_scalar_by_wt
+    (params (ref src bytes) (val field_num i64) (val want_wt i64))
+    (eff alloc)
+    (ret PbInt)
+    (body
+      (let n (len src))
+      (let_mut found false)
+      (let_mut val_out 0)
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let f (call pb_next_field src pos))
+        (if (get f eof) (then (break)))
+        (if (not (get f ok)) (then (ret (new PbInt false false 0))))
+        (if (and (eq (get f field_num) field_num) (eq (get f wire_type) want_wt))
+          (then
+            (set found true)
+            (set val_out (get f int_val))))
+        (let no (get f next_off))
+        (if (or (le no pos) (gt no n)) (then (ret (new PbInt false false 0))))
+        (set pos no))
+      (ret (new PbInt found true val_out))))
+
+  (fn pb_get_varint
+    (params (ref src bytes) (val field_num i64))
+    (eff alloc)
+    (ret PbInt)
+    (body (ret (call get_scalar_by_wt src field_num WT_VARINT))))
+
+  (fn pb_get_sint64
+    (params (ref src bytes) (val field_num i64))
+    (eff alloc)
+    (ret PbInt)
+    (body
+      (let r (call get_scalar_by_wt src field_num WT_VARINT))
+      (if (or (not (get r ok)) (not (get r found))) (then (ret r)))
+      (ret (new PbInt true true (call zigzag_decode_i64 (get r value))))))
+
+  (fn pb_get_fixed32
+    (params (ref src bytes) (val field_num i64))
+    (eff alloc)
+    (ret PbInt)
+    (body (ret (call get_scalar_by_wt src field_num WT_I32))))
+
+  (fn pb_get_fixed64
+    (params (ref src bytes) (val field_num i64))
+    (eff alloc)
+    (ret PbInt)
+    (body (ret (call get_scalar_by_wt src field_num WT_I64))))
+
+  (fn pb_get_bytes
+    (params (ref src bytes) (val field_num i64))
+    (eff alloc)
+    (ret PbBytes)
+    (body
+      (let n (len src))
+      (let_mut found false)
+      (let_mut best_off 0)
+      (let_mut best_len 0)
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let f (call pb_next_field src pos))
+        (if (get f eof) (then (break)))
+        (if (not (get f ok)) (then (ret (new PbBytes false false (alloc_bytes 0)))))
+        (if (and (eq (get f field_num) field_num) (eq (get f wire_type) WT_LEN))
+          (then
+            (set found true)
+            (set best_off (get f data_off))
+            (set best_len (get f data_len))))
+        (let no (get f next_off))
+        (if (or (le no pos) (gt no n)) (then (ret (new PbBytes false false (alloc_bytes 0)))))
+        (set pos no))
+      (if (not found) (then (ret (new PbBytes false true (alloc_bytes 0)))))
+      (if (or (lt best_off 0) (lt best_len 0) (gt best_off n) (gt best_len (sub n best_off)))
+        (then (ret (new PbBytes false false (alloc_bytes 0)))))
+      (let out (alloc_bytes best_len))
+      (if (gt best_len 0) (then (copy_bytes out 0 src best_off best_len)))
+      (ret (new PbBytes true true out))))
+
+  (fn pb_decode_packed_varints
+    (params (ref src bytes) (val data_off i64) (val data_len i64) (mut out buf) (val max_out i64))
+    (eff alloc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt data_off 0) (lt data_len 0) (gt data_off n) (gt data_len (sub n data_off))
+              (lt max_out 0) (gt max_out (len out)))
+        (then (ret -1)))
+      (let end_p (add data_off data_len))
+      (let_mut pos data_off)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos data_off) (le pos end_p) (ge cnt 0) (le cnt max_out)))
+        (decreases (sub end_p pos))
+        (lt pos end_p)
+        (if (ge cnt max_out) (then (ret -1)))
+        (let v (call pb_decode_varint src pos))
+        (if (not (get v ok)) (then (ret -1)))
+        (let no (get v next_off))
+        (if (or (le no pos) (gt no end_p)) (then (ret -1)))
+        (store out cnt (get v value))
+        (set cnt (add cnt 1))
+        (set pos no))
+      (ret cnt)))
+
+  (fn is_known_field
+    (params (val fnum i64) (ref known buf) (val kcnt i64))
+    (eff)
+    (req (and (ge kcnt 0) (le kcnt (len known))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i kcnt))) (decreases (sub kcnt i)) (lt i kcnt)
+        (if (eq (load known i) fnum) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn pb_collect_unknown
+    (params (ref src bytes) (ref known_fields buf) (val known_count i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (if (or (lt known_count 0) (gt known_count (len known_fields)) (eq n 0))
+        (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 64))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let f (call pb_next_field src pos))
+        (if (get f eof) (then (break)))
+        (if (not (get f ok)) (then (ret (alloc_bytes 0))))
+        (let no (get f next_off))
+        (if (or (le no pos) (gt no n)) (then (ret (alloc_bytes 0))))
+        (if (not (call is_known_field (get f field_num) known_fields known_count))
+          (then
+            (let ro (get f raw_off))
+            (let rl (get f raw_len))
+            (if (and (ge ro 0) (ge rl 0) (le ro n) (le rl (sub n ro)))
+              (then (do (call sb::str_buf_push_slice out src ro rl))))))
+        (set pos no))
+      (ret (call sb::str_buf_finish out))))
+)

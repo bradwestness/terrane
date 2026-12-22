@@ -1,0 +1,271 @@
+; gRPC-over-HTTP/2 server supporting unary, streaming, compression, Health Checking & Server Reflection (`ext/grpc/server`).
+(module ext/grpc/server
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as srv)
+  (use ext/otel/context as otel)
+  (use ext/tls/conn as tls)
+  (use ext/http/h2_server as h2s)
+  (use ext/grpc/frame as gf)
+
+  (const DEFAULT_MAX_MSG i64 4194304)
+
+  (struct GrpcServerConn
+    (field ok bool)
+    (field h2 h2s::H2ServerConn))
+
+  (struct GrpcCall
+    (field ok bool)
+    (field eof bool)
+    (field stream_id i64)
+    (field method bytes)
+    (field payload bytes)
+    (field raw_frames bytes)
+    (field req_comp i64)
+    (field timeout_ms i64)
+    (field headers bytes)
+    (field trace otel::TraceCtx))
+
+  (fn empty_call
+    (params (val is_eof bool))
+    (eff alloc)
+    (ret GrpcCall)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new GrpcCall false is_eof 0 e e e 0 -1 e (call otel::trace_ctx_empty)))))
+
+  (fn grpc_server_from_h2
+    (params (val sc h2s::H2ServerConn))
+    (eff alloc)
+    (ret GrpcServerConn)
+    (body (ret (new GrpcServerConn (and (get sc ok) (get sc is_h2)) sc))))
+
+  (fn grpc_accept_h2c
+    (params (val listen_fd i64))
+    (eff alloc net)
+    (ret GrpcServerConn)
+    (body (ret (call grpc_server_from_h2 (call h2s::h2_accept_h2c listen_fd)))))
+
+  (fn grpc_accept_tls
+    (params (val listen_fd i64) (ref cfg tls::TlsConfig))
+    (eff alloc clock fs net rng)
+    (ret GrpcServerConn)
+    (body
+      (let_mut eff_cfg cfg)
+      (if (eq (len (get cfg alpn_csv)) 0)
+        (then (set eff_cfg (call tls::tls_config_with_alpn cfg "h2"))))
+      (let sc (call h2s::h2_accept_tls listen_fd eff_cfg))
+      (ret (call grpc_server_from_h2 sc))))
+
+  (fn is_grpc_content_type
+    (params (ref ct bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len ct))
+      (if (lt n 16) (then (ret false)))
+      (if (not (call cur::slices_eq ct 0 16 "application/grpc" 0 16)) (then (ret false)))
+      (if (eq n 16) (then (ret true)))
+      (let c (load_u8 ct 16))
+      (ret (or (eq c 43) (eq c 59)))))
+
+  (fn push_u64_dec
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge v 0) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (if (eq v 0) (then (do (call sb::str_buf_push_u8 b 48)) (ret unit)))
+      (let tmp (alloc_bytes 24))
+      (let_mut cur_v v)
+      (let_mut cnt 0)
+      (while (inv (and (ge cur_v 0) (ge cnt 0) (le cnt 24))) (decreases (sub 24 cnt)) (and (gt cur_v 0) (lt cnt 24))
+        (store_u8 tmp cnt (add 48 (rem cur_v 10)))
+        (set cur_v (div cur_v 10))
+        (set cnt (add cnt 1)))
+      (let_mut j cnt)
+      (while (inv (and (ge j 0) (le j cnt) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+        (decreases j)
+        (gt j 0)
+        (set j (sub j 1))
+        (do (call sb::str_buf_push_u8 b (load_u8 tmp j))))
+      (ret unit)))
+
+  (fn build_trailers
+    (params (val status_code i64) (ref status_msg bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let code (select (or (lt status_code 0) (gt status_code 16)) 2 status_code))
+      (let out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes out "grpc-status: "))
+      (do (call push_u64_dec out code))
+      (do (call sb::str_buf_push_u8 out 10))
+      (if (gt (len status_msg) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "grpc-message: "))
+          (do (call sb::str_buf_push_bytes out (call gf::grpc_percent_encode status_msg)))
+          (do (call sb::str_buf_push_u8 out 10))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn build_resp_headers
+    (params (val comp_enc i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq comp_enc 1) (then (ret "content-type: application/grpc\ngrpc-encoding: gzip\n")))
+      (if (eq comp_enc 2) (then (ret "content-type: application/grpc\ngrpc-encoding: zstd\n")))
+      (ret "content-type: application/grpc\n")))
+
+  (fn grpc_server_send_error
+    (params (mut gs GrpcServerConn) (val stream_id i64) (val status_code i64) (ref status_msg bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get gs ok)) (then (ret false)))
+      (let h2 (get gs h2))
+      (let hdr_sb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes hdr_sb "content-type: application/grpc\n"))
+      (do (call sb::str_buf_push_bytes hdr_sb (call build_trailers status_code status_msg)))
+      (ret (call h2s::h2_server_send_response h2 stream_id 200 (call sb::str_buf_finish hdr_sb) (alloc_bytes 0) (alloc_bytes 0)))))
+
+  (fn grpc_server_send_unary
+    (params (mut gs GrpcServerConn) (val stream_id i64) (ref resp_proto bytes) (val status_code i64) (ref status_msg bytes) (val comp_enc i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get gs ok)) (then (ret false)))
+      (let h2 (get gs h2))
+      (let fr (call gf::grpc_frame_encode resp_proto comp_enc))
+      (if (lt (len fr) 5) (then (ret false)))
+      (let hdrs (call build_resp_headers comp_enc))
+      (let trls (call build_trailers status_code status_msg))
+      (ret (call h2s::h2_server_send_response h2 stream_id 200 hdrs fr trls))))
+
+  (fn grpc_server_send_stream
+    (params (mut gs GrpcServerConn) (val stream_id i64) (ref framed_msgs bytes) (val status_code i64) (ref status_msg bytes) (val comp_enc i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get gs ok)) (then (ret false)))
+      (let h2 (get gs h2))
+      (let hdrs (call build_resp_headers comp_enc))
+      (let trls (call build_trailers status_code status_msg))
+      (ret (call h2s::h2_server_send_response h2 stream_id 200 hdrs framed_msgs trls))))
+
+  (fn grpc_server_next_call
+    (params (mut gs GrpcServerConn))
+    (eff alloc net)
+    (ret GrpcCall)
+    (body
+      (if (not (get gs ok)) (then (ret (call empty_call true))))
+      (let h2 (get gs h2))
+      (let req (call h2s::h2_server_next_request h2))
+      (if (not (get req ok)) (then (ret (call empty_call (get req eof)))))
+      (let sid (get req stream_id))
+      (let hdrs (get req headers))
+      (if (not (call cur::bytes_eq (get req method) "POST"))
+        (then
+          (let _e1 (call grpc_server_send_error gs sid 12 "gRPC requires POST"))
+          (ret (call empty_call false))))
+      (let ct (call srv::header_value hdrs "content-type"))
+      (if (not (call is_grpc_content_type ct))
+        (then
+          (let _e2 (call grpc_server_send_error gs sid 3 "invalid gRPC content-type"))
+          (ret (call empty_call false))))
+      (let enc_s (call srv::header_value hdrs "grpc-encoding"))
+      (let comp (call gf::grpc_encoding_from_name enc_s))
+      (if (lt comp 0)
+        (then
+          (let _e3 (call grpc_server_send_error gs sid 12 "unsupported grpc-encoding"))
+          (ret (call empty_call false))))
+      (let to_s (call srv::header_value hdrs "grpc-timeout"))
+      (let to_ms (select (eq (len to_s) 0) -1 (call gf::grpc_parse_timeout_ms to_s)))
+      (let tr (call gf::grpc_extract_trace hdrs))
+      (let raw (get req body))
+      (let_mut first_payload (alloc_bytes 0))
+      (if (gt (len raw) 0)
+        (then
+          (let fr (call gf::grpc_frame_decode raw 0 comp DEFAULT_MAX_MSG))
+          (if (not (get fr ok))
+            (then
+              (let _e4 (call grpc_server_send_error gs sid 13 "malformed gRPC request frame"))
+              (ret (call empty_call false))))
+          (set first_payload (get fr payload))))
+      (ret (new GrpcCall true false sid (get req path) first_payload raw comp to_ms hdrs tr))))
+
+  (fn grpc_call_stream_next
+    (params (ref call GrpcCall) (val off i64))
+    (eff alloc)
+    (ret gf::GrpcFrame)
+    (body (ret (call gf::grpc_frame_decode (get call raw_frames) off (get call req_comp) DEFAULT_MAX_MSG))))
+
+  (fn csv_contains_service
+    (params (ref csv bytes) (ref target bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let tlen (len target))
+      (if (eq tlen 0) (then (ret true)))
+      (let n (len csv))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let comma (call cur::index_of_byte csv pos n 44))
+        (let en (select (ge comma 0) comma n))
+        (let_mut s pos)
+        (while (inv (and (ge s pos) (le s en))) (decreases (sub en s))
+          (and (lt s en) (eq (load_u8 csv s) 32))
+          (set s (add s 1)))
+        (let_mut e en)
+        (while (inv (and (ge e s) (le e en))) (decreases (sub e s))
+          (and (gt e s) (eq (load_u8 csv (sub e 1)) 32))
+          (set e (sub e 1)))
+        (if (and (eq (sub e s) tlen) (call cur::slices_eq csv s tlen target 0 tlen))
+          (then (ret true)))
+        (set pos (select (ge comma 0) (add comma 1) n)))
+      (ret false)))
+
+  (fn grpc_handle_builtin
+    (params (mut gs GrpcServerConn) (ref call GrpcCall) (ref services_csv bytes) (val serving bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let m (get call method))
+      (let sid (get call stream_id))
+      (if (or (call cur::bytes_eq m "/grpc.health.v1.Health/Check")
+              (call cur::bytes_eq m "/grpc.health.v1alpha.Health/Check"))
+        (then
+          (let svc (call gf::health_check_req_decode (get call payload)))
+          (if (not (call csv_contains_service services_csv svc))
+            (then
+              (let _ne (call grpc_server_send_error gs sid 5 "service not found"))
+              (ret true)))
+          (let st (select serving 1 2))
+          (let resp (call gf::health_check_resp_encode st))
+          (let _ok (call grpc_server_send_unary gs sid resp 0 "" 0))
+          (ret true)))
+      (if (or (call cur::bytes_eq m "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
+              (call cur::bytes_eq m "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo"))
+        (then
+          (if (call gf::reflect_is_list_req (get call payload))
+            (then
+              (let r_msg (call gf::reflect_list_resp_encode services_csv))
+              (let fbuf (call sb::str_buf_new 192))
+              (let _p (call gf::grpc_frames_push fbuf r_msg 0))
+              (let _ok (call grpc_server_send_stream gs sid (call sb::str_buf_finish fbuf) 0 "" 0))
+              (ret true)))
+          (let _un (call grpc_server_send_error gs sid 12 "unsupported reflection query"))
+          (ret true)))
+      (ret false)))
+
+  (fn grpc_server_close
+    (params (mut gs GrpcServerConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let h2 (get gs h2))
+      (do (call h2s::h2_server_close h2))
+      (set_field gs ok false)
+      (ret unit)))
+)

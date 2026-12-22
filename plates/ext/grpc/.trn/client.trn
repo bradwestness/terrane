@@ -1,0 +1,252 @@
+; gRPC-over-HTTP/2 client supporting unary, streaming, multiplexing, compression, Health & Reflection (`ext/grpc/client`).
+(module ext/grpc/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as srv)
+  (use ext/otel/context as otel)
+  (use ext/tls/conn as tls)
+  (use ext/http/h2_client as h2c)
+  (use ext/grpc/frame as gf)
+
+  (const DEFAULT_MAX_MSG i64 4194304)
+
+  (struct GrpcCallOpts
+    (field timeout_ms i64)
+    (field compress_enc i64)
+    (field metadata bytes)
+    (field trace otel::TraceCtx)
+    (field max_msg_bytes i64))
+
+  (struct GrpcClient
+    (field ok bool)
+    (field h2 h2c::H2ClientConn))
+
+  (struct GrpcResponse
+    (field ok bool)
+    (field status_code i64)
+    (field status_message bytes)
+    (field payload bytes)
+    (field raw_frames bytes)
+    (field resp_comp i64)
+    (field headers bytes)
+    (field trailers bytes))
+
+  (fn bad_grpc_resp
+    (params (val code i64) (ref msg bytes))
+    (eff alloc)
+    (ret GrpcResponse)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new GrpcResponse false code msg e e 0 e e))))
+
+  (fn grpc_opts_default
+    (params)
+    (eff alloc)
+    (ret GrpcCallOpts)
+    (body (ret (new GrpcCallOpts 10000 0 (alloc_bytes 0) (call otel::trace_ctx_empty) DEFAULT_MAX_MSG))))
+
+  (fn grpc_opts_with_timeout
+    (params (ref o GrpcCallOpts) (val timeout_ms i64))
+    (eff alloc)
+    (ret GrpcCallOpts)
+    (body
+      (let t (select (lt timeout_ms 0) 0 timeout_ms))
+      (ret (new GrpcCallOpts t (get o compress_enc) (get o metadata) (get o trace) (get o max_msg_bytes)))))
+
+  (fn grpc_opts_with_compression
+    (params (ref o GrpcCallOpts) (val comp_enc i64))
+    (eff alloc)
+    (ret GrpcCallOpts)
+    (body
+      (let c (select (or (lt comp_enc 0) (gt comp_enc 2)) 0 comp_enc))
+      (ret (new GrpcCallOpts (get o timeout_ms) c (get o metadata) (get o trace) (get o max_msg_bytes)))))
+
+  (fn grpc_opts_with_metadata
+    (params (ref o GrpcCallOpts) (ref metadata bytes))
+    (eff alloc)
+    (ret GrpcCallOpts)
+    (body (ret (new GrpcCallOpts (get o timeout_ms) (get o compress_enc) metadata (get o trace) (get o max_msg_bytes)))))
+
+  (fn grpc_opts_with_trace
+    (params (ref o GrpcCallOpts) (ref ctx otel::TraceCtx))
+    (eff alloc)
+    (ret GrpcCallOpts)
+    (body (ret (new GrpcCallOpts (get o timeout_ms) (get o compress_enc) (get o metadata) ctx (get o max_msg_bytes)))))
+
+  (fn grpc_connect_h2c
+    (params (ref host bytes) (val port i64) (val connect_ms i64) (val io_ms i64))
+    (eff alloc clock fs net rng)
+    (ret GrpcClient)
+    (body
+      (let conn (call h2c::h2_connect_h2c host port connect_ms io_ms))
+      (ret (new GrpcClient (and (get conn ok) (get conn is_h2)) conn))))
+
+  (fn grpc_connect_tls
+    (params (ref host bytes) (val port i64) (ref cfg tls::TlsConfig))
+    (eff alloc clock fs net rng)
+    (ret GrpcClient)
+    (body
+      (let_mut eff_cfg cfg)
+      (if (eq (len (get cfg alpn_csv)) 0)
+        (then (set eff_cfg (call tls::tls_config_with_alpn cfg "h2"))))
+      (let conn (call h2c::h2_connect_tls host port eff_cfg))
+      (if (and (get conn ok) (not (get conn is_h2)))
+        (then
+          (do (call h2c::h2_close conn))
+          (ret (new GrpcClient false conn))))
+      (ret (new GrpcClient (and (get conn ok) (get conn is_h2)) conn))))
+
+  (fn grpc_close
+    (params (mut gc GrpcClient))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let h2 (get gc h2))
+      (do (call h2c::h2_close h2))
+      (set_field gc ok false)
+      (ret unit)))
+
+  (fn build_grpc_headers
+    (params (ref opts GrpcCallOpts))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "content-type: application/grpc\nte: trailers\ngrpc-accept-encoding: identity,gzip,zstd\n"))
+      (let comp (get opts compress_enc))
+      (if (gt comp 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "grpc-encoding: "))
+          (do (call sb::str_buf_push_bytes out (call gf::grpc_encoding_name comp)))
+          (do (call sb::str_buf_push_u8 out 10))))
+      (let tms (get opts timeout_ms))
+      (if (gt tms 0)
+        (then
+          (let ts (call gf::grpc_format_timeout_ms tms))
+          (if (gt (len ts) 0)
+            (then
+              (do (call sb::str_buf_push_bytes out "grpc-timeout: "))
+              (do (call sb::str_buf_push_bytes out ts))
+              (do (call sb::str_buf_push_u8 out 10))))))
+      (let md (call gf::grpc_metadata_with_trace (get opts metadata) (get opts trace)))
+      (if (gt (len md) 0)
+        (then (do (call sb::str_buf_push_bytes out md))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn grpc_send_raw
+    (params (mut gc GrpcClient) (ref full_method bytes) (ref framed_req bytes) (ref opts GrpcCallOpts))
+    (eff alloc net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (not (get gc ok)) (then (ret -1)))
+      (let hdrs (call build_grpc_headers opts))
+      (let h2 (get gc h2))
+      (ret (call h2c::h2_send_request h2 "POST" full_method hdrs framed_req))))
+
+  (fn grpc_read_raw
+    (params (mut gc GrpcClient) (val stream_id i64) (val is_stream_resp bool) (val max_msg_bytes i64))
+    (eff alloc net)
+    (ret GrpcResponse)
+    (body
+      (if (or (not (get gc ok)) (le stream_id 0))
+        (then (ret (call bad_grpc_resp 14 "grpc client not connected"))))
+      (let h2 (get gc h2))
+      (let r (call h2c::h2_read_response h2 stream_id))
+      (if (not (get r ok))
+        (then (ret (call bad_grpc_resp 14 "http/2 transport error"))))
+      (let hdrs (get r headers))
+      (let trls (get r trailers))
+      ; Check grpc-status in trailers first, falling back to headers (Trailers-Only response)
+      (let_mut st_s (call srv::header_value trls "grpc-status"))
+      (if (eq (len st_s) 0) (then (set st_s (call srv::header_value hdrs "grpc-status"))))
+      (let_mut msg_raw (call srv::header_value trls "grpc-message"))
+      (if (eq (len msg_raw) 0) (then (set msg_raw (call srv::header_value hdrs "grpc-message"))))
+      (let msg (call gf::grpc_percent_decode msg_raw))
+      (let code (select (eq (len st_s) 0) (select (eq (get r status) 200) 2 14) (call gf::grpc_parse_status_code st_s)))
+      (let enc_s (call srv::header_value hdrs "grpc-encoding"))
+      (let rcomp (call gf::grpc_encoding_from_name enc_s))
+      (if (lt rcomp 0)
+        (then (ret (new GrpcResponse false 12 "unsupported grpc-encoding" (alloc_bytes 0) (alloc_bytes 0) 0 hdrs trls))))
+      (let raw_body (get r body))
+      (if (ne code 0)
+        (then (ret (new GrpcResponse false code msg (alloc_bytes 0) raw_body rcomp hdrs trls))))
+      (if is_stream_resp
+        (then (ret (new GrpcResponse true 0 msg (alloc_bytes 0) raw_body rcomp hdrs trls))))
+      (if (eq (len raw_body) 0)
+        (then (ret (new GrpcResponse true 0 msg (alloc_bytes 0) raw_body rcomp hdrs trls))))
+      (let fr (call gf::grpc_frame_decode raw_body 0 rcomp max_msg_bytes))
+      (if (not (get fr ok))
+        (then (ret (new GrpcResponse false 13 "malformed grpc frame" (alloc_bytes 0) raw_body rcomp hdrs trls))))
+      (ret (new GrpcResponse true 0 msg (get fr payload) raw_body rcomp hdrs trls))))
+
+  (fn grpc_call_unary
+    (params (mut gc GrpcClient) (ref full_method bytes) (ref req_proto bytes) (ref opts GrpcCallOpts))
+    (eff alloc net)
+    (ret GrpcResponse)
+    (body
+      (let fr (call gf::grpc_frame_encode req_proto (get opts compress_enc)))
+      (if (lt (len fr) 5) (then (ret (call bad_grpc_resp 13 "failed to encode grpc request"))))
+      (let sid (call grpc_send_raw gc full_method fr opts))
+      (if (le sid 0) (then (ret (call bad_grpc_resp 14 "failed to send grpc request"))))
+      (ret (call grpc_read_raw gc sid false (get opts max_msg_bytes)))))
+
+  (fn grpc_call_server_stream
+    (params (mut gc GrpcClient) (ref full_method bytes) (ref req_proto bytes) (ref opts GrpcCallOpts))
+    (eff alloc net)
+    (ret GrpcResponse)
+    (body
+      (let fr (call gf::grpc_frame_encode req_proto (get opts compress_enc)))
+      (if (lt (len fr) 5) (then (ret (call bad_grpc_resp 13 "failed to encode grpc request"))))
+      (let sid (call grpc_send_raw gc full_method fr opts))
+      (if (le sid 0) (then (ret (call bad_grpc_resp 14 "failed to send grpc request"))))
+      (ret (call grpc_read_raw gc sid true (get opts max_msg_bytes)))))
+
+  (fn grpc_call_client_stream
+    (params (mut gc GrpcClient) (ref full_method bytes) (ref req_frames bytes) (ref opts GrpcCallOpts))
+    (eff alloc net)
+    (ret GrpcResponse)
+    (body
+      (let sid (call grpc_send_raw gc full_method req_frames opts))
+      (if (le sid 0) (then (ret (call bad_grpc_resp 14 "failed to send grpc stream"))))
+      (ret (call grpc_read_raw gc sid false (get opts max_msg_bytes)))))
+
+  (fn grpc_call_bidi_stream
+    (params (mut gc GrpcClient) (ref full_method bytes) (ref req_frames bytes) (ref opts GrpcCallOpts))
+    (eff alloc net)
+    (ret GrpcResponse)
+    (body
+      (let sid (call grpc_send_raw gc full_method req_frames opts))
+      (if (le sid 0) (then (ret (call bad_grpc_resp 14 "failed to send grpc bidi stream"))))
+      (ret (call grpc_read_raw gc sid true (get opts max_msg_bytes)))))
+
+  (fn grpc_stream_next
+    (params (ref resp GrpcResponse) (val off i64))
+    (eff alloc)
+    (ret gf::GrpcFrame)
+    (body (ret (call gf::grpc_frame_decode (get resp raw_frames) off (get resp resp_comp) DEFAULT_MAX_MSG))))
+
+  (fn grpc_health_check
+    (params (mut gc GrpcClient) (ref service_name bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let req (call gf::health_check_req_encode service_name))
+      (let resp (call grpc_call_unary gc "/grpc.health.v1.Health/Check" req (call grpc_opts_default)))
+      (if (not (get resp ok)) (then (ret -1)))
+      (ret (call gf::health_check_resp_decode (get resp payload)))))
+
+  (fn grpc_reflect_list_services
+    (params (mut gc GrpcClient))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (let req_b (call sb::str_buf_new 32))
+      (let _p (call gf::grpc_frames_push req_b (call gf::reflect_list_req_encode) 0))
+      (let resp (call grpc_call_bidi_stream gc "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
+                  (call sb::str_buf_finish req_b) (call grpc_opts_default)))
+      (if (not (get resp ok)) (then (ret (alloc_bytes 0))))
+      (let fr (call grpc_stream_next resp 0))
+      (if (not (get fr ok)) (then (ret (alloc_bytes 0))))
+      (ret (call gf::reflect_list_resp_decode (get fr payload)))))
+)

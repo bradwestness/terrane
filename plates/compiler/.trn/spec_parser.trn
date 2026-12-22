@@ -95,6 +95,7 @@
   ;   48=REC_WASM_HASH     ([48, hash_s, hash_e, line_no, 0, 0])
   ;   49=REC_CONFIG        ([49, row_s, row_e, line_no, 0, 0])
   ;   50=REC_SERVICE       ([50, bul_s, bul_e, line_no, 0, 0])
+  ;   51=REC_GRPC          ([51, bul_s, bul_e, line_no, 0, 0])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1308,6 +1309,13 @@
           (if (ne (band seen 524288) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 524288))
           (store st ST_SECTION 22)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "grpc")
+        (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+          (if (ne (band seen 1048576) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 1048576))
+          (store st ST_SECTION 23)
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
@@ -2934,6 +2942,10 @@
       (if (eq sec 22)
         (then
           (if is_bul (then (do (call emit_rec out 50 bs b line_no 0 0))))
+          (ret STATUS_OK)))
+      (if (eq sec 23)
+        (then
+          (if is_bul (then (do (call emit_rec out 51 bs b line_no 0 0))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

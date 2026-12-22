@@ -30,7 +30,7 @@
             (let fn_s (add pos 2))
             ; Last line of `rw_qual` ends with the closing `)` of `(module ...)`: trim it if `le_ == qe`
             (let fn_e (select (and (eq le_ qe) (gt le_ fn_s)) (sub le_ 1) le_))
-            (ret (call copy_slice rw_buf fn_s (sub fn_e fn_s)))))
+            (ret (call cli/plate/parts::copy_slice rw_buf fn_s (sub fn_e fn_s)))))
         (if (lt le_ qe) (then (set pos (add le_ 1))) (else (set pos qe))))
       (ret (alloc_bytes 0))))
 
@@ -264,11 +264,11 @@
                  (call std/core/cursor::slices_eq rw_callees cpos (sub ctab cpos) qname 0 (len qname))
                  (lt (add ctab 1) cle))
           (then
-            (let cal (call copy_slice rw_callees (add ctab 1) (sub cle (add ctab 1))))
+            (let cal (call cli/plate/parts::copy_slice rw_callees (add ctab 1) (sub cle (add ctab 1))))
             (let csep (call rfind_double_colon cal))
             (if (ge csep 0)
               (then
-                (let cal_ns (call copy_slice cal 0 csep))
+                (let cal_ns (call cli/plate/parts::copy_slice cal 0 csep))
                 (let_mut tgt_p -1)
                 (let_mut tgt_allow e_allow)
                 (if (and (ge md_start 0) (ge md_cnt 0) (le md_start mem_dep_cnt) (le md_cnt (sub mem_dep_cnt md_start)))
@@ -279,7 +279,7 @@
                       (decreases (sub md_cnt mdi))
                       (lt mdi md_cnt)
                       (let mdb (mul (add md_start mdi) MEM_DEP_STRIDE))
-                      (let dp_nm (call copy_slice cat_text (load mem_deps (add mdb 1)) (load mem_deps (add mdb 2))))
+                      (let dp_nm (call cli/plate/parts::copy_slice cat_text (load mem_deps (add mdb 1)) (load mem_deps (add mdb 2))))
                       (let dp_pi (call find_plate_idx plate_meta plate_cnt cat_text dp_nm))
                       (if (ge dp_pi 0)
                         (then
@@ -373,11 +373,11 @@
         (let tab (call std/core/cursor::index_of_byte root_callees rpos le_ 9))
         (if (and (ge tab 0) (lt (add tab 1) le_))
           (then
-            (let callee (call copy_slice root_callees (add tab 1) (sub le_ (add tab 1))))
+            (let callee (call cli/plate/parts::copy_slice root_callees (add tab 1) (sub le_ (add tab 1))))
             (let sep (call rfind_double_colon callee))
             (if (ge sep 0)
               (then
-                (let cns (call copy_slice callee 0 sep))
+                (let cns (call cli/plate/parts::copy_slice callee 0 sep))
                 (let_mut found_d -1)
                 (let_mut dj 0)
                 (while
@@ -512,7 +512,7 @@
         (if (and (ge pidx 0) (lt pidx plate_cnt))
           (then
             (let pb (mul pidx PLATE_STRIDE))
-            (let raw_plan (call copy_slice cat_text (load plate_meta (add pb 4)) (load plate_meta (add pb 5))))
+            (let raw_plan (call cli/plate/parts::copy_slice cat_text (load plate_meta (add pb 4)) (load plate_meta (add pb 5))))
             (do (call emit_plate_summary_from_plan raw_plan out))))
         (set pi2 (add pi2 1)))
 
@@ -561,15 +561,15 @@
         (and (lt phead (load pend_tail_b 0)) (lt phead MAX_PENDING))
         (let pqb (mul phead PENDING_STRIDE))
         (let csnap0 (get cat_sb data))
-        (let sub_name (call copy_slice csnap0 (load pend_q pqb) (load pend_q (add pqb 1))))
-        (let sub_hash (call copy_slice csnap0 (load pend_q (add pqb 2)) (load pend_q (add pqb 3))))
+        (let sub_name (call cli/plate/parts::copy_slice csnap0 (load pend_q pqb) (load pend_q (add pqb 1))))
+        (let sub_hash (call cli/plate/parts::copy_slice csnap0 (load pend_q (add pqb 2)) (load pend_q (add pqb 3))))
         (let cur_pc0 (load plate_cnt_b 0))
         (let cur_pc (select (and (ge cur_pc0 0) (le cur_pc0 MAX_PLATES)) cur_pc0 0))
         (let ex_p (call find_plate_idx plate_meta cur_pc csnap0 sub_name))
         (if (ge ex_p 0)
           (then
             (let pb (mul ex_p PLATE_STRIDE))
-            (let mh (call copy_slice csnap0 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
+            (let mh (call cli/plate/parts::copy_slice csnap0 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
             (do (call verify_hash_pin sub_name sub_hash mh err_spans err_cnt err_sb)))
           (elif (le (len sub_name) 256)
             (let plan (call discover_plate_bound root_count sub_name binds))
@@ -578,14 +578,14 @@
                 ; Hash-pinned transitive deps always fail closed; unpinned transitive deps of
                 ; unused sibling modules are deferred so Phase 3 fails closed iff actually called.
                 (if (gt (len sub_hash) 0)
-                  (then (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))))
+                  (then (do (call push_err err_spans err_cnt err_sb (call cli/plate/parts::copy_slice plan 1 (sub (len plan) 1)))))))
               (else
                 (let np (call ingest_plate_plan plan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
                 (if (ge np 0)
                   (then
                     (let csnap1 (get cat_sb data))
                     (let pb (mul np PLATE_STRIDE))
-                    (let mh (call copy_slice csnap1 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
+                    (let mh (call cli/plate/parts::copy_slice csnap1 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
                     (do (call verify_hash_pin sub_name sub_hash mh err_spans err_cnt err_sb))))))))
         (set phead (add phead 1)))
       (ret unit)))
@@ -651,14 +651,14 @@
         (set eq_head (add eq_head 1))
 
         (let eq_snap (get eq_sb data))
-        (let qname (call copy_slice eq_snap qn_s qn_n))
+        (let qname (call cli/plate/parts::copy_slice eq_snap qn_s qn_n))
         (let sep (call rfind_double_colon qname))
         (if (and (ge sep 0) (ge e_pidx 0) (lt e_pidx plate_cnt))
           (then
-            (let ns (call copy_slice qname 0 sep))
-            (let fname (call copy_slice qname (add sep 2) (sub (len qname) (add sep 2))))
+            (let ns (call cli/plate/parts::copy_slice qname 0 sep))
+            (let fname (call cli/plate/parts::copy_slice qname (add sep 2) (sub (len qname) (add sep 2))))
             (let pb (mul e_pidx PLATE_STRIDE))
-            (let pname (call copy_slice cat_text (load plate_meta pb) (load plate_meta (add pb 1))))
+            (let pname (call cli/plate/parts::copy_slice cat_text (load plate_meta pb) (load plate_meta (add pb 1))))
             (let mi (call find_member_in_plate plate_meta e_pidx cat_mems cat_mem_cnt cat_text ns))
             (if (lt mi 0)
               (then
@@ -673,8 +673,8 @@
                 (do (call push_err err_spans err_cnt err_sb (call std/alloc/str_buf::str_buf_finish msb))))
               (else
                 (let mb (mul mi CAT_MEM_STRIDE))
-                (let spec_rel (call copy_slice cat_text (load cat_mems (add mb 3)) (load cat_mems (add mb 4))))
-                (let mod_rel (call copy_slice cat_text (load cat_mems (add mb 5)) (load cat_mems (add mb 6))))
+                (let spec_rel (call cli/plate/parts::copy_slice cat_text (load cat_mems (add mb 3)) (load cat_mems (add mb 4))))
+                (let mod_rel (call cli/plate/parts::copy_slice cat_text (load cat_mems (add mb 5)) (load cat_mems (add mb 6))))
                 (let_mut rw_idx (load cat_mems (add mb 7)))
                 (if (lt rw_idx 0)
                   (then
@@ -699,7 +699,7 @@
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb "')"))
                         (do (call push_err err_spans err_cnt err_sb (call std/alloc/str_buf::str_buf_finish msb))))
                       (elif (and (eq e_cross 1)
-                                 (not (call exports_contain cat_text (load cat_mems (add mb 8)) (load cat_mems (add mb 9)) fname)))
+                                 (not (call cli/plate/parts::exports_contain cat_text (load cat_mems (add mb 8)) (load cat_mems (add mb 9)) fname)))
                         (let msb (call std/alloc/str_buf::str_buf_new 224))
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb "visibility violation: function '"))
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb fname))
@@ -733,7 +733,7 @@
                                 (store vis_edges (add vb 2) e_allow)
                                 (set vis_cnt (add vis_cnt 1))))
                             (do (call check_and_report_attenuation qname fn_eff pname e_allow err_spans err_cnt err_sb))
-                            (let rw_callees (call copy_slice rw_snap (load rw_meta (add rwb 2)) (load rw_meta (add rwb 3))))
+                            (let rw_callees (call cli/plate/parts::copy_slice rw_snap (load rw_meta (add rwb 2)) (load rw_meta (add rwb 3))))
                             (set eq_tail (call enqueue_member_callees qname ns e_pidx e_allow rw_callees (load cat_mems (add mb 10)) (load cat_mems (add mb 11)) plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb))
                             (let_mut already 0)
                             (let_mut ei2 0)
@@ -853,7 +853,7 @@
         (if (eq (load_u8 root_src (add ns_s i)) 47) (then (set last_sl i)))
         (set i (add i 1)))
       (if (le last_sl 0) (then (ret (alloc_bytes 0))))
-      (ret (call copy_slice root_src ns_s last_sl))))
+      (ret (call cli/plate/parts::copy_slice root_src ns_s last_sl))))
 
   ; Returns `true` iff `root_callees` calls a sibling module `<self_plate>/<mod>` not yet in `direct_mems`.
   (fn callees_need_self_plate
@@ -880,7 +880,7 @@
         (let tab (call std/core/cursor::index_of_byte root_callees rpos le_ 9))
         (if (and (ge tab 0) (lt (add tab 1) le_))
           (then
-            (let callee (call copy_slice root_callees (add tab 1) (sub le_ (add tab 1))))
+            (let callee (call cli/plate/parts::copy_slice root_callees (add tab 1) (sub le_ (add tab 1))))
             (let sep (call rfind_double_colon callee))
             (if (gt sep spn)
               (then
@@ -918,7 +918,7 @@
       (let mod_len (call std/core/cursor::read_u32_le req_tlv pos))
       (set pos (add pos 4))
       (if (gt mod_len (sub rlen pos)) (then (ret (call err_single "truncated link request"))))
-      (let mod_src (call copy_slice req_tlv pos mod_len))
+      (let mod_src (call cli/plate/parts::copy_slice req_tlv pos mod_len))
       (set pos (add pos mod_len))
       (if (gt pos (sub rlen 4)) (then (ret (call err_single "truncated link request"))))
       (let dep_count0 (call std/core/cursor::read_u32_le req_tlv pos))
@@ -997,13 +997,13 @@
         (let dpl (call std/core/cursor::read_u32_le req_tlv pos))
         (set pos (add pos 4))
         (if (gt dpl (sub rlen pos)) (then (ret (call err_single "truncated link request"))))
-        (let dp_name (call copy_slice req_tlv pos dpl))
+        (let dp_name (call cli/plate/parts::copy_slice req_tlv pos dpl))
         (set pos (add pos dpl))
         (if (gt pos (sub rlen 4)) (then (ret (call err_single "truncated link request"))))
         (let dhl (call std/core/cursor::read_u32_le req_tlv pos))
         (set pos (add pos 4))
         (if (gt dhl (sub rlen pos)) (then (ret (call err_single "truncated link request"))))
-        (let dp_hash (call copy_slice req_tlv pos dhl))
+        (let dp_hash (call cli/plate/parts::copy_slice req_tlv pos dhl))
         (set pos (add pos dhl))
         (if (gt pos (sub rlen 8)) (then (ret (call err_single "truncated link request"))))
         (let dp_allow (call std/core/cursor::read_i64_le req_tlv pos))
@@ -1022,7 +1022,7 @@
                 (let plan (call discover_plate_bound root_count dp_name binds))
                 (if (ne (load_u8 plan 0) 0)
                   (then
-                    (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))
+                    (do (call push_err err_spans err_cnt err_sb (call cli/plate/parts::copy_slice plan 1 (sub (len plan) 1)))))
                   (else
                     (set pidx (call ingest_plate_plan plan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
                     (set binds (call cli/plate/parts::harvest_plate_bindings root_count dp_name binds))))))
@@ -1030,7 +1030,7 @@
               (then
                 (let csnap (get cat_sb data))
                 (let pb (mul pidx PLATE_STRIDE))
-                (let mh (call copy_slice csnap (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
+                (let mh (call cli/plate/parts::copy_slice csnap (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
                 (do (call verify_hash_pin dp_name dp_hash mh err_spans err_cnt err_sb))
                 (if (lt direct_plate_cnt MAX_PLATES)
                   (then
@@ -1091,7 +1091,7 @@
                   (set binds (call cli/plate/parts::harvest_plate_bindings root_count self_plate binds)))
                 (else
                   (if (gt (len splan) 1)
-                    (then (do (call push_err err_spans err_cnt err_sb (call copy_slice splan 1 (sub (len splan) 1))))))))))
+                    (then (do (call push_err err_spans err_cnt err_sb (call cli/plate/parts::copy_slice splan 1 (sub (len splan) 1))))))))))
           (if (and (ge spidx 0) (lt spidx MAX_PLATES))
             (then
               (let csnap (get cat_sb data))

@@ -8462,6 +8462,564 @@ class NativeCliSuite:
                 h1_sock.close()
                 t_h1.join(timeout=2.0)
 
+    def test_native_protobuf_and_grpc_e2e(self) -> None:
+        """Suite #50: std/proto wire codec, ext/grpc (h2c + TLS 1.3 ALPN h2, unary + all 3 streaming modes,
+        gzip/zstd, deadlines, W3C traceparent, Health, Reflection), and compile-time ## Grpc / .proto synthesis."""
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl binary required for gRPC TLS 1.3 ALPN tests"
+
+        # 1. Run native unit suites for plates/std/proto and plates/ext/grpc
+        for target_plate in ("plates/std/proto", "plates/ext/grpc"):
+            res = run_cmd([self.terrane, "test", target_plate], cwd=self.repo_root)
+            assert b"test ok:" in res.stdout, f"terrane test {target_plate} failed:\n{res.stdout}\n{res.stderr}"
+
+        proto_src = (
+            'syntax = "proto3";\n'
+            "package greeter;\n\n"
+            "message HelloRequest {\n"
+            "  string name = 1;\n"
+            "  int64 count = 2;\n"
+            "  sint64 delta = 3;\n"
+            "  bool loud = 4;\n"
+            "  fixed32 tag = 5;\n"
+            "}\n\n"
+            "message HelloReply {\n"
+            "  string message = 1;\n"
+            "  int64 seq = 2;\n"
+            "}\n\n"
+            "service Greeter {\n"
+            "  rpc SayHello (HelloRequest) returns (HelloReply);\n"
+            "  rpc StreamReplies (HelloRequest) returns (stream HelloReply);\n"
+            "  rpc CollectNames (stream HelloRequest) returns (HelloReply);\n"
+            "  rpc Chat (stream HelloRequest) returns (stream HelloReply);\n"
+            "}\n"
+        )
+
+        with tempfile.TemporaryDirectory(prefix="trn_grpc_") as td:
+            ws = Path(td)
+            for sub in ("core", "alloc", "text", "json", "io", "time", "rand", "compress", "crypto", "net", "http", "proto"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            for sub in ("resilience", "tls", "http", "otel", "grpc"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
+
+            # 2. Compile-time rejections: (a) path traversal in ## Grpc, (b) handler binding without ext/grpc dep
+            bad_trav = ws / "plates" / "bad_trav"
+            (bad_trav / ".trn").mkdir(parents=True)
+            (bad_trav / "_plate.trn.v.md").write_text(
+                "# bad_trav\n\n## Permissions\n- Only: `alloc`\n\n## Grpc\n- `../evil.proto`\n",
+                encoding="utf-8",
+            )
+            (bad_trav / "main.trn.v.md").write_text(
+                "# bad_trav/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_trav / ".trn" / "main.trn").write_text(
+                "(module bad_trav/main (fn main (params (ref args bytes)) (eff alloc) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            r_trav = run_cmd([self.terrane, "build", "bad_trav", "--native", "-o", str(ws / exe("bad_trav"))], cwd=ws, expect_ok=False)
+            assert r_trav.returncode != 0, "expected path-traversal .proto to be rejected"
+            assert b"unsafe .proto" in (r_trav.stdout + r_trav.stderr)
+
+            bad_dep = ws / "plates" / "bad_dep"
+            (bad_dep / "proto").mkdir(parents=True)
+            (bad_dep / ".trn").mkdir(parents=True)
+            (bad_dep / "proto" / "greeter.proto").write_text(proto_src, encoding="utf-8")
+            (bad_dep / "_plate.trn.v.md").write_text(
+                "# bad_dep\n\n## Permissions\n- Only: `alloc`\n\n"
+                "## Grpc\n- `proto/greeter.proto`\n- `greeter.Greeter/SayHello` -> `handlers::say_hello`\n",
+                encoding="utf-8",
+            )
+            (bad_dep / "main.trn.v.md").write_text(
+                "# bad_dep/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (bad_dep / ".trn" / "main.trn").write_text(
+                "(module bad_dep/main (fn main (params (ref args bytes)) (eff alloc) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            r_dep = run_cmd([self.terrane, "build", "bad_dep", "--native", "-o", str(ws / exe("bad_dep"))], cwd=ws, expect_ok=False)
+            assert r_dep.returncode != 0, "expected handler binding without ext/grpc to be rejected"
+            assert b"ext/grpc" in (r_dep.stdout + r_dep.stderr)
+
+            # 3. Pure Only: alloc Plate with ## Grpc (capability-attenuated codecs only; zero net/fs!)
+            pure_pb = ws / "plates" / "pure_pb"
+            (pure_pb / "proto").mkdir(parents=True)
+            (pure_pb / ".trn").mkdir(parents=True)
+            (pure_pb / "proto" / "greeter.proto").write_text(proto_src, encoding="utf-8")
+            (pure_pb / "_plate.trn.v.md").write_text(
+                "# pure_pb\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/proto` (allow: `alloc`)\n\n"
+                "## Grpc\n- `proto/greeter.proto`\n",
+                encoding="utf-8",
+            )
+            (pure_pb / "main.trn.v.md").write_text(
+                "# pure_pb/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/proto` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (pure_pb / ".trn" / "main.trn").write_text(
+                "(module pure_pb/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/proto/wire as pb)\n"
+                "  (use pure_pb/grpc as gpb)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64) (body\n"
+                "    (let ub (call sb::str_buf_new 16))\n"
+                "    (let _u (call pb::pb_put_varint ub 99 777))\n"
+                "    (let unk (call sb::str_buf_finish ub))\n"
+                "    (let req (new gpb::HelloRequest \"Terrane\" 42 -7 true 305419896 unk))\n"
+                "    (let wire (call gpb::encode_HelloRequest req))\n"
+                "    (let dec (call gpb::decode_HelloRequest wire))\n"
+                "    (if (not (call cur::bytes_eq (get dec name) \"Terrane\")) (then (ret 10)))\n"
+                "    (if (ne (get dec count) 42) (then (ret 11)))\n"
+                "    (if (ne (get dec delta) -7) (then (ret 12)))\n"
+                "    (if (not (get dec loud)) (then (ret 13)))\n"
+                "    (if (ne (get dec tag) 305419896) (then (ret 14)))\n"
+                "    (if (not (call cur::bytes_eq (get dec unknown_fields) unk)) (then (ret 15)))\n"
+                "    (let wire2 (call gpb::encode_HelloRequest dec))\n"
+                "    (if (not (call cur::bytes_eq wire wire2)) (then (ret 16)))\n"
+                "    (do (host io.write_bytes wire))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            pure_bin = ws / exe("pure_pb")
+            run_cmd([self.terrane, "build", "pure_pb", "--native", "--no-cache", "-o", str(pure_bin)], cwd=ws)
+            pure_res = run_cmd([str(pure_bin)], cwd=ws)
+            # Canonical Protobuf v3 wire encoding check:
+            # field 1 string "Terrane": 0x0a 0x07 "Terrane"
+            # field 2 varint 42: 0x10 0x2a
+            # field 3 sint64 -7 (zigzag = 13): 0x18 0x0d
+            # field 4 bool true: 0x20 0x01
+            # field 5 fixed32 0x12345678: 0x2d 0x78 0x56 0x34 0x12
+            # unknown field 99 varint 777: key=(99<<3)|0=792=(0x98,0x06), val=777=(0x89,0x06)
+            expected_wire = (
+                b"\x0a\x07Terrane"
+                b"\x10\x2a"
+                b"\x18\x0d"
+                b"\x20\x01"
+                b"\x2d\x78\x56\x34\x12"
+                b"\x98\x06\x89\x06"
+            )
+            assert pure_res.stdout == expected_wire, f"protobuf wire mismatch: got {pure_res.stdout.hex()} expected {expected_wire.hex()}"
+
+            # 4. Generate ephemeral Ed25519 Root CA + localhost cert for TLS 1.3 ALPN "h2" gRPC channel
+            ca_key = ws / "ca.key"
+            ca_crt = ws / "ca.crt"
+            srv_key = ws / "srv.key"
+            srv_csr = ws / "srv.csr"
+            srv_crt = ws / "srv.crt"
+            srv_ext = ws / "srv.ext"
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(ca_key)], cwd=ws)
+            run_cmd(
+                [
+                    openssl_bin, "req", "-x509", "-new", "-key", str(ca_key),
+                    "-days", "2", "-subj", "/CN=TerraneGrpcTestCA",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-out", str(ca_crt),
+                ],
+                cwd=ws,
+            )
+            srv_ext.write_text(
+                "basicConstraints=CA:FALSE\n"
+                "keyUsage=digitalSignature\n"
+                "extendedKeyUsage=serverAuth\n"
+                "subjectAltName=DNS:localhost,IP:127.0.0.1\n",
+                encoding="utf-8",
+            )
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(srv_key)], cwd=ws)
+            run_cmd([openssl_bin, "req", "-new", "-key", str(srv_key), "-subj", "/CN=localhost", "-out", str(srv_csr)], cwd=ws)
+            run_cmd(
+                [
+                    openssl_bin, "x509", "-req", "-in", str(srv_csr),
+                    "-CA", str(ca_crt), "-CAkey", str(ca_key), "-CAcreateserial",
+                    "-days", "2", "-extfile", str(srv_ext), "-out", str(srv_crt),
+                ],
+                cwd=ws,
+            )
+
+            # 5. Full gRPC Plate `grpc_demo` with ## Grpc handler wiring (`handlers.trn` is Only: alloc!)
+            def pick_free_port() -> int:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.bind(("127.0.0.1", 0))
+                    return int(s.getsockname()[1])
+
+            p_h2c = pick_free_port()
+            p_tls = pick_free_port()
+            demo = ws / "plates" / "grpc_demo"
+            (demo / "proto").mkdir(parents=True)
+            (demo / ".trn").mkdir(parents=True)
+            (demo / "proto" / "greeter.proto").write_text(proto_src, encoding="utf-8")
+            demo_deps = (
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/proto` (allow: `alloc`)\n"
+                "- `std/net` (allow: `alloc, fs, net`)\n"
+                "- `std/http` (allow: `alloc`)\n"
+                "- `ext/otel` (allow: `alloc`)\n"
+                "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, clock, fs, net, rng`)\n"
+                "- `ext/grpc` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n"
+                "- Max fn branches: <= 60\n- Overflow: checked\n\n"
+            )
+            (demo / "_plate.trn.v.md").write_text(
+                "# grpc_demo\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
+                + demo_deps
+                + "## Grpc\n"
+                "- `proto/greeter.proto`\n"
+                "- `greeter.Greeter/SayHello` -> `handlers::say_hello`\n",
+                encoding="utf-8",
+            )
+            (demo / "handlers.trn.v.md").write_text(
+                "# grpc_demo/handlers\n\nPure alloc gRPC handler module.\n\n"
+                "## Permissions\n- Only: `alloc`\n\n"
+                "## Dependencies\n- `std/alloc` (allow: `alloc`)\n- `std/proto` (allow: `alloc`)\n\n"
+                "## Limits\n- Wasm size: <= 320 KB\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `say_hello(req: grpc_demo/grpc::HelloRequest) -> grpc_demo/grpc::HelloReply`\n\n"
+                "Builds a typed HelloReply from HelloRequest.\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "handlers.trn").write_text(
+                "(module grpc_demo/handlers\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use grpc_demo/grpc as gpb)\n"
+                "  (fn say_hello\n"
+                "    (params (ref req gpb::HelloRequest))\n"
+                "    (eff alloc)\n"
+                "    (ret gpb::HelloReply)\n"
+                "    (body\n"
+                "      (let out (call sb::str_buf_new 64))\n"
+                "      (do (call sb::str_buf_push_bytes out (select (get req loud) \"HELLO \" \"hello \")))\n"
+                "      (do (call sb::str_buf_push_bytes out (get req name)))\n"
+                "      (ret (new gpb::HelloReply (call sb::str_buf_finish out) (add (get req count) (get req delta)) (alloc_bytes 0)))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            (demo / "main.trn.v.md").write_text(
+                "# grpc_demo/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
+                + demo_deps
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns gRPC E2E client & server modes.\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "main.trn").write_text(
+                f"""(module grpc_demo/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use std/http/server as srv)
+  (use ext/otel/context as otel)
+  (use ext/tls/conn as tls)
+  (use ext/grpc/frame as gf)
+  (use ext/grpc/client as gcli)
+  (use ext/grpc/server as gsrv)
+  (use grpc_demo/grpc as gpb)
+  (use grpc_demo/grpc_server as gdisp)
+
+  (fn handle_call
+    (params (mut gs gsrv::GrpcServerConn) (ref call gsrv::GrpcCall))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let m (get call method))
+      (let sid (get call stream_id))
+      ; Check server-streaming: 1 request -> 3 replies
+      (if (call cur::bytes_eq m "/greeter.Greeter/StreamReplies")
+        (then
+          (let req (call gpb::decode_HelloRequest (get call payload)))
+          (let fsb (call sb::str_buf_new 128))
+          (let_mut k 1)
+          (while (inv (and (ge k 1) (le k 4))) (decreases (sub 4 k)) (le k 3)
+            (let rep (new gpb::HelloReply (get req name) (add (get req count) k) (alloc_bytes 0)))
+            (let _p (call gf::grpc_frames_push fsb (call gpb::encode_HelloReply rep) 0))
+            (set k (add k 1)))
+          (ret (call gsrv::grpc_server_send_stream gs sid (call sb::str_buf_finish fsb) 0 "" 0))))
+      ; Check client-streaming: 3 requests -> 1 aggregated reply
+      (if (call cur::bytes_eq m "/greeter.Greeter/CollectNames")
+        (then
+          (let nsb (call sb::str_buf_new 64))
+          (let_mut sum_c 0)
+          (let_mut off 0)
+          (let_mut guard 0)
+          (while (inv (and (ge off 0) (ge guard 0) (le guard 16))) (decreases (sub 16 guard)) (lt guard 16)
+            (let fr (call gsrv::grpc_call_stream_next call off))
+            (if (or (get fr eof) (not (get fr ok))) (then (break)))
+            (let r (call gpb::decode_HelloRequest (get fr payload)))
+            (if (gt guard 0) (then (do (call sb::str_buf_push_u8 nsb 44))))
+            (do (call sb::str_buf_push_bytes nsb (get r name)))
+            (set sum_c (add sum_c (get r count)))
+            (set off (get fr next_off))
+            (set guard (add guard 1)))
+          (let wire (call gpb::encode_HelloReply (new gpb::HelloReply (call sb::str_buf_finish nsb) sum_c (alloc_bytes 0))))
+          (ret (call gsrv::grpc_server_send_unary gs sid wire 0 "" 0))))
+      ; Check bidirectional streaming: 3 requests -> 3 echoed replies
+      (if (call cur::bytes_eq m "/greeter.Greeter/Chat")
+        (then
+          (let fsb (call sb::str_buf_new 128))
+          (let_mut off 0)
+          (let_mut guard 0)
+          (while (inv (and (ge off 0) (ge guard 0) (le guard 16))) (decreases (sub 16 guard)) (lt guard 16)
+            (let fr (call gsrv::grpc_call_stream_next call off))
+            (if (or (get fr eof) (not (get fr ok))) (then (break)))
+            (let r (call gpb::decode_HelloRequest (get fr payload)))
+            (let rep (new gpb::HelloReply (get r name) (mul (get r count) 10) (alloc_bytes 0)))
+            (let _p (call gf::grpc_frames_push fsb (call gpb::encode_HelloReply rep) 0))
+            (set off (get fr next_off))
+            (set guard (add guard 1)))
+          (ret (call gsrv::grpc_server_send_stream gs sid (call sb::str_buf_finish fsb) 0 "" 0))))
+      ; Verify W3C traceparent propagation & metadata when x-check-trace is set
+      (let chk (call srv::header_value (get call headers) "x-check-trace"))
+      (if (call cur::bytes_eq chk "1")
+        (then
+          (let tc (get call trace))
+          (let tid (call otel::format_trace_id tc))
+          (if (or (not (get tc valid))
+                  (not (call cur::bytes_eq tid "4bf92f3577b34da6a3ce929d0e0e4736"))
+                  (ne (get call timeout_ms) 5000))
+            (then (ret (call gsrv::grpc_server_send_error gs sid 3 "bad trace or timeout"))))))
+      ; Delegate Health, Reflection, and SayHello to synthesized `grpc_server::grpc_dispatch`!
+      (ret (call gdisp::grpc_dispatch gs call true))))
+
+  (fn run_server_loop
+    (params (mut gs gsrv::GrpcServerConn))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let_mut iters 0)
+      (while (inv (and (ge iters 0) (le iters 64))) (decreases (sub 64 iters)) (lt iters 64)
+        (let c (call gsrv::grpc_server_next_call gs))
+        (if (get c eof) (then (break)))
+        (if (not (get c ok)) (then (ret 19)))
+        (if (not (call handle_call gs c)) (then (ret 18)))
+        (set iters (add iters 1)))
+      (ret 0)))
+
+  (fn run_srv_h2c
+    (params (val port i64))
+    (eff alloc io net)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 10)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let gs (call gsrv::grpc_accept_h2c lfd))
+      (if (not (get gs ok)) (then (do (call tcp::close lfd)) (ret 11)))
+      (let rc (call run_server_loop gs))
+      (do (call gsrv::grpc_server_close gs))
+      (do (call tcp::close lfd))
+      (ret rc)))
+
+  (fn run_srv_tls
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let cert (host fs.read_bytes "srv.crt"))
+      (let key (host fs.read_bytes "srv.key"))
+      (let cfg0 (call tls::tls_config_with_identity (call tls::tls_config_default) cert key))
+      (let cfg (call tls::tls_config_with_alpn cfg0 "h2"))
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 40)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let gs (call gsrv::grpc_accept_tls lfd cfg))
+      (if (not (get gs ok)) (then (do (call tcp::close lfd)) (ret 41)))
+      (let rc (call run_server_loop gs))
+      (do (call gsrv::grpc_server_close gs))
+      (do (call tcp::close lfd))
+      (ret rc)))
+
+  (fn run_cli_h2c
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let gc (call gcli::grpc_connect_h2c "127.0.0.1" port 5000 10000))
+      (if (not (get gc ok)) (then (ret 20)))
+      (let empty (alloc_bytes 0))
+      ; 1. Synthesized typed unary stub: identity + W3C traceparent + grpc-timeout + custom metadata
+      (let tctx (call otel::parse_traceparent "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"))
+      (let o0 (call gcli::grpc_opts_with_timeout (call gcli::grpc_opts_default) 5000))
+      (let o1 (call gcli::grpc_opts_with_metadata o0 "x-check-trace: 1"))
+      (let o_id (call gcli::grpc_opts_with_trace o1 tctx))
+      (let r1 (call gpb::call_SayHello gc (new gpb::HelloRequest "World" 10 -3 false 0 empty) o_id))
+      (let v1 (get r1 value))
+      (if (or (not (get r1 ok)) (ne (get r1 status_code) 0)
+              (not (call cur::bytes_eq (get v1 message) "hello World"))
+              (ne (get v1 seq) 7))
+        (then (do (call gcli::grpc_close gc)) (ret 21)))
+      ; 2. Unary with gzip compression (comp=1)
+      (let o_gz (call gcli::grpc_opts_with_compression (call gcli::grpc_opts_default) 1))
+      (let r2 (call gpb::call_SayHello gc (new gpb::HelloRequest "GzipUser" 100 5 true 0 empty) o_gz))
+      (let v2 (get r2 value))
+      (if (or (not (get r2 ok)) (not (call cur::bytes_eq (get v2 message) "HELLO GzipUser"))
+              (ne (get v2 seq) 105))
+        (then (do (call gcli::grpc_close gc)) (ret 22)))
+      ; 3. Unary with zstd compression (comp=2)
+      (let o_zs (call gcli::grpc_opts_with_compression (call gcli::grpc_opts_default) 2))
+      (let r3 (call gpb::call_SayHello gc (new gpb::HelloRequest "ZstdUser" 50 -10 true 0 empty) o_zs))
+      (let v3 (get r3 value))
+      (if (or (not (get r3 ok)) (not (call cur::bytes_eq (get v3 message) "HELLO ZstdUser"))
+              (ne (get v3 seq) 40))
+        (then (do (call gcli::grpc_close gc)) (ret 23)))
+      ; 4. Built-in gRPC Health Checking (overall, named service, unknown service)
+      (if (ne (call gcli::grpc_health_check gc "") 1) (then (do (call gcli::grpc_close gc)) (ret 24)))
+      (if (ne (call gcli::grpc_health_check gc "greeter.Greeter") 1) (then (do (call gcli::grpc_close gc)) (ret 25)))
+      (if (ne (call gcli::grpc_health_check gc "unknown.Svc") -1) (then (do (call gcli::grpc_close gc)) (ret 26)))
+      ; 5. Built-in gRPC Server Reflection
+      (let svcs (call gcli::grpc_reflect_list_services gc))
+      (if (not (call cur::bytes_eq svcs "greeter.Greeter")) (then (do (call gcli::grpc_close gc)) (ret 27)))
+      ; 6. Server-streaming (1 req -> 3 replies)
+      (let sreq (call gpb::encode_HelloRequest (new gpb::HelloRequest "stream" 20 0 false 0 empty)))
+      (let sresp (call gcli::grpc_call_server_stream gc "/greeter.Greeter/StreamReplies" sreq (call gcli::grpc_opts_default)))
+      (if (or (not (get sresp ok)) (ne (get sresp status_code) 0)) (then (do (call gcli::grpc_close gc)) (ret 28)))
+      (let sf1 (call gcli::grpc_stream_next sresp 0))
+      (let sf2 (call gcli::grpc_stream_next sresp (get sf1 next_off)))
+      (let sf3 (call gcli::grpc_stream_next sresp (get sf2 next_off)))
+      (let sf4 (call gcli::grpc_stream_next sresp (get sf3 next_off)))
+      (if (or (not (get sf1 ok)) (not (get sf2 ok)) (not (get sf3 ok)) (not (get sf4 eof)))
+        (then (do (call gcli::grpc_close gc)) (ret 29)))
+      (let sv1 (call gpb::decode_HelloReply (get sf1 payload)))
+      (let sv3 (call gpb::decode_HelloReply (get sf3 payload)))
+      (if (or (ne (get sv1 seq) 21) (ne (get sv3 seq) 23))
+        (then (do (call gcli::grpc_close gc)) (ret 30)))
+      ; 7. Client-streaming (3 reqs -> 1 aggregated reply)
+      (let csb (call sb::str_buf_new 128))
+      (let _c1 (call gf::grpc_frames_push csb (call gpb::encode_HelloRequest (new gpb::HelloRequest "a" 1 0 false 0 empty)) 0))
+      (let _c2 (call gf::grpc_frames_push csb (call gpb::encode_HelloRequest (new gpb::HelloRequest "b" 2 0 false 0 empty)) 0))
+      (let _c3 (call gf::grpc_frames_push csb (call gpb::encode_HelloRequest (new gpb::HelloRequest "c" 3 0 false 0 empty)) 0))
+      (let cresp (call gcli::grpc_call_client_stream gc "/greeter.Greeter/CollectNames" (call sb::str_buf_finish csb) (call gcli::grpc_opts_default)))
+      (let cval (call gpb::decode_HelloReply (get cresp payload)))
+      (if (or (not (get cresp ok)) (not (call cur::bytes_eq (get cval message) "a,b,c")) (ne (get cval seq) 6))
+        (then (do (call gcli::grpc_close gc)) (ret 31)))
+      ; 8. Bidirectional streaming (3 reqs -> 3 replies)
+      (let bsb (call sb::str_buf_new 128))
+      (let _b1 (call gf::grpc_frames_push bsb (call gpb::encode_HelloRequest (new gpb::HelloRequest "x" 4 0 false 0 empty)) 0))
+      (let _b2 (call gf::grpc_frames_push bsb (call gpb::encode_HelloRequest (new gpb::HelloRequest "y" 5 0 false 0 empty)) 0))
+      (let _b3 (call gf::grpc_frames_push bsb (call gpb::encode_HelloRequest (new gpb::HelloRequest "z" 6 0 false 0 empty)) 0))
+      (let bresp (call gcli::grpc_call_bidi_stream gc "/greeter.Greeter/Chat" (call sb::str_buf_finish bsb) (call gcli::grpc_opts_default)))
+      (let bf1 (call gcli::grpc_stream_next bresp 0))
+      (let bf2 (call gcli::grpc_stream_next bresp (get bf1 next_off)))
+      (let bf3 (call gcli::grpc_stream_next bresp (get bf2 next_off)))
+      (let bv1 (call gpb::decode_HelloReply (get bf1 payload)))
+      (let bv3 (call gpb::decode_HelloReply (get bf3 payload)))
+      (if (or (not (get bresp ok)) (not (get bf3 ok))
+              (ne (get bv1 seq) 40)
+              (ne (get bv3 seq) 60))
+        (then (do (call gcli::grpc_close gc)) (ret 32)))
+      ; 9. Concurrent multiplexed unary RPCs (3 in-flight over ONE HTTP/2 channel!)
+      (let defo (call gcli::grpc_opts_default))
+      (let m1 (call gcli::grpc_send_raw gc "/greeter.Greeter/SayHello" (call gf::grpc_frame_encode (call gpb::encode_HelloRequest (new gpb::HelloRequest "m1" 1 0 false 0 empty)) 0) defo))
+      (let m2 (call gcli::grpc_send_raw gc "/greeter.Greeter/SayHello" (call gf::grpc_frame_encode (call gpb::encode_HelloRequest (new gpb::HelloRequest "m2" 2 0 false 0 empty)) 0) defo))
+      (let m3 (call gcli::grpc_send_raw gc "/greeter.Greeter/SayHello" (call gf::grpc_frame_encode (call gpb::encode_HelloRequest (new gpb::HelloRequest "m3" 3 0 false 0 empty)) 0) defo))
+      (let mr1 (call gcli::grpc_read_raw gc m1 false 4194304))
+      (let mr2 (call gcli::grpc_read_raw gc m2 false 4194304))
+      (let mr3 (call gcli::grpc_read_raw gc m3 false 4194304))
+      (let mv1 (call gpb::decode_HelloReply (get mr1 payload)))
+      (let mv2 (call gpb::decode_HelloReply (get mr2 payload)))
+      (let mv3 (call gpb::decode_HelloReply (get mr3 payload)))
+      (if (or (not (get mr1 ok)) (not (get mr2 ok)) (not (get mr3 ok))
+              (not (call cur::bytes_eq (get mv1 message) "hello m1"))
+              (not (call cur::bytes_eq (get mv2 message) "hello m2"))
+              (not (call cur::bytes_eq (get mv3 message) "hello m3")))
+        (then (do (call gcli::grpc_close gc)) (ret 33)))
+      ; 10. Trailers-Only UNIMPLEMENTED error (status 12)
+      (let uerr (call gcli::grpc_call_unary gc "/greeter.Greeter/Missing" empty defo))
+      (if (or (get uerr ok) (ne (get uerr status_code) 12)
+              (not (call cur::bytes_eq (get uerr status_message) "method not implemented")))
+        (then (do (call gcli::grpc_close gc)) (ret 34)))
+      (do (call gcli::grpc_close gc))
+      (do (host io.write_bytes "GRPC_H2C_ALL_OK"))
+      (ret 0)))
+
+  (fn run_cli_tls
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let ca (host fs.read_bytes "ca.crt"))
+      (let cfg0 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca))
+      (let cfg (call tls::tls_config_with_alpn cfg0 "h2"))
+      (let gc (call gcli::grpc_connect_tls "localhost" port cfg))
+      (if (not (get gc ok)) (then (ret 50)))
+      (let empty (alloc_bytes 0))
+      (let r (call gpb::call_SayHello gc (new gpb::HelloRequest "TlsClient" 7 3 true 0 empty) (call gcli::grpc_opts_default)))
+      (let rv (get r value))
+      (if (or (not (get r ok)) (not (call cur::bytes_eq (get rv message) "HELLO TlsClient"))
+              (ne (get rv seq) 10))
+        (then (do (call gcli::grpc_close gc)) (ret 51)))
+      (if (ne (call gcli::grpc_health_check gc "greeter.Greeter") 1)
+        (then (do (call gcli::grpc_close gc)) (ret 52)))
+      (if (not (call cur::bytes_eq (call gcli::grpc_reflect_list_services gc) "greeter.Greeter"))
+        (then (do (call gcli::grpc_close gc)) (ret 53)))
+      (do (call gcli::grpc_close gc))
+      (do (host io.write_bytes "GRPC_TLS_H2_OK"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io clock rng fs net)
+    (ret i64)
+    (body
+      (if (call cur::bytes_eq args "srv_h2c") (then (ret (call run_srv_h2c {p_h2c}))))
+      (if (call cur::bytes_eq args "cli_h2c") (then (ret (call run_cli_h2c {p_h2c}))))
+      (if (call cur::bytes_eq args "srv_tls") (then (ret (call run_srv_tls {p_tls}))))
+      (ret (call run_cli_tls {p_tls}))))
+)
+""",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("grpc_demo")
+            run_cmd([self.terrane, "build", "grpc_demo", "--native", "--no-cache", "-o", str(demo_bin)], cwd=ws)
+
+            def start_srv(mode: str) -> subprocess.Popen:
+                p = subprocess.Popen([str(demo_bin), mode], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                assert p.stdout is not None
+                rl = p.stdout.readline()
+                assert rl.strip() == b"READY", f"grpc_demo {mode} failed to start: {rl!r} stderr={p.stderr.read() if p.stderr else b''!r}"
+                return p
+
+            # 6. Run live h2c E2E (unary + gzip + zstd + traceparent + Health + Reflection + 3 streaming modes + mux + error)
+            ph = start_srv("srv_h2c")
+            try:
+                rh = run_cmd([str(demo_bin), "cli_h2c"], cwd=ws)
+                assert rh.stdout == b"GRPC_H2C_ALL_OK", f"cli_h2c failed: {rh.stdout!r} err={rh.stderr!r}"
+                assert ph.wait(timeout=5.0) == 0, f"srv_h2c failed: {ph.stderr.read() if ph.stderr else b''!r}"
+            finally:
+                if ph.poll() is None:
+                    ph.kill()
+                    ph.wait(timeout=3.0)
+
+            # 7. Run live TLS 1.3 ALPN "h2" E2E
+            pt = start_srv("srv_tls")
+            try:
+                rt = run_cmd([str(demo_bin), "cli_tls"], cwd=ws)
+                assert rt.stdout == b"GRPC_TLS_H2_OK", f"cli_tls failed: {rt.stdout!r} err={rt.stderr!r}"
+                assert pt.wait(timeout=5.0) == 0, f"srv_tls failed: {pt.stderr.read() if pt.stderr else b''!r}"
+            finally:
+                if pt.poll() is None:
+                    pt.kill()
+                    pt.wait(timeout=3.0)
+
+            # 8. Cross-compile grpc_demo to all 4 native targets
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                out_t = ws / f"grpc_demo_{tgt}"
+                run_cmd([self.terrane, "build", "grpc_demo", "--target", tgt, "-o", str(out_t)], cwd=ws)
+                assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -8513,6 +9071,7 @@ class NativeCliSuite:
             self.test_std_crypto_and_ext_auth_interop,
             self.test_native_tls13_alpn_mtls_and_ipv6,
             self.test_native_http2_hpack_h2c_and_alpn,
+            self.test_native_protobuf_and_grpc_e2e,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

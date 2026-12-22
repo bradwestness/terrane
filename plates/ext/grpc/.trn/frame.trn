@@ -1,0 +1,446 @@
+; gRPC length-prefixed framing, compression, status/timeout/metadata codecs, Health & Reflection (`ext/grpc/frame`).
+(module ext/grpc/frame
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/compress/gzip as gz)
+  (use std/compress/zstd as zdec)
+  (use std/compress/zstd_enc as zenc)
+  (use std/proto/wire as pb)
+  (use ext/otel/context as otel)
+
+  (const COMP_IDENTITY i64 0)
+  (const COMP_GZIP i64 1)
+  (const COMP_ZSTD i64 2)
+
+  (const STATUS_OK i64 0)
+  (const STATUS_CANCELLED i64 1)
+  (const STATUS_UNKNOWN i64 2)
+  (const STATUS_INVALID_ARGUMENT i64 3)
+  (const STATUS_DEADLINE_EXCEEDED i64 4)
+  (const STATUS_NOT_FOUND i64 5)
+  (const STATUS_PERMISSION_DENIED i64 7)
+  (const STATUS_RESOURCE_EXHAUSTED i64 8)
+  (const STATUS_UNIMPLEMENTED i64 12)
+  (const STATUS_INTERNAL i64 13)
+  (const STATUS_UNAVAILABLE i64 14)
+  (const STATUS_UNAUTHENTICATED i64 16)
+
+  (const HEALTH_UNKNOWN i64 0)
+  (const HEALTH_SERVING i64 1)
+  (const HEALTH_NOT_SERVING i64 2)
+  (const HEALTH_SERVICE_UNKNOWN i64 3)
+
+  (const MAX_GRPC_MSG i64 16777216)
+  (const HEX_UPPER bytes "0123456789ABCDEF")
+
+  (struct GrpcFrame
+    (field ok bool)
+    (field eof bool)
+    (field compressed bool)
+    (field payload bytes)
+    (field next_off i64))
+
+  (fn grpc_encoding_from_name
+    (params (ref name bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len name))
+      (if (or (eq n 0) (call cur::bytes_eq name "identity")) (then (ret COMP_IDENTITY)))
+      (if (call cur::bytes_eq name "gzip") (then (ret COMP_GZIP)))
+      (if (call cur::bytes_eq name "zstd") (then (ret COMP_ZSTD)))
+      (ret -1)))
+
+  (fn grpc_encoding_name
+    (params (val enc i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq enc COMP_GZIP) (then (ret "gzip")))
+      (if (eq enc COMP_ZSTD) (then (ret "zstd")))
+      (ret "identity")))
+
+  (fn grpc_frame_encode
+    (params (ref payload bytes) (val comp_enc i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut flag 0)
+      (let_mut body payload)
+      (if (eq comp_enc COMP_GZIP)
+        (then
+          (let gr (call gz::gzip_compress payload))
+          (if (not (get gr ok)) (then (ret (alloc_bytes 0))))
+          (set body (get gr data))
+          (set flag 1)))
+      (if (eq comp_enc COMP_ZSTD)
+        (then
+          (let zr (call zenc::zstd_compress payload))
+          (if (not (get zr ok)) (then (ret (alloc_bytes 0))))
+          (set body (get zr data))
+          (set flag 1)))
+      (let blen (len body))
+      (if (gt blen MAX_GRPC_MSG) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes (add 5 blen)))
+      (store_u8 out 0 flag)
+      (store_u8 out 1 (band (shr_u blen 24) 255))
+      (store_u8 out 2 (band (shr_u blen 16) 255))
+      (store_u8 out 3 (band (shr_u blen 8) 255))
+      (store_u8 out 4 (band blen 255))
+      (if (gt blen 0) (then (copy_bytes out 5 body 0 blen)))
+      (ret out)))
+
+  (fn grpc_frame_decode
+    (params (ref src bytes) (val off i64) (val comp_enc i64) (val max_msg_bytes i64))
+    (eff alloc)
+    (ret GrpcFrame)
+    (body
+      (let e (alloc_bytes 0))
+      (let n (len src))
+      (if (or (lt off 0) (gt off n)) (then (ret (new GrpcFrame false false false e off))))
+      (if (eq off n) (then (ret (new GrpcFrame false true false e off))))
+      (if (lt (sub n off) 5) (then (ret (new GrpcFrame false false false e off))))
+      (let flag (load_u8 src off))
+      (if (gt flag 1) (then (ret (new GrpcFrame false false false e off))))
+      (let b0 (load_u8 src (add off 1)))
+      (let b1 (load_u8 src (add off 2)))
+      (let b2 (load_u8 src (add off 3)))
+      (let b3 (load_u8 src (add off 4)))
+      (let mlen (band (bor (shl b0 24) (bor (shl b1 16) (bor (shl b2 8) b3))) 4294967295))
+      (let cap (select (or (le max_msg_bytes 0) (gt max_msg_bytes MAX_GRPC_MSG)) MAX_GRPC_MSG max_msg_bytes))
+      (let pstart (add off 5))
+      (if (or (gt mlen cap) (gt mlen (sub n pstart)))
+        (then (ret (new GrpcFrame false false false e off))))
+      (let raw (alloc_bytes mlen))
+      (if (gt mlen 0) (then (copy_bytes raw 0 src pstart mlen)))
+      (let no (add pstart mlen))
+      (if (eq flag 0) (then (ret (new GrpcFrame true false false raw no))))
+      (if (eq comp_enc COMP_GZIP)
+        (then
+          (let gr (call gz::gzip_decompress raw cap))
+          (if (not (get gr ok)) (then (ret (new GrpcFrame false false true e off))))
+          (ret (new GrpcFrame true false true (get gr data) no))))
+      (if (eq comp_enc COMP_ZSTD)
+        (then
+          (let zr (call zdec::zstd_decompress raw cap))
+          (if (not (get zr ok)) (then (ret (new GrpcFrame false false true e off))))
+          (ret (new GrpcFrame true false true (get zr data) no))))
+      (ret (new GrpcFrame false false true e off))))
+
+  (fn grpc_frames_push
+    (params (mut out sb::StrBuf) (ref payload bytes) (val comp_enc i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (let fr (call grpc_frame_encode payload comp_enc))
+      (if (lt (len fr) 5) (then (ret false)))
+      (do (call sb::str_buf_push_bytes out fr))
+      (ret true)))
+
+  (fn grpc_frames_count
+    (params (ref src bytes))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0))) (decreases (sub n pos)) (lt pos n)
+        (if (lt (sub n pos) 5) (then (ret -1)))
+        (let b0 (load_u8 src (add pos 1)))
+        (let b1 (load_u8 src (add pos 2)))
+        (let b2 (load_u8 src (add pos 3)))
+        (let b3 (load_u8 src (add pos 4)))
+        (let mlen (band (bor (shl b0 24) (bor (shl b1 16) (bor (shl b2 8) b3))) 4294967295))
+        (let pstart (add pos 5))
+        (if (or (gt mlen MAX_GRPC_MSG) (gt mlen (sub n pstart))) (then (ret -1)))
+        (set pos (add pstart mlen))
+        (if (ge cnt 1000000) (then (ret -1)))
+        (set cnt (add cnt 1)))
+      (ret cnt)))
+
+  (fn grpc_percent_encode
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (select (le n 256) (add n 32) 256)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 msg i))
+        (if (and (ge c 32) (le c 126) (ne c 37))
+          (then (do (call sb::str_buf_push_u8 out c)))
+          (else
+            (do (call sb::str_buf_push_u8 out 37))
+            (do (call sb::str_buf_push_u8 out (load_u8 HEX_UPPER (shr_u c 4))))
+            (do (call sb::str_buf_push_u8 out (load_u8 HEX_UPPER (band c 15))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn hex_val
+    (params (val c i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add 10 (sub c 65)))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add 10 (sub c 97)))))
+      (ret -1)))
+
+  (fn grpc_percent_decode
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (select (le n 256) n 256)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 msg i))
+        (if (and (eq c 37) (ge (sub n i) 3))
+          (then
+            (let hi (call hex_val (load_u8 msg (add i 1))))
+            (let lo (call hex_val (load_u8 msg (add i 2))))
+            (if (and (ge hi 0) (ge lo 0))
+              (then
+                (do (call sb::str_buf_push_u8 out (bor (shl hi 4) lo)))
+                (set i (add i 3)))
+              (else
+                (do (call sb::str_buf_push_u8 out c))
+                (set i (add i 1)))))
+          (else
+            (do (call sb::str_buf_push_u8 out c))
+            (set i (add i 1)))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn grpc_parse_timeout_ms
+    (params (ref hdr bytes))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let n (len hdr))
+      (if (or (lt n 2) (gt n 9)) (then (ret -1)))
+      (let dlen (sub n 1))
+      (let_mut val_n 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i dlen) (ge val_n 0) (le val_n 99999999)))
+        (decreases (sub dlen i))
+        (lt i dlen)
+        (let c (load_u8 hdr i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (let nxt (add (mul val_n 10) (sub c 48)))
+        (if (gt nxt 99999999) (then (ret -1)))
+        (set val_n nxt)
+        (set i (add i 1)))
+      (let u (load_u8 hdr dlen))
+      ; 'n' (110) ns, 'u' (117) us, 'm' (109) ms, 'S' (83) sec, 'M' (77) min, 'H' (72) hour
+      (if (eq u 110) (then (ret (div val_n 1000000))))
+      (if (eq u 117) (then (ret (div val_n 1000))))
+      (if (eq u 109) (then (ret val_n)))
+      (if (eq u 83) (then (ret (mul val_n 1000))))
+      (if (eq u 77) (then (ret (mul val_n 60000))))
+      (if (eq u 72) (then (ret (mul val_n 3600000))))
+      (ret -1)))
+
+  (fn grpc_format_timeout_ms
+    (params (val timeout_ms i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (le timeout_ms 0) (then (ret (alloc_bytes 0))))
+      (let v (select (gt timeout_ms 99999999) 99999999 timeout_ms))
+      (let out (call sb::str_buf_new 16))
+      (let tmp (alloc_bytes 16))
+      (let_mut cur_v v)
+      (let_mut cnt 0)
+      (while (inv (and (ge cur_v 0) (ge cnt 0) (le cnt 16))) (decreases (sub 16 cnt)) (and (gt cur_v 0) (lt cnt 16))
+        (store_u8 tmp cnt (add 48 (rem cur_v 10)))
+        (set cur_v (div cur_v 10))
+        (set cnt (add cnt 1)))
+      (let_mut j cnt)
+      (while (inv (and (ge j 0) (le j cnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases j)
+        (gt j 0)
+        (set j (sub j 1))
+        (do (call sb::str_buf_push_u8 out (load_u8 tmp j))))
+      (do (call sb::str_buf_push_u8 out 109))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn grpc_parse_status_code
+    (params (ref val_s bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len val_s))
+      (if (or (eq n 0) (gt n 2)) (then (ret STATUS_UNKNOWN)))
+      (let d0 (load_u8 val_s 0))
+      (if (or (lt d0 48) (gt d0 57)) (then (ret STATUS_UNKNOWN)))
+      (let_mut acc (sub d0 48))
+      (if (eq n 2)
+        (then
+          (let d1 (load_u8 val_s 1))
+          (if (or (lt d1 48) (gt d1 57)) (then (ret STATUS_UNKNOWN)))
+          (set acc (add (mul acc 10) (sub d1 48)))))
+      (if (gt acc 16) (then (ret STATUS_UNKNOWN)))
+      (ret acc)))
+
+  (fn grpc_metadata_with_trace
+    (params (ref metadata bytes) (ref ctx otel::TraceCtx))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (and (eq (get ctx trace_hi) 0) (eq (get ctx trace_lo) 0)) (then (ret metadata)))
+      (let tp (call otel::format_traceparent ctx))
+      (let out (call sb::str_buf_new 128))
+      (if (gt (len metadata) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out metadata))
+          (if (ne (load_u8 metadata (sub (len metadata) 1)) 10)
+            (then (do (call sb::str_buf_push_u8 out 10))))))
+      (do (call sb::str_buf_push_bytes out "traceparent: "))
+      (do (call sb::str_buf_push_bytes out tp))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn grpc_extract_trace
+    (params (ref headers bytes))
+    (eff alloc)
+    (ret otel::TraceCtx)
+    (body (ret (call otel::extract_traceparent_from_headers headers))))
+
+  ; grpc.health.v1.HealthCheckRequest { string service = 1; }
+  (fn health_check_req_encode
+    (params (ref service bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len service) 0) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 64))
+      (let _ok (call pb::pb_put_bytes b 1 service))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn health_check_req_decode
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let r (call pb::pb_get_bytes src 1))
+      (if (and (get r ok) (get r found)) (then (ret (get r data))))
+      (ret (alloc_bytes 0))))
+
+  ; grpc.health.v1.HealthCheckResponse { ServingStatus status = 1; }
+  (fn health_check_resp_encode
+    (params (val serving_status i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let st (select (or (lt serving_status 0) (gt serving_status 3)) HEALTH_UNKNOWN serving_status))
+      (let b (call sb::str_buf_new 8))
+      (let _ok (call pb::pb_put_varint b 1 st))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn health_check_resp_decode
+    (params (ref src bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let r (call pb::pb_get_varint src 1))
+      (if (and (get r ok) (get r found)) (then (ret (get r value))))
+      (ret HEALTH_UNKNOWN)))
+
+  ; grpc.reflection.v1.ServerReflectionRequest { string list_services = 7; }
+  (fn reflect_list_req_encode
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 8))
+      (let _ok (call pb::pb_put_bytes b 7 "*"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn reflect_is_list_req
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let r (call pb::pb_get_bytes src 7))
+      (ret (and (get r ok) (get r found)))))
+
+  ; ServerReflectionResponse { ListServiceResponse list_services_response = 6; }
+  ; ListServiceResponse { repeated ServiceResponse service = 1; }
+  ; ServiceResponse { string name = 1; }
+  (fn reflect_list_resp_encode
+    (params (ref services_csv bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let list_sb (call sb::str_buf_new 128))
+      (let n (len services_csv))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge (get list_sb count) 0) (le (get list_sb count) (len (get list_sb data)))))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let comma (call cur::index_of_byte services_csv pos n 44))
+        (let en (select (ge comma 0) comma n))
+        (let_mut s pos)
+        (while (inv (and (ge s pos) (le s en))) (decreases (sub en s))
+          (and (lt s en) (eq (load_u8 services_csv s) 32))
+          (set s (add s 1)))
+        (let_mut e en)
+        (while (inv (and (ge e s) (le e en))) (decreases (sub e s))
+          (and (gt e s) (eq (load_u8 services_csv (sub e 1)) 32))
+          (set e (sub e 1)))
+        (let slen (sub e s))
+        (if (gt slen 0)
+          (then
+            (let nm (alloc_bytes slen))
+            (copy_bytes nm 0 services_csv s slen)
+            (let svc_sb (call sb::str_buf_new 64))
+            (let _o1 (call pb::pb_put_bytes svc_sb 1 nm))
+            (let _o2 (call pb::pb_put_bytes list_sb 1 (call sb::str_buf_finish svc_sb)))))
+        (set pos (select (ge comma 0) (add comma 1) n)))
+      (let resp_sb (call sb::str_buf_new 160))
+      (let _o3 (call pb::pb_put_bytes resp_sb 6 (call sb::str_buf_finish list_sb)))
+      (ret (call sb::str_buf_finish resp_sb))))
+
+  (fn reflect_list_resp_decode
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let lr (call pb::pb_get_bytes src 6))
+      (if (or (not (get lr ok)) (not (get lr found))) (then (ret (alloc_bytes 0))))
+      (let ldata (get lr data))
+      (let n (len ldata))
+      (let out (call sb::str_buf_new 128))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let f (call pb::pb_next_field ldata pos))
+        (if (or (get f eof) (not (get f ok))) (then (break)))
+        (let no (get f next_off))
+        (if (or (le no pos) (gt no n)) (then (break)))
+        (if (and (eq (get f field_num) 1) (eq (get f wire_type) 2))
+          (then
+            (let svc_b (call pb::pb_field_bytes ldata f))
+            (let nm_r (call pb::pb_get_bytes svc_b 1))
+            (if (and (get nm_r ok) (get nm_r found) (gt (len (get nm_r data)) 0))
+              (then
+                (if (gt (get out count) 0) (then (do (call sb::str_buf_push_u8 out 44))))
+                (do (call sb::str_buf_push_bytes out (get nm_r data)))))))
+        (set pos no))
+      (ret (call sb::str_buf_finish out))))
+)

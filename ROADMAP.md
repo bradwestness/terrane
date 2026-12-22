@@ -6,20 +6,19 @@ The goal for **Terrane 1.0** is a production-ready, zero-dependency general-purp
 
 ## Now — 1.0 Modern Protocols, Data & App Ecosystem
 
-1. **Full gRPC & Protocol Buffers Support (`std/proto` + `ext/grpc` + compile-time service wiring):** Zero-dependency, Z3-verified Protobuf v3 wire codec (`plates/std/proto/`: varints, zigzag, packed repeated fields, length-delimited submessages, bounded nesting, unknown-field preservation); full gRPC-over-HTTP/2 transport (`plates/ext/grpc/`: length-prefixed framing with `gzip`/`zstd` compression, `grpc-status`/`grpc-message` trailers, `grpc-timeout` deadlines, metadata + `ext/otel` `traceparent` propagation, unary + server/client/bidirectional streaming, gRPC Health Checking, and Server Reflection); and compile-time `.proto` / `## Grpc` stub and dispatcher synthesis with capability attenuation.
-2. **Streaming Web Protocols, Large Payloads & Runtime Static Assets (`ext/http` + `ext/pave`):** Server-Sent Events (SSE) with Pave/HTMX ergonomics, full-duplex WebSockets (RFC 6455 over `ws://` and `wss://`), streaming request/response bodies without full-payload RAM buffering, `multipart/form-data` upload parsing, and capability-confined runtime disk/CDN static asset serving (`ext/pave/static` + `## Assets` `(disk)`/`(external)` modes with Z3-proved path traversal rejection, `ETag`/`304`, and `206 Partial Content` byte-range streaming for large/mutable media).
+1. **Streaming Web Protocols, Large Payloads & Runtime Static Assets (`ext/http` + `ext/pave`):** Server-Sent Events (SSE) with Pave/HTMX ergonomics, full-duplex WebSockets (RFC 6455 over `ws://` and `wss://`), streaming request/response bodies without full-payload RAM buffering, `multipart/form-data` upload parsing, and capability-confined runtime disk/CDN static asset serving (`ext/pave/static` + `## Assets` `(disk)`/`(external)` modes with Z3-proved path traversal rejection, `ETag`/`304`, and `206 Partial Content` byte-range streaming for large/mutable media).
 
 ## Next — 1.0 Persistence, Ergonomics & Package Lockfiles
 
-3. **Networked Database & Cache Drivers (`ext/postgres`, `ext/redis`, `ext/sqlite` migrations):**
+2. **Networked Database & Cache Drivers (`ext/postgres`, `ext/redis`, `ext/sqlite` migrations):**
    - `plates/ext/postgres/`: Native PostgreSQL v3 wire protocol over TCP/TLS (`SCRAM-SHA-256`, parameterized extended queries, transactions, connection pooling, schema migrations).
    - `plates/ext/redis/`: Native RESP3 client over TCP/TLS (commands, pipelining, pub/sub, connection pooling for distributed sessions, caches, and rate limiting).
    - `plates/ext/sqlite/`: Built-in schema migration runner, WAL + `busy_timeout` defaults, and read-pool/single-writer helpers for single-node production apps.
-4. **DateTime, Linear-Time Regex & Background Worker Supervision:**
+3. **DateTime, Linear-Time Regex & Background Worker Supervision:**
    - `std/time`: RFC 3339 / ISO-8601 parsing & formatting, calendar arithmetic, and UTC/IANA offset handling.
    - `std/text`: Z3-bounded linear-time NFA regex engine (`ReDoS`-impossible by construction) and URL/query/form codecs.
    - `ext/host`: In-process supervised background workers, periodic cron/interval jobs, structured cancellation tokens, and bounded concurrency with graceful `SIGTERM` drain.
-5. **External Plate & Wasm Component Dependency Lockfile (`terrane fetch`):** Pull BLAKE3-pinned external Plates and polyglot `.wasm` Components (from GitHub Releases or OCI registries) via `_plate.trn.v.md` + lockfile with monotonic capability attenuation.
+4. **External Plate & Wasm Component Dependency Lockfile (`terrane fetch`):** Pull BLAKE3-pinned external Plates and polyglot `.wasm` Components (from GitHub Releases or OCI registries) via `_plate.trn.v.md` + lockfile with monotonic capability attenuation.
 
 ## Later — Post-1.0 Ergonomics, Tooling & Performance
 

@@ -1,0 +1,75 @@
+; Native unit tests for `ext/grpc/frame`.
+(module ext/grpc/tests/grpc_suite
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as otel)
+  (use ext/grpc/frame as gf)
+
+  (fn test_grpc_frames_and_compression
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let sample "hello-grpc-payload-repeated-repeated-repeated-12345")
+      ; Identity frame
+      (let f0 (call gf::grpc_frame_encode sample 0))
+      (let d0 (call gf::grpc_frame_decode f0 0 0 65536))
+      (if (or (not (get d0 ok)) (get d0 compressed) (not (call cur::bytes_eq (get d0 payload) sample))) (then (ret false)))
+      ; Gzip frame
+      (let f1 (call gf::grpc_frame_encode sample 1))
+      (let d1 (call gf::grpc_frame_decode f1 0 1 65536))
+      (if (or (not (get d1 ok)) (not (get d1 compressed)) (not (call cur::bytes_eq (get d1 payload) sample))) (then (ret false)))
+      ; Zstd frame
+      (let f2 (call gf::grpc_frame_encode sample 2))
+      (let d2 (call gf::grpc_frame_decode f2 0 2 65536))
+      (if (or (not (get d2 ok)) (not (get d2 compressed)) (not (call cur::bytes_eq (get d2 payload) sample))) (then (ret false)))
+      ; Multi-frame stream
+      (let st (call sb::str_buf_new 128))
+      (if (not (call gf::grpc_frames_push st "msg1" 0)) (then (ret false)))
+      (if (not (call gf::grpc_frames_push st "msg2" 0)) (then (ret false)))
+      (if (not (call gf::grpc_frames_push st "msg3" 0)) (then (ret false)))
+      (let stream_b (call sb::str_buf_finish st))
+      (if (ne (call gf::grpc_frames_count stream_b) 3) (then (ret false)))
+      (let s1 (call gf::grpc_frame_decode stream_b 0 0 65536))
+      (let s2 (call gf::grpc_frame_decode stream_b (get s1 next_off) 0 65536))
+      (let s3 (call gf::grpc_frame_decode stream_b (get s2 next_off) 0 65536))
+      (if (or (not (call cur::bytes_eq (get s1 payload) "msg1"))
+              (not (call cur::bytes_eq (get s2 payload) "msg2"))
+              (not (call cur::bytes_eq (get s3 payload) "msg3")))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_grpc_status_timeout_trace_health_and_reflect
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Percent-encoding & decoding
+      (let pe (call gf::grpc_percent_encode "100% ok\nline2"))
+      (if (not (call cur::bytes_eq pe "100%25 ok%0Aline2")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call gf::grpc_percent_decode pe) "100% ok\nline2")) (then (ret false)))
+      ; Timeout parsing & formatting
+      (if (ne (call gf::grpc_parse_timeout_ms "250m") 250) (then (ret false)))
+      (if (ne (call gf::grpc_parse_timeout_ms "5S") 5000) (then (ret false)))
+      (if (ne (call gf::grpc_parse_timeout_ms "2M") 120000) (then (ret false)))
+      (if (ne (call gf::grpc_parse_timeout_ms "bad") -1) (then (ret false)))
+      (if (not (call cur::bytes_eq (call gf::grpc_format_timeout_ms 1500) "1500m")) (then (ret false)))
+      ; OTel traceparent metadata roundtrip
+      (let tctx (call otel::trace_ctx_new 12345 67890 4242 0 1))
+      (let md (call gf::grpc_metadata_with_trace "x-tenant: acme\n" tctx))
+      (let ex (call gf::grpc_extract_trace md))
+      (if (or (ne (get ex trace_hi) 12345) (ne (get ex trace_lo) 67890) (ne (get ex span_id) 4242))
+        (then (ret false)))
+      ; Health check codec
+      (let hreq (call gf::health_check_req_encode "greeter.Greeter"))
+      (if (not (call cur::bytes_eq (call gf::health_check_req_decode hreq) "greeter.Greeter")) (then (ret false)))
+      (let hresp (call gf::health_check_resp_encode 1))
+      (if (ne (call gf::health_check_resp_decode hresp) 1) (then (ret false)))
+      ; Reflection codec
+      (let rreq (call gf::reflect_list_req_encode))
+      (if (not (call gf::reflect_is_list_req rreq)) (then (ret false)))
+      (let rresp (call gf::reflect_list_resp_encode "greeter.Greeter, grpc.health.v1.Health"))
+      (if (not (call cur::bytes_eq (call gf::reflect_list_resp_decode rresp) "greeter.Greeter,grpc.health.v1.Health"))
+        (then (ret false)))
+      (ret true)))
+)
