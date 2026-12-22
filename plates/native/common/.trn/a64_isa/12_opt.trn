@@ -124,6 +124,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val bop i64) (val a1 i64) (val a2 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret unit)
     (body
       (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
@@ -155,6 +156,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val cond_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret i64)
     (body
       (let st (get ctx st))
@@ -232,6 +234,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val fidx i64) (val arg0_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret bool)
     (body
       (if (or (lt fidx 0) (ge fidx cs::MAX_FNS)) (then (ret false)))

@@ -513,7 +513,7 @@
               (then (store loc_tbl (add LOC_PTR_BASE pi) -1)))))
         (set pi (add pi 1)))
       ; Emit body bytecode FIRST into `fn_buf[body_start..body_end]` so lexical scopes allocate fresh slots
-      (let_mut body_end (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first fn_buf body_start))
+      (let_mut body_end (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first fn_buf body_start 0))
       (if (ne ret_wtype 0)
         (then (set body_end (call write_u8 fn_buf body_end 0))))
       (set body_end (call write_u8 fn_buf body_end 11))
@@ -688,7 +688,7 @@
             (let kh (call hash_slice src (shr_u kh_span 32) kh_len))
             (if (and (eq kh_len 3) (eq kh 12098947369) (ge carg 0) (lt carg node_count))
               (then
-                (set body_end (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl carg fn_buf body_end))
+                (set body_end (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl carg fn_buf body_end 0))
                 ; i32.eqz; if(void) unreachable end
                 (set body_end (call write_u8 fn_buf body_end 69))
                 (set body_end (call write_u8 fn_buf body_end 4))

@@ -153,6 +153,7 @@
     (eff)
     (req (and (ge (len meta) 5) (ge (len op) MAX_STATES) (ge (len arg) MAX_STATES)
               (ge (len out1) MAX_STATES) (ge (len out2) MAX_STATES) (ge (len classes) 128) (ge depth 0) (le depth 32)))
+    (decreases (mul (sub 25 depth) 4))
     (ret i64)
     (body
       (if (or (gt depth 24) (ne (load meta 4) 0)) (then (store meta 4 1) (ret -1)))
@@ -211,6 +212,7 @@
     (eff)
     (req (and (ge (len meta) 5) (ge (len op) MAX_STATES) (ge (len arg) MAX_STATES)
               (ge (len out1) MAX_STATES) (ge (len out2) MAX_STATES) (ge (len classes) 128) (ge depth 0) (le depth 25)))
+    (decreases (add (mul (sub 25 depth) 4) 1))
     (ret i64)
     (body
       (if (gt depth 24) (then (store meta 4 1) (ret -1)))
@@ -353,6 +355,7 @@
     (eff)
     (req (and (ge (len meta) 5) (ge (len op) MAX_STATES) (ge (len arg) MAX_STATES)
               (ge (len out1) MAX_STATES) (ge (len out2) MAX_STATES) (ge (len classes) 128) (ge depth 0) (le depth 25)))
+    (decreases (add (mul (sub 25 depth) 4) 2))
     (ret i64)
     (body
       (let end_p0 (load meta 1))
@@ -389,6 +392,7 @@
     (eff)
     (req (and (ge (len meta) 5) (ge (len op) MAX_STATES) (ge (len arg) MAX_STATES)
               (ge (len out1) MAX_STATES) (ge (len out2) MAX_STATES) (ge (len classes) 128) (ge depth 0) (le depth 25)))
+    (decreases (add (mul (sub 25 depth) 4) 3))
     (ret i64)
     (body
       (let end_p0 (load meta 1))

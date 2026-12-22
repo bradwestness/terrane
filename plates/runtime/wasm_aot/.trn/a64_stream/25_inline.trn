@@ -138,7 +138,7 @@
             (do (call a_vs_push_acc g vst))
             (set pc np2))
           (else
-            (let np2 (call a_emit_simple_op g syms wasm m fn_flags op next_pc end_pc 0 tmp vst))
+            (let np2 (call a_emit_noncall_op g syms wasm m op next_pc end_pc 0 tmp vst))
             (if (or (lt np2 next_pc) (gt np2 end_pc)) (then (ret false)))
             (set pc np2)))
         (set step (add step 1)))

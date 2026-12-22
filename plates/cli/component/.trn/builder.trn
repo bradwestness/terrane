@@ -298,6 +298,7 @@
     (eff alloc)
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)))
+    (decreases (add (mul (sub 17 depth) 2) 1))
     (ret i64)
     (body
       (if (or (lt depth 0) (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (ret -127)))
@@ -415,6 +416,7 @@
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge tid 0) (lt tid 256) (ge depth 0) (le depth 16)))
+    (decreases (mul (sub 17 depth) 2))
     (ret i64)
     (body
       (if (not (and (ge istart 0) (ge icnt 0) (le icnt 256) (le istart 1024) (le icnt (sub 1024 istart))))

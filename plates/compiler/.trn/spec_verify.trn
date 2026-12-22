@@ -1520,6 +1520,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out buf))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len out) 1)))
+    (decreases (sub 16 depth))
     (ret bool)
     (body
       (if (or (gt depth 16) (lt nid 0) (ge nid node_count)) (then (ret false)))
@@ -1621,6 +1622,7 @@
     (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut dom buf) (mut rels buf) (mut rel_cnt buf) (mut tmp buf))
     (eff)
     (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len dom) (mul pcnt 4)) (ge (len rels) 256) (ge (len rel_cnt) 1) (ge (len tmp) 1)))
+    (decreases (sub 32 depth))
     (ret unit)
     (body
       (if (or (gt depth 32) (lt nid 0) (ge nid node_count)) (then (ret unit)))
@@ -1678,6 +1680,7 @@
     (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref vals buf) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut res buf))
     (eff)
     (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge (len vals) pcnt) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len res) 2)))
+    (decreases (sub 32 depth))
     (ret unit)
     (body
       (store res 0 0)
@@ -2147,6 +2150,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len wr) 2)))
+    (decreases (sub 128 depth))
     (ret unit)
     (body
       (if (or (gt depth 128) (lt nid 0) (ge nid node_count)) (then (ret unit)))
@@ -2212,6 +2216,7 @@
     (params (ref sexpr bytes) (mut cur buf) (val depth i64) (ref exp_tlv bytes) (ref mod_src bytes) (ref renames buf) (val rcnt i64) (mut shad buf) (val shad_cnt i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge (len cur) 1) (ge rcnt 0) (le rcnt 32) (ge (len renames) (mul rcnt 4)) (ge shad_cnt 0) (le shad_cnt 16) (ge (len shad) 32) (ge (len wr) 2)))
+    (decreases (sub 64 depth))
     (ret unit)
     (body
       (if (gt depth 64) (then (ret unit)))
@@ -2707,6 +2712,7 @@
     (req (and (ge fns 0) (le fns fne) (le fne (len mod_src))
               (ge scnt 0) (le scnt 64) (ge (len stbl) 256) (ge (len fspans) 1536)
               (ge inv_cnt 0) (le inv_cnt 128) (ge (len itbl) 640)))
+    (decreases (sub 8 depth))
     (ret bool)
     (body
       (if (or (gt depth 8) (lt sidx 0) (ge sidx scnt)) (then (ret false)))
@@ -2748,6 +2754,7 @@
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640)
               (ge ts 0) (le ts te) (le te (len target))
               (ge (len cfg) 8) (ge (len req_wr) 2) (ge (len ens_wr) 2)))
+    (decreases (sub 8 depth))
     (ret unit)
     (body
       (if (or (gt depth 8) (lt sidx 0) (ge sidx scnt)) (then (ret unit)))
@@ -2913,6 +2920,7 @@
               (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
               (ge scnt 0) (le scnt 64) (ge (len stbl) 256) (ge (len fspans) 1536)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
+    (decreases (sub 8 depth))
     (ret i64)
     (body
       (if (or (gt depth 8) (lt rhs 0) (ge rhs node_count)) (then (ret -1)))
@@ -2989,6 +2997,7 @@
               (ge scnt 0) (le scnt 64) (ge (len stbl) 256) (ge (len fspans) 1536)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)
               (ge vs 0) (le vs ve) (le ve (len mod_src))))
+    (decreases (sub 48 depth))
     (ret bool)
     (body
       (if (or (gt depth 48) (lt nid 0) (ge nid node_count)) (then (ret false)))
@@ -3154,6 +3163,7 @@
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
+    (decreases (sub 128 depth))
     (ret unit)
     (body
       (if (or (gt depth 128) (lt nid 0) (ge nid node_count)) (then (ret unit)))
@@ -3954,6 +3964,7 @@
     (params (ref sexpr bytes) (mut cur buf) (val depth i64) (ref target bytes) (val ts i64) (val te i64) (ref mod_src bytes) (ref fspans buf) (val fstart i64) (val fcnt i64) (mut shad buf) (val shad_cnt i64) (mut out bytes) (mut wr buf))
     (eff)
     (req (and (ge (len cur) 1) (ge ts 0) (le ts te) (le te (len target)) (ge fstart 0) (ge fcnt 0) (le (mul (add fstart fcnt) 2) (len fspans)) (ge shad_cnt 0) (le shad_cnt 16) (ge (len shad) 32) (ge (len wr) 2)))
+    (decreases (sub 64 depth))
     (ret unit)
     (body
       (if (gt depth 64) (then (ret unit)))

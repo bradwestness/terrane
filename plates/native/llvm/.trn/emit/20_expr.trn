@@ -61,6 +61,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val op i64) (val a1 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let a2 (call cs::ast_next ast a1))
@@ -119,6 +120,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val hd i64) (val is_and bool) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let nc (load (get ctx st) 12))
@@ -187,6 +189,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let h (call coerce_val st (call emit_expr ctx st src ast a1 (add depth 1)) true))
@@ -210,6 +213,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_u8 bool) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let a2 (call cs::ast_next ast a1))
@@ -246,6 +250,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_buf bool) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let a2 (call cs::ast_next ast a1))
@@ -284,6 +289,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let a2 (call cs::ast_next ast a1))
@@ -320,6 +326,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 4))
     (ret i64)
     (body
       (let a2 (call cs::ast_next ast a1))
@@ -356,6 +363,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 4) 1))
     (ret i64)
     (body
       (if (call cs::span_eq_lit src ho hl "neg")
@@ -412,6 +420,7 @@
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val node i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 4) 2))
     (ret i64)
     (body
       (if (or (not (call is_ok ctx)) (ge depth cs::MAX_RECUR))

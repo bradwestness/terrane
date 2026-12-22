@@ -421,6 +421,7 @@
     (params (mut pool std/alloc/str_buf::StrBuf) (ref ty_tbl buf) (val ty_cnt i64) (ref items_tbl buf) (val tid i64) (val depth i64))
     (eff alloc)
     (req (and (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096)))
+    (decreases (sub 16 depth))
     (ret unit)
     (body
       (if (or (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (ret unit)))
@@ -485,6 +486,7 @@
               (ge base_loc 0) (le base_loc 10000) (ge j_start 0) (ge j_len 0)
               (le j_start (len flat_pool)) (le j_len (sub (len flat_pool) j_start))
               (ge (len j_off) 1)))
+    (decreases (sub 16 depth))
     (ret unit)
     (body
       (if (or (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (do (call cli/component/wasm_ops::push_i64_const code 0)) (ret unit)))
@@ -566,6 +568,7 @@
     (req (and (ge param_cnt 0) (le param_cnt 10000) (ge realloc_fn 0) (le realloc_fn 1000000)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096)
               (ge (len vpay_tbl) 2048) (ge (len cursor) 1)))
+    (decreases (sub 16 depth))
     (ret unit)
     (body
       (if (or (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (do (call cli/component/wasm_ops::push_i64_const code 0)) (ret unit)))
@@ -684,6 +687,7 @@
     (req (and (ge param_cnt 0) (le param_cnt 10000) (ge realloc_fn 0) (le realloc_fn 1000000)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096)
               (ge (len vpay_tbl) 2048) (ge base_loc 0) (le base_loc 1000000) (ge base_off 0) (le base_off 50000000)))
+    (decreases (sub 16 depth))
     (ret unit)
     (body
       (if (or (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (do (call cli/component/wasm_ops::push_i64_const code 0)) (ret unit)))
@@ -818,6 +822,7 @@
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096)
               (ge (len vpay_tbl) 2048) (ge val_loc 0) (le val_loc 1000000)
               (ge dst_loc 0) (le dst_loc 1000000) (ge dst_off 0) (le dst_off 50000000)))
+    (decreases (sub 16 depth))
     (ret unit)
     (body
       (if (or (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (ret unit)))

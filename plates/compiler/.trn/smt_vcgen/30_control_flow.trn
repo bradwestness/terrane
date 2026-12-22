@@ -2,11 +2,13 @@
 (module compiler/smt_vcgen
   ; Returns 1 if `first_stmt` contains a direct `(break)` (not inside a nested loop).
   (fn body_has_break
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_stmt i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_stmt i64) (val rdepth i64))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (let_mut cur first_stmt)
       (let_mut g 0)
       (while
@@ -26,7 +28,7 @@
             (if (and (eq klen 5) (eq kh 207625352832738)) (then (ret 1)))
             (if (and (or (and (eq klen 5) (eq kh 207630325783599)) (and (eq klen 11) (eq kh 1763877732144027))) (ge a1 0) (lt a1 node_count))
               (then
-                (if (eq (call body_has_break src ast node_count a1) 1) (then (ret 1)))))
+                (if (eq (call body_has_break src ast node_count a1 (add rdepth 1)) 1) (then (ret 1)))))
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
               (then
                 (let_mut arm (load ast (add 7 (mul a1 4))))
@@ -41,7 +43,7 @@
                       (let pat_id (load ast (add 7 (mul afc 4))))
                       (if (and (ge pat_id 0) (lt pat_id node_count))
                         (then
-                          (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul pat_id 4)))) 1)
+                          (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul pat_id 4))) (add rdepth 1)) 1)
                             (then (ret 1)))))))
                   (set arm (load ast (add 7 (mul arm 4))))
                   (set mg (add mg 1)))))
@@ -62,11 +64,11 @@
                       (let arg1 (load ast (add 7 (mul afc 4))))
                       (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
                         (then
-                          (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul arg1 4)))) 1)
+                          (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul arg1 4))) (add rdepth 1)) 1)
                             (then (ret 1)))))
                       (if (and (eq alen 7) (eq ah 5224580927533872))
                         (then
-                          (if (eq (call body_has_break src ast node_count arg1) 1)
+                          (if (eq (call body_has_break src ast node_count arg1 (add rdepth 1)) 1)
                             (then (ret 1)))))))
                   (set sarm (load ast (add 7 (mul sarm 4))))
                   (set sg (add sg 1)))))
@@ -87,7 +89,7 @@
                       (let_mut bfirst (load ast (add 7 (mul bc 4))))
                       (if (and (eq blen 4) (eq bh 1584932999337) (ge bfirst 0) (lt bfirst node_count))
                         (then (set bfirst (load ast (add 7 (mul bfirst 4))))))
-                      (if (eq (call body_has_break src ast node_count bfirst) 1)
+                      (if (eq (call body_has_break src ast node_count bfirst (add rdepth 1)) 1)
                         (then (ret 1)))))
                   (set br (load ast (add 7 (mul br 4))))
                   (set bg (add bg 1)))))))
@@ -129,7 +131,7 @@
             (if (and (eq klen 3) (eq kh 12098794104))
               (then
                 (set is_inv 1)
-                (let inv_h (call encode_expr src ast node_count fn_tbl fn_count st pool out carg span_meta 0))
+                (let inv_h (call encode_expr src ast node_count fn_tbl fn_count st pool out carg span_meta 0 0))
                 (if (eq mode 0) (then (let _a (call asm_push st inv_h))))
                 (if (eq mode 1) (then (let _o (call emit_obligation src st pool out "loop_invariant_entry" span_meta inv_h))))
                 (if (eq mode 2) (then (let _o (call emit_obligation src st pool out "loop_invariant_preserved" span_meta inv_h))))
@@ -175,9 +177,10 @@
     (params (mut st buf) (mut pool bytes) (val c_h i64) (val tv i64) (val ev i64) (val phi i64) (val depth i64))
     (eff)
     (req (ge (len st) ST_WORDS))
+    (decreases (sub 9 depth))
     (ret i64)
     (body
-      (if (or (gt depth 8) (lt tv 0) (lt ev 0) (lt phi 0) (eq tv ev)) (then (ret 0)))
+      (if (or (or (lt depth 0) (gt depth 8)) (lt tv 0) (lt ev 0) (lt phi 0) (eq tv ev)) (then (ret 0)))
       (let_mut fn0 (load st 12))
       (if (lt fn0 0) (then (set fn0 0)))
       (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
@@ -256,7 +259,7 @@
 
   ; Walks a linked list of statements; returns 1 if control unconditionally exited (ret/break/continue).
   (fn walk_block
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val first_stmt i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val first_stmt i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -264,15 +267,17 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (let_mut cur first_stmt)
       (let_mut g 0)
       (while
         (inv (and (ge g 0) (le g node_count)))
         (decreases (sub node_count g))
         (and (ge cur 0) (lt cur node_count) (lt g node_count))
-        (if (eq (call walk_stmt src ast node_count fn_tbl fn_count st pool out cur) 1)
+        (if (eq (call walk_stmt src ast node_count fn_tbl fn_count st pool out cur (add rdepth 1)) 1)
           (then (ret 1)))
         (set cur (load ast (add 7 (mul cur 4))))
         (set g (add g 1)))
@@ -280,7 +285,7 @@
 
   ; Walks one arm of an `(if cond (then ...) (elif cond2 ...)* [(else ...)])` chain recursively.
   (fn walk_if_chain
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val cond_id i64) (val then_first i64) (val next_br i64) (val span_meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val cond_id i64) (val then_first i64) (val next_br i64) (val span_meta i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -288,10 +293,12 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (if (or (lt cond_id 0) (ge cond_id node_count)) (then (ret 0)))
-      (let_mut c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1))
+      (let_mut c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1 0))
       (if (eq (load st ST_SMT_MODE) MODE_BV64)
         (then
           (let ifc (call pool_fresh st pool "ifc" 1))
@@ -326,7 +333,7 @@
 
       ; Execute `then` branch
       (let _ac1 (call asm_push st c_h))
-      (let then_ret (call walk_block src ast node_count fn_tbl fn_count st pool out then_first))
+      (let then_ret (call walk_block src ast node_count fn_tbl fn_count st pool out then_first (add rdepth 1)))
       (let then_env (alloc (add saved_env_n 1)))
       (let then_fld (alloc (add saved_fld_n 1)))
       (do (call save_env st then_env saved_env_n))
@@ -393,9 +400,9 @@
                     (then
                       (let eb (load ast (add 7 (mul ec 4))))
                       (let en (load ast (add 7 (mul next_br 4))))
-                      (set else_ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out ec eb en span_meta)))))
+                      (set else_ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out ec eb en span_meta (add rdepth 1))))))
                 (else
-                  (set else_ret (call walk_block src ast node_count fn_tbl fn_count st pool out (load ast (add 7 (mul b2c 4)))))))))))
+                  (set else_ret (call walk_block src ast node_count fn_tbl fn_count st pool out (load ast (add 7 (mul b2c 4))) (add rdepth 1)))))))))
 
       ; Join (then_ret, else_ret)
       (if (and (eq then_ret 1) (eq else_ret 1)) (then (ret 1)))
@@ -567,7 +574,7 @@
 
   ; Walks an exhaustive `(match scrutinee (case pat body...) ...)` with variant-payload narrowing.
   (fn walk_match
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val scrut_id i64) (val span_meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val scrut_id i64) (val span_meta i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -575,10 +582,12 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret 0)))
-      (let scrut_h (call encode_expr src ast node_count fn_tbl fn_count st pool out scrut_id span_meta 1))
+      (let scrut_h (call encode_expr src ast node_count fn_tbl fn_count st pool out scrut_id span_meta 1 0))
       (let tag_h (call enum_tag_of st pool scrut_h))
       (let e_idx (call fld_get st scrut_h -2))
 
@@ -709,7 +718,7 @@
 
                 (let _ac (call asm_push st arm_cond))
                 (let arm_asm_base (load st 10))
-                (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
+                (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
                 (if (and (eq arm_ret 0) (lt live_n 32))
                   (then
                     (store live_conds live_n arm_cond)
@@ -1011,7 +1020,7 @@
 
   ; Walks a flat multi-way `(switch scrut (case K body...) ... [(default body...)])` with single-level equality guards.
   (fn walk_switch
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val scrut_id i64) (val span_meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val scrut_id i64) (val span_meta i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -1019,10 +1028,12 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret 0)))
-      (let scrut_h (call encode_expr src ast node_count fn_tbl fn_count st pool out scrut_id span_meta 1))
+      (let scrut_h (call encode_expr src ast node_count fn_tbl fn_count st pool out scrut_id span_meta 1 0))
 
       (let_mut saved_env_n (load st 8))
       (if (lt saved_env_n 0) (then (set saved_env_n 0)))
@@ -1085,7 +1096,7 @@
               (then
                 (set is_valid 1)
                 (set body_first (load ast (add 7 (mul arg1 4))))
-                (let k_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta 0))
+                (let k_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta 0 0))
                 (set arm_cond (call pool_sexpr2 st pool "=" scrut_h k_h))
                 (if (lt matched_n arm_cap)
                   (then
@@ -1101,7 +1112,7 @@
               (then
                 (let _ac (call asm_push st arm_cond))
                 (let arm_asm_base (load st 10))
-                (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
+                (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
                 (if (and (eq arm_ret 0) (lt live_n arm_cap))
                   (then
                     (store live_conds live_n arm_cond)
@@ -1139,7 +1150,7 @@
 
   ; Verifies a loop (`while` or `loop`) with entry, havoc, preservation, and exit assumptions.
   (fn walk_loop
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val inv_head i64) (val cond_id i64) (val body_first i64) (val span_meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val inv_head i64) (val cond_id i64) (val body_first i64) (val span_meta i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -1147,18 +1158,20 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       ; 1. Prove invariants hold on loop entry
       (let _e1 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 1 span_meta))
 
       ; 2. Havoc all variables assigned by `(set ...)`, `(set_field ...)`, `store*`, or nested `mut`/`call_fn` calls in loop cond/body
       (let _hvc (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool cond_id 0))
-      (let _hv (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool body_first))
+      (let _hv (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool body_first 0))
 
       ; 3. Assume invariants in havocked state, then encode loop condition
       (let _e0 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 0 span_meta))
-      (let cond_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1))
+      (let cond_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1 0))
 
       ; Snapshot havocked env + fld_tbl + asm count for post-loop state
       (let_mut havoc_env_n (load st 8))
@@ -1191,7 +1204,7 @@
       (let_mut dec_v0 -1)
       (if (and (ge dec_expr 0) (lt dec_expr node_count))
         (then
-          (set dec_v0 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0))
+          (set dec_v0 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0 0))
           (let z0 (call pool_zero st pool))
           (let dec_nn (call pool_int_cmp st pool 17 dec_v0 z0))
           (let _od0 (call emit_obligation src st pool out "loop_decreases_non_negative" span_meta dec_nn))))
@@ -1202,7 +1215,7 @@
           (store st (add ST_DEC_V0_STACK depth) dec_v0)
           (store st (add ST_DEC_EXPR_STACK depth) dec_expr)
           (store st 7 (add depth 1))))
-      (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
+      (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
       (store st 7 depth)
 
       ; 5. Prove invariants are preserved and `(decreases ...)` strictly decreased if body did not unconditionally exit
@@ -1211,7 +1224,7 @@
           (let _e2 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 2 span_meta))
           (if (and (ge dec_expr 0) (lt dec_expr node_count) (ge dec_v0 0))
             (then
-              (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0))
+              (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0 0))
               (let dec_lt (call pool_int_cmp st pool 14 dec_v1 dec_v0))
               (let _od1 (call emit_obligation src st pool out "loop_decreases_strict" span_meta dec_lt))))))
 
@@ -1233,7 +1246,7 @@
         (lt i havoc_fld_n)
         (store st (add ST_FLD_VAL_BASE (mul i 3)) (load havoc_fld i))
         (set i (add i 1)))
-      (if (eq (call body_has_break src ast node_count body_first) 0)
+      (if (eq (call body_has_break src ast node_count body_first 0) 0)
         (then
           (let not_cond (call pool_sexpr1 st pool "not" cond_h))
           (let _an (call asm_push st not_cond))))
@@ -1264,7 +1277,7 @@
 
   ; Walks a single statement node `sid`; returns 1 if control unconditionally exits.
   (fn walk_stmt
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val sid i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val sid i64) (val rdepth i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -1272,8 +1285,10 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
       (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
       (if (or (lt sid 0) (ge sid node_count)) (then (ret 0)))
       (let sb (add 4 (mul sid 4)))
       (let sm (load ast sb))
@@ -1296,7 +1311,7 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1 0))
               (let vh (call maybe_name_div_expr st pool vh0))
               (let _e (call env_push st nh nlen vh))))
           (ret 0)))
@@ -1310,7 +1325,7 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1 0))
               (let vh (call maybe_name_div_expr st pool vh0))
               (let _e (call env_set st nh nlen vh))))
           (ret 0)))
@@ -1324,9 +1339,9 @@
               (if (and (ge idx_id 0) (lt idx_id node_count))
                 (then
                   (let val_id (load ast (add 7 (mul idx_id 4))))
-                  (let b_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
-                  (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id sm 1))
-                  (let v_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+                  (let b_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
+                  (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id sm 1 0))
+                  (let v_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1 0))
                   (let _o (call emit_buf_bounds src st pool out b_h i_h sm))
                   (if (eq (load st ST_TRACK_ARRAYS) 1)
                     (then
@@ -1361,11 +1376,11 @@
                   (if (and (ge a4 0) (lt a4 node_count))
                     (then
                       (let a5 (load ast (add 7 (mul a4 4))))
-                      (let d_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
-                      (let do_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a2 sm 1))
-                      (let s_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a3 sm 1))
-                      (let so_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a4 sm 1))
-                      (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a5 sm 1))
+                      (let d_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
+                      (let do_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a2 sm 1 0))
+                      (let s_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a3 sm 1 0))
+                      (let so_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a4 sm 1 0))
+                      (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a5 sm 1 0))
                       (let _cb (call emit_copy_bounds src st pool out d_h do_h s_h so_h c_h sm))
                       (if (ge (call fld_get st d_h -3) 0)
                         (then
@@ -1391,8 +1406,8 @@
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
               (let val_id (load ast (add 7 (mul fld_id 4))))
-              (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
-              (let val_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
+              (let val_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1 0))
               (let fspan (load ast (add 5 (mul fld_id 4))))
               (let flen2 (band fspan MASK_U32))
               (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
@@ -1425,7 +1440,7 @@
                   (let dec_v0 (load st (add ST_DEC_V0_STACK d_idx)))
                   (if (and (ge dec_expr 0) (lt dec_expr node_count) (ge dec_v0 0))
                     (then
-                      (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr sm 0))
+                      (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr sm 0 0))
                       (let dec_lt (call pool_int_cmp st pool 14 dec_v1 dec_v0))
                       (let _odc (call emit_obligation src st pool out "loop_decreases_strict" sm dec_lt))))))))
           (ret 1)))
@@ -1433,7 +1448,7 @@
       ; (assert pred)
       (if (and (eq klen 6) (eq kh 177285203418923))
         (then
-          (let p_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 0))
+          (let p_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 0 0))
           (let _o (call emit_obligation src st pool out "assert" sm p_h))
           (let _a (call asm_push st p_h))
           (ret 0)))
@@ -1447,7 +1462,7 @@
             (inv (and (ge dg 0) (le dg node_count)))
             (decreases (sub node_count dg))
             (and (ge dc 0) (lt dc node_count) (lt dg node_count))
-            (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out dc sm 1))
+            (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out dc sm 1 0))
             (set dc (load ast (add 7 (mul dc 4))))
             (set dg (add dg 1)))
           (ret 0)))
@@ -1455,7 +1470,7 @@
       ; (ret expr) -> check all function `(ens ...)` postconditions
       (if (and (eq klen 3) (eq kh 12098947372))
         (then
-          (let ret_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
+          (let ret_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
           (let _er (call env_set st 177936932017886 6 ret_h))
           (let_mut cl (load st 6))
           (let_mut cg 0)
@@ -1473,7 +1488,7 @@
                 (let ekh (call hash_slice src (shr_u ekspan 32) eklen))
                 (if (and (eq eklen 3) (eq ekh 12098725457))
                   (then
-                    (let ens_h (call encode_expr src ast node_count fn_tbl fn_count st pool out ecarg sm 0))
+                    (let ens_h (call encode_expr src ast node_count fn_tbl fn_count st pool out ecarg sm 0 0))
                     (let _o (call emit_obligation src st pool out "postcondition" sm ens_h))))))
             (set cl cn)
             (set cg (add cg 1)))
@@ -1491,15 +1506,15 @@
               (if (and (ge b1c 0) (lt b1c node_count))
                 (then (set then_first (load ast (add 7 (mul b1c 4))))))
               (set next_br (load ast (add 7 (mul br1 4))))))
-          (ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out a1 then_first next_br sm))))
+          (ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out a1 then_first next_br sm (add rdepth 1)))))
 
       ; (match scrutinee (case pat body...) ...)
       (if (and (eq klen 5) (eq kh 207628554371996))
-        (then (ret (call walk_match src ast node_count fn_tbl fn_count st pool out a1 sm))))
+        (then (ret (call walk_match src ast node_count fn_tbl fn_count st pool out a1 sm (add rdepth 1)))))
 
       ; (switch scrut (case K body...) ... [(default body...)])
       (if (and (eq klen 6) (eq kh 177980790006853))
-        (then (ret (call walk_switch src ast node_count fn_tbl fn_count st pool out a1 sm))))
+        (then (ret (call walk_switch src ast node_count fn_tbl fn_count st pool out a1 sm (add rdepth 1)))))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
@@ -1528,7 +1543,7 @@
                 (break)))
             (set wc wn)
             (set wg (add wg 1)))
-          (let _wl (call walk_loop src ast node_count fn_tbl fn_count st pool out a1 cond_id body_first sm))
+          (let _wl (call walk_loop src ast node_count fn_tbl fn_count st pool out a1 cond_id body_first sm (add rdepth 1)))
           (ret 0)))
 
       ; (loop [(inv ...)] (while cond) (body ...))
@@ -1555,14 +1570,14 @@
                   (then (set body_first (load ast (add 7 (mul lfc 4))))))))
             (set lc ln)
             (set lg (add lg 1)))
-          (let _wl (call walk_loop src ast node_count fn_tbl fn_count st pool out a1 cond_id body_first sm))
+          (let _wl (call walk_loop src ast node_count fn_tbl fn_count st pool out a1 cond_id body_first sm (add rdepth 1)))
           (ret 0)))
 
       ; (scope s1 s2 ...) / (arena_scope s1 s2 ...)
       (if (or (and (eq klen 5) (eq kh 207630325783599)) (and (eq klen 11) (eq kh 1763877732144027)))
         (then
           (let saved_env (load st 8))
-          (let ret_flag (call walk_block src ast node_count fn_tbl fn_count st pool out a1))
+          (let ret_flag (call walk_block src ast node_count fn_tbl fn_count st pool out a1 (add rdepth 1)))
           (if (eq ret_flag 0) (then (store st 8 saved_env)))
           (ret ret_flag)))
 
@@ -1583,7 +1598,7 @@
                   (let v1 (load ast (add 7 (mul n1 4))))
                   (set nl1 (band ns1 MASK_U32))
                   (set nh1 (call hash_slice src (shr_u ns1 32) nl1))
-                  (set vh1 (call encode_expr src ast node_count fn_tbl fn_count st pool out v1 sm 1))))))
+                  (set vh1 (call encode_expr src ast node_count fn_tbl fn_count st pool out v1 sm 1 0))))))
           (let_mut nh2 0)
           (let_mut nl2 0)
           (let_mut vh2 -1)
@@ -1599,12 +1614,12 @@
                       (let v2 (load ast (add 7 (mul n2 4))))
                       (set nl2 (band ns2 MASK_U32))
                       (set nh2 (call hash_slice src (shr_u ns2 32) nl2))
-                      (set vh2 (call encode_expr src ast node_count fn_tbl fn_count st pool out v2 sm 1))))))))
+                      (set vh2 (call encode_expr src ast node_count fn_tbl fn_count st pool out v2 sm 1 0))))))))
           (if (ge vh1 0) (then (let _e1 (call env_set st nh1 nl1 vh1))))
           (if (ge vh2 0) (then (let _e2 (call env_set st nh2 nl2 vh2))))
           (ret 0)))
 
       ; Fallback expression statement
-      (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out sid sm 1))
+      (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out sid sm 1 0))
       (ret 0)))
 )

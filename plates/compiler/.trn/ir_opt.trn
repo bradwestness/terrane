@@ -147,6 +147,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len wr) 2) (ge depth 0)))
+    (decreases (sub 64 depth))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
@@ -396,6 +397,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge depth 0)))
+    (decreases (sub 16 depth))
     (ret bool)
     (body
       (if (or (lt nid 0) (ge nid node_count) (ge depth 16)) (then (ret false)))
@@ -450,6 +452,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref st buf) (val nid i64) (val depth i64) (mut res buf))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len res) 2) (ge depth 0)))
+    (decreases (sub 24 depth))
     (ret unit)
     (body
       (store res 0 0)
@@ -1302,6 +1305,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (decreases (add (mul (sub MAX_DEPTH depth) 4) 2))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))
@@ -1701,9 +1705,10 @@
       (val depth i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (decreases (mul (sub MAX_DEPTH depth) 4))
     (ret unit)
     (body
-      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret unit)))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS) (ge depth MAX_DEPTH)) (then (ret unit)))
       (let fb (add FNS_BASE (mul fidx 8)))
       (let body_n (load st (add fb 3)))
       (let cnodes (load st (add fb 6)))
@@ -1790,8 +1795,10 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val first_stmt i64) (val depth i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (decreases (add (mul (sub MAX_DEPTH depth) 4) 3))
     (ret unit)
     (body
+      (if (ge depth MAX_DEPTH) (then (ret unit)))
       (let saved_ren (load st 5))
       (let_mut cur first_stmt)
       (let_mut g 0)
@@ -1810,6 +1817,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val sid i64) (val depth i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (decreases (add (mul (sub MAX_DEPTH depth) 4) 2))
     (ret unit)
     (body
       (if (or (lt sid 0) (ge sid node_count)) (then (ret unit)))
@@ -2524,9 +2532,10 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge fty_cnt 0) (le fty_cnt 128) (ge (len fty_tbl) 512)
               (ge (len uid_buf) 1) (ge (len wr) 2) (ge (len lwr) 2) (ge depth 0)))
+    (decreases (mul (sub 64 depth) 2))
     (ret unit)
     (body
-      (if (or (lt a1 0) (ge a1 node_count)) (then (ret unit)))
+      (if (or (lt a1 0) (ge a1 node_count) (ge depth 64)) (then (ret unit)))
       (let uid (load uid_buf 0))
       (store uid_buf 0 (add uid 1))
       (let ftsp (load ast (add 5 (mul a1 4))))
@@ -2693,6 +2702,7 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge fty_cnt 0) (le fty_cnt 128) (ge (len fty_tbl) 512)
               (ge (len uid_buf) 1) (ge (len wr) 2) (ge (len lwr) 2) (ge depth 0)))
+    (decreases (add (mul (sub 64 depth) 2) 1))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))

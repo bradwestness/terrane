@@ -165,6 +165,7 @@
     (req (and (ge node_count 0) (le (add 4 (mul node_count 4)) (len ast))
               (ge depth 0) (le depth 128)
               (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (decreases (sub 128 depth))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
@@ -1270,6 +1271,7 @@
               (ge (len top_meta) 8)
               (ge (get visit_sb count) 0) (le (get visit_sb count) (len (get visit_sb data)))
               (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (decreases (sub MAX_DEPTH depth))
     (ens (and (ge (get visit_sb count) 0) (le (get visit_sb count) (len (get visit_sb data)))
               (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ret bytes)

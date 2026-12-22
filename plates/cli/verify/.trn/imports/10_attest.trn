@@ -363,6 +363,7 @@
             (ref resolved bytes) (ref raw_p bytes) (ref base bytes) (mut out_sp buf))
     (eff alloc)
     (req (and (ge s 0) (le s e) (le e (len att)) (ge (len out_sp) 2)))
+    (decreases (sub e s))
     (ret bool)
     (body
       (let an (len att))
@@ -425,7 +426,7 @@
           (if (eq (call jp::object_find_span att s e "reports" rsp) 1)
             (then
               (let r0 (load rsp 0)) (let r1 (load rsp 1))
-              (if (and (ge r0 0) (le r0 r1) (le r1 an))
+              (if (and (ge r0 0) (le r0 r1) (le r1 an) (lt (sub r1 r0) (sub e s)))
                 (then (ret (call find_report_in_bundle att r0 r1 resolved raw_p base out_sp))))))))
       (ret false)))
 )
