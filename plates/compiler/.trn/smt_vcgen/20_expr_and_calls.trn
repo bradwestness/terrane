@@ -144,6 +144,68 @@
         (set k (add k 1)))
       (ret idx)))
 
+  ; Encodes native `f64` math & conversion intrinsics; returns SMT handle (`>= 0`) or `-1` if not a float op.
+  (fn encode_float_op
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val fh i64) (val flen i64) (val arg1 i64) (val span_meta i64) (val emit_checks i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4)) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt arg1 0) (ge arg1 node_count)) (then (ret -1)))
+      (if (and (eq flen 4)
+               (or (eq fh 1584935058000) (eq fh 1584935369123) (eq fh 1584935266167)
+                   (eq fh 1584935110156) (eq fh 1584935264597) (eq fh 1584935263559)))
+        (then
+          (let arg2 (load ast (add 7 (mul arg1 4))))
+          (let l_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (let r_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg2 span_meta emit_checks))
+          (let_mut res_h (call pool_fresh st pool "fop" 2))
+          (if (eq fh 1584935058000) (then (set res_h (call pool_sexpr2 st pool "+" l_h r_h))))
+          (if (eq fh 1584935369123) (then (set res_h (call pool_sexpr2 st pool "-" l_h r_h))))
+          (if (eq fh 1584935266167) (then (set res_h (call pool_sexpr2 st pool "*" l_h r_h))))
+          (if (eq fh 1584935264597)
+            (then (set res_h (call pool_sexpr3 st pool "ite" (call pool_sexpr2 st pool "<=" l_h r_h) l_h r_h))))
+          (if (eq fh 1584935263559)
+            (then (set res_h (call pool_sexpr3 st pool "ite" (call pool_sexpr2 st pool ">=" l_h r_h) l_h r_h))))
+          (ret (call real_expr_add st res_h))))
+      (if (and (eq flen 3)
+               (or (eq fh 12098741437) (eq fh 12098742604) (eq fh 12098742357)
+                   (eq fh 12098742342) (eq fh 12098741702) (eq fh 12098741687)))
+        (then
+          (let arg2 (load ast (add 7 (mul arg1 4))))
+          (let l_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (let r_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg2 span_meta emit_checks))
+          (if (eq fh 12098741437) (then (ret (call pool_sexpr2 st pool "=" l_h r_h))))
+          (if (eq fh 12098742604) (then (ret (call pool_sexpr1 st pool "not" (call pool_sexpr2 st pool "=" l_h r_h)))))
+          (if (eq fh 12098742357) (then (ret (call pool_sexpr2 st pool "<" l_h r_h))))
+          (if (eq fh 12098742342) (then (ret (call pool_sexpr2 st pool "<=" l_h r_h))))
+          (if (eq fh 12098741702) (then (ret (call pool_sexpr2 st pool ">" l_h r_h))))
+          (ret (call pool_sexpr2 st pool ">=" l_h r_h))))
+      (if (or (and (eq flen 4) (or (eq fh 1584935057753) (eq fh 1584935281227)))
+              (and (eq flen 5) (or (eq fh 207626533288681) (eq fh 207626497112106)))
+              (and (eq flen 6) (or (eq fh 177474256802783) (eq fh 177478393393043)))
+              (and (eq flen 8) (eq fh 1242530022367925))
+              (and (eq flen 10) (or (eq fh 6311766082936269) (eq fh 4583782703448767)))
+              (and (eq flen 11) (eq fh 6000383324030078))
+              (and (eq flen 13) (eq fh 6092866169870503)))
+        (then
+          (let a_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (if (and (eq flen 4) (eq fh 1584935281227))
+            (then (ret (call real_expr_add st (call pool_sexpr1 st pool "-" a_h)))))
+          (if (and (eq flen 4) (eq fh 1584935057753))
+            (then
+              (let zf (call pool_intern_str st pool "0.0"))
+              (ret (call real_expr_add st (call pool_sexpr3 st pool "ite" (call pool_sexpr2 st pool "<" a_h zf) (call pool_sexpr1 st pool "-" a_h) a_h)))))
+          (if (and (eq flen 10) (eq fh 6311766082936269))
+            (then (ret (call real_expr_add st (call pool_sexpr1 st pool "to_real" a_h)))))
+          (if (or (and (eq flen 10) (eq fh 4583782703448767)) (and (eq flen 11) (eq fh 6000383324030078)))
+            (then
+              (let iv (call pool_fresh st pool "f2i" 0))
+              (let _ir (call emit_i64_range_asm st pool iv))
+              (ret iv)))
+          (ret (call real_expr_add st (call pool_fresh st pool "fuop" 2)))))
+      (ret -1)))
+
   ; Encodes a Terrane expression AST node `nid` into an SMT-LIB2 handle in `pool`.
   (fn encode_expr
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val nid i64) (val span_meta i64) (val emit_checks i64))
@@ -871,6 +933,10 @@
                       (let res3 (call pool_sexpr2 st pool "*" l_h r_h))
                       (let _o3 (call emit_overflow_check src st pool out "mul_no_overflow" span_meta res3))))))))
           (ret (call encode_binop_tag st pool btag l_h r_h))))
+
+      ; Native `f64` math & conversion intrinsics (Real / Bool / Int sorts)
+      (let f_res (call encode_float_op src ast node_count fn_tbl fn_count st pool out fh flen arg1 span_meta emit_checks))
+      (if (ge f_res 0) (then (ret f_res)))
 
       ; (fn_ref FType target_fn) or (closure FType target_fn env_expr)
       (if (and (or (and (eq flen 6) (eq fh 177476583627129))

@@ -11783,6 +11783,131 @@ class NativeCliSuite:
                 srv.shutdown()
                 srv.server_close()
 
+    # ------------------------------------------------------------------
+    # Suite 60: Native f64 math intrinsics & Z3-verified std/math (float + Decimal)
+    # ------------------------------------------------------------------
+    def test_numeric_f64_intrinsics_and_decimal(self) -> None:
+        # 1. Verify & run native unit/scenario tests on plates/std/math
+        r_ver = run_cmd([self.terrane, "verify", "plates/std/math"], cwd=self.repo_root)
+        assert b"2/2 spec(s) passed" in r_ver.stdout, r_ver.stdout
+        r_tst = run_cmd([self.terrane, "test", "plates/std/math"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in r_tst.stdout, r_tst.stdout
+
+        # 2. Build & run a live app exercising all 23 f64 intrinsics, transcendentals, and Decimal
+        with tempfile.TemporaryDirectory(prefix="trn_num_") as td:
+            ws = Path(td)
+            p_dir = ws / "plates" / "numdemo"
+            t_dir = p_dir / ".trn"
+            t_dir.mkdir(parents=True)
+            (p_dir / "_plate.trn.v.md").write_text(
+                "# numdemo\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/math` (allow: `alloc`)\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Fuel: <= 2000000\n",
+                encoding="utf-8",
+            )
+            (p_dir / "main.trn.v.md").write_text(
+                "# numdemo/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/math` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main() -> int`\nRuns numeric checks.\n",
+                encoding="utf-8",
+            )
+            (t_dir / "main.trn").write_text(
+                "(module numdemo/main\n"
+                "  (use std/math/float as flt)\n"
+                "  (use std/math/decimal as dec)\n"
+                "  (const SQRT_IN f64 144.0)\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let r1 (fadd (fsqrt SQRT_IN) (fsub (fmul 2.5 4.0) (fdiv 6.0 2.0))))\n"
+                "      (let r2 (fadd (fadd (ffloor -2.3) (fceil 2.1)) (fadd (ftrunc -2.9) (fnearest 2.5))))\n"
+                "      (let qn (call flt::nan))\n"
+                "      (let nan_ok (and (not (feq qn qn)) (fne qn qn) (not (flt qn 0.0)) (not (fle qn 0.0)) (not (fgt qn 0.0)) (not (fge qn 0.0))))\n"
+                "      (let trig_id (fadd (fmul (call flt::sin 0.9) (call flt::sin 0.9)) (fmul (call flt::cos 0.9) (call flt::cos 0.9))))\n"
+                "      (let exp_ln (call flt::ln (call flt::exp 2.75)))\n"
+                "      (let pw (call flt::pow 2.0 8.0))\n"
+                "      (let a2 (call flt::atan2 1.0 1.0))\n"
+                "      (let d_sum (call dec::dec_add (call dec::dec_parse \"0.1\") (call dec::dec_parse \"0.2\")))\n"
+                "      (let inv (call dec::dec_rescale (call dec::dec_mul (call dec::dec_parse \"123456789012.34\") (call dec::dec_parse \"1.0825\")) 2 dec::ROUND_HALF_EVEN))\n"
+                "      (let q7 (call dec::dec_div (call dec::dec_from_i64 100) (call dec::dec_from_i64 7) 4 dec::ROUND_HALF_EVEN))\n"
+                "      (let b2 (call dec::dec_rescale (call dec::dec_parse \"2.5\") 0 dec::ROUND_HALF_EVEN))\n"
+                "      (let b3 (call dec::dec_rescale (call dec::dec_parse \"3.5\") 0 dec::ROUND_HALF_EVEN))\n"
+                "      (let p_f (call dec::parse_f64 \"-1.25e2\"))\n"
+                "      (let _0 (host io.write_bytes \"r1=\"))\n"
+                "      (let _1 (host io.write_bytes (call dec::format_f64 r1 2)))\n"
+                "      (let _2 (host io.write_bytes \" r2=\"))\n"
+                "      (let _3 (host io.write_bytes (call dec::format_f64 r2 1)))\n"
+                "      (let _4 (host io.write_bytes \" nan=\"))\n"
+                "      (let _5 (host io.write_i64 (select nan_ok 1 0)))\n"
+                "      (let _6 (host io.write_bytes \" trig=\"))\n"
+                "      (let _7 (host io.write_bytes (call dec::format_f64 trig_id 6)))\n"
+                "      (let _8 (host io.write_bytes \" expln=\"))\n"
+                "      (let _9 (host io.write_bytes (call dec::format_f64 exp_ln 4)))\n"
+                "      (let _a (host io.write_bytes \" pow=\"))\n"
+                "      (let _b (host io.write_bytes (call dec::format_f64 pw 0)))\n"
+                "      (let _c (host io.write_bytes \" pi4=\"))\n"
+                "      (let _d (host io.write_bytes (call dec::format_f64 a2 6)))\n"
+                "      (let _e (host io.write_bytes \" dec=\"))\n"
+                "      (let _f (host io.write_bytes (call dec::dec_format d_sum)))\n"
+                "      (let _g (host io.write_bytes \" inv=\"))\n"
+                "      (let _h (host io.write_bytes (call dec::dec_format inv)))\n"
+                "      (let _i (host io.write_bytes \" q7=\"))\n"
+                "      (let _j (host io.write_bytes (call dec::dec_format q7)))\n"
+                "      (let _k (host io.write_bytes \" bank=\"))\n"
+                "      (let _l (host io.write_bytes (call dec::dec_format b2)))\n"
+                "      (let _m (host io.write_bytes \"/\"))\n"
+                "      (let _n (host io.write_bytes (call dec::dec_format b3)))\n"
+                "      (let _o (host io.write_bytes \" pf=\"))\n"
+                "      (let _p (host io.write_bytes (call dec::format_f64 p_f 1)))\n"
+                "      (let _q (host io.write_bytes \"\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            for sub in ("core", "alloc", "math"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            expected = (
+                b"r1=19.00 r2=0.0 nan=1 trig=1.000000 expln=2.7500 pow=256 "
+                b"pi4=0.785398 dec=0.3 inv=133641974105.86 q7=14.2857 bank=2/4 pf=-125.0\n"
+            )
+            # 2a. Wasm execution (`terrane run`)
+            r_wasm = run_cmd([self.terrane, "run", "numdemo"], cwd=ws)
+            assert r_wasm.stdout == expected, f"wasm stdout mismatch:\n got: {r_wasm.stdout!r}\n exp: {expected!r}"
+
+            # 2b. Native host binary execution (`terrane build --native`)
+            nat_bin = ws / ("numdemo.exe" if os.name == "nt" else "numdemo")
+            run_cmd([self.terrane, "build", "numdemo", "--native", "-o", str(nat_bin)], cwd=ws)
+            r_nat = run_cmd([str(nat_bin)], cwd=ws)
+            assert r_nat.stdout == expected, f"native stdout mismatch:\n got: {r_nat.stdout!r}\n exp: {expected!r}"
+
+            # 2c. LLVM IR backend (`--target llvm`) + live `clang` run when available
+            ll_path = ws / "numdemo.ll"
+            run_cmd(
+                [self.terrane, "build", "numdemo", "--native", "--target", "llvm", "-o", str(ll_path)],
+                cwd=ws,
+            )
+            ll_txt = ll_path.read_text(encoding="utf-8")
+            assert "@llvm.sqrt.f64" in ll_txt and "fadd double" in ll_txt and "fcmp oeq double" in ll_txt
+            clang_bin = shutil.which("clang")
+            if clang_bin and os.name != "nt":
+                ll_exe = ws / "numdemo_llvm"
+                run_cmd([clang_bin, "-O2", "-Wno-override-module", str(ll_path), "-o", str(ll_exe), "-lm"], cwd=ws)
+                r_ll = run_cmd([str(ll_exe)], cwd=ws)
+                assert r_ll.stdout == expected, f"llvm stdout mismatch:\n got: {r_ll.stdout!r}\n exp: {expected!r}"
+
+            # 2d. 4-target cross-compilation (x86-64 ELF/PE + ARM64 ELF/Mach-O)
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                tb = ws / f"numdemo_{tgt}"
+                run_cmd([self.terrane, "build", "numdemo", "--native", "--target", tgt, "-o", str(tb)], cwd=ws)
+                assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -11844,6 +11969,7 @@ class NativeCliSuite:
             self.test_datetime_regex_and_worker_supervision,
             self.test_browser_pwa_device_and_peercall,
             self.test_terrane_fetch_lockfiles_and_attenuation,
+            self.test_numeric_f64_intrinsics_and_decimal,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

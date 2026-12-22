@@ -1,0 +1,373 @@
+; Pure, zero-allocation IEEE-754 binary64 math library (`std/math/float`).
+(module std/math/float
+
+  (const BITS_ABS_MASK i64 9223372036854775807)
+  (const BITS_INF i64 9218868437227405312)
+  (const BITS_QNAN i64 9221120237041090560)
+  (const BITS_MANT_MASK i64 4503599627370495)
+  (const BITS_EXP_BIAS i64 4607182418800017408)
+
+  (fn pi (params) (eff) (ret f64) (body (ret 3.141592653589793)))
+  (fn tau (params) (eff) (ret f64) (body (ret 6.283185307179586)))
+  (fn euler_e (params) (eff) (ret f64) (body (ret 2.718281828459045)))
+  (fn ln2 (params) (eff) (ret f64) (body (ret 0.6931471805599453)))
+  (fn ln10 (params) (eff) (ret f64) (body (ret 2.302585092994046)))
+  (fn sqrt2 (params) (eff) (ret f64) (body (ret 1.4142135623730951)))
+  (fn frac_pi_2 (params) (eff) (ret f64) (body (ret 1.5707963267948966)))
+  (fn frac_pi_4 (params) (eff) (ret f64) (body (ret 0.7853981633974483)))
+
+  (fn nan (params) (eff) (ret f64) (body (ret (f64_from_bits BITS_QNAN))))
+  (fn inf (params) (eff) (ret f64) (body (ret (f64_from_bits BITS_INF))))
+  (fn neg_inf (params) (eff) (ret f64) (body (ret (fneg (f64_from_bits BITS_INF)))))
+
+  (fn to_bits (params (val x f64)) (eff) (ret i64) (body (ret (f64_to_bits x))))
+  (fn from_bits (params (val bits i64)) (eff) (ret f64) (body (ret (f64_from_bits bits))))
+  (fn from_i64 (params (val n i64)) (eff) (ret f64) (body (ret (i64_to_f64 n))))
+  (fn to_i64 (params (val x f64)) (eff) (ret i64) (body (ret (f64_to_i64 x))))
+
+  (fn is_nan (params (val x f64)) (eff) (ret bool) (body (ret (fne x x))))
+
+  (fn is_inf
+    (params (val x f64))
+    (eff)
+    (ret bool)
+    (body (ret (eq (band (f64_to_bits x) BITS_ABS_MASK) BITS_INF))))
+
+  (fn is_finite
+    (params (val x f64))
+    (eff)
+    (ret bool)
+    (body (ret (lt (band (f64_to_bits x) BITS_ABS_MASK) BITS_INF))))
+
+  (fn abs (params (val x f64)) (eff) (ret f64) (body (ret (fabs x))))
+  (fn neg (params (val x f64)) (eff) (ret f64) (body (ret (fneg x))))
+  (fn sqrt (params (val x f64)) (eff) (ret f64) (body (ret (fsqrt x))))
+  (fn floor (params (val x f64)) (eff) (ret f64) (body (ret (ffloor x))))
+  (fn ceil (params (val x f64)) (eff) (ret f64) (body (ret (fceil x))))
+  (fn trunc (params (val x f64)) (eff) (ret f64) (body (ret (ftrunc x))))
+  (fn round (params (val x f64)) (eff) (ret f64) (body (ret (fnearest x))))
+  (fn min (params (val a f64) (val b f64)) (eff) (ret f64) (body (ret (fmin a b))))
+  (fn max (params (val a f64) (val b f64)) (eff) (ret f64) (body (ret (fmax a b))))
+
+  (fn clamp
+    (params (val x f64) (val lo f64) (val hi f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (flt x lo) (then (ret lo)))
+      (if (fgt x hi) (then (ret hi)))
+      (ret x)))
+
+  (fn signum
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (fne x x) (then (ret x)))
+      (if (lt (f64_to_bits x) 0) (then (ret -1.0)))
+      (ret 1.0)))
+
+  (fn copysign
+    (params (val mag f64) (val sgn f64))
+    (eff)
+    (ret f64)
+    (body
+      (let sign_bit (sub -9223372036854775807 1))
+      (let mb (band (f64_to_bits mag) BITS_ABS_MASK))
+      (let sb (band (f64_to_bits sgn) sign_bit))
+      (ret (f64_from_bits (bor mb sb)))))
+
+  (fn lerp
+    (params (val a f64) (val b f64) (val t f64))
+    (eff)
+    (ret f64)
+    (body (ret (fadd a (fmul (fsub b a) t)))))
+
+  (fn hypot
+    (params (val x f64) (val y f64))
+    (eff)
+    (ret f64)
+    (body
+      (let ax (fabs x))
+      (let ay (fabs y))
+      (if (or (call is_inf ax) (call is_inf ay)) (then (ret (call inf))))
+      (if (or (fne ax ax) (fne ay ay)) (then (ret (call nan))))
+      (let hi (fmax ax ay))
+      (let lo (fmin ax ay))
+      (if (feq hi 0.0) (then (ret 0.0)))
+      (let r (fdiv lo hi))
+      (ret (fmul hi (fsqrt (fadd 1.0 (fmul r r)))))))
+
+  (fn approx_eq
+    (params (val a f64) (val b f64) (val eps f64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (fne a a) (fne b b) (fne eps eps)) (then (ret false)))
+      (ret (fle (fabs (fsub a b)) eps))))
+
+  (fn pow2_f64
+    (params (val k i64))
+    (eff)
+    (req (and (ge k -1022) (le k 1023)))
+    (ret f64)
+    (body (ret (f64_from_bits (shl (add k 1023) 52)))))
+
+  (fn ldexp2
+    (params (val x f64) (val k i64))
+    (eff)
+    (ret f64)
+    (body
+      (if (or (not (call is_finite x)) (feq x 0.0) (eq k 0)) (then (ret x)))
+      (if (gt k 2046) (then (ret (call copysign (call inf) x))))
+      (if (lt k -2098) (then (ret (call copysign 0.0 x))))
+      (let_mut res x)
+      (let_mut rem_k k)
+      (if (gt rem_k 1023)
+        (then
+          (set res (fmul res (call pow2_f64 1023)))
+          (set rem_k (sub rem_k 1023))))
+      (if (gt rem_k 1023)
+        (then (ret (call copysign (call inf) x))))
+      (if (lt rem_k -1022)
+        (then
+          (set res (fmul res (call pow2_f64 -1022)))
+          (set rem_k (add rem_k 1022))))
+      (if (lt rem_k -1022)
+        (then
+          (set res (fmul res (call pow2_f64 -1022)))
+          (set rem_k (add rem_k 1022))))
+      (if (lt rem_k -1022) (then (ret (call copysign 0.0 x))))
+      (ret (fmul res (call pow2_f64 rem_k)))))
+
+  (fn exp
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (fne x x) (then (ret x)))
+      (if (fgt x 709.782712893384) (then (ret (call inf))))
+      (if (flt x -745.1332191019412) (then (ret 0.0)))
+      (let kf (fnearest (fmul x 1.4426950408889634)))
+      (let k (f64_to_i64 kf))
+      ; High/low split of ln(2) for accurate range reduction |r| <= 0.347
+      (let r1 (fsub x (fmul kf 0.6931471805599453)))
+      (let r (fsub r1 (fmul kf 0.000000000000000023190468138462996)))
+      ; 12-term Horner evaluation of exp(r) = sum_{n=0..12} r^n / n!
+      (let_mut p 0.00000000208767569878681)
+      (set p (fadd 0.00000002505210838544172 (fmul p r)))
+      (set p (fadd 0.0000002755731922398589 (fmul p r)))
+      (set p (fadd 0.0000027557319223985893 (fmul p r)))
+      (set p (fadd 0.0000248015873015873 (fmul p r)))
+      (set p (fadd 0.0001984126984126984 (fmul p r)))
+      (set p (fadd 0.001388888888888889 (fmul p r)))
+      (set p (fadd 0.008333333333333333 (fmul p r)))
+      (set p (fadd 0.041666666666666664 (fmul p r)))
+      (set p (fadd 0.16666666666666666 (fmul p r)))
+      (set p (fadd 0.5 (fmul p r)))
+      (set p (fadd 1.0 (fmul p r)))
+      (set p (fadd 1.0 (fmul p r)))
+      (ret (call ldexp2 p k))))
+
+  (fn ln
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (or (fne x x) (flt x 0.0)) (then (ret (call nan))))
+      (if (feq x 0.0) (then (ret (call neg_inf))))
+      (if (call is_inf x) (then (ret (call inf))))
+      (let_mut v x)
+      (let_mut k 0)
+      ; Normalize subnormals by multiplying by 2^54
+      (if (flt v 0.000000000000000001)
+        (then
+          (set v (fmul v (call pow2_f64 54)))
+          (set k -54)))
+      (let bits (f64_to_bits v))
+      (let raw_e (band (shr_u bits 52) 2047))
+      (set k (add k (sub raw_e 1023)))
+      (let_mut m (f64_from_bits (bor (band bits BITS_MANT_MASK) BITS_EXP_BIAS)))
+      (if (fgt m 1.4142135623730951)
+        (then
+          (set m (fmul m 0.5))
+          (set k (add k 1))))
+      ; u = (m - 1) / (m + 1), |u| <= 0.1716 -> fast convergence
+      (let u (fdiv (fsub m 1.0) (fadd m 1.0)))
+      (let u2 (fmul u u))
+      (let_mut s 0.06666666666666667)
+      (set s (fadd 0.07692307692307693 (fmul s u2)))
+      (set s (fadd 0.09090909090909091 (fmul s u2)))
+      (set s (fadd 0.1111111111111111 (fmul s u2)))
+      (set s (fadd 0.14285714285714285 (fmul s u2)))
+      (set s (fadd 0.2 (fmul s u2)))
+      (set s (fadd 0.3333333333333333 (fmul s u2)))
+      (set s (fadd 1.0 (fmul s u2)))
+      (let ln_m (fmul (fmul 2.0 u) s))
+      (ret (fadd ln_m (fmul (i64_to_f64 k) 0.6931471805599453)))))
+
+  (fn log2
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body (ret (fdiv (call ln x) 0.6931471805599453))))
+
+  (fn log10
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body (ret (fdiv (call ln x) 2.302585092994046))))
+
+  (fn pow_int
+    (params (val base f64) (val n i64))
+    (eff)
+    (req (and (ge n -1000000) (le n 1000000)))
+    (ret f64)
+    (body
+      (let neg_e (lt n 0))
+      (let_mut e (select neg_e (sub 0 n) n))
+      (let_mut acc 1.0)
+      (let_mut b base)
+      (let_mut g 0)
+      (while (inv (and (ge e 0) (ge g 0) (le g 24))) (decreases (sub 24 g)) (and (gt e 0) (lt g 24))
+        (if (eq (band e 1) 1) (then (set acc (fmul acc b))))
+        (set b (fmul b b))
+        (set e (div e 2))
+        (set g (add g 1)))
+      (if neg_e (then (ret (fdiv 1.0 acc))))
+      (ret acc)))
+
+  (fn pow
+    (params (val base f64) (val exp_v f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (feq exp_v 0.0) (then (ret 1.0)))
+      (if (or (fne base base) (fne exp_v exp_v)) (then (ret (call nan))))
+      (if (feq base 1.0) (then (ret 1.0)))
+      (if (and (feq exp_v (ftrunc exp_v)) (fge exp_v -1000000.0) (fle exp_v 1000000.0))
+        (then
+          (let ni (f64_to_i64 exp_v))
+          (if (and (ge ni -1000000) (le ni 1000000)) (then (ret (call pow_int base ni))))))
+      (if (feq base 0.0)
+        (then (ret (select (fgt exp_v 0.0) 0.0 (call inf)))))
+      (if (flt base 0.0) (then (ret (call nan))))
+      (ret (call exp (fmul exp_v (call ln base))))))
+
+  (fn sin_kernel
+    (params (val r f64))
+    (eff)
+    (ret f64)
+    (body
+      (let r2 (fmul r r))
+      (let_mut p 0.00000000016059043836821613)
+      (set p (fadd -0.00000002505210838544172 (fmul p r2)))
+      (set p (fadd 0.0000027557319223985893 (fmul p r2)))
+      (set p (fadd -0.0001984126984126984 (fmul p r2)))
+      (set p (fadd 0.008333333333333333 (fmul p r2)))
+      (set p (fadd -0.16666666666666666 (fmul p r2)))
+      (set p (fadd 1.0 (fmul p r2)))
+      (ret (fmul r p))))
+
+  (fn cos_kernel
+    (params (val r f64))
+    (eff)
+    (ret f64)
+    (body
+      (let r2 (fmul r r))
+      (let_mut p 0.00000000208767569878681)
+      (set p (fadd -0.0000002755731922398589 (fmul p r2)))
+      (set p (fadd 0.0000248015873015873 (fmul p r2)))
+      (set p (fadd -0.001388888888888889 (fmul p r2)))
+      (set p (fadd 0.041666666666666664 (fmul p r2)))
+      (set p (fadd -0.5 (fmul p r2)))
+      (set p (fadd 1.0 (fmul p r2)))
+      (ret p)))
+
+  (fn trig_reduce_and_eval
+    (params (val x f64) (val is_cos bool))
+    (eff)
+    (ret f64)
+    (body
+      (if (not (call is_finite x)) (then (ret (call nan))))
+      (let qf (fnearest (fmul x 0.6366197723675814)))
+      (let q (f64_to_i64 qf))
+      ; 2-part Cody-Waite reduction modulo pi/2
+      (let r1 (fsub x (fmul qf 1.5707963267341256)))
+      (let r (fsub r1 (fmul qf 0.00000000006077100506506192)))
+      (let quad (band (add (band q 3) (select is_cos 1 0)) 3))
+      (if (eq quad 0) (then (ret (call sin_kernel r))))
+      (if (eq quad 1) (then (ret (call cos_kernel r))))
+      (if (eq quad 2) (then (ret (fneg (call sin_kernel r)))))
+      (ret (fneg (call cos_kernel r)))))
+
+  (fn sin (params (val x f64)) (eff) (ret f64) (body (ret (call trig_reduce_and_eval x false))))
+  (fn cos (params (val x f64)) (eff) (ret f64) (body (ret (call trig_reduce_and_eval x true))))
+
+  (fn tan
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body (ret (fdiv (call sin x) (call cos x)))))
+
+  (fn atan_small
+    (params (val u f64))
+    (eff)
+    (ret f64)
+    (body
+      (let u2 (fmul u u))
+      (let_mut p 0.058823529411764705)
+      (set p (fadd -0.06666666666666667 (fmul p u2)))
+      (set p (fadd 0.07692307692307693 (fmul p u2)))
+      (set p (fadd -0.09090909090909091 (fmul p u2)))
+      (set p (fadd 0.1111111111111111 (fmul p u2)))
+      (set p (fadd -0.14285714285714285 (fmul p u2)))
+      (set p (fadd 0.2 (fmul p u2)))
+      (set p (fadd -0.3333333333333333 (fmul p u2)))
+      (set p (fadd 1.0 (fmul p u2)))
+      (ret (fmul u p))))
+
+  (fn atan
+    (params (val x f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (fne x x) (then (ret x)))
+      (let is_neg (flt x 0.0))
+      (let_mut a (fabs x))
+      (if (call is_inf a) (then (ret (select is_neg -1.5707963267948966 1.5707963267948966))))
+      (let_mut res 0.0)
+      (if (fgt a 1.0)
+        (then
+          (let inv_a (fdiv 1.0 a))
+          (if (fgt inv_a 0.2679491924311227)
+            (then
+              (let u (fdiv (fsub (fmul inv_a 1.7320508075688772) 1.0) (fadd 1.7320508075688772 inv_a)))
+              (set res (fsub 1.0471975511965979 (call atan_small u))))
+            (else
+              (set res (fsub 1.5707963267948966 (call atan_small inv_a))))))
+        (else
+          (if (fgt a 0.2679491924311227)
+            (then
+              (let u (fdiv (fsub (fmul a 1.7320508075688772) 1.0) (fadd 1.7320508075688772 a)))
+              (set res (fadd 0.5235987755982989 (call atan_small u))))
+            (else
+              (set res (call atan_small a))))))
+      (ret (select is_neg (fneg res) res))))
+
+  (fn atan2
+    (params (val y f64) (val x f64))
+    (eff)
+    (ret f64)
+    (body
+      (if (or (fne y y) (fne x x)) (then (ret (call nan))))
+      (if (fgt x 0.0) (then (ret (call atan (fdiv y x)))))
+      (if (flt x 0.0)
+        (then
+          (let a (call atan (fdiv y x)))
+          (if (fge y 0.0) (then (ret (fadd a 3.141592653589793))))
+          (ret (fsub a 3.141592653589793))))
+      (if (fgt y 0.0) (then (ret 1.5707963267948966)))
+      (if (flt y 0.0) (then (ret -1.5707963267948966)))
+      (ret 0.0)))
+)

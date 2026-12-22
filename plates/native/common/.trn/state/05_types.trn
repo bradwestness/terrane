@@ -496,7 +496,9 @@
                                 (store t (add cb 3) 2)
                                 (store st 3 (add cc 1)))))
                           (else
-                            (if (call try_parse_int src vo vl tmp)
+                            (let_mut parsed (call try_parse_int src vo vl tmp))
+                            (if (not parsed) (then (set parsed (call try_parse_f64_bits src vo vl tmp))))
+                            (if parsed
                               (then
                                 (store t cb (call ast_a ast n_id))
                                 (store t (add cb 1) (call ast_b ast n_id))

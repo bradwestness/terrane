@@ -1,0 +1,95 @@
+; Hardware SSE2/SSE4.1 lowering for all 23 native `f64` intrinsics in x86-64 codegen.
+(module native/common/x64_isa
+  (use native/common/state as cs)
+
+  (fn x64_emit_float_op
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (let fb (call cs::float_binop_code src ho hl))
+      (if (gt fb 0)
+        (then
+          (let a2 (call cs::ast_next ast a1))
+          (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 193))
+          (do (call cs::emit_u8 ctx 88))
+          ; movq xmm0, rax (66 48 0f 6e c0); movq xmm1, rcx (66 48 0f 6e c9)
+          (do (call x64_emit4 ctx 102 72 15 110)) (do (call cs::emit_u8 ctx 192))
+          (do (call x64_emit4 ctx 102 72 15 110)) (do (call cs::emit_u8 ctx 201))
+          (if (le fb 6)
+            (then
+              (let opc (select (eq fb 1) 88 (select (eq fb 2) 92 (select (eq fb 3) 89 (select (eq fb 4) 94 (select (eq fb 5) 93 95))))))
+              (do (call x64_emit4 ctx 242 15 opc 193))
+              ; movq rax, xmm0 (66 48 0f 7e c0)
+              (do (call x64_emit4 ctx 102 72 15 126)) (do (call cs::emit_u8 ctx 192))
+              (ret true)))
+          (if (or (eq fb 9) (eq fb 10))
+            (then
+              ; ucomisd xmm1, xmm0 (66 0f 2e c8); seta/setae al; movzx rax, al
+              (do (call x64_emit4 ctx 102 15 46 200))
+              (do (call x64_emit3 ctx 15 (select (eq fb 9) 151 147) 192))
+              (do (call x64_emit4 ctx 72 15 182 192))
+              (ret true)))
+          ; ucomisd xmm0, xmm1 (66 0f 2e c1)
+          (do (call x64_emit4 ctx 102 15 46 193))
+          (if (eq fb 7)
+            (then
+              ; sete al; setnp dl; and al, dl; movzx rax, al
+              (do (call x64_emit3 ctx 15 148 192))
+              (do (call x64_emit3 ctx 15 155 194))
+              (do (call x64_emit2 ctx 32 208))
+              (do (call x64_emit4 ctx 72 15 182 192))
+              (ret true)))
+          (if (eq fb 8)
+            (then
+              ; setne al; setp dl; or al, dl; movzx rax, al
+              (do (call x64_emit3 ctx 15 149 192))
+              (do (call x64_emit3 ctx 15 154 194))
+              (do (call x64_emit2 ctx 8 208))
+              (do (call x64_emit4 ctx 72 15 182 192))
+              (ret true)))
+          ; fgt (11) -> seta; fge (12) -> setae
+          (do (call x64_emit3 ctx 15 (select (eq fb 11) 151 147) 192))
+          (do (call x64_emit4 ctx 72 15 182 192))
+          (ret true)))
+      (let fu (call cs::float_unop_code src ho hl))
+      (if (eq fu 0) (then (ret false)))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (if (eq fu 10) (then (ret true)))
+      (if (or (eq fu 1) (eq fu 2))
+        (then
+          ; mov rcx, imm64 (48 b9 ...); and/xor rax, rcx
+          (do (call x64_emit2 ctx 72 185))
+          (let mask (select (eq fu 1) 9223372036854775807 (sub -9223372036854775807 1)))
+          (do (call cs::emit_u32_le ctx (band mask 4294967295)))
+          (do (call cs::emit_u32_le ctx (shr_u mask 32)))
+          (do (call x64_emit3 ctx 72 (select (eq fu 1) 33 49) 200))
+          (ret true)))
+      (if (eq fu 8)
+        (then
+          ; cvtsi2sd xmm0, rax (f2 48 0f 2a c0); movq rax, xmm0
+          (do (call x64_emit4 ctx 242 72 15 42)) (do (call cs::emit_u8 ctx 192))
+          (do (call x64_emit4 ctx 102 72 15 126)) (do (call cs::emit_u8 ctx 192))
+          (ret true)))
+      ; movq xmm0, rax
+      (do (call x64_emit4 ctx 102 72 15 110)) (do (call cs::emit_u8 ctx 192))
+      (if (eq fu 9)
+        (then
+          ; cvttsd2si rax, xmm0 (f2 48 0f 2c c0)
+          (do (call x64_emit4 ctx 242 72 15 44)) (do (call cs::emit_u8 ctx 192))
+          (ret true)))
+      (if (eq fu 3)
+        (then (do (call x64_emit4 ctx 242 15 81 192)))
+        (else
+          ; roundsd xmm0, xmm0, imm (66 0f 3a 0b c0 <8..11>)
+          (let imm (add 4 fu))
+          (do (call x64_emit4 ctx 102 15 58 11))
+          (do (call x64_emit2 ctx 192 imm))))
+      ; movq rax, xmm0
+      (do (call x64_emit4 ctx 102 72 15 126)) (do (call cs::emit_u8 ctx 192))
+      (ret true)))
+)

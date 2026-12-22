@@ -1,0 +1,86 @@
+; IEEE-754 double lowering for all 23 native `f64` intrinsics in native/llvm/emit.
+(module native/llvm/emit
+  (use native/common/state as cs)
+
+  (fn fbinop_hdr
+    (params (val fb i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch fb
+        (case 1 (ret " = fadd double %t"))
+        (case 2 (ret " = fsub double %t"))
+        (case 3 (ret " = fmul double %t"))
+        (case 4 (ret " = fdiv double %t"))
+        (case 5 (ret " = call double @llvm.minnum.f64(double %t"))
+        (case 6 (ret " = call double @llvm.maxnum.f64(double %t"))
+        (case 7 (ret " = fcmp oeq double %t"))
+        (case 8 (ret " = fcmp une double %t"))
+        (case 9 (ret " = fcmp olt double %t"))
+        (case 10 (ret " = fcmp ole double %t"))
+        (case 11 (ret " = fcmp ogt double %t"))
+        (default (ret " = fcmp oge double %t")))))
+
+  (fn funop_hdr
+    (params (val fu i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch fu
+        (case 1 (ret " = call double @llvm.fabs.f64(double %t"))
+        (case 2 (ret " = fneg double %t"))
+        (case 3 (ret " = call double @llvm.sqrt.f64(double %t"))
+        (case 4 (ret " = call double @llvm.roundeven.f64(double %t"))
+        (case 5 (ret " = call double @llvm.floor.f64(double %t"))
+        (case 6 (ret " = call double @llvm.ceil.f64(double %t"))
+        (default (ret " = call double @llvm.trunc.f64(double %t")))))
+
+  (fn emit_ll_fcast
+    (params (mut st LlvmState) (ref mid bytes) (val arg i64) (val is_val bool) (ref tail bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let id (call next_tmp st))
+      (do (call push_b st "  %t")) (do (call push_i64 st id))
+      (do (call push_b st mid))
+      (if is_val
+        (then (do (call push_val st arg)))
+        (else (do (call push_i64 st arg))))
+      (do (call push_b st tail))
+      (ret id)))
+
+  (fn emit_float_op
+    (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (ret i64)
+    (body
+      (let fb (call cs::float_binop_code src ho hl))
+      (if (gt fb 0)
+        (then
+          (let a2 (call cs::ast_next ast a1))
+          (let e1 (call emit_expr ctx st src ast a1 (add depth 1)))
+          (let ld (call emit_ll_fcast st " = bitcast i64 " (call coerce_val st e1 false) true " to double\n"))
+          (let e2 (call emit_expr ctx st src ast a2 (add depth 1)))
+          (let rd (call emit_ll_fcast st " = bitcast i64 " (call coerce_val st e2 false) true " to double\n"))
+          (let is_call (or (eq fb 5) (eq fb 6)))
+          (let res (call emit_ll_fcast st (call fbinop_hdr fb) ld false (select is_call ", double %t" ", %t")))
+          (do (call push_i64 st rd))
+          (do (call push_b st (select is_call ")\n" "\n")))
+          (let out (call emit_ll_fcast st (select (ge fb 7) " = zext i1 %t" " = bitcast double %t") res false " to i64\n"))
+          (ret (call mk_i64_val out))))
+      (let fu (call cs::float_unop_code src ho hl))
+      (if (eq fu 0) (then (ret -1)))
+      (let e1 (call emit_expr ctx st src ast a1 (add depth 1)))
+      (let v (call coerce_val st e1 false))
+      (if (eq fu 10) (then (ret v)))
+      (if (eq fu 8)
+        (then
+          (let fd (call emit_ll_fcast st " = sitofp i64 " v true " to double\n"))
+          (ret (call mk_i64_val (call emit_ll_fcast st " = bitcast double %t" fd false " to i64\n")))))
+      (let d (call emit_ll_fcast st " = bitcast i64 " v true " to double\n"))
+      (if (eq fu 9)
+        (then (ret (call mk_i64_val (call emit_ll_fcast st " = fptosi double %t" d false " to i64\n")))))
+      (let res (call emit_ll_fcast st (call funop_hdr fu) d false (select (eq fu 2) "\n" ")\n")))
+      (ret (call mk_i64_val (call emit_ll_fcast st " = bitcast double %t" res false " to i64\n")))))
+)

@@ -1,5 +1,5 @@
 ; Tree-shaken C-libc runtime helper definitions for io.*, fs.*, clock.*, and rng.*.
-(module native/llvm/emit
+(module native/llvm/runtime
   (use std/alloc/str_buf as sb)
   (use native/common/state as cs)
 

@@ -171,7 +171,9 @@
       (if (call cs::span_eq_lit src off ln "unit")
         (then (do (call a64_insn ctx 3531603968)) (ret unit)))
       (let tmp (alloc 2))
-      (if (call cs::try_parse_int src off ln tmp)
+      (let_mut parsed (call cs::try_parse_int src off ln tmp))
+      (if (not parsed) (then (set parsed (call cs::try_parse_f64_bits src off ln tmp))))
+      (if parsed
         (then (do (call a64_mov_i64_reg ctx 0 (load tmp 1))) (ret unit)))
       (let slot (call cs::find_local ctx src off ln))
       (if (ge slot 0)
@@ -381,6 +383,7 @@
           (do (call a64_emit_expr ctx src ast a3 (add depth 1)))
           (do (call a64_patch_b ctx b_off (load st 0)))
           (ret unit)))
+      (if (call a64_emit_float_op ctx src ast ho hl a1 depth) (then (ret unit)))
       (let bop (call a64_binop_code src ho hl))
       (if (gt bop 0)
         (then

@@ -13,6 +13,7 @@ Self-hosted Terrane-to-LLVM-IR (`.ll`) compiler emitting portable, self-containe
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 - `native/common` (allow: `alloc`)
+- `native/llvm` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB

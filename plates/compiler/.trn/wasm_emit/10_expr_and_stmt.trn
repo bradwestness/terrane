@@ -1,4 +1,70 @@
 (module compiler/wasm_emit
+  (fn float_binop_opcode
+    (params (val fh i64) (val flen i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq flen 4)
+        (then
+          (if (eq fh 1584935058000) (then (ret 160)))
+          (if (eq fh 1584935369123) (then (ret 161)))
+          (if (eq fh 1584935266167) (then (ret 162)))
+          (if (eq fh 1584935110156) (then (ret 163)))
+          (if (eq fh 1584935264597) (then (ret 164)))
+          (if (eq fh 1584935263559) (then (ret 165)))))
+      (if (eq flen 3)
+        (then
+          (if (eq fh 12098741437) (then (ret 97)))
+          (if (eq fh 12098742604) (then (ret 98)))
+          (if (eq fh 12098742357) (then (ret 99)))
+          (if (eq fh 12098741702) (then (ret 100)))
+          (if (eq fh 12098742342) (then (ret 101)))
+          (if (eq fh 12098741687) (then (ret 102)))))
+      (ret 0)))
+
+  (fn float_unop_opcode
+    (params (val fh i64) (val flen i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (eq flen 4) (eq fh 1584935057753)) (then (ret 153)))
+      (if (and (eq flen 4) (eq fh 1584935281227)) (then (ret 154)))
+      (if (and (eq flen 5) (eq fh 207626497112106)) (then (ret 155)))
+      (if (and (eq flen 6) (eq fh 177474256802783)) (then (ret 156)))
+      (if (and (eq flen 6) (eq fh 177478393393043)) (then (ret 157)))
+      (if (and (eq flen 8) (eq fh 1242530022367925)) (then (ret 158)))
+      (if (and (eq flen 5) (eq fh 207626533288681)) (then (ret 159)))
+      (if (and (eq flen 10) (eq fh 6311766082936269)) (then (ret 185)))
+      (if (and (eq flen 10) (eq fh 4583782703448767)) (then (ret 252)))
+      (if (and (eq flen 11) (eq fh 6000383324030078)) (then (ret 189)))
+      (if (and (eq flen 13) (eq fh 6092866169870503)) (then (ret 191)))
+      (ret 0)))
+
+  (fn emit_float_expr
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val fh i64) (val flen i64) (val arg1 i64) (mut out bytes) (val pos_in i64))
+    (eff)
+    (req (and (ge (len mod_info) MOD_INFO_WORDS) (ge node_count 0) (ge (len str_tbl) node_count)
+              (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))
+              (ge (len loc_tbl) LOC_TBL_WORDS) (ge pos_in 0) (le pos_in (len out))))
+    (ens (and (ge result -1) (le result (len out))))
+    (ret i64)
+    (body
+      (if (or (lt arg1 0) (ge arg1 node_count)) (then (ret -1)))
+      (let fbop (call float_binop_opcode fh flen))
+      (if (ne fbop 0)
+        (then
+          (let arg2 (load ast (add 7 (mul arg1 4))))
+          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in))
+          (let p2 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out p1))
+          (ret (call write_u8 out p2 fbop))))
+      (let fuop (call float_unop_opcode fh flen))
+      (if (ne fuop 0)
+        (then
+          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in))
+          (if (eq fuop 252) (then (ret (call write_u8 out (call write_u8 out p1 252) 6))))
+          (ret (call write_u8 out p1 fuop))))
+      (ret -1)))
+
   (fn emit_expr
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val nid i64) (mut out bytes) (val pos_in i64))
     (eff)
@@ -44,6 +110,11 @@
               (ret (call write_u8 out pos 0))))
           (if (and (eq length 4) (eq h 1584969003129))
             (then (ret pos)))
+          (if (call is_f64_literal src start length)
+            (then
+              (let fb (call parse_f64_bits src start length))
+              (set pos (call write_u8 out pos 68))
+              (ret (call write_f64_le out pos fb))))
           (if (call is_int_literal src start length)
             (then
               (let iv (call parse_int src start length))
@@ -76,6 +147,10 @@
               (let cb (add CONSTS_BASE (mul cidx 4)))
               (let cwt (load mod_info (add cb 2)))
               (let cval (load mod_info (add cb 3)))
+              (if (eq cwt 124)
+                (then
+                  (set pos (call write_u8 out pos 68))
+                  (ret (call write_f64_le out pos cval))))
               (if (eq cwt 127)
                 (then (set pos (call write_u8 out pos 65)))
                 (else (set pos (call write_u8 out pos 66))))
@@ -816,6 +891,10 @@
                   (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
                   (set pos (call emit_field_mem 0 fwt fidx out pos))))))
           (ret pos)))
+
+      ; Native `f64` binary & unary ops
+      (let fpos (call emit_float_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl fh flen arg1 out pos))
+      (if (ge fpos 0) (then (ret fpos)))
 
       ; Standard binary op: (op lhs rhs)
       (if (and (ge arg1 0) (lt arg1 node_count))

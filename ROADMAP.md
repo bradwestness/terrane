@@ -6,8 +6,7 @@ All **Terrane 1.0** production readiness milestones (verified memory safety, nat
 
 ## Now — Post-1.0 Ergonomics, Tooling & Performance
 
-1. **Numeric Language Ergonomics:** Full native `f64` math intrinsics and fixed-point `Decimal` types for finance/analytics.
-2. **IDE & Human Review Tooling (`terrane lsp`):** Thin Language Server Protocol frontend over the compiler oracle providing live diagnostics, VerifiedMark contract hover, and go-to-definition for `.trn.v.md`, `.trn`, and Pave `views/*.html`.
+1. **IDE & Human Review Tooling (`terrane lsp`):** Thin Language Server Protocol frontend over the compiler oracle providing live diagnostics, VerifiedMark contract hover, and go-to-definition for `.trn.v.md`, `.trn`, and Pave `views/*.html`.
 
 ## Next — Agentic Training & Build Scale
 
