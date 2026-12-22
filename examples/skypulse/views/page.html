@@ -87,6 +87,7 @@
   (() => {
     const radarUrl = "@asset('radar.wasm')";
     let wasmMod = null, lastTotals = "", lastPosts = "", hoverIdx = -1, paused = false, es = null;
+    let lastStats = "", lastTrends = "", lastDuel = "", lastRadarSvg = "", lastPostMs = 0;
     const statsEl = document.getElementById("pulse-stats");
     const radarEl = document.getElementById("radar-wrap");
     const trendsEl = document.getElementById("pulse-trends");
@@ -104,7 +105,11 @@
 
     function renderRadar() {
       if (!wasmMod || !lastTotals) return;
-      radarEl.innerHTML = wasmMod.callText("render_radar_svg", lastTotals, lastPosts, hoverIdx);
+      const svg = wasmMod.callText("render_radar_svg", lastTotals, lastPosts, hoverIdx);
+      if (svg !== lastRadarSvg) {
+        lastRadarSvg = svg;
+        radarEl.innerHTML = svg;
+      }
       const lv = wasmMod.callI64("burst_level", lastTotals);
       burstEl.textContent = lv === 2 ? "SURGE!" : lv === 1 ? "STEADY" : "CALM";
       burstEl.style.color = lv === 2 ? "#fb7185" : lv === 1 ? "#34d399" : "#94a3b8";
@@ -116,12 +121,16 @@
       renderRadar();
     }).catch(() => { wasmEl.textContent = "SSR Fallback"; });
 
-    radarEl.addEventListener("mousemove", e => {
+    function updateHover(clientX) {
       const r = radarEl.getBoundingClientRect();
-      hoverIdx = Math.max(0, Math.min(29, Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * 30)));
-      renderRadar();
-    });
-    radarEl.addEventListener("mouseleave", () => { hoverIdx = -1; renderRadar(); });
+      const idx = Math.max(0, Math.min(29, Math.floor(((clientX - r.left) / Math.max(1, r.width)) * 30)));
+      if (idx !== hoverIdx) {
+        hoverIdx = idx;
+        renderRadar();
+      }
+    }
+    radarEl.addEventListener("pointermove", e => updateHover(e.clientX));
+    radarEl.addEventListener("pointerleave", () => { if (hoverIdx !== -1) { hoverIdx = -1; renderRadar(); } });
 
     function connect() {
       if (es) es.close();
@@ -132,18 +141,36 @@
         db: dbIn.value.trim() || "dogs"
       });
       es = new EventSource("/events?" + params.toString());
-      es.addEventListener("stats", e => { if (!paused) statsEl.innerHTML = e.data; });
+      es.addEventListener("stats", e => {
+        if (paused || e.data === lastStats) return;
+        lastStats = e.data;
+        statsEl.innerHTML = e.data;
+      });
       es.addEventListener("series", e => {
         if (paused) return;
         const parts = e.data.split("|");
-        lastTotals = parts[0] || "";
-        lastPosts = parts[1] || "";
+        const nt = parts[0] || "", np = parts[1] || "";
+        if (nt === lastTotals && np === lastPosts) return;
+        lastTotals = nt;
+        lastPosts = np;
         renderRadar();
       });
-      es.addEventListener("trends", e => { if (!paused) trendsEl.innerHTML = e.data; });
-      es.addEventListener("duel", e => { if (!paused) duelEl.innerHTML = e.data; });
+      es.addEventListener("trends", e => {
+        if (paused || e.data === lastTrends) return;
+        lastTrends = e.data;
+        trendsEl.innerHTML = e.data;
+      });
+      es.addEventListener("duel", e => {
+        if (paused || e.data === lastDuel) return;
+        lastDuel = e.data;
+        duelEl.innerHTML = e.data;
+      });
       es.addEventListener("post", e => {
         if (paused) return;
+        const locked = qIn.value.trim().length > 0 || langSel.value !== "all";
+        const now = performance.now();
+        if (!locked && (now - lastPostMs < 650 || feedEl.scrollTop > 10)) return;
+        lastPostMs = now;
         const ph = document.getElementById("feed-placeholder");
         if (ph) ph.remove();
         feedEl.insertAdjacentHTML("afterbegin", e.data);
