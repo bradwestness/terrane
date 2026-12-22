@@ -10,7 +10,7 @@ Terrane ships as five capability-scoped native binaries behind the `terrane` ent
 | `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, and doc/WIT/OpenAPI emitters |
 | `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
 | `terrane-net` | Hot-reload dev watcher (`dev`), external dependency fetcher (`fetch`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
-| `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle for AI coding agents (`mcp`) |
+| `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle (`mcp`) and Language Server Protocol server (`lsp`) |
 
 ## Global Options
 
@@ -280,6 +280,14 @@ Check for, install, pin, or atomically roll back the self-hosted `~/.terrane/` t
 ### `terrane mcp`
 
 Start the JSON-RPC 2.0 stdio **Model Context Protocol (MCP)** compiler oracle server exposing 9 verification, graph, and catalog tools. See [[MCP Compiler Oracle|MCP-Oracle]] for editor and agent setup.
+
+### `terrane lsp`
+
+Start the interactive stdio **Language Server Protocol (LSP)** server (`Content-Length:` JSON-RPC 2.0 framing) for VS Code, Neovim, Helix, Zed, and other LSP-compatible editors. Provides:
+
+- **Live Diagnostics (`textDocument/publishDiagnostics`):** Real-time error checking on open, edit, and save for `.trn.v.md` VerifiedMark specs, `.trn` modules (`sexpr_lexer`, `sexpr_parser`, `ir_checker`), and Pave `views/*` templates (`cli/plate/view_synth`).
+- **VerifiedMark Contract Hover (`textDocument/hover`):** Hovering any function/symbol in `.trn` (including cross-plate `alias::fn` imports) or `.trn.v.md` displays its signature, docstring, `Given`/`Returns` contracts, `## Permissions`, and `## Limits`; hovering `@asset(...)`, `@svg(...)`, or `{{ param }}` in Pave views shows asset resolution and `@params` types.
+- **Go-to-Definition (`textDocument/definition`) & Document Symbols (`textDocument/documentSymbol`):** Jump across `.trn` ↔ `.trn.v.md` ↔ imported `std/`/`ext/` Plates and from Pave `views/*.html` `@asset`/`@svg` tags directly to `assets/*`.
 
 ### `terrane lex <file>` / `terrane parse <file>` / `terrane bootstrap`
 

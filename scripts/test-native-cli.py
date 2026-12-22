@@ -11908,6 +11908,281 @@ class NativeCliSuite:
                 run_cmd([self.terrane, "build", "numdemo", "--native", "--target", tgt, "-o", str(tb)], cwd=ws)
                 assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    # ------------------------------------------------------------------
+    # Suite 61: Language Server Protocol (`terrane lsp`) live interactive stdio
+    # ------------------------------------------------------------------
+    def test_terrane_lsp_server(self) -> None:
+        # 1. Verify & run native cli/lsp unit tests
+        r_ver = run_cmd([self.terrane, "verify", "plates/cli/lsp"], cwd=self.repo_root)
+        assert b"2/2 spec(s) passed" in r_ver.stdout, r_ver.stdout
+        r_tst = run_cmd([self.terrane, "test", "plates/cli/lsp"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in r_tst.stdout, r_tst.stdout
+
+        # 2. Launch live interactive `terrane lsp` against a workspace with `.trn.v.md`, `.trn`, and Pave `views/`
+        with tempfile.TemporaryDirectory(prefix="trn_lsp_") as td:
+            ws = Path(td)
+            p_dir = ws / "plates" / "demo"
+            t_dir = p_dir / ".trn"
+            v_dir = p_dir / "views"
+            a_dir = p_dir / "assets"
+            t_dir.mkdir(parents=True)
+            v_dir.mkdir(parents=True)
+            a_dir.mkdir(parents=True)
+            (a_dir / "app.css").write_text("body { color: #eee; }\n", encoding="utf-8")
+            (a_dir / "icon.svg").write_text("<svg viewBox=\"0 0 16 16\"></svg>\n", encoding="utf-8")
+            (p_dir / "_plate.trn.v.md").write_text(
+                "# demo\n\n## Permissions\n- Only: `alloc`\n\n## Assets\n"
+                "- `/static/` <- `assets/` (embed)\n",
+                encoding="utf-8",
+            )
+            spec_path = p_dir / "calc.trn.v.md"
+            trn_path = t_dir / "calc.trn"
+            view_path = v_dir / "page.html"
+            valid_spec = (
+                "# demo/calc\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Wasm size: <= 8 KB\n\n"
+                "## Behavior\n\n### `add_one(x: int) -> int`\n\nAdds one to `x`.\n\n"
+                "- Given `x >= 0`\n- Returns `result == x + 1`\n"
+            )
+            valid_trn = (
+                "(module demo/calc\n"
+                "  (use std/math/float as flt)\n"
+                "  (fn add_one\n"
+                "    (params (val x i64))\n"
+                "    (eff)\n"
+                "    (ret i64)\n"
+                "    (body (ret (add x 1))))\n"
+                "  (fn use_it\n"
+                "    (params (val x i64))\n"
+                "    (eff)\n"
+                "    (ret f64)\n"
+                "    (body\n"
+                "      (let y (call add_one x))\n"
+                "      (ret (call flt::exp (i64_to_f64 y)))))\n"
+                ")\n"
+            )
+            valid_view = (
+                "<!-- @params title: bytes -->\n"
+                "<link rel=\"stylesheet\" href=\"@asset('app.css')\">\n"
+                "<span>@svg('icon.svg')</span>\n"
+                "<h1>{{ title }}</h1>\n"
+            )
+            spec_path.write_text(valid_spec, encoding="utf-8")
+            trn_path.write_text(valid_trn, encoding="utf-8")
+            view_path.write_text(valid_view, encoding="utf-8")
+
+            def to_uri(p: Path) -> str:
+                return p.resolve().as_uri()
+
+            def send_msg(proc: subprocess.Popen, obj: dict) -> None:
+                body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+                frame = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+                assert proc.stdin is not None
+                proc.stdin.write(frame)
+                proc.stdin.flush()
+
+            def read_msg(proc: subprocess.Popen) -> dict:
+                assert proc.stdout is not None
+                hdrs = b""
+                while not hdrs.endswith(b"\r\n\r\n"):
+                    b = proc.stdout.read(1)
+                    assert b, f"unexpected EOF reading LSP headers (got {hdrs!r})"
+                    hdrs += b
+                clen = None
+                for line in hdrs.decode("ascii").split("\r\n"):
+                    if line.lower().startswith("content-length:"):
+                        clen = int(line.split(":", 1)[1].strip())
+                assert clen is not None and clen > 0, f"missing Content-Length in {hdrs!r}"
+                raw = proc.stdout.read(clen)
+                assert len(raw) == clen, f"short LSP body read {len(raw)}/{clen}"
+                return json.loads(raw.decode("utf-8"))
+
+            proc = subprocess.Popen(
+                [self.terrane, "lsp"],
+                cwd=self.repo_root,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                # 2a. Initialize handshake
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"rootUri": to_uri(self.repo_root)},
+                })
+                init_resp = read_msg(proc)
+                assert init_resp["id"] == 1
+                caps = init_resp["result"]["capabilities"]
+                assert caps["textDocumentSync"] == 1
+                assert caps["hoverProvider"] is True
+                assert caps["definitionProvider"] is True
+                assert caps["documentSymbolProvider"] is True
+                assert init_resp["result"]["serverInfo"]["name"] == "terrane-lsp"
+                send_msg(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+                # 2b. Live `.trn` diagnostics: open broken -> error, change to valid -> cleared
+                trn_uri = to_uri(trn_path)
+                broken_trn = "(module demo/calc\n  (fn bad (params) (eff) (ret i64) (body (ret (call nope 1))))\n)\n"
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": trn_uri, "languageId": "terrane", "version": 1, "text": broken_trn}},
+                })
+                d1 = read_msg(proc)
+                assert d1["method"] == "textDocument/publishDiagnostics"
+                assert d1["params"]["uri"] == trn_uri
+                assert len(d1["params"]["diagnostics"]) >= 1
+                assert "E0104" in d1["params"]["diagnostics"][0]["message"], d1
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {"textDocument": {"uri": trn_uri, "version": 2}, "contentChanges": [{"text": valid_trn}]},
+                })
+                d2 = read_msg(proc)
+                assert d2["method"] == "textDocument/publishDiagnostics"
+                assert d2["params"]["diagnostics"] == [], d2
+
+                # 2c. Live `.trn.v.md` diagnostics: open broken -> S006, change to valid -> cleared
+                spec_uri = to_uri(spec_path)
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": spec_uri, "languageId": "markdown", "version": 1, "text": "# demo/calc\n\n## Permissions\n- Only: `lasers`\n"}},
+                })
+                ds1 = read_msg(proc)
+                assert len(ds1["params"]["diagnostics"]) == 1
+                assert "S006" in ds1["params"]["diagnostics"][0]["message"], ds1
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {"textDocument": {"uri": spec_uri, "version": 2}, "contentChanges": [{"text": valid_spec}]},
+                })
+                ds2 = read_msg(proc)
+                assert ds2["params"]["diagnostics"] == [], ds2
+
+                # 2d. Live Pave `views/page.html` diagnostics: unbalanced tag -> error, fixed -> cleared
+                view_uri = to_uri(view_path)
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": view_uri, "languageId": "html", "version": 1, "text": "<div><span></div>"}},
+                })
+                dv1 = read_msg(proc)
+                assert len(dv1["params"]["diagnostics"]) == 1
+                assert dv1["params"]["diagnostics"][0]["code"] == "pave_view", dv1
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {"textDocument": {"uri": view_uri, "version": 2}, "contentChanges": [{"text": valid_view}]},
+                })
+                dv2 = read_msg(proc)
+                assert dv2["params"]["diagnostics"] == [], dv2
+
+                # 2e. VerifiedMark Contract Hover: local `.trn` fn, cross-plate `flt::exp`, and Pave view refs
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": trn_uri}, "position": {"line": 12, "character": 22}},
+                })
+                hv1 = read_msg(proc)
+                assert hv1["id"] == 2
+                hv1_val = hv1["result"]["contents"]["value"]
+                assert "Adds one to" in hv1_val and "Given `x >= 0`" in hv1_val and "**Permissions**" in hv1_val, hv1
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": trn_uri}, "position": {"line": 13, "character": 22}},
+                })
+                hv2 = read_msg(proc)
+                assert hv2["id"] == 3
+                assert "e^x" in hv2["result"]["contents"]["value"], hv2
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": view_uri}, "position": {"line": 1, "character": 35}},
+                })
+                hv3 = read_msg(proc)
+                assert "**Pave Static Asset**" in hv3["result"]["contents"]["value"] and "(resolved)" in hv3["result"]["contents"]["value"], hv3
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": view_uri}, "position": {"line": 3, "character": 9}},
+                })
+                hv4 = read_msg(proc)
+                assert "**Pave View Parameter** `title: bytes`" in hv4["result"]["contents"]["value"], hv4
+
+                # 2f. Go-to-Definition: `.trn` local call -> fn def, `.trn` cross-plate `flt::exp` -> std/math, `.trn.v.md` -> `.trn`, view `@asset` -> `assets/app.css`
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": trn_uri}, "position": {"line": 12, "character": 22}},
+                })
+                def1 = read_msg(proc)
+                assert def1["result"]["uri"] == trn_uri and def1["result"]["range"]["start"]["line"] == 2, def1
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": trn_uri}, "position": {"line": 13, "character": 22}},
+                })
+                def2 = read_msg(proc)
+                assert def2["result"]["uri"].endswith("/plates/std/math/.trn/float.trn"), def2
+                assert def2["result"]["range"]["start"]["line"] > 100, def2
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 8,
+                    "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": spec_uri}, "position": {"line": 10, "character": 8}},
+                })
+                def3 = read_msg(proc)
+                assert def3["result"]["uri"] == trn_uri and def3["result"]["range"]["start"]["line"] == 2, def3
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": view_uri}, "position": {"line": 1, "character": 35}},
+                })
+                def4 = read_msg(proc)
+                assert def4["result"]["uri"].endswith("/assets/app.css"), def4
+
+                # 2g. Document symbols
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "textDocument/documentSymbol",
+                    "params": {"textDocument": {"uri": trn_uri}},
+                })
+                sym_r = read_msg(proc)
+                sym_names = [s["name"] for s in sym_r["result"]]
+                assert "add_one" in sym_names and "use_it" in sym_names, sym_r
+
+                # 2h. Clean shutdown & exit
+                send_msg(proc, {"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": None})
+                sh_r = read_msg(proc)
+                assert sh_r["id"] == 11 and sh_r["result"] is None, sh_r
+                send_msg(proc, {"jsonrpc": "2.0", "method": "exit", "params": None})
+                rc = proc.wait(timeout=5)
+                assert rc == 0, f"expected clean LSP exit 0, got {rc} stderr={proc.stderr.read()!r}"
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -11970,6 +12245,7 @@ class NativeCliSuite:
             self.test_browser_pwa_device_and_peercall,
             self.test_terrane_fetch_lockfiles_and_attenuation,
             self.test_numeric_f64_intrinsics_and_decimal,
+            self.test_terrane_lsp_server,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

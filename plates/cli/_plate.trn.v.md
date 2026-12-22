@@ -17,6 +17,7 @@ route validator & OCI client codecs).
 ## Includes
 - `cli/argv`
 - `cli/mcp`
+- `cli/lsp`
 - `cli/workspace`
 - `cli/doc`
 - `cli/plate`
