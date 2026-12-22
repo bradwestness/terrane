@@ -440,12 +440,17 @@
     (eff alloc net)
     (ret unit)
     (body
-      (if (and (get hc ok) (get hc is_h2))
+      (let peer_gone (or (not (get hc is_h2)) (get hc goaway_seen)))
+      (if (and (get hc ok) (not peer_gone))
         (then (let _g (call raw_write hc (call h2::h2_encode_goaway 0 0 "")))))
       (if (get hc is_tls)
         (then
           (let tc (get hc tc))
-          (do (call tls::tls_close tc)))
+          (if peer_gone
+            (then
+              (if (ge (get tc fd) 0) (then (do (call tcp::close (get tc fd))))))
+            (else
+              (do (call tls::tls_close tc)))))
         (else (if (ge (get hc fd) 0) (then (do (call tcp::close (get hc fd)))))))
       (set_field hc ok false)
       (set_field hc is_h2 false)

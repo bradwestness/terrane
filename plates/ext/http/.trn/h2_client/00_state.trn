@@ -119,7 +119,7 @@
     (body
       (let chunk (call raw_read hc 16384))
       (let clen (len chunk))
-      (if (eq clen 0) (then (ret 0)))
+      (if (eq clen 0) (then (set_field hc is_h2 false) (ret 0)))
       (let old (get hc rx_buf))
       (let off (get hc rx_off))
       (let olen (len old))

@@ -525,12 +525,17 @@
     (eff alloc net)
     (ret unit)
     (body
-      (if (and (get sc ok) (get sc is_h2))
+      (let peer_gone (or (not (get sc is_h2)) (get sc goaway_seen)))
+      (if (and (get sc ok) (not peer_gone))
         (then (let _g (call raw_write sc (call h2::h2_encode_goaway (get sc last_stream_id) 0 "")))))
       (if (get sc is_tls)
         (then
           (let tc (get sc tc))
-          (do (call tls::tls_close tc)))
+          (if peer_gone
+            (then
+              (if (ge (get tc fd) 0) (then (do (call tcp::close (get tc fd))))))
+            (else
+              (do (call tls::tls_close tc)))))
         (else (if (ge (get sc fd) 0) (then (do (call tcp::close (get sc fd)))))))
       (set_field sc ok false)
       (set_field sc is_h2 false)

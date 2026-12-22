@@ -133,7 +133,7 @@
     (body
       (let chunk (call raw_read sc 16384))
       (let clen (len chunk))
-      (if (eq clen 0) (then (ret 0)))
+      (if (eq clen 0) (then (set_field sc is_h2 false) (ret 0)))
       (let old (get sc rx_buf))
       (let off (get sc rx_off))
       (let olen (len old))

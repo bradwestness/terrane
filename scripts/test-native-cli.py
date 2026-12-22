@@ -8086,6 +8086,11 @@ class NativeCliSuite:
                                 + body
                             )
                             ts.sendall(resp)
+                            # Drain until client closes cleanly so peer close_notify never hits SIGPIPE on macOS
+                            try:
+                                ts.recv(64)
+                            except OSError:
+                                pass
                     except OSError:
                         pass
 
@@ -8173,6 +8178,8 @@ class NativeCliSuite:
           (do (call sb::str_buf_push_bytes out (get req body)))))
       (let ok_s (call h2s::h2_server_send_response sc (get req stream_id) 200
                   "content-type: text/plain\\nx-proto: h2" (call sb::str_buf_finish out) "x-trailer: verified"))
+      ; Drain client SETTINGS ACK / GOAWAY / FIN before closing so kernel never emits TCP RST
+      (let _eof (call h2s::h2_server_next_request sc))
       (do (call h2s::h2_server_close sc))
       (do (call tcp::close lfd))
       (ret (select ok_s 0 13))))
@@ -8213,6 +8220,7 @@ class NativeCliSuite:
       (if (not (get rrst ok))
         (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 25)))
       (let _rst (call h2s::h2_server_send_rst sc (get rrst stream_id) 8))
+      (let _eof (call h2s::h2_server_next_request sc))
       (do (call h2s::h2_server_close sc))
       (do (call tcp::close lfd))
       (ret 0)))
@@ -8283,6 +8291,8 @@ class NativeCliSuite:
         (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 42)))
       (let ok_s (call h2s::h2_server_send_response sc (get req stream_id) 200
                   "content-type: application/json" "{{\\"proto\\":\\"h2\\",\\"ok\\":true}}" ""))
+      ; Drain client GOAWAY / close_notify before closing socket (avoids TCP RST / macOS SIGPIPE)
+      (let _eof (call h2s::h2_server_next_request sc))
       (do (call h2s::h2_server_close sc))
       (do (call tcp::close lfd))
       (ret (select ok_s 0 43))))
