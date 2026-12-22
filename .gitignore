@@ -8,5 +8,6 @@
 !plates/compiler/.trn/bootstrap/*.wasm
 !plates/cli/.trn/bootstrap/*.wasm
 !**/wasm/*.wasm
+!**/assets/*.wasm
 *.swp
 .DS_Store

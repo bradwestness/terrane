@@ -14,6 +14,7 @@ under [`plates/`](../plates/).
 | [`examples/greeter/`](greeter/README.md) | **60-Second Verified CLI** — TTY-aware interactive prompts, `--help`/`--version`, flags/options, Z3 proofs, and native / Wasm / Component / `--target llvm` builds. | `alloc, io` |
 | [`examples/notes/`](notes/README.md) | **Full-Stack Local-First Web + CLI App** — **Pave** HTMX UI (`views/*.html`, `## Assets` CSS + Lucide SVGs), embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`), declarative `## Config` + `## Services` + `## Routes` (`/healthz`/`/readyz`), JSON REST API, and dual-mode CLI (`add`/`list`/`delete`). | `alloc, io, fs, clock, net` |
 | [`examples/weather/`](weather/README.md) | **External-API Dashboard + RSS Feed + CLI** — Live Open-Meteo HTTPS client (`ext/http/client` with retries, circuit breaker, and bomb-capped compression), disk TTL cache with stale fallback (`ext/storage/cache`), Pave HTML + strict XML RSS 2.0 templates, and `terrane dev` hot reload. | `alloc, clock, rng, fs, http, io, net` |
+| [`examples/skypulse/`](skypulse/README.md) | **Live Bluesky Jetstream Radar (SSE + `wss://` + Browser Terrane Wasm)** — Connects natively to Bluesky's public Jetstream firehose over pure-Terrane TLS 1.3 WebSockets (`ext/http/ws`), fans out multi-event SSE (`ext/http/stream`) to a Pave telemetry & Topic Duel console, and runs a 4.3 KB zero-import Terrane `.wasm` chart renderer (`ext/webwasm`) right in the browser. | `alloc, clock, rng, fs, io, net` *(browser chart: `Only: alloc`)* |
 | [`examples/polyglot/`](polyglot/README.md) | **Polyglot Full-Text Search Engine (`## Wasm` AOT)** — Imports a real BLAKE3-pinned Rust Lucene-style search engine (**BurntSushi `fst` v0.4.7** + **`rust-stemmers` v1.2.0** Snowball Porter2 + **Okapi BM25**) under strict `Only: alloc` confinement, compiled ahead-of-time into a single native CLI + live Pave/HTMX search server. | `alloc, io, fs, clock, net` *(engine: `Only: alloc`)* |
 | [`examples/tfb_bench/`](tfb_bench/README.md) | **High-Concurrency Systems & Benchmarks** — Multi-core `SO_REUSEPORT` TechEmpower HTTP/1.1 server (`epoll`/`kqueue` + opt-in Linux `io_uring` multishot `--uring`, C10K single-worker, Pave streaming templates, embedded SQLite 3.55.0, and built-in `ext/bench/http` load generator). | `alloc, async, clock, fs, io, net, rng` |
 | [`examples/snippets/`](snippets/README.md) | **VerifiedMark Language & Playground Specs** — Single-module specs powering the docs and interactive browser WebAssembly playground (`order_fsm`, `async_hedged_fetch`, `retry_broker`, `telemetry_sim`, `ring_math`, etc.). | varies |
@@ -39,6 +40,10 @@ terrane build examples/notes --native -o /tmp/notes
 # 4. Run the Open-Meteo Weather dashboard with live hot reload
 terrane dev examples/weather -- serve --dev --port 8080
 
-# 5. Benchmark multi-core epoll / Linux io_uring HTTP/1.1 throughput
+# 5. Launch the live Bluesky Jetstream SSE + Browser Wasm radar console
+terrane build examples/skypulse --native -o /tmp/skypulse
+/tmp/skypulse serve --port 8080
+
+# 6. Benchmark multi-core epoll / Linux io_uring HTTP/1.1 throughput
 python3 scripts/bench-techempower.py
 ```

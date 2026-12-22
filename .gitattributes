@@ -3,3 +3,4 @@
 *.ps1 text eol=lf
 **/.trn/**/*.trn linguist-generated=true
 **/.trn/**/*.wasm binary linguist-generated=true
+**/assets/*.wasm binary linguist-generated=true
