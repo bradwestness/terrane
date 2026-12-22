@@ -1152,7 +1152,8 @@
       ; 1. Prove invariants hold on loop entry
       (let _e1 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 1 span_meta))
 
-      ; 2. Havoc all variables assigned by `(set ...)`, `(set_field ...)`, `store*`, or `mut` calls in the loop body
+      ; 2. Havoc all variables assigned by `(set ...)`, `(set_field ...)`, `store*`, or nested `mut`/`call_fn` calls in loop cond/body
+      (let _hvc (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool cond_id 0))
       (let _hv (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool body_first))
 
       ; 3. Assume invariants in havocked state, then encode loop condition
@@ -1238,6 +1239,29 @@
           (let _an (call asm_push st not_cond))))
       (ret 0)))
 
+  ; Introduces a fresh named SMT constant `dv_N` with `(assert (= dv_N vh))` for arithmetic/`tdiv`/`trem`
+  ; bindings in functions that use `div`/`rem`, preventing exponential macro expansion of nested `tdiv`/`trem`.
+  (fn maybe_name_div_expr
+    (params (mut st buf) (mut pool bytes) (val vh i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (and (eq (load st ST_USED_TDIV) 0) (eq (load st ST_USED_TREM) 0)) (then (ret vh)))
+      (if (or (ge (load st 3) 900) (ge (load st 10) 900)) (then (ret vh)))
+      (let off (shr_u vh 32))
+      (let slen (band vh MASK_U32))
+      (let plen (len pool))
+      (if (or (lt slen 5) (lt off 0) (gt off plen) (gt slen (sub plen off))) (then (ret vh)))
+      (if (ne (load_u8 pool off) 40) (then (ret vh)))
+      (let c1 (load_u8 pool (add off 1)))
+      ; Match `(tdiv ...)`, `(trem ...)`, `(+ ...)`, `(- ...)`, `(* ...)` only (pure Int arithmetic).
+      (if (not (or (eq c1 116) (eq c1 43) (eq c1 45) (eq c1 42))) (then (ret vh)))
+      (if (ne (call sym_sort st pool vh) 0) (then (ret vh)))
+      (let dv (call pool_fresh st pool "dv" 0))
+      (let _a (call asm_push st (call pool_sexpr2 st pool "=" dv vh)))
+      (ret dv)))
+
   ; Walks a single statement node `sid`; returns 1 if control unconditionally exits.
   (fn walk_stmt
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val sid i64))
@@ -1272,7 +1296,8 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (let vh (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh (call maybe_name_div_expr st pool vh0))
               (let _e (call env_push st nh nlen vh))))
           (ret 0)))
 
@@ -1285,7 +1310,8 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (let vh (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh0 (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let vh (call maybe_name_div_expr st pool vh0))
               (let _e (call env_set st nh nlen vh))))
           (ret 0)))
 

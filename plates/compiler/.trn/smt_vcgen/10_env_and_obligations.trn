@@ -1,5 +1,43 @@
 ; Symbolic environment, struct/enum fields, assumptions, and obligation emission for `compiler/smt_vcgen`.
 (module compiler/smt_vcgen
+  ; Copies `n` 3-word env entries from `src[src_off..]` to `dst[dst_off..]`.
+  (fn copy_env_triples
+    (params (mut dst buf) (val dst_off i64) (ref src buf) (val src_off i64) (val n i64))
+    (eff)
+    (req (and (ge dst_off 0) (ge src_off 0) (ge n 0)
+              (le (add dst_off (mul n 3)) (len dst))
+              (le (add src_off (mul n 3)) (len src))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let s (add src_off (mul i 3)))
+        (let d (add dst_off (mul i 3)))
+        (store dst d (load src s))
+        (store dst (add d 1) (load src (add s 1)))
+        (store dst (add d 2) (load src (add s 2)))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; Copies `n` 3-word env entries within `st` from `st[src_off..]` to `st[dst_off..]`.
+  (fn copy_st_triples
+    (params (mut st buf) (val dst_off i64) (val src_off i64) (val n i64))
+    (eff)
+    (req (and (ge dst_off 0) (ge src_off 0) (ge n 0)
+              (le (add dst_off (mul n 3)) (len st))
+              (le (add src_off (mul n 3)) (len st))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let s (add src_off (mul i 3)))
+        (let d (add dst_off (mul i 3)))
+        (store st d (load st s))
+        (store st (add d 1) (load st (add s 1)))
+        (store st (add d 2) (load st (add s 2)))
+        (set i (add i 1)))
+      (ret 0)))
+
   ; Pushes a new lexical binding `(h, length) -> smt_h` onto `st`'s env table (`st[2352..3120]`).
   (fn env_push
     (params (mut st buf) (val h i64) (val length i64) (val smt_h i64))
@@ -525,7 +563,12 @@
       (let smt_mode (load st ST_SMT_MODE))
       (if (eq smt_mode MODE_BV64)
         (then (set pos (call buf_write_bytes out pos "(set-logic ALL)\n")))
-        (else (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))))
+        (else
+          (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))
+          (if (ne (load st ST_USED_TDIV) 0)
+            (then (set pos (call buf_write_bytes out pos "(define-fun tdiv ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))\n"))))
+          (if (ne (load st ST_USED_TREM) 0)
+            (then (set pos (call buf_write_bytes out pos "(define-fun trem ((a Int) (b Int)) Int (ite (>= a 0) (mod a b) (- (mod (- a) b))))\n"))))))
 
       ; Declarations
       (let_mut dc (load st 3))

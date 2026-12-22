@@ -54,14 +54,18 @@
               (let h (call pool_sexpr2 st pool "/" l r))
               (let _r (call real_expr_add st h))
               (ret h)))
-          (ret (call pool_sexpr2 st pool "div" l r))))
-      (if (eq tag 5) (then (ret (call pool_sexpr2 st pool "mod" l r))))
-      (if (eq tag 6) (then (ret (call pool_bv_binop st pool "bvand" l r))))
-      (if (eq tag 7) (then (ret (call pool_bv_binop st pool "bvor" l r))))
-      (if (eq tag 8) (then (ret (call pool_bv_binop st pool "bvxor" l r))))
-      (if (eq tag 9) (then (ret (call pool_bv_binop st pool "bvshl" l r))))
-      (if (eq tag 10) (then (ret (call pool_bv_binop st pool "bvashr" l r))))
-      (if (eq tag 11) (then (ret (call pool_bv_binop st pool "bvlshr" l r))))
+          (store st ST_USED_TDIV 1)
+          (ret (call pool_sexpr2 st pool "tdiv" l r))))
+      (if (eq tag 5)
+        (then
+          (store st ST_USED_TREM 1)
+          (ret (call pool_sexpr2 st pool "trem" l r))))
+      (if (eq tag 6) (then (ret (call pool_bv_binop st pool "bvand" l r 0))))
+      (if (eq tag 7) (then (ret (call pool_bv_binop st pool "bvor" l r 0))))
+      (if (eq tag 8) (then (ret (call pool_bv_binop st pool "bvxor" l r 0))))
+      (if (eq tag 9) (then (ret (call pool_bv_binop st pool "bvshl" l r 1))))
+      (if (eq tag 10) (then (ret (call pool_bv_binop st pool "bvashr" l r 1))))
+      (if (eq tag 11) (then (ret (call pool_bv_binop st pool "bvlshr" l r 1))))
       (if (eq tag 12)
         (then
           (let il (call unwrap_s64_of_bv pool l))
@@ -946,14 +950,19 @@
           (let fts (load ast (add 5 (mul arg1 4))))
           (let ftl (band fts MASK_U32))
           (let ftrs (call lookup_ftype_ret_sort st (call hash_slice src (shr_u fts 32) ftl) ftl))
-          (if (eq flen 7)
+          (let fn_n (load ast (add 7 (mul arg1 4))))
+          (let_mut env_h -1)
+          (let has_env (select (eq flen 7) 1 0))
+          (if (and (eq has_env 1) (ge fn_n 0) (lt fn_n node_count))
             (then
-              (let fn_n (load ast (add 7 (mul arg1 4))))
-              (if (and (ge fn_n 0) (lt fn_n node_count))
+              (let env_n (load ast (add 7 (mul fn_n 4))))
+              (if (and (ge env_n 0) (lt env_n node_count))
                 (then
-                  (let env_n (load ast (add 7 (mul fn_n 4))))
-                  (if (and (ge env_n 0) (lt env_n node_count))
-                    (then (let _ev (call encode_expr src ast node_count fn_tbl fn_count st pool out env_n span_meta emit_checks))))))))
+                  (set env_h (call encode_expr src ast node_count fn_tbl fn_count st pool out env_n span_meta emit_checks))
+                  (let _rc (call record_closure_captures src ast node_count st env_n 0))))))
+          (if (and (eq emit_checks 1) (ge fn_n 0) (lt fn_n node_count))
+            (then
+              (let _cp (call check_closure_preconditions src ast node_count fn_tbl fn_count st pool out fn_n env_h has_env span_meta))))
           (let csym (call pool_fresh st pool "clos" 0))
           (if (ge ftrs 0) (then (let _fs (call fld_set st csym -5 ftrs))))
           (ret csym)))
@@ -968,11 +977,18 @@
             (inv (and (ge cg 0) (le cg node_count)))
             (decreases (sub node_count cg))
             (and (ge cur 0) (lt cur node_count) (lt cg node_count))
-            (let _av (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks))
+            (let av (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks))
+            (if (and (eq emit_checks 1) (eq (shr_u (load ast (add 4 (mul cur 4))) 56) 3))
+              (then
+                (let aspan (load ast (add 5 (mul cur 4))))
+                (let alen (band aspan MASK_U32))
+                (let _hb (call havoc_buf_var st pool (call hash_slice src (shr_u aspan 32) alen) alen))))
             (set cur (load ast (add 7 (mul cur 4))))
             (set cg (add cg 1)))
           (let ftrs (call fld_get st cb_h -5))
           (let rsort (select (ge ftrs 0) ftrs 0))
+          (if (and (eq emit_checks 1) (gt (load st ST_CAP_N) 0))
+            (then (let _hm (call havoc_all_mutable_state st pool))))
           (let rsym (call pool_fresh st pool "cfn" rsort))
           (if (eq rsort 0) (then (let _rr (call emit_i64_range_asm st pool rsym))))
           (ret rsym)))
@@ -997,45 +1013,15 @@
       (if (lt cur_n 0) (then (set cur_n 0)))
       (if (gt cur_n 256) (then (set cur_n 256)))
       (let tmp_env (alloc (add (mul cur_n 3) 1)))
-      (let_mut ti 0)
-      (while
-        (inv (and (ge ti 0) (le ti cur_n)))
-        (decreases (sub cur_n ti))
-        (lt ti cur_n)
-        (let sb (add 2352 (mul ti 3)))
-        (let db (mul ti 3))
-        (store tmp_env db (load st sb))
-        (store tmp_env (add db 1) (load st (add sb 1)))
-        (store tmp_env (add db 2) (load st (add sb 2)))
-        (set ti (add ti 1)))
+      (let _c1 (call copy_env_triples tmp_env 0 st 2352 cur_n))
       (let_mut old_n (load st ST_OLD_ENV_N))
       (if (lt old_n 0) (then (set old_n 0)))
       (if (gt old_n MAX_OLD_ENV) (then (set old_n MAX_OLD_ENV)))
       (store st 8 old_n)
-      (set ti 0)
-      (while
-        (inv (and (ge ti 0) (le ti old_n)))
-        (decreases (sub old_n ti))
-        (lt ti old_n)
-        (let ob (add ST_OLD_ENV_BASE (mul ti 3)))
-        (let db (add 2352 (mul ti 3)))
-        (store st db (load st ob))
-        (store st (add db 1) (load st (add ob 1)))
-        (store st (add db 2) (load st (add ob 2)))
-        (set ti (add ti 1)))
+      (let _c2 (call copy_st_triples st 2352 ST_OLD_ENV_BASE old_n))
       (let old_res (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta 0))
       (store st 8 cur_n)
-      (set ti 0)
-      (while
-        (inv (and (ge ti 0) (le ti cur_n)))
-        (decreases (sub cur_n ti))
-        (lt ti cur_n)
-        (let sb (mul ti 3))
-        (let db (add 2352 (mul ti 3)))
-        (store st db (load tmp_env sb))
-        (store st (add db 1) (load tmp_env (add sb 1)))
-        (store st (add db 2) (load tmp_env (add sb 2)))
-        (set ti (add ti 1)))
+      (let _c3 (call copy_env_triples st 2352 tmp_env 0 cur_n))
       (ret old_res)))
 
   ; Encodes `(call callee args...)`, verifying callee preconditions and assuming callee postconditions.
@@ -1103,33 +1089,13 @@
           (if (lt saved_n 0) (then (set saved_n 0)))
           (if (gt saved_n 256) (then (set saved_n 256)))
           (let saved_env (alloc (add (mul saved_n 3) 1)))
-          (let_mut si 0)
-          (while
-            (inv (and (ge si 0) (le si saved_n)))
-            (decreases (sub saved_n si))
-            (lt si saved_n)
-            (let src_b (add 2352 (mul si 3)))
-            (let dst_b (mul si 3))
-            (store saved_env dst_b (load st src_b))
-            (store saved_env (add dst_b 1) (load st (add src_b 1)))
-            (store saved_env (add dst_b 2) (load st (add src_b 2)))
-            (set si (add si 1)))
+          (let _ce1 (call copy_env_triples saved_env 0 st 2352 saved_n))
 
           (let_mut saved_old_n (load st ST_OLD_ENV_N))
           (if (lt saved_old_n 0) (then (set saved_old_n 0)))
           (if (gt saved_old_n MAX_OLD_ENV) (then (set saved_old_n MAX_OLD_ENV)))
           (let saved_old_env (alloc (add (mul saved_old_n 3) 1)))
-          (set si 0)
-          (while
-            (inv (and (ge si 0) (le si saved_old_n)))
-            (decreases (sub saved_old_n si))
-            (lt si saved_old_n)
-            (let src_b (add ST_OLD_ENV_BASE (mul si 3)))
-            (let dst_b (mul si 3))
-            (store saved_old_env dst_b (load st src_b))
-            (store saved_old_env (add dst_b 1) (load st (add src_b 1)))
-            (store saved_old_env (add dst_b 2) (load st (add src_b 2)))
-            (set si (add si 1)))
+          (let _ce2 (call copy_env_triples saved_old_env 0 st ST_OLD_ENV_BASE saved_old_n))
 
           ; Per-param metadata for sound `mut` framing
           (let p_nh (alloc 32))
@@ -1139,7 +1105,7 @@
           (let p_sort (alloc 32))
           (let p_struct (alloc 32))
           (let p_enum (alloc 32))
-          (set si 0)
+          (let_mut si 0)
           (while
             (inv (and (ge si 0) (le si 32)))
             (decreases (sub 32 si))
@@ -1218,17 +1184,7 @@
           (if (lt pre_n 0) (then (set pre_n 0)))
           (if (gt pre_n MAX_OLD_ENV) (then (set pre_n MAX_OLD_ENV)))
           (store st ST_OLD_ENV_N pre_n)
-          (set si 0)
-          (while
-            (inv (and (ge si 0) (le si pre_n)))
-            (decreases (sub pre_n si))
-            (lt si pre_n)
-            (let src_b (add 2352 (mul si 3)))
-            (let dst_b (add ST_OLD_ENV_BASE (mul si 3)))
-            (store st dst_b (load st src_b))
-            (store st (add dst_b 1) (load st (add src_b 1)))
-            (store st (add dst_b 2) (load st (add src_b 2)))
-            (set si (add si 1)))
+          (let _ce3 (call copy_st_triples st ST_OLD_ENV_BASE 2352 pre_n))
 
           ; Check callee (req ...) preconditions against pre-call argument state if emit_checks == 1
           (if (eq emit_checks 1)
@@ -1360,29 +1316,22 @@
 
           ; Restore caller's env table (with updated `mut` argument handles) and caller's old_env
           (store st 8 saved_n)
-          (set si 0)
-          (while
-            (inv (and (ge si 0) (le si saved_n)))
-            (decreases (sub saved_n si))
-            (lt si saved_n)
-            (let src_b (mul si 3))
-            (let dst_b (add 2352 (mul si 3)))
-            (store st dst_b (load saved_env src_b))
-            (store st (add dst_b 1) (load saved_env (add src_b 1)))
-            (store st (add dst_b 2) (load saved_env (add src_b 2)))
-            (set si (add si 1)))
+          (let _ce4 (call copy_env_triples st 2352 saved_env 0 saved_n))
           (store st ST_OLD_ENV_N saved_old_n)
-          (set si 0)
-          (while
-            (inv (and (ge si 0) (le si saved_old_n)))
-            (decreases (sub saved_old_n si))
-            (lt si saved_old_n)
-            (let src_b (mul si 3))
-            (let dst_b (add ST_OLD_ENV_BASE (mul si 3)))
-            (store st dst_b (load saved_old_env src_b))
-            (store st (add dst_b 1) (load saved_old_env (add src_b 1)))
-            (store st (add dst_b 2) (load saved_old_env (add src_b 2)))
-            (set si (add si 1)))))
+          (let _ce5 (call copy_env_triples st ST_OLD_ENV_BASE saved_old_env 0 saved_old_n))
+          ; If this function created a closure and passed any closure handle to `callee`, havoc captured state.
+          (if (and (eq emit_checks 1) (gt (load st ST_CAP_N) 0))
+            (then
+              (let_mut ci2 0)
+              (while
+                (inv (and (ge ci2 0) (le ci2 acnt)))
+                (decreases (sub acnt ci2))
+                (lt ci2 acnt)
+                (if (ge (call fld_get st (load arg_smts ci2) -5) 0)
+                  (then
+                    (let _hmc (call havoc_all_mutable_state st pool))
+                    (break)))
+                (set ci2 (add ci2 1)))))))
       (ret ret_sym)))
 
   ; Peels a `(get (get ... fld_k) ... fld_0)` chain rooted at a variable atom into `gh_buf[0..depth-1]`
@@ -1605,7 +1554,423 @@
         (set cg (add cg 1)))
       (ret 0)))
 
-  ; Havocs every variable assigned by `(set x ...)`, `(set_field ...)`, `store*`, or `mut` call args inside a loop body.
+  ; Havocs the array contents of buffer variable `(ah, alen)` in `env` while preserving its length.
+  (fn havoc_buf_var
+    (params (mut st buf) (mut pool bytes) (val ah i64) (val alen i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let av (call env_get st ah alen))
+      (if (lt av 0) (then (ret 0)))
+      (let abl (call blen_get st av))
+      (let aarr (call fld_get st av -3))
+      (if (and (or (ge abl 0) (ge aarr 0)) (or (eq (load st ST_TRACK_ARRAYS) 1) (ge aarr 0)))
+        (then
+          (let bl_h (call blen_get_or_init st pool av))
+          (let nb (call pool_fresh st pool "hbuf" 0))
+          (let _b (call blen_set st nb bl_h))
+          (let _fa (call fld_set st nb -3 (call pool_fresh st pool "harr" 3)))
+          (let _e (call env_set st ah alen nb))))
+      (ret 0)))
+
+  ; Records `(h, length)` in the captured-closure-variable set `st[ST_CAP_BASE..]`.
+  (fn add_captured_var
+    (params (mut st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut cn (load st ST_CAP_N))
+      (if (lt cn 0) (then (set cn 0)))
+      (if (gt cn MAX_CAPS) (then (set cn MAX_CAPS)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cn))) (decreases (sub cn i)) (lt i cn)
+        (let cb (add ST_CAP_BASE (mul i 2)))
+        (if (and (eq (load st cb) h) (eq (load st (add cb 1)) length)) (then (ret 0)))
+        (set i (add i 1)))
+      (if (lt cn MAX_CAPS)
+        (then
+          (let cb (add ST_CAP_BASE (mul cn 2)))
+          (store st cb h)
+          (store st (add cb 1) length)
+          (store st ST_CAP_N (add cn 1)))
+        (else (store st ST_CAP_N (add MAX_CAPS 1))))
+      (ret 0)))
+
+  ; Returns 1 if `(h, length)` is in the captured-closure-variable set (or the set overflowed).
+  (fn is_captured_var
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let cn (load st ST_CAP_N))
+      (if (gt cn MAX_CAPS) (then (ret 1)))
+      (if (le cn 0) (then (ret 0)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cn))) (decreases (sub cn i)) (lt i cn)
+        (let cb (add ST_CAP_BASE (mul i 2)))
+        (if (and (eq (load st cb) h) (eq (load st (add cb 1)) length)) (then (ret 1)))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; Recursively records every variable referenced inside a `(closure ...)` env expression,
+  ; plus any `env` variable whose handle appears as a struct field of that variable.
+  (fn record_closure_captures
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val expr_id i64) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt expr_id 0) (ge expr_id node_count) (ge depth 16)) (then (ret 0)))
+      (let tag (shr_u (load ast (add 4 (mul expr_id 4))) 56))
+      (if (eq tag 3)
+        (then
+          (let sp (load ast (add 5 (mul expr_id 4))))
+          (let sl (band sp MASK_U32))
+          (let sh (call hash_slice src (shr_u sp 32) sl))
+          (let sym (call env_get st sh sl))
+          (if (ge sym 0)
+            (then
+              (let _a (call add_captured_var st sh sl))
+              ; Also mark any env variable aliased by a struct field of `sym`.
+              (let_mut fn0 (load st 12))
+              (if (lt fn0 0) (then (set fn0 0)))
+              (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
+              (let_mut env_n (load st 8))
+              (if (lt env_n 0) (then (set env_n 0)))
+              (if (gt env_n 256) (then (set env_n 256)))
+              (let_mut fi 0)
+              (while (inv (and (ge fi 0) (le fi fn0))) (decreases (sub fn0 fi)) (lt fi fn0)
+                (let fb (add ST_FLD_BASE (mul fi 3)))
+                (if (and (eq (load st fb) sym) (ge (load st (add fb 1)) 0))
+                  (then
+                    (let fv (load st (add fb 2)))
+                    (let_mut ei 0)
+                    (while (inv (and (ge ei 0) (le ei env_n))) (decreases (sub env_n ei)) (lt ei env_n)
+                      (let eb (add 2352 (mul ei 3)))
+                      (if (eq (load st (add eb 2)) fv)
+                        (then (let _a2 (call add_captured_var st (load st eb) (load st (add eb 1))))))
+                      (set ei (add ei 1)))))
+                (set fi (add fi 1)))))
+          (ret 0)))
+      (if (eq tag 1)
+        (then
+          (let fc (load ast (add 6 (mul expr_id 4))))
+          (if (and (ge fc 0) (lt fc node_count))
+            (then
+              (let_mut ch (load ast (add 7 (mul fc 4))))
+              (let_mut cg 0)
+              (while (inv (and (ge cg 0) (le cg node_count))) (decreases (sub node_count cg))
+                (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+                (let _r (call record_closure_captures src ast node_count st ch (add depth 1)))
+                (set ch (load ast (add 7 (mul ch 4))))
+                (set cg (add cg 1)))))))
+      (ret 0)))
+
+  ; Havocs mutable contents of closure-captured buffers and struct fields in `env` (preserving buffer lengths)
+  ; when an indirect closure call `(call_fn ...)` or higher-order call passing a closure may mutate captured state.
+  (fn havoc_all_mutable_state
+    (params (mut st buf) (mut pool bytes))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut env_n (load st 8))
+      (if (lt env_n 0) (then (set env_n 0)))
+      (if (gt env_n 256) (then (set env_n 256)))
+      (let_mut ei 0)
+      (while
+        (inv (and (ge ei 0) (le ei env_n)))
+        (decreases (sub env_n ei))
+        (lt ei env_n)
+        (let eb (add 2352 (mul ei 3)))
+        (if (eq (call is_captured_var st (load st eb) (load st (add eb 1))) 1)
+          (then
+            (let sym (load st (add eb 2)))
+            (let old_bl (call blen_get st sym))
+            (let old_arr (call fld_get st sym -3))
+            (if (or (ge old_bl 0) (ge old_arr 0))
+              (then
+                (if (or (eq (load st ST_TRACK_ARRAYS) 1) (ge old_arr 0))
+                  (then
+                    (let bl_h (call blen_get_or_init st pool sym))
+                    (let new_b (call pool_fresh st pool "cb_buf" 0))
+                    (let _bl (call blen_set st new_b bl_h))
+                    (let narr (call pool_fresh st pool "cb_arr" 3))
+                    (let _fa (call fld_set st new_b -3 narr))
+                    (store st (add eb 2) new_b))))
+              (else
+                (let_mut fn0 (load st 12))
+                (if (lt fn0 0) (then (set fn0 0)))
+                (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
+                (let_mut new_st -1)
+                (let_mut fi 0)
+                (while
+                  (inv (and (ge fi 0) (le fi fn0)))
+                  (decreases (sub fn0 fi))
+                  (lt fi fn0)
+                  (let fb (add ST_FLD_BASE (mul fi 3)))
+                  (if (eq (load st fb) sym)
+                    (then
+                      (let fk (load st (add fb 1)))
+                      (if (ge fk 0)
+                        (then
+                          (if (lt new_st 0) (then (set new_st (call pool_fresh st pool "cb_st" 0))))
+                          (let old_fv (load st (add fb 2)))
+                          (let fbl (call blen_get st old_fv))
+                          (let farr (call fld_get st old_fv -3))
+                          (if (or (ge fbl 0) (ge farr 0))
+                            (then
+                              (let fbl_h (call blen_get_or_init st pool old_fv))
+                              (let nfb (call pool_fresh st pool "cb_fb" 0))
+                              (let _fbl (call blen_set st nfb fbl_h))
+                              (let nfarr (call pool_fresh st pool "cb_fa" 3))
+                              (let _ffa (call fld_set st nfb -3 nfarr))
+                              (let _fs (call fld_set st new_st fk nfb)))
+                            (else
+                              (let fsort (call sym_sort st pool old_fv))
+                              (let nfv (call pool_fresh st pool "cb_f" fsort))
+                              (if (eq fsort 0) (then (let _fr (call emit_i64_range_asm st pool nfv))))
+                              (let _fs (call fld_set st new_st fk nfv))))))))
+                  (set fi (add fi 1)))
+                (if (ge new_st 0)
+                  (then
+                    (let ftrs (call fld_get st sym -5))
+                    (if (ge ftrs 0) (then (let _f5 (call fld_set st new_st -5 ftrs))))
+                    (store st (add eb 2) new_st)))))))
+        (set ei (add ei 1)))
+      (ret 0)))
+
+  ; Verifies that a `(fn_ref ...)` / `(closure ...)` target function's `(req ...)` preconditions
+  ; hold for arbitrary well-typed call arguments (preserving captured scalar value or buffer length).
+  (fn check_closure_preconditions
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val target_fn_id i64) (val env_h i64) (val has_env i64) (val span_meta i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4)) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt target_fn_id 0) (ge target_fn_id node_count)) (then (ret 0)))
+      (let tspan (load ast (add 5 (mul target_fn_id 4))))
+      (let tlen (band tspan MASK_U32))
+      (let th (call hash_slice src (shr_u tspan 32) tlen))
+      (let slot (call lookup_fn_slot fn_tbl fn_count th tlen))
+      (if (or (lt slot 0) (ge slot fn_count)) (then (ret 0)))
+      (let callee_cl (load fn_tbl (add (mul slot 4) 2)))
+      (if (or (lt callee_cl 0) (ge callee_cl node_count)) (then (ret 0)))
+      ; Fast path: skip if target function declares no `(req ...)` clauses.
+      (let_mut has_req 0)
+      (let_mut cl callee_cl)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let klen (band kspan MASK_U32))
+            (if (and (eq klen 3) (eq (call hash_slice src (shr_u kspan 32) klen) 12098947369))
+              (then (set has_req 1) (break)))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+      (if (eq has_req 0) (then (ret 0)))
+      ; Save caller env and old_env.
+      (let_mut saved_n (load st 8))
+      (if (lt saved_n 0) (then (set saved_n 0)))
+      (if (gt saved_n 256) (then (set saved_n 256)))
+      (let saved_env (alloc (add (mul saved_n 3) 1)))
+      (let _c1 (call copy_env_triples saved_env 0 st 2352 saved_n))
+      (let_mut saved_old_n (load st ST_OLD_ENV_N))
+      (if (lt saved_old_n 0) (then (set saved_old_n 0)))
+      (if (gt saved_old_n MAX_OLD_ENV) (then (set saved_old_n MAX_OLD_ENV)))
+      (let saved_old (alloc (add (mul saved_old_n 3) 1)))
+      (let _c2 (call copy_env_triples saved_old 0 st ST_OLD_ENV_BASE saved_old_n))
+      ; Bind target params: captured env (preserving scalar value or buffer length) + fresh arbitrary call args.
+      (store st 8 0)
+      (set cl callee_cl)
+      (set cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let klen (band kspan MASK_U32))
+            (if (and (eq klen 6) (eq (call hash_slice src (shr_u kspan 32) klen) 177858592447719))
+              (then
+                (let_mut pn (load ast (add 7 (mul cfc 4))))
+                (let_mut pi 0)
+                (let_mut pg 0)
+                (while (inv (and (ge pi 0) (ge pg 0) (le pg node_count))) (decreases (sub node_count pg))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (let pfc (load ast (add 6 (mul pn 4))))
+                  (if (and (ge pfc 0) (lt pfc node_count))
+                    (then
+                      (let mspan (load ast (add 5 (mul pfc 4))))
+                      (let mlen (band mspan MASK_U32))
+                      (let mh (call hash_slice src (shr_u mspan 32) mlen))
+                      (let is_mut (select (and (eq mlen 3) (eq mh 12098863663)) 1 0))
+                      (let name_id (load ast (add 7 (mul pfc 4))))
+                      (if (and (ge name_id 0) (lt name_id node_count))
+                        (then
+                          (let nspan (load ast (add 5 (mul name_id 4))))
+                          (let nlen (band nspan MASK_U32))
+                          (let nh (call hash_slice src (shr_u nspan 32) nlen))
+                          (let ty_id (load ast (add 7 (mul name_id 4))))
+                          (let_mut psort 0)
+                          (let_mut is_buf 0)
+                          (let_mut is_i64 0)
+                          (let_mut is_i32 0)
+                          (let_mut ps_idx -1)
+                          (let_mut pe_idx -1)
+                          (if (and (ge ty_id 0) (lt ty_id node_count))
+                            (then
+                              (let tys (load ast (add 5 (mul ty_id 4))))
+                              (let tyl (band tys MASK_U32))
+                              (let tyh (call hash_slice src (shr_u tys 32) tyl))
+                              (set psort (call sort_of_type tyh tyl))
+                              (set ps_idx (call lookup_struct st tyh tyl))
+                              (set pe_idx (call lookup_enum st tyh tyl))
+                              (if (and (eq tyl 3) (eq tyh 12098786702)) (then (set is_i64 1)))
+                              (if (and (eq tyl 3) (eq tyh 12098786307)) (then (set is_i32 1)))
+                              (if (and (eq tyl 3) (eq tyh 12098674878)) (then (set is_buf 1)))
+                              (if (and (eq tyl 5) (eq tyh 207625368827322)) (then (set is_buf 2)))))
+                          (let_mut ph -1)
+                          (if (and (eq pi 0) (eq has_env 1) (ge env_h 0))
+                            (then
+                              (if (gt is_buf 0)
+                                (then
+                                  (let ebl (call blen_get_or_init st pool env_h))
+                                  (set ph (call pool_fresh st pool "cenv_b" 0))
+                                  (let _b (call blen_set st ph ebl))
+                                  (if (eq (load st ST_TRACK_ARRAYS) 1)
+                                    (then (let _a (call fld_set st ph -3 (call pool_fresh st pool "cenv_a" 3))))))
+                                (else
+                                  (if (or (eq is_mut 1) (ge ps_idx 0))
+                                    (then
+                                      (set ph (call pool_fresh st pool "cenv" psort))
+                                      (if (eq is_i64 1) (then (let _r1 (call emit_i64_range_asm st pool ph))))
+                                      (if (eq is_i32 1) (then (let _r2 (call emit_i32_range_asm st pool ph))))
+                                      (if (ge ps_idx 0) (then (let _is (call init_struct_fields st pool ph ps_idx))))
+                                      (if (ge pe_idx 0) (then (let _ie (call init_enum_sym st pool ph pe_idx)))))
+                                    (else (set ph env_h))))))
+                            (else
+                              (set ph (call pool_fresh st pool "cp" psort))
+                              (if (eq is_i64 1) (then (let _r1 (call emit_i64_range_asm st pool ph))))
+                              (if (eq is_i32 1) (then (let _r2 (call emit_i32_range_asm st pool ph))))
+                              (if (ge ps_idx 0) (then (let _is (call init_struct_fields st pool ph ps_idx))))
+                              (if (ge pe_idx 0) (then (let _ie (call init_enum_sym st pool ph pe_idx))))
+                              (if (gt is_buf 0)
+                                (then
+                                  (let lsym (call pool_fresh st pool "cp_len" 0))
+                                  (let _g0 (call gasm_push st (call pool_int_cmp st pool 17 lsym (call pool_zero st pool))))
+                                  (if (ne (load st ST_SMT_MODE) MODE_INT)
+                                    (then
+                                      (let bcap (select (eq is_buf 1) MAX_ALLOC_WORDS MAX_ALLOC_BYTES))
+                                      (let _gc (call gasm_push st (call pool_int_cmp st pool 15 lsym (call pool_u64_handle st pool bcap))))))
+                                  (let _b (call blen_set st ph lsym))
+                                  (if (eq (load st ST_TRACK_ARRAYS) 1)
+                                    (then (let _a (call barr_get_or_init st pool ph))))))))
+                          (let _e (call env_set st nh nlen ph))))))
+                  (set pi (add pi 1))
+                  (set pn (load ast (add 7 (mul pn 4))))
+                  (set pg (add pg 1)))))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+      ; Emit closure_precondition for every `(req ...)` clause.
+      (set cl callee_cl)
+      (set cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let klen (band kspan MASK_U32))
+            (if (and (eq klen 3) (eq (call hash_slice src (shr_u kspan 32) klen) 12098947369))
+              (then
+                (let req_h (call encode_expr src ast node_count fn_tbl fn_count st pool out (load ast (add 7 (mul cfc 4))) span_meta 0))
+                (let _o (call emit_obligation src st pool out "closure_precondition" span_meta req_h))))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+      ; Restore caller env and old_env.
+      (store st 8 saved_n)
+      (let _c3 (call copy_env_triples st 2352 saved_env 0 saved_n))
+      (store st ST_OLD_ENV_N saved_old_n)
+      (let _c4 (call copy_env_triples st ST_OLD_ENV_BASE saved_old 0 saved_old_n))
+      (ret 0)))
+
+  ; Recursively walks an expression AST node and havocs any nested `(call ...)` `mut` args and `(call_fn ...)` calls.
+  (fn havoc_expr_mut_calls
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (val expr_id i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4)) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt expr_id 0) (ge expr_id node_count) (ge depth 64)) (then (ret 0)))
+      (if (ne (shr_u (load ast (add 4 (mul expr_id 4))) 56) 1) (then (ret 0)))
+      (let fc (load ast (add 6 (mul expr_id 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret 0)))
+      (let fspan (load ast (add 5 (mul fc 4))))
+      (let flen (band fspan MASK_U32))
+      (let fh (call hash_slice src (shr_u fspan 32) flen))
+      ; Skip contract-only forms (`inv`, `decreases`, `assert`, `req`, `ens`, `forall`, `old`).
+      (if (or (and (eq flen 3) (or (eq fh 12098794104) (eq fh 12098947369) (eq fh 12098725457) (eq fh 12098892819)))
+              (and (eq flen 6) (or (eq fh 177285203418923) (eq fh 177476920549965)))
+              (and (eq flen 9) (eq fh 1357405092102696)))
+        (then (ret 0)))
+      (let_mut ch (load ast (add 7 (mul fc 4))))
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+        (let _r (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool ch (add depth 1)))
+        (set ch (load ast (add 7 (mul ch 4))))
+        (set cg (add cg 1)))
+      (if (and (eq flen 7) (eq fh 5219799761782846))
+        (then
+          (let ft_n (load ast (add 7 (mul fc 4))))
+          (if (and (ge ft_n 0) (lt ft_n node_count))
+            (then
+              (let fn_n (load ast (add 7 (mul ft_n 4))))
+              (if (and (ge fn_n 0) (lt fn_n node_count))
+                (then
+                  (let _rc (call record_closure_captures src ast node_count st (load ast (add 7 (mul fn_n 4))) 0))))))))
+      (if (and (eq flen 4) (eq fh 1584928314783))
+        (then
+          (let _hc (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool expr_id))
+          (if (gt (load st ST_CAP_N) 0)
+            (then (let _hm2 (call havoc_all_mutable_state st pool))))))
+      (if (and (eq flen 7) (eq fh 5219374487781180))
+        (then
+          (if (gt (load st ST_CAP_N) 0)
+            (then (let _hm (call havoc_all_mutable_state st pool)))
+            (else
+              (let cb_n (load ast (add 7 (mul fc 4))))
+              (if (and (ge cb_n 0) (lt cb_n node_count))
+                (then
+                  (let_mut ca (load ast (add 7 (mul cb_n 4))))
+                  (let_mut cag 0)
+                  (while (inv (and (ge cag 0) (le cag node_count))) (decreases (sub node_count cag))
+                    (and (ge ca 0) (lt ca node_count) (lt cag node_count))
+                    (if (eq (shr_u (load ast (add 4 (mul ca 4))) 56) 3)
+                      (then
+                        (let aspan (load ast (add 5 (mul ca 4))))
+                        (let alen (band aspan MASK_U32))
+                        (let _hb (call havoc_buf_var st pool (call hash_slice src (shr_u aspan 32) alen) alen))))
+                    (set ca (load ast (add 7 (mul ca 4))))
+                    (set cag (add cag 1)))))))))
+      (ret 0)))
+
+  ; Havocs every variable assigned by `(set x ...)`, `(set_field ...)`, `store*`, or nested `mut`/`call_fn` calls inside a loop body.
   (fn havoc_mutated_vars
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (val first_stmt i64))
     (eff alloc)
@@ -1628,28 +1993,17 @@
             (let a1 (load ast (add 7 (mul sc 4))))
             (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
-            ; (do e1 e2 ...) -> havoc mut call args in every child
-            (if (and (eq klen 2) (eq kh 92356552) (ge a1 0) (lt a1 node_count))
-              (then
-                (let_mut dc a1)
-                (let_mut dg 0)
-                (while
-                  (inv (and (ge dg 0) (le dg node_count)))
-                  (decreases (sub node_count dg))
-                  (and (ge dc 0) (lt dc node_count) (lt dg node_count))
-                  (let _hc1 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool dc))
-                  (set dc (load ast (add 7 (mul dc 4))))
-                  (set dg (add dg 1)))))
-            ; Direct (call ...) statement -> havoc mut call args
-            (if (and (eq klen 4) (eq kh 1584928314783))
-              (then (let _hc2 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool cur))))
-            ; (let x (call ...)) / (let_mut x (call ...)) -> havoc mut call args
-            (if (and (or (and (eq klen 3) (eq kh 12098844406)) (and (eq klen 7) (eq kh 5265016351054723))) (ge a1 0) (lt a1 node_count))
-              (then (let _hc3 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul a1 4)))))))
-            ; (set x v) -> havoc mut call args in v, then havoc x
+            (let is_ctrl
+              (or (and (eq klen 2) (eq kh 92357198))
+                  (or (and (eq klen 5) (or (eq kh 207628554371996) (eq kh 207630325783599) (eq kh 207631514920248)))
+                      (or (and (eq klen 6) (eq kh 177980790006853))
+                          (or (and (eq klen 4) (eq kh 1584948788253))
+                              (and (eq klen 11) (eq kh 1763877732144027)))))))
+            (if (not is_ctrl)
+              (then (let _he (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool cur 0))))
+            ; (set x v) -> havoc x
             (if (and (eq klen 3) (eq kh 12098964533) (ge a1 0) (lt a1 node_count))
               (then
-                (let _hc4 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul a1 4)))))
                 (let nspan (load ast (add 5 (mul a1 4))))
                 (let nlen (band nspan MASK_U32))
                 (let nh (call hash_slice src (shr_u nspan 32) nlen))
@@ -1659,13 +2013,12 @@
                 (if (eq vsort 0)
                   (then (let _lr (call emit_i64_range_asm st pool sym))))
                 (let _e (call env_set st nh nlen sym))))
-            ; (set_field target field v) -> havoc mut call args in v, then copy-on-write struct handle
+            ; (set_field target field v) -> copy-on-write struct handle
             (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
               (then
                 (let fld_id (load ast (add 7 (mul a1 4))))
                 (if (and (ge fld_id 0) (lt fld_id node_count))
                   (then
-                    (let _hc5 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul fld_id 4)))))
                     (let tspan (load ast (add 5 (mul a1 4))))
                     (let tlen (band tspan MASK_U32))
                     (let th (call hash_slice src (shr_u tspan 32) tlen))
@@ -1683,12 +2036,6 @@
                         (let _cp (call copy_struct_fields st tgt_h new_st))
                         (let _fs (call fld_set st new_st fh2 fsym))
                         (let _es (call env_set st th tlen new_st))))))))
-            ; (store buf idx val) / (store_u8 bytes idx val) -> havoc mut call args in val
-            (if (and (or (and (eq klen 5) (eq kh 207630364001408)) (and (eq klen 8) (eq kh 872859103270382))) (ge a1 0) (lt a1 node_count))
-              (then
-                (let idx_id (load ast (add 7 (mul a1 4))))
-                (if (and (ge idx_id 0) (lt idx_id node_count))
-                  (then (let _hc6 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul idx_id 4)))))))))
             ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) -> copy-on-write buffer array havoc
             (if (and (eq (load st ST_TRACK_ARRAYS) 1)
                      (or (and (eq klen 5) (eq kh 207630364001408))
@@ -1698,19 +2045,11 @@
               (then
                 (let bspan (load ast (add 5 (mul a1 4))))
                 (let blen (band bspan MASK_U32))
-                (let bh (call hash_slice src (shr_u bspan 32) blen))
-                (let btgt (call env_get st bh blen))
-                (if (ge btgt 0)
-                  (then
-                    (let old_bl (call blen_get_or_init st pool btgt))
-                    (let new_b (call pool_fresh st pool "loop_buf" 0))
-                    (let _lb (call blen_set st new_b old_bl))
-                    (let larr (call pool_fresh st pool "loop_arr" 3))
-                    (let _fa (call fld_set st new_b -3 larr))
-                    (let _be (call env_set st bh blen new_b))))))
-            ; (if cond (then ...) [(else ...)])
+                (let _hb (call havoc_buf_var st pool (call hash_slice src (shr_u bspan 32) blen) blen))))
+            ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then
+                (let _hc_if (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool a1 0))
                 (let_mut br (load ast (add 7 (mul a1 4))))
                 (let_mut bg 0)
                 (while
@@ -1725,13 +2064,16 @@
                       (let bh (call hash_slice src (shr_u bspan 32) blen))
                       (let_mut bfirst (load ast (add 7 (mul bc 4))))
                       (if (and (eq blen 4) (eq bh 1584932999337) (ge bfirst 0) (lt bfirst node_count))
-                        (then (set bfirst (load ast (add 7 (mul bfirst 4))))))
+                        (then
+                          (let _hc_el (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool bfirst 0))
+                          (set bfirst (load ast (add 7 (mul bfirst 4))))))
                       (let _r1 (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool bfirst))))
                   (set br (load ast (add 7 (mul br 4))))
                   (set bg (add bg 1)))))
             ; (match scrutinee (case pat body...) ...)
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
               (then
+                (let _hc_m (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool a1 0))
                 (let_mut arm (load ast (add 7 (mul a1 4))))
                 (let_mut mg 0)
                 (while
@@ -1750,7 +2092,7 @@
             ; (switch scrut (case K body...) ... [(default body...)])
             (if (and (eq klen 6) (eq kh 177980790006853) (ge a1 0) (lt a1 node_count))
               (then
-                (let _hcs (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool a1))
+                (let _hcs (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool a1 0))
                 (let_mut sarm (load ast (add 7 (mul a1 4))))
                 (let_mut sg 0)
                 (while
@@ -1793,6 +2135,7 @@
                       (if (or (and (eq ilen 3) (eq ih 12098794104)) (and (eq ilen 9) (eq ih 1357405092102696))) (then (set is_inv 1)))))
                   (if (eq is_inv 0)
                     (then
+                      (let _rwc (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool wc 0))
                       (let _rw (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool wn))
                       (break)))
                   (set wc wn)
@@ -1812,6 +2155,8 @@
                       (let lspan (load ast (add 5 (mul lfc 4))))
                       (let llen (band lspan MASK_U32))
                       (let lh (call hash_slice src (shr_u lspan 32) llen))
+                      (if (and (eq llen 5) (eq lh 207631514920248))
+                        (then (let _rlc (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul lfc 4))) 0))))
                       (if (and (eq llen 4) (eq lh 1584926305911))
                         (then (let _rl (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul lfc 4)))))))))
                   (set lc ln)

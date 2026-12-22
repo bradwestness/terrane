@@ -12350,6 +12350,248 @@ class NativeCliSuite:
                 f"expected full failure reason in dir mode: {r_dir.stderr!r}"
             )
 
+    def test_phase2a_smt_arith_closures_and_loop_havoc(self) -> None:
+        """Suite #63: Phase 2A — truncating div/rem, mod-64 shifts, closure preconditions/havoc, nested loop havoc."""
+        with tempfile.TemporaryDirectory(prefix="terrane-p2a-") as td:
+            root = Path(td)
+
+            def write_case(name: str, spec_md: str, trn_src: str) -> Path:
+                d = root / name
+                (d / ".trn").mkdir(parents=True)
+                sp = d / "main.trn.v.md"
+                sp.write_text(spec_md, encoding="utf-8")
+                (d / ".trn" / "main.trn").write_text(trn_src, encoding="utf-8")
+                return sp
+
+            # 1a. Audit repro: `rem` with negative dividend must fail `0 <= result < 1024` & buf_bounds.
+            sp_rem_bad = write_case(
+                "rem_bad",
+                "# rem_bad/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n"
+                "### `bucket_put(table: buf, h: int, v: int) -> int`\n"
+                "- Given `len(table) == 1024`\n"
+                "- Returns `0 <= result and result < 1024`\n",
+                "(module rem_bad/main\n"
+                "  (fn bucket_put (params (mut table buf) (val h i64) (val v i64)) (eff) (ret i64)\n"
+                "    (body (let i (rem h (len table))) (store table i v) (ret i))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_rem_bad)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected negative rem OOB to fail verify: {r.stdout!r} {r.stderr!r}"
+
+            # 1b. Control: with `h >= 0`, `bucket_put` verifies cleanly.
+            sp_rem_ok = write_case(
+                "rem_ok",
+                "# rem_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n"
+                "### `bucket_put(table: buf, h: int, v: int) -> int`\n"
+                "- Given `len(table) == 1024 and h >= 0`\n"
+                "- Returns `0 <= result and result < 1024`\n",
+                "(module rem_ok/main\n"
+                "  (fn bucket_put (params (mut table buf) (val h i64) (val v i64)) (eff) (ret i64)\n"
+                "    (body (let i (rem h (len table))) (store table i v) (ret i))))\n",
+            )
+            run_cmd([self.terrane, "verify", str(sp_rem_ok)], cwd=root)
+
+            # 1c. Exact truncating-toward-zero semantics for negative `div` and `rem`.
+            sp_tdiv_ok = write_case(
+                "tdiv_ok",
+                "# tdiv_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n"
+                "### `check_trunc() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module tdiv_ok/main\n"
+                "  (fn check_trunc (params) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (assert (eq (div -7 3) -2))\n"
+                "      (assert (eq (rem -7 3) -1))\n"
+                "      (assert (eq (div -7 -3) 2))\n"
+                "      (assert (eq (rem -7 -3) -1))\n"
+                "      (assert (eq (div -20 1024) 0))\n"
+                "      (assert (eq (rem -20 1024) -20))\n"
+                "      (ret 0))))\n",
+            )
+            run_cmd([self.terrane, "verify", str(sp_tdiv_ok)], cwd=root)
+
+            sp_tdiv_euclid = write_case(
+                "tdiv_euclid",
+                "# tdiv_euclid/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `wrong_euclid() -> int`\n"
+                "- Returns `result == 1004`\n",
+                "(module tdiv_euclid/main\n"
+                "  (fn wrong_euclid (params) (eff) (ret i64) (body (ret (rem -20 1024)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_tdiv_euclid)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected Euclidean rem claim to fail: {r.stdout!r}"
+
+            # 2a. Audit repro: `(shl 1 64)` must NOT prove `== 0`, and MUST prove `== 1`.
+            sp_shl_bad = write_case(
+                "shl_bad",
+                "# shl_bad/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `bad_shl() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module shl_bad/main\n"
+                "  (fn bad_shl (params) (eff) (ret i64) (body (ret (shl 1 64)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_shl_bad)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected (shl 1 64) == 0 to fail: {r.stdout!r}"
+
+            sp_shl_ok = write_case(
+                "shl_ok",
+                "# shl_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `ok_shifts() -> int`\n"
+                "- Returns `result == 1`\n",
+                "(module shl_ok/main\n"
+                "  (fn ok_shifts (params) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (assert (eq (shr_u 8 65) 4))\n"
+                "      (assert (eq (shr -8 65) -4))\n"
+                "      (ret (shl 1 64)))))\n",
+            )
+            run_cmd([self.terrane, "verify", str(sp_shl_ok)], cwd=root)
+
+            # 3a. Audit repro: closure mutating captured buffer state via direct `call_fn`.
+            sp_clos_buf = write_case(
+                "clos_buf",
+                "# clos_buf/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `stale_after_closure() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module clos_buf/main\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn bump (params (mut b buf)) (eff alloc) (ret i64)\n"
+                "    (body (if (ge (len b) 1) (then (store b 0 1))) (ret 0)))\n"
+                "  (fn stale_after_closure (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let b (alloc 1))\n"
+                "      (store b 0 0)\n"
+                "      (let cb (closure Thunk bump b))\n"
+                "      (do (call_fn cb))\n"
+                "      (assert (eq (load b 0) 0))\n"
+                "      (ret (load b 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_buf)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected closure captured buf mutation to fail: {r.stdout!r}"
+
+            # 3b. Closure mutating captured struct field via direct `call_fn`.
+            sp_clos_st = write_case(
+                "clos_st",
+                "# clos_st/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `stale_struct_closure() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module clos_st/main\n"
+                "  (struct Box (field v i64))\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn bump_box (params (mut bx Box)) (eff alloc) (ret i64)\n"
+                "    (body (set_field bx v 1) (ret 0)))\n"
+                "  (fn stale_struct_closure (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let bx (new Box 0))\n"
+                "      (let cb (closure Thunk bump_box bx))\n"
+                "      (do (call_fn cb))\n"
+                "      (ret (get bx v)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_st)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected closure captured struct mutation to fail: {r.stdout!r}"
+
+            # 3c. Closure mutating captured state through an indirect higher-order helper.
+            sp_clos_ho = write_case(
+                "clos_ho",
+                "# clos_ho/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `stale_via_helper() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module clos_ho/main\n"
+                "  (struct Box (field v i64))\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn bump_box (params (mut bx Box)) (eff alloc) (ret i64)\n"
+                "    (body (set_field bx v 1) (ret 0)))\n"
+                "  (fn run_cb (params (val cb Thunk)) (eff alloc) (ret i64)\n"
+                "    (body (ret (call_fn cb))))\n"
+                "  (fn stale_via_helper (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let bx (new Box 0))\n"
+                "      (let cb (closure Thunk bump_box bx))\n"
+                "      (do (call run_cb cb))\n"
+                "      (ret (get bx v)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_ho)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected indirect higher-order closure mutation to fail: {r.stdout!r}"
+
+            # 3d. Closure wrapping a function with an unchecked precondition must fail (`closure_precondition`).
+            sp_clos_req = write_case(
+                "clos_req",
+                "# clos_req/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `wrap_bad() -> int`\n",
+                "(module clos_req/main\n"
+                "  (fn_type Unary (params i64) (eff) (ret i64))\n"
+                "  (fn need_pos (params (val x i64)) (eff) (req (gt x 0)) (ret i64)\n"
+                "    (body (ret (div 100 x))))\n"
+                "  (fn wrap_bad (params) (eff) (ret i64)\n"
+                "    (body\n"
+                "      (let cb (fn_ref Unary need_pos))\n"
+                "      (ret (call_fn cb 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_req)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"closure_precondition" in (r.stdout + r.stderr), (
+                f"expected closure_precondition failure: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 3e. Control: closure capturing a buffer whose length satisfies callee `(req (ge (len env) 1))` passes.
+            sp_clos_req_ok = write_case(
+                "clos_req_ok",
+                "# clos_req_ok/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `wrap_ok() -> int`\n",
+                "(module clos_req_ok/main\n"
+                "  (fn_type Unary (params i64) (eff alloc) (ret i64))\n"
+                "  (fn read0 (params (mut env buf) (val x i64)) (eff alloc) (req (ge (len env) 1)) (ret i64)\n"
+                "    (body (ret (add (load env 0) x))))\n"
+                "  (fn wrap_ok (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let b (alloc 4))\n"
+                "      (let cb (closure Unary read0 b))\n"
+                "      (ret (call_fn cb 1)))))\n",
+            )
+            run_cmd([self.terrane, "verify", str(sp_clos_req_ok)], cwd=root)
+
+            # 4a. Audit repro: mutating call nested inside a loop arithmetic expression.
+            sp_loop_expr = write_case(
+                "loop_expr",
+                "# loop_expr/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `nested_loop_mut() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module loop_expr/main\n"
+                "  (fn bump (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret i64)\n"
+                "    (body (let v (load b 0)) (store b 0 (add v 1)) (ret v)))\n"
+                "  (fn nested_loop_mut (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let b (alloc 1))\n"
+                "      (store b 0 0)\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 5))) (decreases (sub 5 i)) (lt i 5)\n"
+                "        (let _y (add 1 (call bump b)))\n"
+                "        (set i (add i 1)))\n"
+                "      (assert (eq (load b 0) 0))\n"
+                "      (ret (load b 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_loop_expr)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected nested loop mutating call to fail: {r.stdout!r}"
+
+            # 4b. Mutating call inside the loop condition itself.
+            sp_loop_cond = write_case(
+                "loop_cond",
+                "# loop_cond/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `cond_loop_mut() -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module loop_cond/main\n"
+                "  (struct Counter (field n i64))\n"
+                "  (fn tick (params (mut c Counter)) (eff) (ret i64)\n"
+                "    (body (set_field c n (add (get c n) 1)) (ret (get c n))))\n"
+                "  (fn cond_loop_mut (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let c (new Counter 0))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 3))) (decreases (sub 3 i)) (and (lt i 3) (ge (call tick c) 0))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret (get c n)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_loop_cond)], cwd=root, expect_ok=False)
+            assert r.returncode != 0, f"expected mutating call in loop condition to fail: {r.stdout!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -12414,6 +12656,7 @@ class NativeCliSuite:
             self.test_numeric_f64_intrinsics_and_decimal,
             self.test_terrane_lsp_server,
             self.test_phase1_fail_closed_verify,
+            self.test_phase2a_smt_arith_closures_and_loop_havoc,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

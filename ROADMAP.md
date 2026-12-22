@@ -6,11 +6,10 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
 
-1. **Hardware-accurate SMT arithmetic:** Model `div`/`rem` as truncating-toward-zero (matching Wasm/native hardware rather than Euclidean `div`/`mod`) and mask `shl`/`shr`/`shr_u` shift counts `mod 64`.
+1. **Verified recursion termination (VerifiedMark §6.4):** Require a verified `(decreases ...)` measure on recursive functions (direct and mutual recursion) so non-terminating recursion cannot vacuously prove contradictions.
 2. **Linear aliasing, arena escape & UAF in the type checker:** Make `let` on buffers/structs a move or tracked borrow, reject overlapping mutable struct-field aliases, block arena buffers from escaping via structs, and track `mem.free_*` / use-after-free across helpers.
-3. **Concurrency, closure & loop-mutation soundness:** Type-check `thread.spawn` arguments and restrict cross-thread sharing to atomics/immutable data; enforce closure preconditions and invalidate captured mutable state on closure calls; invalidate/reject mutating calls nested inside loop expressions.
-4. **Verified recursion termination (VerifiedMark §6.4):** Require a verified `(decreases ...)` measure on recursive functions so non-terminating recursion cannot vacuously prove contradictions.
-5. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
+3. **Concurrency soundness:** Type-check `thread.spawn` arguments and restrict cross-thread sharing to atomics/immutable data.
+4. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
 
 ## Now — Phase 3: Security, Memory Safety & Distribution Fixes
 

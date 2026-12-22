@@ -71,6 +71,9 @@
       (store st ST_OLD_ENV_N 0)
       (store st ST_REAL_COUNT 0)
       (store st ST_TRACK_ARRAYS (call ast_has_array_contract src ast node_count first_clause 0 0))
+      (store st ST_USED_TDIV 0)
+      (store st ST_USED_TREM 0)
+      (store st ST_CAP_N 0)
 
       ; Pass 1: declare parameters, witness symbols, and buf/bytes `len >= 0` assumptions
       (let_mut body_first -1)
