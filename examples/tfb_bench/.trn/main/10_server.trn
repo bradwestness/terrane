@@ -32,26 +32,21 @@
     (body
       (let_mut date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
       (let_mut loc_reqs 0)
-      (let_mut tick 0)
-      (while (inv (and (ge tick 0) (le tick 2000000000))) (decreases (sub 2000000000 tick)) (lt tick 2000000000)
+      (while (inv (and (ge loc_reqs 0) (le loc_reqs 1000000000000000))) true
         (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
         (let pr (call xsrv::pool_wait pool 100))
         (if (lt pr 0)
           (then
             (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
-            (set tick (add tick 1))
             (continue)))
-        (if (eq pr 0)
-          (then
-            (set date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
-            (set tick (add tick 1))
-            (continue)))
-        (if (eq (band tick 511) 0)
-          (then (set date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))))
+        ; Refresh RFC 7231 Date header on every event-loop wakeup (vDSO now_ms + O(1) sec compare)
+        ; so Date stays accurate to within 1s under continuous load as well as idle timeouts.
+        (set date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+        (if (eq pr 0) (then (continue)))
         (let_mut got_stop false)
         (let n_ev (select (gt pr 128) 128 pr))
         (let_mut pi 0)
-        (while (inv (and (ge pi 0) (le pi n_ev))) (decreases (sub n_ev pi)) (lt pi n_ev)
+        (while (inv (and (ge pi 0) (le pi n_ev) (ge loc_reqs 0) (le loc_reqs 1000000000000000))) (decreases (sub n_ev pi)) (lt pi n_ev)
           (let slot (call xsrv::pool_ready_slot pool pi))
           (let rev (call xsrv::pool_ready_events pool pi))
           (if (ne rev 0)
@@ -74,10 +69,10 @@
                       (if (ne (band rev POLL_IN) 0)
                         (then
                           (let h (call process_slot_readable pool slot db rng date_hdr (get sh worker_count) sc))
-                          (if (and (gt h 0) (le h 1000) (ge loc_reqs 0) (lt loc_reqs 1000000000000000)) (then (set loc_reqs (add loc_reqs h))))))))))))
+                          (if (and (gt h 0) (le h 4096) (ge loc_reqs 0) (le loc_reqs (sub 1000000000000000 h)))
+                            (then (set loc_reqs (add loc_reqs h))))))))))))
           (set pi (add pi 1)))
-        (if got_stop (then (break)))
-        (set tick (add tick 1)))
+        (if got_stop (then (break))))
       (ret loc_reqs)))
 
   ; Per-core OS worker thread: binds own SO_REUSEPORT listener, warms up SQLite, runs non-blocking poll()/io_uring loop.

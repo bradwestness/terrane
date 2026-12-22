@@ -54,7 +54,8 @@ or `[0x01][u32 err_len][err_msg]`.
 ### `http_parse_request_head(head: bytes) -> bytes`
 
 Parses an HTTP/1.1 request line and headers into `[0x00][u32 ml][method][u32 tl][target][u32 cl][u32 hl][headers]`
-or `[0x01][u16 status][u32 el][err_msg]`.
+or `[0x01][u16 status][u32 el][err_msg]`. Rejects whitespace or control bytes in header field names (RFC 9112 §5.1),
+conflicting `Content-Length` headers, and simultaneous `Transfer-Encoding` + `Content-Length`.
 
 - Given `len(head) <= 65536`
 - Returns `len(result) >= 1`
