@@ -10,6 +10,11 @@
 
 $ErrorActionPreference = 'Stop'
 
+$OsArch = try { [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch { $env:PROCESSOR_ARCHITECTURE }
+if ($OsArch -notin @('X64', 'AMD64')) {
+    throw "Unsupported Windows architecture '$OsArch': pre-built binaries are published for Windows x86-64 only (see docs/Compatibility-Policy.md)."
+}
+
 $Repo = 'bradwestness/terrane'
 $Z3Version = '4.14.1'
 $Triple = 'x86_64-pc-windows-msvc'

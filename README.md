@@ -1,12 +1,13 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first, 100% self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **VerifiedMark specifications (`.trn.v.md`)** declaring capabilities, contracts, resource limits, and executable examples. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + capability confinement + deterministic WebAssembly & bare-metal AOT verification** let you ship code without code-reviewing the implementation.
+**Terrane** is an experimental (`0.x`), agent-first, 100% self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **VerifiedMark specifications (`.trn.v.md`)** declaring capabilities, contracts, resource limits, and executable examples. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + capability confinement + deterministic WebAssembly & bare-metal AOT verification** mechanically check implementations against those specs.
 
 Try the live in-browser WebAssembly compiler + `z3.wasm` workbench at **[terrane.westness.cc](https://terrane.westness.cc)** (zero backend).
 
-> **Experimental Status:** Terrane (including its built-in pure-Terrane cryptography and TLS 1.3
-> stack in `std/crypto` and `ext/tls`) is experimental and has not yet undergone an independent
-> external cryptographic security audit.
+> **Experimental Status:** Terrane (`0.x`)—including its pure-Terrane cryptography and TLS 1.3
+> stack in `std/crypto` and `ext/tls`—is experimental and pre-1.0. See the
+> **[Compatibility & Support Policy](https://github.com/bradwestness/terrane/wiki/Compatibility-Policy)**
+> for supported platforms, stability expectations, and verification/cryptography boundaries.
 
 > **Terminology (Terranes & Plates):** In geology, a *terrane* is a distinct crustal fragment that accretes onto a tectonic *plate* along an explicit fault boundary. In Terrane, a **terrane** (module) is a single verified `.trn` + `.trn.v.md` unit, and a **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module)—a directory anchored by `_plate.trn.v.md` that bundles one or more terranes (plus optional views, assets, tests, or sub-plates) under a shared, monotonically enforced capability sandbox and resource ceiling. See [Terranes & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages).
 
@@ -103,11 +104,12 @@ Browse [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples)
 - **[CLI Reference](https://github.com/bradwestness/terrane/wiki/CLI-Reference)** — Every `terrane` command, flag, exit code, and environment variable
 - **[Human Spec Format (`.trn.v.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format)** — Permissions, limits, contracts, quantifiers, tables, fuzzing, and executable Mermaid diagrams
 - **[Terrane Language Reference (`.trn`)](https://github.com/bradwestness/terrane/wiki/Language-Reference)** — Canonical SSA/ANF syntax, types, ownership modes, `arena_scope`, host ops, and diagnostic codes
-- **[Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async)** — Capability-stratified `std/` (**65** terranes across **18** sub-plates), structured `scope`/`join`/`race`, and DST
+- **[Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async)** — Capability-stratified `std/` (**88** terranes across **21** sub-plates, bundled with every release), structured `scope`/`join`/`race`, and DST
 - **[Generated API Reference](https://terrane.westness.cc/api/)** — Searchable static HTML API docs for all Plates
 
 ### Concepts & Internals
 - **[Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence)** · **[Terranes & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages)** · **[Verification, Wasm & Native AOT](https://github.com/bradwestness/terrane/wiki/Verification-and-Wasm)** · **[VerifiedMark `0.4` Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification)**
+- **[Compatibility & Support Policy](https://github.com/bradwestness/terrane/wiki/Compatibility-Policy)** — Pre-1.0 stability, supported platforms, and verification/crypto boundaries
 - **[Contributing & Self-Hosting](https://github.com/bradwestness/terrane/wiki/Contributing-and-Self-Hosting)** — Building from source (`Stage 0 -> Stage 1 == Stage 2`), 12-pass `.wasm` seeds, and PR verification gates
 - **[ROADMAP.md](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)** · **[CHANGELOG.md](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md)**
 

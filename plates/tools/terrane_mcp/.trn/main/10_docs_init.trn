@@ -133,6 +133,20 @@
       (do (host io.write_bytes "doc ok: generated API docs for ") (host io.write_i64 mods) (host io.write_bytes " module(s), ") (host io.write_i64 plates) (host io.write_bytes " plate(s), ") (host io.write_i64 fns) (host io.write_bytes " function(s) -> ") (host io.write_bytes out_dir) (host io.write_bytes "\n"))
       (ret 0)))
 
+  (fn resolve_std_dir
+    (params (ref explicit_plates_dir bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (gt (len explicit_plates_dir) 0)
+        (then (ret (call u::path_join2 explicit_plates_dir "std"))))
+      (if (host fs.exists "plates/std/_plate.trn.v.md")
+        (then (ret "plates/std")))
+      (let bundled (call os::bundled_plates_root))
+      (if (gt (len bundled) 0)
+        (then (ret (call u::path_join2 bundled "std"))))
+      (ret "plates/std")))
+
   ; `terrane-native std list [filter] [--plates-dir <dir>] [--json]`
   (fn run_std_list
     (params (ref filter bytes) (ref plates_dir bytes) (val is_json bool))
@@ -140,8 +154,8 @@
     (ens (ge result 0))
     (ret i64)
     (body
-      (let pdir (select (gt (len plates_dir) 0) (call u::path_join2 plates_dir "std") "plates/std"))
-      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+      (let pdir (call resolve_std_dir plates_dir))
+      (if (or (gt (len pdir) 1024) (gt (len filter) 256))
         (then (do (host io.write_err "error: std list argument too long\n")) (ret 1)))
       (let res (call cli/init/catalog::list_std_catalog_at pdir filter is_json))
       (if (or (lt (len res) 1) (ne (load_u8 res 0) 0))
@@ -218,8 +232,8 @@
     (body
       (let filter (call std/json/parser::get_string_or args_raw "filter" ""))
       (let raw_dir (call std/json/parser::get_string_or args_raw "plates_dir" ""))
-      (let pdir (select (gt (len raw_dir) 0) (call u::path_join2 raw_dir "std") "plates/std"))
-      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+      (let pdir (call resolve_std_dir raw_dir))
+      (if (or (gt (len pdir) 1024) (gt (len filter) 256))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog argument too long" true))))
       (let res (call cli/init/catalog::list_std_catalog_at pdir filter true))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))

@@ -48,6 +48,68 @@
         (then (ret ".")))
       (ret "plates")))
 
+  (fn normalize_slashes
+    (params (ref path bytes))
+    (eff alloc)
+    (ens (eq (len result) (len path)))
+    (ret bytes)
+    (body
+      (let n (len path))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 path i))
+        (store_u8 out i (select (eq c 92) 47 c))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn probe_plates_dir
+    (params (ref base bytes) (ref suffix bytes))
+    (eff alloc fs)
+    (ens (le (len result) 1024))
+    (ret bytes)
+    (body
+      (if (or (eq (len base) 0) (gt (len base) 960) (gt (len suffix) 48))
+        (then (ret (alloc_bytes 0))))
+      (let nb (call normalize_slashes base))
+      (let p (call u::path_join2 nb suffix))
+      (if (gt (len p) 1024) (then (ret (alloc_bytes 0))))
+      (let m (call u::path_join2 p "std/_plate.trn.v.md"))
+      (if (host fs.exists m) (then (ret p)))
+      (ret (alloc_bytes 0))))
+
+  (fn bundled_plates_root
+    (params)
+    (eff alloc fs)
+    (ens (le (len result) 1024))
+    (ret bytes)
+    (body
+      (let self_exe (host fs.self_exe))
+      (let exe_dir (call inst::parent_dir self_exe))
+      (let c1 (call probe_plates_dir exe_dir "plates"))
+      (if (gt (len c1) 0) (then (ret c1)))
+      (let parent1 (call inst::parent_dir exe_dir))
+      (let c2 (call probe_plates_dir parent1 "plates"))
+      (if (gt (len c2) 0) (then (ret c2)))
+      (let c3 (call probe_plates_dir parent1 "share/terrane/plates"))
+      (if (gt (len c3) 0) (then (ret c3)))
+      (let root (call inst::toolchain_root_from_exe self_exe))
+      (if (gt (len root) 0)
+        (then
+          (let is_win (call host_is_windows))
+          (let cur_file (call inst::root_file_path root "current" is_win))
+          (if (and (gt (len cur_file) 0) (host fs.exists cur_file))
+            (then
+              (let ver (call inst::trim_ascii_ws (host fs.read_bytes cur_file)))
+              (let tb (call inst::versioned_tool_path root ver "terrane-build" is_win))
+              (let vbin (call inst::parent_dir tb))
+              (let c4 (call probe_plates_dir vbin "plates"))
+              (if (gt (len c4) 0) (then (ret c4)))
+              (let vpar (call inst::parent_dir vbin))
+              (let c5 (call probe_plates_dir vpar "plates"))
+              (if (gt (len c5) 0) (then (ret c5)))))))
+      (ret (alloc_bytes 0))))
+
   (fn mkdir_p
     (params (ref path bytes))
     (eff alloc fs)

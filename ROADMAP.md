@@ -4,11 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental**. New feature work is paused while we execute a five-phase verification soundness, security, spec-strength, and performance hardening sequence based on an independent adversarial audit.
 
-## Now — Phase 3: Security, Memory Safety & Distribution Fixes
-
-1. **Release packaging, docs & CI polish:** Bundle `plates/std/` and `plates/ext/` in release archives + add a clean-room CI install test; fix the broken GitHub Pages site-publish workflow; make `terrane init`'s generated CI workflow install Terrane; align `install.sh` supported platforms; reconcile README/ROADMAP maturity claims and publish a compatibility policy.
-
-## Next — Phase 4: Harden VerifiedMark Spec Strength
+## Now — Phase 4: Harden VerifiedMark Spec Strength
 
 1. **Built-in stub/vacuity check in `terrane verify`:** Automatically test trivial return stubs (`true`/`false`/`0`/`""`) against changed exports (starting with a ratcheting baseline for existing `std`/`ext` survivors, and immediately tightening critical security functions: TLS `CertificateVerify`, `ed25519_verify`, RSA verification, and `sort_i64`).
 2. **No silent prose & balanced `bool` coverage:** Require every public export to carry a contract, executable example, fuzz property, or explicit `- Unchecked: \`reason\`` (ratcheting down in CI); require both `true` and `false` evidence for `bool` exports.

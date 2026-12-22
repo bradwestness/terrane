@@ -104,8 +104,12 @@
     (ens (ge result 0))
     (ret i64)
     (body
-      (let pdir (select (gt (len plates_dir) 0) plates_dir "plates"))
-      (if (or (eq (len name) 0) (gt (len name) 256) (gt (len pdir) 64))
+      (let_mut pdir (select (gt (len plates_dir) 0) plates_dir "plates"))
+      (if (and (eq (len plates_dir) 0) (not (host fs.exists "plates")))
+        (then
+          (let bundled (call os::bundled_plates_root))
+          (if (gt (len bundled) 0) (then (set pdir bundled)))))
+      (if (or (eq (len name) 0) (gt (len name) 256) (gt (len pdir) 1024))
         (then (do (host io.write_err "error: plate inspect requires <name>\n")) (ret 1)))
       (let raw (call cli/plate/resolver::resolve_plate_at pdir name))
       (if (or (lt (len raw) 2) (ne (load_u8 raw 0) 0))

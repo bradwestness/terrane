@@ -1650,7 +1650,7 @@
   (fn resolve_plate_at
     (params (ref root_prefix bytes) (ref plate_name bytes))
     (eff alloc fs)
-    (req (and (le (len root_prefix) 64) (le (len plate_name) 256)))
+    (req (and (le (len root_prefix) 1024) (le (len plate_name) 256)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body

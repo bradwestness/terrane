@@ -45,7 +45,7 @@ Lists all verified `std/` modules in the mounted filesystem whose namespace matc
 
 Same as `list_std_catalog`, scanning specs under `prefix` (e.g. `"plates/std"` on bare metal). Returns `[0][utf8 output]` on success or `[1][utf8 error]` on failure.
 
-- Given `len(prefix) <= 256 and len(filter) <= 256`
+- Given `len(prefix) <= 1024 and len(filter) <= 256`
 - Returns `len(result) >= 1`
 
 | prefix | filter | json | returns |

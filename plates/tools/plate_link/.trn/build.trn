@@ -2,6 +2,7 @@
 (module tools/plate_link/build
   (use std/alloc/str_buf as sb)
   (use cli/argv/tlv as tlv)
+  (use tools/common/os as os)
   (use tools/plate_link/requests as reqs)
 
   (fn skip_u32_field
@@ -88,6 +89,14 @@
             (then (set plan plan_ex)))))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
         (then
+          (let bundled (call os::bundled_plates_root))
+          (if (gt (len bundled) 0)
+            (then
+              (let plan_b (call cli/plate/resolver::resolve_plate_at bundled plate_name))
+              (if (and (gt (len plan_b) 0) (eq (load_u8 plan_b 0) 0))
+                (then (set plan plan_b)))))))
+      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
+        (then
           (let plan2 (call cli/plate/resolver::resolve_plate_at "" plate_name))
           (if (and (gt (len plan2) 0) (eq (load_u8 plan2 0) 0))
             (then (set plan plan2)))))
@@ -143,7 +152,7 @@
       (let link_req (call reqs::build_link_request_for_spec spec_rel spec_src mod_src))
       (if (gt (len link_req) 4194304)
         (then (do (host io.write_err "build failed: link request exceeds 4 MiB\n")) (ret (alloc_bytes 0))))
-      (let link_res (call cli/plate/linker::link_module link_req))
+      (let link_res (call cli/plate/linker::link_module_with_root link_req (call os::bundled_plates_root)))
       (if (or (lt (len link_res) 5) (ne (load_u8 link_res 0) 0))
         (then
           (do (host io.write_err "build failed: "))

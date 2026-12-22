@@ -1,11 +1,11 @@
 #!/bin/sh
-# Terrane installer for Linux and macOS (POSIX sh).
+# Terrane installer for Linux (x86-64, ARM64) and macOS (Apple Silicon ARM64).
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | sh
 #
 # Optional environment variables:
 #   TERRANE_HOME       Install root (default: "$HOME/.terrane")
-#   TERRANE_VERSION    Specific version to install (e.g. "0.6.0"; default: latest release)
+#   TERRANE_VERSION    Specific version to install (e.g. "0.9.0"; default: latest release)
 #   TERRANE_BASE_URL   Custom release base URL (default: GitHub Releases)
 #   TERRANE_WITH_Z3=1  Also install a pinned sibling Z3 binary into toolchains/<ver>/bin/z3
 set -eu
@@ -54,7 +54,9 @@ detect_target() {
     Darwin)
       case "$arch" in
         arm64|aarch64) printf 'aarch64-apple-darwin' ;;
-        x86_64) printf 'x86_64-apple-darwin' ;;
+        x86_64)
+          err "unsupported macOS architecture 'x86_64': pre-built binaries are published for Apple Silicon (arm64) only (see docs/Compatibility-Policy.md)"
+          ;;
         *) err "unsupported macOS architecture: $arch" ;;
       esac
       ;;
@@ -97,7 +99,6 @@ install_pinned_z3() {
     x86_64-unknown-linux-gnu) z3_pkg="z3-${Z3_VERSION}-x64-glibc-2.35" ;;
     aarch64-unknown-linux-gnu) z3_pkg="z3-${Z3_VERSION}-arm64-glibc-2.35" ;;
     aarch64-apple-darwin) z3_pkg="z3-${Z3_VERSION}-arm64-osx-13.7.2" ;;
-    x86_64-apple-darwin) z3_pkg="z3-${Z3_VERSION}-x64-osx-13.7.2" ;;
     *) say "note: skipping Z3 auto-install for target $triple"; return ;;
   esac
   if ! command -v unzip >/dev/null 2>&1; then
@@ -120,11 +121,7 @@ main() {
   ver="$(resolve_version)"
   validate_version "$ver"
 
-  if [ "$triple" = "x86_64-apple-darwin" ]; then
-    archive="terrane-${triple}.tar.gz"
-  else
-    archive="terrane-native-${triple}.tar.gz"
-  fi
+  archive="terrane-native-${triple}.tar.gz"
 
   if [ -n "$TERRANE_BASE_URL" ]; then
     dl_base="${TERRANE_BASE_URL%/}/v${ver}"

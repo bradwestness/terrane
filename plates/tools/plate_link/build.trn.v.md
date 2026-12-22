@@ -10,6 +10,7 @@ Multi-module Plate resolution (`normalize_plate_name`, `extract_entrypoint_paths
 - `cli/argv` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
+- `tools/common` (allow: `alloc, io, fs`)
 - `tools/plate_link/requests` (allow: `alloc, fs`)
 
 ## Limits

@@ -75,10 +75,12 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
     %w[terrane terrane-build terrane-verify terrane-net terrane-mcp].each do |bin_name|
       bin.install bin_name if File.exist?(bin_name)
     end
+    pkgshare.install "plates" if Dir.exist?("plates")
   end
 
   test do
     assert_match "terrane {version}", shell_output("#{{bin}}/terrane --version")
+    assert_match "std/core", shell_output("#{{bin}}/terrane std list core")
   end
 end
 '''

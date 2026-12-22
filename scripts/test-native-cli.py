@@ -13842,6 +13842,123 @@ class NativeCliSuite:
                 th_a.join(timeout=2.0)
                 th_b.join(timeout=2.0)
 
+    def test_phase3d_clean_room_install_and_bundled_std_ext(self) -> None:
+        import tarfile
+        import zipfile
+
+        # 1. Verify install.sh / install.ps1 platform alignment & generate_manifests.py plates bundling
+        install_sh = (self.repo_root / "install.sh").read_text(encoding="utf-8")
+        assert "unsupported macOS architecture 'x86_64'" in install_sh, "install.sh must reject unsupported Intel Mac"
+        assert "terrane-x86_64-apple-darwin.tar.gz" not in install_sh, "install.sh still references unpublished Intel Mac archive"
+        install_ps1 = (self.repo_root / "install.ps1").read_text(encoding="utf-8")
+        assert "Unsupported Windows architecture" in install_ps1, "install.ps1 must reject non-x64 Windows"
+        gen_py = (self.repo_root / "deploy/packaging/generate_manifests.py").read_text(encoding="utf-8")
+        assert 'pkgshare.install "plates"' in gen_py, "Homebrew formula must install bundled plates/"
+
+        with tempfile.TemporaryDirectory(prefix="trn_cleanroom_") as td:
+            root = Path(td)
+            home = root / "terrane_home"
+            dest_bin = home / "toolchains" / "0.9.9" / "bin"
+            shim_dir = home / "bin"
+            dest_bin.mkdir(parents=True)
+            shim_dir.mkdir(parents=True)
+
+            # 2. Build a release-layout archive bundling all 5 binaries + plates/std + plates/ext
+            tool_names = [exe(n) for n in ("terrane", "terrane-verify", "terrane-build", "terrane-net", "terrane-mcp")]
+            pkg_src = root / "pkg_stage"
+            pkg_src.mkdir()
+            for tn in tool_names:
+                shutil.copy2(self.bin_dir / tn, pkg_src / tn)
+            for sub in ("std", "ext"):
+                shutil.copytree(
+                    self.repo_root / "plates" / sub,
+                    pkg_src / "plates" / sub,
+                    ignore=shutil.ignore_patterns("tests", "build"),
+                )
+
+            if sys.platform == "win32":
+                arch = root / "terrane-native-test.zip"
+                with zipfile.ZipFile(arch, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for item in pkg_src.rglob("*"):
+                        if item.is_file():
+                            zf.write(item, item.relative_to(pkg_src))
+                with zipfile.ZipFile(arch, "r") as zf:
+                    zf.extractall(dest_bin)
+            else:
+                arch = root / "terrane-native-test.tar.gz"
+                with tarfile.open(arch, "w:gz") as tf:
+                    for item in pkg_src.iterdir():
+                        tf.add(item, arcname=item.name)
+                with tarfile.open(arch, "r:gz") as tf:
+                    tf.extractall(dest_bin)
+
+            # Activate versioned shim layout (matching install.sh / install.ps1)
+            shim_exe = shim_dir / exe("terrane")
+            shutil.copy2(dest_bin / exe("terrane"), shim_exe)
+            (home / "current").write_text("0.9.9\n", encoding="utf-8")
+
+            # 3. Run completely outside the Terrane repository in a brand-new empty directory!
+            empty_ws = root / "empty_user_dir"
+            empty_ws.mkdir()
+
+            # 3a. `terrane std list core` must discover bundled std/ (never "No std modules found.")
+            r_std = run_cmd([str(shim_exe), "std", "list", "core"], cwd=empty_ws)
+            std_out = r_std.stdout.decode("utf-8", errors="replace")
+            assert "std/core/cursor" in std_out and "No std modules found" not in std_out, (
+                f"expected bundled std/core catalog in clean room, got: {std_out!r}"
+            )
+
+            # 3b. `terrane init` generates a working CI workflow that installs Terrane + Z3
+            run_cmd([str(shim_exe), "init", "clean_app"], cwd=empty_ws)
+            app_dir = empty_ws / "clean_app"
+            ci_yml = (app_dir / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+            assert "install.sh" in ci_yml and "GITHUB_PATH" in ci_yml and "terrane verify" in ci_yml, (
+                f"generated ci.yml must install Terrane before running terrane verify:\n{ci_yml}"
+            )
+
+            # 3c. Use BOTH bundled `std/alloc` and `ext/resilience` from this clean-room project!
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# clean_app\n\nClean-room installed std/ext smoke test.\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 512 KB\n- Fuel: <= 500,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# clean_app/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std/alloc` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n\n"
+                "Uses bundled `std/alloc/str_buf` and `ext/resilience/backoff`.\n\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module clean_app/main\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/resilience/backoff as bo)\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc io)\n"
+                "    (ens (eq result 0))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let d (call bo::exp_backoff_cap 2 100 1000))\n"
+                "      (let b (call sb::str_buf_new 64))\n"
+                "      (do (call sb::str_buf_push_bytes b \"CLEAN_ROOM_OK:\"))\n"
+                "      (do (call sb::str_buf_push_i64 b d))\n"
+                "      (do (host io.write_bytes (call sb::str_buf_finish b)))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            # Verify, build native, and execute — with ZERO local plates/ directory!
+            run_cmd([str(shim_exe), "verify"], cwd=app_dir)
+            out_bin = app_dir / exe("clean_app_bin")
+            run_cmd([str(shim_exe), "build", ".", "--native", "-o", str(out_bin)], cwd=app_dir)
+            r_run = run_cmd([str(out_bin)], cwd=app_dir)
+            assert r_run.stdout == b"CLEAN_ROOM_OK:400", f"unexpected clean-room output: {r_run.stdout!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -13914,6 +14031,7 @@ class NativeCliSuite:
             self.test_phase3a_http_smuggling_chunked_pipeline_and_date,
             self.test_phase3b_native_arena_oom_guard_and_crash_diagnostics,
             self.test_phase3c_tls_p384_sha384_errors_and_wycheproof,
+            self.test_phase3d_clean_room_install_and_bundled_std_ext,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

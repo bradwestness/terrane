@@ -102,10 +102,17 @@ jobs:
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-04 wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-boot/bin/terrane verify --json
 
-      - name: Verify site build & Wasm playground assembly
+      - name: Setup Deno for site verification
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify site build & Wasm playground tests
         run: |
-          TERRANE_BIN=/tmp/terrane-boot/bin/terrane ./scripts/build-site.sh /tmp/site-dist-check
-          rm -rf /tmp/site-dist-check
+          set -euo pipefail
+          TERRANE_BIN=/tmp/terrane-boot/bin/terrane ./scripts/build-site.sh ./site-dist
+          (cd site && deno task fmt:check && deno task lint && deno task test)
+          rm -rf ./site-dist
 
   ci:
     name: ci
