@@ -82,3 +82,35 @@ Rewrites a single-member `resolve_plate_at` TLV so its plate name and member nam
 
 - Given `len(plan) <= 4194304 and len(alias_ns) <= 256`
 - Returns `len(result) >= 1`
+
+### `copy_slice(src: bytes, s: int, n: int) -> bytes`
+
+Returns a bounds-checked copy of `src[s..s+n]`, or `""` when out of bounds or `n <= 0`.
+
+### `strip_bom(raw: bytes) -> bytes`
+
+Strips a leading UTF-8 BOM (`0xEF 0xBB 0xBF`) from `raw` if present.
+
+### `mk_err(msg: bytes) -> bytes`
+
+Wraps `msg` in a `[1, msg...]` error frame.
+
+- Returns `len(result) >= 1`
+
+### `err_part(prefix: bytes, path: bytes, suffix: bytes) -> bytes`
+
+Wraps `prefix + path + suffix` in a `[1, msg...]` error frame.
+
+- Returns `len(result) >= 1`
+
+### `join2(a: bytes, b: bytes) -> bytes`
+
+Joins two path segments with `'/'` when both are non-empty.
+
+### `effect_bit(src: bytes, s: int, n: int) -> int`
+
+Maps a capability name slice `src[s..s+n]` to its 12-bit Terrane effect bitmask (or `0`).
+
+### `exports_contain(text: bytes, exp_s: int, exp_n: int, fn_name: bytes) -> bool`
+
+Returns `true` iff `fn_name` appears in NUL-delimited `text[exp_s..exp_s+exp_n]`.

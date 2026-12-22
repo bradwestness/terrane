@@ -8,14 +8,15 @@ Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives
 
 Terrane keeps a strict, CI-enforced boundary between its standard library and its opinionated application libraries:
 
-- **`plates/std/`** (81 terranes across 19 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
-- **`plates/ext/`** (14 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
+- **`plates/std/`** (82 terranes across 20 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `proto`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
+- **`plates/ext/`** (15 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
 
 | Extension Plate | Capabilities | What It Gives You |
 | :--- | :--- | :--- |
 | `ext/pave` | `alloc` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, fingerprinted `## Assets`, HTMX helpers, live reload). See [[Pave Web Framework|Pave-Web-Framework]]. |
 | `ext/tls` | `alloc, clock, fs, net, rng` | Pure-Terrane RFC 8446 **TLS 1.3** client & server transport (`tls_connect`, `tls_accept`, ALPN `"h2"`/`"http/1.1"`, mutual TLS, OS root CA & custom CA verification) and persistent HTTPS/1.1 keep-alive pooling (`https_connect`/`https_fetch`) with zero OpenSSL/curl dependencies. |
 | `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client over native TLS 1.3 with automatic HTTP/2 ALPN `"h2"` + HTTP/1.1 fallback & mTLS, full RFC 9113 HTTP/2 client & server (`h2_client`, `h2_server` over `h2c`, `Upgrade: h2c`, and TLS ALPN `"h2"` with stream multiplexing, `WINDOW_UPDATE`, and trailers), and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
+| `ext/grpc` | `alloc, clock, fs, net, rng` | Full **gRPC-over-HTTP/2** client & server (`h2c` & TLS 1.3 ALPN `"h2"`): `identity`/`gzip`/`zstd` length-prefixed framing, `grpc-timeout` deadlines, W3C `traceparent` metadata, unary + server/client/bidirectional streaming, concurrent multiplexing, Trailers-Only errors, and built-in Health Checking & Server Reflection. |
 | `ext/auth` | `alloc, clock, rng, fs, http, net` | Production authentication: JWT/JWS/JWKS verification (`HS256`, `EdDSA`, `ES256`, `RS256`), HKDF + ChaCha20-Poly1305 encrypted cookie sessions with key rotation, HMAC-SHA256 CSRF protection, and OAuth2/OIDC PKCE client helpers. |
 | `ext/config` | `alloc, fs, io` | Layered 12-factor config (`defaults < config.toml < .env < ENV < *_FILE / $CREDENTIALS_DIRECTORY < CLI`), fail-fast validation, and opaque `Secret` type (always renders `[REDACTED]`, constant-time compare, explicit zeroize). |
 | `ext/host` | `alloc, async, clock, fs, http, io, net, rng` | Z3-verified application lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), graceful drain, `/healthz` & `/readyz` probes, and per-request `RequestScope`. |
@@ -62,6 +63,18 @@ Declare REST routes in `main.trn.v.md` to get automatic route dispatch and one-c
 ```bash
 terrane openapi examples/notes -o notes-openapi.json
 ```
+
+### Compile-Time Protobuf & gRPC Services (`## Grpc`)
+
+Declare `.proto` files and optional handler bindings in `_plate.trn.v.md` to synthesize verified Protobuf v3 codecs (`<plate>/grpc`, attenuated to `Only: alloc` when `ext/grpc` is not in `## Dependencies`) and a cycle-free `<plate>/grpc_server::grpc_dispatch` dispatcher with built-in Health Checking and Server Reflection:
+
+```markdown
+## Grpc
+- `proto/greeter.proto`
+- `greeter.Greeter/SayHello` -> `handlers::say_hello`
+```
+
+Handler modules (`handlers.trn`) import `<plate>/grpc` for typed request/response structs and can remain strictly `Only: alloc`.
 
 See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete dual-mode app combining CLI subcommands, a Pave HTMX web UI, a JSON REST API, embedded SQLite 3.55.0, `## Config`, `## Services`, and `## Routes`.
 

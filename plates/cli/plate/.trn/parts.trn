@@ -68,6 +68,67 @@
       (do (call sb::str_buf_push_bytes b suffix))
       (ret (call mk_err (call sb::str_buf_finish b)))))
 
+  (fn join2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let na (len a))
+      (let nb (len b))
+      (if (eq na 0) (then (ret (call copy_slice b 0 nb))))
+      (if (eq nb 0) (then (ret (call copy_slice a 0 na))))
+      (let out (call sb::str_buf_new (select (le (add na nb) 4096) (add (add na nb) 1) 256)))
+      (do (call sb::str_buf_push_bytes out a))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out b))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn effect_bit
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (call cur::slices_eq src s n "alloc" 0 5) (then (ret 1))
+        (elif (call cur::slices_eq src s n "io" 0 2) (ret 2))
+        (elif (call cur::slices_eq src s n "clock" 0 5) (ret 4))
+        (elif (call cur::slices_eq src s n "rng" 0 3) (ret 8))
+        (elif (call cur::slices_eq src s n "async" 0 5) (ret 16))
+        (elif (call cur::slices_eq src s n "fs" 0 2) (ret 32))
+        (elif (call cur::slices_eq src s n "http" 0 4) (ret 64))
+        (elif (call cur::slices_eq src s n "db" 0 2) (ret 128))
+        (elif (call cur::slices_eq src s n "net" 0 3) (ret 256))
+        (elif (call cur::slices_eq src s n "smt" 0 3) (ret 512))
+        (elif (call cur::slices_eq src s n "wasm" 0 4) (ret 1024))
+        (elif (call cur::slices_eq src s n "proc" 0 4) (ret 2048))
+        (else (ret 0)))))
+
+  (fn exports_contain
+    (params (ref text bytes) (val exp_s i64) (val exp_n i64) (ref fn_name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt exp_s 0) (le exp_n 0) (gt exp_s (len text)) (gt exp_n (sub (len text) exp_s)))
+        (then (ret false)))
+      (let exp_e (add exp_s exp_n))
+      (let_mut cur exp_s)
+      (while
+        (inv (and (ge cur exp_s) (le cur exp_e)))
+        (decreases (sub exp_e cur))
+        (lt cur exp_e)
+        (let_mut end cur)
+        (while
+          (inv (and (ge end cur) (le end exp_e)))
+          (decreases (sub exp_e end))
+          (lt end exp_e)
+          (if (eq (load_u8 text end) 0) (then (break)))
+          (set end (add end 1)))
+        (if (call cur::slices_eq text cur (sub end cur) fn_name 0 (len fn_name))
+          (then (ret true)))
+        (if (lt end exp_e)
+          (then (set cur (add end 1)))
+          (else (set cur exp_e))))
+      (ret false)))
+
   (fn emit_sexpr_raw
     (params (ref src bytes) (ref ast buf) (val nc i64) (val idx i64) (val depth i64) (mut last_line buf) (mut out sb::StrBuf))
     (eff alloc)

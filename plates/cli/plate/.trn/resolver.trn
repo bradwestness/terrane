@@ -65,33 +65,6 @@
         (set ri (add ri 1)))
       (ret false)))
 
-  ; Guarded StrBuf helpers
-  (fn copy_slice
-    (params (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (ens (ge (len result) 0))
-    (ret bytes)
-    (body
-      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
-        (then (ret (alloc_bytes 0))))
-      (let out (alloc_bytes n))
-      (copy_bytes out 0 src s n)
-      (ret out)))
-
-  (fn strip_bom
-    (params (ref raw bytes))
-    (eff alloc)
-    (ens (ge (len result) 0))
-    (ret bytes)
-    (body
-      (let n (len raw))
-      (if (and (ge n 3)
-               (eq (load_u8 raw 0) 239)
-               (eq (load_u8 raw 1) 187)
-               (eq (load_u8 raw 2) 191))
-        (then (ret (call copy_slice raw 3 (sub n 3)))))
-      (ret (call copy_slice raw 0 n))))
-
   ; Validates a slash-separated lowercase Terrane namespace (`[a-z][a-z0-9_]*`).
   (fn is_valid_namespace
     (params (ref ns bytes))
@@ -122,48 +95,6 @@
               (then (ret false)))))
         (set i (add i 1)))
       (ret (eq seg_start 0))))
-
-  ; Builds `[1, msg...]` error frame.
-  (fn err_bytes
-    (params (ref msg bytes))
-    (eff alloc)
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (let sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb msg))
-      (let res (call std/alloc/str_buf::str_buf_finish sb))
-      (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
-      (ret res)))
-
-  (fn err_prefix_mid_suffix
-    (params (ref a bytes) (ref mid bytes) (ref b bytes))
-    (eff alloc)
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (let sb (call std/alloc/str_buf::str_buf_new 160))
-      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb a))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb mid))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb b))
-      (let res (call std/alloc/str_buf::str_buf_finish sb))
-      (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
-      (ret res)))
-
-  (fn join2
-    (params (ref dir bytes) (ref leaf bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let sb (call std/alloc/str_buf::str_buf_new 128))
-      (if (gt (len dir) 0)
-        (then
-          (do (call std/alloc/str_buf::str_buf_push_bytes sb dir))
-          (do (call std/alloc/str_buf::str_buf_push_u8 sb 47))))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb leaf))
-      (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   ; Returns index of last `/` in `src[s..e]`, or `s` if none.
   (fn parent_dir_end
@@ -205,48 +136,6 @@
           (then (ret true)))
         (set i (add i 1)))
       (ret false)))
-
-  (fn ends_with_trn_md
-    (params (ref src bytes) (val s i64) (val e i64))
-    (eff)
-    (req (and (ge s 0) (le s e) (le e (len src))))
-    (ret bool)
-    (body
-      (if (lt (sub e s) 9) (then (ret false)))
-      (ret (call std/core/cursor::slices_eq src (sub e 9) 9 ".trn.v.md" 0 9))))
-
-  (fn is_plate_path
-    (params (ref src bytes) (val s i64) (val e i64))
-    (eff)
-    (req (and (ge s 0) (le s e) (le e (len src))))
-    (ret bool)
-    (body
-      (let n (sub e s))
-      (if (and (eq n 15) (call std/core/cursor::slices_eq src s 15 "_plate.trn.v.md" 0 15))
-        (then (ret true)))
-      (if (and (ge n 16) (call std/core/cursor::slices_eq src (sub e 16) 16 "/_plate.trn.v.md" 0 16))
-        (then (ret true)))
-      (ret false)))
-
-  ; Maps a single effect atom slice to its 16-bit effect mask bit (or 0).
-  (fn effect_bit
-    (params (ref src bytes) (val s i64) (val n i64))
-    (eff)
-    (ret i64)
-    (body
-      (if (call std/core/cursor::slices_eq src s n "alloc" 0 5) (then (ret 1))
-        (elif (call std/core/cursor::slices_eq src s n "io" 0 2) (ret 2))
-        (elif (call std/core/cursor::slices_eq src s n "clock" 0 5) (ret 4))
-        (elif (call std/core/cursor::slices_eq src s n "rng" 0 3) (ret 8))
-        (elif (call std/core/cursor::slices_eq src s n "async" 0 5) (ret 16))
-        (elif (call std/core/cursor::slices_eq src s n "fs" 0 2) (ret 32))
-        (elif (call std/core/cursor::slices_eq src s n "http" 0 4) (ret 64))
-        (elif (call std/core/cursor::slices_eq src s n "db" 0 2) (ret 128))
-        (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256))
-        (elif (call std/core/cursor::slices_eq src s n "smt" 0 3) (ret 512))
-        (elif (call std/core/cursor::slices_eq src s n "wasm" 0 4) (ret 1024))
-        (elif (call std/core/cursor::slices_eq src s n "proc" 0 4) (ret 2048))
-        (else (ret 0)))))
 
   ; Returns the first forbidden effect name in `bad_mask` (matching Rust `Effect` order).
   (fn first_eff_name
@@ -395,7 +284,7 @@
                                     (decreases (sub node_count eg))
                                     (and (ge ef 0) (lt ef node_count) (lt eg node_count))
                                     (let esp (load ast (add 5 (mul ef 4))))
-                                    (let bit (call effect_bit src (shr_u esp 32) (band esp MASK32)))
+                                    (let bit (call cli/plate/parts::effect_bit src (shr_u esp 32) (band esp MASK32)))
                                     (set eff_union (bor eff_union bit))
                                     (set ef (load ast (add 7 (mul ef 4))))
                                     (set eg (add eg 1)))))))))
@@ -520,10 +409,10 @@
       (let_mut has_comp 0)
       (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.v.md"))
         (then
-          (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.v.md")))
+          (let praw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes "_plate.trn.v.md")))
           (let pbuf (call compiler/spec_parser::parse_spec_md praw))
           (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
-            (then (ret (call err_bytes "failed to parse '_plate.trn.v.md'"))))
+            (then (ret (call cli/plate/parts::mk_err "failed to parse '_plate.trn.v.md'"))))
           (do (call copy_policy_hdr pbuf composed))
           (set has_comp 1)))
 
@@ -550,10 +439,10 @@
             (let ppath (call std/alloc/str_buf::str_buf_finish ppath_sb))
             (if (call std/fs/file::exists ppath)
               (then
-                (let praw (call strip_bom (call std/fs/file::read_bytes ppath)))
+                (let praw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes ppath)))
                 (let pbuf (call compiler/spec_parser::parse_spec_md praw))
                 (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
-                  (then (ret (call err_prefix_mid_suffix "failed to parse '" ppath "'"))))
+                  (then (ret (call cli/plate/parts::err_part "failed to parse '" ppath "'"))))
                 (if (eq has_comp 0)
                   (then
                     (do (call copy_policy_hdr pbuf composed))
@@ -561,7 +450,7 @@
                   (else
                     (let cres (call compiler/plate_linker::apply_policy_ceiling composed pbuf))
                     (if (gt (load cres 1) 0)
-                      (then (ret (call err_prefix_mid_suffix "policy violated by '" ns "': child plate widens parent ceiling"))))
+                      (then (ret (call cli/plate/parts::err_part "policy violated by '" ns "': child plate widens parent ceiling"))))
                     (store composed 4 (load cres 2))
                     (store composed 5 (load cres 3))
                     (store composed 6 (load cres 4))
@@ -579,7 +468,7 @@
         (then
           (let fres (call compiler/plate_linker::apply_policy_ceiling composed eff_hdr))
           (if (gt (load fres 1) 0)
-            (then (ret (call err_prefix_mid_suffix "policy violated by '" ns "': spec widens ancestor plate ceiling"))))
+            (then (ret (call cli/plate/parts::err_part "policy violated by '" ns "': spec widens ancestor plate ceiling"))))
           (store eff_hdr 4 (load fres 2))
           (store eff_hdr 5 (load fres 3))
           (store eff_hdr 6 (load fres 4))
@@ -639,10 +528,10 @@
     (ret bytes)
     (body
       (let spec_raw (call std/fs/file::read_bytes spec_path))
-      (let spec_clean (call strip_bom spec_raw))
+      (let spec_clean (call cli/plate/parts::strip_bom spec_raw))
       (let sbuf (call compiler/spec_parser::parse_spec_md spec_clean))
       (if (ne (load sbuf 0) 0)
-        (then (ret (call err_prefix_mid_suffix "failed to parse '" spec_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse '" spec_path "'"))))
       (let ns_s0 (load sbuf 2))
       (let ns_e0 (load sbuf 3))
       (let_mut ns_s 0)
@@ -651,7 +540,7 @@
         (then
           (set ns_s ns_s0)
           (set ns_n (sub ns_e0 ns_s0))))
-      (let ns (call copy_slice spec_clean ns_s ns_n))
+      (let ns (call cli/plate/parts::copy_slice spec_clean ns_s ns_n))
 
       ; Compose ancestor `_plate.trn.v.md` policy ceilings
       (let eff_hdr (alloc POL_HDR))
@@ -687,13 +576,13 @@
           (ret (call std/alloc/str_buf::str_buf_finish sb))))
       (let mod_res (call cli/plate/parts::read_module_at_path mod_path))
       (if (ne (load_u8 mod_res 0) 0) (then (ret mod_res)))
-      (let mod_raw (call copy_slice mod_res 1 (sub (len mod_res) 1)))
+      (let mod_raw (call cli/plate/parts::copy_slice mod_res 1 (sub (len mod_res) 1)))
       (if (gt (len mod_raw) MAX_MOD_BYTES)
-        (then (ret (call err_prefix_mid_suffix "module '" mod_path "' exceeds 4 MB limit"))))
+        (then (ret (call cli/plate/parts::err_part "module '" mod_path "' exceeds 4 MB limit"))))
       (let toks (call compiler/sexpr_lexer::tokenize mod_raw))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (or (lt (len ast) 4) (ne (load ast 0) 0))
-        (then (ret (call err_prefix_mid_suffix "failed to parse '" mod_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse '" mod_path "'"))))
       (let mod_info (alloc 2))
       (let canonical_ir (call analyze_and_format_module mod_raw ast mod_info))
       (let fn_count (load mod_info 0))
@@ -797,10 +686,10 @@
     (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ret bytes)
     (body
-      (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+      (let mraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes manifest_path)))
       (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
       (if (or (lt (len mbuf) SPEC_HDR) (ne (load mbuf 0) 0))
-        (then (ret (call err_prefix_mid_suffix "failed to parse '" manifest_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse '" manifest_path "'"))))
       (let ns_sb (call std/alloc/str_buf::str_buf_new 64))
       (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb cur_name))
       (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/assets"))
@@ -816,7 +705,7 @@
       (let v_spec (call cli/plate/assets_synth::synthesize_assets_spec assets_ns))
       (let v_mod (call cli/plate/assets_synth::synthesize_assets_module assets_ns plate_dir mraw mbuf))
       (if (eq (len v_mod) 0)
-        (then (ret (call err_prefix_mid_suffix "failed to bundle ## Assets for '" cur_name "' (check asset size limits)"))))
+        (then (ret (call cli/plate/parts::err_part "failed to bundle ## Assets for '" cur_name "' (check asset size limits)"))))
       (let spec_hash (call std/alloc/blake3::blake3_hex v_spec))
       (let mod_hash (call std/alloc/blake3::blake3_hex v_mod))
       (let exp_s (get text_sb count))
@@ -875,9 +764,11 @@
             (then (store mem_cnt_buf 0 (add safe_cnt 1))))))
       (ret (alloc_bytes 0))))
 
-  ; Registers the synthesized virtual `<cur_name>/app` member for a Plate declaring `## Config` or `## Services`.
-  (fn load_virtual_app_member
+  ; Registers a synthesized virtual member: `mode=0` (`<plate>/app`), `mode=1` (`<plate>/grpc`),
+  ; or `mode=2` (`<plate>/grpc_server`).
+  (fn load_virtual_app_or_grpc
     (params
+      (val mode i64)
       (ref cur_name bytes) (ref plate_dir bytes) (ref manifest_path bytes)
       (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb std/alloc/str_buf::StrBuf))
     (eff alloc fs)
@@ -887,35 +778,71 @@
     (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ret bytes)
     (body
-      (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+      (let mraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes manifest_path)))
       (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
       (if (or (lt (len mbuf) SPEC_HDR) (ne (load mbuf 0) 0))
-        (then (ret (call err_prefix_mid_suffix "failed to parse '" manifest_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse '" manifest_path "'"))))
       (let ns_sb (call std/alloc/str_buf::str_buf_new 64))
       (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb cur_name))
-      (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/app"))
-      (let app_ns (call std/alloc/str_buf::str_buf_finish ns_sb))
+      (if (eq mode 0)
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/app")))
+        (else
+          (if (eq mode 1)
+            (then (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc")))
+            (else (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc_server"))))))
+      (let vns (call std/alloc/str_buf::str_buf_finish ns_sb))
       (let sp_sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__app_spec__:"))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb app_ns))
+      (let mp_sb (call std/alloc/str_buf::str_buf_new 128))
+      (if (eq mode 0)
+        (then
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__app_spec__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__app__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name)))
+        (else
+          (if (eq mode 1)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpc_spec__:"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
+              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpc__:"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb vns)))
+            (else
+              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpcs_spec__:"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb cur_name))
+              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpcs__:"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name))))))
       (do (call std/alloc/str_buf::str_buf_push_u8 sp_sb 124))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb plate_dir))
       (let spec_path (call std/alloc/str_buf::str_buf_finish sp_sb))
-      (let mp_sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__app__:"))
-      (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name))
       (do (call std/alloc/str_buf::str_buf_push_u8 mp_sb 124))
       (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb plate_dir))
       (let mod_path (call std/alloc/str_buf::str_buf_finish mp_sb))
-      (let vs_res (call cli/plate/app_synth::synthesize_app_spec app_ns mraw mbuf))
+      (let_mut vs_res (alloc_bytes 1))
+      (let_mut vm_res (alloc_bytes 1))
+      (let_mut exp_list (alloc_bytes 0))
+      (if (eq mode 0)
+        (then
+          (set vs_res (call cli/plate/app_synth::synthesize_app_spec vns mraw mbuf))
+          (set vm_res (call cli/plate/app_synth::synthesize_app_module vns cur_name mraw mbuf))
+          (set exp_list (call cli/plate/app_synth::app_synth_export_list mraw mbuf)))
+        (else
+          (if (eq mode 1)
+            (then
+              (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 0 vns cur_name plate_dir mraw mbuf))
+              (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 1 vns cur_name plate_dir mraw mbuf))
+              (let el_res (call cli/plate/grpc_synth::synthesize_grpc 2 vns cur_name plate_dir mraw mbuf))
+              (if (eq (load_u8 el_res 0) 0) (then (set exp_list (call cli/plate/parts::copy_slice el_res 1 (sub (len el_res) 1))))))
+            (else
+              (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 3 vns cur_name plate_dir mraw mbuf))
+              (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 4 vns cur_name plate_dir mraw mbuf))
+              (set exp_list "grpc_dispatch\x00")))))
       (if (ne (load_u8 vs_res 0) 0) (then (ret vs_res)))
-      (let v_spec (call copy_slice vs_res 1 (sub (len vs_res) 1)))
-      (let vm_res (call cli/plate/app_synth::synthesize_app_module app_ns cur_name mraw mbuf))
+      (let v_spec (call cli/plate/parts::copy_slice vs_res 1 (sub (len vs_res) 1)))
       (if (ne (load_u8 vm_res 0) 0) (then (ret vm_res)))
-      (let v_mod (call copy_slice vm_res 1 (sub (len vm_res) 1)))
+      (let v_mod (call cli/plate/parts::copy_slice vm_res 1 (sub (len vm_res) 1)))
       (let mod_info (alloc 2))
       (store mod_info 0 8)
-      (store mod_info 1 35)
+      (store mod_info 1 (select (eq mode 0) 35 1))
       (if (le (len v_mod) MAX_MOD_BYTES)
         (then
           (let toks (call compiler/sexpr_lexer::tokenize v_mod))
@@ -925,12 +852,11 @@
       (let eff_union (load mod_info 1))
       (let spec_hash (call std/alloc/blake3::blake3_hex v_spec))
       (let mod_hash (call std/alloc/blake3::blake3_hex v_mod))
-      (let exp_list (call cli/plate/app_synth::app_synth_export_list mraw mbuf))
       (let exp_s (get text_sb count))
       (do (call std/alloc/str_buf::str_buf_push_bytes text_sb exp_list))
       (let exp_n (sub (get text_sb count) exp_s))
       (let t_ns_s (get text_sb count))
-      (do (call std/alloc/str_buf::str_buf_push_bytes text_sb app_ns))
+      (do (call std/alloc/str_buf::str_buf_push_bytes text_sb vns))
       (let t_ns_n (sub (get text_sb count) t_ns_s))
       (let t_sp_s (get text_sb count))
       (do (call std/alloc/str_buf::str_buf_push_bytes text_sb spec_path))
@@ -988,14 +914,14 @@
     (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ret bytes)
     (body
-      (let vraw (call strip_bom (call std/fs/file::read_bytes full_path)))
+      (let vraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes full_path)))
       (let v_spec (call cli/plate/view_synth::synthesize_view_spec vns vraw))
       (if (eq (len v_spec) 0)
-        (then (ret (call err_prefix_mid_suffix "malformed @params header in view '" full_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "malformed @params header in view '" full_path "'"))))
       (let v_res (call cli/plate/view_synth::synthesize_view_module vns plate_dir full_path vraw))
       (if (ne (load_u8 v_res 0) 0)
         (then
-          (let em (call copy_slice v_res 1 (sub (len v_res) 1)))
+          (let em (call cli/plate/parts::copy_slice v_res 1 (sub (len v_res) 1)))
           (let esb (call std/alloc/str_buf::str_buf_new 160))
           (do (call std/alloc/str_buf::str_buf_push_u8 esb 1))
           (do (call std/alloc/str_buf::str_buf_push_bytes esb "view '"))
@@ -1003,7 +929,7 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes esb "': "))
           (do (call std/alloc/str_buf::str_buf_push_bytes esb em))
           (ret (call std/alloc/str_buf::str_buf_finish esb))))
-      (let v_mod (call copy_slice v_res 1 (sub (len v_res) 1)))
+      (let v_mod (call cli/plate/parts::copy_slice v_res 1 (sub (len v_res) 1)))
       (let sp_sb (call std/alloc/str_buf::str_buf_new 128))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__view_spec__:"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
@@ -1045,7 +971,7 @@
         (lt si safe_cnt)
         (let sb_base (mul si MEM_STRIDE))
         (if (call std/core/cursor::slices_eq snap t_ns_s t_ns_n snap (load mem_meta sb_base) (load mem_meta (add sb_base 1)))
-          (then (ret (call err_prefix_mid_suffix "duplicate view namespace '" vns "' (multiple files share the same stem)"))))
+          (then (ret (call cli/plate/parts::err_part "duplicate view namespace '" vns "' (multiple files share the same stem)"))))
         (set si (add si 1)))
       (if (lt slot MAX_MEMBERS)
         (then
@@ -1081,7 +1007,7 @@
       (let_mut max_f 0)
       (if (eq has_manifest 1)
         (then
-          (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+          (let mraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes manifest_path)))
           (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
           (if (and (ge (len mbuf) SPEC_HDR) (eq (load mbuf 0) 0))
             (then
@@ -1102,12 +1028,12 @@
           (set e (add e 1)))
         (if (gt e pos)
           (then
-            (let full (call copy_slice listing pos (sub e pos)))
+            (let full (call cli/plate/parts::copy_slice listing pos (sub e pos)))
             (let flen (len full))
             (let_mut roff 0)
             (if (and (gt pdlen 0) (gt flen (add pdlen 1)) (call std/core/cursor::slices_eq full 0 pdlen plate_dir 0 pdlen))
               (then (set roff (add pdlen 1))))
-            (let rel (call copy_slice full roff (sub flen roff)))
+            (let rel (call cli/plate/parts::copy_slice full roff (sub flen roff)))
             (let vns (call cli/plate/view_synth::view_ns_from_rel cur_name rel))
             (if (gt (len vns) 0)
               (then
@@ -1132,14 +1058,14 @@
       (let sres (call cli/plate/wasm_synth::synthesize_wasm_spec_file vns full_path expected_hash))
       (if (ne (load_u8 sres 0) 0)
         (then (ret sres)))
-      (let v_spec (call copy_slice sres 1 (sub (len sres) 1)))
+      (let v_spec (call cli/plate/parts::copy_slice sres 1 (sub (len sres) 1)))
       (let wasm_raw (call std/fs/file::read_bytes full_path))
       (let has_imp (call cli/plate/wasm_synth::wasm_has_imports wasm_raw))
       (let eff_union (select has_imp 35 1))
       (let cap_flags (select has_imp 71 3))
       (let sbuf (call compiler/spec_parser::parse_spec_md v_spec))
       (if (or (lt (len sbuf) SPEC_HDR) (ne (load sbuf 0) 0))
-        (then (ret (call err_prefix_mid_suffix "failed to parse synthesized ## Wasm spec for '" vns "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse synthesized ## Wasm spec for '" vns "'"))))
       (let exp_s (get text_sb count))
       (let sbuf_len (len sbuf))
       (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
@@ -1204,7 +1130,7 @@
         (lt si safe_cnt)
         (let sb_base (mul si MEM_STRIDE))
         (if (call std/core/cursor::slices_eq snap t_ns_s t_ns_n snap (load mem_meta sb_base) (load mem_meta (add sb_base 1)))
-          (then (ret (call err_prefix_mid_suffix "duplicate ## Wasm alias namespace '" vns "'"))))
+          (then (ret (call cli/plate/parts::err_part "duplicate ## Wasm alias namespace '" vns "'"))))
         (set si (add si 1)))
       (if (lt safe_cnt MAX_MEMBERS)
         (then
@@ -1233,10 +1159,10 @@
     (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ret bytes)
     (body
-      (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+      (let mraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes manifest_path)))
       (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
       (if (or (lt (len mbuf) SPEC_HDR) (ne (load mbuf 0) 0))
-        (then (ret (call err_prefix_mid_suffix "failed to parse '" manifest_path "'"))))
+        (then (ret (call cli/plate/parts::err_part "failed to parse '" manifest_path "'"))))
       (let max_w (load mbuf 5))
       (let max_a (load mbuf 6))
       (let max_f (load mbuf 7))
@@ -1260,8 +1186,8 @@
             (let pe (load mbuf (add rb 4)))
             (if (and (ge as_ 0) (lt as_ ae_) (le ae_ (len mraw)) (ge ps 0) (lt ps pe) (le pe (len mraw)))
               (then
-                (let alias (call copy_slice mraw as_ (sub ae_ as_)))
-                (let rel_p (call copy_slice mraw ps (sub pe ps)))
+                (let alias (call cli/plate/parts::copy_slice mraw as_ (sub ae_ as_)))
+                (let rel_p (call cli/plate/parts::copy_slice mraw ps (sub pe ps)))
                 (let_mut ehash (alloc_bytes 0))
                 (if (lt (add ri 1) rc)
                   (then
@@ -1271,32 +1197,13 @@
                         (let hs (load mbuf (add nb 1)))
                         (let he (load mbuf (add nb 2)))
                         (if (and (ge hs 0) (lt hs he) (le he (len mraw)))
-                          (then (set ehash (call copy_slice mraw hs (sub he hs)))))))))
+                          (then (set ehash (call cli/plate/parts::copy_slice mraw hs (sub he hs)))))))))
                 (let vns (call cli/plate/wasm_synth::wasm_ns_for_alias cur_name alias))
-                (let full_p (call join2 plate_dir rel_p))
+                (let full_p (call cli/plate/parts::join2 plate_dir rel_p))
                 (let werr (call load_one_virtual_wasm vns full_p ehash max_w max_a max_f mem_meta mem_cnt_buf text_sb))
                 (if (gt (len werr) 0) (then (ret werr)))))))
         (set ri (add ri 1)))
       (ret (alloc_bytes 0))))
-
-  ; Checks whether `name` is currently in `visit_spans[0..visit_cnt]` inside `visit_text`.
-  (fn is_visiting
-    (params (ref name bytes) (ref visit_spans buf) (val visit_cnt i64) (ref visit_text bytes))
-    (eff)
-    (req (and (ge visit_cnt 0) (le visit_cnt MAX_DEPTH) (le (mul visit_cnt 2) (len visit_spans))))
-    (ret bool)
-    (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i visit_cnt)))
-        (decreases (sub visit_cnt i))
-        (lt i visit_cnt)
-        (let vs (load visit_spans (mul i 2)))
-        (let vn (load visit_spans (add (mul i 2) 1)))
-        (if (call std/core/cursor::slices_eq name 0 (len name) visit_text vs vn)
-          (then (ret true)))
-        (set i (add i 1)))
-      (ret false)))
 
   ; Checks if `path[s..e]` is a direct child of `dir` (no extra `/` after `dir/`).
   (fn is_direct_child
@@ -1343,16 +1250,24 @@
     (ret bytes)
     (body
       (let vtext (call std/alloc/str_buf::str_buf_finish visit_sb))
-      (if (call is_visiting cur_name visit_spans depth vtext)
-        (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
+      (let_mut vi 0)
+      (while
+        (inv (and (ge vi 0) (le vi depth)))
+        (decreases (sub depth vi))
+        (lt vi depth)
+        (let vs0 (load visit_spans (mul vi 2)))
+        (let vn0 (load visit_spans (add (mul vi 2) 1)))
+        (if (call std/core/cursor::slices_eq cur_name 0 (len cur_name) vtext vs0 vn0)
+          (then (ret (call cli/plate/parts::err_part "cyclic plate include detected involving '" cur_name "'"))))
+        (set vi (add vi 1)))
       (if (ge depth MAX_DEPTH)
-        (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
+        (then (ret (call cli/plate/parts::err_part "cyclic plate include detected involving '" cur_name "'"))))
 
       ; Locate plate directory: subdir `<root_prefix>/<cur_name>`, single-module
       ; `<root_prefix>/<cur_name>.trn.v.md`, or matching root `_plate.trn.v.md`.
-      (let sub_dir (call join2 root_prefix cur_name))
+      (let sub_dir (call cli/plate/parts::join2 root_prefix cur_name))
       (let sub_listing (call std/fs/file::list_files sub_dir))
-      (let root_manifest (call join2 root_prefix "_plate.trn.v.md"))
+      (let root_manifest (call cli/plate/parts::join2 root_prefix "_plate.trn.v.md"))
       (let_mut is_root 0)
       (let_mut plate_dir sub_dir)
       (let_mut listing sub_listing)
@@ -1385,7 +1300,7 @@
               (ret (alloc_bytes 0))))
           (if (call std/fs/file::exists root_manifest)
             (then
-              (let rraw (call strip_bom (call std/fs/file::read_bytes root_manifest)))
+              (let rraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes root_manifest)))
               (let rbuf (call compiler/spec_parser::parse_spec_md rraw))
               (let r2 (load rbuf 2))
               (let r3 (load rbuf 3))
@@ -1422,11 +1337,12 @@
       (store visit_spans (add (mul depth 2) 1) (len cur_name))
 
       ; Parse `_plate.trn.v.md` manifest if present
-      (let manifest_path (call join2 plate_dir "_plate.trn.v.md"))
+      (let manifest_path (call cli/plate/parts::join2 plate_dir "_plate.trn.v.md"))
       (let_mut has_manifest 0)
       (let_mut has_assets 0)
       (let_mut has_wasm 0)
       (let_mut has_app 0)
+      (let_mut has_grpc 0)
       (let_mut cap_flags 0)
       (let local_inc_spans (alloc (mul MAX_INCLUDES 2)))
       (let local_inc_sb (call std/alloc/str_buf::str_buf_new 512))
@@ -1434,10 +1350,10 @@
       (if (call std/fs/file::exists manifest_path)
         (then
           (set has_manifest 1)
-          (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+          (let mraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes manifest_path)))
           (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
           (if (ne (load mbuf 0) 0)
-            (then (ret (call err_prefix_mid_suffix "failed to parse '" manifest_path "'"))))
+            (then (ret (call cli/plate/parts::err_part "failed to parse '" manifest_path "'"))))
           (let mns_s0 (load mbuf 2))
           (let mns_e0 (load mbuf 3))
           (let_mut mns_s 0)
@@ -1448,7 +1364,7 @@
               (set mns_n (sub mns_e0 mns_s0))))
           (if (not (call std/core/cursor::slices_eq mraw mns_s mns_n cur_name 0 (len cur_name)))
             (then
-              (let mns (call copy_slice mraw mns_s mns_n))
+              (let mns (call cli/plate/parts::copy_slice mraw mns_s mns_n))
               (let sb (call std/alloc/str_buf::str_buf_new 160))
               (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
               (do (call std/alloc/str_buf::str_buf_push_bytes sb "plate manifest '"))
@@ -1466,6 +1382,7 @@
             (then (set has_wasm 1)))
           (if (call cli/plate/app_synth::manifest_has_app mbuf)
             (then (set has_app 1)))
+          (set has_grpc (call cli/plate/grpc_synth::manifest_grpc_flags mraw mbuf))
           (if (eq is_top 1)
             (then
               (let_mut k 0)
@@ -1498,9 +1415,9 @@
                 (let ie_ (load mbuf (add rb 2)))
                 (if (and (ge is_ 0) (le is_ ie_) (le ie_ (len mraw)) (lt inc_cnt MAX_INCLUDES))
                   (then
-                    (let sub_b (call copy_slice mraw is_ (sub ie_ is_)))
+                    (let sub_b (call cli/plate/parts::copy_slice mraw is_ (sub ie_ is_)))
                     (if (or (gt (len sub_b) 256) (not (call is_valid_namespace sub_b)))
-                      (then (ret (call err_prefix_mid_suffix "invalid included sub-plate namespace '" sub_b "'"))))
+                      (then (ret (call cli/plate/parts::err_part "invalid included sub-plate namespace '" sub_b "'"))))
                     ; Deduplicate
                     (let lsnap (call std/alloc/str_buf::str_buf_finish local_inc_sb))
                     (let_mut dup 0)
@@ -1564,7 +1481,7 @@
                   (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
         (decreases (sub inc_cnt ii))
         (lt ii inc_cnt)
-        (let sub_name (call copy_slice inc_buf (load local_inc_spans (mul ii 2)) (load local_inc_spans (add (mul ii 2) 1))))
+        (let sub_name (call cli/plate/parts::copy_slice inc_buf (load local_inc_spans (mul ii 2)) (load local_inc_spans (add (mul ii 2) 1))))
         (let rerr (call load_plate_rec root_prefix sub_name 0 (add depth 1) visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
         (if (gt (len rerr) 0) (then (ret rerr)))
         (set ii (add ii 1)))
@@ -1586,13 +1503,17 @@
           (lt e llen)
           (if (eq (load_u8 listing e) 10) (then (break)))
           (set e (add e 1)))
+        (let plen_e (sub e pos))
+        (let is_trn_md (and (ge plen_e 9) (call std/core/cursor::slices_eq listing (sub e 9) 9 ".trn.v.md" 0 9)))
+        (let is_pl_md (or (and (eq plen_e 15) (call std/core/cursor::slices_eq listing pos 15 "_plate.trn.v.md" 0 15))
+                          (and (ge plen_e 16) (call std/core/cursor::slices_eq listing (sub e 16) 16 "/_plate.trn.v.md" 0 16))))
         (if (and (gt e pos)
                  (not (call is_hidden_trn_path listing pos e))
-                 (call ends_with_trn_md listing pos e)
-                 (not (call is_plate_path listing pos e))
+                 is_trn_md
+                 (not is_pl_md)
                  (or recursive (call is_direct_child listing pos e dir_len)))
           (then
-            (let sp (call copy_slice listing pos (sub e pos)))
+            (let sp (call cli/plate/parts::copy_slice listing pos (sub e pos)))
             (let merr (call load_one_member root_prefix sp mem_meta mem_cnt_buf text_sb))
             (if (gt (len merr) 0) (then (ret merr)))))
         (if (lt e llen)
@@ -1618,8 +1539,18 @@
       ; 6. Register synthesized `<plate>/app` virtual member from `## Config` / `## Services`
       (if (eq has_app 1)
         (then
-          (let apperr (call load_virtual_app_member cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
+          (let apperr (call load_virtual_app_or_grpc 0 cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
           (if (gt (len apperr) 0) (then (ret apperr)))))
+
+      ; 7. Register synthesized `<plate>/grpc` (and optional `<plate>/grpc_server`) from `## Grpc`
+      (if (ne (band has_grpc 1) 0)
+        (then
+          (let gerr (call load_virtual_app_or_grpc 1 cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
+          (if (gt (len gerr) 0) (then (ret gerr)))
+          (if (ne (band has_grpc 2) 0)
+            (then
+              (let gserr (call load_virtual_app_or_grpc 2 cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
+              (if (gt (len gserr) 0) (then (ret gserr)))))))
 
       ; Enforce this plate's capability ceiling on all newly loaded members
       (let end_mem0 (load mem_cnt_buf 0))
@@ -1688,34 +1619,6 @@
         (set k (add k 1)))
       (ret unit)))
 
-  ; Checks if `fn_name` appears in NUL-delimited `text[exp_s..exp_s+exp_n]`.
-  (fn exports_contain
-    (params (ref text bytes) (val exp_s i64) (val exp_n i64) (ref fn_name bytes))
-    (eff)
-    (ret bool)
-    (body
-      (if (or (lt exp_s 0) (le exp_n 0) (gt exp_s (len text)) (gt exp_n (sub (len text) exp_s)))
-        (then (ret false)))
-      (let exp_e (add exp_s exp_n))
-      (let_mut cur exp_s)
-      (while
-        (inv (and (ge cur exp_s) (le cur exp_e)))
-        (decreases (sub exp_e cur))
-        (lt cur exp_e)
-        (let_mut end cur)
-        (while
-          (inv (and (ge end cur) (le end exp_e)))
-          (decreases (sub exp_e end))
-          (lt end exp_e)
-          (if (eq (load_u8 text end) 0) (then (break)))
-          (set end (add end 1)))
-        (if (call std/core/cursor::slices_eq text cur (sub end cur) fn_name 0 (len fn_name))
-          (then (ret true)))
-        (if (lt end exp_e)
-          (then (set cur (add end 1)))
-          (else (set cur exp_e))))
-      (ret false)))
-
   ; Resolves a Plate inside the optional VFS mount prefix `root_prefix` (`""` or e.g. `"r0"`).
   (fn resolve_plate_at
     (params (ref root_prefix bytes) (ref plate_name bytes))
@@ -1725,7 +1628,7 @@
     (ret bytes)
     (body
       (if (not (call is_valid_namespace plate_name))
-        (then (ret (call err_prefix_mid_suffix "invalid plate namespace '" plate_name "'"))))
+        (then (ret (call cli/plate/parts::err_part "invalid plate namespace '" plate_name "'"))))
 
       (let visit_spans (alloc (mul MAX_DEPTH 2)))
       (let visit_sb (call std/alloc/str_buf::str_buf_new 256))
@@ -1760,7 +1663,7 @@
       (let raw_cnt (load mem_cnt_buf 0))
       (let mem_count (select (and (ge raw_cnt 0) (le raw_cnt MAX_MEMBERS)) raw_cnt 0))
       (if (eq mem_count 0)
-        (then (ret (call err_prefix_mid_suffix "plate '" plate_name "' contains no verified modules or sub-plates"))))
+        (then (ret (call cli/plate/parts::err_part "plate '" plate_name "' contains no verified modules or sub-plates"))))
 
       (let text (call std/alloc/str_buf::str_buf_finish text_sb))
       (let order (alloc MAX_MEMBERS))
@@ -1778,9 +1681,9 @@
           (let emn (load top_meta 5))
           (let efs (load top_meta 6))
           (let efn (load top_meta 7))
-          (let ep_mod_raw (call copy_slice text ems emn))
-          (let ep_fn_raw (select (gt efn 0) (call copy_slice text efs efn) "main"))
-          (let qual_mod (call join2 plate_name ep_mod_raw))
+          (let ep_mod_raw (call cli/plate/parts::copy_slice text ems emn))
+          (let ep_fn_raw (select (gt efn 0) (call cli/plate/parts::copy_slice text efs efn) "main"))
+          (let qual_mod (call cli/plate/parts::join2 plate_name ep_mod_raw))
           (let_mut found_idx -1)
           (let_mut ei 0)
           (while
@@ -1809,7 +1712,7 @@
               (if (lt (len er1) 1) (then (ret (alloc_bytes 1))))
               (ret er1)))
           (let fmb (mul found_idx MEM_STRIDE))
-          (if (not (call exports_contain text (load mem_meta (add fmb 16)) (load mem_meta (add fmb 17)) ep_fn_raw))
+          (if (not (call cli/plate/parts::exports_contain text (load mem_meta (add fmb 16)) (load mem_meta (add fmb 17)) ep_fn_raw))
             (then
               (let sb (call std/alloc/str_buf::str_buf_new 160))
               (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
@@ -1828,8 +1731,8 @@
           (set ep_mod_n (load mem_meta (add fmb 1)))
           (set ep_fn_b ep_fn_raw))
         (else
-          (let base_dir (select (eq is_root 1) root_prefix (call join2 root_prefix plate_name)))
-          (let main_rel (call join2 base_dir "main.trn.v.md"))
+          (let base_dir (select (eq is_root 1) root_prefix (call cli/plate/parts::join2 root_prefix plate_name)))
+          (let main_rel (call cli/plate/parts::join2 base_dir "main.trn.v.md"))
           (let_mut ei 0)
           (while
             (inv (and (ge ei 0) (le ei mem_count)))
@@ -1837,7 +1740,7 @@
             (lt ei mem_count)
             (let mb (mul ei MEM_STRIDE))
             (if (and (call std/core/cursor::slices_eq text (load mem_meta (add mb 2)) (load mem_meta (add mb 3)) main_rel 0 (len main_rel))
-                     (call exports_contain text (load mem_meta (add mb 16)) (load mem_meta (add mb 17)) "main"))
+                     (call cli/plate/parts::exports_contain text (load mem_meta (add mb 16)) (load mem_meta (add mb 17)) "main"))
               (then
                 (set has_ep 1)
                 (set ep_mod_s (load mem_meta mb))
@@ -2079,7 +1982,7 @@
         (let cn (load cands (add (mul ci 2) 1)))
         (if (and (ge cs 0) (gt cn 0) (le cn 256) (le cs flen) (le cn (sub flen cs)))
           (then
-            (let cname (call copy_slice files cs cn))
+            (let cname (call cli/plate/parts::copy_slice files cs cn))
             (if (le (len cname) 256)
               (then
                 (let plan (call resolve_plate cname))
