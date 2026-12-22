@@ -1,6 +1,6 @@
 # tools/terrane_net/main
 
-Entrypoint for `terrane-net` (`serve`, `dev`, `plate push`, `plate pull`, and `upgrade`).
+Entrypoint for `terrane-net` (`serve`, `dev`, `fetch`, `plate push`, `plate pull`, and `upgrade`).
 
 ## Permissions
 - Only: `alloc, io, fs, clock, net, http, proc`

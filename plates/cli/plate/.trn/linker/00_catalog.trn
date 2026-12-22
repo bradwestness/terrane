@@ -770,6 +770,12 @@
             (then (ret (call cli/plate/resolver::resolve_plate_at "../plates" plate_name))))
           (if (call root_has_plate "../../plates" plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at "../../plates" plate_name))))
+          (if (call root_has_plate ".terrane/vendor/plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at ".terrane/vendor/plates" plate_name))))
+          (if (call root_has_plate "../.terrane/vendor/plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "../.terrane/vendor/plates" plate_name))))
+          (if (call root_has_plate "../../.terrane/vendor/plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "../../.terrane/vendor/plates" plate_name))))
           (if (call root_has_plate "examples" plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at "examples" plate_name))))
           (if (call root_has_plate ".." plate_name)
@@ -811,22 +817,29 @@
       (if (or (ne (load_u8 plan1 0) 0) (gt (len plan1) 4194304)) (then (ret plan0)))
       (ret (call cli/plate/parts::alias_plate_plan plan1 plate_name))))
 
-  ; Checks `merkle_hash.starts_with(pin)` and pushes a `Merkle hash mismatch` error if violated.
+  ; Checks `merkle_hash.starts_with(pin)` (falling back to `terrane.lock` when `pin` is empty)
+  ; and pushes a `Merkle hash mismatch` error if violated.
   (fn verify_hash_pin
     (params
       (ref plate_name bytes) (ref pin bytes) (ref merkle bytes)
       (mut err_spans buf) (mut err_cnt buf) (mut err_sb std/alloc/str_buf::StrBuf))
-    (eff alloc)
+    (eff alloc fs)
     (req (and (ge (len err_spans) (mul MAX_ERRS ERR_STRIDE)) (ge (len err_cnt) 1)))
     (ret unit)
     (body
-      (if (and (gt (len pin) 0) (not (call starts_with merkle pin)))
+      (let_mut eff_pin pin)
+      (if (eq (len eff_pin) 0)
+        (then
+          (let lraw (call cli/plate/lockfile::read_workspace_lockfile))
+          (if (gt (len lraw) 0)
+            (then (set eff_pin (call cli/plate/lockfile::lookup_lock_hash lraw "plate" plate_name))))))
+      (if (and (gt (len eff_pin) 0) (not (call starts_with merkle eff_pin)))
         (then
           (let sb (call std/alloc/str_buf::str_buf_new 192))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "plate '"))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb plate_name))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "' BLAKE3 Merkle hash mismatch: expected prefix '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes sb pin))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb eff_pin))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "', got '"))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb merkle))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "'"))

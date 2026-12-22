@@ -118,6 +118,12 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Behavior\n### `f(s: S, e: E) -> R`\n#### FSM\n" | ERR_BAD_SUBSECTION |
 | "# a\n## Behavior\n### `f(x: int) -> int`\n- Assumes `x >= 0`\n" | ERR_BAD_CONTRACT |
 | "# a\n## Behavior\n### `f(x: int) -> int`\n- Guarantees `result >= 0`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Dependencies\n- `acme/math` (from: `oci://ghcr.io/acme/math:1.0.0`, allow: `pure`)\n" | STATUS_OK |
+| "# a\n## Dependencies\n- `acme/math` (from: `https://example.com/math.tar.gz`, blake3: `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`, allow: `alloc`)\n" | STATUS_OK |
+| "# a\n## Dependencies\n- `acme/math` (from: `ftp://bad.example/math.tar`)\n" | ERR_BAD_DEP |
+| "# a\n## Wasm\n- `calc` <- `https://example.com/calc.wasm` (blake3: `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`, allow: `alloc`)\n" | STATUS_OK |
+| "# a\n## Wasm\n- `calc` <- `oci://ghcr.io/acme/calc:1.0.0` (allow: `alloc`)\n" | STATUS_OK |
+| "# a\n## Wasm\n- `calc` <- `wasm/calc.wasm` (allow: `lasers`)\n" | ERR_BAD_DEP |
 | "# a\n## Behavior\n### `f(x: int) -> int`\n- Then `result >= 0`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/t\n## Tests\n### `ok() -> bool`\n" | STATUS_OK |
 | "# a/tests/neg\n## Expect Failure\n- Stage: `proof`\n- Contains: `precondition`\n## Tests\n### `bad() -> int`\n" | STATUS_OK |

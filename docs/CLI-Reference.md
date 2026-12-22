@@ -9,7 +9,7 @@ Terrane ships as five capability-scoped native binaries behind the `terrane` ent
 | `terrane` | Thin CLI argument parser and command dispatcher (zero compiler, SMT, or network authority) |
 | `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, and doc/WIT/OpenAPI emitters |
 | `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
-| `terrane-net` | Hot-reload dev watcher (`dev`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
+| `terrane-net` | Hot-reload dev watcher (`dev`), external dependency fetcher (`fetch`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
 | `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle for AI coding agents (`mcp`) |
 
 ## Global Options
@@ -237,6 +237,17 @@ Print the BLAKE3 content-addressed semantic DAG (module hashes, per-function has
 ---
 
 ## Plates, Registry & Toolchain
+
+### `terrane fetch [target]`
+
+Fetch, BLAKE3-verify, and lock external Plates (`.tar` / `.tar.gz` GitHub Releases or `oci://` OCI Distribution v1.1 artifacts declared via `from:` in `## Dependencies`) and remote polyglot `.wasm` Components (declared in `## Wasm`) into `.terrane/vendor/` with monotonic capability attenuation and a deterministic `terrane.lock` lockfile.
+
+| Flag | Description |
+| :--- | :--- |
+| `--frozen` | Require every declared external dependency to already be pinned in `terrane.lock` (CI mode) |
+| `--check` | Offline integrity verification of `.terrane/vendor/` against `terrane.lock` with zero network I/O |
+| `--lockfile <path>` | Override the lockfile path (default: `terrane.lock`) |
+| `--json` | Emit structured JSON fetch/verification report |
 
 ### `terrane plate <subcommand>`
 

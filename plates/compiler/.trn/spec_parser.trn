@@ -92,10 +92,12 @@
   ;   45=REC_SEQ_RECV      ([45, from_s, from_e, to_s, to_e, line_no]),
   ;   46=REC_ASSET         ([46, url_s, url_e, dir_s, dir_e, line_no])
   ;   47=REC_WASM          ([47, alias_s, alias_e, path_s, path_e, line_no])
-  ;   48=REC_WASM_HASH     ([48, hash_s, hash_e, line_no, 0, 0])
+  ;   48=REC_WASM_HASH     ([48, hash_s, hash_e, line_no, allow_mask, has_allow])
   ;   49=REC_CONFIG        ([49, row_s, row_e, line_no, 0, 0])
   ;   50=REC_SERVICE       ([50, bul_s, bul_e, line_no, 0, 0])
   ;   51=REC_GRPC          ([51, bul_s, bul_e, line_no, 0, 0])
+  ;   52=REC_DEP_SRC       ([52, src_s, src_e, line_no, 0, 0])
+  (const REC_DEP_SRC i64 52)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -939,7 +941,33 @@
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_LIMIT line_no))))
 
-  ; Handles a `## Dependencies` bullet: `` `plate` ``, `` `plate` #<hex> (allow: `...`) ``, or `` `plate` (`blake3:...`, allow: `...`) ``.
+  ; Validates an external Plate / Wasm source URL (`oci://`, `https://`, or `http://`).
+  (fn is_remote_url_slice
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let ln (sub e s))
+      (let_mut min_len 0)
+      (if (call slice_starts_ci src s e "https://")
+        (then (set min_len 9))
+        (else
+          (if (call slice_starts_ci src s e "http://")
+            (then (set min_len 8))
+            (else
+              (if (call slice_starts_ci src s e "oci://")
+                (then (set min_len 7))
+                (else (ret false)))))))
+      (if (lt ln min_len) (then (ret false)))
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 src i))
+        (if (or (le c 32) (eq c 34) (eq c CH_BACKTICK)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Handles a `## Dependencies` bullet: `` `plate` ``, `` `plate` #<hex> (allow: `...`) ``, or `` `plate` (from: `...`, blake3: `...`, allow: `...`) ``.
   (fn is_hex_hash_slice
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -985,6 +1013,8 @@
       (if (not (call is_namespace_slice src ps pe))
         (then (ret (call fail_at out ERR_BAD_DEP line_no))))
       (let_mut allow_mask -1)
+      (let_mut src_s 0)
+      (let_mut src_e 0)
       (if (ge lp 0)
         (then
           (let rp (call rfind_byte src lp e CH_RPAREN))
@@ -995,41 +1025,70 @@
           (let_mut i inner_s)
           (let_mut done false)
           (while
-            (inv (and (ge seg_s inner_s) (le seg_s i) (le i inner_e)))
+            (inv (and (ge seg_s inner_s) (le seg_s i) (le i inner_e)
+                      (ge src_s 0) (le src_s src_e) (le src_e (len src))))
             (decreases (sub inner_e i))
             (and (not done) (lt i inner_e))
             (if (eq (load_u8 src i) CH_COMMA)
               (then
                 (let a (call unquote_left src seg_s i))
                 (let b (call unquote_right src a i))
-                (if (call slice_starts_ci src a b "blake3:")
+                (if (call slice_starts_ci src a b "from:")
                   (then
-                    (set hash_s (add a 7))
-                    (set hash_e b))
+                    (let u0 (call unquote_left src (add a 5) b))
+                    (let u1 (call unquote_right src u0 b))
+                    (if (not (call is_remote_url_slice src u0 u1))
+                      (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                    (set src_s u0)
+                    (set src_e u1))
                   (else
-                    (if (call slice_starts_ci src a b "allow:")
+                    (if (call slice_starts_ci src a b "blake3:")
                       (then
-                        (let m (call parse_cap_list src (add a 6) inner_e))
-                        (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
-                        (set allow_mask m)
-                        (set done true)))))
+                        (let h0 (call unquote_left src (add a 7) b))
+                        (let h1 (call unquote_right src h0 b))
+                        (if (not (call is_hex_hash_slice src h0 h1))
+                          (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                        (set hash_s h0)
+                        (set hash_e h1))
+                      (else
+                        (if (call slice_starts_ci src a b "allow:")
+                          (then
+                            (let m (call parse_cap_list src (add a 6) inner_e))
+                            (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                            (set allow_mask m)
+                            (set done true)))))))
                 (set seg_s (add i 1))))
             (set i (add i 1)))
           (if (and (not done) (lt seg_s inner_e))
             (then
               (let a (call unquote_left src seg_s inner_e))
               (let b (call unquote_right src a inner_e))
-              (if (call slice_starts_ci src a b "blake3:")
+              (if (call slice_starts_ci src a b "from:")
                 (then
-                  (set hash_s (add a 7))
-                  (set hash_e b))
+                  (let u0 (call unquote_left src (add a 5) b))
+                  (let u1 (call unquote_right src u0 b))
+                  (if (not (call is_remote_url_slice src u0 u1))
+                    (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                  (set src_s u0)
+                  (set src_e u1))
                 (else
-                  (if (call slice_starts_ci src a b "allow:")
+                  (if (call slice_starts_ci src a b "blake3:")
                     (then
-                      (let m (call parse_cap_list src (add a 6) inner_e))
-                      (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
-                      (set allow_mask m)))))))))
+                      (let h0 (call unquote_left src (add a 7) b))
+                      (let h1 (call unquote_right src h0 b))
+                      (if (not (call is_hex_hash_slice src h0 h1))
+                        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                      (set hash_s h0)
+                      (set hash_e h1))
+                    (else
+                      (if (call slice_starts_ci src a b "allow:")
+                        (then
+                          (let m (call parse_cap_list src (add a 6) inner_e))
+                          (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                          (set allow_mask m)))))))))))
       (do (call emit_rec out REC_DEP ps pe hash_s hash_e allow_mask))
+      (if (gt src_e src_s)
+        (then (do (call emit_rec out REC_DEP_SRC src_s src_e line_no 0 0))))
       (store out 10 (add (load out 10) 1))
       (ret STATUS_OK)))
 
@@ -2448,12 +2507,17 @@
       (let path_lim (select (ge lp 0) lp b))
       (let ps (call unquote_left src rhs_s path_lim))
       (let pe (call unquote_right src ps path_lim))
-      (if (or (le (sub pe ps) 5) (call is_unsafe_file_path_ex src ps pe false))
-        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
-      (if (not (call slice_eq_ci src (sub pe 5) pe ".wasm"))
-        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let is_rem (call is_remote_url_slice src ps pe))
+      (if (not is_rem)
+        (then
+          (if (or (le (sub pe ps) 5) (call is_unsafe_file_path_ex src ps pe false))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+          (if (not (call slice_eq_ci src (sub pe 5) pe ".wasm"))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))))
       (let_mut hs 0)
       (let_mut he 0)
+      (let_mut allow_mask -1)
+      (let_mut has_allow 0)
       (if (ge lp 0)
         (then
           (let rp (call rfind_byte src lp b CH_RPAREN))
@@ -2461,17 +2525,60 @@
             (then (ret (call fail_at out ERR_BAD_DEP line_no))))
           (let ins (call trim_left src (add lp 1) rp))
           (let ine (call trim_right src ins rp))
-          (if (not (call slice_starts_ci src ins ine "blake3:"))
-            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
-          (let h0 (call unquote_left src (add ins 7) ine))
-          (let h1 (call unquote_right src h0 ine))
-          (if (or (ne (sub h1 h0) 64) (not (call is_hex_hash_slice src h0 h1)))
-            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
-          (set hs h0)
-          (set he h1)))
+          (let_mut seg_s ins)
+          (let_mut j ins)
+          (let_mut done false)
+          (while
+            (inv (and (ge seg_s ins) (le seg_s j) (le j ine)
+                      (ge hs 0) (le hs he) (le he (len src))))
+            (decreases (sub ine j))
+            (and (not done) (lt j ine))
+            (if (eq (load_u8 src j) CH_COMMA)
+              (then
+                (let a (call unquote_left src seg_s j))
+                (let bb (call unquote_right src a j))
+                (if (call slice_starts_ci src a bb "blake3:")
+                  (then
+                    (let h0 (call unquote_left src (add a 7) bb))
+                    (let h1 (call unquote_right src h0 bb))
+                    (if (or (ne (sub h1 h0) 64) (not (call is_hex_hash_slice src h0 h1)))
+                      (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                    (set hs h0)
+                    (set he h1))
+                  (else
+                    (if (call slice_starts_ci src a bb "allow:")
+                      (then
+                        (let m (call parse_cap_list src (add a 6) ine))
+                        (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                        (set allow_mask m)
+                        (set has_allow 1)
+                        (set done true))
+                      (else (ret (call fail_at out ERR_BAD_DEP line_no))))))
+                (set seg_s (add j 1))))
+            (set j (add j 1)))
+          (if (and (not done) (lt seg_s ine))
+            (then
+              (let a (call unquote_left src seg_s ine))
+              (let bb (call unquote_right src a ine))
+              (if (call slice_starts_ci src a bb "blake3:")
+                (then
+                  (let h0 (call unquote_left src (add a 7) bb))
+                  (let h1 (call unquote_right src h0 bb))
+                  (if (or (ne (sub h1 h0) 64) (not (call is_hex_hash_slice src h0 h1)))
+                    (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                  (set hs h0)
+                  (set he h1))
+                (else
+                  (if (call slice_starts_ci src a bb "allow:")
+                    (then
+                      (let m (call parse_cap_list src (add a 6) ine))
+                      (if (lt m 0) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                      (set allow_mask m)
+                      (set has_allow 1))
+                    (else (ret (call fail_at out ERR_BAD_DEP line_no))))))))))
       (do (call emit_rec out 47 as_ ae_ ps pe line_no))
-      (if (gt he hs)
-        (then (do (call emit_rec out 48 hs he line_no 0 0))))
+      (if (or (gt he hs) (eq has_allow 1))
+        (then (do (call emit_rec out 48 hs he line_no allow_mask has_allow))))
       (ret STATUS_OK)))
 
   ; Handles a `## Implements` bullet: `` `Type` : `iface` `` or `` `iface` ``.
