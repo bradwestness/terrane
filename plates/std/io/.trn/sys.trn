@@ -1,0 +1,40 @@
+; Native runtime process memory telemetry & symbolicated crash diagnostics (`std/io/sys`).
+(module std/io/sys
+  (struct MemStats
+    (field ok bool)
+    (field arena_used_bytes i64)
+    (field arena_cap_bytes i64)
+    (field heap_live_bytes i64)
+    (field heap_alloc_count i64)
+    (field peak_rss_bytes i64)
+    (field open_fds i64))
+
+  (fn read_mem_stats
+    (params)
+    (eff alloc io)
+    (ret MemStats)
+    (body
+      (let out (alloc 6))
+      (let n (host sys.mem_stats out))
+      (if (lt n 6)
+        (then (ret (new MemStats false 0 0 0 0 0 0))))
+      (ret (new MemStats true
+        (load out 0) (load out 1) (load out 2)
+        (load out 3) (load out 4) (load out 5)))))
+
+  (fn panic
+    (params (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (do (host sys.panic msg))
+      (ret unit)))
+
+  (fn assert_or_panic
+    (params (val cond bool) (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (if (not cond) (then (do (host sys.panic msg))))
+      (ret unit)))
+)

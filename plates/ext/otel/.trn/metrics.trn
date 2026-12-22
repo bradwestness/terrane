@@ -2,6 +2,7 @@
 (module ext/otel/metrics
   (use std/alloc/str_buf as sb)
   (use std/async/atomic as at)
+  (use std/io/sys as rsys)
 
   (const HIST_BOUND_COUNT i64 10)
   (const HIST_BUCKET_SLOTS i64 11)
@@ -214,5 +215,38 @@
       (do (call sb::str_buf_push_bytes out "_count "))
       (do (call sb::str_buf_push_i64 out (call at::atomic_load (get h count))))
       (do (call sb::str_buf_push_u8 out 10))
+      (ret unit)))
+
+  (fn push_raw_gauge
+    (params (mut out sb::StrBuf) (ref nm bytes) (ref help bytes) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out "# HELP "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out help))
+      (do (call sb::str_buf_push_bytes out "\n# TYPE "))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_bytes out " gauge\n"))
+      (do (call sb::str_buf_push_bytes out nm))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_i64 out v))
+      (do (call sb::str_buf_push_u8 out 10))
+      (ret unit)))
+
+  (fn prom_push_runtime_metrics
+    (params (mut out sb::StrBuf))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let ms (call rsys::read_mem_stats))
+      (if (not (get ms ok)) (then (ret unit)))
+      (do (call push_raw_gauge out "process_arena_used_bytes" "Bump arena bytes currently allocated" (get ms arena_used_bytes)))
+      (do (call push_raw_gauge out "process_arena_cap_bytes" "Bump arena virtual capacity in bytes" (get ms arena_cap_bytes)))
+      (do (call push_raw_gauge out "process_heap_live_bytes" "Live OS-reclaimable heap bytes allocated via mem.*" (get ms heap_live_bytes)))
+      (do (call push_raw_gauge out "process_heap_alloc_count" "Active OS-reclaimable heap allocations" (get ms heap_alloc_count)))
+      (do (call push_raw_gauge out "process_resident_memory_peak_bytes" "Peak resident set size in bytes" (get ms peak_rss_bytes)))
+      (do (call push_raw_gauge out "process_open_fds" "Number of open file descriptors or OS handles" (get ms open_fds)))
       (ret unit)))
 )

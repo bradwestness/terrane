@@ -44,17 +44,38 @@
                 (eq (load_u8 m 0) 72) (eq (load_u8 m 1) 69)
                 (eq (load_u8 m 2) 65) (eq (load_u8 m 3) 68)))))
 
-  (fn connect_http
-    (params (ref host bytes) (val port i64))
+  (fn connect_http_timeout
+    (params (ref host bytes) (val port i64) (val connect_ms i64) (val io_ms i64))
     (eff alloc fs net)
     (ret HttpConn)
     (body
       (let e (alloc_bytes 0))
-      (let fd (call tcp::connect host port))
+      (let fd (call tcp::connect_timeout host port connect_ms))
+      (if (and (ge fd 0) (gt io_ms 0))
+        (then
+          (if (not (call tcp::set_timeout fd io_ms))
+            (then
+              (do (call tcp::close fd))
+              (ret (new HttpConn -1 e port e))))))
       (let hlen (len host))
       (let hcopy (alloc_bytes hlen))
       (if (gt hlen 0) (then (copy_bytes hcopy 0 host 0 hlen)))
       (ret (new HttpConn fd hcopy port e))))
+
+  (fn connect_http
+    (params (ref host bytes) (val port i64))
+    (eff alloc fs net)
+    (ret HttpConn)
+    (body (ret (call connect_http_timeout host port 5000 15000))))
+
+  (fn conn_set_timeout
+    (params (ref conn HttpConn) (val io_ms i64))
+    (eff net)
+    (ret bool)
+    (body
+      (let fd (get conn fd))
+      (if (lt fd 0) (then (ret false)))
+      (ret (call tcp::set_timeout fd io_ms))))
 
   (fn conn_is_open
     (params (ref conn HttpConn))
@@ -267,8 +288,9 @@
           (ret (new HttpResponse true (get rh status) (get rh headers) out_b))))
       (ret (new HttpResponse true (get rh status) (get rh headers) raw_body))))
 
-  (fn request_once
-    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+  (fn request_once_timeout
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)
+            (val connect_ms i64) (val io_ms i64))
     (eff alloc fs http net)
     (ret HttpResponse)
     (body
@@ -276,11 +298,17 @@
       (if (not (get pu ok)) (then (ret (call mk_err_resp))))
       (if (get pu is_https)
         (then (ret (call tls_request method url extra_headers body))))
-      (let conn (call connect_http (get pu host) (get pu port)))
+      (let conn (call connect_http_timeout (get pu host) (get pu port) connect_ms io_ms))
       (if (not (call conn_is_open conn)) (then (ret (call mk_err_resp))))
       (let resp (call conn_request conn method (get pu target) extra_headers body false))
       (do (call conn_close conn))
       (ret resp)))
+
+  (fn request_once
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body (ret (call request_once_timeout method url extra_headers body 5000 15000))))
 
   (fn same_origin
     (params (ref a cw::ParsedUrl) (ref b cw::ParsedUrl))
@@ -291,8 +319,9 @@
                 (eq (get a port) (get b port))
                 (call cur::bytes_eq (get a host) (get b host))))))
 
-  (fn request
-    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+  (fn request_timeout
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)
+            (val connect_ms i64) (val io_ms i64))
     (eff alloc fs http net)
     (ret HttpResponse)
     (body
@@ -305,7 +334,7 @@
         (inv (and (ge hops 0) (le hops (add MAX_REDIRECTS 1))))
         (decreases (sub (add MAX_REDIRECTS 1) hops))
         (le hops MAX_REDIRECTS)
-        (let resp (call request_once cur_m cur_u cur_h cur_b))
+        (let resp (call request_once_timeout cur_m cur_u cur_h cur_b connect_ms io_ms))
         (if (or (not (get resp ok)) (not (call cw::is_redirect_status (get resp status))))
           (then (ret resp)))
         (if (eq hops MAX_REDIRECTS) (then (ret resp)))
@@ -326,6 +355,12 @@
         (set cur_u next_u)
         (set hops (add hops 1)))
       (ret (call mk_err_resp))))
+
+  (fn request
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes))
+    (eff alloc fs http net)
+    (ret HttpResponse)
+    (body (ret (call request_timeout method url extra_headers body 5000 15000))))
 
   (fn request_with_retry
     (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)

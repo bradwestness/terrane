@@ -5523,8 +5523,8 @@ class NativeCliSuite:
                             disp = struct.unpack_from("<i", raw, pos + 2)[0]
                             target_rva = t_va + (pos - t_roff) + 6 + disp
                             if i_va <= target_rva < i_va + i_vsz:
-                                off_in_iat = target_rva - (i_va + 568)
-                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8, (
+                                off_in_iat = target_rva - (i_va + 656)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8, (
                                     f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
                                 )
                                 iat_hits += 1
@@ -5815,8 +5815,8 @@ class NativeCliSuite:
                                 disp = struct.unpack_from("<i", raw, pos + 2)[0]
                                 target_rva = t_va + (pos - t_roff) + 6 + disp
                                 if i_va <= target_rva < i_va + i_vsz:
-                                    off_in_iat = target_rva - (i_va + 568)
-                                    assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8, (
+                                    off_in_iat = target_rva - (i_va + 656)
+                                    assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8, (
                                         f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
                                     )
                                     iat_hits += 1
@@ -6056,8 +6056,8 @@ class NativeCliSuite:
                             disp = struct.unpack_from("<i", raw, pos + 2)[0]
                             target_rva = t_va + (pos - t_roff) + 6 + disp
                             if i_va <= target_rva < i_va + i_vsz:
-                                off_in_iat = target_rva - (i_va + 568)
-                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 54 * 8
+                                off_in_iat = target_rva - (i_va + 656)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8
                         pos += 1
 
     def test_app_framework_phase1_config_log_host(self) -> None:
@@ -6991,6 +6991,289 @@ class NativeCliSuite:
                 lres = run_cmd([str(ll_bin)], cwd=ws)
                 assert lres.stdout == b"SLAB_HEAP_RECLAIM_OK", f"unexpected llvm heap_probe stdout: {lres.stdout!r}"
 
+    def test_monotonic_clock_socket_deadlines_panic_backtrace_and_dwarf(self) -> None:
+        """Suite #46: clock.mono_ns, per-op TCP/UDP/HTTP deadlines, .rodata panic backtraces, sys.mem_stats -> OTel Prometheus, & LLVM DWARF -g."""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "time", "io", "net", "http", "async", "compress", "json", "rand"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("otel", "http", "resilience", "pave"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            # 1. Silent TCP server (accepts and stalls) + live TCP echo server + silent UDP server
+            silent_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            silent_tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            silent_tcp.bind(("127.0.0.1", 0))
+            silent_tcp.listen(4)
+            silent_tcp_port = silent_tcp.getsockname()[1]
+
+            live_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            live_tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            live_tcp.bind(("127.0.0.1", 0))
+            live_tcp.listen(4)
+            live_tcp_port = live_tcp.getsockname()[1]
+
+            silent_udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            silent_udp.bind(("127.0.0.1", 0))
+            silent_udp_port = silent_udp.getsockname()[1]
+
+            stop_ev = threading.Event()
+            held_conns: list[socket.socket] = []
+
+            def silent_accept_loop() -> None:
+                silent_tcp.settimeout(0.1)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = silent_tcp.accept()
+                        held_conns.append(c)
+                    except OSError:
+                        pass
+
+            def live_http_loop() -> None:
+                live_tcp.settimeout(0.1)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = live_tcp.accept()
+                        c.settimeout(2.0)
+                        try:
+                            c.recv(1024)
+                            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nPONG")
+                        finally:
+                            c.close()
+                    except OSError:
+                        pass
+
+            t_sil = threading.Thread(target=silent_accept_loop, daemon=True)
+            t_liv = threading.Thread(target=live_http_loop, daemon=True)
+            t_sil.start()
+            t_liv.start()
+
+            try:
+                # Plate A: monotonic clock + TCP/UDP/HTTP deadlines + sys.mem_stats + Prometheus gauges
+                p_dir = plates / "diag_probe"
+                (p_dir / ".trn").mkdir(parents=True)
+                diag_deps = (
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/time` (allow: `clock`)\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `std/http` (allow: `alloc, clock, fs, http, net`)\n"
+                    "- `ext/otel` (allow: `alloc, async, io`)\n"
+                    "- `ext/http` (allow: `alloc, clock, fs, http, net, rng`)\n\n"
+                )
+                (p_dir / "_plate.trn.v.md").write_text(
+                    "# diag_probe\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                    + diag_deps
+                    + "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (p_dir / "main.trn.v.md").write_text(
+                    "# diag_probe/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                    + diag_deps
+                    + "## Behavior\n\n### `main(args: string) -> int`\n\nRuns monotonic clock, socket deadline, and mem_stats checks.\n",
+                    encoding="utf-8",
+                )
+                (p_dir / ".trn" / "main.trn").write_text(
+                    f"""(module diag_probe/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use std/io/sys as rsys)
+  (use std/net/tcp as tcp)
+  (use std/net/dns as dns)
+  (use std/http/fetch as hf)
+  (use ext/otel/metrics as omet)
+
+  (fn main
+    (params (ref _args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      ; 1. Monotonic clock advances across sleep_ms
+      (let t0 (call clk::mono_ns))
+      (let m0 (call clk::mono_ms))
+      (do (call clk::sleep_ms 30))
+      (let t1 (call clk::mono_ns))
+      (let el_ns (call clk::mono_elapsed_ns t0))
+      (if (or (le t0 0) (lt t1 t0) (lt el_ns 15000000)) (then (ret 10)))
+      (if (not (call clk::mono_deadline_reached m0 15)) (then (ret 11)))
+
+      ; 2. Live HTTP request with explicit deadlines succeeds
+      (let ok_r (call hf::request_timeout "GET" "http://127.0.0.1:{live_tcp_port}/ping" "" "" 1000 1000))
+      (if (or (not (get ok_r ok)) (ne (get ok_r status) 200) (ne (len (get ok_r body)) 4)) (then (ret 12)))
+
+      ; 3. Stalled TCP read deadline aborts cleanly (does not hang!)
+      (let sfd (call tcp::connect_ip_timeout 2130706433 {silent_tcp_port} 1000))
+      (if (lt sfd 0) (then (ret 13)))
+      (let r_stalled (call tcp::read_timeout sfd 64 120))
+      (do (call tcp::close sfd))
+      (if (ne (len r_stalled) 0) (then (ret 14)))
+
+      ; 4. Stalled HTTP server deadline aborts cleanly
+      (let hung_r (call hf::request_timeout "GET" "http://127.0.0.1:{silent_tcp_port}/hang" "" "" 500 150))
+      (if (get hung_r ok) (then (ret 15)))
+
+      ; 5. Stalled UDP DNS timeout aborts cleanly
+      (let dns_res (call dns::resolve_ipv4_via_timeout "timeout.test" 2130706433 {silent_udp_port} 120))
+      (if (ne dns_res -1) (then (ret 16)))
+
+      ; 6. sys.mem_stats tracks live OS heap + arena + peak RSS + open FDs and formats Prometheus gauges
+      (let ms0 (call rsys::read_mem_stats))
+      (let hb0 (get ms0 heap_live_bytes))
+      (let hc0 (get ms0 heap_alloc_count))
+      (if (or (not (get ms0 ok)) (le (get ms0 arena_cap_bytes) 1000000000) (le (get ms0 peak_rss_bytes) 0)
+              (lt hb0 0) (lt hc0 0) (gt hb0 1000000000000) (gt hc0 1000000000))
+        (then (ret 17)))
+      (let_mut hbuf (host mem.alloc_bytes 1048576))
+      (store_u8 hbuf 0 77)
+      (store_u8 hbuf 1048575 88)
+      (let ms1 (call rsys::read_mem_stats))
+      (let hb1 (get ms1 heap_live_bytes))
+      (let hc1 (get ms1 heap_alloc_count))
+      (if (or (lt hb1 hb0) (lt hc1 hc0)
+              (lt (sub hb1 hb0) 1048576)
+              (ne (sub hc1 hc0) 1))
+        (then (let _f (host mem.free_bytes hbuf)) (ret 18)))
+      (let prom_sb (call sb::str_buf_new 512))
+      (do (call omet::prom_push_runtime_metrics prom_sb))
+      (let prom (call sb::str_buf_finish prom_sb))
+      (let freed (host mem.free_bytes hbuf))
+      (let ms2 (call rsys::read_mem_stats))
+      (if (or (ne freed 1)
+              (ne (get ms2 heap_live_bytes) hb0)
+              (ne (get ms2 heap_alloc_count) hc0))
+        (then (ret 19)))
+      (do (host io.write_bytes prom))
+      (do (host io.write_bytes "DIAG_RUNTIME_OK"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                run_cmd([self.terrane, "verify", "plates/diag_probe/main.trn.v.md", "--no-cache"], cwd=ws)
+                bin_a = ws / exe("diag_probe_bin")
+                run_cmd([self.terrane, "build", "diag_probe", "--native", "--no-cache", "-o", str(bin_a)], cwd=ws)
+                t0 = time.monotonic()
+                res_a = run_cmd([str(bin_a)], cwd=ws, timeout=15)
+                dt_a = time.monotonic() - t0
+                out_a = res_a.stdout.decode("utf-8", errors="replace")
+                for needle in (
+                    "process_arena_used_bytes ",
+                    "process_heap_live_bytes ",
+                    "process_resident_memory_peak_bytes ",
+                    "process_open_fds ",
+                    "DIAG_RUNTIME_OK",
+                ):
+                    assert needle in out_a, f"missing {needle!r} in diag_probe stdout:\n{out_a}"
+                assert dt_a < 10.0, f"socket deadlines took too long ({dt_a:.2f}s)"
+
+                # Plate B: .rodata symbolicated panic backtrace + LLVM DWARF -g
+                p_pan = plates / "panic_probe"
+                (p_pan / ".trn").mkdir(parents=True)
+                panic_deps = "## Dependencies\n- `std/time` (allow: `clock`)\n- `std/io` (allow: `alloc, io`)\n\n"
+                (p_pan / "_plate.trn.v.md").write_text(
+                    "# panic_probe\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
+                    + panic_deps
+                    + "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 1 MB\n- Fuel: <= 1,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (p_pan / "main.trn.v.md").write_text(
+                    "# panic_probe/main\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
+                    + panic_deps
+                    + "## Behavior\n\n### `main(args: string) -> int`\n\nTriggers a nested panic backtrace.\n",
+                    encoding="utf-8",
+                )
+                (p_pan / ".trn" / "main.trn").write_text(
+                    """(module panic_probe/main
+  (use std/time/clock as clk)
+  (use std/io/sys as rsys)
+
+  (fn inner_crash_frame
+    (params (val tag i64))
+    (eff alloc clock io)
+    (ret i64)
+    (body
+      (let _t (call clk::mono_ns))
+      (let _ms (call rsys::read_mem_stats))
+      (if (eq tag 42)
+        (then (do (call rsys::panic "invariant boom"))))
+      (ret tag)))
+
+  (fn outer_caller_frame
+    (params (val x i64))
+    (eff alloc clock io)
+    (req (le x 1000))
+    (ret i64)
+    (body
+      (ret (call inner_crash_frame (add x 1)))))
+
+  (fn main
+    (params (ref _args bytes))
+    (eff alloc clock io)
+    (ret i64)
+    (body
+      (ret (call outer_caller_frame 41))))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                run_cmd([self.terrane, "verify", "plates/panic_probe/main.trn.v.md", "--no-cache"], cwd=ws)
+                bin_b = ws / exe("panic_probe_bin")
+                run_cmd([self.terrane, "build", "panic_probe", "--native", "--no-cache", "-o", str(bin_b)], cwd=ws)
+                pres = subprocess.run([str(bin_b)], cwd=ws, capture_output=True, timeout=10)
+                assert pres.returncode == 101, f"expected exit 101 from sys.panic, got {pres.returncode}; stderr={pres.stderr!r}"
+                err_txt = pres.stderr.decode("utf-8", errors="replace")
+                for needle in ("panic: invariant boom", "stack backtrace:", "inner_crash_frame", "outer_caller_frame", "main"):
+                    assert needle in err_txt, f"missing {needle!r} in native panic backtrace:\n{err_txt}"
+
+                # Cross-compile panic_probe & diag_probe across all 4 native targets
+                for tgt, fname, magic in [
+                    ("linux-x86_64", "pp_lin64", b"\x7fELF"),
+                    ("linux-arm64", "pp_arm64", b"\x7fELF"),
+                    ("macos-arm64", "pp_mac64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", "pp_win64.exe", b"MZ"),
+                ]:
+                    out_p = ws / fname
+                    run_cmd([self.terrane, "build", "panic_probe", "--target", tgt, "--no-cache", "-o", str(out_p)], cwd=ws)
+                    assert out_p.read_bytes()[:4].startswith(magic), f"bad magic for {tgt}"
+
+                # Verify --target llvm emits valid DWARF -g metadata and compiles/runs cleanly with clang -O2 -g
+                ll_path = ws / "panic_probe.ll"
+                run_cmd([self.terrane, "build", "panic_probe", "--target", "llvm", "--no-cache", "-o", str(ll_path)], cwd=ws)
+                ll_txt = ll_path.read_text(encoding="utf-8")
+                assert "!llvm.dbg.cu = !{!1}" in ll_txt and "!DISubprogram(" in ll_txt and "inner_crash_frame" in ll_txt
+                clang = shutil.which("clang")
+                if clang and platform.system() == "Linux":
+                    ll_bin = ws / "panic_probe_llvm"
+                    cres = run_cmd([clang, "-O2", "-g", "-Wno-override-module", str(ll_path), "-o", str(ll_bin)], cwd=ws)
+                    assert b"ignoring invalid debug info" not in cres.stderr, f"invalid LLVM DWARF: {cres.stderr!r}"
+                    lpres = subprocess.run([str(ll_bin)], cwd=ws, capture_output=True, timeout=10)
+                    assert lpres.returncode == 101 and b"panic: invariant boom" in lpres.stderr
+                    dd = shutil.which("llvm-dwarfdump")
+                    if dd:
+                        dres = run_cmd([dd, "--debug-info", str(ll_bin)], cwd=ws)
+                        dtxt = dres.stdout.decode("utf-8", errors="replace")
+                        assert 'DW_AT_producer\t("terrane")' in dtxt and 'DW_AT_name\t("main")' in dtxt
+            finally:
+                stop_ev.set()
+                for c in held_conns:
+                    try:
+                        c.close()
+                    except OSError:
+                        pass
+                silent_tcp.close()
+                live_tcp.close()
+                silent_udp.close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -7038,6 +7321,7 @@ class NativeCliSuite:
             self.test_llvm_ir_backend_and_o3_vectorization,
             self.test_socket_io_uring_multishot_and_fallback,
             self.test_reclaimable_slab_heap_and_os_rss_reclamation,
+            self.test_monotonic_clock_socket_deadlines_panic_backtrace_and_dwarf,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

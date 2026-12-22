@@ -6,7 +6,7 @@ Virtualized deterministic monotonic clock and deadline checks.
 - `DEFAULT_NOW_MS = 1000`
 
 ## Limits
-- Wasm size: <= 2 KB
+- Wasm size: <= 4 KB
 
 ## Behavior
 
@@ -55,3 +55,33 @@ Reads the current Unix / virtual timestamp in nanoseconds from the host `clock` 
 Returns saturating nanoseconds elapsed since `start_ns` (`0` if `start_ns` is in the future).
 
 - Returns `result >= 0`
+
+### `mono_ns() -> int`
+
+Reads the OS monotonic clock in nanoseconds (`CLOCK_MONOTONIC` on Linux, hardware `cntvct_el0`
+on Apple Silicon macOS, `QueryPerformanceCounter` on Windows, deterministic SimClock in Wasm),
+immune to wall-clock NTP adjustments.
+
+### `mono_ms() -> int`
+
+Reads the OS monotonic clock in milliseconds (`mono_ns() / 1_000_000`), clamped to `>= 0`.
+
+- Returns `result >= 0`
+
+### `mono_elapsed_ns(start_ns: int) -> int`
+
+Returns saturating monotonic nanoseconds elapsed since `start_ns` (`0` if `start_ns` is in the future).
+
+- Returns `result >= 0`
+
+### `mono_elapsed_ms(start_ms: int) -> int`
+
+Returns saturating monotonic milliseconds elapsed since `start_ms` (`0` if `start_ms` is in the future).
+
+- Returns `result >= 0`
+
+### `mono_deadline_reached(start_ms: int, timeout_ms: int) -> bool`
+
+Returns `true` if at least `timeout_ms` monotonic milliseconds have elapsed since `start_ms`.
+
+- Given `timeout_ms >= 0`

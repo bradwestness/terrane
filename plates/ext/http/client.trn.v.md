@@ -28,8 +28,14 @@ and optional Circuit Breaker fail-fast protection.
 ### `client_new(base_url: bytes) -> HttpClient`
 
 Creates an `HttpClient` anchored at `base_url` with production defaults (`max_attempts = 3`,
-`base_backoff_ms = 150`, `max_backoff_ms = 5000`, `auto_decompress = true`,
-`max_decompress_bytes = 4194304`, `user_agent = "terrane-http/0.1"`).
+`base_backoff_ms = 150`, `max_backoff_ms = 5000`, `connect_timeout_ms = 5000`,
+`io_timeout_ms = 15000`, `auto_decompress = true`, `max_decompress_bytes = 4194304`,
+`user_agent = "terrane-http/0.1"`).
+
+### `client_with_timeouts(c: HttpClient, connect_ms: int, io_ms: int) -> HttpClient`
+
+Returns a copy of `c` with per-operation TCP connect (`connect_ms`) and socket read/write
+(`io_ms`) deadlines clamped to `[0, 600000]` ms (`0` disables the deadline).
 
 ### `client_with_bearer(c: HttpClient, token: bytes) -> HttpClient`
 

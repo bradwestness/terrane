@@ -20,7 +20,7 @@
     (eff alloc clock)
     (ret BenchTimer)
     (body
-      (let now (call clk::now_ns))
+      (let now (call clk::mono_ns))
       (ret (new BenchTimer name now))))
 
   (fn timer_finish
@@ -28,7 +28,7 @@
     (eff alloc clock)
     (ret BenchReport)
     (body
-      (let el_ns0 (call clk::elapsed_ns (get t start_ns)))
+      (let el_ns0 (call clk::mono_elapsed_ns (get t start_ns)))
       (let el_ns (select (gt el_ns0 0) el_ns0 1))
       (let raw_el_ms (div el_ns 1000000))
       (let el_ms (select (gt raw_el_ms 0) raw_el_ms 1))

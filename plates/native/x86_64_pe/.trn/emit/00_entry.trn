@@ -21,7 +21,7 @@
         (let rb (add cs::OFF_IAT_REL (mul i 2)))
         (let doff (load t rb))
         (let iat_idx (load t (add rb 1)))
-        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 54))
+        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 64))
           (then
             (let tgt (add (add idata_delta pe::IAT_OFFSET_IN_IDATA) (mul iat_idx 8)))
             (let rel (sub tgt (add doff 4)))
@@ -106,7 +106,7 @@
       (let idata_delta (mul (div (add text_vsize 4095) 4096) 4096))
       (if (not (call patch_pe_iat_relocs_buf final_code ctx idata_delta))
         (then (ret (call cs::emit_err_bytes 6))))
-      (let need_ws2 (or (call cs::is_rt_used ctx 35) (call cs::is_rt_used ctx 36) (call cs::is_rt_used ctx 37) (call cs::is_rt_used ctx 38) (call cs::is_rt_used ctx 39) (call cs::is_rt_used ctx 57) (call cs::is_rt_used ctx 58) (call cs::is_rt_used ctx 77) (call cs::is_rt_used ctx 78) (call cs::is_rt_used ctx 79) (call cs::is_rt_used ctx 80) (call cs::is_rt_used ctx 94)))
+      (let need_ws2 (or (call cs::is_rt_used ctx 35) (call cs::is_rt_used ctx 36) (call cs::is_rt_used ctx 37) (call cs::is_rt_used ctx 38) (call cs::is_rt_used ctx 39) (call cs::is_rt_used ctx 57) (call cs::is_rt_used ctx 58) (call cs::is_rt_used ctx 77) (call cs::is_rt_used ctx 78) (call cs::is_rt_used ctx 79) (call cs::is_rt_used ctx 80) (call cs::is_rt_used ctx 94) (call cs::is_rt_used ctx 111) (call cs::is_rt_used ctx 112) (call cs::is_rt_used ctx 113)))
       (let need_bcrypt (call cs::is_rt_used ctx 55))
       (let ro_patched (call cs::build_patched_rodata ctx (add 5368713216 code_aligned)))
       (let bin (call pe::pack_pe64_x86_64_opts final_code ro_patched need_ws2 need_bcrypt))

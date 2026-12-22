@@ -73,7 +73,7 @@
       (let rev (call srv::poll_entry_revents (load pfd 0)))
       (if (eq (band rev 1) 0) (then (ret false)))
       (let st (get rt state))
-      (if (call life::host_begin_stop st (call clk::now_ms))
+      (if (call life::host_begin_stop st (call clk::mono_ms))
         (then
           (let lg (get rt log))
           (do (call llog::logger_info lg "shutdown signal received; draining in-flight requests"))))
@@ -86,7 +86,7 @@
     (body
       (let st (get rt state))
       (if (eq (get st phase) life::PHASE_STARTED)
-        (then (do (call life::host_begin_stop st (call clk::now_ms)))))
+        (then (do (call life::host_begin_stop st (call clk::mono_ms)))))
       (let lg (get rt log))
       (let ok_l (call llog::logger_flush_otlp lg))
       (let oc (get rt otlp))
@@ -102,17 +102,18 @@
 
   (fn host_metrics_response
     (params (ref rt HostRuntime))
-    (eff alloc async)
+    (eff alloc async io)
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (let b (call sb::str_buf_new 512))
+      (let b (call sb::str_buf_new 1024))
       (let rc (get rt req_counter))
       (let dh (get rt dur_hist))
       (do (call omet::prom_push_counter b rc))
       (if (and (ge (get b count) 0) (le (get b count) (len (get b data)))
                (eq (len (get dh bounds)) 10) (eq (len (get dh buckets)) 11))
         (then (do (call omet::prom_push_hist b dh))))
+      (do (call omet::prom_push_runtime_metrics b))
       (if (and (ge (get b count) 0) (le (get b count) (len (get b data))))
         (then (ret (call ohttp::prometheus_metrics_response (call sb::str_buf_finish b)))))
       (ret (call ohttp::prometheus_metrics_response ""))))
@@ -131,7 +132,7 @@
       (do (call sb::str_buf_push_i64 id_b seq))
       (let req_id (call sb::str_buf_finish id_b))
       (let admitted (call life::host_enter_request (get rt state)))
-      (let start_ns (call clk::now_ns))
+      (let start_ns (call clk::mono_ns))
       (let tms (select (lt timeout_ms 0) 0 (select (gt timeout_ms 3600000) 3600000 timeout_ms)))
       (let_mut deadline_ns 0)
       (if (and (gt tms 0) (ge start_ns 0) (le start_ns 9000000000000000000))
@@ -199,7 +200,7 @@
     (body
       (let dl (get sc deadline_ns))
       (if (le dl 0) (then (ret false)))
-      (ret (ge (call clk::now_ns) dl))))
+      (ret (ge (call clk::mono_ns) dl))))
 
   (fn scope_end
     (params (mut rt HostRuntime) (mut sc RequestScope) (ref resp_env bytes))
@@ -225,7 +226,7 @@
       (let lbuf (get sc logs))
       (do (call llog::logger_flush_buf lg lbuf tctx req_id))
       (let status (call hs::response_status final_resp))
-      (let now_ns (call clk::now_ns))
+      (let now_ns (call clk::mono_ns))
       (let s_ns (get sc start_ns))
       (let_mut dur_ms 0)
       (if (and (ge now_ns 0) (ge s_ns 0) (ge now_ns s_ns))

@@ -336,11 +336,16 @@
           (if (le t 9000000000000000000) (then (set_field hctx clock_ns (add t 1000000))))
           (store out_res 0 (div t 1000000))
           (ret 0)))
-      (if (call cur::slices_eq wasm fn_off fn_len "clock.now_ns" 0 12)
+      (if (or (call cur::slices_eq wasm fn_off fn_len "clock.now_ns" 0 12)
+              (call cur::slices_eq wasm fn_off fn_len "clock.mono_ns" 0 13))
         (then
           (let t (get hctx clock_ns))
           (if (le t 9000000000000000000) (then (set_field hctx clock_ns (add t 1000))))
           (store out_res 0 t)
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "sys.mem_stats" 0 13)
+        (then
+          (store out_res 0 6)
           (ret 0)))
       (if (call cur::slices_eq wasm fn_off fn_len "clock.sleep_ms" 0 14)
         (then

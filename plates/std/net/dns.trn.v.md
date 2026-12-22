@@ -100,10 +100,25 @@ Resolves `hostname` via a direct RFC 1035 UDP `A`-record query to `(ns_ip, ns_po
 
 - Returns `result >= -1 and result <= 4294967295`
 
+### `resolve_ipv4_via_timeout(hostname: bytes, ns_ip: int, ns_port: int, timeout_ms: int) -> int`
+
+Resolves `hostname` via a direct RFC 1035 UDP `A`-record query to `(ns_ip, ns_port)` bounded by
+`timeout_ms` (`1..=60000` ms) using `net.udp_exchange_timeout`, returning a host-order IPv4
+integer (`0..=4294967295`) or `-1` on timeout or error.
+
+- Returns `result >= -1 and result <= 4294967295`
+
 ### `resolve_ipv4(hostname: bytes) -> int`
 
 Resolves `hostname` to a host-order IPv4 integer (`0..=4294967295`) by checking IPv4 literals /
 `"localhost"`, `/etc/hosts` (or Windows `hosts`), and finally an RFC 1035 UDP DNS query to the
 configured `/etc/resolv.conf` nameserver (defaulting to `1.1.1.1:53`). Returns `-1` on failure.
+
+- Returns `result >= -1 and result <= 4294967295`
+
+### `resolve_ipv4_timeout(hostname: bytes, timeout_ms: int) -> int`
+
+Like `resolve_ipv4`, but bounds any outbound UDP DNS exchange by `timeout_ms` (`1..=60000` ms)
+so stalled nameservers cannot hang worker threads.
 
 - Returns `result >= -1 and result <= 4294967295`

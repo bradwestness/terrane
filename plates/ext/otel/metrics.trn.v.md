@@ -9,11 +9,12 @@ formatters (`ext/otel/metrics`).
 - `HIST_BUCKET_SLOTS = 11`
 
 ## Permissions
-- Only: `alloc, async`
+- Only: `alloc, async, io`
 
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 - `std/async` (allow: `alloc, async`)
+- `std/io` (allow: `alloc, io`)
 
 ## Limits
 - Wasm size: <= 24 KB
@@ -93,3 +94,10 @@ text format.
 
 Appends `# HELP`, `# TYPE ... histogram`, cumulative `_bucket{le="..."}` + `_bucket{le="+Inf"}`,
 `_sum`, and `_count` lines in Prometheus / OpenMetrics text format.
+
+### `prom_push_runtime_metrics(out: std/alloc/str_buf::StrBuf) -> unit`
+
+Queries live process memory & descriptor telemetry via `std/io/sys::read_mem_stats` (`sys.mem_stats`)
+and appends Prometheus gauge lines (`process_arena_used_bytes`, `process_arena_cap_bytes`,
+`process_heap_live_bytes`, `process_heap_alloc_count`, `process_resident_memory_peak_bytes`,
+and `process_open_fds`) to `out`.

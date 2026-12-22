@@ -3,7 +3,7 @@
 Direct WebAssembly 1.0/2.0 binary encoder supporting up to 1024 `const` declarations, 64 structs (512 struct fields), 64 enums (256 variants), hexadecimal literals, short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` boolean control flow, arena-backed structs and zero-allocation WebAssembly 2.0 multi-value scalar value structs (`1..=8` scalar fields, non-nested, non-`mut`-param), bulk `memory.copy`, checked bump allocation with dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, flat multi-way integer `(switch expr (case K ...) [(default ...)])` lowered to Wasm `br_table` (`0x0E`) on dense spans (`<= 256`) with sparse fallback, lexical block-scoped local shadowing, run-length-encoded Wasm local declarations, hoisted `i32` handle base pointers for `buf`/`bytes`/struct locals, constant-index `memarg` offset folding, automatic runtime `(req ...)` precondition entry-guard wrappers on exported functions (with zero overhead on Z3-proved internal calls), fail-closed section/function buffer overflow detection (never emitting truncated WebAssembly), and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
 
 ## Limits
-- Wasm size: <= 60 KB
+- Wasm size: <= 64 KB
 - Fuel: <= 10,000
 
 ## Behavior
