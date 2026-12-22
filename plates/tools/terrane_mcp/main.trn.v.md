@@ -1,6 +1,6 @@
 # tools/terrane_mcp/main
 
-Entrypoint for `terrane-mcp` (`mcp`, `doc`, `init`, `openapi`, `wit`, `std list`, `plate inspect`).
+Entrypoint for `terrane-mcp` (`mcp`, `lsp`, `doc`, `init`, `openapi`, `wit`, `std list`, `plate inspect`).
 
 ## Permissions
 - Only: `alloc, io, fs, smt, proc`
@@ -10,6 +10,7 @@ Entrypoint for `terrane-mcp` (`mcp`, `doc`, `init`, `openapi`, `wit`, `std list`
 - `cli/argv` (allow: `alloc`)
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/init` (allow: `alloc, fs`)
+- `cli/lsp` (allow: `alloc`)
 - `cli/mcp` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)

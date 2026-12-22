@@ -121,10 +121,12 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"fetch\x00examples/app\x00--frozen\x00--json" | "0.1.0" | 0 |
 | b"fetch\x00.\x00--check\x00--lockfile\x00custom.lock" | "0.1.0" | 0 |
 | b"fetch\x00--bogus" | "0.1.0" | 2 |
+| "lsp" | "0.1.0" | 0 |
+| b"lsp\x00--bogus" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=27`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=28`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -158,4 +160,5 @@ Maps a validated CLI command ID (`1..=27`) to its owning capability-scoped tool 
 | 25 | 3 |
 | 26 | 3 |
 | 27 | 3 |
-| 28 | 0 |
+| 28 | 4 |
+| 29 | 0 |
