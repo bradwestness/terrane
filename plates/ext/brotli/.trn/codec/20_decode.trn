@@ -272,17 +272,14 @@
     (body
       (let mt (call read_compressed_meta_header r))
       (if (not (get mt ok)) (then (ret (call neg_err (get mt err)))))
-      (let bs_i (get mt bs_i))
-      (let bs_d (get mt bs_d))
-      (let cmd_bank (get mt cmd_bank))
-      (let dist_bank (get mt dist_bank))
-      (let cmap_d (get mt cmap_d))
       (let npostfix (get mt npostfix))
       (let ndirect (get mt ndirect))
       (if (or (lt npostfix 0) (gt npostfix 3) (lt ndirect 0) (gt ndirect 120)) (then (ret -1)))
       (let_mut ridx ridx_in)
       (let_mut written 0)
       (while (inv (and (ge written 0) (le written mlen) (ge ridx 0) (le ridx 3))) (decreases (sub mlen written)) (lt written mlen)
+        (let bs_i (get mt bs_i))
+        (let cmd_bank (get mt cmd_bank))
         (if (le (get bs_i blen) 0)
           (then
             (let sw (call switch_block_type r bs_i))
@@ -322,6 +319,9 @@
             (if (lt cmd 128)
               (then (set dist (load ring ridx)))
               (else
+                (let bs_d (get mt bs_d))
+                (let dist_bank (get mt dist_bank))
+                (let cmap_d (get mt cmap_d))
                 (if (le (get bs_d blen) 0)
                   (then
                     (let swd (call switch_block_type r bs_d))

@@ -1298,12 +1298,12 @@
       (let_mut is_root 0)
       (let_mut plate_dir sub_dir)
       (let_mut listing sub_listing)
-      (if (eq (len sub_listing) 0)
+      (if (eq (len listing) 0)
         (then
           ; Support single-module Plate targets (`<root_prefix>/<cur_name>.trn.v.md`), e.g. scoped
           ; interface dependencies like `payments/gateway`.
           (let single_sb (call std/alloc/str_buf::str_buf_new 128))
-          (do (call std/alloc/str_buf::str_buf_push_bytes single_sb sub_dir))
+          (do (call std/alloc/str_buf::str_buf_push_bytes single_sb plate_dir))
           (do (call std/alloc/str_buf::str_buf_push_bytes single_sb ".trn.v.md"))
           (let single_spec (call std/alloc/str_buf::str_buf_finish single_sb))
           (if (call std/fs/file::exists single_spec)

@@ -1719,9 +1719,9 @@
           (ret -1)))
       (let_mut mod_raw mod_raw0)
       (let_mut mast mast0)
-      (if (call has_use_item mod_raw0 mast0)
+      (if (call has_use_item mod_raw mast)
         (then
-          (let exp_dep (call compiler/plate_linker::expand_module_uses mod_raw0 mast0))
+          (let exp_dep (call compiler/plate_linker::expand_module_uses mod_raw mast))
           (if (or (eq (len exp_dep) 0) (gt (len exp_dep) MAX_LEX_BYTES))
             (then
               (do (call push_err err_spans err_cnt err_sb "invalid (use <module> as <alias>) in dependency module"))
@@ -1742,9 +1742,9 @@
       (if (and (ge (len sbuf) SPEC_HDR) (eq (load sbuf 0) 0))
         (then
           (let local_inv_sb (call std/alloc/str_buf::str_buf_new 256))
-          (let exp_tlv (call build_exports_tlv spec_clean sbuf mod_raw mast ns local_inv_sb inv_meta ty_cnts ty_sb))
+          (let exp_tlv (call build_exports_tlv spec_clean sbuf contracted c_ast ns local_inv_sb inv_meta ty_cnts ty_sb))
           (let local_invs_tlv (call std/alloc/str_buf::str_buf_finish local_inv_sb))
-          (let ov (call compiler/spec_verify::overlay_spec_contracts_with_invs mod_raw mast exp_tlv local_invs_tlv))
+          (let ov (call compiler/spec_verify::overlay_spec_contracts_with_invs contracted c_ast exp_tlv local_invs_tlv))
           (if (and (gt (len ov) 1) (eq (load_u8 ov 0) 0))
             (then
               (let csrc (call cli/plate/parts::copy_slice ov 1 (sub (len ov) 1)))

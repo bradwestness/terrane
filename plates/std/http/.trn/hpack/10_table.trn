@@ -344,7 +344,7 @@
                 (let ir (call decode_int block pos pbits))
                 (if (not (get ir ok)) (then (ret (new HpackDecoded false e))))
                 (let_mut p2 (get ir next_off))
-                (let_mut hname e)
+                (let_mut hname "")
                 (if (gt (get ir value) 0)
                   (then
                     (let ent (call lookup_index tbl (get ir value)))

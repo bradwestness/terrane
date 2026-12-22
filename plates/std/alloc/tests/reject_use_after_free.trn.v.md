@@ -1,14 +1,14 @@
 # std/alloc/tests/reject_use_after_free
 
-Negative proof test asserting Z3 statically rejects reading from an OS-heap-backed `buf`
-after `(host mem.free_buf b)` invalidates its length to `0`.
+Negative static ownership test asserting `ir_checker` rejects reading from an OS-heap-backed `buf`
+after `(host mem.free_buf b)` consumes `b` linearly (`E0201` use-after-move/free).
 
 ## Permissions
 - Only: `alloc`
 
 ## Expect Failure
 - Stage: `proof`
-- Contains: `buf_bounds`
+- Contains: `E0201`
 
 ## Tests
 

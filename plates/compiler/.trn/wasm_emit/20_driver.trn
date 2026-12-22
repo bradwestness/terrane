@@ -1517,7 +1517,7 @@
       (let imp_sec (alloc_bytes 1024))
       (let func_sec (alloc_bytes 16384))
       (let exp_sec (alloc_bytes 131072))
-      (let code_sec (alloc_bytes 1048576))
+      (let code_sec (alloc_bytes 2097152))
       (let fn_buf (alloc_bytes 32768))
 
       ; Header counts for type, import, export sections (`func_sec` & `code_sec` written after Pass 1)
@@ -1783,7 +1783,7 @@
       ; Pass 2 over defined functions: emit unguarded internal bodies into `code_sec`
       (let_mut ci 0)
       (while
-        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 1048576)))
+        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 2097152)))
         (decreases (sub fn_count ci))
         (lt ci fn_count)
         (let first_cl (load fn_clauses ci))
@@ -1794,7 +1794,7 @@
       ; Pass 3 over `(req ...)` functions: emit runtime-guarded export wrapper bodies into `code_sec`
       (let_mut ri 0)
       (while
-        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 1048576)))
+        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 2097152)))
         (decreases (sub fn_count ri))
         (lt ri fn_count)
         (if (ne (load fn_has_req ri) 0)
@@ -1807,7 +1807,7 @@
       ; Pass 4 over closure thunks: emit thunk bodies into `code_sec`
       (let_mut ki 0)
       (while
-        (inv (and (ge ki 0) (le ki clos_cnt) (ge cpos 0) (le cpos 1048576)))
+        (inv (and (ge ki 0) (le ki clos_cnt) (ge cpos 0) (le cpos 2097152)))
         (decreases (sub clos_cnt ki))
         (lt ki clos_cnt)
         (let cb (add CLOS_BASE (mul ki 5)))

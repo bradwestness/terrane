@@ -324,7 +324,7 @@
                   (set_field hc rx_off 0)
                   (let_mut eit 0)
                   (while (inv (and (ge eit 0) (le eit 512))) (decreases (sub 512 eit)) (lt eit 512)
-                    (let ch (call tls::tls_read tc 16384))
+                    (let ch (call tls::tls_read (get hc tc) 16384))
                     (if (eq (len ch) 0) (then (break)))
                     (if (or (gt (get bsb count) MAX_BODY_BYTES) (gt (len ch) (sub MAX_BODY_BYTES (get bsb count))))
                       (then (do (call https_close hc)) (ret (call bad_resp))))

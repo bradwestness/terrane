@@ -540,9 +540,8 @@
           (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
           (do (call cs::emit_u8 ctx 80))
           ; lea rdi, [rip + rel32] patched via add_call_reloc to worker_fn!
-          (let st (get ctx st))
           (do (call x64_emit3 ctx 72 141 61))
-          (do (call cs::add_call_reloc ctx (load st 0) wfidx))
+          (do (call cs::add_call_reloc ctx (load (get ctx st) 0) wfidx))
           (do (call cs::emit_u32_le ctx 0))
           (do (call x64_pop_param_reg ctx 1))
           (do (call x64_call_rt ctx 74))

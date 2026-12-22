@@ -124,7 +124,7 @@
       (let lifted_p (call compiler/ir_opt::lift_closures src ast))
       (let_mut p_src src)
       (let_mut p_ast ast)
-      (if (and (ne (len lifted_p) (len src)) (le (len lifted_p) 4194303))
+      (if (and (ne (len lifted_p) (len p_src)) (le (len lifted_p) 4194303))
         (then
           (let lptoks (call compiler/sexpr_lexer::tokenize lifted_p))
           (let lpast (call compiler/sexpr_parser::parse_tokens lptoks))

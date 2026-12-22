@@ -317,8 +317,8 @@
           (ret 1)))
       (let_mut work_src src)
       (let_mut work_ast ast)
-      (let lifted (call compiler/ir_opt::lift_closures src ast))
-      (if (and (ne (len lifted) (len src)) (le (len lifted) 4194303))
+      (let lifted (call compiler/ir_opt::lift_closures work_src work_ast))
+      (if (and (ne (len lifted) (len work_src)) (le (len lifted) 4194303))
         (then
           (let ltoks (call compiler/sexpr_lexer::tokenize lifted))
           (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))

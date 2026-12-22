@@ -83,7 +83,7 @@
       (if (gt (len extra_timing) 0)
         (then
           (let tb (call sb::str_buf_new 96))
-          (do (call sb::str_buf_push_bytes tb app_t))
+          (do (call sb::str_buf_push_bytes tb st_val))
           (do (call sb::str_buf_push_bytes tb ", "))
           (do (call sb::str_buf_push_bytes tb extra_timing))
           (set st_val (call sb::str_buf_finish tb))))

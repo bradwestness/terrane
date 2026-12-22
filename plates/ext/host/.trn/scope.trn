@@ -223,7 +223,7 @@
       (let extra_t (get sc extra_timing))
       (let_mut final_resp with_id)
       (if (and (eq (len (get dh bounds)) 10) (eq (len (get dh buckets)) 11))
-        (then (set final_resp (call ohttp::finish_http_response sp with_id sbatch rc dh extra_t))))
+        (then (set final_resp (call ohttp::finish_http_response sp final_resp sbatch rc dh extra_t))))
       (let lg (get rt log))
       (let tctx (get sp ctx))
       (let lbuf (get sc logs))

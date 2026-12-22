@@ -135,12 +135,11 @@
     (eff)
     (ret unit)
     (body
-      (let m (get st meta))
-      (let pos (load m 11))
+      (let pos (load (get st meta) 11))
       (if (or (lt pos 0) (gt pos (sub MAX_BODY 24)))
-        (then (store m 12 1) (ret unit)))
+        (then (store (get st meta) 12 1) (ret unit)))
       (let npos (call fmt_i64_into (get st body) pos v))
-      (store m 11 npos)))
+      (store (get st meta) 11 npos)))
 
   (fn push_a
     (params (mut st LlvmState) (ref s bytes))
@@ -161,12 +160,11 @@
     (eff)
     (ret unit)
     (body
-      (let m (get st meta))
-      (let pos (load m 10))
+      (let pos (load (get st meta) 10))
       (if (or (lt pos 0) (gt pos (sub MAX_ALLOCAS 24)))
-        (then (store m 12 1) (ret unit)))
+        (then (store (get st meta) 12 1) (ret unit)))
       (let npos (call fmt_i64_into (get st allocas) pos v))
-      (store m 10 npos)))
+      (store (get st meta) 10 npos)))
 
   (fn next_tmp
     (params (mut st LlvmState))
@@ -266,12 +264,11 @@
     (eff)
     (ret unit)
     (body
-      (let m (get st meta))
-      (if (ne (load m 3) 0) (then (ret unit)))
+      (if (ne (load (get st meta) 3) 0) (then (ret unit)))
       (do (call push_b st "  br label %"))
       (do (call push_lbl st lid))
       (do (call push_u8 st 10))
-      (store m 3 1)))
+      (store (get st meta) 3 1)))
 
   (fn emit_const_i64
     (params (mut st LlvmState) (val c i64))

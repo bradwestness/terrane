@@ -519,8 +519,7 @@
           (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
           (do (call a64_push_x0 ctx))
           ; adrp x0, #0; add x0, x0, #0 patched via add_call_reloc to worker_fn!
-          (let st (get ctx st))
-          (do (call cs::add_call_reloc ctx (load st 0) wfidx))
+          (do (call cs::add_call_reloc ctx (load (get ctx st) 0) wfidx))
           (do (call a64_insn ctx 2415919104))
           (do (call a64_insn ctx 2432696320))
           (do (call a64_pop_reg ctx 1))

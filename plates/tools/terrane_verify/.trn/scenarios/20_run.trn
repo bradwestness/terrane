@@ -476,7 +476,7 @@
           (ret false)))
       (let sc_tag_h (call std/alloc/blake3::blake3_hex spec_src))
       (let_mut sc_h16 sc_tag_h)
-      (if (ge (len sc_tag_h) 16) (then (set sc_h16 (subslice_bytes sc_tag_h 0 16))))
+      (if (ge (len sc_h16) 16) (then (set sc_h16 (subslice_bytes sc_h16 0 16))))
       (let wit_nm (call sb::str_buf_new 48))
       (do (call sb::str_buf_push_bytes wit_nm "terrane_sc_wit_"))
       (do (call sb::str_buf_push_bytes wit_nm sc_h16))

@@ -169,7 +169,7 @@
       (let wrapped (call sb::str_buf_finish wsb))
       (let th (call std/alloc/blake3::blake3_hex wrapped))
       (let_mut th16 th)
-      (if (ge (len th) 16) (then (set th16 (subslice_bytes th 0 16))))
+      (if (ge (len th16) 16) (then (set th16 (subslice_bytes th16 0 16))))
       (let bnm (call sb::str_buf_new 48))
       (do (call sb::str_buf_push_bytes bnm "terrane_test_bin_"))
       (do (call sb::str_buf_push_bytes bnm th16))

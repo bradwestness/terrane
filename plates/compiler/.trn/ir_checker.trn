@@ -78,7 +78,10 @@
   (const FPARAMS_BASE i64 110037)
   (const FTYPE_TID_BASE i64 2000)
   (const FTYPE_TID_END i64 2128)
-  (const ST_WORDS i64 111064)
+  (const ENV_ORIG_BASE i64 111064)
+  (const ENV_FLDH_BASE i64 112088)
+  (const ENV_FLDL_BASE i64 113112)
+  (const ST_WORDS i64 114136)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
 
@@ -787,9 +790,204 @@
           (store st (add b 2) tid)
           (store st (add b 3) mode)
           (store st (add b 4) 0)
+          (store st (add ENV_ORIG_BASE n) -1)
+          (store st (add ENV_FLDH_BASE n) 0)
+          (store st (add ENV_FLDL_BASE n) 0)
           (store st 7 (add n 1))
           (ret n)))
       (ret -1)))
+
+  ; Returns the ultimate root env slot for `slot` by walking `ENV_ORIG_BASE` parent links (up to 16 hops).
+  (fn env_root_slot
+    (params (ref st buf) (val slot i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge slot 0) (lt slot MAX_ENV)))
+    (ens (and (ge result 0) (lt result MAX_ENV)))
+    (ret i64)
+    (body
+      (let_mut cur slot)
+      (let_mut g 0)
+      (while (inv (and (ge cur 0) (lt cur MAX_ENV) (ge g 0) (le g 16)))
+        (decreases (sub 16 g))
+        (lt g 16)
+        (let p (load st (add ENV_ORIG_BASE cur)))
+        (if (or (lt p 0) (ge p MAX_ENV) (eq p cur)) (then (ret cur)))
+        (set cur p)
+        (set g (add g 1)))
+      (ret cur)))
+
+  ; Returns true iff `slot` is a strict descendant of `anc` in the `ENV_ORIG_BASE` tree,
+  ; and its immediate edge out of `anc` overlaps `(fh, flen)` (`flen == 0` matches every edge).
+  (fn env_descends_from_edge
+    (params (ref st buf) (val slot i64) (val anc i64) (val fh i64) (val flen i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge slot 0) (lt slot MAX_ENV)))
+    (ret bool)
+    (body
+      (let_mut cur slot)
+      (let_mut g 0)
+      (while (inv (and (ge cur 0) (lt cur MAX_ENV) (ge g 0) (le g 16)))
+        (decreases (sub 16 g))
+        (lt g 16)
+        (let p (load st (add ENV_ORIG_BASE cur)))
+        (if (or (lt p 0) (ge p MAX_ENV) (eq p cur)) (then (ret false)))
+        (if (eq p anc)
+          (then
+            (let ch (load st (add ENV_FLDH_BASE cur)))
+            (let cl (load st (add ENV_FLDL_BASE cur)))
+            (ret (or (and (eq fh 0) (eq flen 0))
+                     (and (eq ch 0) (eq cl 0))
+                     (and (eq ch fh) (eq cl flen))))))
+        (set cur p)
+        (set g (add g 1)))
+      (ret false)))
+
+  ; Invalidates derived borrows descending from `(anc_slot, fh, flen)` (excluding `skip_slot`).
+  ; When `excl_only != 0`, only mutable borrows (`mode != 3, 7, 8`) are invalidated (for shared reads).
+  (fn env_invalidate_borrows
+    (params (mut st buf) (val anc_slot i64) (val fh i64) (val flen i64) (val excl_only i64) (val skip_slot i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 7))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_ENV) (then (set n MAX_ENV)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (and (ne i skip_slot) (eq (load st (add ENV_MV_BASE (mul i 5))) 0))
+          (then
+            (let imode (load st (add ENV_MODE_BASE (mul i 5))))
+            (if (or (eq excl_only 0) (and (ne imode 3) (ne imode 7) (ne imode 8)))
+              (then
+                (if (call env_descends_from_edge st i anc_slot fh flen)
+                  (then (store st (add ENV_MV_BASE (mul i 5)) 1)))))))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; On `(set_field target field new_val)`: detaches a unique live `mut` borrow of `(target_slot, fh, flen)`
+  ; into an owned handle (supporting safe extract-replace-free) and invalidates any other conflicting borrows.
+  (fn env_detach_or_invalidate_field
+    (params (mut st buf) (val target_slot i64) (val fh i64) (val flen i64) (val skip_slot i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 7))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_ENV) (then (set n MAX_ENV)))
+      (let_mut match_cnt 0)
+      (let_mut only_s -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge match_cnt 0)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (and (ne i skip_slot) (eq (load st (add ENV_MV_BASE (mul i 5))) 0))
+          (then
+            (if (and (eq (load st (add ENV_ORIG_BASE i)) target_slot)
+                     (eq (load st (add ENV_FLDH_BASE i)) fh)
+                     (eq (load st (add ENV_FLDL_BASE i)) flen)
+                     (ne flen 0))
+              (then
+                (set match_cnt (add match_cnt 1))
+                (set only_s i))
+              (else
+                (if (and (eq (load st (add ENV_ORIG_BASE i)) target_slot)
+                         (eq (load st (add ENV_FLDH_BASE i)) 0)
+                         (eq (load st (add ENV_FLDL_BASE i)) 0))
+                  (then (store st (add ENV_MV_BASE (mul i 5)) 1)))))))
+        (set i (add i 1)))
+      (if (and (eq match_cnt 1) (ge only_s 0) (lt only_s MAX_ENV)
+               (eq (load st (add ENV_MODE_BASE (mul only_s 5))) 2))
+        (then
+          (store st (add ENV_MODE_BASE (mul only_s 5)) 1)
+          (store st (add ENV_ORIG_BASE only_s) -1)
+          (store st (add ENV_FLDH_BASE only_s) 0)
+          (store st (add ENV_FLDL_BASE only_s) 0))
+        (else
+          (if (gt match_cnt 0)
+            (then (let _inv (call env_invalidate_borrows st target_slot fh flen 0 skip_slot))))))
+      (ret 0)))
+
+  ; Freezes resource variables referenced by `eid` (atom or direct `(new ...)` / `(make ...)` args) to `ref` (mode 3)
+  ; when shared with a `ref`-taking `thread.spawn` worker so the parent thread cannot mutate them non-atomically.
+  (fn env_freeze_expr_resources
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val eid i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt eid 0) (ge eid node_count)) (then (ret 0)))
+      (let nb (add 4 (mul eid 4)))
+      (let nm (load ast nb))
+      (if (eq (shr_u nm 56) 3)
+        (then
+          (let sp (load ast (add nb 1)))
+          (let sl (band sp MASK_U32))
+          (let sh (call hash_slice src (shr_u sp 32) sl))
+          (let slot (call env_find st sh sl))
+          (if (and (ge slot 0) (lt slot MAX_ENV))
+            (then
+              (let tid (load st (add ENV_BASE (add (mul slot 5) 2))))
+              (let mode (load st (add ENV_MODE_BASE (mul slot 5))))
+              (if (and (call is_resource_type st tid) (ne mode 3) (ne mode 7))
+                (then
+                  (store st (add ENV_MODE_BASE (mul slot 5)) 3)
+                  (let rs (call env_root_slot st slot))
+                  (let rmode (load st (add ENV_MODE_BASE (mul rs 5))))
+                  (if (and (ne rmode 3) (ne rmode 7))
+                    (then (store st (add ENV_MODE_BASE (mul rs 5)) 3)))
+                  (let _inv (call env_invalidate_borrows st rs 0 0 1 slot))))))
+          (ret 0)))
+      (let fc (load ast (add nb 2)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret 0)))
+      (let fsp (load ast (add 5 (mul fc 4))))
+      (let fl (band fsp MASK_U32))
+      (let fh (call hash_slice src (shr_u fsp 32) fl))
+      (let_mut cur -1)
+      ; (new S args...) -> skip S; (make E V args...) -> skip E and V; (get target field) -> freeze target
+      (if (and (eq fl 3) (eq fh 12098878731))
+        (then
+          (let a1 (load ast (add 7 (mul fc 4))))
+          (if (and (ge a1 0) (lt a1 node_count)) (then (set cur (load ast (add 7 (mul a1 4))))))))
+      (if (and (eq fl 4) (eq fh 1584950795555))
+        (then
+          (let a1 (load ast (add 7 (mul fc 4))))
+          (if (and (ge a1 0) (lt a1 node_count))
+            (then
+              (let a2 (load ast (add 7 (mul a1 4))))
+              (if (and (ge a2 0) (lt a2 node_count)) (then (set cur (load ast (add 7 (mul a2 4))))))))))
+      (if (and (eq fl 3) (eq fh 12098758601))
+        (then (set cur (load ast (add 7 (mul fc 4))))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g node_count))) (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let rv (call root_var_node src ast node_count cur))
+        (if (and (ge rv 0) (lt rv node_count))
+          (then
+            (let sp (load ast (add 5 (mul rv 4))))
+            (let sl (band sp MASK_U32))
+            (let sh (call hash_slice src (shr_u sp 32) sl))
+            (let slot (call env_find st sh sl))
+            (if (and (ge slot 0) (lt slot MAX_ENV))
+              (then
+                (let tid (load st (add ENV_BASE (add (mul slot 5) 2))))
+                (let mode (load st (add ENV_MODE_BASE (mul slot 5))))
+                (if (and (call is_resource_type st tid) (ne mode 3) (ne mode 7))
+                  (then
+                    (store st (add ENV_MODE_BASE (mul slot 5)) 3)
+                    (let rs (call env_root_slot st slot))
+                    (let rmode (load st (add ENV_MODE_BASE (mul rs 5))))
+                    (if (and (ne rmode 3) (ne rmode 7))
+                      (then (store st (add ENV_MODE_BASE (mul rs 5)) 3)))
+                    (let _inv (call env_invalidate_borrows st rs 0 0 1 slot))))))))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (ret 0)))
 
   ; Finds innermost live binding `(vh, vlen)` in `env`; returns slot 0..MAX_ENV-1 or -1.
   (fn env_find
@@ -860,8 +1058,8 @@
         (set g (add g 1)))
       (ret -1)))
 
-  ; Returns true if `root_var_node(eid)` resolves to a `ref` borrow (mode 3) or `const bytes` (mode 7),
-  ; and records an exclusive access if `track_access` is active.
+  ; Checks that `root_var_node(eid)` is mutable (not `ref` mode 3 or `const bytes` mode 7),
+  ; records an exclusive access if `track_access` is active, and invalidates conflicting derived borrows.
   (fn check_mutable_target
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val eid i64) (val meta i64))
     (eff)
@@ -879,8 +1077,27 @@
           (if (and (ge slot 0) (lt slot MAX_ENV))
             (then
               (let mode (load st (add ENV_MODE_BASE (mul slot 5))))
-              (if (or (eq mode 3) (eq mode 7))
-                (then (let _d (call record_diag out 26 meta 0))))))))
+              (let rs (call env_root_slot st slot))
+              (let rmode (load st (add ENV_MODE_BASE (mul rs 5))))
+              (if (or (eq mode 3) (eq mode 7) (eq mode 8) (eq rmode 3) (eq rmode 7) (eq rmode 8))
+                (then (let _d (call record_diag out 26 meta 0))))
+              (let_mut sfh 0)
+              (let_mut sfl 0)
+              (if (and (ge eid 0) (lt eid node_count) (ne rv eid))
+                (then
+                  (let efc (load ast (add 6 (mul eid 4))))
+                  (if (and (ge efc 0) (lt efc node_count))
+                    (then
+                      (let ga1 (load ast (add 7 (mul efc 4))))
+                      (if (eq ga1 rv)
+                        (then
+                          (let gf (load ast (add 7 (mul ga1 4))))
+                          (if (and (ge gf 0) (lt gf node_count))
+                            (then
+                              (let gfsp (load ast (add 5 (mul gf 4))))
+                              (set sfl (band gfsp MASK_U32))
+                              (set sfh (call hash_slice src (shr_u gfsp 32) sfl))))))))))
+              (let _inv (call env_invalidate_borrows st slot sfh sfl 0 slot))))))
       (ret 0)))
 
   ; Checks for concurrent aliasing conflicts between `acc_tbl[a0..a1]` and `acc_tbl[b0..b1]`.
@@ -1067,9 +1284,10 @@
               (if (ne missing 0)
                 (then (let _dm (call record_diag out 8 meta missing))))))))
 
-      ; Track root vars passed in this single call for same-call exclusive aliasing (E0204)
-      (let call_rh (alloc 32))
-      (let call_rl (alloc 32))
+      ; Track root origins + fields passed in this single call for same-call exclusive aliasing (E0204)
+      (let call_rs (alloc 32))
+      (let call_fh (alloc 32))
+      (let call_fl (alloc 32))
       (let call_ex (alloc 32))
       (let_mut seen 0)
       (let_mut arg (load ast (add 7 (mul callee_id 4))))
@@ -1097,42 +1315,160 @@
                 (let rh (call hash_slice src (shr_u rspan 32) rlen))
                 (let is_ex (select (or (eq pmode 1) (eq pmode 2)) 1 0))
                 (let _ra (call record_access st rh rlen is_ex))
-                ; Same-call aliasing check
-                (let_mut si 0)
-                (while
-                  (inv (and (ge si 0) (le si seen)))
-                  (decreases (sub seen si))
-                  (lt si seen)
-                  (if (and (eq (load call_rh si) rh) (eq (load call_rl si) rlen) (or (ne is_ex 0) (ne (load call_ex si) 0)))
-                    (then (let _da (call record_diag out 28 meta 0))))
-                  (set si (add si 1)))
-                (if (lt seen 32)
-                  (then
-                    (store call_rh seen rh)
-                    (store call_rl seen rlen)
-                    (store call_ex seen is_ex)
-                    (set seen (add seen 1))))
-                ; Check ref/const_bytes passed as mut/mv (E0202), arena_scope outer-struct mut (E0205), and mark linear mv as moved
                 (let slot (call env_find st rh rlen))
                 (if (and (ge slot 0) (lt slot MAX_ENV))
                   (then
+                    (let rs (call env_root_slot st slot))
+                    (let_mut cfh 0)
+                    (let_mut cfl 0)
+                    ; If arg is direct `(get var field)`, narrow path to `(slot, field)`
+                    (if (ne rv arg)
+                      (then
+                        (let afc (load ast (add 6 (mul arg 4))))
+                        (if (and (ge afc 0) (lt afc node_count))
+                          (then
+                            (let ga1 (load ast (add 7 (mul afc 4))))
+                            (if (eq ga1 rv)
+                              (then
+                                (let gf (load ast (add 7 (mul ga1 4))))
+                                (if (and (ge gf 0) (lt gf node_count))
+                                  (then
+                                    (let gfsp (load ast (add 5 (mul gf 4))))
+                                    (set cfl (band gfsp MASK_U32))
+                                    (set cfh (call hash_slice src (shr_u gfsp 32) cfl))))))))))
+                    ; Same-call aliasing check using Tree-Borrows ancestry + field paths
+                    (let_mut si 0)
+                    (while
+                      (inv (and (ge si 0) (le si seen)))
+                      (decreases (sub seen si))
+                      (lt si seen)
+                      (if (or (ne is_ex 0) (ne (load call_ex si) 0))
+                        (then
+                          (let ss (load call_rs si))
+                          (let sfh (load call_fh si))
+                          (let sfl (load call_fl si))
+                          (let same_s (and (eq ss slot)
+                                           (or (and (eq cfl 0) (eq cfh 0))
+                                               (and (eq sfl 0) (eq sfh 0))
+                                               (and (eq cfh sfh) (eq cfl sfl)))))
+                          (let anc1 (and (ge ss 0) (lt ss MAX_ENV) (call env_descends_from_edge st ss slot cfh cfl)))
+                          (let anc2 (and (ge ss 0) (lt ss MAX_ENV) (call env_descends_from_edge st slot ss sfh sfl)))
+                          (if (or same_s anc1 anc2)
+                            (then (let _da (call record_diag out 28 meta 0))))))
+                      (set si (add si 1)))
+                    (if (lt seen 32)
+                      (then
+                        (store call_rs seen slot)
+                        (store call_fh seen cfh)
+                        (store call_fl seen cfl)
+                        (store call_ex seen is_ex)
+                        (set seen (add seen 1))))
                     (let vmode (load st (add ENV_MODE_BASE (mul slot 5))))
+                    (let rmode (load st (add ENV_MODE_BASE (mul rs 5))))
                     (let vtid (load st (add ENV_BASE (add (mul slot 5) 2))))
-                    (if (and (ne is_ex 0) (or (eq vmode 3) (eq vmode 7)))
+                    (if (and (ne is_ex 0) (or (eq vmode 3) (eq vmode 7) (eq vmode 8) (eq rmode 3) (eq rmode 7) (eq rmode 8)))
                       (then (let _dm2 (call record_diag out 26 meta 0))))
                     (let afloor (load st ST_ARENA_ENV_FLOOR))
-                    (if (and (ge afloor 0) (lt slot afloor) (eq pmode 2) (ge vtid 100) (call is_resource_type st vtid))
+                    (if (and (ge afloor 0) (lt rs afloor) (eq pmode 2) (ge ptid 100) (call is_resource_type st ptid))
                       (then (let _da2 (call record_diag out 31 meta 0))))
-                    (if (and (eq pmode 1) (eq rv arg) (call is_resource_type st ptid))
-                      (then (store st (add ENV_MV_BASE (mul slot 5)) 1)))
-                    (if (and (eq pmode 1) (ne rv arg) (call is_resource_type st ptid))
-                      (then (let _dmf (call record_diag out 26 meta 0))))))))))
+                    (if (and (eq pmode 1) (call is_resource_type st ptid))
+                      (then
+                        (if (and (eq rv arg) (or (eq vmode 1) (eq vmode 4)))
+                          (then (store st (add ENV_MV_BASE (mul slot 5)) 1))
+                          (else (let _dmf (call record_diag out 26 meta 0))))))
+                    ; Invalidate derived borrows descending from `(slot, dfh, dfl)` that conflict with this call
+                    (if (and (call is_resource_type st ptid) (or (ne is_ex 0) (eq pmode 3)))
+                      (then
+                        (let_mut dfh 0)
+                        (let_mut dfl 0)
+                        (if (ne rv arg)
+                          (then
+                            (let afc2 (load ast (add 6 (mul arg 4))))
+                            (if (and (ge afc2 0) (lt afc2 node_count))
+                              (then
+                                (let ga12 (load ast (add 7 (mul afc2 4))))
+                                (if (eq ga12 rv)
+                                  (then
+                                    (let gf2 (load ast (add 7 (mul ga12 4))))
+                                    (if (and (ge gf2 0) (lt gf2 node_count))
+                                      (then
+                                        (let gfsp2 (load ast (add 5 (mul gf2 4))))
+                                        (set dfl (band gfsp2 MASK_U32))
+                                        (set dfh (call hash_slice src (shr_u gfsp2 32) dfl))))))))))
+                        (let _inv (call env_invalidate_borrows st slot dfh dfl (select (ne is_ex 0) 0 1) slot))))))))))
         (set ai (add ai 1))
         (set arg (load ast (add 7 (mul arg 4))))
         (set ag (add ag 1)))
       (if (ne ai np)
         (then (let _dar (call record_diag out 15 meta 0))))
       (ret cret)))
+
+  ; Checks `(host thread.spawn worker_fn arg)`: verifies worker signature/arity/effects/arg-type,
+  ; rejects `(mut ...)` workers (data-race prevention), moves `mv` args, and freezes `ref` shared args.
+  (fn check_thread_spawn
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
+    (ret i64)
+    (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 2)))
+      (if (or (lt a1 0) (ge a1 node_count)) (then (let _d0 (call record_diag out 15 fm 0)) (ret 2)))
+      (let w_id (load ast (add 7 (mul a1 4))))
+      (if (or (lt w_id 0) (ge w_id node_count)) (then (let _d1 (call record_diag out 15 fm 0)) (ret 2)))
+      (let arg_id (load ast (add 7 (mul w_id 4))))
+      (if (or (lt arg_id 0) (ge arg_id node_count) (ge (load ast (add 7 (mul arg_id 4))) 0))
+        (then (let _d2 (call record_diag out 15 fm 0)) (ret 2)))
+      (let wsp (load ast (add 5 (mul w_id 4))))
+      (let wlen (band wsp MASK_U32))
+      (let wh (call hash_slice src (shr_u wsp 32) wlen))
+      (let fidx (call lookup_fn st wh wlen))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS))
+        (then (let _d3 (call record_diag out 14 fm 0)) (ret 2)))
+      (let fb (add FNS_BASE (mul fidx 6)))
+      (let_mut fp (load st (add fb 2)))
+      (let_mut np (load st (add fb 3)))
+      (let ceff (load st (add fb 4)))
+      (if (or (lt fp 0) (ge fp MAX_PARAMS)) (then (set fp 0)))
+      (if (ne np 1) (then (let _d4 (call record_diag out 15 fm 0))))
+      (if (ne ceff 0)
+        (then
+          (if (ne (load st 13) 0)
+            (then (let _de (call record_diag out 29 fm ceff)))
+            (else
+              (let missing (band ceff (bxor (load st 9) -1)))
+              (if (ne missing 0) (then (let _dm (call record_diag out 8 fm missing))))))))
+      (let atid (call check_expr src ast node_count st out arg_id (add depth 1)))
+      (if (and (eq np 1) (lt fp MAX_PARAMS))
+        (then
+          (let pb (add PARAMS_BASE (mul fp 2)))
+          (let pmode (load st pb))
+          (let ptid (load st (add pb 1)))
+          (if (and (gt atid 0) (gt ptid 0) (ne atid ptid))
+            (then (let _dt (call record_diag out 12 fm 0))))
+          (let is_res (call is_resource_type st ptid))
+          (if (eq pmode 2)
+            (then (let _drace (call record_diag out 28 fm 0))))
+          (if (and (eq pmode 0) is_res)
+            (then (let _dvr (call record_diag out 28 fm 0))))
+          (if (and (eq pmode 1) is_res)
+            (then
+              (let rv (call root_var_node src ast node_count arg_id))
+              (if (and (eq rv arg_id) (ge rv 0) (lt rv node_count))
+                (then
+                  (let rspan (load ast (add 5 (mul rv 4))))
+                  (let rlen (band rspan MASK_U32))
+                  (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                  (let slot (call env_find st rh rlen))
+                  (if (and (ge slot 0) (lt slot MAX_ENV))
+                    (then
+                      (let vmode (load st (add ENV_MODE_BASE (mul slot 5))))
+                      (if (or (eq vmode 1) (eq vmode 4))
+                        (then (store st (add ENV_MV_BASE (mul slot 5)) 1))
+                        (else (let _dmv (call record_diag out 26 fm 0))))))))))
+          (if (and (eq pmode 3) is_res)
+            (then (let _frz (call env_freeze_expr_resources src ast node_count st arg_id))))))
+      (ret 2)))
 
   ; Checks `(fn_ref FType target_fn)` or `(closure FType target_fn env_expr)` (`has_env` = 0 or 1).
   (fn check_closure_make
@@ -1412,19 +1748,23 @@
       (if (lt old_env_n cc_n) (then (set old_env_n cc_n)))
       (if (gt old_env_n MAX_ENV) (then (set old_env_n MAX_ENV)))
       (let save_cnt (sub old_env_n cc_n))
-      (let saved (alloc (mul (select (gt save_cnt 0) save_cnt 1) 5)))
+      (let saved (alloc (mul (select (gt save_cnt 0) save_cnt 1) 8)))
       (let_mut si 0)
       (while
         (inv (and (ge si 0) (le si save_cnt)))
         (decreases (sub save_cnt si))
         (lt si save_cnt)
-        (let sb (add ENV_BASE (mul (add cc_n si) 5)))
-        (let db (mul si 5))
+        (let sslot (add cc_n si))
+        (let sb (add ENV_BASE (mul sslot 5)))
+        (let db (mul si 8))
         (store saved db (load st sb))
         (store saved (add db 1) (load st (add sb 1)))
         (store saved (add db 2) (load st (add sb 2)))
         (store saved (add db 3) (load st (add sb 3)))
         (store saved (add db 4) (load st (add sb 4)))
+        (store saved (add db 5) (load st (add ENV_ORIG_BASE sslot)))
+        (store saved (add db 6) (load st (add ENV_FLDH_BASE sslot)))
+        (store saved (add db 7) (load st (add ENV_FLDL_BASE sslot)))
         (set si (add si 1)))
 
       (let old_eff (load st 9))
@@ -1444,7 +1784,11 @@
         (inv (and (ge ci 0) (le ci cap_cnt)))
         (decreases (sub cap_cnt ci))
         (lt ci cap_cnt)
-        (let _ec (call env_push st (load cap_h ci) (load cap_l ci) (load cap_t ci) (load cap_m ci)))
+        (let cm (load cap_m ci))
+        (let ct (load cap_t ci))
+        (if (and (ge old_ar 0) (call is_resource_type st ct) (or (eq cm 1) (eq cm 2) (eq cm 4)))
+          (then (let _dca (call record_diag out 31 fm 0))))
+        (let _ec (call env_push st (load cap_h ci) (load cap_l ci) ct cm))
         (set ci (add ci 1)))
       (let_mut pi 0)
       (while
@@ -1466,13 +1810,17 @@
         (inv (and (ge si 0) (le si save_cnt)))
         (decreases (sub save_cnt si))
         (lt si save_cnt)
-        (let db (add ENV_BASE (mul (add cc_n si) 5)))
-        (let sb (mul si 5))
+        (let dslot (add cc_n si))
+        (let db (add ENV_BASE (mul dslot 5)))
+        (let sb (mul si 8))
         (store st db (load saved sb))
         (store st (add db 1) (load saved (add sb 1)))
         (store st (add db 2) (load saved (add sb 2)))
         (store st (add db 3) (load saved (add sb 3)))
         (store st (add db 4) (load saved (add sb 4)))
+        (store st (add ENV_ORIG_BASE dslot) (load saved (add sb 5)))
+        (store st (add ENV_FLDH_BASE dslot) (load saved (add sb 6)))
+        (store st (add ENV_FLDL_BASE dslot) (load saved (add sb 7)))
         (set si (add si 1)))
       (store st 7 old_env_n)
       (store st 9 old_eff)
@@ -1841,15 +2189,41 @@
               (let _du (call record_diag out 13 fm 0))
               (ret 0)))
           (let _re (call require_effect st out need fm))
+          ; `(host thread.spawn worker_fn arg)` -> full worker signature, effect, type, and data-race check.
+          (if (and (eq hlen 12) (eq hh 8563763931040572))
+            (then (ret (call check_thread_spawn src ast node_count st out a1 fm (add depth 1)))))
           (let_mut cur (load ast (add 7 (mul a1 4))))
-          ; For `(host thread.spawn worker_fn arg)`, first arg is a function symbol, not a local variable.
-          (if (and (eq hlen 12) (eq hh 8563763931040572) (ge cur 0) (lt cur node_count))
-            (then (set cur (load ast (add 7 (mul cur 4))))))
-          ; For `(host mem.free_buf b)` / `(host mem.free_bytes b)` / `(host sys.mem_stats out)`, require mutable target.
-          (if (and (or (and (eq hlen 12) (eq hh 3346547808040298))
-                       (and (eq hlen 14) (eq hh 204485560234950))
-                       (and (eq hlen 13) (eq hh 206632536766343)))
-                   (ge cur 0) (lt cur node_count))
+          ; `(host mem.free_buf b)` / `(host mem.free_bytes b)` -> require linear owned var & mark moved (prevents UAF).
+          (if (or (and (eq hlen 12) (eq hh 3346547808040298))
+                  (and (eq hlen 14) (eq hh 204485560234950)))
+            (then
+              (if (or (lt cur 0) (ge cur node_count) (ge (load ast (add 7 (mul cur 4))) 0))
+                (then (let _dfa (call record_diag out 15 fm 0)) (ret 2)))
+              (let ft (call check_expr src ast node_count st out cur (add depth 1)))
+              (let exp_ft (select (eq hlen 12) 6 7))
+              (if (and (gt ft 0) (ne ft exp_ft))
+                (then (let _dft (call record_diag out 12 fm 0))))
+              (let rv (call root_var_node src ast node_count cur))
+              (if (and (eq rv cur) (ge rv 0) (lt rv node_count))
+                (then
+                  (let rspan (load ast (add 5 (mul rv 4))))
+                  (let rlen (band rspan MASK_U32))
+                  (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                  (let _ra (call record_access st rh rlen 1))
+                  (let slot (call env_find st rh rlen))
+                  (if (and (ge slot 0) (lt slot MAX_ENV))
+                    (then
+                      (let fmode (load st (add ENV_MODE_BASE (mul slot 5))))
+                      (let rs (call env_root_slot st slot))
+                      (if (or (eq fmode 1) (eq fmode 4))
+                        (then
+                          (store st (add ENV_MV_BASE (mul slot 5)) 1)
+                          (let _inv (call env_invalidate_borrows st rs 0 0 0 slot)))
+                        (else (let _dfm (call record_diag out 26 fm 0)))))))
+                (else (let _dfv (call record_diag out 26 fm 0))))
+              (ret 2)))
+          ; `(host sys.mem_stats out)` -> require mutable target.
+          (if (and (eq hlen 13) (eq hh 206632536766343) (ge cur 0) (lt cur node_count))
             (then (let _cmf (call check_mutable_target src ast node_count st out cur fm))))
           (let_mut hg 0)
           (while
@@ -2016,6 +2390,7 @@
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret 0)))
       (let stid (call check_expr src ast node_count st out scrut_id (add depth 1)))
       (let_mut is_ref_scrut 0)
+      (let_mut scrut_root -1)
       (let rv (call root_var_node src ast node_count scrut_id))
       (if (and (ge rv 0) (lt rv node_count))
         (then
@@ -2025,8 +2400,10 @@
           (let slot (call env_find st rh rlen))
           (if (and (ge slot 0) (lt slot MAX_ENV))
             (then
+              (set scrut_root (call env_root_slot st slot))
               (let smode (load st (add ENV_MODE_BASE (mul slot 5))))
-              (if (or (eq smode 3) (eq smode 7)) (then (set is_ref_scrut 1)))))))
+              (let rmode (load st (add ENV_MODE_BASE (mul scrut_root 5))))
+              (if (or (eq smode 3) (eq smode 7) (eq smode 8) (eq rmode 3) (eq rmode 7) (eq rmode 8)) (then (set is_ref_scrut 1)))))))
       (let eidx (select (and (ge stid 1000) (lt stid ENUM_TID_END)) (sub stid 1000) -1))
       (let_mut fv 0)
       (let_mut nv 0)
@@ -2133,8 +2510,10 @@
                                     (then
                                       (let ftid (load st (add VFIELDS_BASE (add vf bi))))
                                       (let is_res (call is_resource_type st ftid))
-                                      (let bmode (select is_res (select (ne is_ref_scrut 0) 3 1) 5))
-                                      (let _ep (call env_push st bh blen ftid bmode))))
+                                      (let bmode (select is_res (select (ne is_ref_scrut 0) 3 (select (ge scrut_root 0) 2 1)) 5))
+                                      (let ep_slot (call env_push st bh blen ftid bmode))
+                                      (if (and is_res (ge ep_slot 0) (lt ep_slot MAX_ENV) (ge scrut_root 0))
+                                        (then (store st (add ENV_ORIG_BASE ep_slot) scrut_root)))))
                                   (set bi (add bi 1))
                                   (set bn (load ast (add 7 (mul bn 4))))
                                   (set bg (add bg 1)))
@@ -2503,12 +2882,44 @@
               (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
               (let is_res (call is_resource_type st vt))
               (let is_mut (eq klen 7))
-              ; Borrowed subslices always bind as immutable `ref` (mode 3) so they cannot mutate or alias-escape.
-              (let_mut is_subslice 0)
-              (if (and (ge val_id 0) (lt val_id node_count))
+              ; Classify resource RHS: subslice/str-lit -> ref (or mode 8 if let_mut), atom -> linear move (or ref copy), (get ...) -> tracked field borrow
+              (let_mut mode (select is_res (select is_mut 4 1) (select is_mut 4 5)))
+              (let_mut orig_s -1)
+              (let_mut br_fh 0)
+              (let_mut br_fl 0)
+              (if (and is_res (ge val_id 0) (lt val_id node_count))
                 (then
                   (let vb (add 4 (mul val_id 4)))
-                  (if (eq (shr_u (load ast vb) 56) 1)
+                  (let vk (shr_u (load ast vb) 56))
+                  (if (eq vk 3)
+                    (then
+                      ; String literal or plain atom variable `(let x y)` on a resource
+                      (let vsp (load ast (add vb 1)))
+                      (let vs (shr_u vsp 32))
+                      (let vl (band vsp MASK_U32))
+                      (if (and (gt vl 0) (ge vs 0) (lt vs (len src)) (eq (load_u8 src vs) 34))
+                        (then (set mode (select is_mut 8 7)))
+                        (else
+                          (let vh (call hash_slice src vs vl))
+                          (let yslot (call env_find st vh vl))
+                          (if (and (ge yslot 0) (lt yslot MAX_ENV))
+                            (then
+                              (let ymode (load st (add ENV_MODE_BASE (mul yslot 5))))
+                              (let yrs (call env_root_slot st yslot))
+                              (let yrmode (load st (add ENV_MODE_BASE (mul yrs 5))))
+                              (set orig_s yrs)
+                              (set br_fh (load st (add ENV_FLDH_BASE yslot)))
+                              (set br_fl (load st (add ENV_FLDL_BASE yslot)))
+                              (if (or (eq ymode 3) (eq ymode 7) (eq ymode 8) (eq yrmode 3) (eq yrmode 7) (eq yrmode 8))
+                                (then (set mode (select is_mut 8 3)))
+                                (else
+                                  ; Linearly move `yslot` so `y` and `x` cannot alias!
+                                  (store st (add ENV_MV_BASE (mul yslot 5)) 1)
+                                  (let af_l (load st ST_ARENA_ENV_FLOOR))
+                                  (if (and (lt (load st (add ENV_ORIG_BASE yslot)) 0) (or (lt af_l 0) (ge yslot af_l)))
+                                    (then (set orig_s -1)))
+                                  (set mode (select (eq ymode 2) 2 (select is_mut 4 1)))))))))))
+                  (if (eq vk 1)
                     (then
                       (let vfc (load ast (add vb 2)))
                       (if (and (ge vfc 0) (lt vfc node_count))
@@ -2517,10 +2928,55 @@
                           (let vl (band vsp MASK_U32))
                           (let vh (call hash_slice src (shr_u vsp 32) vl))
                           (if (or (and (eq vl 14) (eq vh 2253870253162655)) (and (eq vl 12) (eq vh 299304087491771)))
-                            (then (set is_subslice 1)))))))))
-              (let mode (select (ne is_subslice 0) 3 (select is_res 1 (select is_mut 4 5))))
-              (if (lt (call env_push st nh nlen vt mode) 0)
-                (then (let _dcap (call record_diag out 32 fm 6))))))
+                            (then
+                              (set mode (select is_mut 8 3))
+                              (let sb_arg (load ast (add 7 (mul vfc 4))))
+                              (let sbrv (call root_var_node src ast node_count sb_arg))
+                              (if (and (ge sbrv 0) (lt sbrv node_count))
+                                (then
+                                  (let sbsp (load ast (add 5 (mul sbrv 4))))
+                                  (let sbl (band sbsp MASK_U32))
+                                  (let sbsl (call env_find st (call hash_slice src (shr_u sbsp 32) sbl) sbl))
+                                  (if (and (ge sbsl 0) (lt sbsl MAX_ENV))
+                                    (then (set orig_s (call env_root_slot st sbsl))))))))
+                          ; `(let x (get parent field))` -> tree-tracked field borrow with Stacked-Borrows invalidation
+                          (if (and (eq vl 3) (eq vh 12098758601))
+                            (then
+                              (let grv (call root_var_node src ast node_count val_id))
+                              (if (and (ge grv 0) (lt grv node_count))
+                                (then
+                                  (let gsp (load ast (add 5 (mul grv 4))))
+                                  (let gl (band gsp MASK_U32))
+                                  (let gslot (call env_find st (call hash_slice src (shr_u gsp 32) gl) gl))
+                                  (if (and (ge gslot 0) (lt gslot MAX_ENV))
+                                    (then
+                                      (let grs (call env_root_slot st gslot))
+                                      (let gmode (load st (add ENV_MODE_BASE (mul gslot 5))))
+                                      (let grmode (load st (add ENV_MODE_BASE (mul grs 5))))
+                                      (set orig_s gslot)
+                                      (let ga1 (load ast (add 7 (mul vfc 4))))
+                                      (if (eq ga1 grv)
+                                        (then
+                                          (let gf (load ast (add 7 (mul ga1 4))))
+                                          (if (and (ge gf 0) (lt gf node_count))
+                                            (then
+                                              (let gfsp (load ast (add 5 (mul gf 4))))
+                                              (set br_fl (band gfsp MASK_U32))
+                                              (set br_fh (call hash_slice src (shr_u gfsp 32) br_fl))))))
+                                      (if (or (eq gmode 3) (eq gmode 7) (eq gmode 8) (eq grmode 3) (eq grmode 7) (eq grmode 8))
+                                        (then (set mode (select is_mut 8 3)))
+                                        (else
+                                          (set mode 2)
+                                          (let _inv (call env_invalidate_borrows st gslot br_fh br_fl 0 gslot))))))))))))))))
+              (let new_slot (call env_push st nh nlen vt mode))
+              (if (lt new_slot 0)
+                (then (let _dcap (call record_diag out 32 fm 6)))
+                (else
+                  (if (lt new_slot MAX_ENV)
+                    (then
+                      (store st (add ENV_ORIG_BASE new_slot) orig_s)
+                      (store st (add ENV_FLDH_BASE new_slot) br_fh)
+                      (store st (add ENV_FLDL_BASE new_slot) br_fl)))))))
           (ret 0)))
 
       ; (set x v)
@@ -2546,11 +3002,66 @@
                   (let emode (load st (add eb 3)))
                   (if (or (eq emode 0) (eq emode 5) (eq emode 6) (eq emode 7))
                     (then (let _di (call record_diag out 27 fm 0))))
+                  (let rs (call env_root_slot st slot))
                   (let afloor (load st ST_ARENA_ENV_FLOOR))
-                  (if (and (ge afloor 0) (lt slot afloor) (call is_resource_type st etid))
+                  (if (and (ge afloor 0) (lt rs afloor) (call is_resource_type st etid))
                     (then (let _da (call record_diag out 31 fm 0))))
                   (if (and (gt vt 0) (gt etid 0) (ne vt etid))
                     (then (let _dt (call record_diag out 12 fm 0))))
+                  (if (call is_resource_type st etid)
+                    (then
+                      (let _inv (call env_invalidate_borrows st slot 0 0 0 slot))
+                      ; Update mutability mode (`4` owned vs `8` ref-holding `let_mut`) and move mutable resource atoms
+                      (if (and (ge val_id 0) (lt val_id node_count))
+                        (then
+                          (let vnb (add 4 (mul val_id 4)))
+                          (let vnk (shr_u (load ast vnb) 56))
+                          (if (eq vnk 3)
+                            (then
+                              (let vsp (load ast (add vnb 1)))
+                              (let vs (shr_u vsp 32))
+                              (let vl (band vsp MASK_U32))
+                              (if (and (gt vl 0) (ge vs 0) (lt vs (len src)) (eq (load_u8 src vs) 34))
+                                (then
+                                  (store st (add eb 3) 8)
+                                  (store st (add ENV_ORIG_BASE slot) -1)
+                                  (store st (add ENV_FLDH_BASE slot) 0)
+                                  (store st (add ENV_FLDL_BASE slot) 0))
+                                (else
+                                  (let yslot (call env_find st (call hash_slice src vs vl) vl))
+                                  (if (and (ge yslot 0) (lt yslot MAX_ENV) (ne yslot slot))
+                                    (then
+                                      (let ymode (load st (add ENV_MODE_BASE (mul yslot 5))))
+                                      (if (or (eq ymode 3) (eq ymode 7) (eq ymode 8))
+                                        (then
+                                          (store st (add eb 3) 8)
+                                          (store st (add ENV_ORIG_BASE slot) (call env_root_slot st yslot))
+                                          (store st (add ENV_FLDH_BASE slot) 0)
+                                          (store st (add ENV_FLDL_BASE slot) 0))
+                                        (else
+                                          (store st (add ENV_MV_BASE (mul yslot 5)) 1)
+                                          (store st (add eb 3) (select (eq ymode 2) 2 4))
+                                          (store st (add ENV_ORIG_BASE slot) (load st (add ENV_ORIG_BASE yslot)))
+                                          (store st (add ENV_FLDH_BASE slot) (load st (add ENV_FLDH_BASE yslot)))
+                                          (store st (add ENV_FLDL_BASE slot) (load st (add ENV_FLDL_BASE yslot))))))))))
+                            (else
+                              (let vfc2 (load ast (add vnb 2)))
+                              (if (and (ge vfc2 0) (lt vfc2 node_count))
+                                (then
+                                  (let vsp2 (load ast (add 5 (mul vfc2 4))))
+                                  (let vl2 (band vsp2 MASK_U32))
+                                  (let vh2 (call hash_slice src (shr_u vsp2 32) vl2))
+                                  (if (or (and (eq vl2 14) (eq vh2 2253870253162655)) (and (eq vl2 12) (eq vh2 299304087491771)))
+                                    (then
+                                      (store st (add eb 3) 8)
+                                      (store st (add ENV_ORIG_BASE slot) -1)
+                                      (store st (add ENV_FLDH_BASE slot) 0)
+                                      (store st (add ENV_FLDL_BASE slot) 0))
+                                    (else
+                                      (store st (add eb 3) 4)
+                                      (store st (add ENV_ORIG_BASE slot) -1)
+                                      (store st (add ENV_FLDH_BASE slot) 0)
+                                      (store st (add ENV_FLDL_BASE slot) 0)))))))))))
                   (store st (add eb 4) 0)))))
           (ret 0)))
 
@@ -2595,18 +3106,26 @@
         (then
           (let fld_id (load ast (add 7 (mul a1 4))))
           (let tt (call check_expr src ast node_count st out a1 (add depth 1)))
-          (let _cm (call check_mutable_target src ast node_count st out a1 fm))
-          (let afloor (load st ST_ARENA_ENV_FLOOR))
-          (if (ge afloor 0)
+          (let_mut sf_slot -1)
+          (let_mut sf_rs -1)
+          (let rv (call root_var_node src ast node_count a1))
+          (if (and (ge rv 0) (lt rv node_count))
             (then
-              (let rv (call root_var_node src ast node_count a1))
-              (if (and (ge rv 0) (lt rv node_count))
+              (let rspan (load ast (add 5 (mul rv 4))))
+              (let rlen (band rspan MASK_U32))
+              (let rh (call hash_slice src (shr_u rspan 32) rlen))
+              (let _ra (call record_access st rh rlen 1))
+              (let rslot (call env_find st rh rlen))
+              (if (and (ge rslot 0) (lt rslot MAX_ENV))
                 (then
-                  (let rspan (load ast (add 5 (mul rv 4))))
-                  (let rlen (band rspan MASK_U32))
-                  (let rh (call hash_slice src (shr_u rspan 32) rlen))
-                  (let rslot (call env_find st rh rlen))
-                  (if (and (ge rslot 0) (lt rslot afloor))
+                  (set sf_slot rslot)
+                  (set sf_rs (call env_root_slot st rslot))
+                  (let rmode (load st (add ENV_MODE_BASE (mul rslot 5))))
+                  (let root_mode (load st (add ENV_MODE_BASE (mul sf_rs 5))))
+                  (if (or (eq rmode 3) (eq rmode 7) (eq rmode 8) (eq root_mode 3) (eq root_mode 7) (eq root_mode 8))
+                    (then (let _dm (call record_diag out 26 fm 0))))
+                  (let afloor (load st ST_ARENA_ENV_FLOOR))
+                  (if (and (ge afloor 0) (lt sf_rs afloor))
                     (then (let _dae (call record_diag out 31 fm 0))))))))
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
@@ -2614,17 +3133,21 @@
               (if (or (lt val_id 0) (ge val_id node_count) (ge (load ast (add 7 (mul val_id 4))) 0))
                 (then (let _dsfa (call record_diag out 15 fm 0))))
               (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
+              (let fspan2 (load ast (add 5 (mul fld_id 4))))
+              (let flen2 (band fspan2 MASK_U32))
+              (let fh2 (call hash_slice src (shr_u fspan2 32) flen2))
               (if (and (ge tt 100) (lt tt STRUCT_TID_END))
                 (then
-                  (let fspan2 (load ast (add 5 (mul fld_id 4))))
-                  (let flen2 (band fspan2 MASK_U32))
-                  (let fh2 (call hash_slice src (shr_u fspan2 32) flen2))
                   (let ftid (call lookup_struct_field st (sub tt 100) fh2 flen2))
                   (if (lt ftid 0)
                     (then (let _df (call record_diag out 17 fm 0)))
                     (else
                       (if (and (gt vt 0) (gt ftid 0) (ne vt ftid))
-                        (then (let _dt (call record_diag out 12 fm 0))))))))))
+                        (then (let _dt (call record_diag out 12 fm 0))))))))
+              ; Detach a unique live borrow of `(sf_slot, fh2, flen2)` (enabling safe extract-replace-free)
+              ; or invalidate overlapping borrows descending from `sf_slot`.
+              (if (and (ge sf_slot 0) (lt sf_slot MAX_ENV))
+                (then (let _det (call env_detach_or_invalidate_field st sf_slot fh2 flen2 sf_slot))))))
           (ret 0)))
 
       ; (ret expr)
@@ -2815,8 +3338,7 @@
         (then
           (let prev_ef (load st ST_ARENA_ENV_FLOOR))
           (let prev_lf (load st ST_ARENA_LOOP_FLOOR))
-          (if (lt prev_ef 0)
-            (then (store st ST_ARENA_ENV_FLOOR (load st 7))))
+          (store st ST_ARENA_ENV_FLOOR (load st 7))
           (store st ST_ARENA_LOOP_FLOOR (load st 12))
           (let _ar (call check_stmt_list src ast node_count st out a1 (add depth 1)))
           (store st ST_ARENA_ENV_FLOOR prev_ef)

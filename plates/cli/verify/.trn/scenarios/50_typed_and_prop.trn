@@ -523,7 +523,7 @@
         (do (call sb::str_buf_push_bytes actual_sb fm))
         (let ns (call normalize_fail_stage fs))
         (if (not has_first)
-          (then (set first_stg ns) (set has_first true)))
+          (then (set first_stg (call normalize_fail_stage fs)) (set has_first true)))
         (if (and (eq rep_passed 0) (not matched) (call cur::bytes_eq ns first_stg))
           (then
             (if (and (not (call is_inconclusive_failure ns fm))
