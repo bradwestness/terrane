@@ -1,0 +1,440 @@
+; Pure Z3-verified RFC 3339 / ISO-8601 date-time & IANA timezone engine (`std/time/datetime`).
+(module std/time/datetime
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const INVALID_OFFSET i64 -999999)
+  (const SECS_PER_DAY i64 86400)
+
+  (struct DateTime
+    (field ok bool)
+    (field year i64)
+    (field month i64)
+    (field day i64)
+    (field hour i64)
+    (field minute i64)
+    (field second i64)
+    (field nanos i64)
+    (field offset_secs i64)
+    (field unix_secs i64))
+
+  (fn invalid_dt
+    (params)
+    (eff alloc)
+    (ret DateTime)
+    (body (ret (new DateTime false 1970 1 1 0 0 0 0 0 0))))
+
+  (fn floor_div
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (gt b 0) (ge a -4000000000000) (le a 4000000000000)))
+    (ens (and (ge result -4000000000001) (le result 4000000000000)))
+    (ret i64)
+    (body
+      (let q (div a b))
+      (let r (rem a b))
+      (if (and (lt r 0) (ne r 0)) (then (ret (sub q 1))))
+      (ret q)))
+
+  (fn floor_mod
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (gt b 0) (ge a -5000000000000) (le a 5000000000000)))
+    (ens (and (ge result 0) (lt result b)))
+    (ret i64)
+    (body
+      (let r (rem a b))
+      (if (lt r 0) (then (ret (add r b))))
+      (ret r)))
+
+  (fn is_leap_year
+    (params (val year i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (eq (rem year 4) 0) (or (ne (rem year 100) 0) (eq (rem year 400) 0))))))
+
+  (fn days_in_month
+    (params (val year i64) (val month i64))
+    (eff)
+    (ens (and (ge result 0) (le result 31)))
+    (ret i64)
+    (body
+      (if (or (lt month 1) (gt month 12)) (then (ret 0)))
+      (if (eq month 2) (then (ret (select (call is_leap_year year) 29 28))))
+      (if (or (eq month 4) (eq month 6) (eq month 9) (eq month 11)) (then (ret 30)))
+      (ret 31)))
+
+  ; Howard Hinnant's proleptic Gregorian days-since-1970-01-01 algorithm.
+  (fn days_from_civil
+    (params (val year i64) (val month i64) (val day i64))
+    (eff)
+    (ens (and (ge result -1000000) (le result 4000000)))
+    (ret i64)
+    (body
+      (let y0 (select (lt year 1) 1 (select (gt year 9999) 9999 year)))
+      (let m0 (select (lt month 1) 1 (select (gt month 12) 12 month)))
+      (let d0 (select (lt day 1) 1 (select (gt day 31) 31 day)))
+      (let y (select (le m0 2) (sub y0 1) y0))
+      (let era (div (select (ge y 0) y (sub y 399)) 400))
+      (let yoe (sub y (mul era 400)))
+      (let mp (select (gt m0 2) (sub m0 3) (add m0 9)))
+      (let doy (add (div (add (mul 153 mp) 2) 5) (sub d0 1)))
+      (let doe (add (add (mul yoe 365) (sub (div yoe 4) (div yoe 100))) doy))
+      (ret (sub (add (mul era 146097) doe) 719468))))
+
+  (fn day_of_week
+    (params (val unix_secs i64))
+    (eff)
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (let s (select (lt unix_secs -3000000000000) -3000000000000 (select (gt unix_secs 3000000000000) 3000000000000 unix_secs)))
+      (let days (call floor_div s SECS_PER_DAY))
+      (ret (call floor_mod (add days 4) 7))))
+
+  (fn day_of_year
+    (params (val year i64) (val month i64) (val day i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt year 1) (gt year 9999) (lt month 1) (gt month 12)) (then (ret 0)))
+      (let dim (call days_in_month year month))
+      (if (or (lt day 1) (gt day dim)) (then (ret 0)))
+      (ret (add (sub (call days_from_civil year month day) (call days_from_civil year 1 1)) 1))))
+
+  (fn from_unix_parts
+    (params (val unix_secs i64) (val nanos i64) (val offset_secs i64))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (let off (select (lt offset_secs -86340) -86340 (select (gt offset_secs 86340) 86340 offset_secs)))
+      (let ns (select (lt nanos 0) 0 (select (gt nanos 999999999) 999999999 nanos)))
+      (let s0 (select (lt unix_secs -62135596800) -62135596800 (select (gt unix_secs 253402300799) 253402300799 unix_secs)))
+      (let local_s (add s0 off))
+      (let days (call floor_div local_s SECS_PER_DAY))
+      (let sod (call floor_mod local_s SECS_PER_DAY))
+      (let d_cl (select (lt days -1000000) -1000000 (select (gt days 4000000) 4000000 days)))
+      (let z (add d_cl 719468))
+      (let era (div (select (ge z 0) z (sub z 146096)) 146097))
+      (let doe (sub z (mul era 146097)))
+      (let yoe (div (sub (add (sub doe (div doe 1460)) (div doe 36524)) (div doe 146096)) 365))
+      (let y1 (add yoe (mul era 400)))
+      (let doy (sub doe (sub (add (mul 365 yoe) (div yoe 4)) (div yoe 100))))
+      (let mp (div (add (mul 5 doy) 2) 153))
+      (let d (add (sub doy (div (add (mul 153 mp) 2) 5)) 1))
+      (let m (select (lt mp 10) (add mp 3) (sub mp 9)))
+      (let y (select (le m 2) (add y1 1) y1))
+      (let hr (div sod 3600))
+      (let rem_h (rem sod 3600))
+      (let mn (div rem_h 60))
+      (let sc (rem rem_h 60))
+      (ret (new DateTime true y m d hr mn sc ns off s0))))
+
+  (fn from_unix_secs
+    (params (val unix_secs i64) (val offset_secs i64))
+    (eff alloc)
+    (ret DateTime)
+    (body (ret (call from_unix_parts unix_secs 0 offset_secs))))
+
+  (fn from_unix_ns
+    (params (val unix_ns i64) (val offset_secs i64))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (let q (div unix_ns 1000000000))
+      (let r (rem unix_ns 1000000000))
+      (let secs (select (lt r 0) (sub q 1) q))
+      (let ns (select (lt r 0) (add r 1000000000) r))
+      (ret (call from_unix_parts secs ns offset_secs))))
+
+  (fn add_seconds
+    (params (ref dt DateTime) (val delta_secs i64))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (if (not (get dt ok)) (then (ret (call invalid_dt))))
+      (let base (select (lt (get dt unix_secs) -62135596800) -62135596800
+                  (select (gt (get dt unix_secs) 253402300799) 253402300799 (get dt unix_secs))))
+      (let d (select (lt delta_secs -300000000000) -300000000000
+               (select (gt delta_secs 300000000000) 300000000000 delta_secs)))
+      (ret (call from_unix_parts (add base d) (get dt nanos) (get dt offset_secs)))))
+
+  (fn add_days
+    (params (ref dt DateTime) (val delta_days i64))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (let dd (select (lt delta_days -3000000) -3000000 (select (gt delta_days 3000000) 3000000 delta_days)))
+      (ret (call add_seconds dt (mul dd SECS_PER_DAY)))))
+
+  (fn with_offset
+    (params (ref dt DateTime) (val offset_secs i64))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (if (not (get dt ok)) (then (ret (call invalid_dt))))
+      (ret (call from_unix_parts (get dt unix_secs) (get dt nanos) offset_secs))))
+
+  (fn parse_digits
+    (params (ref s bytes) (val off i64) (val count i64))
+    (eff)
+    (req (and (ge off 0) (ge count 1) (le count 9) (le (add off count) (len s))))
+    (ens (and (ge result -1) (le result 999999999)))
+    (ret i64)
+    (body
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count) (ge acc 0) (le acc 999999999))) (decreases (sub count i)) (lt i count)
+        (let ch (load_u8 s (add off i)))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret -1)))
+        (if (gt acc 99999999) (then (ret -1)))
+        (set acc (add (mul acc 10) (sub ch 48)))
+        (set i (add i 1)))
+      (ret acc)))
+
+  (fn parse_rfc3339
+    (params (ref s bytes))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (let n (len s))
+      (if (lt n 20) (then (ret (call invalid_dt))))
+      (if (or (ne (load_u8 s 4) 45) (ne (load_u8 s 7) 45)) (then (ret (call invalid_dt))))
+      (let sep (load_u8 s 10))
+      (if (not (or (eq sep 84) (eq sep 116) (eq sep 32))) (then (ret (call invalid_dt))))
+      (if (or (ne (load_u8 s 13) 58) (ne (load_u8 s 16) 58)) (then (ret (call invalid_dt))))
+      (let yr (call parse_digits s 0 4))
+      (let mo (call parse_digits s 5 2))
+      (let dy (call parse_digits s 8 2))
+      (let hr (call parse_digits s 11 2))
+      (let mn (call parse_digits s 14 2))
+      (let sc (call parse_digits s 17 2))
+      (if (or (lt yr 1) (gt yr 9999) (lt mo 1) (gt mo 12) (lt hr 0) (gt hr 23) (lt mn 0) (gt mn 59) (lt sc 0) (gt sc 59))
+        (then (ret (call invalid_dt))))
+      (let dim (call days_in_month yr mo))
+      (if (or (lt dy 1) (gt dy dim)) (then (ret (call invalid_dt))))
+      (let_mut pos 19)
+      (let_mut nanos 0)
+      (if (and (lt pos n) (eq (load_u8 s pos) 46))
+        (then
+          (set pos (add pos 1))
+          (let_mut fdigits 0)
+          (let_mut scale 100000000)
+          (while (inv (and (ge pos 20) (le pos n) (ge fdigits 0) (le fdigits pos) (ge nanos 0) (le nanos 999999999) (ge scale 0) (le scale 100000000)))
+            (decreases (sub n pos))
+            (lt pos n)
+            (let ch (load_u8 s pos))
+            (if (or (lt ch 48) (gt ch 57)) (then (break)))
+            (if (gt scale 0)
+              (then
+                (let d (sub ch 48))
+                (let add_v (mul d scale))
+                (if (le add_v (sub 999999999 nanos)) (then (set nanos (add nanos add_v))))
+                (set scale (div scale 10))))
+            (set fdigits (add fdigits 1))
+            (set pos (add pos 1)))
+          (if (eq fdigits 0) (then (ret (call invalid_dt))))))
+      (if (ge pos n) (then (ret (call invalid_dt))))
+      (let tz_ch (load_u8 s pos))
+      (let_mut off_s 0)
+      (if (or (eq tz_ch 90) (eq tz_ch 122))
+        (then
+          (if (ne (add pos 1) n) (then (ret (call invalid_dt)))))
+        (else
+          (if (not (or (eq tz_ch 43) (eq tz_ch 45))) (then (ret (call invalid_dt))))
+          (if (ne (sub n pos) 6) (then (ret (call invalid_dt))))
+          (if (ne (load_u8 s (add pos 3)) 58) (then (ret (call invalid_dt))))
+          (let oh (call parse_digits s (add pos 1) 2))
+          (let om (call parse_digits s (add pos 4) 2))
+          (if (or (lt oh 0) (gt oh 23) (lt om 0) (gt om 59)) (then (ret (call invalid_dt))))
+          (let mag (add (mul oh 3600) (mul om 60)))
+          (set off_s (select (eq tz_ch 45) (sub 0 mag) mag))))
+      (let days (call days_from_civil yr mo dy))
+      (let local_s (add (mul days SECS_PER_DAY) (add (mul hr 3600) (add (mul mn 60) sc))))
+      (let utc_s (sub local_s off_s))
+      (ret (new DateTime true yr mo dy hr mn sc nanos off_s utc_s))))
+
+  (fn push_2d
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (select (lt v 0) 0 (select (gt v 99) 99 v)))
+      (do (call sb::str_buf_push_u8 out (add 48 (div c 10))))
+      (do (call sb::str_buf_push_u8 out (add 48 (rem c 10))))
+      (ret unit)))
+
+  (fn push_4d
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (select (lt v 0) 0 (select (gt v 9999) 9999 v)))
+      (do (call push_2d out (div c 100)))
+      (do (call push_2d out (rem c 100)))
+      (ret unit)))
+
+  (fn format_date
+    (params (ref dt DateTime))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (get dt ok)) (then (ret "")))
+      (let out (call sb::str_buf_new 16))
+      (do (call push_4d out (get dt year)))
+      (do (call sb::str_buf_push_u8 out 45))
+      (do (call push_2d out (get dt month)))
+      (do (call sb::str_buf_push_u8 out 45))
+      (do (call push_2d out (get dt day)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn format_rfc3339
+    (params (ref dt DateTime))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (get dt ok)) (then (ret "")))
+      (let out (call sb::str_buf_new 40))
+      (do (call push_4d out (get dt year)))
+      (do (call sb::str_buf_push_u8 out 45))
+      (do (call push_2d out (get dt month)))
+      (do (call sb::str_buf_push_u8 out 45))
+      (do (call push_2d out (get dt day)))
+      (do (call sb::str_buf_push_u8 out 84))
+      (do (call push_2d out (get dt hour)))
+      (do (call sb::str_buf_push_u8 out 58))
+      (do (call push_2d out (get dt minute)))
+      (do (call sb::str_buf_push_u8 out 58))
+      (do (call push_2d out (get dt second)))
+      (let ns0 (get dt nanos))
+      (let ns (select (lt ns0 0) 0 (select (gt ns0 999999999) 999999999 ns0)))
+      (if (gt ns 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 46))
+          (let_mut rem_ns ns)
+          (let_mut div_v 100000000)
+          (while (inv (and (ge div_v 0) (le div_v 100000000) (ge rem_ns 0) (le rem_ns 999999999)))
+            (decreases div_v)
+            (and (gt div_v 0) (gt rem_ns 0))
+            (let d (div rem_ns div_v))
+            (do (call sb::str_buf_push_u8 out (add 48 (select (le d 9) d 9))))
+            (set rem_ns (rem rem_ns div_v))
+            (set div_v (div div_v 10)))))
+      (let off0 (get dt offset_secs))
+      (let off (select (lt off0 -86340) -86340 (select (gt off0 86340) 86340 off0)))
+      (if (eq off 0)
+        (then (do (call sb::str_buf_push_u8 out 90)))
+        (else
+          (let neg (lt off 0))
+          (let mag (select neg (sub 0 off) off))
+          (do (call sb::str_buf_push_u8 out (select neg 45 43)))
+          (do (call push_2d out (div mag 3600)))
+          (do (call sb::str_buf_push_u8 out 58))
+          (do (call push_2d out (div (rem mag 3600) 60)))))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Returns day-of-month of the Nth Sunday (nth=1..4) or last Sunday (nth=0) in (year, month).
+  (fn sunday_dom
+    (params (val year i64) (val month i64) (val nth i64))
+    (eff)
+    (ens (and (ge result 1) (le result 31)))
+    (ret i64)
+    (body
+      (if (eq nth 0)
+        (then
+          (let dim (call days_in_month year month))
+          (let last_s (mul (call days_from_civil year month dim) SECS_PER_DAY))
+          (let wd (call day_of_week last_s))
+          (let r0 (sub dim wd))
+          (ret (select (lt r0 1) 1 (select (gt r0 31) 31 r0)))))
+      (let first_s (mul (call days_from_civil year month 1) SECS_PER_DAY))
+      (let wd1 (call day_of_week first_s))
+      (let first_sun (select (eq wd1 0) 1 (sub 8 wd1)))
+      (let n_cl (select (lt nth 1) 1 (select (gt nth 4) 4 nth)))
+      (let r1 (add first_sun (mul (sub n_cl 1) 7)))
+      (ret (select (lt r1 1) 1 (select (gt r1 31) 31 r1)))))
+
+  ; US DST rule: 2nd Sunday of March 02:00 local std -> 1st Sunday of November 02:00 local dst.
+  (fn is_us_dst
+    (params (val unix_secs i64) (val std_offset_secs i64))
+    (eff alloc)
+    (req (and (ge std_offset_secs -86400) (le std_offset_secs 86400)))
+    (ret bool)
+    (body
+      (let utc (call from_unix_secs unix_secs 0))
+      (let yr (get utc year))
+      (let mar_sun (call sunday_dom yr 3 2))
+      (let nov_sun (call sunday_dom yr 11 1))
+      (let start_utc (sub (add (mul (call days_from_civil yr 3 mar_sun) SECS_PER_DAY) 7200) std_offset_secs))
+      (let end_utc (sub (add (mul (call days_from_civil yr 11 nov_sun) SECS_PER_DAY) 7200) (add std_offset_secs 3600)))
+      (ret (and (ge unix_secs start_utc) (lt unix_secs end_utc)))))
+
+  ; EU DST rule: last Sunday of March 01:00 UTC -> last Sunday of October 01:00 UTC.
+  (fn is_eu_dst
+    (params (val unix_secs i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let utc (call from_unix_secs unix_secs 0))
+      (let yr (get utc year))
+      (let mar_sun (call sunday_dom yr 3 0))
+      (let oct_sun (call sunday_dom yr 10 0))
+      (let start_utc (add (mul (call days_from_civil yr 3 mar_sun) SECS_PER_DAY) 3600))
+      (let end_utc (add (mul (call days_from_civil yr 10 oct_sun) SECS_PER_DAY) 3600))
+      (ret (and (ge unix_secs start_utc) (lt unix_secs end_utc)))))
+
+  (fn iana_offset_secs
+    (params (ref tz_name bytes) (val unix_secs i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (if (or (call cur::bytes_eq tz_name "UTC") (call cur::bytes_eq tz_name "Etc/UTC")
+              (call cur::bytes_eq tz_name "GMT") (call cur::bytes_eq tz_name "Etc/GMT"))
+        (then (ret 0)))
+      ; Fixed ±HH:MM offset strings
+      (if (and (eq (len tz_name) 6) (or (eq (load_u8 tz_name 0) 43) (eq (load_u8 tz_name 0) 45)) (eq (load_u8 tz_name 3) 58))
+        (then
+          (let oh (call parse_digits tz_name 1 2))
+          (let om (call parse_digits tz_name 4 2))
+          (if (and (ge oh 0) (le oh 23) (ge om 0) (le om 59))
+            (then
+              (let mag (add (mul oh 3600) (mul om 60)))
+              (ret (select (eq (load_u8 tz_name 0) 45) (sub 0 mag) mag))))))
+      ; Americas (US DST)
+      (if (call cur::bytes_eq tz_name "America/New_York") (then (ret (select (call is_us_dst unix_secs -18000) -14400 -18000))))
+      (if (call cur::bytes_eq tz_name "America/Chicago") (then (ret (select (call is_us_dst unix_secs -21600) -18000 -21600))))
+      (if (call cur::bytes_eq tz_name "America/Denver") (then (ret (select (call is_us_dst unix_secs -25200) -21600 -25200))))
+      (if (call cur::bytes_eq tz_name "America/Los_Angeles") (then (ret (select (call is_us_dst unix_secs -28800) -25200 -28800))))
+      (if (call cur::bytes_eq tz_name "America/Anchorage") (then (ret (select (call is_us_dst unix_secs -32400) -28800 -32400))))
+      (if (call cur::bytes_eq tz_name "America/Phoenix") (then (ret -25200)))
+      (if (call cur::bytes_eq tz_name "Pacific/Honolulu") (then (ret -36000)))
+      (if (call cur::bytes_eq tz_name "America/Sao_Paulo") (then (ret -10800)))
+      ; Europe (EU DST)
+      (if (call cur::bytes_eq tz_name "Europe/London") (then (ret (select (call is_eu_dst unix_secs) 3600 0))))
+      (if (or (call cur::bytes_eq tz_name "Europe/Paris") (call cur::bytes_eq tz_name "Europe/Berlin")
+              (call cur::bytes_eq tz_name "Europe/Zurich") (call cur::bytes_eq tz_name "Europe/Amsterdam"))
+        (then (ret (select (call is_eu_dst unix_secs) 7200 3600))))
+      (if (or (call cur::bytes_eq tz_name "Europe/Helsinki") (call cur::bytes_eq tz_name "Europe/Athens"))
+        (then (ret (select (call is_eu_dst unix_secs) 10800 7200))))
+      ; Asia / Pacific fixed
+      (if (call cur::bytes_eq tz_name "Asia/Dubai") (then (ret 14400)))
+      (if (call cur::bytes_eq tz_name "Asia/Kolkata") (then (ret 19800)))
+      (if (or (call cur::bytes_eq tz_name "Asia/Shanghai") (call cur::bytes_eq tz_name "Asia/Singapore") (call cur::bytes_eq tz_name "Asia/Hong_Kong"))
+        (then (ret 28800)))
+      (if (or (call cur::bytes_eq tz_name "Asia/Tokyo") (call cur::bytes_eq tz_name "Asia/Seoul"))
+        (then (ret 32400)))
+      (if (call cur::bytes_eq tz_name "Australia/Sydney") (then (ret 36000)))
+      (if (call cur::bytes_eq tz_name "Pacific/Auckland") (then (ret 43200)))
+      (ret INVALID_OFFSET)))
+
+  (fn in_timezone
+    (params (ref dt DateTime) (ref tz_name bytes))
+    (eff alloc)
+    (ret DateTime)
+    (body
+      (if (not (get dt ok)) (then (ret (call invalid_dt))))
+      (let off (call iana_offset_secs tz_name (get dt unix_secs)))
+      (if (eq off INVALID_OFFSET) (then (ret (call invalid_dt))))
+      (ret (call with_offset dt off))))
+)

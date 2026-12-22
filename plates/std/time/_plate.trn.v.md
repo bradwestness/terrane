@@ -1,14 +1,17 @@
 # std/time
 
-Virtualized wall-clock & hardware monotonic clock host plate (`now_ms`, `now_ns`, `mono_ns`,
-`mono_ms`, `elapsed_ms`, `elapsed_ns`, `mono_elapsed_ns`, `mono_elapsed_ms`, `deadline_reached`,
-`mono_deadline_reached`, `sleep_ms`).
+Virtualized wall-clock, hardware monotonic clock (`clock`), and pure RFC 3339 / ISO-8601 civil
+calendar & IANA timezone date-time utilities (`datetime`).
 
 ## Permissions
-- Only: `clock`
+- Only: `alloc, clock`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 0 B
-- Fuel: <= 1,000
+- Wasm size: <= 24 KB
+- Memory: <= 512 KB
+- Fuel: <= 500,000
 - Overflow: checked
