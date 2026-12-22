@@ -54,5 +54,5 @@ microphone, PWA install, and Web Notifications work seamlessly between your desk
 | [`client.trn.v.md`](client.trn.v.md) | `Only: alloc, dom` browser controller compiled to `assets/client.wasm` |
 | [`main.trn.v.md`](main.trn.v.md) | Native Pave + RFC 6455 WebSocket room signaling server |
 | [`views/page.html`](views/page.html) | Compile-time verified Pave view (zero hand-written inline JS) |
-| [`assets/app.css`](assets/app.css) | Responsive dark glassmorphic desktop + mobile PWA layout |
+| [`assets/app.css`](assets/app.css) | Retro 90s desktop conferencing 3D beveled desktop + mobile PWA theme |
 | [`assets/icon.svg`](assets/icon.svg) | Scalable SVG PWA app icon & favicon |
