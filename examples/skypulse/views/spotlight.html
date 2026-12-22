@@ -1,0 +1,17 @@
+<!-- @params sse_url: bytes, q: bytes, has_q: bool, lang_options: raw, empty_msg: bytes, initial_trends: raw -->
+<section id="spotlight-panel" class="panel" pave-sse="{{ sse_url }}">
+  <div class="panel-head">
+    <h2 class="panel-title">@svg('icons/search.svg') Live Post Spotlight</h2>
+    @if (has_q)<span class="chip">Locked: {{ q }}</span>@else<span class="kpi-sub">Pave HATEOAS + declarative SSE</span>@endif
+  </div>
+  <form id="filter-form" class="filter-bar" method="get" action="/stream" pave-get="/stream" pave-target="#spotlight-panel" pave-swap="outerHTML">
+    <input id="q-input" name="q" type="search" value="{{ q }}" placeholder="Filter keyword or #hashtag (or tap a 3D word above)..." aria-label="Filter">
+    <select id="lang-select" name="lang" aria-label="Language">@raw(lang_options)</select>
+    <button type="submit">Lock</button>
+    <button id="clear-btn" type="button" class="outline secondary" pave-get="/stream" pave-target="#spotlight-panel" pave-swap="outerHTML">Clear</button>
+  </form>
+  <div id="pulse-feed" class="feed-list" pave-sse-swap="post" pave-swap="afterbegin" pave-max-children="25">
+    <p class="kpi-sub" data-placeholder="1">{{ empty_msg }}</p>
+  </div>
+  <div id="pulse-trends" class="lang-footer" pave-sse-swap="trends">@raw(initial_trends)</div>
+</section>

@@ -1,4 +1,4 @@
-; XSS-safe Pave (compile-time verified views + static assets + HTMX) Weather & 7-Day Forecast UI,
+; XSS-safe Pave (compile-time verified views + static assets + native Wasm HATEOAS) Weather & 7-Day Forecast UI,
 ; HTTP router, security headers, and negotiated zstd/gzip/deflate response compression (`weather/web`).
 ; All HTML/XML markup lives in compile-time verified `views/*.{html,xml}` templates and static
 ; CSS/SVG assets live in `assets/` (`## Assets`).
@@ -10,7 +10,7 @@
   (use std/http/server as srv)
   (use ext/http/middleware as mw)
   (use ext/pave/page as pave)
-  (use ext/pave/hx as hx)
+  (use ext/pave/hyper as hyper)
   (use ext/pave/dev as dev)
   (use weather/api as api)
   (use weather/assets as assets)
@@ -271,8 +271,9 @@
       (let href_c (call build_forecast_href lat lon name region "c" false))
       (let favs_html (call render_favorites_bar db_path tunit false))
       (let fc_html (call render_forecast_panel fc lat lon name region tunit))
+      (let pave_js (call hyper::pave_client_script_tag))
       (let dev_js (select dev_mode (call dev::dev_reload_script) ""))
-      (ret (call v_page::render href_f href_c is_c tunit favs_html fc_html dev_mode dev_js))))
+      (ret (call v_page::render href_f href_c is_c tunit favs_html fc_html pave_js dev_mode dev_js))))
 
   (fn render_rss_feed
     (params (ref fc api::ForecastResult) (ref lat bytes) (ref lon bytes)
@@ -419,7 +420,7 @@
           (let static_env (call assets::serve target headers))
           (if (ge (len static_env) 8)
             (then (ret (call mw::apply_server_middleware cfg headers static_env))))))
-      (let is_hx (call hx::is_hx_request headers))
-      (let raw_env (call route_request geo_base api_base db_path cache_ttl_s boot_id method target is_hx body))
+      (let is_pave (call hyper::is_pave_request headers))
+      (let raw_env (call route_request geo_base api_base db_path cache_ttl_s boot_id method target is_pave body))
       (ret (call mw::apply_server_middleware cfg headers raw_env))))
 )

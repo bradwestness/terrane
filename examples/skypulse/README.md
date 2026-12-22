@@ -1,29 +1,31 @@
-# SkyPulse — Live Bluesky Jetstream Radar (SSE + `wss://` + Browser Terrane Wasm)
+# SkyPulse — Live Bluesky Jetstream Radar (Pave + SSE + `wss://` + Browser Terrane Wasm)
 
-**SkyPulse** is a ~300 KB zero-dependency native Terrane web application that connects directly to
+**SkyPulse** is a ~335 KB zero-dependency native Terrane web application that connects directly to
 Bluesky's public, zero-auth **Jetstream** firehose (`wss://jetstream2.us-east.bsky.network/subscribe`)
 using Terrane's pure-Terrane TLS 1.3 RFC 6455 WebSocket client (`ext/http/ws`), computes live
-network telemetry in real time, and streams multi-event Server-Sent Events (`ext/http/stream`) to a
-**Pave** dashboard whose interactive SVG radar chart runs **Terrane-compiled WebAssembly directly
-in the browser** (`ext/browser` + `assets/radar.wasm`, 4.3 KB, zero imports).
+network telemetry in real time, and drives a zero-inline-JS **Pave** dashboard powered by
+declarative `[pave-sse]`/`[pave-get]` swaps and a single unified **13 KB Terrane WebAssembly**
+browser controller (`assets/client.wasm`, `Only: alloc, dom`).
 
 ## What It Demonstrates
 
 - **Outbound TLS 1.3 WebSockets (`ext/http/ws`):** Connects natively to Bluesky Jetstream (`wss://`) with pure-Terrane TLS 1.3 (`ChaCha20-Poly1305` / `AES-128-GCM`), X.509 RSA-PSS certificate verification against OS root CAs, and RFC 6455 framing — zero OpenSSL, zero Node, zero third-party proxies.
-- **Multi-Event Server-Sent Events (`ext/http/stream`):** One upstream Jetstream connection fans out live `stats`, `series`, `trends`, `duel`, and filtered `post` events to up to 16 simultaneous browser tabs via `std/http/serve::poll_fds`.
-- **Isomorphic Terrane + Browser WebAssembly (`ext/browser` + `skypulse/radar`):** The exact same Z3-verified `Only: alloc` module (`radar.trn`, 169/169 proofs) renders the initial SSR chart natively on the server **and** compiles via `terrane emit examples/skypulse/.trn/radar.trn -o examples/skypulse/assets/radar.wasm` to a **4.3 KB zero-import Core Wasm 1.0 module** loaded in the browser via `TerraneWasm.load(...)` for interactive 60 FPS hover crosshairs and burst detection (`CALM` / `STEADY` / `SURGE!`).
-- **Live Telemetry Console:** 30-second sliding firehose velocity chart, clickable trending `#hashtags`, top shared domains, live language mix (`en`/`ja`/`pt`/`es`/`de`/`fr`/`ko`), interactive **2-Keyword Topic Duel** (`cats` vs `dogs` or any two terms), and Pause/Resume **Radar Lock** spotlight feed.
+- **Declarative Pave HATEOAS + Shared SSE (`ext/pave` + `views/spotlight.html`):** Live KPIs (`pave-sse-swap="stats"`), fixed-height post spotlight (`pave-sse-swap="post" pave-swap="afterbegin" pave-max-children="25"`), filter form, Clear button, and clickable live language pills (`pave-get="/stream?lang=..."`) work purely through HTML attributes on Pave's verified Wasm driver — zero hand-written inline JS event-listener glue.
+- **Unified Browser Terrane WebAssembly (`skypulse/client` -> `assets/client.wasm`, 13 KB, `Only: alloc, dom`, 112/112 Z3 proofs):**
+  - Imports shared pure-Terrane `skypulse/radar` (`Only: alloc`, 169/169 proofs) to render interactive 60 FPS hover-scrubbable SVG sparklines and burst badges (`CALM` / `STEADY` / `SURGE!`) via `dom::on("#radar-wrap", "pointermove", ...)`.
+  - Subscribes to `series` / `terms` / `open` / `error` on Pave's shared `EventSource` (`dom::on_sse`) and coordinates the topbar Pause toggle (`#pause-btn`).
+  - Drives an interactive **3D Trending Word Cloud** (`assets/wordcloud3d.js`, Three.js WebGL with automatic zero-dep 3D `<canvas>` fallback) via bidirectional JS ↔ Terrane closure interop (`dom::js_call("renderWordCloud3D", ...)` + `dom::js_call_cb("bindWordCloud3D", ...)`): tapping any orbiting 3D word invokes the live capturing Terrane closure directly through `__indirect_function_table`, fetching and swapping `#spotlight-panel` via `dom::fetch` + `dom::swap` so Pave reconnects the SSE feed seamlessly without resetting the 3D canvas.
 
 ## Quick Start
 
 ```bash
-# 1. Verify all Z3 contracts (including isomorphic radar.trn, pulse.trn, and main.trn)
+# 1. Verify all Z3 contracts (pulse, radar, client, and main)
 terrane verify examples/skypulse
 
-# 2. (Optional) Re-emit the 4.3 KB zero-import browser WebAssembly module from source
-terrane emit examples/skypulse/.trn/radar.trn -o examples/skypulse/assets/radar.wasm
+# 2. (Optional) Re-emit the unified browser WebAssembly module from source
+terrane emit examples/skypulse/client.trn.v.md -o examples/skypulse/assets/client.wasm
 
-# 3. Compile to a standalone ~300 KB native executable
+# 3. Compile to a standalone ~335 KB native executable
 terrane build examples/skypulse --native -o /tmp/skypulse
 
 # 4. Run a quick CLI probe against the live Bluesky Jetstream firehose

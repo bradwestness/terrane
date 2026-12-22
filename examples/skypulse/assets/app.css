@@ -47,6 +47,75 @@ main.container {
   color: var(--sp-accent);
 }
 
+.topbar-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.badge-wasm {
+  background: rgba(167, 139, 250, 0.12);
+  border-color: rgba(167, 139, 250, 0.4);
+  color: #c4b5fd;
+}
+
+#burst-badge[data-level="0"] {
+  color: var(--sp-muted);
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.1);
+}
+
+#burst-badge[data-level="1"] {
+  color: var(--sp-green);
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.12);
+}
+
+#burst-badge[data-level="2"] {
+  color: var(--sp-rose);
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.14);
+}
+
+.pause-btn {
+  margin: 0;
+  padding: 0.25rem 0.7rem;
+  width: auto;
+  font-size: 0.8rem;
+}
+
+.cloud-stage {
+  height: 260px;
+  width: 100%;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.10), rgba(15, 23, 42, 0.55));
+  cursor: grab;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.lang-footer {
+  margin-top: 0.85rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(35, 48, 79, 0.7);
+}
+
+.lang-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  color: var(--sp-muted);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -169,7 +238,7 @@ main.container {
 }
 
 #pulse-trends {
-  min-height: 360px;
+  min-height: 36px;
   contain: layout style;
 }
 

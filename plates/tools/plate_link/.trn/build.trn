@@ -302,9 +302,16 @@
         (then (do (host io.write_err "build failed: bad module path\n")) (ret (alloc_bytes 0))))
       (let spec_rel (subslice_bytes ep_paths 4 sp_len))
       (let mod_rel (subslice_bytes ep_paths mp_s mp_len))
+      (ret (call link_spec_and_mod spec_rel mod_rel))))
+
+  (fn link_spec_and_mod
+    (params (ref spec_rel bytes) (ref mod_rel bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
       (let spec_src (host fs.read_bytes spec_rel))
-      (if (gt (len mod_rel) 2048)
-        (then (do (host io.write_err "build failed: module path too long\n")) (ret (alloc_bytes 0))))
+      (if (or (eq (len spec_src) 0) (gt (len mod_rel) 2048))
+        (then (do (host io.write_err "build failed: unreadable spec or module path too long\n")) (ret (alloc_bytes 0))))
       (let mod_res (call cli/plate/parts::read_module_at_path mod_rel))
       (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0))
         (then
@@ -336,6 +343,32 @@
       (if (or (le linked_len 0) (gt linked_len (sub (len link_res) 5)))
         (then (do (host io.write_err "build failed: empty linked module\n")) (ret (alloc_bytes 0))))
       (ret (subslice_bytes link_res 5 linked_len))))
+
+  (fn link_spec_path
+    (params (ref spec_path bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let sp_n (len spec_path))
+      (if (lt sp_n 10) (then (ret (alloc_bytes 0))))
+      (let_mut slash -1)
+      (let_mut i (sub sp_n 1))
+      (while (inv (and (ge i -1) (lt i sp_n))) (decreases (add i 1)) (ge i 0)
+        (if (or (eq (load_u8 spec_path i) 47) (eq (load_u8 spec_path i) 92))
+          (then (set slash i) (break)))
+        (set i (sub i 1)))
+      (let stem_s (add slash 1))
+      (let stem_e (sub sp_n 9))
+      (if (le stem_e stem_s) (then (ret (alloc_bytes 0))))
+      (let mb (call sb::str_buf_new (add sp_n 16)))
+      (if (ge slash 0)
+        (then
+          (do (call sb::str_buf_push_slice mb spec_path 0 (add slash 1)))))
+      (do (call sb::str_buf_push_bytes mb ".trn/"))
+      (do (call sb::str_buf_push_slice mb spec_path stem_s (sub stem_e stem_s)))
+      (do (call sb::str_buf_push_bytes mb ".trn"))
+      (let mod_rel (call sb::str_buf_finish mb))
+      (ret (call link_spec_and_mod spec_path mod_rel))))
 
   (fn spec_has_deps
     (params (ref sbuf buf))

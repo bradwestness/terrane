@@ -4,7 +4,7 @@ Real-world Terrane Weather & 7-Day Forecast Dashboard backed by the live Open-Me
 (`geocoding-api.open-meteo.com` + `api.open-meteo.com`).
 
 Demonstrates end-to-end Terrane web application architecture using **Pave** (`plates/ext/pave/`) and `plates/ext/`:
-- **Pave** web framework (`ext/pave/{page,hx,dev}` + compile-time verified `views/*.{html,xml}` templates & `## Assets` static bundle + HTMX + Pico CSS + inline Lucide SVGs)
+- **Pave** web framework (`ext/pave/{page,hyper,dev}` + compile-time verified `views/*.{html,xml}` templates & `## Assets` static bundle + native Terrane Wasm HATEOAS + Pico CSS + inline Lucide SVGs)
 - Outbound HTTPS JSON client (`ext/http/client`) with automatic `gzip`/`deflate`/`zstd`
   decompression under Z3-proved bomb ceilings and `Retry-After`-aware full-jitter backoff
 - Inbound HTTP/1.1 middleware (`ext/http/middleware`: `zstd > gzip > deflate` response

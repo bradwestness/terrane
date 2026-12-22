@@ -1,7 +1,7 @@
 # notes/main
 
 Standalone native **Pave + SQLite** HTTP/1.1 web application (`examples/notes`), serving
-compile-time verified HTMX pages/partials (`notes/views/*`), fingerprinted static CSS/Lucide
+compile-time verified Pave pages/partials (`notes/views/*`), fingerprinted static CSS/Lucide
 assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 3.55.0 persistence
 (`notes/store`).
 

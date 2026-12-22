@@ -1,4 +1,4 @@
-<!-- @params query: bytes, docs_count: i64, terms_count: i64, corpus_label: bytes, results_html: bytes -->
+<!-- @params query: bytes, docs_count: i64, terms_count: i64, corpus_label: bytes, results_html: bytes, pave_client: raw -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terrane Polyglot Search — Rust FST + Snowball + BM25</title>
   <link rel="stylesheet" href="@asset('app.css')">
-  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -15,11 +14,12 @@
       <span class="pill">Rust fst + Snowball + BM25 (AOT Wasm)</span>
     </header>
     <div class="stats">Corpus: <strong>{{ corpus_label }}</strong> &middot; {{ docs_count }} docs &middot; {{ terms_count }} unique terms in FST</div>
-    <form class="search-bar" method="get" action="/search" hx-get="/search" hx-target="#results" hx-swap="outerHTML" hx-trigger="input changed delay:150ms from:input, submit">
+    <form class="search-bar" method="get" action="/search" pave-get="/search" pave-target="#results" pave-swap="outerHTML">
       @svg('icons/search.svg')
-      <input type="search" name="q" value="{{ query }}" placeholder="Search docs (Snowball stemming + Okapi BM25 + fuzzy FST suggestions)...">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search docs (Snowball stemming + Okapi BM25 + fuzzy FST suggestions)..." pave-get="/search" pave-target="#results" pave-swap="outerHTML" pave-trigger="input delay:150ms">
     </form>
     @raw(results_html)
   </main>
+  @raw(pave_client)
 </body>
 </html>

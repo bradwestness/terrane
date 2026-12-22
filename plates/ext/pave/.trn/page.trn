@@ -3,7 +3,7 @@
   (use std/core/cursor as cur)
   (use std/html/builder as hb)
   (use std/http/server as srv)
-  (use ext/pave/hx as hx)
+  (use ext/pave/hyper as hy)
 
   (fn route_path
     (params (ref target bytes))
@@ -47,7 +47,7 @@
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (ret (call srv::with_header (call srv::ok_html body) "Vary" "HX-Request"))))
+      (ret (call srv::with_header (call srv::ok_html body) "Vary" "Pave-Request"))))
 
   (fn xml_ok
     (params (ref body bytes))
@@ -71,9 +71,9 @@
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (if (and (call hx::is_hx_request req_headers) (not (call hx::is_hx_boosted req_headers)))
+      (if (and (call hy::is_pave_request req_headers) (not (call hy::is_pave_boosted req_headers)))
         (then (ret (call partial_ok partial_html))))
-      (ret (call srv::with_header (call srv::ok_html full_html) "Vary" "HX-Request"))))
+      (ret (call srv::with_header (call srv::ok_html full_html) "Vary" "Pave-Request"))))
 
   (fn redirect_see_other
     (params (ref url bytes))
@@ -92,7 +92,7 @@
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (if (call hx::is_hx_request req_headers)
-        (then (ret (call hx::hx_redirect url))))
+      (if (call hy::is_pave_request req_headers)
+        (then (ret (call hy::pave_redirect url))))
       (ret (call redirect_see_other url))))
 )

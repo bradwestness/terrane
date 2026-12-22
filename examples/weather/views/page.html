@@ -1,4 +1,4 @@
-<!-- @params href_f: bytes, href_c: bytes, is_c: bool, tunit: bytes, favorites_html: raw, forecast_html: raw, dev_mode: bool, dev_script: raw -->
+<!-- @params href_f: bytes, href_c: bytes, is_c: bool, tunit: bytes, favorites_html: raw, forecast_html: raw, pave_client: raw, dev_mode: bool, dev_script: raw -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terrane Weather</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   <link rel="stylesheet" href="@asset('app.css')">
   <link rel="alternate" type="application/rss+xml" title="Terrane Weather RSS" href="/feed.xml">
 </head>
@@ -20,9 +19,9 @@
       </div>
     </div>
     @raw(favorites_html)
-    <form hx-get="/search" hx-target="#search-results" hx-swap="outerHTML">
+    <form pave-get="/search" pave-target="#search-results" pave-swap="outerHTML">
       <fieldset role="group">
-        <input type="search" name="q" placeholder="Search any city worldwide (powered by Open-Meteo)..." hx-get="/search" hx-trigger="input changed delay:300ms, search" hx-target="#search-results" hx-swap="outerHTML">
+        <input type="search" name="q" placeholder="Search any city worldwide (powered by Open-Meteo)..." pave-get="/search" pave-trigger="input delay:300ms" pave-target="#search-results" pave-swap="outerHTML">
         <input type="hidden" name="unit" value="{{ tunit }}">
         <button type="submit">@svg('icons/search.svg') Search</button>
       </fieldset>
@@ -30,6 +29,7 @@
     <div id="search-results"></div>
     @raw(forecast_html)
   </main>
+  @raw(pave_client)
   @if (dev_mode)<script>@raw(dev_script)</script>@endif
 </body>
 </html>

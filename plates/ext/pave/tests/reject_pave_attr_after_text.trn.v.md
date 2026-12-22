@@ -1,6 +1,6 @@
-# ext/pave/tests/reject_hx_after_text
+# ext/pave/tests/reject_pave_attr_after_text
 
-Negative diamond-dependency proof test asserting Z3 statically rejects calling `ext/pave/attrs::hx_post`
+Negative diamond-dependency proof test asserting Z3 statically rejects calling `ext/pave/attrs::pave_post`
 after `std/html/builder::html_text` closed the start tag (`in_open_tag == 0`).
 
 ## Permissions
@@ -16,6 +16,6 @@ after `std/html/builder::html_text` closed the start tag (`in_open_tag == 0`).
 
 ## Tests
 
-### `bad_hx_order() -> bytes`
+### `bad_pave_attr_order() -> bytes`
 
-Opens `<form>`, writes text, then attempts to attach `hx-post`.
+Opens `<form>`, writes text, then attempts to attach `pave-post`.

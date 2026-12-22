@@ -1,4 +1,4 @@
-; Polyglot full-text documentation search engine CLI + Pave/HTMX web server (`polyglot/main`).
+; Polyglot full-text documentation search engine CLI + Pave web server (`polyglot/main`).
 (module polyglot/main
   (use std/core/cursor as cur)
   (use std/core/parse as prs)
@@ -10,6 +10,7 @@
   (use std/http/serve as http)
   (use ext/http/server as ehs)
   (use ext/pave/page as pave)
+  (use ext/pave/hyper as hyper)
   (use polyglot/engine as eng)
   (use polyglot/assets as assets)
   (use polyglot/views/layout as v_layout)
@@ -82,7 +83,7 @@
       (let _3 (call eng::index_doc se 3 "Polyglot WebAssembly AOT Lifting"
         "Import real Rust, C, or Zig WebAssembly libraries pinned by BLAKE3 digest in _plate.trn.v.md and compile them ahead-of-time into a single native binary under strict capability ceilings."))
       (let _4 (call eng::index_doc se 4 "Pave Compile-Time Hypermedia Framework"
-        "Pave verifies HTML and XML templates at compile time, auto-escapes untrusted values to prevent XSS, fingerprints static CSS and Lucide SVG assets, and integrates cleanly with HTMX."))
+        "Pave verifies HTML and XML templates at compile time, auto-escapes untrusted values to prevent XSS, fingerprints static CSS and Lucide SVG assets, and drives live hypermedia swaps with a tiny verified Terrane WebAssembly client."))
       (let _5 (call eng::index_doc se 5 "Capability-Confined Sandboxing"
         "Every Plate declares explicit permissions such as alloc, io, fs, or net. Pure modules cannot touch the filesystem or network, and attenuation is enforced across dependencies."))
       (let _c (call eng::commit se))
@@ -233,7 +234,7 @@
           (let cnt_b (alloc 1))
           (let hits_html (call render_hits_html tsv cnt_b))
           (let res_html (call v_results::render q (load cnt_b 0) sug hits_html))
-          (let full_html (call v_layout::render q ndocs nterms corpus_label res_html))
+          (let full_html (call v_layout::render q ndocs nterms corpus_label res_html (call hyper::pave_client_script_tag)))
           (ret (call pave::page_or_partial headers full_html res_html))))
       (ret (call hs::response 404 "text/plain; charset=utf-8" "not found"))))
 

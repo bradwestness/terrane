@@ -13,7 +13,7 @@ Terrane keeps a strict, CI-enforced boundary between its standard library and it
 
 | Extension Plate | Capabilities | What It Gives You |
 | :--- | :--- | :--- |
-| `ext/pave` | `alloc, fs, net` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, `## Assets` `(embed)`/`(disk)`/`(external)`, HTMX + SSE attribute helpers, live reload, and `ext/pave/static` runtime disk streaming with `ETag`/`304` and `206` byte ranges). See [[Pave Web Framework|Pave-Web-Framework]]. |
+| `ext/pave` | `alloc, fs, net, dom` | **Pave** HATEOAS web framework (`views/*.{html,xml,svg}`, `## Assets` `(embed)`/`(disk)`/`(external)`, zero-CDN 3.6 KB verified Terrane WebAssembly HATEOAS client `ext/pave/client`, `pave-*` attribute helpers, live reload, and `ext/pave/static` runtime disk streaming with `ETag`/`304` and `206` byte ranges). See [[Pave Web Framework|Pave-Web-Framework]]. |
 | `ext/browser` | `alloc` | Zero-dependency browser WebAssembly & `dom` capability bridge (`TerraneWasm.load`) supporting both stateless `Only: alloc` modules and stateful `Only: alloc, dom` browser apps with `__indirect_function_table` closure callbacks and explicit capability-scoped JS interop (`opts.js`). |
 | `ext/tls` | `alloc, clock, fs, net, rng` | Pure-Terrane RFC 8446 **TLS 1.3** client & server transport (`tls_connect`, `tls_accept`, ALPN `"h2"`/`"http/1.1"`, mutual TLS, OS root CA & custom CA verification) and persistent HTTPS/1.1 keep-alive pooling (`https_connect`/`https_fetch`) with zero OpenSSL/curl dependencies. |
 | `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client over native TLS 1.3 with automatic HTTP/2 ALPN `"h2"` + HTTP/1.1 fallback & mTLS, full RFC 9113 HTTP/2 client & server (`h2_client`, `h2_server`), streaming HTTP/1.1 bodies, Server-Sent Events (SSE), RFC 7578 `multipart/form-data` (`stream`), full-duplex RFC 6455 WebSockets over `ws://` & TLS 1.3 `wss://` (`ws`), and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
@@ -77,7 +77,7 @@ Declare `.proto` files and optional handler bindings in `_plate.trn.v.md` to syn
 
 Handler modules (`handlers.trn`) import `<plate>/grpc` for typed request/response structs and can remain strictly `Only: alloc`.
 
-See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete dual-mode app combining CLI subcommands, a Pave HTMX web UI, a JSON REST API, embedded SQLite 3.55.0, `## Config`, `## Services`, and `## Routes`.
+See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete dual-mode app combining CLI subcommands, a Pave WebAssembly HATEOAS web UI, a JSON REST API, embedded SQLite 3.55.0, `## Config`, `## Services`, and `## Routes`.
 
 ---
 
@@ -172,6 +172,6 @@ terrane build examples/notes --target windows-x86_64 --release -o dist/notes-win
 
 ## Related Guides
 
-- [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates, fingerprinted assets, HTMX, and `terrane dev` hot reload
+- [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates, fingerprinted assets, zero-CDN Terrane WebAssembly HATEOAS, and `terrane dev` hot reload
 - [[Standard Library & Async|Standard-Library-and-Async]] — Complete `std/` tier breakdown, structured `scope`/`join`/`race`, and deterministic simulation
 - [[CLI Reference|CLI-Reference]] — Every `terrane` command and flag

@@ -7,11 +7,11 @@
     </div>
     <div class="note-actions">
       @if (pinned)
-        <button type="button" class="btn btn-pin-on" hx-post="{{ pin_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/pin.svg')<span>Pinned</span></button>
+        <button type="button" class="btn btn-pin-on" pave-post="{{ pin_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/pin.svg')<span>Pinned</span></button>
       @else
-        <button type="button" class="btn" hx-post="{{ pin_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/pin.svg')<span>Pin</span></button>
+        <button type="button" class="btn" pave-post="{{ pin_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/pin.svg')<span>Pin</span></button>
       @endif
-      <button type="button" class="btn btn-danger" hx-post="{{ del_url }}" hx-target="#notes-list" hx-swap="outerHTML">@svg('icons/trash.svg')<span>Delete</span></button>
+      <button type="button" class="btn btn-danger" pave-post="{{ del_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/trash.svg')<span>Delete</span></button>
     </div>
   </div>
   <p class="note-body">{{ body }}</p>

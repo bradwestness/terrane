@@ -1,6 +1,6 @@
 # `examples/polyglot` — Full-Text Documentation Search Engine (Rust `fst` + Snowball + BM25 AOT Wasm)
 
-A real-world polyglot full-text search engine and live Pave/HTMX web UI demonstrating Terrane's
+A real-world polyglot full-text search engine and live Pave web UI demonstrating Terrane's
 compile-time `## Wasm` streaming native AOT lifting and capability sandboxing.
 
 Instead of binding C/Rust libraries through unsafe FFI or shipping runtime `.so`/`.dll` files,
@@ -29,7 +29,7 @@ examples/polyglot/
 ├── _plate.trn.v.md              # Plate manifest, BLAKE3-pinned ## Wasm, ## Assets, permissions
 ├── wasm/search_engine.wasm      # 131 KB zero-import Rust Core Wasm (fst + rust-stemmers + BM25)
 ├── engine.trn.v.md              # Pure `Only: alloc` Terrane wrapper over polyglot/wasm/search_engine
-├── main.trn.v.md                # CLI + directory walker + Pave/HTMX web search server
+├── main.trn.v.md                # CLI + directory walker + Pave web search server
 ├── views/                       # Compile-time verified Pave HTML templates (layout, results, hit)
 ├── assets/                      # Fingerprinted CSS + inline Lucide SVG icons
 ├── tests/polyglot_suite.trn.v.md# Native test suite (BM25 ranking, stemming, fuzzy FST, reset)
@@ -63,7 +63,7 @@ terrane build examples/polyglot --native -o polyglot
 ./polyglot suggest --dir docs "webassemby"
 ./polyglot stem "compiling"
 
-# 6. Launch the live Pave + HTMX search-as-you-type web UI over docs/
+# 6. Launch the live Pave search-as-you-type web UI over docs/
 ./polyglot serve --dir docs --port 8080
 # Open http://127.0.0.1:8080
 # JSON APIs:

@@ -64,6 +64,12 @@ pushed over the SSE `stats` event.
 Renders the Trending `#Hashtags` clickable chips, Top Shared Domains, and Live Language Mix bars
 pushed over the SSE `trends` event.
 
+### `pulse_cloud_terms_csv(st: PulseState) -> bytes`
+
+Serializes up to 16 live trending `#hashtags` and top shared domains as comma-separated
+`term:count` pairs pushed over the SSE `terms` event to the browser `cloud.wasm` 3D word-cloud
+module.
+
 ### `render_duel_html(st: PulseState, duel_a: bytes, duel_b: bytes) -> bytes`
 
 Renders the live 2-keyword Topic Duel tug-of-war bar and scoreline pushed over the SSE `duel` event.

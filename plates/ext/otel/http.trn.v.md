@@ -1,6 +1,6 @@
 # ext/otel/http
 
-One-way OpenTelemetry instrumentation adapters across HTTP servers, **Pave** web apps (HTMX
+One-way OpenTelemetry instrumentation adapters across HTTP servers, **Pave** web apps (hypermedia
 attributes + browser `Server-Timing`), HTTP clients (`traceparent` propagation), SQLite/DB
 operations, Prometheus `/metrics` endpoints, and CLI commands (`TRACEPARENT` env propagation).
 
@@ -38,7 +38,7 @@ Wraps rendered Prometheus / OpenMetrics exposition text in a `200 OK` HTTP respo
 
 Extracts inbound `traceparent` from `req_headers` (deriving a child span) or mints a fresh root
 `TraceCtx`, starts a `SPAN_KIND_SERVER` span stamped with `http.request.method`, `url.path`, and
-(when present) Pave/HTMX attributes (`hx.request`, `hx.target`, `hx.trigger`).
+(when present) Pave hypermedia attributes (`pave.request`, `pave.target`, `pave.trigger`).
 
 ### `finish_http_response(s: ext/otel/span::Span, resp_env: bytes, batch: ext/otel/span::SpanBatch, req_counter: ext/otel/metrics::AtomicCounter, dur_hist: ext/otel/metrics::AtomicHist, extra_timing: bytes) -> bytes`
 

@@ -1,5 +1,5 @@
 <!-- @params name: bytes, href: bytes, rm_vals: bytes -->
 <span class="fav-chip">
-  <button type="button" class="secondary outline" hx-get="{{ href }}" hx-target="#forecast-panel" hx-swap="outerHTML">{{ name }}</button>
-  <button type="button" class="contrast outline" aria-label="Remove favorite" hx-post="/favorites/remove" hx-vals="{{ rm_vals }}" hx-target="#favorites-bar" hx-swap="outerHTML">@svg('icons/trash.svg')</button>
+  <button type="button" class="secondary outline" pave-get="{{ href }}" pave-target="#forecast-panel" pave-swap="outerHTML">{{ name }}</button>
+  <button type="button" class="contrast outline" aria-label="Remove favorite" pave-post="/favorites/remove" pave-vals="{{ rm_vals }}" pave-target="#favorites-bar" pave-swap="outerHTML">@svg('icons/trash.svg')</button>
 </span>

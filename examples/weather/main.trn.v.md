@@ -31,7 +31,7 @@ Standalone native CLI & HTTP/1.1 Weather Dashboard server (`examples/weather`).
 ### `main(args: bytes) -> int`
 
 Parses CLI options (`--host`, `--port`, `--db`, `--cache-ttl`, `--geo-base`, `--api-base`,
-`--dev`, `--help`, `--version`) and runs either the live HTMX Weather Dashboard server (default / `serve`,
+`--dev`, `--help`, `--version`) and runs either the live Pave Weather Dashboard server (default / `serve`,
 with optional `--dev` browser live-reload endpoint `/__dev/boot` for `terrane dev`) or a one-shot
 terminal weather summary (`now <city>`).
 

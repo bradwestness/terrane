@@ -76,8 +76,9 @@ Browse [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples)
 | Example | Highlights |
 | :--- | :--- |
 | [`examples/greeter/`](https://github.com/bradwestness/terrane/tree/main/examples/greeter) | Interactive TTY-aware CLI with ANSI styling, flags, and `Only: alloc, io` sandbox |
-| [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) | Dual-mode CLI + **Pave** HTMX web UI + JSON REST API + embedded **SQLite 3.55.0** + `## Config`/`## Services`/`## Routes` |
+| [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) | Dual-mode CLI + **Pave** native Terrane Wasm HATEOAS web UI + JSON REST API + embedded **SQLite 3.55.0** + `## Config`/`## Services`/`## Routes` |
 | [`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather) | Live Open-Meteo Pave dashboard with compile-time verified HTML views, TTL caching, and `terrane dev` hot reload |
+| [`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse) | Live Bluesky Jetstream SSE + `wss://` radar console with pure-Terrane browser `.wasm` charts and an interactive **3D Word Cloud** (`ext/browser` bidirectional JS ↔ Terrane closure interop) |
 | [`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot) | Full-text docs search engine importing a 131 KB zero-import **Rust** `.wasm` library (`fst` + Snowball stemmer + Okapi BM25) |
 | [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench) | Multi-worker TechEmpower HTTP benchmark (`epoll`/`kqueue` + opt-in Linux `io_uring`) |
 | [`examples/snippets/`](https://github.com/bradwestness/terrane/tree/main/examples/snippets) | Bite-sized Z3 proofs, fuzzing, structured async (`scope`/`join`/`race`), and multi-seed DST simulations |
@@ -90,7 +91,7 @@ Browse [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples)
 
 ### Guides
 - **[Building Apps & Extensions (`plates/ext/`)](https://github.com/bradwestness/terrane/wiki/Building-Apps)** — `## Config`/`## Services`/`## Routes`, HTTP middleware, embedded SQLite, storage, OpenTelemetry, Polyglot `.wasm`, and cross-compilation
-- **[Pave Web Framework](https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework)** — Compile-time verified `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted assets, HTMX, and `terrane dev` hot reload
+- **[Pave Web Framework](https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework)** — Compile-time verified `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted assets, native Terrane Wasm HATEOAS (`pave-*`), and `terrane dev` hot reload
 - **[MCP Compiler Oracle](https://github.com/bradwestness/terrane/wiki/MCP-Oracle)** — Connecting Claude Code, Cursor, VS Code, or custom agents to `terrane mcp`
 
 ### Reference

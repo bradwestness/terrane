@@ -4,7 +4,7 @@
   (use std/io/console as con)
   (use std/http/server as hs)
   (use ext/http/client as hc)
-  (use ext/pave/hx as hx)
+  (use ext/pave/hyper as hy)
   (use ext/otel/context as tc)
   (use ext/otel/span as sp)
   (use ext/otel/metrics as met)
@@ -53,13 +53,13 @@
       (let s (call sp::span_start ctx (call sb::str_buf_finish nm) sp::SPAN_KIND_SERVER))
       (do (call sp::span_attr_str s "http.request.method" method))
       (do (call sp::span_attr_str s "url.path" path))
-      (if (call hx::is_hx_request req_headers)
+      (if (call hy::is_pave_request req_headers)
         (then
-          (do (call sp::span_attr_bool s "hx.request" true))
-          (let tgt (call hx::hx_target_header req_headers))
-          (if (gt (len tgt) 0) (then (do (call sp::span_attr_str s "hx.target" tgt))))
-          (let trig (call hx::hx_trigger_id req_headers))
-          (if (gt (len trig) 0) (then (do (call sp::span_attr_str s "hx.trigger" trig))))))
+          (do (call sp::span_attr_bool s "pave.request" true))
+          (let tgt (call hy::pave_target_header req_headers))
+          (if (gt (len tgt) 0) (then (do (call sp::span_attr_str s "pave.target" tgt))))
+          (let trig (call hy::pave_trigger_id req_headers))
+          (if (gt (len trig) 0) (then (do (call sp::span_attr_str s "pave.trigger" trig))))))
       (ret s)))
 
   (fn finish_http_response

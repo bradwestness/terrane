@@ -1,4 +1,4 @@
-<!-- @params query: bytes, list_html: bytes, dev_script: bytes -->
+<!-- @params query: bytes, list_html: bytes, pave_client: raw, has_dev: bool, dev_script: raw -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,16 +6,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terrane Notes — Pave + SQLite</title>
   <link rel="stylesheet" href="@asset('app.css')">
-  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
       <div class="brand">@svg('icons/notebook.svg')<span>Terrane Notes</span></div>
-      <span class="pill">Pave + SQLite 3.55</span>
+      <span class="pill">Pave Wasm + SQLite 3.55</span>
     </header>
     <section class="card">
-      <form class="compose" method="post" action="/notes" hx-post="/notes" hx-target="#notes-list" hx-swap="outerHTML" hx-on::after-request="if(event.detail.successful) this.reset()">
+      <form class="compose" method="post" action="/notes" pave-post="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-reset="true">
         <div class="compose-row">
           <input type="text" name="title" placeholder="Note title" required maxlength="120">
           <input type="text" name="tag" placeholder="tag (e.g. work)" maxlength="32">
@@ -26,12 +25,13 @@
         </div>
       </form>
     </section>
-    <form class="search-bar" method="get" action="/notes" hx-get="/notes" hx-target="#notes-list" hx-swap="outerHTML" hx-trigger="input changed delay:200ms from:input, submit">
+    <form class="search-bar" method="get" action="/notes" pave-get="/notes" pave-target="#notes-list" pave-swap="outerHTML">
       @svg('icons/search.svg')
-      <input type="search" name="q" value="{{ query }}" placeholder="Search notes by title, body, or tag...">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search notes by title, body, or tag..." pave-get="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-trigger="input delay:200ms">
     </form>
     @raw(list_html)
   </main>
-  @raw(dev_script)
+  @raw(pave_client)
+  @if (has_dev)<script>@raw(dev_script)</script>@endif
 </body>
 </html>
