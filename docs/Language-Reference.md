@@ -305,6 +305,7 @@ Every function declares its exact effect set in `(eff ...)`. Effects propagate t
 | `db` | `db.has`, `db.get`, `db.put`, `db.delete` | Prefix-confined key-value storage. |
 | `net` | `net.connect`, `net.send`, `net.recv`, `net.close`, `net.tcp_listen`, `net.tcp_listen_reuseport`, `net.tcp_accept`, `net.tcp_connect`, `net.tcp_set_nonblock`, `net.tcp_poll`, `net.tcp_read`, `net.tcp_recv_into`, `net.tcp_write`, `net.tcp_close`, `net.udp_exchange`, `net.signal_fd` | Address-confined TCP/UDP client and server sockets, non-blocking poll multiplexing, and async-signal-safe shutdown wake-up. |
 | `proc` | `proc.spawn`, `proc.exec`, `proc.exec_replace`, `proc.wait`, `proc.kill`, `proc.spawn_piped`, `proc.pipe_write`, `proc.pipe_read`, `proc.pipe_close` | Capability-confined cross-platform subprocess execution, termination, and piped `stdin`/`stdout`/`stderr` streaming (`std/proc/cmd`). |
+| `dom` | `dom.set_text`, `dom.set_html`, `dom.swap`, `dom.set_attr`, `dom.get_attr`, `dom.get_value`, `dom.set_value`, `dom.add_class`, `dom.remove_class`, `dom.on`, `dom.on_sse`, `dom.fetch`, `dom.push_url`, `dom.set_timeout`, `dom.raf`, `dom.log`, `dom.js_call`, `dom.js_call_i64`, `dom.js_call_cb` | Browser WebAssembly DOM manipulation, closure-driven events/SSE/fetch/timers, and capability-scoped bidirectional JavaScript interop (`ext/browser/{dom,bridge}`). |
 | `smt` | `smt.z3`, `smt.solve` | SMT-LIB2 query dispatch to sibling or system `z3`. |
 | `wasm` | `wasm.exec` | Sandboxed WebAssembly module execution (used by Wasm-hosted verification harnesses). |
 

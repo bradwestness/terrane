@@ -20,7 +20,7 @@ Validates structural complexity and proof-cost ceilings on an unlinked Terrane m
 
 Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`, `net`, `smt`, `wasm`) and byte length to its capability bitmask.
 
-- Returns `0 <= result <= 2048`
+- Returns `0 <= result <= 4096`
 
 | h | length | returns |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `
 
 Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `smt.solve`, `wasm.exec`, `scope`, `join`, `race`) to its required effect bit.
 
-- Returns `0 <= result <= 2048`
+- Returns `0 <= result <= 4096`
 
 | h | length | returns |
 | --- | --- | --- |

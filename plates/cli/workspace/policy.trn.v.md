@@ -59,6 +59,7 @@ Returns the canonical lowercase Terrane capability name for a single effect bit 
 | 64 | "http" |
 | 1024 | "wasm" |
 | 2048 | "proc" |
+| 4096 | "dom" |
 | 0 | "unknown" |
 
 ### `format_policy_violations(pol_hdr: buf, pol_label: bytes, child_hdr: buf, res: buf) -> bytes`

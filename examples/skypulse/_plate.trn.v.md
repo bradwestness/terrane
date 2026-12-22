@@ -39,7 +39,7 @@ fragments to connected browsers over multi-event SSE (`stats`, `trends`, `duel`,
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 - `ext/http` (allow: `alloc, clock, fs, net, rng`)
 - `ext/pave` (allow: `alloc`)
-- `ext/webwasm` (allow: `alloc`)
+- `ext/browser` (allow: `alloc`)
 - `ext/config` (allow: `alloc, fs, io`)
 
 ## Limits

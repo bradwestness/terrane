@@ -17,7 +17,7 @@ End-to-end verification, WIT export, algebraic property evaluation, and compilat
 - `CAP_ALLOC_ONLY = 66846723`
 
 ## Limits
-- Wasm size: <= 44 KB
+- Wasm size: <= 48 KB
 - Memory: <= 256 KB
 
 ## Behavior

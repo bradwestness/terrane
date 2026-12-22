@@ -96,9 +96,9 @@ Computes the BLAKE3 module root hash, sorted reverse caller lists, and transitiv
 
 ### `compute_runtime_sandbox_mask(cap_flags: int) -> int`
 
-Derives the Wasmtime runtime capability sandbox mask (`0..=4095`) from packed `cap_flags`, or `-1` when unconstrained, via `cli/plate/resolver`.
+Derives the Wasmtime runtime capability sandbox mask (`0..=8191`) from packed `cap_flags`, or `-1` when unconstrained, via `cli/plate/resolver`.
 
-- Returns `result == -1 or (0 <= result <= 4095)`
+- Returns `result == -1 or (0 <= result <= 8191)`
 
 ### `discover_executable_plates() -> bytes`
 

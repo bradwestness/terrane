@@ -29,7 +29,9 @@ terrane --version
 
 ---
 
-## 2. Create Your First Project
+## 2. Create Your First Project (Your First Plate)
+
+A **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module): a directory anchored by `_plate.trn.v.md` that bundles verified modules (*terranes*), tests, and optional views/assets under one capability sandbox and resource ceiling.
 
 Scaffold a new capability-confined Terrane Plate:
 

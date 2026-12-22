@@ -166,7 +166,8 @@
         (case 8 (ret "net"))
         (case 9 (ret "smt"))
         (case 10 (ret "wasm"))
-        (default (ret "proc")))))
+        (case 11 (ret "proc"))
+        (default (ret "dom")))))
 
   (fn push_cap_array_json
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64) (val pure_if_empty bool))
@@ -177,9 +178,9 @@
       (let_mut cnt 0)
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 12) (ge cnt 0) (le cnt bi)))
-        (decreases (sub 12 bi))
-        (lt bi 12)
+        (inv (and (ge bi 0) (le bi 13) (ge cnt 0) (le cnt bi)))
+        (decreases (sub 13 bi))
+        (lt bi 13)
         (if (ne (band (shr_u mask bi) 1) 0)
           (then
             (if (gt cnt 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 sb 44))))

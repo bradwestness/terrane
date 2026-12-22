@@ -2,7 +2,7 @@
 
 **Terrane** is a 100% self-hosted, agent-first systems programming language built for **agentic coding confidence**. Humans author concise VerifiedMark specifications (`.trn.v.md`), AI agents synthesize the hidden canonical `.trn` implementations, and Z3 formal proofs + capability confinement + bare-metal / WebAssembly verification let you ship safely without code-reviewing generated implementations.
 
-> In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like capability-confined modules docking into a verified Plate.
+> **What is a Plate?** In geology, a *terrane* is a distinct crustal fragment that accretes onto a tectonic *plate* along an explicit fault boundary. In Terrane, a **terrane** is a single verified module (`.trn.v.md` + `.trn`), and a **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module)—a directory anchored by `_plate.trn.v.md` that groups terranes (and optional views, assets, tests, or sub-plates) under a shared capability sandbox and resource ceiling. See [[Terranes & Plates|Modules-and-Packages]].
 
 ```text
   [ Human ]  ──►  .trn.v.md Boundary (capabilities + contracts + budgets + scenarios)
