@@ -18,6 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added comprehensive, standardized `README.md` guides across every remaining example (`examples/{README,greeter,notes,weather,polyglot,tfb_bench,snippets}/README.md`) documenting architecture, capability sandboxes, configuration, endpoints, and build/cross-compile commands.
 
 ### Added
+- **Production Cryptography & Auth Primitives (`plates/std/crypto/` + `plates/ext/auth/`):**
+  - Added **`plates/std/crypto/`** (11 Z3-verified modules, `2,738/2,738` proofs, every module `<= 28 KB` Wasm, zero external dependencies):
+    - `std/crypto/encoding`: constant-time comparison (`ct_eq`), explicit buffer `zeroize`, hex, RFC 4648 Base64, and unpadded Base64URL codecs.
+    - `std/crypto/rand` (`Only: alloc, rng`) & `std/crypto/ulid` (`Only: alloc, clock, rng`): OS CSPRNG byte filling (`fill_bytes`, `random_bytes`), RFC 9562 UUIDv4, Crockford Base32 ULIDs (`ulid`, `ulid_at`), and URL-safe random tokens (`url_token`).
+    - `std/crypto/mac`: RFC 2104 `hmac_sha256` / `hmac_sha256_verify` and RFC 5869 `hkdf_extract` / `hkdf_expand` / `hkdf_sha256`.
+    - `std/crypto/chacha20` & `std/crypto/aes_gcm`: RFC 8439 `ChaCha20-Poly1305` AEAD and FIPS 197 / NIST SP 800-38D `AES-256-GCM` AEAD with constant-time tag verification.
+    - `std/crypto/kdf`: RFC 7693 `blake2b`, RFC 2898 `pbkdf2_hmac_sha256`, RFC 9106 multi-lane `argon2id_raw`, and PHC-formatted `password_hash_pbkdf2` / `password_hash_argon2id` / `password_verify`.
+    - `std/crypto/{sha512,ed25519,p256,rsa}`: FIPS 180-4 SHA-512, RFC 8032 Ed25519 (`ed25519_pubkey`, `ed25519_sign`, `ed25519_verify`), FIPS 186-4 ECDSA P-256 (`p256_verify`, `p256_verify_digest` with full on-curve validation), and RFC 8017 RSASSA-PKCS1-v1_5 SHA-256 (`rsa_pkcs1v15_sha256_verify` for 1024–4096-bit RSA keys).
+  - Added **`plates/ext/auth/`** (`426/426` checked-overflow Z3 proofs):
+    - `ext/auth/jwt`: RFC 7519/7515/7517 JWT/JWS signing (`HS256`, `EdDSA`) and verification (`HS256`, `EdDSA`, `ES256`, `RS256`, multi-key JWKS `kid` dispatch) rejecting `alg: "none"`, algorithm confusion, and expired/mismatched `exp`/`nbf`/`iss`/`aud` claims.
+    - `ext/auth/session`: HKDF + ChaCha20-Poly1305 authenticated encrypted cookie sessions with AAD cookie-name binding, zero-downtime key rotation (`session_open_rotated`), CRLF-sanitized `Set-Cookie` headers, and `Cookie` extraction.
+    - `ext/auth/csrf`: HMAC-SHA256 session-bound and double-submit CSRF tokens (`csrf_mint`, `csrf_verify`, `csrf_verify_double_submit`).
+    - `ext/auth/oauth2`: RFC 7636 PKCE S256 (`pkce_generate`, `pkce_challenge_s256`), CSPRNG `state`/`nonce` validation, authorize URL & token form builders, `oauth2_exchange_code`, `oidc_fetch_jwks`, and `oidc_verify_id_token`.
+  - Covered by native RFC/NIST/OpenSSL test suites (`std/crypto/tests/crypto_suite`, `ext/auth/tests/auth_suite`) and E2E Suite #47 (`test_std_crypto_and_ext_auth_interop` in `scripts/test-native-cli.py` verifying Python `hashlib`/`hmac` interop, live OS CSPRNG, live mock OIDC HTTP exchange + JWKS verification, and 4-target cross-compilation).
 - **Monotonic Clock, Per-Operation Socket Deadlines, Symbolicated Crash Backtraces, LLVM DWARF `-g` & Runtime Telemetry (`clock.mono_ns`, `net.*_timeout`, `sys.{panic,mem_stats}`, `std/io/sys`, `ext/otel/metrics`):**
   - Added tree-shaken `(host clock.mono_ns)` across all 5 backends (`CLOCK_MONOTONIC` on Linux & LLVM IR, hardware `cntvct_el0`/`cntfrq_el0` on macOS ARM64, `QueryPerformanceCounter` on Windows x86-64, deterministic SimClock in Wasm) plus `std/time/clock::{mono_ns, mono_ms, mono_elapsed_ns, mono_elapsed_ms, mono_deadline_reached}`, and wired monotonic timing into `ext/http/client` circuit breakers, `ext/host/scope` request deadlines, and `ext/bench/runner`.
   - Added `(host net.tcp_set_timeout)`, `(host net.tcp_connect_timeout)`, and `(host net.udp_exchange_timeout)` across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), exposing deadline-bounded APIs in `std/net/tcp`, `std/net/dns`, `std/http/fetch`, and `ext/http/client::client_with_timeouts` (`5s` connect / `15s` I/O defaults).

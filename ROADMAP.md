@@ -6,27 +6,24 @@ The goal for **Terrane 1.0** is a production-ready, zero-dependency general-purp
 
 ## Now — 1.0 Production Runtime & Security Foundations
 
-1. **Production Cryptography & Auth Primitives (`std/crypto` + `ext/auth`):**
-   - `plates/std/crypto/`: CSPRNG byte generation (`fill_bytes`, UUIDv4/ULID, URL-safe tokens), HMAC-SHA256, HKDF, AEAD (`ChaCha20-Poly1305` / `AES-256-GCM`), Ed25519 / ECDSA P-256 / RSA-SHA256 verification, and password hashing (`Argon2id` / `PBKDF2-SHA256`).
-   - `plates/ext/auth/`: JWT/JWS/JWKS verification, signed/encrypted cookie sessions, CSRF protection, and OAuth2/OIDC client helpers.
-2. **Native TLS 1.3 (Client & Server, ALPN, mTLS) & Dual-Stack IPv6 (`std/net` + `std/http`):**
+1. **Native TLS 1.3 (Client & Server, ALPN, mTLS) & Dual-Stack IPv6 (`std/net` + `std/http`):**
    - Replace the `curl` subprocess shim in `http.tls_fetch` with a stream-level native TLS 1.3 transport (`tls_connect`, `tls_accept`, `tls_read`, `tls_write`, ALPN `"h2"` / `"http/1.1"`, OS root store + custom CA/mTLS certs) enabling persistent HTTPS connection pooling, native HTTPS/gRPC termination, and TLS database connections.
    - Extend `std/net` (`tcp_listen`, `tcp_connect`, `dns`) to dual-stack IPv6 (`AF_INET6`) and `AAAA` DNS records.
 
 ## Next — 1.0 Modern Protocols, Data & App Ecosystem
 
-3. **Full HTTP/2 Support (`std/http/h2` + `ext/http`):** Z3-verified RFC 9113 binary framing (`DATA`, `HEADERS`, `RST_STREAM`, `SETTINGS`, `PING`, `GOAWAY`, `WINDOW_UPDATE`, `CONTINUATION`), RFC 7541 HPACK header compression (static + bounded dynamic table + Huffman codec), per-stream and connection-level flow control, trailers, and concurrent stream multiplexing over both cleartext `h2c` (prior knowledge / upgrade) and TLS ALPN `"h2"` across `ext/http/server` (`ConnPool` / `io_uring` / `epoll` / `kqueue`) and `ext/http/client` with automatic HTTP/1.1 fallback.
-4. **Full gRPC & Protocol Buffers Support (`std/proto` + `ext/grpc` + compile-time service wiring):** Zero-dependency, Z3-verified Protobuf v3 wire codec (`plates/std/proto/`: varints, zigzag, packed repeated fields, length-delimited submessages, bounded nesting, unknown-field preservation); full gRPC-over-HTTP/2 transport (`plates/ext/grpc/`: length-prefixed framing with `gzip`/`zstd` compression, `grpc-status`/`grpc-message` trailers, `grpc-timeout` deadlines, metadata + `ext/otel` `traceparent` propagation, unary + server/client/bidirectional streaming, gRPC Health Checking, and Server Reflection); and compile-time `.proto` / `## Grpc` stub and dispatcher synthesis with capability attenuation.
-5. **Streaming Web Protocols & Large Payloads (`ext/http` + `ext/pave`):** Server-Sent Events (SSE) with Pave/HTMX ergonomics, full-duplex WebSockets (RFC 6455 over `ws://` and `wss://`), streaming request/response bodies without full-payload RAM buffering, and `multipart/form-data` upload parsing.
-6. **Networked Database & Cache Drivers (`ext/postgres`, `ext/redis`, `ext/sqlite` migrations):**
+2. **Full HTTP/2 Support (`std/http/h2` + `ext/http`):** Z3-verified RFC 9113 binary framing (`DATA`, `HEADERS`, `RST_STREAM`, `SETTINGS`, `PING`, `GOAWAY`, `WINDOW_UPDATE`, `CONTINUATION`), RFC 7541 HPACK header compression (static + bounded dynamic table + Huffman codec), per-stream and connection-level flow control, trailers, and concurrent stream multiplexing over both cleartext `h2c` (prior knowledge / upgrade) and TLS ALPN `"h2"` across `ext/http/server` (`ConnPool` / `io_uring` / `epoll` / `kqueue`) and `ext/http/client` with automatic HTTP/1.1 fallback.
+3. **Full gRPC & Protocol Buffers Support (`std/proto` + `ext/grpc` + compile-time service wiring):** Zero-dependency, Z3-verified Protobuf v3 wire codec (`plates/std/proto/`: varints, zigzag, packed repeated fields, length-delimited submessages, bounded nesting, unknown-field preservation); full gRPC-over-HTTP/2 transport (`plates/ext/grpc/`: length-prefixed framing with `gzip`/`zstd` compression, `grpc-status`/`grpc-message` trailers, `grpc-timeout` deadlines, metadata + `ext/otel` `traceparent` propagation, unary + server/client/bidirectional streaming, gRPC Health Checking, and Server Reflection); and compile-time `.proto` / `## Grpc` stub and dispatcher synthesis with capability attenuation.
+4. **Streaming Web Protocols & Large Payloads (`ext/http` + `ext/pave`):** Server-Sent Events (SSE) with Pave/HTMX ergonomics, full-duplex WebSockets (RFC 6455 over `ws://` and `wss://`), streaming request/response bodies without full-payload RAM buffering, and `multipart/form-data` upload parsing.
+5. **Networked Database & Cache Drivers (`ext/postgres`, `ext/redis`, `ext/sqlite` migrations):**
    - `plates/ext/postgres/`: Native PostgreSQL v3 wire protocol over TCP/TLS (`SCRAM-SHA-256`, parameterized extended queries, transactions, connection pooling, schema migrations).
    - `plates/ext/redis/`: Native RESP3 client over TCP/TLS (commands, pipelining, pub/sub, connection pooling for distributed sessions, caches, and rate limiting).
    - `plates/ext/sqlite/`: Built-in schema migration runner, WAL + `busy_timeout` defaults, and read-pool/single-writer helpers for single-node production apps.
-7. **DateTime, Linear-Time Regex & Background Worker Supervision:**
+6. **DateTime, Linear-Time Regex & Background Worker Supervision:**
    - `std/time`: RFC 3339 / ISO-8601 parsing & formatting, calendar arithmetic, and UTC/IANA offset handling.
    - `std/text`: Z3-bounded linear-time NFA regex engine (`ReDoS`-impossible by construction) and URL/query/form codecs.
    - `ext/host`: In-process supervised background workers, periodic cron/interval jobs, structured cancellation tokens, and bounded concurrency with graceful `SIGTERM` drain.
-8. **External Plate & Wasm Component Dependency Lockfile (`terrane fetch`):** Pull BLAKE3-pinned external Plates and polyglot `.wasm` Components (from GitHub Releases or OCI registries) via `_plate.trn.v.md` + lockfile with monotonic capability attenuation.
+7. **External Plate & Wasm Component Dependency Lockfile (`terrane fetch`):** Pull BLAKE3-pinned external Plates and polyglot `.wasm` Components (from GitHub Releases or OCI registries) via `_plate.trn.v.md` + lockfile with monotonic capability attenuation.
 
 ## Later — Post-1.0 Ergonomics, Tooling & Performance
 

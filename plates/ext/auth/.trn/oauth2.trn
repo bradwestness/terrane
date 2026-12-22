@@ -1,0 +1,178 @@
+; Extensions library (`ext/auth/oauth2`): OAuth 2.0 PKCE + OIDC client & ID-token verification.
+(module ext/auth/oauth2
+  (use std/alloc/sha256 as sha)
+  (use std/text/str as tstr)
+  (use std/json/parser as jp)
+  (use std/crypto/encoding as enc)
+  (use std/crypto/rand as crand)
+  (use ext/http/client as hc)
+  (use ext/auth/jwt as jwt)
+
+  (struct PkcePair
+    (field code_verifier bytes)
+    (field code_challenge bytes)
+    (field method bytes))
+
+  (struct OAuth2TokenResult
+    (field ok bool)
+    (field status i64)
+    (field access_token bytes)
+    (field id_token bytes)
+    (field refresh_token bytes)
+    (field token_type bytes)
+    (field expires_in i64)
+    (field raw_body bytes))
+
+  (fn pkce_challenge_s256
+    (params (ref verifier bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let digest (call sha::sha256_digest verifier))
+      (ret (call enc::b64url_encode digest))))
+
+  (fn pkce_generate
+    (params)
+    (eff alloc rng)
+    (ret PkcePair)
+    (body
+      (let verifier (call crand::url_token 32))
+      (let challenge (call pkce_challenge_s256 verifier))
+      (ret (new PkcePair verifier challenge "S256"))))
+
+  (fn oauth2_generate_state
+    (params)
+    (eff alloc rng)
+    (ret bytes)
+    (body (ret (call crand::url_token 32))))
+
+  (fn oauth2_validate_state
+    (params (ref expected_state bytes) (ref received_state bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (lt (len expected_state) 8) (then (ret false)))
+      (ret (call enc::ct_eq expected_state received_state))))
+
+  (fn append_slice
+    (params (mut dst bytes) (val pos i64) (ref src bytes))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let rem (sub (len dst) pos))
+      (let_mut take n)
+      (if (lt rem take) (then (set take rem)))
+      (if (gt take 0) (then (copy_bytes dst pos src 0 take)))
+      (ret (add pos take))))
+
+  (fn append_kv
+    (params (mut dst bytes) (val pos i64) (ref sep bytes) (ref k bytes) (ref v bytes))
+    (eff alloc)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let_mut p pos)
+      (set p (call append_slice dst p sep))
+      (set p (call append_slice dst p k))
+      (set p (call append_slice dst p "="))
+      (let ev (call tstr::url_encode v))
+      (set p (call append_slice dst p ev))
+      (ret p)))
+
+  (fn oauth2_authorize_url
+    (params (ref auth_endpoint bytes) (ref client_id bytes) (ref redirect_uri bytes)
+            (ref scope bytes) (ref state bytes) (ref nonce bytes) (ref code_challenge bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 4096))
+      (let_mut p 0)
+      (set p (call append_slice out p auth_endpoint))
+      (let_mut first_sep "?")
+      (if (call tstr::contains auth_endpoint "?") (then (set first_sep "&")))
+      (set p (call append_kv out p first_sep "response_type" "code"))
+      (set p (call append_kv out p "&" "client_id" client_id))
+      (set p (call append_kv out p "&" "redirect_uri" redirect_uri))
+      (if (gt (len scope) 0) (then (set p (call append_kv out p "&" "scope" scope))))
+      (if (gt (len state) 0) (then (set p (call append_kv out p "&" "state" state))))
+      (if (gt (len nonce) 0) (then (set p (call append_kv out p "&" "nonce" nonce))))
+      (if (gt (len code_challenge) 0)
+        (then
+          (set p (call append_kv out p "&" "code_challenge" code_challenge))
+          (set p (call append_kv out p "&" "code_challenge_method" "S256"))))
+      (let res (alloc_bytes p))
+      (if (gt p 0) (then (copy_bytes res 0 out 0 p)))
+      (ret res)))
+
+  (fn oauth2_token_form_body
+    (params (ref client_id bytes) (ref client_secret bytes) (ref code bytes)
+            (ref redirect_uri bytes) (ref code_verifier bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 4096))
+      (let_mut p 0)
+      (set p (call append_kv out p "" "grant_type" "authorization_code"))
+      (set p (call append_kv out p "&" "client_id" client_id))
+      (if (gt (len client_secret) 0)
+        (then (set p (call append_kv out p "&" "client_secret" client_secret))))
+      (set p (call append_kv out p "&" "code" code))
+      (set p (call append_kv out p "&" "redirect_uri" redirect_uri))
+      (if (gt (len code_verifier) 0)
+        (then (set p (call append_kv out p "&" "code_verifier" code_verifier))))
+      (let res (alloc_bytes p))
+      (if (gt p 0) (then (copy_bytes res 0 out 0 p)))
+      (ret res)))
+
+  (fn oauth2_exchange_code
+    (params (ref token_endpoint bytes) (ref client_id bytes) (ref client_secret bytes)
+            (ref code bytes) (ref redirect_uri bytes) (ref code_verifier bytes))
+    (eff alloc clock rng fs http net)
+    (ret OAuth2TokenResult)
+    (body
+      (let body (call oauth2_token_form_body client_id client_secret code redirect_uri code_verifier))
+      (let c (call hc::client_new ""))
+      (let hdrs "Content-Type: application/x-www-form-urlencoded\nAccept: application/json\n")
+      (let resp (call hc::client_send c "POST" token_endpoint hdrs body))
+      (let st (get resp status))
+      (let raw (get resp body))
+      (if (or (not (get resp ok)) (lt st 200) (ge st 300) (not (call jp::validate raw)))
+        (then (ret (new OAuth2TokenResult false st "" "" "" "" 0 raw))))
+      (let at (call jp::get_string_or raw "access_token" ""))
+      (let it (call jp::get_string_or raw "id_token" ""))
+      (let rt (call jp::get_string_or raw "refresh_token" ""))
+      (let tt (call jp::get_string_or raw "token_type" "Bearer"))
+      (let exp (call jp::get_i64_or raw "expires_in" 0))
+      (if (eq (len at) 0)
+        (then (ret (new OAuth2TokenResult false st "" it rt tt exp raw))))
+      (ret (new OAuth2TokenResult true st at it rt tt exp raw))))
+
+  (fn oidc_fetch_jwks
+    (params (ref jwks_uri bytes))
+    (eff alloc clock rng fs http net)
+    (ret bytes)
+    (body
+      (let c (call hc::client_new ""))
+      (let resp (call hc::client_get_json c jwks_uri))
+      (if (not (get resp ok)) (then (ret (alloc_bytes 0))))
+      (ret (get resp body))))
+
+  (fn oidc_verify_id_token
+    (params (ref id_token bytes) (ref jwks_json bytes) (ref expected_iss bytes)
+            (ref expected_aud bytes) (ref expected_nonce bytes) (val now_sec i64) (val leeway_sec i64))
+    (eff alloc)
+    (ret jwt::JwtResult)
+    (body
+      (let r (call jwt::jwt_verify_jwks id_token jwks_json expected_iss expected_aud now_sec leeway_sec))
+      (if (not (get r ok)) (then (ret r)))
+      (if (gt (len expected_nonce) 0)
+        (then
+          (let got_nonce (call jp::get_string_or (get r payload_json) "nonce" ""))
+          (if (not (call enc::ct_eq got_nonce expected_nonce))
+            (then (ret (new jwt::JwtResult false jwt::JWT_ERR_SIG "" "" "" "" 0))))))
+      (ret r)))
+)

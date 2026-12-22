@@ -1,0 +1,82 @@
+; Tier 1 standard library (`std/crypto/rand`): CSPRNG byte fill, UUIDv4, and URL tokens.
+(module std/crypto/rand
+  (use std/rand/prng as prng)
+  (use std/crypto/encoding as enc)
+
+  (const HEX_LOWER bytes "0123456789abcdef")
+
+  (fn fill_bytes
+    (params (mut dst bytes))
+    (eff rng)
+    (ret unit)
+    (body
+      (let n (len dst))
+      (let_mut r 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let lane (band i 7))
+        (if (eq lane 0) (then (set r (call prng::next_i64))))
+        (store_u8 dst i (band (shr_u r (mul lane 8)) 255))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn random_bytes
+    (params (val n i64))
+    (eff alloc rng)
+    (req (and (ge n 0) (le n 65536)))
+    (ens (eq (len result) n))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes n))
+      (if (gt n 0) (then (do (call fill_bytes out))))
+      (ret out)))
+
+  (fn write_hex_byte
+    (params (mut dst bytes) (val pos i64) (val b i64))
+    (eff)
+    (req (and (ge (len dst) 2) (ge pos 0) (le pos (sub (len dst) 2))))
+    (ret unit)
+    (body
+      (store_u8 dst pos (load_u8 HEX_LOWER (band (shr_u b 4) 15)))
+      (store_u8 dst (add pos 1) (load_u8 HEX_LOWER (band b 15)))
+      (ret unit)))
+
+  (fn uuid_v4
+    (params)
+    (eff alloc rng)
+    (ens (eq (len result) 36))
+    (ret bytes)
+    (body
+      (let raw (alloc_bytes 16))
+      (do (call fill_bytes raw))
+      ; RFC 9562 version 4 (0100xxxx) and RFC 4122 variant (10xxxxxx)
+      (store_u8 raw 6 (bor (band (load_u8 raw 6) 15) 64))
+      (store_u8 raw 8 (bor (band (load_u8 raw 8) 63) 128))
+      (let out (alloc_bytes 36))
+      (let_mut i 0)
+      (let_mut o 0)
+      (while (inv (and (ge i 0) (le i 16) (ge o 0) (le o 36))) (decreases (sub 16 i)) (lt i 16)
+        (if (or (eq i 4) (or (eq i 6) (or (eq i 8) (eq i 10))))
+          (then
+            (if (lt o 36)
+              (then
+                (store_u8 out o 45)
+                (set o (add o 1))))))
+        (if (le o 34)
+          (then (do (call write_hex_byte out o (load_u8 raw i)))))
+        (if (le o 34) (then (set o (add o 2))))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn url_token
+    (params (val num_bytes i64))
+    (eff alloc rng)
+    (req (and (ge num_bytes 1) (le num_bytes 1024)))
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let raw (call random_bytes num_bytes))
+      (let tok (call enc::b64url_encode raw))
+      (if (lt (len tok) 2) (then (ret "AA")))
+      (ret tok)))
+)

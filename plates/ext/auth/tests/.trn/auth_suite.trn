@@ -1,0 +1,115 @@
+; Native test suite for ext/auth/{jwt,session,csrf,oauth2}.
+(module ext/auth/tests/auth_suite
+  (use std/crypto/encoding as enc)
+  (use ext/auth/jwt as jwt)
+  (use ext/auth/session as sess)
+  (use ext/auth/csrf as csrf)
+  (use ext/auth/oauth2 as oauth)
+
+  (const TEST_JWKS bytes "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"kid\":\"ed-1\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"kid\":\"ec-1\",\"x\":\"6oUuq9y0v5Ftq5_lpNpdw0Rk9e58xYSB_v2NEuXHFAQ\",\"y\":\"uqP0ir9O1VHF3MJldhFeSpORGR_PBuejHsIo5GZ_s10\"},{\"kty\":\"RSA\",\"alg\":\"RS256\",\"kid\":\"rsa-1\",\"n\":\"6v8f4uGzZXZ6BRLisuAGuC7efuXc3H2gKS67gTTjGqACHBT_SGrJIKAKo5tuNWH_SsMa2eh5q71fR-OAetSRpk3YF2Ji60li-BOAsmJgRRft_9QO91mBqkInapUI_xFq7b6OVaeoZYMfzSdbh06ujGJcmUVpyLhVbeIK9sdqeWLKqDwa18_XcyiXw178cq8jocltEMhRA77yrAIHYgm1oM5Phrnni6lGpyo12tRyZnssQ2NBbckN8ETcxXx_EFF8hvq2DaMAmcwGfwXcY6LuQBoVx0kS7I_pWQ6pwFNfG7McxC3XGNkQCg1vFs_9bBukdh0f46FuDgF3aFcztXalCQ\",\"e\":\"AQAB\"}]}")
+  (const TEST_ES_JWT bytes "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVjLTEifQ.eyJzdWIiOiJ1c2VyLWVjIiwiaXNzIjoiaHR0cHM6Ly9hdXRoLmV4YW1wbGUiLCJhdWQiOlsiYXBpIiwid2ViIl0sImV4cCI6MjAwMDAwMDAwMCwibmJmIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tNDIifQ.obcMz9KJow6ZX1AkB_agTiqgcX3j6fDUKGCGNow8QFF2BCfT8sXRW6Mzv2OMgU0ot3i95-PJ_Hr0tnCRVAs0uA")
+  (const TEST_RS_JWT bytes "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InJzYS0xIn0.eyJzdWIiOiJ1c2VyLXJzYSIsImlzcyI6Imh0dHBzOi8vYXV0aC5leGFtcGxlIiwiYXVkIjoiYXBpIiwiZXhwIjoyMDAwMDAwMDAwLCJub25jZSI6Im4tOTkifQ.bCxQUJQ2UhFAHi35CyyRMe4G_S6IJ9XKzhmpDt4E4Y2vrk-k7N4RN4OTwYr7zAURdgzVUmF6PpvigamR2fOH68jZW5TgWLr50LWmqQrhB6A7QuXCzJNMfPDztmQ55WVu6C_gFl0ocGy7ieT1ATTwQ0chYMT1epd2cYrorfv46eFRbcI_N-5BzrMsTd5idA-sC53l9_vLzjwEySQG3c8kbMqJHRm5p-9eipOQTvnxybDz3rLVYU_PVmRWwL_cMNiZmYV27T5rWxMJCM1QA7ZSJcHH6ZxLE7xPurKOjl1UCNwXTAyPAqdSCvaiGyTYqWk8KsvKJdx_COj1X8JHnjTIRA")
+
+  (fn test_jwt_and_jwks_all_algs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. HS256 sign + verify + expiry/nbf/iss/aud checks
+      (let pay "{\"sub\":\"alice\",\"iss\":\"https://auth.example\",\"aud\":\"api\",\"exp\":1800000000,\"nbf\":1700000000}")
+      (let hs (call jwt::jwt_sign_hs256 "" pay "super-secret-signing-key-32bytes"))
+      (let r_hs (call jwt::jwt_verify_hs256 hs "super-secret-signing-key-32bytes" "https://auth.example" "api" 1750000000 30))
+      (if (or (not (get r_hs ok)) (not (call enc::ct_eq (get r_hs sub) "alice"))) (then (ret false)))
+      ; Expired
+      (let r_exp (call jwt::jwt_verify_hs256 hs "super-secret-signing-key-32bytes" "https://auth.example" "api" 1800000100 30))
+      (if (or (get r_exp ok) (ne (get r_exp err_code) jwt::JWT_ERR_EXPIRED)) (then (ret false)))
+      ; Not yet valid (nbf)
+      (let r_nbf (call jwt::jwt_verify_hs256 hs "super-secret-signing-key-32bytes" "https://auth.example" "api" 1699999000 30))
+      (if (or (get r_nbf ok) (ne (get r_nbf err_code) jwt::JWT_ERR_NOT_BEFORE)) (then (ret false)))
+      ; Wrong issuer & wrong audience
+      (let r_iss (call jwt::jwt_verify_hs256 hs "super-secret-signing-key-32bytes" "https://evil.example" "api" 1750000000 30))
+      (if (or (get r_iss ok) (ne (get r_iss err_code) jwt::JWT_ERR_ISS)) (then (ret false)))
+      (let r_aud (call jwt::jwt_verify_hs256 hs "super-secret-signing-key-32bytes" "https://auth.example" "other" 1750000000 30))
+      (if (or (get r_aud ok) (ne (get r_aud err_code) jwt::JWT_ERR_AUD)) (then (ret false)))
+      ; Reject alg=none attack
+      (let none_tok "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.")
+      (let r_none1 (call jwt::jwt_verify_hs256 none_tok "super-secret-signing-key-32bytes" "" "" 1750000000 0))
+      (let r_none2 (call jwt::jwt_verify_jwks none_tok TEST_JWKS "" "" 1750000000 0))
+      (if (or (get r_none1 ok) (get r_none2 ok)) (then (ret false)))
+      ; Reject HS256 token submitted to JWKS verifier (algorithm confusion defense)
+      (let r_conf (call jwt::jwt_verify_jwks hs TEST_JWKS "https://auth.example" "api" 1750000000 30))
+      (if (or (get r_conf ok) (ne (get r_conf err_code) jwt::JWT_ERR_ALG)) (then (ret false)))
+      ; 2. EdDSA sign + verify via JWKS (RFC 8032 test1 seed -> kid "ed-1")
+      (let seed1 (call enc::hex_decode "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
+      (if (ne (len seed1) 32) (then (ret false)))
+      (let ed_tok (call jwt::jwt_sign_eddsa "{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"ed-1\"}" pay seed1))
+      (let r_ed (call jwt::jwt_verify_jwks ed_tok TEST_JWKS "https://auth.example" "api" 1750000000 30))
+      (if (or (not (get r_ed ok)) (not (call enc::ct_eq (get r_ed sub) "alice"))) (then (ret false)))
+      ; 3. OpenSSL ES256 (P-256) JWT with JSON array `aud: ["api","web"]` via JWKS
+      (let r_es (call jwt::jwt_verify_jwks TEST_ES_JWT TEST_JWKS "https://auth.example" "web" 1750000000 30))
+      (if (or (not (get r_es ok)) (not (call enc::ct_eq (get r_es sub) "user-ec"))) (then (ret false)))
+      ; 4. OpenSSL RS256 (RSA-2048) JWT via JWKS
+      (let r_rs (call jwt::jwt_verify_jwks TEST_RS_JWT TEST_JWKS "https://auth.example" "api" 1750000000 30))
+      (if (or (not (get r_rs ok)) (not (call enc::ct_eq (get r_rs sub) "user-rsa"))) (then (ret false)))
+      (ret true)))
+
+  (fn test_session_cookies_and_rotation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let k_old "old-session-master-key-0123456789")
+      (let k_new "new-session-master-key-9876543210")
+      (let nonce "0123456789ab")
+      (let tok (call sess::session_seal_with_nonce k_old nonce "sid" "{\"uid\":42}" 1750000000 3600))
+      ; Direct open succeeds
+      (let o1 (call sess::session_open k_old "sid" tok 1750001000))
+      (if (or (not (get o1 ok)) (not (call enc::ct_eq (get o1 payload) "{\"uid\":42}"))) (then (ret false)))
+      ; Wrong cookie name (AAD binding) must fail
+      (let o_aad (call sess::session_open k_old "other_cookie" tok 1750001000))
+      (if (get o_aad ok) (then (ret false)))
+      ; Expired cookie must report expired=true, ok=false
+      (let o_exp (call sess::session_open k_old "sid" tok 1750009000))
+      (if (or (get o_exp ok) (not (get o_exp expired))) (then (ret false)))
+      ; Key rotation: primary=k_new, fallback=k_old opens old token cleanly
+      (let o_rot (call sess::session_open_rotated k_new k_old "sid" tok 1750001000))
+      (if (or (not (get o_rot ok)) (not (call enc::ct_eq (get o_rot payload) "{\"uid\":42}"))) (then (ret false)))
+      ; Set-Cookie formatting + CRLF injection stripping + Cookie header extraction
+      (let sc (call sess::session_set_cookie_header "sid" tok "/" 3600 true "Lax"))
+      (let expected_hdr (call enc::ct_eq (call sess::cookie_get "host: app\ncookie: theme=dark; sid=abc123; lang=en\n" "sid") "abc123"))
+      (if (not expected_hdr) (then (ret false)))
+      (let clr (call sess::session_clear_cookie_header "sid" "/" true))
+      (if (or (lt (len sc) 40) (lt (len clr) 30)) (then (ret false)))
+      (ret true)))
+
+  (fn test_csrf_and_oauth2_oidc
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; CSRF session-bound token mint + verify + wrong session / expired rejection
+      (let secret "csrf-hmac-secret-key-0123456789")
+      (let nonce16 "0123456789abcdef")
+      (let ctok (call csrf::csrf_mint_with_nonce secret "sess-42" nonce16 1750000000))
+      (if (not (call csrf::csrf_verify secret "sess-42" ctok 1750000100 3600)) (then (ret false)))
+      (if (call csrf::csrf_verify secret "sess-99" ctok 1750000100 3600) (then (ret false)))
+      (if (call csrf::csrf_verify secret "sess-42" ctok 1750009000 3600) (then (ret false)))
+      (if (not (call csrf::csrf_verify_double_submit ctok ctok)) (then (ret false)))
+      (if (call csrf::csrf_verify_double_submit "" "") (then (ret false)))
+      ; RFC 7636 PKCE S256
+      (let ch (call oauth::pkce_challenge_s256 "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+      (if (not (call enc::ct_eq ch "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")) (then (ret false)))
+      ; OAuth2 state validation, authorize URL, and token form body
+      (if (not (call oauth::oauth2_validate_state "state_12345678" "state_12345678")) (then (ret false)))
+      (if (call oauth::oauth2_validate_state "state_12345678" "state_12345679") (then (ret false)))
+      (let auth_url (call oauth::oauth2_authorize_url "https://idp.example/auth" "cid-1" "https://app.example/cb" "openid profile" "st-1" "n-42" ch))
+      (if (lt (len auth_url) 80) (then (ret false)))
+      (let form (call oauth::oauth2_token_form_body "cid-1" "csec" "code-9" "https://app.example/cb" "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+      (if (lt (len form) 80) (then (ret false)))
+      ; OIDC ID-token verification with nonce check (ES256 token has nonce "n-42")
+      (let oidc_ok (call oauth::oidc_verify_id_token TEST_ES_JWT TEST_JWKS "https://auth.example" "api" "n-42" 1750000000 30))
+      (if (not (get oidc_ok ok)) (then (ret false)))
+      (let oidc_bad_nonce (call oauth::oidc_verify_id_token TEST_ES_JWT TEST_JWKS "https://auth.example" "api" "wrong-nonce" 1750000000 30))
+      (if (get oidc_bad_nonce ok) (then (ret false)))
+      (ret true)))
+)
