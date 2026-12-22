@@ -2,10 +2,12 @@
 
 RFC 8446 TLS 1.3 client & server transport over native dual-stack IPv4/IPv6 TCP sockets
 (`tls_connect`, `tls_connect_with_config`, `tls_handshake_client`, `tls_accept`,
-`tls_handshake_server`, `tls_read`, `tls_write_all`, `tls_close`, `tls_alpn`, `tls_is_open`).
-Supports X25519 key exchange, `TLS_AES_128_GCM_SHA256` (`0x1301`) &
-`TLS_CHACHA20_POLY1305_SHA256` (`0x1303`), SNI, ALPN, mutual TLS (mTLS) with Ed25519
-identities, OS root CA and custom CA verification, and full RFC 6125 hostname/IP SAN checks.
+`tls_handshake_server`, `tls_read`, `tls_write_all`, `tls_close`, `tls_alpn`, `tls_is_open`,
+`tls_error`). Supports X25519 and P-256 (`secp256r1`) key exchange, `TLS_AES_128_GCM_SHA256` (`0x1301`),
+`TLS_AES_256_GCM_SHA384` (`0x1302`), and `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`), SNI, ALPN,
+mutual TLS (mTLS) with Ed25519 identities, OS root CA and custom CA verification, explicit
+handshake/transport error reasons (`err_msg` / `tls_error`), and full RFC 6125 hostname/IP SAN
+checks.
 
 ## Permissions
 - Only: `alloc, clock, fs, net, rng`
@@ -101,3 +103,8 @@ Returns the ALPN protocol negotiated during the handshake (or `""` if none).
 ### `tls_is_open(conn: TlsConn) -> bool`
 
 Returns `true` iff `conn` completed its handshake and has not been closed or received an alert.
+
+### `tls_error(conn: TlsConn) -> bytes`
+
+Returns the human-readable failure reason recorded when `conn` failed to connect, handshake,
+or encountered a TLS alert/record error (or `""` on success).

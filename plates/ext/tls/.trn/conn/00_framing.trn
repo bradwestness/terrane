@@ -7,6 +7,7 @@
 
   (const MAX_TLS_PLAINTEXT i64 16384)
   (const CS_AES_128_GCM i64 4865)
+  (const CS_AES_256_GCM i64 4866)
   (const CS_CHACHA20 i64 4867)
 
   (const CT_CCS i64 20)
@@ -49,7 +50,8 @@
     (field rx_raw bytes)
     (field rx_raw_off i64)
     (field app_buf bytes)
-    (field app_off i64))
+    (field app_off i64)
+    (field err_msg bytes))
 
   (struct RawRecord
     (field ok bool)
@@ -65,7 +67,8 @@
     (field ok bool)
     (field htype i64)
     (field raw bytes)
-    (field body bytes))
+    (field body bytes)
+    (field err_msg bytes))
 
   (fn tls_config_default
     (params)
@@ -121,13 +124,66 @@
       (ret (new TlsConfig (get cfg alpn_csv) (get cfg ca_pem) (get cfg cert_pem) (get cfg key_pem)
                 (get cfg require_client_cert) (get cfg insecure_skip_verify) ct it))))
 
-  (fn bad_conn
-    (params)
+  (fn bad_conn_err
+    (params (ref msg bytes))
     (eff alloc)
     (ret TlsConn)
     (body
       (let e (alloc_bytes 0))
-      (ret (new TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))))
+      (ret (new TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 msg))))
+
+  (fn bad_conn
+    (params)
+    (eff alloc)
+    (ret TlsConn)
+    (body (ret (call bad_conn_err "tls handshake failed"))))
+
+  (fn alert_err_msg
+    (params (ref body bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (lt (len body) 2) (then (ret "tls alert received")))
+      (let desc (load_u8 body 1))
+      (if (eq desc 0) (then (ret "tls alert: close_notify")))
+      (if (eq desc 10) (then (ret "tls alert: unexpected_message")))
+      (if (eq desc 20) (then (ret "tls alert: bad_record_mac")))
+      (if (eq desc 40) (then (ret "tls alert: handshake_failure")))
+      (if (eq desc 42) (then (ret "tls alert: bad_certificate")))
+      (if (eq desc 45) (then (ret "tls alert: certificate_expired")))
+      (if (eq desc 46) (then (ret "tls alert: certificate_unknown")))
+      (if (eq desc 47) (then (ret "tls alert: illegal_parameter")))
+      (if (eq desc 48) (then (ret "tls alert: unknown_ca")))
+      (if (eq desc 50) (then (ret "tls alert: decode_error")))
+      (if (eq desc 51) (then (ret "tls alert: decrypt_error")))
+      (if (eq desc 70) (then (ret "tls alert: protocol_version")))
+      (if (eq desc 71) (then (ret "tls alert: insufficient_security")))
+      (if (eq desc 80) (then (ret "tls alert: internal_error")))
+      (if (eq desc 109) (then (ret "tls alert: missing_extension")))
+      (if (eq desc 112) (then (ret "tls alert: unrecognized_name")))
+      (if (eq desc 116) (then (ret "tls alert: certificate_required")))
+      (if (eq desc 120) (then (ret "tls alert: no_application_protocol")))
+      (ret "tls alert received")))
+
+  (fn hs_fail
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret HsMsg)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new HsMsg false 0 e e msg))))
+
+  (fn hs_check
+    (params (ref m HsMsg) (val expected_htype i64) (ref wrong_msg bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (not (get m ok))
+        (then
+          (if (gt (len (get m err_msg)) 0) (then (ret (get m err_msg))))
+          (ret wrong_msg)))
+      (if (ne (get m htype) expected_htype) (then (ret wrong_msg)))
+      (ret "")))
 
   (fn push_u16
     (params (mut b sb::StrBuf) (val v i64))
@@ -283,7 +339,6 @@
     (eff alloc net)
     (ret HsMsg)
     (body
-      (let e (alloc_bytes 0))
       (let_mut it 0)
       (while (inv (and (ge it 0) (le it 64))) (decreases (sub 64 it)) (lt it 64)
         (let b (get hr buf))
@@ -295,7 +350,7 @@
           (then
             (let htype (load_u8 b off))
             (let mlen (call get_u24 b (add off 1)))
-            (if (gt mlen 65536) (then (ret (new HsMsg false 0 e e))))
+            (if (gt mlen 65536) (then (ret (call hs_fail "handshake message exceeds 64 KB limit"))))
             (let total (add 4 mlen))
             (if (ge avail total)
               (then
@@ -307,38 +362,42 @@
                 (if (ge new_off blen)
                   (then (set_field hr buf (alloc_bytes 0)) (set_field hr off 0))
                   (else (set_field hr off new_off)))
-                (ret (new HsMsg true htype raw mbody))))))
+                (ret (new HsMsg true htype raw mbody ""))))))
         ; Need more handshake bytes from the wire.
         (let rec (call read_raw_record conn))
-        (if (not (get rec ok)) (then (ret (new HsMsg false 0 e e))))
+        (if (not (get rec ok)) (then (ret (call hs_fail "unexpected EOF reading TLS handshake record"))))
         (let rct (get rec ctype))
         (if (eq rct CT_CCS) (then (set it (add it 1)))
           (else
+            (if (eq rct CT_ALERT) (then (ret (call hs_fail (call alert_err_msg (get rec body))))))
             (let_mut chunk (alloc_bytes 0))
             (if encrypted
               (then
-                (if (ne rct CT_APPDATA) (then (ret (new HsMsg false 0 e e))))
+                (if (ne rct CT_APPDATA) (then (ret (call hs_fail "unexpected plaintext record during encrypted handshake"))))
                 (let seq (get conn read_seq))
-                (if (or (lt seq 0) (gt seq 1000000000000)) (then (ret (new HsMsg false 0 e e))))
+                (if (or (lt seq 0) (gt seq 1000000000000)) (then (ret (call hs_fail "TLS record sequence overflow"))))
                 (let dec (call ks::decrypt_record (get conn cipher_suite) (get conn read_key) (get conn read_iv) seq (get rec header5) (get rec body)))
-                (if (not (get dec ok)) (then (ret (new HsMsg false 0 e e))))
+                (if (not (get dec ok)) (then (ret (call hs_fail "TLS handshake record AEAD decryption failed"))))
                 (set_field conn read_seq (add seq 1))
-                (if (ne (get dec content_type) CT_HANDSHAKE) (then (ret (new HsMsg false 0 e e))))
+                (if (eq (get dec content_type) CT_ALERT)
+                  (then (ret (call hs_fail (call alert_err_msg (get dec plaintext))))))
+                (if (ne (get dec content_type) CT_HANDSHAKE)
+                  (then (ret (call hs_fail "unexpected inner TLS record type during handshake"))))
                 (set chunk (get dec plaintext)))
               (else
-                (if (ne rct CT_HANDSHAKE) (then (ret (new HsMsg false 0 e e))))
+                (if (ne rct CT_HANDSHAKE) (then (ret (call hs_fail "unexpected TLS record type before handshake encryption"))))
                 (set chunk (get rec body))))
             (let clen (len chunk))
             (if (gt clen 0)
               (then
-                (if (gt (add avail clen) 131072) (then (ret (new HsMsg false 0 e e))))
+                (if (gt (add avail clen) 131072) (then (ret (call hs_fail "handshake reassembly buffer overflow"))))
                 (let nb (alloc_bytes (add avail clen)))
                 (if (gt avail 0) (then (copy_bytes nb 0 b off avail)))
                 (copy_bytes nb avail chunk 0 clen)
                 (set_field hr buf nb)
                 (set_field hr off 0)))
             (set it (add it 1)))))
-      (ret (new HsMsg false 0 e e))))
+      (ret (call hs_fail "too many TLS records while reading handshake message"))))
 
   (fn tls_read
     (params (mut conn TlsConn) (val max_bytes i64))
@@ -429,4 +488,10 @@
     (eff)
     (ret bool)
     (body (ret (and (get conn ok) (get conn open)))))
+
+  (fn tls_error
+    (params (ref conn TlsConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn err_msg))))
 )

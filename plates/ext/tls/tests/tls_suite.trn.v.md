@@ -31,3 +31,10 @@ ChaCha20-Poly1305 record encrypt/decrypt roundtrips and AAD/tag tamper rejection
 Verifies an OpenSSL-generated Ed25519 Root CA -> ECDSA P-256 Leaf certificate chain against
 exact DNS SAN, wildcard SAN, IPv4/IPv6 SAN, validity window bounds, wrong hostname rejection,
 and untrusted CA rejection.
+
+### `test_sha384_key_schedule_p384_chain_and_error_reasons() -> bool`
+
+Verifies RFC 8446 SHA-384 key schedule (`TLS_AES_256_GCM_SHA384` `0x1302`), AES-256-GCM record
+roundtrip & tamper rejection, OpenSSL-generated ECDSA P-384 (`secp384r1` / `ecdsa-with-SHA384`)
+CA -> Leaf certificate chain verification, and explicit `ChainVerifyResult.err_msg` failure
+reasons for expired cert, hostname mismatch, and untrusted CA.

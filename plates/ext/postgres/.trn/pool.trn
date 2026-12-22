@@ -18,7 +18,7 @@
     (ret pg::PgConn)
     (body
       (let e (alloc_bytes 0))
-      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))
+      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))
       (ret (new pg::PgConn false false -1 dt "" 0 73 ""))))
 
   (fn is_healthy

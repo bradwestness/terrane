@@ -15,22 +15,36 @@
     (field host bytes)
     (field port i64)
     (field rx_buf bytes)
-    (field rx_off i64))
+    (field rx_off i64)
+    (field err_msg bytes))
 
   (struct HttpsResponse
     (field ok bool)
     (field status i64)
     (field headers bytes)
     (field body bytes)
-    (field keep_alive bool))
+    (field keep_alive bool)
+    (field err_msg bytes))
+
+  (fn bad_resp_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret HttpsResponse)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new HttpsResponse false 0 e e false msg))))
 
   (fn bad_resp
     (params)
     (eff alloc)
     (ret HttpsResponse)
-    (body
-      (let e (alloc_bytes 0))
-      (ret (new HttpsResponse false 0 e e false))))
+    (body (ret (call bad_resp_err "https request failed"))))
+
+  (fn https_error
+    (params (ref resp HttpsResponse))
+    (eff)
+    (ret bytes)
+    (body (ret (get resp err_msg))))
 
   (fn https_connect
     (params (ref host bytes) (val port i64) (ref cfg tls::TlsConfig))
@@ -43,8 +57,8 @@
         (then (set eff_cfg (call tls::tls_config_with_alpn cfg "http/1.1"))))
       (let tc (call tls::tls_connect_with_config host port eff_cfg))
       (if (not (get tc ok))
-        (then (ret (new HttpsConn false tc e 0 e 0))))
-      (ret (new HttpsConn true tc host port e 0))))
+        (then (ret (new HttpsConn false tc e 0 e 0 (get tc err_msg)))))
+      (ret (new HttpsConn true tc host port e 0 e))))
 
   (fn https_from_tls
     (params (val tc tls::TlsConn) (ref host bytes) (val port i64))
@@ -53,8 +67,8 @@
     (body
       (let e (alloc_bytes 0))
       (if (not (get tc ok))
-        (then (ret (new HttpsConn false tc e 0 e 0))))
-      (ret (new HttpsConn true tc host port e 0))))
+        (then (ret (new HttpsConn false tc e 0 e 0 (get tc err_msg)))))
+      (ret (new HttpsConn true tc host port e 0 e))))
 
   (fn https_close
     (params (mut hc HttpsConn))
@@ -240,7 +254,7 @@
               (if (eq (len tl) 0) (then (break)))
               (if (and (eq (len tl) 1) (eq (load_u8 tl 0) 255)) (then (ret (call bad_resp))))
               (set tr (add tr 1)))
-            (ret (new HttpsResponse true 0 "" (call sb::str_buf_finish out) true))))
+            (ret (new HttpsResponse true 0 "" (call sb::str_buf_finish out) true ""))))
         (if (or (gt (get out count) MAX_BODY_BYTES) (gt sz (sub MAX_BODY_BYTES (get out count)))) (then (ret (call bad_resp))))
         (let data (call rx_consume_exact hc sz))
         (if (ne (len data) sz) (then (ret (call bad_resp))))
@@ -332,7 +346,7 @@
                     (set eit (add eit 1)))
                   (set resp_body (call sb::str_buf_finish bsb))))))))
       (if (not ka) (then (do (call https_close hc))))
-      (ret (new HttpsResponse true (get ph status) (get ph headers) resp_body ka))))
+      (ret (new HttpsResponse true (get ph status) (get ph headers) resp_body ka ""))))
 
   (fn strip_sensitive_hdrs
     (params (ref hdrs bytes))
@@ -379,9 +393,10 @@
       (let_mut hop 0)
       (while (inv (and (ge hop 0) (le hop 6))) (decreases (sub 6 hop)) (lt hop 6)
         (let pu (call cw::parse_url cur_url))
-        (if (or (not (get pu ok)) (not (get pu is_https))) (then (ret (call bad_resp))))
+        (if (or (not (get pu ok)) (not (get pu is_https)))
+          (then (ret (call bad_resp_err "invalid https URL"))))
         (let hc (call https_connect (get pu host) (get pu port) cfg))
-        (if (not (get hc ok)) (then (ret (call bad_resp))))
+        (if (not (get hc ok)) (then (ret (call bad_resp_err (get hc err_msg)))))
         (let resp (call https_request hc cur_method (get pu target) cur_hdrs cur_body))
         (do (call https_close hc))
         (if (not (get resp ok)) (then (ret resp)))

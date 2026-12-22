@@ -4,6 +4,10 @@
 
 Try the live in-browser WebAssembly compiler + `z3.wasm` workbench at **[terrane.westness.cc](https://terrane.westness.cc)** (zero backend).
 
+> **Experimental Status:** Terrane (including its built-in pure-Terrane cryptography and TLS 1.3
+> stack in `std/crypto` and `ext/tls`) is experimental and has not yet undergone an independent
+> external cryptographic security audit.
+
 > **Terminology (Terranes & Plates):** In geology, a *terrane* is a distinct crustal fragment that accretes onto a tectonic *plate* along an explicit fault boundary. In Terrane, a **terrane** (module) is a single verified `.trn` + `.trn.v.md` unit, and a **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module)—a directory anchored by `_plate.trn.v.md` that bundles one or more terranes (plus optional views, assets, tests, or sub-plates) under a shared, monotonically enforced capability sandbox and resource ceiling. See [Terranes & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages).
 
 ## How It Looks

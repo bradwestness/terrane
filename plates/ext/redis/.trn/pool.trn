@@ -20,7 +20,7 @@
     (ret rc::RedisConn)
     (body
       (let e (alloc_bytes 0))
-      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))
+      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))
       (ret (new rc::RedisConn false false -1 dt "" 0 2 ""))))
 
   (fn redis_pool_new

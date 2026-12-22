@@ -88,21 +88,32 @@
       (store state 7 (add (load state 7) h))
       (ret unit)))
 
-  (fn sha512_digest
-    (params (ref data bytes))
+  (fn sha2_512_core
+    (params (ref data bytes) (val is_384 bool))
     (eff alloc)
-    (ens (eq (len result) 64))
+    (ens (eq (len result) (select is_384 48 64)))
     (ret bytes)
     (body
       (let state (alloc 8))
-      (store state 0 0x6a09e667f3bcc908)
-      (store state 1 -4942790177534073029)
-      (store state 2 0x3c6ef372fe94f82b)
-      (store state 3 -6534734903238641935)
-      (store state 4 0x510e527fade682d1)
-      (store state 5 -7276294671716946913)
-      (store state 6 0x1f83d9abfb41bd6b)
-      (store state 7 0x5be0cd19137e2179)
+      (if is_384
+        (then
+          (store state 0 -3766243637369397544)
+          (store state 1 7105036623409894663)
+          (store state 2 -7973340178411365097)
+          (store state 3 1526699215303891257)
+          (store state 4 7436329637833083697)
+          (store state 5 -8163818279084223215)
+          (store state 6 -2662702644619276377)
+          (store state 7 5167115440072839076))
+        (else
+          (store state 0 0x6a09e667f3bcc908)
+          (store state 1 -4942790177534073029)
+          (store state 2 0x3c6ef372fe94f82b)
+          (store state 3 -6534734903238641935)
+          (store state 4 0x510e527fade682d1)
+          (store state 5 -7276294671716946913)
+          (store state 6 0x1f83d9abfb41bd6b)
+          (store state 7 0x5be0cd19137e2179)))
       (let w (alloc 80))
       (let n (len data))
       (let full_blocks (div n 128))
@@ -121,12 +132,21 @@
       (do (call store_be64 tail (sub tail_len 8) (shl n 3)))
       (do (call compress_block state w tail 0))
       (if (eq tail_len 256) (then (do (call compress_block state w tail 128))))
-      (let out (alloc_bytes 64))
+      (let words (select is_384 6 8))
+      (let out (alloc_bytes (select is_384 48 64)))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i 8))) (decreases (sub 8 i)) (lt i 8)
+      (while (inv (and (ge i 0) (le i words))) (decreases (sub words i)) (lt i words)
         (do (call store_be64 out (mul i 8) (load state i)))
         (set i (add i 1)))
       (ret out)))
+
+  (fn sha512_digest
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (ret (call sha2_512_core data false))))
 
   (fn sha512_hex
     (params (ref data bytes))
@@ -135,5 +155,22 @@
     (ret bytes)
     (body
       (let digest (call sha512_digest data))
+      (ret (call enc::hex_encode digest))))
+
+  (fn sha384_digest
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 48))
+    (ret bytes)
+    (body
+      (ret (call sha2_512_core data true))))
+
+  (fn sha384_hex
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 96))
+    (ret bytes)
+    (body
+      (let digest (call sha384_digest data))
       (ret (call enc::hex_encode digest))))
 )

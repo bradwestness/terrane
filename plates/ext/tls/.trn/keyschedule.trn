@@ -1,11 +1,13 @@
-; RFC 8446 TLS 1.3 SHA-256 key schedule and AEAD record protection (`ext/tls/keyschedule`).
+; RFC 8446 TLS 1.3 SHA-256 / SHA-384 key schedule and AEAD record protection (`ext/tls/keyschedule`).
 (module ext/tls/keyschedule
   (use std/alloc/sha256 as sha)
+  (use std/crypto/sha512 as sha512)
   (use std/crypto/mac as mac)
   (use std/crypto/aes_gcm as aes)
   (use std/crypto/chacha20 as chacha)
 
   (const CIPHER_AES_128_GCM_SHA256 i64 4865)
+  (const CIPHER_AES_256_GCM_SHA384 i64 4866)
   (const CIPHER_CHACHA20_POLY1305_SHA256 i64 4867)
   (const MAX_TLS_PLAINTEXT i64 16384)
   (const MAX_TLS_CIPHERTEXT i64 16640)
@@ -20,11 +22,20 @@
     (field content_type i64)
     (field plaintext bytes))
 
-  (fn hkdf_expand_label
-    (params (ref secret bytes) (ref label bytes) (ref context bytes) (val length i64))
+  (fn transcript_hash
+    (params (val cipher_suite i64) (ref data bytes))
     (eff alloc)
-    (req (and (eq (len secret) 32) (le (len label) 240) (le (len context) 64) (ge length 1) (le length 64)))
-    (ens (eq (len result) length))
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then (ret (call sha512::sha384_digest data))))
+      (ret (call sha::sha256_digest data))))
+
+  (fn build_hkdf_label
+    (params (ref label bytes) (ref context bytes) (val length i64))
+    (eff alloc)
+    (req (and (le (len label) 240) (le (len context) 64) (ge length 1) (le length 64)))
     (ret bytes)
     (body
       (let llen (len label))
@@ -40,6 +51,28 @@
       (let c_off (add 9 llen))
       (store_u8 info c_off (band clen 255))
       (if (gt clen 0) (then (copy_bytes info (add c_off 1) context 0 clen)))
+      (ret info)))
+
+  (fn hkdf_expand_label
+    (params (ref secret bytes) (ref label bytes) (ref context bytes) (val length i64))
+    (eff alloc)
+    (req (and (eq (len secret) 32) (le (len label) 240) (le (len context) 64) (ge length 1) (le length 64)))
+    (ens (eq (len result) length))
+    (ret bytes)
+    (body
+      (let info (call build_hkdf_label label context length))
+      (ret (call mac::hkdf_expand secret info length))))
+
+  (fn hkdf_expand_label_for
+    (params (val cipher_suite i64) (ref secret bytes) (ref label bytes) (ref context bytes) (val length i64))
+    (eff alloc)
+    (req (and (or (eq (len secret) 32) (eq (len secret) 48)) (le (len label) 240) (le (len context) 64) (ge length 1) (le length 64)))
+    (ens (eq (len result) length))
+    (ret bytes)
+    (body
+      (let info (call build_hkdf_label label context length))
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then (ret (call mac::hkdf_expand_sha384 secret info length))))
       (ret (call mac::hkdf_expand secret info length))))
 
   (fn derive_secret
@@ -50,6 +83,19 @@
     (ret bytes)
     (body (ret (call hkdf_expand_label secret label transcript_hash 32))))
 
+  (fn derive_secret_for
+    (params (val cipher_suite i64) (ref secret bytes) (ref label bytes) (ref transcript_hash bytes))
+    (eff alloc)
+    (req (and (or (eq (len secret) 32) (eq (len secret) 48))
+              (le (len label) 240)
+              (or (eq (len transcript_hash) 32) (eq (len transcript_hash) 48))))
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then (ret (call hkdf_expand_label_for cipher_suite secret label transcript_hash 48))))
+      (ret (call hkdf_expand_label_for cipher_suite secret label transcript_hash 32))))
+
   (fn early_secret
     (params)
     (eff alloc)
@@ -58,6 +104,18 @@
     (body
       (let z32 (alloc_bytes 32))
       (ret (call mac::hkdf_extract z32 z32))))
+
+  (fn early_secret_for
+    (params (val cipher_suite i64))
+    (eff alloc)
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then
+          (let z48 (alloc_bytes 48))
+          (ret (call mac::hkdf_extract_sha384 z48 z48))))
+      (ret (call early_secret))))
 
   (fn handshake_secret
     (params (ref shared_secret bytes))
@@ -71,6 +129,21 @@
       (let derived (call derive_secret es "derived" empty_h))
       (ret (call mac::hkdf_extract derived shared_secret))))
 
+  (fn handshake_secret_for
+    (params (val cipher_suite i64) (ref shared_secret bytes))
+    (eff alloc)
+    (req (eq (len shared_secret) 32))
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then
+          (let es (call early_secret_for cipher_suite))
+          (let empty_h (call sha512::sha384_digest ""))
+          (let derived (call derive_secret_for cipher_suite es "derived" empty_h))
+          (ret (call mac::hkdf_extract_sha384 derived shared_secret))))
+      (ret (call handshake_secret shared_secret))))
+
   (fn master_secret
     (params (ref hs_secret bytes))
     (eff alloc)
@@ -83,22 +156,46 @@
       (let z32 (alloc_bytes 32))
       (ret (call mac::hkdf_extract derived z32))))
 
+  (fn master_secret_for
+    (params (val cipher_suite i64) (ref hs_secret bytes))
+    (eff alloc)
+    (req (or (eq (len hs_secret) 32) (eq (len hs_secret) 48)))
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then
+          (let empty_h (call sha512::sha384_digest ""))
+          (let derived (call derive_secret_for cipher_suite hs_secret "derived" empty_h))
+          (let z48 (alloc_bytes 48))
+          (ret (call mac::hkdf_extract_sha384 derived z48))))
+      (if (ne (len hs_secret) 32) (then (ret (alloc_bytes 32))))
+      (ret (call master_secret hs_secret))))
+
   (fn derive_traffic_keys
     (params (ref traffic_secret bytes) (val cipher_suite i64))
     (eff alloc)
-    (req (eq (len traffic_secret) 32))
+    (req (or (eq (len traffic_secret) 32) (eq (len traffic_secret) 48)))
     (ret TrafficKeys)
     (body
       (let empty (alloc_bytes 0))
       (if (eq cipher_suite CIPHER_AES_128_GCM_SHA256)
         (then
-          (let k16 (call hkdf_expand_label traffic_secret "key" empty 16))
-          (let iv12 (call hkdf_expand_label traffic_secret "iv" empty 12))
+          (if (ne (len traffic_secret) 32) (then (ret (new TrafficKeys false empty empty))))
+          (let k16 (call hkdf_expand_label_for cipher_suite traffic_secret "key" empty 16))
+          (let iv12 (call hkdf_expand_label_for cipher_suite traffic_secret "iv" empty 12))
           (ret (new TrafficKeys true k16 iv12))))
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then
+          (if (ne (len traffic_secret) 48) (then (ret (new TrafficKeys false empty empty))))
+          (let k32 (call hkdf_expand_label_for cipher_suite traffic_secret "key" empty 32))
+          (let iv12 (call hkdf_expand_label_for cipher_suite traffic_secret "iv" empty 12))
+          (ret (new TrafficKeys true k32 iv12))))
       (if (eq cipher_suite CIPHER_CHACHA20_POLY1305_SHA256)
         (then
-          (let k32 (call hkdf_expand_label traffic_secret "key" empty 32))
-          (let iv12 (call hkdf_expand_label traffic_secret "iv" empty 12))
+          (if (ne (len traffic_secret) 32) (then (ret (new TrafficKeys false empty empty))))
+          (let k32 (call hkdf_expand_label_for cipher_suite traffic_secret "key" empty 32))
+          (let iv12 (call hkdf_expand_label_for cipher_suite traffic_secret "iv" empty 12))
           (ret (new TrafficKeys true k32 iv12))))
       (ret (new TrafficKeys false empty empty))))
 
@@ -111,6 +208,21 @@
     (body
       (let fk (call hkdf_expand_label base_key "finished" "" 32))
       (ret (call mac::hmac_sha256 fk transcript_hash))))
+
+  (fn compute_finished_for
+    (params (val cipher_suite i64) (ref base_key bytes) (ref transcript_hash bytes))
+    (eff alloc)
+    (req (and (or (eq (len base_key) 32) (eq (len base_key) 48))
+              (or (eq (len transcript_hash) 32) (eq (len transcript_hash) 48))))
+    (ens (or (eq (len result) 32) (eq (len result) 48)))
+    (ret bytes)
+    (body
+      (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
+        (then
+          (let fk (call hkdf_expand_label_for cipher_suite base_key "finished" "" 48))
+          (ret (call mac::hmac_sha384 fk transcript_hash))))
+      (let fk2 (call hkdf_expand_label_for cipher_suite base_key "finished" "" 32))
+      (ret (call mac::hmac_sha256 fk2 transcript_hash))))
 
   (fn record_nonce
     (params (ref iv bytes) (val seq i64))
@@ -158,11 +270,16 @@
           (if (ne (len key) 16) (then (ret (alloc_bytes 0))))
           (set sealed (call aes::aes128_gcm_seal key nonce aad inner)))
         (else
-          (if (eq cipher_suite CIPHER_CHACHA20_POLY1305_SHA256)
+          (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
             (then
               (if (ne (len key) 32) (then (ret (alloc_bytes 0))))
-              (set sealed (call chacha::chacha20_poly1305_seal key nonce aad inner)))
-            (else (ret (alloc_bytes 0))))))
+              (set sealed (call aes::aes256_gcm_seal key nonce aad inner)))
+            (else
+              (if (eq cipher_suite CIPHER_CHACHA20_POLY1305_SHA256)
+                (then
+                  (if (ne (len key) 32) (then (ret (alloc_bytes 0))))
+                  (set sealed (call chacha::chacha20_poly1305_seal key nonce aad inner)))
+                (else (ret (alloc_bytes 0))))))))
       (if (ne (len sealed) ct_len) (then (ret (alloc_bytes 0))))
       (let out (alloc_bytes (add 5 ct_len)))
       (copy_bytes out 0 aad 0 5)
@@ -187,13 +304,20 @@
           (set ok (get r1 ok))
           (set inner (get r1 plaintext)))
         (else
-          (if (eq cipher_suite CIPHER_CHACHA20_POLY1305_SHA256)
+          (if (eq cipher_suite CIPHER_AES_256_GCM_SHA384)
             (then
               (if (ne (len key) 32) (then (ret (new RecordDecrypt false 0 (alloc_bytes 0)))))
-              (let r2 (call chacha::chacha20_poly1305_open key nonce header5 body))
+              (let r2 (call aes::aes256_gcm_open key nonce header5 body))
               (set ok (get r2 ok))
               (set inner (get r2 plaintext)))
-            (else (ret (new RecordDecrypt false 0 (alloc_bytes 0)))))))
+            (else
+              (if (eq cipher_suite CIPHER_CHACHA20_POLY1305_SHA256)
+                (then
+                  (if (ne (len key) 32) (then (ret (new RecordDecrypt false 0 (alloc_bytes 0)))))
+                  (let r3 (call chacha::chacha20_poly1305_open key nonce header5 body))
+                  (set ok (get r3 ok))
+                  (set inner (get r3 plaintext)))
+                (else (ret (new RecordDecrypt false 0 (alloc_bytes 0)))))))))
       (if (or (not ok) (eq (len inner) 0))
         (then (ret (new RecordDecrypt false 0 (alloc_bytes 0)))))
       ; Strip RFC 8446 Section 5.4 trailing zero padding to find inner ContentType.

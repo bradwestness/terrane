@@ -8,11 +8,16 @@
   (const SIG_ECDSA_SHA256 i64 2)
   (const SIG_RSA_PKCS1_SHA256 i64 3)
   (const SIG_RSA_PSS_SHA256 i64 4)
+  (const SIG_ECDSA_SHA384 i64 5)
+  (const SIG_RSA_PKCS1_SHA384 i64 6)
+  (const SIG_RSA_PSS_SHA384 i64 7)
+  (const SIG_RSA_PKCS1_SHA512 i64 8)
 
   (const KEY_UNKNOWN i64 0)
   (const KEY_ED25519 i64 1)
   (const KEY_EC_P256 i64 2)
   (const KEY_RSA i64 3)
+  (const KEY_EC_P384 i64 4)
 
   (struct X509Cert
     (field ok bool)
@@ -39,6 +44,32 @@
       (let e (alloc_bytes 0))
       (ret (new X509Cert false e 0 e e e e 0 0 0 e e false e e))))
 
+  (fn parse_rsa_pss_params
+    (params (ref der bytes) (val off i64) (val end i64))
+    (eff alloc)
+    (req (and (ge off 0) (le off end) (le end (len der)) (le end 16777216)))
+    (ret i64)
+    (body
+      (let pseq (call der_read der off end))
+      (if (or (not (get pseq ok)) (ne (get pseq tag) 48)) (then (ret SIG_UNKNOWN)))
+      (let pend (add (get pseq val_off) (get pseq val_len)))
+      (if (gt pend end) (then (ret SIG_UNKNOWN)))
+      (let hctx (call der_read der (get pseq val_off) pend))
+      (if (or (not (get hctx ok)) (ne (get hctx tag) 160)) (then (ret SIG_UNKNOWN)))
+      (let hend (add (get hctx val_off) (get hctx val_len)))
+      (if (gt hend pend) (then (ret SIG_UNKNOWN)))
+      (let halg (call der_read der (get hctx val_off) hend))
+      (if (or (not (get halg ok)) (ne (get halg tag) 48)) (then (ret SIG_UNKNOWN)))
+      (let haend (add (get halg val_off) (get halg val_len)))
+      (if (gt haend hend) (then (ret SIG_UNKNOWN)))
+      (let hoid (call der_read der (get halg val_off) haend))
+      (if (or (not (get hoid ok)) (ne (get hoid tag) 6)) (then (ret SIG_UNKNOWN)))
+      (if (call slice_eq der (get hoid val_off) (get hoid val_len) OID_HASH_SHA256)
+        (then (ret SIG_RSA_PSS_SHA256)))
+      (if (call slice_eq der (get hoid val_off) (get hoid val_len) OID_HASH_SHA384)
+        (then (ret SIG_RSA_PSS_SHA384)))
+      (ret SIG_UNKNOWN)))
+
   (fn parse_sig_alg_id
     (params (ref der bytes) (val off i64) (val end i64))
     (eff alloc)
@@ -51,8 +82,12 @@
       (let vl (get oid val_len))
       (if (call slice_eq der vo vl OID_ED25519) (then (ret SIG_ED25519)))
       (if (call slice_eq der vo vl OID_ECDSA_SHA256) (then (ret SIG_ECDSA_SHA256)))
+      (if (call slice_eq der vo vl OID_ECDSA_SHA384) (then (ret SIG_ECDSA_SHA384)))
       (if (call slice_eq der vo vl OID_RSA_SHA256) (then (ret SIG_RSA_PKCS1_SHA256)))
-      (if (call slice_eq der vo vl OID_RSA_PSS) (then (ret SIG_RSA_PSS_SHA256)))
+      (if (call slice_eq der vo vl OID_RSA_SHA384) (then (ret SIG_RSA_PKCS1_SHA384)))
+      (if (call slice_eq der vo vl OID_RSA_SHA512) (then (ret SIG_RSA_PKCS1_SHA512)))
+      (if (call slice_eq der vo vl OID_RSA_PSS)
+        (then (ret (call parse_rsa_pss_params der (get oid next_off) end))))
       (ret SIG_UNKNOWN)))
 
   (fn extract_cn_from_name
@@ -121,11 +156,19 @@
       (if (call slice_eq der (get oid val_off) (get oid val_len) OID_EC_PUBKEY)
         (then
           (let curve (call der_read der (get oid next_off) alg_end))
-          (if (or (not (get curve ok)) (ne (get curve tag) 6)
-                  (not (call slice_eq der (get curve val_off) (get curve val_len) OID_P256)))
+          (if (or (not (get curve ok)) (ne (get curve tag) 6))
             (then (ret (new ParsedSpki false 0 e e))))
-          (if (or (ne k_len 65) (ne (load_u8 der k_off) 4)) (then (ret (new ParsedSpki false 0 e e))))
-          (ret (new ParsedSpki true KEY_EC_P256 (call copy_slice der k_off 65) e))))
+          (if (call slice_eq der (get curve val_off) (get curve val_len) OID_P256)
+            (then
+              (if (or (ne k_len 65) (ne (load_u8 der k_off) 4))
+                (then (ret (new ParsedSpki false 0 e e))))
+              (ret (new ParsedSpki true KEY_EC_P256 (call copy_slice der k_off 65) e))))
+          (if (call slice_eq der (get curve val_off) (get curve val_len) OID_P384)
+            (then
+              (if (or (ne k_len 97) (ne (load_u8 der k_off) 4))
+                (then (ret (new ParsedSpki false 0 e e))))
+              (ret (new ParsedSpki true KEY_EC_P384 (call copy_slice der k_off 97) e))))
+          (ret (new ParsedSpki true KEY_UNKNOWN e e))))
       (if (call slice_eq der (get oid val_off) (get oid val_len) OID_RSA_ENC)
         (then
           (let rseq (call der_read der k_off (add k_off k_len)))

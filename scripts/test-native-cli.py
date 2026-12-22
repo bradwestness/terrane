@@ -13640,6 +13640,208 @@ class NativeCliSuite:
                 assert xb.startswith(hdr), f"{tgt}: bad binary header {xb[:8]!r}"
                 assert b"1TMYSNRT" in xb and b"worker_oom" in xb, f"{tgt}: missing TRNSYMT1 symbol table"
 
+    def test_phase3c_tls_p384_sha384_errors_and_wycheproof(self) -> None:
+        import ssl
+
+        # 1. Verify std/crypto (including Wycheproof suite) and ext/tls (including SHA-384 & P-384 suite)
+        run_cmd([self.terrane, "test", "plates/std/crypto"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/tls"], cwd=self.repo_root)
+
+        # 2. Regression guard: aes_gcm.trn must not contain any secret-indexed SBOX lookup table
+        aes_src = (self.repo_root / "plates/std/crypto/.trn/aes_gcm.trn").read_text(encoding="utf-8")
+        assert "SBOX" not in aes_src, "aes_gcm.trn must remain table-free / constant-time (found SBOX)"
+        assert "ct_sbox" in aes_src, "aes_gcm.trn missing algebraic ct_sbox"
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for P-384 / SHA-384 TLS 1.3 interop test"
+
+        with tempfile.TemporaryDirectory(prefix="trn_tls3c_") as td:
+            ws = Path(td)
+            certs = ws / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ext_ca = certs / "ca.ext"
+            ext_ca.write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n", encoding="utf-8")
+            ext_leaf = certs / "leaf.ext"
+            ext_leaf.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+
+            # Chain A: P-384 Root CA -> P-384 Intermediate CA -> P-384 Leaf (all ecdsa-with-SHA384)
+            ca_a_key, ca_a_crt = certs / "ca_a.key", certs / "ca_a.crt"
+            int_a_key, int_a_csr, int_a_crt = certs / "int_a.key", certs / "int_a.csr", certs / "int_a.crt"
+            leaf_a_key, leaf_a_csr, leaf_a_crt = certs / "leaf_a.key", certs / "leaf_a.csr", certs / "leaf_a.crt"
+            ossl("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", str(ca_a_key))
+            ossl("req", "-new", "-x509", "-key", str(ca_a_key), "-sha384",
+                 "-subj", "/CN=Terrane P384 Root", "-days", "365",
+                 "-addext", "basicConstraints=critical,CA:TRUE", "-out", str(ca_a_crt))
+            ossl("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", str(int_a_key))
+            ossl("req", "-new", "-key", str(int_a_key), "-sha384", "-subj", "/CN=Terrane P384 Inter", "-out", str(int_a_csr))
+            ossl("x509", "-req", "-in", str(int_a_csr), "-CA", str(ca_a_crt), "-CAkey", str(ca_a_key),
+                 "-CAcreateserial", "-sha384", "-days", "365", "-extfile", str(ext_ca), "-out", str(int_a_crt))
+            ossl("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", str(leaf_a_key))
+            ossl("req", "-new", "-key", str(leaf_a_key), "-sha384", "-subj", "/CN=localhost", "-out", str(leaf_a_csr))
+            ossl("x509", "-req", "-in", str(leaf_a_csr), "-CA", str(int_a_crt), "-CAkey", str(int_a_key),
+                 "-CAcreateserial", "-sha384", "-days", "365", "-extfile", str(ext_leaf), "-out", str(leaf_a_crt))
+            chain_a_crt = certs / "chain_a.crt"
+            chain_a_crt.write_text(leaf_a_crt.read_text(encoding="utf-8") + int_a_crt.read_text(encoding="utf-8"), encoding="utf-8")
+
+            # Chain B: RSA-2048 Root CA -> RSA-2048 Leaf signed with sha384WithRSAEncryption
+            ca_b_key, ca_b_crt = certs / "ca_b.key", certs / "ca_b.crt"
+            leaf_b_key, leaf_b_csr, leaf_b_crt = certs / "leaf_b.key", certs / "leaf_b.csr", certs / "leaf_b.crt"
+            ossl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(ca_b_key))
+            ossl("req", "-new", "-x509", "-key", str(ca_b_key), "-sha384",
+                 "-subj", "/CN=Terrane RSA384 Root", "-days", "365",
+                 "-addext", "basicConstraints=critical,CA:TRUE", "-out", str(ca_b_crt))
+            ossl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(leaf_b_key))
+            ossl("req", "-new", "-key", str(leaf_b_key), "-sha384", "-subj", "/CN=localhost", "-out", str(leaf_b_csr))
+            ossl("x509", "-req", "-in", str(leaf_b_csr), "-CA", str(ca_b_crt), "-CAkey", str(ca_b_key),
+                 "-CAcreateserial", "-sha384", "-days", "365", "-extfile", str(ext_leaf), "-out", str(leaf_b_crt))
+
+            def make_tls_server(cert_file: Path, key_file: Path, body: bytes, force_p256: bool = False):
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+                ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+                ctx.load_cert_chain(str(cert_file), str(key_file))
+                ctx.set_alpn_protocols(["http/1.1"])
+                if force_p256:
+                    try:
+                        ctx.set_ecdh_curve("prime256v1")
+                    except Exception:
+                        pass
+                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                srv.bind(("127.0.0.1", 0))
+                srv.listen(8)
+                srv.settimeout(0.2)
+                stop_ev = threading.Event()
+                ciphers_seen: list[str] = []
+
+                def loop() -> None:
+                    while not stop_ev.is_set():
+                        try:
+                            raw, _ = srv.accept()
+                        except socket.timeout:
+                            continue
+                        except OSError:
+                            break
+                        try:
+                            raw.settimeout(5.0)
+                            with ctx.wrap_socket(raw, server_side=True) as tls_s:
+                                cinfo = tls_s.cipher()
+                                if cinfo:
+                                    ciphers_seen.append(cinfo[0])
+                                req = tls_s.recv(4096)
+                                if req:
+                                    resp = (
+                                        b"HTTP/1.1 200 OK\r\nContent-Length: "
+                                        + str(len(body)).encode("ascii")
+                                        + b"\r\nConnection: close\r\n\r\n"
+                                        + body
+                                    )
+                                    tls_s.sendall(resp)
+                        except Exception:
+                            pass
+                        finally:
+                            try:
+                                raw.close()
+                            except OSError:
+                                pass
+
+                th = threading.Thread(target=loop, daemon=True)
+                th.start()
+                return srv, srv.getsockname()[1], stop_ev, th, ciphers_seen
+
+            srv_a, port_a, stop_a, th_a, ciphers_a = make_tls_server(chain_a_crt, leaf_a_key, b"P384_SHA384_OK")
+            srv_b, port_b, stop_b, th_b, ciphers_b = make_tls_server(leaf_b_crt, leaf_b_key, b"RSA_SHA384_P256_OK", force_p256=True)
+
+            # Reserve a guaranteed-closed port for TCP connect failure reason test
+            closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            closed_sock.bind(("127.0.0.1", 0))
+            closed_port = closed_sock.getsockname()[1]
+            closed_sock.close()
+
+            try:
+                for sub in ("core", "alloc", "time", "rand", "crypto", "net", "http", "io"):
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+                shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+                shutil.copytree(self.repo_root / "plates" / "ext" / "tls", ws / "plates" / "ext" / "tls")
+
+                proj = ws / "plates" / "tls3c_probe"
+                (proj / ".trn").mkdir(parents=True)
+                (proj / "_plate.trn.v.md").write_text(
+                    "# tls3c_probe\n\n## Permissions\n- Only: `alloc, clock, fs, net, rng, io`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (proj / "main.trn.v.md").write_text(
+                    "# tls3c_probe/main\n\n## Permissions\n- Only: `alloc, clock, fs, net, rng, io`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+                ca_a_path = str(ca_a_crt).replace("\\", "/")
+                ca_b_path = str(ca_b_crt).replace("\\", "/")
+                (proj / ".trn" / "main.trn").write_text(
+                    "(module tls3c_probe/main\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use std/net/tcp as tcp)\n"
+                    "  (use ext/tls/conn as tls)\n"
+                    "  (use ext/tls/https as https)\n"
+                    "  (fn main (params (ref args bytes)) (eff alloc clock fs net rng io) (ret i64) (body\n"
+                    f"    (let ca_a (host fs.read_bytes \"{ca_a_path}\"))\n"
+                    f"    (let ca_b (host fs.read_bytes \"{ca_b_path}\"))\n"
+                    "    (let cfg_a (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_a))\n"
+                    "    (let cfg_b (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_b))\n"
+                    f"    ; 1. P-384 3-cert chain (ecdsa-with-SHA384) HTTPS GET\n"
+                    f"    (let ra (call https::https_fetch \"GET\" \"https://127.0.0.1:{port_a}/p384\" \"\" \"\" cfg_a))\n"
+                    "    (if (or (not (get ra ok)) (ne (get ra status) 200) (not (call cur::bytes_eq (get ra body) \"P384_SHA384_OK\")))\n"
+                    "      (then (do (host io.write_bytes (call https::https_error ra))) (ret 1)))\n"
+                    f"    ; 2. RSA-2048 sha384WithRSAEncryption + P-256 ECDHE HTTPS GET\n"
+                    f"    (let rb (call https::https_fetch \"GET\" \"https://127.0.0.1:{port_b}/rsa384\" \"\" \"\" cfg_b))\n"
+                    "    (if (or (not (get rb ok)) (ne (get rb status) 200) (not (call cur::bytes_eq (get rb body) \"RSA_SHA384_P256_OK\")))\n"
+                    "      (then (do (host io.write_bytes (call https::https_error rb))) (ret 2)))\n"
+                    "    ; 3. Untrusted CA produces explicit non-empty error reason via https_fetch\n"
+                    f"    (let r_untrusted (call https::https_fetch \"GET\" \"https://127.0.0.1:{port_a}/\" \"\" \"\" cfg_b))\n"
+                    "    (if (get r_untrusted ok) (then (ret 3)))\n"
+                    "    (if (not (call cur::bytes_eq (call https::https_error r_untrusted) \"certificate chain not trusted by CA bundle\"))\n"
+                    "      (then (do (host io.write_bytes (call https::https_error r_untrusted))) (ret 4)))\n"
+                    "    ; 4. Hostname mismatch produces explicit error reason via tls_handshake_client\n"
+                    f"    (let fd_hm (call tcp::connect_timeout \"127.0.0.1\" {port_a} 3000))\n"
+                    "    (if (lt fd_hm 0) (then (ret 5)))\n"
+                    "    (let c_hm (call tls::tls_handshake_client fd_hm \"wrong.example\" cfg_a))\n"
+                    "    (do (call tcp::close fd_hm))\n"
+                    "    (if (get c_hm ok) (then (ret 6)))\n"
+                    "    (if (not (call cur::bytes_eq (call tls::tls_error c_hm) \"certificate hostname mismatch\"))\n"
+                    "      (then (do (host io.write_bytes (call tls::tls_error c_hm))) (ret 7)))\n"
+                    "    ; 5. Closed port produces explicit tcp connect failed reason\n"
+                    f"    (let c_closed (call tls::tls_connect_with_config \"127.0.0.1\" {closed_port} cfg_a))\n"
+                    "    (if (get c_closed ok) (then (ret 8)))\n"
+                    "    (if (not (call cur::bytes_eq (call tls::tls_error c_closed) \"tcp connect failed\"))\n"
+                    "      (then (do (host io.write_bytes (call tls::tls_error c_closed))) (ret 9)))\n"
+                    "    (do (host io.write_bytes \"TLS3C_INTEROP_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                bin_p = ws / exe("tls3c_probe")
+                run_cmd([self.terrane, "build", "tls3c_probe", "--native", "--no-cache", "--no-verify", "-o", str(bin_p)], cwd=ws)
+                res = run_cmd([str(bin_p)], cwd=ws)
+                assert res.stdout == b"TLS3C_INTEROP_OK", f"unexpected tls3c stdout: {res.stdout!r}, stderr: {res.stderr!r}"
+                assert ciphers_a and ciphers_b, f"expected live handshakes, got A={ciphers_a} B={ciphers_b}"
+            finally:
+                stop_a.set()
+                stop_b.set()
+                srv_a.close()
+                srv_b.close()
+                th_a.join(timeout=2.0)
+                th_b.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -13711,6 +13913,7 @@ class NativeCliSuite:
             self.test_phase2d_wasm_vs_native_differential,
             self.test_phase3a_http_smuggling_chunked_pipeline_and_date,
             self.test_phase3b_native_arena_oom_guard_and_crash_diagnostics,
+            self.test_phase3c_tls_p384_sha384_errors_and_wycheproof,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

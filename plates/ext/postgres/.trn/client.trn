@@ -51,7 +51,7 @@
     (ret tls::TlsConn)
     (body
       (let e (alloc_bytes 0))
-      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
 
   (fn pg_config_default
     (params (ref host bytes) (val port i64) (ref user bytes) (ref password bytes) (ref database bytes))

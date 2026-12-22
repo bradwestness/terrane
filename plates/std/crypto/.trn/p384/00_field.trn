@@ -1,0 +1,371 @@
+; Tier 1 standard library (`std/crypto/p384`): 24-limb 16-bit Montgomery field arithmetic & P-384 constants.
+(module std/crypto/p384
+  (use std/crypto/sha512 as sha512)
+
+  (const MASK16 i64 65535)
+  (const P_INV0 i64 1)
+  (const N_INV0 i64 56389)
+
+  (fn u384_zero
+    (params (mut a buf))
+    (eff)
+    (req (ge (len a) 24))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (store a i 0)
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn u384_copy
+    (params (mut dst buf) (ref src buf))
+    (eff)
+    (req (and (ge (len dst) 24) (ge (len src) 24)))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (store dst i (load src i))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn u384_is_zero
+    (params (ref a buf))
+    (eff)
+    (req (ge (len a) 24))
+    (ret bool)
+    (body
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (set acc (bor acc (load a i)))
+        (set i (add i 1)))
+      (ret (eq acc 0))))
+
+  (fn u384_eq
+    (params (ref a buf) (ref b buf))
+    (eff)
+    (req (and (ge (len a) 24) (ge (len b) 24)))
+    (ret bool)
+    (body
+      (let_mut diff 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (set diff (bor diff (bxor (load a i) (load b i))))
+        (set i (add i 1)))
+      (ret (eq diff 0))))
+
+  ; Returns -1 if a < b, 0 if a == b, 1 if a > b.
+  (fn u384_cmp
+    (params (ref a buf) (ref b buf))
+    (eff)
+    (req (and (ge (len a) 24) (ge (len b) 24)))
+    (ret i64)
+    (body
+      (let_mut i 23)
+      (while (inv (and (ge i -1) (le i 23))) (decreases (add i 1)) (ge i 0)
+        (let ai (load a i))
+        (let bi (load b i))
+        (if (lt ai bi) (then (ret -1)))
+        (if (gt ai bi) (then (ret 1)))
+        (set i (sub i 1)))
+      (ret 0)))
+
+  (fn u384_from_be
+    (params (mut o buf) (ref src bytes) (val off i64))
+    (eff)
+    (req (and (ge (len o) 24) (ge (len src) 48) (ge off 0) (le off (sub (len src) 48))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (let boff (add off (mul (sub 23 i) 2)))
+        (let hi (load_u8 src boff))
+        (let lo (load_u8 src (add boff 1)))
+        (store o i (bor (shl hi 8) lo))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn load_p
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 65535) (store o 1 65535) (store o 2 0) (store o 3 0)
+      (store o 4 0) (store o 5 0) (store o 6 65535) (store o 7 65535)
+      (store o 8 65534) (store o 9 65535) (store o 10 65535) (store o 11 65535)
+      (store o 12 65535) (store o 13 65535) (store o 14 65535) (store o 15 65535)
+      (store o 16 65535) (store o 17 65535) (store o 18 65535) (store o 19 65535)
+      (store o 20 65535) (store o 21 65535) (store o 22 65535) (store o 23 65535)
+      (ret unit)))
+
+  (fn load_p_r2
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 1) (store o 1 0) (store o 2 65534) (store o 3 65535)
+      (store o 4 0) (store o 5 0) (store o 6 2) (store o 7 0)
+      (store o 8 0) (store o 9 0) (store o 10 65534) (store o 11 65535)
+      (store o 12 0) (store o 13 0) (store o 14 2) (store o 15 0)
+      (store o 16 1) (store o 17 0) (store o 18 0) (store o 19 0)
+      (store o 20 0) (store o 21 0) (store o 22 0) (store o 23 0)
+      (ret unit)))
+
+  (fn load_p_one
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 1) (store o 1 0) (store o 2 65535) (store o 3 65535)
+      (store o 4 65535) (store o 5 65535) (store o 6 0) (store o 7 0)
+      (store o 8 1) (store o 9 0) (store o 10 0) (store o 11 0)
+      (store o 12 0) (store o 13 0) (store o 14 0) (store o 15 0)
+      (store o 16 0) (store o 17 0) (store o 18 0) (store o 19 0)
+      (store o 20 0) (store o 21 0) (store o 22 0) (store o 23 0)
+      (ret unit)))
+
+  (fn load_n
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 10611) (store o 1 52421) (store o 2 6506) (store o 3 60652)
+      (store o 4 42874) (store o 5 18608) (store o 6 3506) (store o 7 22554)
+      (store o 8 11743) (store o 9 62519) (store o 10 19841) (store o 11 51043)
+      (store o 12 65535) (store o 13 65535) (store o 14 65535) (store o 15 65535)
+      (store o 16 65535) (store o 17 65535) (store o 18 65535) (store o 19 65535)
+      (store o 20 65535) (store o 21 65535) (store o 22 65535) (store o 23 65535)
+      (ret unit)))
+
+  (fn load_n_r2
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 2473) (store o 1 6580) (store o 2 39716) (store o 3 11569)
+      (store o 4 42009) (store o 5 57114) (store o 6 33253) (store o 7 65341)
+      (store o 8 10567) (store o 9 64696) (store o 10 18490) (store o 11 48190)
+      (store o 12 7365) (store o 13 19115) (store o 14 18711) (store o 15 54285)
+      (store o 16 26773) (store o 17 10278) (store o 18 23418) (store o 19 16304)
+      (store o 20 48929) (store o 21 11065) (store o 22 60929) (store o 23 3204)
+      (ret unit)))
+
+  (fn load_b_mont
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 11724) (store o 1 40257) (store o 2 34929) (store o 3 2065)
+      (store o 4 13036) (store o 5 31308) (store o 6 44504) (store o 7 63273)
+      (store o 8 558) (store o 9 6432) (store o 10 8347) (store o 11 30706)
+      (store o 12 35554) (store o 13 38035) (store o 14 19438) (store o 15 58167)
+      (store o 16 8340) (store o 17 7938) (store o 18 8692) (store o 19 46635)
+      (store o 20 49145) (store o 21 24655) (store o 22 4427) (store o 23 52488)
+      (ret unit)))
+
+  (fn load_gx_mont
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 46376) (store o 1 18880) (store o 2 30054) (store o 3 15824)
+      (store o 4 52792) (store o 5 41174) (store o 6 30946) (store o 7 8419)
+      (store o 8 19822) (store o 9 21531) (store o 10 15100) (store o 11 34716)
+      (store o 12 3839) (store o 13 22947) (store o 14 34436) (store o 15 25684)
+      (store o 16 56875) (store o 17 24910) (store o 18 63267) (store o 19 33071)
+      (store o 20 5395) (store o 21 10654) (store o 22 44482) (store o 23 19770)
+      (ret unit)))
+
+  (fn load_gy_mont
+    (params (mut o buf))
+    (eff)
+    (req (ge (len o) 24))
+    (ret unit)
+    (body
+      (store o 0 42238) (store o 1 19203) (store o 2 15789) (store o 3 8964)
+      (store o 4 43436) (store o 5 31668) (store o 6 43199) (store o 7 41407)
+      (store o 8 45136) (store o 9 11907) (store o 10 59222) (store o 11 35757)
+      (store o 12 65497) (store o 13 26868) (store o 14 21017) (store o 15 50883)
+      (store o 16 43072) (store o 17 14697) (store o 18 550) (store o 19 56704)
+      (store o 20 50665) (store o 21 23061) (store o 22 43970) (store o 23 11128)
+      (ret unit)))
+
+  (fn u384_sub_mod
+    (params (mut o buf) (ref a buf) (ref b buf) (ref m buf))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a) 24) (ge (len b) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let t (alloc 24))
+      (let_mut borrow 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (let d (sub (sub (load a i) (load b i)) borrow))
+        (if (lt d 0)
+          (then
+            (store t i (add d 65536))
+            (set borrow 1))
+          (else
+            (store t i d)
+            (set borrow 0)))
+        (set i (add i 1)))
+      (if (ne borrow 0)
+        (then
+          (let_mut c 0)
+          (let_mut j 0)
+          (while (inv (and (ge j 0) (le j 24))) (decreases (sub 24 j)) (lt j 24)
+            (let s (add (add (load t j) (load m j)) c))
+            (store o j (band s MASK16))
+            (set c (shr_u s 16))
+            (set j (add j 1))))
+        (else (do (call u384_copy o t))))
+      (ret unit)))
+
+  (fn u384_add_mod
+    (params (mut o buf) (ref a buf) (ref b buf) (ref m buf))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a) 24) (ge (len b) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let t (alloc 24))
+      (let_mut c 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (let s (add (add (load a i) (load b i)) c))
+        (store t i (band s MASK16))
+        (set c (shr_u s 16))
+        (set i (add i 1)))
+      (if (or (ne c 0) (ge (call u384_cmp t m) 0))
+        (then
+          (let_mut borrow 0)
+          (let_mut j 0)
+          (while (inv (and (ge j 0) (le j 24))) (decreases (sub 24 j)) (lt j 24)
+            (let d (sub (sub (load t j) (load m j)) borrow))
+            (if (lt d 0)
+              (then
+                (store o j (add d 65536))
+                (set borrow 1))
+              (else
+                (store o j d)
+                (set borrow 0)))
+            (set j (add j 1))))
+        (else (do (call u384_copy o t))))
+      (ret unit)))
+
+  ; 24-limb CIOS Montgomery multiplication: o = a * b * 2^(-384) mod m
+  (fn mont_mul
+    (params (mut o buf) (ref a buf) (ref b buf) (ref m buf) (val inv0 i64))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a) 24) (ge (len b) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let t (alloc 26))
+      (let_mut z 0)
+      (while (inv (and (ge z 0) (le z 26))) (decreases (sub 26 z)) (lt z 26)
+        (store t z 0)
+        (set z (add z 1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 24))) (decreases (sub 24 i)) (lt i 24)
+        (let ai (load a i))
+        (let_mut c 0)
+        (let_mut j 0)
+        (while (inv (and (ge j 0) (le j 24))) (decreases (sub 24 j)) (lt j 24)
+          (let u (add (add (load t j) (mul ai (load b j))) c))
+          (store t j (band u MASK16))
+          (set c (shr_u u 16))
+          (set j (add j 1)))
+        (let u24 (add (load t 24) c))
+        (store t 24 (band u24 MASK16))
+        (store t 25 (shr_u u24 16))
+        (let q (band (mul (load t 0) inv0) MASK16))
+        (let u0 (add (load t 0) (mul q (load m 0))))
+        (let_mut c2 (shr_u u0 16))
+        (let_mut k 1)
+        (while (inv (and (ge k 1) (le k 24))) (decreases (sub 24 k)) (lt k 24)
+          (let uk (add (add (load t k) (mul q (load m k))) c2))
+          (store t (sub k 1) (band uk MASK16))
+          (set c2 (shr_u uk 16))
+          (set k (add k 1)))
+        (let uend (add (load t 24) c2))
+        (store t 23 (band uend MASK16))
+        (store t 24 (add (load t 25) (shr_u uend 16)))
+        (set i (add i 1)))
+      (if (or (ne (load t 24) 0) (ge (call u384_cmp t m) 0))
+        (then
+          (let_mut borrow 0)
+          (let_mut s 0)
+          (while (inv (and (ge s 0) (le s 24))) (decreases (sub 24 s)) (lt s 24)
+            (let d (sub (sub (load t s) (load m s)) borrow))
+            (if (lt d 0)
+              (then
+                (store o s (add d 65536))
+                (set borrow 1))
+              (else
+                (store o s d)
+                (set borrow 0)))
+            (set s (add s 1))))
+        (else (do (call u384_copy o t))))
+      (ret unit)))
+
+  (fn mont_sq
+    (params (mut o buf) (ref a buf) (ref m buf) (val inv0 i64))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let tmp (alloc 24))
+      (do (call u384_copy tmp a))
+      (do (call mont_mul o a tmp m inv0))
+      (ret unit)))
+
+  ; Montgomery modular exponentiation: base_mont^exp mod m (exp in 24x16-bit limbs)
+  (fn mont_pow
+    (params (mut o buf) (ref base_mont buf) (ref exp buf) (ref one_mont buf) (ref m buf) (val inv0 i64))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len base_mont) 24) (ge (len exp) 24) (ge (len one_mont) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let res (alloc 24))
+      (let tmp (alloc 24))
+      (do (call u384_copy res one_mont))
+      (let_mut bit 383)
+      (while (inv (and (ge bit -1) (le bit 383))) (decreases (add bit 1)) (ge bit 0)
+        (do (call mont_sq tmp res m inv0))
+        (do (call u384_copy res tmp))
+        (let limb (load exp (shr_u bit 4)))
+        (if (ne (band (shr_u limb (band bit 15)) 1) 0)
+          (then
+            (do (call mont_mul tmp res base_mont m inv0))
+            (do (call u384_copy res tmp))))
+        (set bit (sub bit 1)))
+      (do (call u384_copy o res))
+      (ret unit)))
+
+  (fn mont_from_raw
+    (params (mut o buf) (ref a buf) (ref r2 buf) (ref m buf) (val inv0 i64))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a) 24) (ge (len r2) 24) (ge (len m) 24)))
+    (ret unit)
+    (body (do (call mont_mul o a r2 m inv0)) (ret unit)))
+
+  (fn mont_to_raw
+    (params (mut o buf) (ref a_mont buf) (ref m buf) (val inv0 i64))
+    (eff alloc)
+    (req (and (ge (len o) 24) (ge (len a_mont) 24) (ge (len m) 24)))
+    (ret unit)
+    (body
+      (let one (alloc 24))
+      (do (call u384_zero one))
+      (store one 0 1)
+      (do (call mont_mul o a_mont one m inv0))
+      (ret unit)))
+)

@@ -44,4 +44,9 @@ Sends a TLS 1.3 `close_notify` alert and closes the underlying TCP socket of `hc
 
 Performs a one-shot HTTPS/1.1 request to `url` with up to 5 validated `https://` redirects,
 automatically stripping `Authorization`/`Cookie` headers across origins and using `cfg` for
-CA trust, mTLS client certificates, ALPN, and timeouts.
+CA trust, mTLS client certificates, ALPN, and timeouts. When `ok == false`, `err_msg` (also
+accessible via `https_error`) contains the specific TLS or HTTP failure reason.
+
+### `https_error(resp: HttpsResponse) -> bytes`
+
+Returns the failure reason recorded on `resp` (or `""` on success).
