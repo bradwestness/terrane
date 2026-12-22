@@ -46,6 +46,16 @@
         (then (ret (new HttpsConn false tc e 0 e 0))))
       (ret (new HttpsConn true tc host port e 0))))
 
+  (fn https_from_tls
+    (params (val tc tls::TlsConn) (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret HttpsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (if (not (get tc ok))
+        (then (ret (new HttpsConn false tc e 0 e 0))))
+      (ret (new HttpsConn true tc host port e 0))))
+
   (fn https_close
     (params (mut hc HttpsConn))
     (eff alloc net)

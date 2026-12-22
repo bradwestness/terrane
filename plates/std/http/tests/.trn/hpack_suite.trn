@@ -1,0 +1,59 @@
+; Native unit tests for `std/http/hpack` (RFC 7541).
+(module std/http/tests/hpack_suite
+  (use std/core/cursor as cur)
+  (use std/http/hpack as hp)
+
+  (fn test_hpack_huffman
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h_enc (call hp::huffman_encode "www.example.com"))
+      (if (not (call cur::bytes_eq h_enc "\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff"))
+        (then (ret false)))
+      (let h_dec (call hp::huffman_decode h_enc))
+      (if (or (not (get h_dec ok)) (not (call cur::bytes_eq (get h_dec data) "www.example.com")))
+        (then (ret false)))
+      ; Last 7 bits 0x7e (1111110) is not a valid code (> 0x7b) and not all-1s EOS padding.
+      (if (get (call hp::huffman_decode "\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xfe") ok)
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_hpack_rfc7541_c4
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let dec_tbl (call hp::hpack_table_new 4096))
+      (let blk1 "\x82\x86\x84\x41\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff")
+      (let d1 (call hp::hpack_decode dec_tbl blk1))
+      (if (not (get d1 ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get d1 headers) ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\n"))
+        (then (ret false)))
+      (let blk2 "\x82\x86\x84\xbe\x58\x86\xa8\xeb\x10\x64\x9c\xbf")
+      (let d2 (call hp::hpack_decode dec_tbl blk2))
+      (if (not (get d2 ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get d2 headers) ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\ncache-control: no-cache\n"))
+        (then (ret false)))
+      (let blk3 "\x20\xbe")
+      (if (get (call hp::hpack_decode dec_tbl blk3) ok) (then (ret false)))
+      (ret true)))
+
+  (fn test_hpack_encode_decode_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tx (call hp::hpack_table_new 4096))
+      (let rx (call hp::hpack_table_new 4096))
+      (let req_h ":method: POST\n:scheme: https\n:authority: api.terrane.test\n:path: /v1/rpc\ncontent-type: application/grpc\nauthorization: Bearer secret-tok\nx-custom: alpha\n")
+      (let wire1 (call hp::hpack_encode tx req_h true))
+      (let wire2 (call hp::hpack_encode tx req_h true))
+      (if (ge (len wire2) (len wire1)) (then (ret false)))
+      (let r1 (call hp::hpack_decode rx wire1))
+      (let r2 (call hp::hpack_decode rx wire2))
+      (if (or (not (get r1 ok)) (not (get r2 ok))) (then (ret false)))
+      (if (not (call cur::bytes_eq (get r1 headers) req_h)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get r2 headers) req_h)) (then (ret false)))
+      (ret true)))
+)

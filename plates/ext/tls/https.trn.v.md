@@ -25,6 +25,11 @@ Persistent HTTPS/1.1 keep-alive connection pooling and redirect-following fetch 
 Opens a persistent TLS 1.3 connection to `(host, port)` (defaulting ALPN to `"http/1.1"` when
 `cfg.alpn_csv` is empty) ready for one or more keep-alive HTTPS/1.1 requests.
 
+### `https_from_tls(tc: ext/tls/conn::TlsConn, host: bytes, port: int) -> HttpsConn`
+
+Wraps an already-handshaked `TlsConn` `tc` into an `HttpsConn` ready for HTTP/1.1 requests
+(for zero-reconnect fallback when an ALPN `"h2,http/1.1"` handshake negotiates `"http/1.1"`).
+
 ### `https_request(hc: HttpsConn, method: bytes, target: bytes, extra_headers: bytes, body: bytes) -> HttpsResponse`
 
 Executes a single HTTP/1.1 request over the open TLS 1.3 connection `hc`, handling fixed

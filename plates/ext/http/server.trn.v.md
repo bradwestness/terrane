@@ -201,3 +201,9 @@ Attempts a zero-copy, zero-allocation non-blocking write of any queued output by
 `std/http/serve::write_slice`, disarming `POLL_OUT` in `pool.mux_fd` once completely drained.
 Returns `0` when completely flushed, `1` if more bytes remain (`EAGAIN`, keep `POLL_OUT` armed), or
 `-1` on socket error.
+
+### `pool_is_h2_preface(pool: ConnPool, slot: int) -> bool`
+
+Returns `true` iff `slot`'s input slab slice currently contains at least 24 bytes starting with
+the RFC 9113 HTTP/2 prior-knowledge client preface (`"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"`),
+enabling zero-allocation HTTP/2 detection in `io_uring`/`epoll`/`kqueue` event loops.

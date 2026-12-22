@@ -7819,8 +7819,9 @@ class NativeCliSuite:
       (let h2_resp (call tls::tls_read tc_h2 1024))
       (if (not (call cur::bytes_eq h2_resp "H2_ECHO:ping-h2")) (then (ret 16)))
       (do (call tls::tls_close tc_h2))
-      ; 4. ext/http/client native TLS 1.3 JSON GET (zero curl!)
-      (let cli (call hc::client_with_ca_pem (call hc::client_new "https://127.0.0.1:{aes_port}") ca_pem))
+      ; 4. ext/http/client native TLS 1.3 JSON GET (HTTP/1.1 mode against mock ALPN echo server)
+      (let cli0 (call hc::client_with_ca_pem (call hc::client_new "https://127.0.0.1:{aes_port}") ca_pem))
+      (let cli (call hc::client_with_http2 cli0 false))
       (let jres (call hc::client_get_json cli "/json"))
       (if (or (not (get jres ok)) (ne (get jres status) 200)) (then (ret 17)))
       ; 5. RSA-2048 RSA-PSS-SHA256 CertificateVerify interop against OpenSSL server
@@ -7970,6 +7971,483 @@ class NativeCliSuite:
                 t_aes.join(timeout=2.0)
                 t_chacha.join(timeout=2.0)
 
+    def test_native_http2_hpack_h2c_and_alpn(self) -> None:
+        """End-to-end RFC 7541 HPACK + RFC 9113 HTTP/2 test: h2c prior knowledge, Upgrade: h2c,
+        TLS 1.3 ALPN 'h2', concurrent multiplexed out-of-order streams, >64 KB WINDOW_UPDATE
+        flow control, response trailers, PING, RST_STREAM, automatic HTTP/1.1 fallback, and
+        4-target cross-compilation."""
+        import ssl
+
+        # 1. Verify std/http native unit suites (including hpack_suite + h2_suite)
+        run_cmd([self.terrane, "test", "plates/std/http"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin is not None, "openssl binary required for TLS 1.3 ALPN h2 test"
+
+        def pick_free_port() -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        curl_bin = shutil.which("curl")
+        curl_has_h2 = False
+        if curl_bin:
+            cv = subprocess.run([curl_bin, "--version"], capture_output=True, text=True)
+            curl_has_h2 = cv.returncode == 0 and ("HTTP2" in cv.stdout)
+
+        with tempfile.TemporaryDirectory(prefix="trn_h2_") as td:
+            ws = Path(td)
+            for sub in ("core", "alloc", "text", "json", "io", "time", "rand", "compress", "crypto", "net", "http"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+            for sub in ("resilience", "tls", "http"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
+
+            # Generate ephemeral Ed25519 Root CA + localhost Leaf cert for TLS 1.3 ALPN "h2" & HTTP/1.1 fallback
+            ca_key = ws / "ca.key"
+            ca_crt = ws / "ca.crt"
+            srv_key = ws / "srv.key"
+            srv_csr = ws / "srv.csr"
+            srv_crt = ws / "srv.crt"
+            srv_ext = ws / "srv.ext"
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(ca_key)], cwd=ws)
+            run_cmd(
+                [
+                    openssl_bin, "req", "-x509", "-new", "-key", str(ca_key),
+                    "-days", "2", "-subj", "/CN=TerraneH2TestCA",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-out", str(ca_crt),
+                ],
+                cwd=ws,
+            )
+            srv_ext.write_text(
+                "basicConstraints=CA:FALSE\n"
+                "keyUsage=digitalSignature\n"
+                "extendedKeyUsage=serverAuth\n"
+                "subjectAltName=DNS:localhost,IP:127.0.0.1\n",
+                encoding="utf-8",
+            )
+            run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(srv_key)], cwd=ws)
+            run_cmd(
+                [openssl_bin, "req", "-new", "-key", str(srv_key), "-subj", "/CN=localhost", "-out", str(srv_csr)],
+                cwd=ws,
+            )
+            run_cmd(
+                [
+                    openssl_bin, "x509", "-req", "-in", str(srv_csr),
+                    "-CA", str(ca_crt), "-CAkey", str(ca_key), "-CAcreateserial",
+                    "-days", "2", "-extfile", str(srv_ext), "-out", str(srv_crt),
+                ],
+                cwd=ws,
+            )
+
+            # Spin up a Python TLS 1.3 server advertising ONLY ALPN "http/1.1" to verify automatic fallback
+            h1_conns = 0
+            h1_lock = threading.Lock()
+            h1_stop = threading.Event()
+            h1_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            h1_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            h1_sock.bind(("127.0.0.1", 0))
+            h1_sock.listen(8)
+            h1_sock.settimeout(0.5)
+            h1_port = int(h1_sock.getsockname()[1])
+
+            h1_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            h1_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            h1_ctx.load_cert_chain(str(srv_crt), str(srv_key))
+            h1_ctx.set_alpn_protocols(["http/1.1"])
+
+            def serve_h1_tls() -> None:
+                nonlocal h1_conns
+                while not h1_stop.is_set():
+                    try:
+                        c, _ = h1_sock.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        return
+                    try:
+                        with h1_ctx.wrap_socket(c, server_side=True) as ts:
+                            with h1_lock:
+                                h1_conns += 1
+                            ts.settimeout(5.0)
+                            buf = b""
+                            while b"\r\n\r\n" not in buf:
+                                ch = ts.recv(4096)
+                                if not ch:
+                                    break
+                                buf += ch
+                            body = b'{"proto":"h1-fallback","ok":true}'
+                            resp = (
+                                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                                + body
+                            )
+                            ts.sendall(resp)
+                    except OSError:
+                        pass
+
+            t_h1 = threading.Thread(target=serve_h1_tls, daemon=True)
+            t_h1.start()
+
+            try:
+                p_curl_h2c = pick_free_port()
+                p_curl_upg = pick_free_port()
+                p_mux_h2c = pick_free_port()
+                p_tls_curl = pick_free_port()
+                p_tls_cli = pick_free_port()
+
+                proj = ws / "plates" / "h2_probe"
+                (proj / ".trn").mkdir(parents=True)
+                probe_deps = (
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `std/http` (allow: `alloc, clock, fs, http, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/http` (allow: `alloc, io, clock, rng, fs, http, net`)\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n"
+                    "- Max fn branches: <= 60\n- Overflow: checked\n\n"
+                )
+                (proj / "_plate.trn.v.md").write_text(
+                    "# h2_probe\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n" + probe_deps,
+                    encoding="utf-8",
+                )
+                (proj / "main.trn.v.md").write_text(
+                    "# h2_probe/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    + probe_deps
+                    + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns HTTP/2 client/server interop probes.\n",
+                    encoding="utf-8",
+                )
+                (proj / ".trn" / "main.trn").write_text(
+                    f"""(module h2_probe/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use std/http/server as srv)
+  (use ext/tls/conn as tls)
+  (use ext/http/h2_client as h2c)
+  (use ext/http/h2_server as h2s)
+  (use ext/http/client as hc)
+
+  (fn make_big_body
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 262144)))
+    (ret bytes)
+    (body
+      (let b (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store_u8 b i (add 65 (rem i 26)))
+        (set i (add i 1)))
+      (ret b)))
+
+  ; Single-connection h2c server (handles both prior-knowledge h2c AND Upgrade: h2c!)
+  (fn run_h2c_single
+    (params (val port i64))
+    (eff alloc io net)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 10)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let sc (call h2s::h2_accept_h2c lfd))
+      (if (or (not (get sc ok)) (not (get sc is_h2)))
+        (then (do (call tcp::close lfd)) (ret 11)))
+      (let req (call h2s::h2_server_next_request sc))
+      (if (not (get req ok))
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 12)))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out "H2C:"))
+      (do (call sb::str_buf_push_bytes out (get req method)))
+      (do (call sb::str_buf_push_u8 out 58))
+      (do (call sb::str_buf_push_bytes out (get req path)))
+      (if (gt (len (get req body)) 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 58))
+          (do (call sb::str_buf_push_bytes out (get req body)))))
+      (let ok_s (call h2s::h2_server_send_response sc (get req stream_id) 200
+                  "content-type: text/plain\\nx-proto: h2" (call sb::str_buf_finish out) "x-trailer: verified"))
+      (do (call h2s::h2_server_close sc))
+      (do (call tcp::close lfd))
+      (ret (select ok_s 0 13))))
+
+  ; Multiplexed + flow-control (>64 KB) + trailers + PING + RST_STREAM h2c server
+  (fn run_h2c_mux_server
+    (params (val port i64))
+    (eff alloc io net)
+    (ret i64)
+    (body
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 20)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let sc (call h2s::h2_accept_h2c lfd))
+      (if (or (not (get sc ok)) (not (get sc is_h2)))
+        (then (do (call tcp::close lfd)) (ret 21)))
+      ; Receive 3 concurrent streams back-to-back before replying out-of-order (s3, s2, s1)
+      (let r1 (call h2s::h2_server_next_request sc))
+      (let r2 (call h2s::h2_server_next_request sc))
+      (let r3 (call h2s::h2_server_next_request sc))
+      (if (or (not (get r1 ok)) (not (get r2 ok)) (not (get r3 ok)))
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 22)))
+      (let _o3 (call h2s::h2_server_send_response sc (get r3 stream_id) 200 "content-type: text/plain" (get r3 path) ""))
+      (let _o2 (call h2s::h2_server_send_response sc (get r2 stream_id) 200 "content-type: text/plain" (get r2 path) ""))
+      (let _o1 (call h2s::h2_server_send_response sc (get r1 stream_id) 200 "content-type: text/plain" (get r1 path) ""))
+      ; Receive /big request -> send 100,000-byte payload (> 65,535 window) + gRPC trailers
+      (let rbig (call h2s::h2_server_next_request sc))
+      (if (not (get rbig ok))
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 23)))
+      (let big (call make_big_body 100000))
+      (let ok_b (call h2s::h2_server_send_response sc (get rbig stream_id) 200
+                  "content-type: application/grpc" big "grpc-status: 0\\ngrpc-message: ok"))
+      (if (not ok_b)
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 24)))
+      ; Receive /rst request -> reply with RST_STREAM(CANCEL = 8)
+      (let rrst (call h2s::h2_server_next_request sc))
+      (if (not (get rrst ok))
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 25)))
+      (let _rst (call h2s::h2_server_send_rst sc (get rrst stream_id) 8))
+      (do (call h2s::h2_server_close sc))
+      (do (call tcp::close lfd))
+      (ret 0)))
+
+  (fn run_h2c_mux_client
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let conn (call h2c::h2_connect_h2c "127.0.0.1" port 5000 10000))
+      (if (or (not (get conn ok)) (not (get conn is_h2))) (then (ret 30)))
+      ; 1. PING / PONG
+      (if (not (call h2c::h2_ping conn "TRNPING8"))
+        (then (do (call h2c::h2_close conn)) (ret 31)))
+      ; 2. Send 3 concurrent multiplexed requests before reading any response
+      (let s1 (call h2c::h2_send_request conn "GET" "/mux/1" "X-Stream: one" ""))
+      (let s2 (call h2c::h2_send_request conn "GET" "/mux/2" "X-Stream: two" ""))
+      (let s3 (call h2c::h2_send_request conn "GET" "/mux/3" "X-Stream: three" ""))
+      (if (or (le s1 0) (le s2 0) (le s3 0))
+        (then (do (call h2c::h2_close conn)) (ret 32)))
+      ; Read in order s1, s2, s3 while server replies s3, s2, s1 (tests spooling!)
+      (let resp1 (call h2c::h2_read_response conn s1))
+      (let resp2 (call h2c::h2_read_response conn s2))
+      (let resp3 (call h2c::h2_read_response conn s3))
+      (if (or (not (get resp1 ok)) (not (call cur::bytes_eq (get resp1 body) "/mux/1")))
+        (then (do (call h2c::h2_close conn)) (ret 33)))
+      (if (or (not (get resp2 ok)) (not (call cur::bytes_eq (get resp2 body) "/mux/2")))
+        (then (do (call h2c::h2_close conn)) (ret 34)))
+      (if (or (not (get resp3 ok)) (not (call cur::bytes_eq (get resp3 body) "/mux/3")))
+        (then (do (call h2c::h2_close conn)) (ret 35)))
+      ; 3. 100,000-byte flow-controlled response + gRPC trailers
+      (let rbig (call h2c::h2_request conn "POST" "/big" "Content-Type: application/grpc" "ping-req"))
+      (if (or (not (get rbig ok)) (ne (get rbig status) 200) (ne (len (get rbig body)) 100000))
+        (then (do (call h2c::h2_close conn)) (ret 36)))
+      (if (or (ne (load_u8 (get rbig body) 0) 65) (ne (load_u8 (get rbig body) 99999) (add 65 (rem 99999 26))))
+        (then (do (call h2c::h2_close conn)) (ret 37)))
+      (let gs (call srv::header_value (get rbig trailers) "grpc-status"))
+      (let gm (call srv::header_value (get rbig trailers) "grpc-message"))
+      (if (or (not (call cur::bytes_eq gs "0")) (not (call cur::bytes_eq gm "ok")))
+        (then (do (call h2c::h2_close conn)) (ret 38)))
+      ; 4. RST_STREAM handling
+      (let rrst (call h2c::h2_request conn "GET" "/rst" "" ""))
+      (if (or (get rrst ok) (ne (get rrst rst_error) 8))
+        (then (do (call h2c::h2_close conn)) (ret 39)))
+      (do (call h2c::h2_close conn))
+      (do (host io.write_bytes "H2C_MUX_OK"))
+      (ret 0)))
+
+  ; TLS 1.3 ALPN "h2" server (single connection)
+  (fn run_tls_h2_single
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let cert (host fs.read_bytes "srv.crt"))
+      (let key (host fs.read_bytes "srv.key"))
+      (let cfg0 (call tls::tls_config_with_identity (call tls::tls_config_default) cert key))
+      (let cfg (call tls::tls_config_with_alpn cfg0 "h2,http/1.1"))
+      (let packed (host net.tcp_listen 2130706433 port))
+      (if (lt packed 0) (then (ret 40)))
+      (let lfd (band packed 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      (let sc (call h2s::h2_accept_tls lfd cfg))
+      (if (or (not (get sc ok)) (not (get sc is_h2)))
+        (then (do (call tcp::close lfd)) (ret 41)))
+      (let req (call h2s::h2_server_next_request sc))
+      (if (not (get req ok))
+        (then (do (call h2s::h2_server_close sc)) (do (call tcp::close lfd)) (ret 42)))
+      (let ok_s (call h2s::h2_server_send_response sc (get req stream_id) 200
+                  "content-type: application/json" "{{\\"proto\\":\\"h2\\",\\"ok\\":true}}" ""))
+      (do (call h2s::h2_server_close sc))
+      (do (call tcp::close lfd))
+      (ret (select ok_s 0 43))))
+
+  ; ext/http/client ALPN "h2" + zero-reconnect HTTP/1.1 fallback checks
+  (fn run_tls_client_checks
+    (params)
+    (eff alloc io clock rng fs http net)
+    (ret i64)
+    (body
+      (let ca (host fs.read_bytes "ca.crt"))
+      ; (a) HTTPS against Terrane TLS 1.3 ALPN "h2" server
+      (let c2_0 (call hc::client_new "https://localhost:{p_tls_cli}"))
+      (let c2_1 (call hc::client_with_ca_pem c2_0 ca))
+      (let c2 (call hc::client_with_retry c2_1 1 10 50 false))
+      (let r2 (call hc::client_get_json c2 "/api/v2"))
+      (if (or (not (get r2 ok)) (ne (get r2 status) 200)) (then (ret 50)))
+      (if (not (call cur::bytes_eq (get r2 body) "{{\\"proto\\":\\"h2\\",\\"ok\\":true}}")) (then (ret 51)))
+      ; (b) HTTPS against OpenSSL HTTP/1.1-only server -> zero-reconnect automatic fallback!
+      (let c1_0 (call hc::client_new "https://localhost:{h1_port}"))
+      (let c1_1 (call hc::client_with_ca_pem c1_0 ca))
+      (let c1 (call hc::client_with_retry c1_1 1 10 50 false))
+      (let r1 (call hc::client_get_json c1 "/api/v1"))
+      (if (or (not (get r1 ok)) (ne (get r1 status) 200)) (then (ret 52)))
+      (if (not (call cur::bytes_eq (get r1 body) "{{\\"proto\\":\\"h1-fallback\\",\\"ok\\":true}}")) (then (ret 53)))
+      (do (host io.write_bytes "TLS_ALPN_AND_FALLBACK_OK"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io clock rng fs http net)
+    (ret i64)
+    (body
+      (if (call cur::bytes_eq args "srv_h2c_curl") (then (ret (call run_h2c_single {p_curl_h2c}))))
+      (if (call cur::bytes_eq args "srv_h2c_upg") (then (ret (call run_h2c_single {p_curl_upg}))))
+      (if (call cur::bytes_eq args "srv_h2c_mux") (then (ret (call run_h2c_mux_server {p_mux_h2c}))))
+      (if (call cur::bytes_eq args "cli_h2c_mux") (then (ret (call run_h2c_mux_client {p_mux_h2c}))))
+      (if (call cur::bytes_eq args "srv_tls_curl") (then (ret (call run_tls_h2_single {p_tls_curl}))))
+      (if (call cur::bytes_eq args "srv_tls_cli") (then (ret (call run_tls_h2_single {p_tls_cli}))))
+      (ret (call run_tls_client_checks))))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                bin_path = ws / exe("h2_probe")
+                run_cmd([self.terrane, "build", "h2_probe", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+
+                def start_server(mode: str) -> subprocess.Popen:
+                    p = subprocess.Popen(
+                        [str(bin_path), mode],
+                        cwd=ws,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    assert p.stdout is not None
+                    rl = p.stdout.readline()
+                    assert rl.strip() == b"READY", f"h2_probe {mode} not ready: {rl!r} stderr={p.stderr.read() if p.stderr else b''!r}"
+                    return p
+
+                # 2. Terrane h2_client <-> Terrane h2_server (PING, 3 concurrent out-of-order streams,
+                #    100 KB WINDOW_UPDATE flow control, gRPC trailers, RST_STREAM)
+                p_mux = start_server("srv_h2c_mux")
+                try:
+                    res_mux = run_cmd([str(bin_path), "cli_h2c_mux"], cwd=ws)
+                    assert res_mux.stdout == b"H2C_MUX_OK", f"h2c mux client failed: {res_mux.stdout!r}"
+                    assert p_mux.wait(timeout=5.0) == 0, f"srv_h2c_mux failed: {p_mux.stderr.read() if p_mux.stderr else b''!r}"
+                finally:
+                    if p_mux.poll() is None:
+                        p_mux.kill()
+                        p_mux.wait(timeout=3.0)
+
+                # 3. Terrane ext/http/client ALPN "h2" <-> Terrane TLS 1.3 h2_server + HTTP/1.1 zero-reconnect fallback
+                p_tc = start_server("srv_tls_cli")
+                try:
+                    res_tc = run_cmd([str(bin_path)], cwd=ws)
+                    assert res_tc.stdout == b"TLS_ALPN_AND_FALLBACK_OK", f"tls alpn client failed: {res_tc.stdout!r}"
+                    assert p_tc.wait(timeout=5.0) == 0, f"srv_tls_cli failed: {p_tc.stderr.read() if p_tc.stderr else b''!r}"
+                    assert h1_conns == 1, f"expected exactly 1 TLS connection for HTTP/1.1 fallback (zero reconnect), got {h1_conns}"
+                finally:
+                    if p_tc.poll() is None:
+                        p_tc.kill()
+                        p_tc.wait(timeout=3.0)
+
+                # 4. Live curl/nghttp2 interop (prior-knowledge h2c, Upgrade: h2c, and TLS 1.3 ALPN "h2")
+                if curl_bin and curl_has_h2:
+                    # (a) curl --http2-prior-knowledge POST
+                    p_hc = start_server("srv_h2c_curl")
+                    try:
+                        c1 = subprocess.run(
+                            [
+                                curl_bin, "-sS", "--http2-prior-knowledge", "--max-time", "8",
+                                "-X", "POST", "-d", "hello-h2c",
+                                "-w", "\n%{http_version}",
+                                f"http://127.0.0.1:{p_curl_h2c}/echo",
+                            ],
+                            capture_output=True,
+                            text=True,
+                        )
+                        assert c1.returncode == 0, f"curl h2c prior knowledge failed: {c1.stderr!r}"
+                        assert c1.stdout == "H2C:POST:/echo:hello-h2c\n2", f"unexpected curl h2c output: {c1.stdout!r}"
+                        assert p_hc.wait(timeout=5.0) == 0
+                    finally:
+                        if p_hc.poll() is None:
+                            p_hc.kill()
+                            p_hc.wait(timeout=3.0)
+
+                    # (b) curl --http2 cleartext Upgrade: h2c (101 Switching Protocols -> Stream 1)
+                    p_hu = start_server("srv_h2c_upg")
+                    try:
+                        c2 = subprocess.run(
+                            [
+                                curl_bin, "-sS", "--http2", "--max-time", "8",
+                                "-w", "\n%{http_version}",
+                                f"http://127.0.0.1:{p_curl_upg}/upgrade",
+                            ],
+                            capture_output=True,
+                            text=True,
+                        )
+                        assert c2.returncode == 0, f"curl Upgrade: h2c failed: {c2.stderr!r}"
+                        assert c2.stdout == "H2C:GET:/upgrade\n2", f"unexpected curl upgrade output: {c2.stdout!r}"
+                        assert p_hu.wait(timeout=5.0) == 0
+                    finally:
+                        if p_hu.poll() is None:
+                            p_hu.kill()
+                            p_hu.wait(timeout=3.0)
+
+                    # (c) curl --http2 --cacert ... over real TLS 1.3 ALPN "h2" (on OpenSSL/LibreSSL/GnuTLS curl)
+                    if not IS_WINDOWS:
+                        p_ht = start_server("srv_tls_curl")
+                        try:
+                            c3 = subprocess.run(
+                                [
+                                    curl_bin, "-sS", "--http2", "--tlsv1.3", "--max-time", "8",
+                                    "--cacert", str(ca_crt),
+                                    "--resolve", f"localhost:{p_tls_curl}:127.0.0.1",
+                                    "-w", "\n%{http_version}",
+                                    f"https://localhost:{p_tls_curl}/alpn",
+                                ],
+                                capture_output=True,
+                                text=True,
+                            )
+                            assert c3.returncode == 0, f"curl TLS ALPN h2 failed: {c3.stderr!r}"
+                            assert c3.stdout == '{"proto":"h2","ok":true}\n2', f"unexpected curl TLS h2 output: {c3.stdout!r}"
+                            assert p_ht.wait(timeout=5.0) == 0
+                        finally:
+                            if p_ht.poll() is None:
+                                p_ht.kill()
+                                p_ht.wait(timeout=3.0)
+
+                # 5. Cross-compile h2_probe to all 4 native targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    out_t = ws / f"h2_probe_{tgt}"
+                    run_cmd([self.terrane, "build", "h2_probe", "--target", tgt, "-o", str(out_t)], cwd=ws)
+                    assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+            finally:
+                h1_stop.set()
+                h1_sock.close()
+                t_h1.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -8020,6 +8498,7 @@ class NativeCliSuite:
             self.test_monotonic_clock_socket_deadlines_panic_backtrace_and_dwarf,
             self.test_std_crypto_and_ext_auth_interop,
             self.test_native_tls13_alpn_mtls_and_ipv6,
+            self.test_native_http2_hpack_h2c_and_alpn,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

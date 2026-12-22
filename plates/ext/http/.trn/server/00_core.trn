@@ -1,5 +1,6 @@
 ; Core HTTP/1.1 server helpers, ConnPool struct, and shared bounds helpers (`ext/http/server`).
 (module ext/http/server
+  (use std/core/cursor as cur)
   (use std/core/parse as cp)
   (use std/io/console as con)
   (use std/time/clock as clk)

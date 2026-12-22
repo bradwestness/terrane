@@ -15,7 +15,7 @@ Terrane keeps a strict, CI-enforced boundary between its standard library and it
 | :--- | :--- | :--- |
 | `ext/pave` | `alloc` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, fingerprinted `## Assets`, HTMX helpers, live reload). See [[Pave Web Framework|Pave-Web-Framework]]. |
 | `ext/tls` | `alloc, clock, fs, net, rng` | Pure-Terrane RFC 8446 **TLS 1.3** client & server transport (`tls_connect`, `tls_accept`, ALPN `"h2"`/`"http/1.1"`, mutual TLS, OS root CA & custom CA verification) and persistent HTTPS/1.1 keep-alive pooling (`https_connect`/`https_fetch`) with zero OpenSSL/curl dependencies. |
-| `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client over native TLS 1.3 with retries/mTLS, and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
+| `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client over native TLS 1.3 with automatic HTTP/2 ALPN `"h2"` + HTTP/1.1 fallback & mTLS, full RFC 9113 HTTP/2 client & server (`h2_client`, `h2_server` over `h2c`, `Upgrade: h2c`, and TLS ALPN `"h2"` with stream multiplexing, `WINDOW_UPDATE`, and trailers), and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
 | `ext/auth` | `alloc, clock, rng, fs, http, net` | Production authentication: JWT/JWS/JWKS verification (`HS256`, `EdDSA`, `ES256`, `RS256`), HKDF + ChaCha20-Poly1305 encrypted cookie sessions with key rotation, HMAC-SHA256 CSRF protection, and OAuth2/OIDC PKCE client helpers. |
 | `ext/config` | `alloc, fs, io` | Layered 12-factor config (`defaults < config.toml < .env < ENV < *_FILE / $CREDENTIALS_DIRECTORY < CLI`), fail-fast validation, and opaque `Secret` type (always renders `[REDACTED]`, constant-time compare, explicit zeroize). |
 | `ext/host` | `alloc, async, clock, fs, http, io, net, rng` | Z3-verified application lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), graceful drain, `/healthz` & `/readyz` probes, and per-request `RequestScope`. |
@@ -84,7 +84,7 @@ Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3
 
 ### HTTP Server & Client (`ext/http` + `ext/resilience`)
 
-- Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting).
+- Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting). `https://` requests automatically negotiate HTTP/2 via TLS 1.3 ALPN `"h2,http/1.1"` with zero-reconnect HTTP/1.1 fallback (or direct multiplexed HTTP/2 + trailers via `ext/http/h2_client` and `ext/http/h2_server`).
 - Compose inbound middleware cleanly with `ext/http/middleware`: negotiated `zstd > gzip > deflate` compression (with decompression bomb caps), CORS + preflight, security headers, and constant-time Bearer token checks.
 - On Linux, `ext/http/server` supports an opt-in multi-worker `io_uring` socket ring (demonstrated in [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench)).
 
