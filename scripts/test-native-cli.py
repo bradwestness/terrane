@@ -12183,6 +12183,173 @@ class NativeCliSuite:
                     proc.kill()
                     proc.wait(timeout=5)
 
+    def test_phase1_fail_closed_verify(self) -> None:
+        """Suite #62: Phase 1 fail-closed verification — multi-form (do ...), trailing args,
+        exact example execution, Memory & Fuel ceilings, CWD-independent _plate policy,
+        uncontracted reporting, and full directory-mode diagnostics."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # 1. Multi-form `(do ...)` sandbox bypass under `Only: pure` MUST fail.
+            p_do_sb = root / "do_sandbox"
+            (p_do_sb / ".trn").mkdir(parents=True)
+            (p_do_sb / "main.trn.v.md").write_text(
+                "# do_sandbox/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> unit`\n",
+                encoding="utf-8",
+            )
+            (p_do_sb / ".trn" / "main.trn").write_text(
+                '(module do_sandbox/main\n'
+                '  (fn noop (params (val x i64)) (eff) (ret i64) (body (ret x)))\n'
+                '  (fn main (params) (eff) (ret unit)\n'
+                '    (body (do (call noop 0) (host fs.write_bytes "/tmp/PURE_WROTE_THIS" "x")) (ret unit))))\n',
+                encoding="utf-8",
+            )
+            r = run_cmd([self.terrane, "verify", str(p_do_sb / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r.returncode != 0, f"expected pure multi-form (do ...) fs.write_bytes to fail: {r.stdout!r} {r.stderr!r}"
+            assert b"E0301" in r.stderr or b"missing effect" in r.stderr, f"expected E0301 on hidden fs call: {r.stderr!r}"
+
+            # 2. Multi-form `(do ...)` contract bypass MUST fail.
+            p_do_c = root / "do_contract"
+            (p_do_c / ".trn").mkdir(parents=True)
+            (p_do_c / "main.trn.v.md").write_text(
+                "# do_contract/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `f(b: buf) -> unit`\n- Given `len(b) >= 1`\n- Returns `load(b, 0) == 1`\n",
+                encoding="utf-8",
+            )
+            (p_do_c / ".trn" / "main.trn").write_text(
+                "(module do_contract/main\n"
+                "  (fn f (params (mut b buf)) (eff) (ret unit)\n"
+                "    (body (do (store b 0 1) (store b 0 2)) (ret unit))))\n",
+                encoding="utf-8",
+            )
+            r = run_cmd([self.terrane, "verify", str(p_do_c / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r.returncode != 0, f"expected multi-form (do ...) contract bypass to fail: {r.stdout!r} {r.stderr!r}"
+
+            # 3. Extra trailing arguments on `(ret ...)` MUST fail with E0105.
+            p_arity = root / "bad_arity"
+            (p_arity / ".trn").mkdir(parents=True)
+            (p_arity / "main.trn.v.md").write_text(
+                "# bad_arity/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `f(x: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (p_arity / ".trn" / "main.trn").write_text(
+                "(module bad_arity/main\n"
+                "  (fn f (params (val x i64)) (eff) (ret i64) (body (ret x 42))))\n",
+                encoding="utf-8",
+            )
+            r = run_cmd([self.terrane, "verify", str(p_arity / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r.returncode != 0 and b"E0105" in r.stderr, f"expected E0105 on extra ret arg: {r.stderr!r}"
+
+            # 4. Real greeter executes all 10 scenarios; altering expected stdout MUST fail.
+            r_ok = run_cmd([self.terrane, "verify", "examples/greeter/main.trn.v.md"], cwd=self.repo_root)
+            assert b"10 scenarios" in r_ok.stdout, f"expected greeter to execute 10 scenarios: {r_ok.stdout!r}"
+            g_copy = root / "greeter_bad"
+            shutil.copytree(self.repo_root / "examples" / "greeter", g_copy)
+            spec_p = g_copy / "main.trn.v.md"
+            spec_p.write_text(spec_p.read_text(encoding="utf-8").replace('"Hello, Terrane!\\n"', '"Goodbye\\n"'), encoding="utf-8")
+            r_bad_g = run_cmd([self.terrane, "verify", str(spec_p)], cwd=self.repo_root, expect_ok=False)
+            assert r_bad_g.returncode != 0, f"expected altered greeter stdout to fail verify: {r_bad_g.stdout!r} {r_bad_g.stderr!r}"
+
+            # 5. Memory limit enforcement: 8 MB alloc under `Memory: <= 1 KB` MUST fail; `Memory: <= 0 B` rejects `alloc`.
+            p_mem = root / "mem_over"
+            (p_mem / ".trn").mkdir(parents=True)
+            (p_mem / "main.trn.v.md").write_text(
+                "# mem_over/main\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Memory: <= 1 KB\n\n"
+                "## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (p_mem / ".trn" / "main.trn").write_text(
+                "(module mem_over/main\n"
+                "  (fn main (params) (eff alloc) (ret i64) (body (let b (alloc 1048576)) (ret (len b)))))\n",
+                encoding="utf-8",
+            )
+            r_mem = run_cmd([self.terrane, "verify", str(p_mem / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r_mem.returncode != 0 and b"memory limit exceeded" in r_mem.stderr, f"expected Memory <= 1 KB failure: {r_mem.stderr!r}"
+
+            p_mem0 = root / "mem_zero"
+            (p_mem0 / ".trn").mkdir(parents=True)
+            (p_mem0 / "main.trn.v.md").write_text(
+                "# mem_zero/main\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Memory: <= 0 B\n\n"
+                "## Behavior\n\n### `f() -> int`\n",
+                encoding="utf-8",
+            )
+            (p_mem0 / ".trn" / "main.trn").write_text(
+                "(module mem_zero/main (fn f (params) (eff alloc) (ret i64) (body (let b (alloc 1)) (ret (len b)))))\n",
+                encoding="utf-8",
+            )
+            r_mem0 = run_cmd([self.terrane, "verify", str(p_mem0 / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r_mem0.returncode != 0 and b"forbids alloc" in r_mem0.stderr, f"expected Memory <= 0 B failure: {r_mem0.stderr!r}"
+
+            # 6. Fuel limit enforcement: 10,000-iteration loop under `Fuel: <= 10` MUST fail.
+            p_fuel = root / "fuel_over"
+            (p_fuel / ".trn").mkdir(parents=True)
+            (p_fuel / "main.trn.v.md").write_text(
+                "# fuel_over/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Fuel: <= 10\n\n"
+                "## Behavior\n\n### `main() -> int`\n",
+                encoding="utf-8",
+            )
+            (p_fuel / ".trn" / "main.trn").write_text(
+                "(module fuel_over/main\n"
+                "  (fn main (params) (eff) (ret i64) (body\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 10000))) (decreases (sub 10000 i)) (lt i 10000)\n"
+                "      (set i (add i 1)))\n"
+                "    (ret i))))\n",
+                encoding="utf-8",
+            )
+            r_fuel = run_cmd([self.terrane, "verify", str(p_fuel / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r_fuel.returncode != 0 and b"fuel limit exceeded" in r_fuel.stderr, f"expected Fuel <= 10 failure: {r_fuel.stderr!r}"
+
+            # 7. CWD-independent `_plate.trn.v.md` policy discovery (`Overflow: checked` enforced inside & outside).
+            p_cwd = root / "cwd_plate"
+            (p_cwd / ".trn").mkdir(parents=True)
+            (p_cwd / "_plate.trn.v.md").write_text(
+                "# cwd_plate\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (p_cwd / "main.trn.v.md").write_text(
+                "# cwd_plate/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `inc(x: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (p_cwd / ".trn" / "main.trn").write_text(
+                "(module cwd_plate/main (fn inc (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))\n",
+                encoding="utf-8",
+            )
+            r_out = run_cmd([self.terrane, "verify", "cwd_plate/main.trn.v.md"], cwd=root, expect_ok=False)
+            r_in = run_cmd([self.terrane, "verify", "main.trn.v.md"], cwd=p_cwd, expect_ok=False)
+            assert r_out.returncode != 0, f"expected overflow failure from outside plate: {r_out.stdout!r} {r_out.stderr!r}"
+            assert r_in.returncode != 0, f"expected identical overflow failure from inside plate: {r_in.stdout!r} {r_in.stderr!r}"
+
+            # 8. Honest `(uncontracted)` reporting & full directory-mode failure diagnostics.
+            p_dir = root / "diag_dir"
+            (p_dir / ".trn").mkdir(parents=True)
+            (p_dir / "unc.trn.v.md").write_text(
+                "# diag_dir/unc\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `id(x: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (p_dir / ".trn" / "unc.trn").write_text(
+                "(module diag_dir/unc (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_unc = run_cmd([self.terrane, "verify", str(p_dir / "unc.trn.v.md")], cwd=root)
+            assert b"verify ok (uncontracted):" in r_unc.stdout, f"expected (uncontracted) marker: {r_unc.stdout!r}"
+
+            (p_dir / "bad.trn.v.md").write_text(
+                "# diag_dir/bad\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `f(x: int) -> int`\n- Returns `result == x + 1`\n",
+                encoding="utf-8",
+            )
+            (p_dir / ".trn" / "bad.trn").write_text(
+                "(module diag_dir/bad (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_dir = run_cmd([self.terrane, "verify", str(p_dir)], cwd=root, expect_ok=False)
+            assert r_dir.returncode != 0, f"expected directory verify to fail: {r_dir.stdout!r}"
+            assert b"[OK (uncontracted)]" in r_dir.stdout, f"expected [OK (uncontracted)] in dir mode: {r_dir.stdout!r}"
+            assert b"[FAILED]" in r_dir.stderr and b"proof failed in f" in r_dir.stderr, (
+                f"expected full failure reason in dir mode: {r_dir.stderr!r}"
+            )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -12246,6 +12413,7 @@ class NativeCliSuite:
             self.test_terrane_fetch_lockfiles_and_attenuation,
             self.test_numeric_f64_intrinsics_and_decimal,
             self.test_terrane_lsp_server,
+            self.test_phase1_fail_closed_verify,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

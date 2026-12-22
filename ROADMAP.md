@@ -6,11 +6,7 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 1: Make a Green `verify` Trustworthy (Fail-Closed & Zero Silent Skips)
 
-1. **Multi-form `(do ...)` & unhandled form rejection:** Check, VC-generate, and emit every child of `(do ...)` across `ir_checker`, `smt_vcgen`, and `wasm_emit`, and fail closed on any unhandled form or extra argument (closes the `Only: pure` sandbox bypass, contract bypass, and Wasm/native divergence).
-2. **Exact-count rule (no silent drops):** Fail `verify` unless `declared_examples == executed_examples` (remove silent skips in `28_scenarios_run.trn`) and `generated_obligations == proved_obligations` (remove the silent `4,096` / `2,048` obligation caps in `22_smt_batch.trn` / `terrane prove` or fail closed on truncation).
-3. **Directory-independent Plate policy & real resource ceilings:** Discover ancestor `_plate.trn.v.md` from the spec file's path rather than CWD; enforce declared `Memory` and `Fuel` limits (or fail closed when unsupported).
-4. **Honest `verify` reporting & diagnostics:** Distinguish uncontracted specs (`0/0 proofs`) from verified specs, and print full error messages, file/line locations, and Z3 counterexamples in directory-mode `verify`.
-5. **Full-repo `terrane verify` in CI:** Fix all currently failing specs and run `terrane verify` on every Plate in CI.
+1. **Full-repo `terrane verify` in CI:** Fix all remaining failing specs on `main` (Wasm size drifts, `cli/spec/hydrate` precondition, `plate_link/build` line limit, and `terrane_{build,mcp,net,verify}/main` checked-overflow obligations) and run `terrane verify plates` on every PR in CI.
 
 ## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
 
