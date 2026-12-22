@@ -337,7 +337,7 @@
           (ret unit)))
       (if (call cur::bytes_eq path "/manifest.webmanifest")
         (then
-          (let man (call pwa::pwa_manifest_response "PeerCall" "PeerCall" "/" "#0f172a" "#020617" "/static/icon.svg"))
+          (let man (call pwa::pwa_manifest_response "PeerCall NetMeeting" "PeerCall" "/" "#000080" "#008080" "/static/icon.svg"))
           (let _w (call serve::write_envelope cfd man false))
           (do (call tcp::close cfd))
           (ret unit)))
@@ -356,7 +356,7 @@
       (if (call cur::bytes_eq path "/")
         (then
           (let room (call pg::query_or tgt "room" "lounge"))
-          (let head (call pwa::pwa_head_tags "/manifest.webmanifest" "#0f172a" "/static/icon.svg"))
+          (let head (call pwa::pwa_head_tags "/manifest.webmanifest" "#000080" "/static/icon.svg"))
           (let pave_js (call hyper::pave_client_script_tag))
           (let dev_js (call pwa::device_bridge_script_tag))
           (let dscr (select (get cfg dev) (call pdev::dev_reload_script) ""))

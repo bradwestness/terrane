@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>PeerCall - Private 1:1 Video, Chat &amp; File Drop PWA</title>
+  <title>PeerCall - NetMeeting Edition (Terrane Wasm PWA)</title>
   @raw(pwa_head)
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
@@ -13,68 +13,93 @@
     <header class="topbar">
       <h1 class="brand">
         <span class="brand-mark">@svg('icons/video.svg')</span>
-        PeerCall
+        PeerCall - NetMeeting Edition
       </h1>
-      <div class="topbar-actions">
-        <span id="conn-badge" class="pill"><span class="status-dot"></span><span id="conn-txt">CONNECTING</span></span>
-        <span id="peer-count" class="pill">@svg('icons/users.svg') <span>0 in room</span></span>
-        <span id="wasm-badge" class="pill">@svg('icons/shield.svg') Loading Wasm...</span>
-        <button id="copy-btn" type="button" class="btn">@svg('icons/copy.svg') Invite Link</button>
-        <button id="notify-btn" type="button" class="btn">@svg('icons/bell.svg') Alerts</button>
+      <div class="win-controls" aria-hidden="true">
+        <span class="win-box win-box-min"></span>
+        <span class="win-box win-box-max"></span>
       </div>
     </header>
 
+    <nav class="menubar" aria-label="Application menu">
+      <ul class="menu-items" aria-hidden="true">
+        <li class="menu-item"><u>C</u>all</li>
+        <li class="menu-item"><u>V</u>iew</li>
+        <li class="menu-item"><u>T</u>ools</li>
+        <li class="menu-item"><u>H</u>elp</li>
+      </ul>
+      <div class="topbar-actions">
+        <button id="copy-btn" type="button" class="btn">@svg('icons/copy.svg') Copy Invite Link</button>
+        <button id="notify-btn" type="button" class="btn">@svg('icons/bell.svg') Enable Alerts</button>
+      </div>
+    </nav>
+
     <form id="join-form" class="room-bar">
       <div class="field">
-        <label for="room-input">Room</label>
+        <label for="room-input">Directory Room:</label>
         <input id="room-input" name="room" type="text" value="{{ initial_room }}" maxlength="48" autocomplete="off" required>
       </div>
       <div class="field">
-        <label for="nick-input">Name</label>
+        <label for="nick-input">Display Name:</label>
         <input id="nick-input" name="nick" type="text" value="Peer" maxlength="32" autocomplete="off" required>
       </div>
-      <button type="submit" class="btn btn-primary">Join Room</button>
+      <button type="submit" class="btn btn-primary">Connect Room</button>
     </form>
 
     <main class="workspace">
       <section class="panel">
         <div class="panel-head">
-          <h2 class="panel-title">@svg('icons/video.svg') Direct WebRTC Call</h2>
-          <span id="call-status" class="sub-status">Idle</span>
+          <h2 class="panel-title">@svg('icons/video.svg') My Video &amp; Remote Monitor</h2>
+          <span id="call-status" class="sub-status">Not in a call</span>
         </div>
         <div class="stage-wrap">
           <video id="remote-video" autoplay playsinline></video>
           <video id="local-video" autoplay muted playsinline></video>
           <div id="stage-empty" class="stage-empty">
-            <strong>Ready for 1:1 Video &amp; Audio</strong>
-            <span>Share your Invite Link, then tap the green camera button to call directly peer-to-peer.</span>
+            <strong>Microsoft NetMeeting-style 1:1 WebRTC</strong>
+            <span>Share the Invite Link with your peer, then click Place Call to open a direct video &amp; audio link.</span>
           </div>
-          <div class="call-dock">
-            <button id="call-btn" type="button" class="dock-btn call-go" title="Start video call" aria-label="Start video call">@svg('icons/video.svg')</button>
-            <button id="mic-btn" type="button" class="dock-btn" title="Mute microphone" aria-label="Mute microphone">@svg('icons/mic.svg')</button>
-            <button id="cam-btn" type="button" class="dock-btn" title="Pause camera" aria-label="Pause camera">@svg('icons/video-off.svg')</button>
-            <button id="hangup-btn" type="button" class="dock-btn call-end" title="Hang up" aria-label="Hang up">@svg('icons/phone-off.svg')</button>
+        </div>
+        <div class="call-dock">
+          <div class="dock-group">
+            <button id="call-btn" type="button" class="dock-btn call-go" title="Place video call" aria-label="Start video call">@svg('icons/video.svg') Place Call</button>
+            <button id="mic-btn" type="button" class="dock-btn" title="Mute microphone" aria-label="Mute microphone">@svg('icons/mic.svg') Mic</button>
+            <button id="cam-btn" type="button" class="dock-btn" title="Pause camera" aria-label="Pause camera">@svg('icons/video-off.svg') Video</button>
+            <button id="hangup-btn" type="button" class="dock-btn call-end" title="Hang up" aria-label="Hang up">@svg('icons/phone-off.svg') Hang Up</button>
+          </div>
+          <div class="vu-meter" aria-hidden="true" title="Audio monitor">
+            <span class="vu-seg lit-g"></span>
+            <span class="vu-seg lit-g"></span>
+            <span class="vu-seg lit-g"></span>
+            <span class="vu-seg lit-y"></span>
+            <span class="vu-seg"></span>
+            <span class="vu-seg lit-r"></span>
           </div>
         </div>
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h2 class="panel-title">@svg('icons/send.svg') Live Chat &amp; File Drop</h2>
-          <span id="chat-status" class="sub-status">Zero-JS Terrane Wasm</span>
+          <h2 class="panel-title">@svg('icons/send.svg') Chat &amp; File Transfer</h2>
+          <span id="chat-status" class="sub-status">Terrane Wasm</span>
         </div>
         <div id="chat-log" class="chat-log" aria-live="polite">
-          <div class="msg-sys">Join the same room on desktop &amp; phone to chat, share files, or video call.</div>
+          <div class="msg-sys">Welcome to PeerCall NetMeeting Edition. Open this room on desktop &amp; phone to chat, send files, or start a 1:1 video call.</div>
         </div>
         <form id="chat-form" class="composer">
-          <button id="file-btn" type="button" class="btn" title="Share a file" aria-label="Share a file">@svg('icons/paperclip.svg')</button>
-          <input id="chat-input" type="text" placeholder="Write a message..." autocomplete="off">
+          <button id="file-btn" type="button" class="btn" title="Send file" aria-label="Share a file">@svg('icons/paperclip.svg') Send File...</button>
+          <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off">
           <button type="submit" class="btn btn-primary" aria-label="Send message">@svg('icons/send.svg') Send</button>
         </form>
       </section>
     </main>
 
-    <div id="toast-bar" class="toast">Powered by Pave + ext/browser/{pwa,device} + Terrane Browser Wasm</div>
+    <footer class="statusbar">
+      <div id="toast-bar" class="status-pane toast">Ready - Powered by Pave + ext/browser/{pwa,device}</div>
+      <span id="conn-badge" class="pill"><span class="status-dot"></span><span id="conn-txt">CONNECTING</span></span>
+      <span id="peer-count" class="pill">@svg('icons/users.svg') <span>0 in room</span></span>
+      <span id="wasm-badge" class="pill">@svg('icons/shield.svg') Loading Wasm...</span>
+    </footer>
   </div>
 
   @raw(pave_client)
