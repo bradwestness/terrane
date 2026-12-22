@@ -1,0 +1,484 @@
+; Pure Z3-verified RFC 9113 HTTP/2 binary framing, settings, and flow-control codec (`std/http/h2`).
+(module std/http/h2
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const PREFACE bytes "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+  (const FRAME_DATA i64 0)
+  (const FRAME_HEADERS i64 1)
+  (const FRAME_PRIORITY i64 2)
+  (const FRAME_RST_STREAM i64 3)
+  (const FRAME_SETTINGS i64 4)
+  (const FRAME_PUSH_PROMISE i64 5)
+  (const FRAME_PING i64 6)
+  (const FRAME_GOAWAY i64 7)
+  (const FRAME_WINDOW_UPDATE i64 8)
+  (const FRAME_CONTINUATION i64 9)
+
+  (const FLAG_END_STREAM i64 1)
+  (const FLAG_ACK i64 1)
+  (const FLAG_END_HEADERS i64 4)
+  (const FLAG_PADDED i64 8)
+  (const FLAG_PRIORITY i64 32)
+
+  (const ERR_NO_ERROR i64 0)
+  (const ERR_PROTOCOL_ERROR i64 1)
+  (const ERR_FLOW_CONTROL_ERROR i64 3)
+  (const ERR_FRAME_SIZE_ERROR i64 6)
+
+  (const DEFAULT_INIT_WINDOW i64 65535)
+  (const DEFAULT_MAX_FRAME i64 16384)
+  (const MAX_FRAME_LIMIT i64 16777215)
+  (const MAX_WINDOW i64 2147483647)
+  (const WINDOW_OVERFLOW_SENTINEL i64 -2147483648)
+
+  (struct H2Frame
+    (field ok bool)
+    (field need_more bool)
+    (field err_code i64)
+    (field ftype i64)
+    (field flags i64)
+    (field stream_id i64)
+    (field payload bytes)
+    (field next_off i64))
+
+  (struct H2Settings
+    (field ok bool)
+    (field err_code i64)
+    (field header_table_size i64)
+    (field enable_push bool)
+    (field max_concurrent_streams i64)
+    (field initial_window_size i64)
+    (field max_frame_size i64)
+    (field max_header_list_size i64))
+
+  (struct H2Goaway
+    (field ok bool)
+    (field last_stream_id i64)
+    (field err_code i64))
+
+  (fn h2_preface
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 24))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 24))
+      (copy_bytes out 0 PREFACE 0 24)
+      (ret out)))
+
+  (fn h2_has_preface
+    (params (ref buf bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (lt (len buf) 24) (then (ret false)))
+      (ret (call cur::slices_eq buf 0 24 PREFACE 0 24))))
+
+  (fn r_u16_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len b) 2))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+
+  (fn r_u24_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len b) 3))))
+    (ens (and (ge result 0) (le result 16777215)))
+    (ret i64)
+    (body
+      (ret (bor (shl (load_u8 b off) 16)
+                (bor (shl (load_u8 b (add off 1)) 8) (load_u8 b (add off 2)))))))
+
+  (fn r_u32_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len b) 4))))
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (ret (band (bor (shl (load_u8 b off) 24)
+                 (bor (shl (load_u8 b (add off 1)) 16)
+                 (bor (shl (load_u8 b (add off 2)) 8) (load_u8 b (add off 3))))) 4294967295))))
+
+  (fn w_u32_be
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len dst) 4))))
+    (ret unit)
+    (body
+      (store_u8 dst off (band (shr_u v 24) 255))
+      (store_u8 dst (add off 1) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 3) (band v 255))
+      (ret unit)))
+
+  (fn h2_parse_frame
+    (params (ref src bytes) (val off i64) (val max_frame_size i64))
+    (eff alloc)
+    (ret H2Frame)
+    (body
+      (let e (alloc_bytes 0))
+      (let n (len src))
+      (if (or (lt off 0) (gt off n))
+        (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR 0 0 0 e 0))))
+      (let avail (sub n off))
+      (if (lt avail 9) (then (ret (new H2Frame false true 0 0 0 0 e off))))
+      (let flen (call r_u24_be src off))
+      (let ftype (load_u8 src (add off 3)))
+      (let flags (load_u8 src (add off 4)))
+      (let sid (band (call r_u32_be src (add off 5)) 2147483647))
+      (let mfs (select (lt max_frame_size DEFAULT_MAX_FRAME) DEFAULT_MAX_FRAME
+                 (select (gt max_frame_size MAX_FRAME_LIMIT) MAX_FRAME_LIMIT max_frame_size)))
+      (if (gt flen mfs) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e off))))
+      (if (gt flen (sub avail 9)) (then (ret (new H2Frame false true 0 ftype flags sid e off))))
+      (let pstart (add off 9))
+      (let pend (add pstart flen))
+      ; Structural per-type validation (RFC 9113 Section 6)
+      (if (eq ftype FRAME_SETTINGS)
+        (then
+          (if (ne sid 0) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (if (and (ne (band flags FLAG_ACK) 0) (ne flen 0))
+            (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))
+          (if (ne (rem flen 6) 0)
+            (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))))
+      (if (eq ftype FRAME_PING)
+        (then
+          (if (ne sid 0) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (if (ne flen 8) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))))
+      (if (eq ftype FRAME_WINDOW_UPDATE)
+        (then
+          (if (ne flen 4) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))))
+      (if (eq ftype FRAME_RST_STREAM)
+        (then
+          (if (eq sid 0) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (if (ne flen 4) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))))
+      (if (eq ftype FRAME_GOAWAY)
+        (then
+          (if (ne sid 0) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (if (lt flen 8) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))))
+      (if (or (eq ftype FRAME_DATA) (eq ftype FRAME_HEADERS) (eq ftype FRAME_CONTINUATION))
+        (then
+          (if (eq sid 0) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))))
+      ; Strip optional PADDED / PRIORITY prefixes for DATA and HEADERS
+      (let_mut ds pstart)
+      (let_mut de pend)
+      (if (and (or (eq ftype FRAME_DATA) (eq ftype FRAME_HEADERS)) (ne (band flags FLAG_PADDED) 0))
+        (then
+          (if (ge ds de) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (let pad (load_u8 src ds))
+          (set ds (add ds 1))
+          (if (gt pad (sub de ds)) (then (ret (new H2Frame false false ERR_PROTOCOL_ERROR ftype flags sid e pend))))
+          (set de (sub de pad))))
+      (if (and (eq ftype FRAME_HEADERS) (ne (band flags FLAG_PRIORITY) 0))
+        (then
+          (if (lt (sub de ds) 5) (then (ret (new H2Frame false false ERR_FRAME_SIZE_ERROR ftype flags sid e pend))))
+          (set ds (add ds 5))))
+      (let dlen (sub de ds))
+      (let payload (alloc_bytes dlen))
+      (if (gt dlen 0) (then (copy_bytes payload 0 src ds dlen)))
+      (ret (new H2Frame true false 0 ftype flags sid payload pend))))
+
+  (fn h2_encode_frame
+    (params (val ftype i64) (val flags i64) (val stream_id i64) (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let plen (len payload))
+      (if (or (lt stream_id 0) (gt plen MAX_FRAME_LIMIT)) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes (add 9 plen)))
+      (store_u8 out 0 (band (shr_u plen 16) 255))
+      (store_u8 out 1 (band (shr_u plen 8) 255))
+      (store_u8 out 2 (band plen 255))
+      (store_u8 out 3 (band ftype 255))
+      (store_u8 out 4 (band flags 255))
+      (do (call w_u32_be out 5 (band stream_id 2147483647)))
+      (if (gt plen 0) (then (copy_bytes out 9 payload 0 plen)))
+      (ret out)))
+
+  (fn put_setting
+    (params (mut dst bytes) (val off i64) (val id i64) (val val_u32 i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len dst) 6))))
+    (ret unit)
+    (body
+      (store_u8 dst off (band (shr_u id 8) 255))
+      (store_u8 dst (add off 1) (band id 255))
+      (do (call w_u32_be dst (add off 2) val_u32))
+      (ret unit)))
+
+  (fn h2_encode_settings
+    (params (val max_concurrent i64) (val init_window i64) (val max_frame_size i64) (val enable_push bool))
+    (eff alloc)
+    (ens (ge (len result) 9))
+    (ret bytes)
+    (body
+      (let mc (select (lt max_concurrent 1) 100 (select (gt max_concurrent 10000) 10000 max_concurrent)))
+      (let iw (select (lt init_window 1) DEFAULT_INIT_WINDOW (select (gt init_window MAX_WINDOW) MAX_WINDOW init_window)))
+      (let mf (select (lt max_frame_size DEFAULT_MAX_FRAME) DEFAULT_MAX_FRAME
+                (select (gt max_frame_size MAX_FRAME_LIMIT) MAX_FRAME_LIMIT max_frame_size)))
+      (let pay (alloc_bytes 24))
+      (do (call put_setting pay 0 2 (select enable_push 1 0)))
+      (do (call put_setting pay 6 3 mc))
+      (do (call put_setting pay 12 4 iw))
+      (do (call put_setting pay 18 5 mf))
+      (let fr (call h2_encode_frame FRAME_SETTINGS 0 0 pay))
+      (if (lt (len fr) 9) (then (ret (alloc_bytes 9))))
+      (ret fr)))
+
+  (fn h2_encode_settings_ack
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 9))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 9))
+      (store_u8 out 3 FRAME_SETTINGS)
+      (store_u8 out 4 FLAG_ACK)
+      (ret out)))
+
+  (fn h2_encode_ping
+    (params (ref opaque8 bytes) (val is_ack bool))
+    (eff alloc)
+    (ens (eq (len result) 17))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 17))
+      (store_u8 out 2 8)
+      (store_u8 out 3 FRAME_PING)
+      (store_u8 out 4 (select is_ack FLAG_ACK 0))
+      (let take (select (lt (len opaque8) 8) (len opaque8) 8))
+      (if (gt take 0) (then (copy_bytes out 9 opaque8 0 take)))
+      (ret out)))
+
+  (fn h2_encode_window_update
+    (params (val stream_id i64) (val increment i64))
+    (eff alloc)
+    (ens (or (eq (len result) 0) (eq (len result) 13)))
+    (ret bytes)
+    (body
+      (if (or (lt stream_id 0) (lt increment 1) (gt increment MAX_WINDOW))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 13))
+      (store_u8 out 2 4)
+      (store_u8 out 3 FRAME_WINDOW_UPDATE)
+      (do (call w_u32_be out 5 (band stream_id 2147483647)))
+      (do (call w_u32_be out 9 (band increment 2147483647)))
+      (ret out)))
+
+  (fn h2_encode_rst_stream
+    (params (val stream_id i64) (val err_code i64))
+    (eff alloc)
+    (ens (or (eq (len result) 0) (eq (len result) 13)))
+    (ret bytes)
+    (body
+      (if (lt stream_id 1) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 13))
+      (store_u8 out 2 4)
+      (store_u8 out 3 FRAME_RST_STREAM)
+      (do (call w_u32_be out 5 (band stream_id 2147483647)))
+      (do (call w_u32_be out 9 err_code))
+      (ret out)))
+
+  (fn h2_encode_goaway
+    (params (val last_stream_id i64) (val err_code i64) (ref debug bytes))
+    (eff alloc)
+    (ens (ge (len result) 17))
+    (ret bytes)
+    (body
+      (let dlen (select (gt (len debug) 1024) 1024 (len debug)))
+      (let plen (add 8 dlen))
+      (let out (alloc_bytes (add 9 plen)))
+      (store_u8 out 0 (band (shr_u plen 16) 255))
+      (store_u8 out 1 (band (shr_u plen 8) 255))
+      (store_u8 out 2 (band plen 255))
+      (store_u8 out 3 FRAME_GOAWAY)
+      (let lsid (select (lt last_stream_id 0) 0 (band last_stream_id 2147483647)))
+      (do (call w_u32_be out 9 lsid))
+      (do (call w_u32_be out 13 err_code))
+      (if (gt dlen 0) (then (copy_bytes out 17 debug 0 dlen)))
+      (ret out)))
+
+  (fn h2_encode_headers_frames
+    (params (val stream_id i64) (ref header_block bytes) (val end_stream bool) (val max_frame_size i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt stream_id 1) (then (ret (alloc_bytes 0))))
+      (let mfs (select (lt max_frame_size DEFAULT_MAX_FRAME) DEFAULT_MAX_FRAME
+                 (select (gt max_frame_size MAX_FRAME_LIMIT) MAX_FRAME_LIMIT max_frame_size)))
+      (let n (len header_block))
+      (if (gt n 131072) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (select (le n 4096) (add n 32) 4096)))
+      (let first_take (select (le n mfs) n mfs))
+      (let first_done (eq first_take n))
+      (let f0 (bor (select end_stream FLAG_END_STREAM 0) (select first_done FLAG_END_HEADERS 0)))
+      (let p0 (alloc_bytes first_take))
+      (if (gt first_take 0) (then (copy_bytes p0 0 header_block 0 first_take)))
+      (do (call sb::str_buf_push_bytes out (call h2_encode_frame FRAME_HEADERS f0 stream_id p0)))
+      (let_mut off first_take)
+      (let_mut it 0)
+      (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 64)))
+        (decreases (sub 64 it))
+        (and (lt off n) (lt it 64))
+        (let rem (sub n off))
+        (let take (select (le rem mfs) rem mfs))
+        (let last (eq (add off take) n))
+        (let cf (select last FLAG_END_HEADERS 0))
+        (let cp (alloc_bytes take))
+        (copy_bytes cp 0 header_block off take)
+        (do (call sb::str_buf_push_bytes out (call h2_encode_frame FRAME_CONTINUATION cf stream_id cp)))
+        (set off (add off take))
+        (set it (add it 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn h2_encode_data_frames
+    (params (val stream_id i64) (ref body bytes) (val end_stream bool) (val max_frame_size i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt stream_id 1) (then (ret (alloc_bytes 0))))
+      (let mfs (select (lt max_frame_size DEFAULT_MAX_FRAME) DEFAULT_MAX_FRAME
+                 (select (gt max_frame_size MAX_FRAME_LIMIT) MAX_FRAME_LIMIT max_frame_size)))
+      (let n (len body))
+      (if (eq n 0)
+        (then
+          (if end_stream (then (ret (call h2_encode_frame FRAME_DATA FLAG_END_STREAM stream_id (alloc_bytes 0)))))
+          (ret (alloc_bytes 0))))
+      (if (gt n 16777216) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (select (le n 4096) (add n 32) 4096)))
+      (let_mut off 0)
+      (let_mut it 0)
+      (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 2048)))
+        (decreases (sub 2048 it))
+        (and (lt off n) (lt it 2048))
+        (let rem (sub n off))
+        (let take (select (le rem mfs) rem mfs))
+        (let is_last (eq (add off take) n))
+        (let fl (select (and is_last end_stream) FLAG_END_STREAM 0))
+        (let cp (alloc_bytes take))
+        (copy_bytes cp 0 body off take)
+        (do (call sb::str_buf_push_bytes out (call h2_encode_frame FRAME_DATA fl stream_id cp)))
+        (set off (add off take))
+        (set it (add it 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn h2_parse_settings
+    (params (ref payload bytes))
+    (eff alloc)
+    (ret H2Settings)
+    (body
+      (let n (len payload))
+      (if (ne (rem n 6) 0)
+        (then (ret (new H2Settings false ERR_FRAME_SIZE_ERROR 4096 false 100 DEFAULT_INIT_WINDOW DEFAULT_MAX_FRAME 65536))))
+      (let_mut hts 4096)
+      (let_mut ep false)
+      (let_mut mcs 100)
+      (let_mut iw DEFAULT_INIT_WINDOW)
+      (let_mut mfs DEFAULT_MAX_FRAME)
+      (let_mut mhls 65536)
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (le (add p 6) n)
+        (let id (call r_u16_be payload p))
+        (let v (call r_u32_be payload (add p 2)))
+        (if (eq id 1) (then (set hts v)))
+        (if (eq id 2)
+          (then
+            (if (gt v 1) (then (ret (new H2Settings false ERR_PROTOCOL_ERROR hts ep mcs iw mfs mhls))))
+            (set ep (eq v 1))))
+        (if (eq id 3) (then (set mcs v)))
+        (if (eq id 4)
+          (then
+            (if (gt v MAX_WINDOW) (then (ret (new H2Settings false ERR_FLOW_CONTROL_ERROR hts ep mcs iw mfs mhls))))
+            (set iw v)))
+        (if (eq id 5)
+          (then
+            (if (or (lt v DEFAULT_MAX_FRAME) (gt v MAX_FRAME_LIMIT))
+              (then (ret (new H2Settings false ERR_PROTOCOL_ERROR hts ep mcs iw mfs mhls))))
+            (set mfs v)))
+        (if (eq id 6) (then (set mhls v)))
+        (set p (add p 6)))
+      (ret (new H2Settings true 0 hts ep mcs iw mfs mhls))))
+
+  (fn h2_parse_window_update
+    (params (ref payload bytes))
+    (eff)
+    (ens (and (ge result -1) (le result MAX_WINDOW)))
+    (ret i64)
+    (body
+      (if (ne (len payload) 4) (then (ret -1)))
+      (let inc (band (call r_u32_be payload 0) MAX_WINDOW))
+      (if (eq inc 0) (then (ret -1)))
+      (ret inc)))
+
+  (fn h2_parse_rst_stream
+    (params (ref payload bytes))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (ne (len payload) 4) (then (ret -1)))
+      (ret (call r_u32_be payload 0))))
+
+  (fn h2_parse_goaway
+    (params (ref payload bytes))
+    (eff alloc)
+    (ret H2Goaway)
+    (body
+      (if (lt (len payload) 8) (then (ret (new H2Goaway false 0 0))))
+      (let lsid (band (call r_u32_be payload 0) MAX_WINDOW))
+      (let ec (call r_u32_be payload 4))
+      (ret (new H2Goaway true lsid ec))))
+
+  (fn h2_window_add
+    (params (val cur_window i64) (val increment i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt increment 1) (gt increment MAX_WINDOW)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (if (or (lt cur_window WINDOW_OVERFLOW_SENTINEL) (gt cur_window MAX_WINDOW)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (if (gt cur_window (sub MAX_WINDOW increment)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (ret (add cur_window increment))))
+
+  (fn h2_window_consume
+    (params (val cur_window i64) (val amount i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt amount 0) (gt amount MAX_WINDOW)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (if (or (lt cur_window WINDOW_OVERFLOW_SENTINEL) (gt cur_window MAX_WINDOW)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (if (lt cur_window (add WINDOW_OVERFLOW_SENTINEL amount)) (then (ret WINDOW_OVERFLOW_SENTINEL)))
+      (ret (sub cur_window amount))))
+
+  (fn contains_line_prefix
+    (params (ref hay bytes) (ref prefix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len hay))
+      (let pl (len prefix))
+      (if (or (eq pl 0) (gt pl n)) (then (ret false)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte hay pos n 10))
+        (let en (select (ge nl 0) nl n))
+        (if (and (ge (sub en pos) pl) (call cur::slices_eq hay pos pl prefix 0 pl))
+          (then (ret true)))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret false)))
+
+  (fn h2_is_upgrade_request
+    (params (ref headers bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (call contains_line_prefix headers "upgrade: h2c")
+                (call contains_line_prefix headers "http2-settings:")))))
+)

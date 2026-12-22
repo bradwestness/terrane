@@ -6,10 +6,13 @@
   (use std/json/parser as jp)
   (use std/time/clock as clk)
   (use std/http/encoding as enc)
+  (use std/http/client_wire as cw)
+  (use std/http/server as srv)
   (use std/http/fetch as hf)
   (use ext/resilience/backoff as bo)
   (use ext/resilience/breaker as br)
   (use ext/http/middleware as mw)
+  (use ext/http/h2_client as h2c)
   (use ext/tls/conn as tls)
   (use ext/tls/https as https)
 
@@ -31,7 +34,8 @@
     (field io_timeout_ms i64)
     (field ca_pem bytes)
     (field client_cert_pem bytes)
-    (field client_key_pem bytes))
+    (field client_key_pem bytes)
+    (field enable_http2 bool))
 
   (struct ClientResult
     (field ok bool)
@@ -47,7 +51,7 @@
     (ret HttpClient)
     (body
       (let e (alloc_bytes 0))
-      (ret (new HttpClient base_url DEFAULT_UA "" 3 150 5000 true enc::ENC_IDENTITY 4194304 false 5000 15000 e e e))))
+      (ret (new HttpClient base_url DEFAULT_UA "" 3 150 5000 true enc::ENC_IDENTITY 4194304 false 5000 15000 e e e true))))
 
   (fn client_with_timeouts
     (params (ref c HttpClient) (val connect_ms i64) (val io_ms i64))
@@ -59,7 +63,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes)
-                (get c retry_500) ct it (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c retry_500) ct it (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_bearer
     (params (ref c HttpClient) (ref token bytes))
@@ -69,7 +73,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) token
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_user_agent
     (params (ref c HttpClient) (ref ua bytes))
@@ -79,7 +83,7 @@
       (ret (new HttpClient (get c base_url) ua (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_retry
     (params (ref c HttpClient) (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val retry_500 bool))
@@ -93,7 +97,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 ma bm mm
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) retry_500
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_request_compression
     (params (ref c HttpClient) (val enc_code i64))
@@ -103,7 +107,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) enc_code (get c max_decompress_bytes) (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_max_decompress
     (params (ref c HttpClient) (val max_bytes i64))
@@ -114,7 +118,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) mb (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_ca_pem
     (params (ref c HttpClient) (ref ca_pem bytes))
@@ -124,7 +128,7 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) ca_pem (get c client_cert_pem) (get c client_key_pem)))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) ca_pem (get c client_cert_pem) (get c client_key_pem) (get c enable_http2)))))
 
   (fn client_with_mtls
     (params (ref c HttpClient) (ref cert_pem bytes) (ref key_pem bytes))
@@ -134,7 +138,17 @@
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
                 (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
-                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) cert_pem key_pem))))
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) cert_pem key_pem (get c enable_http2)))))
+
+  (fn client_with_http2
+    (params (ref c HttpClient) (val enable_h2 bool))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
+                (get c connect_timeout_ms) (get c io_timeout_ms) (get c ca_pem) (get c client_cert_pem) (get c client_key_pem) enable_h2))))
 
   (fn is_abs_http_url
     (params (ref u bytes))
@@ -201,6 +215,83 @@
           (do (call sb::str_buf_push_bytes b req_headers))))
       (ret (call sb::str_buf_finish b))))
 
+  (fn strip_sensitive_hdrs
+    (params (ref hdrs bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len hdrs))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte hdrs pos n 10))
+        (let en (select (ge nl 0) nl n))
+        (let le_ (select (and (gt en pos) (eq (load_u8 hdrs (sub en 1)) 13)) (sub en 1) en))
+        (let llen (sub le_ pos))
+        (if (gt llen 0)
+          (then
+            (let col (call cur::index_of_byte hdrs pos le_ 58))
+            (let_mut drop false)
+            (if (gt col pos)
+              (then
+                (let nlen (sub col pos))
+                (if (or (and (eq nlen 13) (call cur::slices_eq hdrs pos 13 "Authorization" 0 13))
+                        (and (eq nlen 13) (call cur::slices_eq hdrs pos 13 "authorization" 0 13))
+                        (and (eq nlen 6) (call cur::slices_eq hdrs pos 6 "Cookie" 0 6))
+                        (and (eq nlen 6) (call cur::slices_eq hdrs pos 6 "cookie" 0 6)))
+                  (then (set drop true)))))
+            (if (not drop)
+              (then
+                (if (gt (get out count) 0) (then (do (call sb::str_buf_push_bytes out "\r\n"))))
+                (do (call sb::str_buf_push_slice out hdrs pos llen))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Executes HTTPS with ALPN "h2,http/1.1" negotiation and zero-reconnect HTTP/1.1 fallback.
+  (fn https_fetch_alpn
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes) (ref cfg tls::TlsConfig))
+    (eff alloc clock fs net rng)
+    (ret https::HttpsResponse)
+    (body
+      (let e (alloc_bytes 0))
+      (let_mut cur_url url)
+      (let_mut cur_method method)
+      (let_mut cur_hdrs extra_headers)
+      (let_mut cur_body body)
+      (let_mut hop 0)
+      (while (inv (and (ge hop 0) (le hop 6))) (decreases (sub 6 hop)) (lt hop 6)
+        (let pu (call cw::parse_url cur_url))
+        (if (or (not (get pu ok)) (not (get pu is_https))) (then (ret (new https::HttpsResponse false 0 e e false))))
+        (let h2conn (call h2c::h2_connect_tls (get pu host) (get pu port) cfg))
+        (if (not (get h2conn ok)) (then (ret (new https::HttpsResponse false 0 e e false))))
+        (let_mut resp (new https::HttpsResponse false 0 e e false))
+        (if (get h2conn is_h2)
+          (then
+            (let r2 (call h2c::h2_request h2conn cur_method (get pu target) cur_hdrs cur_body))
+            (do (call h2c::h2_close h2conn))
+            (set resp (new https::HttpsResponse (get r2 ok) (get r2 status) (get r2 headers) (get r2 body) false)))
+          (else
+            (let h1c (call https::https_from_tls (get h2conn tc) (get pu host) (get pu port)))
+            (set resp (call https::https_request h1c cur_method (get pu target) cur_hdrs cur_body))
+            (do (call https::https_close h1c))))
+        (if (not (get resp ok)) (then (ret resp)))
+        (if (or (not (call cw::is_redirect_status (get resp status))) (ge hop 5))
+          (then (ret resp)))
+        (let loc (call srv::header_value (get resp headers) "location"))
+        (if (eq (len loc) 0) (then (ret resp)))
+        (let next_url (call cw::resolve_redirect_url cur_url loc))
+        (if (eq (len next_url) 0) (then (ret (new https::HttpsResponse false 0 e e false))))
+        (let next_pu (call cw::parse_url next_url))
+        (if (or (not (get next_pu ok)) (not (get next_pu is_https))) (then (ret (new https::HttpsResponse false 0 e e false))))
+        (if (or (not (call cur::bytes_eq (get pu host) (get next_pu host))) (ne (get pu port) (get next_pu port)))
+          (then (set cur_hdrs (call strip_sensitive_hdrs cur_hdrs))))
+        (if (eq (get resp status) 303)
+          (then (set cur_method "GET") (set cur_body (alloc_bytes 0))))
+        (set cur_url next_url)
+        (set hop (add hop 1)))
+      (ret (new https::HttpsResponse false 0 e e false))))
+
   (fn client_send
     (params (ref c HttpClient) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
     (eff alloc clock rng fs http net)
@@ -236,7 +327,10 @@
             (let t0 (call tls::tls_config_with_timeouts (call tls::tls_config_default) (get c connect_timeout_ms) (get c io_timeout_ms)))
             (let t1 (call tls::tls_config_with_ca_pem t0 (get c ca_pem)))
             (let t2 (call tls::tls_config_with_identity t1 (get c client_cert_pem) (get c client_key_pem)))
-            (let hresp (call https::https_fetch method url hdrs send_body t2))
+            (let_mut hresp (new https::HttpsResponse false 0 "" "" false))
+            (if (get c enable_http2)
+              (then (set hresp (call https_fetch_alpn method url hdrs send_body t2)))
+              (else (set hresp (call https::https_fetch method url hdrs send_body t2))))
             (set last_ok (get hresp ok))
             (set last_status (get hresp status))
             (set last_hdrs (get hresp headers))

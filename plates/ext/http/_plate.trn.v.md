@@ -12,6 +12,13 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
   decompression, `Retry-After`-aware full-jitter retries, and Circuit Breaker integration
 - `ext/http/server` (`Only: alloc, io, clock, net`) — ergonomic listener binding, middleware-wrapped
   envelope sending, and elapsed-time access logging over `std/http/serve`
+- `ext/http/h2_client` (`Only: alloc, clock, fs, net, rng`) — RFC 9113 HTTP/2 client over cleartext
+  `h2c` (prior knowledge) and TLS 1.3 ALPN `"h2"` with concurrent multiplexed streams, automatic
+  `WINDOW_UPDATE` flow control, trailers, `PING`/`RST_STREAM`/`GOAWAY`, and zero-reconnect HTTP/1.1
+  fallback
+- `ext/http/h2_server` (`Only: alloc, clock, fs, net, rng`) — RFC 9113 HTTP/2 server over TLS 1.3
+  ALPN `"h2"`, cleartext `h2c` prior knowledge, and cleartext `Upgrade: h2c` (`101 Switching
+  Protocols` -> Stream 1) with concurrent stream multiplexing, flow control, and response trailers
 
 ## Permissions
 - Only: `alloc, io, clock, rng, fs, http, net`
@@ -24,12 +31,13 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/compress` (allow: `alloc`)
+- `std/net` (allow: `alloc, fs, net`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 288 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

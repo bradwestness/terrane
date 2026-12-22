@@ -14,12 +14,13 @@ and optional Circuit Breaker fail-fast protection.
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/time` (allow: `clock`)
+- `std/net` (allow: `alloc, fs, net`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 288 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked
@@ -69,6 +70,12 @@ CA bundle `ca_pem` instead of the host OS trust store.
 
 Returns a copy of `c` presenting PEM client certificate chain `cert_pem` and PKCS#8 Ed25519
 private key `key_pem` for mutual TLS (mTLS) HTTPS servers.
+
+### `client_with_http2(c: HttpClient, enable_h2: bool) -> HttpClient`
+
+Returns a copy of `c` enabling (default `true`) or disabling automatic HTTP/2 ALPN `"h2,http/1.1"`
+negotiation on `https://` requests (falling back seamlessly to HTTP/1.1 on the same TLS 1.3
+connection when the peer negotiates `"http/1.1"`).
 
 ### `client_resolve_url(base_url: bytes, path_or_url: bytes) -> bytes`
 

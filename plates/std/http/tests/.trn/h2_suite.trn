@@ -1,0 +1,68 @@
+; Native unit tests for `std/http/h2` (RFC 9113).
+(module std/http/tests/h2_suite
+  (use std/core/cursor as cur)
+  (use std/http/h2 as h2)
+
+  (fn test_h2_rfc9113_framing_and_flow_control
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pref (call h2::h2_preface))
+      (if (not (call h2::h2_has_preface pref)) (then (ret false)))
+      (if (call h2::h2_has_preface "GET / HTTP/1.1\r\n\r\n") (then (ret false)))
+
+      ; SETTINGS roundtrip & validation
+      (let sframe (call h2::h2_encode_settings 128 131072 32768 false))
+      (let sf (call h2::h2_parse_frame sframe 0 16384))
+      (if (or (not (get sf ok)) (ne (get sf ftype) 4) (ne (get sf stream_id) 0)) (then (ret false)))
+      (let st (call h2::h2_parse_settings (get sf payload)))
+      (if (or (not (get st ok)) (ne (get st max_concurrent_streams) 128)
+              (ne (get st initial_window_size) 131072) (ne (get st max_frame_size) 32768))
+        (then (ret false)))
+
+      ; SETTINGS ACK, PING, WINDOW_UPDATE, RST_STREAM, GOAWAY
+      (let sack (call h2::h2_parse_frame (call h2::h2_encode_settings_ack) 0 16384))
+      (if (or (not (get sack ok)) (ne (get sack flags) 1) (ne (len (get sack payload)) 0)) (then (ret false)))
+      (let pf (call h2::h2_parse_frame (call h2::h2_encode_ping "12345678" true) 0 16384))
+      (if (or (not (get pf ok)) (ne (get pf ftype) 6) (ne (get pf flags) 1) (not (call cur::bytes_eq (get pf payload) "12345678")))
+        (then (ret false)))
+      (let wuf (call h2::h2_parse_frame (call h2::h2_encode_window_update 3 65536) 0 16384))
+      (if (or (not (get wuf ok)) (ne (get wuf stream_id) 3) (ne (call h2::h2_parse_window_update (get wuf payload)) 65536))
+        (then (ret false)))
+      (let rstf (call h2::h2_parse_frame (call h2::h2_encode_rst_stream 5 8) 0 16384))
+      (if (or (not (get rstf ok)) (ne (get rstf stream_id) 5) (ne (call h2::h2_parse_rst_stream (get rstf payload)) 8))
+        (then (ret false)))
+      (let gaf (call h2::h2_parse_frame (call h2::h2_encode_goaway 7 0 "bye") 0 16384))
+      (if (not (get gaf ok)) (then (ret false)))
+      (let ga (call h2::h2_parse_goaway (get gaf payload)))
+      (if (or (not (get ga ok)) (ne (get ga last_stream_id) 7) (ne (get ga err_code) 0)) (then (ret false)))
+
+      ; PADDED + PRIORITY HEADERS stripping (pad=2, 5-byte priority, 3-byte hdr block "\x82\x86\x84", 2-byte pad)
+      (let padded_hdr "\x00\x00\x0b\x01\x2c\x00\x00\x00\x01\x02\x00\x00\x00\x00\x10\x82\x86\x84\x00\x00")
+      (let ph (call h2::h2_parse_frame padded_hdr 0 16384))
+      (if (or (not (get ph ok)) (ne (get ph stream_id) 1) (not (call cur::bytes_eq (get ph payload) "\x82\x86\x84")))
+        (then (ret false)))
+
+      ; HEADERS + CONTINUATION splitting when block > 16384
+      (let big_hb (alloc_bytes 20000))
+      (let hframes (call h2::h2_encode_headers_frames 1 big_hb false 16384))
+      (let hf1 (call h2::h2_parse_frame hframes 0 16384))
+      (if (or (not (get hf1 ok)) (ne (get hf1 ftype) 1) (ne (band (get hf1 flags) 4) 0) (ne (len (get hf1 payload)) 16384))
+        (then (ret false)))
+      (let hf2 (call h2::h2_parse_frame hframes (get hf1 next_off) 16384))
+      (if (or (not (get hf2 ok)) (ne (get hf2 ftype) 9) (eq (band (get hf2 flags) 4) 0) (ne (len (get hf2 payload)) 3616))
+        (then (ret false)))
+
+      ; Flow control arithmetic & 2^31 - 1 overflow rejection
+      (if (ne (call h2::h2_window_add 65535 1000) 66535) (then (ret false)))
+      (if (ne (call h2::h2_window_add 2147483640 10) -2147483648) (then (ret false)))
+      (if (ne (call h2::h2_window_consume 65535 1000) 64535) (then (ret false)))
+
+      ; Upgrade: h2c header detection
+      (if (not (call h2::h2_is_upgrade_request "host: localhost\nconnection: Upgrade, HTTP2-Settings\nupgrade: h2c\nhttp2-settings: AAMAAABkAAQCAAAAAAIAAAAA\n"))
+        (then (ret false)))
+      (if (call h2::h2_is_upgrade_request "host: localhost\nconnection: keep-alive\n")
+        (then (ret false)))
+      (ret true)))
+)

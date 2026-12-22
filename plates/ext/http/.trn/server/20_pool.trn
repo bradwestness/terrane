@@ -477,4 +477,19 @@
           (ret 0)))
       (store out_off slot (add off w))
       (ret 1)))
+
+  (fn pool_is_h2_preface
+    (params (ref pool ConnPool) (val slot i64))
+    (eff)
+    (ret bool)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (let icap (call pool_slot_in_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret false)))
+      (let ilen (load (get pool in_len) slot))
+      (if (lt ilen 24) (then (ret false)))
+      (let base (mul slot icap))
+      (let slab (get pool in_slab))
+      (if (gt (add base 24) (len slab)) (then (ret false)))
+      (ret (call cur::slices_eq slab base 24 "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" 0 24))))
 )
