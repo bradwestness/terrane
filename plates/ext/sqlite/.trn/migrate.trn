@@ -1,0 +1,150 @@
+; Production SQLite pragmas and SHA-256 checksum-verified schema migration runner (`ext/sqlite/migrate`).
+(module ext/sqlite/migrate
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/sha256 as sha)
+  (use ext/sqlite/db as sq)
+
+  (const MIGRATE_ALREADY_APPLIED i64 0)
+  (const MIGRATE_APPLIED i64 1)
+  (const MIGRATE_ERR_SQL i64 -1)
+  (const MIGRATE_ERR_CHECKSUM i64 -2)
+  (const MIGRATE_ERR_INVALID i64 -3)
+
+  (fn parse_pos_int
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ens (and (ge result 0) (le result 1000000000)))
+    (ret i64)
+    (body
+      (let_mut v 0)
+      (let_mut i a)
+      (while (inv (and (ge i a) (le i b) (ge v 0) (le v 1000000000))) (decreases (sub b i)) (lt i b)
+        (let ch (load_u8 s i))
+        (if (and (ge ch 48) (le ch 57))
+          (then
+            (let d (sub ch 48))
+            (if (lt v 99999999)
+              (then (set v (add (mul v 10) d)))
+              (else (set v 1000000000)))))
+        (set i (add i 1)))
+      (ret v)))
+
+  (fn configure_production
+    (params (mut db sq::SqliteDb) (val busy_timeout_ms i64))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (not (call sq::is_open db)) (then (ret false)))
+      (let ms (select (lt busy_timeout_ms 0) 0 (select (gt busy_timeout_ms 600000) 600000 busy_timeout_ms)))
+      (let sql (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes sql "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout="))
+      (let _n (call sb::str_buf_push_u64 sql ms))
+      (do (call sb::str_buf_push_bytes sql ";"))
+      (ret (call sq::exec db (call sb::str_buf_finish sql)))))
+
+  (fn ensure_migrations_table
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (not (call sq::is_open db)) (then (ret false)))
+      (ret (call sq::exec db
+             "CREATE TABLE IF NOT EXISTS _terrane_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL);"))))
+
+  (fn current_version
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (call ensure_migrations_table db)) (then (ret -1)))
+      (ret (call sq::query_scalar_int db "SELECT COALESCE(MAX(version), 0) FROM _terrane_migrations;"))))
+
+  (fn existing_checksum
+    (params (mut db sq::SqliteDb) (val version i64))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let st (call sq::prepare db "SELECT checksum FROM _terrane_migrations WHERE version = ?1;"))
+      (if (le st 0) (then (ret "")))
+      (let ok_b (call sq::bind_int db st 1 version))
+      (if (not ok_b)
+        (then
+          (let _f (call sq::finalize db st))
+          (ret "")))
+      (let rc (call sq::step db st))
+      (let out (select (eq rc sq::SQLITE_ROW) (call sq::col_text db st 0) ""))
+      (let _f2 (call sq::finalize db st))
+      (ret out)))
+
+  (fn apply_migration
+    (params (mut db sq::SqliteDb) (val version i64) (ref name bytes) (ref sql bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (or (not (call sq::is_open db)) (le version 0) (eq (len name) 0) (eq (len sql) 0))
+        (then (ret MIGRATE_ERR_INVALID)))
+      (if (not (call ensure_migrations_table db))
+        (then (ret MIGRATE_ERR_SQL)))
+      (let csum (call sha::sha256_hex sql))
+      (let prev (call existing_checksum db version))
+      (if (gt (len prev) 0)
+        (then
+          (if (call cur::bytes_eq prev csum) (then (ret MIGRATE_ALREADY_APPLIED)))
+          (ret MIGRATE_ERR_CHECKSUM)))
+      (if (not (call sq::exec db "BEGIN IMMEDIATE;"))
+        (then (ret MIGRATE_ERR_SQL)))
+      (if (not (call sq::exec db sql))
+        (then
+          (let _rb (call sq::exec db "ROLLBACK;"))
+          (ret MIGRATE_ERR_SQL)))
+      (let st (call sq::prepare db "INSERT INTO _terrane_migrations (version, name, checksum) VALUES (?1, ?2, ?3);"))
+      (if (le st 0)
+        (then
+          (let _rb (call sq::exec db "ROLLBACK;"))
+          (ret MIGRATE_ERR_SQL)))
+      (let b1 (call sq::bind_int db st 1 version))
+      (let b2 (select b1 (call sq::bind_text db st 2 name) false))
+      (let b3 (select b2 (call sq::bind_text db st 3 csum) false))
+      (let rc (select b3 (call sq::step db st) -1))
+      (let _fin (call sq::finalize db st))
+      (if (not (and b3 (eq rc sq::SQLITE_DONE)))
+        (then
+          (let _rb (call sq::exec db "ROLLBACK;"))
+          (ret MIGRATE_ERR_SQL)))
+      (if (not (call sq::exec db "COMMIT;"))
+        (then
+          (let _rb (call sq::exec db "ROLLBACK;"))
+          (ret MIGRATE_ERR_SQL)))
+      (ret MIGRATE_APPLIED)))
+
+  (fn apply_migrations_pack
+    (params (mut db sq::SqliteDb) (ref packed_specs bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let n (len packed_specs))
+      (let_mut pos 0)
+      (let_mut applied 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge applied 0) (le applied n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let rs (call cur::index_of_byte packed_specs pos n 30))
+        (let rec_end (select (ge rs 0) rs n))
+        (if (gt rec_end pos)
+          (then
+            (let us1 (call cur::index_of_byte packed_specs pos rec_end 31))
+            (if (or (lt us1 0) (ge (add us1 1) rec_end)) (then (ret MIGRATE_ERR_INVALID)))
+            (let us2 (call cur::index_of_byte packed_specs (add us1 1) rec_end 31))
+            (if (or (lt us2 0) (ge (add us2 1) rec_end)) (then (ret MIGRATE_ERR_INVALID)))
+            (let ver (call parse_pos_int packed_specs pos us1))
+            (let nm (subslice_bytes packed_specs (add us1 1) (sub us2 (add us1 1))))
+            (let sql (subslice_bytes packed_specs (add us2 1) (sub rec_end (add us2 1))))
+            (let r (call apply_migration db ver nm sql))
+            (if (lt r 0) (then (ret r)))
+            (if (and (eq r MIGRATE_APPLIED) (lt applied n)) (then (set applied (add applied 1))))))
+        (if (lt rs 0) (then (break)))
+        (set pos (add rs 1)))
+      (ret applied)))
+)

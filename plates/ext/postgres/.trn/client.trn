@@ -1,0 +1,514 @@
+; Native PostgreSQL v3.0 client over TCP & TLS 1.3 STARTTLS (`ext/postgres/client`).
+(module ext/postgres/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/encoding as enc)
+  (use std/crypto/rand as crand)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/postgres/wire as wire)
+  (use ext/postgres/scram as scram)
+
+  (const SSL_DISABLE i64 0)
+  (const SSL_PREFER i64 1)
+  (const SSL_REQUIRE i64 2)
+
+  (struct PgConfig
+    (field host bytes)
+    (field port i64)
+    (field user bytes)
+    (field password bytes)
+    (field database bytes)
+    (field ssl_mode i64)
+    (field tls_cfg tls::TlsConfig)
+    (field timeout_ms i64))
+
+  (struct PgConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field rx_buf bytes)
+    (field rx_off i64)
+    (field tx_status i64)
+    (field last_err bytes))
+
+  (struct PgResult
+    (field ok bool)
+    (field tx_status i64)
+    (field rows_affected i64)
+    (field col_count i64)
+    (field row_count i64)
+    (field row_desc_raw bytes)
+    (field rows_blob bytes)
+    (field err_msg bytes))
+
+  (fn_type PgTxFn (params PgConn) (eff alloc net) (ret i64))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))))
+
+  (fn pg_config_default
+    (params (ref host bytes) (val port i64) (ref user bytes) (ref password bytes) (ref database bytes))
+    (eff alloc)
+    (ret PgConfig)
+    (body
+      (ret (new PgConfig host port user password database SSL_PREFER (call tls::tls_config_default) 5000))))
+
+  (fn pg_config_with_ssl
+    (params (val cfg PgConfig) (val ssl_mode i64) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ret PgConfig)
+    (body
+      (ret (new PgConfig (get cfg host) (get cfg port) (get cfg user) (get cfg password)
+             (get cfg database) ssl_mode tls_cfg (get cfg timeout_ms)))))
+
+  (fn transport_write
+    (params (mut conn PgConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls) (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn PgConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls) (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_msg
+    (params (mut conn PgConn))
+    (eff alloc net)
+    (ret wire::PgMsg)
+    (body
+      (let_mut reads 0)
+      (while (inv (and (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads)) (lt reads 4096)
+        (let buf (get conn rx_buf))
+        (let off0 (get conn rx_off))
+        (let blen (len buf))
+        (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
+        (if (lt off blen)
+          (then
+            (let m (call wire::decode_msg buf off))
+            (if (get m ok)
+              (then
+                (let c0 (get m consumed))
+                (let max_c (sub blen off))
+                (let c (select (and (gt c0 0) (le c0 max_c)) c0 max_c))
+                (let n_off (add off c))
+                (if (ge n_off blen)
+                  (then (set_field conn rx_buf "") (set_field conn rx_off 0))
+                  (else
+                    (if (gt n_off 4096)
+                      (then (set_field conn rx_buf (subslice_bytes buf n_off (sub blen n_off))) (set_field conn rx_off 0))
+                      (else (set_field conn rx_off n_off)))))
+                (ret m)))
+            (if (not (get m need_more))
+              (then
+                (set_field conn ok false)
+                (set_field conn last_err "malformed PostgreSQL frame")
+                (ret m)))))
+        (let chunk (call transport_read conn 16384))
+        (if (eq (len chunk) 0)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "connection closed")
+            (ret (new wire::PgMsg false false 0 "" 0))))
+        (let rem (sub blen off))
+        (let init_cap (select (le rem 32768) (add rem 4096) 32768))
+        (let nb (call sb::str_buf_new init_cap))
+        (if (gt rem 0) (then (do (call sb::str_buf_push_slice nb buf off rem))))
+        (do (call sb::str_buf_push_bytes nb chunk))
+        (set_field conn rx_buf (call sb::str_buf_finish nb))
+        (set_field conn rx_off 0)
+        (set reads (add reads 1)))
+      (set_field conn ok false)
+      (ret (new wire::PgMsg false false 0 "" 0))))
+
+  (fn pg_is_open
+    (params (ref conn PgConn))
+    (eff)
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn pg_tx_status
+    (params (ref conn PgConn))
+    (eff)
+    (ret i64)
+    (body (ret (get conn tx_status))))
+
+  (fn pg_close
+    (params (mut conn PgConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (let _t (call transport_write conn (call wire::encode_terminate)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn read_be32
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let u (bor (shl b0 24)
+               (bor (shl (load_u8 b (add off 1)) 16)
+                 (bor (shl (load_u8 b (add off 2)) 8) (load_u8 b (add off 3))))))
+      (if (ge b0 128) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn push_u32_be
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 out (band v 255)))
+      (ret unit)))
+
+  (fn handle_auth_msg
+    (params (mut conn PgConn) (ref body bytes) (ref password bytes) (mut cfb_box bytes) (mut sv_box bytes))
+    (eff alloc net rng)
+    (ret i64)
+    (body
+      (if (lt (len body) 4) (then (ret -1)))
+      (let code (call read_be32 body 0))
+      ; 0 = AuthenticationOk
+      (if (eq code 0) (then (ret 1)))
+      ; 3 = AuthenticationCleartextPassword
+      (if (eq code 3)
+        (then
+          (let pw (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes pw password))
+          (do (call sb::str_buf_push_u8 pw 0))
+          (if (not (call transport_write conn (call wire::encode_password_msg (call sb::str_buf_finish pw))))
+            (then (ret -1)))
+          (ret 0)))
+      ; 10 = AuthenticationSASL (expect SCRAM-SHA-256)
+      (if (eq code 10)
+        (then
+          (if (lt (call cur::index_of_slice body 4 "SCRAM-SHA-256") 0)
+            (then
+              (set_field conn last_err "server does not offer SCRAM-SHA-256")
+              (ret -1)))
+          (let nonce (call enc::b64_encode (call crand::random_bytes 18)))
+          (let cfb (call scram::scram_client_first_bare nonce))
+          (let cfm (call scram::scram_client_first nonce))
+          (let n_cfb (select (le (len cfb) (len cfb_box)) (len cfb) (len cfb_box)))
+          (if (gt n_cfb 0) (then (copy_bytes cfb_box 0 cfb 0 n_cfb)))
+          (if (lt n_cfb (len cfb_box)) (then (store_u8 cfb_box n_cfb 0)))
+          (if (not (call transport_write conn (call wire::encode_sasl_initial "SCRAM-SHA-256" cfm)))
+            (then (ret -1)))
+          (ret 0)))
+      ; 11 = AuthenticationSASLContinue
+      (if (eq code 11)
+        (then
+          (let z0 (call cur::index_of_byte cfb_box 0 (len cfb_box) 0))
+          (let cfb_len (select (ge z0 0) z0 (len cfb_box)))
+          (let cfb (subslice_bytes cfb_box 0 cfb_len))
+          (let sf (subslice_bytes body 4 (sub (len body) 4)))
+          (let fin (call scram::scram_compute_final password cfb sf))
+          (if (not (get fin ok))
+            (then
+              (set_field conn last_err "SCRAM-SHA-256 challenge failed")
+              (ret -1)))
+          (let sv (get fin expected_server_sig_b64))
+          (let n_sv (select (le (len sv) (len sv_box)) (len sv) (len sv_box)))
+          (if (gt n_sv 0) (then (copy_bytes sv_box 0 sv 0 n_sv)))
+          (if (lt n_sv (len sv_box)) (then (store_u8 sv_box n_sv 0)))
+          (if (not (call transport_write conn (call wire::encode_password_msg (get fin client_final))))
+            (then (ret -1)))
+          (ret 0)))
+      ; 12 = AuthenticationSASLFinal
+      (if (eq code 12)
+        (then
+          (let z1 (call cur::index_of_byte sv_box 0 (len sv_box) 0))
+          (let sv_len (select (ge z1 0) z1 (len sv_box)))
+          (let exp_sv (subslice_bytes sv_box 0 sv_len))
+          (let srv_fin (subslice_bytes body 4 (sub (len body) 4)))
+          (if (not (call scram::scram_verify_server_final srv_fin exp_sv))
+            (then
+              (set_field conn last_err "SCRAM-SHA-256 server signature mismatch")
+              (ret -1)))
+          (ret 0)))
+      (set_field conn last_err "unsupported PostgreSQL auth method")
+      (ret -1)))
+
+  (fn pg_connect
+    (params (ref cfg PgConfig))
+    (eff alloc clock fs net rng)
+    (ret PgConn)
+    (body
+      (let dt (call dummy_tls))
+      (let_mut conn (new PgConn false false -1 dt "" 0 73 ""))
+      (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+      (if (lt fd 0)
+        (then (set_field conn last_err "TCP connect failed") (ret conn)))
+      (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+      (let_mut use_tls false)
+      (let_mut tconn dt)
+      (if (ne (get cfg ssl_mode) SSL_DISABLE)
+        (then
+          (if (not (call tcp::write_all fd (call wire::encode_ssl_request)))
+            (then (do (call tcp::close fd)) (set_field conn last_err "SSLRequest write failed") (ret conn)))
+          (let ans (call tcp::read fd 1))
+          (if (eq (len ans) 0)
+            (then (do (call tcp::close fd)) (set_field conn last_err "SSLRequest EOF") (ret conn)))
+          (if (eq (load_u8 ans 0) 83)
+            (then
+              (set tconn (call tls::tls_handshake_client fd (get cfg host) (get cfg tls_cfg)))
+              (if (not (call tls::tls_is_open tconn))
+                (then (set_field conn last_err "PostgreSQL TLS 1.3 handshake failed") (ret conn)))
+              (set use_tls true))
+            (else
+              (if (eq (get cfg ssl_mode) SSL_REQUIRE)
+                (then (do (call tcp::close fd)) (set_field conn last_err "server refused SSL") (ret conn)))))))
+      (set conn (new PgConn true use_tls (select use_tls -1 fd) tconn "" 0 73 ""))
+      (let startup (call wire::encode_startup (get cfg user) (get cfg database) "terrane-pg"))
+      (if (not (call transport_write conn startup))
+        (then (do (call pg_close conn)) (set_field conn last_err "startup write failed") (ret conn)))
+      (let cfb_box (alloc_bytes 128))
+      (let sv_box (alloc_bytes 128))
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 256))) (decreases (sub 256 step)) (lt step 256)
+        (let m (call read_msg conn))
+        (if (not (get m ok))
+          (then (do (call pg_close conn)) (ret conn)))
+        (let tag (get m tag))
+        ; 'R' = Authentication
+        (if (eq tag 82)
+          (then
+            (let ar (call handle_auth_msg conn (get m body) (get cfg password) cfb_box sv_box))
+            (if (lt ar 0) (then (do (call pg_close conn)) (ret conn)))))
+        ; 'E' = ErrorResponse
+        (if (eq tag 69)
+          (then
+            (let em (call wire::parse_error_message (get m body)))
+            (do (call pg_close conn))
+            (set_field conn last_err em)
+            (ret conn)))
+        ; 'Z' = ReadyForQuery
+        (if (eq tag 90)
+          (then
+            (if (ge (len (get m body)) 1) (then (set_field conn tx_status (load_u8 (get m body) 0))))
+            (ret conn)))
+        (set step (add step 1)))
+      (do (call pg_close conn))
+      (set_field conn last_err "startup did not reach ReadyForQuery")
+      (ret conn)))
+
+  (fn collect_until_ready
+    (params (mut conn PgConn))
+    (eff alloc net)
+    (ret PgResult)
+    (body
+      (let_mut ok true)
+      (let_mut err_msg "")
+      (let_mut row_desc "")
+      (let_mut col_cnt 0)
+      (let_mut row_cnt 0)
+      (let_mut rows_aff 0)
+      (let rows_sb (call sb::str_buf_new 256))
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 100000) (ge row_cnt 0) (le row_cnt step)))
+        (decreases (sub 100000 step)) (lt step 100000)
+        (let m (call read_msg conn))
+        (if (not (get m ok))
+          (then (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" (get conn last_err)))))
+        (let tag (get m tag))
+        ; 'T' = RowDescription
+        (if (eq tag 84)
+          (then
+            (set row_desc (get m body))
+            (set col_cnt (call wire::parse_row_desc_count row_desc))))
+        ; 'D' = DataRow -> pack as [u32be len][body]
+        (if (eq tag 68)
+          (then
+            (let rb (get m body))
+            (do (call push_u32_be rows_sb (len rb)))
+            (do (call sb::str_buf_push_bytes rows_sb rb))
+            (set row_cnt (add row_cnt 1))))
+        ; 'C' = CommandComplete
+        (if (eq tag 67)
+          (then (set rows_aff (call wire::parse_cmd_complete_rows (get m body)))))
+        ; 'E' = ErrorResponse
+        (if (eq tag 69)
+          (then
+            (set ok false)
+            (set err_msg (call wire::parse_error_message (get m body)))
+            (set_field conn last_err err_msg)))
+        ; 'Z' = ReadyForQuery
+        (if (eq tag 90)
+          (then
+            (let_mut ts 73)
+            (if (ge (len (get m body)) 1) (then (set ts (load_u8 (get m body) 0))))
+            (set_field conn tx_status ts)
+            (ret (new PgResult ok ts rows_aff col_cnt row_cnt row_desc (call sb::str_buf_finish rows_sb) err_msg))))
+        (set step (add step 1)))
+      (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "query message limit exceeded"))))
+
+  (fn pg_exec
+    (params (mut conn PgConn) (ref sql bytes))
+    (eff alloc net)
+    (ret PgResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "connection closed"))))
+      (if (not (call transport_write conn (call wire::encode_simple_query sql)))
+        (then
+          (set_field conn ok false)
+          (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "write failed"))))
+      (ret (call collect_until_ready conn))))
+
+  (fn pg_query_params
+    (params (mut conn PgConn) (ref sql bytes) (ref params wire::PgParams))
+    (eff alloc net)
+    (ret PgResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "connection closed"))))
+      (let pkt (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes pkt (call wire::encode_parse "" sql)))
+      (do (call sb::str_buf_push_bytes pkt (call wire::encode_bind_text "" "" params)))
+      (do (call sb::str_buf_push_bytes pkt (call wire::encode_describe 80 "")))
+      (do (call sb::str_buf_push_bytes pkt (call wire::encode_execute "" 0)))
+      (do (call sb::str_buf_push_bytes pkt (call wire::encode_sync)))
+      (if (not (call transport_write conn (call sb::str_buf_finish pkt)))
+        (then
+          (set_field conn ok false)
+          (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "write failed"))))
+      (ret (call collect_until_ready conn))))
+
+  (fn locate_row_body
+    (params (ref rows_blob bytes) (val row_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len rows_blob))
+      (if (or (lt row_idx 0) (lt n 4)) (then (ret "")))
+      (let_mut pos 0)
+      (let_mut r 0)
+      (while (inv (and (ge r 0) (le r row_idx) (ge pos 0) (le pos n))) (decreases (sub row_idx r)) (lt r row_idx)
+        (if (gt 4 (sub n pos)) (then (ret "")))
+        (let rlen (call read_be32 rows_blob pos))
+        (set pos (add pos 4))
+        (if (or (lt rlen 0) (gt rlen (sub n pos))) (then (ret "")))
+        (set pos (add pos rlen))
+        (set r (add r 1)))
+      (if (gt 4 (sub n pos)) (then (ret "")))
+      (let rlen (call read_be32 rows_blob pos))
+      (let start (add pos 4))
+      (if (or (lt rlen 0) (gt rlen (sub n start))) (then (ret "")))
+      (ret (subslice_bytes rows_blob start rlen))))
+
+  (fn pg_result_col_name
+    (params (ref res PgResult) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call wire::parse_row_desc_col_name (get res row_desc_raw) col_idx))))
+
+  (fn pg_result_cell
+    (params (ref res PgResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rb (call locate_row_body (get res rows_blob) row_idx))
+      (if (eq (len rb) 0) (then (ret "")))
+      (ret (call wire::parse_data_row_field rb col_idx))))
+
+  (fn pg_result_is_null
+    (params (ref res PgResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let rb (call locate_row_body (get res rows_blob) row_idx))
+      (if (eq (len rb) 0) (then (ret true)))
+      (ret (call wire::parse_data_row_is_null rb col_idx))))
+
+  (fn pg_result_cell_int
+    (params (ref res PgResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let s (call pg_result_cell res row_idx col_idx))
+      (let n (len s))
+      (if (eq n 0) (then (ret 0)))
+      (let_mut i 0)
+      (let_mut neg false)
+      (if (eq (load_u8 s 0) 45) (then (set neg true) (set i 1)))
+      (let_mut acc 0)
+      (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 900000000000000000))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 s i))
+        (if (and (ge ch 48) (le ch 57))
+          (then (if (lt acc 90000000000000000) (then (set acc (add (mul acc 10) (sub ch 48)))))))
+        (set i (add i 1)))
+      (ret (select neg (sub 0 acc) acc))))
+
+  (fn pg_result_to_json
+    (params (ref res PgResult))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 91))
+      (let rcnt0 (get res row_count))
+      (let ccnt0 (get res col_count))
+      (let rcnt (select (and (gt rcnt0 0) (le rcnt0 10000)) rcnt0 0))
+      (let ccnt (select (and (gt ccnt0 0) (le ccnt0 256)) ccnt0 0))
+      (let_mut r 0)
+      (while (inv (and (ge r 0) (le r rcnt))) (decreases (sub rcnt r)) (lt r rcnt)
+        (if (gt r 0) (then (do (call sb::str_buf_push_u8 out 44))))
+        (do (call sb::str_buf_push_u8 out 123))
+        (let rb (call locate_row_body (get res rows_blob) r))
+        (let_mut c 0)
+        (while (inv (and (ge c 0) (le c ccnt))) (decreases (sub ccnt c)) (lt c ccnt)
+          (if (gt c 0) (then (do (call sb::str_buf_push_u8 out 44))))
+          (let cname (call wire::parse_row_desc_col_name (get res row_desc_raw) c))
+          (do (call sb::str_buf_push_json_str out cname))
+          (do (call sb::str_buf_push_u8 out 58))
+          (if (call wire::parse_data_row_is_null rb c)
+            (then (do (call sb::str_buf_push_bytes out "null")))
+            (else (do (call sb::str_buf_push_json_str out (call wire::parse_data_row_field rb c)))))
+          (set c (add c 1)))
+        (do (call sb::str_buf_push_u8 out 125))
+        (set r (add r 1)))
+      (do (call sb::str_buf_push_u8 out 93))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn pg_with_tx
+    (params (mut conn PgConn) (val body PgTxFn))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let b_res (call pg_exec conn "BEGIN"))
+      (if (not (get b_res ok)) (then (ret -1)))
+      (let rc (call_fn body conn))
+      (if (ge rc 0)
+        (then
+          (let c_res (call pg_exec conn "COMMIT"))
+          (if (get c_res ok) (then (ret rc)))
+          (let _rb (call pg_exec conn "ROLLBACK"))
+          (ret -1)))
+      (let _rb2 (call pg_exec conn "ROLLBACK"))
+      (ret rc)))
+)

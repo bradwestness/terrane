@@ -1,0 +1,113 @@
+; Single-writer + bounded read-only reader pool for production SQLite (`ext/sqlite/pool`).
+(module ext/sqlite/pool
+  (use ext/sqlite/db as sq)
+  (use ext/sqlite/migrate as mig)
+
+  (fn_type ReadFn (params sq::SqliteDb) (eff alloc io fs) (ret i64))
+
+  (struct SqlitePool
+    (field ok bool)
+    (field reader_count i64)
+    (field next_idx i64)
+    (field writer sq::SqliteDb)
+    (field r0 sq::SqliteDb)
+    (field r1 sq::SqliteDb)
+    (field r2 sq::SqliteDb)
+    (field r3 sq::SqliteDb))
+
+  (fn empty_db
+    (params)
+    (eff alloc io fs)
+    (ret sq::SqliteDb)
+    (body
+      (let d (call sq::open_memory))
+      (let _c (call sq::close d))
+      (ret d)))
+
+  (fn pool_open
+    (params (ref dir bytes) (ref filename bytes) (val reader_count i64) (val busy_timeout_ms i64))
+    (eff alloc io fs)
+    (ret SqlitePool)
+    (body
+      (let rc (select (lt reader_count 1) 1 (select (gt reader_count 4) 4 reader_count)))
+      (let w (call sq::open_file dir filename))
+      (let_mut w_ok (call sq::is_open w))
+      (if w_ok (then (set w_ok (call mig::configure_production w busy_timeout_ms))))
+      (if (not w_ok)
+        (then
+          (let _cw (call sq::close w))
+          (let e0 (call empty_db))
+          (let e1 (call empty_db))
+          (let e2 (call empty_db))
+          (let e3 (call empty_db))
+          (ret (new SqlitePool false 0 0 w e0 e1 e2 e3))))
+      (let r0 (call sq::open_file_readonly dir filename))
+      (let r1 (select (ge rc 2) (call sq::open_file_readonly dir filename) (call empty_db)))
+      (let r2 (select (ge rc 3) (call sq::open_file_readonly dir filename) (call empty_db)))
+      (let r3 (select (ge rc 4) (call sq::open_file_readonly dir filename) (call empty_db)))
+      (let_mut all_ok (call sq::is_open r0))
+      (if (and (ge rc 2) (not (call sq::is_open r1))) (then (set all_ok false)))
+      (if (and (ge rc 3) (not (call sq::is_open r2))) (then (set all_ok false)))
+      (if (and (ge rc 4) (not (call sq::is_open r3))) (then (set all_ok false)))
+      (if (not all_ok)
+        (then
+          (let _cw (call sq::close w))
+          (let _c0 (call sq::close r0))
+          (let _c1 (call sq::close r1))
+          (let _c2 (call sq::close r2))
+          (let _c3 (call sq::close r3))
+          (ret (new SqlitePool false 0 0 w r0 r1 r2 r3))))
+      (ret (new SqlitePool true rc 0 w r0 r1 r2 r3))))
+
+  (fn pool_is_open
+    (params (ref pool SqlitePool))
+    (eff)
+    (ret bool)
+    (body (ret (get pool ok))))
+
+  (fn pool_reader_count
+    (params (ref pool SqlitePool))
+    (eff)
+    (ret i64)
+    (body (ret (get pool reader_count))))
+
+  (fn pool_with_write
+    (params (mut pool SqlitePool) (val body sq::TxFn))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (get pool ok)) (then (ret -1)))
+      (ret (call sq::with_tx (get pool writer) body))))
+
+  (fn pool_with_read
+    (params (mut pool SqlitePool) (val body ReadFn))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (get pool ok)) (then (ret -1)))
+      (let rc (get pool reader_count))
+      (if (le rc 0) (then (ret -1)))
+      (let idx0 (get pool next_idx))
+      (let idx (select (and (ge idx0 0) (lt idx0 rc)) idx0 0))
+      (let nxt (add idx 1))
+      (set_field pool next_idx (select (ge nxt rc) 0 nxt))
+      (if (eq idx 0) (then (ret (call_fn body (get pool r0)))))
+      (if (eq idx 1) (then (ret (call_fn body (get pool r1)))))
+      (if (eq idx 2) (then (ret (call_fn body (get pool r2)))))
+      (ret (call_fn body (get pool r3)))))
+
+  (fn pool_close
+    (params (mut pool SqlitePool))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (not (get pool ok)) (then (ret true)))
+      (set_field pool ok false)
+      (let _cw (call sq::close (get pool writer)))
+      (let _c0 (call sq::close (get pool r0)))
+      (let _c1 (call sq::close (get pool r1)))
+      (let _c2 (call sq::close (get pool r2)))
+      (let _c3 (call sq::close (get pool r3)))
+      (set_field pool reader_count 0)
+      (ret true)))
+)

@@ -1,0 +1,414 @@
+; Pure Z3-verified PostgreSQL v3.0 wire protocol codec (`ext/postgres/wire`).
+(module ext/postgres/wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (struct PgParams
+    (field count i64)
+    (field encoded sb::StrBuf))
+
+  (struct PgMsg
+    (field ok bool)
+    (field need_more bool)
+    (field tag i64)
+    (field body bytes)
+    (field consumed i64))
+
+  (fn push_u16_be
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 out (band v 255)))
+      (ret unit)))
+
+  (fn push_i32_be
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 out (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 out (band v 255)))
+      (ret unit)))
+
+  (fn read_u16_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 2) (len b))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body
+      (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+
+  (fn read_i32_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let u (bor (shl b0 24)
+               (bor (shl (load_u8 b (add off 1)) 16)
+                 (bor (shl (load_u8 b (add off 2)) 8) (load_u8 b (add off 3))))))
+      (if (ge b0 128) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn pg_params_new
+    (params)
+    (eff alloc)
+    (ret PgParams)
+    (body (ret (new PgParams 0 (call sb::str_buf_new 128)))))
+
+  (fn pg_param_text
+    (params (mut p PgParams) (ref val bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (ge (get p count) 256) (then (ret unit)))
+      (do (call push_i32_be (get p encoded) (len val)))
+      (do (call sb::str_buf_push_bytes (get p encoded) val))
+      (set_field p count (add (get p count) 1))
+      (ret unit)))
+
+  (fn pg_param_int
+    (params (mut p PgParams) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let tmp (call sb::str_buf_new 24))
+      (do (call sb::str_buf_push_i64 tmp v))
+      (do (call pg_param_text p (call sb::str_buf_finish tmp)))
+      (ret unit)))
+
+  (fn pg_param_null
+    (params (mut p PgParams))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (ge (get p count) 256) (then (ret unit)))
+      (do (call push_i32_be (get p encoded) -1))
+      (set_field p count (add (get p count) 1))
+      (ret unit)))
+
+  (fn encode_ssl_request
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 8))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 8))
+      (store_u8 out 0 0) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 8)
+      (store_u8 out 4 4) (store_u8 out 5 210) (store_u8 out 6 22) (store_u8 out 7 47)
+      (ret out)))
+
+  (fn encode_startup
+    (params (ref user bytes) (ref database bytes) (ref app_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let body (call sb::str_buf_new 128))
+      (do (call push_i32_be body 196608))
+      (do (call sb::str_buf_push_bytes body "user"))
+      (do (call sb::str_buf_push_u8 body 0))
+      (do (call sb::str_buf_push_bytes body user))
+      (do (call sb::str_buf_push_u8 body 0))
+      (if (gt (len database) 0)
+        (then
+          (do (call sb::str_buf_push_bytes body "database"))
+          (do (call sb::str_buf_push_u8 body 0))
+          (do (call sb::str_buf_push_bytes body database))
+          (do (call sb::str_buf_push_u8 body 0))))
+      (if (gt (len app_name) 0)
+        (then
+          (do (call sb::str_buf_push_bytes body "application_name"))
+          (do (call sb::str_buf_push_u8 body 0))
+          (do (call sb::str_buf_push_bytes body app_name))
+          (do (call sb::str_buf_push_u8 body 0))))
+      (do (call sb::str_buf_push_u8 body 0))
+      (let raw (call sb::str_buf_finish body))
+      (let out (call sb::str_buf_new (add (select (le (len raw) 4096) (len raw) 4096) 8)))
+      (let rlen (select (le (len raw) 16777216) (len raw) 16777216))
+      (do (call push_i32_be out (add rlen 4)))
+      (do (call sb::str_buf_push_bytes out raw))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn wrap_tagged
+    (params (val tag i64) (ref payload bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let plen (select (le (len payload) 16777216) (len payload) 16777216))
+      (let out (call sb::str_buf_new (add (select (le plen 4096) plen 4096) 8)))
+      (do (call sb::str_buf_push_u8 out tag))
+      (do (call push_i32_be out (add plen 4)))
+      (do (call sb::str_buf_push_slice out payload 0 plen))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn encode_password_msg
+    (params (ref payload bytes))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call wrap_tagged 112 payload))))
+
+  (fn encode_sasl_initial
+    (params (ref mech bytes) (ref client_first bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b mech))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call push_i32_be b (len client_first)))
+      (do (call sb::str_buf_push_bytes b client_first))
+      (ret (call wrap_tagged 112 (call sb::str_buf_finish b)))))
+
+  (fn encode_simple_query
+    (params (ref sql bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b sql))
+      (do (call sb::str_buf_push_u8 b 0))
+      (ret (call wrap_tagged 81 (call sb::str_buf_finish b)))))
+
+  (fn encode_parse
+    (params (ref stmt_name bytes) (ref sql bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes b stmt_name))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b sql))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call push_u16_be b 0))
+      (ret (call wrap_tagged 80 (call sb::str_buf_finish b)))))
+
+  (fn encode_bind_text
+    (params (ref portal bytes) (ref stmt_name bytes) (ref p PgParams))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes b portal))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b stmt_name))
+      (do (call sb::str_buf_push_u8 b 0))
+      ; 0 parameter format codes => all text
+      (do (call push_u16_be b 0))
+      (let cnt (select (and (ge (get p count) 0) (le (get p count) 256)) (get p count) 0))
+      (do (call push_u16_be b cnt))
+      (do (call sb::str_buf_push_bytes b (call sb::str_buf_as_bytes (get p encoded))))
+      ; 0 result column format codes => all text
+      (do (call push_u16_be b 0))
+      (ret (call wrap_tagged 66 (call sb::str_buf_finish b)))))
+
+  (fn encode_describe
+    (params (val kind_byte i64) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b kind_byte))
+      (do (call sb::str_buf_push_bytes b name))
+      (do (call sb::str_buf_push_u8 b 0))
+      (ret (call wrap_tagged 68 (call sb::str_buf_finish b)))))
+
+  (fn encode_execute
+    (params (ref portal bytes) (val max_rows i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b portal))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call push_i32_be b max_rows))
+      (ret (call wrap_tagged 69 (call sb::str_buf_finish b)))))
+
+  (fn encode_sync
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 5))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 5))
+      (store_u8 out 0 83) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 0) (store_u8 out 4 4)
+      (ret out)))
+
+  (fn encode_terminate
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 5))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 5))
+      (store_u8 out 0 88) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 0) (store_u8 out 4 4)
+      (ret out)))
+
+  (fn decode_msg
+    (params (ref buf bytes) (val off i64))
+    (eff alloc)
+    (ret PgMsg)
+    (body
+      (let n (len buf))
+      (if (or (lt off 0) (gt off n)) (then (ret (new PgMsg false false 0 "" 0))))
+      (let rem (sub n off))
+      (if (lt rem 5) (then (ret (new PgMsg false true 0 "" 0))))
+      (let tag (load_u8 buf off))
+      (let mlen (call read_i32_be buf (add off 1)))
+      (if (or (lt mlen 4) (gt mlen 16777216)) (then (ret (new PgMsg false false 0 "" 0))))
+      (let total (add mlen 1))
+      (if (lt rem total) (then (ret (new PgMsg false true 0 "" 0))))
+      (let body (subslice_bytes buf (add off 5) (sub mlen 4)))
+      (ret (new PgMsg true false tag body total))))
+
+  (fn parse_error_message
+    (params (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len body))
+      (let_mut sev "")
+      (let_mut code "")
+      (let_mut msg "")
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let ftype (load_u8 body pos))
+        (if (eq ftype 0) (then (break)))
+        (let z (call cur::index_of_byte body (add pos 1) n 0))
+        (if (lt z 0) (then (break)))
+        (let val_b (subslice_bytes body (add pos 1) (sub z (add pos 1))))
+        (if (eq ftype 83) (then (set sev val_b)))
+        (if (eq ftype 67) (then (set code val_b)))
+        (if (eq ftype 77) (then (set msg val_b)))
+        (set pos (add z 1)))
+      (let out (call sb::str_buf_new 128))
+      (if (gt (len sev) 0) (then (do (call sb::str_buf_push_bytes out sev))))
+      (if (gt (len code) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out " ["))
+          (do (call sb::str_buf_push_bytes out code))
+          (do (call sb::str_buf_push_bytes out "]"))))
+      (if (gt (len msg) 0)
+        (then
+          (if (gt (get out count) 0) (then (do (call sb::str_buf_push_bytes out ": "))))
+          (do (call sb::str_buf_push_bytes out msg))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn parse_row_desc_count
+    (params (ref body bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt (len body) 2) (then (ret 0)))
+      (ret (call read_u16_be body 0))))
+
+  (fn parse_row_desc_col_name
+    (params (ref body bytes) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len body))
+      (if (or (lt col_idx 0) (lt n 2)) (then (ret "")))
+      (let cnt (call read_u16_be body 0))
+      (if (ge col_idx cnt) (then (ret "")))
+      (let_mut pos 2)
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k cnt) (ge pos 2) (le pos n))) (decreases (sub cnt k)) (lt k cnt)
+        (let z (call cur::index_of_byte body pos n 0))
+        (if (lt z 0) (then (ret "")))
+        (if (eq k col_idx) (then (ret (subslice_bytes body pos (sub z pos)))))
+        (let nxt (add z 19))
+        (if (gt nxt n) (then (ret "")))
+        (set pos nxt)
+        (set k (add k 1)))
+      (ret "")))
+
+  (fn parse_data_row_count
+    (params (ref body bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt (len body) 2) (then (ret 0)))
+      (ret (call read_u16_be body 0))))
+
+  (fn parse_data_row_is_null
+    (params (ref body bytes) (val col_idx i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len body))
+      (if (or (lt col_idx 0) (lt n 2)) (then (ret true)))
+      (let cnt (call read_u16_be body 0))
+      (if (ge col_idx cnt) (then (ret true)))
+      (let_mut pos 2)
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k cnt) (ge pos 2) (le pos n))) (decreases (sub cnt k)) (lt k cnt)
+        (if (gt 4 (sub n pos)) (then (ret true)))
+        (let flen (call read_i32_be body pos))
+        (set pos (add pos 4))
+        (if (eq k col_idx) (then (ret (lt flen 0))))
+        (if (gt flen 0)
+          (then
+            (if (gt flen (sub n pos)) (then (ret true)))
+            (set pos (add pos flen))))
+        (set k (add k 1)))
+      (ret true)))
+
+  (fn parse_data_row_field
+    (params (ref body bytes) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len body))
+      (if (or (lt col_idx 0) (lt n 2)) (then (ret "")))
+      (let cnt (call read_u16_be body 0))
+      (if (ge col_idx cnt) (then (ret "")))
+      (let_mut pos 2)
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k cnt) (ge pos 2) (le pos n))) (decreases (sub cnt k)) (lt k cnt)
+        (if (gt 4 (sub n pos)) (then (ret "")))
+        (let flen (call read_i32_be body pos))
+        (set pos (add pos 4))
+        (if (lt flen 0)
+          (then (if (eq k col_idx) (then (ret ""))))
+          (else
+            (if (gt flen (sub n pos)) (then (ret "")))
+            (if (eq k col_idx) (then (ret (subslice_bytes body pos flen))))
+            (set pos (add pos flen))))
+        (set k (add k 1)))
+      (ret "")))
+
+  (fn parse_cmd_complete_rows
+    (params (ref body bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n0 (len body))
+      (let n (select (and (gt n0 0) (eq (load_u8 body (sub n0 1)) 0)) (sub n0 1) n0))
+      (if (eq n 0) (then (ret 0)))
+      ; Find last space before trailing digits
+      (let_mut sp -1)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge sp -1) (lt sp n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 body i) 32) (then (set sp i)))
+        (set i (add i 1)))
+      (if (or (lt sp 0) (ge (add sp 1) n)) (then (ret 0)))
+      (let_mut acc 0)
+      (let_mut j (add sp 1))
+      (let_mut any_d false)
+      (while (inv (and (ge j (add sp 1)) (le j n) (ge acc 0) (le acc 1000000000)))
+        (decreases (sub n j)) (lt j n)
+        (let ch (load_u8 body j))
+        (if (and (ge ch 48) (le ch 57))
+          (then
+            (set any_d true)
+            (if (lt acc 99999999) (then (set acc (add (mul acc 10) (sub ch 48))))))
+          (else (ret 0)))
+        (set j (add j 1)))
+      (ret (select any_d acc 0))))
+)

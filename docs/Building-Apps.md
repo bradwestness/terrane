@@ -81,11 +81,19 @@ See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/exampl
 
 ---
 
-## 3. Persistence: SQLite & Crash-Safe Storage
+## 3. Persistence: PostgreSQL, Redis, SQLite & Crash-Safe Storage
+
+### Native PostgreSQL v3 Driver (`ext/postgres`)
+
+Add `- ext/postgres (allow: alloc, clock, fs, net, rng)` to `## Dependencies`. Speaks the PostgreSQL v3.0 wire protocol directly over dual-stack TCP or pure-Terrane TLS 1.3 (`SSLRequest` STARTTLS via `ext/tls`) with RFC 7677 `SCRAM-SHA-256` authentication, pipelined parameterized Extended Queries (`Parse`/`Bind`/`Describe`/`Execute`/`Sync`), closure-driven atomic transactions (`pg_with_tx`), SHA-256 checksum-verified schema migrations (`ext/postgres/migrate`), and bounded connection pooling (`ext/postgres/pool`).
+
+### Native Redis RESP3 Driver (`ext/redis`)
+
+Add `- ext/redis (allow: alloc, clock, fs, net, rng)` to `## Dependencies`. Speaks RESP3 (with RESP2 fallback) over TCP or TLS 1.3 (`rediss://`) with `HELLO 3 AUTH`, KV/hash/list/TTL commands, single-write pipelining (`RedisPipeline`), Pub/Sub (`SUBSCRIBE`/`PUBLISH`/`redis_next_message`), bounded connection pooling (`RedisPool`), and distributed fixed-window rate limiting (`redis_rate_limit_allow`).
 
 ### Embedded SQLite 3.55.0 (`ext/sqlite`)
 
-Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3.wasm` is compiled ahead-of-time directly into your native binary, your shipped executable has **zero dynamic library dependencies** (`libsqlite3.so` is not needed on the target host) and remains confined to the Plate's filesystem capability.
+Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3.wasm` is compiled ahead-of-time directly into your native binary, your shipped executable has **zero dynamic library dependencies** (`libsqlite3.so` is not needed on the target host) and remains confined to the Plate's filesystem capability. Includes WAL + `busy_timeout` presets and SHA-256 checksum-verified migrations (`ext/sqlite/migrate`), plus a single-writer + bounded read-only reader pool (`ext/sqlite/pool`).
 
 ### Durable Cache & WAL (`ext/storage`)
 

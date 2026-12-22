@@ -1,0 +1,50 @@
+; Native unit tests for `ext/redis/resp`.
+(module ext/redis/tests/redis_suite
+  (use std/core/cursor as cur)
+  (use ext/redis/resp as resp)
+
+  (fn test_resp3_encode_decode
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c1 (call resp::encode_cmd1 "PING"))
+      (if (not (call cur::bytes_eq c1 "*1\r\n$4\r\nPING\r\n")) (then (ret false)))
+      (let c3 (call resp::encode_cmd3 "SET" "k" "hello"))
+      (if (not (call cur::bytes_eq c3 "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$5\r\nhello\r\n")) (then (ret false)))
+      (let cp (call resp::encode_cmd_packed "HSET\x00user:1\x00name\x00Brad"))
+      (if (not (call cur::bytes_eq cp "*4\r\n$4\r\nHSET\r\n$6\r\nuser:1\r\n$4\r\nname\r\n$4\r\nBrad\r\n")) (then (ret false)))
+
+      ; Simple string, error, int, null, bool, bulk
+      (let v_ok (call resp::decode_frame "+PONG\r\n" 0))
+      (if (or (not (get v_ok ok)) (ne (get v_ok kind) resp::RESP_SIMPLE) (not (call cur::bytes_eq (get v_ok str_val) "PONG"))) (then (ret false)))
+      (let v_err (call resp::decode_frame "-ERR boom\r\n" 0))
+      (if (or (get v_err ok) (ne (get v_err kind) resp::RESP_ERROR) (not (call cur::bytes_eq (get v_err str_val) "ERR boom"))) (then (ret false)))
+      (let v_int (call resp::decode_frame ":-42\r\n" 0))
+      (if (or (not (get v_int ok)) (ne (get v_int kind) resp::RESP_INT) (ne (get v_int int_val) -42)) (then (ret false)))
+      (let v_null (call resp::decode_frame "_\r\n" 0))
+      (if (or (not (get v_null ok)) (ne (get v_null kind) resp::RESP_NULL)) (then (ret false)))
+      (let v_null2 (call resp::decode_frame "$-1\r\n" 0))
+      (if (or (not (get v_null2 ok)) (ne (get v_null2 kind) resp::RESP_NULL)) (then (ret false)))
+      (let v_bool (call resp::decode_frame "#t\r\n" 0))
+      (if (or (not (get v_bool ok)) (ne (get v_bool kind) resp::RESP_BOOL) (not (get v_bool bool_val))) (then (ret false)))
+      (let v_bulk (call resp::decode_frame "$5\r\nworld\r\n" 0))
+      (if (or (not (get v_bulk ok)) (ne (get v_bulk kind) resp::RESP_BULK) (not (call cur::bytes_eq (get v_bulk str_val) "world"))) (then (ret false)))
+
+      ; Incomplete frame returns RESP_INCOMPLETE
+      (let v_inc (call resp::decode_frame "$10\r\nshort" 0))
+      (if (ne (get v_inc kind) resp::RESP_INCOMPLETE) (then (ret false)))
+
+      ; RESP3 Map + Push + Array item extraction
+      (let m (call resp::decode_frame "%2\r\n$5\r\nproto\r\n:3\r\n$4\r\nrole\r\n$6\r\nmaster\r\n" 0))
+      (if (or (not (get m ok)) (ne (get m kind) resp::RESP_MAP) (ne (get m count) 2)) (then (ret false)))
+      (let m1 (call resp::array_item (get m raw_body) 1))
+      (let m3 (call resp::array_item (get m raw_body) 3))
+      (if (or (ne (get m1 int_val) 3) (not (call cur::bytes_eq (get m3 str_val) "master"))) (then (ret false)))
+
+      (let p (call resp::decode_frame ">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$2\r\nhi\r\n" 0))
+      (if (or (not (get p ok)) (ne (get p kind) resp::RESP_PUSH) (ne (get p count) 3)) (then (ret false)))
+      (let ch (call resp::array_item (get p raw_body) 1))
+      (let pl (call resp::array_item (get p raw_body) 2))
+      (ret (and (call cur::bytes_eq (get ch str_val) "news") (call cur::bytes_eq (get pl str_val) "hi")))))
+)

@@ -1,0 +1,141 @@
+; Pure Z3-verified RFC 5802 / RFC 7677 SCRAM-SHA-256 authentication (`ext/postgres/scram`).
+(module ext/postgres/scram
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/sha256 as sha)
+  (use std/crypto/encoding as enc)
+  (use std/crypto/mac as mac)
+  (use std/crypto/kdf as kdf)
+
+  (struct ScramFinal
+    (field ok bool)
+    (field client_final bytes)
+    (field expected_server_sig_b64 bytes))
+
+  (fn scram_client_first_bare
+    (params (ref nonce bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes out "n=,r="))
+      (do (call sb::str_buf_push_bytes out nonce))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn scram_client_first
+    (params (ref nonce bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes out "n,,n=,r="))
+      (do (call sb::str_buf_push_bytes out nonce))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn extract_attr
+    (params (ref msg bytes) (val key_ch i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let cm (call cur::index_of_byte msg pos n 44))
+        (let e (select (ge cm 0) cm n))
+        (if (and (ge (sub e pos) 2) (eq (load_u8 msg pos) key_ch) (eq (load_u8 msg (add pos 1)) 61))
+          (then (ret (subslice_bytes msg (add pos 2) (sub e (add pos 2))))))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
+      (ret "")))
+
+  (fn parse_iters
+    (params (ref s bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 1000001)))
+    (ret i64)
+    (body
+      (let n (len s))
+      (if (eq n 0) (then (ret 0)))
+      (let_mut v 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge v 0) (le v 1000001))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 s i))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret 0)))
+        (if (gt v 100000) (then (ret 1000001)))
+        (set v (add (mul v 10) (sub ch 48)))
+        (if (gt v 1000000) (then (ret 1000001)))
+        (set i (add i 1)))
+      (ret v)))
+
+  (fn xor32
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (req (and (eq (len a) 32) (eq (len b) 32)))
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 32))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 32))) (decreases (sub 32 i)) (lt i 32)
+        (store_u8 out i (bxor (load_u8 a i) (load_u8 b i)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn scram_compute_final
+    (params (ref password bytes) (ref client_first_bare bytes) (ref server_first bytes))
+    (eff alloc)
+    (ret ScramFinal)
+    (body
+      (let c_nonce (call extract_attr client_first_bare 114))
+      (let s_nonce (call extract_attr server_first 114))
+      (let salt_b64 (call extract_attr server_first 115))
+      (let iters_s (call extract_attr server_first 105))
+      (if (or (eq (len c_nonce) 0) (lt (len s_nonce) (len c_nonce)))
+        (then (ret (new ScramFinal false "" ""))))
+      (if (not (call cur::slices_eq s_nonce 0 (len c_nonce) c_nonce 0 (len c_nonce)))
+        (then (ret (new ScramFinal false "" ""))))
+      (let salt (call enc::b64_decode salt_b64))
+      (let iters (call parse_iters iters_s))
+      (if (or (eq (len salt) 0) (lt iters 1) (gt iters 1000000))
+        (then (ret (new ScramFinal false "" ""))))
+      (let salted (call kdf::pbkdf2_hmac_sha256 password salt iters 32))
+      (let client_key (call mac::hmac_sha256 salted "Client Key"))
+      (let stored_key (call sha::sha256_digest client_key))
+      (let server_key (call mac::hmac_sha256 salted "Server Key"))
+
+      ; client-final-message-without-proof = "c=biws,r=" + s_nonce
+      (let cf_nop (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes cf_nop "c=biws,r="))
+      (do (call sb::str_buf_push_bytes cf_nop s_nonce))
+      (let cf_nop_b (call sb::str_buf_finish cf_nop))
+
+      ; AuthMessage = client-first-bare + "," + server-first + "," + client-final-without-proof
+      (let am (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes am client_first_bare))
+      (do (call sb::str_buf_push_u8 am 44))
+      (do (call sb::str_buf_push_bytes am server_first))
+      (do (call sb::str_buf_push_u8 am 44))
+      (do (call sb::str_buf_push_bytes am cf_nop_b))
+      (let auth_msg (call sb::str_buf_finish am))
+
+      (let client_sig (call mac::hmac_sha256 stored_key auth_msg))
+      (let proof (call xor32 client_key client_sig))
+      (let proof_b64 (call enc::b64_encode proof))
+      (let server_sig (call mac::hmac_sha256 server_key auth_msg))
+      (let server_sig_b64 (call enc::b64_encode server_sig))
+
+      (let cf (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes cf cf_nop_b))
+      (do (call sb::str_buf_push_bytes cf ",p="))
+      (do (call sb::str_buf_push_bytes cf proof_b64))
+      (ret (new ScramFinal true (call sb::str_buf_finish cf) server_sig_b64))))
+
+  (fn scram_verify_server_final
+    (params (ref server_final bytes) (ref expected_sig_b64 bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call extract_attr server_final 118))
+      (if (or (eq (len v) 0) (eq (len expected_sig_b64) 0)) (then (ret false)))
+      (ret (call enc::ct_eq v expected_sig_b64))))
+)

@@ -1,0 +1,90 @@
+; Bounded Redis connection pool & distributed rate limiter (`ext/redis/pool`).
+(module ext/redis/pool
+  (use ext/tls/conn as tls)
+  (use ext/redis/client as rc)
+
+  (fn_type RedisOpFn (params rc::RedisConn) (eff alloc net) (ret i64))
+
+  (struct RedisPool
+    (field cfg rc::RedisConfig)
+    (field max_conns i64)
+    (field next_idx i64)
+    (field c0 rc::RedisConn)
+    (field c1 rc::RedisConn)
+    (field c2 rc::RedisConn)
+    (field c3 rc::RedisConn))
+
+  (fn empty_conn
+    (params)
+    (eff alloc)
+    (ret rc::RedisConn)
+    (body
+      (let e (alloc_bytes 0))
+      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))
+      (ret (new rc::RedisConn false false -1 dt "" 0 2 ""))))
+
+  (fn redis_pool_new
+    (params (val cfg rc::RedisConfig) (val max_conns i64))
+    (eff alloc)
+    (ret RedisPool)
+    (body
+      (let cap (select (lt max_conns 1) 1 (select (gt max_conns 4) 4 max_conns)))
+      (ret (new RedisPool cfg cap 0 (call empty_conn) (call empty_conn) (call empty_conn) (call empty_conn)))))
+
+  (fn redis_pool_with_conn
+    (params (mut pool RedisPool) (val body RedisOpFn))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let cap (get pool max_conns))
+      (if (le cap 0) (then (ret -1)))
+      (let idx0 (get pool next_idx))
+      (let idx (select (and (ge idx0 0) (lt idx0 cap)) idx0 0))
+      (let nxt (add idx 1))
+      (set_field pool next_idx (select (ge nxt cap) 0 nxt))
+      (let cfg (get pool cfg))
+      (if (eq idx 0)
+        (then
+          (if (not (call rc::redis_is_open (get pool c0))) (then (set_field pool c0 (call rc::redis_connect cfg))))
+          (if (not (call rc::redis_is_open (get pool c0))) (then (ret -1)))
+          (ret (call_fn body (get pool c0)))))
+      (if (eq idx 1)
+        (then
+          (if (not (call rc::redis_is_open (get pool c1))) (then (set_field pool c1 (call rc::redis_connect cfg))))
+          (if (not (call rc::redis_is_open (get pool c1))) (then (ret -1)))
+          (ret (call_fn body (get pool c1)))))
+      (if (eq idx 2)
+        (then
+          (if (not (call rc::redis_is_open (get pool c2))) (then (set_field pool c2 (call rc::redis_connect cfg))))
+          (if (not (call rc::redis_is_open (get pool c2))) (then (ret -1)))
+          (ret (call_fn body (get pool c2)))))
+      (if (not (call rc::redis_is_open (get pool c3))) (then (set_field pool c3 (call rc::redis_connect cfg))))
+      (if (not (call rc::redis_is_open (get pool c3))) (then (ret -1)))
+      (ret (call_fn body (get pool c3)))))
+
+  (fn redis_rate_limit_allow
+    (params (mut pool RedisPool) (ref key bytes) (val max_requests i64) (val window_secs i64))
+    (eff alloc clock fs net rng)
+    (ret bool)
+    (body
+      (if (or (le max_requests 0) (le window_secs 0)) (then (ret false)))
+      (let op (lambda RedisOpFn
+                (cap (key bytes) (max_requests i64) (window_secs i64))
+                (params (mut c rc::RedisConn))
+                (let n (call rc::redis_incr c key))
+                (if (le n 0) (then (ret 0)))
+                (if (eq n 1) (then (let _e (call rc::redis_expire c key window_secs))))
+                (ret (select (le n max_requests) 1 0))))
+      (ret (eq (call redis_pool_with_conn pool op) 1))))
+
+  (fn redis_pool_close
+    (params (mut pool RedisPool))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (do (call rc::redis_close (get pool c0)))
+      (do (call rc::redis_close (get pool c1)))
+      (do (call rc::redis_close (get pool c2)))
+      (do (call rc::redis_close (get pool c3)))
+      (ret unit)))
+)
