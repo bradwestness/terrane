@@ -2,8 +2,12 @@
 
 FIPS 197 AES-128 & AES-256 block ciphers (`aes128_encrypt_block`, `aes256_encrypt_block`) and
 NIST SP 800-38D AES-128-GCM & AES-256-GCM authenticated encryption (`aes128_gcm_seal`,
-`aes128_gcm_open`, `aes256_gcm_seal`, `aes256_gcm_open`) with 12-byte IV, GHASH in GF(2^128),
-constant-time tag verification, and Z3-proved bounds safety.
+`aes128_gcm_open`, `aes256_gcm_seal`, `aes256_gcm_open`) with 12-byte IV, branchless table-free
+GF(2^8) algebraic S-box, branchless GHASH in GF(2^128), constant-time tag verification, and
+Z3-proved bounds safety.
+
+> **Experimental:** Unaudited pure-Terrane cryptography. Do not rely on it for high-assurance
+> production security until an independent external audit is completed.
 
 ## Permissions
 - Only: `alloc`

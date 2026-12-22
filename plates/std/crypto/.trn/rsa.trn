@@ -1,11 +1,14 @@
-; Tier 1 standard library (`std/crypto/rsa`): RFC 8017 RSASSA-PKCS1-v1_5 SHA-256 verification.
+; Tier 1 standard library (`std/crypto/rsa`): RFC 8017 RSASSA-PKCS1-v1_5 & RSASSA-PSS (SHA-256/384/512) verification.
 (module std/crypto/rsa
   (use std/alloc/sha256 as sha)
+  (use std/crypto/sha512 as sha512)
   (use std/crypto/encoding as enc)
 
   (const MASK16 i64 65535)
-  ; DER DigestInfo prefix for SHA-256 (19 bytes)
+  ; DER DigestInfo prefixes (each 19 bytes)
   (const SHA256_DIGEST_INFO bytes "\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00\x04\x20")
+  (const SHA384_DIGEST_INFO bytes "\x30\x41\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x02\x05\x00\x04\x30")
+  (const SHA512_DIGEST_INFO bytes "\x30\x51\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x03\x05\x00\x04\x40")
 
   (fn bn_zero
     (params (mut a buf) (val k i64))
@@ -271,17 +274,18 @@
       (do (call bn_to_be em em_bn k))
       (ret em)))
 
-  (fn rsa_pkcs1v15_sha256_verify
-    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+  (fn rsa_pkcs1v15_verify_digest
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref sig bytes) (ref digest_info bytes) (ref digest bytes))
     (eff alloc)
+    (req (and (eq (len digest_info) 19) (ge (len digest) 32) (le (len digest) 64)))
     (ret bool)
     (body
       (let em (call rsa_raw_verify_block mod_n exp_e sig))
       (let n_len (len em))
+      (let dlen (len digest))
       (if (lt n_len 128) (then (ret false)))
-      (let digest (call sha::sha256_digest msg))
       (let expected (alloc_bytes n_len))
-      (let ps_len (sub n_len 54)) ; 3 + 19 + 32 = 54
+      (let ps_len (sub n_len (add 22 dlen)))
       (store_u8 expected 0 0)
       (store_u8 expected 1 1)
       (let_mut p 0)
@@ -289,9 +293,33 @@
         (store_u8 expected (add 2 p) 255)
         (set p (add p 1)))
       (store_u8 expected (add 2 ps_len) 0)
-      (copy_bytes expected (add 3 ps_len) SHA256_DIGEST_INFO 0 19)
-      (copy_bytes expected (add 22 ps_len) digest 0 32)
+      (copy_bytes expected (add 3 ps_len) digest_info 0 19)
+      (copy_bytes expected (add 22 ps_len) digest 0 dlen)
       (ret (call enc::ct_eq em expected))))
+
+  (fn rsa_pkcs1v15_sha256_verify
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let digest (call sha::sha256_digest msg))
+      (ret (call rsa_pkcs1v15_verify_digest mod_n exp_e sig SHA256_DIGEST_INFO digest))))
+
+  (fn rsa_pkcs1v15_sha384_verify
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let digest (call sha512::sha384_digest msg))
+      (ret (call rsa_pkcs1v15_verify_digest mod_n exp_e sig SHA384_DIGEST_INFO digest))))
+
+  (fn rsa_pkcs1v15_sha512_verify
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let digest (call sha512::sha512_digest msg))
+      (ret (call rsa_pkcs1v15_verify_digest mod_n exp_e sig SHA512_DIGEST_INFO digest))))
 
   (fn mgf1_sha256
     (params (ref seed bytes) (val mask_len i64))
@@ -320,8 +348,35 @@
         (set ctr (add ctr 1)))
       (ret out)))
 
-  (fn rsa_pss_sha256_verify
-    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+  (fn mgf1_sha384
+    (params (ref seed bytes) (val mask_len i64))
+    (eff alloc)
+    (req (and (eq (len seed) 48) (ge mask_len 0) (le mask_len 512)))
+    (ens (eq (len result) mask_len))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes mask_len))
+      (let inp (alloc_bytes 52))
+      (copy_bytes inp 0 seed 0 48)
+      (let_mut off 0)
+      (let_mut ctr 0)
+      (while (inv (and (ge off 0) (le off mask_len) (ge ctr 0) (le ctr 12)))
+        (decreases (sub mask_len off))
+        (and (lt off mask_len) (lt ctr 12))
+        (store_u8 inp 48 (band (shr_u ctr 24) 255))
+        (store_u8 inp 49 (band (shr_u ctr 16) 255))
+        (store_u8 inp 50 (band (shr_u ctr 8) 255))
+        (store_u8 inp 51 (band ctr 255))
+        (let h (call sha512::sha384_digest inp))
+        (let rem (sub mask_len off))
+        (let take (select (lt rem 48) rem 48))
+        (copy_bytes out off h 0 take)
+        (set off (add off take))
+        (set ctr (add ctr 1)))
+      (ret out)))
+
+  (fn rsa_pss_verify_core
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes) (val use_sha384 bool))
     (eff alloc)
     (ret bool)
     (body
@@ -344,8 +399,7 @@
       (if (lt top_b 8) (then (set top_bits 3)))
       (if (lt top_b 4) (then (set top_bits 2)))
       (if (lt top_b 2) (then (set top_bits 1)))
-      (let top_zero_bits (sub 9 top_bits)) ; 1..8
-      ; If top_zero_bits == 8 (mod_bits % 8 == 1), leading byte of EM must be 0x00 and emBits is 8*(em_len-1).
+      (let top_zero_bits (sub 9 top_bits))
       (let_mut em_off 0)
       (let_mut eff_len em_len)
       (let_mut top_mask 128)
@@ -358,22 +412,24 @@
         (else
           (set top_mask (band (shl 255 (sub 8 top_zero_bits)) 255))
           (if (ne (band (load_u8 em 0) top_mask) 0) (then (ret false)))))
-      ; Trailer byte must be 0xBC (188).
       (if (ne (load_u8 em (sub (add em_off eff_len) 1)) 188) (then (ret false)))
-      (let db_len (sub eff_len 33)) ; eff_len - hLen(32) - 1
-      (if (lt db_len 33) (then (ret false)))
-      (let h (alloc_bytes 32))
-      (copy_bytes h 0 em (add em_off db_len) 32)
-      (let db_mask (call mgf1_sha256 h db_len))
+      (let hlen (select use_sha384 48 32))
+      (let db_len (sub eff_len (add hlen 1)))
+      (if (lt db_len (add hlen 1)) (then (ret false)))
+      (let h (alloc_bytes hlen))
+      (copy_bytes h 0 em (add em_off db_len) hlen)
+      (let_mut db_mask (alloc_bytes 0))
+      (if use_sha384
+        (then (set db_mask (call mgf1_sha384 h db_len)))
+        (else (set db_mask (call mgf1_sha256 h db_len))))
+      (if (ne (len db_mask) db_len) (then (ret false)))
       (let db (alloc_bytes db_len))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i db_len))) (decreases (sub db_len i)) (lt i db_len)
         (store_u8 db i (bxor (load_u8 em (add em_off i)) (load_u8 db_mask i)))
         (set i (add i 1)))
-      ; Clear leftmost top_zero_bits in DB[0].
       (store_u8 db 0 (band (load_u8 db 0) (bxor top_mask 255)))
-      ; Verify PS (all 0x00) followed by 0x01 and 32-byte salt.
-      (let ps_len (sub db_len 33))
+      (let ps_len (sub db_len (add hlen 1)))
       (let_mut acc 0)
       (let_mut p 0)
       (while (inv (and (ge p 0) (le p ps_len))) (decreases (sub ps_len p)) (lt p ps_len)
@@ -381,11 +437,33 @@
         (set p (add p 1)))
       (set acc (bor acc (bxor (load_u8 db ps_len) 1)))
       (if (ne acc 0) (then (ret false)))
-      ; M' = 0x00*8 || SHA256(msg) || salt
-      (let mhash (call sha::sha256_digest msg))
-      (let mp (alloc_bytes 72))
-      (copy_bytes mp 8 mhash 0 32)
-      (copy_bytes mp 40 db (add ps_len 1) 32)
-      (let h2 (call sha::sha256_digest mp))
+      (let mp (alloc_bytes (add 8 (mul hlen 2))))
+      (do (call enc::zeroize mp))
+      (let_mut h2 (alloc_bytes 0))
+      (if use_sha384
+        (then
+          (let mhash (call sha512::sha384_digest msg))
+          (copy_bytes mp 8 mhash 0 48)
+          (copy_bytes mp 56 db (add ps_len 1) 48)
+          (set h2 (call sha512::sha384_digest mp)))
+        (else
+          (let mhash (call sha::sha256_digest msg))
+          (copy_bytes mp 8 mhash 0 32)
+          (copy_bytes mp 40 db (add ps_len 1) 32)
+          (set h2 (call sha::sha256_digest mp))))
       (ret (call enc::ct_eq h h2))))
+
+  (fn rsa_pss_sha256_verify
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (call rsa_pss_verify_core mod_n exp_e msg sig false))))
+
+  (fn rsa_pss_sha384_verify
+    (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (call rsa_pss_verify_core mod_n exp_e msg sig true))))
 )

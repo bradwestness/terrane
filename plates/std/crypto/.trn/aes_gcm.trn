@@ -3,7 +3,6 @@
   (use std/crypto/encoding as enc)
 
   (const MASK32 i64 0xFFFF_FFFF)
-  (const SBOX bytes "\x63\x7c\x77\x7b\xf2\x6b\x6f\xc5\x30\x01\x67\x2b\xfe\xd7\xab\x76\xca\x82\xc9\x7d\xfa\x59\x47\xf0\xad\xd4\xa2\xaf\x9c\xa4\x72\xc0\xb7\xfd\x93\x26\x36\x3f\xf7\xcc\x34\xa5\xe5\xf1\x71\xd8\x31\x15\x04\xc7\x23\xc3\x18\x96\x05\x9a\x07\x12\x80\xe2\xeb\x27\xb2\x75\x09\x83\x2c\x1a\x1b\x6e\x5a\xa0\x52\x3b\xd6\xb3\x29\xe3\x2f\x84\x53\xd1\x00\xed\x20\xfc\xb1\x5b\x6a\xcb\xbe\x39\x4a\x4c\x58\xcf\xd0\xef\xaa\xfb\x43\x4d\x33\x85\x45\xf9\x02\x7f\x50\x3c\x9f\xa8\x51\xa3\x40\x8f\x92\x9d\x38\xf5\xbc\xb6\xda\x21\x10\xff\xf3\xd2\xcd\x0c\x13\xec\x5f\x97\x44\x17\xc4\xa7\x7e\x3d\x64\x5d\x19\x73\x60\x81\x4f\xdc\x22\x2a\x90\x88\x46\xee\xb8\x14\xde\x5e\x0b\xdb\xe0\x32\x3a\x0a\x49\x06\x24\x5c\xc2\xd3\xac\x62\x91\x95\xe4\x79\xe7\xc8\x37\x6d\x8d\xd5\x4e\xa9\x6c\x56\xf4\xea\x65\x7a\xae\x08\xba\x78\x25\x2e\x1c\xa6\xb4\xc6\xe8\xdd\x74\x1f\x4b\xbd\x8b\x8a\x70\x3e\xb5\x66\x48\x03\xf6\x0e\x61\x35\x57\xb9\x86\xc1\x1d\x9e\xe1\xf8\x98\x11\x69\xd9\x8e\x94\x9b\x1e\x87\xe9\xce\x55\x28\xdf\x8c\xa1\x89\x0d\xbf\xe6\x42\x68\x41\x99\x2d\x0f\xb0\x54\xbb\x16")
   (const RCON bytes "\x01\x02\x04\x08\x10\x20\x40\x80\x1b\x36")
 
   (struct AesGcmOpen
@@ -54,15 +53,67 @@
       (do (call store_be32 dst (add off 4) (band v MASK32)))
       (ret unit)))
 
+  ; Branchless GF(2^8) multiplication by x modulo x^8 + x^4 + x^3 + x + 1 (0x1b).
+  (fn xtime
+    (params (val x i64))
+    (eff)
+    (ret i64)
+    (body
+      (let s (band (shl x 1) 255))
+      (let mask (sub 0 (band (shr_u x 7) 1)))
+      (ret (bxor s (band mask 27)))))
+
+  ; Branchless GF(2^8) multiplication (constant-time, zero table lookups).
+  (fn gf_mul
+    (params (val a0 i64) (val b0 i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut a (band a0 255))
+      (let_mut b (band b0 255))
+      (let_mut p 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 8))) (decreases (sub 8 i)) (lt i 8)
+        (let m (sub 0 (band b 1)))
+        (set p (bxor p (band a m)))
+        (set a (call xtime a))
+        (set b (shr_u b 1))
+        (set i (add i 1)))
+      (ret (band p 255))))
+
+  ; Constant-time FIPS 197 AES S-box via GF(2^8) multiplicative inverse (x^254) + affine transform.
+  (fn ct_sbox
+    (params (val x0 i64))
+    (eff)
+    (ret i64)
+    (body
+      (let x (band x0 255))
+      (let x2 (call gf_mul x x))
+      (let x3 (call gf_mul x2 x))
+      (let x6 (call gf_mul x3 x3))
+      (let x12 (call gf_mul x6 x6))
+      (let x15 (call gf_mul x12 x3))
+      (let x30 (call gf_mul x15 x15))
+      (let x60 (call gf_mul x30 x30))
+      (let x120 (call gf_mul x60 x60))
+      (let x240 (call gf_mul x120 x120))
+      (let x252 (call gf_mul x240 x12))
+      (let inv (call gf_mul x252 x2))
+      (let r1 (band (bor (shl inv 1) (shr_u inv 7)) 255))
+      (let r2 (band (bor (shl inv 2) (shr_u inv 6)) 255))
+      (let r3 (band (bor (shl inv 3) (shr_u inv 5)) 255))
+      (let r4 (band (bor (shl inv 4) (shr_u inv 4)) 255))
+      (ret (bxor (bxor (bxor inv r1) (bxor r2 r3)) (bxor r4 99)))))
+
   (fn sub_word
     (params (val w i64))
     (eff)
     (ret i64)
     (body
-      (let b0 (load_u8 SBOX (band (shr_u w 24) 255)))
-      (let b1 (load_u8 SBOX (band (shr_u w 16) 255)))
-      (let b2 (load_u8 SBOX (band (shr_u w 8) 255)))
-      (let b3 (load_u8 SBOX (band w 255)))
+      (let b0 (call ct_sbox (band (shr_u w 24) 255)))
+      (let b1 (call ct_sbox (band (shr_u w 16) 255)))
+      (let b2 (call ct_sbox (band (shr_u w 8) 255)))
+      (let b3 (call ct_sbox (band w 255)))
       (ret (bor (bor (shl b0 24) (shl b1 16)) (bor (shl b2 8) b3)))))
 
   (fn aes128_expand_key
@@ -131,15 +182,6 @@
         (set k (add k 1)))
       (ret rk)))
 
-  (fn xtime
-    (params (val x i64))
-    (eff)
-    (ret i64)
-    (body
-      (let s (band (shl x 1) 255))
-      (if (ne (band x 128) 0) (then (ret (bxor s 27))))
-      (ret s)))
-
   (fn add_round_key
     (params (mut st bytes) (ref rk bytes) (val round i64))
     (eff)
@@ -161,7 +203,7 @@
     (body
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
-        (store_u8 st i (load_u8 SBOX (load_u8 st i)))
+        (store_u8 st i (call ct_sbox (load_u8 st i)))
         (set i (add i 1)))
       (let t1 (load_u8 st 1))
       (store_u8 st 1 (load_u8 st 5))
