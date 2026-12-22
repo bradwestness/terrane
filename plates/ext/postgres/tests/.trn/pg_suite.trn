@@ -1,0 +1,54 @@
+; Native unit tests for `ext/postgres/wire` and `ext/postgres/scram`.
+(module ext/postgres/tests/pg_suite
+  (use std/core/cursor as cur)
+  (use ext/postgres/wire as wire)
+  (use ext/postgres/scram as scram)
+
+  (fn test_pg_wire_and_scram_rfc7677
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. SSLRequest & Sync / Terminate exact wire bytes
+      (let sslr (call wire::encode_ssl_request))
+      (if (or (ne (len sslr) 8) (ne (load_u8 sslr 3) 8) (ne (load_u8 sslr 4) 4) (ne (load_u8 sslr 7) 47)) (then (ret false)))
+      (let sync_b (call wire::encode_sync))
+      (if (or (ne (len sync_b) 5) (ne (load_u8 sync_b 0) 83) (ne (load_u8 sync_b 4) 4)) (then (ret false)))
+
+      ; 2. Decode DataRow with 2 columns: "alice" and NULL (-1)
+      (let dr_msg (call wire::decode_msg "D\x00\x00\x00\x13\x00\x02\x00\x00\x00\x05alice\xff\xff\xff\xff" 0))
+      (if (or (not (get dr_msg ok)) (ne (get dr_msg tag) 68)) (then (ret false)))
+      (if (ne (call wire::parse_data_row_count (get dr_msg body)) 2) (then (ret false)))
+      (if (call wire::parse_data_row_is_null (get dr_msg body) 0) (then (ret false)))
+      (if (not (call wire::parse_data_row_is_null (get dr_msg body) 1)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call wire::parse_data_row_field (get dr_msg body) 0) "alice")) (then (ret false)))
+
+      ; 3. Decode ErrorResponse + CommandComplete
+      (let em (call wire::parse_error_message "SERROR\x00C23505\x00Mduplicate key\x00\x00"))
+      (if (not (call cur::bytes_eq em "ERROR [23505]: duplicate key")) (then (ret false)))
+      (if (ne (call wire::parse_cmd_complete_rows "INSERT 0 1\x00") 1) (then (ret false)))
+      (if (ne (call wire::parse_cmd_complete_rows "UPDATE 7\x00") 7) (then (ret false)))
+      (if (ne (call wire::parse_cmd_complete_rows "BEGIN\x00") 0) (then (ret false)))
+
+      ; 4. PgParams + Bind encoding smoke check
+      (let ps (call wire::pg_params_new))
+      (do (call wire::pg_param_text ps "brad"))
+      (do (call wire::pg_param_int ps 42))
+      (do (call wire::pg_param_null ps))
+      (let bind_b (call wire::encode_bind_text "" "" ps))
+      (if (or (lt (len bind_b) 20) (ne (load_u8 bind_b 0) 66)) (then (ret false)))
+
+      ; 5. Official RFC 7677 Section 3 SCRAM-SHA-256 test vector!
+      ;    user="user", password="pencil", client_first_bare="n=user,r=rOprNGfwEbeRWgbNEkqO"
+      ;    server_first="r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+      (let cfb "n=user,r=rOprNGfwEbeRWgbNEkqO")
+      (let sf "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+      (let fin (call scram::scram_compute_final "pencil" cfb sf))
+      (if (not (get fin ok)) (then (ret false)))
+      (let exp_cf "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+      (if (not (call cur::bytes_eq (get fin client_final) exp_cf)) (then (ret false)))
+      (let exp_sv "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
+      (if (not (call scram::scram_verify_server_final exp_sv (get fin expected_server_sig_b64))) (then (ret false)))
+      (if (call scram::scram_verify_server_final "v=0000000000000000000000000000000000000000000=" (get fin expected_server_sig_b64)) (then (ret false)))
+      (ret true)))
+)

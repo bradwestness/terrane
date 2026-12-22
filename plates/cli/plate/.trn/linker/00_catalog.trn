@@ -1743,17 +1743,8 @@
                       (set contracted csrc)
                       (set c_ast cast)))))))))
 
-      ; 1b. Lift any inline `(lambda ...)` inside dependency module prior to namespace qualification
-      (let lifted_dep (call compiler/ir_opt::lift_closures contracted c_ast))
-      (if (and (gt (len lifted_dep) 0) (le (len lifted_dep) MAX_LEX_BYTES) (ne (len lifted_dep) (len contracted)))
-        (then
-          (let ltoks (call compiler/sexpr_lexer::tokenize lifted_dep))
-          (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))
-          (if (and (ge (len last_) 4) (eq (load last_ 0) 0))
-            (then
-              (set contracted lifted_dep)
-              (set c_ast last_)))))
-
+      ; 1b. Note: inline `(lambda ...)` inside dependency modules are rewritten by `plate_linker`
+      ;     and lifted once after full module merging so cross-module `fn_type` definitions are in scope.
       (let fn_eff_tbl (call collect_fn_eff_table contracted c_ast))
 
       ; 2. Rewrite structs/enums/consts/intra-module calls via `compiler/plate_linker::rewrite_dep_module`

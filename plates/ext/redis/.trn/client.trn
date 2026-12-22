@@ -1,0 +1,437 @@
+; Native RESP3 / RESP2 Redis client over TCP & TLS 1.3 (`ext/redis/client`).
+(module ext/redis/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/redis/resp as resp)
+
+  (struct RedisConfig
+    (field host bytes)
+    (field port i64)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field username bytes)
+    (field password bytes)
+    (field db_index i64)
+    (field hello_resp3 bool)
+    (field timeout_ms i64))
+
+  (struct RedisConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field rx_buf bytes)
+    (field rx_off i64)
+    (field proto_ver i64)
+    (field last_err bytes))
+
+  (struct RedisPipeline
+    (field buf sb::StrBuf)
+    (field count i64))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))))
+
+  (fn i64_to_bytes
+    (params (val v i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 24))
+      (do (call sb::str_buf_push_i64 b v))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn redis_config_default
+    (params (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret RedisConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new RedisConfig host port false tc "" "" 0 true 5000))))
+
+  (fn redis_config_tls
+    (params (ref host bytes) (val port i64) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ret RedisConfig)
+    (body
+      (ret (new RedisConfig host port true tls_cfg "" "" 0 true 5000))))
+
+  (fn redis_config_with_auth
+    (params (val cfg RedisConfig) (ref username bytes) (ref password bytes) (val db_index i64))
+    (eff alloc)
+    (ret RedisConfig)
+    (body
+      (let db (select (lt db_index 0) 0 db_index))
+      (ret (new RedisConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
+             username password db (get cfg hello_resp3) (get cfg timeout_ms)))))
+
+  (fn transport_write
+    (params (mut conn RedisConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn RedisConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_frame
+    (params (mut conn RedisConn))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body
+      (let_mut reads 0)
+      (while (inv (and (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads)) (lt reads 4096)
+        (let buf (get conn rx_buf))
+        (let off0 (get conn rx_off))
+        (let blen (len buf))
+        (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
+        (if (lt off blen)
+          (then
+            (let v (call resp::decode_frame buf off))
+            (if (eq (get v kind) resp::RESP_INVALID)
+              (then
+                (set_field conn ok false)
+                (set_field conn last_err "invalid RESP frame")
+                (ret v)))
+            (if (ne (get v kind) resp::RESP_INCOMPLETE)
+              (then
+                (let c0 (get v consumed))
+                (let max_c (sub blen off))
+                (let c (select (and (gt c0 0) (le c0 max_c)) c0 max_c))
+                (let n_off (add off c))
+                (if (ge n_off blen)
+                  (then
+                    (set_field conn rx_buf "")
+                    (set_field conn rx_off 0))
+                  (else
+                    (if (gt n_off 4096)
+                      (then
+                        (set_field conn rx_buf (subslice_bytes buf n_off (sub blen n_off)))
+                        (set_field conn rx_off 0))
+                      (else (set_field conn rx_off n_off)))))
+                (ret v)))))
+        (let chunk (call transport_read conn 16384))
+        (if (eq (len chunk) 0)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "connection closed")
+            (ret (new resp::RespVal false resp::RESP_INVALID 0 false "connection closed" "" 0 0))))
+        (let rem (sub blen off))
+        (let init_cap (select (le rem 32768) (add rem 4096) 32768))
+        (let nb (call sb::str_buf_new init_cap))
+        (if (gt rem 0) (then (do (call sb::str_buf_push_slice nb buf off rem))))
+        (do (call sb::str_buf_push_bytes nb chunk))
+        (set_field conn rx_buf (call sb::str_buf_finish nb))
+        (set_field conn rx_off 0)
+        (set reads (add reads 1)))
+      (set_field conn ok false)
+      (ret (new resp::RespVal false resp::RESP_INVALID 0 false "read limit exceeded" "" 0 0))))
+
+  (fn redis_exec_raw
+    (params (mut conn RedisConn) (ref encoded_cmd bytes))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new resp::RespVal false resp::RESP_ERROR 0 false "connection closed" "" 0 0))))
+      (if (not (call transport_write conn encoded_cmd))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "write failed")
+          (ret (new resp::RespVal false resp::RESP_ERROR 0 false "write failed" "" 0 0))))
+      (let v (call read_frame conn))
+      (if (eq (get v kind) resp::RESP_ERROR) (then (set_field conn last_err (get v str_val))))
+      (ret v)))
+
+  (fn redis_close
+    (params (mut conn RedisConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn redis_is_open
+    (params (ref conn RedisConn))
+    (eff)
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn redis_connect
+    (params (ref cfg RedisConfig))
+    (eff alloc clock fs net rng)
+    (ret RedisConn)
+    (body
+      (let dt (call dummy_tls))
+      (let_mut conn (new RedisConn false false -1 dt "" 0 2 ""))
+      (if (get cfg use_tls)
+        (then
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then
+              (set_field conn last_err "TLS connect failed")
+              (ret conn)))
+          (set conn (new RedisConn true true -1 tc "" 0 2 "")))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then
+              (set_field conn last_err "TCP connect failed")
+              (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new RedisConn true false fd dt "" 0 2 ""))))
+      (let pw (get cfg password))
+      (let usr0 (get cfg username))
+      (let usr (select (gt (len usr0) 0) usr0 "default"))
+      (let_mut authed (eq (len pw) 0))
+      (if (get cfg hello_resp3)
+        (then
+          (let hcmd (select (gt (len pw) 0)
+                      (call resp::encode_cmd5 "HELLO" "3" "AUTH" usr pw)
+                      (call resp::encode_cmd2 "HELLO" "3")))
+          (let hr (call redis_exec_raw conn hcmd))
+          (if (get hr ok)
+            (then
+              (set_field conn proto_ver 3)
+              (set authed true)))))
+      (if (and (get conn ok) (not authed))
+        (then
+          (let acmd (select (gt (len usr0) 0)
+                      (call resp::encode_cmd3 "AUTH" usr0 pw)
+                      (call resp::encode_cmd2 "AUTH" pw)))
+          (let ar (call redis_exec_raw conn acmd))
+          (if (not (get ar ok))
+            (then
+              (do (call redis_close conn))
+              (set_field conn last_err (get ar str_val))
+              (ret conn)))))
+      (if (and (get conn ok) (gt (get cfg db_index) 0))
+        (then
+          (let sr (call redis_exec_raw conn (call resp::encode_cmd2 "SELECT" (call i64_to_bytes (get cfg db_index)))))
+          (if (not (get sr ok))
+            (then
+              (do (call redis_close conn))
+              (set_field conn last_err (get sr str_val))
+              (ret conn)))))
+      (ret conn)))
+
+  (fn redis_ping
+    (params (mut conn RedisConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd1 "PING")))
+      (ret (and (get v ok) (call cur::bytes_eq (get v str_val) "PONG")))))
+
+  (fn redis_get
+    (params (mut conn RedisConn) (ref key bytes))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body (ret (call redis_exec_raw conn (call resp::encode_cmd2 "GET" key)))))
+
+  (fn redis_set
+    (params (mut conn RedisConn) (ref key bytes) (ref val bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd3 "SET" key val)))
+      (ret (and (get v ok) (call cur::bytes_eq (get v str_val) "OK")))))
+
+  (fn redis_set_ex
+    (params (mut conn RedisConn) (ref key bytes) (ref val bytes) (val ttl_secs i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let ttl (select (lt ttl_secs 1) 1 ttl_secs))
+      (let v (call redis_exec_raw conn (call resp::encode_cmd5 "SET" key val "EX" (call i64_to_bytes ttl))))
+      (ret (and (get v ok) (call cur::bytes_eq (get v str_val) "OK")))))
+
+  (fn redis_del
+    (params (mut conn RedisConn) (ref key bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "DEL" key)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_incr
+    (params (mut conn RedisConn) (ref key bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "INCR" key)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_incr_by
+    (params (mut conn RedisConn) (ref key bytes) (val delta i64))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd3 "INCRBY" key (call i64_to_bytes delta))))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_expire
+    (params (mut conn RedisConn) (ref key bytes) (val ttl_secs i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd3 "EXPIRE" key (call i64_to_bytes ttl_secs))))
+      (ret (and (get v ok) (eq (get v kind) resp::RESP_INT) (eq (get v int_val) 1)))))
+
+  (fn redis_ttl
+    (params (mut conn RedisConn) (ref key bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "TTL" key)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -2)))
+
+  (fn redis_hset
+    (params (mut conn RedisConn) (ref key bytes) (ref field_name bytes) (ref val bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd4 "HSET" key field_name val)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_hget
+    (params (mut conn RedisConn) (ref key bytes) (ref field_name bytes))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body (ret (call redis_exec_raw conn (call resp::encode_cmd3 "HGET" key field_name)))))
+
+  (fn redis_lpush
+    (params (mut conn RedisConn) (ref key bytes) (ref val bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd3 "LPUSH" key val)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_rpop
+    (params (mut conn RedisConn) (ref key bytes))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body (ret (call redis_exec_raw conn (call resp::encode_cmd2 "RPOP" key)))))
+
+  (fn pipe_new
+    (params)
+    (eff alloc)
+    (ret RedisPipeline)
+    (body (ret (new RedisPipeline (call sb::str_buf_new 256) 0))))
+
+  (fn pipe_push_raw
+    (params (mut p RedisPipeline) (ref encoded_cmd bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (ge (get p count) 10000) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes (get p buf) encoded_cmd))
+      (set_field p count (add (get p count) 1))
+      (ret unit)))
+
+  (fn pipe_set
+    (params (mut p RedisPipeline) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call pipe_push_raw p (call resp::encode_cmd3 "SET" key val))) (ret unit)))
+
+  (fn pipe_get
+    (params (mut p RedisPipeline) (ref key bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call pipe_push_raw p (call resp::encode_cmd2 "GET" key))) (ret unit)))
+
+  (fn pipe_incr
+    (params (mut p RedisPipeline) (ref key bytes))
+    (eff alloc)
+    (ret unit)
+    (body (do (call pipe_push_raw p (call resp::encode_cmd2 "INCR" key))) (ret unit)))
+
+  (fn pipe_exec
+    (params (mut conn RedisConn) (mut p RedisPipeline))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body
+      (let cnt (get p count))
+      (if (or (le cnt 0) (gt cnt 10000))
+        (then (ret (new resp::RespVal true resp::RESP_ARRAY 0 false "" "*0\r\n" 0 4))))
+      (let payload (call sb::str_buf_finish (get p buf)))
+      (if (not (call transport_write conn payload))
+        (then
+          (set_field conn ok false)
+          (ret (new resp::RespVal false resp::RESP_ERROR 0 false "pipeline write failed" "" 0 0))))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 42))
+      (let _c (call sb::str_buf_push_u64 out cnt))
+      (do (call sb::str_buf_push_bytes out "\r\n"))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let r (call read_frame conn))
+        (if (eq (get r kind) resp::RESP_INVALID) (then (ret r)))
+        (do (call sb::str_buf_push_bytes out (get r raw_body)))
+        (set i (add i 1)))
+      (let packed (call sb::str_buf_finish out))
+      (ret (new resp::RespVal true resp::RESP_ARRAY cnt false "" packed cnt (len packed)))))
+
+  (fn redis_publish
+    (params (mut conn RedisConn) (ref channel bytes) (ref msg bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd3 "PUBLISH" channel msg)))
+      (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
+      (ret -1)))
+
+  (fn redis_subscribe
+    (params (mut conn RedisConn) (ref channel bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "SUBSCRIBE" channel)))
+      (ret (and (get v ok) (or (eq (get v kind) resp::RESP_ARRAY) (eq (get v kind) resp::RESP_PUSH))))))
+
+  (fn redis_unsubscribe
+    (params (mut conn RedisConn) (ref channel bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "UNSUBSCRIBE" channel)))
+      (ret (and (get v ok) (or (eq (get v kind) resp::RESP_ARRAY) (eq (get v kind) resp::RESP_PUSH))))))
+
+  (fn redis_next_message
+    (params (mut conn RedisConn))
+    (eff alloc net)
+    (ret resp::RespVal)
+    (body (ret (call read_frame conn))))
+)

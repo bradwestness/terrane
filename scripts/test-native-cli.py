@@ -10380,6 +10380,634 @@ class NativeCliSuite:
                 pres = run_cmd(pcmd, cwd=root)
                 assert pres.stdout.strip() == b"PAVE_CLIENT_V8_OK", f"V8 Pave client failed: {pres.stdout!r} {pres.stderr!r}"
 
+    def test_db_drivers_postgres_redis_sqlite(self) -> None:
+        """Suite #56: End-to-end live verification of ext/sqlite (migrations + WAL + SqlitePool),
+        ext/redis (RESP3 over TCP & TLS 1.3, HELLO 3 AUTH, pipelining, Pub/Sub, RedisPool + rate limiter),
+        and ext/postgres (v3 wire + SSLRequest TLS 1.3 STARTTLS + SCRAM-SHA-256 + Extended Queries +
+        pg_with_tx + schema migrations + PgPool) plus 4-target cross-compilation."""
+        import base64
+        import hashlib
+        import hmac
+        import sqlite3
+        import ssl
+        import struct
+        import threading
+
+        # 1. Verify all 3 plates & run unit test suites
+        run_cmd([self.terrane, "verify", "plates/ext/sqlite"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/redis"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/postgres"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/redis"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/postgres"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for TLS 1.3 DB interop test"
+
+        with tempfile.TemporaryDirectory(prefix="trn_db_e2e_") as td:
+            ws = Path(td)
+            certs = ws / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane DB Root CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+
+            # 2. In-process RESP3 server (TCP + TLS 1.3) supporting HELLO 3 AUTH, KV, Hash, List, Pipelining, Pub/Sub
+            r_lock = threading.Lock()
+            r_kv: dict[str, str] = {}
+            r_hash: dict[tuple[str, str], str] = {}
+            r_list: dict[str, list[str]] = {}
+            r_subs: dict[str, list[socket.socket]] = {}
+            r_metrics = {"hello3": 0, "tls_conns": 0}
+
+            def r_bulk(val: str | None) -> bytes:
+                if val is None:
+                    return b"_\r\n"
+                b = val.encode("utf-8")
+                return f"${len(b)}\r\n".encode() + b + b"\r\n"
+
+            def r_read_cmd(sock: socket.socket, buf: bytearray) -> list[str] | None:
+                def read_line() -> bytes | None:
+                    while True:
+                        idx = buf.find(b"\r\n")
+                        if idx >= 0:
+                            ln = bytes(buf[:idx])
+                            del buf[: idx + 2]
+                            return ln
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            return None
+                        buf.extend(chunk)
+
+                hdr = read_line()
+                if hdr is None or not hdr.startswith(b"*"):
+                    return None
+                n = int(hdr[1:])
+                parts: list[str] = []
+                for _ in range(n):
+                    bh = read_line()
+                    if bh is None or not bh.startswith(b"$"):
+                        return None
+                    blen = int(bh[1:])
+                    while len(buf) < blen + 2:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            return None
+                        buf.extend(chunk)
+                    parts.append(bytes(buf[:blen]).decode("utf-8"))
+                    del buf[: blen + 2]
+                return parts
+
+            def handle_redis_client(conn: socket.socket, is_tls: bool) -> None:
+                buf = bytearray()
+                subscribed: list[str] = []
+                try:
+                    if is_tls:
+                        conn = tls_ctx.wrap_socket(conn, server_side=True)
+                        with r_lock:
+                            r_metrics["tls_conns"] += 1
+                    conn.settimeout(5.0)
+                    while not stop_ev.is_set():
+                        cmd = r_read_cmd(conn, buf)
+                        if not cmd:
+                            break
+                        op = cmd[0].upper()
+                        if op == "HELLO":
+                            if len(cmd) >= 5 and cmd[2].upper() == "AUTH" and cmd[4] != "s3cret":
+                                conn.sendall(b"-WRONGPASS invalid password\r\n")
+                            else:
+                                with r_lock:
+                                    r_metrics["hello3"] += 1
+                                conn.sendall(b"%2\r\n$5\r\nproto\r\n:3\r\n$4\r\nrole\r\n$6\r\nmaster\r\n")
+                        elif op == "PING":
+                            conn.sendall(b"+PONG\r\n")
+                        elif op == "SELECT":
+                            conn.sendall(b"+OK\r\n")
+                        elif op == "SET":
+                            with r_lock:
+                                r_kv[cmd[1]] = cmd[2]
+                            conn.sendall(b"+OK\r\n")
+                        elif op == "GET":
+                            with r_lock:
+                                val = r_kv.get(cmd[1])
+                            conn.sendall(r_bulk(val))
+                        elif op == "DEL":
+                            with r_lock:
+                                d = 1 if cmd[1] in r_kv else 0
+                                r_kv.pop(cmd[1], None)
+                            conn.sendall(f":{d}\r\n".encode())
+                        elif op == "INCR":
+                            with r_lock:
+                                nv = int(r_kv.get(cmd[1], "0")) + 1
+                                r_kv[cmd[1]] = str(nv)
+                            conn.sendall(f":{nv}\r\n".encode())
+                        elif op == "INCRBY":
+                            with r_lock:
+                                nv = int(r_kv.get(cmd[1], "0")) + int(cmd[2])
+                                r_kv[cmd[1]] = str(nv)
+                            conn.sendall(f":{nv}\r\n".encode())
+                        elif op == "EXPIRE":
+                            conn.sendall(b":1\r\n")
+                        elif op == "TTL":
+                            conn.sendall(b":60\r\n")
+                        elif op == "HSET":
+                            with r_lock:
+                                r_hash[(cmd[1], cmd[2])] = cmd[3]
+                            conn.sendall(b":1\r\n")
+                        elif op == "HGET":
+                            with r_lock:
+                                val = r_hash.get((cmd[1], cmd[2]))
+                            conn.sendall(r_bulk(val))
+                        elif op == "LPUSH":
+                            with r_lock:
+                                lst = r_list.setdefault(cmd[1], [])
+                                lst.insert(0, cmd[2])
+                                ln = len(lst)
+                            conn.sendall(f":{ln}\r\n".encode())
+                        elif op == "RPOP":
+                            with r_lock:
+                                lst = r_list.get(cmd[1], [])
+                                val = lst.pop() if lst else None
+                            conn.sendall(r_bulk(val))
+                        elif op == "SUBSCRIBE":
+                            ch = cmd[1]
+                            with r_lock:
+                                r_subs.setdefault(ch, []).append(conn)
+                            subscribed.append(ch)
+                            conn.sendall(b">3\r\n$9\r\nsubscribe\r\n" + r_bulk(ch) + b":1\r\n")
+                        elif op == "PUBLISH":
+                            ch, msg = cmd[1], cmd[2]
+                            pkt = b">3\r\n$7\r\nmessage\r\n" + r_bulk(ch) + r_bulk(msg)
+                            with r_lock:
+                                targets = list(r_subs.get(ch, []))
+                            delivered = 0
+                            for s in targets:
+                                try:
+                                    s.sendall(pkt)
+                                    delivered += 1
+                                except OSError:
+                                    pass
+                            conn.sendall(f":{delivered}\r\n".encode())
+                        else:
+                            conn.sendall(b"-ERR unknown command\r\n")
+                except (OSError, ssl.SSLError):
+                    pass
+                finally:
+                    with r_lock:
+                        for ch in subscribed:
+                            if conn in r_subs.get(ch, []):
+                                r_subs[ch].remove(conn)
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+            def start_listener(handler_fn) -> tuple[socket.socket, int]:
+                ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                ls.bind(("127.0.0.1", 0))
+                ls.listen(16)
+                ls.settimeout(0.2)
+                port = ls.getsockname()[1]
+
+                def loop() -> None:
+                    while not stop_ev.is_set():
+                        try:
+                            c, _ = ls.accept()
+                        except socket.timeout:
+                            continue
+                        except OSError:
+                            break
+                        threading.Thread(target=handler_fn, args=(c,), daemon=True).start()
+
+                threading.Thread(target=loop, daemon=True).start()
+                return ls, port
+
+            r_tcp_ls, r_tcp_port = start_listener(lambda c: handle_redis_client(c, False))
+            r_tls_ls, r_tls_port = start_listener(lambda c: handle_redis_client(c, True))
+
+            # 3. In-process PostgreSQL v3.0 server (SSLRequest TLS 1.3 STARTTLS + SCRAM-SHA-256 + SQLite backend)
+            pg_lock = threading.Lock()
+            pg_db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            pg_metrics = {"ssl_upgrades": 0, "scram_ok": 0, "conns": 0}
+
+            def pg_frame(tag: bytes, body: bytes) -> bytes:
+                return tag + struct.pack("!I", len(body) + 4) + body
+
+            def pg_recv_exact(sock: socket.socket, n: int) -> bytes | None:
+                out = bytearray()
+                while len(out) < n:
+                    chunk = sock.recv(n - len(out))
+                    if not chunk:
+                        return None
+                    out.extend(chunk)
+                return bytes(out)
+
+            def pg_exec_sql(sql_txt: str, params: list[str | None] | None, in_tx: list[bool]) -> bytes:
+                out = bytearray()
+                up = sql_txt.strip().upper()
+                if up == "BEGIN":
+                    with pg_lock:
+                        pg_db.execute("BEGIN")
+                    in_tx[0] = True
+                    out += pg_frame(b"C", b"BEGIN\x00")
+                    return bytes(out)
+                if up == "COMMIT":
+                    with pg_lock:
+                        pg_db.execute("COMMIT")
+                    in_tx[0] = False
+                    out += pg_frame(b"C", b"COMMIT\x00")
+                    return bytes(out)
+                if up == "ROLLBACK":
+                    with pg_lock:
+                        if pg_db.in_transaction:
+                            pg_db.execute("ROLLBACK")
+                    in_tx[0] = False
+                    out += pg_frame(b"C", b"ROLLBACK\x00")
+                    return bytes(out)
+                # Translate PostgreSQL $1,$2,... placeholders to SQLite ?1,?2,...
+                q_sql = re.sub(r"\$(\d+)", r"?\1", sql_txt)
+                try:
+                    with pg_lock:
+                        cur_c = pg_db.cursor()
+                        if params is not None:
+                            cur_c.execute(q_sql, params)
+                        else:
+                            cur_c.execute(q_sql)
+                        if cur_c.description:
+                            cols = [d[0] for d in cur_c.description]
+                            rd = bytearray(struct.pack("!H", len(cols)))
+                            for cn in cols:
+                                rd += cn.encode("utf-8") + b"\x00" + struct.pack("!IHHIHI", 0, 0, 25, 65535, 0, 0)
+                            out += pg_frame(b"T", bytes(rd))
+                            rows = cur_c.fetchall()
+                            for row in rows:
+                                dr = bytearray(struct.pack("!H", len(row)))
+                                for cell in row:
+                                    if cell is None:
+                                        dr += struct.pack("!i", -1)
+                                    else:
+                                        cb = str(cell).encode("utf-8")
+                                        dr += struct.pack("!i", len(cb)) + cb
+                                out += pg_frame(b"D", bytes(dr))
+                            out += pg_frame(b"C", f"SELECT {len(rows)}\x00".encode())
+                        else:
+                            rc = cur_c.rowcount if cur_c.rowcount >= 0 else 0
+                            cmd_word = up.split()[0] if up else "OK"
+                            tag_s = f"INSERT 0 {rc}" if cmd_word == "INSERT" else f"{cmd_word} {rc}"
+                            out += pg_frame(b"C", tag_s.encode() + b"\x00")
+                except sqlite3.Error as exc:
+                    err = b"SERROR\x00C42000\x00M" + str(exc).encode("utf-8") + b"\x00\x00"
+                    out += pg_frame(b"E", err)
+                return bytes(out)
+
+            def handle_pg_client(conn: socket.socket) -> None:
+                try:
+                    conn.settimeout(5.0)
+                    # Startup / SSLRequest loop
+                    while True:
+                        hdr = pg_recv_exact(conn, 8)
+                        if not hdr:
+                            return
+                        mlen, code = struct.unpack("!II", hdr)
+                        if mlen == 8 and code == 80877103:
+                            conn.sendall(b"S")
+                            conn = tls_ctx.wrap_socket(conn, server_side=True)
+                            with pg_lock:
+                                pg_metrics["ssl_upgrades"] += 1
+                            continue
+                        rest = pg_recv_exact(conn, mlen - 8)
+                        if rest is None:
+                            return
+                        break
+
+                    with pg_lock:
+                        pg_metrics["conns"] += 1
+
+                    # SCRAM-SHA-256 SASL handshake (password = "pgpass123")
+                    conn.sendall(pg_frame(b"R", struct.pack("!I", 10) + b"SCRAM-SHA-256\x00\x00"))
+                    m_hdr = pg_recv_exact(conn, 5)
+                    if not m_hdr or m_hdr[0:1] != b"p":
+                        return
+                    m_len = struct.unpack("!I", m_hdr[1:])[0]
+                    m_body = pg_recv_exact(conn, m_len - 4)
+                    if not m_body:
+                        return
+                    z = m_body.index(0)
+                    mech = m_body[:z].decode()
+                    assert mech == "SCRAM-SHA-256"
+                    cf_len = struct.unpack("!I", m_body[z + 1 : z + 5])[0]
+                    c_first = m_body[z + 5 : z + 5 + cf_len].decode()
+                    c_bare = c_first[3:]  # strip "n,,"
+                    c_nonce = c_bare.split("r=")[1]
+                    full_nonce = c_nonce + "SrvNonce99"
+                    salt = b"0123456789abcdef"
+                    iters = 4096
+                    s_first = f"r={full_nonce},s={base64.b64encode(salt).decode()},i={iters}"
+                    conn.sendall(pg_frame(b"R", struct.pack("!I", 11) + s_first.encode()))
+
+                    m2_hdr = pg_recv_exact(conn, 5)
+                    if not m2_hdr or m2_hdr[0:1] != b"p":
+                        return
+                    m2_len = struct.unpack("!I", m2_hdr[1:])[0]
+                    c_final = (pg_recv_exact(conn, m2_len - 4) or b"").decode()
+                    parts = dict(kv.split("=", 1) for kv in c_final.split(","))
+                    salted = hashlib.pbkdf2_hmac("sha256", b"pgpass123", salt, iters, dklen=32)
+                    c_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+                    s_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+                    stored = hashlib.sha256(c_key).digest()
+                    auth_msg = f"{c_bare},{s_first},c=biws,r={full_nonce}".encode()
+                    c_sig = hmac.new(stored, auth_msg, hashlib.sha256).digest()
+                    exp_proof = bytes(a ^ b for a, b in zip(c_key, c_sig))
+                    if base64.b64decode(parts["p"]) != exp_proof:
+                        conn.sendall(pg_frame(b"E", b"SFATAL\x00C28P01\x00Mpassword auth failed\x00\x00"))
+                        return
+                    srv_sig = hmac.new(s_key, auth_msg, hashlib.sha256).digest()
+                    with pg_lock:
+                        pg_metrics["scram_ok"] += 1
+                    conn.sendall(pg_frame(b"R", struct.pack("!I", 12) + f"v={base64.b64encode(srv_sig).decode()}".encode()))
+                    conn.sendall(pg_frame(b"R", struct.pack("!I", 0)))
+                    conn.sendall(pg_frame(b"Z", b"I"))
+
+                    # Query loop (Simple Query 'Q' and Extended Query 'P'/'B'/'D'/'E'/'S')
+                    in_tx = [False]
+                    parsed_sql = ""
+                    bound_params: list[str | None] = []
+                    ext_out = bytearray()
+                    while not stop_ev.is_set():
+                        qh = pg_recv_exact(conn, 5)
+                        if not qh:
+                            break
+                        qtag = qh[0:1]
+                        qlen = struct.unpack("!I", qh[1:])[0]
+                        qbody = pg_recv_exact(conn, qlen - 4) if qlen > 4 else b""
+                        if qbody is None:
+                            break
+                        if qtag == b"X":
+                            break
+                        elif qtag == b"Q":
+                            sql_s = qbody.rstrip(b"\x00").decode("utf-8")
+                            resp = pg_exec_sql(sql_s, None, in_tx)
+                            conn.sendall(resp + pg_frame(b"Z", b"T" if in_tx[0] else b"I"))
+                        elif qtag == b"P":
+                            z1 = qbody.index(0)
+                            z2 = qbody.index(0, z1 + 1)
+                            parsed_sql = qbody[z1 + 1 : z2].decode("utf-8")
+                            ext_out += pg_frame(b"1", b"")
+                        elif qtag == b"B":
+                            z1 = qbody.index(0)
+                            z2 = qbody.index(0, z1 + 1)
+                            off = z2 + 1
+                            n_fmt = struct.unpack("!H", qbody[off : off + 2])[0]
+                            off += 2 + 2 * n_fmt
+                            n_par = struct.unpack("!H", qbody[off : off + 2])[0]
+                            off += 2
+                            bound_params = []
+                            for _ in range(n_par):
+                                plen = struct.unpack("!i", qbody[off : off + 4])[0]
+                                off += 4
+                                if plen < 0:
+                                    bound_params.append(None)
+                                else:
+                                    bound_params.append(qbody[off : off + plen].decode("utf-8"))
+                                    off += plen
+                            ext_out += pg_frame(b"2", b"")
+                        elif qtag == b"D":
+                            pass
+                        elif qtag == b"E":
+                            ext_out += pg_exec_sql(parsed_sql, bound_params, in_tx)
+                        elif qtag == b"S":
+                            conn.sendall(bytes(ext_out) + pg_frame(b"Z", b"T" if in_tx[0] else b"I"))
+                            ext_out.clear()
+                except (OSError, ssl.SSLError):
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+            pg_ls, pg_port = start_listener(handle_pg_client)
+
+            try:
+                # 4. Build and run native Terrane E2E binary exercising SQLite + Redis + Postgres!
+                app_dir = ws / "plates" / "db_e2e"
+                (app_dir / ".trn").mkdir(parents=True)
+                sq_dir = ws / "sq_data"
+                sq_dir.mkdir()
+                shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+                db_deps = (
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, io, clock, fs, net, rng`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                    "- `ext/redis` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/postgres` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                )
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# db_e2e\n\n## Permissions\n- Only: `alloc, io, clock, fs, net, rng`\n\n"
+                    + db_deps
+                    + "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# db_e2e/main\n\n## Permissions\n- Only: `alloc, io, clock, fs, net, rng`\n\n"
+                    + db_deps
+                    + "## Behavior\n\n### `main() -> int`\n",
+                    encoding="utf-8",
+                )
+                sq_lit = str(sq_dir).replace("\\", "\\\\").replace('"', '\\"')
+                ca_lit = str(ca_crt).replace("\\", "\\\\").replace('"', '\\"')
+                (app_dir / ".trn" / "main.trn").write_text(
+                    "(module db_e2e/main\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use ext/tls/conn as tls)\n"
+                    "  (use ext/sqlite/db as sq)\n"
+                    "  (use ext/sqlite/migrate as sqmig)\n"
+                    "  (use ext/sqlite/pool as sqpool)\n"
+                    "  (use ext/redis/resp as resp)\n"
+                    "  (use ext/redis/client as rc)\n"
+                    "  (use ext/redis/pool as rpool)\n"
+                    "  (use ext/postgres/wire as pgw)\n"
+                    "  (use ext/postgres/client as pg)\n"
+                    "  (use ext/postgres/migrate as pgmig)\n"
+                    "  (use ext/postgres/pool as pgpool)\n\n"
+                    "  (fn run_sqlite (params) (eff alloc io fs) (ret i64) (body\n"
+                    f"    (let sp (call sqpool::pool_open \"{sq_lit}\" \"app.db\" 2 5000))\n"
+                    "    (if (or (not (call sqpool::pool_is_open sp)) (ne (call sqpool::pool_reader_count sp) 2)) (then (ret 10)))\n"
+                    "    (let m_rc (call sqmig::apply_migrations_pack (get sp writer)\n"
+                    "      \"1\\x1finit\\x1fCREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\\x1e2\\x1fseed\\x1fINSERT INTO items(id,name) VALUES(1,'alpha');\"))\n"
+                    "    (if (ne m_rc 2) (then (ret 11)))\n"
+                    "    (if (ne (call sqmig::current_version (get sp writer)) 2) (then (ret 12)))\n"
+                    "    (if (ne (call sqmig::apply_migration (get sp writer) 1 \"init\" \"CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\") sqmig::MIGRATE_ALREADY_APPLIED) (then (ret 13)))\n"
+                    "    (if (ne (call sqmig::apply_migration (get sp writer) 1 \"init\" \"CREATE TABLE tampered(id INT);\") sqmig::MIGRATE_ERR_CHECKSUM) (then (ret 14)))\n"
+                    "    (let fn_w1 (lambda sq::TxFn (cap) (params (mut db sq::SqliteDb))\n"
+                    "      (if (not (call sq::exec_one_text db \"INSERT INTO items(id,name) VALUES(2,?1);\" \"beta\")) (then (ret -1)))\n"
+                    "      (ret 1)))\n"
+                    "    (let wr_ok (call sqpool::pool_with_write sp fn_w1))\n"
+                    "    (if (ne wr_ok 1) (then (ret 15)))\n"
+                    "    (let fn_w2 (lambda sq::TxFn (cap) (params (mut db sq::SqliteDb))\n"
+                    "      (let _i (call sq::exec_one_text db \"INSERT INTO items(id,name) VALUES(3,?1);\" \"rolledback\"))\n"
+                    "      (ret -5)))\n"
+                    "    (let wr_rb (call sqpool::pool_with_write sp fn_w2))\n"
+                    "    (if (ne wr_rb -5) (then (ret 16)))\n"
+                    "    (let fn_rd (lambda sqpool::ReadFn (cap) (params (mut db sq::SqliteDb))\n"
+                    "      (ret (call sq::query_scalar_int db \"SELECT count(*) FROM items;\"))))\n"
+                    "    (let rd1 (call sqpool::pool_with_read sp fn_rd))\n"
+                    "    (let rd2 (call sqpool::pool_with_read sp fn_rd))\n"
+                    "    (if (or (ne rd1 2) (ne rd2 2)) (then (ret 17)))\n"
+                    "    (let _sp_c (call sqpool::pool_close sp))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn run_redis (params (ref ca_pem bytes)) (eff alloc clock fs net rng) (ret i64) (body\n"
+                    "    (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))\n"
+                    f"    (let rcfg_tls (call rc::redis_config_with_auth (call rc::redis_config_tls \"127.0.0.1\" {r_tls_port} tcfg) \"default\" \"s3cret\" 0))\n"
+                    "    (let rconn (call rc::redis_connect rcfg_tls))\n"
+                    "    (if (or (not (call rc::redis_is_open rconn)) (ne (get rconn proto_ver) 3)) (then (ret 20)))\n"
+                    "    (if (not (call rc::redis_ping rconn)) (then (ret 21)))\n"
+                    "    (if (not (call rc::redis_set_ex rconn \"greet\" \"terrane\" 60)) (then (ret 22)))\n"
+                    "    (let gv (call rc::redis_get rconn \"greet\"))\n"
+                    "    (if (not (call cur::bytes_eq (get gv str_val) \"terrane\")) (then (ret 23)))\n"
+                    "    (if (ne (call rc::redis_hset rconn \"u:1\" \"role\" \"admin\") 1) (then (ret 24)))\n"
+                    "    (let hv (call rc::redis_hget rconn \"u:1\" \"role\"))\n"
+                    "    (if (not (call cur::bytes_eq (get hv str_val) \"admin\")) (then (ret 25)))\n"
+                    "    (if (ne (call rc::redis_lpush rconn \"q\" \"job1\") 1) (then (ret 26)))\n"
+                    "    (let lv (call rc::redis_rpop rconn \"q\"))\n"
+                    "    (if (not (call cur::bytes_eq (get lv str_val) \"job1\")) (then (ret 27)))\n"
+                    "    (let pipe (call rc::pipe_new))\n"
+                    "    (do (call rc::pipe_set pipe \"pk\" \"pv\"))\n"
+                    "    (do (call rc::pipe_get pipe \"pk\"))\n"
+                    "    (do (call rc::pipe_incr pipe \"cnt\"))\n"
+                    "    (let pres (call rc::pipe_exec rconn pipe))\n"
+                    "    (if (or (not (get pres ok)) (ne (get pres count) 3)) (then (ret 28)))\n"
+                    "    (let p1 (call resp::array_item (get pres raw_body) 1))\n"
+                    "    (let p2 (call resp::array_item (get pres raw_body) 2))\n"
+                    "    (if (or (not (call cur::bytes_eq (get p1 str_val) \"pv\")) (ne (get p2 int_val) 1)) (then (ret 29)))\n"
+                    f"    (let rsub (call rc::redis_connect (call rc::redis_config_default \"127.0.0.1\" {r_tcp_port})))\n"
+                    "    (if (not (call rc::redis_subscribe rsub \"alerts\")) (then (ret 30)))\n"
+                    "    (if (ne (call rc::redis_publish rconn \"alerts\" \"deploy-ok\") 1) (then (ret 31)))\n"
+                    "    (let pmsg (call rc::redis_next_message rsub))\n"
+                    "    (let p_ch (call resp::array_item (get pmsg raw_body) 1))\n"
+                    "    (let p_pl (call resp::array_item (get pmsg raw_body) 2))\n"
+                    "    (if (or (not (call cur::bytes_eq (get p_ch str_val) \"alerts\")) (not (call cur::bytes_eq (get p_pl str_val) \"deploy-ok\"))) (then (ret 32)))\n"
+                    "    (do (call rc::redis_close rsub))\n"
+                    "    (do (call rc::redis_close rconn))\n"
+                    "    (let rp (call rpool::redis_pool_new rcfg_tls 2))\n"
+                    "    (if (not (call rpool::redis_rate_limit_allow rp \"rl:k1\" 2 60)) (then (ret 33)))\n"
+                    "    (if (not (call rpool::redis_rate_limit_allow rp \"rl:k1\" 2 60)) (then (ret 34)))\n"
+                    "    (if (call rpool::redis_rate_limit_allow rp \"rl:k1\" 2 60) (then (ret 35)))\n"
+                    "    (do (call rpool::redis_pool_close rp))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn run_postgres (params (ref ca_pem bytes)) (eff alloc clock fs net rng) (ret i64) (body\n"
+                    "    (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))\n"
+                    f"    (let pcfg0 (call pg::pg_config_default \"127.0.0.1\" {pg_port} \"brad\" \"pgpass123\" \"terrane\"))\n"
+                    "    (let pcfg (call pg::pg_config_with_ssl pcfg0 pg::SSL_REQUIRE tcfg))\n"
+                    "    (let pconn (call pg::pg_connect pcfg))\n"
+                    "    (if (or (not (call pg::pg_is_open pconn)) (not (get pconn use_tls))) (then (ret 40)))\n"
+                    "    (if (ne (call pgmig::pg_apply_migration pconn 1 \"users\" \"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bio TEXT)\") pgmig::MIGRATE_APPLIED) (then (ret 41)))\n"
+                    "    (if (ne (call pgmig::pg_current_version pconn) 1) (then (ret 42)))\n"
+                    "    (if (ne (call pgmig::pg_apply_migration pconn 1 \"users\" \"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bio TEXT)\") pgmig::MIGRATE_ALREADY_APPLIED) (then (ret 43)))\n"
+                    "    (if (ne (call pgmig::pg_apply_migration pconn 1 \"users\" \"CREATE TABLE evil(x INT)\") pgmig::MIGRATE_ERR_CHECKSUM) (then (ret 44)))\n"
+                    "    (let ins_p (call pgw::pg_params_new))\n"
+                    "    (do (call pgw::pg_param_int ins_p 1))\n"
+                    "    (do (call pgw::pg_param_text ins_p \"Alice\"))\n"
+                    "    (do (call pgw::pg_param_null ins_p))\n"
+                    "    (let r_ins (call pg::pg_query_params pconn \"INSERT INTO users (id, name, bio) VALUES ($1, $2, $3)\" ins_p))\n"
+                    "    (if (or (not (get r_ins ok)) (ne (get r_ins rows_affected) 1)) (then (ret 45)))\n"
+                    "    (let fn_tx1 (lambda pg::PgTxFn (cap) (params (mut c pg::PgConn))\n"
+                    "      (let tp (call pgw::pg_params_new))\n"
+                    "      (do (call pgw::pg_param_int tp 2))\n"
+                    "      (do (call pgw::pg_param_text tp \"Bob\"))\n"
+                    "      (do (call pgw::pg_param_text tp \"builder\"))\n"
+                    "      (let rr (call pg::pg_query_params c \"INSERT INTO users (id, name, bio) VALUES ($1, $2, $3)\" tp))\n"
+                    "      (ret (select (get rr ok) 1 -1))))\n"
+                    "    (let tx_ok (call pg::pg_with_tx pconn fn_tx1))\n"
+                    "    (if (ne tx_ok 1) (then (ret 46)))\n"
+                    "    (let fn_tx2 (lambda pg::PgTxFn (cap) (params (mut c pg::PgConn))\n"
+                    "      (let _r (call pg::pg_exec c \"INSERT INTO users (id, name, bio) VALUES (3, 'Ghost', NULL)\"))\n"
+                    "      (ret -9)))\n"
+                    "    (let tx_rb (call pg::pg_with_tx pconn fn_tx2))\n"
+                    "    (if (ne tx_rb -9) (then (ret 47)))\n"
+                    "    (let qp (call pgw::pg_params_new))\n"
+                    "    (do (call pgw::pg_param_int qp 1))\n"
+                    "    (let r_sel (call pg::pg_query_params pconn \"SELECT id, name, bio FROM users WHERE id >= $1 ORDER BY id\" qp))\n"
+                    "    (if (or (not (get r_sel ok)) (ne (get r_sel row_count) 2) (ne (get r_sel col_count) 3)) (then (ret 48)))\n"
+                    "    (if (or (ne (call pg::pg_result_cell_int r_sel 0 0) 1) (not (call cur::bytes_eq (call pg::pg_result_cell r_sel 0 1) \"Alice\")) (not (call pg::pg_result_is_null r_sel 0 2))) (then (ret 49)))\n"
+                    "    (if (not (call cur::bytes_eq (call pg::pg_result_cell r_sel 1 2) \"builder\")) (then (ret 50)))\n"
+                    "    (let jout (call pg::pg_result_to_json r_sel))\n"
+                    "    (if (or (lt (call cur::index_of_slice jout 0 \"\\\"name\\\":\\\"Alice\\\"\") 0) (lt (call cur::index_of_slice jout 0 \"\\\"bio\\\":null\") 0)) (then (ret 51)))\n"
+                    "    (do (call pg::pg_close pconn))\n"
+                    "    (let pp (call pgpool::pg_pool_new pcfg 2))\n"
+                    "    (let fn_cnt (lambda pg::PgTxFn (cap) (params (mut c pg::PgConn))\n"
+                    "      (let rr (call pg::pg_exec c \"SELECT count(*) FROM users\"))\n"
+                    "      (ret (call pg::pg_result_cell_int rr 0 0))))\n"
+                    "    (let c_cnt (call pgpool::pg_pool_with_tx pp fn_cnt))\n"
+                    "    (if (ne c_cnt 2) (then (ret 52)))\n"
+                    "    (do (call pgpool::pg_pool_close pp))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn main (params) (eff alloc io clock fs net rng) (ret i64) (body\n"
+                    f"    (let ca_pem (host fs.read_bytes \"{ca_lit}\"))\n"
+                    "    (let e1 (call run_sqlite))\n"
+                    "    (if (ne e1 0) (then (ret e1)))\n"
+                    "    (let e2 (call run_redis ca_pem))\n"
+                    "    (if (ne e2 0) (then (ret e2)))\n"
+                    "    (let e3 (call run_postgres ca_pem))\n"
+                    "    (if (ne e3 0) (then (ret e3)))\n"
+                    "    (do (host io.write_bytes \"DB_DRIVERS_E2E_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+                out_bin = ws / exe("db_e2e")
+                run_cmd([self.terrane, "build", "plates/db_e2e", "--native", "--no-cache", "-o", str(out_bin)], cwd=ws)
+                res = run_cmd([str(out_bin)], cwd=ws)
+                assert res.stdout == b"DB_DRIVERS_E2E_OK", f"db_e2e failed: out={res.stdout!r} err={res.stderr!r}"
+                assert r_metrics["hello3"] >= 2 and r_metrics["tls_conns"] >= 2, f"expected Redis TLS+HELLO3: {r_metrics}"
+                assert pg_metrics["ssl_upgrades"] >= 2 and pg_metrics["scram_ok"] >= 2, f"expected PG STARTTLS+SCRAM: {pg_metrics}"
+
+                # 5. Cross-compile db_e2e to all 4 native targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    tb = ws / f"db_e2e_{tgt}"
+                    run_cmd([self.terrane, "build", "plates/db_e2e", "--native", "--target", tgt, "-o", str(tb)], cwd=ws)
+                    assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+            finally:
+                stop_ev.set()
+                for ls in (r_tcp_ls, r_tls_ls, pg_ls):
+                    try:
+                        ls.close()
+                    except OSError:
+                        pass
+                pg_db.close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -10437,6 +11065,7 @@ class NativeCliSuite:
             self.test_first_class_closures_all_targets,
             self.test_ext_closure_ergonomics,
             self.test_dom_capability_and_js_interop,
+            self.test_db_drivers_postgres_redis_sqlite,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -1,0 +1,66 @@
+; Transactional SHA-256 checksum-verified PostgreSQL schema migration runner (`ext/postgres/migrate`).
+(module ext/postgres/migrate
+  (use std/core/cursor as cur)
+  (use std/alloc/sha256 as sha)
+  (use ext/postgres/wire as wire)
+  (use ext/postgres/client as pg)
+
+  (const MIGRATE_ALREADY_APPLIED i64 0)
+  (const MIGRATE_APPLIED i64 1)
+  (const MIGRATE_ERR_SQL i64 -1)
+  (const MIGRATE_ERR_CHECKSUM i64 -2)
+  (const MIGRATE_ERR_INVALID i64 -3)
+
+  (fn pg_ensure_migrations_table
+    (params (mut conn pg::PgConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (call pg::pg_is_open conn)) (then (ret false)))
+      (let r (call pg::pg_exec conn
+               "CREATE TABLE IF NOT EXISTS _terrane_migrations (version BIGINT PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL)"))
+      (ret (get r ok))))
+
+  (fn pg_current_version
+    (params (mut conn pg::PgConn))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (call pg_ensure_migrations_table conn)) (then (ret -1)))
+      (let r (call pg::pg_exec conn "SELECT COALESCE(MAX(version), 0) FROM _terrane_migrations"))
+      (if (or (not (get r ok)) (le (get r row_count) 0)) (then (ret -1)))
+      (ret (call pg::pg_result_cell_int r 0 0))))
+
+  (fn pg_apply_migration
+    (params (mut conn pg::PgConn) (val version i64) (ref name bytes) (ref sql bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (or (not (call pg::pg_is_open conn)) (le version 0) (eq (len name) 0) (eq (len sql) 0))
+        (then (ret MIGRATE_ERR_INVALID)))
+      (if (not (call pg_ensure_migrations_table conn)) (then (ret MIGRATE_ERR_SQL)))
+      (let csum (call sha::sha256_hex sql))
+      (let qp (call wire::pg_params_new))
+      (do (call wire::pg_param_int qp version))
+      (let chk (call pg::pg_query_params conn "SELECT checksum FROM _terrane_migrations WHERE version = $1" qp))
+      (if (not (get chk ok)) (then (ret MIGRATE_ERR_SQL)))
+      (if (gt (get chk row_count) 0)
+        (then
+          (let prev (call pg::pg_result_cell chk 0 0))
+          (if (call cur::bytes_eq prev csum) (then (ret MIGRATE_ALREADY_APPLIED)))
+          (ret MIGRATE_ERR_CHECKSUM)))
+      (let body_fn (lambda pg::PgTxFn
+                     (cap (version i64) (name bytes) (sql bytes) (csum bytes))
+                     (params (mut c pg::PgConn))
+                     (let r_ddl (call pg::pg_exec c sql))
+                     (if (not (get r_ddl ok)) (then (ret MIGRATE_ERR_SQL)))
+                     (let ip (call wire::pg_params_new))
+                     (do (call wire::pg_param_int ip version))
+                     (do (call wire::pg_param_text ip name))
+                     (do (call wire::pg_param_text ip csum))
+                     (let r_ins (call pg::pg_query_params c
+                                  "INSERT INTO _terrane_migrations (version, name, checksum) VALUES ($1, $2, $3)" ip))
+                     (if (not (get r_ins ok)) (then (ret MIGRATE_ERR_SQL)))
+                     (ret MIGRATE_APPLIED)))
+      (ret (call pg::pg_with_tx conn body_fn))))
+)

@@ -989,6 +989,91 @@
       (do (call rw_byte out st 41))
       (ret unit)))
 
+  ; Rewrites `(lambda FType (cap (v T) ...) (params (mode p T) ...) body...)` inside a dependency module.
+  (fn rw_lambda
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val a1 i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (ref consts_tbl buf) (val consts_cnt i64) (mut shad buf) (val shad_len i64) (val shad_res i64) (mut out bytes) (mut st buf) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+              (ge a1 0) (lt a1 node_count)
+              (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
+              (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (do (call rw_byte out st 32))
+      (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+      (let a2 (load ast (add 7 (mul a1 4))))
+      (if (or (lt a2 0) (ge a2 node_count)) (then (do (call rw_byte out st 41)) (ret unit)))
+      ; Rewrite (cap (v T) ...)
+      (do (call rw_lit out st " (cap"))
+      (let cap_fc (load ast (add 6 (mul a2 4))))
+      (let_mut cc -1)
+      (if (and (ge cap_fc 0) (lt cap_fc node_count)) (then (set cc (load ast (add 7 (mul cap_fc 4))))))
+      (let_mut cg 0)
+      (while (inv (and (ge cg 0) (le cg node_count))) (decreases (sub node_count cg))
+        (and (ge cc 0) (lt cc node_count) (lt cg node_count))
+        (let cv (load ast (add 6 (mul cc 4))))
+        (if (and (ge cv 0) (lt cv node_count))
+          (then
+            (let ct (load ast (add 7 (mul cv 4))))
+            (if (and (ge ct 0) (lt ct node_count))
+              (then
+                (do (call rw_lit out st " ("))
+                (do (call rw_verbatim src ast node_count cv out st (add depth 1)))
+                (do (call rw_byte out st 32))
+                (do (call rw_type_node src ast node_count ct ns types_tbl types_cnt out st))
+                (do (call rw_byte out st 41))))))
+        (set cc (load ast (add 7 (mul cc 4))))
+        (set cg (add cg 1)))
+      (do (call rw_byte out st 41))
+      (let a3 (load ast (add 7 (mul a2 4))))
+      (if (or (lt a3 0) (ge a3 node_count)) (then (do (call rw_byte out st 41)) (ret unit)))
+      ; Rewrite (params (mode p T) ...) and record params in shad
+      (do (call rw_lit out st " (params"))
+      (let_mut cur_sl shad_len)
+      (let par_fc (load ast (add 6 (mul a3 4))))
+      (let_mut pc -1)
+      (if (and (ge par_fc 0) (lt par_fc node_count)) (then (set pc (load ast (add 7 (mul par_fc 4))))))
+      (let_mut pg 0)
+      (while (inv (and (ge pg 0) (le pg node_count) (ge cur_sl shad_len) (le cur_sl 256))) (decreases (sub node_count pg))
+        (and (ge pc 0) (lt pc node_count) (lt pg node_count))
+        (let pm (load ast (add 6 (mul pc 4))))
+        (if (and (ge pm 0) (lt pm node_count))
+          (then
+            (let pn (load ast (add 7 (mul pm 4))))
+            (if (and (ge pn 0) (lt pn node_count))
+              (then
+                (let pt (load ast (add 7 (mul pn 4))))
+                (if (and (ge pt 0) (lt pt node_count))
+                  (then
+                    (if (lt cur_sl 256)
+                      (then
+                        (let psp (load ast (add 5 (mul pn 4))))
+                        (store shad (mul cur_sl 2) (shr_u psp 32))
+                        (store shad (add (mul cur_sl 2) 1) (band psp 0xFFFF_FFFF))
+                        (set cur_sl (add cur_sl 1))))
+                    (do (call rw_lit out st " ("))
+                    (do (call rw_verbatim src ast node_count pm out st (add depth 1)))
+                    (do (call rw_byte out st 32))
+                    (do (call rw_verbatim src ast node_count pn out st (add depth 1)))
+                    (do (call rw_byte out st 32))
+                    (do (call rw_type_node src ast node_count pt ns types_tbl types_cnt out st))
+                    (do (call rw_byte out st 41))))))))
+        (set pc (load ast (add 7 (mul pc 4))))
+        (set pg (add pg 1)))
+      (do (call rw_byte out st 41))
+      ; Rewrite body statements
+      (let_mut cur (load ast (add 7 (mul a3 4))))
+      (let_mut bg 0)
+      (while (inv (and (ge bg 0) (le bg node_count))) (decreases (sub node_count bg))
+        (and (ge cur 0) (lt cur node_count) (lt bg node_count))
+        (do (call rw_byte out st 32))
+        (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad cur_sl shad_res out st (add depth 1)))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set bg (add bg 1)))
+      (do (call rw_byte out st 41))
+      (ret unit)))
+
   ; Rewrites an expression AST node: qualifies local `(call ...)`, mangles `(new ...)`/`(make ...)`,
   ; inlines non-shadowed `(const ...)` atoms, and respects `(forall var ...)` binding scope.
   (fn rw_expr
@@ -1060,6 +1145,12 @@
             (set cur (load ast (add 7 (mul cur 4))))
             (set g (add g 1)))
           (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (lambda FType (cap ...) (params ...) body...)
+      (if (and (call slice_eq_lit src hs hl "lambda") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_lambda src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st depth))
           (ret unit)))
 
       ; (fn_ref FType target_fn) / (closure FType target_fn env_expr)

@@ -10,8 +10,14 @@ via Terrane's compile-time `## Wasm` streaming AOT compiler.
   a minimal custom WASI Preview 1 VFS pinned strictly to preopen directory `dir` (with `open_file_readonly`
   enforcing `fs_ro = true`).
 - **SQL-injection-safe by default:** Parameterized statements (`prepare`, `bind_int`, `bind_text`,
-  `bind_null`, `step`, `col_int`, `col_text`, `query_json`) plus ergonomic one-liners (`exec`,
-  `exec_one_text`, `exec_one_int`, `exec_two_text`, `query_scalar_int`, `query_all_json`).
+  `bind_null`, `step`, `col_int`, `col_text`, `query_json`), closure-driven transactions (`with_tx`),
+  plus ergonomic one-liners (`exec`, `exec_one_text`, `exec_one_int`, `exec_two_text`,
+  `query_scalar_int`, `query_all_json`).
+- **Production migrations & single-writer/read-pool (`ext/sqlite/{migrate,pool}`):** WAL +
+  `synchronous=NORMAL` + `foreign_keys=ON` + `busy_timeout` presets (`configure_production`),
+  transactional SHA-256 checksum-verified schema migrations (`apply_migration`,
+  `apply_migrations_pack`), and a single-writer + bounded read-only reader pool (`SqlitePool` with
+  `pool_with_write` and round-robin `pool_with_read`).
 
 ## Usage
 

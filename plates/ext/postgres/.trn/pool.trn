@@ -1,0 +1,94 @@
+; Bounded PostgreSQL connection pool (`ext/postgres/pool`).
+(module ext/postgres/pool
+  (use ext/tls/conn as tls)
+  (use ext/postgres/client as pg)
+
+  (struct PgPool
+    (field cfg pg::PgConfig)
+    (field max_conns i64)
+    (field next_idx i64)
+    (field c0 pg::PgConn)
+    (field c1 pg::PgConn)
+    (field c2 pg::PgConn)
+    (field c3 pg::PgConn))
+
+  (fn empty_conn
+    (params)
+    (eff alloc)
+    (ret pg::PgConn)
+    (body
+      (let e (alloc_bytes 0))
+      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))
+      (ret (new pg::PgConn false false -1 dt "" 0 73 ""))))
+
+  (fn is_healthy
+    (params (ref c pg::PgConn))
+    (eff)
+    (ret bool)
+    (body (ret (and (call pg::pg_is_open c) (eq (call pg::pg_tx_status c) 73)))))
+
+  (fn pg_pool_new
+    (params (val cfg pg::PgConfig) (val max_conns i64))
+    (eff alloc)
+    (ret PgPool)
+    (body
+      (let cap (select (lt max_conns 1) 1 (select (gt max_conns 4) 4 max_conns)))
+      (ret (new PgPool cfg cap 0 (call empty_conn) (call empty_conn) (call empty_conn) (call empty_conn)))))
+
+  (fn pg_pool_with_conn
+    (params (mut pool PgPool) (val body pg::PgTxFn))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let cap (get pool max_conns))
+      (if (le cap 0) (then (ret -1)))
+      (let idx0 (get pool next_idx))
+      (let idx (select (and (ge idx0 0) (lt idx0 cap)) idx0 0))
+      (let nxt (add idx 1))
+      (set_field pool next_idx (select (ge nxt cap) 0 nxt))
+      (let cfg (get pool cfg))
+      (if (eq idx 0)
+        (then
+          (if (not (call is_healthy (get pool c0)))
+            (then (do (call pg::pg_close (get pool c0))) (set_field pool c0 (call pg::pg_connect cfg))))
+          (if (not (call pg::pg_is_open (get pool c0))) (then (ret -1)))
+          (ret (call_fn body (get pool c0)))))
+      (if (eq idx 1)
+        (then
+          (if (not (call is_healthy (get pool c1)))
+            (then (do (call pg::pg_close (get pool c1))) (set_field pool c1 (call pg::pg_connect cfg))))
+          (if (not (call pg::pg_is_open (get pool c1))) (then (ret -1)))
+          (ret (call_fn body (get pool c1)))))
+      (if (eq idx 2)
+        (then
+          (if (not (call is_healthy (get pool c2)))
+            (then (do (call pg::pg_close (get pool c2))) (set_field pool c2 (call pg::pg_connect cfg))))
+          (if (not (call pg::pg_is_open (get pool c2))) (then (ret -1)))
+          (ret (call_fn body (get pool c2)))))
+      (if (not (call is_healthy (get pool c3)))
+        (then (do (call pg::pg_close (get pool c3))) (set_field pool c3 (call pg::pg_connect cfg))))
+      (if (not (call pg::pg_is_open (get pool c3))) (then (ret -1)))
+      (ret (call_fn body (get pool c3)))))
+
+  (fn pg_pool_with_tx
+    (params (mut pool PgPool) (val body pg::PgTxFn))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let wrap (lambda pg::PgTxFn
+                  (cap (body pg::PgTxFn))
+                  (params (mut c pg::PgConn))
+                  (ret (call pg::pg_with_tx c body))))
+      (ret (call pg_pool_with_conn pool wrap))))
+
+  (fn pg_pool_close
+    (params (mut pool PgPool))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (do (call pg::pg_close (get pool c0)))
+      (do (call pg::pg_close (get pool c1)))
+      (do (call pg::pg_close (get pool c2)))
+      (do (call pg::pg_close (get pool c3)))
+      (ret unit)))
+)
