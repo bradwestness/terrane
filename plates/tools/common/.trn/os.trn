@@ -180,4 +180,32 @@
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a out_path))
       (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
+
+  ; Verifies `target` quietly via sibling `terrane-verify __verify_quiet <target> <1|0>`.
+  (fn verify_quiet_via_sibling
+    (params (ref target bytes) (val use_cache bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let a (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes a "__verify_quiet"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a target))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
+      (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
+
+  ; Proves a bare `.trn` module quietly via sibling `terrane-verify __prove_quiet <trn_path> <1|0>`.
+  (fn prove_quiet_via_sibling
+    (params (ref trn_path bytes) (val use_cache bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let a (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes a "__prove_quiet"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a trn_path))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
+      (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
 )

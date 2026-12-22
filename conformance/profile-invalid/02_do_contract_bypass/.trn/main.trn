@@ -1,0 +1,7 @@
+(module invalid_02/main
+  (fn set_v (params (mut b buf) (val v i64)) (eff) (req (ge (len b) 1)) (ens (eq (load b 0) v)) (ret i64)
+    (body (store b 0 v) (ret v)))
+  (fn set_one (params (mut b buf)) (eff) (req (ge (len b) 1)) (ens (eq result 1)) (ret i64)
+    (body
+      (do (call set_v b 1) (call set_v b 2))
+      (ret (load b 0)))))

@@ -1,0 +1,15 @@
+(module invalid_10/main
+  (fn bump (params (mut b buf)) (eff) (req (ge (len b) 1)) (ens (and (ge result 0) (le result 100))) (ret i64)
+    (body
+      (let v (load b 0))
+      (if (and (ge v 0) (lt v 100)) (then (store b 0 (add v 1))))
+      (ret (select (and (ge v 0) (le v 100)) v 0))))
+  (fn loop_mut (params) (eff alloc) (ens (eq result 0)) (ret i64)
+    (body
+      (let b (alloc 1))
+      (store b 0 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 5))) (decreases (sub 5 i)) (lt i 5)
+        (let _y (add 1 (call bump b)))
+        (set i (add i 1)))
+      (ret (load b 0)))))

@@ -62,3 +62,11 @@ Verifies `target` via sibling `terrane-verify verify <target>`.
 ### `verify_file_json_via_sibling(spec_path: bytes, out_path: bytes) -> int`
 
 Verifies a single spec file via sibling `terrane-verify __verify_file_json <spec_path> <out_path>`.
+
+### `verify_quiet_via_sibling(target: bytes, use_cache: bool) -> int`
+
+Verifies a spec file or Plate directory quietly via sibling `terrane-verify __verify_quiet <target> <1|0>` (silent on success; prints diagnostics to stderr on failure).
+
+### `prove_quiet_via_sibling(trn_path: bytes, use_cache: bool) -> int`
+
+Proves a bare `.trn` module quietly via sibling `terrane-verify __prove_quiet <trn_path> <1|0>` (silent on success; prints diagnostics to stderr on failure).

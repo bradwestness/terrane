@@ -86,12 +86,13 @@ $Tools = @(
 )
 
 function Invoke-ParallelBuild {
-    param([string]$Cli, [string]$OutSub, [bool]$NoCache, [array]$ToolList)
+    param([string]$Cli, [string]$OutSub, [bool]$NoCache, [bool]$NoVerify, [array]$ToolList)
     $procs = @()
     foreach ($t in $ToolList) {
         $dst = Join-Path $OutSub $t[1]
         $args = @("build", "plates/tools/$($t[0])", "--native")
         if ($NoCache) { $args += "--no-cache" }
+        if ($NoVerify) { $args += "--no-verify" }
         $args += @("-o", $dst)
         $proc = Start-Process -FilePath $Cli -ArgumentList $args -NoNewWindow -PassThru
         $procs += @{ Name = $t[0]; Proc = $proc }
@@ -107,15 +108,15 @@ try {
     New-Item -ItemType Directory -Force -Path ".terrane\cache\trno", ".terrane\cache\artifacts" | Out-Null
 
     Write-Host "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using $Stage0Cli)"
-    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -ToolList $CoreTools
+    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $false -ToolList $CoreTools
 
-    Write-Host "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache)"
+    Write-Host "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
     $Stage1Cli = Join-Path $Stage1Dir "terrane.exe"
-    Invoke-ParallelBuild -Cli $Stage1Cli -OutSub $Stage2Dir -NoCache $true -ToolList $Tools
+    Invoke-ParallelBuild -Cli $Stage1Cli -OutSub $Stage2Dir -NoCache $true -NoVerify $true -ToolList $Tools
 
-    Write-Host "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache, bit-exact fixed-point verification)"
+    Write-Host "==> Stage 2 -> Stage 3 (5 tools in parallel, --no-cache --no-verify, bit-exact fixed-point verification)"
     $Stage2Cli = Join-Path $Stage2Dir "terrane.exe"
-    Invoke-ParallelBuild -Cli $Stage2Cli -OutSub $Stage3Dir -NoCache $true -ToolList $Tools
+    Invoke-ParallelBuild -Cli $Stage2Cli -OutSub $Stage3Dir -NoCache $true -NoVerify $true -ToolList $Tools
 
     foreach ($t in $Tools) {
         $p2 = Join-Path $Stage2Dir $t[1]

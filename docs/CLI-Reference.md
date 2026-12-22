@@ -127,10 +127,11 @@ Run Z3 SMT verification directly on a `.trn` file (preconditions, postconditions
 
 ### `terrane run [target] [-- <args...>]`
 
-Run an executable Plate directory, a `.trn` file export, or any Core Wasm 1.0, WASI Preview 1, or WebAssembly Component `.wasm` file. Arguments after `--` are passed to the program.
+Run an executable Plate directory, a `.trn` file export, or any Core Wasm 1.0, WASI Preview 1, or WebAssembly Component `.wasm` file. Arguments after `--` are passed to the program. Plate and `.trn` targets are verified/proved automatically before execution unless `--no-verify` is passed.
 
 | Flag | Description |
 | :--- | :--- |
+| `--no-verify` | Explicitly opt out of default pre-run verification/proof |
 | `--aot` | Compile and execute via the Streaming Near-Native Wasm-to-Native AOT engine |
 | `--release` | Enable LLVM-assisted / optimized native codegen when available |
 | `--fn <name>` | Invoke a specific exported function instead of `main` |
@@ -169,34 +170,36 @@ Build and serve a capability-confined HTTP API Plate (including declarative `## 
 
 ### `terrane build <target> -o <out>`
 
-Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Core Wasm 1.0 module, a WebAssembly Component, or a standalone native executable.
+Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Core Wasm 1.0 module, a WebAssembly Component, or a standalone native executable. Native builds (`--native` / `--target`) automatically run `terrane verify` before code generation unless `--no-verify` is explicitly passed.
 
 | Flag | Description |
 | :--- | :--- |
 | `-o, --out <path>` | Output binary or `.wasm` path *(required)* |
-| `--native` | Emit a standalone zero-dependency native executable |
+| `--native` | Emit a standalone zero-dependency native executable (verifies spec/contracts by default) |
 | `--target <triple>` | Cross-compile target (implies `--native`): `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, or `llvm` / `llvm-ir` to emit LLVM 18+ IR (full LLVM triples also accepted) |
 | `--component` | Emit a WebAssembly Component (`.component.wasm`) |
 | `--aot` | Force Wasm-to-Native Streaming AOT lowering |
 | `--release` | Enable optimized native codegen |
 | `--verify` | Run full Z3 spec verification before emitting |
+| `--no-verify` | Explicitly opt out of default pre-build verification on `--native` / `--target` builds |
 | `--z3 <path\|wasm>` | Custom Z3 solver for `--verify` |
 | `--no-cache` | Bypass `.terrane/cache/` object cache |
 | `--json` | Emit structured build summary JSON |
 
 ### `terrane emit <file> -o <out>`
 
-Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a native executable directly from a `.trn` file.
+Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a native executable directly from a `.trn` or `.trn.v.md` file. Native emission (`--native` / `--target`) verifies by default unless `--no-verify` is passed.
 
 | Flag | Description |
 | :--- | :--- |
 | `-o, --out <path>` | Output path *(required)* |
-| `--native` | Emit a native executable |
+| `--native` | Emit a native executable (verifies by default) |
 | `--target <triple>` | Cross-compilation target (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, or `llvm` / `llvm-ir`) |
 | `--component` | Emit a WebAssembly Component |
 | `--aot` | Emit via Streaming Wasm AOT |
 | `--release` | Optimized native codegen |
 | `--spec <file>` | Attach a `.trn.v.md` boundary spec |
+| `--no-verify` | Explicitly opt out of default pre-emit verification on `--native` / `--target` |
 | `--no-cache` | Bypass build cache |
 | `--self-hosted` | Force self-hosted `.wasm` emitter pass |
 

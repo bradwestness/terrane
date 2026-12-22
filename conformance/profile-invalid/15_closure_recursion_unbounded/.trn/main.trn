@@ -1,0 +1,8 @@
+(module invalid_15/main
+  (fn_type F (params i64) (eff) (ret i64))
+  (fn apply_i (params (val f F) (val n i64)) (eff) (ret i64)
+    (body (ret (call_fn f n))))
+  (fn cl_rec (params (val n i64)) (eff) (req (ge n 0)) (decreases n) (ens (eq result 0)) (ret i64)
+    (body
+      (if (le n 0) (then (ret 0)))
+      (ret (call apply_i (fn_ref F cl_rec) (sub n 1))))))

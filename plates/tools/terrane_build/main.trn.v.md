@@ -30,5 +30,7 @@ Entrypoint for `terrane-build` (`emit`, `build`, `run`, `plate compose`, `bootst
 
 Executes `emit`, `build`, `run`, `plate compose`, `bootstrap`, or internal silent sibling emission
 (`__emit_native` / `__emit_component`) on bare metal with zero `smt`, `net`, `http`, or `db` permissions.
+Native `build --native`, `emit --native`, and `run` verify their spec/contracts via sibling
+`terrane-verify` by default unless `--no-verify` is explicitly passed.
 
 - Returns `result >= 0`

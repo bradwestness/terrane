@@ -1,0 +1,6 @@
+(module invalid_17/main
+  (fn big_alloc (params (val x i64)) (eff alloc) (ret i64)
+    (body
+      (let b (alloc 1048576))
+      (store b 0 x)
+      (ret (load b 0)))))

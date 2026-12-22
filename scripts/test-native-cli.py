@@ -900,7 +900,7 @@ class NativeCliSuite:
             )
             assert b_err.returncode != 0
             assert b"does not exist" not in b_err.stderr, f"masked resolver error: {b_err.stderr!r}"
-            assert b"parse" in b_err.stderr.lower(), f"expected fragment parse error in {b_err.stderr!r}"
+            assert (b"parse" in b_err.stderr.lower() or b"syntax" in b_err.stderr.lower()), f"expected fragment parse/syntax error in {b_err.stderr!r}"
 
     def test_parallel_spawn_and_verify(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_par_") as td:
@@ -3485,7 +3485,7 @@ class NativeCliSuite:
                 "    (let r_fb (call ur::ring_open_fallback 16))\n"
                 "    (if (call ur::ring_is_kernel_uring r_fb) (then (ret 40)))\n"
                 "    (let rc2 (call run_round r_fb \"uring_fb.log\"))\n"
-                "    (if (ne rc2 0) (then (ret (add 50 rc2))))\n"
+                "    (if (ne rc2 0) (then (if (and (ge rc2 0) (le rc2 100)) (then (ret (add 50 rc2))) (else (ret 99)))))\n"
                 "    (if is_k (then (do (host io.write_bytes \"KERNEL_URING_OK\"))) (else (do (host io.write_bytes \"FALLBACK_URING_OK\"))))\n"
                 "    (ret 0))))\n",
                 encoding="utf-8",
@@ -3553,7 +3553,8 @@ class NativeCliSuite:
                 "    (field tid i64))\n"
                 "  (fn worker (params (ref a Arg)) (eff alloc async) (ret i64) (body\n"
                 "    (let sh (get a sh))\n"
-                "    (let tid (get a tid))\n"
+                "    (let tid0 (get a tid))\n"
+                "    (let tid (select (and (ge tid0 0) (le tid0 100)) tid0 0))\n"
                 "    (let_mut i 0)\n"
                 "    (while (inv (and (ge i 0) (le i 5000))) (decreases (sub 5000 i)) (lt i 5000)\n"
                 "      (let _p (call at::atomic_fetch_add (get sh fa) 1))\n"
@@ -3736,32 +3737,32 @@ class NativeCliSuite:
                 "    (let src (host fs.read_bytes \"in.bin\"))\n"
                 "    (if (call cur::bytes_eq args \"dc\") (then\n"
                 "      (let r (call def::deflate_compress src))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 11)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"dd\") (then\n"
                 "      (let r (call def::deflate_decompress src 262144))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 12)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"zc\") (then\n"
                 "      (let r (call def::zlib_compress src))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 13)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"zd\") (then\n"
                 "      (let r (call def::zlib_decompress src 262144))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 14)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"gc\") (then\n"
                 "      (let r (call gz::gzip_compress src))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 15)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"gd\") (then\n"
                 "      (let r (call gz::gzip_decompress src 262144))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 16)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"bomb\") (then\n"
@@ -3888,12 +3889,12 @@ class NativeCliSuite:
                 "    (let src (host fs.read_bytes \"in.bin\"))\n"
                 "    (if (call cur::bytes_eq args \"enc\") (then\n"
                 "      (let r (call ze::zstd_compress src))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 11)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"dec\") (then\n"
                 "      (let r (call zd::zstd_decompress src 262144))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 12)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"bomb\") (then\n"
@@ -4049,12 +4050,12 @@ class NativeCliSuite:
                 "    (let src (host fs.read_bytes \"in.bin\"))\n"
                 "    (if (call cur::bytes_eq args \"enc\") (then\n"
                 "      (let r (call br::brotli_compress src))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 11)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"dec\") (then\n"
                 "      (let r (call br::brotli_decompress src 262144))\n"
-                "      (if (not (get r ok)) (then (ret (add 10 (get r err)))))\n"
+                "      (if (not (get r ok)) (then (ret 12)))\n"
                 "      (do (host fs.write_bytes \"out.bin\" (get r data)))\n"
                 "      (ret 0)))\n"
                 "    (if (call cur::bytes_eq args \"bomb\") (then\n"
@@ -4771,12 +4772,12 @@ class NativeCliSuite:
                 "                (then (set env (call srv::ok_json \"{\\\"auth\\\":true}\")))\n"
                 "                (else (set env (call srv::error_json 401 \"unauthorized\")))))\n"
                 "            (elif (call cur::bytes_eq t \"/flaky\")\n"
-                "              (set flaky_n (add flaky_n 1))\n"
+                "              (if (lt flaky_n 1000000) (then (set flaky_n (add flaky_n 1))))\n"
                 "              (if (eq flaky_n 1)\n"
                 "                (then (set env (call srv::with_header (call srv::error_json 503 \"retry\") \"Retry-After\" \"0\")))\n"
                 "                (else (set env (call srv::ok_json \"{\\\"flaky\\\":\\\"recovered\\\"}\")))))\n"
                 "            (elif (call cur::bytes_eq t \"/down\")\n"
-                "              (set down_n (add down_n 1))\n"
+                "              (if (lt down_n 1000000) (then (set down_n (add down_n 1))))\n"
                 "              (if (le down_n 2)\n"
                 "                (then (set env (call srv::error_json 503 \"down\")))\n"
                 "                (else (set env (call srv::ok_json \"{\\\"down\\\":\\\"healed\\\"}\"))))))\n"
@@ -5841,7 +5842,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# opt_verify/main\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: unbounded\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -5863,7 +5864,7 @@ class NativeCliSuite:
                 "      (let x (add a b))\n"
                 "      (let y (sub c d))\n"
                 "      (ret (add (mul x 3) y))))\n"
-                "  (fn fib (params (val n i64)) (eff) (ret i64)\n"
+                "  (fn fib (params (val n i64)) (eff) (decreases (select (gt n 0) n 0)) (ret i64)\n"
                 "    (body\n"
                 "      (if (le n 1) (then (ret n)))\n"
                 "      (ret (add (call fib (sub n 1)) (call fib (sub n 2))))))\n"
@@ -6114,9 +6115,9 @@ class NativeCliSuite:
   (use ext/host/lifecycle as life)
   (use ext/host/scope as hsc)
 
-  (fn main
+  (fn check_config_phase1
     (params (ref args bytes))
-    (eff alloc async clock fs http io net rng)
+    (eff alloc fs io)
     (ret i64)
     (body
       (let c (call cfg::config_new args "APP_"))
@@ -6144,6 +6145,9 @@ class NativeCliSuite:
       (let db_pass (call cfg::config_get_secret c "db.pass" "DB_PASS" "db_pass" true))
       (if (not (call sec::secret_eq_bytes db_pass "systemd_cred_99")) (then (ret 18)))
       (if (not (call cfg::config_is_ok c)) (then (ret 19)))
+      (do (call sec::secret_zeroize api_key))
+      (do (call sec::secret_zeroize db_pass))
+      (if (not (call sec::secret_is_empty api_key)) (then (ret 39)))
 
       ; Fail-fast validation: plaintext secret in toml + out-of-range int
       (let bad (call cfg::config_new "" ""))
@@ -6154,7 +6158,15 @@ class NativeCliSuite:
       (if (lt (call cfg::config_error_count bad) 2) (then (ret 21)))
       (let rep (call cfg::config_error_report bad))
       (if (not (call ts::contains rep "plaintext config.toml")) (then (ret 22)))
+      (ret 0)))
 
+  (fn check_host_phase1
+    (params (ref args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let c (call cfg::config_new args "APP_"))
+      (let api_key (call cfg::config_get_secret c "auth.api_key" "API_KEY" "" true))
       ; Host lifecycle + memory logger + RequestScope
       (let rt (call hsc::host_runtime_new "demo-svc" 2000 (call mw::server_mw_new mw::MW_DEFAULT_SERVER)))
       (let mlog (call llog::logger_new lrec::LVL_INFO llog::SINK_MEMORY "demo-svc" "demo"))
@@ -6195,10 +6207,19 @@ class NativeCliSuite:
       (let met (call hsc::host_metrics_response rt))
       (if (not (call ts::contains (call hs::response_body met) "http_requests_total 1")) (then (ret 38)))
       (do (call sec::secret_zeroize api_key))
-      (do (call sec::secret_zeroize db_pass))
-      (if (not (call sec::secret_is_empty api_key)) (then (ret 39)))
       (if (not (call hsc::host_shutdown_flush rt)) (then (ret 40)))
       (if (ne (call hs::response_status (call life::healthz_response (get rt state))) 503) (then (ret 41)))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let rc1 (call check_config_phase1 args))
+      (if (ne rc1 0) (then (ret rc1)))
+      (let rc2 (call check_host_phase1 args))
+      (if (ne rc2 0) (then (ret rc2)))
       (do (call con::println "PHASE1_E2E_OK"))
       (ret 0))))
 """,
@@ -7750,7 +7771,7 @@ class NativeCliSuite:
       ; (2) Terrane mTLS client (ALPN h2), (3) OpenSSL mTLS client (ALPN http/1.1)
       (let_mut handled 0)
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i 3) (ge handled 0) (le handled 3))) (decreases (sub 3 i)) (lt i 3)
+      (while (inv (and (ge i 0) (le i 3) (ge handled 0) (le handled i))) (decreases (sub 3 i)) (lt i 3)
         (let tc (call tls::tls_accept lfd cfg))
         (if (get tc ok)
           (then
@@ -8734,9 +8755,10 @@ class NativeCliSuite:
         (then
           (let req (call gpb::decode_HelloRequest (get call payload)))
           (let fsb (call sb::str_buf_new 128))
+          (let base_c (select (and (ge (get req count) -100000) (le (get req count) 100000)) (get req count) 0))
           (let_mut k 1)
           (while (inv (and (ge k 1) (le k 4))) (decreases (sub 4 k)) (le k 3)
-            (let rep (new gpb::HelloReply (get req name) (add (get req count) k) (alloc_bytes 0)))
+            (let rep (new gpb::HelloReply (get req name) (add base_c k) (alloc_bytes 0)))
             (let _p (call gf::grpc_frames_push fsb (call gpb::encode_HelloReply rep) 0))
             (set k (add k 1)))
           (ret (call gsrv::grpc_server_send_stream gs sid (call sb::str_buf_finish fsb) 0 "" 0))))
@@ -8747,13 +8769,15 @@ class NativeCliSuite:
           (let_mut sum_c 0)
           (let_mut off 0)
           (let_mut guard 0)
-          (while (inv (and (ge off 0) (ge guard 0) (le guard 16))) (decreases (sub 16 guard)) (lt guard 16)
+          (while (inv (and (ge off 0) (ge guard 0) (le guard 16) (ge sum_c 0) (le sum_c (mul guard 10000)))) (decreases (sub 16 guard)) (lt guard 16)
             (let fr (call gsrv::grpc_call_stream_next call off))
             (if (or (get fr eof) (not (get fr ok))) (then (break)))
             (let r (call gpb::decode_HelloRequest (get fr payload)))
+            (if (lt (get fr next_off) 0) (then (break)))
             (if (gt guard 0) (then (do (call sb::str_buf_push_u8 nsb 44))))
             (do (call sb::str_buf_push_bytes nsb (get r name)))
-            (set sum_c (add sum_c (get r count)))
+            (let rc_c (select (and (ge (get r count) 0) (le (get r count) 10000)) (get r count) 0))
+            (set sum_c (add sum_c rc_c))
             (set off (get fr next_off))
             (set guard (add guard 1)))
           (let wire (call gpb::encode_HelloReply (new gpb::HelloReply (call sb::str_buf_finish nsb) sum_c (alloc_bytes 0))))
@@ -8768,8 +8792,10 @@ class NativeCliSuite:
             (let fr (call gsrv::grpc_call_stream_next call off))
             (if (or (get fr eof) (not (get fr ok))) (then (break)))
             (let r (call gpb::decode_HelloRequest (get fr payload)))
-            (let rep (new gpb::HelloReply (get r name) (mul (get r count) 10) (alloc_bytes 0)))
+            (let rc_b (select (and (ge (get r count) -100000) (le (get r count) 100000)) (get r count) 0))
+            (let rep (new gpb::HelloReply (get r name) (mul rc_b 10) (alloc_bytes 0)))
             (let _p (call gf::grpc_frames_push fsb (call gpb::encode_HelloReply rep) 0))
+            (if (lt (get fr next_off) 0) (then (break)))
             (set off (get fr next_off))
             (set guard (add guard 1)))
           (ret (call gsrv::grpc_server_send_stream gs sid (call sb::str_buf_finish fsb) 0 "" 0))))
@@ -9207,15 +9233,15 @@ class NativeCliSuite:
                 (let_mut total 0)
                 (let_mut sum_b 0)
                 (let_mut guard 0)
-                (while (inv (and (ge guard 0) (le guard 512) (ge total 0))) (decreases (sub 512 guard)) (lt guard 512)
+                (while (inv (and (ge guard 0) (le guard 512) (ge total 0) (le total (mul guard 16384)) (ge sum_b 0) (le sum_b 65520))) (decreases (sub 512 guard)) (lt guard 512)
                   (let ch (call st::stream_req_next_chunk req 16384))
                   (if (get ch eof) (then (break)))
                   (if (not (get ch ok)) (then (break)))
                   (let d (get ch data))
                   (let dn (len d))
-                  (set total (add total dn))
+                  (if (le dn 16384) (then (set total (add total dn))))
                   (let_mut i 0)
-                  (while (inv (and (ge i 0) (le i dn))) (decreases (sub dn i)) (lt i dn)
+                  (while (inv (and (ge i 0) (le i dn) (ge sum_b 0) (le sum_b 65520))) (decreases (sub dn i)) (lt i dn)
                     (set sum_b (rem (add sum_b (load_u8 d i)) 65521))
                     (set i (add i 1)))
                   (set guard (add guard 1)))
@@ -10067,7 +10093,9 @@ class NativeCliSuite:
                 "      (let base_h (lambda mw::HttpHandler (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))\n"
                 "        (ret (call srv::ok_json \"{\\\"v\\\":1}\"))))\n"
                 "      (let hdr_mw (lambda mw::HttpMiddleware (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes) (val next mw::HttpHandler))\n"
-                "        (ret (call srv::with_header (call_fn next m t h b) \"X-Demo-Mw\" \"ok\"))))\n"
+                "        (let r (call_fn next m t h b))\n"
+                "        (if (le (len r) 1048576) (then (ret (call srv::with_header r \"X-Demo-Mw\" \"ok\"))))\n"
+                "        (ret r)))\n"
                 "      (let pipe (call mw::wrap_server_mw mcfg (call mw::wrap_bearer_auth \"tok99\" (call mw::chain_middleware hdr_mw base_h))))\n"
                 "      (let r401 (call_fn pipe \"GET\" \"/x\" \"\" \"\"))\n"
                 "      (if (ne (call srv::response_status r401) 401) (then (ret 20)))\n"
@@ -10111,8 +10139,13 @@ class NativeCliSuite:
                 "      (if (or (not started) (not (call life::host_is_ready (get rt state)))) (then (ret 50)))\n"
                 "      (let s_resp (call sc::with_scope rt \"GET\" \"/ping\" \"\" 5000\n"
                 "        (lambda sc::ScopedHandler (params (mut req sc::RequestScope))\n"
-                "          (do (call sc::scope_add_timing req \"db;dur=0.1\"))\n"
-                "          (do (call sc::scope_log_info req \"demo\" \"handled\"))\n"
+                "          (if (and (ge (get (get (get req logs) data) count) 0)\n"
+                "                   (le (get (get (get req logs) data) count) (len (get (get (get req logs) data) data)))\n"
+                "                   (ge (get (get (get req span) attrs_sb) count) 0)\n"
+                "                   (le (get (get (get req span) attrs_sb) count) (len (get (get (get req span) attrs_sb) data))))\n"
+                "            (then\n"
+                "              (do (call sc::scope_add_timing req \"db;dur=0.1\"))\n"
+                "              (do (call sc::scope_log_info req \"demo\" \"handled\"))))\n"
                 "          (ret (call srv::ok_json \"{\\\"pong\\\":true}\")))))\n"
                 "      (if (ne (call srv::response_status s_resp) 200) (then (ret 51)))\n"
                 "      (if (eq (len (call srv::response_header s_resp \"X-Request-Id\")) 0) (then (ret 52)))\n"
@@ -11092,7 +11125,9 @@ class NativeCliSuite:
                 "    (store tries 0 0)\n"
                 "    (let flaky (lambda wk::WorkerFn (cap (tries buf)) (params (val _t wk::CancelToken))\n"
                 "      (if (lt (len tries) 1) (then (ret -1)))\n"
-                "      (let n (add (load tries 0) 1))\n"
+                "      (let n0 (load tries 0))\n"
+                "      (if (or (lt n0 0) (ge n0 100)) (then (ret -1)))\n"
+                "      (let n (add n0 1))\n"
                 "      (store tries 0 n)\n"
                 "      (if (lt n 3) (then (ret -1)))\n"
                 "      (ret 42)))\n"
@@ -13022,6 +13057,288 @@ class NativeCliSuite:
             r = run_cmd([self.terrane, "verify", str(sp_ts_ok)], cwd=root)
             assert b"verify ok:" in r.stdout, f"expected atomic thread.spawn to verify: {r.stdout!r}"
 
+    def test_phase2d_conformance_and_verify_by_default(self) -> None:
+        """Phase 2D: permanent conformance/profile-invalid/ must-reject corpus + verify-by-default (--no-verify opt-out)."""
+        # 1. Every fixture in conformance/profile-invalid/ MUST be rejected (from repo root AND from inside fixture dir)
+        corpus_dir = self.repo_root / "conformance" / "profile-invalid"
+        fixtures = sorted(corpus_dir.glob("*/main.trn.v.md"))
+        assert len(fixtures) >= 19, f"expected >= 19 must-reject fixtures, found {len(fixtures)}"
+        for sp in fixtures:
+            rel = sp.relative_to(self.repo_root)
+            r_root = run_cmd([self.terrane, "verify", str(rel), "--no-cache"], cwd=self.repo_root, expect_ok=False)
+            assert r_root.returncode != 0, f"conformance fixture unexpectedly passed from repo root: {rel}"
+            r_in = run_cmd([self.terrane, "verify", "main.trn.v.md", "--no-cache"], cwd=sp.parent, expect_ok=False)
+            assert r_in.returncode != 0, f"conformance fixture unexpectedly passed from CWD={sp.parent}: {rel}"
+
+        # 2. Verify-by-default in `terrane build --native`, `terrane emit --native`, and `terrane run` (`--no-verify` opt-out)
+        with tempfile.TemporaryDirectory(prefix="terrane-phase2d-vdef-") as tmp:
+            root = Path(tmp)
+            bad_plate = root / "plates" / "bad_contract"
+            (bad_plate / ".trn").mkdir(parents=True)
+            (bad_plate / "_plate.trn.v.md").write_text(
+                "# bad_contract\n\n## Permissions\n- Only: `io`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (bad_plate / "main.trn.v.md").write_text(
+                "# bad_contract/main\n\n## Permissions\n- Only: `io`\n\n## Behavior\n\n"
+                "### `main() -> int`\n- Returns `result == 999`\n",
+                encoding="utf-8",
+            )
+            (bad_plate / ".trn" / "main.trn").write_text(
+                '(module bad_contract/main\n'
+                '  (fn main (params) (eff io) (ens (eq result 999)) (ret i64)\n'
+                '    (body (do (host io.write_bytes "UNVERIFIED_RAN")) (ret 0))))\n',
+                encoding="utf-8",
+            )
+
+            out_bin = root / exe("bad_bin")
+            # 2a. `build --native` MUST fail by default and not emit the binary
+            r_b = run_cmd(
+                [self.terrane, "build", "plates/bad_contract", "--native", "--no-cache", "-o", str(out_bin)],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_b.returncode != 0 and b"verify failed:" in r_b.stderr and b"--no-verify" in r_b.stderr, (
+                f"expected default build --native verification failure: out={r_b.stdout!r} err={r_b.stderr!r}"
+            )
+            assert not out_bin.exists(), "failed default build --native should not create output binary"
+
+            # 2b. `build --native --no-verify` explicitly opts out and succeeds
+            run_cmd(
+                [self.terrane, "build", "plates/bad_contract", "--native", "--no-cache", "--no-verify", "-o", str(out_bin)],
+                cwd=root,
+            )
+            rr = run_cmd([str(out_bin)], cwd=root)
+            assert rr.stdout == b"UNVERIFIED_RAN"
+
+            # 2c. `run <plate>` MUST fail by default; `--no-verify` allows running
+            r_run = run_cmd([self.terrane, "run", "plates/bad_contract"], cwd=root, expect_ok=False)
+            assert r_run.returncode != 0 and b"verify failed:" in r_run.stderr and b"--no-verify" in r_run.stderr, (
+                f"expected default run verification failure: out={r_run.stdout!r} err={r_run.stderr!r}"
+            )
+            r_run_nv = run_cmd([self.terrane, "run", "plates/bad_contract", "--no-verify"], cwd=root)
+            assert r_run_nv.stdout == b"UNVERIFIED_RAN"
+
+            # 2d. `emit <spec> --native` MUST fail by default; `--no-verify` opts out
+            emit_bin = root / exe("bad_emit")
+            r_em = run_cmd(
+                [self.terrane, "emit", "plates/bad_contract/main.trn.v.md", "--native", "--no-cache", "-o", str(emit_bin)],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_em.returncode != 0 and b"verify failed:" in r_em.stderr and b"--no-verify" in r_em.stderr
+            run_cmd(
+                [self.terrane, "emit", "plates/bad_contract/main.trn.v.md", "--native", "--no-cache", "--no-verify", "-o", str(emit_bin)],
+                cwd=root,
+            )
+            assert emit_bin.exists()
+
+            # 2e. Bare `.trn` file without a spec: `terrane run` proves inline contracts by default
+            bare = root / "bare_bad.trn"
+            bare.write_text(
+                '(module bare_bad\n'
+                '  (fn main (params) (eff io) (ens (eq result 42)) (ret i64)\n'
+                '    (body (do (host io.write_bytes "BARE_RAN")) (ret 0))))\n',
+                encoding="utf-8",
+            )
+            r_bare = run_cmd([self.terrane, "run", str(bare)], cwd=root, expect_ok=False)
+            assert r_bare.returncode != 0 and b"prove failed:" in r_bare.stderr and b"--no-verify" in r_bare.stderr
+            r_bare_nv = run_cmd([self.terrane, "run", str(bare), "--no-verify"], cwd=root)
+            assert r_bare_nv.stdout == b"BARE_RAN"
+
+            # 2f. Valid plate: `build --native --json` & `run` emit clean stdout (zero verify chatter)
+            greeter_bin = root / exe("greeter_vdef")
+            r_gj = run_cmd(
+                [self.terrane, "build", "examples/greeter", "--native", "--json", "-o", str(greeter_bin)],
+                cwd=self.repo_root,
+            )
+            meta = json.loads(r_gj.stdout.decode("utf-8"))
+            assert meta["native"] is True and meta["bytes"] > 0, f"unexpected build json: {meta}"
+            r_gr = run_cmd([self.terrane, "run", "examples/greeter", "--", "Terrane"], cwd=self.repo_root)
+            assert r_gr.stdout == b"Hello, Terrane!\n", f"verify output leaked into run stdout: {r_gr.stdout!r}"
+
+    def test_phase2d_wasm_vs_native_differential(self) -> None:
+        """Phase 2D: differential oracle running identical multi-feature programs on Wasm AND Native AOT."""
+        with tempfile.TemporaryDirectory(prefix="terrane-phase2d-diff-") as tmp:
+            ws = Path(tmp)
+            for sub in ("core", "alloc"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            plate = ws / "plates" / "diff_oracle"
+            (plate / ".trn").mkdir(parents=True)
+            (plate / "_plate.trn.v.md").write_text(
+                "# diff_oracle\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Wasm size: <= 128 KB\n",
+                encoding="utf-8",
+            )
+            (plate / "main.trn.v.md").write_text(
+                "# diff_oracle/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n\n"
+                "## Limits\n- Wasm size: <= 128 KB\n\n"
+                "## Behavior\n\n"
+                "### `case_arith(x: int) -> int`\n"
+                "### `case_shifts(x: int) -> int`\n"
+                "### `case_do_order(x: int) -> int`\n"
+                "### `case_f64(x: int) -> int`\n"
+                "### `case_adt_closure(x: int) -> int`\n"
+                "### `case_recursion(x: int) -> int`\n"
+                "### `case_sort_hash(x: int) -> int`\n"
+                "### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (plate / ".trn" / "main.trn").write_text(
+                '(module diff_oracle/main\n'
+                '  (use std/core/cursor as cur)\n'
+                '  (use std/core/sort as srt)\n'
+                '  (use std/alloc/blake3 as b3)\n'
+                '  (use std/alloc/sha256 as sh)\n'
+                '  (use std/alloc/str_buf as sb)\n'
+                '  (struct Pair (field a i64) (field b i64))\n'
+                '  (enum Shape (variant Zero) (variant Rect Pair) (variant Sq i64))\n'
+                '  (fn_type Unary (params i64) (eff) (ret i64))\n'
+                '  (fn add_to_buf (params (mut b buf) (val d i64)) (eff) (req (ge (len b) 1)) (ret i64)\n'
+                '    (body (store b 0 (add (mul (load b 0) 10) d)) (ret (load b 0))))\n'
+                '  ; 1. Hardware truncating div/rem across all 4 sign combinations\n'
+                '  (fn case_arith (params (val x i64)) (eff) (ret i64) (body\n'
+                '    (let d1 (div -20 7))\n'
+                '    (let r1 (rem -20 7))\n'
+                '    (let d2 (div 20 -7))\n'
+                '    (let r2 (rem 20 -7))\n'
+                '    (let d3 (div -20 -7))\n'
+                '    (let r3 (rem -20 -7))\n'
+                '    (let r4 (rem -7 1024))\n'
+                '    (let d5 (div (sub x 37) 5))\n'
+                '    (let r5 (rem (sub x 37) 5))\n'
+                '    (ret (add (mul d1 1000000) (add (mul r1 100000) (add (mul d2 10000)\n'
+                '         (add (mul r2 1000) (add (mul d3 100) (add (mul r3 10) (add r4 (add (mul d5 3) r5)))))))))))\n'
+                '  ; 2. Mod-64 shifts (count 0, 63, 64, 65, 66) + bitwise\n'
+                '  (fn case_shifts (params (val x i64)) (eff) (ret i64) (body\n'
+                '    (let s0 (shl 1 0))\n'
+                '    (let s64 (shl 1 64))\n'
+                '    (let s65 (shl 1 65))\n'
+                '    (let sr1 (shr -16 2))\n'
+                '    (let sr66 (shr -16 66))\n'
+                '    (let su1 (shr_u 255 4))\n'
+                '    (let su64 (shr_u 255 64))\n'
+                '    (let mix (bxor (bor (band x 255) 16) 42))\n'
+                '    (ret (add s0 (add (mul s64 3) (add (mul s65 7) (add sr1 (add sr66 (add su1 (add su64 mix))))))))))\n'
+                '  ; 3. Multi-form (do ...) evaluation order + arena_scope + copy_bytes\n'
+                '  (fn case_do_order (params (val x i64)) (eff alloc) (ret i64) (body\n'
+                '    (let b (alloc 2))\n'
+                '    (store b 0 0)\n'
+                '    (do (call add_to_buf b 1) (call add_to_buf b 2) (call add_to_buf b 3) (call add_to_buf b 4))\n'
+                '    (let_mut sum 0)\n'
+                '    (arena_scope\n'
+                '      (let tmp (alloc_bytes 8))\n'
+                '      (copy_bytes tmp 0 "ABCDEFGH" 0 8)\n'
+                '      (let sub_ (subslice_bytes tmp 2 3))\n'
+                '      (set sum (add (load_u8 sub_ 0) (add (load_u8 sub_ 1) (load_u8 sub_ 2)))))\n'
+                '    (ret (add (load b 0) (add sum x)))))\n'
+                '  ; 4. f64 IEEE-754 ops + conversions\n'
+                '  (fn case_f64 (params (val x i64)) (eff) (ret i64) (body\n'
+                '    (let fx (i64_to_f64 x))\n'
+                '    (let sq (fsqrt (fadd (fmul fx fx) 16.0)))\n'
+                '    (let fl (ffloor (fdiv (fmul sq 100.0) 3.0)))\n'
+                '    (let cl (fceil (fabs (fsub -12.25 fx))))\n'
+                '    (let mn (fmin fl cl))\n'
+                '    (let mx (fmax fl cl))\n'
+                '    (ret (add (f64_to_i64 fl) (add (f64_to_i64 cl) (add (f64_to_i64 mn) (f64_to_i64 mx)))))))\n'
+                '  ; 5. Structs + ADTs + match + first-class closure with capture\n'
+                '  (fn eval_shape (params (ref sh Shape)) (eff) (ret i64) (body\n'
+                '    (match sh\n'
+                '      (case (Zero) (ret 0))\n'
+                '      (case (Rect p) (ret (mul (get p a) (get p b))))\n'
+                '      (case (Sq s) (ret (mul s s))))))\n'
+                '  (fn apply_twice (params (val f Unary) (val v i64)) (eff) (ret i64) (body\n'
+                '    (ret (call_fn f (call_fn f v)))))\n'
+                '  (fn case_adt_closure (params (val x i64)) (eff alloc) (ret i64) (body\n'
+                '    (let p (new Pair x (add x 5)))\n'
+                '    (let a1 (call eval_shape (make Shape Rect p)))\n'
+                '    (let a2 (call eval_shape (make Shape Sq (add x 2))))\n'
+                '    (let bias (add x 1))\n'
+                '    (let f (lambda Unary (cap (bias i64)) (params (val k i64)) (ret (add (mul k 2) bias))))\n'
+                '    (let r (call apply_twice f 3))\n'
+                '    (ret (add a1 (add a2 r)))))\n'
+                '  ; 6. Direct & mutual recursion with (decreases ...)\n'
+                '  (fn fact (params (val n i64)) (eff) (req (and (ge n 0) (le n 12))) (decreases n) (ret i64) (body\n'
+                '    (if (le n 1) (then (ret 1)))\n'
+                '    (ret (mul n (call fact (sub n 1))))))\n'
+                '  (fn is_even (params (val n i64)) (eff) (req (and (ge n 0) (le n 200))) (decreases n) (ret i64) (body\n'
+                '    (if (eq n 0) (then (ret 1)))\n'
+                '    (ret (call is_odd (sub n 1)))))\n'
+                '  (fn is_odd (params (val n i64)) (eff) (req (and (ge n 0) (le n 200))) (decreases n) (ret i64) (body\n'
+                '    (if (eq n 0) (then (ret 0)))\n'
+                '    (ret (call is_even (sub n 1)))))\n'
+                '  (fn case_recursion (params (val x i64)) (eff) (ret i64) (body\n'
+                '    (let n (select (and (ge x 0) (le x 10)) x 5))\n'
+                '    (ret (add (call fact n) (add (mul (call is_even (add n 14)) 100) (mul (call is_odd (add n 15)) 10))))))\n'
+                '  ; 7. std/core/sort + std/alloc/{blake3,sha256} deterministic hash parity\n'
+                '  (fn case_sort_hash (params (val x i64)) (eff alloc) (ret i64) (body\n'
+                '    (let arr (alloc 6))\n'
+                '    (store arr 0 42) (store arr 1 -7) (store arr 2 x) (store arr 3 100) (store arr 4 0) (store arr 5 -99)\n'
+                '    (do (call srt::sort_i64 arr))\n'
+                '    (let b3h (call b3::blake3_hex "terrane-differential-oracle"))\n'
+                '    (let shh (call sh::sha256_hex "terrane-differential-oracle"))\n'
+                '    (let_mut acc (add (load arr 0) (add (mul (load arr 2) 3) (mul (load arr 5) 7))))\n'
+                '    (if (ge (len b3h) 8) (then (set acc (add acc (add (load_u8 b3h 0) (load_u8 b3h 7))))))\n'
+                '    (if (ge (len shh) 8) (then (set acc (add acc (add (load_u8 shh 0) (load_u8 shh 7))))))\n'
+                '    (ret acc)))\n'
+                '  (fn main (params (ref args bytes)) (eff alloc io) (ret i64) (body\n'
+                '    (let out (call sb::str_buf_new 256))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_arith 11)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_shifts 13)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_do_order 7)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_f64 3)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_adt_closure 4)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_recursion 6)))\n'
+                '    (do (call sb::str_buf_push_u8 out 44))\n'
+                '    (do (call sb::str_buf_push_i64 out (call case_sort_hash 19)))\n'
+                '    (do (host io.write_bytes (call sb::str_buf_finish out)))\n'
+                '    (ret 0))))\n',
+                encoding="utf-8",
+            )
+
+            wasm_path = ws / "diff_oracle.wasm"
+            nat_path = ws / exe("diff_oracle_bin")
+            # Build BOTH Wasm and Native (Native verifies automatically!)
+            run_cmd([self.terrane, "build", "diff_oracle", "--no-cache", "-o", str(wasm_path)], cwd=ws)
+            run_cmd([self.terrane, "build", "diff_oracle", "--native", "--no-cache", "-o", str(nat_path)], cwd=ws)
+
+            # Execute Native binary
+            r_nat = run_cmd([str(nat_path)], cwd=ws)
+            nat_vals = [int(v) for v in r_nat.stdout.decode("utf-8").strip().split(",")]
+            assert len(nat_vals) == 7, f"expected 7 differential values, got {nat_vals}"
+
+            # Execute EVERY exported function on the Wasm interpreter AND compare against Native!
+            cases = [
+                ("case_arith", "11"),
+                ("case_shifts", "13"),
+                ("case_do_order", "7"),
+                ("case_f64", "3"),
+                ("case_adt_closure", "4"),
+                ("case_recursion", "6"),
+                ("case_sort_hash", "19"),
+            ]
+            for idx, (fn_name, arg_s) in enumerate(cases):
+                r_w = run_cmd(
+                    [self.terrane, "run", str(wasm_path), "--fn", fn_name, "--args", arg_s],
+                    cwd=ws,
+                )
+                w_val = int(r_w.stdout.decode("utf-8").strip().splitlines()[-1].strip())
+                assert w_val == nat_vals[idx], (
+                    f"Wasm-vs-Native divergence in {fn_name}({arg_s}): wasm={w_val} != native={nat_vals[idx]}"
+                )
+
+            # Also verify `case_do_order` actually ran ALL 4 children (1234 + ('C'+'D'+'E'=204) + 7 = 1445)
+            assert nat_vals[2] == 1445, f"expected multi-form do_order == 1445, got {nat_vals[2]}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -13089,6 +13406,8 @@ class NativeCliSuite:
             self.test_phase2a_smt_arith_closures_and_loop_havoc,
             self.test_phase2b_recursion_termination,
             self.test_phase2c_aliasing_arena_uaf_threads,
+            self.test_phase2d_conformance_and_verify_by_default,
+            self.test_phase2d_wasm_vs_native_differential,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

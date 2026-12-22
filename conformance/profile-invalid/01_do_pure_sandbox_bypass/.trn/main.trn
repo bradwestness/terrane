@@ -1,0 +1,6 @@
+(module invalid_01/main
+  (fn noop (params (val x i64)) (eff) (ens (eq result x)) (ret i64) (body (ret x)))
+  (fn main (params) (eff) (ret unit)
+    (body
+      (do (call noop 0) (host fs.write_bytes "/tmp/TERRANE_SHOULD_NOT_WRITE" "x"))
+      (ret unit))))

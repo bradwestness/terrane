@@ -446,6 +446,8 @@
       (if (ge wret 0) (then (ret wret)))
       (let iret (call try_internal_verify_file_json argv))
       (if (ge iret 0) (then (ret iret)))
+      (let qret (call try_internal_verify_quiet argv))
+      (if (ge qret 0) (then (ret qret)))
       (let res (call rtr::parse_argv argv (call u::release_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))

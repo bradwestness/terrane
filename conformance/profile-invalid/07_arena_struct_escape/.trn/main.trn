@@ -1,0 +1,10 @@
+(module invalid_07/main
+  (struct Holder (field b buf))
+  (fn escape_arena (params) (eff alloc) (ens (eq result 42)) (ret i64)
+    (body
+      (let h (new Holder (alloc 1)))
+      (arena_scope
+        (let a (alloc 1))
+        (store a 0 42)
+        (set_field h b a))
+      (ret (load (get h b) 0)))))
