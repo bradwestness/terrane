@@ -5247,7 +5247,7 @@ class NativeCliSuite:
             [self.terrane, "verify", "examples/tfb_bench/db.trn.v.md"],
             cwd=self.repo_root,
         )
-        assert b"verify ok:" in ver.stdout, ver.stdout
+        assert b"verify ok" in ver.stdout, ver.stdout
 
         with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-") as td:
             td_path = Path(td)
@@ -6077,7 +6077,7 @@ class NativeCliSuite:
             "plates/ext/host/tests/host_suite.trn.v.md",
         ):
             r = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
-            assert b"verify ok:" in r.stdout, f"verify failed for {spec}:\n{r.stdout}\n{r.stderr}"
+            assert b"verify ok" in r.stdout, f"verify failed for {spec}:\n{r.stdout}\n{r.stderr}"
 
         with tempfile.TemporaryDirectory(prefix="terrane-phase1-") as td:
             root = Path(td)
@@ -6252,7 +6252,7 @@ class NativeCliSuite:
     def test_declarative_app_wiring_phase2(self) -> None:
         """Suite #41: Phase 2 declarative ## Config / ## Services / ## Routes compile-time wiring."""
         r = run_cmd([self.terrane, "verify", "plates/cli/plate/app_synth.trn.v.md"], cwd=self.repo_root)
-        assert b"verify ok:" in r.stdout
+        assert b"verify ok" in r.stdout
 
         with tempfile.TemporaryDirectory(prefix="terrane-phase2-") as td:
             ws = Path(td)

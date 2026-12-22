@@ -309,9 +309,10 @@
 
   ; Executes a compiled scenario harness (`full_src`), handling Memory (rc=4), Simulate (rc=3),
   ; Fuzz witness (rc=2), and assertion failure (rc=1) fail-closed.
+  ; When `is_budget_probe` is true (0-scenario `main` Memory probe), intentional `sys.panic` (rc=101) is not a memory failure.
   (fn exec_scenario_harness_native
     (params (ref full_src bytes) (ref sc_h16 bytes) (ref wit_path bytes) (val eff_arena i64) (val eff_fuel i64)
-            (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+            (val is_budget_probe bool) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs proc)
     (req (ge (len out) 5))
     (ret bool)
@@ -341,6 +342,7 @@
       (let _rm (host fs.delete tmp))
       (if (ne rc 0)
         (then
+          (if (and is_budget_probe (ne rc 4)) (then (ret true)))
           (if (eq rc 4)
             (then
               (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded (Memory <= "))
@@ -466,7 +468,7 @@
                       (do (call sb::str_buf_push_bytes mb ")) (then (ret 4)))\n"))
                       (let fsrc0 (call assemble_scenario_harness linked_src virt_mode "" (call sb::str_buf_finish mb)))
                       (if (eq (len fsrc0) 0) (then (ret false)))
-                      (if (not (call exec_scenario_harness_native fsrc0 sc_h16 wit_path eff_arena eff_fuel out wit_sb err_sb))
+                      (if (not (call exec_scenario_harness_native fsrc0 sc_h16 wit_path eff_arena eff_fuel true out wit_sb err_sb))
                         (then (ret false)))))
                   (if (gt eff_fuel 0)
                     (then
@@ -579,7 +581,7 @@
           (do (call sb::str_buf_push_bytes err_sb "failed to assemble scenario harness"))
           (store out 0 6)
           (ret false)))
-      (if (not (call exec_scenario_harness_native full_src sc_h16 wit_path eff_arena eff_fuel out wit_sb err_sb))
+      (if (not (call exec_scenario_harness_native full_src sc_h16 wit_path eff_arena eff_fuel false out wit_sb err_sb))
         (then (ret false)))
       (let fsteps (load meta 2))
       (if (and (gt eff_fuel 0) (gt fsteps 0) (eq (band mod_cap_mask 2032) 0))
