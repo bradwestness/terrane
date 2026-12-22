@@ -1,7 +1,7 @@
 # tools/terrane_net
 
 Capability-scoped zero-Rust native network & dev-watcher executable (`terrane-net`) handling
-`serve`, `dev`, `plate push`, `plate pull`, and `upgrade`.
+`serve`, `dev`, `fetch`, `plate push`, `plate pull`, and `upgrade`.
 
 This is the **sole** binary in the `terrane` toolchain with `net` and `http` permissions. It
 contains zero `smt` solver code and zero `native/*` codegen (delegating `--verify` to sibling

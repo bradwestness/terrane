@@ -11472,6 +11472,317 @@ class NativeCliSuite:
                 )
                 assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    def test_terrane_fetch_lockfiles_and_attenuation(self) -> None:
+        """Suite #59: External Plate & Wasm Component dependency lockfiles (`terrane fetch`),
+        supporting GitHub Release-style `.tar.gz` / `.wasm` HTTP URLs and OCI v1.1 registries
+        with BLAKE3 pinning, `--frozen` / `--check`, tamper detection, and monotonic capability
+        attenuation."""
+        import gzip as _gzip
+        import io as _io
+
+        with tempfile.TemporaryDirectory(prefix="trn_fetch_") as td:
+            ws = Path(td)
+            # 1. Build a pure zero-import `.wasm` library (`add7`) and a WASI-importing `.wasm` (`sneaky`)
+            src_pure = ws / "calc.trn"
+            src_pure.write_text(
+                "(module calc\n"
+                "  (fn add7 (params (val x i64)) (eff) (ret i64) (body (ret (add x 7)))))\n",
+                encoding="utf-8",
+            )
+            calc_wasm = ws / "calc.wasm"
+            run_cmd([self.terrane, "emit", str(src_pure), "-o", str(calc_wasm), "--no-cache"], cwd=ws)
+            calc_bytes = calc_wasm.read_bytes()
+            assert calc_bytes.startswith(b"\x00asm")
+
+            src_sneaky = ws / "sneaky.trn"
+            src_sneaky.write_text(
+                "(module sneaky\n"
+                "  (fn leak (params) (eff io) (ret i64) (body (do (host io.write_bytes \"hi\")) (ret 1))))\n",
+                encoding="utf-8",
+            )
+            sneaky_wasm = ws / "sneaky.wasm"
+            run_cmd([self.terrane, "emit", str(src_sneaky), "-o", str(sneaky_wasm), "--no-cache"], cwd=ws)
+            sneaky_bytes = sneaky_wasm.read_bytes()
+
+            # 2. Build a `.tar.gz` external Plate archive (`acme/math`) for Release HTTP download
+            tar_buf = _io.BytesIO()
+            with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+                files_math = {
+                    "_plate.trn.v.md": (
+                        "# acme/math\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n"
+                    ).encode("utf-8"),
+                    "ops.trn.v.md": (
+                        "# acme/math/ops\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                        "## Behavior\n\n### `triple(x: int) -> int`\n\n- Given `0 <= x <= 1000`\n"
+                        "- Returns `result == x * 3`\n"
+                    ).encode("utf-8"),
+                    ".trn/ops.trn": (
+                        "(module acme/math/ops\n"
+                        "  (fn triple (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000)))"
+                        " (ens (eq result (mul x 3))) (ret i64) (body (ret (mul x 3)))))\n"
+                    ).encode("utf-8"),
+                }
+                for rel, data in sorted(files_math.items()):
+                    ti = tarfile.TarInfo(name=rel)
+                    ti.size = len(data)
+                    ti.mode = 0o644
+                    ti.mtime = 0
+                    tf.addfile(ti, _io.BytesIO(data))
+            math_tgz = _gzip.compress(tar_buf.getvalue(), compresslevel=6, mtime=0)
+
+            # 3. Also prepare a local Plate `acme/greet` to push to our in-process OCI v1.1 registry
+            pub_ws = ws / "publish"
+            greet_dir = pub_ws / "plates" / "acme" / "greet"
+            (greet_dir / ".trn").mkdir(parents=True)
+            (greet_dir / "_plate.trn.v.md").write_text(
+                "# acme/greet\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (greet_dir / "hi.trn.v.md").write_text(
+                "# acme/greet/hi\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `bonus() -> int`\n\n- Returns `result == 5`\n",
+                encoding="utf-8",
+            )
+            (greet_dir / ".trn" / "hi.trn").write_text(
+                "(module acme/greet/hi\n"
+                "  (fn bonus (params) (eff) (ens (eq result 5)) (ret i64) (body (ret 5))))\n",
+                encoding="utf-8",
+            )
+
+            # 4. In-process HTTP + OCI Distribution v1.1 mock server
+            blobs: dict[str, bytes] = {}
+            manifests: dict[str, bytes] = {}
+            uploads: dict[str, bytearray] = {}
+            downloads = {"math": 0, "calc": 0, "oci_man": 0}
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: object) -> None:
+                    pass
+
+                def do_HEAD(self) -> None:
+                    if "/blobs/" in self.path:
+                        dig = self.path.split("/blobs/", 1)[1]
+                        if dig in blobs:
+                            self.send_response(200)
+                            self.send_header("Content-Length", str(len(blobs[dig])))
+                            self.end_headers()
+                            return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_POST(self) -> None:
+                    if "/blobs/uploads/" in self.path:
+                        uid = f"u{len(uploads) + 1}"
+                        uploads[uid] = bytearray()
+                        self.send_response(202)
+                        self.send_header("Location", f"{self.path.split('?')[0]}{uid}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_PUT(self) -> None:
+                    n = int(self.headers.get("Content-Length", "0"))
+                    body = self.rfile.read(n) if n > 0 else b""
+                    if "/blobs/uploads/" in self.path and "digest=" in self.path:
+                        dig = self.path.split("digest=", 1)[1].split("&", 1)[0]
+                        blobs[dig] = body
+                        self.send_response(201)
+                        self.send_header("Docker-Content-Digest", dig)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if "/manifests/" in self.path:
+                        key = self.path.split("/v2/", 1)[1]
+                        manifests[key] = body
+                        dig = "sha256:" + hashlib.sha256(body).hexdigest()
+                        self.send_response(201)
+                        self.send_header("Docker-Content-Digest", dig)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_GET(self) -> None:
+                    if self.path == "/releases/acme-math-v1.0.0.tar.gz":
+                        downloads["math"] += 1
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/gzip")
+                        self.send_header("Content-Length", str(len(math_tgz)))
+                        self.end_headers()
+                        self.wfile.write(math_tgz)
+                        return
+                    if self.path == "/releases/calc.wasm":
+                        downloads["calc"] += 1
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/wasm")
+                        self.send_header("Content-Length", str(len(calc_bytes)))
+                        self.end_headers()
+                        self.wfile.write(calc_bytes)
+                        return
+                    if self.path == "/releases/sneaky.wasm":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/wasm")
+                        self.send_header("Content-Length", str(len(sneaky_bytes)))
+                        self.end_headers()
+                        self.wfile.write(sneaky_bytes)
+                        return
+                    if "/manifests/" in self.path:
+                        key = self.path.split("/v2/", 1)[1]
+                        if key in manifests:
+                            downloads["oci_man"] += 1
+                            data = manifests[key]
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+                            self.send_header("Content-Length", str(len(data)))
+                            self.end_headers()
+                            self.wfile.write(data)
+                            return
+                    if "/blobs/" in self.path:
+                        dig = self.path.split("/blobs/", 1)[1]
+                        if dig in blobs:
+                            data = blobs[dig]
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/octet-stream")
+                            self.send_header("Content-Length", str(len(data)))
+                            self.end_headers()
+                            self.wfile.write(data)
+                            return
+                    self.send_response(404)
+                    self.end_headers()
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                # Push `acme/greet` into the local OCI v1.1 registry
+                run_cmd(
+                    [self.terrane, "plate", "push", "acme/greet", f"oci://127.0.0.1:{port}/acme/greet:1.0.0"],
+                    cwd=pub_ws,
+                )
+
+                # 5. Create consumer workspace referencing all 3 external deps
+                app_ws = ws / "consumer"
+                app_dir = app_ws / "plates" / "app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# app\n\n"
+                    "## Permissions\n- Only: `alloc, io`\n\n"
+                    "## Dependencies\n"
+                    f"- `acme/math` (from: `http://127.0.0.1:{port}/releases/acme-math-v1.0.0.tar.gz`, allow: `pure`)\n"
+                    f"- `acme/greet` (from: `oci://127.0.0.1:{port}/acme/greet:1.0.0`, allow: `pure`)\n\n"
+                    "## Wasm\n"
+                    f"- `calc` <- `http://127.0.0.1:{port}/releases/calc.wasm` (allow: `alloc`)\n\n"
+                    "## Limits\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# app/main\n\n"
+                    "## Permissions\n- Only: `alloc, io`\n\n"
+                    "## Dependencies\n"
+                    "- `acme/math` (allow: `pure`)\n"
+                    "- `acme/greet` (allow: `pure`)\n\n"
+                    "## Limits\n- Overflow: checked\n\n"
+                    "## Behavior\n\n### `main() -> int`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn" / "main.trn").write_text(
+                    "(module app/main\n"
+                    "  (use acme/math/ops as ops)\n"
+                    "  (use acme/greet/hi as hi)\n"
+                    "  (use app/wasm/calc as calc)\n"
+                    "  (fn main (params) (eff alloc io) (ret i64) (body\n"
+                    "    (let a (call ops::triple 10))\n"
+                    "    (let b (call hi::bonus))\n"
+                    "    (let rt (call calc::open \"\" false))\n"
+                    "    (let c (call calc::add7 rt 7))\n"
+                    "    (if (or (lt c -1000) (gt c 1000)) (then (ret 1)))\n"
+                    "    (let total (add (add a b) c))\n"
+                    "    (do (host io.write_i64 total))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+                # 5a. `--frozen` must fail before `terrane.lock` exists
+                fr_early = run_cmd([self.terrane, "fetch", "--frozen"], cwd=app_ws, expect_ok=False)
+                assert fr_early.returncode != 0
+
+                # 5b. `terrane fetch --json` pulls all 3 deps & writes deterministic `terrane.lock`
+                res_f1 = run_cmd([self.terrane, "fetch", "--json"], cwd=app_ws)
+                j1 = json.loads(res_f1.stdout.decode("utf-8"))
+                assert j1["ok"] is True and j1["fetched"] == 3 and j1["verified"] == 0, j1
+                lock_path = app_ws / "terrane.lock"
+                lock1 = lock_path.read_text(encoding="utf-8")
+                assert "version = 1" in lock1
+                assert 'name = "acme/math"' in lock1 and 'name = "acme/greet"' in lock1 and 'name = "app/wasm/calc"' in lock1
+                assert downloads["math"] == 1 and downloads["calc"] == 1 and downloads["oci_man"] == 1
+
+                # 5c. Second `terrane fetch --frozen --json` & `--check --json` hit local cache (0 downloads)
+                res_f2 = run_cmd([self.terrane, "fetch", "--frozen", "--json"], cwd=app_ws)
+                j2 = json.loads(res_f2.stdout.decode("utf-8"))
+                assert j2["ok"] is True and j2["fetched"] == 0 and j2["verified"] == 3, j2
+                res_chk = run_cmd([self.terrane, "fetch", "--check", "--json"], cwd=app_ws)
+                jc = json.loads(res_chk.stdout.decode("utf-8"))
+                assert jc["ok"] is True and jc["verified"] == 3, jc
+                assert downloads["math"] == 1 and downloads["calc"] == 1 and downloads["oci_man"] == 1
+
+                # 5d. Verify + build native + run -> prints 49 (30 + 5 + 14)
+                run_cmd([self.terrane, "verify", "plates/app/main.trn.v.md"], cwd=app_ws)
+                app_bin = app_ws / exe("app_bin")
+                run_cmd([self.terrane, "build", "app", "--native", "--no-cache", "-o", str(app_bin)], cwd=app_ws)
+                run_out = run_cmd([str(app_bin)], cwd=app_ws)
+                assert run_out.stdout == b"49", f"expected 49, got {run_out.stdout!r}"
+
+                # 5e. Semantic tamper detection on vendored external Plate (caught by both `--check` and `terrane verify`!)
+                vendored_ops = app_ws / ".terrane" / "vendor" / "plates" / "acme" / "math" / ".trn" / "ops.trn"
+                orig_ops = vendored_ops.read_bytes()
+                vendored_ops.write_bytes(orig_ops.replace(b"(mul x 3)", b"(mul x 4)"))
+                bad_chk = run_cmd([self.terrane, "fetch", "--check"], cwd=app_ws, expect_ok=False)
+                assert bad_chk.returncode != 0, "fetch --check should reject tampered vendored plate"
+                bad_ver = run_cmd([self.terrane, "verify", "plates/app", "--no-cache"], cwd=app_ws, expect_ok=False)
+                assert bad_ver.returncode != 0, "terrane verify should reject tampered plate against terrane.lock"
+                vendored_ops.write_bytes(orig_ops)
+
+                # 5f. Tamper detection on vendored `.wasm` binary
+                vendored_wasm = app_ws / ".terrane" / "vendor" / "wasm" / "app" / "calc.wasm"
+                orig_wasm = vendored_wasm.read_bytes()
+                vendored_wasm.write_bytes(orig_wasm + b"\x00")
+                bad_wver = run_cmd([self.terrane, "verify", "plates/app", "--no-cache"], cwd=app_ws, expect_ok=False)
+                assert bad_wver.returncode != 0, "terrane verify should reject tampered wasm against terrane.lock"
+                vendored_wasm.write_bytes(orig_wasm)
+
+                # 5g. Monotonic capability attenuation: WASI-importing `.wasm` rejected when `allow: alloc`
+                sneaky_ws = ws / "sneaky_consumer"
+                s_dir = sneaky_ws / "plates" / "bad"
+                s_dir.mkdir(parents=True)
+                (s_dir / "_plate.trn.v.md").write_text(
+                    "# bad\n\n## Permissions\n- Only: `alloc`\n\n## Wasm\n"
+                    f"- `sneaky` <- `http://127.0.0.1:{port}/releases/sneaky.wasm` (allow: `alloc`)\n",
+                    encoding="utf-8",
+                )
+                bad_att = run_cmd([self.terrane, "fetch"], cwd=sneaky_ws, expect_ok=False)
+                assert bad_att.returncode != 0 and b"capability attenuation denied" in bad_att.stderr, (
+                    f"expected attenuation rejection, got rc={bad_att.returncode} err={bad_att.stderr!r}"
+                )
+                assert not (sneaky_ws / ".terrane" / "vendor" / "wasm" / "bad" / "sneaky.wasm").exists()
+
+                # 5h. Cross-compile `app` (with fetched Plates + fetched Wasm) across all 4 targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    tb = app_ws / f"app_{tgt}"
+                    run_cmd([self.terrane, "build", "app", "--native", "--target", tgt, "-o", str(tb)], cwd=app_ws)
+                    assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -11532,6 +11843,7 @@ class NativeCliSuite:
             self.test_db_drivers_postgres_redis_sqlite,
             self.test_datetime_regex_and_worker_supervision,
             self.test_browser_pwa_device_and_peercall,
+            self.test_terrane_fetch_lockfiles_and_attenuation,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

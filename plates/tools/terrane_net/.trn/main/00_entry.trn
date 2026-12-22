@@ -35,6 +35,8 @@
         (then (ret (call run_upgrade (call tlv::has_tlv_tag res 8) (call tlv::find_tlv_bytes res 36) (call tlv::has_tlv_tag res 37) (call tlv::find_tlv_bytes res 38) is_json))))
       (if (eq cmd 26)
         (then (ret (call run_dev file (call tlv::find_tlv_bytes res 41) (call tlv::find_tlv_bytes res 42) (call tlv::has_tlv_tag res 7) (call tlv::has_tlv_tag res 5) (call tlv::collect_tlv_bytes_nul res 20)))))
+      (if (eq cmd 27)
+        (then (ret (call run_fetch file (call tlv::find_tlv_bytes res 44) (call tlv::has_tlv_tag res 43) (call tlv::has_tlv_tag res 8) is_json))))
       (do (host io.write_err "error: command not owned by terrane-net\n"))
       (ret 2)))
 )

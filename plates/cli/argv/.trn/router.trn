@@ -33,6 +33,7 @@
   (const CMD_PLATE_PUSH i64 24)
   (const CMD_UPGRADE i64 25)
   (const CMD_DEV i64 26)
+  (const CMD_FETCH i64 27)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
 
@@ -79,16 +80,18 @@
   (const TAG_TARGET i64 40)
   (const TAG_INTERVAL i64 41)
   (const TAG_MAX_RELOADS i64 42)
+  (const TAG_FROZEN i64 43)
+  (const TAG_LOCKFILE i64 44)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 64453870)
+  (const M_JSON i64 198671598)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
   (const M_NO_CACHE i64 67387572)
   (const M_AOT i64 112)
   (const M_NATIVE i64 48)
   (const M_VERIFY i64 67633184)
-  (const M_CHECK i64 33554688)
+  (const M_CHECK i64 167772416)
   (const M_FS_RO i64 524352)
   (const M_FS_ROOT i64 524352)
   (const M_Z3 i64 802980)
@@ -113,9 +116,10 @@
   (const M_ATTESTATIONS i64 262272)
   (const M_UPGRADE_ONLY i64 33554432)
   (const M_DEV_ONLY i64 67108864)
+  (const M_FETCH_ONLY i64 134217728)
   (const M_JOBS i64 278660)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --component, --aot)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --component, --aot)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --component, --aot)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --component, --aot)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -242,6 +246,7 @@
       (let _20 (call std/alloc/str_map::str_map_insert m "openapi" CMD_OPENAPI))
       (let _21 (call std/alloc/str_map::str_map_insert m "upgrade" CMD_UPGRADE))
       (let _22 (call std/alloc/str_map::str_map_insert m "dev" CMD_DEV))
+      (let _23 (call std/alloc/str_map::str_map_insert m "fetch" CMD_FETCH))
       (ret m)))
 
   ; Packs `(takes_val << 40) | (tag << 32) | allowed_mask` for the flag lookup table.
@@ -304,6 +309,8 @@
       (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_NATIVE)))
       (let _42 (call std/alloc/str_map::str_map_insert m "--interval" (call pack_flag 1 TAG_INTERVAL M_DEV_ONLY)))
       (let _43 (call std/alloc/str_map::str_map_insert m "--max-reloads" (call pack_flag 1 TAG_MAX_RELOADS M_DEV_ONLY)))
+      (let _44 (call std/alloc/str_map::str_map_insert m "--frozen" (call pack_flag 0 TAG_FROZEN M_FETCH_ONLY)))
+      (let _45 (call std/alloc/str_map::str_map_insert m "--lockfile" (call pack_flag 1 TAG_LOCKFILE M_FETCH_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -348,24 +355,24 @@
       (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22)))
       (ret (or is_short is_triple))))
 
-  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 26` without shifting overflow.
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 27` without shifting overflow.
   (fn cmd_bit
     (params (val cmd_id i64))
     (eff)
-    (req (and (ge cmd_id 1) (le cmd_id 26)))
+    (req (and (ge cmd_id 1) (le cmd_id 27)))
     (ret i64)
     (body
       (let_mut b 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 67108864)))
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 134217728)))
         (decreases (sub cmd_id i))
-        (and (lt i cmd_id) (le b 33554432))
+        (and (lt i cmd_id) (le b 67108864))
         (set b (mul b 2))
         (set i (add i 1)))
       (ret b)))
 
-  ; Maps a validated CLI command ID (`1..=26`) to its owning capability-scoped tool binary:
+  ; Maps a validated CLI command ID (`1..=27`) to its owning capability-scoped tool binary:
   ; `1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, `0` = invalid.
   (fn tool_for_cmd
     (params (val cmd_id i64))
@@ -377,7 +384,7 @@
         (then (ret 1)))
       (if (or (eq cmd_id CMD_EMIT) (eq cmd_id CMD_BUILD) (eq cmd_id CMD_RUN) (eq cmd_id CMD_BOOTSTRAP) (eq cmd_id CMD_PLATE_COMPOSE))
         (then (ret 2)))
-      (if (or (eq cmd_id CMD_SERVE) (eq cmd_id CMD_PLATE_PULL) (eq cmd_id CMD_PLATE_PUSH) (eq cmd_id CMD_UPGRADE) (eq cmd_id CMD_DEV))
+      (if (or (eq cmd_id CMD_SERVE) (eq cmd_id CMD_PLATE_PULL) (eq cmd_id CMD_PLATE_PUSH) (eq cmd_id CMD_UPGRADE) (eq cmd_id CMD_DEV) (eq cmd_id CMD_FETCH))
         (then (ret 3)))
       (if (or (eq cmd_id CMD_WIT) (eq cmd_id CMD_DOC) (eq cmd_id CMD_PLATE_INSPECT) (eq cmd_id CMD_MCP) (eq cmd_id CMD_INIT) (eq cmd_id CMD_STD_LIST) (eq cmd_id CMD_OPENAPI))
         (then (ret 4)))
@@ -503,7 +510,7 @@
             (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 26))
+      (if (or (lt cmd_id 1) (gt cmd_id 27))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))
