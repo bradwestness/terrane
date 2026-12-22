@@ -8,13 +8,14 @@ Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives
 
 Terrane keeps a strict, CI-enforced boundary between its standard library and its opinionated application libraries:
 
-- **`plates/std/`** (65 terranes across 18 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
-- **`plates/ext/`** (12 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
+- **`plates/std/`** (79 terranes across 19 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
+- **`plates/ext/`** (13 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
 
 | Extension Plate | Capabilities | What It Gives You |
 | :--- | :--- | :--- |
 | `ext/pave` | `alloc` | **Pave** MVC/hypermedia web framework (`views/*.{html,xml,svg}`, fingerprinted `## Assets`, HTMX helpers, live reload). See [[Pave Web Framework|Pave-Web-Framework]]. |
 | `ext/http` | `alloc, clock, rng, fs, http, net` | Pluggable HTTP middleware (negotiated `zstd`/`gzip`/`deflate` compression, security headers, CORS, Bearer auth, access logs), ergonomic JSON/REST client with retries, and multi-worker HTTP/1.1 server (with opt-in Linux `io_uring`). |
+| `ext/auth` | `alloc, clock, rng, fs, http, net` | Production authentication: JWT/JWS/JWKS verification (`HS256`, `EdDSA`, `ES256`, `RS256`), HKDF + ChaCha20-Poly1305 encrypted cookie sessions with key rotation, HMAC-SHA256 CSRF protection, and OAuth2/OIDC PKCE client helpers. |
 | `ext/config` | `alloc, fs, io` | Layered 12-factor config (`defaults < config.toml < .env < ENV < *_FILE / $CREDENTIALS_DIRECTORY < CLI`), fail-fast validation, and opaque `Secret` type (always renders `[REDACTED]`, constant-time compare, explicit zeroize). |
 | `ext/host` | `alloc, async, clock, fs, http, io, net, rng` | Z3-verified application lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), graceful drain, `/healthz` & `/readyz` probes, and per-request `RequestScope`. |
 | `ext/sqlite` | `alloc, io, fs` | Embedded **SQLite 3.55.0** backed by AOT-compiled `sqlite3.wasm` — parameterized queries, typed rows, JSON output, and capability-sandboxed file persistence with zero `.so`/`.dll` deps. |

@@ -1,0 +1,45 @@
+; Tier 1 standard library (`std/crypto/ulid`): Crockford Base32 ULID generation.
+(module std/crypto/ulid
+  (use std/rand/prng as prng)
+  (use std/time/clock as clock)
+
+  (const CROCKFORD bytes "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+
+  (fn ulid_at
+    (params (val timestamp_ms i64))
+    (eff alloc rng)
+    (ens (eq (len result) 26))
+    (ret bytes)
+    (body
+      (let_mut ts timestamp_ms)
+      (if (lt ts 0) (then (set ts 0)))
+      (let out (alloc_bytes 26))
+      ; 48-bit timestamp -> 10 Crockford Base32 chars (MSB first)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 10))) (decreases (sub 10 i)) (lt i 10)
+        (let shift (mul (sub 9 i) 5))
+        (let idx (band (shr_u ts shift) 31))
+        (store_u8 out i (load_u8 CROCKFORD idx))
+        (set i (add i 1)))
+      ; 80 bits of CSPRNG -> 16 Crockford Base32 chars (5 bits each)
+      (let r0 (call prng::next_i64))
+      (let r1 (call prng::next_i64))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j 12))) (decreases (sub 12 j)) (lt j 12)
+        (let idx (band (shr_u r0 (mul j 5)) 31))
+        (store_u8 out (add 10 j) (load_u8 CROCKFORD idx))
+        (set j (add j 1)))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k 4))) (decreases (sub 4 k)) (lt k 4)
+        (let idx (band (shr_u r1 (mul k 5)) 31))
+        (store_u8 out (add 22 k) (load_u8 CROCKFORD idx))
+        (set k (add k 1)))
+      (ret out)))
+
+  (fn ulid
+    (params)
+    (eff alloc clock rng)
+    (ens (eq (len result) 26))
+    (ret bytes)
+    (body (ret (call ulid_at (call clock::now_ms)))))
+)

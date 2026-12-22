@@ -1,0 +1,35 @@
+# std/crypto
+
+Zero-dependency, Z3-verified production cryptography primitives:
+- `std/crypto/encoding` (`Only: alloc`) — constant-time comparison (`ct_eq`), memory `zeroize`,
+  hexadecimal, RFC 4648 Base64, and unpadded Base64URL codecs
+- `std/crypto/rand` (`Only: alloc, rng`) — OS CSPRNG byte filling (`fill_bytes`,
+  `random_bytes`), RFC 9562 UUIDv4, and URL-safe random tokens
+- `std/crypto/ulid` (`Only: alloc, clock, rng`) — Crockford Base32 ULIDs (`ulid`, `ulid_at`)
+- `std/crypto/mac` (`Only: alloc`) — RFC 2104 HMAC-SHA256 & RFC 5869 HKDF-SHA256
+- `std/crypto/chacha20` (`Only: alloc`) — RFC 8439 ChaCha20-Poly1305 AEAD
+- `std/crypto/aes_gcm` (`Only: alloc`) — NIST SP 800-38D AES-256-GCM AEAD
+- `std/crypto/kdf` (`Only: alloc`) — RFC 7693 BLAKE2b, RFC 2898 PBKDF2-HMAC-SHA256,
+  RFC 9106 Argon2id, and PHC-formatted password hashing/verification
+- `std/crypto/sha512` (`Only: alloc`) — FIPS 180-4 SHA-512
+- `std/crypto/ed25519` (`Only: alloc`) — RFC 8032 Ed25519 key derivation, signing, and verification
+- `std/crypto/p256` (`Only: alloc`) — FIPS 186-4 ECDSA P-256 (`secp256r1`) signature verification
+- `std/crypto/rsa` (`Only: alloc`) — RFC 8017 RSASSA-PKCS1-v1_5 SHA-256 signature verification
+
+## Permissions
+- Only: `alloc, clock, rng`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/time` (allow: `clock`)
+- `std/rand` (allow: `rng`)
+
+## Limits
+- Wasm size: <= 32 KB
+- Memory: <= 512 KB
+- Fuel: <= 750,000
+- Max fn params: <= 10
+- Max fn branches: <= 35
+- Max file lines: <= 1,200
+- Overflow: bv

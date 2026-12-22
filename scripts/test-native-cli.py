@@ -7274,6 +7274,207 @@ class NativeCliSuite:
                 live_tcp.close()
                 silent_udp.close()
 
+    # 47. std/crypto + ext/auth live OS CSPRNG, Python hashlib/hmac interop, mock OIDC HTTP flow & 4-target build
+    def test_std_crypto_and_ext_auth_interop(self) -> None:
+        import base64
+        import hashlib
+        import hmac as py_hmac
+        import re
+        import urllib.parse
+
+        # Pre-signed Ed25519 ID token (signed with RFC 8032 test1 seed, kid="ed-1", nonce="oidc-nonce-77")
+        # Wait: our Terrane probe itself will sign the EdDSA ID token first or we serve a real OpenSSL ES256 ID token!
+        es_id_token = (
+            "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVjLTEifQ."
+            "eyJzdWIiOiJ1c2VyLWVjIiwiaXNzIjoiaHR0cHM6Ly9hdXRoLmV4YW1wbGUiLCJhdWQiOlsiYXBpIiwid2ViIl0sImV4cCI6MjAwMDAwMDAwMCwibmJmIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tNDIifQ."
+            "obcMz9KJow6ZX1AkB_agTiqgcX3j6fDUKGCGNow8QFF2BCfT8sXRW6Mzv2OMgU0ot3i95-PJ_Hr0tnCRVAs0uA"
+        )
+        jwks_payload = (
+            '{"keys":['
+            '{"kty":"OKP","crv":"Ed25519","alg":"EdDSA","kid":"ed-1","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},'
+            '{"kty":"EC","crv":"P-256","alg":"ES256","kid":"ec-1","x":"6oUuq9y0v5Ftq5_lpNpdw0Rk9e58xYSB_v2NEuXHFAQ","y":"uqP0ir9O1VHF3MJldhFeSpORGR_PBuejHsIo5GZ_s10"}'
+            ']}'
+        ).encode("utf-8")
+        token_requests: list[dict[str, list[str]]] = []
+
+        class MockOidcHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path == "/.well-known/jwks.json":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(jwks_payload)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(jwks_payload)
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+            def do_POST(self) -> None:
+                cl = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(cl).decode("utf-8", errors="replace")
+                if self.path == "/oauth/token":
+                    form = urllib.parse.parse_qs(body)
+                    token_requests.append(form)
+                    resp_obj = {
+                        "access_token": "at_live_987654",
+                        "id_token": es_id_token,
+                        "refresh_token": "rt_live_111",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    }
+                    payload = json.dumps(resp_obj, separators=(",", ":")).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+        oidc_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockOidcHandler)
+        oidc_port = oidc_srv.server_address[1]
+        t_oidc = threading.Thread(target=oidc_srv.serve_forever, daemon=True)
+        t_oidc.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_crypto_auth_") as td:
+                ws = Path(td)
+                shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+                probe = ws / "plates" / "auth_probe"
+                (probe / ".trn").mkdir(parents=True)
+                probe_deps = (
+                    "## Dependencies\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/crypto` (allow: `alloc, clock, rng`)\n"
+                    "- `ext/auth` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
+                )
+                (probe / "_plate.trn.v.md").write_text(
+                    "# auth_probe\n\n"
+                    "## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    + probe_deps
+                    + "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 2000000\n- Overflow: bv\n",
+                    encoding="utf-8",
+                )
+                (probe / "main.trn.v.md").write_text(
+                    "# auth_probe/main\n\n"
+                    "## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    + probe_deps
+                    + "## Behavior\n\n### `main() -> int`\n\n"
+                    "Exercises live CSPRNG, std/crypto interop, encrypted cookies, CSRF, and mock OIDC flow.\n",
+                    encoding="utf-8",
+                )
+                (probe / ".trn" / "main.trn").write_text(
+                    f"""(module auth_probe/main
+  (use std/crypto/encoding as enc)
+  (use std/crypto/rand as crand)
+  (use std/crypto/ulid as ulid)
+  (use std/crypto/mac as mac)
+  (use std/crypto/kdf as kdf)
+  (use std/crypto/sha512 as sha512)
+  (use ext/auth/session as sess)
+  (use ext/auth/csrf as csrf)
+  (use ext/auth/oauth2 as oauth)
+
+  (fn main
+    (params)
+    (eff alloc io clock rng fs http net)
+    (ret i64)
+    (body
+      (let u1 (call crand::uuid_v4))
+      (let u2 (call crand::uuid_v4))
+      (if (call enc::ct_eq u1 u2) (then (ret 10)))
+      (let ul (call ulid::ulid))
+      (let tok (call crand::url_token 32))
+      ; Live CSPRNG session seal/open + rotation
+      (let sk1 "master-key-v1-0123456789abcdef")
+      (let sk2 "master-key-v2-fedcba9876543210")
+      (let scookie (call sess::session_seal sk1 "sid" "user=brad" 1750000000 3600))
+      (let sopen (call sess::session_open_rotated sk2 sk1 "sid" scookie 1750000100))
+      (if (or (not (get sopen ok)) (not (call enc::ct_eq (get sopen payload) "user=brad"))) (then (ret 11)))
+      ; Live CSPRNG CSRF mint/verify
+      (let ctok (call csrf::csrf_mint sk1 "sess-live-1" 1750000000))
+      (if (not (call csrf::csrf_verify sk1 "sess-live-1" ctok 1750000050 3600)) (then (ret 12)))
+      ; Live CSPRNG PKCE + OAuth2 token exchange + JWKS fetch + OIDC ID token verification
+      (let pkce (call oauth::pkce_generate))
+      (let ch_chk (call oauth::pkce_challenge_s256 (get pkce code_verifier)))
+      (if (not (call enc::ct_eq ch_chk (get pkce code_challenge))) (then (ret 13)))
+      (let st (call oauth::oauth2_generate_state))
+      (if (not (call oauth::oauth2_validate_state st st)) (then (ret 14)))
+      (let tres (call oauth::oauth2_exchange_code "http://127.0.0.1:{oidc_port}/oauth/token" "cli-app" "sec-1" "code-xyz" "https://app.test/cb" (get pkce code_verifier)))
+      (if (or (not (get tres ok)) (not (call enc::ct_eq (get tres access_token) "at_live_987654"))) (then (ret 15)))
+      (let jwks (call oauth::oidc_fetch_jwks "http://127.0.0.1:{oidc_port}/.well-known/jwks.json"))
+      (if (eq (len jwks) 0) (then (ret 16)))
+      (let idr (call oauth::oidc_verify_id_token (get tres id_token) jwks "https://auth.example" "api" "n-42" 1750000000 30))
+      (if (not (get idr ok)) (then (ret 17)))
+      (let idr_bad (call oauth::oidc_verify_id_token (get tres id_token) jwks "https://auth.example" "api" "wrong" 1750000000 30))
+      (if (get idr_bad ok) (then (ret 18)))
+      ; Print interop outputs for Python stdlib cross-verification
+      (do (host io.write_bytes (call enc::hex_encode (call mac::hmac_sha256 "interop-key" "interop-msg"))))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes (call enc::hex_encode (call kdf::pbkdf2_hmac_sha256 "pass" "salt1234" 100 32))))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes (call enc::hex_encode (call kdf::blake2b "terrane-crypto" 32))))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes (call sha512::sha512_hex "terrane-crypto")))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes u1))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes ul))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes tok))
+      (do (host io.write_bytes "\n"))
+      (do (host io.write_bytes (get idr sub)))
+      (do (host io.write_bytes "\n"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+                bin_path = ws / exe("auth_probe")
+                run_cmd([self.terrane, "build", "auth_probe", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+                res = run_cmd([str(bin_path)], cwd=ws)
+                lines = res.stdout.decode("utf-8").strip().splitlines()
+                assert len(lines) == 8, f"expected 8 lines, got {lines!r}"
+                assert lines[0] == py_hmac.new(b"interop-key", b"interop-msg", hashlib.sha256).hexdigest()
+                assert lines[1] == hashlib.pbkdf2_hmac("sha256", b"pass", b"salt1234", 100, 32).hex()
+                assert lines[2] == hashlib.blake2b(b"terrane-crypto", digest_size=32).hexdigest()
+                assert lines[3] == hashlib.sha512(b"terrane-crypto").hexdigest()
+                assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", lines[4]), lines[4]
+                assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", lines[5]), lines[5]
+                assert len(base64.urlsafe_b64decode(lines[6] + "=" * ((-len(lines[6])) % 4))) == 32
+                assert lines[7] == "user-ec"
+                assert len(token_requests) == 1
+                assert token_requests[0]["grant_type"] == ["authorization_code"]
+                assert token_requests[0]["code"] == ["code-xyz"]
+                assert len(token_requests[0]["code_verifier"][0]) == 43
+
+                # Cross-compile auth_probe to all 4 native targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    out_t = ws / f"auth_probe_{tgt}"
+                    run_cmd([self.terrane, "build", "auth_probe", "--target", tgt, "-o", str(out_t)], cwd=ws)
+                    assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+        finally:
+            oidc_srv.shutdown()
+            oidc_srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -7322,6 +7523,7 @@ class NativeCliSuite:
             self.test_socket_io_uring_multishot_and_fallback,
             self.test_reclaimable_slab_heap_and_os_rss_reclamation,
             self.test_monotonic_clock_socket_deadlines_panic_backtrace_and_dwarf,
+            self.test_std_crypto_and_ext_auth_interop,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

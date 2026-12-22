@@ -1,0 +1,104 @@
+; Tier 1 standard library (`std/crypto/mac`): RFC 2104 HMAC-SHA256 & RFC 5869 HKDF-SHA256.
+(module std/crypto/mac
+  (use std/alloc/sha256 as sha)
+  (use std/crypto/encoding as enc)
+
+  (fn hmac_sha256
+    (params (ref key bytes) (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (let k_block (alloc_bytes 64))
+      (let_mut z 0)
+      (while (inv (and (ge z 0) (le z 64))) (decreases (sub 64 z)) (lt z 64)
+        (store_u8 k_block z 0)
+        (set z (add z 1)))
+      (let klen (len key))
+      (if (gt klen 64)
+        (then
+          (let hk (call sha::sha256_digest key))
+          (copy_bytes k_block 0 hk 0 32))
+        (else
+          (if (gt klen 0) (then (copy_bytes k_block 0 key 0 klen)))))
+      (let dlen (len data))
+      (if (gt dlen 67108800) (then (ret (alloc_bytes 32))))
+      (let inner (alloc_bytes (add 64 dlen)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64))) (decreases (sub 64 i)) (lt i 64)
+        (store_u8 inner i (bxor (load_u8 k_block i) 54))
+        (set i (add i 1)))
+      (if (gt dlen 0) (then (copy_bytes inner 64 data 0 dlen)))
+      (let inner_hash (call sha::sha256_digest inner))
+      (let outer (alloc_bytes 96))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j 64))) (decreases (sub 64 j)) (lt j 64)
+        (store_u8 outer j (bxor (load_u8 k_block j) 92))
+        (set j (add j 1)))
+      (copy_bytes outer 64 inner_hash 0 32)
+      (ret (call sha::sha256_digest outer))))
+
+  (fn hmac_sha256_verify
+    (params (ref key bytes) (ref data bytes) (ref expected_mac bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let actual (call hmac_sha256 key data))
+      (ret (call enc::ct_eq actual expected_mac))))
+
+  (fn hkdf_extract
+    (params (ref salt bytes) (ref ikm bytes))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (if (eq (len salt) 0)
+        (then
+          (let zeros (alloc_bytes 32))
+          (do (call enc::zeroize zeros))
+          (ret (call hmac_sha256 zeros ikm))))
+      (ret (call hmac_sha256 salt ikm))))
+
+  (fn hkdf_expand
+    (params (ref prk bytes) (ref info bytes) (val out_len i64))
+    (eff alloc)
+    (req (and (ge out_len 0) (le out_len 8160)))
+    (ens (eq (len result) out_len))
+    (ret bytes)
+    (body
+      (if (eq out_len 0) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes out_len))
+      (let ilen (len info))
+      (if (gt ilen 67108000) (then (ret (alloc_bytes out_len))))
+      (let blocks (div (add out_len 31) 32))
+      (let_mut prev (alloc_bytes 0))
+      (let_mut pos 0)
+      (let_mut ctr 1)
+      (while (inv (and (ge ctr 1) (le ctr (add blocks 1)) (ge pos 0) (le pos out_len) (le (len prev) 32)))
+             (decreases (sub (add blocks 1) ctr))
+             (le ctr blocks)
+        (let plen (len prev))
+        (let msg (alloc_bytes (add (add plen ilen) 1)))
+        (if (gt plen 0) (then (copy_bytes msg 0 prev 0 plen)))
+        (if (gt ilen 0) (then (copy_bytes msg plen info 0 ilen)))
+        (store_u8 msg (add plen ilen) (band ctr 255))
+        (let t (call hmac_sha256 prk msg))
+        (let rem (sub out_len pos))
+        (let_mut take 32)
+        (if (lt rem 32) (then (set take rem)))
+        (if (gt take 0) (then (copy_bytes out pos t 0 take)))
+        (set pos (add pos take))
+        (set prev t)
+        (set ctr (add ctr 1)))
+      (ret out)))
+
+  (fn hkdf_sha256
+    (params (ref salt bytes) (ref ikm bytes) (ref info bytes) (val out_len i64))
+    (eff alloc)
+    (req (and (ge out_len 0) (le out_len 8160)))
+    (ens (eq (len result) out_len))
+    (ret bytes)
+    (body
+      (let prk (call hkdf_extract salt ikm))
+      (ret (call hkdf_expand prk info out_len))))
+)

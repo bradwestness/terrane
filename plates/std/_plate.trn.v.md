@@ -9,6 +9,7 @@ Terrane standard library meta-plate bundling:
 - RFC 8259 JSON parser & structured builder (`std/json`: `Only: alloc`)
 - TOML v1.0 configuration parser (`std/toml`: `Only: alloc`)
 - Pure HTML5 XSS-safe structured builder & URL validator (`std/html`: `Only: alloc`)
+- Production cryptography primitives (`std/crypto`: `Only: alloc, clock, rng`)
 - Virtualized host, stream, process & simulation plates (`std/io`, `std/time`, `std/rand`, `std/async`, `std/fs`, `std/http`, `std/db`, `std/net`, `std/proc`, `std/sim`)
 
 Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` exposes only `std/core`).
@@ -25,6 +26,7 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 - `std/json`
 - `std/toml`
 - `std/html`
+- `std/crypto`
 - `std/io`
 - `std/time`
 - `std/rand`
