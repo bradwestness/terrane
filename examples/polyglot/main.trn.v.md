@@ -29,3 +29,5 @@ CLI and web search entrypoint supporting `search [--dir <path>] [--json] [--limi
 `stem <word>` (Snowball Porter2 English stemming), `serve [--dir <path>] [--host 127.0.0.1]
 [--port 8080]` (live Pave search-as-you-type web UI with `/api/search`, `/api/suggest`, and
 `/healthz`), or no arguments for a built-in showcase demo.
+
+- Unchecked: `example application I/O or stateful demo handler`

@@ -187,7 +187,7 @@ Portable VerifiedMark linter entry point returning the 16-word diagnostic header
 
 ### `lint_spec_status(src: bytes, core_only: bool) -> int`
 
-Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.4 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.4`) when `core_only == false`.
+Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.5 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.5`) when `core_only == false`.
 
 - Returns `result >= 0`
 

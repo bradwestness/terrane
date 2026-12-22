@@ -40,3 +40,5 @@ Formats a non-negative byte count `sz` as a compact human-readable label (`"420 
 
 Registers the `/sw.js` Service Worker, binds all room, notification, invite-copy, call/mic/cam/hangup,
 chat, and Files API controls, and auto-connects to the pre-filled room.
+
+- Unchecked: `example application I/O or stateful demo handler`

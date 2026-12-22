@@ -24,28 +24,42 @@ filtered Pave HTML list rendering (`render_notes_list`), and JSON API export (`n
 Opens (or creates) `notes.db` inside sandboxed directory `db_dir` and ensures the `notes` table
 schema exists.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `create_note(db: ext/sqlite/db::SqliteDb, title: bytes, body: bytes, tag: bytes) -> int`
 
 Inserts a new note using parameterized bindings (`?1`, `?2`, `?3`) and returns its `rowid`
 (`> 0`), or `0` if `title` is blank or insert fails.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `toggle_pin(db: ext/sqlite/db::SqliteDb, id: int) -> bool`
 
 Flips the `pinned` flag on note `id`.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `delete_note(db: ext/sqlite/db::SqliteDb, id: int) -> bool`
 
 Deletes note `id` from SQLite.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `count_notes(db: ext/sqlite/db::SqliteDb) -> int`
 
 Returns the total number of notes stored in `db`.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `notes_json(db: ext/sqlite/db::SqliteDb) -> bytes`
 
 Returns all notes ordered by `pinned DESC, id DESC` as a JSON array.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `render_notes_list(db: ext/sqlite/db::SqliteDb, query: bytes) -> bytes`
 
 Queries notes (optionally filtered by `query` across `title`, `body`, and `tag`) and renders the
 compiled `notes/views/notes_list` partial HTML.
+
+- Unchecked: `example application I/O or stateful demo handler`

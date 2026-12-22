@@ -77,7 +77,7 @@
     (eff alloc io fs smt proc)
     (ret bool)
     (body
-      (let metrics (alloc 5))
+      (let metrics (alloc 8))
       (let raw (host fs.read_bytes p))
       (let parsed (call compiler/spec_parser::parse_spec_md raw))
       (let exp_stg (call spec_expected_fail_stage raw parsed))
@@ -161,7 +161,7 @@
       (let s4 (add z4 1))
       (if (ge s4 n) (then (ret 1)))
       (let rp (subslice_bytes argv s4 (sub n s4)))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (let wit_sb (call sb::str_buf_new 64))
       (let err_sb (call sb::str_buf_new 64))
       (let ok_v (call verify_one_spec_with_wit sp mode "" use_c 4 "" out wit_sb err_sb))
@@ -208,7 +208,7 @@
     (ret unit)
     (body
       (let pids (alloc 16))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (let_mut si 0)
       (while (inv (and (ge si 0) (le si count))) (decreases (sub count si)) (lt si count)
         (let slot (rem si w))
@@ -300,7 +300,7 @@
       (let used_par (and (eq (len z3_wasm) 0) (ge count 2) (ge w 2) (gt (len self_exe) 0)))
       (if used_par
         (then (do (call spawn_verify_dir_workers listing starts lens count self_exe mode_override use_cache w z3_wasm))))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (let_mut passed 0)
       (let_mut sum_proved 0)
       (let_mut sum_total 0)
@@ -355,7 +355,7 @@
       (let all_ok (and (gt count 0) (eq passed count)))
       (if json_out
         (then
-          (let dir_out (alloc 5))
+          (let dir_out (alloc 8))
           (store dir_out 1 sum_proved)
           (store dir_out 2 sum_total)
           (store dir_out 3 0)

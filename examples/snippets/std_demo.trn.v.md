@@ -51,3 +51,9 @@ Computes a deterministic 53-bit salted hash via `std/core/hash`.
 ### `is_terrane_utf8(src: bytes) -> bool`
 
 Validates that `src` is well-formed UTF-8 via `std/core/utf8`.
+
+| src | returns |
+| --- | --- |
+| `"terrane:ok"` | true |
+| `"Terrane"` | false |
+| `b"\xFF\xFE"` | false |

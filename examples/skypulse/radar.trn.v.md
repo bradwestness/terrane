@@ -28,6 +28,12 @@ Analyzes a comma-separated list of up to 30 non-negative integer samples (`total
 
 - Returns `0 <= result <= 2`
 
+| series_csv | returns |
+| --- | --- |
+| "" | 0 |
+| "5,5,5" | 1 |
+| "2,2,2,20" | 2 |
+
 ### `render_radar_svg(totals_csv: bytes, posts_csv: bytes, hover_idx: int) -> bytes`
 
 Renders a complete `<svg viewBox="0 0 600 132">...</svg>` live firehose radar chart with shaded

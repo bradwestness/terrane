@@ -1,0 +1,43 @@
+name: Nightly Mutation Testing
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-linux-x86_64:
+    name: VerifiedMark §12 Nightly Mutation Testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Bootstrap Terrane toolchain
+        run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
+
+      - name: Run VerifiedMark §12 mutation suite on core, crypto, and TLS specs
+        run: |
+          python3 scripts/run-mutation-tests.py \
+            --bin /tmp/terrane-boot/bin/terrane \
+            --workers 4 \
+            --min-kill-rate 0.80 \
+            --json-out /tmp/mutation-report.json
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verifiedmark-mutation-report
+          path: /tmp/mutation-report.json
+          if-no-files-found: ignore

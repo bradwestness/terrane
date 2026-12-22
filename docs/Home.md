@@ -44,5 +44,5 @@
 - **[[Agentic Confidence (5 Pillars)|Agentic-Confidence]]** — Why mechanical verification replaces manual code-review loops.
 - **[[Terranes & Plates|Modules-and-Packages]]** — Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - **[[Verification, Wasm & Native AOT|Verification-and-Wasm]]** — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), Wasm/WASI/Component runtime, Streaming Near-Native Wasm AOT, and 4-platform native codegen.
-- **[[Terrane VerifiedMark Profile|Spec-Format-Specification]]** — Conformance to [VerifiedMark Core (`verifiedmark-core/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile (`verifiedmark-wasm/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
+- **[[Terrane VerifiedMark Profile|Spec-Format-Specification]]** — Conformance to [VerifiedMark Core (`verifiedmark-core/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile (`verifiedmark-wasm/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
 - **[[Contributing & Self-Hosting|Contributing-and-Self-Hosting]]** — Bootstrapping the 100% self-hosted compiler (`Stage 0 -> Stage 1 == Stage 2`), `.wasm` compiler seeds, and PR verification gates.

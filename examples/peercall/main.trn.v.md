@@ -38,3 +38,5 @@ Service Worker (`GET /sw.js`), content-hashed static assets (`GET /static/*`), h
 
 Runs the PeerCall CLI (`serve [--host H] [--port P] [--dev]`, `probe`, `help`) and returns `0`
 on success or non-zero on startup error.
+
+- Unchecked: `example application I/O or stateful demo handler`

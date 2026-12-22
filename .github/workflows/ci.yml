@@ -58,7 +58,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
-          ref: e2b7189cfb27c7136fa1af32f372d0a48b2930cd # v0.4.0
+          ref: b3069b530b5234969bcf865b048aa11a3e905fc1 # v0.5.0
           path: _verifiedmark
 
       - name: Install Z3 solver
@@ -96,10 +96,21 @@ jobs:
               exit 1
             fi
           done
+          mkdir -p /tmp/vm-wasm-inv/.trn
+          for spec in _verifiedmark/conformance/profile-invalid/wasm/*.wasm.v.md; do
+            stem="$(basename "$spec" .wasm.v.md)"
+            cp "$spec" "/tmp/vm-wasm-inv/${stem}.trn.v.md"
+            cp "_verifiedmark/conformance/profile-invalid/wasm/${stem}.trn" "/tmp/vm-wasm-inv/.trn/${stem}.trn"
+            if /tmp/terrane-boot/bin/terrane verify "/tmp/vm-wasm-inv/${stem}.trn.v.md" --no-cache >/dev/null 2>&1; then
+              echo "error: upstream must-reject wasm fixture unexpectedly passed: $spec" >&2
+              exit 1
+            fi
+          done
           python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-04 wasm /tmp/terrane-boot/bin/terrane verify --json
+          python3 _verifiedmark/scripts/check-shared-execution.py --probe-05 wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-boot/bin/terrane verify --json
 
       - name: Setup Deno for site verification

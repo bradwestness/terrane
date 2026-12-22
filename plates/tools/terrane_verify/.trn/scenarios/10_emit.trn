@@ -151,7 +151,7 @@
           (do (call sb::str_buf_push_i64 expr_sb bid))
           (store meta 0 5))
         (case 6
-          (let sn (call sc_r_bytes b p))
+          (let sn (call sc_mangle_struct_name (call sc_r_bytes b p)))
           (let fc (call sc_r_u32 b p))
           (if (or (ne (load p 1) 0) (lt fc 0) (gt fc 64)) (then (store p 1 1) (ret unit)))
           (let ssb (call sb::str_buf_new 64))

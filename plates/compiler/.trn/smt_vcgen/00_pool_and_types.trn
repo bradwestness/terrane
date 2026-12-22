@@ -4,6 +4,7 @@
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
   (const ST_WORDS i64 25480)
+  (const ST_USED_PERM i64 25472)
   (const ST_CAP_BASE i64 25200)
   (const MAX_CAPS i64 64)
   (const ST_REC_BASE i64 25344)

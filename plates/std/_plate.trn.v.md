@@ -44,8 +44,8 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 
 ## Limits
 - Wasm size: <= 48 KB
-- Memory: <= 512 KB
-- Fuel: <= 750,000
+- Memory: <= 16 MB
+- Fuel: <= 250,000,000
 - Max fn params: <= 10
 - Max fn branches: <= 35
 - Max file lines: <= 1,200

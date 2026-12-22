@@ -30,8 +30,12 @@ Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `GET/P
 `DELETE /api/notes/:id`, `/`, `/notes`, `/notes/:id/pin`, and `/notes/:id/delete`, returning a
 `std/http/server` response envelope.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `main(args: string) -> int`
 
 Dual-mode CLI and HTTP/1.1 server entrypoint supporting `add <title> [--body <text>] [--tag <tag>]`,
 `list [--json]`, `delete <id>`, `serve [--port <N>]`, `--db-dir <dir>` (default `.terrane/notes_data`),
 and `--selftest <dir>` for deterministic SQLite + Pave round-trip verification.
+
+- Unchecked: `example application I/O or stateful demo handler`

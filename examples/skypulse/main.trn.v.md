@@ -37,3 +37,5 @@ Terrane WebAssembly (`ext/browser` + `skypulse/client` -> `assets/client.wasm`).
 
 Runs SkyPulse (`serve` by default, or `probe` to sample 25 events from Bluesky Jetstream or
 `--mock` and print a live telemetry summary).
+
+- Unchecked: `example application I/O or stateful demo handler`

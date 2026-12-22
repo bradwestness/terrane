@@ -39,7 +39,7 @@
         (then
           (do (call os::mkdir_p ".terrane/cache/trno"))
           (do (call os::mkdir_p ".terrane/cache/proofs"))))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (if (host fs.exists target)
         (then
           (let wit_sb (call sb::str_buf_new 64))
@@ -110,7 +110,7 @@
       (let smt (call compiler/smt_vcgen::generate_vcs_mode vc_src vc_ast 0))
       (if (gt (len smt) 134217728)
         (then (do (host io.write_err "prove failed: SMT VC bundle exceeds 128 MiB\n")) (ret 1)))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (let wit_sb (call sb::str_buf_new 64))
       (let err_sb (call sb::str_buf_new 64))
       (if (call verify_smt_bundle_native smt use_cache PAR_DEFAULT_JOBS "" out wit_sb err_sb)

@@ -193,6 +193,7 @@
               (call bytes_eq_slice lc 0 ln "budget" 0 6)
               (call bytes_eq_slice lc 0 ln "scenario" 0 8)
               (call bytes_eq_slice lc 0 ln "simulate" 0 8)
+              (call bytes_eq_slice lc 0 ln "vacuity" 0 7)
               (call bytes_eq_slice lc 0 ln "coverage" 0 8)
               (call bytes_eq_slice lc 0 ln "mutation" 0 8))
         (then (ret lc)))
@@ -1315,7 +1316,7 @@
             (else
               (if (gt (sub w3 w2) 64) (then (ret (call err_at ln "invalid Expect Failure stage"))))
               (let stg (call validate_ef_stage md w2 w3))
-              (if (eq (len stg) 0) (then (ret (call err_at ln "invalid Expect Failure stage (expected parse, dependencies, check, capabilities, export, proof, budget, scenario, simulate, coverage, or mutation)"))))
+              (if (eq (len stg) 0) (then (ret (call err_at ln "invalid Expect Failure stage (expected parse, dependencies, check, capabilities, export, proof, budget, scenario, simulate, vacuity, coverage, or mutation)"))))
               (if (eq (load pst 2) 0)
                 (then (let _sw (call std/alloc/str_buf::str_buf_push_bytes ef_stage_sb stg))))
               (store pst 2 1)))

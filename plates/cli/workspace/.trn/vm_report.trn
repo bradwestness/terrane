@@ -1,4 +1,4 @@
-; Pure `verifiedmark-report/0.4` JSON serializer for `terrane verify --json`.
+; Pure `verifiedmark-report/0.5` JSON serializer for `terrane verify --json`.
 (module cli/workspace/vm_report
   (fn read_u32_le
     (params (ref b bytes) (val pos i64))
@@ -45,6 +45,7 @@
       (if (call slice_eq src o l "budget") (then (ret "budget")))
       (if (or (call slice_eq src o l "scenario") (call slice_eq src o l "property") (call slice_eq src o l "fsm") (call slice_eq src o l "test")) (then (ret "scenario")))
       (if (call slice_eq src o l "simulate") (then (ret "simulate")))
+      (if (call slice_eq src o l "vacuity") (then (ret "vacuity")))
       (if (call slice_eq src o l "coverage") (then (ret "coverage")))
       (if (call slice_eq src o l "mutation") (then (ret "mutation")))
       (ret "tool")))
@@ -55,6 +56,7 @@
     (ret bytes)
     (body
       (if (call slice_eq stg 0 (len stg) "simulate") (then (ret "simulate")))
+      (if (call slice_eq stg 0 (len stg) "vacuity") (then (ret "vacuity")))
       (if (call slice_eq stg 0 (len stg) "scenario") (then (ret "scenario")))
       (if (call slice_eq stg 0 (len stg) "coverage") (then (ret "coverage")))
       (if (call slice_eq stg 0 (len stg) "mutation") (then (ret "mutation")))
@@ -120,15 +122,20 @@
             (let _s1 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"seed\":"))
             (let _s2 (call std/alloc/str_buf::str_buf_push_slice sb req vo vl)))
           (else
-            (if (gt inp_cnt 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 inp_sb 44))))
-            (if (le kl 65536)
-              (then (do (call push_json_slice inp_sb req ko kl)))
-              (else (let _ek (call std/alloc/str_buf::str_buf_push_bytes inp_sb "\"\""))))
-            (let _cl (call std/alloc/str_buf::str_buf_push_u8 inp_sb 58))
-            (if (le vl 65536)
-              (then (do (call push_json_slice inp_sb req vo vl)))
-              (else (let _ev (call std/alloc/str_buf::str_buf_push_bytes inp_sb "\"\""))))
-            (set inp_cnt (add inp_cnt 1))))
+            (if (and (call slice_eq req ko kl "actual") (le vl 65536))
+              (then
+                (let _a1 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"actual\":"))
+                (do (call push_json_slice sb req vo vl)))
+              (else
+                (if (gt inp_cnt 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 inp_sb 44))))
+                (if (le kl 65536)
+                  (then (do (call push_json_slice inp_sb req ko kl)))
+                  (else (let _ek (call std/alloc/str_buf::str_buf_push_bytes inp_sb "\"\""))))
+                (let _cl (call std/alloc/str_buf::str_buf_push_u8 inp_sb 58))
+                (if (le vl 65536)
+                  (then (do (call push_json_slice inp_sb req vo vl)))
+                  (else (let _ev (call std/alloc/str_buf::str_buf_push_bytes inp_sb "\"\""))))
+                (set inp_cnt (add inp_cnt 1))))))
         (set wi (add wi 1)))
       (if (gt inp_cnt 0)
         (then
@@ -255,7 +262,7 @@
       (do (call push_json_slice sb req so sl))
       (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"spec_digest\":"))
       (do (call push_json_slice sb req do_ dl))
-      (let _2 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"core\":\"verifiedmark-core/0.4\",\"profile\":\"verifiedmark-wasm/0.4\",\"effective_policy\":{\"permissions\":{\"mode\":\""))
+      (let _2 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"core\":\"verifiedmark-core/0.5\",\"profile\":\"verifiedmark-wasm/0.5\",\"effective_policy\":{\"permissions\":{\"mode\":\""))
       (let has_al (ne (band cflags 1) 0))
       (let allow_m (band (shr_u cflags 1) 65535))
       (let deny_m (band (shr_u cflags 17) 65535))
@@ -475,8 +482,19 @@
                 (set ev_emitted (add ev_emitted 1))
                 (set evi (add evi 1)))))))
 
+      ; Optional trailing Core 0.5 vacuity/unchecked counts: `[u32 unchecked_exports][u32 stub_passed][u32 stub_total]`
+      (let_mut unchecked_cnt 0)
+      (let_mut stub_passed 0)
+      (let_mut stub_total 0)
+      (if (ge (sub n pos) 12)
+        (then
+          (set unchecked_cnt (call read_u32_le req pos)) (set pos (add pos 4))
+          (set stub_passed (call read_u32_le req pos)) (set pos (add pos 4))
+          (set stub_total (call read_u32_le req pos)) (set pos (add pos 4))
+          (if (gt stub_passed stub_total) (then (set stub_passed stub_total)))))
+
       (let out_sb (call std/alloc/str_buf::str_buf_new 512))
-      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.4\",\"profile\":\"verifiedmark-wasm/0.4\",\"tool\":{\"name\":\"terrane\",\"version\":"))
+      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.5\",\"profile\":\"verifiedmark-wasm/0.5\",\"tool\":{\"name\":\"terrane\",\"version\":"))
       (do (call push_json_slice out_sb req ver_o ver_l))
       (let _1 (call std/alloc/str_buf::str_buf_push_bytes out_sb "},\"passed\":"))
       (if passed
@@ -495,6 +513,17 @@
       (let _s3 (call std/alloc/str_buf::str_buf_push_i64 out_sb proofs_proved))
       (let _s4 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"examples_checked\":"))
       (let _s5 (call std/alloc/str_buf::str_buf_push_i64 out_sb examples_checked))
+      (if (gt unchecked_cnt 0)
+        (then
+          (let _su0 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"unchecked_exports\":"))
+          (let _su1 (call std/alloc/str_buf::str_buf_push_i64 out_sb unchecked_cnt))))
+      (if (gt stub_total 0)
+        (then
+          (let _st0 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"stub_checks\":{\"count\":"))
+          (let _st1 (call std/alloc/str_buf::str_buf_push_i64 out_sb stub_passed))
+          (let _st2 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"total\":"))
+          (let _st3 (call std/alloc/str_buf::str_buf_push_i64 out_sb stub_total))
+          (let _st4 (call std/alloc/str_buf::str_buf_push_u8 out_sb 125))))
       (let _d0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "},\"diagnostics\":["))
       (let db (call std/alloc/str_buf::str_buf_finish diags_sb))
       (let _d1 (call std/alloc/str_buf::str_buf_push_bytes out_sb db))

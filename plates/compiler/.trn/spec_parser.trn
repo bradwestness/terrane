@@ -98,6 +98,7 @@
   ;   51=REC_GRPC          ([51, bul_s, bul_e, line_no, 0, 0])
   ;   52=REC_DEP_SRC       ([52, src_s, src_e, line_no, 0, 0])
   (const REC_DEP_SRC i64 52)
+  (const REC_UNCHECKED i64 53)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -167,7 +168,8 @@
   (const CH_PIPE i64 124)
 
   ; Scratch state slots (`st[0..82]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity, 46=implements_line, 47=sim_lets, 48=sim_start_rec, 49=seq_start_rec, 50..81=seq_stack[8*4])
-  (const ST_WORDS i64 82)
+  (const ST_WORDS i64 84)
+  (const ST_EXP_UNCHECKED i64 82)
   (const ST_CORE_ONLY i64 38)
   (const ST_SIM_RULES i64 39)
   (const ST_SIM_LINE i64 40)
@@ -1214,6 +1216,7 @@
       (do (call emit_rec out REC_EXPORT fn_s fn_e ret_s ret_e param_cnt))
       (store out 9 (add exp_idx 1))
       (store st ST_CUR_EXP exp_idx)
+      (store st ST_EXP_UNCHECKED 0)
       (store st ST_SECTION SEC_EXPORT)
       (store st ST_SUB SUB_CONTRACTS)
       (ret STATUS_OK)))
@@ -2181,8 +2184,9 @@
                                    (or (call slice_eq_ci src s e "budget")
                                        (or (call slice_eq_ci src s e "scenario")
                                            (or (call slice_eq_ci src s e "simulate")
-                                               (or (call slice_eq_ci src s e "coverage")
-                                                   (call slice_eq_ci src s e "mutation"))))))))))))))
+                                               (or (call slice_eq_ci src s e "vacuity")
+                                                   (or (call slice_eq_ci src s e "coverage")
+                                                       (call slice_eq_ci src s e "mutation")))))))))))))))
 
   ; Parses an immutable `let <ident> = <expr>` binding inside `#### Simulate` (#70).
   ; Returns `-1` if bullet is not a `let` binding, `STATUS_OK` on success, or error code on invalid/duplicate `let`.
@@ -2304,6 +2308,30 @@
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 2 bs b line_no))
                   (ret STATUS_OK)))
+              (if (call slice_starts_ci src bs b "unchecked")
+                (then
+                  (let ue (add bs 9))
+                  (if (or (eq ue b) (eq (load_u8 src ue) CH_COLON) (call is_ws (load_u8 src ue)))
+                    (then
+                      (if (or (ne (band (load st ST_SEEN_SECS) 49152) 0) (ne (load st ST_EXP_UNCHECKED) 0))
+                        (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                      (let c0 (call trim_left src ue b))
+                      (if (or (ge c0 b) (ne (load_u8 src c0) CH_COLON))
+                        (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                      (let v0 (call trim_left src (add c0 1) b))
+                      (let v1 (call trim_right src v0 b))
+                      (if (or (lt (sub v1 v0) 3)
+                              (ne (load_u8 src v0) CH_BACKTICK)
+                              (ne (load_u8 src (sub v1 1)) CH_BACKTICK)
+                              (ge (call find_byte src (add v0 1) (sub v1 1) CH_BACKTICK) 0))
+                        (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                      (let rs (call trim_left src (add v0 1) (sub v1 1)))
+                      (let re (call trim_right src rs (sub v1 1)))
+                      (if (ge rs re)
+                        (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                      (store st ST_EXP_UNCHECKED 1)
+                      (do (call emit_rec out REC_UNCHECKED exp_idx rs re line_no 0))
+                      (ret STATUS_OK)))))
               (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
           (do (call emit_rec out REC_DOC exp_idx a b 0 0))
           (ret STATUS_OK)))
@@ -3360,6 +3388,7 @@
         (store st si 0)
         (set si (add si 1)))
       (store st ST_CORE_ONLY core_only)
+      (store st ST_EXP_UNCHECKED 0)
       (store st ST_MAX_PARAMS -1)
       (store st ST_MAX_BRANCHES -1)
       (store st ST_MAX_LOOP_DEPTH -1)

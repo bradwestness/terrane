@@ -12,3 +12,5 @@
 
 ### `main() -> int`
 Entrypoint alongside pure export.
+
+- Unchecked: `entrypoint fixture alongside failing greet example`

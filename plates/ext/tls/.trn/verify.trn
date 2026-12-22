@@ -92,7 +92,7 @@
     (req (or (eq (len transcript_hash) 32) (eq (len transcript_hash) 48)))
     (ret bool)
     (body
-      (if (not (get cert ok)) (then (ret false)))
+      (if (or (not (get cert ok)) (eq (len sig) 0)) (then (ret false)))
       (let content (call build_cert_verify_content transcript_hash is_server))
       (let ka (get cert key_alg))
       (let pk (get cert pub_key))
@@ -177,6 +177,7 @@
     (body
       (let n (len chain_der_packed))
       (if (lt n 4) (then (ret (new ChainVerifyResult false "empty or truncated certificate chain"))))
+      (if (eq (len ca_pem) 0) (then (ret (new ChainVerifyResult false "empty CA trust bundle"))))
       (let leaf_der (call read_packed_cert_der chain_der_packed 0))
       (if (eq (len leaf_der) 0) (then (ret (new ChainVerifyResult false "malformed leaf certificate DER"))))
       (let leaf (call x509::x509_parse leaf_der))

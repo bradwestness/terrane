@@ -37,8 +37,8 @@ Zero-dependency, Z3-verified pure-Terrane cryptography primitives:
 
 ## Limits
 - Wasm size: <= 32 KB
-- Memory: <= 512 KB
-- Fuel: <= 750,000
+- Memory: <= 16 MB
+- Fuel: <= 250,000,000
 - Max fn params: <= 10
 - Max fn branches: <= 35
 - Max file lines: <= 1,200

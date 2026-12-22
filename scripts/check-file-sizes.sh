@@ -111,10 +111,43 @@ for sig, paths in sorted(sigs.items()):
             f"in {', '.join(paths)} (promote shared primitives to std/core or move opinionated wrappers to ext/)"
         )
 
+# 3. VerifiedMark Core 0.5 spec-strength ratcheting baseline gate.
+MAX_SPEC_STRENGTH_BASELINE = 2001
+PROTECTED_SPECS = {
+    "plates/std/core/sort.trn.v.md",
+    "plates/std/crypto/ed25519.trn.v.md",
+    "plates/std/crypto/rsa.trn.v.md",
+    "plates/ext/tls/verify.trn.v.md",
+}
+baseline_path = root / ".terrane" / "spec-strength-baseline.txt"
+if not baseline_path.exists():
+    errors.append("missing .terrane/spec-strength-baseline.txt")
+else:
+    seen_entries: set[str] = set()
+    for lineno, raw in enumerate(baseline_path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^(prose|bool|vacuity) (plates/[a-zA-Z0-9_./-]+\.trn\.v\.md)::([a-zA-Z0-9_]+)$", line)
+        if not m:
+            errors.append(f"invalid .terrane/spec-strength-baseline.txt line {lineno}: {line!r}")
+            continue
+        spec_rel = m.group(2)
+        if spec_rel in PROTECTED_SPECS:
+            errors.append(f"protected security/core spec must not appear in spec-strength baseline: {line}")
+        if line in seen_entries:
+            errors.append(f"duplicate entry in .terrane/spec-strength-baseline.txt: {line}")
+        seen_entries.add(line)
+    if len(seen_entries) > MAX_SPEC_STRENGTH_BASELINE:
+        errors.append(
+            f".terrane/spec-strength-baseline.txt grew to {len(seen_entries)} entries "
+            f"(ratchet ceiling {MAX_SPEC_STRENGTH_BASELINE}); strengthen specs instead of widening baseline"
+        )
+
 if errors:
     for e in errors:
         print(f"FAIL  {e}", file=sys.stderr)
     sys.exit(1)
 PY
 
-echo "Self-hosted hygiene gate passed (100% Terrane Plates; std/ext layering & export-overlap clean)."
+echo "Self-hosted hygiene gate passed (100% Terrane Plates; std/ext layering, export-overlap & spec-strength ratchet clean)."

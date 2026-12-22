@@ -1918,8 +1918,10 @@
               (ret 0)))
           (ret (call check_expr src ast node_count st out a1 (add depth 1)))))
 
-      ; (forall var lo hi body) -> contract-only quantified slice predicate (bool)
-      (if (and (eq flen 6) (eq fh 177476920549965) (ge a1 0) (lt a1 node_count))
+      ; (forall|exists|count var lo hi body) -> contract-only quantified slice predicate/count
+      (if (and (or (and (eq flen 6) (or (eq fh 177476920549965) (eq fh 177440971636737)))
+                   (and (eq flen 5) (eq fh 207625640864674)))
+               (ge a1 0) (lt a1 node_count))
         (then
           (if (eq (load st 13) 0)
             (then (let _do (call record_diag out 13 fm 0))))
@@ -1947,6 +1949,25 @@
                       (store st 7 saved_env)
                       (if (and (gt bt 0) (ne bt 4))
                         (then (let _d3 (call record_diag out 12 fm 0))))))))))
+          (ret (select (eq flen 5) 2 4))))
+
+      ; (permutation a b) -> contract-only multiset equality predicate (bool)
+      (if (and (eq flen 11) (eq fh 7242514814554089) (ge a1 0) (lt a1 node_count))
+        (then
+          (if (eq (load st 13) 0)
+            (then (let _do (call record_diag out 13 fm 0))))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (or (lt a2 0) (ge a2 node_count) (ge (load ast (add 7 (mul a2 4))) 0))
+            (then (let _da (call record_diag out 15 fm 0)))
+            (else
+              (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
+              (let t2 (call check_expr src ast node_count st out a2 (add depth 1)))
+              (if (and (gt t1 0) (ne t1 5) (ne t1 6))
+                (then (let _d1 (call record_diag out 12 fm 0))))
+              (if (and (gt t2 0) (ne t2 5) (ne t2 6))
+                (then (let _d2 (call record_diag out 12 fm 0))))
+              (if (and (gt t1 0) (gt t2 0) (ne t1 t2))
+                (then (let _d3 (call record_diag out 12 fm 0))))))
           (ret 4)))
 
       ; (neg x) / (bnot x) / (not x)

@@ -263,8 +263,8 @@ class NativeCliSuite:
                 cwd=self.repo_root,
             ).stdout
         )
-        assert gr_j["schema_version"] == "verifiedmark-report/0.4"
-        assert gr_j["profile"] == "verifiedmark-wasm/0.4"
+        assert gr_j["schema_version"] == "verifiedmark-report/0.5"
+        assert gr_j["profile"] == "verifiedmark-wasm/0.5"
         assert gr_j["passed"] is True
         assert gr_j["summary"]["examples_checked"] >= 1
         assert gr_j["evidence"] and gr_j["evidence"][0]["eligible"] is True
@@ -346,7 +346,7 @@ class NativeCliSuite:
             "## Routes\n- `GET /health` -> `health`\n- `POST /orders` -> `create_order`\n- `GET /orders/:id` -> `get_order`\n- `DELETE /orders/:id` -> `delete_order`\n\n"
             "## Behavior\n\n"
             "### `health() -> bytes`\n\n#### Scenario: health ok\n- When `health()`\n- Then `status == 200`\n- Then `returns contains '\"status\":\"ok\"'`\n\n"
-            "### `create_order(body: bytes) -> bytes`\n\n### `get_order(id: bytes) -> bytes`\n\n### `delete_order(id: bytes) -> bytes`\n",
+            "### `create_order(body: bytes) -> bytes`\n- Unchecked: `integration test fixture`\n\n### `get_order(id: bytes) -> bytes`\n- Unchecked: `integration test fixture`\n\n### `delete_order(id: bytes) -> bytes`\n- Unchecked: `integration test fixture`\n",
             encoding="utf-8",
         )
         (api / ".trn" / "api.trn").write_text(
@@ -556,13 +556,13 @@ class NativeCliSuite:
             )
             (ws / "plates/math/calc.trn.v.md").write_text(
                 "# math/calc\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
-                "## Behavior\n\n### `magic(x: int) -> int`\n\n- Given `0 <= x <= 1000`\n- Returns `result >= 0`\n",
+                "## Behavior\n\n### `magic(x: int) -> int`\n\n- Given `0 <= x <= 1000`\n- Returns `result >= 32`\n",
                 encoding="utf-8",
             )
             (ws / "plates/math/.trn/calc.trn").write_text(
                 "(module math/calc\n"
                 "  (fn magic (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000)))"
-                " (ens (ge result 0)) (ret i64) (body (ret (add x 32)))))\n",
+                " (ens (ge result 32)) (ret i64) (body (ret (add x 32)))))\n",
                 encoding="utf-8",
             )
             (ws / "plates/app/_plate.trn.v.md").write_text(
@@ -886,7 +886,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (ws / "plates/badfrag/main.trn.v.md").write_text(
-                "# badfrag/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> int`\n",
+                "# badfrag/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_plate / "00_bad.trn").write_text(
@@ -1162,7 +1162,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (ws / "plates/diag/comp.trn.v.md").write_text(
-                "# diag/comp\n\n## Behavior\n\n### `f(a: int, b: int, c: int) -> int`\n",
+                "# diag/comp\n\n## Behavior\n\n### `f(a: int, b: int, c: int) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (ws / "plates/diag/.trn/comp.trn").write_text(
@@ -1173,7 +1173,7 @@ class NativeCliSuite:
             assert rc.returncode != 0 and rc.stdout == b"" and b"E0401" in rc.stderr and b"3 > 2" in rc.stderr
 
             (ws / "plates/diag/undef.trn.v.md").write_text(
-                "# diag/undef\n\n## Behavior\n\n### `g(a: int) -> int`\n",
+                "# diag/undef\n\n## Behavior\n\n### `g(a: int) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (ws / "plates/diag/.trn/undef.trn").write_text(
@@ -1184,7 +1184,7 @@ class NativeCliSuite:
             assert ru.returncode != 0 and ru.stdout == b"" and b"E0101" in ru.stderr
 
             (ws / "plates/diag/reslit.trn.v.md").write_text(
-                "# diag/reslit\n\n## Behavior\n\n### `r(unit: int) -> int`\n",
+                "# diag/reslit\n\n## Behavior\n\n### `r(unit: int) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (ws / "plates/diag/.trn/reslit.trn").write_text(
@@ -1195,7 +1195,7 @@ class NativeCliSuite:
             assert rrl.returncode != 0 and rrl.stdout == b"" and b"reserved literal name" in rrl.stderr
 
             (ws / "plates/diag/cap.trn.v.md").write_text(
-                "# diag/cap\n\n## Behavior\n\n### `h() -> int`\n",
+                "# diag/cap\n\n## Behavior\n\n### `h() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (ws / "plates/diag/.trn/cap.trn").write_text(
@@ -1219,10 +1219,10 @@ class NativeCliSuite:
             # 4. Self-plate missing sibling reports exact missing implementation (not misleading dep error).
             (ws / "plates/sib/.trn").mkdir(parents=True, exist_ok=True)
             (ws / "plates/sib/_plate.trn.v.md").write_text("# sib\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
-            (ws / "plates/sib/helper.trn.v.md").write_text("# sib/helper\n\n## Behavior\n\n### `id(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/helper.trn.v.md").write_text("# sib/helper\n\n## Behavior\n\n### `id(x: int) -> int`\n- Unchecked: `integration test fixture`\n", encoding="utf-8")
             (ws / "plates/sib/.trn/helper.trn").write_text("(module sib/helper\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n", encoding="utf-8")
-            (ws / "plates/sib/unimpl.trn.v.md").write_text("# sib/unimpl\n\n## Behavior\n\n### `todo() -> int`\n", encoding="utf-8")
-            (ws / "plates/sib/caller.trn.v.md").write_text("# sib/caller\n\n## Behavior\n\n### `go(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/sib/unimpl.trn.v.md").write_text("# sib/unimpl\n\n## Behavior\n\n### `todo() -> int`\n- Unchecked: `integration test fixture`\n", encoding="utf-8")
+            (ws / "plates/sib/caller.trn.v.md").write_text("# sib/caller\n\n## Behavior\n\n### `go(x: int) -> int`\n- Unchecked: `integration test fixture`\n", encoding="utf-8")
             (ws / "plates/sib/.trn/caller.trn").write_text(
                 "(module sib/caller\n  (use sib/helper as h)\n  (fn go (params (val x i64)) (eff) (ret i64) (body (ret (call h::id x)))))\n",
                 encoding="utf-8",
@@ -1232,7 +1232,7 @@ class NativeCliSuite:
 
             # 5. Multi-file module static-check error preserves line breaks and reports enclosing fn name.
             (ws / "plates/diag/.trn/multi").mkdir(parents=True, exist_ok=True)
-            (ws / "plates/diag/multi.trn.v.md").write_text("# diag/multi\n\n## Behavior\n\n### `bad_op_fn(x: int) -> int`\n", encoding="utf-8")
+            (ws / "plates/diag/multi.trn.v.md").write_text("# diag/multi\n\n## Behavior\n\n### `bad_op_fn(x: int) -> int`\n- Unchecked: `integration test fixture`\n", encoding="utf-8")
             (ws / "plates/diag/.trn/multi/00_a.trn").write_text(
                 "(module diag/multi\n  (fn ok_first\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body\n      (let a (add x 1))\n      (let b (add a 2))\n      (ret b))))\n",
                 encoding="utf-8",
@@ -1248,7 +1248,7 @@ class NativeCliSuite:
             # 6. Short-circuit mut/mv call reports distinct E0204 message with `in <fn>` in both verify and prove.
             (ws / "plates/sc/.trn").mkdir(parents=True, exist_ok=True)
             (ws / "plates/sc/_plate.trn.v.md").write_text("# sc\n\n## Permissions\n- Only: `alloc`\n", encoding="utf-8")
-            (ws / "plates/sc/short.trn.v.md").write_text("# sc/short\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `sc_bad(flag: bool) -> bool`\n", encoding="utf-8")
+            (ws / "plates/sc/short.trn.v.md").write_text("# sc/short\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `sc_bad(flag: bool) -> bool`\n- Unchecked: `integration test fixture`\n", encoding="utf-8")
             (ws / "plates/sc/.trn/short.trn").write_text(
                 "(module sc/short\n"
                 "  (fn bump (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret bool) (body (store b 0 1) (ret true)))\n"
@@ -2207,7 +2207,7 @@ class NativeCliSuite:
             (out_dir / "plates/z3w/.trn").mkdir(parents=True, exist_ok=True)
             (out_dir / "plates/z3w/_plate.trn.v.md").write_text("# z3w\n\n## Permissions\n- Only: `pure`\n", encoding="utf-8")
             (out_dir / "plates/z3w/demo.trn.v.md").write_text(
-                "# z3w/demo\n\n## Behavior\n\n### `inc(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result >= 1`\n",
+                "# z3w/demo\n\n## Behavior\n\n### `inc(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result >= 1`\n\n| x | returns |\n| --- | --- |\n| 5 | 6 |\n",
                 encoding="utf-8",
             )
             (out_dir / "plates/z3w/.trn/demo.trn").write_text(
@@ -2901,7 +2901,7 @@ class NativeCliSuite:
                 (proj / "main.trn.v.md").write_text(
                     "# net_probe/main\n\n## Permissions\n- Only: `alloc, io, fs, net`\n\n"
                     "## Dependencies\n- `std/net` (allow: `alloc, fs, net`)\n\n"
-                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (proj / ".trn" / "main.trn").write_text(
@@ -3152,7 +3152,7 @@ class NativeCliSuite:
                 (proj / "main.trn.v.md").write_text(
                     "# http_probe/main\n\n## Permissions\n- Only: `alloc, clock, fs, http, io, net`\n\n"
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/http` (allow: `alloc, clock, fs, http, net`)\n\n"
-                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (proj / ".trn" / "main.trn").write_text(
@@ -3265,7 +3265,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# direct_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/fs` (allow: `alloc, fs`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -3421,7 +3421,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# uring_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/fs` (allow: `alloc, fs`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -3538,7 +3538,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# thr_probe/main\n\n## Permissions\n- Only: `alloc, async, io`\n\n"
                 "## Dependencies\n- `std/async` (allow: `alloc, async`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -3628,7 +3628,7 @@ class NativeCliSuite:
             (wb_dir / "main.trn.v.md").write_text(
                 "# wal_bench/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, io`\n\n"
                 "## Dependencies\n- `std/async` (allow: `alloc, async`)\n- `std/fs` (allow: `alloc, fs`)\n- `std/time` (allow: `clock`)\n\n"
-                "## Behavior\n\n### `main(args: string) -> int`\n",
+                "## Behavior\n\n### `main(args: string) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (wb_dir / ".trn" / "main.trn").write_text(
@@ -3725,7 +3725,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# cmp_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/compress` (allow: `alloc`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -3876,7 +3876,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# zst_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/compress` (allow: `alloc`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -4001,7 +4001,7 @@ class NativeCliSuite:
             (neg_proj / "main.trn.v.md").write_text(
                 "# neg_probe/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/http` (allow: `alloc`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (neg_proj / ".trn" / "main.trn").write_text(
@@ -4039,7 +4039,7 @@ class NativeCliSuite:
             (br_proj / "main.trn.v.md").write_text(
                 "# br_probe/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/brotli` (allow: `alloc`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (br_proj / ".trn" / "main.trn").write_text(
@@ -4577,7 +4577,7 @@ class NativeCliSuite:
             (app_dir / "main.trn.v.md").write_text(
                 "# live_app/main\n\n## Permissions\n- Only: `alloc, io, net`\n\n"
                 "## Dependencies\n- `std/http` (allow: `alloc, net`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
 
@@ -4723,7 +4723,7 @@ class NativeCliSuite:
                 "# ext_srv/main\n\n## Permissions\n- Only: `alloc, io, clock, net`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
                 "- `std/http` (allow: `alloc, net`)\n- `ext/http` (allow: `alloc, io, clock, net`)\n\n"
-                "## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (srv_dir / ".trn" / "main.trn").write_text(
@@ -4811,7 +4811,7 @@ class NativeCliSuite:
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n"
                     "- `std/http` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc, clock, rng`)\n"
                     "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
-                    "## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    "## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (cli_dir / ".trn" / "main.trn").write_text(
@@ -4927,7 +4927,7 @@ class NativeCliSuite:
             )
             (pdir / "main.trn.v.md").write_text(
                 "# demo_ui/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (pdir / ".trn" / "main.trn").write_text(
@@ -5086,7 +5086,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (pdir / "main.trn.v.md").write_text(
-                "# badpin/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n",
+                "# badpin/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (pdir / ".trn/main.trn").write_text(
@@ -5110,7 +5110,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (cdir / "main.trn.v.md").write_text(
-                "# badcap/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n",
+                "# badcap/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (cdir / ".trn/main.trn").write_text(
@@ -5371,7 +5371,7 @@ class NativeCliSuite:
             (child_dir / "main.trn.v.md").write_text(
                 "# proc_child/main\n\n## Permissions\n- Only: `alloc, io, clock`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (child_dir / ".trn" / "main.trn").write_text(
@@ -5427,7 +5427,7 @@ class NativeCliSuite:
             (parent_dir / "main.trn.v.md").write_text(
                 "# proc_parent/main\n\n## Permissions\n- Only: `alloc, io, proc`\n\n"
                 "## Dependencies\n- `std` (allow: `alloc, proc`)\n\n"
-                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n",
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (parent_dir / ".trn" / "main.trn").write_text(
@@ -5542,7 +5542,7 @@ class NativeCliSuite:
             (neg_dir / "bad_std.trn.v.md").write_text(
                 "# deny_proc/bad_std\n\n## Permissions\n- Only: `alloc, fs`\n\n"
                 "## Dependencies\n- `std` (allow: `alloc, fs`)\n\n"
-                "## Behavior\n\n### `nope() -> int`\n",
+                "## Behavior\n\n### `nope() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (neg_dir / ".trn" / "bad_std.trn").write_text(
@@ -5558,7 +5558,7 @@ class NativeCliSuite:
 
             (neg_dir / "bad_raw.trn.v.md").write_text(
                 "# deny_proc/bad_raw\n\n## Permissions\n- Only: `alloc, fs`\n\n"
-                "## Behavior\n\n### `nope() -> int`\n",
+                "## Behavior\n\n### `nope() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (neg_dir / ".trn" / "bad_raw.trn").write_text(
@@ -5647,7 +5647,7 @@ class NativeCliSuite:
                     "## Dependencies\n- `std` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n"
                     "- `ext` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n\n"
                     "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n- Overflow: checked\n\n"
-                    "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (demo_dir / ".trn" / "main.trn").write_text(
@@ -5842,7 +5842,7 @@ class NativeCliSuite:
             (proj / "main.trn.v.md").write_text(
                 "# opt_verify/main\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n\n"
-                "## Limits\n- Overflow: unbounded\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Limits\n- Overflow: unbounded\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (proj / ".trn" / "main.trn").write_text(
@@ -6098,7 +6098,7 @@ class NativeCliSuite:
                 "- `std` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
                 "- `ext` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
                 "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n\n"
-                "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns assertions and returns `0`.\n",
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nRuns assertions and returns `0`.\n",
                 encoding="utf-8",
             )
             (plate / ".trn" / "main.trn").write_text(
@@ -6293,7 +6293,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_sec / "main.trn.v.md").write_text(
-                "# bad_sec/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "# bad_sec/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_sec / ".trn" / "main.trn").write_text(
@@ -6317,7 +6317,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_bnd / "main.trn.v.md").write_text(
-                "# bad_bnd/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "# bad_bnd/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_bnd / ".trn" / "main.trn").write_text(
@@ -6343,7 +6343,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_svc / "main.trn.v.md").write_text(
-                "# bad_svc/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "# bad_svc/main\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_svc / ".trn" / "main.trn").write_text(
@@ -6383,10 +6383,10 @@ class NativeCliSuite:
                 "# wired_app/svc\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
                 "## Dependencies\n- `std` (allow: `alloc, io`)\n\n"
                 "## Behavior\n\n"
-                "### `start_alpha(host: bytes) -> SvcHandle`\n\nStarts alpha.\n\n"
-                "### `start_beta(port: int) -> SvcHandle`\n\nStarts beta.\n\n"
-                "### `is_ready(s: SvcHandle) -> bool`\n\nChecks readiness.\n\n"
-                "### `stop_svc(s: SvcHandle) -> bool`\n\nStops service.\n",
+                "### `start_alpha(host: bytes) -> SvcHandle`\n- Unchecked: `integration test fixture`\n\nStarts alpha.\n\n"
+                "### `start_beta(port: int) -> SvcHandle`\n- Unchecked: `integration test fixture`\n\nStarts beta.\n\n"
+                "### `is_ready(s: SvcHandle) -> bool`\n- Unchecked: `integration test fixture`\n\nChecks readiness.\n\n"
+                "### `stop_svc(s: SvcHandle) -> bool`\n- Unchecked: `integration test fixture`\n\nStops service.\n",
                 encoding="utf-8",
             )
             (wired / ".trn" / "svc.trn").write_text(
@@ -6410,7 +6410,7 @@ class NativeCliSuite:
                 "- `std` (allow: `alloc, fs, io`)\n"
                 "- `ext/config` (allow: `alloc, fs, io`)\n"
                 "- `ext/host` (allow: `alloc`)\n\n"
-                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (wired / ".trn" / "main.trn").write_text(
@@ -6509,7 +6509,7 @@ class NativeCliSuite:
                 "- `std/http` (allow: `alloc, net`)\n"
                 "- `ext/http` (allow: `alloc, io, clock, fs, net`)\n\n"
                 "## Behavior\n\n"
-                "### `main(args: bytes) -> int`\n\n"
+                "### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\n"
                 "Runs an O(ready) ConnPool HTTP server testing write_slice bounds, queued slice flushes, and concurrent sockets.\n",
                 encoding="utf-8",
             )
@@ -6919,7 +6919,7 @@ class NativeCliSuite:
             (app / "main.trn.v.md").write_text(
                 "# heap_probe/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
                 "## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n"
-                "## Behavior\n\n### `main(args: string) -> int`\n",
+                "## Behavior\n\n### `main(args: string) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (app / ".trn" / "main.trn").write_text(
@@ -7098,7 +7098,7 @@ class NativeCliSuite:
                 (p_dir / "main.trn.v.md").write_text(
                     "# diag_probe/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
                     + diag_deps
-                    + "## Behavior\n\n### `main(args: string) -> int`\n\nRuns monotonic clock, socket deadline, and mem_stats checks.\n",
+                    + "## Behavior\n\n### `main(args: string) -> int`\n- Unchecked: `integration test fixture`\n\nRuns monotonic clock, socket deadline, and mem_stats checks.\n",
                     encoding="utf-8",
                 )
                 (p_dir / ".trn" / "main.trn").write_text(
@@ -7209,7 +7209,7 @@ class NativeCliSuite:
                 (p_pan / "main.trn.v.md").write_text(
                     "# panic_probe/main\n\n## Permissions\n- Only: `alloc, clock, io`\n\n"
                     + panic_deps
-                    + "## Behavior\n\n### `main(args: string) -> int`\n\nTriggers a nested panic backtrace.\n",
+                    + "## Behavior\n\n### `main(args: string) -> int`\n- Unchecked: `integration test fixture`\n\nTriggers a nested panic backtrace.\n",
                     encoding="utf-8",
                 )
                 (p_pan / ".trn" / "main.trn").write_text(
@@ -7393,7 +7393,7 @@ class NativeCliSuite:
                     "# auth_probe/main\n\n"
                     "## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
                     + probe_deps
-                    + "## Behavior\n\n### `main() -> int`\n\n"
+                    + "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n\n"
                     "Exercises live CSPRNG, std/crypto interop, encrypted cookies, CSRF, and mock OIDC flow.\n",
                     encoding="utf-8",
                 )
@@ -7726,7 +7726,7 @@ class NativeCliSuite:
                 (probe / "main.trn.v.md").write_text(
                     "# tls_probe/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
                     + probe_deps
-                    + "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    + "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
 
@@ -8149,7 +8149,7 @@ class NativeCliSuite:
                 (proj / "main.trn.v.md").write_text(
                     "# h2_probe/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
                     + probe_deps
-                    + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns HTTP/2 client/server interop probes.\n",
+                    + "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nRuns HTTP/2 client/server interop probes.\n",
                     encoding="utf-8",
                 )
                 (proj / ".trn" / "main.trn").write_text(
@@ -8533,7 +8533,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_trav / "main.trn.v.md").write_text(
-                "# bad_trav/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "# bad_trav/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_trav / ".trn" / "main.trn").write_text(
@@ -8554,7 +8554,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_dep / "main.trn.v.md").write_text(
-                "# bad_dep/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "# bad_dep/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_dep / ".trn" / "main.trn").write_text(
@@ -8579,7 +8579,7 @@ class NativeCliSuite:
             (pure_pb / "main.trn.v.md").write_text(
                 "# pure_pb/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
                 "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/proto` (allow: `alloc`)\n\n"
-                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (pure_pb / ".trn" / "main.trn").write_text(
@@ -8703,7 +8703,7 @@ class NativeCliSuite:
                 "## Dependencies\n- `std/alloc` (allow: `alloc`)\n- `std/proto` (allow: `alloc`)\n\n"
                 "## Limits\n- Wasm size: <= 320 KB\n- Overflow: checked\n\n"
                 "## Behavior\n\n"
-                "### `say_hello(req: grpc_demo/grpc::HelloRequest) -> grpc_demo/grpc::HelloReply`\n\n"
+                "### `say_hello(req: grpc_demo/grpc::HelloRequest) -> grpc_demo/grpc::HelloReply`\n- Unchecked: `integration test fixture`\n\n"
                 "Builds a typed HelloReply from HelloRequest.\n",
                 encoding="utf-8",
             )
@@ -8726,7 +8726,7 @@ class NativeCliSuite:
             (demo / "main.trn.v.md").write_text(
                 "# grpc_demo/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
                 + demo_deps
-                + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns gRPC E2E client & server modes.\n",
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nRuns gRPC E2E client & server modes.\n",
                 encoding="utf-8",
             )
             (demo / ".trn" / "main.trn").write_text(
@@ -9079,7 +9079,7 @@ class NativeCliSuite:
                     encoding="utf-8",
                 )
                 (bp / "main.trn.v.md").write_text(
-                    f"# bad_asset_{idx}/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    f"# bad_asset_{idx}/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (bp / ".trn" / "main.trn").write_text(
@@ -9173,7 +9173,7 @@ class NativeCliSuite:
             (demo / "main.trn.v.md").write_text(
                 "# stream_demo/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, net`\n\n"
                 + demo_deps
-                + "## Behavior\n\n### `main(args: bytes) -> int`\n\nRuns streaming HTTP/SSE/WS/static probes.\n",
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nRuns streaming HTTP/SSE/WS/static probes.\n",
                 encoding="utf-8",
             )
             (demo / ".trn" / "main.trn").write_text(
@@ -9843,7 +9843,7 @@ class NativeCliSuite:
                 "## Permissions\n- Only: `alloc`\n\n"
                 "## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n\n"
                 "## Behavior\n\n"
-                "### `apply_twice(op: IntOp, x: int) -> int`\n\nApplies `op` twice to `x`.\n",
+                "### `apply_twice(op: IntOp, x: int) -> int`\n- Unchecked: `integration test fixture`\n\nApplies `op` twice to `x`.\n",
                 encoding="utf-8",
             )
             (lib_dir / ".trn" / "ops.trn").write_text(
@@ -9874,7 +9874,7 @@ class NativeCliSuite:
                 "| returns |\n"
                 "| --- |\n"
                 "| 1083 |\n\n"
-                "### `main(args: bytes) -> int`\n\nPrints suite checksum.\n",
+                "### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nPrints suite checksum.\n",
                 encoding="utf-8",
             )
             (app_dir / ".trn" / "main.trn").write_text(
@@ -10051,7 +10051,7 @@ class NativeCliSuite:
                 "- `ext/resilience` (allow: `alloc, clock, rng`)\n"
                 "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
                 "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
-                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (plate / ".trn" / "main.trn").write_text(
@@ -10195,9 +10195,9 @@ class NativeCliSuite:
                 "- `std/alloc` (allow: `alloc`)\n"
                 "- `ext/browser` (allow: `alloc, dom`)\n\n"
                 "## Behavior\n\n"
-                "### `mount() -> unit`\n\n"
-                "### `greet(name: bytes) -> bytes`\n\n"
-                "### `mul_check(a: int, b: int) -> int`\n",
+                "### `mount() -> unit`\n- Unchecked: `integration test fixture`\n\n"
+                "### `greet(name: bytes) -> bytes`\n- Unchecked: `integration test fixture`\n\n"
+                "### `mul_check(a: int, b: int) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (plate / ".trn" / "main.trn").write_text(
@@ -10269,7 +10269,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (bad_plate / "main.trn.v.md").write_text(
-                "# dom_denied/main\n\n## Behavior\n\n### `f() -> unit`\n",
+                "# dom_denied/main\n\n## Behavior\n\n### `f() -> unit`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (bad_plate / ".trn" / "main.trn").write_text(
@@ -10871,7 +10871,7 @@ class NativeCliSuite:
                 (app_dir / "main.trn.v.md").write_text(
                     "# db_e2e/main\n\n## Permissions\n- Only: `alloc, io, clock, fs, net, rng`\n\n"
                     + db_deps
-                    + "## Behavior\n\n### `main() -> int`\n",
+                    + "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 sq_lit = str(sq_dir).replace("\\", "\\\\").replace('"', '\\"')
@@ -11073,7 +11073,7 @@ class NativeCliSuite:
             (app / "main.trn.v.md").write_text(
                 "# sup_demo/main\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, http, net, rng`\n\n"
                 + deps
-                + "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                + "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (app / ".trn" / "main.trn").write_text(
@@ -11721,7 +11721,7 @@ class NativeCliSuite:
                     "- `acme/math` (allow: `pure`)\n"
                     "- `acme/greet` (allow: `pure`)\n\n"
                     "## Limits\n- Overflow: checked\n\n"
-                    "## Behavior\n\n### `main() -> int`\n",
+                    "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (app_dir / ".trn" / "main.trn").write_text(
@@ -11843,7 +11843,7 @@ class NativeCliSuite:
             (p_dir / "main.trn.v.md").write_text(
                 "# numdemo/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
                 "## Dependencies\n- `std/math` (allow: `alloc`)\n\n"
-                "## Behavior\n\n### `main() -> int`\nRuns numeric checks.\n",
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\nRuns numeric checks.\n",
                 encoding="utf-8",
             )
             (t_dir / "main.trn").write_text(
@@ -12229,7 +12229,7 @@ class NativeCliSuite:
             p_do_sb = root / "do_sandbox"
             (p_do_sb / ".trn").mkdir(parents=True)
             (p_do_sb / "main.trn.v.md").write_text(
-                "# do_sandbox/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> unit`\n",
+                "# do_sandbox/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> unit`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (p_do_sb / ".trn" / "main.trn").write_text(
@@ -12264,7 +12264,7 @@ class NativeCliSuite:
             p_arity = root / "bad_arity"
             (p_arity / ".trn").mkdir(parents=True)
             (p_arity / "main.trn.v.md").write_text(
-                "# bad_arity/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `f(x: int) -> int`\n",
+                "# bad_arity/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `f(x: int) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (p_arity / ".trn" / "main.trn").write_text(
@@ -12290,7 +12290,7 @@ class NativeCliSuite:
             (p_mem / ".trn").mkdir(parents=True)
             (p_mem / "main.trn.v.md").write_text(
                 "# mem_over/main\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Memory: <= 1 KB\n\n"
-                "## Behavior\n\n### `main() -> int`\n",
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (p_mem / ".trn" / "main.trn").write_text(
@@ -12305,7 +12305,7 @@ class NativeCliSuite:
             (p_mem0 / ".trn").mkdir(parents=True)
             (p_mem0 / "main.trn.v.md").write_text(
                 "# mem_zero/main\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Memory: <= 0 B\n\n"
-                "## Behavior\n\n### `f() -> int`\n",
+                "## Behavior\n\n### `f() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (p_mem0 / ".trn" / "main.trn").write_text(
@@ -12320,7 +12320,7 @@ class NativeCliSuite:
             (p_fuel / ".trn").mkdir(parents=True)
             (p_fuel / "main.trn.v.md").write_text(
                 "# fuel_over/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Fuel: <= 10\n\n"
-                "## Behavior\n\n### `main() -> int`\n",
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (p_fuel / ".trn" / "main.trn").write_text(
@@ -12343,7 +12343,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             (p_cwd / "main.trn.v.md").write_text(
-                "# cwd_plate/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `inc(x: int) -> int`\n",
+                "# cwd_plate/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `inc(x: int) -> int`\n\n- Unchecked: `overflow policy parity check`\n",
                 encoding="utf-8",
             )
             (p_cwd / ".trn" / "main.trn").write_text(
@@ -12359,7 +12359,7 @@ class NativeCliSuite:
             p_dir = root / "diag_dir"
             (p_dir / ".trn").mkdir(parents=True)
             (p_dir / "unc.trn.v.md").write_text(
-                "# diag_dir/unc\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `id(x: int) -> int`\n",
+                "# diag_dir/unc\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `id(x: int) -> int`\n\n- Unchecked: `intentional uncontracted display check`\n",
                 encoding="utf-8",
             )
             (p_dir / ".trn" / "unc.trn").write_text(
@@ -12418,7 +12418,7 @@ class NativeCliSuite:
                 "# rem_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n"
                 "### `bucket_put(table: buf, h: int, v: int) -> int`\n"
                 "- Given `len(table) == 1024 and h >= 0`\n"
-                "- Returns `0 <= result and result < 1024`\n",
+                "- Returns `0 <= result and result < 1024 and result == h % len(table)`\n",
                 "(module rem_ok/main\n"
                 "  (fn bucket_put (params (mut table buf) (val h i64) (val v i64)) (eff) (ret i64)\n"
                 "    (body (let i (rem h (len table))) (store table i v) (ret i))))\n",
@@ -12430,7 +12430,7 @@ class NativeCliSuite:
                 "tdiv_ok",
                 "# tdiv_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n"
                 "### `check_trunc() -> int`\n"
-                "- Returns `result == 0`\n",
+                "- Returns `result == 1`\n",
                 "(module tdiv_ok/main\n"
                 "  (fn check_trunc (params) (eff) (ret i64)\n"
                 "    (body\n"
@@ -12440,7 +12440,7 @@ class NativeCliSuite:
                 "      (assert (eq (rem -7 -3) -1))\n"
                 "      (assert (eq (div -20 1024) 0))\n"
                 "      (assert (eq (rem -20 1024) -20))\n"
-                "      (ret 0))))\n",
+                "      (ret 1))))\n",
             )
             run_cmd([self.terrane, "verify", str(sp_tdiv_ok)], cwd=root)
 
@@ -12551,7 +12551,7 @@ class NativeCliSuite:
             sp_clos_req = write_case(
                 "clos_req",
                 "# clos_req/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
-                "### `wrap_bad() -> int`\n",
+                "### `wrap_bad() -> int`\n- Unchecked: `integration test fixture`\n",
                 "(module clos_req/main\n"
                 "  (fn_type Unary (params i64) (eff) (ret i64))\n"
                 "  (fn need_pos (params (val x i64)) (eff) (req (gt x 0)) (ret i64)\n"
@@ -12570,7 +12570,7 @@ class NativeCliSuite:
             sp_clos_req_ok = write_case(
                 "clos_req_ok",
                 "# clos_req_ok/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
-                "### `wrap_ok() -> int`\n",
+                "### `wrap_ok() -> int`\n- Unchecked: `integration test fixture`\n",
                 "(module clos_req_ok/main\n"
                 "  (fn_type Unary (params i64) (eff alloc) (ret i64))\n"
                 "  (fn read0 (params (mut env buf) (val x i64)) (eff alloc) (req (ge (len env) 1)) (ret i64)\n"
@@ -12759,15 +12759,16 @@ class NativeCliSuite:
                 "# rec_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
                 "### `sum_to(n: int) -> int`\n"
                 "- Given `n >= 0`\n"
-                "- Returns `result >= 0`\n\n"
+                "- Returns `result >= n`\n\n"
                 "### `is_even(n: int) -> bool`\n"
                 "- Given `n >= 0`\n"
                 "- Returns `result == true or result == false`\n\n"
+                "| n | returns |\n| --- | --- |\n| 2 | true |\n| 3 | false |\n\n"
                 "### `walk_a(d: int) -> int`\n"
                 "- Given `d >= 0`\n"
-                "- Returns `result >= 0`\n",
+                "- Returns `result == 1`\n",
                 "(module rec_ok/main\n"
-                "  (fn sum_to (params (val n i64)) (eff) (req (ge n 0)) (ens (ge result 0)) (decreases n) (ret i64)\n"
+                "  (fn sum_to (params (val n i64)) (eff) (req (ge n 0)) (ens (ge result n)) (decreases n) (ret i64)\n"
                 "    (body\n"
                 "      (if (eq n 0) (then (ret 0)))\n"
                 "      (ret (add n (call sum_to (sub n 1))))))\n"
@@ -12779,15 +12780,15 @@ class NativeCliSuite:
                 "    (body\n"
                 "      (if (eq n 0) (then (ret false)))\n"
                 "      (ret (call is_even (sub n 1)))))\n"
-                "  (fn walk_a (params (val d i64)) (eff) (req (ge d 0)) (ens (ge result 0))\n"
+                "  (fn walk_a (params (val d i64)) (eff) (req (ge d 0)) (ens (eq result 1))\n"
                 "    (decreases (add (mul (sub 16 d) 2) 1)) (ret i64)\n"
                 "    (body\n"
-                "      (if (ge d 16) (then (ret 0)))\n"
+                "      (if (ge d 16) (then (ret 1)))\n"
                 "      (ret (call walk_b d))))\n"
-                "  (fn walk_b (params (val d i64)) (eff) (req (ge d 0)) (ens (ge result 0))\n"
+                "  (fn walk_b (params (val d i64)) (eff) (req (ge d 0)) (ens (eq result 1))\n"
                 "    (decreases (mul (sub 16 d) 2)) (ret i64)\n"
                 "    (body\n"
-                "      (if (ge d 16) (then (ret 0)))\n"
+                "      (if (ge d 16) (then (ret 1)))\n"
                 "      (ret (call walk_a (add d 1))))))\n",
             )
             r = run_cmd([self.terrane, "verify", str(sp_ok)], cwd=root)
@@ -12959,7 +12960,7 @@ class NativeCliSuite:
             sp_detach_ok = write_case(
                 "detach_free_ok",
                 "# detach_free_ok/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
-                "### `good() -> int`\n- Returns `result == 0`\n",
+                "### `good() -> int`\n- Returns `result == 1`\n",
                 "(module detach_free_ok/main\n"
                 "  (struct Holder (field data buf))\n"
                 "  (fn good (params) (eff alloc) (ret i64) (body\n"
@@ -12967,7 +12968,7 @@ class NativeCliSuite:
                 "    (let old (get h data))\n"
                 "    (set_field h data (alloc 1))\n"
                 "    (let _f (host mem.free_buf old))\n"
-                "    (ret 0))))\n",
+                "    (ret 1))))\n",
             )
             r = run_cmd([self.terrane, "verify", str(sp_detach_ok)], cwd=root)
             assert b"verify ok:" in r.stdout, f"expected safe detach-and-free to verify: {r.stdout!r}"
@@ -13041,7 +13042,7 @@ class NativeCliSuite:
             sp_ts_ok = write_case(
                 "ts_atomic_ok",
                 "# ts_atomic_ok/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
-                "### `good() -> int`\n- Returns `result >= 0`\n",
+                "### `good() -> int`\n- Returns `result >= 1`\n",
                 "(module ts_atomic_ok/main\n"
                 "  (struct Shared (field cell buf))\n"
                 "  (fn worker (params (ref s Shared)) (eff async) (req (ge (len (get s cell)) 1)) (ret i64)\n"
@@ -13052,7 +13053,7 @@ class NativeCliSuite:
                 "    (let h2 (host thread.spawn worker s))\n"
                 "    (let _1 (host thread.join h1))\n"
                 "    (let _2 (host thread.join h2))\n"
-                "    (ret (select (ge (host atomic.load (get s cell) 0) 0) 0 1)))))\n",
+                "    (ret (select (ge (host atomic.load (get s cell) 0) 0) 1 2)))))\n",
             )
             r = run_cmd([self.terrane, "verify", str(sp_ts_ok)], cwd=root)
             assert b"verify ok:" in r.stdout, f"expected atomic thread.spawn to verify: {r.stdout!r}"
@@ -13178,14 +13179,14 @@ class NativeCliSuite:
                 "- `std/alloc` (allow: `alloc`)\n\n"
                 "## Limits\n- Wasm size: <= 128 KB\n\n"
                 "## Behavior\n\n"
-                "### `case_arith(x: int) -> int`\n"
-                "### `case_shifts(x: int) -> int`\n"
-                "### `case_do_order(x: int) -> int`\n"
-                "### `case_f64(x: int) -> int`\n"
-                "### `case_adt_closure(x: int) -> int`\n"
-                "### `case_recursion(x: int) -> int`\n"
-                "### `case_sort_hash(x: int) -> int`\n"
-                "### `main(args: bytes) -> int`\n",
+                "### `case_arith(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_shifts(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_do_order(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_f64(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_adt_closure(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_recursion(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `case_sort_hash(x: int) -> int`\n- Unchecked: `integration test fixture`\n"
+                "### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (plate / ".trn" / "main.trn").write_text(
@@ -13563,13 +13564,13 @@ class NativeCliSuite:
             )
             (so_dir / "main.trn.v.md").write_text(
                 "# stack_ovf/main\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
-                "## Behavior\n\n### `deep_rec(n: int) -> int`\n- Given `0 <= n <= 10000000`\n- Returns `0 <= result <= n`\n\n"
-                "### `main(args: bytes) -> int`\n",
+                "## Behavior\n\n### `deep_rec(n: int) -> int`\n- Given `0 <= n <= 10000000`\n- Returns `result == n`\n\n"
+                "### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
             (so_dir / ".trn" / "main.trn").write_text(
                 "(module stack_ovf/main\n"
-                "  (fn deep_rec (params (val n i64)) (eff) (req (and (ge n 0) (le n 10000000))) (ens (and (ge result 0) (le result n))) (decreases n) (ret i64) (body\n"
+                "  (fn deep_rec (params (val n i64)) (eff) (req (and (ge n 0) (le n 10000000))) (ens (eq result n)) (decreases n) (ret i64) (body\n"
                 "    (if (le n 0) (then (ret 0)))\n"
                 "    (ret (add 1 (call deep_rec (sub n 1))))))\n"
                 "  (fn main (params (ref args bytes)) (eff) (ret i64) (body\n"
@@ -13783,7 +13784,7 @@ class NativeCliSuite:
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
                     "- `std/net` (allow: `alloc, fs, net`)\n"
                     "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
-                    "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 ca_a_path = str(ca_a_crt).replace("\\", "/")
@@ -13959,6 +13960,218 @@ class NativeCliSuite:
             r_run = run_cmd([str(out_bin)], cwd=app_dir)
             assert r_run.stdout == b"CLEAN_ROOM_OK:400", f"unexpected clean-room output: {r_run.stdout!r}"
 
+    def test_phase4_verifiedmark_core_05_and_wasm_corpus(self) -> None:
+        """Suite #72: VerifiedMark Core 0.5 (- Unchecked:, no silent prose, balanced bool, Stage 10 vacuity, exists/count/permutation, tightened crypto/sort specs, and must-reject Wasm corpus)."""
+        with tempfile.TemporaryDirectory(prefix="trn_phase4_vm05_") as td:
+            ws = Path(td)
+            (ws / ".trn").mkdir(parents=True)
+
+            # 1. Explicit `- Unchecked:` passes & emits verifiedmark-report/0.5 with unchecked_exports >= 1
+            unc_spec = ws / "unc.trn.v.md"
+            unc_spec.write_text(
+                "# unc\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `pass_through(x: int) -> int`\n\n"
+                "- Unchecked: `explicit test opt-out`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "unc.trn").write_text(
+                "(module unc\n  (fn pass_through (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_unc = run_cmd([self.terrane, "verify", str(unc_spec), "--json", "--no-cache"], cwd=ws)
+            rep_unc = json.loads(r_unc.stdout.decode("utf-8"))
+            assert rep_unc["schema_version"] == "verifiedmark-report/0.5", rep_unc
+            assert rep_unc["profile"] == "verifiedmark-wasm/0.5", rep_unc
+            assert rep_unc["summary"]["unchecked_exports"] >= 1, rep_unc
+
+            # 2. Empty `- Unchecked: `` ` rejected at parse
+            bad_unc = ws / "bad_unc.trn.v.md"
+            bad_unc.write_text(
+                "# bad_unc\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `f(x: int) -> int`\n\n- Unchecked: ``\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "bad_unc.trn").write_text(
+                "(module bad_unc\n  (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_bunc = run_cmd([self.terrane, "verify", str(bad_unc), "--json", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_bunc.returncode != 0, "empty - Unchecked: must fail"
+            rep_bunc = json.loads(r_bunc.stdout.decode("utf-8"))
+            assert any(d["stage"] == "parse" for d in rep_bunc["diagnostics"]), rep_bunc
+
+            # 3. Silent prose-only export rejected at parse
+            prose_spec = ws / "prose.trn.v.md"
+            prose_spec.write_text(
+                "# prose\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `f(x: int) -> int`\n\nProse only with no contract or check.\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "prose.trn").write_text(
+                "(module prose\n  (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            r_prose = run_cmd([self.terrane, "verify", str(prose_spec), "--json", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_prose.returncode != 0, "prose-only export must fail"
+            rep_prose = json.loads(r_prose.stdout.decode("utf-8"))
+            assert any(d["stage"] == "parse" for d in rep_prose["diagnostics"]), rep_prose
+
+            # 4. Concrete-only bool table missing false rejected at parse; balanced table passes
+            b_spec = ws / "bool_bal.trn.v.md"
+            b_spec.write_text(
+                "# bool_bal\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `is_pos(x: int) -> bool`\n\n| x | returns |\n| --- | --- |\n| 5 | true |\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "bool_bal.trn").write_text(
+                "(module bool_bal\n  (fn is_pos (params (val x i64)) (eff) (ret bool) (body (ret (gt x 0)))))\n",
+                encoding="utf-8",
+            )
+            r_bb = run_cmd([self.terrane, "verify", str(b_spec), "--json", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_bb.returncode != 0, "unbalanced concrete-only bool table must fail"
+            rep_bb = json.loads(r_bb.stdout.decode("utf-8"))
+            assert any(d["stage"] == "parse" for d in rep_bb["diagnostics"]), rep_bb
+
+            b_spec.write_text(
+                "# bool_bal\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `is_pos(x: int) -> bool`\n\n| x | returns |\n| --- | --- |\n| 5 | true |\n| -1 | false |\n",
+                encoding="utf-8",
+            )
+            r_bb2 = run_cmd([self.terrane, "verify", str(b_spec), "--json", "--no-cache"], cwd=ws)
+            rep_bb2 = json.loads(r_bb2.stdout.decode("utf-8"))
+            assert rep_bb2["passed"] is True, rep_bb2
+            assert rep_bb2["summary"]["stub_checks"]["count"] >= 1, rep_bb2
+
+            # 5. Stage 10 vacuity rejects vacuous contract; `## Expect Failure` `vacuity` passes
+            vac_spec = ws / "vac.trn.v.md"
+            vac_spec.write_text(
+                "# vac\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `double(x: int) -> int`\n\n- Returns `result == result`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "vac.trn").write_text(
+                "(module vac\n  (fn double (params (val x i64)) (eff) (ret i64) (body (ret (add x x)))))\n",
+                encoding="utf-8",
+            )
+            r_vac = run_cmd([self.terrane, "verify", str(vac_spec), "--json", "--no-cache"], cwd=ws, expect_ok=False)
+            assert r_vac.returncode != 0, "vacuous contract must fail Stage 10 vacuity"
+            rep_vac = json.loads(r_vac.stdout.decode("utf-8"))
+            vac_diags = [d for d in rep_vac["diagnostics"] if d["stage"] == "vacuity"]
+            assert vac_diags and vac_diags[0]["witness"]["kind"] == "vacuity", rep_vac
+
+            ef_vac = ws / "ef_vac.trn.v.md"
+            ef_vac.write_text(
+                "# ef_vac\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `double(x: int) -> int`\n\n- Returns `result == result`\n\n"
+                "## Expect Failure\n- Stage: `vacuity`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "ef_vac.trn").write_text(
+                "(module ef_vac\n  (fn double (params (val x i64)) (eff) (ret i64) (body (ret (add x x)))))\n",
+                encoding="utf-8",
+            )
+            r_efv = run_cmd([self.terrane, "verify", str(ef_vac), "--json", "--no-cache"], cwd=ws)
+            assert json.loads(r_efv.stdout.decode("utf-8"))["passed"] is True
+
+            # 6. Core 0.5 primitives: exists, count, and permutation
+            prim_spec2 = ws / "prims_exist.trn.v.md"
+            prim_spec2.write_text(
+                "# prims_exist\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `contains_val(xs: buf, target: int) -> bool`\n\n"
+                "- Given `len(xs) <= 64`\n"
+                "- Returns `result == exists(i, 0, len(xs), load(xs, i) == target)`\n\n"
+                "### `swap_first_two(xs: buf) -> unit`\n\n"
+                "- Given `len(xs) >= 2`\n"
+                "- Returns `len(xs) == old(len(xs)) and permutation(xs, old(xs))`\n\n"
+                "### `has_pos_via_count(xs: buf) -> bool`\n\n"
+                "- Given `len(xs) == 1`\n"
+                "- When `load(xs, 0) > 0`, returns `result and count(i, 0, len(xs), load(xs, i) > 0) > 0`\n"
+                "- When `load(xs, 0) <= 0`, returns `not result`\n",
+                encoding="utf-8",
+            )
+            (ws / ".trn" / "prims_exist.trn").write_text(
+                "(module prims_exist\n"
+                "  (fn contains_val (params (ref xs buf) (val target i64)) (eff) (ret bool) (body\n"
+                "    (let n (len xs))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i n) (forall k 0 i (ne (load xs k) target))))\n"
+                "      (decreases (sub n i)) (lt i n)\n"
+                "      (if (eq (load xs i) target) (then (ret true)))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret false)))\n"
+                "  (fn swap_first_two (params (mut xs buf)) (eff) (ret unit) (body\n"
+                "    (let a (load xs 0))\n"
+                "    (let b (load xs 1))\n"
+                "    (store xs 0 b)\n"
+                "    (store xs 1 a)\n"
+                "    (ret unit)))\n"
+                "  (fn has_pos_via_count (params (ref xs buf)) (eff) (ret bool) (body\n"
+                "    (ret (gt (load xs 0) 0)))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", str(prim_spec2), "--no-cache"], cwd=ws)
+
+            # 7. Hardened sort_i64 rejects a zero-fill implementation!
+            sort_ws = ws / "sort_check"
+            shutil.copytree(self.repo_root / "plates" / "std" / "core", sort_ws / "plates" / "std" / "core")
+            shutil.copy2(
+                self.repo_root / "plates" / "std" / "_plate.trn.v.md",
+                sort_ws / "plates" / "std" / "_plate.trn.v.md",
+            )
+            run_cmd([self.terrane, "verify", "plates/std/core/sort.trn.v.md", "--no-cache"], cwd=sort_ws)
+            sort_trn = sort_ws / "plates" / "std" / "core" / ".trn" / "sort.trn"
+            orig_sort = sort_trn.read_text(encoding="utf-8")
+            m_sort = re.search(r"\(fn\s+sort_i64\b", orig_sort)
+            assert m_sort is not None
+            b0 = orig_sort.index("(body", m_sort.start())
+            d = 0
+            b1 = b0
+            for idx in range(b0, len(orig_sort)):
+                if orig_sort[idx] == "(":
+                    d += 1
+                elif orig_sort[idx] == ")":
+                    d -= 1
+                    if d == 0:
+                        b1 = idx + 1
+                        break
+            zero_fill = (
+                "(body (let n (len xs)) (let_mut i 0) "
+                "(while (inv (and (ge i 0) (le i n) (forall k 0 i (eq (load xs k) 0)))) "
+                "(decreases (sub n i)) (lt i n) (store xs i 0) (set i (add i 1))) (ret unit))"
+            )
+            sort_trn.write_text(orig_sort[:b0] + zero_fill + orig_sort[b1:], encoding="utf-8")
+            r_zsort = run_cmd(
+                [self.terrane, "verify", "plates/std/core/sort.trn.v.md", "--no-cache"],
+                cwd=sort_ws,
+                expect_ok=False,
+            )
+            assert r_zsort.returncode != 0, "zero-fill sort_i64 MUST fail permutation + concrete scenario!"
+
+            # 8. Hardened ed25519_verify and ext/tls/verify pass with zero baseline
+            run_cmd([self.terrane, "verify", "plates/std/crypto/ed25519.trn.v.md"], cwd=self.repo_root)
+            run_cmd([self.terrane, "verify", "plates/std/crypto/rsa.trn.v.md"], cwd=self.repo_root)
+            run_cmd([self.terrane, "verify", "plates/ext/tls/verify.trn.v.md"], cwd=self.repo_root)
+
+            # 9. Verify upstream VerifiedMark must-reject Wasm corpus if checked out beside repo
+            for vm_dir in (self.repo_root / "_verifiedmark", self.repo_root.parent / "verifiedmark"):
+                wasm_inv = vm_dir / "conformance" / "profile-invalid" / "wasm"
+                if wasm_inv.is_dir():
+                    fixtures = sorted(wasm_inv.glob("*.wasm.v.md"))
+                    assert len(fixtures) >= 6, f"expected >= 6 upstream wasm invalid fixtures, got {len(fixtures)}"
+                    fx_ws = ws / "upstream_wasm_invalid"
+                    (fx_ws / ".trn").mkdir(parents=True, exist_ok=True)
+                    for fx in fixtures:
+                        stem = fx.name[: -len(".wasm.v.md")]
+                        src_trn = wasm_inv / f"{stem}.trn"
+                        dst_spec = fx_ws / f"{stem}.trn.v.md"
+                        dst_trn = fx_ws / ".trn" / f"{stem}.trn"
+                        shutil.copy2(fx, dst_spec)
+                        shutil.copy2(src_trn, dst_trn)
+                        r_fx = run_cmd([self.terrane, "verify", str(dst_spec), "--no-cache"], cwd=fx_ws, expect_ok=False)
+                        assert r_fx.returncode != 0, f"upstream must-reject wasm fixture passed: {fx}"
+                    break
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14032,6 +14245,7 @@ class NativeCliSuite:
             self.test_phase3b_native_arena_oom_guard_and_crash_diagnostics,
             self.test_phase3c_tls_p384_sha384_errors_and_wycheproof,
             self.test_phase3d_clean_room_install_and_bundled_std_ext,
+            self.test_phase4_verifiedmark_core_05_and_wasm_corpus,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
