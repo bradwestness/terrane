@@ -358,7 +358,8 @@
       (if (lt (call os::emit_native_via_builder sc_src (call sb::str_buf_finish src_nm) tmp) 0)
         (then (ret (call exec_scenario_harness_wasm_fallback sc_src sc_h16 eff_fuel out err_sb))))
       (let _rm0 (host fs.delete wit_path))
-      (let rc (host proc.exec tmp ""))
+      (let run_r (call cmd::run_capture tmp "" ""))
+      (let rc (select (get run_r ok) (get run_r exit_code) 1))
       (let _rm (host fs.delete tmp))
       (if (ne rc 0)
         (then
@@ -379,9 +380,8 @@
               (do (call sb::str_buf_push_bytes err_sb "fuzz property falsified"))
               (store out 0 2))
             (else
-              (do (call sb::str_buf_push_bytes err_sb "scenario assertion failed (exit code "))
-              (do (call sb::str_buf_push_i64 err_sb rc))
-              (do (call sb::str_buf_push_bytes err_sb ")"))
+              (let se (get run_r stderr))
+              (if (gt (len se) 0) (then (do (call sb::str_buf_push_bytes err_sb se))) (else (do (call sb::str_buf_push_bytes err_sb "scenario assertion failed"))))
               (store out 0 6)))
           (ret false)))
       (ret true)))

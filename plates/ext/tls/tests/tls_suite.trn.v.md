@@ -38,3 +38,10 @@ Verifies RFC 8446 SHA-384 key schedule (`TLS_AES_256_GCM_SHA384` `0x1302`), AES-
 roundtrip & tamper rejection, OpenSSL-generated ECDSA P-384 (`secp384r1` / `ecdsa-with-SHA384`)
 CA -> Leaf certificate chain verification, and explicit `ChainVerifyResult.err_msg` failure
 reasons for expired cert, hostname mismatch, and untrusted CA.
+
+### `test_certificate_verify_signature_and_forged_rejection() -> bool`
+
+Verifies `ext/tls/verify::verify_tls_cert_verify_sig` accepts a valid RFC 8446 Ed25519 server
+`CertificateVerify` transcript signature and rejects forged/tampered signatures, wrong transcript
+hashes, wrong client/server role context, and unsupported schemes (ensuring a constant-`true`
+or constant-`false` stub cannot pass).

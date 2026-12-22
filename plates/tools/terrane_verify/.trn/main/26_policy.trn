@@ -392,8 +392,9 @@
       (if (eq code 5) (then (ret false)))
       (let act_stg (select (eq code 3) "dependencies"
                      (select (eq code 8) "export"
-                       (select (eq code 2) "scenario"
-                         (select (and (eq (load out 1) (load out 2)) (gt (load out 3) 0)) "scenario" "proof")))))
+                       (select (eq code 9) "vacuity"
+                         (select (eq code 2) "scenario"
+                           (select (and (eq (load out 1) (load out 2)) (gt (load out 3) 0)) "scenario" "proof"))))))
       (let mut_ok (and (not raw_ok) (ne code 4) (call cur::bytes_eq act_stg exp_stg)))
       (let_mut mut_sub true)
       (if (and (ge sub_s 0) (le sub_s sub_e) (le sub_e sn))

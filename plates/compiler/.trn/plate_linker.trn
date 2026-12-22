@@ -1266,8 +1266,11 @@
           (do (call rw_byte out st 41))
           (ret unit)))
 
-      ; (forall var lo hi body)
-      (if (and (call slice_eq_lit src hs hl "forall") (ge a1 0) (lt a1 node_count))
+      ; (forall|exists|count var lo hi body)
+      (if (and (or (call slice_eq_lit src hs hl "forall")
+                   (or (call slice_eq_lit src hs hl "exists")
+                       (call slice_eq_lit src hs hl "count")))
+               (ge a1 0) (lt a1 node_count))
         (then
           (do (call rw_byte out st 32))
           (let vspan (load ast (add 5 (mul a1 4))))
@@ -2847,7 +2850,9 @@
                             (if (eq ai 0)
                               (then
                                 (set skip_sub 1)
-                                (if (call slice_eq_lit expr_src s0 al "forall")
+                                (if (or (call slice_eq_lit expr_src s0 al "forall")
+                                        (or (call slice_eq_lit expr_src s0 al "exists")
+                                            (call slice_eq_lit expr_src s0 al "count")))
                                   (then (store head_kind pd 1))
                                   (else
                                     (if (or (call slice_eq_lit expr_src s0 al "call")

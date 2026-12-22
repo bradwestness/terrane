@@ -10,3 +10,5 @@
 
 ### `main() -> unit`
 Attempts to write a file inside second child of `do`.
+
+- Unchecked: `capability violation fixture`

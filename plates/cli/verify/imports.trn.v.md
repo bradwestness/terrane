@@ -2,7 +2,7 @@
 
 Self-hosted VerifiedMark Core 0.4 `## Imports` (Section 10.4) workspace federation verifier:
 enforces workspace-confined relative path resolution, cycle detection, capability attenuation,
-and fail-closed `verifiedmark-report/0.4` / `0.3` `evidence[]` attestation receipt validation
+and fail-closed `verifiedmark-report/0.5` / `0.4` / `0.3` `evidence[]` attestation receipt validation
 (`<spec>.verified.json` sidecars and `--attestations` bundles) across foreign and Wasm profiles.
 
 ## Permissions

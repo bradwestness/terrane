@@ -82,6 +82,9 @@
   (const EX_OLD i64 15)
   (const EX_STRUCT i64 16)
   (const EX_FIELD i64 17)
+  (const EX_EXISTS i64 18)
+  (const EX_COUNT i64 19)
+  (const EX_PERMUTATION i64 20)
 
   ; Inline expression binary op codes
   (const EX_OP_IMPLIES i64 1)
@@ -1378,15 +1381,37 @@
                       (let a1 (load nodes (add (mul next_c 4) 1)))
                       (let lk (select (call ex_slice_eq src ts te "load") EX_LOAD EX_LOADU8))
                       (ret (call ex_mk_node nodes st lk a0 a1 0))))))
-              (if (and (eq argc 4) (call ex_slice_eq src ts te "forall")
-                       (ge head 0) (le (add (mul head 4) 3) (len nodes)))
+              (if (or (call ex_slice_eq src ts te "forall")
+                      (or (call ex_slice_eq src ts te "exists")
+                          (call ex_slice_eq src ts te "count")))
                 (then
-                  (let v_id (load nodes (add (mul head 4) 1)))
-                  (if (and (ge v_id 0) (le (add (mul v_id 4) 4) (len nodes)))
+                  (if (and (eq argc 4) (ge head 0) (le (add (mul head 4) 3) (len nodes)))
                     (then
-                      (if (and (eq (load nodes (mul v_id 4)) EX_IDENT)
-                               (eq (load nodes (add (mul v_id 4) 3)) 0))
-                        (then (ret (call ex_mk_node nodes st EX_FORALL v_id (load nodes (add (mul head 4) 2)) 0))))))
+                      (let v_id (load nodes (add (mul head 4) 1)))
+                      (if (and (ge v_id 0) (le (add (mul v_id 4) 4) (len nodes)))
+                        (then
+                          (if (and (eq (load nodes (mul v_id 4)) EX_IDENT)
+                                   (eq (load nodes (add (mul v_id 4) 3)) 0))
+                            (then
+                              (let vs (load nodes (add (mul v_id 4) 1)))
+                              (let ve (load nodes (add (mul v_id 4) 2)))
+                              (if (and (ge vs 0) (le vs ve) (le ve (len src)) (not (call ex_slice_eq src vs ve "result")))
+                                (then
+                                  (let qk (select (call ex_slice_eq src ts te "forall") EX_FORALL
+                                            (select (call ex_slice_eq src ts te "exists") EX_EXISTS EX_COUNT)))
+                                  (ret (call ex_mk_node nodes st qk v_id (load nodes (add (mul head 4) 2)) 0))))))))))
+                  (store st 4 1)
+                  (ret -1)))
+              (if (call ex_slice_eq src ts te "permutation")
+                (then
+                  (if (and (eq argc 2) (ge head 0) (le (add (mul head 4) 3) (len nodes)))
+                    (then
+                      (let a0 (load nodes (add (mul head 4) 1)))
+                      (let next_c (load nodes (add (mul head 4) 2)))
+                      (if (and (ge next_c 0) (le (add (mul next_c 4) 2) (len nodes)))
+                        (then
+                          (let a1 (load nodes (add (mul next_c 4) 1)))
+                          (ret (call ex_mk_node nodes st EX_PERMUTATION a0 a1 0))))))
                   (store st 4 1)
                   (ret -1)))
               (if (call ex_slice_eq src ts te "is")
@@ -2010,9 +2035,9 @@
           (do (call ex_emit_node src nodes b out st (add depth 1)))
           (do (call ex_w_lit out st ")"))
           (ret unit)))
-      (if (eq kind EX_FORALL)
+      (if (or (eq kind EX_FORALL) (or (eq kind EX_EXISTS) (eq kind EX_COUNT)))
         (then
-          (do (call ex_w_lit out st "(forall "))
+          (do (call ex_w_lit out st (select (eq kind EX_FORALL) "(forall " (select (eq kind EX_EXISTS) "(exists " "(count "))))
           (do (call ex_emit_node src nodes a out st (add depth 1)))
           (let_mut cur b)
           (let_mut fg 0)
@@ -2024,6 +2049,14 @@
             (do (call ex_emit_node src nodes (load nodes (add (mul cur 4) 1)) out st (add depth 1)))
             (set cur (load nodes (add (mul cur 4) 2)))
             (set fg (add fg 1)))
+          (do (call ex_w_lit out st ")"))
+          (ret unit)))
+      (if (eq kind EX_PERMUTATION)
+        (then
+          (do (call ex_w_lit out st "(permutation "))
+          (do (call ex_emit_node src nodes a out st (add depth 1)))
+          (do (call ex_w_lit out st " "))
+          (do (call ex_emit_node src nodes b out st (add depth 1)))
           (do (call ex_w_lit out st ")"))
           (ret unit)))
       (if (eq kind EX_CALL)

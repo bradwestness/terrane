@@ -34,8 +34,11 @@ and color tiers (`0..2`), sends `term|weight|tier|count\n` rows to JS via
 `dom::js_call("renderWordCloud3D", ...)`, and returns the number of plotted terms (`0..=16`).
 
 - Returns `result >= 0 and result <= 16`
+- Unchecked: `browser DOM JS interop pushing rendered word-cloud rows`
 
 ### `mount() -> unit`
 
 Attaches SSE listeners (`series`, `terms`, `open`, `error`), `#radar-wrap` pointer hover scrubbing,
 `#pause-btn` toggle, and the Three.js 3D word-cloud capturing closure callback (`bindWordCloud3D`).
+
+- Unchecked: `example application I/O or stateful demo handler`

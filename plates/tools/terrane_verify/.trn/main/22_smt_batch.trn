@@ -414,8 +414,9 @@
         (let script (subslice_bytes parsed scr_s scr_l))
         (set pos (add scr_s scr_l))
         (set total (add total 1))
-        (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok") (alloc_bytes 0)))
-        (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
+        (let_mut cache_hit false)
+        (if use_cache (then (arena_scope (let pf (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok")) (if (and (gt (len pf) 0) (host fs.exists pf)) (then (set cache_hit true))))))
+        (if cache_hit
           (then (set proved (add proved 1)))
           (else
             (if (ge ucnt SMT_MAX_OBLIGATIONS)

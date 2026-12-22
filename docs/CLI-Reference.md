@@ -59,7 +59,7 @@ Browse verified `plates/std/` modules, exported signatures, and required capabil
 
 ### `terrane verify [spec] [file]`
 
-Run the full VerifiedMark boundary pipeline: static check, capability confinement, export signatures, anti-cheat Z3 contract proofs, `.wasm` size/memory/fuel budgets, deterministic example tables, seeded fuzz properties, and executable Mermaid diagrams. Defaults to verifying the current directory (`.`) when no path is passed.
+Run the full VerifiedMark Core `0.5` boundary pipeline: static check, capability confinement, export signatures, spec-strength gates (no silent prose, `- Unchecked:`, balanced `bool`), anti-cheat Z3 contract proofs (`forall`/`exists`/`count`/`permutation`), `.wasm` size/memory/fuel budgets, deterministic example tables, seeded fuzz properties, executable Mermaid diagrams, and Stage 10 `vacuity` trivial-stub refutation. Defaults to verifying the current directory (`.`) when no path is passed.
 
 | Flag | Description |
 | :--- | :--- |
@@ -71,7 +71,7 @@ Run the full VerifiedMark boundary pipeline: static check, capability confinemen
 | `-j, --jobs <N>` | Parallel verification worker count |
 | `--attestations <path>` | Write signed/hashed verification attestation output |
 | `--self-hosted` | Force execution via the self-hosted `.wasm` compiler passes |
-| `--json` | Emit VerifiedMark Report `0.3` JSON evidence |
+| `--json` | Emit VerifiedMark Report `0.5` JSON evidence (with `summary.stub_checks` and `summary.unchecked_exports`) |
 
 ### `terrane test [path]`
 
@@ -94,7 +94,7 @@ Lint VerifiedMark `.trn.v.md` and `_plate.trn.v.md` specs using the portable `sp
 
 | Flag | Description |
 | :--- | :--- |
-| `--profile <core\|wasm>` | VerifiedMark profile (`core` for `verifiedmark-core/0.4`, `wasm` for `verifiedmark-wasm/0.4`) |
+| `--profile <core\|wasm>` | VerifiedMark profile (`core` for `verifiedmark-core/0.5`, `wasm` for `verifiedmark-wasm/0.5`) |
 | `--json` | Emit structured JSON diagnostics |
 
 ### `terrane check <file>`

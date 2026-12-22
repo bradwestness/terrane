@@ -1,6 +1,7 @@
 /target
 /site-dist
-.terrane/
+**/.terrane/*
+!/.terrane/spec-strength-baseline.txt
 **/.trn/build/
 **/*.rs.bk
 *.cwasm

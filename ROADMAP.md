@@ -4,13 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental**. New feature work is paused while we execute a five-phase verification soundness, security, spec-strength, and performance hardening sequence based on an independent adversarial audit.
 
-## Now — Phase 4: Harden VerifiedMark Spec Strength
-
-1. **Built-in stub/vacuity check in `terrane verify`:** Automatically test trivial return stubs (`true`/`false`/`0`/`""`) against changed exports (starting with a ratcheting baseline for existing `std`/`ext` survivors, and immediately tightening critical security functions: TLS `CertificateVerify`, `ed25519_verify`, RSA verification, and `sort_i64`).
-2. **No silent prose & balanced `bool` coverage:** Require every public export to carry a contract, executable example, fuzz property, or explicit `- Unchecked: \`reason\`` (ratcheting down in CI); require both `true` and `false` evidence for `bool` exports.
-3. **Richer contract primitives & nightly mutation testing:** Add `permutation(a, b)`, `count`, and `exists` to VerifiedMark/SMT and enable VerifiedMark §12 full mutation testing nightly.
-
-## Next — Phase 5: Native Performance & Credible Benchmarks
+## Now — Phase 5: Native Performance & Credible Benchmarks
 
 1. **Land & port the 3-part prototype optimization patch (Z3-verified & cross-arch):** Fix `15_regalloc.trn` pre-loop scan order, add wide word loads/stores to `copy_bytes`/`alloc_zero` (ARM64 + x86-64), and switch `wasm_aot` `br_table` dispatch to binary search / real jump tables (ARM64 + x86-64).
 2. **Compiler codegen improvements:** Run `ir_opt` on native builds and expand the register allocator beyond 3 (x86-64) / 6 (ARM64) pinned registers.

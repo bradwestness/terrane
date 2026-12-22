@@ -64,12 +64,18 @@ Binary-searches a sorted `xs` for `target`, returning a matching index `0 <= i <
 Sorts `xs` in ascending order in place using deterministic zero-allocation $O(N \log N)$ heapsort.
 
 - Given `len(xs) <= 1073741824`
+- Returns `len(xs) == old(len(xs)) and permutation(xs, old(xs))`
+
+#### Case: sorts arbitrary elements
+- `xs`: `[3, -1, 4, 1, 5]`
+- `after xs`: `[-1, 1, 3, 4, 5]`
 
 ### `sort_and_verify(xs: buf) -> bool`
 
 Sorts `xs` in place with `sort_i64`, checks every element is retrievable via `binary_search`, and returns `is_sorted(xs)`.
 
 - Given `len(xs) <= 64`
+- Returns `result implies (len(xs) <= 1 or forall(k, 0, len(xs) - 1, load(xs, k) <= load(xs, k + 1)))`
 
 | xs | returns |
 | --- | --- |

@@ -43,19 +43,27 @@ Opens a per-worker in-memory SQLite 3.55.0 database, seeds the 10,000-row `World
 `Fortune` table inside a single transaction, and compiles persistent prepared statements for
 `/db`, `/queries`, `/fortunes`, and `/updates`.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `close_tfb_db(tdb: TfbDb) -> unit`
 
 Finalizes prepared statements and closes the SQLite connection.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `handle_db(tdb: TfbDb, rng: buf) -> bytes`
 
 Executes one parameterized `SELECT id, randomNumber FROM World WHERE id = ?1` for a random ID in
 `1..=10000` and returns the JSON object `{"id":...,"randomNumber":...}`.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `handle_queries(tdb: TfbDb, rng: buf, count: int) -> bytes`
 
 Executes `count` (`1..=500`) parameterized `SELECT` queries against `World` and returns the JSON
 array `[{"id":...,"randomNumber":...}, ...]`.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `handle_fortunes(tdb: TfbDb) -> bytes`
 
@@ -63,35 +71,49 @@ Fetches all rows from `Fortune`, appends `{id: 0, message: "Additional fortune a
 sorts ascending by UTF-8 `message`, and renders HTML via Pave `views/fortune_row.html` +
 `views/fortunes.html` with automatic XSS escaping.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `handle_updates(tdb: TfbDb, rng: buf, count: int) -> bytes`
 
 Executes `count` (`1..=500`) `SELECT` + `UPDATE` pairs against `World` inside a SQLite transaction
 and returns the updated JSON array.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `query_worlds_into(tdb: TfbDb, rng: buf, count: int, out_ids: buf, out_rns: buf) -> int`
 
 Zero-allocation SQLite `SELECT` batch helper for `/db` and `/queries`: executes `count` (`1..=500`)
 random `World` lookups and stores results directly into caller-owned `out_ids`/`out_rns`.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `update_worlds_into(tdb: TfbDb, rng: buf, count: int, out_ids: buf, out_rns: buf) -> int`
 
 Zero-allocation SQLite `SELECT` + `UPDATE` transaction helper for `/updates`, storing updated rows
 directly into caller-owned `out_ids`/`out_rns`.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `format_worlds_json(ids: buf, rns: buf, count: int, as_array: bool) -> bytes`
 
 Pure/alloc JSON serializer formatting `ids[0..count)` / `rns[0..count)` as either a single object
 (`as_array == false`) or JSON array (`as_array == true`), safe to run inside `(arena_scope ...)`.
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `fetch_fortunes_into(tdb: TfbDb, out_ids: buf, out_offs: buf, out_lens: buf, out_slab: bytes) -> int`
 
 Zero-allocation SQLite `SELECT id, message FROM Fortune` fetcher copying messages into caller-owned
 `out_slab` and appending the required in-memory fortune (`id = 0`).
 
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `render_fortunes_html(ids: buf, offs: buf, lens: buf, slab: bytes, cnt: int) -> bytes`
 
 Sorts `cnt` fortunes ascending by UTF-8 message and renders them via Pave `views/fortune_row.html`
 and `views/fortunes.html` with automatic XSS escaping, safe to run inside `(arena_scope ...)`.
+
+- Unchecked: `example application I/O or stateful demo handler`
 
 ### `parse_queries_slice(raw: bytes, q_off: int, q_len: int) -> int`
 
@@ -105,3 +127,5 @@ Zero-allocation parser extracting `queries=<n>` directly from the query-string s
 
 Appends the JSON encoding of `ids[0..count)` / `rns[0..count)` (object when `as_array == false`,
 array when `as_array == true`) directly into caller-owned `out` without intermediate allocations.
+
+- Unchecked: `example application I/O or stateful demo handler`

@@ -562,13 +562,27 @@
       ; Prelude
       (let smt_mode (load st ST_SMT_MODE))
       (if (eq smt_mode MODE_BV64)
-        (then (set pos (call buf_write_bytes out pos "(set-logic ALL)\n")))
+        (then
+          (set pos (call buf_write_bytes out pos "(set-logic ALL)\n"))
+          (if (ne (load st ST_USED_PERM) 0)
+            (then
+              (set pos (call buf_write_bytes out pos "(declare-fun __vm_perm ((Array (_ BitVec 64) (_ BitVec 64)) (_ BitVec 64) (Array (_ BitVec 64) (_ BitVec 64)) (_ BitVec 64)) Bool)\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array (_ BitVec 64) (_ BitVec 64))) (n (_ BitVec 64))) (__vm_perm a n a n)))\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array (_ BitVec 64) (_ BitVec 64))) (b (Array (_ BitVec 64) (_ BitVec 64))) (n (_ BitVec 64))) (=> (__vm_perm a n b n) (__vm_perm b n a n))))\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array (_ BitVec 64) (_ BitVec 64))) (b (Array (_ BitVec 64) (_ BitVec 64))) (c (Array (_ BitVec 64) (_ BitVec 64))) (n (_ BitVec 64))) (=> (and (__vm_perm a n b n) (__vm_perm b n c n)) (__vm_perm a n c n))))\n")))))
         (else
           (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))
           (if (ne (load st ST_USED_TDIV) 0)
             (then (set pos (call buf_write_bytes out pos "(define-fun tdiv ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))\n"))))
           (if (ne (load st ST_USED_TREM) 0)
-            (then (set pos (call buf_write_bytes out pos "(define-fun trem ((a Int) (b Int)) Int (ite (>= a 0) (mod a b) (- (mod (- a) b))))\n"))))))
+            (then (set pos (call buf_write_bytes out pos "(define-fun trem ((a Int) (b Int)) Int (ite (>= a 0) (mod a b) (- (mod (- a) b))))\n"))))
+          (if (ne (load st ST_USED_PERM) 0)
+            (then
+              (set pos (call buf_write_bytes out pos "(declare-fun __vm_perm ((Array Int Int) Int (Array Int Int) Int) Bool)\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array Int Int)) (n Int)) (__vm_perm a n a n)))\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array Int Int)) (b (Array Int Int)) (n Int)) (=> (__vm_perm a n b n) (__vm_perm b n a n))))\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array Int Int)) (b (Array Int Int)) (c (Array Int Int)) (n Int)) (=> (and (__vm_perm a n b n) (__vm_perm b n c n)) (__vm_perm a n c n))))\n"))
+              (set pos (call buf_write_bytes out pos "(assert (forall ((a (Array Int Int)) (n Int) (i Int) (j Int)) (=> (and (<= 0 i) (< i n) (<= 0 j) (< j n)) (__vm_perm (store (store a i (select a j)) j (select a i)) n a n))))\n"))))))
 
       ; Declarations
       (let_mut dc (load st 3))

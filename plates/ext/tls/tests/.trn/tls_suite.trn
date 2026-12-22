@@ -1,6 +1,7 @@
 ; Native Terrane unit tests for `ext/tls/{keyschedule,verify}`.
 (module ext/tls/tests/tls_suite
   (use std/crypto/encoding as enc)
+  (use std/crypto/ed25519 as ed)
   (use std/crypto/x509 as x509)
   (use ext/tls/keyschedule as ks)
   (use ext/tls/verify as ver)
@@ -160,5 +161,37 @@
       (let no_ca (call ver::verify_cert_chain_detailed packed empty "p384.terrane.test" empty 1798761600))
       (if (or (get no_ca ok) (not (call enc::ct_eq (get no_ca err_msg) "empty CA trust bundle")))
         (then (ret false)))
+      (ret true)))
+
+  (fn test_certificate_verify_signature_and_forged_rejection
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let ed_key_pem "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIF65uUgskIqxU1/kRo8tmQl9bdbKkKfQidPGVD25ry1z\n-----END PRIVATE KEY-----\n")
+      (let ed_crt_pem "-----BEGIN CERTIFICATE-----\nMIIBZzCCARmgAwIBAgIUO4b+znPJcWPJrxs3+kI/MH+rJscwBQYDK2VwMBsxGTAX\nBgNVBAMMEHRlc3QuZXhhbXBsZS5jb20wHhcNMjYxMjIyMDE1MTQ5WhcNMzYxMjE5\nMDE1MTQ5WjAbMRkwFwYDVQQDDBB0ZXN0LmV4YW1wbGUuY29tMCowBQYDK2VwAyEA\n1Ls3eJmA+/0EhEA6OiLXTsJ6wv4eceItxtbZjx58212jbzBtMB0GA1UdDgQWBBQH\nKJ9TpGV/rR9EkCgrGsEAEh9TxjAPBgNVHRMBAf8EBTADAQH/MDsGA1UdEQQ0MDKC\nDSouZXhhbXBsZS5jb22CCWxvY2FsaG9zdIcEfwAAAYcQAAAAAAAAAAAAAAAAAAAA\nATAFBgMrZXADQQA4S4/NVyej1K8de9xnuJnO9puopV7stYw+g8jmjYte4O0L21Wc\nNMFbGkPr88YGxZ/onKJf461PJVMQxw7Spj8M\n-----END CERTIFICATE-----\n")
+      (let seed (call x509::pkcs8_ed25519_seed ed_key_pem))
+      (let der (call x509::pem_decode_first ed_crt_pem "CERTIFICATE"))
+      (let cert (call x509::x509_parse der))
+      (if (or (ne (len seed) 32) (not (get cert ok))) (then (ret false)))
+      (let th (alloc_bytes 32))
+      (store_u8 th 0 0x42)
+      (store_u8 th 31 0x99)
+      (let content (call ver::build_cert_verify_content th true))
+      (let sig (call ed::ed25519_sign seed content))
+      ; Valid server CertificateVerify must verify
+      (if (not (call ver::verify_tls_cert_verify_sig cert 2055 th true sig)) (then (ret false)))
+      ; Wrong role (client instead of server) must fail
+      (if (call ver::verify_tls_cert_verify_sig cert 2055 th false sig) (then (ret false)))
+      ; Tampered signature byte must fail
+      (let bad_sig (alloc_bytes 64))
+      (copy_bytes bad_sig 0 sig 0 64)
+      (store_u8 bad_sig 0 (bxor (load_u8 bad_sig 0) 1))
+      (if (call ver::verify_tls_cert_verify_sig cert 2055 th true bad_sig) (then (ret false)))
+      ; Wrong transcript hash must fail
+      (let bad_th (alloc_bytes 32))
+      (copy_bytes bad_th 0 th 0 32)
+      (store_u8 bad_th 0 0x43)
+      (if (call ver::verify_tls_cert_verify_sig cert 2055 bad_th true sig) (then (ret false)))
       (ret true)))
 )

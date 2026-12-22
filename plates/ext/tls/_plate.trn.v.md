@@ -35,8 +35,8 @@ dependencies:
 
 ## Limits
 - Wasm size: <= 256 KB
-- Memory: <= 2 MB
-- Fuel: <= 2,000,000
+- Memory: <= 16 MB
+- Fuel: <= 250,000,000
 - Max fn params: <= 10
 - Max fn branches: <= 35
 - Max file lines: <= 1,200

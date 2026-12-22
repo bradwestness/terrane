@@ -214,6 +214,7 @@
   (fn rsa_raw_verify_block
     (params (ref mod_n bytes) (ref exp_e bytes) (ref sig bytes))
     (eff alloc)
+    (ens (implies (lt (len mod_n) 128) (eq (len result) 0)))
     (ret bytes)
     (body
       (let_mut n_start 0)
@@ -278,6 +279,7 @@
     (params (ref mod_n bytes) (ref exp_e bytes) (ref sig bytes) (ref digest_info bytes) (ref digest bytes))
     (eff alloc)
     (req (and (eq (len digest_info) 19) (ge (len digest) 32) (le (len digest) 64)))
+    (ens (implies (lt (len mod_n) 128) (eq result false)))
     (ret bool)
     (body
       (let em (call rsa_raw_verify_block mod_n exp_e sig))
@@ -378,6 +380,7 @@
   (fn rsa_pss_verify_core
     (params (ref mod_n bytes) (ref exp_e bytes) (ref msg bytes) (ref sig bytes) (val use_sha384 bool))
     (eff alloc)
+    (ens (implies (lt (len mod_n) 128) (eq result false)))
     (ret bool)
     (body
       (let em (call rsa_raw_verify_block mod_n exp_e sig))

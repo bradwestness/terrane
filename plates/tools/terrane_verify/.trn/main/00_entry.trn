@@ -419,7 +419,7 @@
       (let s2 (add z2 1))
       (if (ge s2 n) (then (ret 1)))
       (let out_p (subslice_bytes argv s2 (sub n s2)))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (let ok (call verify_one_spec_metrics sp -1 out))
       (let jb (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes jb "{\"ok\":"))

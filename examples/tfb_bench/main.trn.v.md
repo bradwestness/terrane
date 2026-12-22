@@ -36,3 +36,5 @@ connection pool when `--uring` is passed with transparent fallback, 1 Hz cached 
 and per-worker SQLite 3.55.0 instance), serves `/plaintext`, `/json`, `/db`, `/queries`, `/fortunes`,
 `/updates`, and `/health` with full HTTP/1.1 keep-alive + pipelining, and shuts down gracefully on
 `SIGINT`/`SIGTERM` with exit code `0`.
+
+- Unchecked: `example application I/O or stateful demo handler`

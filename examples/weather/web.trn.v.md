@@ -45,3 +45,5 @@ strict XML templates `views/feed.xml` + `views/feed_item.xml`, `/search`, `/fore
 is non-empty for `terrane dev` browser live-reload), renders Pave partials when `Pave-Request: true`
 is present, attaches security headers, and negotiates `zstd > gzip > deflate` response compression
 via `std/http/server::with_body` + `Vary: Accept-Encoding`.
+
+- Unchecked: `example application I/O or stateful demo handler`

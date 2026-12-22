@@ -57,11 +57,12 @@
     (params (mut xs buf) (val root i64) (val end i64))
     (eff)
     (req (and (ge root 0) (le end (len xs)) (le (len xs) 1073741824) (lt root end)))
+    (ens (and (eq (len xs) (old (len xs))) (permutation xs (old xs))))
     (ret unit)
     (body
       (let_mut i root)
       (while
-        (inv (and (ge i 0) (lt i end)))
+        (inv (and (ge i 0) (lt i end) (eq (len xs) (old (len xs))) (permutation xs (old xs))))
         (decreases (sub end i))
         (lt i end)
         (let left (add (mul i 2) 1))
@@ -81,6 +82,7 @@
     (params (mut xs buf))
     (eff)
     (req (le (len xs) 1073741824))
+    (ens (and (eq (len xs) (old (len xs))) (permutation xs (old xs))))
     (ret unit)
     (body
       (let n (len xs))
@@ -88,7 +90,7 @@
       ; Floyd bottom-up max-heap construction
       (let_mut start (div n 2))
       (while
-        (inv (and (ge start 0) (le start n)))
+        (inv (and (ge start 0) (le start n) (eq (len xs) (old (len xs))) (permutation xs (old xs))))
         (decreases start)
         (gt start 0)
         (set start (sub start 1))
@@ -96,7 +98,7 @@
       ; Extract max repeatedly into suffix
       (let_mut end (sub n 1))
       (while
-        (inv (and (ge end 0) (lt end n)))
+        (inv (and (ge end 0) (lt end n) (eq (len xs) (old (len xs))) (permutation xs (old xs))))
         (decreases end)
         (gt end 0)
         (let top (load xs 0))
@@ -110,6 +112,7 @@
     (params (mut xs buf))
     (eff)
     (req (le (len xs) 64))
+    (ens (implies result (or (le (len xs) 1) (forall k 0 (sub (len xs) 1) (le (load xs k) (load xs (add k 1)))))))
     (ret bool)
     (body
       (do (call sort_i64 xs))

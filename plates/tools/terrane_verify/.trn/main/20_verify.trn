@@ -152,6 +152,9 @@
                 (then (do (call sb::str_buf_push_slice err_sb hyd 5 (sub (len hyd) 5))))
                 (else (do (call sb::str_buf_push_bytes err_sb "spec hydrate parse error"))))
               (ret false)))))
+      (let baseline (call load_spec_strength_baseline))
+      (if (not (call check_spec_strength_parse spec_path spec_src parsed baseline out err_sb))
+        (then (ret false)))
       (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path use_cache smt_jobs z3_wasm out wit_sb err_sb))
       (if (call spec_has_record_kind parsed 32)
         (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
@@ -258,32 +261,8 @@
         (then
           (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded: Memory <= 0 B forbids alloc effect"))
           (ret false)))
-      (let contracted (call ov::apply_spec_overlay_native spec_src lres src ast0))
-      (if (or (eq (len contracted) 0) (gt (len contracted) 4194303))
-        (then
-          (do (call sb::str_buf_push_bytes err_sb "spec contract/route overlay failed (unknown handler, ## Behavior signature, qualified struct type, or ## Constants drift)"))
-          (store out 0 8)
-          (ret false)))
-      (let toks (call compiler/sexpr_lexer::tokenize contracted))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (let chk (call compiler/ir_checker::check_module contracted ast))
-      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then
-          (do (call format_ir_checker_diag_ctx contracted ast chk "post-overlay check failed: " err_sb))
-          (ret false)))
-      (let lifted_c (call compiler/ir_opt::lift_closures contracted ast))
-      (let_mut vc_src contracted)
-      (let_mut vc_ast ast)
-      (if (and (ne (len lifted_c) (len vc_src)) (le (len lifted_c) 4194303))
-        (then
-          (let lctoks (call compiler/sexpr_lexer::tokenize lifted_c))
-          (let lcast (call compiler/sexpr_parser::parse_tokens lctoks))
-          (if (and (ge (len lcast) 4) (eq (load lcast 0) 0))
-            (then (set vc_src lifted_c) (set vc_ast lcast)))))
-      (let smt (call compiler/smt_vcgen::generate_vcs_mode vc_src vc_ast eff_mode))
-      (if (gt (len smt) 134217728)
-        (then (do (call sb::str_buf_push_bytes err_sb "SMT VC bundle exceeds 128 MiB")) (ret false)))
-      (if (not (call verify_smt_bundle_native smt use_cache smt_jobs z3_wasm out wit_sb err_sb)) (then (ret false)))
+      (if (not (call run_smt_pass_scoped spec_src lres src ast0 eff_mode use_cache smt_jobs z3_wasm out wit_sb err_sb))
+        (then (ret false)))
       (let lifted0 (call compiler/ir_opt::lift_closures src ast0))
       (let_mut wasm_ok false)
       (if (and (ne (len lifted0) (len src)) (le (len lifted0) 4194303))
@@ -296,7 +275,69 @@
         (else (set wasm_ok (call emit_and_check_wasm_budget src ast0 spec_src parsed eff_wasm out err_sb))))
       (if (not wasm_ok) (then (ret false)))
       (if (not (call sc::run_native_spec_scenarios spec_src src mod_cap_mask eff_arena eff_fuel out wit_sb err_sb)) (then (ret false)))
+      (let vcfg (alloc 5))
+      (store vcfg 0 mod_cap_mask)
+      (store vcfg 1 eff_arena)
+      (store vcfg 2 eff_fuel)
+      (store vcfg 3 eff_mode)
+      (store vcfg 4 smt_jobs)
+      (let vbase (call load_spec_strength_baseline))
+      (if (not (call run_vacuity_stub_checks spec_path spec_src parsed lres src vcfg z3_wasm vbase out wit_sb err_sb)) (then (ret false)))
       (store out 0 1)
+      (ret true)))
+
+  (fn run_smt_pass_scoped
+    (params (ref spec_src bytes) (ref lres bytes) (ref src bytes) (ref ast0 buf) (val eff_mode i64) (val use_cache bool) (val smt_jobs i64) (ref z3_wasm bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (eff alloc io fs smt proc)
+    (req (and (ge (len out) 5) (ge eff_mode 0) (le eff_mode 2)))
+    (ret bool)
+    (body
+      (let p1_err_buf (alloc_bytes 2048))
+      (let p1_wit_buf (alloc_bytes 8192))
+      (let_mut p1_err_len 0)
+      (let_mut p1_wit_len 0)
+      (let_mut p1_ok false)
+      (arena_scope
+        (let p1_wit (call sb::str_buf_new 64))
+        (let p1_err (call sb::str_buf_new 64))
+        (let contracted (call ov::apply_spec_overlay_native spec_src lres src ast0))
+        (if (or (eq (len contracted) 0) (gt (len contracted) 4194303))
+          (then
+            (do (call sb::str_buf_push_bytes p1_err "spec contract/route overlay failed (unknown handler, ## Behavior signature, qualified struct type, or ## Constants drift)"))
+            (store out 0 8))
+          (else
+            (let toks (call compiler/sexpr_lexer::tokenize contracted))
+            (let ast (call compiler/sexpr_parser::parse_tokens toks))
+            (let chk (call compiler/ir_checker::check_module contracted ast))
+            (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+              (then (do (call format_ir_checker_diag_ctx contracted ast chk "post-overlay check failed: " p1_err)))
+              (else
+                (let lifted_c (call compiler/ir_opt::lift_closures contracted ast))
+                (let_mut vc_src contracted)
+                (let_mut vc_ast ast)
+                (if (and (ne (len lifted_c) (len vc_src)) (le (len lifted_c) 4194303))
+                  (then
+                    (let lctoks (call compiler/sexpr_lexer::tokenize lifted_c))
+                    (let lcast (call compiler/sexpr_parser::parse_tokens lctoks))
+                    (if (and (ge (len lcast) 4) (eq (load lcast 0) 0))
+                      (then (set vc_src lifted_c) (set vc_ast lcast)))))
+                (let smt (call compiler/smt_vcgen::generate_vcs_mode vc_src vc_ast eff_mode))
+                (if (gt (len smt) 134217728)
+                  (then (do (call sb::str_buf_push_bytes p1_err "SMT VC bundle exceeds 128 MiB")))
+                  (else (set p1_ok (call verify_smt_bundle_native smt use_cache smt_jobs z3_wasm out p1_wit p1_err))))))))
+        (if (not p1_ok)
+          (then
+            (let eb (call sb::str_buf_finish p1_err))
+            (let el (select (le (len eb) 2048) (len eb) 2048))
+            (if (gt el 0) (then (copy_bytes p1_err_buf 0 eb 0 el) (set p1_err_len el)))
+            (let wb (call sb::str_buf_finish p1_wit))
+            (let wl (select (le (len wb) 8192) (len wb) 8192))
+            (if (gt wl 0) (then (copy_bytes p1_wit_buf 0 wb 0 wl) (set p1_wit_len wl))))))
+      (if (not p1_ok)
+        (then
+          (if (gt p1_err_len 0) (then (do (call sb::str_buf_push_slice err_sb p1_err_buf 0 p1_err_len))))
+          (if (gt p1_wit_len 0) (then (do (call sb::str_buf_push_slice wit_sb p1_wit_buf 0 p1_wit_len))))
+          (ret false)))
       (ret true)))
 
   (fn emit_and_check_wasm_budget
@@ -305,20 +346,25 @@
     (req (ge (len out) 5))
     (ret bool)
     (body
-      (let opt_src (call compiler/ir_opt::optimize_ir base_src base_ast))
-      (if (gt (len opt_src) 4194303)
+      (let_mut wlen -1)
+      (arena_scope
+        (let opt_src (call compiler/ir_opt::optimize_ir base_src base_ast))
+        (if (le (len opt_src) 4194303)
+          (then
+            (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
+            (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
+            (let raw_wasm (call compiler/wasm_emit::emit_module opt_src opt_ast))
+            (let wasm (call pl::filter_wasm_by_spec raw_wasm spec_src parsed))
+            (set wlen (len wasm)))))
+      (if (lt wlen 0)
         (then (do (call sb::str_buf_push_bytes err_sb "optimized module exceeds 4 MiB")) (ret false)))
-      (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
-      (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
-      (let raw_wasm (call compiler/wasm_emit::emit_module opt_src opt_ast))
-      (let wasm (call pl::filter_wasm_by_spec raw_wasm spec_src parsed))
-      (store out 3 (len wasm))
-      (if (eq (len wasm) 0)
+      (store out 3 wlen)
+      (if (eq wlen 0)
         (then (do (call sb::str_buf_push_bytes err_sb "wasm emission produced empty module")) (ret false)))
-      (if (and (ge eff_wasm 0) (gt (len wasm) eff_wasm))
+      (if (and (ge eff_wasm 0) (gt wlen eff_wasm))
         (then
           (do (call sb::str_buf_push_bytes err_sb "wasm size limit exceeded ("))
-          (do (call sb::str_buf_push_i64 err_sb (len wasm)))
+          (do (call sb::str_buf_push_i64 err_sb wlen))
           (do (call sb::str_buf_push_bytes err_sb " B > "))
           (do (call sb::str_buf_push_i64 err_sb eff_wasm))
           (do (call sb::str_buf_push_bytes err_sb " B)"))
@@ -395,10 +441,11 @@
           (let stg (select (eq (load out 0) 5) "parse"
                      (select (eq (load out 0) 3) "dependencies"
                        (select (eq (load out 0) 8) "export"
-                         (select (eq (load out 0) 7) "simulate"
-                           (select (eq (load out 0) 2) "property"
-                             (select (eq (load out 0) 6) "scenario"
-                               (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))))))))
+                         (select (eq (load out 0) 9) "vacuity"
+                           (select (eq (load out 0) 7) "simulate"
+                             (select (eq (load out 0) 2) "property"
+                               (select (eq (load out 0) 6) "scenario"
+                                 (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof")))))))))
           (do (call sb::str_buf_push_u32_le w 1))
           (do (call sb::str_buf_push_u32_le w (len stg)))
           (do (call sb::str_buf_push_bytes w stg))
@@ -423,7 +470,21 @@
           (do (call sb::str_buf_push_bytes w dkey))
           (do (call sb::str_buf_push_u32_le w (len dval_b)))
           (do (call sb::str_buf_push_bytes w dval_b))
-          (do (call push_native_evidence_tlv w passed spec_lbl raw_s dkey dval_b))))
+          (do (call push_native_evidence_tlv w passed spec_lbl raw_s dkey dval_b)))
+        (else
+          (do (call sb::str_buf_push_u32_le w 0))
+          (do (call sb::str_buf_push_u32_le w 0))))
+      (let_mut unc_n 0)
+      (let_mut sp_n 0)
+      (let_mut st_n 0)
+      (if (ge (len out) 8)
+        (then
+          (set unc_n (load out 5))
+          (set sp_n (load out 6))
+          (set st_n (load out 7))))
+      (do (call sb::str_buf_push_u32_le w unc_n))
+      (do (call sb::str_buf_push_u32_le w sp_n))
+      (do (call sb::str_buf_push_u32_le w st_n))
       (let req (call sb::str_buf_finish w))
       (if (le (len req) 16777216)
         (then
@@ -447,7 +508,7 @@
           (do (call os::mkdir_p ".terrane/cache/trno"))
           (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let p (select (gt (len target) 0) target (call os::default_plates_root)))
-      (let out (alloc 5))
+      (let out (alloc 8))
       (if (host fs.exists p)
         (then
           (let wit_sb (call sb::str_buf_new 64))
