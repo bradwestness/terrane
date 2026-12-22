@@ -11352,9 +11352,9 @@ class NativeCliSuite:
                     sw_body = r.read().decode("utf-8")
                     assert "notificationclick" in sw_body
 
-                # Helper for minimal RFC 6455 client frames in Python
-                def ws_open(path: str) -> socket.socket:
-                    sock = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+                # Helper for minimal RFC 6455 client frames in Python (preserving coalesced leftover bytes!)
+                def ws_open(path: str) -> tuple[socket.socket, bytearray]:
+                    sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
                     key = base64.b64encode(os.urandom(16)).decode("ascii")
                     req = (
                         f"GET {path} HTTP/1.1\r\n"
@@ -11370,10 +11370,12 @@ class NativeCliSuite:
                         ch = sock.recv(4096)
                         assert ch, "EOF during WS upgrade"
                         buf += ch
-                    assert buf.startswith(b"HTTP/1.1 101 "), f"bad WS upgrade: {buf[:120]!r}"
-                    return sock
+                    hdr_part, rest = buf.split(b"\r\n\r\n", 1)
+                    assert hdr_part.startswith(b"HTTP/1.1 101 "), f"bad WS upgrade: {hdr_part[:120]!r}"
+                    return sock, bytearray(rest)
 
-                def ws_send(sock: socket.socket, text: str, op: int = 1) -> None:
+                def ws_send(conn: tuple[socket.socket, bytearray], text: str, op: int = 1) -> None:
+                    sock = conn[0]
                     data = text.encode("utf-8")
                     mask = os.urandom(4)
                     hdr = bytearray([0x80 | op])
@@ -11390,22 +11392,24 @@ class NativeCliSuite:
                     masked = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
                     sock.sendall(bytes(hdr) + masked)
 
-                def ws_recv_exact(sock: socket.socket, n: int) -> bytes:
-                    out = bytearray()
-                    while len(out) < n:
-                        ch = sock.recv(n - len(out))
+                def ws_recv_exact(conn: tuple[socket.socket, bytearray], n: int) -> bytes:
+                    sock, rx = conn
+                    while len(rx) < n:
+                        ch = sock.recv(max(4096, n - len(rx)))
                         assert ch, "unexpected EOF"
-                        out.extend(ch)
-                    return bytes(out)
+                        rx.extend(ch)
+                    out = bytes(rx[:n])
+                    del rx[:n]
+                    return out
 
-                def ws_recv_text(sock: socket.socket) -> str:
-                    b0, b1 = ws_recv_exact(sock, 2)
+                def ws_recv_text(conn: tuple[socket.socket, bytearray]) -> str:
+                    b0, b1 = ws_recv_exact(conn, 2)
                     ln = b1 & 0x7F
                     if ln == 126:
-                        ln = struct.unpack("!H", ws_recv_exact(sock, 2))[0]
+                        ln = struct.unpack("!H", ws_recv_exact(conn, 2))[0]
                     elif ln == 127:
-                        ln = struct.unpack("!Q", ws_recv_exact(sock, 8))[0]
-                    return ws_recv_exact(sock, ln).decode("utf-8")
+                        ln = struct.unpack("!Q", ws_recv_exact(conn, 8))[0]
+                    return ws_recv_exact(conn, ln).decode("utf-8")
 
                 alice = ws_open("/ws?room=alpha&name=Alice")
                 bob = ws_open("/ws?room=alpha&name=Bob")
@@ -11429,18 +11433,19 @@ class NativeCliSuite:
                     assert ws_recv_text(alice) == "file|Bob|hello.txt|text/plain|5|SGVsbG8="
 
                     # Room isolation: Charlie receives nothing from room 'alpha'
-                    charlie.settimeout(0.15)
+                    assert len(charlie[1]) == 0, f"room isolation violated (buffered): {bytes(charlie[1])!r}"
+                    charlie[0].settimeout(0.15)
                     try:
-                        leaked = charlie.recv(64)
+                        leaked = charlie[0].recv(64)
                         raise AssertionError(f"room isolation violated: {leaked!r}")
                     except socket.timeout:
                         pass
 
                     ws_send(bob, "", op=8)
-                    bob.close()
+                    bob[0].close()
                     assert ws_recv_text(alice) == "peer_left|Bob|1"
                 finally:
-                    for sk in (alice, bob, charlie):
+                    for sk, _rx in (alice, bob, charlie):
                         try:
                             sk.close()
                         except Exception:
