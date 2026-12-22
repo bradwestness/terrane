@@ -10222,7 +10222,7 @@ class NativeCliSuite:
                     "console.log('DOM_INTEROP_V8_OK');\n",
                     encoding="utf-8",
                 )
-                cmd = [js_rt, str(harness)] if js_rt.endswith("node") else [js_rt, "run", "--allow-read", str(harness)]
+                cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
                 jres = run_cmd(cmd, cwd=root)
                 assert jres.stdout.strip() == b"DOM_INTEROP_V8_OK", f"V8 DOM interop failed: {jres.stdout!r} {jres.stderr!r}"
 
