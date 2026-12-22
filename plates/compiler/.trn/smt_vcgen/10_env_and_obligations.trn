@@ -19,6 +19,25 @@
         (set i (add i 1)))
       (ret 0)))
 
+  ; Copies `n` 3-word env entries within `st` from `st[src_off..]` to `st[dst_off..]`.
+  (fn copy_st_triples
+    (params (mut st buf) (val dst_off i64) (val src_off i64) (val n i64))
+    (eff)
+    (req (and (ge dst_off 0) (ge src_off 0) (ge n 0)
+              (le (add dst_off (mul n 3)) (len st))
+              (le (add src_off (mul n 3)) (len st))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let s (add src_off (mul i 3)))
+        (let d (add dst_off (mul i 3)))
+        (store st d (load st s))
+        (store st (add d 1) (load st (add s 1)))
+        (store st (add d 2) (load st (add s 2)))
+        (set i (add i 1)))
+      (ret 0)))
+
   ; Pushes a new lexical binding `(h, length) -> smt_h` onto `st`'s env table (`st[2352..3120]`).
   (fn env_push
     (params (mut st buf) (val h i64) (val length i64) (val smt_h i64))
