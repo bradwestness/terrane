@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>PeerCall - NetMeeting Edition (Terrane Wasm PWA)</title>
+  <title>PeerCall - Direct 1:1 Video, Chat &amp; File Transfer</title>
   @raw(pwa_head)
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
@@ -13,7 +13,7 @@
     <header class="topbar">
       <h1 class="brand">
         <span class="brand-mark">@svg('icons/video.svg')</span>
-        PeerCall - NetMeeting Edition
+        PeerCall
       </h1>
       <div class="win-controls" aria-hidden="true">
         <span class="win-box win-box-min"></span>
@@ -56,7 +56,7 @@
           <video id="remote-video" autoplay playsinline></video>
           <video id="local-video" autoplay muted playsinline></video>
           <div id="stage-empty" class="stage-empty">
-            <strong>Microsoft NetMeeting-style 1:1 WebRTC</strong>
+            <strong>Ready for 1:1 Video &amp; Audio</strong>
             <span>Share the Invite Link with your peer, then click Place Call to open a direct video &amp; audio link.</span>
           </div>
         </div>
@@ -84,7 +84,7 @@
           <span id="chat-status" class="sub-status">Terrane Wasm</span>
         </div>
         <div id="chat-log" class="chat-log" aria-live="polite">
-          <div class="msg-sys">Welcome to PeerCall NetMeeting Edition. Open this room on desktop &amp; phone to chat, send files, or start a 1:1 video call.</div>
+          <div class="msg-sys">Welcome to PeerCall. Open this room on desktop &amp; phone to chat, send files, or start a 1:1 video call.</div>
         </div>
         <form id="chat-form" class="composer">
           <button id="file-btn" type="button" class="btn" title="Send file" aria-label="Share a file">@svg('icons/paperclip.svg') Send File...</button>

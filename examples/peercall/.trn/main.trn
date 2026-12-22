@@ -337,7 +337,7 @@
           (ret unit)))
       (if (call cur::bytes_eq path "/manifest.webmanifest")
         (then
-          (let man (call pwa::pwa_manifest_response "PeerCall NetMeeting" "PeerCall" "/" "#000080" "#008080" "/static/icon.svg"))
+          (let man (call pwa::pwa_manifest_response "PeerCall" "PeerCall" "/" "#000080" "#008080" "/static/icon.svg"))
           (let _w (call serve::write_envelope cfd man false))
           (do (call tcp::close cfd))
           (ret unit)))
