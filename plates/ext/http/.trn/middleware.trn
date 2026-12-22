@@ -26,6 +26,9 @@
     (field data bytes)
     (field err_msg bytes))
 
+  (fn_type HttpHandler (params bytes bytes bytes bytes) (eff alloc) (ret bytes))
+  (fn_type HttpMiddleware (params bytes bytes bytes bytes HttpHandler) (eff alloc) (ret bytes))
+
   (fn to_ascii_lower
     (params (val c i64))
     (eff)
@@ -220,4 +223,39 @@
       (do (call sb::str_buf_push_i64 b (select (lt duration_ms 0) 0 duration_ms)))
       (do (call sb::str_buf_push_bytes b "ms"))
       (ret (call sb::str_buf_finish b))))
+
+  (fn chain_middleware
+    (params (val mw HttpMiddleware) (val next HttpHandler))
+    (eff alloc)
+    (ret HttpHandler)
+    (body
+      (ret (lambda HttpHandler
+             (cap (mw HttpMiddleware) (next HttpHandler))
+             (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))
+             (ret (call_fn mw m t h b next))))))
+
+  (fn wrap_server_mw
+    (params (ref mw ServerMiddleware) (val next HttpHandler))
+    (eff alloc)
+    (ret HttpHandler)
+    (body
+      (ret (lambda HttpHandler
+             (cap (mw ServerMiddleware) (next HttpHandler))
+             (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))
+             (if (and (ne (band (get mw flags) MW_CORS) 0) (call cur::bytes_eq m "OPTIONS"))
+               (then (ret (call cors_preflight_response mw))))
+             (let resp (call_fn next m t h b))
+             (ret (call apply_server_middleware mw h resp))))))
+
+  (fn wrap_bearer_auth
+    (params (ref expected_token bytes) (val next HttpHandler))
+    (eff alloc)
+    (ret HttpHandler)
+    (body
+      (ret (lambda HttpHandler
+             (cap (expected_token bytes) (next HttpHandler))
+             (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))
+             (if (not (call check_bearer_auth h expected_token))
+               (then (ret (call srv::error_json 401 "unauthorized"))))
+             (ret (call_fn next m t h b))))))
 )

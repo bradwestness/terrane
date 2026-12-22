@@ -25,3 +25,9 @@ preflight, constant-time Bearer auth, bomb-capped decompression, and `dev_boot_r
 Verifies end-to-end `apply_server_middleware` across `zstd`, `gzip`, and `deflate` with custom
 `X-Cache` header preservation, roundtrip `decompress_http_body`, security & CORS headers,
 preflight `204`, and constant-time Bearer token validation.
+
+### `test_composable_closure_middleware_pipeline() -> bool`
+
+Verifies higher-order closure composition with `wrap_server_mw`, `wrap_bearer_auth`, and
+`chain_middleware`: CORS `OPTIONS` preflight short-circuiting, `401` Bearer auth rejection, and
+nested custom middleware + downstream handler execution.

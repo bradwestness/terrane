@@ -73,3 +73,20 @@ Returns `true` if the call was handled, `false` if the application should dispat
 ### `grpc_server_close(gs: GrpcServerConn) -> unit`
 
 Gracefully closes the underlying HTTP/2 server connection.
+
+### `grpc_unary_ok(payload: bytes) -> GrpcUnaryResult`
+
+Constructs a successful (`status_code = 0`) unary gRPC handler result carrying Protobuf `payload`.
+
+### `grpc_unary_err(status_code: int, status_msg: bytes) -> GrpcUnaryResult`
+
+Constructs a failing unary gRPC handler result with gRPC `status_code` and human-readable `status_msg`.
+
+### `grpc_chain_interceptor(interceptor: UnaryInterceptor, next: UnaryHandler) -> UnaryHandler`
+
+Composes a `UnaryInterceptor` closure around `next`, returning a new `UnaryHandler` closure.
+
+### `grpc_serve_unary(gs: GrpcServerConn, call: GrpcCall, handler: UnaryHandler) -> bool`
+
+Dispatches unary RPC `call` through `handler` (or a chain of interceptors) and automatically sends
+either `grpc_server_send_unary` (on `status_code == 0`) or `grpc_server_send_error` (on non-zero status).

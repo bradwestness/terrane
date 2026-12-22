@@ -51,6 +51,11 @@ concurrent browser sockets waiting on keep-alive reuse.
 Applies `ext/http/middleware::apply_server_middleware` to `resp_env` and writes the response with
 `Connection: close` for single-threaded browser-facing servers.
 
+### `serve_single_with_handler(cfd: int, handler: ext/http/middleware::HttpHandler) -> bool`
+
+Reads one HTTP/1.1 request from `cfd`, dispatches it through the closure `handler(method, target,
+headers, body)`, and writes the returned response envelope with `Connection: close`.
+
 ### `log_request(method: bytes, target: bytes, status: int, start_ms: int) -> unit`
 
 Computes elapsed milliseconds since `start_ms` via `std/time/clock::elapsed_ms` and prints a

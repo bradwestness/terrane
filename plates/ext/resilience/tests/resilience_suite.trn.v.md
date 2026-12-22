@@ -28,3 +28,9 @@ re-opening, and probe-success closing.
 
 Verifies initial burst consumption, exhaustion rejection, sub-second millitoken refill, capacity
 clamping, and non-monotonic timestamp resilience.
+
+### `test_breaker_and_bucket_call_closures() -> bool`
+
+Verifies `breaker_call` and `bucket_call` with capturing closures: automatic success/failure
+accounting, `ERR_REJECTED` short-circuiting without invoking the closure when tripped or
+rate-limited, and half-open probe recovery.

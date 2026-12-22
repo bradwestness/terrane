@@ -1719,8 +1719,6 @@
           (set mod_raw exp_dep)
           (set mast east)))
 
-      (let fn_eff_tbl (call collect_fn_eff_table mod_raw mast))
-
       ; 1. Overlay dep `.trn.v.md` contracts (with `## Constants` + `## Invariants`) BEFORE rewriting
       (let_mut contracted mod_raw)
       (let_mut c_ast mast)
@@ -1753,6 +1751,8 @@
             (then
               (set contracted lifted_dep)
               (set c_ast last_)))))
+
+      (let fn_eff_tbl (call collect_fn_eff_table contracted c_ast))
 
       ; 2. Rewrite structs/enums/consts/intra-module calls via `compiler/plate_linker::rewrite_dep_module`
       (let rw_raw (call compiler/plate_linker::rewrite_dep_module contracted c_ast ns))

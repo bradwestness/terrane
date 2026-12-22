@@ -39,6 +39,9 @@
     (field logs lrec::LogBuf)
     (field extra_timing bytes))
 
+  (fn_type ScopedHandler (params RequestScope) (eff alloc async clock fs http io net rng) (ret bytes))
+  (fn_type LifecycleHook (params) (eff alloc async clock fs http io net rng) (ret bool))
+
   (fn host_runtime_new
     (params (ref service_name bytes) (val drain_timeout_ms i64) (ref middleware mw::ServerMiddleware))
     (eff alloc async io net)
@@ -251,4 +254,29 @@
       (if (get sc admitted) (then (do (call life::host_leave_request (get rt state)))))
       (if (lt (len final_resp) 8) (then (ret (call hs::error_json 500 "invalid response"))))
       (ret final_resp)))
+
+  (fn with_scope
+    (params (mut rt HostRuntime) (ref method bytes) (ref path bytes) (ref req_headers bytes) (val timeout_ms i64) (val handler ScopedHandler))
+    (eff alloc async clock fs http io net rng)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let sc (call scope_begin rt method path req_headers timeout_ms))
+      (let resp (call_fn handler sc))
+      (ret (call scope_end rt sc resp))))
+
+  (fn host_run_startup
+    (params (mut rt HostRuntime) (val hook LifecycleHook))
+    (eff alloc async clock fs http io net rng)
+    (ret bool)
+    (body
+      (let st (get rt state))
+      (if (not (call life::host_begin_start st)) (then (ret false)))
+      (let ok (call_fn hook))
+      (if ok
+        (then
+          (do (call life::host_service_started st))
+          (ret (call life::host_mark_started st))))
+      (do (call life::host_mark_failed st))
+      (ret false)))
 )

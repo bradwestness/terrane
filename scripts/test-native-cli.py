@@ -9920,6 +9920,139 @@ class NativeCliSuite:
             r_bad3 = run_cmd([self.terrane, "check", str(bad_arity)], cwd=ws, expect_ok=False)
             assert r_bad3.returncode != 0, "expected wrong-arity call_fn to fail check"
 
+    def test_ext_closure_ergonomics(self) -> None:
+        """Suite #54: End-to-end native verification of closure-powered ext/ APIs (sqlite with_tx, http middleware, grpc interceptors, resilience retry_with/breaker_call, host with_scope/startup)."""
+        with tempfile.TemporaryDirectory(prefix="trn_ext_clos_") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+
+            plate = root / "plates" / "ext_clos_demo"
+            (plate / ".trn").mkdir(parents=True)
+            (plate / "_plate.trn.v.md").write_text(
+                "# ext_clos_demo\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (plate / "main.trn.v.md").write_text(
+                "# ext_clos_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/http` (allow: `alloc`)\n"
+                "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                "- `ext/http` (allow: `alloc, clock, rng, fs, http, io, net`)\n"
+                "- `ext/grpc` (allow: `alloc, clock, fs, net, rng`)\n"
+                "- `ext/otel` (allow: `alloc`)\n"
+                "- `ext/log` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                "- `ext/resilience` (allow: `alloc, clock, rng`)\n"
+                "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+            (plate / ".trn" / "main.trn").write_text(
+                "(module ext_clos_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/http/server as srv)\n"
+                "  (use ext/sqlite/db as sq)\n"
+                "  (use ext/http/middleware as mw)\n"
+                "  (use ext/grpc/server as gs)\n"
+                "  (use ext/otel/context as otel)\n"
+                "  (use ext/log/logger as lg)\n"
+                "  (use ext/resilience/backoff as bo)\n"
+                "  (use ext/resilience/breaker as br)\n"
+                "  (use ext/host/lifecycle as life)\n"
+                "  (use ext/host/scope as sc)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc async clock fs http io net rng) (ret i64)\n"
+                "    (body\n"
+                "      ; 1. ext/sqlite/db::with_tx — commit & automatic rollback on negative return\n"
+                "      (let db (call sq::open_memory))\n"
+                "      (if (not (call sq::is_open db)) (then (ret 10)))\n"
+                "      (if (not (call sq::exec db \"CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT);\")) (then (ret 11)))\n"
+                "      (let tag \"alpha\")\n"
+                "      (let rc_ok (call sq::with_tx db\n"
+                "        (lambda sq::TxFn (cap (tag bytes)) (params (mut tx sq::SqliteDb))\n"
+                "          (if (not (call sq::exec_one_text tx \"INSERT INTO items(name) VALUES(?1)\" tag)) (then (ret -1)))\n"
+                "          (if (not (call sq::exec_one_text tx \"INSERT INTO items(name) VALUES(?1)\" \"beta\")) (then (ret -2)))\n"
+                "          (ret 2))))\n"
+                "      (if (ne rc_ok 2) (then (ret 12)))\n"
+                "      (if (ne (call sq::query_scalar_int db \"SELECT count(*) FROM items\") 2) (then (ret 13)))\n"
+                "      (let rc_rb (call sq::with_tx db\n"
+                "        (lambda sq::TxFn (params (mut tx sq::SqliteDb))\n"
+                "          (let _ins (call sq::exec_one_text tx \"INSERT INTO items(name) VALUES(?1)\" \"ghost\"))\n"
+                "          (ret -7))))\n"
+                "      (if (ne rc_rb -7) (then (ret 14)))\n"
+                "      (if (ne (call sq::query_scalar_int db \"SELECT count(*) FROM items\") 2) (then (ret 15)))\n"
+                "      (let _cl (call sq::close db))\n"
+                "      ; 2. ext/http/middleware closure pipeline\n"
+                "      (let mcfg (call mw::server_mw_with_cors (call mw::server_mw_new mw::MW_SECURITY_HEADERS) \"https://demo.test\"))\n"
+                "      (let base_h (lambda mw::HttpHandler (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))\n"
+                "        (ret (call srv::ok_json \"{\\\"v\\\":1}\"))))\n"
+                "      (let hdr_mw (lambda mw::HttpMiddleware (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes) (val next mw::HttpHandler))\n"
+                "        (ret (call srv::with_header (call_fn next m t h b) \"X-Demo-Mw\" \"ok\"))))\n"
+                "      (let pipe (call mw::wrap_server_mw mcfg (call mw::wrap_bearer_auth \"tok99\" (call mw::chain_middleware hdr_mw base_h))))\n"
+                "      (let r401 (call_fn pipe \"GET\" \"/x\" \"\" \"\"))\n"
+                "      (if (ne (call srv::response_status r401) 401) (then (ret 20)))\n"
+                "      (let r200 (call_fn pipe \"GET\" \"/x\" \"authorization: Bearer tok99\\n\" \"\"))\n"
+                "      (if (ne (call srv::response_status r200) 200) (then (ret 21)))\n"
+                "      (if (not (call cur::bytes_eq (call srv::response_header r200 \"X-Demo-Mw\") \"ok\")) (then (ret 22)))\n"
+                "      ; 3. ext/grpc/server unary interceptor chain\n"
+                "      (let g_base (lambda gs::UnaryHandler (params (ref c gs::GrpcCall))\n"
+                "        (ret (call gs::grpc_unary_ok (get c payload)))))\n"
+                "      (let g_auth (lambda gs::UnaryInterceptor (params (ref c gs::GrpcCall) (val next gs::UnaryHandler))\n"
+                "        (if (not (call cur::bytes_eq (call srv::header_value (get c headers) \"x-api-key\") \"k42\"))\n"
+                "          (then (ret (call gs::grpc_unary_err 16 \"unauthenticated\"))))\n"
+                "        (ret (call_fn next c))))\n"
+                "      (let g_svc (call gs::grpc_chain_interceptor g_auth g_base))\n"
+                "      (let c_bad (new gs::GrpcCall true false 1 \"/demo.Svc/Echo\" \"hi\" \"\" 0 -1 \"\" (call otel::trace_ctx_empty)))\n"
+                "      (let gr_bad (call_fn g_svc c_bad))\n"
+                "      (if (ne (get gr_bad status_code) 16) (then (ret 30)))\n"
+                "      (let c_ok (new gs::GrpcCall true false 3 \"/demo.Svc/Echo\" \"hello\" \"\" 0 -1 \"x-api-key: k42\\n\" (call otel::trace_ctx_empty)))\n"
+                "      (let gr_ok (call_fn g_svc c_ok))\n"
+                "      (if (or (ne (get gr_ok status_code) 0) (not (call cur::bytes_eq (get gr_ok payload) \"hello\"))) (then (ret 31)))\n"
+                "      ; 4. ext/resilience retry_with + breaker_call\n"
+                "      (let tries (alloc 1))\n"
+                "      (store tries 0 0)\n"
+                "      (let r_retry (call bo::retry_with 4 1 2\n"
+                "        (lambda bo::RetryOp (cap (tries buf)) (params (val attempt i64))\n"
+                "          (if (ge (len tries) 1)\n"
+                "            (then\n"
+                "              (let cur_t (load tries 0))\n"
+                "              (if (and (ge cur_t 0) (lt cur_t 100)) (then (store tries 0 (add cur_t 1))))))\n"
+                "          (if (lt attempt 2) (then (ret -1)))\n"
+                "          (ret 99))))\n"
+                "      (if (or (ne r_retry 99) (ne (load tries 0) 3)) (then (ret 40)))\n"
+                "      (let cb (call br::breaker_new 1 1000))\n"
+                "      (let fail_g (lambda br::GuardedOp (params) (ret -1)))\n"
+                "      (if (ne (call br::breaker_call cb 100 fail_g) -1) (then (ret 41)))\n"
+                "      (if (ne (call br::breaker_call cb 200 fail_g) br::ERR_REJECTED) (then (ret 42)))\n"
+                "      ; 5. ext/host/scope host_run_startup + with_scope\n"
+                "      (let rt (call sc::host_runtime_new \"clos-demo\" 1000 mcfg))\n"
+                "      (do (call sc::host_runtime_with_logger rt (call lg::logger_new 0 lg::SINK_MEMORY \"clos-demo\" \"demo\")))\n"
+                "      (let started (call sc::host_run_startup rt (lambda sc::LifecycleHook (params) (ret true))))\n"
+                "      (if (or (not started) (not (call life::host_is_ready (get rt state)))) (then (ret 50)))\n"
+                "      (let s_resp (call sc::with_scope rt \"GET\" \"/ping\" \"\" 5000\n"
+                "        (lambda sc::ScopedHandler (params (mut req sc::RequestScope))\n"
+                "          (do (call sc::scope_add_timing req \"db;dur=0.1\"))\n"
+                "          (do (call sc::scope_log_info req \"demo\" \"handled\"))\n"
+                "          (ret (call srv::ok_json \"{\\\"pong\\\":true}\")))))\n"
+                "      (if (ne (call srv::response_status s_resp) 200) (then (ret 51)))\n"
+                "      (if (eq (len (call srv::response_header s_resp \"X-Request-Id\")) 0) (then (ret 52)))\n"
+                "      (if (ne (get (get rt state) in_flight) 0) (then (ret 53)))\n"
+                "      (let _fl (call sc::host_shutdown_flush rt))\n"
+                "      (do (host io.write_bytes \"EXT_CLOSURES_OK\\n\"))\n"
+                "      (ret 0)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            nat_bin = root / exe("ext_clos_demo")
+            run_cmd([self.terrane, "build", "plates/ext_clos_demo", "--native", "--no-cache", "-o", str(nat_bin)], cwd=root)
+            res = run_cmd([str(nat_bin)], cwd=root)
+            assert res.stdout.strip() == b"EXT_CLOSURES_OK", f"unexpected output: {res.stdout!r} {res.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -9975,6 +10108,7 @@ class NativeCliSuite:
             self.test_native_streaming_sse_ws_and_static_assets,
             self.test_example_skypulse_sse_and_browser_wasm,
             self.test_first_class_closures_all_targets,
+            self.test_ext_closure_ergonomics,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -134,6 +134,16 @@
     (body
       (ret (call send_with_middleware cfd mw_cfg req_headers resp_env false))))
 
+  (fn serve_single_with_handler
+    (params (val cfd i64) (val handler mw::HttpHandler))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let req (call read_single_request cfd))
+      (if (not (get req ok)) (then (ret false)))
+      (let resp (call_fn handler (get req method) (get req target) (get req headers) (get req body)))
+      (ret (call send_single_response cfd resp))))
+
   (fn log_request
     (params (ref method bytes) (ref target bytes) (val status i64) (val start_ms i64))
     (eff alloc io clock)

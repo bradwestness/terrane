@@ -45,4 +45,56 @@
       (if (not (call mw::check_bearer_auth "authorization: Bearer top-secret\n" "top-secret")) (then (ret false)))
       (if (call mw::check_bearer_auth "authorization: Bearer wrong\n" "top-secret") (then (ret false)))
       (ret true)))
+
+  (fn test_composable_closure_middleware_pipeline
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let cfg0 (call mw::server_mw_new mw::MW_SECURITY_HEADERS))
+      (let cfg (call mw::server_mw_with_cors cfg0 "https://console.test"))
+      (let hits (alloc 1))
+      (store hits 0 0)
+
+      ; Inner handler capturing `hits` counter
+      (let base (lambda mw::HttpHandler
+                  (cap (hits buf))
+                  (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes))
+                  (if (ge (len hits) 1)
+                    (then
+                      (let cur (load hits 0))
+                      (if (and (ge cur 0) (lt cur 1000)) (then (store hits 0 (add cur 1))))))
+                  (ret (call srv::ok_json "{\"ok\":true}"))))
+
+      ; Custom middleware adding X-Trace header after calling `next`
+      (let tag_mw (lambda mw::HttpMiddleware
+                    (params (ref m bytes) (ref t bytes) (ref h bytes) (ref b bytes) (val next mw::HttpHandler))
+                    (let r (call_fn next m t h b))
+                    (ret (call srv::with_header r "X-Custom-Mw" "applied"))))
+
+      ; Compose: ServerMiddleware -> BearerAuth -> tag_mw -> base
+      (let pipeline (call mw::wrap_server_mw cfg
+                      (call mw::wrap_bearer_auth "s3cr3t"
+                        (call mw::chain_middleware tag_mw base))))
+
+      ; 1. OPTIONS preflight short-circuits with 204 before auth or base handler
+      (let r_opt (call_fn pipeline "OPTIONS" "/api/items" "" ""))
+      (if (ne (call srv::response_status r_opt) 204) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header r_opt "Access-Control-Allow-Origin") "https://console.test")) (then (ret false)))
+      (if (ne (load hits 0) 0) (then (ret false)))
+
+      ; 2. Unauthorized request returns 401 + security headers without invoking base handler
+      (let r_unauth (call_fn pipeline "GET" "/api/items" "authorization: Bearer nope\n" ""))
+      (if (ne (call srv::response_status r_unauth) 401) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header r_unauth "X-Frame-Options") "DENY")) (then (ret false)))
+      (if (ne (load hits 0) 0) (then (ret false)))
+
+      ; 3. Authorized request flows through every layer
+      (let r_ok (call_fn pipeline "GET" "/api/items" "authorization: Bearer s3cr3t\n" ""))
+      (if (ne (call srv::response_status r_ok) 200) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header r_ok "X-Custom-Mw") "applied")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header r_ok "X-Content-Type-Options") "nosniff")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call srv::response_header r_ok "Access-Control-Allow-Origin") "https://console.test")) (then (ret false)))
+      (if (ne (load hits 0) 1) (then (ret false)))
+      (ret true)))
 )

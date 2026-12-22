@@ -7,6 +7,8 @@
   (const MAX_BACKOFF_MS i64 300000)
   (const MAX_ATTEMPTS i64 16)
 
+  (fn_type RetryOp (params i64) (eff alloc clock rng) (ret i64))
+
   (fn should_retry_http
     (params (val status i64) (val retry_500 bool))
     (eff)
@@ -97,4 +99,29 @@
       (let clamped (select (le delay_ms 0) 0 (select (gt delay_ms MAX_BACKOFF_MS) MAX_BACKOFF_MS delay_ms)))
       (if (gt clamped 0) (then (do (call clk::sleep_ms clamped))))
       (ret unit)))
+
+  (fn retry_with
+    (params (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val op RetryOp))
+    (eff alloc clock rng)
+    (ret i64)
+    (body
+      (let attempts (select (lt max_attempts 1) 1 (select (gt max_attempts MAX_ATTEMPTS) MAX_ATTEMPTS max_attempts)))
+      (let b_ms (select (lt base_ms 1) 1 (select (gt base_ms MAX_BACKOFF_MS) MAX_BACKOFF_MS base_ms)))
+      (let m_ms (select (lt max_ms b_ms) b_ms (select (gt max_ms MAX_BACKOFF_MS) MAX_BACKOFF_MS max_ms)))
+      (let_mut attempt 0)
+      (let_mut last_rc -1)
+      (while
+        (inv (and (ge attempt 0) (le attempt attempts)))
+        (decreases (sub attempts attempt))
+        (lt attempt attempts)
+        (let rc (call_fn op attempt))
+        (if (ge rc 0) (then (ret rc)))
+        (set last_rc rc)
+        (let next_att (add attempt 1))
+        (if (lt next_att attempts)
+          (then
+            (let delay (call full_jitter_delay_ms attempt b_ms m_ms))
+            (do (call sleep_backoff_ms delay))))
+        (set attempt next_att))
+      (ret last_rc)))
 )
