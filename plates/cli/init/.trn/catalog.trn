@@ -367,7 +367,7 @@
   (fn list_std_catalog_at
     (params (ref prefix bytes) (ref filter bytes) (val json bool))
     (eff alloc fs)
-    (req (and (le (len prefix) 256) (le (len filter) 256)))
+    (req (and (le (len prefix) 1024) (le (len filter) 256)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body

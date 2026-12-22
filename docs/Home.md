@@ -1,6 +1,6 @@
 # Terrane Documentation
 
-**Terrane** is a 100% self-hosted, agent-first systems programming language built for **agentic coding confidence**. Humans author concise VerifiedMark specifications (`.trn.v.md`), AI agents synthesize the hidden canonical `.trn` implementations, and Z3 formal proofs + capability confinement + bare-metal / WebAssembly verification let you ship safely without code-reviewing generated implementations.
+**Terrane** is an experimental (`0.x`), 100% self-hosted, agent-first systems programming language built for **agentic coding confidence**. Humans author concise VerifiedMark specifications (`.trn.v.md`), AI agents synthesize the hidden canonical `.trn` implementations, and Z3 formal proofs + capability confinement + bare-metal / WebAssembly verification mechanically check implementations against those boundaries. See [[Compatibility & Support Policy|Compatibility-Policy]] for pre-1.0 maturity and supported platforms.
 
 > **What is a Plate?** In geology, a *terrane* is a distinct crustal fragment that accretes onto a tectonic *plate* along an explicit fault boundary. In Terrane, a **terrane** is a single verified module (`.trn.v.md` + `.trn`), and a **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module)—a directory anchored by `_plate.trn.v.md` that groups terranes (and optional views, assets, tests, or sub-plates) under a shared capability sandbox and resource ceiling. See [[Terranes & Plates|Modules-and-Packages]].
 
@@ -34,10 +34,12 @@
 - **[[CLI Reference|CLI-Reference]]** — Every `terrane` subcommand, flag, exit code, and environment variable.
 - **[[Human Spec Format (.trn.v.md)|Spec-Format]]** — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, quantifiers, tables, fuzz properties, and executable Mermaid diagrams.
 - **[[Terrane Language Reference (.trn)|Language-Reference]]** — Complete `.trn` SSA/ANF syntax, types, ownership modes, `arena_scope`, host operations, native targets, and diagnostic codes.
-- **[[Standard Library & Async|Standard-Library-and-Async]]** — Capability-stratified `std/` meta-plate (**65** terranes across **18** sub-plates), structured `scope`/`join`/`race`, and deterministic simulation testing.
+- **[[Standard Library & Async|Standard-Library-and-Async]]** — Capability-stratified `std/` meta-plate (**88** terranes across **21** sub-plates), structured `scope`/`join`/`race`, and deterministic simulation testing.
 - **[Generated API Docs](https://terrane.westness.cc/api/)** — Searchable static HTML API documentation for all Plates and modules.
 
 ## Concepts & Internals
+
+- **[[Compatibility & Support Policy|Compatibility-Policy]]** — Pre-1.0 experimental status, supported pre-built platforms, and verification/cryptography boundaries.
 
 - **[[Agentic Confidence (5 Pillars)|Agentic-Confidence]]** — Why mechanical verification replaces manual code-review loops.
 - **[[Terranes & Plates|Modules-and-Packages]]** — Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.

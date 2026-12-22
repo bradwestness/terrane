@@ -30,3 +30,10 @@ Links a consumer module described by `req_tlv` (`[u32_le root_count][u32_le mod_
 | --- | --- |
 | "" | b"\x01\x01\x00\x00\x00\x16\x00\x00\x00truncated link request" |
 | b"\x00\x00\x00\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00" | b"\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" |
+
+### `link_module_with_root(req_tlv: bytes, fallback_root: bytes) -> bytes`
+
+Same as `link_module`, additionally searching `fallback_root` (e.g. an installed toolchain's bundled `plates/` directory containing `std/` and `ext/`) whenever `root_count == 0` and a dependency plate is not present in the local workspace or `.terrane/vendor/plates/`.
+
+- Given `len(req_tlv) <= 4194304 and len(fallback_root) <= 1024`
+- Returns `len(result) >= 1`

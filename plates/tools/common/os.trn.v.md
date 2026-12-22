@@ -29,6 +29,15 @@ Returns a platform-appropriate temporary path for `name` (`.terrane_tmp_<name>[.
 
 Returns `"."` if `./_plate.trn.v.md` exists without a `plates/` subdirectory, otherwise `"plates"`.
 
+### `bundled_plates_root() -> bytes`
+
+Locates the installed toolchain's bundled `plates/` directory (containing `std/` and `ext/`)
+relative to `(host fs.self_exe)` (checking `<exe_dir>/plates`, `<parent(exe_dir)>/plates`,
+`<parent(exe_dir)>/share/terrane/plates`, and versioned `<root>/toolchains/<current>/{bin/,}plates`),
+returning a forward-slash-normalized path (`len <= 1024`) or `""` when not present.
+
+- Returns `len(result) <= 1024`
+
 ### `mkdir_p(path: bytes) -> unit`
 
 Recursively creates directory components for `path` (supporting `'/'` and `'\\'`) via `(host fs.mkdir ...)`.

@@ -310,7 +310,7 @@
       (let aug_spec (call srv_augment_spec_deps spec_src))
       (let link_req (call pl::build_link_request_for_spec spec_rel aug_spec wrapped_mod))
       (if (gt (len link_req) 4194304) (then (ret (alloc_bytes 0))))
-      (let link_res (call cli/plate/linker::link_module link_req))
+      (let link_res (call cli/plate/linker::link_module_with_root link_req (call os::bundled_plates_root)))
       (if (or (lt (len link_res) 5) (ne (load_u8 link_res 0) 0)) (then (ret (alloc_bytes 0))))
       (let lln (call tlv::read_u32_le link_res 1))
       (if (or (le lln 0) (gt lln (sub (len link_res) 5))) (then (ret (alloc_bytes 0))))

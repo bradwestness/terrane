@@ -16,6 +16,7 @@
 - [Generated API Docs](https://terrane.westness.cc/api/)
 
 ### Concepts & Internals
+- [[Compatibility & Support Policy|Compatibility-Policy]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]]

@@ -537,7 +537,7 @@
   ; Phase 2: BFS-resolves transitive `## Dependencies` plates & verifies transitive hash pins.
   (fn resolve_transitive_deps
     (params
-      (val root_count i64) (ref binds bytes)
+      (val root_count i64) (ref binds bytes) (ref fallback_root bytes)
       (mut plate_meta buf) (mut plate_cnt_b buf)
       (mut cat_mems buf) (mut cat_mem_cnt_b buf)
       (mut mem_deps buf) (mut mem_dep_cnt_b buf)
@@ -545,7 +545,7 @@
       (mut cat_sb std/alloc/str_buf::StrBuf)
       (mut err_spans buf) (mut err_cnt buf) (mut err_sb std/alloc/str_buf::StrBuf))
     (eff alloc fs)
-    (req (and (ge root_count 0) (le root_count 64) (le (len binds) 65536)
+    (req (and (ge root_count 0) (le root_count 64) (le (len binds) 65536) (le (len fallback_root) 1024)
               (ge (len plate_meta) (mul MAX_PLATES PLATE_STRIDE)) (ge (len plate_cnt_b) 1)
               (ge (len cat_mems) (mul MAX_CAT_MEMS CAT_MEM_STRIDE)) (ge (len cat_mem_cnt_b) 1)
               (ge (len mem_deps) (mul MAX_MEM_DEPS MEM_DEP_STRIDE)) (ge (len mem_dep_cnt_b) 1)
@@ -573,7 +573,7 @@
             (let mh (call cli/plate/parts::copy_slice csnap0 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
             (do (call verify_hash_pin sub_name sub_hash mh err_spans err_cnt err_sb)))
           (elif (le (len sub_name) 256)
-            (let plan (call discover_plate_bound root_count sub_name binds))
+            (let plan (call discover_plate_bound root_count sub_name binds fallback_root))
             (if (ne (load_u8 plan 0) 0)
               (then
                 ; Hash-pinned transitive deps always fail closed; unpinned transitive deps of
@@ -903,10 +903,10 @@
       (ret false)))
 
   ; Full self-hosted capability-attenuated cross-plate linker and call-graph tree-shaker.
-  (fn link_module
-    (params (ref req_tlv bytes))
+  (fn link_module_with_root
+    (params (ref req_tlv bytes) (ref fallback_root bytes))
     (eff alloc fs)
-    (req (le (len req_tlv) MAX_MOD_BYTES))
+    (req (and (le (len req_tlv) MAX_MOD_BYTES) (le (len fallback_root) 1024)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -1021,7 +1021,7 @@
             (let_mut pidx existing_p)
             (if (lt pidx 0)
               (then
-                (let plan (call discover_plate_bound root_count dp_name binds))
+                (let plan (call discover_plate_bound root_count dp_name binds fallback_root))
                 (if (ne (load_u8 plan 0) 0)
                   (then
                     (do (call push_err err_spans err_cnt err_sb (call cli/plate/parts::copy_slice plan 1 (sub (len plan) 1)))))
@@ -1086,7 +1086,7 @@
           (let_mut spidx (call find_plate_idx plate_meta cur_pc (get cat_sb data) self_plate))
           (if (lt spidx 0)
             (then
-              (let splan (call discover_plate_bound root_count self_plate binds))
+              (let splan (call discover_plate_bound root_count self_plate binds fallback_root))
               (if (eq (load_u8 splan 0) 0)
                 (then
                   (set spidx (call ingest_plate_plan splan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
@@ -1141,7 +1141,7 @@
         (then (ret (call finish_errs err_spans ec1 err_sb))))
 
       ; 2. BFS-resolve transitive `## Dependencies` plates & verify transitive hash pins
-      (do (call resolve_transitive_deps root_count binds plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb err_spans err_cnt err_sb))
+      (do (call resolve_transitive_deps root_count binds fallback_root plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb err_spans err_cnt err_sb))
 
       (let ec2 (load err_cnt 0))
       (if (and (gt ec2 0) (le ec2 MAX_ERRS))
@@ -1160,4 +1160,13 @@
       (let eq_sb (call std/alloc/str_buf::str_buf_new 4096))
       (let eq_tail (call enqueue_root_callees root_callees direct_mems direct_mem_cnt cat_text edge_q eq_sb err_spans err_cnt err_sb))
       (ret (call shake_and_assemble root_src rast direct_plate_ids direct_plate_cnt plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb))))
+
+  (fn link_module
+    (params (ref req_tlv bytes))
+    (eff alloc fs)
+    (req (le (len req_tlv) MAX_MOD_BYTES))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call link_module_with_root req_tlv ""))))
 )

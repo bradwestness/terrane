@@ -91,9 +91,18 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-rel
-          mkdir -p dist
-          tar -C /tmp/terrane-rel/bin -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
-            terrane terrane-verify terrane-build terrane-net terrane-mcp
+          rm -rf /tmp/terrane-rel/pkg
+          mkdir -p /tmp/terrane-rel/pkg/plates dist
+          cp /tmp/terrane-rel/bin/terrane \
+             /tmp/terrane-rel/bin/terrane-verify \
+             /tmp/terrane-rel/bin/terrane-build \
+             /tmp/terrane-rel/bin/terrane-net \
+             /tmp/terrane-rel/bin/terrane-mcp \
+             /tmp/terrane-rel/pkg/
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext \
+            | tar -xf - -C /tmp/terrane-rel/pkg
+          tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
+            terrane terrane-verify terrane-build terrane-net terrane-mcp plates
 
       - name: Build and verify self-hosted native toolchain (Stage 0 -> Stage 1 == Stage 2, Windows)
         if: matrix.archive == 'zip'
@@ -103,8 +112,17 @@ jobs:
           $rel = "$env:TEMP\terrane-rel"
           .\scripts\bootstrap-stage0.ps1 -OutDir $rel
           if ($LASTEXITCODE -ne 0) { throw "bootstrap-stage0.ps1 failed ($LASTEXITCODE)" }
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "$rel\bin\*.exe" -DestinationPath "dist/terrane-native-${{ matrix.target }}.zip" -Force
+          $pkg = "$rel\pkg"
+          if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
+          New-Item -ItemType Directory -Force -Path "$pkg\plates", dist | Out-Null
+          Copy-Item "$rel\bin\*.exe" $pkg -Force
+          foreach ($sub in @('std', 'ext')) {
+            Copy-Item -Recurse -Force "plates\$sub" "$pkg\plates\$sub"
+            Get-ChildItem -Path "$pkg\plates\$sub" -Directory -Recurse | Where-Object {
+              $_.Name -eq 'tests' -or ($_.Name -eq 'build' -and $_.Parent.Name -eq '.trn')
+            } | Remove-Item -Recurse -Force
+          }
+          Compress-Archive -Path "$pkg\*" -DestinationPath "dist/terrane-native-${{ matrix.target }}.zip" -Force
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7

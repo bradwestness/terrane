@@ -755,11 +755,11 @@
       (if (or (lt s 0) (lt e s) (gt e (len raw))) (then (ret false)))
       (ret (call std/core/cursor::slices_eq raw s (sub e s) plate_name 0 (len plate_name)))))
 
-  ; Discovers and resolves `plate_name` across `0..root_count` (or `""` if `root_count == 0`).
+  ; Discovers and resolves `plate_name` across `0..root_count` (or workspace/vendor/`fallback_root` when `root_count == 0`).
   (fn discover_plate_multi
-    (params (val root_count i64) (ref plate_name bytes))
+    (params (val root_count i64) (ref plate_name bytes) (ref fallback_root bytes))
     (eff alloc fs)
-    (req (and (ge root_count 0) (le root_count 64) (le (len plate_name) 256)))
+    (req (and (ge root_count 0) (le root_count 64) (le (len plate_name) 256) (le (len fallback_root) 1024)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -781,6 +781,8 @@
             (then (ret (call cli/plate/resolver::resolve_plate_at "examples" plate_name))))
           (if (call root_has_plate ".." plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at ".." plate_name))))
+          (if (and (gt (len fallback_root) 0) (call root_has_plate fallback_root plate_name))
+            (then (ret (call cli/plate/resolver::resolve_plate_at fallback_root plate_name))))
           (ret (call cli/plate/resolver::resolve_plate_at "" plate_name))))
       (let_mut r 0)
       (while
@@ -790,7 +792,7 @@
         (let pfx (call make_root_prefix r))
         (if (call root_has_plate pfx plate_name)
           (then
-            (if (le (len pfx) 64)
+            (if (le (len pfx) 1024)
               (then (ret (call cli/plate/resolver::resolve_plate_at pfx plate_name))))))
         (set r (add r 1)))
       (let sb (call std/alloc/str_buf::str_buf_new 160))
@@ -803,18 +805,18 @@
       (ret res)))
 
   (fn discover_plate_bound
-    (params (val root_count i64) (ref plate_name bytes) (ref binds bytes))
+    (params (val root_count i64) (ref plate_name bytes) (ref binds bytes) (ref fallback_root bytes))
     (eff alloc fs)
-    (req (and (ge root_count 0) (le root_count 64) (le (len plate_name) 256) (le (len binds) 65536)))
+    (req (and (ge root_count 0) (le root_count 64) (le (len plate_name) 256) (le (len binds) 65536) (le (len fallback_root) 1024)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let plan0 (call discover_plate_multi root_count plate_name))
+      (let plan0 (call discover_plate_multi root_count plate_name fallback_root))
       (if (and (le (len plan0) 4194304) (call cli/plate/parts::plan_has_members plan0))
         (then (ret plan0)))
       (let target (call cli/plate/parts::lookup_binding binds plate_name))
       (if (or (eq (len target) 0) (gt (len target) 256)) (then (ret plan0)))
-      (let plan1 (call discover_plate_multi root_count target))
+      (let plan1 (call discover_plate_multi root_count target fallback_root))
       (if (or (ne (load_u8 plan1 0) 0) (gt (len plan1) 4194304)) (then (ret plan0)))
       (ret (call cli/plate/parts::alias_plate_plan plan1 plate_name))))
 
