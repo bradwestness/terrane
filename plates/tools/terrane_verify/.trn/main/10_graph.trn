@@ -290,7 +290,7 @@
         (set ri (add ri 1)))
       (let root_full (call std/alloc/blake3::blake3_hex (call sb::str_buf_finish rsb)))
       (let_mut root16 root_full)
-      (if (ge (len root_full) 16) (then (set root16 (subslice_bytes root_full 0 16))))
+      (if (ge (len root16) 16) (then (set root16 (subslice_bytes root16 0 16))))
       (do (call emit_graph_output tlv ms mlen root16 order fmeta hashes fcnt json_out))
       (ret 0)))
 )

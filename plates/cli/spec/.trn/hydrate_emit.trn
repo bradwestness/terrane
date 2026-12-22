@@ -295,7 +295,7 @@
                   (let raw_sx (call copy_slice contract_pool so sl))
                   (let_mut sub_sx raw_sx)
                   (if (gt (len sexpr_consts) 0)
-                    (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts req_shad))))
+                    (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts sub_sx sexpr_consts req_shad))))
                   (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
                   (do (call std/alloc/str_buf::str_buf_push_u32_bytes exp_ov sub_sx)))
                 (else
@@ -318,7 +318,7 @@
                   (let raw_sx (call copy_slice contract_pool so sl))
                   (let_mut sub_sx raw_sx)
                   (if (gt (len sexpr_consts) 0)
-                    (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts ens_shad))))
+                    (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts sub_sx sexpr_consts ens_shad))))
                   (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
                   (do (call std/alloc/str_buf::str_buf_push_u32_bytes exp_ov sub_sx)))
                 (else
@@ -534,7 +534,7 @@
             (let raw_sx (call copy_slice inv_pool so sl))
             (let_mut sub_sx raw_sx)
             (if (gt (len sexpr_consts) 0)
-              (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts ""))))
+              (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts sub_sx sexpr_consts ""))))
             (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
             (do (call std/alloc/str_buf::str_buf_push_u32_bytes invs_ov sub_sx)))
           (else

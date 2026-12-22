@@ -736,6 +736,7 @@
                             (do (call check_and_report_attenuation qname fn_eff pname e_allow err_spans err_cnt err_sb))
                             (let rw_callees (call cli/plate/parts::copy_slice rw_snap (load rw_meta (add rwb 2)) (load rw_meta (add rwb 3))))
                             (set eq_tail (call enqueue_member_callees qname ns e_pidx e_allow rw_callees (load cat_mems (add mb 10)) (load cat_mems (add mb 11)) plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb))
+                            (let eq_snap2 (get eq_sb data))
                             (let_mut already 0)
                             (let_mut ei2 0)
                             (while
@@ -743,7 +744,7 @@
                               (decreases (sub emitted_cnt ei2))
                               (lt ei2 emitted_cnt)
                               (let emb (mul ei2 EMIT_STRIDE))
-                              (if (call std/core/cursor::slices_eq eq_snap qn_s qn_n eq_snap (load emitted_meta emb) (load emitted_meta (add emb 1)))
+                              (if (call std/core/cursor::slices_eq eq_snap2 qn_s qn_n eq_snap2 (load emitted_meta emb) (load emitted_meta (add emb 1)))
                                 (then (set already 1) (break)))
                               (set ei2 (add ei2 1)))
                             (if (and (eq already 0) (lt emitted_cnt MAX_EMITTED))
@@ -945,9 +946,9 @@
         (then (ret (call err_single "failed to parse root module"))))
       (let_mut root_src mod_src)
       (let_mut rast rast0)
-      (if (call has_use_item mod_src rast0)
+      (if (call has_use_item root_src rast)
         (then
-          (let exp_root (call compiler/plate_linker::expand_module_uses mod_src rast0))
+          (let exp_root (call compiler/plate_linker::expand_module_uses root_src rast))
           (if (or (eq (len exp_root) 0) (gt (len exp_root) MAX_LEX_BYTES))
             (then (ret (call err_single "invalid (use <module> as <alias>) declaration"))))
           (let etoks (call compiler/sexpr_lexer::tokenize exp_root))

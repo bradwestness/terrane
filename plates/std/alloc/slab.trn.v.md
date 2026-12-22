@@ -66,7 +66,7 @@ Allocates a zeroed, OS-page-backed `buf` of `n` 64-bit words via `mem.alloc_buf`
 
 ### `heap_free_buf(b: buf) -> bool`
 
-Releases an OS-page-backed `buf` via `mem.free_buf`, returning `true` if OS pages were reclaimed.
+Consumes and releases an owned OS-page-backed `buf` (`mv`) via `mem.free_buf`, returning `true` if OS pages were reclaimed.
 
 ### `heap_alloc_bytes(n: int) -> bytes`
 
@@ -77,18 +77,18 @@ Allocates a zeroed, OS-page-backed `bytes` buffer of `n` bytes via `mem.alloc_by
 
 ### `heap_free_bytes(b: bytes) -> bool`
 
-Releases an OS-page-backed `bytes` buffer via `mem.free_bytes`, returning `true` if OS pages were reclaimed.
+Consumes and releases an owned OS-page-backed `bytes` buffer (`mv`) via `mem.free_bytes`, returning `true` if OS pages were reclaimed.
 
 ### `heap_realloc_buf(old: buf, copy_len: int, new_cap: int) -> buf`
 
-Allocates a new OS-page-backed `buf` of `new_cap` words, copies `copy_len` words from `old`, and frees `old` via `mem.free_buf`.
+Allocates a new OS-page-backed `buf` of `new_cap` words, copies `copy_len` words from `old`, and consumes/frees `old` (`mv`) via `mem.free_buf`.
 
 - Given `0 <= copy_len <= len(old) and copy_len <= new_cap <= 8388608`
 - Returns `len(result) == new_cap`
 
 ### `heap_realloc_bytes(old: bytes, copy_len: int, new_cap: int) -> bytes`
 
-Allocates a new OS-page-backed `bytes` buffer of `new_cap` bytes, copies `copy_len` bytes from `old`, and frees `old` via `mem.free_bytes`.
+Allocates a new OS-page-backed `bytes` buffer of `new_cap` bytes, copies `copy_len` bytes from `old`, and consumes/frees `old` (`mv`) via `mem.free_bytes`.
 
 - Given `0 <= copy_len <= len(old) and copy_len <= new_cap <= 67108864`
 - Returns `len(result) == new_cap`

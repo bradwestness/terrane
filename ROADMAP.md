@@ -6,9 +6,7 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
 
-1. **Linear aliasing, arena escape & UAF in the type checker:** Make `let` on buffers/structs a move or tracked borrow, reject overlapping mutable struct-field aliases, block arena buffers from escaping via structs, and track `mem.free_*` / use-after-free across helpers.
-2. **Concurrency soundness:** Type-check `thread.spawn` arguments and restrict cross-thread sharing to atomics/immutable data.
-3. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
+1. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
 
 ## Now — Phase 3: Security, Memory Safety & Distribution Fixes
 

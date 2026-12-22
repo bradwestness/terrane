@@ -71,10 +71,9 @@
     (eff)
     (ret unit)
     (body
-      (let st (get ctx st))
       (if (call cs::is_rt_used ctx 25)
         (then
-          (store st 25 (load st 0))
+          (store (get ctx st) 25 (load (get ctx st) 0))
           (do (call a64::a64_insn ctx 4181721097))
           (do (call a64::a64_insn ctx 4181722122))
           (do (call a64::a64_insn ctx 3531620328))
@@ -91,7 +90,7 @@
           (do (call a64::a64_insn ctx 3596551104))))
       (if (call cs::is_rt_used ctx 21)
         (then
-          (store st 21 (load st 0))
+          (store (get ctx st) 21 (load (get ctx st) 0))
           (do (call a64::a64_insn ctx 2847898621))
           (do (call a64::a64_insn ctx 2432697341))
           (do (call a64::a64_insn ctx 3506996223))
@@ -127,16 +126,15 @@
     (eff)
     (ret unit)
     (body
-      (let st (get ctx st))
       (if (call cs::is_rt_used ctx 23)
         (then
-          (store st 23 (load st 0))
+          (store (get ctx st) 23 (load (get ctx st) 0))
           (do (call cs::emit_raw_bytes ctx "\xfd\x7b\xbf\xa9\xff\x43\x08\xd1\x0a\x00\x40\xf9\x0b\x04\x40\xf9\x5f\x01\x00\xf1\xad\x03\x00\x54\x5f\xf9\x07\xf1\x6c\x03\x00\x54\x0c\x00\x80\xd2\x9f\x01\x0a\xeb\xaa\x00\x00\x54\x6d\x69\x6c\x38\xed\x6b\x2c\x38\x8c\x05\x00\x91\xfb\xff\xff\x17\xff\x6b\x2c\x38"))
           (do (call cs::emit_raw_bytes ctx "\xe0\x03\x00\x91\x01\x00\x80\xd2\x02\x00\x80\xd2\xb0\x00\x80\xd2\x01\x10\x00\xd4\xa2\x01\x00\x54\xe0\x03\x01\xf9\xe1\x23\x08\x91\x22\x00\x80\xd2\x70\x00\x80\xd2\x01\x10\x00\xd4\xea\x27\x9f\x9a\xea\x07\x01\xf9\xe0\x03\x41\xf9\xd0\x00\x80\xd2\x01\x10\x00\xd4"))
           (do (call cs::emit_raw_bytes ctx "\xe0\x07\x41\xf9\x02\x00\x00\x14\x00\x00\x80\xd2\xff\x43\x08\x91\xfd\x7b\xc1\xa8\xc0\x03\x5f\xd6"))))
       (if (call cs::is_rt_used ctx 24)
         (then
-          (store st 24 (load st 0))
+          (store (get ctx st) 24 (load (get ctx st) 0))
           (do (call a64::a64_insn ctx 2847898621))
           (do (call a64::a64_insn ctx 2432697341))
           (do (call a64::a64_insn ctx 3506979839))

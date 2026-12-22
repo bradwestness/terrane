@@ -12,9 +12,8 @@
       (if (ne (call cs::ast_kind ast fn_n) 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
       (let fidx (call cs::find_fn ctx src (call cs::ast_a ast fn_n) (call cs::ast_b ast fn_n)))
       (if (lt fidx 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
-      (let st (get ctx st))
       ; adrp x0, page; add x0, x0, #lo12 (patched by call_reloc loop)
-      (do (call cs::add_call_reloc ctx (load st 0) fidx))
+      (do (call cs::add_call_reloc ctx (load (get ctx st) 0) fidx))
       (do (call a64_insn ctx 2415919104))
       (do (call a64_insn ctx 2432696320))
       ; movz x10, #1; orr x0, x0, x10
@@ -38,9 +37,8 @@
       (do (call a64_push_x0 ctx))
       (do (call a64_mov_i64_reg ctx 0 16))
       (do (call a64_call_rt ctx 15))
-      (let st (get ctx st))
       ; adrp x9, page; add x9, x9, #lo12; str x9, [x0, #0]
-      (do (call cs::add_call_reloc ctx (load st 0) fidx))
+      (do (call cs::add_call_reloc ctx (load (get ctx st) 0) fidx))
       (do (call a64_insn ctx 2415919113))
       (do (call a64_insn ctx 2432696617))
       (do (call a64_insn ctx 4177526793))
@@ -56,8 +54,7 @@
     (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret unit)
     (body
-      (let st (get ctx st))
-      (let nc (load st 12))
+      (let nc (load (get ctx st) 12))
       (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
       (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
       (do (call a64_push_x0 ctx))
@@ -83,15 +80,15 @@
         (set i (sub i 1)))
       ; Pop cb -> x9; tbnz x9, #0, is_ref
       (do (call a64_pop_reg ctx 9))
-      (let j_ref (load st 0))
+      (let j_ref (load (get ctx st) 0))
       (do (call a64_insn ctx 922746889))
       ; Capturing closure: ldr x0, [x9, #8]; ldr x9, [x9, #0]; b do_call
       (do (call a64_insn ctx 4181722400))
       (do (call a64_insn ctx 4181721385))
-      (let j_done (load st 0))
+      (let j_done (load (get ctx st) 0))
       (do (call a64_insn ctx 335544320))
       ; Non-capturing fn_ref: patch tbnz, clear bit 0 (movz x10,#1; bic x9,x9,x10), shift x1..x_{argc} -> x0..x_{argc-1}
-      (let ref_off (load st 0))
+      (let ref_off (load (get ctx st) 0))
       (if (and (ge ref_off 0) (le ref_off cs::MAX_CODE) (ge j_ref 0) (le j_ref cs::MAX_CODE))
         (then
           (let rel_w (shr (sub ref_off j_ref) 2))
@@ -106,6 +103,6 @@
         (do (call a64_mov_reg ctx k (add k 1)))
         (set k (add k 1)))
       ; do_call: blr x9
-      (do (call a64_patch_b ctx j_done (load st 0)))
+      (do (call a64_patch_b ctx j_done (load (get ctx st) 0)))
       (do (call a64_insn ctx 3594453280))))
 )

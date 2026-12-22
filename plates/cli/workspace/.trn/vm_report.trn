@@ -391,7 +391,8 @@
         (if (gt wc 256) (then (break)))
 
         (let norm_stg (call normalize_vm_stage req so sl))
-        (if (not has_first_stg) (then (set first_stg norm_stg) (set has_first_stg true)))
+        (if (not has_first_stg)
+          (then (set first_stg (call normalize_vm_stage req so sl)) (set has_first_stg true)))
         (if (gt emitted_diags 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 diags_sb 44))))
         (let _d0 (call std/alloc/str_buf::str_buf_push_bytes diags_sb "{\"stage\":\""))
         (let _d1 (call std/alloc/str_buf::str_buf_push_bytes diags_sb norm_stg))

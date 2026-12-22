@@ -122,7 +122,7 @@
           (do (host io.write_bytes (call sb::str_buf_finish jb)))
           (ret 0)))
       (let_mut b3_16 merkle)
-      (if (ge (len merkle) 16) (then (set b3_16 (subslice_bytes merkle 0 16))))
+      (if (ge (len b3_16) 16) (then (set b3_16 (subslice_bytes b3_16 0 16))))
       (do
         (host io.write_bytes "plate push ok: '")
         (host io.write_bytes resolved_name)
@@ -257,7 +257,7 @@
           (do (host io.write_bytes (call sb::str_buf_finish jb)))
           (ret 0)))
       (let_mut b3_16 actual_b3)
-      (if (ge (len actual_b3) 16) (then (set b3_16 (subslice_bytes actual_b3 0 16))))
+      (if (ge (len b3_16) 16) (then (set b3_16 (subslice_bytes b3_16 0 16))))
       (do
         (host io.write_bytes "plate pull ok: '")
         (host io.write_bytes pname)

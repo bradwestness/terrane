@@ -385,24 +385,24 @@
 
         (let_mut eff_src raw_part)
         (let_mut eff_ast ast0)
-        (if (ge (len ast0) 4)
+        (if (ge (len eff_ast) 4)
           (then
-            (let nc0 (load ast0 1))
-            (let root0 (load ast0 2))
-            (if (and (ge nc0 1) (le nc0 10000000) (ge root0 0) (lt root0 nc0) (ge (len ast0) (add 4 (mul nc0 4))))
+            (let nc0 (load eff_ast 1))
+            (let root0 (load eff_ast 2))
+            (if (and (ge nc0 1) (le nc0 10000000) (ge root0 0) (lt root0 nc0) (ge (len eff_ast) (add 4 (mul nc0 4))))
               (then
-                (let mkw0 (load ast0 (add 6 (mul root0 4))))
+                (let mkw0 (load eff_ast (add 6 (mul root0 4))))
                 (if (and (ge mkw0 0) (lt mkw0 nc0))
                   (then
-                    (let mns0 (load ast0 (add 7 (mul mkw0 4))))
+                    (let mns0 (load eff_ast (add 7 (mul mkw0 4))))
                     (if (and (ge mns0 0) (lt mns0 nc0))
                       (then
-                        (let first_it0 (load ast0 (add 7 (mul mns0 4))))
-                        (if (call has_use_item raw_part ast0 nc0 first_it0)
+                        (let first_it0 (load eff_ast (add 7 (mul mns0 4))))
+                        (if (call has_use_item eff_src eff_ast nc0 first_it0)
                           (then
                             (if (eq pi 0)
-                              (then (set base_uses (call collect_part_uses raw_part ast0 nc0 first_it0))))
-                            (let exp (call pl::expand_module_uses raw_part ast0))
+                              (then (set base_uses (call collect_part_uses eff_src eff_ast nc0 first_it0))))
+                            (let exp (call pl::expand_module_uses eff_src eff_ast))
                             (if (or (eq (len exp) 0) (gt (len exp) MAX_LEX_BYTES))
                               (then (ret (call err_part "invalid (use ...) in module part '" path "'"))))
                             (let etoks (call lex::tokenize exp))
@@ -412,9 +412,9 @@
                           (else
                             (if (and (gt pi 0) (gt (len base_uses) 0))
                               (then
-                                (let nsp0 (load ast0 (add 5 (mul mns0 4))))
+                                (let nsp0 (load eff_ast (add 5 (mul mns0 4))))
                                 (let ns_end (add (shr_u nsp0 32) (band nsp0 MASK32)))
-                                (let aug (call inject_uses_into_part raw_part ns_end base_uses))
+                                (let aug (call inject_uses_into_part eff_src ns_end base_uses))
                                 (if (or (eq (len aug) 0) (gt (len aug) MAX_LEX_BYTES))
                                   (then (ret (call err_part "failed to inherit (use ...) in module part '" path "'"))))
                                 (let atoks (call lex::tokenize aug))

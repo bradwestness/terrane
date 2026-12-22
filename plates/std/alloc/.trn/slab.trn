@@ -74,7 +74,7 @@
     (body (ret (host mem.alloc_buf n))))
 
   (fn heap_free_buf
-    (params (mut b buf))
+    (params (mv b buf))
     (eff alloc)
     (ret bool)
     (body (ret (ne (host mem.free_buf b) 0))))
@@ -88,13 +88,13 @@
     (body (ret (host mem.alloc_bytes n))))
 
   (fn heap_free_bytes
-    (params (mut b bytes))
+    (params (mv b bytes))
     (eff alloc)
     (ret bool)
     (body (ret (ne (host mem.free_bytes b) 0))))
 
   (fn heap_realloc_buf
-    (params (mut old buf) (val copy_len i64) (val new_cap i64))
+    (params (mv old buf) (val copy_len i64) (val new_cap i64))
     (eff alloc)
     (req (and (ge copy_len 0) (le copy_len (len old)) (le copy_len new_cap) (le new_cap 8388608)))
     (ens (eq (len result) new_cap))
@@ -112,7 +112,7 @@
       (ret next)))
 
   (fn heap_realloc_bytes
-    (params (mut old bytes) (val copy_len i64) (val new_cap i64))
+    (params (mv old bytes) (val copy_len i64) (val new_cap i64))
     (eff alloc)
     (req (and (ge copy_len 0) (le copy_len (len old)) (le copy_len new_cap) (le new_cap 67108864)))
     (ens (eq (len result) new_cap))

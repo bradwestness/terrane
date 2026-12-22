@@ -452,7 +452,7 @@
             (set has_last_call true)
             (if (and (gt new_hc 0) (le new_hc 4096))
               (then
-                (do (call sb::str_buf_push_bytes hlog_sb step_hlog))
+                (do (call sb::str_buf_push_bytes hlog_sb last_hlog))
                 (set hlog_cnt (add hlog_cnt new_hc))))
             (let hlog_snap (call safe_slice (get hlog_sb data) 0 (get hlog_sb count)))
             (let ret_or_fault (call safe_slice resp (load rm 4) (load rm 5)))

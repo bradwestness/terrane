@@ -6198,7 +6198,7 @@ class NativeCliSuite:
       (do (call sec::secret_zeroize db_pass))
       (if (not (call sec::secret_is_empty api_key)) (then (ret 39)))
       (if (not (call hsc::host_shutdown_flush rt)) (then (ret 40)))
-      (if (ne (call hs::response_status (call life::healthz_response st)) 503) (then (ret 41)))
+      (if (ne (call hs::response_status (call life::healthz_response (get rt state))) 503) (then (ret 41)))
       (do (call con::println "PHASE1_E2E_OK"))
       (ret 0))))
 """,
@@ -6916,11 +6916,11 @@ class NativeCliSuite:
                 "      (if (or (ne (load_u8 big 0) (rem r 251)) (ne (load_u8 big 67108863) 77)) (then (ret 1)))\n"
                 "      (if (not (call sl::heap_free_bytes big)) (then (ret 2)))\n"
                 "      (set r (add r 1)))\n"
-                "    ; 2. Bump-arena safe no-op free check\n"
+                "    ; 2. Bump-arena safe no-op free check (ab is linearly consumed by heap_free_buf)\n"
                 "    (let_mut ab (alloc 4))\n"
                 "    (store ab 0 1234)\n"
-                "    (if (call sl::heap_free_buf ab) (then (ret 3)))\n"
                 "    (if (ne (load ab 0) 1234) (then (ret 4)))\n"
+                "    (if (call sl::heap_free_buf ab) (then (ret 3)))\n"
                 "    ; 3. SlabPool multi-class churn + trim + drop\n"
                 "    (let p (call sl::slab_pool_new))\n"
                 "    (let_mut i 0)\n"
@@ -9235,7 +9235,7 @@ class NativeCliSuite:
                   (do (call sb::str_buf_push_bytes body_sb (get ch data)))
                   (set g2 (add g2 1)))
                 (let body (call sb::str_buf_finish body_sb))
-                (let bnd (call st::multipart_boundary (call hs::header_value hdrs "content-type")))
+                (let bnd (call st::multipart_boundary (call hs::header_value (get req headers) "content-type")))
                 (let p1 (call st::multipart_next_part body bnd 0))
                 (let p2 (call st::multipart_next_part body bnd (get p1 next_off)))
                 (let out (call sb::str_buf_new 128))
@@ -12758,6 +12758,270 @@ class NativeCliSuite:
             r = run_cmd([self.terrane, "verify", str(sp_ok)], cwd=root)
             assert b"verify ok:" in r.stdout, f"expected valid recursive measures to verify: {r.stdout!r}"
 
+    def test_phase2c_aliasing_arena_uaf_threads(self) -> None:
+        """Phase 2C: linear aliasing, struct-field borrows, arena escape, UAF via helpers, and thread.spawn safety."""
+        with tempfile.TemporaryDirectory(prefix="terrane-phase2c-") as tmp:
+            root = Path(tmp)
+
+            def write_case(name: str, spec: str, src: str) -> Path:
+                d = root / name
+                (d / ".trn").mkdir(parents=True)
+                sp = d / "main.trn.v.md"
+                sp.write_text(spec, encoding="utf-8")
+                (d / ".trn" / "main.trn").write_text(src, encoding="utf-8")
+                return sp
+
+            # 1. Audit §3.1 Hole #4: buffer alias through `let`
+            sp_let = write_case(
+                "let_alias",
+                "# let_alias/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result == 1`\n",
+                "(module let_alias/main\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let a (alloc 1)) (let b a)\n"
+                "    (store a 0 1) (store b 0 2)\n"
+                "    (ret (load a 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_let)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0201" in (r.stdout + r.stderr), f"expected E0201: {r.stdout!r} {r.stderr!r}"
+
+            # 2a. Audit §3.1 Hole #5 (Appendix B exact repro): struct field alias
+            sp_sfield = write_case(
+                "struct_alias",
+                "# struct_alias/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result == 1`\n",
+                "(module struct_alias/main\n"
+                "  (struct Inner (field v i64))\n"
+                "  (struct Container (field inner Inner))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let c (new Container (new Inner 0)))\n"
+                "    (let i (get c inner)) (set_field i v 1)\n"
+                "    (let j (get c inner)) (set_field j v 2)\n"
+                "    (ret (get i v)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_sfield)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0201" in (r.stdout + r.stderr), f"expected E0201: {r.stdout!r} {r.stderr!r}"
+
+            # 2b. Same-call Tree-Borrows aliasing `(call bump c i)` and `(call bump i c)`
+            sp_samecall = write_case(
+                "same_call_alias",
+                "# same_call_alias/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module same_call_alias/main\n"
+                "  (struct Inner (field v i64))\n"
+                "  (struct Container (field inner Inner))\n"
+                "  (fn bump (params (mut i Inner) (mut c Container)) (eff) (ret i64)\n"
+                "    (body (set_field i v 2) (ret (get (get c inner) v))))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let c (new Container (new Inner 1)))\n"
+                "    (let i (get c inner))\n"
+                "    (ret (call bump i c)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_samecall)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0204" in (r.stdout + r.stderr), f"expected E0204: {r.stdout!r} {r.stderr!r}"
+
+            # 2c. Positive control: disjoint struct fields coexist cleanly
+            sp_disjoint = write_case(
+                "disjoint_fields",
+                "# disjoint_fields/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `ok_disjoint() -> int`\n- Returns `result == 3`\n",
+                "(module disjoint_fields/main\n"
+                "  (struct Pair (field a buf) (field b buf))\n"
+                "  (fn ok_disjoint (params) (eff alloc) (ret i64) (body\n"
+                "    (let p (new Pair (alloc 1) (alloc 1)))\n"
+                "    (let a (get p a)) (let b (get p b))\n"
+                "    (store a 0 1) (store b 0 2)\n"
+                "    (assert (eq (load a 0) 1))\n"
+                "    (ret (add (load a 0) (load b 0))))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_disjoint)], cwd=root)
+            assert b"verify ok:" in r.stdout, f"expected disjoint fields to verify: {r.stdout!r}"
+
+            # 3a. Audit §3.1 Hole #6: arena buffer kept in outer struct via alias & nested arena_scope
+            sp_ar_alias = write_case(
+                "arena_alias",
+                "# arena_alias/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module arena_alias/main\n"
+                "  (struct Box (field b buf))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let outer (new Box (alloc 1)))\n"
+                "    (arena_scope\n"
+                "      (let b2 outer)\n"
+                "      (let a (alloc 1))\n"
+                "      (store a 0 42)\n"
+                "      (set_field b2 b a))\n"
+                "    (ret 0))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ar_alias)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0205" in (r.stdout + r.stderr), f"expected E0205: {r.stdout!r} {r.stderr!r}"
+
+            sp_ar_nested = write_case(
+                "arena_nested",
+                "# arena_nested/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module arena_nested/main\n"
+                "  (struct Box (field b buf))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (arena_scope\n"
+                "      (let mid (new Box (alloc 1)))\n"
+                "      (arena_scope\n"
+                "        (let inner (alloc 1))\n"
+                "        (set_field mid b inner)))\n"
+                "    (ret 0))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ar_nested)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0205" in (r.stdout + r.stderr), f"expected E0205 on nested arena: {r.stdout!r} {r.stderr!r}"
+
+            # 4a. Audit §3.1 Hole #7: UAF through a helper taking `mut`
+            sp_uaf_mut = write_case(
+                "uaf_mut_helper",
+                "# uaf_mut_helper/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module uaf_mut_helper/main\n"
+                "  (fn drop_bad (params (mut b buf)) (eff alloc) (ret i64) (body (ret (host mem.free_buf b))))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let b (host mem.alloc_buf 1))\n"
+                "    (store b 0 7)\n"
+                "    (let _f (call drop_bad b))\n"
+                "    (ret (load b 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_uaf_mut)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0202" in (r.stdout + r.stderr), f"expected E0202: {r.stdout!r} {r.stderr!r}"
+
+            # 4b. UAF through a linear `mv` helper -> caught in caller as E0201
+            sp_uaf_mv = write_case(
+                "uaf_mv_helper",
+                "# uaf_mv_helper/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module uaf_mv_helper/main\n"
+                "  (fn drop_ok (params (mv b buf)) (eff alloc) (ret i64) (body (ret (host mem.free_buf b))))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let b (host mem.alloc_buf 1))\n"
+                "    (store b 0 7)\n"
+                "    (let _f (call drop_ok b))\n"
+                "    (ret (load b 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_uaf_mv)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0201" in (r.stdout + r.stderr), f"expected E0201: {r.stdout!r} {r.stderr!r}"
+
+            # 4c. Freeing un-detached struct field without replacing -> E0202; with `set_field` detach -> PASS
+            sp_uaf_fld = write_case(
+                "uaf_field",
+                "# uaf_field/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module uaf_field/main\n"
+                "  (struct Holder (field data buf))\n"
+                "  (fn bad (params) (eff alloc) (ret i64) (body\n"
+                "    (let h (new Holder (host mem.alloc_buf 1)))\n"
+                "    (let old (get h data))\n"
+                "    (let _f (host mem.free_buf old))\n"
+                "    (ret 0))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_uaf_fld)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0202" in (r.stdout + r.stderr), f"expected E0202: {r.stdout!r} {r.stderr!r}"
+
+            sp_detach_ok = write_case(
+                "detach_free_ok",
+                "# detach_free_ok/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `good() -> int`\n- Returns `result == 0`\n",
+                "(module detach_free_ok/main\n"
+                "  (struct Holder (field data buf))\n"
+                "  (fn good (params) (eff alloc) (ret i64) (body\n"
+                "    (let h (new Holder (host mem.alloc_buf 1)))\n"
+                "    (let old (get h data))\n"
+                "    (set_field h data (alloc 1))\n"
+                "    (let _f (host mem.free_buf old))\n"
+                "    (ret 0))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_detach_ok)], cwd=root)
+            assert b"verify ok:" in r.stdout, f"expected safe detach-and-free to verify: {r.stdout!r}"
+
+            # 5a. Audit §3.1 Hole #11: wrong argument type passed to `thread.spawn` -> E0102
+            sp_ts_type = write_case(
+                "ts_wrong_type",
+                "# ts_wrong_type/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module ts_wrong_type/main\n"
+                "  (fn worker (params (ref b buf)) (eff) (ret i64) (body (ret (len b))))\n"
+                "  (fn bad (params) (eff alloc async) (ret i64) (body\n"
+                "    (let h (host thread.spawn worker 12345))\n"
+                "    (ret (host thread.join h)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ts_type)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0102" in (r.stdout + r.stderr), f"expected E0102: {r.stdout!r} {r.stderr!r}"
+
+            # 5b. Audit §3.1 Hole #10: two threads incrementing one buffer via `(mut b buf)` -> E0204
+            sp_ts_race = write_case(
+                "ts_mut_race",
+                "# ts_mut_race/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module ts_mut_race/main\n"
+                "  (fn inc (params (mut b buf)) (eff) (req (ge (len b) 1)) (ret i64)\n"
+                "    (body (store b 0 (add (load b 0) 1)) (ret 0)))\n"
+                "  (fn bad (params) (eff alloc async) (ret i64) (body\n"
+                "    (let b (alloc 1))\n"
+                "    (let h1 (host thread.spawn inc b))\n"
+                "    (let h2 (host thread.spawn inc b))\n"
+                "    (let _1 (host thread.join h1))\n"
+                "    (let _2 (host thread.join h2))\n"
+                "    (ret (load b 0)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ts_race)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0204" in (r.stdout + r.stderr), f"expected E0204: {r.stdout!r} {r.stderr!r}"
+
+            # 5c. Deeply-immutable `ref` inside `thread.spawn` worker AND parent freeze after spawn
+            sp_ts_refmut = write_case(
+                "ts_ref_mut",
+                "# ts_ref_mut/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module ts_ref_mut/main\n"
+                "  (struct Shared (field cell buf))\n"
+                "  (fn w (params (ref s Shared)) (eff) (req (ge (len (get s cell)) 1)) (ret i64)\n"
+                "    (body (let c (get s cell)) (store c 0 1) (ret 0)))\n"
+                "  (fn bad (params) (eff alloc async) (ret i64) (body\n"
+                "    (let s (new Shared (alloc 1)))\n"
+                "    (let h (host thread.spawn w s))\n"
+                "    (ret (host thread.join h)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ts_refmut)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0202" in (r.stdout + r.stderr), f"expected E0202: {r.stdout!r} {r.stderr!r}"
+
+            sp_ts_parent_mut = write_case(
+                "ts_parent_mut",
+                "# ts_parent_mut/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
+                "### `bad() -> int`\n- Returns `result >= 0`\n",
+                "(module ts_parent_mut/main\n"
+                "  (fn reader (params (ref b buf)) (eff) (req (ge (len b) 1)) (ret i64) (body (ret (load b 0))))\n"
+                "  (fn bad (params) (eff alloc async) (ret i64) (body\n"
+                "    (let b (alloc 1))\n"
+                "    (let h (host thread.spawn reader b))\n"
+                "    (store b 0 99)\n"
+                "    (ret (host thread.join h)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ts_parent_mut)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"E0202" in (r.stdout + r.stderr), f"expected E0202 on parent mutation: {r.stdout!r} {r.stderr!r}"
+
+            # 5d. Positive control: atomic sharing across `thread.spawn` via `(ref s Shared)` verifies cleanly
+            sp_ts_ok = write_case(
+                "ts_atomic_ok",
+                "# ts_atomic_ok/main\n\n## Permissions\n- Only: `alloc, async`\n\n## Behavior\n\n"
+                "### `good() -> int`\n- Returns `result >= 0`\n",
+                "(module ts_atomic_ok/main\n"
+                "  (struct Shared (field cell buf))\n"
+                "  (fn worker (params (ref s Shared)) (eff async) (req (ge (len (get s cell)) 1)) (ret i64)\n"
+                "    (body (let _p (host atomic.fetch_add (get s cell) 0 1)) (ret 0)))\n"
+                "  (fn good (params) (eff alloc async) (ret i64) (body\n"
+                "    (let s (new Shared (alloc 1)))\n"
+                "    (let h1 (host thread.spawn worker s))\n"
+                "    (let h2 (host thread.spawn worker s))\n"
+                "    (let _1 (host thread.join h1))\n"
+                "    (let _2 (host thread.join h2))\n"
+                "    (ret (select (ge (host atomic.load (get s cell) 0) 0) 0 1)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ts_ok)], cwd=root)
+            assert b"verify ok:" in r.stdout, f"expected atomic thread.spawn to verify: {r.stdout!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -12824,6 +13088,7 @@ class NativeCliSuite:
             self.test_phase1_fail_closed_verify,
             self.test_phase2a_smt_arith_closures_and_loop_havoc,
             self.test_phase2b_recursion_termination,
+            self.test_phase2c_aliasing_arena_uaf_threads,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

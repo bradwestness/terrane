@@ -51,10 +51,9 @@
     (req (and (ge slot 0) (lt slot 128)))
     (ret unit)
     (body
-      (let st (get ctx st))
-      (let bl_off (load st 0))
+      (let bl_off (load (get ctx st) 0))
       (do (call a64_insn ctx 2483027968))
-      (do (call a64_patch_bl ctx bl_off (load st slot)))))
+      (do (call a64_patch_bl ctx bl_off (load (get ctx st) slot)))))
 
   ; String literal `"..."` expression -> static 16-byte descriptor (zero arena alloc!).
   (fn a64_emit_str_lit
@@ -218,12 +217,11 @@
     (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret unit)
     (body
-      (let st (get ctx st))
       ; str x27, [sp, #-16]! (0xf81f0ffb = 4162785275)
       (do (call a64_insn ctx 4162785275))
-      (let saved_loc (load st 4))
+      (let saved_loc (load (get ctx st) 4))
       (do (call a64_emit_stmt_list ctx src ast first_n (add depth 1)))
-      (store st 4 saved_loc)
+      (store (get ctx st) 4 saved_loc)
       ; ldr x27, [sp], #16 (0xf84107fb = 4165011451)
       (do (call a64_insn ctx 4165011451))))
 )

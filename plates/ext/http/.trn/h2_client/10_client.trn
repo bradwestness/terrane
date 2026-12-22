@@ -55,7 +55,8 @@
       (if (not (call spool_push hc sid kind (get dec headers))) (then (ret false)))
       (let_mut nfl (bor fl 1))
       (if end_s (then (set nfl (bor nfl 2))))
-      (store meta (add b 1) nfl)
+      (let meta2 (get hc st_meta))
+      (if (ge (len meta2) (mul MAX_STREAMS STRIDE)) (then (store meta2 (add b 1) nfl)))
       (ret true)))
 
   (fn handle_data_frame
@@ -85,16 +86,23 @@
         (then (if (not (call spool_push hc sid KIND_DATA payload)) (then (ret false)))))
       (if (and (gt wire_len 0) (not end_s))
         (then
-          (let sw (call h2::h2_window_consume (load meta (add b 5)) wire_len))
-          (store meta (add b 5) sw)
-          (if (and (ge sw -2147483647) (le sw WIN_LOW_WATER))
+          (let meta2 (get hc st_meta))
+          (if (ge (len meta2) (mul MAX_STREAMS STRIDE))
             (then
-              (let sinc (sub LOCAL_INIT_WIN sw))
-              (if (and (gt sinc 0) (le sinc 2147483647))
+              (let sw (call h2::h2_window_consume (load meta2 (add b 5)) wire_len))
+              (store meta2 (add b 5) sw)
+              (if (and (ge sw -2147483647) (le sw WIN_LOW_WATER))
                 (then
-                  (if (not (call raw_write hc (call h2::h2_encode_window_update sid sinc))) (then (ret false)))
-                  (store meta (add b 5) LOCAL_INIT_WIN)))))))
-      (if end_s (then (store meta (add b 1) (bor (load meta (add b 1)) 2))))
+                  (let sinc (sub LOCAL_INIT_WIN sw))
+                  (if (and (gt sinc 0) (le sinc 2147483647))
+                    (then
+                      (if (not (call raw_write hc (call h2::h2_encode_window_update sid sinc))) (then (ret false)))
+                      (let meta3 (get hc st_meta))
+                      (if (ge (len meta3) (mul MAX_STREAMS STRIDE)) (then (store meta3 (add b 5) LOCAL_INIT_WIN)))))))))))
+      (if end_s
+        (then
+          (let meta4 (get hc st_meta))
+          (if (ge (len meta4) (mul MAX_STREAMS STRIDE)) (then (store meta4 (add b 1) (bor (load meta4 (add b 1)) 2))))))
       (ret true)))
 
   (fn handle_window_update
@@ -329,7 +337,8 @@
             (copy_bytes chunk 0 body off take)
             (if (not (call raw_write hc (call h2::h2_encode_frame 0 fl sid chunk))) (then (ret false)))
             (set_field hc conn_send_win (sub cw take))
-            (store meta (add b 4) (sub sw take))
+            (let meta2 (get hc st_meta))
+            (if (ge (len meta2) (mul MAX_STREAMS STRIDE)) (then (store meta2 (add b 4) (sub sw take))))
             (set off (add off take))))
         (set it (add it 1)))
       (ret (eq off n))))
@@ -356,13 +365,13 @@
       (let hframes (call h2::h2_encode_headers_frames sid hblk end_hdr mfs))
       (if (not (call raw_write hc hframes))
         (then
-          (do (call slot_free meta slot))
+          (do (call slot_free (get hc st_meta) slot))
           (ret -1)))
       (if (gt (len body) 0)
         (then
           (if (not (call send_body_flow_controlled hc sid slot body))
             (then
-              (do (call slot_free meta slot))
+              (do (call slot_free (get hc st_meta) slot))
               (ret -1)))))
       (ret sid)))
 
@@ -393,7 +402,7 @@
             (ret (call spool_extract hc target_stream_id))))
         (if (not (call pump_one_frame hc))
           (then
-            (do (call slot_free meta slot))
+            (do (call slot_free (get hc st_meta) slot))
             (ret (call bad_resp target_stream_id -1))))
         (set it (add it 1)))
       (ret (call bad_resp target_stream_id -1))))

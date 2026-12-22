@@ -429,7 +429,7 @@
       (let flift (call compiler/ir_opt::lift_closures fsrc fast))
       (let_mut wsrc fsrc)
       (let_mut wast fast)
-      (if (and (ne (len flift) (len fsrc)) (le (len flift) 4194303))
+      (if (and (ne (len flift) (len wsrc)) (le (len flift) 4194303))
         (then
           (let ltoks (call compiler/sexpr_lexer::tokenize flift))
           (let last (call compiler/sexpr_parser::parse_tokens ltoks))

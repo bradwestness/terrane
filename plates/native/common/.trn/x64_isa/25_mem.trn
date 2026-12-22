@@ -54,11 +54,10 @@
     (req (and (ge slot 0) (lt slot 128)))
     (ret unit)
     (body
-      (let st (get ctx st))
       (do (call cs::emit_u8 ctx 232))
-      (let doff (load st 0))
+      (let doff (load (get ctx st) 0))
       (do (call cs::emit_u32_le ctx 0))
-      (do (call x64_patch_rel32 ctx doff (load st slot)))))
+      (do (call x64_patch_rel32 ctx doff (load (get ctx st) slot)))))
 
   ; String literal `"..."` expression -> static 16-byte .rodata descriptor (zero arena alloc!).
   (fn x64_emit_str_lit
@@ -218,10 +217,9 @@
     (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret unit)
     (body
-      (let st (get ctx st))
       (do (call x64_emit2 ctx 65 86))
-      (let saved_loc (load st 4))
+      (let saved_loc (load (get ctx st) 4))
       (do (call x64_emit_stmt_list ctx src ast first_n (add depth 1)))
-      (store st 4 saved_loc)
+      (store (get ctx st) 4 saved_loc)
       (do (call x64_emit2 ctx 65 94))))
 )

@@ -155,7 +155,7 @@
           (if (not (call x509::x509_matches_host leaf host ip_raw)) (then (ret false)))))
       (let_mut cur_cert leaf)
       (let_mut cur_der leaf_der)
-      (let off0 (add 3 (len leaf_der)))
+      (let off0 (add 3 (len cur_der)))
       (if (gt off0 n) (then (ret false)))
       (let_mut off off0)
       (let_mut depth 0)

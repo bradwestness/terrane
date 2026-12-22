@@ -458,7 +458,7 @@
               (ret false)))
           (let hfull (call std/alloc/blake3::blake3_hex smt))
           (let_mut smt_h16 hfull)
-          (if (ge (len hfull) 16) (then (set smt_h16 (subslice_bytes hfull 0 16))))
+          (if (ge (len smt_h16) 16) (then (set smt_h16 (subslice_bytes smt_h16 0 16))))
           (set proved (add proved (call run_smt_batches_exec parsed umeta b_starts b_cnts nb smt_h16 smt_jobs use_cache z3_wasm out wit_sb got_wit_b)))))
       (store out 1 proved)
       (store out 2 total)

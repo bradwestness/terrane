@@ -908,7 +908,7 @@
       (if (not sub_ok) (then (ret unit)))
 
       ; 3. Link target module if `target_deps` is non-empty
-      (let_mut linked_src tmod_raw)
+      (let_mut linked_src (call copy_slice tmod_raw 0 (len tmod_raw)))
       (let_mut linked_tlv tmod_tlv)
       (let_mut all_invs (call merge_invs_tlv target_invs iface_invs))
       (let_mut target_sec (alloc_bytes 4))
@@ -916,7 +916,7 @@
       (if (ge (len target_deps) 4) (then (set tdep_cnt (call read_u32_le target_deps 0))))
       (if (gt tdep_cnt 0)
         (then
-          (let lreq (call build_link_req root_count tmod_raw target_deps))
+          (let lreq (call build_link_req root_count linked_src target_deps))
           (if (gt (len lreq) 4194304)
             (then (do (call push_fail fails_sb fc "dependencies" "link request exceeds 4 MiB")) (ret unit)))
           (let lresp (call cli/plate/linker::link_module lreq))
@@ -924,6 +924,7 @@
           (if (lt (len ldec) 8) (then (ret unit)))
           (let lsl (call read_u32_le ldec 0))
           (if (or (gt lsl (sub (len ldec) 4)) (gt lsl 4194303)) (then (ret unit)))
+          (set target_sec (call build_local_targets_tlv linked_tlv))
           (set linked_src (call copy_slice ldec 4 lsl))
           (let inv_off (add 4 lsl))
           (if (le (add inv_off 4) (len ldec))
@@ -933,8 +934,7 @@
                 (then
                   (let dep_invs (call copy_slice ldec (add inv_off 4) dil))
                   (set all_invs (call merge_invs_tlv all_invs dep_invs))))))
-          (set linked_tlv (call cli/spec/ir_meta::parse_module_meta linked_src))
-          (set target_sec (call build_local_targets_tlv tmod_tlv))))
+          (set linked_tlv (call cli/spec/ir_meta::parse_module_meta linked_src))))
 
       ; 4. Linked module capability check against interface ceiling
       (if (le (len linked_tlv) 4194304)
@@ -1389,7 +1389,7 @@
       (if (ge (len impl_deps) 4) (then (set tdep_cnt (call read_u32_le impl_deps 0))))
       (if (gt tdep_cnt 0)
         (then
-          (let lreq (call build_link_req root_count consumer_src impl_deps))
+          (let lreq (call build_link_req root_count linked_src impl_deps))
           (if (gt (len lreq) 4194304)
             (then (do (call push_fail fails_sb fc "dependencies" "link request exceeds 4 MiB")) (ret unit)))
           (let lresp (call cli/plate/linker::link_module lreq))
@@ -1397,6 +1397,7 @@
           (if (lt (len ldec) 8) (then (ret unit)))
           (let lsl (call read_u32_le ldec 0))
           (if (or (gt lsl (sub (len ldec) 4)) (gt lsl 4194303)) (then (ret unit)))
+          (set target_sec (call build_local_targets_tlv linked_tlv))
           (set linked_src (call copy_slice ldec 4 lsl))
           (let inv_off (add 4 lsl))
           (if (le (add inv_off 4) (len ldec))
@@ -1406,8 +1407,7 @@
                 (then
                   (let dep_invs (call copy_slice ldec (add inv_off 4) dil))
                   (set all_invs (call merge_invs_tlv all_invs dep_invs))))))
-          (set linked_tlv (call cli/spec/ir_meta::parse_module_meta linked_src))
-          (set target_sec (call build_local_targets_tlv tmod_tlv))))
+          (set linked_tlv (call cli/spec/ir_meta::parse_module_meta linked_src))))
 
       ; 4. Linked capability check against interface ceiling
       (if (le (len linked_tlv) 4194304)
