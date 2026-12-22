@@ -16,7 +16,7 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 192 KB
+- Wasm size: <= 320 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

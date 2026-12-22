@@ -11,7 +11,7 @@
 
   ; Table capacities & layout inside `st` (`buf`)
   (const MAX_CONSTS i64 512)
-  (const MAX_STRUCTS i64 64)
+  (const MAX_STRUCTS i64 256)
   (const MAX_FNS i64 256)
   (const MAX_SHADOW i64 512)
   (const MAX_SRA i64 32)
@@ -28,15 +28,15 @@
   ;   8: cur_fn_eff   9: cur_fn_h    10: cur_fn_len  11: cur_uid
   ;  12: sra_uid     13: inl_depth
   (const CONSTS_BASE i64 16)       ; 512 * 4 = 2048 -> ends 2064
-  (const STRUCTS_BASE i64 2064)    ; 64 * 20 = 1280 -> ends 3344
-  (const FNS_BASE i64 3344)        ; 256 * 8 = 2048 -> ends 5392
-  (const SHADOW_BASE i64 5392)     ; 512 * 2 = 1024 -> ends 6416
-  (const SRA_BASE i64 6416)        ; 32 * 5  = 160  -> ends 6576
-  (const REN_BASE i64 6576)        ; 512 * 5 = 2560 -> ends 9136
-  (const SCAN_STK_BASE i64 9136)   ; 256 words      -> ends 9392
-  (const TMP_ARGS_BASE i64 9392)   ; 16 * 5  = 80   -> ends 9472
-  (const CALL_CNT_BASE i64 9472)   ; 256 words      -> ends 9728
-  (const ST_WORDS i64 9760)
+  (const STRUCTS_BASE i64 2064)    ; 256 * 20 = 5120 -> ends 7184
+  (const FNS_BASE i64 7184)        ; 256 * 8 = 2048 -> ends 9232
+  (const SHADOW_BASE i64 9232)     ; 512 * 2 = 1024 -> ends 10256
+  (const SRA_BASE i64 10256)       ; 32 * 5  = 160  -> ends 10416
+  (const REN_BASE i64 10416)       ; 512 * 5 = 2560 -> ends 12976
+  (const SCAN_STK_BASE i64 12976)  ; 256 words      -> ends 13232
+  (const TMP_ARGS_BASE i64 13232)  ; 16 * 5  = 80   -> ends 13312
+  (const CALL_CNT_BASE i64 13312)  ; 256 words      -> ends 13568
+  (const ST_WORDS i64 13600)
 
   ; Returns `k` (`1..=62`) when `v == (1 << k)`, or `-1` otherwise.
   (fn pow2_shift

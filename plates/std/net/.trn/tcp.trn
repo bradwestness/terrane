@@ -1,6 +1,38 @@
-; Native outbound TCP client primitives (`std/net/tcp`).
+; Native dual-stack IPv4/IPv6 TCP client and listener primitives (`std/net/tcp`).
 (module std/net/tcp
   (use std/net/dns as dns)
+
+  (fn listen_v6
+    (params (ref ip16 bytes) (val port i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (ne (len ip16) 16) (lt port 1) (gt port 65535)) (then (ret -1)))
+      (let fd (host net.tcp_listen_v6 ip16 port))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn listen_dual_stack
+    (params (val port i64))
+    (eff alloc net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt port 1) (gt port 65535)) (then (ret -1)))
+      (let any6 (alloc_bytes 16))
+      (ret (call listen_v6 any6 port))))
+
+  (fn accept
+    (params (val listen_fd i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (lt listen_fd 0) (then (ret -1)))
+      (let fd (host net.tcp_accept listen_fd))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
 
   (fn connect_ip
     (params (val ip_u32 i64) (val port i64))
@@ -14,16 +46,66 @@
       (if (lt fd 0) (then (ret -1)))
       (ret fd)))
 
+  (fn connect_ipv6_timeout
+    (params (ref ip16 bytes) (val port i64) (val timeout_ms i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (ne (len ip16) 16) (lt port 1) (gt port 65535) (lt timeout_ms 0))
+        (then (ret -1)))
+      (let tms (select (gt timeout_ms 600000) 600000 timeout_ms))
+      (let fd (host net.tcp_connect_v6 ip16 port tms))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn connect_ipv6
+    (params (ref ip16 bytes) (val port i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body (ret (call connect_ipv6_timeout ip16 port 0))))
+
+  (fn strip_brackets
+    (params (ref host bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len host))
+      (if (and (ge n 3) (eq (load_u8 host 0) 91) (eq (load_u8 host (sub n 1)) 93))
+        (then
+          (let out (alloc_bytes (sub n 2)))
+          (copy_bytes out 0 host 1 (sub n 2))
+          (ret out)))
+      (let cp (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes cp 0 host 0 n)))
+      (ret cp)))
+
+  (fn connect_timeout
+    (params (ref host bytes) (val port i64) (val timeout_ms i64))
+    (eff alloc fs net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt port 1) (gt port 65535) (lt timeout_ms 0)) (then (ret -1)))
+      (let bare (call strip_brackets host))
+      (let lit6 (call dns::parse_ipv6 bare))
+      (if (eq (len lit6) 16) (then (ret (call connect_ipv6_timeout lit6 port timeout_ms))))
+      (let ip4 (call dns::resolve_ipv4_timeout bare timeout_ms))
+      (if (ge ip4 0)
+        (then
+          (let fd4 (call connect_ip_timeout ip4 port timeout_ms))
+          (if (ge fd4 0) (then (ret fd4)))))
+      (let ip6 (call dns::resolve_ipv6_timeout bare timeout_ms))
+      (if (eq (len ip6) 16) (then (ret (call connect_ipv6_timeout ip6 port timeout_ms))))
+      (ret -1)))
+
   (fn connect
     (params (ref host bytes) (val port i64))
     (eff alloc fs net)
     (ens (ge result -1))
     (ret i64)
-    (body
-      (if (or (lt port 1) (gt port 65535)) (then (ret -1)))
-      (let ip (call dns::resolve_ipv4 host))
-      (if (lt ip 0) (then (ret -1)))
-      (ret (call connect_ip ip port))))
+    (body (ret (call connect_timeout host port 0))))
 
   (fn read
     (params (val fd i64) (val max_bytes i64))
@@ -85,17 +167,6 @@
       (let fd (host net.tcp_connect_timeout ip_u32 port tms))
       (if (lt fd 0) (then (ret -1)))
       (ret fd)))
-
-  (fn connect_timeout
-    (params (ref host bytes) (val port i64) (val timeout_ms i64))
-    (eff alloc fs net)
-    (ens (ge result -1))
-    (ret i64)
-    (body
-      (if (or (lt port 1) (gt port 65535) (lt timeout_ms 0)) (then (ret -1)))
-      (let ip (call dns::resolve_ipv4_timeout host timeout_ms))
-      (if (lt ip 0) (then (ret -1)))
-      (ret (call connect_ip_timeout ip port timeout_ms))))
 
   (fn read_timeout
     (params (val fd i64) (val max_bytes i64) (val timeout_ms i64))

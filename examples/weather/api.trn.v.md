@@ -16,7 +16,7 @@ and favorite cities store (`std/db/file_store`).
 - `ext/storage` (allow: `alloc, clock, fs`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 320 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

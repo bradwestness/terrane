@@ -11,7 +11,7 @@ response parsing, CNAME-then-A skipping, RCODE/txid rejection, `/etc/hosts`, and
 - `std/net` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 20 KB
+- Wasm size: <= 28 KB
 - Memory: <= 256 KB
 - Fuel: <= 250,000
 - Overflow: checked
@@ -27,3 +27,8 @@ Encodes an RFC 1035 query for `"api.example.com"` and parses a compressed-pointe
 
 Exercises `/etc/hosts` comment stripping and case-insensitive alias matching plus `/etc/resolv.conf`
 IPv4 nameserver selection (skipping IPv6 entries).
+
+### `test_ipv6_parse_format_and_aaaa_dns() -> bool`
+
+Verifies RFC 4291/5952 IPv6 parsing and canonical formatting (`::`, `::1`, `2001:db8::1`,
+`::ffff:127.0.0.1`, invalid inputs), RFC 3596 `AAAA` query/response codecs, and IPv6 `/etc/hosts` lookup.

@@ -26,9 +26,10 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `std/compress` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
+- `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 288 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

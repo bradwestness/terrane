@@ -33,7 +33,7 @@ on `std/` and sibling `ext/` plates with zero ambient global state and zero cost
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 288 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

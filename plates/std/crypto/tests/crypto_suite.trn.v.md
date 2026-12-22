@@ -19,7 +19,7 @@ Native RFC/NIST/OpenSSL conformance test suite for all `std/crypto` modules:
 - `std/crypto` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 192 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: bv
@@ -58,3 +58,9 @@ Verifies RFC 8032 Section 7.1 Ed25519 Test Vectors 1 (empty message) and 2 (1-by
 
 Verifies OpenSSL-generated FIPS 186-4 ECDSA P-256 and RFC 8017 RSA-2048 RSASSA-PKCS1-v1_5 SHA-256
 signatures, rejecting tampered messages, tampered signatures, and off-curve P-256 points.
+
+### `test_x25519_aes128_rsapss_and_x509() -> bool`
+
+Verifies RFC 7748 X25519 key agreement & low-order point rejection, NIST SP 800-38D AES-128-GCM
+Test Case 4, OpenSSL RSA-2048 RSASSA-PSS SHA-256 verification, and OpenSSL Ed25519 X.509 v3
+DER/PEM/PKCS#8 parsing, self-signature verification, and RFC 6125 wildcard/IP SAN matching.

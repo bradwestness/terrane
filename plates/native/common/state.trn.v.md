@@ -14,8 +14,8 @@ target-isolated native backends.
 - `MAX_LOOP_DEPTH = 8`
 - `MAX_LOOP_PATCHES = 128`
 - `MAX_RECUR = 64`
-- `MAX_STRUCTS = 64`
-- `MAX_FIELDS = 512`
+- `MAX_STRUCTS = 256`
+- `MAX_FIELDS = 2048`
 - `MAX_ENUMS = 64`
 - `MAX_VARS = 512`
 - `MAX_IAT_RELOCS = 2048`
@@ -27,19 +27,19 @@ target-isolated native backends.
 - `OFF_BRK = 234240`
 - `OFF_CONT = 234496`
 - `OFF_STRUCT = 234752`
-- `OFF_FIELD = 235008`
-- `OFF_ENUM = 237056`
-- `OFF_VAR = 237312`
-- `OFF_IAT_REL = 239360`
-- `OFF_FN_REACH = 243456`
-- `OFF_RT_USED = 247552`
-- `OFF_RO_HASH = 247680`
+- `OFF_FIELD = 235776`
+- `OFF_ENUM = 243968`
+- `OFF_VAR = 244224`
+- `OFF_IAT_REL = 246272`
+- `OFF_FN_REACH = 250368`
+- `OFF_RT_USED = 254464`
+- `OFF_RO_HASH = 254592`
 - `RO_HASH_CAP = 8192`
-- `OFF_RO_DESC = 256000`
+- `OFF_RO_DESC = 262784`
 - `MAX_RO_DESCS = 8192`
-- `OFF_SLOT_REG = 264192`
-- `OFF_PIN_NAME = 264448`
-- `OFF_FN_LEAF = 264512`
+- `OFF_SLOT_REG = 270976`
+- `OFF_PIN_NAME = 271232`
+- `OFF_FN_LEAF = 271296`
 
 ## Permissions
 - Only: `alloc`
@@ -55,7 +55,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 524288 and len(tables) == 278528`
+- `EmitState`: `len(st) == 128 and len(code) == 6291456 and len(ro) == 524288 and len(tables) == 286720`
 
 ## Behavior
 

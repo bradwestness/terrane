@@ -30,9 +30,11 @@ flowchart LR
 
 ### `parse_url(url: bytes) -> ParsedUrl`
 
-Parses an `http://` or `https://` URL (up to 2048 bytes) into `ParsedUrl { ok, is_https, port, host, target }`.
-Rejects unsupported schemes (`file://`, `ftp://`, etc.), embedded credentials (`@`), control/whitespace characters,
-invalid hostnames, and out-of-range ports (`not 1..=65535`). Strips `#fragment` and normalizes empty targets to `"/"`.
+Parses an `http://` or `https://` URL (up to 2048 bytes, including RFC 3986 bracketed IPv6
+literals such as `http://[::1]:8080/path`) into `ParsedUrl { ok, is_https, port, host, target }`
+(storing bare IPv6 host without brackets in `host`). Rejects unsupported schemes (`file://`,
+`ftp://`, etc.), embedded credentials (`@`), control/whitespace characters, invalid hostnames,
+and out-of-range ports (`not 1..=65535`). Strips `#fragment` and normalizes empty targets to `"/"`.
 
 ### `format_http_request(method: bytes, host: bytes, port: int, target: bytes, extra_headers: bytes, body: bytes, keep_alive: bool) -> bytes`
 

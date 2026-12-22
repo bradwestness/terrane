@@ -21,7 +21,7 @@ container packagers (`macho`, `elf64`, `pe64`), and OS-agnostic ISA codegen (`a6
 - `native/llvm`
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 112 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Max fn params: <= 12

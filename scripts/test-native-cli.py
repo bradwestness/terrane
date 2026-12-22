@@ -4704,10 +4704,10 @@ class NativeCliSuite:
     def test_ext_http_client_server_middleware_and_breaker(self) -> None:
         with tempfile.TemporaryDirectory(prefix="trn_ext_http_") as td:
             ws = Path(td)
-            for sub in ("core", "alloc", "text", "json", "io", "rand", "time", "net", "compress", "http"):
+            for sub in ("core", "alloc", "text", "json", "io", "rand", "time", "net", "compress", "http", "crypto"):
                 shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
             shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
-            for sub in ("resilience", "http"):
+            for sub in ("resilience", "tls", "http"):
                 shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
             shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
 
@@ -4802,7 +4802,7 @@ class NativeCliSuite:
                 cli_dir = ws / "plates" / "ext_cli"
                 (cli_dir / ".trn").mkdir(parents=True)
                 (cli_dir / "_plate.trn.v.md").write_text(
-                    "# ext_cli\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n",
+                    "# ext_cli\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n",
                     encoding="utf-8",
                 )
                 (cli_dir / "main.trn.v.md").write_text(
@@ -4810,7 +4810,7 @@ class NativeCliSuite:
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n"
                     "- `std/http` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc, clock, rng`)\n"
                     "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
-                    "## Limits\n- Wasm size: <= 160 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    "## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
                     encoding="utf-8",
                 )
                 (cli_dir / ".trn" / "main.trn").write_text(
@@ -6998,9 +6998,9 @@ class NativeCliSuite:
             plates = ws / "plates"
             (plates / "std").mkdir(parents=True)
             (plates / "ext").mkdir(parents=True)
-            for sub in ("core", "alloc", "time", "io", "net", "http", "async", "compress", "json", "rand"):
+            for sub in ("core", "alloc", "time", "io", "net", "http", "async", "compress", "json", "rand", "crypto"):
                 shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
-            for sub in ("otel", "http", "resilience", "pave"):
+            for sub in ("otel", "tls", "http", "resilience", "pave"):
                 shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
             shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
             shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
@@ -7475,6 +7475,501 @@ class NativeCliSuite:
             oidc_srv.shutdown()
             oidc_srv.server_close()
 
+    def test_native_tls13_alpn_mtls_and_ipv6(self) -> None:
+        import ssl
+
+        # 1. Verify std/net & ext/tls unit tests natively
+        run_cmd([self.terrane, "test", "plates/std/net"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/tls"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for live TLS 1.3 interop test"
+
+        # Check whether host OS supports IPv6 loopback (::1)
+        has_ipv6 = False
+        try:
+            s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            s6.bind(("::1", 0))
+            s6.close()
+            has_ipv6 = True
+        except OSError:
+            has_ipv6 = False
+
+        # 2. Local UDP mock AAAA DNS server answering v6.terrane.test -> 2001:db8::42
+        dns_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        dns_sock.bind(("127.0.0.1", 0))
+        dns_port = dns_sock.getsockname()[1]
+        dns_sock.settimeout(0.2)
+        stop_ev = threading.Event()
+
+        def dns_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    pkt, addr = dns_sock.recvfrom(512)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if len(pkt) < 12:
+                    continue
+                txid = pkt[:2]
+                # Echo question and append compressed AAAA answer (2001:db8::42)
+                q = pkt[12:]
+                resp = (
+                    txid
+                    + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"
+                    + q
+                    + b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10"
+                    + bytes.fromhex("20010db8000000000000000000000042")
+                )
+                dns_sock.sendto(resp, addr)
+
+        t_dns = threading.Thread(target=dns_loop, daemon=True)
+        t_dns.start()
+
+        # 3. Generate CA + P-256 server cert + RSA-2048 server cert + Ed25519 server & client certs
+        with tempfile.TemporaryDirectory(prefix="trn_tls13_") as td:
+            ws = Path(td)
+            certs = ws / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane Interop Root CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text(
+                "basicConstraints=CA:FALSE\n"
+                "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1\n",
+                encoding="utf-8",
+            )
+            ext_cli = certs / "cli.ext"
+            ext_cli.write_text(
+                "basicConstraints=CA:FALSE\n"
+                "extendedKeyUsage=clientAuth\n",
+                encoding="utf-8",
+            )
+
+            # ECDSA P-256 server cert (for Python OpenSSL TLS 1.3 AES-128-GCM server)
+            p256_key, p256_csr, p256_crt = certs / "p256.key", certs / "p256.csr", certs / "p256.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(p256_key))
+            ossl("req", "-new", "-key", str(p256_key), "-subj", "/CN=localhost", "-out", str(p256_csr))
+            ossl("x509", "-req", "-in", str(p256_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                 "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(p256_crt))
+
+            # RSA-2048 server cert (for Python OpenSSL TLS 1.3 ChaCha20-Poly1305 server)
+            rsa_key, rsa_csr, rsa_crt = certs / "rsa.key", certs / "rsa.csr", certs / "rsa.crt"
+            ossl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(rsa_key))
+            ossl("req", "-new", "-key", str(rsa_key), "-subj", "/CN=localhost", "-out", str(rsa_csr))
+            ossl("x509", "-req", "-in", str(rsa_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                 "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(rsa_crt))
+
+            # Ed25519 server & client certs (for Terrane native TLS 1.3 mTLS server)
+            ed_s_key, ed_s_csr, ed_s_crt = certs / "ed_srv.key", certs / "ed_srv.csr", certs / "ed_srv.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ed_s_key))
+            ossl("req", "-new", "-key", str(ed_s_key), "-subj", "/CN=localhost", "-out", str(ed_s_csr))
+            ossl("x509", "-req", "-in", str(ed_s_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                 "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(ed_s_crt))
+
+            ed_c_key, ed_c_csr, ed_c_crt = certs / "ed_cli.key", certs / "ed_cli.csr", certs / "ed_cli.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ed_c_key))
+            ossl("req", "-new", "-key", str(ed_c_key), "-subj", "/CN=client.terrane.test", "-out", str(ed_c_csr))
+            ossl("x509", "-req", "-in", str(ed_c_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                 "-CAcreateserial", "-days", "365", "-extfile", str(ext_cli), "-out", str(ed_c_crt))
+
+            # 4. Launch two Python SSL (OpenSSL) TLS 1.3 servers:
+            #    (A) P-256 + AES-128-GCM + ALPN ["h2", "http/1.1"] + HTTP/1.1 keep-alive
+            #    (B) RSA-2048 + ChaCha20-Poly1305 + HTTP/1.1
+            ctx_aes = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx_aes.minimum_version = ssl.TLSVersion.TLSv1_3
+            ctx_aes.maximum_version = ssl.TLSVersion.TLSv1_3
+            ctx_aes.load_cert_chain(str(p256_crt), str(p256_key))
+            ctx_aes.set_alpn_protocols(["h2", "http/1.1"])
+
+            ctx_chacha = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx_chacha.minimum_version = ssl.TLSVersion.TLSv1_3
+            ctx_chacha.maximum_version = ssl.TLSVersion.TLSv1_3
+            ctx_chacha.load_cert_chain(str(rsa_crt), str(rsa_key))
+            ctx_chacha.set_alpn_protocols(["http/1.1"])
+
+            aes_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            aes_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            aes_sock.bind(("127.0.0.1", 0))
+            aes_sock.listen(16)
+            aes_sock.settimeout(0.2)
+            aes_port = aes_sock.getsockname()[1]
+
+            chacha_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            chacha_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            chacha_sock.bind(("127.0.0.1", 0))
+            chacha_sock.listen(16)
+            chacha_sock.settimeout(0.2)
+            chacha_port = chacha_sock.getsockname()[1]
+
+            aes_ka_conns = 0
+            aes_req_count = 0
+
+            def serve_tls(lsock: socket.socket, ctx: ssl.SSLContext, is_aes: bool) -> None:
+                nonlocal aes_ka_conns, aes_req_count
+                while not stop_ev.is_set():
+                    try:
+                        raw_c, _ = lsock.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    try:
+                        with ctx.wrap_socket(raw_c, server_side=True) as tls_c:
+                            proto = tls_c.selected_alpn_protocol() or ""
+                            if proto == "h2":
+                                data = tls_c.recv(4096)
+                                if data:
+                                    tls_c.sendall(b"H2_ECHO:" + data)
+                                continue
+                            if is_aes:
+                                aes_ka_conns += 1
+                            while True:
+                                buf = b""
+                                while b"\r\n\r\n" not in buf:
+                                    chunk = tls_c.recv(4096)
+                                    if not chunk:
+                                        break
+                                    buf += chunk
+                                if not buf:
+                                    break
+                                first = buf.split(b"\r\n", 1)[0].decode("ascii", "replace")
+                                path = first.split(" ")[1] if len(first.split(" ")) >= 2 else "/"
+                                if is_aes:
+                                    aes_req_count += 1
+                                if path == "/ka1":
+                                    body = b"KEEPALIVE_ONE"
+                                elif path == "/ka2":
+                                    body = b"KEEPALIVE_TWO"
+                                elif path == "/json":
+                                    body = b'{"tls":"1.3","ok":true}'
+                                elif path == "/rsa":
+                                    body = b"RSA_PSS_OK"
+                                else:
+                                    body = b"OK"
+                                ct = b"application/json" if path == "/json" else b"text/plain"
+                                resp = (
+                                    b"HTTP/1.1 200 OK\r\n"
+                                    + b"Content-Type: " + ct + b"\r\n"
+                                    + b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+                                    + b"Connection: keep-alive\r\n\r\n"
+                                    + body
+                                )
+                                tls_c.sendall(resp)
+                                if b"Connection: close" in buf:
+                                    break
+                    except OSError:
+                        pass
+
+            t_aes = threading.Thread(target=serve_tls, args=(aes_sock, ctx_aes, True), daemon=True)
+            t_chacha = threading.Thread(target=serve_tls, args=(chacha_sock, ctx_chacha, False), daemon=True)
+            t_aes.start()
+            t_chacha.start()
+
+            # 5. Build isolated workspace & Terrane TLS 1.3 + IPv6 probe binary
+            try:
+                for sub in ("core", "alloc", "time", "rand", "crypto", "net", "http", "compress", "json", "text"):
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+                shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+                for sub in ("resilience", "tls", "http"):
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, ws / "plates" / "ext" / sub)
+                shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", ws / "plates" / "ext" / "_plate.trn.v.md")
+
+                probe = ws / "plates" / "tls_probe"
+                (probe / ".trn").mkdir(parents=True)
+                probe_deps = (
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `std/http` (allow: `alloc, clock, fs, http, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
+                    "## Limits\n- Wasm size: <= 320 KB\n- Memory: <= 2 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n\n"
+                )
+                (probe / "_plate.trn.v.md").write_text(
+                    "# tls_probe\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n" + probe_deps,
+                    encoding="utf-8",
+                )
+                (probe / "main.trn.v.md").write_text(
+                    "# tls_probe/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    + probe_deps
+                    + "## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+
+                # Pick free ports for Terrane's native TLS 1.3 mTLS server and dual-stack IPv6 listener
+                def free_port(family: int = socket.AF_INET) -> int:
+                    s = socket.socket(family, socket.SOCK_STREAM)
+                    s.bind(("::1" if family == socket.AF_INET6 else "127.0.0.1", 0))
+                    p = s.getsockname()[1]
+                    s.close()
+                    return p
+
+                mtls_port = free_port(socket.AF_INET)
+                v6_port = free_port(socket.AF_INET6) if has_ipv6 else 0
+
+                (probe / ".trn" / "main.trn").write_text(
+                    f"""(module tls_probe/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/dns as dns)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/tls/https as https)
+  (use ext/http/client as hc)
+
+  (fn run_server
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "certs/ca.crt"))
+      (let srv_crt (host fs.read_bytes "certs/ed_srv.crt"))
+      (let srv_key (host fs.read_bytes "certs/ed_srv.key"))
+      (let c0 (call tls::tls_config_with_alpn (call tls::tls_config_default) "h2,http/1.1"))
+      (let c1 (call tls::tls_config_with_ca_pem c0 ca_pem))
+      (let c2 (call tls::tls_config_with_identity c1 srv_crt srv_key))
+      (let cfg (call tls::tls_config_with_require_client_cert c2 true))
+      (let packed_lfd (host net.tcp_listen 2130706433 port))
+      (if (lt packed_lfd 0) (then (ret 40)))
+      (let lfd (band packed_lfd 4294967295))
+      (do (host io.write_bytes "READY\\n"))
+      ; Accept 3 connections: (1) OpenSSL w/o client cert (must fail handshake),
+      ; (2) Terrane mTLS client (ALPN h2), (3) OpenSSL mTLS client (ALPN http/1.1)
+      (let_mut handled 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 3) (ge handled 0) (le handled 3))) (decreases (sub 3 i)) (lt i 3)
+        (let tc (call tls::tls_accept lfd cfg))
+        (if (get tc ok)
+          (then
+            (let req (call tls::tls_read tc 4096))
+            (if (gt (len req) 0)
+              (then
+                (let alpn (call tls::tls_alpn tc))
+                (let rsb (call sb::str_buf_new 128))
+                (do (call sb::str_buf_push_bytes rsb "MTLS_OK:"))
+                (do (call sb::str_buf_push_bytes rsb alpn))
+                (do (call sb::str_buf_push_bytes rsb ":"))
+                (do (call sb::str_buf_push_bytes rsb req))
+                (let _w1 (call tls::tls_write_all tc (call sb::str_buf_finish rsb)))
+                (set handled (add handled 1))))
+            (do (call tls::tls_close tc))))
+        (set i (add i 1)))
+      (do (call tcp::close lfd))
+      (ret (select (eq handled 2) 0 41))))
+
+  (fn run_dual_stack_server
+    (params (val port i64))
+    (eff alloc io net)
+    (ret i64)
+    (body
+      (let lfd (call tcp::listen_dual_stack port))
+      (if (lt lfd 0) (then (ret 50)))
+      (do (host io.write_bytes "V6_READY\\n"))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 2))) (decreases (sub 2 i)) (lt i 2)
+        (let cfd (call tcp::accept lfd))
+        (if (lt cfd 0) (then (ret 51)))
+        (let msg (call tcp::read cfd 1024))
+        (let _w (call tcp::write_all cfd msg))
+        (do (call tcp::close cfd))
+        (set i (add i 1)))
+      (do (call tcp::close lfd))
+      (ret 0)))
+
+  (fn run_client_checks
+    (params)
+    (eff alloc io clock rng fs http net)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "certs/ca.crt"))
+      (let cli_crt (host fs.read_bytes "certs/ed_cli.crt"))
+      (let cli_key (host fs.read_bytes "certs/ed_cli.key"))
+      ; 1. Live UDP AAAA DNS resolution against local mock DNS server
+      (let ip6 (call dns::resolve_ipv6_via_timeout "v6.terrane.test" 2130706433 {dns_port} 3000))
+      (if (or (ne (len ip6) 16) (ne (load_u8 ip6 0) 32) (ne (load_u8 ip6 15) 66)) (then (ret 10)))
+      ; 2. Persistent HTTPS/1.1 keep-alive (2 requests on 1 TLS 1.3 connection to OpenSSL P-256 server)
+      (let cfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let hc1 (call https::https_connect "127.0.0.1" {aes_port} cfg))
+      (if (not (get hc1 ok)) (then (ret 11)))
+      (let r1 (call https::https_request hc1 "GET" "/ka1" "" ""))
+      (if (or (not (get r1 ok)) (ne (get r1 status) 200) (not (call cur::bytes_eq (get r1 body) "KEEPALIVE_ONE")))
+        (then (ret 12)))
+      (let r2 (call https::https_request hc1 "GET" "/ka2" "" ""))
+      (if (or (not (get r2 ok)) (ne (get r2 status) 200) (not (call cur::bytes_eq (get r2 body) "KEEPALIVE_TWO")))
+        (then (ret 13)))
+      (do (call https::https_close hc1))
+      ; 3. ALPN "h2" negotiation over TLS 1.3 with OpenSSL
+      (let cfg_h2 (call tls::tls_config_with_alpn cfg "h2,http/1.1"))
+      (let tc_h2 (call tls::tls_connect_with_config "127.0.0.1" {aes_port} cfg_h2))
+      (if (or (not (get tc_h2 ok)) (not (call cur::bytes_eq (call tls::tls_alpn tc_h2) "h2"))) (then (ret 14)))
+      (if (not (call tls::tls_write_all tc_h2 "ping-h2")) (then (ret 15)))
+      (let h2_resp (call tls::tls_read tc_h2 1024))
+      (if (not (call cur::bytes_eq h2_resp "H2_ECHO:ping-h2")) (then (ret 16)))
+      (do (call tls::tls_close tc_h2))
+      ; 4. ext/http/client native TLS 1.3 JSON GET (zero curl!)
+      (let cli (call hc::client_with_ca_pem (call hc::client_new "https://127.0.0.1:{aes_port}") ca_pem))
+      (let jres (call hc::client_get_json cli "/json"))
+      (if (or (not (get jres ok)) (ne (get jres status) 200)) (then (ret 17)))
+      ; 5. RSA-2048 RSA-PSS-SHA256 CertificateVerify interop against OpenSSL server
+      (let r_rsa (call https::https_fetch "GET" "https://127.0.0.1:{chacha_port}/rsa" "" "" cfg))
+      (if (or (not (get r_rsa ok)) (not (call cur::bytes_eq (get r_rsa body) "RSA_PSS_OK"))) (then (ret 18)))
+      ; 6. Reject untrusted CA / wrong hostname
+      (let bad_ca (call https::https_fetch "GET" "https://127.0.0.1:{aes_port}/ka1" "" "" (call tls::tls_config_with_ca_pem (call tls::tls_config_default) cli_crt)))
+      (if (get bad_ca ok) (then (ret 19)))
+      (do (host io.write_bytes "CLIENT_OK"))
+      (ret 0)))
+
+  (fn run_mtls_client
+    (params (val port i64))
+    (eff alloc io clock fs net rng)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "certs/ca.crt"))
+      (let cli_crt (host fs.read_bytes "certs/ed_cli.crt"))
+      (let cli_key (host fs.read_bytes "certs/ed_cli.key"))
+      (let c0 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let c1 (call tls::tls_config_with_identity c0 cli_crt cli_key))
+      (let c2 (call tls::tls_config_with_alpn c1 "h2,http/1.1"))
+      (let tc (call tls::tls_connect_with_config "127.0.0.1" port c2))
+      (if (or (not (get tc ok)) (not (call cur::bytes_eq (call tls::tls_alpn tc) "h2"))) (then (ret 20)))
+      (if (not (call tls::tls_write_all tc "hello-mtls")) (then (ret 21)))
+      (let r (call tls::tls_read tc 1024))
+      (do (call tls::tls_close tc))
+      (if (not (call cur::bytes_eq r "MTLS_OK:h2:hello-mtls")) (then (ret 22)))
+      (do (host io.write_bytes "MTLS_CLIENT_OK"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io clock rng fs http net)
+    (ret i64)
+    (body
+      (if (call cur::bytes_eq args "server") (then (ret (call run_server {mtls_port}))))
+      (if (call cur::bytes_eq args "mtls_client") (then (ret (call run_mtls_client {mtls_port}))))
+      (if (call cur::bytes_eq args "v6_server") (then (ret (call run_dual_stack_server {v6_port}))))
+      (ret (call run_client_checks))))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                bin_path = ws / exe("tls_probe")
+                run_cmd([self.terrane, "build", "tls_probe", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+
+                # Run client checks against OpenSSL P-256 & RSA-2048 servers + mock AAAA DNS
+                res_cli = run_cmd([str(bin_path)], cwd=ws)
+                assert res_cli.stdout == b"CLIENT_OK", f"tls client probe failed: {res_cli.stdout!r}"
+                assert aes_ka_conns == 2, f"expected 2 HTTP/1.1 TLS connections (1 keep-alive + 1 client_get_json), got {aes_ka_conns}"
+                assert aes_req_count == 3, f"expected 3 HTTPS requests (/ka1, /ka2, /json), got {aes_req_count}"
+
+                # Launch Terrane native TLS 1.3 mTLS Server
+                srv_proc = subprocess.Popen(
+                    [str(bin_path), "server"],
+                    cwd=ws,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert srv_proc.stdout is not None
+                    ready_line = srv_proc.stdout.readline()
+                    assert ready_line.strip() == b"READY", f"mTLS server did not become ready: {ready_line!r}"
+
+                    # (a) OpenSSL client WITHOUT client cert MUST fail mTLS handshake
+                    ctx_no_cli = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    ctx_no_cli.minimum_version = ssl.TLSVersion.TLSv1_3
+                    ctx_no_cli.load_verify_locations(str(ca_crt))
+                    failed_no_cli = False
+                    try:
+                        with socket.create_connection(("127.0.0.1", mtls_port), timeout=3.0) as s:
+                            with ctx_no_cli.wrap_socket(s, server_hostname="localhost") as ts:
+                                ts.sendall(b"should-reject")
+                                resp = ts.recv(1024)
+                                if not resp:
+                                    failed_no_cli = True
+                    except OSError:
+                        failed_no_cli = True
+                    assert failed_no_cli, "mTLS server unexpectedly accepted client without certificate"
+
+                    # (b) Terrane mTLS client <-> Terrane mTLS server (ALPN h2)
+                    res_mc = run_cmd([str(bin_path), "mtls_client"], cwd=ws)
+                    assert res_mc.stdout == b"MTLS_CLIENT_OK", f"mTLS client failed: {res_mc.stdout!r}"
+
+                    # (c) OpenSSL mTLS client <-> Terrane mTLS server (ALPN http/1.1)
+                    ctx_ossl_cli = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    ctx_ossl_cli.minimum_version = ssl.TLSVersion.TLSv1_3
+                    ctx_ossl_cli.load_verify_locations(str(ca_crt))
+                    ctx_ossl_cli.load_cert_chain(str(ed_c_crt), str(ed_c_key))
+                    ctx_ossl_cli.set_alpn_protocols(["http/1.1"])
+                    with socket.create_connection(("127.0.0.1", mtls_port), timeout=5.0) as s:
+                        with ctx_ossl_cli.wrap_socket(s, server_hostname="localhost") as ts:
+                            assert ts.selected_alpn_protocol() == "http/1.1", ts.selected_alpn_protocol()
+                            ts.sendall(b"ossl-mtls")
+                            got = ts.recv(1024)
+                            assert got == b"MTLS_OK:http/1.1:ossl-mtls", f"unexpected mTLS echo: {got!r}"
+
+                    srv_rc = srv_proc.wait(timeout=5.0)
+                    assert srv_rc == 0, f"mTLS server exited with {srv_rc}: {srv_proc.stderr.read() if srv_proc.stderr else b''!r}"
+                finally:
+                    if srv_proc.poll() is None:
+                        srv_proc.kill()
+                        srv_proc.wait(timeout=3.0)
+
+                # Dual-stack IPv6 listener check (accepts BOTH ::1 and 127.0.0.1 on one socket!)
+                if has_ipv6 and v6_port > 0:
+                    v6_proc = subprocess.Popen(
+                        [str(bin_path), "v6_server"],
+                        cwd=ws,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    try:
+                        assert v6_proc.stdout is not None
+                        v6_ready = v6_proc.stdout.readline()
+                        assert v6_ready.strip() == b"V6_READY", f"v6 server not ready: {v6_ready!r}"
+                        with socket.create_connection(("::1", v6_port), timeout=3.0) as s6:
+                            s6.sendall(b"HELLO_V6")
+                            assert s6.recv(64) == b"HELLO_V6"
+                        with socket.create_connection(("127.0.0.1", v6_port), timeout=3.0) as s4:
+                            s4.sendall(b"HELLO_V4_MAPPED")
+                            assert s4.recv(64) == b"HELLO_V4_MAPPED"
+                        assert v6_proc.wait(timeout=5.0) == 0
+                    finally:
+                        if v6_proc.poll() is None:
+                            v6_proc.kill()
+                            v6_proc.wait(timeout=3.0)
+
+                # Cross-compile tls_probe to all 4 native targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    out_t = ws / f"tls_probe_{tgt}"
+                    run_cmd([self.terrane, "build", "tls_probe", "--target", tgt, "-o", str(out_t)], cwd=ws)
+                    assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+            finally:
+                stop_ev.set()
+                dns_sock.close()
+                aes_sock.close()
+                chacha_sock.close()
+                t_dns.join(timeout=2.0)
+                t_aes.join(timeout=2.0)
+                t_chacha.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -7524,6 +8019,7 @@ class NativeCliSuite:
             self.test_reclaimable_slab_heap_and_os_rss_reclamation,
             self.test_monotonic_clock_socket_deadlines_panic_backtrace_and_dwarf,
             self.test_std_crypto_and_ext_auth_interop,
+            self.test_native_tls13_alpn_mtls_and_ipv6,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

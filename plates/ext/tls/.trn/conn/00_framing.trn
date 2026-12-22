@@ -1,0 +1,432 @@
+; RFC 8446 TLS 1.3 connection state, config builders, record/handshake framing, and stream I/O (`ext/tls/conn`).
+(module ext/tls/conn
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/keyschedule as ks)
+
+  (const MAX_TLS_PLAINTEXT i64 16384)
+  (const CS_AES_128_GCM i64 4865)
+  (const CS_CHACHA20 i64 4867)
+
+  (const CT_CCS i64 20)
+  (const CT_ALERT i64 21)
+  (const CT_HANDSHAKE i64 22)
+  (const CT_APPDATA i64 23)
+
+  (const HS_CLIENT_HELLO i64 1)
+  (const HS_SERVER_HELLO i64 2)
+  (const HS_NEW_SESSION_TICKET i64 4)
+  (const HS_ENCRYPTED_EXTS i64 8)
+  (const HS_CERTIFICATE i64 11)
+  (const HS_CERT_REQUEST i64 13)
+  (const HS_CERT_VERIFY i64 15)
+  (const HS_FINISHED i64 20)
+
+  (struct TlsConfig
+    (field alpn_csv bytes)
+    (field ca_pem bytes)
+    (field cert_pem bytes)
+    (field key_pem bytes)
+    (field require_client_cert bool)
+    (field insecure_skip_verify bool)
+    (field connect_timeout_ms i64)
+    (field io_timeout_ms i64))
+
+  (struct TlsConn
+    (field ok bool)
+    (field open bool)
+    (field fd i64)
+    (field cipher_suite i64)
+    (field read_key bytes)
+    (field read_iv bytes)
+    (field read_seq i64)
+    (field write_key bytes)
+    (field write_iv bytes)
+    (field write_seq i64)
+    (field alpn bytes)
+    (field peer_verified bool)
+    (field rx_raw bytes)
+    (field rx_raw_off i64)
+    (field app_buf bytes)
+    (field app_off i64))
+
+  (struct RawRecord
+    (field ok bool)
+    (field ctype i64)
+    (field header5 bytes)
+    (field body bytes))
+
+  (struct HsReader
+    (field buf bytes)
+    (field off i64))
+
+  (struct HsMsg
+    (field ok bool)
+    (field htype i64)
+    (field raw bytes)
+    (field body bytes))
+
+  (fn tls_config_default
+    (params)
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new TlsConfig e e e e false false 5000 15000))))
+
+  (fn tls_config_with_alpn
+    (params (ref cfg TlsConfig) (ref alpn_csv bytes))
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (ret (new TlsConfig alpn_csv (get cfg ca_pem) (get cfg cert_pem) (get cfg key_pem)
+                (get cfg require_client_cert) (get cfg insecure_skip_verify)
+                (get cfg connect_timeout_ms) (get cfg io_timeout_ms)))))
+
+  (fn tls_config_with_ca_pem
+    (params (ref cfg TlsConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (ret (new TlsConfig (get cfg alpn_csv) ca_pem (get cfg cert_pem) (get cfg key_pem)
+                (get cfg require_client_cert) (get cfg insecure_skip_verify)
+                (get cfg connect_timeout_ms) (get cfg io_timeout_ms)))))
+
+  (fn tls_config_with_identity
+    (params (ref cfg TlsConfig) (ref cert_pem bytes) (ref key_pem bytes))
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (ret (new TlsConfig (get cfg alpn_csv) (get cfg ca_pem) cert_pem key_pem
+                (get cfg require_client_cert) (get cfg insecure_skip_verify)
+                (get cfg connect_timeout_ms) (get cfg io_timeout_ms)))))
+
+  (fn tls_config_with_require_client_cert
+    (params (ref cfg TlsConfig) (val require_client bool))
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (ret (new TlsConfig (get cfg alpn_csv) (get cfg ca_pem) (get cfg cert_pem) (get cfg key_pem)
+                require_client (get cfg insecure_skip_verify)
+                (get cfg connect_timeout_ms) (get cfg io_timeout_ms)))))
+
+  (fn tls_config_with_timeouts
+    (params (ref cfg TlsConfig) (val connect_ms i64) (val io_ms i64))
+    (eff alloc)
+    (ret TlsConfig)
+    (body
+      (let ct (select (lt connect_ms 0) 0 (select (gt connect_ms 600000) 600000 connect_ms)))
+      (let it (select (lt io_ms 0) 0 (select (gt io_ms 600000) 600000 io_ms)))
+      (ret (new TlsConfig (get cfg alpn_csv) (get cfg ca_pem) (get cfg cert_pem) (get cfg key_pem)
+                (get cfg require_client_cert) (get cfg insecure_skip_verify) ct it))))
+
+  (fn bad_conn
+    (params)
+    (eff alloc)
+    (ret TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0))))
+
+  (fn push_u16
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_u24
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn get_u16
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len b) 2))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+
+  (fn get_u24
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (sub (len b) 3))))
+    (ens (and (ge result 0) (le result 16777215)))
+    (ret i64)
+    (body
+      (ret (bor (shl (load_u8 b off) 16)
+                (bor (shl (load_u8 b (add off 1)) 8) (load_u8 b (add off 2)))))))
+
+  (fn wrap_hs_msg
+    (params (val htype i64) (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let blen (len body))
+      (if (gt blen 131072) (then (ret (alloc_bytes 4))))
+      (let out (alloc_bytes (add 4 blen)))
+      (store_u8 out 0 (band htype 255))
+      (store_u8 out 1 (band (shr_u blen 16) 255))
+      (store_u8 out 2 (band (shr_u blen 8) 255))
+      (store_u8 out 3 (band blen 255))
+      (if (gt blen 0) (then (copy_bytes out 4 body 0 blen)))
+      (ret out)))
+
+  (fn send_plain_record
+    (params (val fd i64) (val ctype i64) (val legacy_minor i64) (ref payload bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let plen (len payload))
+      (if (gt plen 16384) (then (ret false)))
+      (let rec (alloc_bytes (add 5 plen)))
+      (store_u8 rec 0 (band ctype 255))
+      (store_u8 rec 1 3)
+      (store_u8 rec 2 (band legacy_minor 255))
+      (store_u8 rec 3 (band (shr_u plen 8) 255))
+      (store_u8 rec 4 (band plen 255))
+      (if (gt plen 0) (then (copy_bytes rec 5 payload 0 plen)))
+      (ret (call tcp::write_all fd rec))))
+
+  ; Reads exactly `need` bytes from `conn`'s TCP fd using `conn.rx_raw` as lookahead buffer.
+  (fn read_exact_raw
+    (params (mut conn TlsConn) (val need i64))
+    (eff alloc net)
+    (req (and (ge need 0) (le need 32768)))
+    (ret bytes)
+    (body
+      (if (eq need 0) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes need))
+      (let_mut got 0)
+      (let_mut it 0)
+      (while (inv (and (ge got 0) (le got need) (ge it 0) (le it 2048)))
+        (decreases (sub 2048 it))
+        (and (lt got need) (lt it 2048))
+        (let rbuf (get conn rx_raw))
+        (let roff (get conn rx_raw_off))
+        (let rlen (len rbuf))
+        (let_mut avail 0)
+        (if (and (ge roff 0) (lt roff rlen)) (then (set avail (sub rlen roff))))
+        (if (gt avail 0)
+          (then
+            (let rem (sub need got))
+            (let take (select (lt avail rem) avail rem))
+            (copy_bytes out got rbuf roff take)
+            (set got (add got take))
+            (let new_off (add roff take))
+            (if (ge new_off rlen)
+              (then (set_field conn rx_raw (alloc_bytes 0)) (set_field conn rx_raw_off 0))
+              (else (set_field conn rx_raw_off new_off))))
+          (else
+            (let chunk (call tcp::read (get conn fd) 16384))
+            (if (eq (len chunk) 0) (then (ret (alloc_bytes 0))))
+            (set_field conn rx_raw chunk)
+            (set_field conn rx_raw_off 0)))
+        (set it (add it 1)))
+      (if (ne got need) (then (ret (alloc_bytes 0))))
+      (ret out)))
+
+  (fn read_raw_record
+    (params (mut conn TlsConn))
+    (eff alloc net)
+    (ret RawRecord)
+    (body
+      (let e (alloc_bytes 0))
+      (let hdr (call read_exact_raw conn 5))
+      (if (ne (len hdr) 5) (then (ret (new RawRecord false 0 e e))))
+      (let ctype (load_u8 hdr 0))
+      (let rlen (call get_u16 hdr 3))
+      (if (gt rlen 18432) (then (ret (new RawRecord false 0 e e))))
+      (let body (call read_exact_raw conn rlen))
+      (if (ne (len body) rlen) (then (ret (new RawRecord false 0 e e))))
+      (ret (new RawRecord true ctype hdr body))))
+
+  (fn send_encrypted_chunks
+    (params (mut conn TlsConn) (val ctype i64) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let n (len data))
+      (if (eq n 0) (then (ret true)))
+      (let_mut off 0)
+      (let_mut it 0)
+      (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 4096)))
+        (decreases (sub 4096 it))
+        (and (lt off n) (lt it 4096))
+        (let rem (sub n off))
+        (let take (select (gt rem MAX_TLS_PLAINTEXT) MAX_TLS_PLAINTEXT rem))
+        (let chunk (alloc_bytes take))
+        (copy_bytes chunk 0 data off take)
+        (let seq (get conn write_seq))
+        (if (or (lt seq 0) (gt seq 1000000000000)) (then (ret false)))
+        (let rec (call ks::encrypt_record (get conn cipher_suite) (get conn write_key) (get conn write_iv) seq ctype chunk))
+        (if (eq (len rec) 0) (then (ret false)))
+        (if (not (call tcp::write_all (get conn fd) rec)) (then (ret false)))
+        (set_field conn write_seq (add seq 1))
+        (set off (add off take))
+        (set it (add it 1)))
+      (ret (eq off n))))
+
+  ; Reads the next TLS 1.3 handshake message (plain when `encrypted == false`, AEAD when `true`).
+  (fn hs_read_msg
+    (params (mut conn TlsConn) (mut hr HsReader) (val encrypted bool))
+    (eff alloc net)
+    (ret HsMsg)
+    (body
+      (let e (alloc_bytes 0))
+      (let_mut it 0)
+      (while (inv (and (ge it 0) (le it 64))) (decreases (sub 64 it)) (lt it 64)
+        (let b (get hr buf))
+        (let off (get hr off))
+        (let blen (len b))
+        (let_mut avail 0)
+        (if (and (ge off 0) (le off blen)) (then (set avail (sub blen off))))
+        (if (ge avail 4)
+          (then
+            (let htype (load_u8 b off))
+            (let mlen (call get_u24 b (add off 1)))
+            (if (gt mlen 65536) (then (ret (new HsMsg false 0 e e))))
+            (let total (add 4 mlen))
+            (if (ge avail total)
+              (then
+                (let raw (alloc_bytes total))
+                (copy_bytes raw 0 b off total)
+                (let mbody (alloc_bytes mlen))
+                (if (gt mlen 0) (then (copy_bytes mbody 0 b (add off 4) mlen)))
+                (let new_off (add off total))
+                (if (ge new_off blen)
+                  (then (set_field hr buf (alloc_bytes 0)) (set_field hr off 0))
+                  (else (set_field hr off new_off)))
+                (ret (new HsMsg true htype raw mbody))))))
+        ; Need more handshake bytes from the wire.
+        (let rec (call read_raw_record conn))
+        (if (not (get rec ok)) (then (ret (new HsMsg false 0 e e))))
+        (let rct (get rec ctype))
+        (if (eq rct CT_CCS) (then (set it (add it 1)))
+          (else
+            (let_mut chunk (alloc_bytes 0))
+            (if encrypted
+              (then
+                (if (ne rct CT_APPDATA) (then (ret (new HsMsg false 0 e e))))
+                (let seq (get conn read_seq))
+                (if (or (lt seq 0) (gt seq 1000000000000)) (then (ret (new HsMsg false 0 e e))))
+                (let dec (call ks::decrypt_record (get conn cipher_suite) (get conn read_key) (get conn read_iv) seq (get rec header5) (get rec body)))
+                (if (not (get dec ok)) (then (ret (new HsMsg false 0 e e))))
+                (set_field conn read_seq (add seq 1))
+                (if (ne (get dec content_type) CT_HANDSHAKE) (then (ret (new HsMsg false 0 e e))))
+                (set chunk (get dec plaintext)))
+              (else
+                (if (ne rct CT_HANDSHAKE) (then (ret (new HsMsg false 0 e e))))
+                (set chunk (get rec body))))
+            (let clen (len chunk))
+            (if (gt clen 0)
+              (then
+                (if (gt (add avail clen) 131072) (then (ret (new HsMsg false 0 e e))))
+                (let nb (alloc_bytes (add avail clen)))
+                (if (gt avail 0) (then (copy_bytes nb 0 b off avail)))
+                (copy_bytes nb avail chunk 0 clen)
+                (set_field hr buf nb)
+                (set_field hr off 0)))
+            (set it (add it 1)))))
+      (ret (new HsMsg false 0 e e))))
+
+  (fn tls_read
+    (params (mut conn TlsConn) (val max_bytes i64))
+    (eff alloc net)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (not (get conn ok)) (not (get conn open)) (le max_bytes 0))
+        (then (ret (alloc_bytes 0))))
+      (let cap (select (gt max_bytes 1048576) 1048576 max_bytes))
+      (let_mut it 0)
+      (while (inv (and (ge it 0) (le it 32))) (decreases (sub 32 it)) (lt it 32)
+        (let ab (get conn app_buf))
+        (let aoff (get conn app_off))
+        (let alen (len ab))
+        (let_mut avail 0)
+        (if (and (ge aoff 0) (lt aoff alen)) (then (set avail (sub alen aoff))))
+        (if (gt avail 0)
+          (then
+            (let take (select (lt avail cap) avail cap))
+            (let out (alloc_bytes take))
+            (copy_bytes out 0 ab aoff take)
+            (let noff (add aoff take))
+            (if (ge noff alen)
+              (then (set_field conn app_buf (alloc_bytes 0)) (set_field conn app_off 0))
+              (else (set_field conn app_off noff)))
+            (ret out)))
+        (let rec (call read_raw_record conn))
+        (if (not (get rec ok))
+          (then (set_field conn open false) (ret (alloc_bytes 0))))
+        (let rct (get rec ctype))
+        (if (eq rct CT_CCS) (then (set it (add it 1)))
+          (else
+            (if (ne rct CT_APPDATA)
+              (then (set_field conn open false) (ret (alloc_bytes 0))))
+            (let seq (get conn read_seq))
+            (if (or (lt seq 0) (gt seq 1000000000000)) (then (set_field conn open false) (ret (alloc_bytes 0))))
+            (let dec (call ks::decrypt_record (get conn cipher_suite) (get conn read_key) (get conn read_iv) seq (get rec header5) (get rec body)))
+            (if (not (get dec ok))
+              (then (set_field conn open false) (ret (alloc_bytes 0))))
+            (set_field conn read_seq (add seq 1))
+            (let ict (get dec content_type))
+            (if (eq ict CT_APPDATA)
+              (then
+                (let pt (get dec plaintext))
+                (if (gt (len pt) 0)
+                  (then (set_field conn app_buf pt) (set_field conn app_off 0))))
+              (else
+                (if (eq ict CT_ALERT)
+                  (then (set_field conn open false) (ret (alloc_bytes 0))))))
+            ; Ignore post-handshake NewSessionTicket (CT_HANDSHAKE) and loop.
+            (set it (add it 1)))))
+      (ret (alloc_bytes 0))))
+
+  (fn tls_write_all
+    (params (mut conn TlsConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (not (get conn open))) (then (ret false)))
+      (let ok (call send_encrypted_chunks conn CT_APPDATA data))
+      (if (not ok) (then (set_field conn open false)))
+      (ret ok)))
+
+  (fn tls_close
+    (params (mut conn TlsConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (and (get conn ok) (get conn open) (ge (get conn fd) 0))
+        (then
+          (let _s (call send_encrypted_chunks conn CT_ALERT "\x01\x00"))))
+      (set_field conn open false)
+      (if (ge (get conn fd) 0)
+        (then
+          (do (call tcp::close (get conn fd)))
+          (set_field conn fd -1)))
+      (ret unit)))
+
+  (fn tls_alpn
+    (params (ref conn TlsConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn alpn))))
+
+  (fn tls_is_open
+    (params (ref conn TlsConn))
+    (eff)
+    (ret bool)
+    (body (ret (and (get conn ok) (get conn open)))))
+)

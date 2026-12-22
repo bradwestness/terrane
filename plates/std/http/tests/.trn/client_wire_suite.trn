@@ -38,6 +38,16 @@
       (let spec (call cw::build_tls_spec "GET" "https://example.com/v1" "X-Api: 1\nHost: bad"))
       (if (not (call cur::bytes_eq spec "GET\x00https://example.com/v1\x00X-Api: 1\x00"))
         (then (ret false)))
+      ; 7. Bracketed IPv6 URL parsing, Host header bracketing, and redirect resolution
+      (let u6 (call cw::parse_url "https://[::1]:8443/v6?ok=1#f"))
+      (if (or (not (get u6 ok)) (not (get u6 is_https)) (ne (get u6 port) 8443)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u6 host) "::1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get u6 target) "/v6?ok=1")) (then (ret false)))
+      (let req6 (call cw::format_http_request "GET" "::1" 8443 "/v6" "" "" false))
+      (if (not (call cur::bytes_eq req6 "GET /v6 HTTP/1.1\r\nHost: [::1]:8443\r\nConnection: close\r\n\r\n"))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (call cw::resolve_redirect_url "http://[::1]:8080/a" "/b") "http://[::1]:8080/b"))
+        (then (ret false)))
       (ret true)))
 
   (fn test_response_head_and_redirects

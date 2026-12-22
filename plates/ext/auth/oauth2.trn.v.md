@@ -20,7 +20,7 @@ OAuth 2.0 & OpenID Connect (OIDC) client helpers built on `std/crypto`, `std/tex
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
 
 ## Limits
-- Wasm size: <= 192 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 1,500,000
 - Overflow: checked
