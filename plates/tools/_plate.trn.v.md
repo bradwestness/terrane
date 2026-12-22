@@ -13,7 +13,7 @@ monolithic `terrane_native` binary with five small, least-privilege native execu
 - Only: `alloc, io, fs, clock, smt, net, http, proc`
 
 ## Limits
-- Wasm size: <= 1024 KB
+- Wasm size: <= 1280 KB
 - Memory: <= 64 MB
 - Fuel: <= 500,000,000
 - Max fn params: <= 12

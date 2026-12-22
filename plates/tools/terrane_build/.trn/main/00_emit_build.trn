@@ -52,8 +52,9 @@
       (let mlen 20)
       (if (gt 21 (sub n start)) (then (ret -1)))
       (let lim (sub n 21))
+      (if (lt lim 2) (then (ret -1)))
       (let_mut i (select (lt start 2) 2 start))
-      (while (inv (and (ge i start) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
+      (while (inv (and (ge i start) (ge i 2) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
         (if (and (eq (load_u8 src i) 95)
                  (eq (load_u8 src (sub i 1)) 34)
                  (ne (load_u8 src (sub i 2)) 92)
@@ -102,6 +103,7 @@
     (eff alloc fs)
     (ret bytes)
     (body
+      (if (gt (len src) 4194303) (then (ret "\x01native_emit: source exceeds 4 MiB limit")))
       (let n (len triple))
       (let is_llvm (call cur::slices_eq triple 0 n "llvm" 0 4))
       (let has_stream (ge (call find_stream_lib_marker src 0) 0))
@@ -115,23 +117,23 @@
             (then
               (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe src))
               (let fc (call stream_libs_compile ctx src false))
-              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
+              (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
               (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
           (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
             (then
               (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho src))
               (let fc (call stream_libs_compile ctx src true))
-              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
+              (if (or (eq (len fc) 0) (gt (len fc) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
               (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
           (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
             (then
               (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf src))
               (let fc (call stream_libs_compile ctx src true))
-              (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
+              (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
               (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
           (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf src))
           (let fc (call stream_libs_compile ctx src false))
-          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
+          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
           (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
       (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
         (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
@@ -278,6 +280,7 @@
   (fn compile_or_load_src
     (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes) (ref err_prefix bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
@@ -291,6 +294,8 @@
             (then
               (do (call emit_build_summary out_path hit_len is_native is_comp is_llvm json_out true))
               (ret 0)))))
+      (if (gt (len src) 4194303)
+        (then (do (host io.write_err "error: source exceeds 4 MiB limit\n")) (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
@@ -313,7 +318,7 @@
       (let_mut work_src src)
       (let_mut work_ast ast)
       (let lifted (call compiler/ir_opt::lift_closures src ast))
-      (if (ne (len lifted) (len src))
+      (if (and (ne (len lifted) (len src)) (le (len lifted) 4194303))
         (then
           (let ltoks (call compiler/sexpr_lexer::tokenize lifted))
           (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))
@@ -337,6 +342,7 @@
   (fn run_emit
     (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (or (eq (len out_path) 0) (eq (len path) 0) (gt (len path) 2048))
@@ -358,6 +364,7 @@
   (fn run_build_plate
     (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (or (eq (len target) 0) (eq (len out_path) 0))
@@ -375,7 +382,7 @@
               (if (gt (len synth) 4)
                 (then
                   (let mkl (call tlv::read_u32_le synth 0))
-                  (if (and (ge mkl 0) (lt (add 4 mkl) (len synth)))
+                  (if (and (ge mkl 0) (lt mkl (sub (len synth) 4)))
                     (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
       (if (eq (len linked_src) 0)
         (then (set linked_src (call pl::load_linked_plate_src target))))
@@ -385,6 +392,7 @@
   (fn run_native_exec
     (params (ref target bytes) (ref argv_nul bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let_mut src (alloc_bytes 0))
@@ -396,7 +404,7 @@
         (else
           (let tgt (select (gt (len target) 0) target "."))
           (set src (call pl::load_linked_plate_src tgt))))
-      (if (eq (len src) 0) (then (ret 1)))
+      (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
@@ -413,6 +421,7 @@
   (fn run_plate_compose
     (params (ref consumer_path bytes) (ref deps_nul bytes) (ref out_path bytes) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (or (eq (len consumer_path) 0) (eq (len out_path) 0) (not (host fs.exists consumer_path)))
@@ -423,7 +432,7 @@
       (let dlen (len deps_nul))
       (let_mut pos 0)
       (let_mut g 0)
-      (while (inv (and (ge pos 0) (le pos dlen) (ge g 0) (le g 64)))
+      (while (inv (and (ge pos 0) (le pos dlen) (ge g 0) (le g 64) (ge pcnt 0) (le pcnt g)))
         (decreases (sub 64 g)) (and (lt pos dlen) (lt g 64))
         (let z (call cur::index_of_byte deps_nul pos dlen 0))
         (let end (select (ge z 0) z dlen))
@@ -442,7 +451,7 @@
             (set pcnt (add pcnt 1))))
         (set pos (select (ge z 0) (add z 1) dlen))
         (set g (add g 1)))
-      (let req_sb (call sb::str_buf_new (add (len consumer) 4096)))
+      (let req_sb (call sb::str_buf_new 4096))
       (do (call sb::str_buf_push_u32_bytes req_sb consumer))
       (do (call sb::str_buf_push_u32_le req_sb pcnt))
       (do (call sb::str_buf_push_bytes req_sb (call sb::str_buf_finish psb)))
@@ -520,6 +529,7 @@
         (then
           (if (not (host fs.exists a1)) (then (ret 1)))
           (let raw_src (host fs.read_bytes a1))
+          (if (gt (len raw_src) 4194303) (then (ret 1)))
           (let ntoks (call compiler/sexpr_lexer::tokenize raw_src))
           (let nast (call compiler/sexpr_parser::parse_tokens ntoks))
           (let lifted_n (call compiler/ir_opt::lift_closures raw_src nast))
@@ -531,7 +541,7 @@
           (let _cm (host fs.chmod_exec a2))
           (ret 0)))
       (let linked_src (call pl::load_linked_plate_src a1))
-      (if (eq (len linked_src) 0) (then (ret 1)))
+      (if (or (eq (len linked_src) 0) (gt (len linked_src) 4194303)) (then (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize linked_src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module linked_src ast))
@@ -545,6 +555,7 @@
     (ret i64)
     (body
       (let argv (host io.args))
+      (if (gt (len argv) 65536) (then (ret 2)))
       (let iret (call try_internal_cmd argv))
       (if (ge iret 0) (then (ret iret)))
       (let res (call rtr::parse_argv argv (call u::release_version)))
@@ -554,6 +565,7 @@
         (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1)))) (ret 0)))
       (if (eq st 2)
         (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1)))) (ret 2)))
+      (if (lt (len res) 2) (then (ret 2)))
       (let cmd (load_u8 res 1))
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))

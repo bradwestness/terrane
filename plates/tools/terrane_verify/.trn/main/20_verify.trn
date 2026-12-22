@@ -9,6 +9,7 @@
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
   (use tools/overlay/spec as ov)
+  (use tools/terrane_verify/scenarios as sc)
 
   (fn spec_has_record_kind
     (params (ref sbuf buf) (val kind i64))
@@ -48,7 +49,7 @@
       (let rc (load parsed 8))
       (let_mut imp_cnt 0)
       (let_mut ri 0)
-      (while (inv (and (ge ri 0) (le ri 4096))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
+      (while (inv (and (ge ri 0) (le ri 4096) (ge imp_cnt 0) (le imp_cnt ri))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
         (let rb (add 16 (mul ri 6)))
         (if (gt (add rb 6) slen) (then (break)))
         (if (eq (load parsed rb) 42) (then (set imp_cnt (add imp_cnt 1))))
@@ -95,14 +96,14 @@
       (let res (call cli/verify/imports::verify_spec_imports req))
       (if (and (ge (len res) 1) (eq (load_u8 res 0) 0)) (then (ret true)))
       ; Decode first failure message from `[1][u32 fcnt][u32 stg][u32 msg]...`.
-      (if (ge (len res) 9)
+      (if (ge (len res) 13)
         (then
           (let sl (call tlv::read_u32_le res 5))
-          (let mp (add 9 sl))
-          (if (and (ge sl 0) (le (add mp 4) (len res)))
+          (if (and (ge sl 0) (le sl (sub (len res) 13)))
             (then
+              (let mp (add 9 sl))
               (let ml (call tlv::read_u32_le res mp))
-              (if (and (gt ml 0) (le (add (add mp 4) ml) (len res)))
+              (if (and (gt ml 0) (le ml (sub (len res) (add mp 4))))
                 (then (do (call sb::str_buf_push_slice err_sb res (add mp 4) ml))))))))
       (ret false)))
 
@@ -183,7 +184,8 @@
       (let eff_fuel (load eff_hdr 3))
       (let spec_has_smt (ne (band (shr_u eff_caps 35) 1) 0))
       (let spec_smt (band (shr_u eff_caps 33) 3))
-      (let eff_mode (select (ge mode_override 0) mode_override (select spec_has_smt spec_smt 0)))
+      (let eff_mode0 (select (ge mode_override 0) mode_override (select spec_has_smt spec_smt 0)))
+      (let eff_mode (select (and (ge eff_mode0 0) (le eff_mode0 2)) eff_mode0 0))
       (let eff_ov (select (eq eff_mode 1) 0 (select (eq eff_mode 2) 2 1)))
       (let imp_caps_ov (bor (band eff_caps 8589934591) (shl eff_ov 33)))
       (if (not (call verify_spec_imports_native spec_path spec_src parsed imp_caps_ov att_path err_sb))
@@ -224,7 +226,7 @@
               (if (ge (len lres) 9)
                 (then
                   (let em_l (call tlv::read_u32_le lres 5))
-                  (if (and (gt em_l 0) (le (add 9 em_l) (len lres)))
+                  (if (and (gt em_l 0) (le em_l (sub (len lres) 9)))
                     (then
                       (do (call sb::str_buf_push_slice err_sb lres 9 em_l))
                       (set wrote_lerr true)))))
@@ -233,9 +235,11 @@
               (store out 0 3)
               (ret false)))
           (let llen (call tlv::read_u32_le lres 1))
-          (if (or (le llen 0) (gt (add 5 llen) (len lres)))
+          (if (or (le llen 0) (gt llen (sub (len lres) 5)))
             (then (do (call sb::str_buf_push_bytes err_sb "link error: truncated linked module")) (ret false)))
           (set src (subslice_bytes lres 5 llen))))
+      (if (gt (len src) 4194303)
+        (then (do (call sb::str_buf_push_bytes err_sb "linked module exceeds 4 MiB")) (ret false)))
       (let toks0 (call compiler/sexpr_lexer::tokenize src))
       (let ast0 (call compiler/sexpr_parser::parse_tokens toks0))
       (if (or (lt (len ast0) 4) (ne (load ast0 0) 0))
@@ -255,7 +259,7 @@
           (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded: Memory <= 0 B forbids alloc effect"))
           (ret false)))
       (let contracted (call ov::apply_spec_overlay_native spec_src lres src ast0))
-      (if (eq (len contracted) 0)
+      (if (or (eq (len contracted) 0) (gt (len contracted) 4194303))
         (then
           (do (call sb::str_buf_push_bytes err_sb "spec contract/route overlay failed (unknown handler, ## Behavior signature, qualified struct type, or ## Constants drift)"))
           (store out 0 8)
@@ -270,7 +274,7 @@
       (let lifted_c (call compiler/ir_opt::lift_closures contracted ast))
       (let_mut vc_src contracted)
       (let_mut vc_ast ast)
-      (if (ne (len lifted_c) (len contracted))
+      (if (and (ne (len lifted_c) (len contracted)) (le (len lifted_c) 4194303))
         (then
           (let lctoks (call compiler/sexpr_lexer::tokenize lifted_c))
           (let lcast (call compiler/sexpr_parser::parse_tokens lctoks))
@@ -283,7 +287,7 @@
       (let lifted0 (call compiler/ir_opt::lift_closures src ast0))
       (let_mut base_src src)
       (let_mut base_ast ast0)
-      (if (ne (len lifted0) (len src))
+      (if (and (ne (len lifted0) (len src)) (le (len lifted0) 4194303))
         (then
           (let l0toks (call compiler/sexpr_lexer::tokenize lifted0))
           (let l0ast (call compiler/sexpr_parser::parse_tokens l0toks))
@@ -291,7 +295,7 @@
             (then (set base_src lifted0) (set base_ast l0ast)))))
       (if (not (call emit_and_check_wasm_budget base_src base_ast spec_src parsed eff_wasm out err_sb))
         (then (ret false)))
-      (if (not (call run_native_spec_scenarios spec_src src mod_cap_mask eff_arena eff_fuel out wit_sb err_sb)) (then (ret false)))
+      (if (not (call sc::run_native_spec_scenarios spec_src src mod_cap_mask eff_arena eff_fuel out wit_sb err_sb)) (then (ret false)))
       (store out 0 1)
       (ret true)))
 
@@ -302,6 +306,8 @@
     (ret bool)
     (body
       (let opt_src (call compiler/ir_opt::optimize_ir base_src base_ast))
+      (if (gt (len opt_src) 4194303)
+        (then (do (call sb::str_buf_push_bytes err_sb "optimized module exceeds 4 MiB")) (ret false)))
       (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
       (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
       (let raw_wasm (call compiler/wasm_emit::emit_module opt_src opt_ast))
@@ -342,7 +348,7 @@
         (then
           (let_mut sl -1)
           (let_mut i 0)
-          (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+          (while (inv (and (ge i 0) (le i n) (ge sl -1) (lt sl n))) (decreases (sub n i)) (lt i n)
             (let ch (load_u8 p i))
             (if (or (eq ch 47) (eq ch 92)) (then (set sl i)))
             (set i (add i 1)))
@@ -355,6 +361,7 @@
   (fn emit_vm_report_json
     (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (ref out buf) (ref wit_tlv bytes))
     (eff alloc io fs)
+    (req (ge (len out) 5))
     (ret unit)
     (body
       (let proved_n (load out 1))
@@ -432,6 +439,7 @@
   (fn run_verify_target_fmt
     (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if use_cache

@@ -15,7 +15,7 @@
     (body
       (let n (len raw))
       (let_mut pos pos0)
-      (if (gt (add pos 4) n) (then (ret unit)))
+      (if (or (lt pos 0) (gt pos (sub n 4))) (then (ret unit)))
       (let mcnt (call tlv::read_u32_le raw pos))
       (set pos (add pos 4))
       (do (host io.write_bytes "members (") (host io.write_i64 mcnt) (host io.write_bytes "):\n"))
@@ -60,7 +60,7 @@
       (let n (len raw))
       (let_mut pos pos0)
       (do (call sb::str_buf_push_bytes jb ",\"members\":["))
-      (if (le (add pos 4) n)
+      (if (and (ge pos 0) (le pos (sub n 4)))
         (then
           (let mcnt (call tlv::read_u32_le raw pos))
           (set pos (add pos 4))
@@ -101,6 +101,7 @@
   (fn run_plate_inspect
     (params (ref name bytes) (ref plates_dir bytes) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let pdir (select (gt (len plates_dir) 0) plates_dir "plates"))
@@ -156,7 +157,7 @@
                           (let fs (add pos 4))
                           (if (and (ge fl 0) (le fl (sub n fs)))
                             (then
-                              (let epsb (call sb::str_buf_new (add ml (add fl 4))))
+                              (let epsb (call sb::str_buf_new 128))
                               (do (call sb::str_buf_push_slice epsb raw ms ml))
                               (do (call sb::str_buf_push_bytes epsb "::"))
                               (do (call sb::str_buf_push_slice epsb raw fs fl))

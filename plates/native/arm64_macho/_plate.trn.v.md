@@ -8,7 +8,7 @@ ARM64 Mach-O executables with zero Rust, zero C compiler, zero external linker, 
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 112 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Max fn params: <= 12

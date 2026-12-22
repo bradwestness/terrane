@@ -8,6 +8,7 @@
   (fn run_serve
     (params (ref target bytes) (ref host_raw bytes) (ref port_raw bytes) (val verify_flag bool) (val release_flag bool))
     (eff alloc io fs proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let host_str (select (gt (len host_raw) 0) host_raw "127.0.0.1"))
@@ -22,10 +23,12 @@
       (if (lt (len synth_res) 8)
         (then (do (host io.write_err "serve error: failed to synthesize server for ## Routes plate\n")) (ret 1)))
       (let mkl (call tlv::read_u32_le synth_res 0))
-      (if (or (le mkl 0) (ge (add 4 mkl) (len synth_res)))
+      (if (or (le mkl 0) (ge mkl (sub (len synth_res) 4)))
         (then (do (host io.write_err "serve error: malformed synthesized server\n")) (ret 1)))
       (let mk16 (subslice_bytes synth_res 4 mkl))
       (let full_src (subslice_bytes synth_res (add 4 mkl) (sub (len synth_res) (add 4 mkl))))
+      (if (gt (len full_src) 4194303)
+        (then (do (host io.write_err "serve error: synthesized server exceeds 4 MiB\n")) (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize full_src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module full_src ast))

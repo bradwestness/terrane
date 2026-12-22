@@ -86,14 +86,10 @@ jobs:
           python3 scripts/test-native-cli.py --bin-dir /tmp/terrane-boot/bin
           /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/valid --profile core
           /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
-          if [ "$CI_SCOPE" = "plate-leaf" ] && [ -n "$AFFECTED_PLATES" ]; then
-            echo "Verifying PR-affected Plate subgraph: $AFFECTED_PLATES"
-            for pdir in $AFFECTED_PLATES; do
-              if [ -d "$pdir" ]; then
-                /tmp/terrane-boot/bin/terrane verify "$pdir"
-              fi
-            done
-          fi
+          /tmp/terrane-boot/bin/terrane lint plates --profile wasm
+          /tmp/terrane-boot/bin/terrane verify plates -j 4
+          /tmp/terrane-boot/bin/terrane verify examples/snippets -j 4
+          /tmp/terrane-boot/bin/terrane verify examples/greeter/main.trn.v.md
           python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm /tmp/terrane-boot/bin/terrane verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-03 wasm /tmp/terrane-boot/bin/terrane verify --json

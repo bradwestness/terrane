@@ -59,7 +59,7 @@
       (if (eq (len z3_wasm) 0) (then (ret (host smt.z3 script))))
       (let self_exe (host fs.self_exe))
       (let tb_exe (call os::resolve_sibling_or_current self_exe "terrane-build" (call os::host_is_windows)))
-      (if (or (eq (len tb_exe) 0) (not (host fs.exists tb_exe)))
+      (if (or (eq (len tb_exe) 0) (not (host fs.exists tb_exe)) (gt (len z3_wasm) 65000))
         (then (ret (alloc_bytes 0))))
       (let argv_nul (call cmd::argv_join2 "__run_wasm_pipe" z3_wasm))
       (let res (call cmd::run_capture tb_exe argv_nul script))

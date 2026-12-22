@@ -19,7 +19,7 @@
       (if (lt (len ast) 4) (then (ret false)))
       (let nc (load ast 1))
       (let top (load ast 2))
-      (if (or (le nc 0) (lt top 0) (ge top nc) (lt (len ast) (add 4 (mul nc 4)))) (then (ret false)))
+      (if (or (le nc 0) (gt nc 10000000) (lt top 0) (ge top nc) (lt (len ast) (add 4 (mul nc 4)))) (then (ret false)))
       (let fc (load ast (add 6 (mul top 4))))
       (if (or (lt fc 0) (ge fc nc)) (then (ret false)))
       (let ns_n (load ast (add 7 (mul fc 4))))
@@ -56,8 +56,8 @@
     (eff)
     (ret bool)
     (body
+      (if (or (lt qstart 0) (gt qend (len smt)) (lt qend 9) (ge qstart (sub qend 9))) (then (ret false)))
       (let ns (add qstart 9))
-      (if (or (lt qstart 0) (gt qend (len smt)) (ge ns qend)) (then (ret false)))
       (let bar (call cur::index_of_byte smt ns qend 124))
       (if (lt bar ns) (then (ret false)))
       (ret (call cur::slices_eq smt ns (sub bar ns) fn_name 0 (len fn_name)))))
@@ -68,9 +68,10 @@
     (eff alloc)
     (ret unit)
     (body
+      (if (or (lt qstart 0) (lt qlen 10) (gt qstart (len smt)) (gt qlen (sub (len smt) qstart))) (then (ret unit)))
       (let ns (add qstart 9))
       (let qe (add qstart qlen))
-      (if (or (lt qstart 0) (lt qlen 10) (gt qe (len smt)) (ge ns qe)) (then (ret unit)))
+      (if (ge ns qe) (then (ret unit)))
       (let nl (call cur::index_of_byte smt ns qe 10))
       (let le_ (select (ge nl ns) nl qe))
       (let b1 (call cur::index_of_byte smt ns le_ 124))
@@ -85,12 +86,15 @@
   (fn run_prove
     (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists path))
         (then (do (host io.write_err "error: file not found\n")) (ret 1)))
       (if use_cache (then (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let src (host fs.read_bytes path))
+      (if (gt (len src) 4194303)
+        (then (do (host io.write_err "prove failed: module exceeds 4 MiB\n")) (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (or (lt (len ast) 4) (ne (load ast 0) 0))
@@ -120,13 +124,14 @@
       (let lifted_p (call compiler/ir_opt::lift_closures src ast))
       (let_mut p_src src)
       (let_mut p_ast ast)
-      (if (ne (len lifted_p) (len src))
+      (if (and (ne (len lifted_p) (len src)) (le (len lifted_p) 4194303))
         (then
           (let lptoks (call compiler/sexpr_lexer::tokenize lifted_p))
           (let lpast (call compiler/sexpr_parser::parse_tokens lptoks))
           (if (and (ge (len lpast) 4) (eq (load lpast 0) 0))
             (then (set p_src lifted_p) (set p_ast lpast)))))
-      (let smt (call compiler/smt_vcgen::generate_vcs_mode p_src p_ast mode))
+      (let smt_m (select (and (ge mode 0) (le mode 2)) mode 0))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode p_src p_ast smt_m))
       (let n (len smt))
       (let umeta (alloc 32768))
       (let_mut ucnt 0)
@@ -135,11 +140,11 @@
       (let_mut proved 0)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g SMT_MAX_OBLIGATIONS) (ge ucnt 0) (le ucnt SMT_MAX_OBLIGATIONS)))
+        (inv (and (ge g 0) (le g SMT_MAX_OBLIGATIONS) (ge ucnt 0) (le ucnt SMT_MAX_OBLIGATIONS) (ge total 0) (le total g) (ge proved 0) (le proved total)))
         (decreases (sub SMT_MAX_OBLIGATIONS g))
         (and (ge qstart 0) (lt qstart n) (lt g SMT_MAX_OBLIGATIONS))
         (let nxt (call u::find_next_query smt (add qstart 8)))
-        (let qend (select (ge nxt 0) nxt n))
+        (let qend (select (and (ge nxt qstart) (le nxt n)) nxt n))
         (let qlen (sub qend qstart))
         (if (or (eq (len fn_filter) 0) (call query_matches_fn smt qstart qend fn_filter))
           (then
@@ -160,7 +165,9 @@
       (let fail_b (alloc 1))
       (store fail_b 0 -1)
       (if (and (not truncated) (gt ucnt 0))
-        (then (set proved (add proved (call run_prove_batches_exec smt umeta ucnt jobs use_cache z3_wasm fail_b)))))
+        (then
+          (let added_p (call run_prove_batches_exec smt umeta ucnt jobs use_cache z3_wasm fail_b))
+          (if (and (ge added_p 0) (le added_p ucnt)) (then (set proved (add proved added_p))))))
       (let ok (and (not truncated) (eq proved total)))
       (let fail_loc_sb (call sb::str_buf_new 64))
       (if truncated
@@ -209,15 +216,19 @@
   (fn run_check_or_lex_parse
     (params (val cmd i64) (ref path bytes) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists path))
         (then (do (host io.write_err "error: file not found\n")) (ret 1)))
       (let src (host fs.read_bytes path))
+      (if (gt (len src) 4194303)
+        (then (do (host io.write_err "error: module exceeds 4 MiB\n")) (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (if (eq cmd 11)
         (then
-          (let ntoks (select (ge (len toks) 1) (load toks 0) 0))
+          (let_mut ntoks 0)
+          (if (ge (len toks) 1) (then (set ntoks (load toks 0))))
           (if json_out
             (then
               (let jb (call sb::str_buf_new 64))
@@ -230,8 +241,9 @@
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (eq cmd 12)
         (then
-          (let pstat (select (ge (len ast) 2) (load ast 0) 1))
-          (let nnodes (select (ge (len ast) 2) (load ast 1) 0))
+          (let_mut pstat 1)
+          (let_mut nnodes 0)
+          (if (ge (len ast) 2) (then (set pstat (load ast 0)) (set nnodes (load ast 1))))
           (let pok (eq pstat 0))
           (if json_out
             (then
@@ -260,8 +272,9 @@
               (do (host io.write_err (call sb::str_buf_finish eb)))
               (ret 1)))))
       (let chk (call compiler/ir_checker::check_module src ast))
-      (let errs (select (ge (len chk) 2) (load chk 0) 1))
-      (let fns (select (ge (len chk) 2) (load chk 1) 0))
+      (let_mut errs 1)
+      (let_mut fns 0)
+      (if (ge (len chk) 2) (then (set errs (load chk 0)) (set fns (load chk 1))))
       (if json_out
         (then
           (let jb (call sb::str_buf_new 96))
@@ -291,6 +304,7 @@
   (fn emit_lint_json
     (params (val core_only bool) (val checked i64) (val errs i64))
     (eff alloc io)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let jb (call sb::str_buf_new 128))
@@ -309,6 +323,7 @@
   (fn run_lint_target
     (params (ref path bytes) (val core_only bool) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let p (select (eq (len path) 0) (call os::default_plates_root) path))
@@ -321,7 +336,7 @@
           (let_mut pos 0)
           (let_mut g 0)
           (while
-            (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 8192)))
+            (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 8192) (ge checked 0) (le checked g) (ge errs 0) (le errs checked)))
             (decreases (sub 8192 g))
             (and (lt pos n) (lt g 8192))
             (let_mut nl pos)
@@ -422,9 +437,11 @@
   (fn main
     (params)
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let argv (host io.args))
+      (if (gt (len argv) 65536) (then (ret 2)))
       (let wret (call try_internal_worker argv))
       (if (ge wret 0) (then (ret wret)))
       (let iret (call try_internal_verify_file_json argv))
@@ -436,6 +453,7 @@
         (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1)))) (ret 0)))
       (if (eq st 2)
         (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1)))) (ret 2)))
+      (if (lt (len res) 2) (then (ret 2)))
       (let cmd (load_u8 res 1))
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))

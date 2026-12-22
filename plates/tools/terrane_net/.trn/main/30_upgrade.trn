@@ -10,6 +10,7 @@
   (fn upg_write_err
     (params (val json_out bool) (ref msg bytes) (ref pm bytes) (ref hint bytes))
     (eff alloc io)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if json_out
@@ -37,7 +38,7 @@
     (ret bool)
     (body
       (if is_win (then (ret (host fs.write_bytes path content))))
-      (let tmp_b (call sb::str_buf_new (add (len path) 8)))
+      (let tmp_b (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_bytes tmp_b path))
       (do (call sb::str_buf_push_bytes tmp_b ".tmp"))
       (let tmp_p (call sb::str_buf_finish tmp_b))
@@ -64,7 +65,7 @@
       (let bin_dir (call inst::root_file_path root "bin" false))
       (do (call os::mkdir_p bin_dir))
       (let dst_shim (call inst::root_file_path bin_dir "terrane" false))
-      (let tmp_b (call sb::str_buf_new (add (len dst_shim) 8)))
+      (let tmp_b (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_bytes tmp_b dst_shim))
       (do (call sb::str_buf_push_bytes tmp_b ".tmp"))
       (let tmp_p (call sb::str_buf_finish tmp_b))
@@ -145,6 +146,7 @@
   (fn upg_run_rollback
     (params (ref root bytes) (ref cur_ver bytes) (val is_win bool) (val json_out bool))
     (eff alloc io fs proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (eq (len root) 0)
@@ -184,6 +186,7 @@
   (fn upg_print_check
     (params (ref cur_ver bytes) (ref target_ver bytes) (ref pm bytes) (ref hint bytes) (ref self_exe bytes) (val json_out bool))
     (eff alloc io)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let same (and (eq (len cur_ver) (len target_ver)) (call cur::slices_eq cur_ver 0 (len cur_ver) target_ver 0 (len target_ver))))
@@ -240,6 +243,7 @@
   (fn upg_install_release
     (params (ref root bytes) (ref cur_ver bytes) (ref target_ver bytes) (ref source_url bytes) (val is_win bool) (val json_out bool))
     (eff alloc io fs proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let triple (call os::host_target_triple))
@@ -315,6 +319,7 @@
   (fn run_upgrade
     (params (val check_only bool) (ref req_ver bytes) (val rollback bool) (ref source_url bytes) (val json_out bool))
     (eff alloc io fs proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let self_exe (host fs.self_exe))

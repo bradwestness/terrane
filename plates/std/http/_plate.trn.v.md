@@ -6,7 +6,7 @@ Capability-confined virtualized HTTP client (`client`, `SimHttp`), HTTP server r
 - Only: `alloc, async, clock, fs, http, net`
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 48 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
 - Overflow: checked
