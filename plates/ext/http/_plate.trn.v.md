@@ -19,6 +19,11 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `ext/http/h2_server` (`Only: alloc, clock, fs, net, rng`) — RFC 9113 HTTP/2 server over TLS 1.3
   ALPN `"h2"`, cleartext `h2c` prior knowledge, and cleartext `Upgrade: h2c` (`101 Switching
   Protocols` -> Stream 1) with concurrent stream multiplexing, flow control, and response trailers
+- `ext/http/stream` (`Only: alloc, fs, net`) — streaming HTTP/1.1 request/response bodies without
+  full-payload buffering, Server-Sent Events (SSE) server & client, and RFC 7578 `multipart/form-data`
+- `ext/http/ws` (`Only: alloc, clock, fs, net, rng`) — full-duplex RFC 6455 WebSocket client &
+  server over cleartext `ws://` and pure-Terrane TLS 1.3 `wss://` with SHA-1 handshake, masking,
+  fragmentation reassembly, and `PING`/`PONG`/`CLOSE` control frames
 
 ## Permissions
 - Only: `alloc, io, clock, rng, fs, http, net`
@@ -31,6 +36,7 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/compress` (allow: `alloc`)
+- `std/crypto` (allow: `alloc, rng`)
 - `std/net` (allow: `alloc, fs, net`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)

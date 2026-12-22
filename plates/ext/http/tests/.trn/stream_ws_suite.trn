@@ -1,0 +1,84 @@
+; Native unit tests for `ext/http/stream` and `ext/http/ws`.
+(module ext/http/tests/stream_ws_suite
+  (use std/core/cursor as cur)
+  (use std/crypto/encoding as enc)
+  (use ext/http/stream as st)
+  (use ext/http/ws as ws)
+
+  (fn test_sse_and_multipart_codecs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. SSE multi-line formatting & CR/LF injection neutralization
+      (let f1 (call st::sse_format_event "post\r\nevil" "line1\nline2" "id-42\n" 3000))
+      (let e1 (call st::sse_parse_next f1 0))
+      (if (or (not (get e1 ok)) (get e1 eof) (get e1 need_more)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get e1 event_name) "postevil")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get e1 data) "line1\nline2")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get e1 id) "id-42")) (then (ret false)))
+      (if (ne (get e1 retry_ms) 3000) (then (ret false)))
+      (let e_end (call st::sse_parse_next f1 (get e1 next_off)))
+      (if (not (get e_end eof)) (then (ret false)))
+      ; 2. SSE comment & incomplete buffer -> need_more
+      (let cm (call st::sse_format_comment "keepalive\n"))
+      (if (not (call cur::bytes_eq cm ":keepalive\n\n")) (then (ret false)))
+      (let inc (call st::sse_parse_next "data: half" 0))
+      (if (or (get inc ok) (not (get inc need_more))) (then (ret false)))
+      ; 3. RFC 7578 multipart/form-data
+      (let b1 (call st::multipart_boundary "multipart/form-data; boundary=\"----TrnBnd\""))
+      (if (not (call cur::bytes_eq b1 "----TrnBnd")) (then (ret false)))
+      (let b2 (call st::multipart_boundary "multipart/form-data; boundary=abc123; charset=utf-8"))
+      (if (not (call cur::bytes_eq b2 "abc123")) (then (ret false)))
+      (let mp_body "------TrnBnd\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello World\r\n------TrnBnd\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pic.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n------TrnBnd--\r\n")
+      (let p1 (call st::multipart_next_part mp_body b1 0))
+      (if (or (not (get p1 ok)) (not (call cur::bytes_eq (get p1 name) "title"))
+              (not (call cur::bytes_eq (get p1 data) "Hello World")))
+        (then (ret false)))
+      (let p2 (call st::multipart_next_part mp_body b1 (get p1 next_off)))
+      (if (or (not (get p2 ok)) (not (call cur::bytes_eq (get p2 name) "file"))
+              (not (call cur::bytes_eq (get p2 filename) "pic.png"))
+              (not (call cur::bytes_eq (get p2 content_type) "image/png"))
+              (not (call cur::bytes_eq (get p2 data) "PNGDATA")))
+        (then (ret false)))
+      (let p3 (call st::multipart_next_part mp_body b1 (get p2 next_off)))
+      (ret (and (not (get p3 ok)) (get p3 eof)))))
+
+  (fn test_ws_sha1_and_framing
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. FIPS 180-4 SHA-1 NIST vector "abc"
+      (let dig (call ws::sha1_digest "abc"))
+      (if (not (call cur::bytes_eq (call enc::hex_encode dig) "a9993e364706816aba3e25717850c26c9cd0d89d"))
+        (then (ret false)))
+      ; 2. RFC 6455 §1.3 exact Sec-WebSocket-Accept test vector
+      (let acc (call ws::ws_accept_key "dGhlIHNhbXBsZSBub25jZQ=="))
+      (if (not (call cur::bytes_eq acc "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+        (then (ret false)))
+      ; 3. 7-bit masked client frame roundtrip
+      (let mk "\x37\xfa\x21\x3d")
+      (let f_small (call ws::ws_encode_frame ws::WS_OP_TEXT "Hello WS!" true true mk))
+      (let d_small (call ws::ws_decode_frame f_small 0 65536))
+      (if (or (not (get d_small ok)) (not (get d_small fin)) (not (get d_small masked))
+              (ne (get d_small opcode) ws::WS_OP_TEXT)
+              (not (call cur::bytes_eq (get d_small payload) "Hello WS!")))
+        (then (ret false)))
+      ; 4. 16-bit extended length (300 bytes) unmasked server frame roundtrip
+      (let big (alloc_bytes 300))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 300))) (decreases (sub 300 i)) (lt i 300)
+        (store_u8 big i (add 65 (rem i 26)))
+        (set i (add i 1)))
+      (let f_big (call ws::ws_encode_frame ws::WS_OP_BIN big true false ""))
+      (let d_big (call ws::ws_decode_frame f_big 0 65536))
+      (if (or (not (get d_big ok)) (get d_big masked) (ne (get d_big opcode) ws::WS_OP_BIN)
+              (not (call cur::bytes_eq (get d_big payload) big)))
+        (then (ret false)))
+      ; 5. Upgrade request validation
+      (let good_h "host: example.com\nupgrade: websocket\nconnection: keep-alive, Upgrade\nsec-websocket-version: 13\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\n")
+      (if (not (call ws::ws_is_upgrade_request "GET" good_h)) (then (ret false)))
+      (if (call ws::ws_is_upgrade_request "POST" good_h) (then (ret false)))
+      (ret true)))
+)

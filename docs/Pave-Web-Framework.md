@@ -86,24 +86,20 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 
 ---
 
-## 4. Fingerprinted Static Assets (`## Assets`)
+## 4. Static Assets (`## Assets`: `(embed)`, `(disk)`, and `(external)`)
 
-Declare a static asset directory in `_plate.trn.v.md`:
+Declare static asset mounts in `_plate.trn.v.md`:
 
 ```markdown
 ## Assets
-- `/static/` <- `assets/`
+- `/static/` <- `assets/` (embed)
+- `/media/` <- `public/media/` (disk)
+- `/cdn/` <- `https://cdn.example.com/v1/` (external)
 ```
 
-Terrane synthesizes `<plate>/assets` with O(1) lookup and zero runtime filesystem I/O:
-- `assets::url("app.css")` -> `"/static/app.<8-hex-blake3>.css"`
-- `assets::inline("icons/sun.svg")` -> raw asset bytes (for dynamic SVG selection)
-- `assets::etag("app.css")` / `assets::mime("app.css")`
-- `assets::serve(target, req_headers)` -> `std/http/server` response envelope handling:
-  - `200 OK` with exact MIME type and `ETag`
-  - `304 Not Modified` when `If-None-Match` matches
-  - `Cache-Control: public, max-age=31536000, immutable` for fingerprinted URLs (`Cache-Control: public, no-cache` for un-fingerprinted paths)
-  - Empty bytes when `target` is not an asset route (fall through to your controller)
+- **`(embed)` (default):** Embeds small CSS/JS/SVG assets directly into `<plate>/assets` with BLAKE3-fingerprinted URLs (`assets::url("app.css")` -> `"/static/app.<8-hex>.css"`), zero runtime disk I/O, `assets::inline`, `assets::etag`, `assets::mime`, and `assets::serve(target, req_headers)` (`200`/`304`, immutable `Cache-Control`).
+- **`(disk)`:** Keeps large or mutable files (images, podcasts, video, blog archives) **out of the compiled executable** while validating the relative directory at compile time. Pair `assets::mount_root("/media/")` with **`ext/pave/static::static_serve_file`** to stream files directly from disk in 64 KB chunks with Z3-proved path-traversal/dotfile rejection, O(1) BLAKE3 `ETag`/`304`, and `206 Partial Content` byte-range streaming.
+- **`(external)`:** Resolves `assets::url("/cdn/hero.webp")` straight to `"https://cdn.example.com/v1/hero.webp"` (validating `https://`/`http://` at compile time, never touching local disk).
 
 ---
 
@@ -123,9 +119,13 @@ Terrane synthesizes `<plate>/assets` with O(1) lookup and zero runtime filesyste
 - Request inspection: `is_hx_request(headers)`, `is_hx_boosted(headers)`, `hx_target_header(headers)`, `hx_trigger_id(headers)`.
 - Response headers: `hx_redirect(url)`, `hx_with_trigger(resp, event)`, `hx_with_reswap(resp, strategy)`, `hx_with_retarget(resp, selector)`, `hx_with_push_url(resp, url)`.
 
-### `ext/pave/attrs` — Programmatic `HtmlBuilder` HTMX Attributes
+### `ext/pave/attrs` — Programmatic `HtmlBuilder` HTMX & SSE Attributes
 
-When building HTML fragments programmatically via `std/html/builder::HtmlBuilder`, `ext/pave/attrs` provides Z3-verified `hx_get`, `hx_post`, `hx_put`, `hx_patch`, `hx_delete`, `hx_target`, `hx_swap`, `hx_swap_oob`, `hx_trigger`, `hx_vals`, `hx_confirm`, and `hx_boost`. Z3 statically enforces `h.in_open_tag == 1` across Plates so attributes can never be emitted after closing a start tag.
+When building HTML fragments programmatically via `std/html/builder::HtmlBuilder`, `ext/pave/attrs` provides Z3-verified `hx_get`, `hx_post`, `hx_put`, `hx_patch`, `hx_delete`, `hx_target`, `hx_swap`, `hx_swap_oob`, `hx_trigger`, `hx_vals`, `hx_confirm`, `hx_boost`, plus HTMX SSE helpers (`hx_ext`, URL-sanitized `sse_connect`, `sse_swap`, `sse_close`). Z3 statically enforces `h.in_open_tag == 1` across Plates so attributes can never be emitted after closing a start tag.
+
+### `ext/pave/static` — Runtime Disk Static Asset Streaming
+
+For `(disk)` mounts and large/mutable media, `ext/pave/static` streams files directly from disk in bounded 64 KB `pread` chunks (`static_serve_file`) with Z3-proved path-traversal & dotfile rejection (`static_resolve_safe_path`), O(1) BLAKE3 `ETag`/`304 Not Modified`, and RFC 9110 `206 Partial Content` / `416` byte-range streaming.
 
 ### `ext/pave/dev` — `terrane dev` Browser Live-Reload
 
