@@ -1,8 +1,9 @@
-# ext/webwasm/bridge
+# ext/browser/bridge
 
-Browser-side WebAssembly loader and packed-ABI marshaling bridge (`bridge_js`,
-`bridge_http_response`, `bridge_script_tag`) for calling zero-import Terrane `Only: alloc` `.wasm`
-modules cleanly from browser pages with automatic `__terrane_heap_ptr` arena reclamation.
+Browser-side WebAssembly loader, `dom` capability host runtime, closure dispatcher
+(`__indirect_function_table`), and explicit bidirectional JS interop bridge (`bridge_js`,
+`bridge_http_response`, `bridge_script_tag`) supporting both zero-import `Only: alloc` modules
+(auto-resetting arena per call) and stateful `Only: alloc, dom` browser apps.
 
 ## Permissions
 - Only: `alloc`
@@ -12,7 +13,7 @@ modules cleanly from browser pages with automatic `__terrane_heap_ptr` arena rec
 - `std/http` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 12 KB
+- Wasm size: <= 16 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
 - Overflow: checked
@@ -22,8 +23,10 @@ modules cleanly from browser pages with automatic `__terrane_heap_ptr` arena rec
 ### `bridge_js() -> bytes`
 
 Returns the compact, self-contained browser JavaScript runtime (`window.TerraneWasm`) supporting
-`TerraneWasm.load(url)` with `.callText(fn, ...args)`, `.callBytes(fn, ...args)`, and
-`.callI64(fn, ...args)` and automatic `__terrane_heap_ptr` arena reset per call.
+`TerraneWasm.load(url, opts)` with the complete `dom.*` Wasm import namespace, `__indirect_function_table`
+closure invocation, capability-scoped `opts.js` interop (`dom.js_call`, `dom.js_call_i64`,
+`dom.js_call_cb`), `.callText`, `.callBytes`, `.callI64`, `.callClosureText`, `.callClosureI64`,
+and automatic `mount()` bootstrap.
 
 - Returns `len(result) >= 64`
 

@@ -11,7 +11,7 @@
   (use ext/http/ws as ws)
   (use ext/pave/page as pg)
   (use ext/pave/dev as pdev)
-  (use ext/webwasm/bridge as ww)
+  (use ext/browser/bridge as ww)
   (use skypulse/app as app)
   (use skypulse/assets as ast)
   (use skypulse/radar as rad)

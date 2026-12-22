@@ -132,20 +132,21 @@
         (elif (eq bit 256) (ret "net"))
         (elif (eq bit 512) (ret "smt"))
         (elif (eq bit 1024) (ret "wasm"))
-        (elif (eq bit 2048) (ret "proc")))
+        (elif (eq bit 2048) (ret "proc"))
+        (elif (eq bit 4096) (ret "dom")))
       (ret "unknown")))
 
-  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net, smt, wasm, proc`).
+  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net, smt, wasm, proc, dom`).
   (fn format_effects_sb
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64))
     (eff alloc)
     (ret unit)
     (body
-      (if (eq (band mask 4095) 0)
+      (if (eq (band mask 8191) 0)
         (then
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "none"))
           (ret unit)))
-      (let order (alloc 12))
+      (let order (alloc 13))
       (store order 0 2)
       (store order 1 4)
       (store order 2 8)
@@ -158,12 +159,13 @@
       (store order 9 512)
       (store order 10 1024)
       (store order 11 2048)
+      (store order 12 4096)
       (let_mut first 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 12) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-        (decreases (sub 12 i))
-        (lt i 12)
+        (inv (and (ge i 0) (le i 13) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub 13 i))
+        (lt i 13)
         (let bit (load order i))
         (if (ne (band mask bit) 0)
           (then

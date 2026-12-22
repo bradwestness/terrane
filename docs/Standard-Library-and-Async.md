@@ -18,7 +18,7 @@ Consumers narrow access via **static capability attenuation** in `## Dependencie
 
 ### `std/` vs. `plates/ext/`
 
-Keep `plates/std/` strictly unopinionated and compact (`<= 32 KB` Wasm ceiling). Opinionated 90%-case application frameworks and heavyweight codecs live in **`plates/ext/`** (16 first-party sub-plates: `ext/pave`, `ext/http`, `ext/grpc`, `ext/tls`, `ext/auth`, `ext/sqlite`, `ext/storage`, `ext/config`, `ext/host`, `ext/log`, `ext/otel`, `ext/resilience`, `ext/cli`, `ext/brotli`, `ext/bench`, `ext/webwasm`) — see [[Building Apps & Extensions|Building-Apps]] and [[Pave Web Framework|Pave-Web-Framework]].
+Keep `plates/std/` strictly unopinionated and compact (`<= 32 KB` Wasm ceiling). Opinionated 90%-case application frameworks and heavyweight codecs live in **`plates/ext/`** (16 first-party sub-plates: `ext/pave`, `ext/http`, `ext/grpc`, `ext/tls`, `ext/auth`, `ext/sqlite`, `ext/storage`, `ext/config`, `ext/host`, `ext/log`, `ext/otel`, `ext/resilience`, `ext/cli`, `ext/brotli`, `ext/bench`, `ext/browser`) — see [[Building Apps & Extensions|Building-Apps]] and [[Pave Web Framework|Pave-Web-Framework]].
 
 ### Why Stratified Beats a Monolithic BCL
 1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/json` cannot silently pull in filesystem or network authority. A directory's `_plate.trn.v.md` (e.g. `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.

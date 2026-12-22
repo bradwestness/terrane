@@ -9602,11 +9602,11 @@ class NativeCliSuite:
                 assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
     def test_example_skypulse_sse_and_browser_wasm(self) -> None:
-        """Suite #52: ext/webwasm browser bridge + examples/skypulse (isomorphic radar.wasm,
+        """Suite #52: ext/browser bridge + examples/skypulse (isomorphic radar.wasm,
         probe --mock, live multi-event SSE server, fingerprinted application/wasm delivery,
         and 4-target cross-compilation)."""
-        res_ww = run_cmd([self.terrane, "test", "plates/ext/webwasm"], cwd=self.repo_root)
-        assert b"test ok:" in res_ww.stdout, f"ext/webwasm test failed:\n{res_ww.stdout}\n{res_ww.stderr}"
+        res_ww = run_cmd([self.terrane, "test", "plates/ext/browser"], cwd=self.repo_root)
+        assert b"test ok:" in res_ww.stdout, f"ext/browser test failed:\n{res_ww.stdout}\n{res_ww.stderr}"
 
         # Verify radar.wasm re-emits deterministically & matches checked-in asset with zero imports
         with tempfile.TemporaryDirectory(prefix="trn_skypulse_") as td:
@@ -10053,6 +10053,179 @@ class NativeCliSuite:
             res = run_cmd([str(nat_bin)], cwd=root)
             assert res.stdout.strip() == b"EXT_CLOSURES_OK", f"unexpected output: {res.stdout!r} {res.stderr!r}"
 
+    def test_dom_capability_and_js_interop(self) -> None:
+        """Suite #55: End-to-end `dom` capability (`ext/browser/dom`), `ext/browser/bridge`
+        JS runtime execution in V8 (`node`/`deno`), capturing DOM closure callbacks via
+        `__indirect_function_table`, bidirectional JS <-> Terrane interop, and capability denial."""
+        run_cmd([self.terrane, "verify", "plates/ext/browser/dom.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/browser"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory(prefix="trn_dom_interop_") as td:
+            root = Path(td)
+            for sub in ("core", "alloc", "http"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, root / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", root / "plates" / "std" / "_plate.trn.v.md")
+            shutil.copytree(self.repo_root / "plates" / "ext" / "browser", root / "plates" / "ext" / "browser")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", root / "plates" / "ext" / "_plate.trn.v.md")
+
+            plate = root / "plates" / "dom_demo"
+            (plate / ".trn").mkdir(parents=True)
+            (plate / "_plate.trn.v.md").write_text(
+                "# dom_demo\n\n"
+                "## Permissions\n- Only: `alloc, dom`\n\n"
+                "## Entrypoint\n- `main::mount`\n\n"
+                "## Dependencies\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 512 KB\n- Fuel: <= 500,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (plate / "main.trn.v.md").write_text(
+                "# dom_demo/main\n\n"
+                "## Dependencies\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Behavior\n\n"
+                "### `mount() -> unit`\n\n"
+                "### `greet(name: bytes) -> bytes`\n\n"
+                "### `mul_check(a: int, b: int) -> int`\n",
+                encoding="utf-8",
+            )
+            (plate / ".trn" / "main.trn").write_text(
+                "(module dom_demo/main\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/browser/dom as dom)\n"
+                "  (fn greet (params (ref name bytes)) (eff alloc) (ret bytes)\n"
+                "    (body\n"
+                "      (let b (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes b \"Hello, \"))\n"
+                "      (do (call sb::str_buf_push_bytes b name))\n"
+                "      (do (call sb::str_buf_push_bytes b \"!\"))\n"
+                "      (ret (call sb::str_buf_finish b))))\n"
+                "  (fn mul_check (params (val a i64) (val b i64)) (eff dom) (ret i64)\n"
+                "    (body (ret (call dom::js_call_i64 \"jsMul\" a b))))\n"
+                "  (fn mount (params) (eff alloc dom) (ret unit)\n"
+                "    (body\n"
+                "      (do (call dom::set_text \"#title\" \"Terrane Browser Ready\"))\n"
+                "      ; 1. Terrane -> JS string interop\n"
+                "      (let usd (call dom::js_call \"formatUsd\" \"1234.5\"))\n"
+                "      (do (call dom::set_text \"#price\" usd))\n"
+                "      ; 2. Explicit capability boundary: ungranted JS fn returns empty string safely\n"
+                "      (let blocked (call dom::js_call \"eval\" \"1+1\"))\n"
+                "      (do (call dom::set_text \"#blocked\" blocked))\n"
+                "      ; 3. Stateful capturing closure registered on DOM click via __indirect_function_table\n"
+                "      (let clicks (alloc 1))\n"
+                "      (store clicks 0 0)\n"
+                "      (do (call dom::on \"#btn\" \"click\"\n"
+                "        (lambda dom::EventHandler (cap (clicks buf)) (params (ref ev bytes))\n"
+                "          (if (ge (len clicks) 1)\n"
+                "            (then\n"
+                "              (let n (load clicks 0))\n"
+                "              (if (and (ge n 0) (lt n 1000))\n"
+                "                (then\n"
+                "                  (let next (add n 1))\n"
+                "                  (store clicks 0 next)\n"
+                "                  (let b (call sb::str_buf_new 24))\n"
+                "                  (do (call sb::str_buf_push_bytes b \"clicks=\"))\n"
+                "                  (do (call sb::str_buf_push_i64 b next))\n"
+                "                  (do (call dom::set_text \"#count\" (call sb::str_buf_finish b)))))))\n"
+                "          (ret unit))))\n"
+                "      ; 4. Bidirectional Terrane -> JS -> capturing Terrane closure -> JS -> Terrane\n"
+                "      (let prefix \"TRN:\")\n"
+                "      (let rt (call dom::js_call_cb \"roundtrip\" \"ping\"\n"
+                "        (lambda dom::JsCallback (cap (prefix bytes)) (params (ref msg bytes))\n"
+                "          (let b (call sb::str_buf_new 32))\n"
+                "          (do (call sb::str_buf_push_bytes b prefix))\n"
+                "          (do (call sb::str_buf_push_bytes b msg))\n"
+                "          (ret (call sb::str_buf_finish b)))))\n"
+                "      (do (call dom::set_text \"#rt\" rt))\n"
+                "      (ret unit)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            # 1. Z3 verify + emit browser .wasm
+            run_cmd([self.terrane, "verify", "plates/dom_demo/main.trn.v.md"], cwd=root)
+            wasm_out = root / "dom_demo.wasm"
+            run_cmd([self.terrane, "build", "plates/dom_demo", "--no-cache", "-o", str(wasm_out)], cwd=root)
+            wbytes = wasm_out.read_bytes()
+            assert b"__indirect_function_table" in wbytes, "missing closure table export"
+            assert b"dom.js_call_cb" in wbytes, "missing dom.js_call_cb import"
+
+            # 2. Negative capability check: Only: alloc module cannot invoke dom.*
+            bad_plate = root / "plates" / "dom_denied"
+            (bad_plate / ".trn").mkdir(parents=True)
+            (bad_plate / "_plate.trn.v.md").write_text(
+                "# dom_denied\n\n## Permissions\n- Only: `alloc`\n",
+                encoding="utf-8",
+            )
+            (bad_plate / "main.trn.v.md").write_text(
+                "# dom_denied/main\n\n## Behavior\n\n### `f() -> unit`\n",
+                encoding="utf-8",
+            )
+            (bad_plate / ".trn" / "main.trn").write_text(
+                "(module dom_denied/main\n"
+                "  (fn f (params) (eff dom) (ret unit) (body (do (host dom.log \"nope\")) (ret unit)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            r_deny = run_cmd([self.terrane, "verify", "plates/dom_denied/main.trn.v.md"], cwd=root, expect_ok=False)
+            assert r_deny.returncode != 0, "expected Only: alloc module using dom capability to be rejected"
+
+            # 3. Execute compiled dom_demo.wasm against actual ext/browser/bridge JS in Node/Deno!
+            js_rt = shutil.which("node") or shutil.which("deno")
+            if js_rt:
+                bridge_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+                m_src = re.search(r'\(const BRIDGE_SRC bytes "(.*)"\)', bridge_trn)
+                assert m_src, "could not extract BRIDGE_SRC from ext/browser/bridge.trn"
+                bridge_js = m_src.group(1).replace('\\"', '"').replace("\\n", "\n")
+
+                harness = root / "run_dom_test.mjs"
+                harness.write_text(
+                    "import fs from 'node:fs';\n"
+                    "const els = {};\n"
+                    "function mkEl(id) {\n"
+                    "  const ls = {};\n"
+                    "  return {\n"
+                    "    id, textContent: '', innerHTML: '', value: '', attrs: {}, classes: new Set(),\n"
+                    "    setAttribute(k, v) { this.attrs[k] = v; },\n"
+                    "    getAttribute(k) { return this.attrs[k] ?? null; },\n"
+                    "    classList: { add(c) { this.classes?.add(c); }, remove(c) { this.classes?.delete(c); } },\n"
+                    "    addEventListener(ev, fn) { (ls[ev] = ls[ev] || []).push(fn); },\n"
+                    "    dispatch(ev, payload) { for (const fn of (ls[ev] || [])) fn(payload || {}); },\n"
+                    "  };\n"
+                    "}\n"
+                    "for (const id of ['#title', '#price', '#blocked', '#btn', '#count', '#rt']) els[id] = mkEl(id);\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.document = { querySelector: (s) => els[s] || null, addEventListener() {} };\n"
+                    "globalThis.history = { pushState() {} };\n"
+                    f"{bridge_js}\n"
+                    f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(wasm_out))}));\n"
+                    "const mod = await window.TerraneWasm.load(wasmBytes, {\n"
+                    "  js: {\n"
+                    "    formatUsd: (s) => '$' + Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),\n"
+                    "    jsMul: (a, b) => a * b,\n"
+                    "    roundtrip: (arg, cb) => 'JS[' + cb(arg + '-1') + ' | ' + cb(arg + '-2') + ']',\n"
+                    "  }\n"
+                    "});\n"
+                    "function eq(a, b, msg) { if (a !== b) { console.error('FAIL', msg, a, '!==', b); process.exit(1); } }\n"
+                    "eq(els['#title'].textContent, 'Terrane Browser Ready', 'mount set_text');\n"
+                    "eq(els['#price'].textContent, '$1,234.50', 'Terrane -> JS formatUsd');\n"
+                    "eq(els['#blocked'].textContent, '', 'ungranted JS fn blocked');\n"
+                    "eq(mod.callI64('mul_check', 6, 7), 42, 'Terrane -> JS jsMul');\n"
+                    "eq(mod.callText('greet', 'Brad'), 'Hello, Brad!', 'JS -> Terrane export');\n"
+                    "eq(els['#rt'].textContent, 'JS[TRN:ping-1 | TRN:ping-2]', 'Bidirectional JS <-> Terrane closure');\n"
+                    "els['#btn'].dispatch('click');\n"
+                    "eq(els['#count'].textContent, 'clicks=1', 'DOM closure click #1');\n"
+                    "els['#btn'].dispatch('click');\n"
+                    "eq(els['#count'].textContent, 'clicks=2', 'DOM closure click #2');\n"
+                    "console.log('DOM_INTEROP_V8_OK');\n",
+                    encoding="utf-8",
+                )
+                cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
+                jres = run_cmd(cmd, cwd=root)
+                assert jres.stdout.strip() == b"DOM_INTEROP_V8_OK", f"V8 DOM interop failed: {jres.stdout!r} {jres.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -10109,6 +10282,7 @@ class NativeCliSuite:
             self.test_example_skypulse_sse_and_browser_wasm,
             self.test_first_class_closures_all_targets,
             self.test_ext_closure_ergonomics,
+            self.test_dom_capability_and_js_interop,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

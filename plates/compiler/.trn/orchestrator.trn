@@ -799,6 +799,11 @@
           (set pos (call append_str tmp pos "  import proc-pipe-close: func(fd: s64) -> s64;\n"))
           (set pos (call append_str tmp pos "  import proc-wait: func(pid: s64) -> s64;\n"))
           (set pos (call append_str tmp pos "  import proc-kill: func(pid: s64) -> s64;\n"))))
+      (if (ne (band eff_allow 4096) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: browser DOM & JS interop (dom) enabled\n"))
+          (set pos (call append_str tmp pos "  import dom-set-text: func(sel: list<u8>, txt: list<u8>);\n"))
+          (set pos (call append_str tmp pos "  import dom-js-call: func(name: list<u8>, arg: list<u8>) -> list<u8>;\n"))))
       (ret pos)))
 
   ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.

@@ -1,20 +1,22 @@
-; Native unit tests for `ext/webwasm/bridge`.
-(module ext/webwasm/tests/webwasm_suite
+; Native unit tests for `ext/browser/bridge`.
+(module ext/browser/tests/browser_suite
   (use std/core/cursor as cur)
   (use std/http/server as hs)
-  (use ext/webwasm/bridge as ww)
+  (use ext/browser/bridge as br)
 
-  (fn test_webwasm_bridge
+  (fn test_browser_bridge
     (params)
     (eff alloc)
     (ret bool)
     (body
-      (let js (call ww::bridge_js))
+      (let js (call br::bridge_js))
       (if (lt (call cur::index_of_slice js 0 "window.TerraneWasm=") 0) (then (ret false)))
       (if (lt (call cur::index_of_slice js 0 "__terrane_heap_ptr") 0) (then (ret false)))
-      (let resp (call ww::bridge_http_response))
+      (if (lt (call cur::index_of_slice js 0 "__indirect_function_table") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice js 0 "dom.js_call_cb") 0) (then (ret false)))
+      (let resp (call br::bridge_http_response))
       (if (ne (call hs::response_status resp) 200) (then (ret false)))
-      (let tag (call ww::bridge_script_tag))
+      (let tag (call br::bridge_script_tag))
       (if (lt (call cur::index_of_slice tag 0 "<script>window.TerraneWasm=") 0) (then (ret false)))
       (ret (ge (call cur::index_of_slice tag 0 "</script>") 0))))
 )

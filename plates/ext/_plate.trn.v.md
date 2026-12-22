@@ -7,7 +7,7 @@ servers, CLI app runners, and high-level storage) without expanding `std`'s tigh
 Wasm ceiling.
 
 ## Permissions
-- Only: `alloc, io, clock, rng, async, fs, http, db, net`
+- Only: `alloc, io, clock, rng, async, fs, http, db, net, dom`
 
 ## Includes
 - `ext/brotli`
@@ -25,7 +25,7 @@ Wasm ceiling.
 - `ext/auth`
 - `ext/tls`
 - `ext/grpc`
-- `ext/webwasm`
+- `ext/browser`
 
 ## Limits
 - Wasm size: <= 320 KB
