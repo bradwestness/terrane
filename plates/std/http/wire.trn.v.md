@@ -43,7 +43,7 @@ Returns the byte offset immediately after the HTTP header terminator (`\r\n\r\n`
 
 ### `parse_request_head(head: bytes) -> bytes`
 
-Parses an HTTP/1.1 or HTTP/1.0 request head into a compact TLV: on success `[0x00][u8 keep_alive][u8 is_chunked][u32 content_len][u32 meth_len][method][u32 target_len][target][u32 hdrs_len][normalized_headers]`, or on error `[0x01][u16 status][u32 err_len][err_msg]`. Rejects malformed request lines, invalid HTTP versions, conflicting `Transfer-Encoding` + `Content-Length`, invalid `Content-Length`, oversized headers (`> 16384` B -> `431`), and oversized bodies (`> 4194304` B -> `413`).
+Parses an HTTP/1.1 or HTTP/1.0 request head into a compact TLV: on success `[0x00][u8 keep_alive][u8 is_chunked][u32 content_len][u32 meth_len][method][u32 target_len][target][u32 hdrs_len][normalized_headers]`, or on error `[0x01][u16 status][u32 err_len][err_msg]`. Enforces RFC 9110/9112 smuggling defenses: rejects invalid/whitespace-padded header field names (e.g. `Content-Length :`), missing or duplicate `Host` headers on HTTP/1.1 (`400`), malformed request lines or CTLs in header values, invalid HTTP versions (`505`), conflicting `Transfer-Encoding` + `Content-Length` or duplicate/unsupported `Transfer-Encoding` (`400`), invalid `Content-Length` (`400`), oversized headers (`> 16384` B -> `431`), and oversized bodies (`> 4194304` B -> `413`).
 
 - Returns `len(result) >= 1`
 
@@ -164,13 +164,35 @@ Zero-copy variant of `push_fast_response` that reads the response body directly 
 
 - Given `0 <= body_off and 0 <= body_len and body_off <= len(body_buf) and body_len <= len(body_buf) - body_off`
 
+### `scan_chunked_body_range(raw: bytes, start: int, end_pos: int) -> int`
+
+Zero-allocation RFC 9112 chunked body validator and framer over `raw[start..end_pos)`.
+Validates hex chunk sizes (without leading whitespace), chunk extensions (rejecting CTLs/bare CR),
+exact payload `CRLF` terminators, terminal `0[;ext]\r\n`, and optional trailer header syntax up to
+the closing `\r\n`. Returns total consumed bytes (`> 0`) on a complete chunked body, `0` when more
+bytes are needed, `-400` on malformed chunk framing/trailers, or `-413` if decoded payload exceeds
+`4,194,304` B or chunk count exceeds `4,096`.
+
+- Given `0 <= start and start <= end_pos and end_pos <= len(raw)`
+- Returns `result == -413 or result == -400 or (0 <= result and result <= end_pos - start)`
+
+| raw | start | end_pos | returns |
+| --- | --- | --- | --- |
+| "5\r\nhello\r\n0\r\n\r\n" | 0 | 15 | 15 |
+| "1;GET /json HTTP/1.1\r\nX\r\n0\r\n\r\n" | 0 | 30 | 30 |
+| "5\r\nhel" | 0 | 6 | 0 |
+| "ZZ\r\nhi\r\n0\r\n\r\n" | 0 | 13 | -400 |
+
 ### `parse_request_span_at(raw: bytes, start: int, end_pos: int, out_span: buf) -> int`
 
-Zero-allocation RFC 9112 HTTP/1.1 request parser scanning `raw[start..end_pos)` in place.
-Returns total consumed bytes (`> 0`) on a complete request, `0` when more bytes are needed, or
-`-status` (`-400`, `-413`, `-414`, `-431`, `-505`) on malformed input. On success, populates
-`out_span[0..8)` with `[consumed, flags, method_off, method_len, path_off, path_len, query_off, query_len]`
-where `flags` bit 0 is `keep_alive` and bit 1 is `is_chunked`.
+Zero-allocation RFC 9112 HTTP/1.1 request parser scanning `raw[start..end_pos)` in place with
+strict parity against `parse_request_head` + `decode_chunked_body`. Rejects whitespace before header
+`:`, CTLs, missing/duplicate `Host` on HTTP/1.1, conflicting `Transfer-Encoding` + `Content-Length`,
+and malformed chunked framing/trailers; consumes complete `Content-Length` or `Transfer-Encoding:
+chunked` bodies in full. Returns total consumed bytes (`> 0`) on a complete request, `0` when more
+bytes are needed, or `-status` (`-400`, `-413`, `-414`, `-431`, `-505`) on malformed input. On
+success, populates `out_span[0..8)` with `[consumed, flags, method_off, method_len, path_off,
+path_len, query_off, query_len]` where `flags` bit 0 is `keep_alive` and bit 1 is `is_chunked`.
 
 - Given `0 <= start and start <= end_pos and end_pos <= len(raw) and len(out_span) >= 8`
 - Returns `result >= -599 and result <= end_pos - start`

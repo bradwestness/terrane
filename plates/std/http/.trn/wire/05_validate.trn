@@ -1,0 +1,73 @@
+; RFC 9110 / RFC 9112 character-class and token validators shared by strict and fast HTTP/1.1 parsers (`std/http/wire`).
+(module std/http/wire
+  ; RFC 9110 §5.6.2 `tchar`: ALPHA / DIGIT / !#$%&'*+-.^_`|~
+  (fn is_tchar
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret true)))
+      (if (and (ge c 65) (le c 90)) (then (ret true)))
+      (if (and (ge c 97) (le c 122)) (then (ret true)))
+      (if (or (eq c 45) (eq c 95) (eq c 46) (eq c 33) (eq c 35) (eq c 36) (eq c 37) (eq c 38)
+              (eq c 39) (eq c 42) (eq c 43) (eq c 94) (eq c 96) (eq c 124) (eq c 126))
+        (then (ret true)))
+      (ret false)))
+
+  ; Returns true iff `raw[s..e)` is a non-empty RFC 9110 token (rejects spaces, tabs, CTLs, delimiters).
+  (fn is_valid_token
+    (params (ref raw bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len raw))))
+    (ret bool)
+    (body
+      (if (ge s e) (then (ret false)))
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (if (not (call is_tchar (load_u8 raw i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true iff `raw[s..e)` is a non-empty visible-ASCII request-target (`0x21..=0x7E`).
+  (fn is_valid_target
+    (params (ref raw bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len raw))))
+    (ret bool)
+    (body
+      (if (ge s e) (then (ret false)))
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 raw i))
+        (if (or (le c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true iff `raw[s..e)` contains no CTLs (`< 32` except HTAB `9`, or DEL `127`).
+  (fn is_valid_hdr_val
+    (params (ref raw bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len raw))))
+    (ret bool)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 raw i))
+        (if (or (and (lt c 32) (ne c 9)) (eq c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true iff `raw[s..e)` is a valid RFC 9110 `Host` value (no whitespace, CTLs, `@`, `/`, `\`).
+  (fn is_valid_host_val
+    (params (ref raw bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len raw))))
+    (ret bool)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 raw i))
+        (if (or (le c 32) (ge c 127) (eq c 64) (eq c 47) (eq c 92)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+)

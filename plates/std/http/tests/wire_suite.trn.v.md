@@ -16,7 +16,7 @@ serialization (`format_http_response` and `format_chunked_response`).
 ## Limits
 - Wasm size: <= 32 KB
 - Memory: <= 512 KB
-- Fuel: <= 300,000
+- Fuel: <= 1,000,000
 - Overflow: checked
 
 ## Tests
@@ -35,4 +35,8 @@ Verifies RFC 7231 IMF-fixdate formatting (`format_http_date` across epoch, leap 
 
 ### `test_parse_request_span_and_slice_response() -> bool`
 
-Exercises zero-allocation `parse_request_span_at` across pipelined HTTP/1.1 requests, query-string splitting, `Connection: close`, HTTP/1.0, `TE+CL` smuggling rejection, incomplete buffers, and zero-copy `push_fast_response_slice`.
+Exercises zero-allocation `parse_request_span_at` across pipelined HTTP/1.1 requests, query-string splitting, `Connection: close`, HTTP/1.0, `Content-Length :` smuggling, missing/duplicate `Host`, chunked POSTs & request-line-shaped chunk extensions, incomplete buffers, and zero-copy `push_fast_response_slice`.
+
+### `test_fuzz_fast_vs_strict_parser() -> bool`
+
+Deterministically fuzzes `parse_request_span_at` (fast parser) against `parse_request_head` + `decode_chunked_body` (strict parser) across valid, chunked, pipelined, truncated, and adversarial mutated HTTP/1.1 & HTTP/1.0 inputs, asserting exact status, keep-alive, chunked, method/target, and consumed-byte parity.

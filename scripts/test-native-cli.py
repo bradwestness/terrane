@@ -13339,6 +13339,169 @@ class NativeCliSuite:
             # Also verify `case_do_order` actually ran ALL 4 children (1234 + ('C'+'D'+'E'=204) + 7 = 1445)
             assert nat_vals[2] == 1445, f"expected multi-form do_order == 1445, got {nat_vals[2]}"
 
+    def test_phase3a_http_smuggling_chunked_pipeline_and_date(self) -> None:
+        """Suite #68: Phase 3.1 HTTP/1.1 smuggling probes, chunked framing, Host requirement, >64 pipeline drain, and live Date freshness."""
+        import socket
+
+        def parse_http_responses(raw: bytes) -> list[tuple[int, dict[str, str], bytes]]:
+            out: list[tuple[int, dict[str, str], bytes]] = []
+            pos = 0
+            while pos < len(raw):
+                hdr_end = raw.find(b"\r\n\r\n", pos)
+                assert hdr_end != -1, f"incomplete HTTP response header at offset {pos}: {raw[pos:pos + 200]!r}"
+                head_lines = raw[pos:hdr_end].decode("latin1").split("\r\n")
+                parts = head_lines[0].split(" ", 2)
+                assert parts[0].startswith("HTTP/1."), f"bad status line: {head_lines[0]!r}"
+                status = int(parts[1])
+                hdrs: dict[str, str] = {}
+                for ln in head_lines[1:]:
+                    k, v = ln.split(":", 1)
+                    hdrs[k.strip().lower()] = v.strip()
+                cl = int(hdrs.get("content-length", "0"))
+                body_start = hdr_end + 4
+                body_end = body_start + cl
+                assert body_end <= len(raw), f"truncated body: need {body_end}, have {len(raw)}"
+                out.append((status, hdrs, raw[body_start:body_end]))
+                pos = body_end
+            return out
+
+        def send_and_read_eof(port: int, payload: bytes, timeout: float = 5.0) -> bytes:
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+                s.settimeout(timeout)
+                s.sendall(payload)
+                chunks: list[bytes] = []
+                while True:
+                    try:
+                        data = s.recv(65536)
+                    except socket.timeout as exc:
+                        raise AssertionError(f"timed out waiting for EOF; got {sum(len(c) for c in chunks)} bytes") from exc
+                    if not data:
+                        break
+                    chunks.append(data)
+                return b"".join(chunks)
+
+        with tempfile.TemporaryDirectory(prefix="terrane-phase3a-http-") as td:
+            td_path = Path(td)
+            tfb_bin = td_path / exe("tfb_bench")
+            run_cmd(
+                [self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)],
+                cwd=self.repo_root,
+            )
+            srv = subprocess.Popen(
+                [str(tfb_bin), "--host", "127.0.0.1", "--port", "0", "--threads", "2", "--max-conns", "32"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert srv.stdout is not None
+                banner = srv.stdout.readline().strip()
+                assert banner.startswith("TFB_READY http://127.0.0.1:"), f"unexpected banner: {banner!r}"
+                port = int(banner.split(":")[2].split()[0])
+
+                # 1. Request smuggling probe: whitespace before ':' in Content-Length
+                smug_cl = (
+                    b"POST /plaintext HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Content-Length : 31\r\n\r\n"
+                    b"GET /json HTTP/1.1\r\n"
+                    b"Host: a\r\n\r\n"
+                )
+                r1 = parse_http_responses(send_and_read_eof(port, smug_cl))
+                assert len(r1) == 1 and r1[0][0] == 400, f"expected single 400 for space-before-colon smuggling, got {r1!r}"
+
+                # 2. Valid chunked POST followed by keep-alive GET /json on the same connection
+                chunked_ok = (
+                    b"POST /plaintext HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Transfer-Encoding: chunked\r\n\r\n"
+                    b"5\r\nhello\r\n0\r\n\r\n"
+                    b"GET /json HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Connection: close\r\n\r\n"
+                )
+                r2 = parse_http_responses(send_and_read_eof(port, chunked_ok))
+                assert len(r2) == 2, f"expected exact 2 responses for chunked POST + keep-alive GET, got {r2!r}"
+                assert r2[0][0] == 200 and r2[0][2] == b"Hello, World!", r2[0]
+                assert r2[1][0] == 200 and json.loads(r2[1][2]) == {"message": "Hello, World!"}, r2[1]
+
+                # 3. Chunk extension shaped like a request line MUST NOT execute hidden /json
+                chunk_ext_smug = (
+                    b"POST /plaintext HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Transfer-Encoding: chunked\r\n\r\n"
+                    b"1;GET /json HTTP/1.1\r\nX\r\n0\r\nX-Trailer: ok\r\n\r\n"
+                    b"GET /health HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Connection: close\r\n\r\n"
+                )
+                r3 = parse_http_responses(send_and_read_eof(port, chunk_ext_smug))
+                assert len(r3) == 2, f"expected exact 2 responses for chunk-extension probe, got {r3!r}"
+                assert r3[0][0] == 200 and r3[0][2] == b"Hello, World!", r3[0]
+                assert r3[1][0] == 200 and json.loads(r3[1][2]).get("ok") is True, r3[1]
+
+                # 4. Conflicting Transfer-Encoding + Content-Length -> single 400 & close
+                te_cl = (
+                    b"POST /plaintext HTTP/1.1\r\n"
+                    b"Host: a\r\n"
+                    b"Transfer-Encoding: chunked\r\n"
+                    b"Content-Length: 5\r\n\r\n"
+                    b"0\r\n\r\n"
+                )
+                r4 = parse_http_responses(send_and_read_eof(port, te_cl))
+                assert len(r4) == 1 and r4[0][0] == 400, f"expected 400 for TE+CL conflict, got {r4!r}"
+
+                # 5. Missing Host / Duplicate Host on HTTP/1.1 -> 400; HTTP/1.0 without Host -> 200
+                r5_missing = parse_http_responses(send_and_read_eof(port, b"GET /plaintext HTTP/1.1\r\n\r\n"))
+                assert len(r5_missing) == 1 and r5_missing[0][0] == 400, r5_missing
+                r5_dup = parse_http_responses(send_and_read_eof(port, b"GET /plaintext HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"))
+                assert len(r5_dup) == 1 and r5_dup[0][0] == 400, r5_dup
+                r5_h10 = parse_http_responses(send_and_read_eof(port, b"GET /plaintext HTTP/1.0\r\n\r\n"))
+                assert len(r5_h10) == 1 and r5_h10[0][0] == 200 and r5_h10[0][2] == b"Hello, World!", r5_h10
+
+                # 6. 100 pipelined requests in ONE sendall() WITHOUT Connection: close (must drain all 100 without stalling at 64!)
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    s.settimeout(5.0)
+                    s.sendall(b"GET /plaintext HTTP/1.1\r\nHost: a\r\n\r\n" * 100)
+                    buf = bytearray()
+                    deadline = time.monotonic() + 5.0
+                    while buf.count(b"Hello, World!") < 100 and time.monotonic() < deadline:
+                        chunk = s.recv(65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                    r6 = parse_http_responses(bytes(buf))
+                    assert len(r6) == 100, f"expected all 100 pipelined responses without stalling, got {len(r6)}"
+                    assert all(st == 200 and bd == b"Hello, World!" for st, _, bd in r6)
+
+                # 7. Date header advances promptly under continuous keep-alive traffic
+                seen_dates: set[str] = set()
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    s.settimeout(2.0)
+                    deadline = time.monotonic() + 3.5
+                    while len(seen_dates) < 2 and time.monotonic() < deadline:
+                        s.sendall(b"GET /plaintext HTTP/1.1\r\nHost: a\r\n\r\n")
+                        rbuf = bytearray()
+                        while b"Hello, World!" not in rbuf:
+                            part = s.recv(4096)
+                            assert part, "unexpected EOF while polling Date header"
+                            rbuf.extend(part)
+                        resps = parse_http_responses(bytes(rbuf))
+                        assert len(resps) == 1 and resps[0][0] == 200
+                        dt = resps[0][1].get("date", "")
+                        assert dt.endswith(" GMT"), f"unexpected Date header: {dt!r}"
+                        seen_dates.add(dt)
+                        if len(seen_dates) < 2:
+                            time.sleep(0.05)
+                assert len(seen_dates) >= 2, f"Date header stayed stale under continuous load: {seen_dates!r}"
+            finally:
+                srv.terminate()
+                try:
+                    srv.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    srv.kill()
+                    srv.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -13408,6 +13571,7 @@ class NativeCliSuite:
             self.test_phase2c_aliasing_arena_uaf_threads,
             self.test_phase2d_conformance_and_verify_by_default,
             self.test_phase2d_wasm_vs_native_differential,
+            self.test_phase3a_http_smuggling_chunked_pipeline_and_date,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

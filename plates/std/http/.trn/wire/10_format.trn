@@ -14,7 +14,7 @@
       (if (and (ge c 97) (le c 102)) (then (ret (sub c 87))))
       (ret -1)))
 
-  ; Parses hex chunk-size in `raw[s..e)` (ignoring optional `;ext`), returning `-1` if malformed or `> MAX_BODY_BYTES`.
+  ; Parses hex chunk-size in `raw[s..e)` (validating optional `;ext` has no CTL/bare CR), returning `-1` if malformed or `> MAX_BODY_BYTES`.
   (fn parse_hex_size
     (params (ref raw bytes) (val s i64) (val e i64))
     (eff)
@@ -24,13 +24,17 @@
     (body
       (let semi (call cur::index_of_byte raw s e 59))
       (let end0 (select (ge semi 0) semi e))
-      (let st (call cur::trim_start raw s end0))
-      (let en (call cur::trim_end raw st end0))
-      (if (ge st en) (then (ret -1)))
+      ; RFC 9112 §7.1: no leading whitespace before chunk-size; optional BWS only before `;`
+      (if (or (ge s end0) (eq (load_u8 raw s) 32) (eq (load_u8 raw s) 9)) (then (ret -1)))
+      (let en (select (ge semi 0) (call cur::trim_end raw s end0) end0))
+      (if (ge s en) (then (ret -1)))
+      (if (ge semi 0)
+        (then
+          (if (not (call is_valid_hdr_val raw semi e)) (then (ret -1)))))
       (let_mut acc 0)
-      (let_mut i st)
+      (let_mut i s)
       (while
-        (inv (and (ge i st) (le i en) (ge acc 0) (le acc MAX_BODY_BYTES)))
+        (inv (and (ge i s) (le i en) (ge acc 0) (le acc MAX_BODY_BYTES)))
         (decreases (sub en i))
         (lt i en)
         (let d (call hex_digit (load_u8 raw i)))
@@ -40,6 +44,65 @@
         (set acc nxt)
         (set i (add i 1)))
       (ret acc)))
+
+  ; Validates a non-empty chunked trailer header line `raw[s..e)`.
+  (fn is_valid_trailer_line
+    (params (ref raw bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len raw))))
+    (ret bool)
+    (body
+      (let col (call cur::index_of_byte raw s e 58))
+      (if (le col s) (then (ret false)))
+      (if (not (call is_valid_token raw s col)) (then (ret false)))
+      (ret (call is_valid_hdr_val raw (add col 1) e))))
+
+  ; Zero-allocation RFC 9112 chunked body validator and framer over `raw[start..end_pos)`.
+  ; Returns total consumed bytes (`> 0`), `0` if incomplete, `-400` if malformed, or `-413` if oversized.
+  (fn scan_chunked_body_range
+    (params (ref raw bytes) (val start i64) (val end_pos i64))
+    (eff)
+    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
+    (ens (or (eq result -413) (eq result -400) (and (ge result 0) (le result (sub end_pos start)))))
+    (ret i64)
+    (body
+      (let_mut pos start)
+      (let_mut total 0)
+      (let_mut chunks 0)
+      (while
+        (inv (and (ge pos start) (le pos end_pos) (ge total 0) (le total MAX_BODY_BYTES) (ge chunks 0) (le chunks MAX_CHUNKS)))
+        (decreases (sub MAX_CHUNKS chunks))
+        (and (lt pos end_pos) (lt chunks MAX_CHUNKS))
+        (let nl (call cur::index_of_byte raw pos end_pos 10))
+        (if (lt nl 0) (then (ret 0)))
+        (if (or (eq nl pos) (ne (load_u8 raw (sub nl 1)) 13)) (then (ret -400)))
+        (let csz (call parse_hex_size raw pos (sub nl 1)))
+        (if (lt csz 0) (then (ret -400)))
+        (let data_s (add nl 1))
+        (if (eq csz 0)
+          (then
+            (let_mut tp data_s)
+            (let_mut tg 0)
+            (while
+              (inv (and (ge tp data_s) (le tp end_pos) (ge tg 0) (le tg 64)))
+              (decreases (sub 64 tg))
+              (lt tg 64)
+              (let tnl (call cur::index_of_byte raw tp end_pos 10))
+              (if (lt tnl 0) (then (ret 0)))
+              (if (or (eq tnl tp) (ne (load_u8 raw (sub tnl 1)) 13)) (then (ret -400)))
+              (if (eq (sub tnl 1) tp) (then (ret (sub (add tnl 1) start))))
+              (if (not (call is_valid_trailer_line raw tp (sub tnl 1))) (then (ret -400)))
+              (set tp (add tnl 1))
+              (set tg (add tg 1)))
+            (ret -400)))
+        (if (gt (add total csz) MAX_BODY_BYTES) (then (ret -413)))
+        (if (gt (add csz 2) (sub end_pos data_s)) (then (ret 0)))
+        (let cr_pos (add data_s csz))
+        (if (or (ne (load_u8 raw cr_pos) 13) (ne (load_u8 raw (add cr_pos 1)) 10)) (then (ret -400)))
+        (set total (add total csz))
+        (set pos (add cr_pos 2))
+        (set chunks (add chunks 1)))
+      (ret (select (ge chunks MAX_CHUNKS) -413 0))))
 
   ; Decodes an RFC 9112 chunked body from `raw`.
   ; Sets `out_consumed[0]` to total consumed bytes (`>= 5`), `-1` if incomplete, or `-2` if malformed/oversized.
@@ -83,6 +146,8 @@
                 (then
                   (store out_consumed 0 (add tnl 1))
                   (ret (call sb::str_buf_finish out))))
+              (if (not (call is_valid_trailer_line raw tp (sub tnl 1)))
+                (then (store out_consumed 0 -2) (ret (alloc_bytes 0))))
               (set tp (add tnl 1))
               (set tg (add tg 1)))
             (store out_consumed 0 -2)
