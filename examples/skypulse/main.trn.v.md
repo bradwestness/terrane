@@ -2,8 +2,8 @@
 
 Entrypoint for **SkyPulse** — Live Bluesky Jetstream Firehose Telemetry & Radar Console.
 Combines outbound pure-Terrane TLS 1.3 WebSockets (`ext/http/ws`), multi-event Server-Sent Events
-(`ext/http/stream`), Pave compiled views & fingerprinted assets (`ext/pave`), and browser-side
-zero-import Terrane WebAssembly (`ext/browser` + `skypulse/radar` -> `assets/radar.wasm`).
+(`ext/http/stream`), Pave compiled views & native Wasm HATEOAS (`ext/pave`), and unified browser
+Terrane WebAssembly (`ext/browser` + `skypulse/client` -> `assets/client.wasm`).
 
 ## Permissions
 - Only: `alloc, clock, rng, fs, io, net`
@@ -11,6 +11,7 @@ zero-import Terrane WebAssembly (`ext/browser` + `skypulse/radar` -> `assets/rad
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/text` (allow: `alloc`)
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/net` (allow: `alloc, fs, net`)

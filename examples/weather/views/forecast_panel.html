@@ -7,8 +7,8 @@
         <small>{{ region }} | {{ tz }} <span class="badge">{{ badge_txt }}</span></small>
       </div>
       <div class="actions">
-        <button type="button" class="outline secondary" hx-get="{{ ref_href }}" hx-target="#forecast-panel" hx-swap="outerHTML">@svg('icons/refresh.svg')Refresh</button>
-        <button type="button" class="outline" hx-post="/favorites" hx-vals="{{ fav_vals }}" hx-target="#favorites-bar" hx-swap="outerHTML">@svg('icons/star.svg')Save</button>
+        <button type="button" class="outline secondary" pave-get="{{ ref_href }}" pave-target="#forecast-panel" pave-swap="outerHTML">@svg('icons/refresh.svg')Refresh</button>
+        <button type="button" class="outline" pave-post="/favorites" pave-vals="{{ fav_vals }}" pave-target="#favorites-bar" pave-swap="outerHTML">@svg('icons/star.svg')Save</button>
       </div>
     </div>
   </header>

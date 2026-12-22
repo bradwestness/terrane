@@ -1,6 +1,6 @@
 # weather/web
 
-XSS-safe **Pave** (`ext/pave/{page,hx,dev}` + compile-time verified `views/*.{html,xml}` templates + `## Assets` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
+XSS-safe **Pave** (`ext/pave/{page,hyper,dev}` + compile-time verified `views/*.{html,xml}` templates + `## Assets` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
@@ -42,6 +42,6 @@ Routes HTTP/1.1 requests (`/`, `/static/*` fingerprinted compile-time assets wit
 `304 Not Modified`, and `Cache-Control: immutable`, `/feed.xml` RSS 2.0 feed compiled from
 strict XML templates `views/feed.xml` + `views/feed_item.xml`, `/search`, `/forecast`,
 `/favorites`, `/favorites/remove`, `/api/forecast`, `/health`, and `/__dev/boot` when `boot_id`
-is non-empty for `terrane dev` browser live-reload), renders HTMX partials when `HX-Request: true`
+is non-empty for `terrane dev` browser live-reload), renders Pave partials when `Pave-Request: true`
 is present, attaches security headers, and negotiates `zstd > gzip > deflate` response compression
 via `std/http/server::with_body` + `Vary: Accept-Encoding`.

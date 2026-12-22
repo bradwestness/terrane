@@ -1,0 +1,106 @@
+# ext/pave/hyper
+
+Pave HATEOAS hypermedia request inspection (`is_pave_request`, `is_pave_boosted`,
+`pave_target_header`, `pave_trigger_id`), response header helpers (`pave_redirect`,
+`pave_with_trigger`, `pave_with_reswap`, `pave_with_retarget`, `pave_with_push_url`), and the
+embedded, zero-CDN, Z3-verified Terrane WebAssembly HATEOAS client (`pave_client_wasm_b64`,
+`pave_client_script_tag`).
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/html` (allow: `alloc`)
+- `std/http` (allow: `alloc`)
+- `ext/browser` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 32 KB
+- Memory: <= 512 KB
+- Fuel: <= 500,000
+- Overflow: checked
+
+## Behavior
+
+### `is_pave_request(headers: bytes) -> bool`
+
+Returns `true` iff the incoming normalized request headers include `Pave-Request: true`.
+
+| headers | returns |
+| --- | --- |
+| "host: localhost\npave-request: true\n" | true |
+| "host: localhost\n" | false |
+
+### `is_pave_boosted(headers: bytes) -> bool`
+
+Returns `true` iff the incoming normalized request headers include `Pave-Boosted: true`.
+
+| headers | returns |
+| --- | --- |
+| "pave-boosted: true\n" | true |
+| "pave-request: true\n" | false |
+
+### `pave_target_header(headers: bytes) -> bytes`
+
+Returns the value of the `Pave-Target` request header, or empty bytes if absent.
+
+| headers | returns |
+| --- | --- |
+| "pave-target: orders-list\n" | "orders-list" |
+| "host: localhost\n" | "" |
+
+### `pave_trigger_id(headers: bytes) -> bytes`
+
+Returns the value of the `Pave-Trigger` request header, or empty bytes if absent.
+
+| headers | returns |
+| --- | --- |
+| "pave-trigger: create-btn\n" | "create-btn" |
+| "" | "" |
+
+### `pave_redirect(url: bytes) -> bytes`
+
+Encodes a `200 OK` empty response carrying `Pave-Redirect: <url>` when
+`std/html/builder::html_safe_href(url)` holds (neutralizing unsafe schemes to `/`).
+
+- Returns `len(result) >= 8`
+
+### `pave_with_trigger(resp: bytes, event: bytes) -> bytes`
+
+Attaches a `Pave-Trigger` response header to `resp` via `std/http/server::with_header`.
+
+- Returns `len(result) >= len(resp)`
+
+### `pave_with_reswap(resp: bytes, strategy: bytes) -> bytes`
+
+Attaches a `Pave-Reswap` response header to `resp` via `std/http/server::with_header`.
+
+- Returns `len(result) >= len(resp)`
+
+### `pave_with_retarget(resp: bytes, selector: bytes) -> bytes`
+
+Attaches a `Pave-Retarget` response header to `resp` via `std/http/server::with_header`.
+
+- Returns `len(result) >= len(resp)`
+
+### `pave_with_push_url(resp: bytes, url: bytes) -> bytes`
+
+Attaches a `Pave-Push-Url` response header to `resp` when `url` is safe (falling back to `resp`
+unchanged if unsafe).
+
+- Returns `len(result) >= len(resp)`
+
+### `pave_client_wasm_b64() -> bytes`
+
+Returns the base64-encoded Z3-verified `ext/pave/client` WebAssembly binary (`Only: alloc, dom`).
+
+- Returns `len(result) >= 64`
+
+### `pave_client_script_tag() -> bytes`
+
+Returns a single self-contained `<script>` tag embedding `ext/browser/bridge` (`window.TerraneWasm`)
+and booting the verified `ext/pave/client` WebAssembly HATEOAS driver—zero external CDN scripts.
+
+- Returns `len(result) >= 128`

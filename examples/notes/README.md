@@ -1,7 +1,7 @@
 # `examples/notes` — Full-Stack Local-First Web + CLI App (Pave + SQLite)
 
 Flagship full-stack Terrane application combining **Pave** (compile-time verified HTML5 templates,
-fingerprinted CSS & Lucide SVG assets, HTMX partial swaps), embedded file-backed **SQLite 3.55.0**
+fingerprinted CSS & Lucide SVG assets, native Terrane Wasm HATEOAS partial swaps), embedded file-backed **SQLite 3.55.0**
 (`ext/sqlite/db`), declarative **compile-time app wiring** (`## Config`, `## Services`, `## Routes`,
 `/healthz`/`/readyz`), a JSON REST API, and a dual-mode CLI—all compiled into a single
 zero-dependency native executable.
@@ -13,7 +13,7 @@ zero-dependency native executable.
   (`?1`, `?2`, `?3`) to prevent SQL injection by construction.
 - **Pave Hypermedia UI (`ext/pave` + `views/*.html` + `## Assets`):** Zero inline HTML/CSS/SVG
   strings in code; templates are checked and compiled at build time with automatic XSS escaping,
-  HTMX live `#notes-list` swaps on create/search/pin/delete, and content-fingerprinted
+  Pave live `#notes-list` swaps (`pave-get`/`pave-post`) on create/search/pin/delete, and content-fingerprinted
   `/static/app.<hash>.css` served with `ETag` / `304 Not Modified` / `immutable` cache headers.
 - **Declarative App Wiring (`_plate.trn.v.md` -> synthesized `notes/app`):** Layered 12-factor
   config (`CLI flags > env vars > defaults`), ordered service startup/shutdown (`open_notes_db` ->
@@ -48,7 +48,7 @@ examples/notes/
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/` or `/notes?q=...` | Full Pave HTML page (or `#notes-list` HTMX partial when `HX-Request: true`) |
+| `GET` | `/` or `/notes?q=...` | Full Pave HTML page (or `#notes-list` partial when `Pave-Request: true`) |
 | `POST` | `/notes` | Create a note from form fields (`title`, `body`, `tag`) and return updated HTML |
 | `POST` | `/notes/:id/pin` | Toggle pin state on note `:id` |
 | `POST` | `/notes/:id/delete` | Delete note `:id` |
@@ -72,7 +72,7 @@ mkdir -p ./notes_data
 ./notes add "Ship Terrane 1.0" --body "Pave + SQLite + CLI in one binary" --tag milestone --db-dir ./notes_data
 ./notes list --db-dir ./notes_data
 
-# 4. Serve the live HTMX web UI & JSON REST API over the same SQLite database
+# 4. Serve the live Pave web UI & JSON REST API over the same SQLite database
 ./notes --port 8080 --db-dir ./notes_data
 # Open http://127.0.0.1:8080
 # curl http://127.0.0.1:8080/api/notes

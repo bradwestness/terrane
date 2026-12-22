@@ -1,8 +1,8 @@
 # ext/pave/tests/pave_suite
 
-Native test suite verifying Pave (`ext/pave/{page,hx,attrs,dev}`):
+Native test suite verifying Pave (`ext/pave/{page,hyper,attrs,dev}`):
 - Diamond-dependency composition of `std/html`, `std/http`, and `ext/pave/attrs` on a single `HtmlBuilder`
-- HTMX request/response headers (`is_hx_request`, `hx_with_trigger`, `hx_with_reswap`, `hx_with_push_url`, `hx_redirect`)
+- Pave HATEOAS request/response headers (`is_pave_request`, `pave_with_trigger`, `pave_with_reswap`, `pave_with_push_url`, `pave_redirect`) and embedded verified Wasm client (`pave_client_script_tag`)
 - MVC page/partial negotiation (`page_or_partial`), safe redirects (`redirect_see_other`, `redirect_smart`), XML/RSS envelopes, and query/form extraction
 - `terrane dev` live-reload helpers (`is_dev_boot_request`, `dev_boot_response`, `dev_reload_script`)
 
@@ -22,11 +22,11 @@ Native test suite verifying Pave (`ext/pave/{page,hx,attrs,dev}`):
 
 ### `test_diamond_html_and_pave_attrs() -> bool`
 
-Interleaves `std/html/builder` and `ext/pave/attrs` on the same `HtmlBuilder` instance (including a form, OOB swap badge, and neutralized `javascript:` `hx-post`) and asserts exact HTML output.
+Interleaves `std/html/builder` and `ext/pave/attrs` on the same `HtmlBuilder` instance (including a form, OOB swap badge, and neutralized `javascript:` `pave-get`) and asserts exact HTML output.
 
-### `test_pave_hx_headers_and_redirect() -> bool`
+### `test_pave_hyper_headers_and_client() -> bool`
 
-Verifies `is_hx_request`, `hx_with_trigger`, `hx_with_reswap`, `hx_with_push_url`, and safe/unsafe `hx_redirect` over `std/http/server` envelopes.
+Verifies `is_pave_request`, `pave_with_trigger`, `pave_with_reswap`, `pave_with_push_url`, safe/unsafe `pave_redirect`, and `pave_client_script_tag` over `std/http/server` envelopes.
 
 ### `test_pave_page_partial_redirects_and_dev() -> bool`
 

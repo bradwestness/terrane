@@ -4,7 +4,7 @@ Polyglot Terrane full-text documentation search engine importing a real Rust-com
 search library (`wasm/search_engine.wasm`: BurntSushi `fst` v0.4.7 Finite State Transducer +
 Levenshtein fuzzy automaton, `rust-stemmers` v1.2.0 Snowball Porter2 English stemmer, and Okapi
 BM25 inverted index) via `## Wasm` and compiling it ahead-of-time into a single self-contained
-native CLI + Pave/HTMX web search executable.
+native CLI + Pave web search executable.
 
 ## Permissions
 - Only: `alloc, io, fs, clock, net`

@@ -20,13 +20,13 @@
 ## Start Here
 
 - **[[Getting Started|Getting-Started]]** — Install Terrane, scaffold your first Plate with `terrane init`, watch Z3 catch a bug, compile a standalone native binary, and connect your AI agent.
-- **[Flagship Examples](https://github.com/bradwestness/terrane/tree/main/examples)** — Six runnable apps from a 730-byte CLI (`greeter`) to an SQLite + HTMX app (`notes`), live weather dashboard (`weather`), and a real Rust FST + BM25 polyglot search engine (`polyglot`).
+- **[Flagship Examples](https://github.com/bradwestness/terrane/tree/main/examples)** — Seven runnable apps from a 730-byte CLI (`greeter`) to an SQLite + Pave Wasm HATEOAS app (`notes`), live weather dashboard (`weather`), Rust FST + BM25 polyglot search (`polyglot`), and live Bluesky Jetstream radar + Three.js 3D word cloud (`skypulse`).
 - **[Live Browser Playground](https://terrane.westness.cc)** — Try the WebAssembly compiler + `z3.wasm` verifier in your browser with zero install.
 
 ## Guides
 
 - **[[Building Apps & Extensions|Building-Apps]]** — Using `plates/ext/` (`ext/http`, `ext/sqlite`, `ext/storage`, `ext/config`, `ext/host`, `ext/log`, `ext/otel`, `ext/resilience`), `## Config`/`## Services`/`## Routes`, Polyglot `.wasm` imports, and cross-compilation.
-- **[[Pave Web Framework|Pave-Web-Framework]]** — The paved path for compile-time verified Terrane web apps: `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted `## Assets`, HTMX, and `terrane dev` hot reload.
+- **[[Pave Web Framework|Pave-Web-Framework]]** — The paved path for 100% Terrane HATEOAS web apps: `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted `## Assets`, zero-CDN Terrane WebAssembly HATEOAS client, and `terrane dev` hot reload.
 - **[[MCP Compiler Oracle|MCP-Oracle]]** — Wire Claude Code, Cursor, VS Code, or custom agents to `terrane mcp` (9 structured compiler & Z3 tools).
 
 ## Reference

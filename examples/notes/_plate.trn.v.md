@@ -2,7 +2,7 @@
 
 Flagship **Pave + SQLite** web application demonstrating Terrane's full paved-path web stack:
 compile-time verified `views/*.html` templates, `## Assets` content-fingerprinted CSS & Lucide
-SVGs, `ext/pave/{page,hx,dev}` HTMX hypermedia helpers, and embedded file-backed SQLite 3.55.0
+SVGs, `ext/pave/{page,hyper,dev}` native Terrane Wasm hypermedia helpers, and embedded file-backed SQLite 3.55.0
 (`ext/sqlite/db`) compiled into a single self-contained native binary.
 
 ## Permissions

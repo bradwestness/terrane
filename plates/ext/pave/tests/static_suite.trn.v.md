@@ -1,7 +1,7 @@
 # ext/pave/tests/static_suite
 
 Native Terrane unit tests for `ext/pave/static` (path-traversal rejection, RFC 9110 byte-range
-parsing, BLAKE3 ETag matching, MIME inference) and `ext/pave/attrs` HTMX SSE attribute builders.
+parsing, BLAKE3 ETag matching, MIME inference) and `ext/pave/attrs` Pave SSE attribute builders.
 
 ## Permissions
 - Only: `alloc`
@@ -23,4 +23,4 @@ parsing, BLAKE3 ETag matching, MIME inference) and `ext/pave/attrs` HTMX SSE att
 
 Verifies `static_resolve_safe_path` traversal/dotfile/percent-encoded rejections,
 `static_parse_range` (normal, open-ended, suffix, clamped, unsatisfiable), `static_file_etag`,
-`static_etag_matches`, `static_mime_type`, and `hx_ext`/`sse_connect`/`sse_swap`/`sse_close`.
+`static_etag_matches`, `static_mime_type`, and `pave_sse`/`pave_sse_swap`/`pave_sse_close`.

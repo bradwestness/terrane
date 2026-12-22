@@ -1,0 +1,80 @@
+; Z3-verified Terrane WebAssembly HATEOAS browser driver (`ext/pave/client`).
+(module ext/pave/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/browser/dom as dom)
+
+  ; Extracts the 0-based `idx`-th newline-delimited field from `pkt`.
+  (fn field_at
+    (params (ref pkt bytes) (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len pkt))
+      (let_mut cur_i 0)
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cur_i 0) (le cur_i pos))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte pkt pos n 10))
+        (let end_p (select (ge nl 0) nl n))
+        (if (eq cur_i idx)
+          (then (ret (subslice_bytes pkt pos (sub end_p pos)))))
+        (if (lt nl 0) (then (ret (subslice_bytes pkt 0 0))))
+        (set pos (add nl 1))
+        (set cur_i (add cur_i 1)))
+      (ret (subslice_bytes pkt 0 0))))
+
+  ; Builds `url + ("?" or "&") + qs` when `method == "GET"` and `qs` is non-empty.
+  (fn build_url_with_query
+    (params (ref url bytes) (ref qs bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len qs) 0) (then (ret url)))
+      (let b (call sb::str_buf_new (add (select (le (len url) 4096) (len url) 128) 64)))
+      (do (call sb::str_buf_push_bytes b url))
+      (let has_q (ge (call cur::index_of_byte url 0 (len url) 63) 0))
+      (do (call sb::str_buf_push_u8 b (select has_q 38 63)))
+      (do (call sb::str_buf_push_bytes b qs))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn dispatch_packet
+    (params (ref pkt bytes))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let method0 (call field_at pkt 0))
+      (let url (call field_at pkt 1))
+      (if (eq (len url) 0) (then (ret unit)))
+      (let target (call field_at pkt 2))
+      (let swap0 (call field_at pkt 3))
+      (let push_u (call field_at pkt 4))
+      (let body (call field_at pkt 5))
+      (let method (select (gt (len method0) 0) method0 "GET"))
+      (let swap (select (gt (len swap0) 0) swap0 "innerHTML"))
+      (let is_get (or (call cur::bytes_eq method "GET") (call cur::bytes_eq method "HEAD")))
+      (let full_url (select is_get (call build_url_with_query url body) url))
+      (let req_body (select is_get "" body))
+      (let on_resp (lambda dom::FetchHandler
+                     (cap (target bytes) (swap bytes) (push_u bytes))
+                     (params (val status i64) (ref html bytes))
+                     (if (and (ge status 200) (lt status 400))
+                       (then
+                         (do (call dom::swap target swap html))
+                         (if (gt (len push_u) 0)
+                           (then (do (call dom::push_url push_u))))))
+                     (ret unit)))
+      (do (call dom::fetch method full_url req_body on_resp))
+      (ret unit)))
+
+  (fn mount
+    (params)
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let on_ev (fn_ref dom::EventHandler dispatch_packet))
+      (do (call dom::on "delegate:[pave-get],[pave-post],[pave-put],[pave-patch],[pave-delete]" "click" on_ev))
+      (do (call dom::on "delegate:form[pave-get],form[pave-post],form[pave-put],form[pave-patch],form[pave-delete],form[pave-target]" "submit" on_ev))
+      (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "input" on_ev))
+      (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "change" on_ev))
+      (ret unit)))
+)

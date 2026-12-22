@@ -2654,7 +2654,7 @@ class NativeCliSuite:
 
         with tempfile.TemporaryDirectory(prefix="terrane_ex_srv_") as td:
             ws = Path(td)
-            # 1. Verify and build upgraded dual-mode `examples/notes` binary (CLI + Pave HTMX + JSON REST API + SQLite).
+            # 1. Verify and build upgraded dual-mode `examples/notes` binary (CLI + Pave Wasm HATEOAS + JSON REST API + SQLite).
             run_cmd([self.terrane, "verify", "examples/notes"], cwd=self.repo_root)
             notes_bin = ws / exe("notes")
             run_cmd(
@@ -2687,18 +2687,18 @@ class NativeCliSuite:
 
                 h1, b1 = notes_req(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: close" in h1
-                assert b'hx-post="/notes"' in b1 and b'stroke="currentColor"' in b1
+                assert b'pave-post="/notes"' in b1 and b'stroke="currentColor"' in b1 and b"window.TerraneWasm=" in b1
                 assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
                 m_css = re.search(rb'href="(/static/app\.[0-9a-f]{8}\.css)"', b1)
                 assert m_css, f"missing fingerprinted Pave CSS link in notes index: {b1[:600]!r}"
                 h_css, b_css = notes_req(b"GET " + m_css.group(1) + b" HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 assert b"200 OK" in h_css and b"text/css" in h_css and b"immutable" in h_css
 
-                form = b"title=Added+via+HTMX&tag=web"
+                form = b"title=Added+via+Pave&tag=web"
                 h2, b2 = notes_req(
                     f"POST /notes HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(form)}\r\n\r\n".encode() + form
                 )
-                assert b"200 OK" in h2 and b"Added via HTMX" in b2
+                assert b"200 OK" in h2 and b"Added via Pave" in b2
 
                 api_form = b"title=Added+via+API&tag=api"
                 h3, b3 = notes_req(
@@ -2717,7 +2717,7 @@ class NativeCliSuite:
                     proc.wait(timeout=5.0)
 
             lst2 = run_cmd([str(notes_bin), "list", "--db-dir", str(db_dir)], cwd=ws).stdout.decode("utf-8")
-            assert "Buy milk" in lst2 and "Added via HTMX" in lst2 and "Added via API" in lst2
+            assert "Buy milk" in lst2 and "Added via Pave" in lst2 and "Added via API" in lst2
             assert "<script>xss</script>" not in lst2
 
             # 2. Standalone `--native` server build for pure `## Routes` + `## Bindings` Plate fixture.
@@ -4300,7 +4300,7 @@ class NativeCliSuite:
                 assert counters["saw_accept_enc"], "client did not send Accept-Encoding: gzip, deflate"
                 assert counters["forecast_hits"] == 2, f"expected 503 + retry = 2 hits, got {counters['forecast_hits']}"
 
-                # 3. Live HTMX Dashboard server mode with zstd/gzip/deflate response compression + caching + favorites
+                # 3. Live Pave Dashboard server mode with zstd/gzip/deflate response compression + caching + favorites
                 proc = subprocess.Popen(
                     [
                         str(w_bin),
@@ -4367,7 +4367,7 @@ class NativeCliSuite:
                     assert counters["forecast_hits"] == hits_after_root, "TTL cache HIT should not hit upstream"
                     html2 = gzip.decompress(b2)
                     assert b"Terrane Weather" in html2 and b"Cached" in html2
-                    assert b'stroke="currentColor"' in html2 and b'hx-get="/search"' in html2
+                    assert b'stroke="currentColor"' in html2 and b'pave-get="/search"' in html2 and b"window.TerraneWasm=" in html2
 
                     # 3c2. Compile-time verified static assets (`## Assets` + `weather/assets`):
                     # fingerprinted URL, immutable caching, ETag + 304 Not Modified, gzip compression, and inline SVGs
@@ -4409,10 +4409,10 @@ class NativeCliSuite:
                     h_404, _ = w_req(b"GET /static/does-not-exist.css HTTP/1.1\r\nHost: localhost\r\n\r\n")
                     assert b"404 Not Found" in h_404
 
-                    # 3d. HTMX /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
+                    # 3d. Pave HATEOAS /search with Accept-Encoding: deflate -> verifies zlib response + XSS escaping
                     h3, b3 = w_req(
                         b"GET /search?q=Seattle&unit=f HTTP/1.1\r\nHost: localhost\r\n"
-                        b"HX-Request: true\r\nAccept-Encoding: deflate\r\n\r\n"
+                        b"Pave-Request: true\r\nAccept-Encoding: deflate\r\n\r\n"
                     )
                     assert b"200 OK" in h3 and b"Content-Encoding: deflate" in h3
                     html3 = zlib.decompress(b3)
@@ -4420,10 +4420,10 @@ class NativeCliSuite:
                     assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in html3
                     assert b"<script>alert(1)</script>" not in html3
 
-                    # 3e. HTMX partial /forecast for Seattle -> cached from CLI `now Seattle`, no <!DOCTYPE html>
+                    # 3e. Pave HATEOAS partial /forecast for Seattle -> cached from CLI `now Seattle`, no <!DOCTYPE html>
                     h4, b4 = w_req(
                         b"GET /forecast?lat=47.6062&lon=-122.3321&name=Seattle&region=Washington&unit=f HTTP/1.1\r\n"
-                        b"Host: localhost\r\nHX-Request: true\r\n\r\n"
+                        b"Host: localhost\r\nPave-Request: true\r\n\r\n"
                     )
                     assert b"200 OK" in h4 and b"X-Cache: HIT" in h4
                     assert b'<article id="forecast-panel">' in b4 and b"<!DOCTYPE html>" not in b4
@@ -5034,7 +5034,7 @@ class NativeCliSuite:
             ).stdout.decode("utf-8").strip()
             assert "webassembly" in json.loads(out_sug), f"expected fuzzy FST suggestion 'webassembly', got: {out_sug!r}"
 
-            # Exercise live Pave + HTMX search server over docs/
+            # Exercise live Pave search server over docs/
             sproc = subprocess.Popen(
                 [str(pg_bin), "serve", "--dir", "docs", "--host", "127.0.0.1", "--port", "0"],
                 cwd=self.repo_root,
@@ -5189,19 +5189,19 @@ class NativeCliSuite:
                 st_css, hdr_css, css_b = http_req(port1, "GET", css_m.group(1))
                 assert st_css == 200 and b"--accent" in css_b and "immutable" in hdr_css.get("cache-control", "")
 
-                # Create note via HTMX POST -> receives partial with auto-escaped HTML
+                # Create note via Pave HATEOAS POST -> receives partial with auto-escaped HTML
                 form = b"title=Buy+Milk&body=2%25+%3Cb%3Eorganic%3C%2Fb%3E&tag=errands"
                 st, _, part_b = http_req(
                     port1, "POST", "/notes",
-                    headers={"HX-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
+                    headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
                     body=form,
                 )
                 part = part_b.decode("utf-8")
                 assert st == 200 and "<!doctype html>" not in part.lower()
                 assert "Buy Milk" in part and "&lt;b&gt;organic&lt;/b&gt;" in part and "<b>organic</b>" not in part
 
-                # Search via HTMX GET
-                st, _, q_b = http_req(port1, "GET", "/notes?q=Milk", headers={"HX-Request": "true"})
+                # Search via Pave HATEOAS GET
+                st, _, q_b = http_req(port1, "GET", "/notes?q=Milk", headers={"Pave-Request": "true"})
                 assert st == 200 and b"Buy Milk" in q_b
 
                 # JSON API + pin toggle
@@ -5209,7 +5209,7 @@ class NativeCliSuite:
                 rows = json.loads(api_b)
                 assert st == 200 and len(rows) == 1 and rows[0]["title"] == "Buy Milk" and rows[0]["pinned"] == 0
                 nid = rows[0]["id"]
-                st, _, pin_b = http_req(port1, "POST", f"/notes/{nid}/pin", headers={"HX-Request": "true"})
+                st, _, pin_b = http_req(port1, "POST", f"/notes/{nid}/pin", headers={"Pave-Request": "true"})
                 assert st == 200 and b"Pinned" in pin_b
             finally:
                 proc1.terminate()
@@ -5224,7 +5224,7 @@ class NativeCliSuite:
                 st, _, api2_b = http_req(port2, "GET", "/api/notes")
                 rows2 = json.loads(api2_b)
                 assert st == 200 and len(rows2) == 1 and rows2[0]["title"] == "Buy Milk" and rows2[0]["pinned"] == 1
-                st, _, del_b = http_req(port2, "POST", f"/notes/{rows2[0]['id']}/delete", headers={"HX-Request": "true"})
+                st, _, del_b = http_req(port2, "POST", f"/notes/{rows2[0]['id']}/delete", headers={"Pave-Request": "true"})
                 assert st == 200 and b"Showing 0 note(s)" in del_b
             finally:
                 proc2.terminate()
@@ -5680,8 +5680,8 @@ class NativeCliSuite:
                     "    (let active_g (call met::gauge_new \"http_active_requests\" \"Active HTTP requests\"))\n"
                     "    (let dur_h (call met::hist_default_ms \"http_req_ms\" \"Request latency ms\"))\n"
                     "    (do (call met::gauge_set active_g 1))\n"
-                    "    ; 3. Trace an inbound Pave/HTMX HTTP request -> DB span -> outbound HTTP client span\n"
-                    "    (let in_hdrs \"traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\\nHX-Request: true\\nHX-Target: #notes\\n\")\n"
+                    "    ; 3. Trace an inbound Pave HATEOAS HTTP request -> DB span -> outbound HTTP client span\n"
+                    "    (let in_hdrs \"traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\\nPave-Request: true\\nPave-Target: #notes\\n\")\n"
                     "    (let s_req (call ohttp::begin_http_request in_hdrs \"GET\" \"/notes\"))\n"
                     "    (let s_db (call ohttp::begin_db_span (get s_req ctx) \"sqlite\" \"SELECT notes\"))\n"
                     "    (let db_st (call ohttp::finish_db_span s_db batch true \"\"))\n"
@@ -5761,8 +5761,8 @@ class NativeCliSuite:
                     assert int(s["endTimeUnixNano"]) >= int(s["startTimeUnixNano"])
                 srv_attrs = {a["key"]: a["value"] for a in by_name["GET /notes"]["attributes"]}
                 assert srv_attrs["http.request.method"] == {"stringValue": "GET"}
-                assert srv_attrs["hx.request"] == {"boolValue": True}
-                assert srv_attrs["hx.target"] == {"stringValue": "#notes"}
+                assert srv_attrs["pave.request"] == {"boolValue": True}
+                assert srv_attrs["pave.target"] == {"stringValue": "#notes"}
                 assert srv_attrs["http.response.status_code"] == {"intValue": "200"}
                 assert by_name["GET /notes"]["parentSpanId"] == "00f067aa0ba902b7"
                 assert by_name["deploy"]["parentSpanId"] == "1122334455667788"
@@ -9602,23 +9602,96 @@ class NativeCliSuite:
                 assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
     def test_example_skypulse_sse_and_browser_wasm(self) -> None:
-        """Suite #52: ext/browser bridge + examples/skypulse (isomorphic radar.wasm,
-        probe --mock, live multi-event SSE server, fingerprinted application/wasm delivery,
-        and 4-target cross-compilation)."""
+        """Suite #52: ext/browser bridge + examples/skypulse (unified client.wasm with
+        isomorphic radar SVG scrubbing + bidirectional JS <-> Terrane 3D word-cloud closure,
+        Pave declarative SSE/HATEOAS /stream swaps, probe --mock, and 4-target cross-compilation)."""
         res_ww = run_cmd([self.terrane, "test", "plates/ext/browser"], cwd=self.repo_root)
         assert b"test ok:" in res_ww.stdout, f"ext/browser test failed:\n{res_ww.stdout}\n{res_ww.stderr}"
 
-        # Verify radar.wasm re-emits deterministically & matches checked-in asset with zero imports
+        # Verify unified client.wasm re-emits deterministically & matches checked-in asset
         with tempfile.TemporaryDirectory(prefix="trn_skypulse_") as td:
             out_dir = Path(td)
-            re_wasm = out_dir / "radar.wasm"
+            re_client = out_dir / "client.wasm"
             run_cmd(
-                [self.terrane, "emit", "examples/skypulse/.trn/radar.trn", "-o", str(re_wasm)],
+                [self.terrane, "emit", "examples/skypulse/client.trn.v.md", "-o", str(re_client), "--no-cache"],
                 cwd=self.repo_root,
             )
-            checked_in = (self.repo_root / "examples" / "skypulse" / "assets" / "radar.wasm").read_bytes()
-            assert re_wasm.read_bytes() == checked_in, "examples/skypulse/assets/radar.wasm is out of sync with radar.trn"
-            assert checked_in.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_in) < 8192
+            checked_client = (self.repo_root / "examples" / "skypulse" / "assets" / "client.wasm").read_bytes()
+            assert re_client.read_bytes() == checked_client, "examples/skypulse/assets/client.wasm is out of sync with client.trn"
+            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 24576
+            assert b"dom.js_call_cb" in checked_client and b"__indirect_function_table" in checked_client
+
+            # Verify client.wasm bidirectional JS <-> Terrane closure + SVG sparkline + Pave /stream fetch live in V8!
+            js_rt = shutil.which("node") or shutil.which("deno")
+            if js_rt:
+                bridge_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+                m_src = re.search(r'\(const BRIDGE_SRC bytes "(.*)"\)', bridge_trn)
+                assert m_src
+                bridge_js = m_src.group(1).replace('\\"', '"').replace("\\n", "\n")
+                ch = out_dir / "client_v8_test.mjs"
+                ch.write_text(
+                    "import fs from 'node:fs';\n"
+                    "function mkEl(id) {\n"
+                    "  const ls = {}, classes = new Set();\n"
+                    "  return {\n"
+                    "    id, textContent: '', innerHTML: '', outerHTML: '', value: id === '#lang-select' ? 'en' : '',\n"
+                    "    attrs: {}, classes,\n"
+                    "    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },\n"
+                    "    classList: { add(c) { classes.add(c); }, remove(c) { classes.delete(c); } },\n"
+                    "    addEventListener(ev, fn) { (ls[ev] = ls[ev] || []).push(fn); },\n"
+                    "    dispatch(ev, e) { for (const fn of (ls[ev] || [])) fn(e || {}); },\n"
+                    "    getBoundingClientRect() { return { left: 0, width: 100 }; },\n"
+                    "  };\n"
+                    "}\n"
+                    "const els = {};\n"
+                    "for (const id of ['#wasm-badge', '#burst-badge', '#conn-badge', '#conn-txt', '#pause-btn', '#radar-wrap', '#cloud-status', '#lang-select', '#spotlight-panel']) els[id] = mkEl(id);\n"
+                    "const esHandlers = {};\n"
+                    "globalThis.EventSource = class MockES {\n"
+                    "  constructor(u) { this.url = u; }\n"
+                    "  addEventListener(ev, fn) { (esHandlers[ev] = esHandlers[ev] || []).push(fn); }\n"
+                    "  close() {}\n"
+                    "};\n"
+                    "const fetched = [];\n"
+                    "globalThis.fetch = async (url, init) => {\n"
+                    "  fetched.push({ url, init });\n"
+                    "  return { ok: true, status: 200, headers: { get() { return null; } }, async text() { return '<section id=\"spotlight-panel\" pave-sse=\"/events?q=rust\">LOCKED</section>'; } };\n"
+                    "};\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.document = { querySelector: (s) => els[s] || null, addEventListener() {} };\n"
+                    "globalThis.history = { pushState() {} };\n"
+                    f"{bridge_js}\n"
+                    "let savedCb = null, lastLayout = '';\n"
+                    f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(re_client))}));\n"
+                    "const mod = await window.TerraneWasm.load(wasmBytes, {\n"
+                    "  js: {\n"
+                    "    bindWordCloud3D: (_sel, cb) => { savedCb = cb; return '3D ready'; },\n"
+                    "    renderWordCloud3D: (layout) => { lastLayout = layout; return 'ok'; },\n"
+                    "  }\n"
+                    "});\n"
+                    "function eq(a, b, m) { if (a !== b) { console.error('FAIL', m, a, '!==', b); process.exit(1); } }\n"
+                    "eq(els['#wasm-badge'].textContent, 'Terrane Browser Wasm Active', 'wasm badge');\n"
+                    "eq(els['#cloud-status'].textContent, '3D ready', 'mount status');\n"
+                    "for (const fn of (esHandlers['series'] || [])) fn({ data: '10,20,30,40,80|5,8,12,15,30' });\n"
+                    "if (!els['#radar-wrap'].innerHTML.includes('<svg')) { console.error('FAIL svg'); process.exit(1); }\n"
+                    "eq(els['#burst-badge'].textContent, 'SURGE!', 'burst level');\n"
+                    "for (const fn of (esHandlers['terms'] || [])) fn({ data: '#rust:12,#wasm:6,bsky.app:3' });\n"
+                    "if (!lastLayout.includes('#rust|100|2|12')) { console.error('FAIL layout', lastLayout); process.exit(1); }\n"
+                    "const r1 = savedCb('#rust');\n"
+                    "eq(r1, 'Terrane closure locked: #rust (pick #1)', 'JS -> Terrane closure #1');\n"
+                    "await new Promise((r) => setTimeout(r, 20));\n"
+                    "eq(fetched.length, 1, 'closure fetched /stream');\n"
+                    "eq(fetched[0].url, '/stream?q=%23rust&lang=en', 'closure url encoded');\n"
+                    "if (!els['#spotlight-panel'].outerHTML.includes('LOCKED')) { console.error('FAIL swap'); process.exit(1); }\n"
+                    "const r2 = savedCb('#wasm');\n"
+                    "eq(r2, 'Terrane closure locked: #wasm (pick #2)', 'JS -> Terrane closure #2 persistent cap');\n"
+                    "els['#pause-btn'].dispatch('click');\n"
+                    "eq(els['#conn-txt'].textContent, 'PAUSED', 'pause toggle');\n"
+                    "console.log('SKYPULSE_CLIENT_V8_OK');\n",
+                    encoding="utf-8",
+                )
+                jcmd = [js_rt, str(ch)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(ch)]
+                cres = run_cmd(jcmd, cwd=out_dir)
+                assert cres.stdout.strip() == b"SKYPULSE_CLIENT_V8_OK", f"client.wasm V8 test failed: {cres.stdout!r} {cres.stderr!r}"
 
             bin_path = out_dir / exe("skypulse")
             run_cmd(
@@ -9630,7 +9703,7 @@ class NativeCliSuite:
             rp = run_cmd([str(bin_path), "probe", "--mock"], cwd=self.repo_root)
             assert b"SkyPulse probe ok: events=25 posts=12" in rp.stdout, f"unexpected probe output: {rp.stdout!r}"
 
-            # 2. Live serve --mock: GET /, GET /static/radar.<hash>.wasm, GET /healthz, live SSE /events
+            # 2. Live serve --mock: GET /, GET /stream, GET /static/client.<hash>.wasm, GET /healthz, live SSE /events
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.bind(("127.0.0.1", 0))
                 port = int(s.getsockname()[1])
@@ -9669,18 +9742,21 @@ class NativeCliSuite:
 
                 st_idx, _, html = http_get("/")
                 assert st_idx == 200 and b"SkyPulse" in html and b"window.TerraneWasm=" in html
-                assert b"radar." in html and b".wasm" in html
-                # Extract fingerprinted radar.<8hex>.wasm URL and fetch it
-                m_wasm = re.search(rb"/static/radar\.[0-9a-f]{8}\.wasm", html)
-                assert m_wasm is not None, f"missing fingerprinted radar.wasm URL in HTML"
+                assert b'pave-sse="/events?lang=all"' in html and b'pave-get="/stream"' in html
+                m_wasm = re.search(rb"/static/client\.[0-9a-f]{8}\.wasm", html)
+                assert m_wasm is not None, f"missing fingerprinted client.wasm URL in HTML"
                 st_w, h_w, b_w = http_get(m_wasm.group(0).decode())
-                assert st_w == 200 and h_w.get("content-type") == "application/wasm" and b_w == checked_in
+                assert st_w == 200 and h_w.get("content-type") == "application/wasm" and b_w == checked_client
 
-                # Connect to live SSE /events?da=cats&db=dogs and verify stats, series, trends, duel, and post events!
+                # Pave /stream partial updates pave-sse URL & filter input cleanly
+                st_st, _, spot_html = http_get("/stream?q=%23rust&lang=en")
+                assert st_st == 200 and b'pave-sse="/events?lang=en&amp;q=%23rust"' in spot_html and b"Locked: #rust" in spot_html
+
+                # Connect to live SSE /events and verify stats, series, trends, terms, and post events!
                 with socket.create_connection(("127.0.0.1", port), timeout=5.0) as ssock:
                     ssock.settimeout(5.0)
                     ssock.sendall(
-                        b"GET /events?da=cats&db=dogs HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
+                        b"GET /events?lang=all HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
                     )
                     sse_buf = b""
                     deadline = time.monotonic() + 5.0
@@ -9693,13 +9769,13 @@ class NativeCliSuite:
                             b"event: stats" in sse_buf
                             and b"event: series" in sse_buf
                             and b"event: trends" in sse_buf
-                            and b"event: duel" in sse_buf
+                            and b"event: terms" in sse_buf
                             and b"event: post" in sse_buf
                         ):
                             break
                     assert b"text/event-stream" in sse_buf, f"missing SSE header: {sse_buf[:200]!r}"
                     assert b"event: stats" in sse_buf and b"event: series" in sse_buf, f"missing stats/series: {sse_buf[:400]!r}"
-                    assert b"event: trends" in sse_buf and b"event: duel" in sse_buf, f"missing trends/duel: {sse_buf[:400]!r}"
+                    assert b"event: trends" in sse_buf and b"event: terms" in sse_buf, f"missing trends/terms: {sse_buf[:400]!r}"
                     assert b"event: post" in sse_buf and b"bsky.app/profile/" in sse_buf, f"missing post event: {sse_buf[:400]!r}"
 
                 st_h, _, b_h = http_get("/healthz")
@@ -10225,6 +10301,84 @@ class NativeCliSuite:
                 cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
                 jres = run_cmd(cmd, cwd=root)
                 assert jres.stdout.strip() == b"DOM_INTEROP_V8_OK", f"V8 DOM interop failed: {jres.stdout!r} {jres.stderr!r}"
+
+                # 4. Verify embedded ext/pave/client.wasm matches freshly emitted plate-linked wasm
+                #    AND executes delegated HATEOAS fetch + swap + OOB swap in live V8!
+                import base64
+
+                pave_wasm = root / "pave_client.wasm"
+                run_cmd(
+                    [self.terrane, "emit", "plates/ext/pave/client.trn.v.md", "-o", str(pave_wasm)],
+                    cwd=self.repo_root,
+                )
+                hyper_trn = (self.repo_root / "plates" / "ext" / "pave" / ".trn" / "hyper.trn").read_text(encoding="utf-8")
+                m_b64 = re.search(r'\(const PAVE_CLIENT_WASM_B64 bytes "([^"]+)"\)', hyper_trn)
+                assert m_b64, "missing PAVE_CLIENT_WASM_B64 in ext/pave/hyper.trn"
+                assert base64.b64decode(m_b64.group(1)) == pave_wasm.read_bytes(), (
+                    "embedded PAVE_CLIENT_WASM_B64 drifted from plates/ext/pave/client.trn.v.md"
+                )
+
+                pave_harness = root / "run_pave_client_test.mjs"
+                pave_harness.write_text(
+                    "import fs from 'node:fs';\n"
+                    "const docLs = {};\n"
+                    "const outEl = { id: 'out', innerHTML: '', outerHTML: '', attrs: {}, getAttribute(k){ return this.attrs[k] ?? null; }, insertAdjacentHTML() {} };\n"
+                    "const oobEl = { id: 'oob', innerHTML: '', outerHTML: '', attrs: {}, getAttribute(k){ return this.attrs[k] ?? null; }, insertAdjacentHTML() {} };\n"
+                    "const btnEl = {\n"
+                    "  id: 'go', tagName: 'BUTTON',\n"
+                    "  attrs: { 'pave-post': '/items', 'pave-target': '#out', 'pave-swap': 'innerHTML', 'pave-vals': '{\"k\":\"v\"}' },\n"
+                    "  getAttribute(k) { return this.attrs[k] ?? null; },\n"
+                    "  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },\n"
+                    "  closest(sel) { return sel.includes('pave-post') ? this : null; },\n"
+                    "};\n"
+                    "const els = { '#out': outEl, '#oob': oobEl, '#go': btnEl };\n"
+                    "const fetchCalls = [];\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.history = { pushState() {} };\n"
+                    "globalThis.document = {\n"
+                    "  querySelector: (s) => els[s] || null,\n"
+                    "  getElementById: (id) => els['#' + id] || null,\n"
+                    "  addEventListener(ev, fn) { (docLs[ev] = docLs[ev] || []).push(fn); },\n"
+                    "  createElement() {\n"
+                    "    return {\n"
+                    "      _html: '',\n"
+                    "      set innerHTML(v) { this._html = v; },\n"
+                    "      get innerHTML() { return this._html; },\n"
+                    "      content: {\n"
+                    "        querySelectorAll() {\n"
+                    "          return [{ id: 'oob', outerHTML: '<div id=\"oob\">OOB_OK</div>', getAttribute(k) { return k === 'id' ? 'oob' : 'true'; }, removeAttribute() {}, remove() {} }];\n"
+                    "        }\n"
+                    "      }\n"
+                    "    };\n"
+                    "  }\n"
+                    "};\n"
+                    "globalThis.fetch = async (url, init) => {\n"
+                    "  fetchCalls.push({ url, init });\n"
+                    "  return {\n"
+                    "    status: 200,\n"
+                    "    headers: { get() { return null; } },\n"
+                    "    async text() { return '<p>SWAPPED_OK</p><div id=\"oob\" pave-swap-oob=\"true\">OOB_OK</div>'; }\n"
+                    "  };\n"
+                    "};\n"
+                    f"{bridge_js}\n"
+                    f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(pave_wasm))}));\n"
+                    "await window.TerraneWasm.load(wasmBytes);\n"
+                    "for (const fn of (docLs['click'] || [])) fn({ target: btnEl, preventDefault() {} });\n"
+                    "await new Promise((r) => setTimeout(r, 20));\n"
+                    "function eq(a, b, msg) { if (a !== b) { console.error('FAIL', msg, a, '!==', b); process.exit(1); } }\n"
+                    "eq(fetchCalls.length, 1, 'fetch called once');\n"
+                    "eq(fetchCalls[0].url, '/items', 'fetch url');\n"
+                    "eq(fetchCalls[0].init.method, 'POST', 'fetch method');\n"
+                    "eq(fetchCalls[0].init.headers['Pave-Request'], 'true', 'Pave-Request header');\n"
+                    "eq(fetchCalls[0].init.body, 'k=v', 'pave-vals encoded body');\n"
+                    "eq(outEl.innerHTML.includes('SWAPPED_OK'), true, 'target swapped');\n"
+                    "eq(oobEl.outerHTML, '<div id=\"oob\">OOB_OK</div>', 'OOB target swapped');\n"
+                    "console.log('PAVE_CLIENT_V8_OK');\n",
+                    encoding="utf-8",
+                )
+                pcmd = [js_rt, str(pave_harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(pave_harness)]
+                pres = run_cmd(pcmd, cwd=root)
+                assert pres.stdout.strip() == b"PAVE_CLIENT_V8_OK", f"V8 Pave client failed: {pres.stdout!r} {pres.stderr!r}"
 
     def all_tests(self) -> list:
         return [

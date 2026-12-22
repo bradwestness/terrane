@@ -1,6 +1,6 @@
 # Pave — The Paved Path for Terrane Web Apps
 
-**Pave** (`plates/ext/pave/`) is Terrane's opinionated, compile-time verified MVC / hypermedia web framework. It combines human-readable templates (`views/`), BLAKE3-fingerprinted static assets (`## Assets`), server-rendered HTML with progressive HTMX enhancement, and single-binary native AOT deployment—without Node.js, JavaScript bundlers, or runtime template engines.
+**Pave** (`plates/ext/pave/`) is Terrane's opinionated, compile-time verified **HATEOAS** web framework—100% Terrane on both server and browser with zero third-party JS. It combines human-readable templates (`views/`), BLAKE3-fingerprinted static assets (`## Assets`), server-rendered HTML partials driven by Pave's own **3.6 KB Z3-verified Terrane WebAssembly HATEOAS client** (`ext/pave/client` + `ext/browser/bridge`), bidirectional JS ↔ Terrane closure interop when you want browser APIs or 3D libraries like Three.js, and single-binary native AOT deployment—without Node.js, npm, CDN JS libraries, or bundlers.
 
 > **Why Pave?** In Terrane, human-authored specs (`.trn.v.md`) and top-level layout files (`views/*.html`, `assets/*.css`, `assets/icons/*.svg`) stay clean and reviewable in pull requests, while the compiler mechanically verifies XSS safety, safe URL schemes, balanced markup, asset existence, capability confinement, and Z3 contracts before a single byte of machine code is emitted.
 
@@ -13,7 +13,9 @@ Pave sits cleanly at the top of Terrane's strictly unidirectional library stack:
 ```text
   Your App Plate (views/*.{html,xml,svg} + assets/ + controllers)
        │
-       ├──► ext/pave       (MVC / hypermedia web layer: page, hx, attrs, dev)
+       ├──► ext/pave       (HATEOAS web layer: page, hyper, client.wasm, attrs, dev, static)
+       │        │
+       ├──► ext/browser    (browser WebAssembly bridge + `dom` capability + JS closure interop)
        │        │
        ├──► ext/http       (pure HTTP transport: compression, CORS, Bearer auth, client/server)
        │        │
@@ -22,7 +24,7 @@ Pave sits cleanly at the top of Terrane's strictly unidirectional library stack:
 
 - **`plates/std/`** stays minimal and unopinionated (`std/http`, `std/html/builder`, `std/json`, `std/db/file_store`).
 - **`plates/ext/http/`** owns pure HTTP protocol middleware and transport ergonomics (`zstd > gzip > deflate` negotiation, security headers, CORS, Bearer auth, retries, circuit breaker, access logs) with zero HTML or browser knowledge.
-- **`plates/ext/pave/`** owns the web application layer: page vs partial responses, HTMX headers and attributes, safe redirects, query/form extraction, and `terrane dev` browser live-reload.
+- **`plates/ext/pave/`** owns the web application layer: page vs partial responses, Pave HATEOAS headers and attributes (`pave-*`), the embedded 3.6 KB verified Terrane WebAssembly HATEOAS browser driver (`ext/pave/client`), safe redirects, query/form extraction, runtime disk streaming, and `terrane dev` browser live-reload.
 
 ---
 
@@ -55,7 +57,7 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 
 | Extension | Escaping & Compile-Time Verification Rules |
 | :--- | :--- |
-| `.html` | HTML5 auto-escaping (`&`, `<`, `>`, `"`, `'`), balanced start/end tags (aware of HTML5 void tags), safe URL filtering on `href`/`src`/`action`/`formaction`/`hx-*` (neutralizing `javascript:`/`data:` -> `#`), `@asset('...')`, `@svg('...')` |
+| `.html` | HTML5 auto-escaping (`&`, `<`, `>`, `"`, `'`), balanced start/end tags (aware of HTML5 void tags), safe URL filtering on `href`/`src`/`action`/`formaction`/`pave-*` (neutralizing `javascript:`/`data:` -> `#`), `@asset('...')`, `@svg('...')` |
 | `.xml`, `.rss`, `.atom` | Strict case-sensitive XML (no HTML void-tag shortcuts), XML `&apos;` escaping, `<?xml ...?>` declarations, `<![CDATA[...]]>` sections |
 | `.svg` | Strict XML disallowing `<script>` tags and filtering unsafe `href`/`xlink:href` URLs |
 | `.json` | RFC 8259 JSON string escaping for `{{ var }}` interpolations |
@@ -67,10 +69,10 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 <!-- @params title: bytes, done: bool, tog_url: bytes, rows: raw -->
 <div class="todo-row">
   @if (done)
-  <button hx-post="{{ tog_url }}" hx-target="#todo-list">@svg('icons/check.svg')</button>
+  <button pave-post="{{ tog_url }}" pave-target="#todo-list">@svg('icons/check.svg')</button>
   <span class="todo-done">{{ title }}</span>
   @else
-  <button hx-post="{{ tog_url }}" hx-target="#todo-list">@svg('icons/circle.svg')</button>
+  <button pave-post="{{ tog_url }}" pave-target="#todo-list">@svg('icons/circle.svg')</button>
   <span>{{ title }}</span>
   @endif
   @raw(rows)
@@ -78,7 +80,7 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 ```
 
 - **`<!-- @params name: type, ... -->`** — Declares the exact typed signature of `render(...)`. Supported types: `bytes` (auto-escaped), `raw` (pre-verified trusted fragment), `bool`, and `int`.
-- **`{{ expr }}`** — Context-aware auto-escaped interpolation. Inside URL attributes (`href`, `src`, `action`, `hx-get`, `hx-post`, etc.), unsafe schemes are neutralized automatically.
+- **`{{ expr }}`** — Context-aware auto-escaped interpolation. Inside URL attributes (`href`, `src`, `action`, `pave-get`, `pave-post`, etc.), unsafe schemes are neutralized automatically.
 - **`@raw(var)`** — Splices a `raw` parameter directly (for composing child view outputs).
 - **`@if (cond)` / `@if (!cond)` / `@else` / `@endif`** — Conditional blocks verified for balanced tags across every branch.
 - **`@asset('app.css')`** — Compile-time folds to the BLAKE3-fingerprinted URL (e.g., `/static/app.a1b2c3d4.css`); fails compilation if the file does not exist in `assets/`.
@@ -109,19 +111,20 @@ Declare static asset mounts in `_plate.trn.v.md`:
 
 - `route_path(target)` — Strips `?query` from an HTTP request target.
 - `query_or(target, key, fallback)` / `form_or(body, key, fallback)` — URL-decoded query and `application/x-www-form-urlencoded` field extraction with defaults.
-- `html_ok(body)` / `partial_ok(body)` — `200 OK` `text/html; charset=utf-8` responses (`partial_ok` attaches `Vary: HX-Request`).
+- `html_ok(body)` / `partial_ok(body)` — `200 OK` `text/html; charset=utf-8` responses (`partial_ok` attaches `Vary: Pave-Request`).
 - `xml_ok(body)` / `rss_ok(body)` — `200 OK` `application/xml` and `application/rss+xml` responses for feeds and sitemaps.
-- `page_or_partial(req_headers, full_html, partial_html)` — Returns `partial_ok(partial_html)` for non-boosted HTMX requests and `html_ok(full_html)` (with `Vary: HX-Request`) for full browser navigations.
-- `redirect_see_other(url)` / `redirect_smart(req_headers, url)` — Safe `303 See Other` (or `HX-Redirect` for HTMX requests) that neutralizes unsafe schemes like `javascript:` to `/`.
+- `page_or_partial(req_headers, full_html, partial_html)` — Returns `partial_ok(partial_html)` for non-boosted Pave HATEOAS requests and `html_ok(full_html)` (with `Vary: Pave-Request`) for full browser navigations.
+- `redirect_see_other(url)` / `redirect_smart(req_headers, url)` — Safe `303 See Other` (or `Pave-Redirect` for Pave requests) that neutralizes unsafe schemes like `javascript:` to `/`.
 
-### `ext/pave/hx` — HTMX Request Inspection & Response Headers
+### `ext/pave/hyper` & `ext/pave/client` — Zero-CDN Terrane WebAssembly HATEOAS
 
-- Request inspection: `is_hx_request(headers)`, `is_hx_boosted(headers)`, `hx_target_header(headers)`, `hx_trigger_id(headers)`.
-- Response headers: `hx_redirect(url)`, `hx_with_trigger(resp, event)`, `hx_with_reswap(resp, strategy)`, `hx_with_retarget(resp, selector)`, `hx_with_push_url(resp, url)`.
+- Request inspection: `is_pave_request(headers)`, `is_pave_boosted(headers)`, `pave_target_header(headers)`, `pave_trigger_id(headers)`.
+- Response headers: `pave_redirect(url)`, `pave_with_trigger(resp, event)`, `pave_with_reswap(resp, strategy)`, `pave_with_retarget(resp, selector)`, `pave_with_push_url(resp, url)`.
+- Browser runtime: `pave_client_script_tag()` embeds `ext/browser/bridge` (`window.TerraneWasm`) plus the compiled **3.6 KB Z3-verified `ext/pave/client` WebAssembly HATEOAS engine** (`Only: alloc, dom`) directly into your layout—handling declarative `pave-get`, `pave-post`, `pave-put`, `pave-patch`, `pave-delete`, `pave-target`, `pave-swap`, `pave-swap-oob`, `pave-trigger` (with `delay:Nms` debouncing), `pave-vals`, `pave-confirm`, `pave-reset`, and `pave-push-url` with zero third-party JS.
 
-### `ext/pave/attrs` — Programmatic `HtmlBuilder` HTMX & SSE Attributes
+### `ext/pave/attrs` — Programmatic `HtmlBuilder` HATEOAS & SSE Attributes
 
-When building HTML fragments programmatically via `std/html/builder::HtmlBuilder`, `ext/pave/attrs` provides Z3-verified `hx_get`, `hx_post`, `hx_put`, `hx_patch`, `hx_delete`, `hx_target`, `hx_swap`, `hx_swap_oob`, `hx_trigger`, `hx_vals`, `hx_confirm`, `hx_boost`, plus HTMX SSE helpers (`hx_ext`, URL-sanitized `sse_connect`, `sse_swap`, `sse_close`). Z3 statically enforces `h.in_open_tag == 1` across Plates so attributes can never be emitted after closing a start tag.
+When building HTML fragments programmatically via `std/html/builder::HtmlBuilder`, `ext/pave/attrs` provides Z3-verified `pave_get`, `pave_post`, `pave_put`, `pave_patch`, `pave_delete`, `pave_target`, `pave_swap`, `pave_swap_oob`, `pave_trigger`, `pave_vals`, `pave_confirm`, `pave_boost`, `pave_push_url`, `pave_reset`, plus SSE helpers (URL-sanitized `pave_sse`, `pave_sse_swap`, `pave_sse_close`). Z3 statically enforces `h.in_open_tag == 1` across Plates so attributes can never be emitted after closing a start tag.
 
 ### `ext/pave/static` — Runtime Disk Static Asset Streaming
 
@@ -175,4 +178,5 @@ For relational persistence without standing up an external database server, pair
 
 - **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Flagship dual-mode **Pave + SQLite + CLI + JSON API** app pairing `views/*.html`, `## Assets` CSS & Lucide SVGs, `ext/pave/{page,dev}`, declarative `## Config`/`## Services`/`## Routes`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) in a single self-contained native binary.
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — Full Open-Meteo 7-day weather dashboard using Pave (`views/*.html`, strict XML RSS 2.0 `views/feed.xml`, `assets/` CSS + 16 weather icons, `ext/pave/{page,hx,dev}`), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app`.
-- **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text documentation search engine pairing a BLAKE3-pinned Rust `## Wasm` library (`fst` v0.4.7 + `rust-stemmers` v1.2.0 + Okapi BM25, `Only: alloc`) with a live Pave + HTMX search-as-you-type web UI.
+- **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text documentation search engine pairing a BLAKE3-pinned Rust `## Wasm` library (`fst` v0.4.7 + `rust-stemmers` v1.2.0 + Okapi BM25, `Only: alloc`) with a live Pave WebAssembly HATEOAS search-as-you-type web UI.
+- **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Live Bluesky Jetstream `wss://` + SSE radar console running isomorphic `radar.wasm` (4.3 KB) and `cloud.wasm` (4.2 KB, `Only: alloc, dom`) with bidirectional JS ↔ Terrane closure interop driving an interactive Three.js 3D trending word cloud.

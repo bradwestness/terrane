@@ -58,7 +58,7 @@ Encodes a `200 OK` `text/html; charset=utf-8` response envelope.
 
 ### `partial_ok(body: bytes) -> bytes`
 
-Encodes a `200 OK` `text/html; charset=utf-8` HTML fragment response carrying `Vary: HX-Request`
+Encodes a `200 OK` `text/html; charset=utf-8` HTML fragment response carrying `Vary: Pave-Request`
 so caches distinguish partial fragments from full-page loads.
 
 - Returns `len(result) >= 8`
@@ -77,9 +77,9 @@ Encodes a `200 OK` `application/rss+xml; charset=utf-8` response envelope.
 
 ### `page_or_partial(req_headers: bytes, full_html: bytes, partial_html: bytes) -> bytes`
 
-Returns `partial_ok(partial_html)` when `req_headers` indicates a non-boosted HTMX partial request
-(`HX-Request: true` and not `HX-Boosted: true`), or `html_ok(full_html)` with `Vary: HX-Request`
-otherwise.
+Returns `partial_ok(partial_html)` when `req_headers` indicates a non-boosted Pave HATEOAS partial
+request (`Pave-Request: true` and not `Pave-Boosted: true`), or `html_ok(full_html)` with
+`Vary: Pave-Request` otherwise.
 
 - Returns `len(result) >= 8`
 
@@ -92,8 +92,8 @@ Encodes a `303 See Other` response carrying `Location: <url>` when `html_safe_hr
 
 ### `redirect_smart(req_headers: bytes, url: bytes) -> bytes`
 
-Returns an `HX-Redirect` (`200 OK`) response when `req_headers` indicates an HTMX request, or a
-standard `303 See Other` `Location` redirect for full-page browser form submissions (neutralizing
-unsafe URLs to `/`).
+Returns a `Pave-Redirect` (`200 OK`) response when `req_headers` indicates a Pave HATEOAS request,
+or a standard `303 See Other` `Location` redirect for full-page browser form submissions
+(neutralizing unsafe URLs to `/`).
 
 - Returns `len(result) >= 8`

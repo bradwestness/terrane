@@ -12,7 +12,7 @@ A full-featured Terrane web application and CLI backed by the live **Open-Meteo 
 - **Persistent TTL Cache with Stale-on-Error Fallback (`ext/storage/cache` + `std/db/file_store`):**
   Caches forecasts on disk (`weather.tkv`), serves fresh cached forecasts immediately, and gracefully
   falls back to stale data if upstream Open-Meteo is unreachable—plus saved favorite cities.
-- **Multi-Format Compile-Time Templates (`ext/pave`):** Renders both **HTML5 + HTMX** pages/partials
+- **Multi-Format Compile-Time Templates (`ext/pave`):** Renders both **HTML5 + Pave Wasm HATEOAS** pages/partials
   (`views/*.html`) and a **strict XML RSS 2.0 feed** (`views/feed.xml`) with automatic escaping,
   content-fingerprinted CSS, and 16 inline Lucide weather SVG icons.
 - **Server Compression & Security Middleware (`ext/http/middleware`):** Negotiates `zstd > gzip >
@@ -26,7 +26,7 @@ A full-featured Terrane web application and CLI backed by the live **Open-Meteo 
 examples/weather/
 ├── _plate.trn.v.md   # Permissions, ## Config, ## Assets, and ext/* dependencies
 ├── api.trn.v.md      # Open-Meteo geocoding/forecast client, JSON parser, TTL cache & favorites
-├── web.trn.v.md      # Pave HTML + HTMX + XML RSS 2.0 route handlers
+├── web.trn.v.md      # Pave HTML + native Wasm HATEOAS + XML RSS 2.0 route handlers
 ├── main.trn.v.md     # Dual-mode CLI (`forecast`, `search`, `serve`) entrypoint
 ├── views/            # Compile-time verified HTML5 & XML RSS 2.0 templates
 ├── assets/           # Fingerprinted CSS + 16 Lucide weather SVG icons
@@ -51,7 +51,7 @@ examples/weather/
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/` | Main weather dashboard with saved cities & city search |
-| `GET` | `/search?q=...` | HTMX live city geocoding results |
+| `GET` | `/search?q=...` | Pave live city geocoding results |
 | `GET` | `/forecast?lat=...&lon=...&name=...&unit=f\|c` | Current conditions + 7-day forecast page/partial |
 | `GET` | `/feed.xml?lat=...&lon=...&name=...` | Strict XML RSS 2.0 7-day forecast feed (`views/feed.xml`) |
 | `POST` | `/favorites` / `/favorites/remove` | Save or remove pinned cities in `weather.tkv` |

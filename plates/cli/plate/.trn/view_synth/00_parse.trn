@@ -405,11 +405,12 @@
       (if (call eq_ci_lit src s n "src") (then (ret true)))
       (if (call eq_ci_lit src s n "action") (then (ret true)))
       (if (call eq_ci_lit src s n "formaction") (then (ret true)))
-      (if (call eq_ci_lit src s n "hx-get") (then (ret true)))
-      (if (call eq_ci_lit src s n "hx-post") (then (ret true)))
-      (if (call eq_ci_lit src s n "hx-put") (then (ret true)))
-      (if (call eq_ci_lit src s n "hx-patch") (then (ret true)))
-      (ret (call eq_ci_lit src s n "hx-delete"))))
+      (if (call eq_ci_lit src s n "pave-get") (then (ret true)))
+      (if (call eq_ci_lit src s n "pave-post") (then (ret true)))
+      (if (call eq_ci_lit src s n "pave-put") (then (ret true)))
+      (if (call eq_ci_lit src s n "pave-patch") (then (ret true)))
+      (if (call eq_ci_lit src s n "pave-delete") (then (ret true)))
+      (ret (call eq_ci_lit src s n "pave-sse"))))
 
   (fn push_escaped_lit
     (params (mut out sb::StrBuf) (ref raw bytes))

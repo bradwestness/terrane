@@ -173,11 +173,11 @@ See [[MCP Compiler Oracle|MCP-Oracle]] for Claude Code, Cursor, and VS Code setu
 
 - **Browse real apps in [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples):**
   - [`examples/greeter/`](https://github.com/bradwestness/terrane/tree/main/examples/greeter) — TTY-aware interactive CLI with flags and ANSI styling
-  - [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) — Dual-mode CLI + Pave HTMX web UI + JSON REST API + embedded SQLite 3.55.0
+  - [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) — Dual-mode CLI + Pave native Wasm HATEOAS web UI + JSON REST API + embedded SQLite 3.55.0
   - [`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather) — Live Open-Meteo Pave dashboard with TTL caching and `terrane dev` hot reload
   - [`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot) — Real-world Rust FST + Snowball stemmer + Okapi BM25 search engine imported as a zero-import `.wasm` library
 - **Deepen your knowledge:**
   - [[Building Apps & Extensions|Building-Apps]] — Config, secrets, lifecycle, SQLite, HTTP middleware, OpenTelemetry, and Polyglot `.wasm`
-  - [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates and HTMX apps
+  - [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates and native Terrane Wasm HATEOAS apps
   - [[Human Spec Format (.trn.v.md)|Spec-Format]] — Full guide to writing contracts, quantifiers, tables, fuzz properties, and Mermaid diagrams
   - [[CLI Reference|CLI-Reference]] — Every `terrane` command, flag, and environment variable

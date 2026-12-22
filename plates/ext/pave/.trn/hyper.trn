@@ -1,0 +1,108 @@
+; Pave HATEOAS hypermedia request/response helpers & embedded Terrane Wasm client (`ext/pave/hyper`).
+(module ext/pave/hyper
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/html/builder as hb)
+  (use std/http/server as srv)
+  (use ext/browser/bridge as br)
+
+  ; Compiled Z3-verified `ext/pave/client` WebAssembly module (3,623 bytes, `Only: alloc, dom`).
+  (const PAVE_CLIENT_WASM_B64 bytes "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")
+
+  (fn is_pave_request
+    (params (ref headers bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call srv::header_value headers "Pave-Request"))
+      (ret (call cur::bytes_eq v "true"))))
+
+  (fn is_pave_boosted
+    (params (ref headers bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call srv::header_value headers "Pave-Boosted"))
+      (ret (call cur::bytes_eq v "true"))))
+
+  (fn pave_target_header
+    (params (ref headers bytes))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call srv::header_value headers "Pave-Target"))))
+
+  (fn pave_trigger_id
+    (params (ref headers bytes))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call srv::header_value headers "Pave-Trigger"))))
+
+  (fn pave_redirect
+    (params (ref url bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let base (call srv::response 200 "" ""))
+      (if (call hb::html_safe_href url)
+        (then (ret (call srv::with_header base "Pave-Redirect" url)))
+        (else (ret (call srv::with_header base "Pave-Redirect" "/"))))))
+
+  (fn pave_with_trigger
+    (params (ref resp bytes) (ref event bytes))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body (ret (call srv::with_header resp "Pave-Trigger" event))))
+
+  (fn pave_with_reswap
+    (params (ref resp bytes) (ref strategy bytes))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body (ret (call srv::with_header resp "Pave-Reswap" strategy))))
+
+  (fn pave_with_retarget
+    (params (ref resp bytes) (ref selector bytes))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body (ret (call srv::with_header resp "Pave-Retarget" selector))))
+
+  (fn pave_with_push_url
+    (params (ref resp bytes) (ref url bytes))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body
+      (if (call hb::html_safe_href url)
+        (then (ret (call srv::with_header resp "Pave-Push-Url" url))))
+      (let n (len resp))
+      (let cp (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+      (ret cp)))
+
+  (fn pave_client_wasm_b64
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body (ret PAVE_CLIENT_WASM_B64)))
+
+  (fn pave_client_script_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 128))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 10240))
+      (do (call sb::str_buf_push_bytes out "<script>"))
+      (do (call sb::str_buf_push_bytes out (call br::bridge_js)))
+      (do (call sb::str_buf_push_bytes out "(()=>{const b=atob(\""))
+      (do (call sb::str_buf_push_bytes out PAVE_CLIENT_WASM_B64))
+      (do (call sb::str_buf_push_bytes out "\");const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);window.TerraneWasm.load(u);})();</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 128)
+        (then (ret "<script>/* pave client fallback: minimal Terrane WebAssembly HATEOAS bootstrap placeholder ensuring invariant >= 128 bytes */</script>")))
+      (ret res)))
+)

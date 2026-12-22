@@ -1,6 +1,6 @@
 # ext/pave/attrs
 
-Declarative Pave / HTMX attribute helpers extending `std/html/builder::HtmlBuilder`. Inherits
+Declarative Pave HATEOAS attribute helpers extending `std/html/builder::HtmlBuilder`. Inherits
 `HtmlBuilder`'s representation invariant automatically across Plates and preserves Z3-verified
 open-tag (`in_open_tag == 1`) and balanced nesting (`depth == old(depth)`) framing.
 
@@ -17,114 +17,121 @@ open-tag (`in_open_tag == 1`) and balanced nesting (`depth == old(depth)`) frami
 
 ## Behavior
 
-### `hx_get(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+### `pave_get(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
 
-Emits a URL-sanitized `hx-get` attribute on the currently open HTML start tag (neutralizing unsafe schemes like `javascript:` to `#`).
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_post(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
-
-Emits a URL-sanitized `hx-post` attribute on the currently open HTML start tag.
+Emits a URL-sanitized `pave-get` attribute on the currently open HTML start tag (neutralizing unsafe schemes like `javascript:` to `#`).
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_put(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+### `pave_post(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
 
-Emits a URL-sanitized `hx-put` attribute on the currently open HTML start tag.
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_patch(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
-
-Emits a URL-sanitized `hx-patch` attribute on the currently open HTML start tag.
+Emits a URL-sanitized `pave-post` attribute on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_delete(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+### `pave_put(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
 
-Emits a URL-sanitized `hx-delete` attribute on the currently open HTML start tag.
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_target(h: std/html/builder::HtmlBuilder, selector: bytes) -> unit`
-
-Emits an HTML-escaped `hx-target` CSS selector attribute on the currently open HTML start tag.
+Emits a URL-sanitized `pave-put` attribute on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_swap(h: std/html/builder::HtmlBuilder, strategy: bytes) -> unit`
+### `pave_patch(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
 
-Emits an HTML-escaped `hx-swap` strategy attribute (`innerHTML`, `outerHTML`, `beforeend`, etc.).
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_swap_oob(h: std/html/builder::HtmlBuilder, value: bytes) -> unit`
-
-Emits an HTML-escaped `hx-swap-oob` out-of-band swap attribute (`true`, `innerHTML:#banner`, etc.).
+Emits a URL-sanitized `pave-patch` attribute on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_trigger(h: std/html/builder::HtmlBuilder, spec: bytes) -> unit`
+### `pave_delete(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
 
-Emits an HTML-escaped `hx-trigger` event specification attribute.
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_vals(h: std/html/builder::HtmlBuilder, json_vals: bytes) -> unit`
-
-Emits an HTML-escaped `hx-vals` JSON attribute payload.
+Emits a URL-sanitized `pave-delete` attribute on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_confirm(h: std/html/builder::HtmlBuilder, message: bytes) -> unit`
+### `pave_target(h: std/html/builder::HtmlBuilder, selector: bytes) -> unit`
 
-Emits an HTML-escaped `hx-confirm` confirmation prompt attribute.
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `hx_boost(h: std/html/builder::HtmlBuilder) -> unit`
-
-Emits `hx-boost="true"` on the currently open HTML start tag.
+Emits an HTML-escaped `pave-target` CSS selector attribute on the currently open HTML start tag.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `hx_ext(h: std/html/builder::HtmlBuilder, ext_name: bytes) -> unit`
+### `pave_swap(h: std/html/builder::HtmlBuilder, strategy: bytes) -> unit`
 
-Emits an HTML-escaped `hx-ext` attribute (e.g. `"sse"`) on the currently open HTML start tag.
-
-- Given `h.in_open_tag == 1`
-- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
-
-### `sse_connect(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
-
-Emits a URL-sanitized `sse-connect` attribute on the currently open HTML start tag (neutralizing unsafe schemes like `javascript:` to `#`).
+Emits an HTML-escaped `pave-swap` strategy attribute (`innerHTML`, `outerHTML`, `beforeend`, etc.).
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `sse_swap(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+### `pave_swap_oob(h: std/html/builder::HtmlBuilder, value: bytes) -> unit`
 
-Emits an HTML-escaped `sse-swap` attribute naming the SSE event to swap into this element.
+Emits an HTML-escaped `pave-swap-oob` out-of-band swap attribute (`true`, `innerHTML:#banner`, etc.).
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
 
-### `sse_close(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+### `pave_trigger(h: std/html/builder::HtmlBuilder, spec: bytes) -> unit`
 
-Emits an HTML-escaped `sse-close` attribute naming the SSE event that cleanly closes the EventSource.
+Emits an HTML-escaped `pave-trigger` event specification attribute (e.g. `"input delay:200ms"`).
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_vals(h: std/html/builder::HtmlBuilder, json_vals: bytes) -> unit`
+
+Emits an HTML-escaped `pave-vals` JSON attribute payload.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_confirm(h: std/html/builder::HtmlBuilder, message: bytes) -> unit`
+
+Emits an HTML-escaped `pave-confirm` confirmation prompt attribute.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_boost(h: std/html/builder::HtmlBuilder) -> unit`
+
+Emits `pave-boost="true"` on the currently open HTML start tag.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_push_url(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+
+Emits a URL-sanitized `pave-push-url` attribute on the currently open HTML start tag.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_reset(h: std/html/builder::HtmlBuilder) -> unit`
+
+Emits `pave-reset="true"` on the currently open `<form>` tag to clear inputs on successful swap.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_sse(h: std/html/builder::HtmlBuilder, url: bytes) -> unit`
+
+Emits a URL-sanitized `pave-sse` attribute on the currently open HTML start tag (neutralizing unsafe schemes like `javascript:` to `#`).
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_sse_swap(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+
+Emits an HTML-escaped `pave-sse-swap` attribute naming the SSE event to swap into this element.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_sse_close(h: std/html/builder::HtmlBuilder, event_name: bytes) -> unit`
+
+Emits an HTML-escaped `pave-sse-close` attribute naming the SSE event that closes the stream.
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`

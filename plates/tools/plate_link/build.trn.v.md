@@ -51,6 +51,10 @@ Extracts `[u32 spec_len][spec_rel][u32 mod_len][module_rel]` for the entrypoint 
 
 Resolves an executable Plate via `cli/plate/resolver::resolve_plate_at`, reads its entrypoint `.trn` module parts, and dependency-links it via `cli/plate/linker::link_module`. Returns linked canonical `.trn` source bytes, or empty bytes on error.
 
+### `link_spec_path(spec_path: bytes) -> bytes`
+
+Resolves the hidden `.trn/` implementation corresponding to `.trn.v.md` spec `spec_path` and dependency-links it via `cli/plate/linker::link_module`. Returns linked canonical `.trn` source bytes, or empty bytes on error.
+
 ### `spec_has_deps(sbuf: buf) -> bool`
 
 Returns `true` iff a parsed spec buffer `sbuf` declares at least one `## Dependencies` record.

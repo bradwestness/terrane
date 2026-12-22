@@ -9,6 +9,7 @@
   (use std/http/serve as http)
   (use ext/http/server as ehs)
   (use ext/pave/page as pave)
+  (use ext/pave/hyper as hyper)
   (use ext/pave/dev as pdev)
   (use ext/sqlite/db as sq)
   (use notes/assets as assets)
@@ -132,12 +133,14 @@
             (then
               (let _ok (call store::delete_note db api_id))
               (ret (call hs::response 200 "application/json; charset=utf-8" "{\"deleted\":true}"))))))
-      (let dev_js (select (gt (len boot_token) 0) (call pdev::dev_reload_script) ""))
+      (let pave_js (call hyper::pave_client_script_tag))
+      (let has_dev (gt (len boot_token) 0))
+      (let dev_js (select has_dev (call pdev::dev_reload_script) ""))
       (if (and (call cur::bytes_eq method "GET") (or (call cur::bytes_eq path "/") (call cur::bytes_eq path "/notes")))
         (then
           (let q (call pave::query_or target "q" ""))
           (let list_html (call store::render_notes_list db q))
-          (let full_html (call v_layout::render q list_html dev_js))
+          (let full_html (call v_layout::render q list_html pave_js has_dev dev_js))
           (ret (call pave::page_or_partial headers full_html list_html))))
       (if (and (call cur::bytes_eq method "POST") (call cur::bytes_eq path "/notes"))
         (then
@@ -146,7 +149,7 @@
           (let tag (call pave::form_or body "tag" "general"))
           (let _nid (call store::create_note db title nbody tag))
           (let list_html (call store::render_notes_list db ""))
-          (let full_html (call v_layout::render "" list_html dev_js))
+          (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
           (ret (call pave::page_or_partial headers full_html list_html))))
       (if (call cur::bytes_eq method "POST")
         (then
@@ -155,14 +158,14 @@
             (then
               (let _ok (call store::toggle_pin db pin_id))
               (let list_html (call store::render_notes_list db ""))
-              (let full_html (call v_layout::render "" list_html dev_js))
+              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
               (ret (call pave::page_or_partial headers full_html list_html))))
           (let del_id (call parse_note_action_id path "/delete"))
           (if (gt del_id 0)
             (then
               (let _ok (call store::delete_note db del_id))
               (let list_html (call store::render_notes_list db ""))
-              (let full_html (call v_layout::render "" list_html dev_js))
+              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
               (ret (call pave::page_or_partial headers full_html list_html))))))
       (ret (call hs::response 404 "text/plain; charset=utf-8" "not found"))))
 

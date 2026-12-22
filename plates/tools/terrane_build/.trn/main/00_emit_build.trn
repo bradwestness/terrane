@@ -344,6 +344,11 @@
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix path ".wasm")
         (then (ret (call build_wasm_aot_target path out_path false use_cache target_opt))))
+      (if (call u::has_suffix path ".trn.v.md")
+        (then
+          (let linked (call pl::link_spec_path path))
+          (if (eq (len linked) 0) (then (ret 1)))
+          (ret (call compile_or_load_src linked out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
       (let mod_res (call cli/plate/parts::read_module_at_path path))
       (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0))
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
