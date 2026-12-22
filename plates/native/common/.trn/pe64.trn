@@ -6,9 +6,9 @@
   (const SECT_ALIGN i64 4096)
   (const TEXT_RVA i64 4096)
   (const MAX_BODY i64 67371008)
-  (const IAT_OFFSET_IN_IDATA i64 568)
-  (const ILT_OFFSET_IN_IDATA i64 120)
-  (const STR_OFFSET_IN_IDATA i64 1016)
+  (const IAT_OFFSET_IN_IDATA i64 656)
+  (const ILT_OFFSET_IN_IDATA i64 144)
+  (const STR_OFFSET_IN_IDATA i64 1168)
   (const IMAGE_BASE i64 5368709120)
 
   (const IAT_EXIT_PROCESS i64 0)
@@ -59,6 +59,11 @@
   (const IAT_IOCTLSOCKET i64 50)
   (const IAT_WSA_POLL i64 51)
   (const IAT_WSA_GET_LAST_ERROR i64 52)
+  (const IAT_GETSOCKOPT i64 53)
+  (const IAT_QUERY_PERF_COUNTER i64 55)
+  (const IAT_QUERY_PERF_FREQ i64 56)
+  (const IAT_K32_GET_PROC_MEM_INFO i64 57)
+  (const IAT_GET_PROC_HANDLE_COUNT i64 58)
 
   (fn push_zeros
     (params (mut b sb::StrBuf) (val n i64))
@@ -77,7 +82,7 @@
   (fn push_hint_name
     (params (mut names sb::StrBuf) (mut rvas buf) (val slot i64) (val idata_rva i64) (ref nm bytes))
     (eff alloc)
-    (req (and (ge slot 0) (lt slot 56) (ge (len rvas) 56) (ge idata_rva 0) (le idata_rva 68157440) (le (len nm) 64)))
+    (req (and (ge slot 0) (lt slot 64) (ge (len rvas) 64) (ge idata_rva 0) (le idata_rva 68157440) (le (len nm) 64)))
     (ret unit)
     (body
       (let cur (get names count))
@@ -103,7 +108,7 @@
   (fn populate_k32_imports
     (params (mut names sb::StrBuf) (mut rvas buf) (val idata_rva i64))
     (eff alloc)
-    (req (and (ge (len rvas) 56) (ge idata_rva 4096) (le idata_rva 68157440)))
+    (req (and (ge (len rvas) 64) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
       ; kernel32.dll imports (slots 0..31, 32=0 terminator)
@@ -142,12 +147,21 @@
       (store rvas 32 0)
       (do (call push_hint_name names rvas 47 idata_rva "TerminateProcess"))
       (store rvas 48 0)
-      (store rvas 49 0)))
+      (store rvas 49 0)
+      (do (call push_hint_name names rvas 55 idata_rva "QueryPerformanceCounter"))
+      (do (call push_hint_name names rvas 56 idata_rva "QueryPerformanceFrequency"))
+      (do (call push_hint_name names rvas 57 idata_rva "K32GetProcessMemoryInfo"))
+      (do (call push_hint_name names rvas 58 idata_rva "GetProcessHandleCount"))
+      (store rvas 59 0)
+      (store rvas 60 0)
+      (store rvas 61 0)
+      (store rvas 62 0)
+      (store rvas 63 0)))
 
   (fn populate_net_rng_imports
     (params (mut names sb::StrBuf) (mut rvas buf) (val idata_rva i64))
     (eff alloc)
-    (req (and (ge (len rvas) 56) (ge idata_rva 4096) (le idata_rva 68157440)))
+    (req (and (ge (len rvas) 64) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
       ; ws2_32.dll imports (slots 33..43, 44=0)
@@ -166,13 +180,12 @@
       ; bcrypt.dll imports (slot 45, 46=0)
       (do (call push_hint_name names rvas 45 idata_rva "BCryptGenRandom"))
       (store rvas 46 0)
-      ; ws2_32.dll extra imports (slots 50..52, 53..55=0)
+      ; ws2_32.dll extra imports (slots 50..53, 54=0)
       (do (call push_hint_name names rvas 50 idata_rva "ioctlsocket"))
       (do (call push_hint_name names rvas 51 idata_rva "WSAPoll"))
       (do (call push_hint_name names rvas 52 idata_rva "WSAGetLastError"))
-      (store rvas 53 0)
-      (store rvas 54 0)
-      (store rvas 55 0)))
+      (do (call push_hint_name names rvas 53 idata_rva "getsockopt"))
+      (store rvas 54 0)))
 
   (fn build_idata
     (params (val idata_rva i64) (val need_ws2 bool) (val need_bcrypt bool))
@@ -180,7 +193,7 @@
     (req (and (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret bytes)
     (body
-      (let rvas (alloc 56))
+      (let rvas (alloc 64))
       (let names (call sb::str_buf_new 1024))
       ; DLL names first
       (let k32_rva (add (add idata_rva STR_OFFSET_IN_IDATA) (get names count)))
@@ -196,10 +209,11 @@
       (do (call populate_net_rng_imports names rvas idata_rva))
 
       (let id (call sb::str_buf_new 2048))
-      ; Up to 5 active IMAGE_IMPORT_DESCRIPTORs + null terminator padded to 120 bytes
+      ; Up to 6 active IMAGE_IMPORT_DESCRIPTORs + null terminator (140 B) + 4 B pad = 144 B
       (do (call push_import_desc id (add idata_rva ILT_OFFSET_IN_IDATA) k32_rva (add idata_rva IAT_OFFSET_IN_IDATA)))
       (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 376)) k32_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 376))))
-      (let_mut desc_cnt 2)
+      (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 440)) k32_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 440))))
+      (let_mut desc_cnt 3)
       (if need_ws2
         (then
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 264)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 264))))
@@ -209,21 +223,21 @@
         (then
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
           (set desc_cnt (add desc_cnt 1))))
-      (do (call push_zeros id (mul (sub 6 desc_cnt) 20)))
-      ; ILT (56 x 8 = 448 bytes, offset 120..568)
+      (do (call push_zeros id (add (mul (sub 7 desc_cnt) 20) 4)))
+      ; ILT (64 x 8 = 512 bytes, offset 144..656)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 56)))
-        (decreases (sub 56 i))
-        (lt i 56)
+        (inv (and (ge i 0) (le i 64)))
+        (decreases (sub 64 i))
+        (lt i 64)
         (do (call sb::str_buf_push_i64_le id (load rvas i)))
         (set i (add i 1)))
-      ; IAT (56 x 8 = 448 bytes, offset 568..1016)
+      ; IAT (64 x 8 = 512 bytes, offset 656..1168)
       (set i 0)
       (while
-        (inv (and (ge i 0) (le i 56)))
-        (decreases (sub 56 i))
-        (lt i 56)
+        (inv (and (ge i 0) (le i 64)))
+        (decreases (sub 64 i))
+        (lt i 64)
         (do (call sb::str_buf_push_i64_le id (load rvas i)))
         (set i (add i 1)))
       ; DLL names + Hint/Name entries (offset 832..)
@@ -320,10 +334,10 @@
       ; Data Directories (16 x 8 = 128 bytes): [1] Import, [12] IAT
       (do (call push_zeros b 8))
       (do (call sb::str_buf_push_u32_le b idata_rva))
-      (do (call sb::str_buf_push_u32_le b 120))
+      (do (call sb::str_buf_push_u32_le b 140))
       (do (call push_zeros b 80))
       (do (call sb::str_buf_push_u32_le b (add idata_rva IAT_OFFSET_IN_IDATA)))
-      (do (call sb::str_buf_push_u32_le b 448))
+      (do (call sb::str_buf_push_u32_le b 512))
       (do (call push_zeros b 24))
       ; 4. Section Headers (2 x 40 = 80 bytes): .text and .idata
       (do (call push_sect_hdr b ".text" text_vsize TEXT_RVA text_raw FILE_ALIGN 1610612768))

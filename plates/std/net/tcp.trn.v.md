@@ -47,3 +47,35 @@ Returns `true` on success or `false` on error.
 ### `close(fd: int) -> unit`
 
 Closes TCP socket descriptor `fd`.
+
+### `set_timeout(fd: int, timeout_ms: int) -> bool`
+
+Configures `SO_RCVTIMEO` and `SO_SNDTIMEO` deadlines (`0..=600000` ms, `0` disables timeout) on
+TCP socket `fd` via `net.tcp_set_timeout`. Returns `true` on success or `false` on error.
+
+### `connect_ip_timeout(ip_u32: int, port: int, timeout_ms: int) -> int`
+
+Opens an outbound TCP connection to host-order IPv4 `ip_u32` on `port` (`1..=65535`) bounded by
+connect deadline `timeout_ms` (`0..=600000` ms) via `net.tcp_connect_timeout`, returning a socket
+descriptor `>= 0` or `-1` on invalid arguments, timeout, or connection failure.
+
+- Returns `result >= -1`
+
+### `connect_timeout(host: bytes, port: int, timeout_ms: int) -> int`
+
+Resolves `host` via `std/net/dns::resolve_ipv4_timeout` and connects via `connect_ip_timeout`,
+bounding both DNS resolution and TCP handshake by `timeout_ms`.
+
+- Returns `result >= -1`
+
+### `read_timeout(fd: int, max_bytes: int, timeout_ms: int) -> bytes`
+
+Applies `set_timeout(fd, timeout_ms)` and reads up to `max_bytes` bytes (`1..=1048576`) from `fd`,
+returning empty bytes on deadline expiry, EOF, or error.
+
+- Returns `len(result) >= 0`
+
+### `write_all_timeout(fd: int, data: bytes, timeout_ms: int) -> bool`
+
+Applies `set_timeout(fd, timeout_ms)` and writes all bytes of `data` to `fd`, returning `false`
+on deadline expiry or error.

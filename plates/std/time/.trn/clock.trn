@@ -61,4 +61,61 @@
         (then
           (if (gt cur (add 9223372036854775807 start_ns))
             (then (ret 9223372036854775807)))))
-      (ret (sub cur start_ns)))))
+      (ret (sub cur start_ns))))
+
+  ; Reads the OS monotonic clock in nanoseconds (`clock.mono_ns`), immune to NTP jumps.
+  (fn mono_ns
+    (params)
+    (eff clock)
+    (ret i64)
+    (body (ret (host clock.mono_ns))))
+
+  ; Reads the OS monotonic clock in milliseconds (`>= 0`).
+  (fn mono_ms
+    (params)
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let ns (host clock.mono_ns))
+      (if (le ns 0) (then (ret 0)))
+      (ret (div ns 1000000))))
+
+  ; Returns saturating monotonic nanoseconds elapsed since `start_ns` (`>= 0`).
+  (fn mono_elapsed_ns
+    (params (val start_ns i64))
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cur (host clock.mono_ns))
+      (if (lt cur start_ns) (then (ret 0)))
+      (if (lt start_ns 0)
+        (then
+          (if (gt cur (add 9223372036854775807 start_ns))
+            (then (ret 9223372036854775807)))))
+      (ret (sub cur start_ns))))
+
+  ; Returns saturating monotonic milliseconds elapsed since `start_ms` (`>= 0`).
+  (fn mono_elapsed_ms
+    (params (val start_ms i64))
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cur (call mono_ms))
+      (if (lt cur start_ms) (then (ret 0)))
+      (if (lt start_ms 0)
+        (then
+          (if (gt cur (add 9223372036854775807 start_ms))
+            (then (ret 9223372036854775807)))))
+      (ret (sub cur start_ms))))
+
+  ; Returns true iff at least `timeout_ms` monotonic milliseconds have elapsed since `start_ms`.
+  (fn mono_deadline_reached
+    (params (val start_ms i64) (val timeout_ms i64))
+    (eff clock)
+    (req (ge timeout_ms 0))
+    (ret bool)
+    (body
+      (ret (ge (call mono_elapsed_ms start_ms) timeout_ms)))))

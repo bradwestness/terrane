@@ -83,3 +83,22 @@ Convenience wrapper performing `request("POST", url, "Content-Type: application/
 ### `response_header(resp: HttpResponse, name: bytes) -> bytes`
 
 Case-insensitive lookup for header `name` in `resp.headers`, returning `""` if absent.
+
+### `connect_http_timeout(host: bytes, port: int, connect_ms: int, io_ms: int) -> HttpConn`
+
+Connects to `(host, port)` via `std/net/tcp::connect_timeout` with deadline `connect_ms` and
+applies per-operation read/write socket deadline `io_ms` via `std/net/tcp::set_timeout`.
+
+### `conn_set_timeout(conn: HttpConn, io_ms: int) -> bool`
+
+Updates `SO_RCVTIMEO` and `SO_SNDTIMEO` deadlines (`io_ms`) on an open `HttpConn`.
+
+### `request_once_timeout(method: bytes, url: bytes, extra_headers: bytes, body: bytes, connect_ms: int, io_ms: int) -> HttpResponse`
+
+Executes a single HTTP or HTTPS request without following redirects, enforcing `connect_ms` and
+`io_ms` deadlines on plain HTTP sockets.
+
+### `request_timeout(method: bytes, url: bytes, extra_headers: bytes, body: bytes, connect_ms: int, io_ms: int) -> HttpResponse`
+
+Executes an HTTP or HTTPS request with up to 5 validated redirects, enforcing `connect_ms` and
+`io_ms` deadlines on every hop.

@@ -270,8 +270,8 @@
         (set pos (select (ge nl 0) (add nl 1) n)))
       (ret -1)))
 
-  (fn resolve_ipv4_via
-    (params (ref hostname bytes) (val ns_ip i64) (val ns_port i64))
+  (fn resolve_ipv4_via_timeout
+    (params (ref hostname bytes) (val ns_ip i64) (val ns_port i64) (val timeout_ms i64))
     (eff alloc net)
     (ens (and (ge result -1) (le result 4294967295)))
     (ret i64)
@@ -282,12 +282,20 @@
       (let q (call build_a_query txid hostname))
       (if (eq (len q) 0) (then (ret -1)))
       (let ip_port (bor ns_ip (shl ns_port 32)))
-      (let resp (host net.udp_exchange ip_port q))
+      (let tms (select (le timeout_ms 0) 3000 (select (gt timeout_ms 60000) 60000 timeout_ms)))
+      (let resp (host net.udp_exchange_timeout ip_port q tms))
       (if (lt (len resp) 12) (then (ret -1)))
       (ret (call parse_a_response resp txid))))
 
-  (fn resolve_ipv4
-    (params (ref hostname bytes))
+  (fn resolve_ipv4_via
+    (params (ref hostname bytes) (val ns_ip i64) (val ns_port i64))
+    (eff alloc net)
+    (ens (and (ge result -1) (le result 4294967295)))
+    (ret i64)
+    (body (ret (call resolve_ipv4_via_timeout hostname ns_ip ns_port 3000))))
+
+  (fn resolve_ipv4_timeout
+    (params (ref hostname bytes) (val timeout_ms i64))
     (eff alloc fs net)
     (ens (and (ge result -1) (le result 4294967295)))
     (ret i64)
@@ -307,5 +315,12 @@
         (then
           (let rns (call parse_resolv_conf (host fs.read_bytes "/etc/resolv.conf")))
           (if (ge rns 0) (then (set ns rns)))))
-      (ret (call resolve_ipv4_via hostname ns DNS_PORT))))
+      (ret (call resolve_ipv4_via_timeout hostname ns DNS_PORT timeout_ms))))
+
+  (fn resolve_ipv4
+    (params (ref hostname bytes))
+    (eff alloc fs net)
+    (ens (and (ge result -1) (le result 4294967295)))
+    (ret i64)
+    (body (ret (call resolve_ipv4_timeout hostname 3000))))
 )

@@ -1,0 +1,32 @@
+; Native test suite for `std/io/sys::read_mem_stats`.
+(module std/io/tests/sys_runtime_suite
+  (use std/io/sys as rsys)
+
+  (fn test_mem_stats_heap_and_arena
+    (params)
+    (eff alloc io)
+    (ret bool)
+    (body
+      (let s0 (call rsys::read_mem_stats))
+      (let b0 (get s0 heap_live_bytes))
+      (let c0 (get s0 heap_alloc_count))
+      (if (or (not (get s0 ok)) (le (get s0 arena_cap_bytes) 1000000000) (le (get s0 peak_rss_bytes) 0)
+              (lt b0 0) (lt c0 0) (gt b0 1000000000000) (gt c0 1000000000))
+        (then (ret false)))
+      (let_mut big (host mem.alloc_bytes 262144))
+      (store_u8 big 0 42)
+      (store_u8 big 262143 99)
+      (let s1 (call rsys::read_mem_stats))
+      (let b1 (get s1 heap_live_bytes))
+      (let c1 (get s1 heap_alloc_count))
+      (let ok_up (and (get s1 ok) (ge b1 b0) (ge c1 c0)
+                      (ge (sub b1 b0) 262144)
+                      (eq (sub c1 c0) 1)))
+      (let freed (host mem.free_bytes big))
+      (let s2 (call rsys::read_mem_stats))
+      (let ok_dn (and (eq freed 1)
+                      (get s2 ok)
+                      (eq (get s2 heap_live_bytes) b0)
+                      (eq (get s2 heap_alloc_count) c0)))
+      (ret (and ok_up ok_dn))))
+)

@@ -182,6 +182,13 @@ Returns a copy of `ctx.ro[0..ro_pos]` with every static string descriptor's `ptr
 Appends a 4-byte-aligned `u32_le[ro_desc_cnt]` table of descriptor offsets to `ctx.ro` for PIE
 startup initialization (macOS ARM64), returning the table's offset inside `ctx.ro` or `-1`.
 
+### `append_panic_symtab(ctx: EmitState, src: bytes) -> int`
+
+Appends an 8-byte-aligned position-independent `.rodata` symbol table (`TRNSYMT1` magic, entry
+count, `[start_off, end_off, name_rel_off, name_len]` entries, and packed UTF-8 function names)
+for all compiled functions so `sys.panic` prints human-readable stack backtraces on `stderr`,
+returning the table's offset inside `ctx.ro` or `-1`.
+
 ### `resolve_bytes_const(ctx: EmitState, src: bytes, ci: int) -> int`
 
 Lazily interns and caches `bytes` constant `ci` into `ctx.ro`, returning `(desc_off << 32) | desc_idx` or `-1` so unused `bytes` constants occupy zero `.rodata` bytes.

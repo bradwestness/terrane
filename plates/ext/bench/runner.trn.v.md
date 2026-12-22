@@ -19,7 +19,7 @@ Lightweight in-process microbenchmark timer and JSON reporter (`timer_start`, `t
 
 ### `timer_start(name: bytes) -> BenchTimer`
 
-Starts a nanosecond microbenchmark timer labeled `name` using `std/time/clock::now_ns`.
+Starts a monotonic nanosecond microbenchmark timer labeled `name` using `std/time/clock::mono_ns`.
 
 ### `timer_finish(t: BenchTimer, iters: int) -> BenchReport`
 

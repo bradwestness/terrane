@@ -39,7 +39,7 @@ in production).
 ### `host_check_signal(rt: HostRuntime) -> bool`
 
 Polls `rt.sig_fd` non-blockingly (`timeout_ms = 0`); if `SIGINT`/`SIGTERM` arrived, transitions
-`rt.state` into `PHASE_STOPPING` at `clock::now_ms()`, emits a shutdown log entry, and returns `true`.
+`rt.state` into `PHASE_STOPPING` at `clock::mono_ms()`, emits a shutdown log entry, and returns `true`.
 
 ### `host_shutdown_flush(rt: HostRuntime) -> bool`
 
@@ -48,7 +48,8 @@ if open, marks `rt.state` as `PHASE_STOPPED`, and returns `true` if all flushes 
 
 ### `host_metrics_response(rt: HostRuntime) -> bytes`
 
-Renders `rt`'s Prometheus / OpenMetrics exposition (`http_requests_total` + `http_request_duration_ms`)
+Renders `rt`'s Prometheus / OpenMetrics exposition (`http_requests_total`,
+`http_request_duration_ms`, and `process_*` runtime memory/FD gauges via `sys.mem_stats`)
 as a `200 OK` `text/plain; version=0.0.4; charset=utf-8` HTTP response envelope.
 
 - Returns `len(result) >= 8`
@@ -86,7 +87,7 @@ Appends a `Server-Timing` fragment (e.g. `"db;dur=0.42"`) to `sc.extra_timing`.
 
 ### `scope_is_timed_out(sc: RequestScope) -> bool`
 
-Returns `true` if `sc.deadline_ns > 0` and `clock::now_ns() >= sc.deadline_ns`.
+Returns `true` if `sc.deadline_ns > 0` and `clock::mono_ns() >= sc.deadline_ns`.
 
 ### `scope_end(rt: HostRuntime, sc: RequestScope, resp_env: bytes) -> bytes`
 

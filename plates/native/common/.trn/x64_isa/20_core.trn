@@ -687,6 +687,12 @@
         (if (and (ge fidx 0) (lt fidx cs::MAX_FNS))
           (then (do (call x64_patch_rel32 ctx doff (load t (add cs::OFF_FN (add (mul fidx 7) 4)))))))
         (set ri (add ri 1)))
+      ; Append compact .rodata symbol table when `sys.panic` is used
+      (if (and (call cs::is_rt_used ctx 114) (gt (load st 116) 0))
+        (then
+          (let sym_ro (call cs::append_panic_symtab ctx src))
+          (if (ge sym_ro 0)
+            (then (do (call cs::add_ro_reloc ctx (load st 116) sym_ro))))))
       ; Patch RIP-relative rodata relocations
       (let cpos (load st 0))
       (if (or (lt cpos 0) (gt cpos cs::MAX_CODE)) (then (do (call cs::fail_emit ctx 3)) (ret unit)))

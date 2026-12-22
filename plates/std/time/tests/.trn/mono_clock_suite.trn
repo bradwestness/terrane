@@ -1,0 +1,19 @@
+; Native test suite for `std/time/clock` monotonic clock helpers.
+(module std/time/tests/mono_clock_suite
+  (use std/time/clock as clk)
+
+  (fn test_monotonic_clock_progress
+    (params)
+    (eff clock)
+    (ret bool)
+    (body
+      (let t0 (call clk::mono_ns))
+      (let m0 (call clk::mono_ms))
+      (do (call clk::sleep_ms 25))
+      (let t1 (call clk::mono_ns))
+      (let el_ns (call clk::mono_elapsed_ns t0))
+      (let el_ms (call clk::mono_elapsed_ms m0))
+      (if (or (le t0 0) (lt t1 t0) (lt el_ns 10000000) (lt el_ms 10)) (then (ret false)))
+      (if (not (call clk::mono_deadline_reached m0 10)) (then (ret false)))
+      (ret true)))
+)

@@ -24,7 +24,9 @@
     (field auto_decompress bool)
     (field compress_req_enc i64)
     (field max_decompress_bytes i64)
-    (field retry_500 bool))
+    (field retry_500 bool)
+    (field connect_timeout_ms i64)
+    (field io_timeout_ms i64))
 
   (struct ClientResult
     (field ok bool)
@@ -39,7 +41,19 @@
     (eff alloc)
     (ret HttpClient)
     (body
-      (ret (new HttpClient base_url DEFAULT_UA "" 3 150 5000 true enc::ENC_IDENTITY 4194304 false))))
+      (ret (new HttpClient base_url DEFAULT_UA "" 3 150 5000 true enc::ENC_IDENTITY 4194304 false 5000 15000))))
+
+  (fn client_with_timeouts
+    (params (ref c HttpClient) (val connect_ms i64) (val io_ms i64))
+    (eff alloc)
+    (ret HttpClient)
+    (body
+      (let ct (select (lt connect_ms 0) 0 (select (gt connect_ms 600000) 600000 connect_ms)))
+      (let it (select (lt io_ms 0) 0 (select (gt io_ms 600000) 600000 io_ms)))
+      (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
+                (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes)
+                (get c retry_500) ct it))))
 
   (fn client_with_bearer
     (params (ref c HttpClient) (ref token bytes))
@@ -48,7 +62,8 @@
     (body
       (ret (new HttpClient (get c base_url) (get c user_agent) token
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
-                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)))))
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
+                (get c connect_timeout_ms) (get c io_timeout_ms)))))
 
   (fn client_with_user_agent
     (params (ref c HttpClient) (ref ua bytes))
@@ -57,7 +72,8 @@
     (body
       (ret (new HttpClient (get c base_url) ua (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
-                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)))))
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) (get c retry_500)
+                (get c connect_timeout_ms) (get c io_timeout_ms)))))
 
   (fn client_with_retry
     (params (ref c HttpClient) (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val retry_500 bool))
@@ -70,7 +86,8 @@
       (let mm (select (gt mm0 bo::MAX_BACKOFF_MS) bo::MAX_BACKOFF_MS mm0))
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 ma bm mm
-                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) retry_500))))
+                (get c auto_decompress) (get c compress_req_enc) (get c max_decompress_bytes) retry_500
+                (get c connect_timeout_ms) (get c io_timeout_ms)))))
 
   (fn client_with_request_compression
     (params (ref c HttpClient) (val enc_code i64))
@@ -79,7 +96,8 @@
     (body
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
-                (get c auto_decompress) enc_code (get c max_decompress_bytes) (get c retry_500)))))
+                (get c auto_decompress) enc_code (get c max_decompress_bytes) (get c retry_500)
+                (get c connect_timeout_ms) (get c io_timeout_ms)))))
 
   (fn client_with_max_decompress
     (params (ref c HttpClient) (val max_bytes i64))
@@ -89,7 +107,8 @@
       (let mb (select (lt max_bytes 4096) 4096 (select (gt max_bytes enc::MAX_BOMB_CEILING) enc::MAX_BOMB_CEILING max_bytes)))
       (ret (new HttpClient (get c base_url) (get c user_agent) (get c bearer_token)
                 (get c max_attempts) (get c base_backoff_ms) (get c max_backoff_ms)
-                (get c auto_decompress) (get c compress_req_enc) mb (get c retry_500)))))
+                (get c auto_decompress) (get c compress_req_enc) mb (get c retry_500)
+                (get c connect_timeout_ms) (get c io_timeout_ms)))))
 
   (fn is_abs_http_url
     (params (ref u bytes))
@@ -185,7 +204,7 @@
       (let_mut last_hdrs (alloc_bytes 0))
       (let_mut last_body (alloc_bytes 0))
       (while (inv (and (ge attempt 0) (le attempt ma))) (decreases (sub ma attempt)) (lt attempt ma)
-        (let resp (call hf::request method url hdrs send_body))
+        (let resp (call hf::request_timeout method url hdrs send_body (get c connect_timeout_ms) (get c io_timeout_ms)))
         (set last_ok (get resp ok))
         (set last_status (get resp status))
         (set last_hdrs (get resp headers))
@@ -224,11 +243,11 @@
               (ge (get cb open_until_ms) 0)))
     (ret ClientResult)
     (body
-      (let now0 (call clk::now_ms))
+      (let now0 (call clk::mono_ms))
       (if (not (call br::breaker_allow cb now0))
         (then (ret (new ClientResult false 503 "" "" 0 "circuit breaker open"))))
       (let res (call client_send c method path_or_url req_headers body))
-      (let now1 (call clk::now_ms))
+      (let now1 (call clk::mono_ms))
       (if (or (not (get res ok)) (ge (get res status) 500) (eq (get res status) 429))
         (then (do (call br::breaker_on_failure cb now1)))
         (else (do (call br::breaker_on_success cb))))

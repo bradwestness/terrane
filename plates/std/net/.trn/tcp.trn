@@ -63,4 +63,56 @@
     (body
       (if (ge fd 0) (then (let _c (host net.tcp_close fd))))
       (ret unit)))
+
+  (fn set_timeout
+    (params (val fd i64) (val timeout_ms i64))
+    (eff net)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt timeout_ms 0)) (then (ret false)))
+      (let tms (select (gt timeout_ms 600000) 600000 timeout_ms))
+      (ret (eq (host net.tcp_set_timeout fd tms) 0))))
+
+  (fn connect_ip_timeout
+    (params (val ip_u32 i64) (val port i64) (val timeout_ms i64))
+    (eff net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt ip_u32 0) (gt ip_u32 4294967295) (lt port 1) (gt port 65535) (lt timeout_ms 0))
+        (then (ret -1)))
+      (let tms (select (gt timeout_ms 600000) 600000 timeout_ms))
+      (let fd (host net.tcp_connect_timeout ip_u32 port tms))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn connect_timeout
+    (params (ref host bytes) (val port i64) (val timeout_ms i64))
+    (eff alloc fs net)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (or (lt port 1) (gt port 65535) (lt timeout_ms 0)) (then (ret -1)))
+      (let ip (call dns::resolve_ipv4_timeout host timeout_ms))
+      (if (lt ip 0) (then (ret -1)))
+      (ret (call connect_ip_timeout ip port timeout_ms))))
+
+  (fn read_timeout
+    (params (val fd i64) (val max_bytes i64) (val timeout_ms i64))
+    (eff alloc net)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt fd 0) (le max_bytes 0) (lt timeout_ms 0)) (then (ret (alloc_bytes 0))))
+      (if (not (call set_timeout fd timeout_ms)) (then (ret (alloc_bytes 0))))
+      (ret (call read fd max_bytes))))
+
+  (fn write_all_timeout
+    (params (val fd i64) (ref data bytes) (val timeout_ms i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (or (lt fd 0) (lt timeout_ms 0)) (then (ret false)))
+      (if (not (call set_timeout fd timeout_ms)) (then (ret false)))
+      (ret (call write_all fd data))))
 )
