@@ -26,6 +26,8 @@
         (let clen (len chunk))
         (if (le clen 0) (then (break)))
         (do (call sb::str_buf_push_bytes b chunk))
+        (if (gt clen (sub lim got))
+          (then (set got lim) (break)))
         (set got (add got clen))
         (set iters (add iters 1)))
       (ret (call sb::str_buf_finish b))))
@@ -116,6 +118,7 @@
   (fn run_lsp_stdio
     (params)
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let doc_map (call sm::str_map_new 128))

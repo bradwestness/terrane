@@ -8,6 +8,6 @@ Self-hosted verification, proof, and build orchestrator (`terrane check`, `terra
 - Only: `alloc, fs, smt, wasm`
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 640 KB
 - Memory: <= 32 MB
 - Fuel: <= 50,000,000

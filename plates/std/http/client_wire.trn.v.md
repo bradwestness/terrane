@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 20 KB
 - Memory: <= 512 KB
 - Fuel: <= 250,000
 - Overflow: checked

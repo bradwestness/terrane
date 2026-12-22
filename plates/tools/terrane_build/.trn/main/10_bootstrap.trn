@@ -61,8 +61,9 @@
               (let lres (call cli/plate/linker::link_module lreq))
               (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret (alloc_bytes 0))))
               (let llen (call tlv::read_u32_le lres 1))
-              (if (or (le llen 0) (gt (add 5 llen) (len lres))) (then (ret (alloc_bytes 0))))
+              (if (or (le llen 0) (gt llen (sub (len lres) 5))) (then (ret (alloc_bytes 0))))
               (set src (subslice_bytes lres 5 llen))))))
+      (if (gt (len src) 4194303) (then (ret (alloc_bytes 0))))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
@@ -76,6 +77,7 @@
   (fn run_bootstrap_native
     (params (ref cdir_arg bytes) (ref out_arg bytes) (val check_only bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let cdir (select (gt (len cdir_arg) 0) cdir_arg "plates/compiler/.trn"))

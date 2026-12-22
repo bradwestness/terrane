@@ -106,7 +106,7 @@
     (eff alloc io fs proc)
     (ret i64)
     (body
-      (if (not (call spec_has_tests_section parsed)) (then (ret 0)))
+      (if (or (lt (len parsed) 16) (not (call spec_has_tests_section parsed))) (then (ret 0)))
       (let slen (len parsed))
       (let rc (load parsed 8))
       (let body_sb (call sb::str_buf_new 512))
@@ -126,7 +126,7 @@
             (let rs (load parsed (add rb 3)))
             (let re (load parsed (add rb 4)))
             (if (and (ge fs 0) (gt fe fs) (le fe (len raw_spec))
-                     (ge rs 0) (eq (sub re rs) 4) (le re (len raw_spec)))
+                     (ge rs 0) (le rs re) (le re (len raw_spec)) (eq (sub re rs) 4))
               (then
                 (if (call cur::slices_eq raw_spec rs 4 "bool" 0 4)
                   (then
@@ -157,18 +157,19 @@
           (let lres (call cli/plate/linker::link_module lreq))
           (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret -1)))
           (let llen (call tlv::read_u32_le lres 1))
-          (if (or (le llen 0) (gt (add 5 llen) (len lres))) (then (ret -1)))
+          (if (or (le llen 0) (gt llen (sub (len lres) 5))) (then (ret -1)))
           (set src (subslice_bytes lres 5 llen))))
       (let close_idx (call find_last_rparen src))
       (if (le close_idx 0) (then (ret -1)))
-      (let wsb (call sb::str_buf_new (add (len src) 1024)))
+      (let wsb (call sb::str_buf_new 4096))
       (do (call sb::str_buf_push_slice wsb src 0 close_idx))
       (do (call sb::str_buf_push_bytes wsb "\n  (fn main (params) (eff alloc io) (ret i64) (body"))
       (do (call sb::str_buf_push_bytes wsb (call sb::str_buf_finish body_sb)))
       (do (call sb::str_buf_push_bytes wsb "\n      (ret 0))))\n"))
       (let wrapped (call sb::str_buf_finish wsb))
       (let th (call std/alloc/blake3::blake3_hex wrapped))
-      (let th16 (select (ge (len th) 16) (subslice_bytes th 0 16) th))
+      (let_mut th16 th)
+      (if (ge (len th) 16) (then (set th16 (subslice_bytes th 0 16))))
       (let bnm (call sb::str_buf_new 48))
       (do (call sb::str_buf_push_bytes bnm "terrane_test_bin_"))
       (do (call sb::str_buf_push_bytes bnm th16))
@@ -186,6 +187,7 @@
   (fn run_test_native
     (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if use_cache

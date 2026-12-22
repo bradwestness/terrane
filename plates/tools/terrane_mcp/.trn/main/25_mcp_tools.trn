@@ -11,6 +11,7 @@
   (fn map_checker_eff_to_cap
     (params (val cm i64))
     (eff)
+    (ens (and (ge result 0) (le result 65535)))
     (ret i64)
     (body
       (let_mut lo (band cm 65520))
@@ -27,6 +28,7 @@
   (fn mcp_verify_file
     (params (ref id_raw bytes) (ref args_raw bytes))
     (eff alloc io fs)
+    (req (le (len id_raw) 256))
     (ret bytes)
     (body
       (let sp (call std/json/parser::get_string_or args_raw "spec_path" ""))
@@ -37,14 +39,19 @@
       (let rc (call os::verify_file_json_via_sibling sp out_p))
       (let payload (select (host fs.exists out_p) (host fs.read_bytes out_p) "{\"ok\":false,\"proved\":0,\"total\":0,\"wasm_bytes\":0}"))
       (let _d1 (host fs.delete out_p))
+      (if (gt (len payload) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "verify output too large" true))))
       (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw payload (ne rc 0)))))
 
   ; Tool 6 (`terrane_verify_spec`): verifies `cur_mod_src` against inline `spec` markdown string.
   (fn mcp_tool_verify_spec
     (params (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
     (eff alloc io fs smt)
+    (req (le (len id_raw) 256))
     (ret bytes)
     (body
+      (if (gt (len cur_mod_src) 4194303)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "workspace module exceeds 4 MiB" true))))
       (let spec_src (call std/json/parser::get_string_or args_raw "spec" ""))
       (if (eq (len spec_src) 0)
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing string argument 'spec'" true))))
@@ -53,11 +60,12 @@
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "spec parse error" true))))
       (let cap_flags (load parsed 4))
       (let has_smt (ne (band (shr_u cap_flags 35) 1) 0))
-      (let smt_mode (select has_smt (band (shr_u cap_flags 33) 3) 0))
+      (let raw_m (select has_smt (band (shr_u cap_flags 33) 3) 0))
+      (let smt_mode (select (and (ge raw_m 0) (le raw_m 2)) raw_m 0))
       (let t0 (call compiler/sexpr_lexer::tokenize cur_mod_src))
       (let a0 (call compiler/sexpr_parser::parse_tokens t0))
       (let contracted (call ov::apply_spec_overlay_native spec_src (alloc_bytes 0) cur_mod_src a0))
-      (if (eq (len contracted) 0)
+      (if (or (eq (len contracted) 0) (gt (len contracted) 4194303))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "{\"passed\":false,\"obligations_proved\":0,\"obligations_total\":0}" false))))
       (let toks (call compiler/sexpr_lexer::tokenize contracted))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
@@ -73,9 +81,9 @@
       (let_mut total 0)
       (let_mut proved 0)
       (let_mut g 0)
-      (while (inv (and (ge g 0) (le g 2048))) (decreases (sub 2048 g)) (and (ge qstart 0) (lt qstart sn) (lt g 2048))
+      (while (inv (and (ge g 0) (le g 2048) (ge total 0) (le total g) (ge proved 0) (le proved total))) (decreases (sub 2048 g)) (and (ge qstart 0) (lt qstart sn) (lt g 2048))
         (let nxt (call u::find_next_query smt (add qstart 8)))
-        (let qend (select (ge nxt 0) nxt sn))
+        (let qend (select (and (ge nxt qstart) (le nxt sn)) nxt sn))
         (let query (subslice_bytes smt qstart (sub qend qstart)))
         (let ans (host smt.z3 query))
         (set total (add total 1))
@@ -94,7 +102,10 @@
       (do (call sb::str_buf_push_bytes jb ",\"wasm_bytes\":"))
       (do (call sb::str_buf_push_i64 jb (len wasm)))
       (do (call sb::str_buf_push_u8 jb 125))
-      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (call sb::str_buf_finish jb) false))))
+      (let jb_s (call sb::str_buf_finish jb))
+      (if (gt (len jb_s) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "verify result too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw jb_s false))))
 
   ; Parses optional `"args":[i64, ...]` from `args_raw` and pushes space-separated integer literals into `call_sb`.
   (fn mcp_push_json_i64_args
@@ -133,15 +144,18 @@
   (fn mcp_tool_run
     (params (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
     (eff alloc io fs proc)
+    (req (le (len id_raw) 256))
     (ret bytes)
     (body
+      (if (gt (len cur_mod_src) 4194303)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "workspace module exceeds 4 MiB" true))))
       (let fn_name (call std/json/parser::get_string_or args_raw "function" ""))
       (if (eq (len fn_name) 0)
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing string argument 'function'" true))))
       (let tlv (call cli/spec/ir_meta::parse_module_meta cur_mod_src))
       (if (or (lt (len tlv) 6) (ne (load_u8 tlv 0) 0))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "workspace graph is empty" true))))
-      (let out (call sb::str_buf_new (add (len cur_mod_src) 1024)))
+      (let out (call sb::str_buf_new 4096))
       (let_mut pos (call mcp_emit_mod_header_from_tlv tlv out))
       (if (or (lt pos 0) (gt pos (sub (len tlv) 4)))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "malformed workspace module" true))))
@@ -214,11 +228,15 @@
       (do (call sb::str_buf_push_bytes jb ",\"exit_code\":"))
       (do (call sb::str_buf_push_i64 jb rc))
       (do (call sb::str_buf_push_u8 jb 125))
-      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (call sb::str_buf_finish jb) (ne rc 0)))))
+      (let jb_s (call sb::str_buf_finish jb))
+      (if (gt (len jb_s) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "run output too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw jb_s (ne rc 0)))))
 
   (fn mcp_dispatch_tool_stateful
     (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
     (eff alloc io fs smt proc)
+    (req (le (len id_raw) 256))
     (ret bytes)
     (body
       (if (eq tool_id 2)
@@ -236,13 +254,17 @@
       (let has_src (gt (len src_arg) 0))
       (let has_path (and (gt (len path_arg) 0) (host fs.exists path_arg)))
       (let src (select has_src src_arg (select has_path (host fs.read_bytes path_arg) cur_mod_src)))
-      (if (eq (len src) 0)
+      (if (or (eq (len src) 0) (gt (len src) 4194303))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing source or readable path" true))))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
-      (let errs (select (ge (len chk) 2) (load chk 0) 1))
-      (let fns (select (ge (len chk) 2) (load chk 1) 0))
+      (let_mut errs 1)
+      (let_mut fns 0)
+      (if (ge (len chk) 2)
+        (then
+          (set errs (load chk 0))
+          (set fns (load chk 1))))
       (if (eq tool_id 3)
         (then
           (let jb (call sb::str_buf_new 128))
@@ -253,7 +275,10 @@
           (do (call sb::str_buf_push_bytes jb ",\"errors\":"))
           (do (call sb::str_buf_push_i64 jb errs))
           (do (call sb::str_buf_push_u8 jb 125))
-          (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (call sb::str_buf_finish jb) (ne errs 0)))))
+          (let jb_s (call sb::str_buf_finish jb))
+          (if (gt (len jb_s) 1048576)
+            (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "check result too large" true))))
+          (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw jb_s (ne errs 0)))))
       (if (gt errs 0)
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "static check failed before prove" true))))
       (let mode_s (call std/json/parser::get_string_or args_raw "smt_mode" ""))
@@ -266,9 +291,9 @@
       (let_mut total 0)
       (let_mut proved 0)
       (let_mut g 0)
-      (while (inv (and (ge g 0) (le g 2048))) (decreases (sub 2048 g)) (and (ge qstart 0) (lt qstart sn) (lt g 2048))
+      (while (inv (and (ge g 0) (le g 2048) (ge total 0) (le total g) (ge proved 0) (le proved total))) (decreases (sub 2048 g)) (and (ge qstart 0) (lt qstart sn) (lt g 2048))
         (let nxt (call u::find_next_query smt (add qstart 8)))
-        (let qend (select (ge nxt 0) nxt sn))
+        (let qend (select (and (ge nxt qstart) (le nxt sn)) nxt sn))
         (let query (subslice_bytes smt qstart (sub qend qstart)))
         (let ans (host smt.z3 query))
         (set total (add total 1))
@@ -287,11 +312,15 @@
       (do (call sb::str_buf_push_bytes jb ",\"failed\":"))
       (do (call sb::str_buf_push_i64 jb (sub total proved)))
       (do (call sb::str_buf_push_u8 jb 125))
-      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (call sb::str_buf_finish jb) (ne proved total)))))
+      (let jb_s (call sb::str_buf_finish jb))
+      (if (gt (len jb_s) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "prove result too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw jb_s (ne proved total)))))
 
   (fn run_mcp_stdio
     (params)
     (eff alloc io fs smt proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let input (host io.read_stdin))
@@ -307,7 +336,7 @@
         (let_mut end nl)
         (if (and (gt end pos) (eq (load_u8 input (sub end 1)) 13))
           (then (set end (sub end 1))))
-        (if (gt end pos)
+        (if (and (gt end pos) (le (sub end pos) 1048576))
           (then
             (let line (subslice_bytes input pos (sub end pos)))
             (let routed (call cli/mcp/proto::mcp_route_line line (call u::release_version)))
@@ -321,7 +350,7 @@
                     (let tid (load_u8 routed 1))
                     (let id_len (call tlv::read_u32_le routed 2))
                     (let id_s 6)
-                    (if (and (ge id_len 0) (le id_len (sub (len routed) id_s)))
+                    (if (and (ge id_len 0) (le id_len 256) (le id_len (sub (len routed) id_s)))
                       (then
                         (let a_off (add id_s id_len))
                         (if (le (add a_off 4) (len routed))
@@ -338,7 +367,7 @@
                                     (if (ge (len packed) 4)
                                       (then
                                         (let mlen (call tlv::read_u32_le packed 0))
-                                        (if (and (ge mlen 0) (le (add 4 mlen) (len packed)))
+                                        (if (and (ge mlen 0) (le mlen (sub (len packed) 4)))
                                           (then
                                             (set cur_mod_src (subslice_bytes packed 4 mlen))
                                             (let rstart (add 4 mlen))

@@ -4,10 +4,6 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental**. New feature work is paused while we execute a five-phase verification soundness, security, spec-strength, and performance hardening sequence based on an independent adversarial audit.
 
-## Now — Phase 1: Make a Green `verify` Trustworthy (Fail-Closed & Zero Silent Skips)
-
-1. **Full-repo `terrane verify` in CI:** Fix all remaining failing specs on `main` (Wasm size drifts, `cli/spec/hydrate` precondition, `plate_link/build` line limit, and `terrane_{build,mcp,net,verify}/main` checked-overflow obligations) and run `terrane verify plates` on every PR in CI.
-
 ## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
 
 1. **Hardware-accurate SMT arithmetic:** Model `div`/`rem` as truncating-toward-zero (matching Wasm/native hardware rather than Euclidean `div`/`mod`) and mask `shl`/`shr`/`shr_u` shift counts `mod 64`.

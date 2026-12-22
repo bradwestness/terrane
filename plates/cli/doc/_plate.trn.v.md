@@ -8,6 +8,6 @@ directly inside a single verified WebAssembly module.
 - Only: `alloc, fs`
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 128 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000

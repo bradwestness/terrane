@@ -1,0 +1,126 @@
+; External Plate & Wasm Component transport helpers for `terrane fetch` (`tools/terrane_net/main`).
+(module tools/terrane_net/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (fn fetch_intersect_allow
+    (params (val parent_a i64) (val child_a i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt parent_a 0) (then (ret child_a)))
+      (if (lt child_a 0) (then (ret parent_a)))
+      (ret (band parent_a child_a))))
+
+  (fn fetch_starts_with
+    (params (ref s bytes) (ref pref bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let np (len pref))
+      (if (lt (len s) np) (then (ret false)))
+      (ret (call cur::slices_eq s 0 np pref 0 np))))
+
+  (fn fetch_strip_b3_prefix
+    (params (ref h bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (and (gt (len h) 7) (call cur::slices_eq h 0 7 "blake3:" 0 7))
+        (then (ret (subslice_bytes h 7 (sub (len h) 7)))))
+      (ret h)))
+
+  (fn fetch_parent_dir
+    (params (ref p bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let_mut i (len p))
+      (while (inv (and (ge i 0) (le i (len p)))) (decreases i) (gt i 0)
+        (set i (sub i 1))
+        (let c (load_u8 p i))
+        (if (or (eq c 47) (eq c 92)) (then (ret (subslice_bytes p 0 i)))))
+      (ret "")))
+
+  ; Downloads raw bytes from `https://` / `http://` via `oci_http_follow`.
+  ; Returns `[0][bytes...]` or `[1][err_msg]`.
+  (fn fetch_http_bytes
+    (params (ref url bytes))
+    (eff alloc io fs proc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let resp (call oci_http_follow "GET" url "" "" "" false ""))
+      (if (or (lt (len resp) 7) (ne (load_u8 resp 0) 0))
+        (then (ret "\x01HTTP download failed")))
+      (let st (call oci_resp_status resp))
+      (if (ne st 200)
+        (then (ret "\x01HTTP server returned non-200 status")))
+      (let body (call oci_resp_body resp))
+      (if (ge (len body) 67108864) (then (ret "\x01HTTP download exceeds 64 MiB")))
+      (let out (alloc_bytes (add (len body) 1)))
+      (store_u8 out 0 0)
+      (if (gt (len body) 0) (then (copy_bytes out 1 body 0 (len body))))
+      (ret out)))
+
+  ; Downloads an OCI artifact layer (`want_comp=true` for component/wasm, `false` for plate tar).
+  ; Returns `[0][bytes...]` or `[1][err_msg]`.
+  (fn fetch_oci_blob
+    (params (ref oci_ref bytes) (val want_comp bool))
+    (eff alloc io fs proc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (or (eq (len oci_ref) 0) (gt (len oci_ref) 4096))
+        (then (ret "\x01invalid OCI reference")))
+      (let pref (call cli/oci/ref_codec::parse_oci_ref oci_ref))
+      (if (or (lt (len pref) 2) (ne (load_u8 pref 0) 0))
+        (then (ret "\x01invalid OCI reference")))
+      (let rp (alloc 2))
+      (store rp 0 1)
+      (let scheme (call oci_r_slice pref rp))
+      (let reg (call oci_r_slice pref rp))
+      (let repo (call oci_r_slice pref rp))
+      (let ref_s (call oci_r_slice pref rp))
+      (let msuf (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes msuf "/manifests/"))
+      (do (call sb::str_buf_push_bytes msuf ref_s))
+      (let murl (call oci_base_url scheme reg repo (call sb::str_buf_finish msuf)))
+      (let mresp (call oci_http_follow "GET" murl "Accept" "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "" false ""))
+      (if (or (lt (len mresp) 7) (ne (load_u8 mresp 0) 0) (ne (call oci_resp_status mresp) 200))
+        (then (ret "\x01failed fetching OCI manifest")))
+      (let man_json (call oci_resp_body mresp))
+      (if (or (gt (len man_json) 16777216) (gt (len repo) 4096) (gt (len ref_s) 256))
+        (then (ret "\x01OCI manifest exceeds size limit")))
+      (let pm (call cli/oci/manifest::oci_parse_manifest man_json repo ref_s))
+      (if (or (lt (len pm) 2) (ne (load_u8 pm 0) 0))
+        (then (ret "\x01invalid OCI manifest")))
+      (let mp (alloc 2))
+      (store mp 0 1)
+      (let _mdig (call oci_r_slice pm mp))
+      (let _pname (call oci_r_slice pm mp))
+      (let tar_dig (call oci_r_slice pm mp))
+      (let has_comp (call oci_r_u8 pm mp))
+      (let comp_dig (call oci_r_slice pm mp))
+      (let_mut target_dig tar_dig)
+      (if want_comp
+        (then
+          (if (eq has_comp 0)
+            (then (ret "\x01OCI artifact does not contain a Wasm component layer")))
+          (set target_dig comp_dig)))
+      (let bsuf (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes bsuf "/blobs/"))
+      (do (call sb::str_buf_push_bytes bsuf target_dig))
+      (let bresp (call oci_http_follow "GET" (call oci_base_url scheme reg repo (call sb::str_buf_finish bsuf)) "" "" "" false ""))
+      (if (or (lt (len bresp) 7) (ne (load_u8 bresp 0) 0) (ne (call oci_resp_status bresp) 200))
+        (then (ret "\x01failed downloading OCI blob")))
+      (let blob (call oci_resp_body bresp))
+      (if (ge (len blob) 67108864) (then (ret "\x01OCI blob exceeds 64 MiB")))
+      (let act_dig (call oci_sha256_prefixed blob))
+      (if (not (call cur::bytes_eq act_dig target_dig))
+        (then (ret "\x01OCI blob SHA-256 digest mismatch")))
+      (let out (alloc_bytes (add (len blob) 1)))
+      (store_u8 out 0 0)
+      (if (gt (len blob) 0) (then (copy_bytes out 1 blob 0 (len blob))))
+      (ret out)))
+)

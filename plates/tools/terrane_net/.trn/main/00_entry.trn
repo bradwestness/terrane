@@ -12,9 +12,11 @@
   (fn main
     (params)
     (eff alloc io fs clock proc)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let argv (host io.args))
+      (if (gt (len argv) 65536) (then (ret 2)))
       (let res (call rtr::parse_argv argv (call os::active_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))
@@ -22,6 +24,7 @@
         (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1)))) (ret 0)))
       (if (eq st 2)
         (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1)))) (ret 2)))
+      (if (lt (len res) 2) (then (ret 2)))
       (let cmd (load_u8 res 1))
       (let file (call tlv::find_tlv_bytes res 1))
       (let is_json (call tlv::has_tlv_tag res 2))

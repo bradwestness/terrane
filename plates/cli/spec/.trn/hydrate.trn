@@ -1847,7 +1847,7 @@
         (set ri (add ri 1)))
       (let type_pool (call std/alloc/str_buf::str_buf_finish type_pool_sb))
       (let eb (alloc_bytes 0))
-      (let ef (alloc 4))
+      (let ef (alloc 2048))
       (let res (call cli/spec/hydrate_emit::emit_spec_tlv md sbuf deps_tbl dep_cnt exp_tbl exp_cnt exp_params type_pool eb doc_lines doc_cnt eb ef 0 eb ef 0 eb ef 0 ef 0 route_tbl rc eb ef 0 false false eb 0 0))
       (if (eq (len res) 0) (then (ret (call err_at 1 "empty hydrated spec"))))
       (ret res)))

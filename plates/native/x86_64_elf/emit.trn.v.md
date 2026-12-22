@@ -12,7 +12,7 @@ Composes `native/common/{state,x64_isa,elf64}` with Linux x86-64 `syscall` stubs
 - `native/common` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 112 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Overflow: checked

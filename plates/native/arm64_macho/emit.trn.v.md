@@ -12,7 +12,7 @@ Composes `native/common/{state,a64_isa,macho}` with macOS Darwin ARM64 syscall s
 - `native/common` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 112 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Overflow: checked

@@ -22,7 +22,7 @@
       (let_mut slash -1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i n)))
+        (inv (and (ge i 0) (le i n) (ge slash -1) (lt slash n)))
         (decreases (sub n i))
         (lt i n)
         (if (eq (load_u8 p i) 47) (then (set slash i)))
@@ -35,6 +35,7 @@
   (fn run_wit
     (params (ref spec_path bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists spec_path))
@@ -63,6 +64,7 @@
   (fn run_openapi
     (params (ref target bytes) (ref out_path bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let_mut spec_path (call u::path_join2 "" target))
@@ -95,6 +97,7 @@
   (fn run_doc
     (params (ref specs_dir bytes) (ref out_dir bytes) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let in_dir (select (gt (len specs_dir) 0) specs_dir (call os::default_plates_root)))
@@ -134,6 +137,7 @@
   (fn run_std_list
     (params (ref filter bytes) (ref plates_dir bytes) (val is_json bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let pdir (select (gt (len plates_dir) 0) (call u::path_join2 plates_dir "std") "plates/std"))
@@ -154,6 +158,7 @@
   (fn run_init
     (params (ref target bytes) (val mode i64) (val force bool) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (let root (select (gt (len target) 0) target "."))
@@ -208,6 +213,7 @@
   (fn mcp_std_catalog
     (params (ref id_raw bytes) (ref args_raw bytes))
     (eff alloc fs)
+    (req (le (len id_raw) 256))
     (ret bytes)
     (body
       (let filter (call std/json/parser::get_string_or args_raw "filter" ""))
@@ -218,5 +224,8 @@
       (let res (call cli/init/catalog::list_std_catalog_at pdir filter true))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog failed" true))))
-      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (subslice_bytes res 1 (sub (len res) 1)) false))))
+      (let out_s (subslice_bytes res 1 (sub (len res) 1)))
+      (if (gt (len out_s) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog response too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw out_s false))))
 )

@@ -60,6 +60,7 @@
   (fn run_wasm_file
     (params (ref target bytes) (ref fn_name bytes) (ref args_csv bytes) (ref fuel_str bytes) (ref seed_str bytes) (ref fs_root bytes) (val fs_ro bool) (ref plate_args_nul bytes) (val json_out bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists target))
@@ -166,23 +167,23 @@
         (then
           (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe hsrc))
           (let fc (call x64s::compile_wasm_x64 ctx hsrc core))
-          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
+          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
           (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
       (if (call cur::slices_eq triple 0 tn "aarch64-apple-darwin" 0 20)
         (then
           (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho hsrc))
           (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
-          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
+          (if (or (eq (len fc) 0) (gt (len fc) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
           (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
       (if (call cur::slices_eq triple 0 tn "aarch64-unknown-linux-gnu" 0 25)
         (then
           (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf hsrc))
           (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
-          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
+          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
           (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
       (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf hsrc))
       (let fc (call x64s::compile_wasm_x64 ctx hsrc core))
-      (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
+      (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
       (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
 
   (fn emit_wasm_streaming_for_host
@@ -196,6 +197,7 @@
   (fn build_wasm_aot_target
     (params (ref wasm_path bytes) (ref out_path bytes) (val json_out bool) (val use_cache bool) (ref target_opt bytes))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists wasm_path))
@@ -230,6 +232,7 @@
   (fn run_wasm_aot_file
     (params (ref target bytes) (ref fn_name bytes) (ref args_csv bytes) (ref fs_root bytes) (val fs_ro bool) (ref plate_args_nul bytes) (val json_out bool) (val use_cache bool))
     (eff alloc io fs)
+    (ens (ge result 0))
     (ret i64)
     (body
       (if (not (host fs.exists target))
