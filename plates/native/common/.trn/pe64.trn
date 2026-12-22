@@ -64,6 +64,9 @@
   (const IAT_QUERY_PERF_FREQ i64 56)
   (const IAT_K32_GET_PROC_MEM_INFO i64 57)
   (const IAT_GET_PROC_HANDLE_COUNT i64 58)
+  (const IAT_VIRTUAL_PROTECT i64 59)
+  (const IAT_ADD_VECTORED_EXC_HANDLER i64 60)
+  (const IAT_SET_THREAD_STACK_GUARANTEE i64 61)
 
   (fn push_zeros
     (params (mut b sb::StrBuf) (val n i64))
@@ -152,9 +155,9 @@
       (do (call push_hint_name names rvas 56 idata_rva "QueryPerformanceFrequency"))
       (do (call push_hint_name names rvas 57 idata_rva "K32GetProcessMemoryInfo"))
       (do (call push_hint_name names rvas 58 idata_rva "GetProcessHandleCount"))
-      (store rvas 59 0)
-      (store rvas 60 0)
-      (store rvas 61 0)
+      (do (call push_hint_name names rvas 59 idata_rva "VirtualProtect"))
+      (do (call push_hint_name names rvas 60 idata_rva "AddVectoredExceptionHandler"))
+      (do (call push_hint_name names rvas 61 idata_rva "SetThreadStackGuarantee"))
       (store rvas 62 0)
       (store rvas 63 0)))
 

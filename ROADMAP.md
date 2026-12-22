@@ -6,9 +6,8 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 3: Security, Memory Safety & Distribution Fixes
 
-1. **Native memory & crash safety:** Enforce the 256 MiB per-thread arena ceiling on every allocation (clean fatal error / guard page instead of cross-thread corruption) and print function-name diagnostics on native crashes / stack overflow.
-2. **TLS 1.3 interop & crypto hardening:** Add P-384 + SHA-384 so real-world TLS hosts succeed, return explicit TLS failure reasons, replace secret-indexed AES lookup tables with a constant-time implementation, add Wycheproof test vectors (positive & must-reject), and mark built-in crypto experimental until audited.
-3. **Release packaging, docs & CI polish:** Bundle `plates/std/` and `plates/ext/` in release archives + add a clean-room CI install test; fix the broken GitHub Pages site-publish workflow; make `terrane init`'s generated CI workflow install Terrane; align `install.sh` supported platforms; reconcile README/ROADMAP maturity claims and publish a compatibility policy.
+1. **TLS 1.3 interop & crypto hardening:** Add P-384 + SHA-384 so real-world TLS hosts succeed, return explicit TLS failure reasons, replace secret-indexed AES lookup tables with a constant-time implementation, add Wycheproof test vectors (positive & must-reject), and mark built-in crypto experimental until audited.
+2. **Release packaging, docs & CI polish:** Bundle `plates/std/` and `plates/ext/` in release archives + add a clean-room CI install test; fix the broken GitHub Pages site-publish workflow; make `terrane init`'s generated CI workflow install Terrane; align `install.sh` supported platforms; reconcile README/ROADMAP maturity claims and publish a compatibility policy.
 
 ## Next — Phase 4: Harden VerifiedMark Spec Strength
 
