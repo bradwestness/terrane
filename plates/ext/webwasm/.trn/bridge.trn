@@ -1,0 +1,37 @@
+; Zero-dependency browser WebAssembly bridge for Terrane `Only: alloc` `.wasm` modules (`ext/webwasm/bridge`).
+(module ext/webwasm/bridge
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as hs)
+
+  (const BRIDGE_SRC bytes "window.TerraneWasm=(()=>{const E=new TextEncoder(),D=new TextDecoder();async function load(url){let inst;if(WebAssembly.instantiateStreaming){try{inst=(await WebAssembly.instantiateStreaming(fetch(url),{})).instance;}catch(_){}}if(!inst){const buf=await(await fetch(url)).arrayBuffer();inst=(await WebAssembly.instantiate(buf,{})).instance;}const ex=inst.exports,mem=ex.memory,hp=ex.__terrane_heap_ptr,base=Number(hp.value);function alloc(u8){const p=(Number(hp.value)+7)&~7,end=p+u8.length;if(end>mem.buffer.byteLength){mem.grow(Math.ceil((end-mem.buffer.byteLength)/65536));}new Uint8Array(mem.buffer,p,u8.length).set(u8);hp.value=end;return(BigInt(p)<<32n)|BigInt(u8.length);}function prep(args){return args.map(a=>{if(typeof a==='string')return alloc(E.encode(a));if(a instanceof Uint8Array)return alloc(a);if(typeof a==='boolean')return a?1n:0n;return BigInt(a);});}function readU8(h){const p=Number((h>>32n)&0xffffffffn),n=Number(h&0xffffffffn);return new Uint8Array(mem.buffer,p,n).slice();}function invoke(name,args,kind){hp.value=base;try{const r=BigInt.asIntN(64,BigInt(ex[name](...prep(args))));if(kind==='text')return D.decode(readU8(r));if(kind==='bytes')return readU8(r);return Number(r);}finally{hp.value=base;}}return{exports:ex,callI64:(n,...a)=>invoke(n,a,'i64'),callBytes:(n,...a)=>invoke(n,a,'bytes'),callText:(n,...a)=>invoke(n,a,'text')};}return{load};})();")
+
+  (fn bridge_js
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body (ret BRIDGE_SRC)))
+
+  (fn bridge_http_response
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let env0 (call hs::response hs::STATUS_OK "application/javascript; charset=utf-8" BRIDGE_SRC))
+      (ret (call hs::with_header env0 "Cache-Control" "public, max-age=31536000, immutable"))))
+
+  (fn bridge_script_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 80))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 1536))
+      (do (call sb::str_buf_push_bytes out "<script>"))
+      (do (call sb::str_buf_push_bytes out BRIDGE_SRC))
+      (do (call sb::str_buf_push_bytes out "</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 80) (then (ret "<script>window.TerraneWasm={load:async()=>({callI64:()=>0,callText:()=>\"\",callBytes:()=>new Uint8Array()})};</script>")))
+      (ret res)))
+)

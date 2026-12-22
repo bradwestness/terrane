@@ -1,0 +1,186 @@
+<!-- @params initial_kpis: raw, initial_svg: raw, initial_trends: raw, initial_duel: raw, wasm_bridge: raw, source_label: bytes, dev_mode: bool, dev_script: raw -->
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SkyPulse - Live Bluesky Jetstream Radar (Terrane + Browser Wasm)</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <link rel="stylesheet" href="@asset('app.css')">
+</head>
+<body>
+  <main class="container">
+    <header class="topbar">
+      <h1 class="brand">@svg('icons/radio.svg') SkyPulse</h1>
+      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
+        <span id="wasm-badge" class="status-pill" style="background:rgba(167,139,250,0.12);border-color:rgba(167,139,250,0.4);color:#c4b5fd">
+          @svg('icons/zap.svg') Loading Terrane Wasm...
+        </span>
+        <span id="burst-badge" class="status-pill">CALM</span>
+        <span id="conn-badge" class="status-pill"><span class="status-dot"></span><span id="conn-txt">LIVE SSE</span></span>
+      </div>
+    </header>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">@svg('icons/activity.svg') Live Firehose Velocity</h2>
+        <span class="kpi-sub">Hover chart to inspect via browser Terrane Wasm</span>
+      </div>
+      <div id="pulse-stats">@raw(initial_kpis)</div>
+      <div id="radar-wrap" class="spark-wrap" style="margin-top:0.8rem;cursor:crosshair">@raw(initial_svg)</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">@svg('icons/flame.svg') Live Topic Duel</h2>
+        <span class="kpi-sub">Compare any two terms live on the global firehose</span>
+      </div>
+      <form id="duel-form" class="duel-form">
+        <input id="duel-a" type="text" value="cats" placeholder="Term A" aria-label="Term A">
+        <span class="kpi-sub">vs</span>
+        <input id="duel-b" type="text" value="dogs" placeholder="Term B" aria-label="Term B">
+        <button type="submit">Update Duel</button>
+      </form>
+      <div id="pulse-duel">@raw(initial_duel)</div>
+    </section>
+
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">@svg('icons/search.svg') Radar Lock Spotlight</h2>
+          <button id="pause-btn" type="button" class="outline secondary" style="margin:0;padding:0.25rem 0.65rem;width:auto;font-size:0.8rem">
+            @svg('icons/pause.svg') Pause
+          </button>
+        </div>
+        <form id="filter-form" class="filter-bar">
+          <input id="q-input" type="search" placeholder="Filter keyword or #hashtag (e.g. rust, coffee, #art)..." aria-label="Filter">
+          <select id="lang-select" aria-label="Language">
+            <option value="all">All langs</option>
+            <option value="en">EN</option>
+            <option value="ja">JA</option>
+            <option value="pt">PT</option>
+            <option value="es">ES</option>
+            <option value="de">DE</option>
+            <option value="fr">FR</option>
+            <option value="ko">KO</option>
+          </select>
+          <button type="submit">Lock</button>
+          <button id="clear-btn" type="button" class="outline secondary">Clear</button>
+        </form>
+        <div id="pulse-feed" class="feed-list">
+          <p class="kpi-sub" id="feed-placeholder">Listening for matching Bluesky posts from {{ source_label }}...</p>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">@svg('icons/hash.svg') Trending Radar &amp; Languages</h2>
+          @svg('icons/globe.svg')
+        </div>
+        <div id="pulse-trends">@raw(initial_trends)</div>
+      </aside>
+    </div>
+  </main>
+
+  @raw(wasm_bridge)
+  <script>
+  (() => {
+    const radarUrl = "@asset('radar.wasm')";
+    let wasmMod = null, lastTotals = "", lastPosts = "", hoverIdx = -1, paused = false, es = null;
+    const statsEl = document.getElementById("pulse-stats");
+    const radarEl = document.getElementById("radar-wrap");
+    const trendsEl = document.getElementById("pulse-trends");
+    const duelEl = document.getElementById("pulse-duel");
+    const feedEl = document.getElementById("pulse-feed");
+    const burstEl = document.getElementById("burst-badge");
+    const wasmEl = document.getElementById("wasm-badge");
+    const connEl = document.getElementById("conn-badge");
+    const connTxt = document.getElementById("conn-txt");
+    const pauseBtn = document.getElementById("pause-btn");
+    const qIn = document.getElementById("q-input");
+    const langSel = document.getElementById("lang-select");
+    const daIn = document.getElementById("duel-a");
+    const dbIn = document.getElementById("duel-b");
+
+    function renderRadar() {
+      if (!wasmMod || !lastTotals) return;
+      radarEl.innerHTML = wasmMod.callText("render_radar_svg", lastTotals, lastPosts, hoverIdx);
+      const lv = wasmMod.callI64("burst_level", lastTotals);
+      burstEl.textContent = lv === 2 ? "SURGE!" : lv === 1 ? "STEADY" : "CALM";
+      burstEl.style.color = lv === 2 ? "#fb7185" : lv === 1 ? "#34d399" : "#94a3b8";
+    }
+
+    TerraneWasm.load(radarUrl).then(m => {
+      wasmMod = m;
+      wasmEl.textContent = "Terrane Browser Wasm Active (4.3 KB)";
+      renderRadar();
+    }).catch(() => { wasmEl.textContent = "SSR Fallback"; });
+
+    radarEl.addEventListener("mousemove", e => {
+      const r = radarEl.getBoundingClientRect();
+      hoverIdx = Math.max(0, Math.min(29, Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * 30)));
+      renderRadar();
+    });
+    radarEl.addEventListener("mouseleave", () => { hoverIdx = -1; renderRadar(); });
+
+    function connect() {
+      if (es) es.close();
+      const params = new URLSearchParams({
+        q: qIn.value.trim(),
+        lang: langSel.value,
+        da: daIn.value.trim() || "cats",
+        db: dbIn.value.trim() || "dogs"
+      });
+      es = new EventSource("/events?" + params.toString());
+      es.addEventListener("stats", e => { if (!paused) statsEl.innerHTML = e.data; });
+      es.addEventListener("series", e => {
+        if (paused) return;
+        const parts = e.data.split("|");
+        lastTotals = parts[0] || "";
+        lastPosts = parts[1] || "";
+        renderRadar();
+      });
+      es.addEventListener("trends", e => { if (!paused) trendsEl.innerHTML = e.data; });
+      es.addEventListener("duel", e => { if (!paused) duelEl.innerHTML = e.data; });
+      es.addEventListener("post", e => {
+        if (paused) return;
+        const ph = document.getElementById("feed-placeholder");
+        if (ph) ph.remove();
+        feedEl.insertAdjacentHTML("afterbegin", e.data);
+        while (feedEl.children.length > 25) feedEl.lastElementChild.remove();
+      });
+      es.onerror = () => { connTxt.textContent = "RECONNECTING"; };
+      es.onopen = () => { connTxt.textContent = paused ? "PAUSED" : "LIVE SSE"; };
+    }
+
+    trendsEl.addEventListener("click", e => {
+      const btn = e.target.closest("[data-lock]");
+      if (!btn) return;
+      qIn.value = btn.getAttribute("data-lock");
+      feedEl.innerHTML = '<p class="kpi-sub" id="feed-placeholder">Locked onto ' + qIn.value + '...</p>';
+      connect();
+    });
+
+    document.getElementById("filter-form").addEventListener("submit", e => {
+      e.preventDefault();
+      feedEl.innerHTML = '<p class="kpi-sub" id="feed-placeholder">Updating spotlight filter...</p>';
+      connect();
+    });
+    document.getElementById("clear-btn").addEventListener("click", () => {
+      qIn.value = ""; langSel.value = "all";
+      feedEl.innerHTML = '<p class="kpi-sub" id="feed-placeholder">Filter cleared...</p>';
+      connect();
+    });
+    document.getElementById("duel-form").addEventListener("submit", e => { e.preventDefault(); connect(); });
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+      connEl.classList.toggle("paused", paused);
+      connTxt.textContent = paused ? "PAUSED" : "LIVE SSE";
+    });
+    connect();
+  })();
+  </script>
+  @if (dev_mode)<script>@raw(dev_script)</script>@endif
+</body>
+</html>

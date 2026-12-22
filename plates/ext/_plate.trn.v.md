@@ -25,6 +25,7 @@ Wasm ceiling.
 - `ext/auth`
 - `ext/tls`
 - `ext/grpc`
+- `ext/webwasm`
 
 ## Limits
 - Wasm size: <= 320 KB

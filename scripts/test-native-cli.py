@@ -9601,6 +9601,128 @@ class NativeCliSuite:
                 run_cmd([self.terrane, "build", "stream_demo", "--target", tgt, "-o", str(out_t)], cwd=ws)
                 assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
 
+    def test_example_skypulse_sse_and_browser_wasm(self) -> None:
+        """Suite #52: ext/webwasm browser bridge + examples/skypulse (isomorphic radar.wasm,
+        probe --mock, live multi-event SSE server, fingerprinted application/wasm delivery,
+        and 4-target cross-compilation)."""
+        res_ww = run_cmd([self.terrane, "test", "plates/ext/webwasm"], cwd=self.repo_root)
+        assert b"test ok:" in res_ww.stdout, f"ext/webwasm test failed:\n{res_ww.stdout}\n{res_ww.stderr}"
+
+        # Verify radar.wasm re-emits deterministically & matches checked-in asset with zero imports
+        with tempfile.TemporaryDirectory(prefix="trn_skypulse_") as td:
+            out_dir = Path(td)
+            re_wasm = out_dir / "radar.wasm"
+            run_cmd(
+                [self.terrane, "emit", "examples/skypulse/.trn/radar.trn", "-o", str(re_wasm)],
+                cwd=self.repo_root,
+            )
+            checked_in = (self.repo_root / "examples" / "skypulse" / "assets" / "radar.wasm").read_bytes()
+            assert re_wasm.read_bytes() == checked_in, "examples/skypulse/assets/radar.wasm is out of sync with radar.trn"
+            assert checked_in.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_in) < 8192
+
+            bin_path = out_dir / exe("skypulse")
+            run_cmd(
+                [self.terrane, "build", "examples/skypulse", "--native", "--no-cache", "-o", str(bin_path)],
+                cwd=self.repo_root,
+            )
+
+            # 1. CLI probe --mock
+            rp = run_cmd([str(bin_path), "probe", "--mock"], cwd=self.repo_root)
+            assert b"SkyPulse probe ok: events=25 posts=12" in rp.stdout, f"unexpected probe output: {rp.stdout!r}"
+
+            # 2. Live serve --mock: GET /, GET /static/radar.<hash>.wasm, GET /healthz, live SSE /events
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = int(s.getsockname()[1])
+
+            proc = subprocess.Popen(
+                [str(bin_path), "serve", "--mock", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=self.repo_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline()
+                assert b"SkyPulse listening on http://127.0.0.1:" in banner, (
+                    f"skypulse failed to start: {banner!r} err={proc.stderr.read() if proc.stderr else b''!r}"
+                )
+
+                def http_get(path: str) -> tuple[int, dict[str, str], bytes]:
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
+                        sock.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+                        chunks = []
+                        while True:
+                            d = sock.recv(65536)
+                            if not d:
+                                break
+                            chunks.append(d)
+                    raw = b"".join(chunks)
+                    head, _, body = raw.partition(b"\r\n\r\n")
+                    lines = head.decode("latin1").split("\r\n")
+                    hdrs = {}
+                    for ln in lines[1:]:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            hdrs[k.strip().lower()] = v.strip()
+                    return int(lines[0].split(" ")[1]), hdrs, body
+
+                st_idx, _, html = http_get("/")
+                assert st_idx == 200 and b"SkyPulse" in html and b"window.TerraneWasm=" in html
+                assert b"radar." in html and b".wasm" in html
+                # Extract fingerprinted radar.<8hex>.wasm URL and fetch it
+                m_wasm = re.search(rb"/static/radar\.[0-9a-f]{8}\.wasm", html)
+                assert m_wasm is not None, f"missing fingerprinted radar.wasm URL in HTML"
+                st_w, h_w, b_w = http_get(m_wasm.group(0).decode())
+                assert st_w == 200 and h_w.get("content-type") == "application/wasm" and b_w == checked_in
+
+                # Connect to live SSE /events?da=cats&db=dogs and verify stats, series, trends, duel, and post events!
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as ssock:
+                    ssock.settimeout(5.0)
+                    ssock.sendall(
+                        b"GET /events?da=cats&db=dogs HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
+                    )
+                    sse_buf = b""
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        chunk = ssock.recv(8192)
+                        if not chunk:
+                            break
+                        sse_buf += chunk
+                        if (
+                            b"event: stats" in sse_buf
+                            and b"event: series" in sse_buf
+                            and b"event: trends" in sse_buf
+                            and b"event: duel" in sse_buf
+                            and b"event: post" in sse_buf
+                        ):
+                            break
+                    assert b"text/event-stream" in sse_buf, f"missing SSE header: {sse_buf[:200]!r}"
+                    assert b"event: stats" in sse_buf and b"event: series" in sse_buf, f"missing stats/series: {sse_buf[:400]!r}"
+                    assert b"event: trends" in sse_buf and b"event: duel" in sse_buf, f"missing trends/duel: {sse_buf[:400]!r}"
+                    assert b"event: post" in sse_buf and b"bsky.app/profile/" in sse_buf, f"missing post event: {sse_buf[:400]!r}"
+
+                st_h, _, b_h = http_get("/healthz")
+                assert st_h == 200 and b'"ok":true' in b_h
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+
+            # 3. 4-target cross-compilation
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                out_t = out_dir / f"skypulse_{tgt}"
+                run_cmd([self.terrane, "build", "examples/skypulse", "--target", tgt, "-o", str(out_t)], cwd=self.repo_root)
+                assert out_t.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -9654,6 +9776,7 @@ class NativeCliSuite:
             self.test_native_http2_hpack_h2c_and_alpn,
             self.test_native_protobuf_and_grpc_e2e,
             self.test_native_streaming_sse_ws_and_static_assets,
+            self.test_example_skypulse_sse_and_browser_wasm,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
