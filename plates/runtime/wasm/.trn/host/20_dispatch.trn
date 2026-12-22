@@ -417,6 +417,77 @@
           (if (eq (load ok 0) 0) (then (ret 2)))
           (store out_res 0 (select (host fs.mkdir p) 1 0))
           (ret 0)))
+      (ret (call dispatch_async_env wasm fn_off fn_len args hctx out_res))))
+
+  (fn dispatch_async_env
+    (params (ref wasm bytes) (val fn_off i64) (val fn_len i64) (ref args buf) (mut hctx HostCtx) (mut out_res buf))
+    (eff)
+    (req (and (ge (len args) 12) (ge (len out_res) 2) (ge fn_off 0) (ge fn_len 0) (le fn_off (len wasm)) (le fn_len (sub (len wasm) fn_off))))
+    (ret i64)
+    (body
+      (if (call cur::slices_eq wasm fn_off fn_len "async.sleep_ms" 0 14)
+        (then
+          (let ms (load args 0))
+          (if (and (gt ms 0) (le ms 1000000000))
+            (then
+              (let t (get hctx clock_ns))
+              (if (le t 8000000000000000000) (then (set_field hctx clock_ns (add t (mul ms 1000000)))))))
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "async.yield" 0 11) (then (ret 0)))
+      (let astk (get hctx async_stk))
+      (if (call cur::slices_eq wasm fn_off fn_len "async.fork_begin" 0 16)
+        (then
+          (if (ge (len astk) 34)
+            (then
+              (let d (load astk 0))
+              (if (and (ge d 0) (lt d 16))
+                (then
+                  (store astk (add 1 (mul d 2)) (get hctx clock_ns))
+                  (store astk (add 2 (mul d 2)) (get hctx clock_ns))
+                  (store astk 0 (add d 1))))))
+          (store out_res 0 0)
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "async.fork_branch" 0 17)
+        (then
+          (if (ge (len astk) 34)
+            (then
+              (let d (load astk 0))
+              (if (and (gt d 0) (le d 16))
+                (then
+                  (let k (sub d 1))
+                  (store astk (add 2 (mul k 2)) (get hctx clock_ns))
+                  (set_field hctx clock_ns (load astk (add 1 (mul k 2))))))))
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "async.join_end" 0 14)
+        (then
+          (if (ge (len astk) 34)
+            (then
+              (let d (load astk 0))
+              (if (and (gt d 0) (le d 16))
+                (then
+                  (let k (sub d 1))
+                  (let b1 (load astk (add 2 (mul k 2))))
+                  (let b2 (get hctx clock_ns))
+                  (set_field hctx clock_ns (select (ge b1 b2) b1 b2))
+                  (store astk 0 k)))))
+          (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "async.race_end" 0 14)
+        (then
+          (let_mut winner 0)
+          (if (ge (len astk) 34)
+            (then
+              (let d (load astk 0))
+              (if (and (gt d 0) (le d 16))
+                (then
+                  (let k (sub d 1))
+                  (let b1 (load astk (add 2 (mul k 2))))
+                  (let b2 (get hctx clock_ns))
+                  (if (lt b2 b1)
+                    (then (set winner 1) (set_field hctx clock_ns b2))
+                    (else (set winner 0) (set_field hctx clock_ns b1)))
+                  (store astk 0 k)))))
+          (store out_res 0 winner)
+          (ret 0)))
       (ret 11)))
 
   (fn dispatch_host_import

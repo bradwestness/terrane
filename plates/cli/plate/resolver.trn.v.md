@@ -74,7 +74,7 @@ Derives the Wasmtime runtime capability allowlist bitmask (`0..=8191`) from pack
 | 0 | -1 |
 | 1 | 0 |
 | 7 | 3 |
-| 262144 | 2045 |
+| 262144 | 8189 |
 | 262151 | 1 |
 
 ### `discover_executable_plates() -> bytes`

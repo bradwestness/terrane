@@ -970,27 +970,35 @@
       (let klen (band kspan MASK_U32))
       (let kh (call hash_slice src (shr_u kspan 32) klen))
 
-      ; (do <expr>) statement
+      ; (do <expr1> <expr2> ...) statement
       (if (and (eq klen 2) (eq kh 92356552) (ge a1 0) (lt a1 node_count))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
-          (let dsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a1))
-          (if (call is_val_struct mod_info dsid)
-            (then
-              (let_mut dnf (load mod_info (add STRUCTS_NF_BASE (mul dsid 4))))
-              (if (lt dnf 0) (then (set dnf 0)))
-              (if (gt dnf 8) (then (set dnf 8)))
-              (let_mut di 0)
-              (while
-                (inv (and (ge pos 0) (le pos (len out)) (ge di 0) (le di dnf)))
-                (decreases (sub dnf di))
-                (lt di dnf)
-                (set pos (call write_u8 out pos 26))
-                (set di (add di 1)))
-              (ret pos)))
-          (let dwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl a1))
-          (if (ne dwt 0)
-            (then (set pos (call write_u8 out pos 26))))
+          (let_mut dc a1)
+          (let_mut dg 0)
+          (while
+            (inv (and (ge pos 0) (le pos (len out)) (ge dg 0) (le dg node_count)))
+            (decreases (sub node_count dg))
+            (and (ge dc 0) (lt dc node_count) (lt dg node_count))
+            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl dc out pos))
+            (let dsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl dc))
+            (if (call is_val_struct mod_info dsid)
+              (then
+                (let_mut dnf (load mod_info (add STRUCTS_NF_BASE (mul dsid 4))))
+                (if (lt dnf 0) (then (set dnf 0)))
+                (if (gt dnf 8) (then (set dnf 8)))
+                (let_mut di 0)
+                (while
+                  (inv (and (ge pos 0) (le pos (len out)) (ge di 0) (le di dnf)))
+                  (decreases (sub dnf di))
+                  (lt di dnf)
+                  (set pos (call write_u8 out pos 26))
+                  (set di (add di 1))))
+              (else
+                (let dwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl dc))
+                (if (ne dwt 0)
+                  (then (set pos (call write_u8 out pos 26))))))
+            (set dc (load ast (add 7 (mul dc 4))))
+            (set dg (add dg 1)))
           (ret pos)))
 
       ; (assert ...) is proof-only, emits no Wasm instructions

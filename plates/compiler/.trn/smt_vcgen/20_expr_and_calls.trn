@@ -1628,9 +1628,18 @@
             (let a1 (load ast (add 7 (mul sc 4))))
             (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
-            ; (do (call ...)) -> havoc mut call args
+            ; (do e1 e2 ...) -> havoc mut call args in every child
             (if (and (eq klen 2) (eq kh 92356552) (ge a1 0) (lt a1 node_count))
-              (then (let _hc1 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool a1))))
+              (then
+                (let_mut dc a1)
+                (let_mut dg 0)
+                (while
+                  (inv (and (ge dg 0) (le dg node_count)))
+                  (decreases (sub node_count dg))
+                  (and (ge dc 0) (lt dc node_count) (lt dg node_count))
+                  (let _hc1 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool dc))
+                  (set dc (load ast (add 7 (mul dc 4))))
+                  (set dg (add dg 1)))))
             ; Direct (call ...) statement -> havoc mut call args
             (if (and (eq klen 4) (eq kh 1584928314783))
               (then (let _hc2 (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool cur))))

@@ -2474,6 +2474,8 @@
             (then
               (let nspan (load ast (add 5 (mul a1 4))))
               (let val_id (load ast (add 7 (mul a1 4))))
+              (if (or (lt val_id 0) (ge val_id node_count) (ge (load ast (add 7 (mul val_id 4))) 0))
+                (then (let _dla (call record_diag out 15 fm 0))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
               (if (call is_reserved_lit nh nlen)
@@ -2508,6 +2510,8 @@
             (then
               (let nspan (load ast (add 5 (mul a1 4))))
               (let val_id (load ast (add 7 (mul a1 4))))
+              (if (or (lt val_id 0) (ge val_id node_count) (ge (load ast (add 7 (mul val_id 4))) 0))
+                (then (let _dsa (call record_diag out 15 fm 0))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
               (if (call is_reserved_lit nh nlen)
@@ -2544,6 +2548,8 @@
               (if (and (ge a2 0) (lt a2 node_count))
                 (then
                   (let a3 (load ast (add 7 (mul a2 4))))
+                  (if (or (lt a3 0) (ge a3 node_count) (ge (load ast (add 7 (mul a3 4))) 0))
+                    (then (let _dsta (call record_diag out 15 fm 0))))
                   (let _it (call check_expr src ast node_count st out a2))
                   (let _vt (call check_expr src ast node_count st out a3))))))
           (ret 0)))
@@ -2561,6 +2567,7 @@
             (let _ct (call check_expr src ast node_count st out cur))
             (set cur (load ast (add 7 (mul cur 4))))
             (set ci (add ci 1)))
+          (if (or (ne ci 5) (ge cur 0)) (then (let _dcba (call record_diag out 15 fm 0))))
           (ret 0)))
 
       ; (set_field target field val)
@@ -2584,6 +2591,8 @@
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
               (let val_id (load ast (add 7 (mul fld_id 4))))
+              (if (or (lt val_id 0) (ge val_id node_count) (ge (load ast (add 7 (mul val_id 4))) 0))
+                (then (let _dsfa (call record_diag out 15 fm 0))))
               (let vt (call check_expr src ast node_count st out val_id))
               (if (and (ge tt 100) (lt tt STRUCT_TID_END))
                 (then
@@ -2603,22 +2612,37 @@
         (then
           (if (ge (load st ST_ARENA_ENV_FLOOR) 0)
             (then (let _dae (call record_diag out 31 fm 0))))
+          (if (and (ge a1 0) (lt a1 node_count) (ge (load ast (add 7 (mul a1 4))) 0))
+            (then (let _dre (call record_diag out 15 fm 0))))
           (let rt (call check_expr src ast node_count st out a1))
           (let expect_r (load st 10))
           (if (and (gt rt 0) (gt expect_r 0) (ne rt expect_r))
             (then (let _dr (call record_diag out 12 fm 0))))
           (ret 1)))
 
-      ; (do expr)
+      ; (do expr1 expr2 ...)
       (if (and (eq klen 2) (eq kh 92356552))
         (then
-          (let _et (call check_expr src ast node_count st out a1))
+          (if (or (lt a1 0) (ge a1 node_count))
+            (then (let _de (call record_diag out 15 fm 0)))
+            (else
+              (let_mut dc a1)
+              (let_mut dg 0)
+              (while
+                (inv (and (ge dg 0) (le dg node_count)))
+                (decreases (sub node_count dg))
+                (and (ge dc 0) (lt dc node_count) (lt dg node_count))
+                (let _et (call check_expr src ast node_count st out dc))
+                (set dc (load ast (add 7 (mul dc 4))))
+                (set dg (add dg 1)))))
           (ret 0)))
 
       ; (assert pred)
       (if (and (eq klen 6) (eq kh 177285203418923))
         (then
           (store out 5 (add (load out 5) 1))
+          (if (or (lt a1 0) (ge a1 node_count) (ge (load ast (add 7 (mul a1 4))) 0))
+            (then (let _da (call record_diag out 15 fm 0))))
           (let prev_ic (load st 13))
           (store st 13 1)
           (let pt (call check_expr src ast node_count st out a1))

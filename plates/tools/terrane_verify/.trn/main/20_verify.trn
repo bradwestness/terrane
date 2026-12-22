@@ -179,6 +179,8 @@
           (ret false)))
       (let eff_caps (load eff_hdr 0))
       (let eff_wasm (load eff_hdr 1))
+      (let eff_arena (load eff_hdr 2))
+      (let eff_fuel (load eff_hdr 3))
       (let spec_has_smt (ne (band (shr_u eff_caps 35) 1) 0))
       (let spec_smt (band (shr_u eff_caps 33) 3))
       (let eff_mode (select (ge mode_override 0) mode_override (select spec_has_smt spec_smt 0)))
@@ -248,6 +250,10 @@
         (then
           (do (call sb::str_buf_push_bytes err_sb "capability ceiling violated: module effects exceed spec ## Permissions"))
           (ret false)))
+      (if (and (eq eff_arena 0) (ne (band mod_cap_mask 1) 0))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded: Memory <= 0 B forbids alloc effect"))
+          (ret false)))
       (let contracted (call ov::apply_spec_overlay_native spec_src lres src ast0))
       (if (eq (len contracted) 0)
         (then
@@ -283,6 +289,18 @@
           (let l0ast (call compiler/sexpr_parser::parse_tokens l0toks))
           (if (and (ge (len l0ast) 4) (eq (load l0ast 0) 0))
             (then (set base_src lifted0) (set base_ast l0ast)))))
+      (if (not (call emit_and_check_wasm_budget base_src base_ast spec_src parsed eff_wasm out err_sb))
+        (then (ret false)))
+      (if (not (call run_native_spec_scenarios spec_src src mod_cap_mask eff_arena eff_fuel out wit_sb err_sb)) (then (ret false)))
+      (store out 0 1)
+      (ret true)))
+
+  (fn emit_and_check_wasm_budget
+    (params (ref base_src bytes) (ref base_ast buf) (ref spec_src bytes) (ref parsed buf) (val eff_wasm i64) (mut out buf) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (req (ge (len out) 5))
+    (ret bool)
+    (body
       (let opt_src (call compiler/ir_opt::optimize_ir base_src base_ast))
       (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
       (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
@@ -299,8 +317,6 @@
           (do (call sb::str_buf_push_i64 err_sb eff_wasm))
           (do (call sb::str_buf_push_bytes err_sb " B)"))
           (ret false)))
-      (if (not (call run_native_spec_scenarios spec_src base_src out wit_sb)) (then (ret false)))
-      (store out 0 1)
       (ret true)))
 
   (fn is_verifiable_dir_spec
@@ -438,7 +454,8 @@
               (ret (select ok 0 1))))
           (if ok
             (then
-              (do (host io.write_bytes "verify ok: ") (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
+              (let is_unc (and (eq (load out 2) 0) (eq (load out 4) 0)))
+              (do (host io.write_bytes (select is_unc "verify ok (uncontracted): " "verify ok: ")) (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
               (ret 0))
             (else
               (let fb (call sb::str_buf_new 192))

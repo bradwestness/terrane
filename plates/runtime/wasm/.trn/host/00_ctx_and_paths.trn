@@ -41,7 +41,8 @@
     (field fd_tab buf)
     (field fd_paths bytes)
     (field cap_stdout i64)
-    (field stdout_buf bytes))
+    (field stdout_buf bytes)
+    (field async_stk buf))
 
   (fn host_ctx_new_fs
     (params (ref cli_args_nul bytes) (val seed i64) (ref fs_root bytes) (val fs_ro bool))
@@ -68,7 +69,7 @@
           (store ftab 17 (select fs_ro 2 0))
           (store ftab 18 0)
           (store ftab 19 rlen)))
-      (ret (new HostCtx cp st 1000000000 0 0 (alloc_bytes 0) 0 0 rcp (select fs_ro 1 0) ftab fpaths 0 (alloc_bytes 0)))))
+      (ret (new HostCtx cp st 1000000000 0 0 (alloc_bytes 0) 0 0 rcp (select fs_ro 1 0) ftab fpaths 0 (alloc_bytes 0) (alloc 34)))))
 
   (fn host_ctx_new_stdio
     (params (ref cli_args_nul bytes) (val seed i64) (ref stdin_data bytes))
@@ -82,7 +83,7 @@
       (let scp (alloc_bytes sn))
       (if (gt sn 0) (then (copy_bytes scp 0 stdin_data 0 sn)))
       (let st (select (eq seed 0) 88172645463325252 seed))
-      (ret (new HostCtx cp st 1000000000 0 0 scp 0 1 (alloc_bytes 0) 1 (alloc H_FD_TAB_LEN) (alloc_bytes 0) 1 (alloc_bytes 0)))))
+      (ret (new HostCtx cp st 1000000000 0 0 scp 0 1 (alloc_bytes 0) 1 (alloc H_FD_TAB_LEN) (alloc_bytes 0) 1 (alloc_bytes 0) (alloc 34)))))
 
   (fn h_append_stdout
     (params (mut hctx HostCtx) (ref chunk bytes))
