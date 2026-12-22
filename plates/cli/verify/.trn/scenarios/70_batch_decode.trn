@@ -90,6 +90,7 @@
             (val fix_cnt i64) (mut err_sb sb::StrBuf) (val depth i64))
     (eff alloc fs)
     (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge depth 0) (le depth MAX_VAL_DEPTH)))
+    (decreases (mul (sub MAX_VAL_DEPTH depth) 2))
     (ret bool)
     (body
       (let tag (call read_u8_at src pos))
@@ -165,6 +166,7 @@
             (val fix_cnt i64) (mut err_sb sb::StrBuf) (val next_d i64))
     (eff alloc fs)
     (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge next_d 1) (le next_d MAX_VAL_DEPTH)))
+    (decreases (add (mul (sub MAX_VAL_DEPTH next_d) 2) 1))
     (ret bool)
     (body
       (let nm (call read_u32_bytes src pos))
@@ -191,6 +193,7 @@
             (val fix_cnt i64) (mut err_sb sb::StrBuf) (val next_d i64))
     (eff alloc fs)
     (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge next_d 1) (le next_d MAX_VAL_DEPTH)))
+    (decreases (add (mul (sub MAX_VAL_DEPTH next_d) 2) 1))
     (ret bool)
     (body
       (let vn (call read_u32_bytes src pos))

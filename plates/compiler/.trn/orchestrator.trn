@@ -1243,7 +1243,8 @@
   (fn ex_parse_primary
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (mul (sub 65 depth) 14))
     (ret i64)
     (body
       (if (or (ne (load st 4) 0) (gt depth 64))
@@ -1456,7 +1457,8 @@
   (fn ex_parse_postfix
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 1))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_primary src toks nodes st depth))
@@ -1483,7 +1485,8 @@
   (fn ex_parse_unary
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 2))
     (ret i64)
     (body
       (if (gt depth 64) (then (store st 4 1) (ret -1)))
@@ -1513,7 +1516,8 @@
   (fn ex_parse_mul
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 3))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_unary src toks nodes st depth))
@@ -1542,7 +1546,8 @@
   (fn ex_parse_add
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 4))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_mul src toks nodes st depth))
@@ -1570,7 +1575,8 @@
   (fn ex_parse_shift
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 5))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_add src toks nodes st depth))
@@ -1598,7 +1604,8 @@
   (fn ex_parse_band
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 6))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_shift src toks nodes st depth))
@@ -1621,7 +1628,8 @@
   (fn ex_parse_bxor
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 7))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_band src toks nodes st depth))
@@ -1644,7 +1652,8 @@
   (fn ex_parse_bor
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 8))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_bxor src toks nodes st depth))
@@ -1667,7 +1676,8 @@
   (fn ex_parse_cmp
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 9))
     (ret i64)
     (body
       (let first (call ex_parse_bor src toks nodes st depth))
@@ -1738,7 +1748,8 @@
   (fn ex_parse_eq
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 10))
     (ret i64)
     (body
       (let lhs (call ex_parse_cmp src toks nodes st depth))
@@ -1757,7 +1768,8 @@
   (fn ex_parse_and
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 11))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_eq src toks nodes st depth))
@@ -1780,7 +1792,8 @@
   (fn ex_parse_or
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 12))
     (ret i64)
     (body
       (let_mut lhs (call ex_parse_and src toks nodes st depth))
@@ -1803,7 +1816,8 @@
   (fn ex_parse_implies
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
-    (req (ge (len st) 7))
+    (req (and (ge (len st) 7) (ge depth 0) (le depth 65)))
+    (decreases (add (mul (sub 65 depth) 14) 13))
     (ret i64)
     (body
       (let lhs (call ex_parse_or src toks nodes st depth))
@@ -1898,6 +1912,7 @@
     (params (ref src bytes) (ref nodes buf) (val id i64) (mut out bytes) (mut st buf) (val depth i64))
     (eff)
     (req (ge (len st) 7))
+    (decreases (sub 512 depth))
     (ret unit)
     (body
       (if (or (ne (load st 6) 0) (gt depth 512) (lt id 0) (gt (add (mul id 4) 4) (len nodes)))
@@ -2318,6 +2333,7 @@
     (eff)
     (req (and (ge depth 0) (ge end 0) (le end (len data))))
     (ens (and (ge result -1) (le result end)))
+    (decreases (sub 32 depth))
     (ret i64)
     (body
       (if (or (gt depth 32) (lt p_in 0) (ge p_in end)) (then (ret -1)))
@@ -2535,6 +2551,7 @@
     (params (ref a bytes) (val as0 i64) (val al0 i64) (ref b bytes) (val bs0 i64) (val bl0 i64) (ref meta bytes) (val depth i64))
     (eff)
     (req (ge depth 0))
+    (decreases (sub 32 depth))
     (ret bool)
     (body
       (if (or (gt depth 32) (lt as0 0) (le al0 0) (gt (add as0 al0) (len a))
@@ -3134,6 +3151,7 @@
     (params (ref src bytes) (ref env bytes) (ref cache bytes) (ref meta bytes) (mut pool bytes) (mut st buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len st) 6) (ge depth 0)))
+    (decreases (sub 48 depth))
     (ret i64)
     (body
       (if (gt depth 48) (then (ret (call pr_set_err pool st "property recursion depth exceeded"))))

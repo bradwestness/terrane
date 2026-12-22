@@ -978,6 +978,7 @@
     (params (ref src bytes) (val s i64) (val e i64) (val depth i64) (mut out bytes) (mut wr buf) (mut itmp buf))
     (eff)
     (req (and (ge s 0) (le s e) (le e (len src)) (ge depth 0) (ge (len wr) 2) (ge (len itmp) 65)))
+    (decreases (sub 32 depth))
     (ret i64)
     (body
       (if (gt depth 32) (then (ret VERR_DEPTH)))
@@ -1427,6 +1428,7 @@
     (params (ref expr bytes) (ref var_name bytes) (val var_val i64) (val depth i64) (mut st buf) (mut itmp buf))
     (eff)
     (req (and (ge depth 0) (ge (len st) 4) (ge (len itmp) 1)))
+    (decreases (sub 64 depth))
     (ret unit)
     (body
       (if (gt depth 64)

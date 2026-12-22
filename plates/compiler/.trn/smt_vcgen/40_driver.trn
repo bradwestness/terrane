@@ -5,9 +5,10 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_node i64) (val in_contract i64) (val depth i64))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (decreases (sub 32 depth))
     (ret i64)
     (body
-      (if (ge depth 32) (then (ret 0)))
+      (if (or (lt depth 0) (ge depth 32)) (then (ret 0)))
       (let_mut cur first_node)
       (let_mut g 0)
       (while
@@ -35,7 +36,8 @@
             (let flen (band fspan MASK_U32))
             (let fh (call hash_slice src (shr_u fspan 32) flen))
             (if (or (and (eq flen 3) (or (eq fh 12098947369) (eq fh 12098725457) (eq fh 12098794104)))
-                    (and (eq flen 6) (eq fh 177285203418923)))
+                    (or (and (eq flen 6) (eq fh 177285203418923))
+                        (and (eq flen 9) (eq fh 1357405092102696))))
               (then (set next_ic 1)))
             (if (eq (call ast_has_array_contract src ast node_count cfc next_ic (add depth 1)) 1)
               (then (ret 1)))))
@@ -74,6 +76,7 @@
       (store st ST_USED_TDIV 0)
       (store st ST_USED_TREM 0)
       (store st ST_CAP_N 0)
+      (store st ST_CUR_DEC_V0 -1)
 
       ; Pass 1: declare parameters, witness symbols, and buf/bytes `len >= 0` assumptions
       (let_mut body_first -1)
@@ -243,6 +246,16 @@
         (store st (add db 2) (load st (add sb 2)))
         (set ei (add ei 1)))
 
+      ; Fail closed per VerifiedMark §6.4 if this function is in a recursion cycle without a `(decreases ...)` measure
+      ; (or participates in recursion via `fn_ref`/`closure`), before assuming `(req ...)` so `(req false)` cannot bypass it.
+      (if (and (gt (load st ST_REC_N) 0)
+               (or (lt (load st ST_CUR_DEC_NODE) 0) (ne (load st ST_REC_HAS_CLOS) 0)))
+        (then
+          (let saved_an (load st 10))
+          (store st 10 0)
+          (let _or (call emit_obligation src st pool out "recursion_requires_decreases" fn_meta (call pool_intern_str st pool "false")))
+          (store st 10 saved_an)))
+
       ; Pass 2: assume function `(req ...)` preconditions
       (set cl first_clause)
       (set cg 0)
@@ -260,13 +273,184 @@
             (let kh (call hash_slice src (shr_u kspan 32) klen))
             (if (and (eq klen 3) (eq kh 12098947369))
               (then
-                (let req_h (call encode_expr src ast node_count fn_tbl fn_count st pool out carg fn_meta 0))
+                (let req_h (call encode_expr src ast node_count fn_tbl fn_count st pool out carg fn_meta 0 0))
                 (let _a (call asm_push st req_h))))))
         (set cl cn)
         (set cg (add cg 1)))
 
+      ; Evaluate function-entry `(decreases ...)` measure when this function participates in recursion.
+      (let cur_dec_n (load st ST_CUR_DEC_NODE))
+      (if (and (gt (load st ST_REC_N) 0) (ge cur_dec_n 0) (lt cur_dec_n node_count))
+        (then
+          (store st ST_CUR_DEC_V0 (call encode_expr src ast node_count fn_tbl fn_count st pool out cur_dec_n fn_meta 0 0))))
+
       ; Pass 3: walk function body statements
-      (let _wb (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
+      (let _wb (call walk_block src ast node_count fn_tbl fn_count st pool out body_first 0))
+      (ret 0)))
+
+  ; Adds a deduplicated directed edge `caller -> callee` into the call graph (returns -1 on edge-table overflow).
+  (fn cg_add_edge
+    (params (mut adj_head buf) (mut edge_to buf) (mut edge_next buf) (mut edge_clos buf) (mut ecnt buf) (val caller i64) (val callee i64) (val is_clos i64))
+    (eff)
+    (req (and (ge caller 0) (lt caller (len adj_head)) (ge callee 0) (ge (len ecnt) 1)
+              (ge (len edge_to) 32768) (ge (len edge_next) 32768) (ge (len edge_clos) 32768)))
+    (ret i64)
+    (body
+      (let_mut e (load adj_head caller))
+      (let_mut eg 0)
+      (while (inv (and (ge eg 0) (le eg 32768))) (decreases (sub 32768 eg)) (and (ge e 0) (lt e 32768) (lt eg 32768))
+        (if (eq (load edge_to e) callee)
+          (then
+            (if (ne is_clos 0) (then (store edge_clos e 1)))
+            (ret 0)))
+        (set e (load edge_next e))
+        (set eg (add eg 1)))
+      (let en (load ecnt 0))
+      (if (or (lt en 0) (ge en 32768)) (then (ret -1)))
+      (store edge_to en callee)
+      (store edge_clos en is_clos)
+      (store edge_next en (load adj_head caller))
+      (store adj_head caller en)
+      (store ecnt 0 (add en 1))
+      (ret 0)))
+
+  ; Iteratively scans all AST nodes of function `caller` for `(call ...)`, `(fn_ref ...)`, and `(closure ...)` edges.
+  (fn cg_scan_fn_calls
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (val caller i64) (val first_cl i64)
+            (mut adj_head buf) (mut edge_to buf) (mut edge_next buf) (mut edge_clos buf) (mut ecnt buf) (mut stk buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4))
+              (ge caller 0) (lt caller (len adj_head)) (ge (len ecnt) 1) (ge (len stk) 1024)
+              (ge (len edge_to) 32768) (ge (len edge_next) 32768) (ge (len edge_clos) 32768)))
+    (ret i64)
+    (body
+      (if (or (lt first_cl 0) (ge first_cl node_count)) (then (ret 0)))
+      (store stk 0 first_cl)
+      (let_mut sp 1)
+      (let_mut steps 0)
+      (while (inv (and (ge sp 0) (le sp 1024) (ge steps 0) (le steps node_count)))
+        (decreases (sub node_count steps))
+        (and (gt sp 0) (lt steps node_count))
+        (set sp (sub sp 1))
+        (let_mut cur (load stk sp))
+        (let_mut sg 0)
+        (while (inv (and (ge sp 0) (le sp 1024) (ge sg 0) (le sg node_count)))
+          (decreases (sub node_count sg))
+          (and (ge cur 0) (lt cur node_count) (lt sg node_count))
+          (if (eq (shr_u (load ast (add 4 (mul cur 4))) 56) 1)
+            (then
+              (let fc (load ast (add 6 (mul cur 4))))
+              (if (and (ge fc 0) (lt fc node_count))
+                (then
+                  (let fspan (load ast (add 5 (mul fc 4))))
+                  (let flen (band fspan MASK_U32))
+                  (let fh (call hash_slice src (shr_u fspan 32) flen))
+                  (if (and (eq flen 4) (eq fh 1584928314783))
+                    (then
+                      (let cn (load ast (add 7 (mul fc 4))))
+                      (if (and (ge cn 0) (lt cn node_count))
+                        (then
+                          (let csp (load ast (add 5 (mul cn 4))))
+                          (let cl (band csp MASK_U32))
+                          (let cslot (call lookup_fn_slot fn_tbl fn_count (call hash_slice src (shr_u csp 32) cl) cl))
+                          (if (and (ge cslot 0) (lt cslot fn_count))
+                            (then (if (lt (call cg_add_edge adj_head edge_to edge_next edge_clos ecnt caller cslot 0) 0) (then (ret -1)))))))))
+                  (if (or (and (eq flen 6) (eq fh 177476583627129)) (and (eq flen 7) (eq fh 5219799761782846)))
+                    (then
+                      (let ftn (load ast (add 7 (mul fc 4))))
+                      (if (and (ge ftn 0) (lt ftn node_count))
+                        (then
+                          (let tfn (load ast (add 7 (mul ftn 4))))
+                          (if (and (ge tfn 0) (lt tfn node_count))
+                            (then
+                              (let tsp (load ast (add 5 (mul tfn 4))))
+                              (let tl (band tsp MASK_U32))
+                              (let tslot (call lookup_fn_slot fn_tbl fn_count (call hash_slice src (shr_u tsp 32) tl) tl))
+                              (if (and (ge tslot 0) (lt tslot fn_count))
+                                (then (if (lt (call cg_add_edge adj_head edge_to edge_next edge_clos ecnt caller tslot 1) 0) (then (ret -1)))))))))))
+                  (if (lt sp 1024)
+                    (then
+                      (store stk sp fc)
+                      (set sp (add sp 1))))))))
+          (set cur (load ast (add 7 (mul cur 4))))
+          (set sg (add sg 1)))
+        (set steps (add steps 1)))
+      (ret 0)))
+
+  ; Returns 1 iff `target` is reachable from `start` in the module call graph (iterative DFS).
+  (fn cg_can_reach
+    (params (ref adj_head buf) (ref edge_to buf) (ref edge_next buf) (val fn_count i64) (val start i64) (val target i64) (mut vis buf) (val stamp i64) (mut stk buf))
+    (eff)
+    (req (and (ge fn_count 0) (ge (len adj_head) fn_count) (ge (len vis) fn_count) (ge (len stk) (add fn_count 1))
+              (ge (len edge_to) 32768) (ge (len edge_next) 32768)))
+    (ret i64)
+    (body
+      (if (or (lt start 0) (ge start fn_count) (lt target 0) (ge target fn_count)) (then (ret 0)))
+      (if (eq start target) (then (ret 1)))
+      (store vis start stamp)
+      (store stk 0 start)
+      (let_mut sp 1)
+      (let_mut steps 0)
+      (while (inv (and (ge sp 0) (le sp fn_count) (ge steps 0) (le steps fn_count)))
+        (decreases (sub fn_count steps))
+        (and (gt sp 0) (lt steps fn_count))
+        (set sp (sub sp 1))
+        (let u (load stk sp))
+        (if (and (ge u 0) (lt u fn_count))
+          (then
+            (let_mut e (load adj_head u))
+            (let_mut eg 0)
+            (while (inv (and (ge sp 0) (le sp fn_count) (ge eg 0) (le eg 32768)))
+              (decreases (sub 32768 eg))
+              (and (ge e 0) (lt e 32768) (lt eg 32768))
+              (let v (load edge_to e))
+              (if (eq v target) (then (ret 1)))
+              (if (and (ge v 0) (lt v fn_count) (ne (load vis v) stamp))
+                (then
+                  (store vis v stamp)
+                  (if (lt sp fn_count)
+                    (then
+                      (store stk sp v)
+                      (set sp (add sp 1))))))
+              (set e (load edge_next e))
+              (set eg (add eg 1)))))
+        (set steps (add steps 1)))
+      (ret 0)))
+
+  ; Populates `st[ST_REC_BASE..]` with all recursive callees of function `fi` (edges `fi -> g` where `g` reaches `fi`).
+  (fn cg_prepare_fn_rec
+    (params (mut st buf) (ref fn_dec buf) (ref adj_head buf) (ref edge_to buf) (ref edge_next buf) (ref edge_clos buf) (val fn_count i64) (val fi i64) (mut vis buf) (mut stamp_b buf) (mut stk buf))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge fn_count 0) (ge fi 0) (lt fi fn_count) (ge (len fn_dec) fn_count)
+              (ge (len adj_head) fn_count) (ge (len vis) fn_count) (ge (len stk) (add fn_count 1)) (ge (len stamp_b) 1)
+              (ge (len edge_to) 32768) (ge (len edge_next) 32768) (ge (len edge_clos) 32768)))
+    (ret i64)
+    (body
+      (store st ST_REC_N 0)
+      (store st ST_REC_HAS_CLOS 0)
+      (store st ST_CUR_DEC_NODE (load fn_dec fi))
+      (let_mut rn 0)
+      (let_mut e (load adj_head fi))
+      (let_mut eg 0)
+      (while (inv (and (ge rn 0) (le rn MAX_REC_CALLEES) (ge eg 0) (le eg 32768)))
+        (decreases (sub 32768 eg))
+        (and (ge e 0) (lt e 32768) (lt eg 32768))
+        (let callee (load edge_to e))
+        (let stp (add (load stamp_b 0) 1))
+        (store stamp_b 0 stp)
+        (if (eq (call cg_can_reach adj_head edge_to edge_next fn_count callee fi vis stp stk) 1)
+          (then
+            (if (ne (load edge_clos e) 0) (then (store st ST_REC_HAS_CLOS 1)))
+            (if (and (lt rn MAX_REC_CALLEES) (ge callee 0) (lt callee fn_count))
+              (then
+                (let rb (add ST_REC_BASE (mul rn 2)))
+                (store st rb callee)
+                (store st (add rb 1) (load fn_dec callee))
+                (set rn (add rn 1)))
+              (else (store st ST_OVERFLOW 1)))))
+        (set e (load edge_next e))
+        (set eg (add eg 1)))
+      (store st ST_REC_N rn)
       (ret 0)))
 
   ; Top-level Stage-2B self-hosted SMT-LIB2 VC generator (default unbounded Int mode).
@@ -531,6 +715,7 @@
       (let fn_tbl (alloc (add (mul fn_count 4) 4)))
       (let fn_spans (alloc (add fn_count 1)))
       (let fn_metas (alloc (add fn_count 1)))
+      (let fn_dec (alloc (add fn_count 1)))
 
       ; Populate function table: (hash, len, first_clause, ret_sort)
       (let_mut cur_fn first_item)
@@ -552,6 +737,7 @@
               (then
                 (store fn_spans fi 0)
                 (store fn_metas fi fmeta)
+                (store fn_dec fi -1)
                 (let tb (mul fi 4))
                 (store fn_tbl tb 0)
                 (store fn_tbl (add tb 1) 0)
@@ -579,6 +765,8 @@
                           (let carg (load ast (add 7 (mul cfc 4))))
                           (let klen (band kspan MASK_U32))
                           (let kh (call hash_slice src (shr_u kspan 32) klen))
+                          (if (and (eq klen 9) (eq kh 1357405092102696) (ge carg 0) (lt carg node_count))
+                            (then (store fn_dec fi carg)))
                           (if (and (eq klen 3) (eq kh 12098947372) (ge carg 0) (lt carg node_count))
                             (then
                               (let rspan (load ast (add 5 (mul carg 4))))
@@ -604,10 +792,33 @@
       (let_mut pool_cap (select (gt pool_scaled 262144) pool_scaled 262144))
       (if (gt pool_cap 4194304) (then (set pool_cap 4194304)))
       (let pool (alloc_bytes pool_cap))
-      (let scaled (mul node_count 1024))
+      (let scaled (mul node_count 2048))
       (let_mut out_cap (select (gt scaled 65536) scaled 65536))
-      (if (gt out_cap 50331648) (then (set out_cap 50331648)))
+      (if (gt out_cap 67108864) (then (set out_cap 67108864)))
       (let out_buf (alloc_bytes out_cap))
+
+      ; Build module call graph for VerifiedMark §6.4 direct/mutual recursion termination checking.
+      (let adj_head (alloc (add fn_count 1)))
+      (let edge_to (alloc 32768))
+      (let edge_next (alloc 32768))
+      (let edge_clos (alloc 32768))
+      (let ecnt (alloc 1))
+      (store ecnt 0 0)
+      (let scan_stk (alloc 1024))
+      (set fi 0)
+      (while (inv (and (ge fi 0) (le fi fn_count))) (decreases (sub fn_count fi)) (lt fi fn_count)
+        (store adj_head fi -1)
+        (set fi (add fi 1)))
+      (set fi 0)
+      (while (inv (and (ge fi 0) (le fi fn_count))) (decreases (sub fn_count fi)) (lt fi fn_count)
+        (let fcl (load fn_tbl (add (mul fi 4) 2)))
+        (if (lt (call cg_scan_fn_calls src ast node_count fn_tbl fn_count fi fcl adj_head edge_to edge_next edge_clos ecnt scan_stk) 0)
+          (then (store st ST_OVERFLOW 3) (break)))
+        (set fi (add fi 1)))
+      (let cg_vis (alloc (add fn_count 1)))
+      (let cg_stk (alloc (add fn_count 1)))
+      (let cg_stamp (alloc 1))
+      (store cg_stamp 0 0)
 
       ; Verify every local function in the module (skip already-verified linked dependency `ns::fn` bodies;
       ; their signatures and `(req)`/`(ens)` contracts remain active in `fn_tbl` for modular call checking).
@@ -635,6 +846,7 @@
               (set ci (add ci 1)))))
         (if (and (ge first_cl 0) (eq is_dep_fn 0))
           (then
+            (let _pr (call cg_prepare_fn_rec st fn_dec adj_head edge_to edge_next edge_clos fn_count fi cg_vis cg_stamp cg_stk))
             (arena_scope
               (let _vf (call verify_single_fn src ast node_count fn_tbl fn_count st pool out_buf fspan first_cl fmeta)))
             (let used_fn (load st 0))
@@ -653,6 +865,12 @@
       (if (eq ovf 2)
         (then
           (let msg ";@@ERROR smt_vcgen query buffer capacity exceeded; decompose large functions or nested loops into smaller helpers\n")
+          (let err_out (alloc_bytes (len msg)))
+          (let _ce (call buf_write_bytes err_out 0 msg))
+          (ret err_out)))
+      (if (eq ovf 3)
+        (then
+          (let msg ";@@ERROR smt_vcgen call-graph edge table capacity exceeded; split module into smaller plates\n")
           (let err_out (alloc_bytes (len msg)))
           (let _ce (call buf_write_bytes err_out 0 msg))
           (ret err_out)))

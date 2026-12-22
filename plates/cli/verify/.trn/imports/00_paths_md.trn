@@ -384,6 +384,7 @@
     (req (and (ge depth 0) (le depth 32) (ge (len stk_tbl) 512) (ge (len stk_cnt) 1)
               (ge (len done_tbl) 512) (ge (len done_cnt) 1) (ge (len fc) 1)
               (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+    (decreases (sub 32 depth))
     (ens (and (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
     (ret bool)
     (body

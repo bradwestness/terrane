@@ -226,6 +226,7 @@
     (eff alloc)
     (req (and (ge (len cur) 1) (ge depth 0) (le depth 16)
               (ge const_cnt 0) (le const_cnt 128) (ge (len const_tbl) 512)))
+    (decreases (sub 16 depth))
     (ret i64)
     (body
       (let n (len tlv))

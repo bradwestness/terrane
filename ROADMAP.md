@@ -6,10 +6,9 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 2: Close Verifier Soundness Holes & Lock Them Closed
 
-1. **Verified recursion termination (VerifiedMark §6.4):** Require a verified `(decreases ...)` measure on recursive functions (direct and mutual recursion) so non-terminating recursion cannot vacuously prove contradictions.
-2. **Linear aliasing, arena escape & UAF in the type checker:** Make `let` on buffers/structs a move or tracked borrow, reject overlapping mutable struct-field aliases, block arena buffers from escaping via structs, and track `mem.free_*` / use-after-free across helpers.
-3. **Concurrency soundness:** Type-check `thread.spawn` arguments and restrict cross-thread sharing to atomics/immutable data.
-4. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
+1. **Linear aliasing, arena escape & UAF in the type checker:** Make `let` on buffers/structs a move or tracked borrow, reject overlapping mutable struct-field aliases, block arena buffers from escaping via structs, and track `mem.free_*` / use-after-free across helpers.
+2. **Concurrency soundness:** Type-check `thread.spawn` arguments and restrict cross-thread sharing to atomics/immutable data.
+3. **Must-reject Wasm conformance corpus, verify-by-default & differential oracle:** Add a permanent `conformance/profile-invalid/` must-reject corpus covering every soundness hole, verify by default in `terrane build --native` / `terrane run` (explicit `--no-verify` opt-out), and add a Wasm-vs-native differential test harness.
 
 ## Now — Phase 3: Security, Memory Safety & Distribution Fixes
 
@@ -36,4 +35,6 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 - **Grammar-Constrained Decoding & RL Oracle Harness (`terrane oracle`):** Export canonical EBNF/GBNF grammar masks for `.trn` / `.trn.v.md` and a fast JSONL batch verification oracle backed by the batched Z3 worker pool for training agent models directly against the Terrane compiler.
 - **Wasm SIMD128 & Parallel Multi-Core Plate Builds:** Add SIMD128 lowering for vector-heavy `.wasm` modules and parallelize multi-Plate dependency builds (`terrane build --all`) directly inside `terrane-build`.
 - **Compile-Time Browser Wasm Bundling (`client/` + `@wasm`):** Allow Plates to declare `client/<name>.trn.v.md` browser-targeted modules that are auto-compiled, content-fingerprinted, and injected via `@wasm(...)` in Pave views alongside `ext/browser`.
+- **External Web Benchmark Submissions (`HttpArena` & `the-benchmarker/web-frameworks`):** Post-1.0 (after Phase 5 hardening), publish versioned GHCR toolchain images and submit reproducible, pinned Docker entries to `http-arena/HttpArena` (HTTP/1.1, JSON, compression, upload, DB, and mixed profiles) and `the-benchmarker/web-frameworks` (v2 contract).
+- **Public 1.0 Language Launch & Ecosystem Readiness:** Ship a `tree-sitter` grammar, VS Code highlighting/LSP extension, and `github-linguist` PR for `.trn`/`.trn.v.md`; add live Z3 counterexample examples to the browser playground alongside a clear 1.0 stability/non-goals doc; prepare a technical launch post, short demo video, and community home (GitHub Discussions) for Show HN / Lobste.rs / `r/ProgrammingLanguages`.
 - **Longer-Term Language & Ecosystem Gaps:** Generics/traits, C FFI, unsigned integer types, debugger/profiler/coverage tooling, and a package registry.

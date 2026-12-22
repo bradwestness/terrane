@@ -134,6 +134,7 @@
     (params (ref src bytes) (ref ast buf) (val nc i64) (val idx i64) (val depth i64) (mut last_line buf) (mut out sb::StrBuf))
     (eff alloc)
     (req (and (ge nc 0) (le nc 10000000) (le (add 4 (mul nc 4)) (len ast)) (ge depth 0) (ge (len last_line) 1)))
+    (decreases (sub 128 depth))
     (ret unit)
     (body
       (if (or (lt idx 0) (ge idx nc) (gt depth 128)) (then (ret unit)))

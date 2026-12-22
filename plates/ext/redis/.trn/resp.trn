@@ -179,6 +179,7 @@
     (params (ref buf bytes) (val off i64) (val depth i64))
     (eff)
     (req (and (ge off 0) (le off (len buf)) (ge depth 0)))
+    (decreases (sub 16 depth))
     (ens (or (le result 0) (and (gt result off) (le result (len buf)))))
     (ret i64)
     (body

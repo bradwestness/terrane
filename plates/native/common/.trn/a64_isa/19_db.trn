@@ -65,6 +65,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "fs.write_bytes")
@@ -127,6 +128,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "io.args")
@@ -223,6 +225,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 8) 5))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "net.tcp_listen")
@@ -338,6 +341,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 8) 4))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "fs.open_direct")
@@ -444,6 +448,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 8) 3))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "atomic.load")
@@ -532,6 +537,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 8) 2))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "net.tcp_listen_reuseport")
@@ -594,6 +600,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "proc.spawn")

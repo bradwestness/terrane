@@ -963,6 +963,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (mut out bytes) (mut st buf) (val depth i64))
     (eff)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) 4)))
+    (decreases (sub 64 depth))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
@@ -997,7 +998,8 @@
               (ge a1 0) (lt a1 node_count)
               (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
               (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
-              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4) (ge depth 0) (lt depth 64)))
+    (decreases (mul (sub 64 depth) 2))
     (ret unit)
     (body
       (do (call rw_byte out st 32))
@@ -1082,7 +1084,8 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
               (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
-              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4) (ge depth 0) (le depth 64)))
+    (decreases (add (mul (sub 64 depth) 2) 1))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
@@ -1311,7 +1314,8 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
               (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
-              (ge shad_len_in 0) (le shad_len_in 256) (ge (len shad) 512) (ge (len st) 4)))
+              (ge shad_len_in 0) (le shad_len_in 256) (ge (len shad) 512) (ge (len st) 4) (ge depth 0) (le depth 64)))
+    (decreases (mul (sub 64 depth) 2))
     (ret unit)
     (body
       (if (ge depth 64) (then (ret unit)))
@@ -1336,8 +1340,9 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
               (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
-              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4) (ge depth 0) (le depth 64)))
     (ens (and (ge result 0) (le result 256)))
+    (decreases (add (mul (sub 64 depth) 2) 1))
     (ret i64)
     (body
       (if (or (lt sid 0) (ge sid node_count) (ge depth 64)) (then (ret shad_len)))
@@ -1692,7 +1697,8 @@
                     (do (call rw_byte out st 32))
                     (do (call rw_verbatim src ast node_count cl out st 0)))
                   (else
-                    (if (or (call slice_eq_lit src ks kl "req") (call slice_eq_lit src ks kl "ens"))
+                    (if (or (call slice_eq_lit src ks kl "req")
+                            (or (call slice_eq_lit src ks kl "ens") (call slice_eq_lit src ks kl "decreases")))
                       (then
                         (let is_ens (select (call slice_eq_lit src ks kl "ens") 1 0))
                         (do (call rw_lit out st " ("))
@@ -1898,6 +1904,7 @@
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
               (ge use_cnt 0) (le use_cnt 64) (ge (len uses_tbl) (mul use_cnt 4))
               (ge (len st) 4)))
+    (decreases (sub 96 depth))
     (ret unit)
     (body
       (if (or (lt nid 0) (ge nid node_count) (ge depth 96)) (then (ret unit)))

@@ -41,32 +41,34 @@
       (ret 0)))
 
   (fn emit_float_expr
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val fh i64) (val flen i64) (val arg1 i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val fh i64) (val flen i64) (val arg1 i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and (ge (len mod_info) MOD_INFO_WORDS) (ge node_count 0) (ge (len str_tbl) node_count)
               (ge (len ast) (add 4 (mul node_count 4))) (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))
               (ge (len loc_tbl) LOC_TBL_WORDS) (ge pos_in 0) (le pos_in (len out))))
     (ens (and (ge result -1) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret -1)))
       (if (or (lt arg1 0) (ge arg1 node_count)) (then (ret -1)))
       (let fbop (call float_binop_opcode fh flen))
       (if (ne fbop 0)
         (then
           (let arg2 (load ast (add 7 (mul arg1 4))))
-          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in))
-          (let p2 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out p1))
+          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in (add rdepth 1)))
+          (let p2 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out p1 (add rdepth 1)))
           (ret (call write_u8 out p2 fbop))))
       (let fuop (call float_unop_opcode fh flen))
       (if (ne fuop 0)
         (then
-          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in))
+          (let p1 (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos_in (add rdepth 1)))
           (if (eq fuop 252) (then (ret (call write_u8 out (call write_u8 out p1 252) 6))))
           (ret (call write_u8 out p1 fuop))))
       (ret -1)))
 
   (fn emit_expr
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val nid i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val nid i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -79,8 +81,10 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (if (or (lt nid 0) (ge nid node_count)) (then (ret pos_in)))
       (let nb (add 4 (mul nid 4)))
       (let meta (load ast nb))
@@ -169,17 +173,17 @@
       ; (not x) -> x; i32.eqz (0x45)
       (if (and (eq flen 3) (eq fh 12098880038))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (ret (call write_u8 out pos 69))))
 
       ; (neg x) -> i64.const 0; x; i64.sub; (bnot x) -> x; i64.const -1; i64.xor
       (if (and (eq flen 3) (eq fh 12098878715))
         (then
           (set pos (call write_u8 out (call write_u8 out pos 66) 0))
-          (ret (call write_u8 out (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos) 125))))
+          (ret (call write_u8 out (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)) 125))))
       (if (and (eq flen 4) (eq fh 1584926290186))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (ret (call write_u8 out (call write_u8 out (call write_u8 out pos 66) 127) 133))))
 
       ; Short-circuiting (and a b c...) / (or a b c...) — supports variadic 2+ operands!
@@ -190,7 +194,7 @@
           (let is_and (eq flen 3))
           (if (and (ge arg1 0) (lt arg1 node_count))
             (then
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (let_mut cur (load ast (add 7 (mul arg1 4))))
               (let_mut g 0)
               (while
@@ -201,7 +205,7 @@
                 (set pos (call write_u8 out pos 127))
                 (if is_and
                   (then
-                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
+                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos (add rdepth 1)))
                     (set pos (call write_u8 out pos 5))
                     (set pos (call write_u8 out pos 65))
                     (set pos (call write_u8 out pos 0)))
@@ -209,7 +213,7 @@
                     (set pos (call write_u8 out pos 65))
                     (set pos (call write_u8 out pos 1))
                     (set pos (call write_u8 out pos 5))
-                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))))
+                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos (add rdepth 1)))))
                 (set pos (call write_u8 out pos 11))
                 (set cur (load ast (add 7 (mul cur 4))))
                 (set g (add g 1)))))
@@ -219,10 +223,10 @@
       (if (and (eq flen 7) (eq fh 5250162098693846) (ge arg1 0) (lt arg1 node_count))
         (then
           (let arg2 (load ast (add 7 (mul arg1 4))))
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (set pos (call write_u8 out pos 4))
           (set pos (call write_u8 out pos 127))
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out pos (add rdepth 1)))
           (set pos (call write_u8 out pos 5))
           (set pos (call write_u8 out pos 65))
           (set pos (call write_u8 out pos 1))
@@ -235,25 +239,25 @@
           (if (and (ge a_id 0) (lt a_id node_count))
             (then
               (let b_id (load ast (add 7 (mul a_id 4))))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a_id out pos))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a_id out pos (add rdepth 1)))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos (add rdepth 1)))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 27))))
           (ret pos)))
 
       ; (len b) -> b; i64.const 0xFFFFFFFF; i64.and
       (if (and (eq flen 3) (eq fh 12098844400))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (set pos (call write_u8 out pos 66))
           (set pos (call write_sleb out pos MASK_U32))
           (ret (call write_u8 out pos 131))))
 
       ; (alloc n) / (alloc_bytes n)
       (if (and (eq flen 5) (eq fh 207625044966224))
-        (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 8 out pos))))
+        (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 8 out pos (add rdepth 1)))))
       (if (and (eq flen 11) (eq fh 2609150679696376))
-        (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 1 out pos))))
+        (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 1 out pos (add rdepth 1)))))
 
       ; (load buf idx) -> addr; i64.load align=3 offset=K (0x29 0x03 uleb(K))
       (if (and (eq flen 4) (eq fh 1584948786407) (ge arg1 0) (lt arg1 node_count))
@@ -262,12 +266,12 @@
           (let k (call const_nonneg_idx src ast mod_info loc_tbl node_count idx_id))
           (if (ge k 0)
             (then
-              (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 41))
               (set pos (call write_u8 out pos 3))
               (ret (call write_uleb out pos (mul k 8))))
             (else
-              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 idx_id 8 out pos))
+              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 idx_id 8 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 41))
               (set pos (call write_u8 out pos 3))
               (ret (call write_u8 out pos 0))))))
@@ -279,12 +283,12 @@
           (let k (call const_nonneg_idx src ast mod_info loc_tbl node_count idx_id))
           (if (ge k 0)
             (then
-              (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 49))
               (set pos (call write_u8 out pos 0))
               (ret (call write_uleb out pos k)))
             (else
-              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 idx_id 1 out pos))
+              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 idx_id 1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 49))
               (set pos (call write_u8 out pos 0))
               (ret (call write_u8 out pos 0))))))
@@ -297,12 +301,12 @@
             (then
               (let len_id (load ast (add 7 (mul off_id 4))))
               (let esize (select (eq flen 14) 1 8))
-              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 off_id esize out pos))
+              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 off_id esize out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 173))
               (set pos (call write_u8 out pos 66))
               (set pos (call write_sleb out pos 32))
               (set pos (call write_u8 out pos 134))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl len_id out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl len_id out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 66))
               (set pos (call write_sleb out pos MASK_U32))
               (set pos (call write_u8 out pos 131))
@@ -317,14 +321,14 @@
           (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
           (if (and (eq hlen 13) (eq hh 810134134680863) (ge harg 0) (lt harg node_count))
-            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 8 out pos))))
+            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 8 out pos (add rdepth 1)))))
           (if (and (eq hlen 15) (eq hh 4603435202185251) (ge harg 0) (lt harg node_count))
-            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 1 out pos))))
+            (then (ret (call emit_alloc src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg 1 out pos (add rdepth 1)))))
           (if (and (or (and (eq hlen 12) (eq hh 3346547808040298)) (and (eq hlen 14) (eq hh 204485560234950)))
                    (ge harg 0) (lt harg node_count))
             (then
               ; Wasm inline free: returns 1 if len(b) > 0 else 0
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 66))
               (set pos (call write_sleb out pos MASK_U32))
               (set pos (call write_u8 out pos 131))
@@ -335,7 +339,7 @@
           ; Wasm inline panic: evaluate message, drop, trap with `unreachable` (0x00)
           (if (and (eq hlen 9) (eq hh 578860817453761) (ge harg 0) (lt harg node_count))
             (then
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 26))
               (ret (call write_u8 out pos 0))))
           (let hpack (call lookup_host_call hh hlen))
@@ -350,24 +354,24 @@
                       (set pos (call write_u8 out pos 66))
                       (set pos (call write_u8 out pos 0)))
                     (else
-                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))))
+                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos (add rdepth 1)))))
                   (if (ge harity 2)
                     (then
                       (let harg2 (load ast (add 7 (mul harg 4))))
                       (if (and (ge harg2 0) (lt harg2 node_count))
                         (then
-                          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos))
+                          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos (add rdepth 1)))
                           (if (ge harity 3)
                             (then
                               (let harg3 (load ast (add 7 (mul harg2 4))))
                               (if (and (ge harg3 0) (lt harg3 node_count))
                                 (then
-                                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg3 out pos))
+                                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg3 out pos (add rdepth 1)))
                                   (if (ge harity 4)
                                     (then
                                       (let harg4 (load ast (add 7 (mul harg3 4))))
                                       (if (and (ge harg4 0) (lt harg4 node_count))
-                                        (then (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg4 out pos))))))))))))))))
+                                        (then (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg4 out pos (add rdepth 1)))))))))))))))))
               (if (and (ge hslot 0) (lt hslot MOD_INFO_WORDS))
                 (then
                   (let idx (load mod_info hslot))
@@ -386,7 +390,7 @@
           (let re_idx (load mod_info 2053))
           (if (and (ge b_id 0) (lt b_id node_count) (ge fb_idx 0) (ge br_idx 0) (ge re_idx 0))
             (then
-              (let rwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
+              (let rwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
               (let adepth (load loc_tbl 7))
               (let_mut ad adepth)
               (if (lt ad 0) (then (set ad 0)))
@@ -406,28 +410,28 @@
               (set pos (call write_u8 out pos 64))
               (store loc_tbl 2 (add (load loc_tbl 2) 1))
               ; order == 0: lhs then rhs
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (if (ne rwt 0)
                 (then
                   (set pos (call write_u8 out pos 33))
                   (set pos (call write_uleb out pos lhs_loc))))
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos (add rdepth 1)))
               (if (ne rwt 0)
                 (then
                   (set pos (call write_u8 out pos 33))
                   (set pos (call write_uleb out pos rhs_loc))))
               ; else: rhs then lhs
               (set pos (call write_u8 out pos 5))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos (add rdepth 1)))
               (if (ne rwt 0)
                 (then
                   (set pos (call write_u8 out pos 33))
                   (set pos (call write_uleb out pos rhs_loc))))
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (if (ne rwt 0)
                 (then
                   (set pos (call write_u8 out pos 33))
@@ -458,7 +462,7 @@
       ; Direct host ops: (io.write_i64 v), (io.write_bytes b), (clock.now), (rng.next_i64)
       (if (and (eq flen 12) (eq fh 5215548067070484))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (let idx (load mod_info 2))
           (if (ge idx 0)
             (then
@@ -467,7 +471,7 @@
           (ret pos)))
       (if (and (eq flen 14) (eq fh 8488581980313712))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (let idx (load mod_info 7))
           (if (ge idx 0)
             (then
@@ -550,7 +554,7 @@
                   (set pos (call write_u8 out pos 136))
                   (set pos (call write_u8 out pos 167))
                   ; Value: env_expr (sign-extended if i32/bool)
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl env_n out pos))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl env_n out pos (add rdepth 1)))
                   (if (eq ewt 127) (then (set pos (call write_u8 out pos 172))))
                   ; i64.store align=8 offset=0
                   (set pos (call write_u8 out pos 55))
@@ -572,7 +576,7 @@
       ; (call_fn cb args...) -> call_indirect (type $fty_wasm_tidx) (table 0)
       (if (and (eq flen 7) (eq fh 5219374487781180) (ge arg1 0) (lt arg1 node_count))
         (then
-          (let cbs (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
+          (let cbs (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
           (if (and (ge cbs FTYPE_ID_BASE) (lt cbs FTYPE_ID_END))
             (then
               (let fty (sub cbs FTYPE_ID_BASE))
@@ -585,7 +589,7 @@
               (let hloc (add (add scratch_i64 3) d))
               (store loc_tbl 4 (add depth 1))
               ; Evaluate cb -> hloc
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 33))
               (set pos (call write_uleb out pos hloc))
               ; Arg 0: __env_cell = i32.wrap_i64(hloc)
@@ -599,7 +603,7 @@
                 (inv (and (ge pos 0) (le pos (len out)) (ge ag 0) (le ag node_count)))
                 (decreases (sub node_count ag))
                 (and (ge a 0) (lt a node_count) (lt ag node_count))
-                (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
+                (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos (add rdepth 1)))
                 (set a (load ast (add 7 (mul a 4))))
                 (set ag (add ag 1)))
               ; Table index: i32.wrap_i64(hloc >> 32)
@@ -629,7 +633,7 @@
             (inv (and (ge pos 0) (le pos (len out)) (ge g 0) (le g node_count)))
             (decreases (sub node_count g))
             (and (ge a 0) (lt a node_count) (lt g node_count))
-            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
+            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos (add rdepth 1)))
             (set a (load ast (add 7 (mul a 4))))
             (set g (add g 1)))
           (let fidx (call lookup_fn_idx fn_tbl fn_count ch clen))
@@ -710,7 +714,7 @@
                         (set pos (call write_sleb out pos 32))
                         (set pos (call write_u8 out pos 136))
                         (set pos (call write_u8 out pos 167))
-                        (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
+                        (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos (add rdepth 1)))
                         (set pos (call emit_field_mem 1 fwt (add fi 1) out pos))
                         (set a (load ast (add 7 (mul a 4))))
                         (set fi (add fi 1)))
@@ -722,8 +726,8 @@
       ; (tag target)
       (if (and (eq flen 3) (eq fh 12098981157) (ge arg1 0) (lt arg1 node_count))
         (then
-          (let t_tid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+          (let t_tid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
           (if (and (ge t_tid MAX_STRUCTS) (lt t_tid TYPE_ENUM_END))
             (then
               (let eid (sub t_tid MAX_STRUCTS))
@@ -744,8 +748,8 @@
           (let var_id (load ast (add 7 (mul arg1 4))))
           (if (and (ge var_id 0) (lt var_id node_count))
             (then
-              (let t_tid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (let t_tid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
               (if (and (ge t_tid MAX_STRUCTS) (lt t_tid TYPE_ENUM_END))
                 (then
                   (let eid (sub t_tid MAX_STRUCTS))
@@ -793,7 +797,7 @@
                     (inv (and (ge pos 0) (le pos (len out)) (ge fi 0) (le fi num_f)))
                     (decreases (sub num_f fi))
                     (and (ge a 0) (lt a node_count) (lt fi num_f))
-                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
+                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos (add rdepth 1)))
                     (set a (load ast (add 7 (mul a 4))))
                     (set fi (add fi 1)))
                   (ret pos)))
@@ -824,7 +828,7 @@
                 (set pos (call write_sleb out pos 32))
                 (set pos (call write_u8 out pos 136))
                 (set pos (call write_u8 out pos 167))
-                (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
+                (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos (add rdepth 1)))
                 (set pos (call emit_field_mem 1 fwt fi out pos))
                 (set a (load ast (add 7 (mul a 4))))
                 (set fi (add fi 1)))
@@ -839,7 +843,7 @@
           (let fld_id (load ast (add 7 (mul arg1 4))))
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
-              (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
+              (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
               (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
@@ -866,7 +870,7 @@
                       (let_mut nf (load mod_info (add sbase 3)))
                       (if (lt nf 1) (then (set nf 1)))
                       (if (gt nf 8) (then (set nf 8)))
-                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
                       (let scratch_i64 (load loc_tbl 1))
                       (let tloc (select (eq fwt 127) (add scratch_i64 1) scratch_i64))
                       (let_mut k (sub nf 1))
@@ -888,30 +892,30 @@
                           (set pos (call write_u8 out pos 32))
                           (set pos (call write_uleb out pos tloc))))
                       (ret pos)))
-                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
                   (set pos (call emit_field_mem 0 fwt fidx out pos))))))
           (ret pos)))
 
       ; Native `f64` binary & unary ops
-      (let fpos (call emit_float_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl fh flen arg1 out pos))
+      (let fpos (call emit_float_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl fh flen arg1 out pos (add rdepth 1)))
       (if (ge fpos 0) (then (ret fpos)))
 
       ; Standard binary op: (op lhs rhs)
       (if (and (ge arg1 0) (lt arg1 node_count))
         (then
           (let arg2 (load ast (add 7 (mul arg1 4))))
-          (let lwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
+          (let lwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1 0))
           (let opb (call binop_opcode fh flen lwt))
           (if (ne opb 0)
             (then
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos (add rdepth 1)))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out pos (add rdepth 1)))
               (ret (call write_u8 out pos opb))))))
       (ret pos)))
 
   ; Emits a sequence of statements linked by `next_sibling`.
   (fn emit_stmt_list
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val first_stmt i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val first_stmt i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -924,8 +928,10 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (let saved_n (load loc_tbl 0))
       (let_mut pos pos_in)
       (let_mut cur first_stmt)
@@ -934,7 +940,7 @@
         (inv (and (ge pos 0) (le pos (len out)) (ge guard 0) (le guard node_count)))
         (decreases (sub node_count guard))
         (and (ge cur 0) (lt cur node_count) (lt guard node_count))
-        (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
+        (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos (add rdepth 1)))
         (set cur (load ast (add 7 (mul cur 4))))
         (set guard (add guard 1)))
       (do (call hide_locals_from loc_tbl saved_n))
@@ -942,7 +948,7 @@
 
   ; Emits Wasm bytecode for a single Terrane statement node `sid`.
   (fn emit_stmt
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val sid i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val sid i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -955,8 +961,10 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (if (or (lt sid 0) (ge sid node_count)) (then (ret pos_in)))
       (let sb (add 4 (mul sid 4)))
       (let sm (load ast sb))
@@ -979,8 +987,8 @@
             (inv (and (ge pos 0) (le pos (len out)) (ge dg 0) (le dg node_count)))
             (decreases (sub node_count dg))
             (and (ge dc 0) (lt dc node_count) (lt dg node_count))
-            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl dc out pos))
-            (let dsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl dc))
+            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl dc out pos (add rdepth 1)))
+            (let dsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl dc 0))
             (if (call is_val_struct mod_info dsid)
               (then
                 (let_mut dnf (load mod_info (add STRUCTS_NF_BASE (mul dsid 4))))
@@ -994,7 +1002,7 @@
                   (set pos (call write_u8 out pos 26))
                   (set di (add di 1))))
               (else
-                (let dwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl dc))
+                (let dwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl dc 0))
                 (if (ne dwt 0)
                   (then (set pos (call write_u8 out pos 26))))))
             (set dc (load ast (add 7 (mul dc 4))))
@@ -1015,9 +1023,9 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
-              (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
-              (let lsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
+              (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id 0))
+              (let lsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl val_id 0))
               (if (call is_val_struct mod_info lsid)
                 (then
                   (let_mut vlidx -1)
@@ -1082,8 +1090,8 @@
               (let val_id (load ast (add 7 (mul a1 4))))
               (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
-              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
-              (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
+              (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id 0))
               (if (ne wt 0)
                 (then
                   (let lidx (call lookup_local_idx loc_tbl nh nlen))
@@ -1132,9 +1140,9 @@
                   (if (and (ge a4 0) (lt a4 node_count))
                     (then
                       (let a5 (load ast (add 7 (mul a4 4))))
-                      (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 a2 1 out pos))
-                      (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a3 a4 1 out pos))
-                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a5 out pos))
+                      (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 a2 1 out pos (add rdepth 1)))
+                      (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a3 a4 1 out pos (add rdepth 1)))
+                      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a5 out pos (add rdepth 1)))
                       (set pos (call write_u8 out pos 167))
                       (set pos (call write_u8 out pos 252))
                       (set pos (call write_u8 out pos 10))
@@ -1149,7 +1157,7 @@
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
               (let val_id (load ast (add 7 (mul fld_id 4))))
-              (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a1))
+              (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a1 0))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
               (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
@@ -1168,12 +1176,12 @@
                           (let lidx (call lookup_local_idx loc_tbl (call hash_slice src (shr_u tsp 32) tl) tl))
                           (if (and (ge lidx 0) (lt lidx MAX_LOCALS))
                             (then
-                              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                               (set pos (call write_u8 out pos 33))
                               (ret (call write_uleb out pos (add lidx fidx)))))))
                       (ret pos)))
-                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                   (set pos (call emit_field_mem 1 fwt fidx out pos))))))
           (ret pos)))
 
@@ -1187,14 +1195,14 @@
               (let k (call const_nonneg_idx src ast mod_info loc_tbl node_count idx_id))
               (if (ge k 0)
                 (then
-                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                   (set pos (call write_u8 out pos 55))
                   (set pos (call write_u8 out pos 3))
                   (set pos (call write_uleb out pos (mul k 8))))
                 (else
-                  (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 idx_id 8 out pos))
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                  (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 idx_id 8 out pos (add rdepth 1)))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                   (set pos (call write_u8 out pos 55))
                   (set pos (call write_u8 out pos 3))
                   (set pos (call write_u8 out pos 0))))))
@@ -1210,14 +1218,14 @@
               (let k (call const_nonneg_idx src ast mod_info loc_tbl node_count idx_id))
               (if (ge k 0)
                 (then
-                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                  (set pos (call emit_handle_ptr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                   (set pos (call write_u8 out pos 60))
                   (set pos (call write_u8 out pos 0))
                   (set pos (call write_uleb out pos k)))
                 (else
-                  (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 idx_id 1 out pos))
-                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+                  (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 idx_id 1 out pos (add rdepth 1)))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos (add rdepth 1)))
                   (set pos (call write_u8 out pos 60))
                   (set pos (call write_u8 out pos 0))
                   (set pos (call write_u8 out pos 0))))))
@@ -1226,7 +1234,7 @@
       ; (ret expr)
       (if (and (eq klen 3) (eq kh 12098947372))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
           (ret (call write_u8 out pos 15))))
 
       ; (break) / (continue)
@@ -1244,16 +1252,16 @@
 
       ; (match scrut (case pat body...) ...)
       (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
-        (then (ret (call emit_match src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
+        (then (ret (call emit_match src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))))
 
       ; (switch scrut (case K body...) ... [(default body...)])
       (if (and (eq klen 6) (eq kh 177980790006853) (ge a1 0) (lt a1 node_count))
-        (then (ret (call emit_switch src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
+        (then (ret (call emit_switch src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))))
 
       ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
       (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
         (then
-          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+          (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
           ; if void (0x04 0x40)
           (set pos (call write_u8 out pos 4))
           (set pos (call write_u8 out pos 64))
@@ -1266,7 +1274,7 @@
               (if (and (ge b1c 0) (lt b1c node_count))
                 (then
                   (let b1_first (load ast (add 7 (mul b1c 4))))
-                  (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b1_first out pos))))
+                  (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b1_first out pos (add rdepth 1)))))
               (let_mut cur_br (load ast (add 7 (mul br1 4))))
               (let_mut bg 0)
               (while
@@ -1286,18 +1294,18 @@
                         (let ec (load ast (add 7 (mul bk 4))))
                         (if (and (ge ec 0) (lt ec node_count))
                           (then
-                            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl ec out pos))
+                            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl ec out pos (add rdepth 1)))
                             (set pos (call write_u8 out pos 4))
                             (set pos (call write_u8 out pos 64))
                             (store loc_tbl 2 (add (load loc_tbl 2) 1))
                             (set open_ifs (add open_ifs 1))
                             (let eb (load ast (add 7 (mul ec 4))))
-                            (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl eb out pos)))))
+                            (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl eb out pos (add rdepth 1))))))
                       (else
                         ; (else body...) -> else; body...
                         (set pos (call write_u8 out pos 5))
                         (let b2_first (load ast (add 7 (mul bk 4))))
-                        (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b2_first out pos))
+                        (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b2_first out pos (add rdepth 1)))
                         (break)))))
                 (set cur_br (load ast (add 7 (mul cur_br 4))))
                 (set bg (add bg 1)))))
@@ -1339,7 +1347,7 @@
                 (break)))
             (set wcur wn)
             (set wg (add wg 1)))
-          (ret (call emit_loop_shell src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id body_first out pos))))
+          (ret (call emit_loop_shell src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id body_first out pos (add rdepth 1)))))
 
       ; (loop [(inv ...)] (while cond) (body ...))
       (if (and (eq klen 4) (eq kh 1584948788253) (ge a1 0) (lt a1 node_count))
@@ -1366,11 +1374,11 @@
                   (then (set body_first (load ast (add 7 (mul lfc 4))))))))
             (set lcur ln)
             (set lg (add lg 1)))
-          (ret (call emit_loop_shell src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id body_first out pos))))
+          (ret (call emit_loop_shell src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id body_first out pos (add rdepth 1)))))
 
       ; (scope s1 s2 ...)
       (if (and (eq klen 5) (eq kh 207630325783599))
-        (then (ret (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
+        (then (ret (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))))
 
       ; (arena_scope s1 s2 ...) -> save global 0 (__terrane_heap_ptr), run body, restore global 0
       (if (and (eq klen 11) (eq kh 1763877732144027))
@@ -1383,7 +1391,7 @@
           (set pos (call write_u8 out pos 33))
           (set pos (call write_uleb out pos save_loc))
           (store loc_tbl 10 (add depth 1))
-          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
           (store loc_tbl 10 depth)
           (set pos (call write_u8 out pos 32))
           (set pos (call write_uleb out pos save_loc))
@@ -1414,18 +1422,18 @@
               (set pos (call write_u8 out pos 64))
               (store loc_tbl 2 (add (load loc_tbl 2) 1))
               ; order == 0: lhs then rhs
-              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
-              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos (add rdepth 1)))
               ; else: rhs then lhs (reuse the slots pushed in the `then` branch)
               (set pos (call write_u8 out pos 5))
               (let saved_reuse (load loc_tbl 9))
               (store loc_tbl 9 1)
-              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos (add rdepth 1)))
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
-              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos (add rdepth 1)))
               (store loc_tbl 9 saved_reuse)
               (store loc_tbl 2 (sub (load loc_tbl 2) 1))
               (set pos (call write_u8 out pos 11))
@@ -1435,15 +1443,15 @@
           (ret pos)))
 
       ; Fallback: expression statement (e.g. `(io.write_i64 v)`)
-      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl sid out pos))
-      (let ewt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl sid))
+      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl sid out pos (add rdepth 1)))
+      (let ewt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl sid 0))
       (if (ne ewt 0)
         (then (set pos (call write_u8 out pos 26))))
       (ret pos)))
 
   ; Emits `block; loop; cond; i32.eqz; br_if 1; body...; br 0; end; end`.
   (fn emit_loop_shell
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val cond_id i64) (val body_first i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val cond_id i64) (val body_first i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -1456,8 +1464,10 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (let_mut pos pos_in)
       ; block void (0x02 0x40); loop void (0x03 0x40)
       (set pos (call write_u8 out pos 2))
@@ -1472,12 +1482,12 @@
           (store loc_tbl (add LOC_LOOP_STACK_BASE lsp) new_depth)
           (store loc_tbl 3 (add lsp 1))))
       ; cond; i32.eqz (0x45); br_if 1 (0x0D 0x01)
-      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id out pos))
+      (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id out pos (add rdepth 1)))
       (set pos (call write_u8 out pos 69))
       (set pos (call write_u8 out pos 13))
       (set pos (call write_u8 out pos 1))
       ; body...
-      (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+      (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos (add rdepth 1)))
       ; br 0 (0x0C 0x00); end (0x0B); end (0x0B)
       (set pos (call write_u8 out pos 12))
       (set pos (call write_u8 out pos 0))
@@ -1489,7 +1499,7 @@
 
   ; Emits exhaustive `(match scrut (case pat body...) ...)` dispatch as nested Wasm `if/else/end`.
   (fn emit_match
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -1502,10 +1512,12 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret pos_in)))
-      (let stid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl scrut_id))
+      (let stid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl scrut_id 0))
       (let eid (select (and (ge stid MAX_STRUCTS) (lt stid TYPE_ENUM_END)) (sub stid MAX_STRUCTS) -1))
       (let_mut has_pay 0)
       (if (and (ge eid 0) (lt eid MAX_ENUMS))
@@ -1519,7 +1531,7 @@
       (let tag_loc (add scrut_loc 1))
       (store loc_tbl 5 (add md 1))
 
-      (let_mut pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl scrut_id out pos_in))
+      (let_mut pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl scrut_id out pos_in (add rdepth 1)))
       (set pos (call write_u8 out pos 33))
       (set pos (call write_uleb out pos scrut_loc))
       (let_mut eff_tag_loc scrut_loc)
@@ -1633,7 +1645,7 @@
                                   (set pos (call write_uleb out pos li))))))))
                       (set bn (load ast (add 7 (mul bn 4))))
                       (set bi (add bi 1)))))
-                (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos (add rdepth 1)))
                 (do (call hide_locals_from loc_tbl saved_arm_n))
                 (if is_last
                   (then (set done_match 1))
@@ -1704,7 +1716,7 @@
 
   ; Emits `(switch scrut (case K body...) ... [(default body...)])` via Wasm `br_table` on dense spans (`<= 256`) or flat `block/if` fallback.
   (fn emit_switch
-    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64))
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64) (val rdepth i64))
     (eff)
     (req (and
       (ge (len mod_info) MOD_INFO_WORDS)
@@ -1717,12 +1729,14 @@
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
+    (decreases (sub 256 rdepth))
     (ret i64)
     (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret pos_in)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret pos_in)))
-      (let scrut_wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl scrut_id))
+      (let scrut_wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl scrut_id 0))
       (let scrut_loc (call push_local loc_tbl 0 999 126))
-      (let_mut pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl scrut_id out pos_in))
+      (let_mut pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl scrut_id out pos_in (add rdepth 1)))
       (if (eq scrut_wt 127)
         (then (set pos (call write_u8 out pos 172))))
       (set pos (call write_u8 out pos 33))
@@ -1840,7 +1854,7 @@
                     (store loc_tbl 2 (sub (load loc_tbl 2) 1))
                     (let saved_arm_n (load loc_tbl 0))
                     (let body_first (load ast (add 7 (mul arg1 4))))
-                    (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                    (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos (add rdepth 1)))
                     (do (call hide_locals_from loc_tbl saved_arm_n))
                     (set pos (call write_u8 out pos 12))
                     (set pos (call write_uleb out pos (sub case_cnt cidx)))
@@ -1854,7 +1868,7 @@
           (if (and (ge def_body 0) (lt def_body node_count))
             (then
               (let saved_def_n (load loc_tbl 0))
-              (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos))
+              (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos (add rdepth 1)))
               (do (call hide_locals_from loc_tbl saved_def_n))))
           (set pos (call write_u8 out pos 11))
           (store loc_tbl 2 (sub (load loc_tbl 2) 1))
@@ -1890,7 +1904,7 @@
                 (store loc_tbl 2 (add (load loc_tbl 2) 1))
                 (let saved_arm_n (load loc_tbl 0))
                 (let body_first (load ast (add 7 (mul arg1 4))))
-                (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos (add rdepth 1)))
                 (do (call hide_locals_from loc_tbl saved_arm_n))
                 (set pos (call write_u8 out pos 12))
                 (set pos (call write_u8 out pos 1))
@@ -1901,7 +1915,7 @@
       (if (and (ge def_body 0) (lt def_body node_count))
         (then
           (let saved_def_n (load loc_tbl 0))
-          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos))
+          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos (add rdepth 1)))
           (do (call hide_locals_from loc_tbl saved_def_n))))
       (set pos (call write_u8 out pos 11))
       (store loc_tbl 2 (sub (load loc_tbl 2) 1))

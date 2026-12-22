@@ -245,7 +245,6 @@
     (req (and (ge (len syms) 20) (ge (len tmp) 3) (ge (len vst) AVS_LEN) (ge next_pc 0) (le next_pc bend) (le bend (len wasm)) (ge tot_loc 0) (le tot_loc 4095)))
     (ret i64)
     (body
-      (if (eq op 1) (then (ret next_pc)))
       (if (eq op 16)
         (then
           (if (not (call wd::read_uleb32 wasm next_pc bend tmp)) (then (ret -1)))
@@ -253,6 +252,15 @@
           (let np (load tmp 1))
           (if (not (call a_emit_call_op g syms wasm m fn_flags fidx tmp vst)) (then (ret -1)))
           (ret np)))
+      (ret (call a_emit_noncall_op g syms wasm m op next_pc bend tot_loc tmp vst))))
+
+  (fn a_emit_noncall_op
+    (params (mut g gc::GrowCode) (ref syms buf) (ref wasm bytes) (ref m wd::WasmMod) (val op i64) (val next_pc i64) (val bend i64) (val tot_loc i64) (mut tmp buf) (mut vst buf))
+    (eff alloc)
+    (req (and (ge (len syms) 20) (ge (len tmp) 3) (ge (len vst) AVS_LEN) (ge next_pc 0) (le next_pc bend) (le bend (len wasm)) (ge tot_loc 0) (le tot_loc 4095)))
+    (ret i64)
+    (body
+      (if (eq op 1) (then (ret next_pc)))
       (if (eq op 17)
         (then
           (if (not (call wd::read_uleb32 wasm next_pc bend tmp)) (then (ret -1)))

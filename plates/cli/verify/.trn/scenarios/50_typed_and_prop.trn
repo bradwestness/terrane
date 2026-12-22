@@ -12,6 +12,7 @@
     (params (ref src bytes) (mut pos buf) (val depth i64))
     (eff)
     (req (and (ge (len pos) 4) (ge depth 0) (le depth 8)))
+    (decreases (sub 8 depth))
     (ret bool)
     (body
       (let tag (call read_u8_at src pos))

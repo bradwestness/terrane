@@ -1033,11 +1033,13 @@
 
   ; Checks `(call callee args...)` arity, capability subset, argument types, and ownership/aliasing.
   (fn check_call_expr
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val callee_id i64) (val meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val callee_id i64) (val meta i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt callee_id 0) (ge callee_id node_count)) (then (ret 0)))
       (let cspan (load ast (add 5 (mul callee_id 4))))
       (let clen (band cspan MASK_U32))
@@ -1077,7 +1079,7 @@
         (inv (and (ge ai 0) (ge ag 0) (le ag node_count) (ge seen 0) (le seen 32)))
         (decreases (sub node_count ag))
         (and (ge arg 0) (lt arg node_count) (lt ag node_count))
-        (let atid (call check_expr src ast node_count st out arg))
+        (let atid (call check_expr src ast node_count st out arg (add depth 1)))
         (if (lt ai np)
           (then
             (let pb (add PARAMS_BASE (mul (add fp ai) 2)))
@@ -1134,11 +1136,13 @@
 
   ; Checks `(fn_ref FType target_fn)` or `(closure FType target_fn env_expr)` (`has_env` = 0 or 1).
   (fn check_closure_make
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64) (val has_env i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64) (val has_env i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS) (ge has_env 0) (le has_env 1)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (ne has_env 0)
         (then (let _re (call require_effect st out 8 fm))))
       (if (or (lt a1 0) (ge a1 node_count)) (then (let _d0 (call record_diag out 13 fm 0)) (ret 0)))
@@ -1183,7 +1187,7 @@
           (if (or (lt env_n 0) (ge env_n node_count))
             (then (let _da2 (call record_diag out 15 fm 0)))
             (else
-              (let etid (call check_expr src ast node_count st out env_n))
+              (let etid (call check_expr src ast node_count st out env_n (add depth 1)))
               (if (ge np 1)
                 (then
                   (let pb0 (add PARAMS_BASE (mul p0 2)))
@@ -1211,12 +1215,14 @@
 
   ; Checks `(call_fn cb_expr arg0 arg1 ...)`.
   (fn check_call_fn_expr
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS) (ge a1 0) (lt a1 node_count)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
-      (let cb_tid (call check_expr src ast node_count st out a1))
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
+      (let cb_tid (call check_expr src ast node_count st out a1 (add depth 1)))
       (if (or (lt cb_tid FTYPE_TID_BASE) (ge cb_tid FTYPE_TID_END))
         (then
           (if (gt cb_tid 0) (then (let _d (call record_diag out 12 fm 0))))
@@ -1243,7 +1249,7 @@
         (inv (and (ge ai 0) (ge ag 0) (le ag node_count)))
         (decreases (sub node_count ag))
         (and (ge arg 0) (lt arg node_count) (lt ag node_count))
-        (let atid (call check_expr src ast node_count st out arg))
+        (let atid (call check_expr src ast node_count st out arg (add depth 1)))
         (if (lt ai fnp)
           (then
             (let ptid (load st (add FPARAMS_BASE (add ffp ai))))
@@ -1257,11 +1263,13 @@
 
   ; Checks `(lambda FType [(cap (v0 T0) ...)] (params (mode p0 T0) ...) body...)`.
   (fn check_lambda_expr
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val a1 i64) (val fm i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt a1 0) (ge a1 node_count)) (then (let _d0 (call record_diag out 13 fm 0)) (ret 0)))
       (let fts (load ast (add 5 (mul a1 4))))
       (let ftl (band fts MASK_U32))
@@ -1448,7 +1456,7 @@
 
       (let_mut did_ret 0)
       (if (and (ge body_first 0) (lt body_first node_count))
-        (then (set did_ret (call check_stmt_list src ast node_count st out body_first))))
+        (then (set did_ret (call check_stmt_list src ast node_count st out body_first (add depth 1)))))
       (if (and (ne ftret 5) (gt ftret 0) (eq did_ret 0))
         (then (let _dr (call record_diag out 19 fm 0))))
 
@@ -1476,11 +1484,13 @@
 
   ; Type-, ownership-, and capability-checks an expression AST node; returns its inferred `tid` (0 if error).
   (fn check_expr
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val nid i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val nid i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt nid 0) (ge nid node_count)) (then (ret 0)))
       (let nb (add 4 (mul nid 4)))
       (let nm (load ast nb))
@@ -1558,7 +1568,7 @@
             (then
               (let _da (call record_diag out 13 fm 0))
               (ret 0)))
-          (ret (call check_expr src ast node_count st out a1))))
+          (ret (call check_expr src ast node_count st out a1 (add depth 1)))))
 
       ; (forall var lo hi body) -> contract-only quantified slice predicate (bool)
       (if (and (eq flen 6) (eq fh 177476920549965) (ge a1 0) (lt a1 node_count))
@@ -1572,10 +1582,10 @@
               (if (and (ge hi_id 0) (lt hi_id node_count))
                 (then
                   (let body_id (load ast (add 7 (mul hi_id 4))))
-                  (let lt1 (call check_expr src ast node_count st out lo_id))
+                  (let lt1 (call check_expr src ast node_count st out lo_id (add depth 1)))
                   (if (and (gt lt1 0) (ne lt1 1) (ne lt1 2))
                     (then (let _d1 (call record_diag out 12 fm 0))))
-                  (let ht1 (call check_expr src ast node_count st out hi_id))
+                  (let ht1 (call check_expr src ast node_count st out hi_id (add depth 1)))
                   (if (and (gt ht1 0) (ne ht1 1) (ne ht1 2))
                     (then (let _d2 (call record_diag out 12 fm 0))))
                   (if (and (ge body_id 0) (lt body_id node_count))
@@ -1585,7 +1595,7 @@
                       (let vh (call hash_slice src (shr_u vspan 32) vlen))
                       (let saved_env (load st 7))
                       (let _ep (call env_push st vh vlen 2 0))
-                      (let bt (call check_expr src ast node_count st out body_id))
+                      (let bt (call check_expr src ast node_count st out body_id (add depth 1)))
                       (store st 7 saved_env)
                       (if (and (gt bt 0) (ne bt 4))
                         (then (let _d3 (call record_diag out 12 fm 0))))))))))
@@ -1594,19 +1604,19 @@
       ; (neg x) / (bnot x) / (not x)
       (if (and (eq flen 3) (eq fh 12098878715) (ge a1 0) (lt a1 node_count))
         (then
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt t1 0) (ne t1 1) (ne t1 2) (ne t1 3))
             (then (let _d (call record_diag out 13 fm 0))))
           (ret t1)))
       (if (and (eq flen 4) (eq fh 1584926290186) (ge a1 0) (lt a1 node_count))
         (then
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt t1 0) (ne t1 1) (ne t1 2))
             (then (let _d (call record_diag out 13 fm 0))))
           (ret t1)))
       (if (and (eq flen 3) (eq fh 12098880038) (ge a1 0) (lt a1 node_count))
         (then
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt t1 0) (ne t1 4))
             (then (let _d (call record_diag out 12 fm 0))))
           (ret 4)))
@@ -1615,14 +1625,14 @@
       (if (and (eq flen 6) (eq fh 177975495495145) (ge a1 0) (lt a1 node_count))
         (then
           (let a2 (load ast (add 7 (mul a1 4))))
-          (let ct (call check_expr src ast node_count st out a1))
+          (let ct (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt ct 0) (ne ct 4))
             (then (let _d (call record_diag out 12 fm 0))))
           (if (and (ge a2 0) (lt a2 node_count))
             (then
               (let a3 (load ast (add 7 (mul a2 4))))
-              (let t2 (call check_expr src ast node_count st out a2))
-              (let t3 (call check_expr src ast node_count st out a3))
+              (let t2 (call check_expr src ast node_count st out a2 (add depth 1)))
+              (let t3 (call check_expr src ast node_count st out a3 (add depth 1)))
               (if (and (gt t2 0) (gt t3 0) (ne t2 t3))
                 (then (let _d2 (call record_diag out 12 fm 0))))
               (ret t2)))
@@ -1632,7 +1642,7 @@
       (if (or (and (eq flen 5) (eq fh 207625044966224)) (and (eq flen 11) (eq fh 2609150679696376)))
         (then
           (let _re (call require_effect st out 8 fm))
-          (let nt (call check_expr src ast node_count st out a1))
+          (let nt (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt nt 0) (ne nt 2))
             (then (let _d (call record_diag out 12 fm 0))))
           (ret (select (eq flen 5) 6 7))))
@@ -1640,7 +1650,7 @@
       ; (len b)
       (if (and (eq flen 3) (eq fh 12098844400) (ge a1 0) (lt a1 node_count))
         (then
-          (let bt (call check_expr src ast node_count st out a1))
+          (let bt (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (gt bt 0) (ne bt 6) (ne bt 7))
             (then (let _d (call record_diag out 12 fm 0))))
           (ret 2)))
@@ -1651,8 +1661,8 @@
           (if (and (ge a1 0) (lt a1 node_count))
             (then
               (let a2 (load ast (add 7 (mul a1 4))))
-              (let bt (call check_expr src ast node_count st out a1))
-              (let it (call check_expr src ast node_count st out a2))
+              (let bt (call check_expr src ast node_count st out a1 (add depth 1)))
+              (let it (call check_expr src ast node_count st out a2 (add depth 1)))
               (let expect_b (select (eq flen 4) 6 7))
               (if (and (gt bt 0) (ne bt expect_b))
                 (then (let _d1 (call record_diag out 12 fm 0))))
@@ -1667,18 +1677,18 @@
           (if (and (ge a1 0) (lt a1 node_count))
             (then
               (let a2 (load ast (add 7 (mul a1 4))))
-              (let bt (call check_expr src ast node_count st out a1))
+              (let bt (call check_expr src ast node_count st out a1 (add depth 1)))
               (if (and (gt bt 0) (ne bt expect_b))
                 (then (let _d1 (call record_diag out 12 fm 0))))
               (if (and (ge a2 0) (lt a2 node_count))
                 (then
                   (let a3 (load ast (add 7 (mul a2 4))))
-                  (let ot (call check_expr src ast node_count st out a2))
+                  (let ot (call check_expr src ast node_count st out a2 (add depth 1)))
                   (if (and (gt ot 0) (ne ot 2))
                     (then (let _d2 (call record_diag out 12 fm 0))))
                   (if (and (ge a3 0) (lt a3 node_count))
                     (then
-                      (let lt2 (call check_expr src ast node_count st out a3))
+                      (let lt2 (call check_expr src ast node_count st out a3 (add depth 1)))
                       (if (and (gt lt2 0) (ne lt2 2))
                         (then (let _d3 (call record_diag out 12 fm 0))))
                       (if (ge (load ast (add 7 (mul a3 4))) 0)
@@ -1715,7 +1725,7 @@
             (inv (and (ge ai 0) (ge ag 0) (le ag node_count)))
             (decreases (sub node_count ag))
             (and (ge cur 0) (lt cur node_count) (lt ag node_count))
-            (let atid (call check_expr src ast node_count st out cur))
+            (let atid (call check_expr src ast node_count st out cur (add depth 1)))
             (if (lt ai nf)
               (then
                 (let ftid (load st (add FIELDS_TID_BASE (mul (add ff ai) 3))))
@@ -1731,7 +1741,7 @@
       (if (and (eq flen 3) (eq fh 12098758601) (ge a1 0) (lt a1 node_count))
         (then
           (let fld_id (load ast (add 7 (mul a1 4))))
-          (let tt (call check_expr src ast node_count st out a1))
+          (let tt (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (ge tt 100) (lt tt STRUCT_TID_END) (ge fld_id 0) (lt fld_id node_count))
             (then
               (let fspan2 (load ast (add 5 (mul fld_id 4))))
@@ -1787,7 +1797,7 @@
                     (inv (and (ge ai 0) (ge ag 0) (le ag node_count)))
                     (decreases (sub node_count ag))
                     (and (ge cur 0) (lt cur node_count) (lt ag node_count))
-                    (let atid (call check_expr src ast node_count st out cur))
+                    (let atid (call check_expr src ast node_count st out cur (add depth 1)))
                     (if (lt ai vn)
                       (then
                         (let ftid (load st (add VFIELDS_BASE (add vf ai))))
@@ -1803,7 +1813,7 @@
       (if (and (eq flen 2) (eq fh 92357211) (ge a1 0) (lt a1 node_count))
         (then
           (let v_id (load ast (add 7 (mul a1 4))))
-          (let tt (call check_expr src ast node_count st out a1))
+          (let tt (call check_expr src ast node_count st out a1 (add depth 1)))
           (if (and (ge tt 1000) (lt tt ENUM_TID_END) (ge v_id 0) (lt v_id node_count))
             (then
               (let vspan (load ast (add 5 (mul v_id 4))))
@@ -1816,7 +1826,7 @@
       ; (tag target) -> i64 (2)
       (if (and (eq flen 3) (eq fh 12098981157) (ge a1 0) (lt a1 node_count))
         (then
-          (let _tt (call check_expr src ast node_count st out a1))
+          (let _tt (call check_expr src ast node_count st out a1 (add depth 1)))
           (ret 2)))
 
       ; (host <op> args...)
@@ -1846,30 +1856,30 @@
             (inv (and (ge hg 0) (le hg node_count)))
             (decreases (sub node_count hg))
             (and (ge cur 0) (lt cur node_count) (lt hg node_count))
-            (let _at (call check_expr src ast node_count st out cur))
+            (let _at (call check_expr src ast node_count st out cur (add depth 1)))
             (set cur (load ast (add 7 (mul cur 4))))
             (set hg (add hg 1)))
           (ret (call host_op_ret_tid hh hlen))))
 
       ; (call callee args...)
       (if (and (eq flen 4) (eq fh 1584928314783) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_call_expr src ast node_count st out a1 fm))))
+        (then (ret (call check_call_expr src ast node_count st out a1 fm (add depth 1)))))
 
       ; (fn_ref FType target_fn)
       (if (and (eq flen 6) (eq fh 177476583627129) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_closure_make src ast node_count st out a1 fm 0))))
+        (then (ret (call check_closure_make src ast node_count st out a1 fm 0 (add depth 1)))))
 
       ; (closure FType target_fn env_expr)
       (if (and (eq flen 7) (eq fh 5219799761782846) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_closure_make src ast node_count st out a1 fm 1))))
+        (then (ret (call check_closure_make src ast node_count st out a1 fm 1 (add depth 1)))))
 
       ; (call_fn cb args...)
       (if (and (eq flen 7) (eq fh 5219374487781180) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_call_fn_expr src ast node_count st out a1 fm))))
+        (then (ret (call check_call_fn_expr src ast node_count st out a1 fm (add depth 1)))))
 
       ; (lambda FType [(cap ...)] (params ...) body...)
       (if (and (eq flen 6) (eq fh 177704263264624) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_lambda_expr src ast node_count st out a1 fm))))
+        (then (ret (call check_lambda_expr src ast node_count st out a1 fm (add depth 1)))))
 
       ; (race e1 e2)
       (if (and (eq flen 4) (eq fh 1584962034962) (ge a1 0) (lt a1 node_count))
@@ -1879,9 +1889,9 @@
           (let prev_tr (load st 14))
           (let base_acc (load st 15))
           (store st 14 1)
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (let mid_acc (load st 15))
-          (let t2 (call check_expr src ast node_count st out a2))
+          (let t2 (call check_expr src ast node_count st out a2 (add depth 1)))
           (let end_acc (load st 15))
           (let _cc (call check_concurrent_conflicts st out base_acc mid_acc mid_acc end_acc fm))
           (store st 14 prev_tr)
@@ -1894,14 +1904,14 @@
       (let fk (call float_op_kind fh flen))
       (if (and (gt fk 0) (ge a1 0) (lt a1 node_count))
         (then
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (let a2 (load ast (add 7 (mul a1 4))))
           (if (or (eq fk 1) (eq fk 2))
             (then
               (if (or (lt a2 0) (ge a2 node_count))
                 (then (let _da (call record_diag out 15 fm 0)))
                 (else
-                  (let t2 (call check_expr src ast node_count st out a2))
+                  (let t2 (call check_expr src ast node_count st out a2 (add depth 1)))
                   (if (and (gt t1 0) (ne t1 3)) (then (let _d1 (call record_diag out 12 fm 0))))
                   (if (and (gt t2 0) (ne t2 3)) (then (let _d2 (call record_diag out 12 fm 0))))))
               (ret (select (eq fk 1) 3 4))))
@@ -1922,7 +1932,7 @@
       (let bk (call binop_kind fh flen))
       (if (and (gt bk 0) (ge a1 0) (lt a1 node_count))
         (then
-          (let t1 (call check_expr src ast node_count st out a1))
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
           (let_mut cur (load ast (add 7 (mul a1 4))))
           (let_mut bg 0)
           (while
@@ -1931,7 +1941,7 @@
             (and (ge cur 0) (lt cur node_count) (lt bg node_count))
             (let prev_sc (load st ST_SHORT_CIRCUIT))
             (if (eq bk 5) (then (store st ST_SHORT_CIRCUIT 1)))
-            (let tk (call check_expr src ast node_count st out cur))
+            (let tk (call check_expr src ast node_count st out cur (add depth 1)))
             (store st ST_SHORT_CIRCUIT prev_sc)
             (if (eq bk 5)
               (then
@@ -1961,7 +1971,7 @@
             (inv (and (ge hg 0) (le hg node_count)))
             (decreases (sub node_count hg))
             (and (ge cur 0) (lt cur node_count) (lt hg node_count))
-            (let _at (call check_expr src ast node_count st out cur))
+            (let _at (call check_expr src ast node_count st out cur (add depth 1)))
             (set cur (load ast (add 7 (mul cur 4))))
             (set hg (add hg 1)))
           (ret (call host_op_ret_tid fh flen))))
@@ -1972,11 +1982,13 @@
 
   ; Checks a sequence of statements linked by `next_sibling`; returns 1 iff definitely returns.
   (fn check_stmt_list
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val first_stmt i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val first_stmt i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (let saved_env (load st 7))
       (let_mut cur first_stmt)
       (let_mut g 0)
@@ -1985,7 +1997,7 @@
         (inv (and (ge g 0) (le g node_count)))
         (decreases (sub node_count g))
         (and (ge cur 0) (lt cur node_count) (lt g node_count))
-        (let sret (call check_stmt src ast node_count st out cur))
+        (let sret (call check_stmt src ast node_count st out cur (add depth 1)))
         (if (ne sret 0) (then (set did_ret 1)))
         (set cur (load ast (add 7 (mul cur 4))))
         (set g (add g 1)))
@@ -1994,13 +2006,15 @@
 
   ; Checks `(match scrut (case pat body...) ...)` exhaustiveness, duplicate/unreachable/redundant arms, and ref-payload protection.
   (fn check_match_stmt
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val scrut_id i64) (val meta i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val scrut_id i64) (val meta i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret 0)))
-      (let stid (call check_expr src ast node_count st out scrut_id))
+      (let stid (call check_expr src ast node_count st out scrut_id (add depth 1)))
       (let_mut is_ref_scrut 0)
       (let rv (call root_var_node src ast node_count scrut_id))
       (if (and (ge rv 0) (lt rv node_count))
@@ -2128,7 +2142,7 @@
                                   (then (let _da (call record_diag out 15 pmeta 0))))
                                 (if (and (lt first_b 0) (gt vn 0))
                                   (then (let _da2 (call record_diag out 15 pmeta 0))))))))))))
-                (let arm_ret (call check_stmt_list src ast node_count st out body_first))
+                (let arm_ret (call check_stmt_list src ast node_count st out body_first (add depth 1)))
                 (set arm_count (add arm_count 1))
                 (if (eq arm_ret 0) (then (set all_arms_ret 0)))
                 (set mi 0)
@@ -2259,16 +2273,18 @@
 
   ; Checks `(switch expr (case K body...) ... [(default body...)])` with duplicate-key, post-default, and move-state checks.
   (fn check_switch_stmt
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val scrut_id i64) (val fm i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val scrut_id i64) (val fm i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt scrut_id 0) (ge scrut_id node_count))
         (then
           (let _ds (call record_diag out 13 fm 0))
           (ret 0)))
-      (let st_ty (call check_expr src ast node_count st out scrut_id))
+      (let st_ty (call check_expr src ast node_count st out scrut_id (add depth 1)))
       (if (and (gt st_ty 0) (ne st_ty 1) (ne st_ty 2))
         (then (let _dt (call record_diag out 12 fm 0))))
 
@@ -2351,7 +2367,7 @@
             (if (eq valid_arm 0)
               (then (let _db (call record_diag out 13 ameta 0)))
               (else
-                (let arm_ret (call check_stmt_list src ast node_count st out body_first))
+                (let arm_ret (call check_stmt_list src ast node_count st out body_first (add depth 1)))
                 (set arm_count (add arm_count 1))
                 (if (eq arm_ret 0) (then (set all_arms_ret 0)))
                 (set mi 0)
@@ -2380,13 +2396,15 @@
 
   ; Checks an `(if cond (then ...) (elif cond2 ...)* [(else ...)])` chain recursively.
   (fn check_if_chain
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val cond_id i64) (val then_first i64) (val next_br i64) (val fm i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val cond_id i64) (val then_first i64) (val next_br i64) (val fm i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt cond_id 0) (ge cond_id node_count)) (then (ret 0)))
-      (let ct (call check_expr src ast node_count st out cond_id))
+      (let ct (call check_expr src ast node_count st out cond_id (add depth 1)))
       (if (and (gt ct 0) (ne ct 4))
         (then (let _dc (call record_diag out 12 fm 0))))
       (let_mut sn (load st 7))
@@ -2401,7 +2419,7 @@
         (lt mi sn)
         (store base_mv mi (load st (add ENV_MV_BASE (mul mi 5))))
         (set mi (add mi 1)))
-      (let r_then (call check_stmt_list src ast node_count st out then_first))
+      (let r_then (call check_stmt_list src ast node_count st out then_first (add depth 1)))
       (set mi 0)
       (while
         (inv (and (ge mi 0) (le mi sn)))
@@ -2427,7 +2445,7 @@
                     (then
                       (let eb (load ast (add 7 (mul ec 4))))
                       (let en (load ast (add 7 (mul next_br 4))))
-                      (set r_else (call check_if_chain src ast node_count st out ec eb en fm)))
+                      (set r_else (call check_if_chain src ast node_count st out ec eb en fm (add depth 1))))
                     (else (let _de1 (call record_diag out 13 b2m 0)))))
                 (else
                   (if (and (eq b2len 4) (eq b2h 1584933000646))
@@ -2435,7 +2453,7 @@
                       (let after_else (load ast (add 7 (mul next_br 4))))
                       (if (and (ge after_else 0) (lt after_else node_count))
                         (then (let _de2 (call record_diag out 13 (load ast (add 4 (mul after_else 4))) 0))))
-                      (set r_else (call check_stmt_list src ast node_count st out (load ast (add 7 (mul b2c 4))))))
+                      (set r_else (call check_stmt_list src ast node_count st out (load ast (add 7 (mul b2c 4))) (add depth 1))))
                     (else (let _de3 (call record_diag out 13 b2m 0)))))))
             (else (let _de4 (call record_diag out 13 b2m 0))))))
       (set mi 0)
@@ -2451,11 +2469,13 @@
 
   ; Checks a single Terrane statement node.
   (fn check_stmt
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val sid i64))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val sid i64) (val depth i64))
     (eff alloc)
     (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (decreases (sub 256 depth))
     (ret i64)
     (body
+      (if (or (lt depth 0) (ge depth 256)) (then (let _dd (call record_diag out 13 0 0)) (ret 0)))
       (if (or (lt sid 0) (ge sid node_count)) (then (ret 0)))
       (let sb (add 4 (mul sid 4)))
       (let sm (load ast sb))
@@ -2480,7 +2500,7 @@
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
               (if (call is_reserved_lit nh nlen)
                 (then (let _drl (call record_diag out 38 fm 0))))
-              (let vt (call check_expr src ast node_count st out val_id))
+              (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
               (let is_res (call is_resource_type st vt))
               (let is_mut (eq klen 7))
               ; Borrowed subslices always bind as immutable `ref` (mode 3) so they cannot mutate or alias-escape.
@@ -2516,7 +2536,7 @@
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
               (if (call is_reserved_lit nh nlen)
                 (then (let _drl (call record_diag out 38 fm 0))))
-              (let vt (call check_expr src ast node_count st out val_id))
+              (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
               (let slot (call env_find st nh nlen))
               (if (or (lt slot 0) (ge slot MAX_ENV))
                 (then (let _du (call record_diag out 11 fm 0)))
@@ -2540,7 +2560,7 @@
           (if (and (ge a1 0) (lt a1 node_count))
             (then
               (let a2 (load ast (add 7 (mul a1 4))))
-              (let bt (call check_expr src ast node_count st out a1))
+              (let bt (call check_expr src ast node_count st out a1 (add depth 1)))
               (let _cm (call check_mutable_target src ast node_count st out a1 fm))
               (let expect_b (select (eq klen 5) 6 7))
               (if (and (gt bt 0) (ne bt expect_b))
@@ -2550,8 +2570,8 @@
                   (let a3 (load ast (add 7 (mul a2 4))))
                   (if (or (lt a3 0) (ge a3 node_count) (ge (load ast (add 7 (mul a3 4))) 0))
                     (then (let _dsta (call record_diag out 15 fm 0))))
-                  (let _it (call check_expr src ast node_count st out a2))
-                  (let _vt (call check_expr src ast node_count st out a3))))))
+                  (let _it (call check_expr src ast node_count st out a2 (add depth 1)))
+                  (let _vt (call check_expr src ast node_count st out a3 (add depth 1)))))))
           (ret 0)))
 
       ; (copy_bytes dst dst_off src src_off count)
@@ -2564,7 +2584,7 @@
             (inv (and (ge ci 0) (le ci 5)))
             (decreases (sub 5 ci))
             (and (ge cur 0) (lt cur node_count) (lt ci 5))
-            (let _ct (call check_expr src ast node_count st out cur))
+            (let _ct (call check_expr src ast node_count st out cur (add depth 1)))
             (set cur (load ast (add 7 (mul cur 4))))
             (set ci (add ci 1)))
           (if (or (ne ci 5) (ge cur 0)) (then (let _dcba (call record_diag out 15 fm 0))))
@@ -2574,7 +2594,7 @@
       (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
         (then
           (let fld_id (load ast (add 7 (mul a1 4))))
-          (let tt (call check_expr src ast node_count st out a1))
+          (let tt (call check_expr src ast node_count st out a1 (add depth 1)))
           (let _cm (call check_mutable_target src ast node_count st out a1 fm))
           (let afloor (load st ST_ARENA_ENV_FLOOR))
           (if (ge afloor 0)
@@ -2593,7 +2613,7 @@
               (let val_id (load ast (add 7 (mul fld_id 4))))
               (if (or (lt val_id 0) (ge val_id node_count) (ge (load ast (add 7 (mul val_id 4))) 0))
                 (then (let _dsfa (call record_diag out 15 fm 0))))
-              (let vt (call check_expr src ast node_count st out val_id))
+              (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
               (if (and (ge tt 100) (lt tt STRUCT_TID_END))
                 (then
                   (let fspan2 (load ast (add 5 (mul fld_id 4))))
@@ -2614,7 +2634,7 @@
             (then (let _dae (call record_diag out 31 fm 0))))
           (if (and (ge a1 0) (lt a1 node_count) (ge (load ast (add 7 (mul a1 4))) 0))
             (then (let _dre (call record_diag out 15 fm 0))))
-          (let rt (call check_expr src ast node_count st out a1))
+          (let rt (call check_expr src ast node_count st out a1 (add depth 1)))
           (let expect_r (load st 10))
           (if (and (gt rt 0) (gt expect_r 0) (ne rt expect_r))
             (then (let _dr (call record_diag out 12 fm 0))))
@@ -2632,7 +2652,7 @@
                 (inv (and (ge dg 0) (le dg node_count)))
                 (decreases (sub node_count dg))
                 (and (ge dc 0) (lt dc node_count) (lt dg node_count))
-                (let _et (call check_expr src ast node_count st out dc))
+                (let _et (call check_expr src ast node_count st out dc (add depth 1)))
                 (set dc (load ast (add 7 (mul dc 4))))
                 (set dg (add dg 1)))))
           (ret 0)))
@@ -2645,7 +2665,7 @@
             (then (let _da (call record_diag out 15 fm 0))))
           (let prev_ic (load st 13))
           (store st 13 1)
-          (let pt (call check_expr src ast node_count st out a1))
+          (let pt (call check_expr src ast node_count st out a1 (add depth 1)))
           (store st 13 prev_ic)
           (if (and (gt pt 0) (ne pt 4))
             (then (let _dp (call record_diag out 12 fm 0))))
@@ -2683,11 +2703,11 @@
               (set next_br (load ast (add 7 (mul br1 4))))))
           (if (eq valid_then 0)
             (then (let _dt (call record_diag out 13 fm 0))))
-          (ret (call check_if_chain src ast node_count st out a1 then_first next_br fm))))
+          (ret (call check_if_chain src ast node_count st out a1 then_first next_br fm (add depth 1)))))
 
       ; (switch expr (case K ...) ... [(default ...)])
       (if (and (eq klen 6) (eq kh 177980790006853))
-        (then (ret (call check_switch_stmt src ast node_count st out a1 fm))))
+        (then (ret (call check_switch_stmt src ast node_count st out a1 fm (add depth 1)))))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
@@ -2711,24 +2731,24 @@
                     (set is_inv 1)
                     (let prev_ic (load st 13))
                     (store st 13 1)
-                    (let _it (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4)))))
+                    (let _it (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4))) (add depth 1)))
                     (store st 13 prev_ic)))
                 (if (and (eq ilen 9) (eq ih 1357405092102696))
                   (then
                     (set is_inv 1)
                     (let prev_ic (load st 13))
                     (store st 13 1)
-                    (let dt (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4)))))
+                    (let dt (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4))) (add depth 1)))
                     (store st 13 prev_ic)
                     (if (and (gt dt 0) (ne dt 1) (ne dt 2))
                       (then (let _dc (call record_diag out 12 fm 0))))))))
             (if (eq is_inv 0)
               (then
-                (let ct (call check_expr src ast node_count st out wc))
+                (let ct (call check_expr src ast node_count st out wc (add depth 1)))
                 (if (and (gt ct 0) (ne ct 4))
                   (then (let _dc (call record_diag out 12 fm 0))))
                 (store st 12 (add (load st 12) 1))
-                (let _wb (call check_stmt_list src ast node_count st out wn))
+                (let _wb (call check_stmt_list src ast node_count st out wn (add depth 1)))
                 (store st 12 (sub (load st 12) 1))
                 (break)))
             (set wc wn)
@@ -2756,25 +2776,25 @@
                   (then
                     (let prev_ic (load st 13))
                     (store st 13 1)
-                    (let _it (call check_expr src ast node_count st out larg))
+                    (let _it (call check_expr src ast node_count st out larg (add depth 1)))
                     (store st 13 prev_ic)))
                 (if (and (eq llen 9) (eq lh 1357405092102696))
                   (then
                     (let prev_ic (load st 13))
                     (store st 13 1)
-                    (let dt (call check_expr src ast node_count st out larg))
+                    (let dt (call check_expr src ast node_count st out larg (add depth 1)))
                     (store st 13 prev_ic)
                     (if (and (gt dt 0) (ne dt 1) (ne dt 2))
                       (then (let _dc (call record_diag out 12 fm 0))))))
                 (if (and (eq llen 5) (eq lh 207631514920248))
                   (then
-                    (let ct (call check_expr src ast node_count st out larg))
+                    (let ct (call check_expr src ast node_count st out larg (add depth 1)))
                     (if (and (gt ct 0) (ne ct 4))
                       (then (let _dc (call record_diag out 12 fm 0))))))
                 (if (and (eq llen 4) (eq lh 1584926305911))
                   (then
                     (store st 12 (add (load st 12) 1))
-                    (let _lb (call check_stmt_list src ast node_count st out larg))
+                    (let _lb (call check_stmt_list src ast node_count st out larg (add depth 1)))
                     (store st 12 (sub (load st 12) 1))))))
             (set lc ln)
             (set lg (add lg 1)))
@@ -2782,13 +2802,13 @@
 
       ; (match scrut (case ...) ...)
       (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
-        (then (ret (call check_match_stmt src ast node_count st out a1 fm))))
+        (then (ret (call check_match_stmt src ast node_count st out a1 fm (add depth 1)))))
 
       ; (scope s1 s2 ...)
       (if (and (eq klen 5) (eq kh 207630325783599))
         (then
           (let _re (call require_effect st out 16 fm))
-          (ret (call check_stmt_list src ast node_count st out a1))))
+          (ret (call check_stmt_list src ast node_count st out a1 (add depth 1)))))
 
       ; (arena_scope s1 s2 ...) -> saves & restores `__terrane_heap_ptr`; forbids resource/control-flow escape
       (if (and (eq klen 11) (eq kh 1763877732144027))
@@ -2798,7 +2818,7 @@
           (if (lt prev_ef 0)
             (then (store st ST_ARENA_ENV_FLOOR (load st 7))))
           (store st ST_ARENA_LOOP_FLOOR (load st 12))
-          (let _ar (call check_stmt_list src ast node_count st out a1))
+          (let _ar (call check_stmt_list src ast node_count st out a1 (add depth 1)))
           (store st ST_ARENA_ENV_FLOOR prev_ef)
           (store st ST_ARENA_LOOP_FLOOR prev_lf)
           (ret 0)))
@@ -2826,7 +2846,7 @@
                   (let s1 (load ast (add 5 (mul n1 4))))
                   (set l1 (band s1 MASK_U32))
                   (set h1 (call hash_slice src (shr_u s1 32) l1))
-                  (set t1 (call check_expr src ast node_count st out (load ast (add 7 (mul n1 4)))))))))
+                  (set t1 (call check_expr src ast node_count st out (load ast (add 7 (mul n1 4))) (add depth 1)))))))
           (let mid_acc (load st 15))
           (if (and (ge a2 0) (lt a2 node_count))
             (then
@@ -2839,7 +2859,7 @@
                       (let s2 (load ast (add 5 (mul n2 4))))
                       (set l2 (band s2 MASK_U32))
                       (set h2 (call hash_slice src (shr_u s2 32) l2))
-                      (set t2 (call check_expr src ast node_count st out (load ast (add 7 (mul n2 4)))))))))))
+                      (set t2 (call check_expr src ast node_count st out (load ast (add 7 (mul n2 4))) (add depth 1)))))))))
           (let end_acc (load st 15))
           (if (and (gt l1 0) (eq h1 h2) (eq l1 l2))
             (then (let _dd (call record_diag out 30 fm 0))))
@@ -2853,7 +2873,7 @@
           (ret 0)))
 
       ; Fallback expression statement
-      (let _et (call check_expr src ast node_count st out sid))
+      (let _et (call check_expr src ast node_count st out sid (add depth 1)))
       (ret 0)))
 
   ; Pass 0a: registers struct, enum, and const names (checking duplicates and collisions).
@@ -3597,23 +3617,30 @@
                       (if (and (eq ckl 3) (eq ckh 12098947369))
                         (then
                           (store st 13 1)
-                          (let _rt (call check_expr src ast node_count st out carg))
+                          (let _rt (call check_expr src ast node_count st out carg 0))
                           (store st 13 0)))
                       (if (and (eq ckl 3) (eq ckh 12098725457))
                         (then
                           (let se (load st 7))
                           (let _er (call env_push st 177936932017886 6 (load st 10) 0))
                           (store st 13 1)
-                          (let _et (call check_expr src ast node_count st out carg))
+                          (let _et (call check_expr src ast node_count st out carg 0))
                           (store st 13 0)
-                          (store st 7 se)))))
+                          (store st 7 se)))
+                      (if (and (eq ckl 9) (eq ckh 1357405092102696))
+                        (then
+                          (store st 13 1)
+                          (let dt (call check_expr src ast node_count st out carg 0))
+                          (store st 13 0)
+                          (if (and (gt dt 0) (ne dt 1) (ne dt 2))
+                            (then (let _dd (call record_diag out 12 (load ast (add 4 (mul cl 4))) 0))))))))
                   (set cl (load ast (add 7 (mul cl 4))))
                   (set cg (add cg 1)))
 
                 ; Check `(body ...)` statements and verify non-unit functions return on all paths (E0109 = 19)
                 (if (ge body_first 0)
                   (then
-                    (let body_ret (call check_stmt_list src ast node_count st out body_first))
+                    (let body_ret (call check_stmt_list src ast node_count st out body_first 0))
                     (let fn_ret_tid (load st 10))
                     (if (and (eq body_ret 0) (gt fn_ret_tid 0) (ne fn_ret_tid 5))
                       (then (let _dmr (call record_diag out 19 (load ast (add 4 (mul arg 4))) fidx))))))

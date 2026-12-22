@@ -12592,6 +12592,172 @@ class NativeCliSuite:
             r = run_cmd([self.terrane, "verify", str(sp_loop_cond)], cwd=root, expect_ok=False)
             assert r.returncode != 0, f"expected mutating call in loop condition to fail: {r.stdout!r}"
 
+    def test_phase2b_recursion_termination(self) -> None:
+        """VerifiedMark §6.4 fail-closed recursion termination (direct, mutual, closure-mediated)."""
+        with tempfile.TemporaryDirectory(prefix="terrane-phase2b-") as tmp:
+            root = Path(tmp)
+
+            def write_case(name: str, spec: str, src: str) -> Path:
+                d = root / name
+                (d / ".trn").mkdir(parents=True)
+                sp = d / "main.trn.v.md"
+                sp.write_text(spec, encoding="utf-8")
+                (d / ".trn" / "main.trn").write_text(src, encoding="utf-8")
+                return sp
+
+            # 1a. Audit §3.1 repro: non-terminating direct recursion proving a contradiction
+            sp_contra = write_case(
+                "rec_contra",
+                "# rec_contra/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `bad(x: int) -> int`\n"
+                "- Returns `result == x + 1 and result == x + 2`\n",
+                "(module rec_contra/main\n"
+                "  (fn bad (params (val x i64)) (eff) (ret i64)\n"
+                "    (body (ret (call bad x)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_contra)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_requires_decreases" in (r.stdout + r.stderr), (
+                f"expected recursion_requires_decreases on non-terminating contradiction: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 1b. `(req false)` MUST NOT bypass missing `(decreases ...)` on recursive functions
+            sp_req_false = write_case(
+                "rec_req_false",
+                "# rec_req_false/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `bad(x: int) -> int`\n"
+                "- Given `false`\n"
+                "- Returns `result == 0`\n",
+                "(module rec_req_false/main\n"
+                "  (fn bad (params (val x i64)) (eff) (req false) (ret i64)\n"
+                "    (body (ret (call bad x)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_req_false)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_requires_decreases" in (r.stdout + r.stderr), (
+                f"expected (req false) recursion bypass to fail: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 2a. Direct recursion with non-decreasing `(decreases ...)`
+            sp_nondec = write_case(
+                "rec_nondec",
+                "# rec_nondec/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `spin(x: int) -> int`\n"
+                "- Given `x >= 0`\n"
+                "- Returns `result == 0`\n",
+                "(module rec_nondec/main\n"
+                "  (fn spin (params (val x i64)) (eff) (req (ge x 0)) (decreases x) (ret i64)\n"
+                "    (body (ret (call spin x)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_nondec)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_decreases" in (r.stdout + r.stderr), (
+                f"expected non-decreasing recursion to fail: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 2b. Direct recursion whose `(decreases ...)` can go negative before halting
+            sp_neg = write_case(
+                "rec_neg",
+                "# rec_neg/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `down(x: int) -> int`\n"
+                "- Returns `result == 0`\n",
+                "(module rec_neg/main\n"
+                "  (fn down (params (val x i64)) (eff) (decreases x) (ret i64)\n"
+                "    (body (if (le x -5) (then (ret 0))) (ret (call down (sub x 1))))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_neg)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_decreases" in (r.stdout + r.stderr), (
+                f"expected negative decreases measure to fail: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 3. Mutual recursion without `(decreases ...)` and with non-decreasing cycle
+            sp_mut_missing = write_case(
+                "rec_mut_missing",
+                "# rec_mut_missing/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `ping(x: int) -> int`\n"
+                "- Returns `result == 42`\n",
+                "(module rec_mut_missing/main\n"
+                "  (fn ping (params (val x i64)) (eff) (ret i64) (body (ret (call pong x))))\n"
+                "  (fn pong (params (val x i64)) (eff) (ret i64) (body (ret (call ping x)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_mut_missing)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_requires_decreases" in (r.stdout + r.stderr), (
+                f"expected mutual recursion without decreases to fail: {r.stdout!r} {r.stderr!r}"
+            )
+
+            sp_mut_nondec = write_case(
+                "rec_mut_nondec",
+                "# rec_mut_nondec/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `ping(x: int) -> int`\n"
+                "- Given `x >= 0`\n"
+                "- Returns `result == 0`\n",
+                "(module rec_mut_nondec/main\n"
+                "  (fn ping (params (val x i64)) (eff) (req (ge x 0)) (decreases x) (ret i64)\n"
+                "    (body (if (eq x 0) (then (ret 0))) (ret (call pong x))))\n"
+                "  (fn pong (params (val x i64)) (eff) (req (ge x 0)) (decreases x) (ret i64)\n"
+                "    (body (if (eq x 0) (then (ret 0))) (ret (call ping (sub x 1))))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_mut_nondec)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_decreases" in (r.stdout + r.stderr), (
+                f"expected non-decreasing mutual recursion edge to fail: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 4. Closure-mediated recursion (`fn_ref` / `closure`) MUST fail closed
+            sp_clos_rec = write_case(
+                "rec_clos",
+                "# rec_clos/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `self_cb(x: int) -> int`\n"
+                "- Given `x >= 0`\n"
+                "- Returns `result == 0`\n",
+                "(module rec_clos/main\n"
+                "  (fn_type F (params i64) (eff) (ret i64))\n"
+                "  (fn apply (params (val f F) (val x i64)) (eff) (ret i64)\n"
+                "    (body (ret (call_fn f x))))\n"
+                "  (fn self_cb (params (val x i64)) (eff) (req (ge x 0)) (decreases x) (ret i64)\n"
+                "    (body (if (eq x 0) (then (ret 0))) (ret (call apply (fn_ref F self_cb) (sub x 1))))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_rec)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"recursion_requires_decreases" in (r.stdout + r.stderr), (
+                f"expected closure-mediated recursion to fail closed: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 5. Positive controls: direct, mutual, and weighted mutual recursion with valid `(decreases ...)`
+            sp_ok = write_case(
+                "rec_ok",
+                "# rec_ok/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n"
+                "### `sum_to(n: int) -> int`\n"
+                "- Given `n >= 0`\n"
+                "- Returns `result >= 0`\n\n"
+                "### `is_even(n: int) -> bool`\n"
+                "- Given `n >= 0`\n"
+                "- Returns `result == true or result == false`\n\n"
+                "### `walk_a(d: int) -> int`\n"
+                "- Given `d >= 0`\n"
+                "- Returns `result >= 0`\n",
+                "(module rec_ok/main\n"
+                "  (fn sum_to (params (val n i64)) (eff) (req (ge n 0)) (ens (ge result 0)) (decreases n) (ret i64)\n"
+                "    (body\n"
+                "      (if (eq n 0) (then (ret 0)))\n"
+                "      (ret (add n (call sum_to (sub n 1))))))\n"
+                "  (fn is_even (params (val n i64)) (eff) (req (ge n 0)) (decreases n) (ret bool)\n"
+                "    (body\n"
+                "      (if (eq n 0) (then (ret true)))\n"
+                "      (ret (call is_odd (sub n 1)))))\n"
+                "  (fn is_odd (params (val n i64)) (eff) (req (ge n 0)) (decreases n) (ret bool)\n"
+                "    (body\n"
+                "      (if (eq n 0) (then (ret false)))\n"
+                "      (ret (call is_even (sub n 1)))))\n"
+                "  (fn walk_a (params (val d i64)) (eff) (req (ge d 0)) (ens (ge result 0))\n"
+                "    (decreases (add (mul (sub 16 d) 2) 1)) (ret i64)\n"
+                "    (body\n"
+                "      (if (ge d 16) (then (ret 0)))\n"
+                "      (ret (call walk_b d))))\n"
+                "  (fn walk_b (params (val d i64)) (eff) (req (ge d 0)) (ens (ge result 0))\n"
+                "    (decreases (mul (sub 16 d) 2)) (ret i64)\n"
+                "    (body\n"
+                "      (if (ge d 16) (then (ret 0)))\n"
+                "      (ret (call walk_a (add d 1))))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_ok)], cwd=root)
+            assert b"verify ok:" in r.stdout, f"expected valid recursive measures to verify: {r.stdout!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -12657,6 +12823,7 @@ class NativeCliSuite:
             self.test_terrane_lsp_server,
             self.test_phase1_fail_closed_verify,
             self.test_phase2a_smt_arith_closures_and_loop_havoc,
+            self.test_phase2b_recursion_termination,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

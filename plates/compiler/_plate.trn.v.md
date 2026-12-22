@@ -7,7 +7,7 @@ Every spec under `plates/compiler/` inherits these bounds and cannot widen them.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 76 KB
+- Wasm size: <= 84 KB
 - Memory: <= 1 MB
 - Fuel: <= 25,000
 - Max fn params: <= 18

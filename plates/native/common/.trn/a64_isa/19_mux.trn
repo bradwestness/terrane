@@ -6,6 +6,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (add (mul (sub cs::MAX_RECUR depth) 8) 1))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "net.mux_create")
@@ -148,6 +149,7 @@
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
     (eff alloc)
     (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
     (ret bool)
     (body
       (if (call cs::node_eq_lit src ast op_n "clock.mono_ns")

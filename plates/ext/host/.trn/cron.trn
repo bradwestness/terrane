@@ -118,16 +118,11 @@
         (set i (add i 1)))
       (ret i)))
 
-  (fn cron_parse
+  (fn cron_parse_fields
     (params (ref expr bytes))
     (eff alloc)
     (ret CronExpr)
     (body
-      (if (call cur::bytes_eq expr "@hourly") (then (ret (call cron_parse "0 * * * *"))))
-      (if (call cur::bytes_eq expr "@daily") (then (ret (call cron_parse "0 0 * * *"))))
-      (if (call cur::bytes_eq expr "@weekly") (then (ret (call cron_parse "0 0 * * 0"))))
-      (if (call cur::bytes_eq expr "@monthly") (then (ret (call cron_parse "0 0 1 * *"))))
-      (if (call cur::bytes_eq expr "@yearly") (then (ret (call cron_parse "0 0 1 1 *"))))
       (let n (len expr))
       (let a0 (call skip_spaces expr 0))
       (let b0 (call scan_token expr a0))
@@ -150,6 +145,18 @@
       (if (or (lt m_min 0) (lt m_hr 0) (lt m_dom 0) (lt m_mon 0) (lt m_dow 0))
         (then (ret (call invalid_cron))))
       (ret (new CronExpr true m_min m_hr m_dom m_mon m_dow))))
+
+  (fn cron_parse
+    (params (ref expr bytes))
+    (eff alloc)
+    (ret CronExpr)
+    (body
+      (if (call cur::bytes_eq expr "@hourly") (then (ret (call cron_parse_fields "0 * * * *"))))
+      (if (call cur::bytes_eq expr "@daily") (then (ret (call cron_parse_fields "0 0 * * *"))))
+      (if (call cur::bytes_eq expr "@weekly") (then (ret (call cron_parse_fields "0 0 * * 0"))))
+      (if (call cur::bytes_eq expr "@monthly") (then (ret (call cron_parse_fields "0 0 1 * *"))))
+      (if (call cur::bytes_eq expr "@yearly") (then (ret (call cron_parse_fields "0 0 1 1 *"))))
+      (ret (call cron_parse_fields expr))))
 
   (fn cron_is_valid
     (params (ref c CronExpr))

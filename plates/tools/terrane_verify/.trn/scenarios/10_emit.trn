@@ -95,6 +95,7 @@
     (params (ref b bytes) (mut p buf) (ref linked_src bytes) (mut pre_sb sb::StrBuf) (mut expr_sb sb::StrBuf) (mut meta buf) (val depth i64))
     (eff alloc)
     (req (and (ge (get pre_sb count) 0) (le (get pre_sb count) (len (get pre_sb data))) (ge (get expr_sb count) 0) (le (get expr_sb count) (len (get expr_sb data)))))
+    (decreases (sub 8 depth))
     (ens (and (ge (get pre_sb count) 0) (le (get pre_sb count) (len (get pre_sb data))) (ge (get expr_sb count) 0) (le (get expr_sb count) (len (get expr_sb data)))))
     (ret unit)
     (body

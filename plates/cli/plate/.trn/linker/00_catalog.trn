@@ -267,6 +267,7 @@
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val idx i64) (val depth i64) (mut sb std/alloc/str_buf::StrBuf))
     (eff alloc)
     (req (and (ge node_count 0) (le node_count 10000000) (le (add 4 (mul node_count 4)) (len ast)) (ge depth 0)))
+    (decreases (sub 128 depth))
     (ret unit)
     (body
       (if (or (lt idx 0) (ge idx node_count) (gt depth 128)) (then (ret unit)))

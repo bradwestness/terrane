@@ -170,6 +170,7 @@
     (params (ref ctx EmitState) (ref src bytes) (ref ast buf) (val n i64) (val depth i64))
     (eff)
     (req (and (ge depth 0) (le depth 8)))
+    (decreases (sub 8 depth))
     (ret i64)
     (body
       (let t (get ctx tables))

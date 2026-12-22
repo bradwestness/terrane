@@ -518,6 +518,7 @@
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
+    (decreases (add (mul (sub 17 depth) 2) 1))
     (ret i64)
     (body
       (if (gt depth 16) (then (ret -1)))
@@ -595,6 +596,7 @@
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
+    (decreases (mul (sub 17 depth) 2))
     (ret i64)
     (body
       (let so (mul si 5))
@@ -771,6 +773,7 @@
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
+    (decreases (mul (sub 17 depth) 2))
     (ret i64)
     (body
       (let eo (mul ei 5))
