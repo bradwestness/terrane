@@ -7991,9 +7991,13 @@ class NativeCliSuite:
 
         curl_bin = shutil.which("curl")
         curl_has_h2 = False
+        curl_supports_ed25519_tls = False
         if curl_bin:
             cv = subprocess.run([curl_bin, "--version"], capture_output=True, text=True)
             curl_has_h2 = cv.returncode == 0 and ("HTTP2" in cv.stdout)
+            curl_supports_ed25519_tls = cv.returncode == 0 and any(
+                lib in cv.stdout for lib in ("OpenSSL", "GnuTLS", "BoringSSL")
+            )
 
         with tempfile.TemporaryDirectory(prefix="trn_h2_") as td:
             ws = Path(td)
@@ -8420,8 +8424,8 @@ class NativeCliSuite:
                             p_hu.kill()
                             p_hu.wait(timeout=3.0)
 
-                    # (c) curl --http2 --cacert ... over real TLS 1.3 ALPN "h2" (on OpenSSL/LibreSSL/GnuTLS curl)
-                    if not IS_WINDOWS:
+                    # (c) curl --http2 --cacert ... over real TLS 1.3 ALPN "h2" (requires OpenSSL/GnuTLS/BoringSSL for Ed25519 certs)
+                    if not IS_WINDOWS and curl_supports_ed25519_tls:
                         p_ht = start_server("srv_tls_curl")
                         try:
                             c3 = subprocess.run(
