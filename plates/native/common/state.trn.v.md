@@ -167,6 +167,24 @@ Parses a decimal, `0x` hex, or boolean literal at `src[off..off+ln]` into `res[1
 
 - Given `len(res) >= 2`
 
+### `try_parse_f64_bits(src: bytes, off: int, ln: int, res: buf) -> bool`
+
+Parses a decimal floating-point literal (containing `.` or `e`/`E`) at `src[off..off+ln]` into its exact IEEE-754 binary64 bit pattern stored in `res[1]`.
+
+- Given `len(res) >= 2`
+
+### `float_binop_code(src: bytes, off: int, ln: int) -> int`
+
+Maps a binary `f64` intrinsic name (`fadd`..`fge`) to its canonical code `1..12`, or `0` otherwise.
+
+- Returns `0 <= result <= 12`
+
+### `float_unop_code(src: bytes, off: int, ln: int) -> int`
+
+Maps a unary `f64` intrinsic name (`fabs`..`f64_from_bits`) to its canonical code `1..10`, or `0` otherwise.
+
+- Returns `0 <= result <= 10`
+
 ### `intern_str_lit(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
 Decodes and hash-deduplicates a quoted string literal inside `ctx.ro` prefixed by an 8-byte-aligned

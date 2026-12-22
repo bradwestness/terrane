@@ -2,6 +2,7 @@
 
 Terrane standard library meta-plate bundling:
 - Pure zero-allocation primitives (`std/core`: `Only: pure`)
+- IEEE-754 `f64` math, transcendentals & Z3-verified exact `Decimal` (`std/math`: `Only: pure` / `alloc`)
 - Growable arena containers & codecs (`std/alloc`: `Only: alloc`)
 - Ergonomic CLI argument parsing (`std/cli`: `Only: alloc`)
 - UTF-8/ASCII text, URL decoding, integer & ISO-8601 UTC formatting (`std/text`: `Only: alloc`)
@@ -20,6 +21,7 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 
 ## Includes
 - `std/core`
+- `std/math`
 - `std/alloc`
 - `std/cli`
 - `std/text`

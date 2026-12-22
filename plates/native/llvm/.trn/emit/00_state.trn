@@ -2,6 +2,7 @@
 (module native/llvm/emit
   (use std/alloc/str_buf as sb)
   (use native/common/state as cs)
+  (use native/llvm/runtime as rt)
 
   ; Encoded LLVM value bits (all non-negative i64 for Overflow: checked):
   (const VAL_ID_MASK i64 1099511627775)

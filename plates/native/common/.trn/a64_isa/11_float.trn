@@ -1,0 +1,57 @@
+; Hardware ARMv8-A FP lowering for all 23 native `f64` intrinsics in AArch64 codegen.
+(module native/common/a64_isa
+  (use native/common/state as cs)
+
+  (fn a64_emit_float_op
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (let fb (call cs::float_binop_code src ho hl))
+      (if (gt fb 0)
+        (then
+          (let a2 (call cs::ast_next ast a1))
+          (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
+          (do (call a64_push_x0 ctx))
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_insn ctx 2852127713))
+          (do (call a64_pop_reg ctx 0))
+          ; fmov d0, x0; fmov d1, x1
+          (do (call a64_insn ctx 2657550336))
+          (do (call a64_insn ctx 2657550369))
+          (if (le fb 6)
+            (then
+              (let ins (select (eq fb 1) 509683712 (select (eq fb 2) 509687808 (select (eq fb 3) 509675520 (select (eq fb 4) 509679616 (select (eq fb 5) 509696000 509691904))))))
+              (do (call a64_insn ctx ins))
+              (do (call a64_insn ctx 2657484800))
+              (ret true)))
+          ; fcmp d0, d1; cset x0, cond
+          (do (call a64_insn ctx 509681664))
+          (let cs_ins (select (eq fb 7) 2594117600 (select (eq fb 8) 2594113504 (select (eq fb 9) 2594133984 (select (eq fb 10) 2594146272 (select (eq fb 11) 2594166752 2594158560))))))
+          (do (call a64_insn ctx cs_ins))
+          (ret true)))
+      (let fu (call cs::float_unop_code src ho hl))
+      (if (eq fu 0) (then (ret false)))
+      (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
+      (if (eq fu 10) (then (ret true)))
+      (if (eq fu 8)
+        (then
+          ; scvtf d0, x0; fmov x0, d0
+          (do (call a64_insn ctx 2657222656))
+          (do (call a64_insn ctx 2657484800))
+          (ret true)))
+      ; fmov d0, x0
+      (do (call a64_insn ctx 2657550336))
+      (if (eq fu 9)
+        (then
+          ; fcvtzs x0, d0 (saturating!)
+          (do (call a64_insn ctx 2658664448))
+          (ret true)))
+      ; 1=fabs, 2=fneg, 3=fsqrt, 4=fnearest(frintn), 5=ffloor(frintm), 6=fceil(frintp), 7=ftrunc(frintz)
+      (let uins (select (eq fu 1) 509657088 (select (eq fu 2) 509689856 (select (eq fu 3) 509722624 (select (eq fu 4) 509886464 (select (eq fu 5) 509952000 (select (eq fu 6) 509919232 509984768)))))))
+      (do (call a64_insn ctx uins))
+      ; fmov x0, d0
+      (do (call a64_insn ctx 2657484800))
+      (ret true)))
+)

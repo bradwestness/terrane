@@ -1484,7 +1484,9 @@
                                     (let cvh (call hash_slice src cvstart cvlen))
                                     (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
                                   (else
-                                    (set cv (call parse_int src cvstart cvlen))))))
+                                    (if (eq cwt 124)
+                                      (then (set cv (call parse_f64_bits src cvstart cvlen)))
+                                      (else (set cv (call parse_int src cvstart cvlen))))))))
                             (let cb (add CONSTS_BASE (mul cc 4)))
                             (store mod_info cb cnh)
                             (store mod_info (add cb 1) cnlen)

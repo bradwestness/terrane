@@ -119,6 +119,8 @@ Every function parameter explicitly declares one of four ownership modes:
 | Category | Operators | Notes |
 | :--- | :--- | :--- |
 | Arithmetic | `(add a b)`, `(sub a b)`, `(mul a b)`, `(div a b)`, `(rem a b)`, `(neg a)` | Z3 proves `b != 0` on `div`/`rem`; overflow checked per `unbounded` / `checked` / `bv` mode. |
+| Floating-Point (`f64`) | `(fadd a b)`, `(fsub a b)`, `(fmul a b)`, `(fdiv a b)`, `(fmin a b)`, `(fmax a b)`, `(fabs a)`, `(fneg a)`, `(fsqrt a)`, `(ffloor a)`, `(fceil a)`, `(ftrunc a)`, `(fnearest a)` | Hardware IEEE-754 binary64 ops across Wasm (`f64.*`), x86-64 SSE2/SSE4.1, ARMv8-A FP, and LLVM IR. |
+| Float Comparisons & Casts | `(feq a b)`, `(fne a b)`, `(flt a b)`, `(fle a b)`, `(fgt a b)`, `(fge a b)`, `(i64_to_f64 n)`, `(f64_to_i64 x)`, `(f64_to_bits x)`, `(f64_from_bits bits)` | NaN-safe IEEE-754 comparisons returning `bool`, signed integer conversions, and zero-cost 64-bit bit-pattern reinterpretation. See `std/math/float` and `std/math/decimal`. |
 | Bitwise & Shifts | `(band a b)`, `(bor a b)`, `(bxor a b)`, `(shl a b)`, `(shr a b)`, `(shr_u a b)` | `shr` is arithmetic right shift; `shr_u` is logical unsigned right shift. Proved via Z3 64-bit bit-vectors. |
 | Comparisons | `(eq a b)`, `(ne a b)`, `(lt a b)`, `(le a b)`, `(gt a b)`, `(ge a b)` | Return `bool`. |
 | Logic | `(and a b ...)`, `(or a b ...)`, `(not a)`, `(implies a b)` | Variadic `and`/`or` supported; `implies` is used in contracts. |

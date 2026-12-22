@@ -2,6 +2,7 @@
 (module native/llvm/emit
   (use std/alloc/str_buf as sb)
   (use native/common/state as cs)
+  (use native/llvm/runtime as rt)
 
   ; Returns `true` iff `(fn ...)` declares `async` in `(eff ...)`, where `ref AtomicI64` allows interior mutation.
   (fn init_type_tables
@@ -237,16 +238,16 @@
       (if (ne (load (get st meta) 12) 0) (then (ret (call cs::emit_err_bytes 3))))
       (if (ne (load cst 1) 1) (then (ret (call cs::emit_err_bytes (load cst 14)))))
       (let final_sb (call sb::str_buf_new 32768))
-      (do (call emit_core_runtime ctx st final_sb))
-      (do (call emit_ro_globals ctx final_sb))
-      (do (call emit_host_io_runtime ctx final_sb))
-      (do (call emit_host_fs_sys_runtime ctx final_sb))
+      (do (call rt::emit_core_runtime ctx (ne (load (get st meta) 7) 0) final_sb))
+      (do (call rt::emit_ro_globals ctx final_sb))
+      (do (call rt::emit_host_io_runtime ctx final_sb))
+      (do (call rt::emit_host_fs_sys_runtime ctx final_sb))
       (do (call sb::str_buf_push_bytes final_sb (call sb::str_buf_finish fns_out)))
       (do (call emit_closure_thunks ctx st final_sb source ast))
       (let main_ret_ptr (ne (load (get st fn_ret_ptr) main_idx) 0))
       (let main_pn (load (get ctx tables) (add cs::OFF_FN (add (mul main_idx 7) 2))))
       (let main_has_arg (and (ge main_pn 0) (ge (call cs::ast_next ast (call cs::ast_a ast main_pn)) 0)))
-      (do (call emit_c_main_wrapper final_sb main_ret_ptr main_has_arg))
+      (do (call rt::emit_c_main_wrapper final_sb main_ret_ptr main_has_arg))
       ; Emit LLVM DWARF -g debug metadata (CU, File, per-function DISubprogram + DILocation)
       (do (call sb::str_buf_push_bytes final_sb "!llvm.dbg.cu = !{!1}\n!llvm.module.flags = !{!2, !3}\n!0 = !{}\n!1 = distinct !DICompileUnit(language: DW_LANG_C99, file: !4, producer: \"terrane\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug)\n!2 = !{i32 7, !\"Dwarf Version\", i32 4}\n!3 = !{i32 2, !\"Debug Info Version\", i32 3}\n!4 = !DIFile(filename: \"module.trn\", directory: \".\")\n!5 = !DISubroutineType(types: !6)\n!6 = !{null}\n!7 = distinct !DISubprogram(name: \"main\", linkageName: \"main\", scope: !4, file: !4, line: 1, type: !5, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !1)\n!8 = !DILocation(line: 1, column: 1, scope: !7)\n"))
       (let tbl_d (get ctx tables))
