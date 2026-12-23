@@ -26,6 +26,8 @@ Wasm ceiling.
 - `ext/tls`
 - `ext/grpc`
 - `ext/browser`
+- `ext/sql`
+- `ext/cel`
 
 ## Limits
 - Wasm size: <= 352 KB

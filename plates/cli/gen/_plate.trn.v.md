@@ -12,6 +12,7 @@ spokes (`cli/gen/sql_spoke`, `cli/gen/openapi_spoke`).
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/cel` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 64 KB

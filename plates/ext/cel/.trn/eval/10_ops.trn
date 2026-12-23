@@ -1,0 +1,287 @@
+; `ext/cel/eval` part 1: unary, binary, select/index, and built-in function/method evaluators.
+(module ext/cel/eval
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use std/json/builder as jb)
+  (use std/cel/ast as ca)
+
+  (fn eval_unary_op
+    (params (val uop i64) (ref v_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (eq uop ca::UOP_NOT)
+        (then
+          (let bv (call jp::parse_bool_span v_raw 0 (len v_raw)))
+          (if (lt bv 0) (then (ret (call mk_err "operator '!' requires bool"))))
+          (ret (call mk_bool (eq bv 0)))))
+      (if (eq uop ca::UOP_NEG)
+        (then
+          (let ib (alloc 1))
+          (if (not (call parse_strict_i64 v_raw ib)) (then (ret (call mk_err "unary '-' requires int"))))
+          (let v (load ib 0))
+          (if (eq v -9223372036854775808) (then (ret (call mk_err "integer overflow"))))
+          (ret (call mk_i64 (sub 0 v)))))
+      (ret (call mk_err "unknown unary operator"))))
+
+  (fn concat_json_arrays
+    (params (ref a_raw bytes) (ref b_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let la (call jp::array_len a_raw 0 (len a_raw)))
+      (let lb (call jp::array_len b_raw 0 (len b_raw)))
+      (if (or (lt la 0) (lt lb 0) (gt la 512) (gt lb 512)) (then (ret (call mk_err "invalid list concatenation"))))
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_array j))
+      (let sp (alloc 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i la) (ge (get j count) 0) (le (get j count) (len (get j data)))
+                       (ge (get j need_comma) 0) (le (get j need_comma) 1) (ge (get j depth) 0) (le (get j depth) 64)))
+        (decreases (sub la i))
+        (lt i la)
+        (if (eq (call jp::array_get_span a_raw 0 (len a_raw) i sp) 1)
+          (then
+            (let s (load sp 0)) (let e (load sp 1))
+            (if (and (ge s 0) (le s e) (le e (len a_raw)))
+              (then (do (call jb::json_raw j (subslice_bytes a_raw s (sub e s))))))))
+        (set i (add i 1)))
+      (set i 0)
+      (while (inv (and (ge i 0) (le i lb) (ge (get j count) 0) (le (get j count) (len (get j data)))
+                       (ge (get j need_comma) 0) (le (get j need_comma) 1) (ge (get j depth) 0) (le (get j depth) 64)))
+        (decreases (sub lb i))
+        (lt i lb)
+        (if (eq (call jp::array_get_span b_raw 0 (len b_raw) i sp) 1)
+          (then
+            (let s (load sp 0)) (let e (load sp 1))
+            (if (and (ge s 0) (le s e) (le e (len b_raw)))
+              (then (do (call jb::json_raw j (subslice_bytes b_raw s (sub e s))))))))
+        (set i (add i 1)))
+      (do (call jb::json_end_array j))
+      (ret (call mk_ok (call jb::json_finish j)))))
+
+  (fn eval_in_op
+    (params (ref l_raw bytes) (ref r_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let kr (call raw_kind r_raw))
+      (if (eq kr jp::JSON_ARRAY)
+        (then
+          (let alen (call jp::array_len r_raw 0 (len r_raw)))
+          (if (or (lt alen 0) (gt alen 1024)) (then (ret (call mk_err "list too large for 'in'"))))
+          (let sp (alloc 2))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i alen))) (decreases (sub alen i)) (lt i alen)
+            (if (eq (call jp::array_get_span r_raw 0 (len r_raw) i sp) 1)
+              (then
+                (let s (load sp 0)) (let e (load sp 1))
+                (if (and (ge s 0) (le s e) (le e (len r_raw)))
+                  (then
+                    (if (call vals_equal l_raw (subslice_bytes r_raw s (sub e s)))
+                      (then (ret (call mk_bool true))))))))
+            (set i (add i 1)))
+          (ret (call mk_bool false))))
+      (if (eq kr jp::JSON_OBJECT)
+        (then
+          (if (ne (call raw_kind l_raw) jp::JSON_STRING) (then (ret (call mk_err "map 'in' requires string key"))))
+          (let k (call jp::unescape_string l_raw 0 (len l_raw)))
+          (let sp (alloc 2))
+          (ret (call mk_bool (eq (call jp::object_find_span r_raw 0 (len r_raw) k sp) 1)))))
+      (if (eq kr jp::JSON_STRING)
+        (then
+          (if (ne (call raw_kind l_raw) jp::JSON_STRING) (then (ret (call mk_err "string 'in' requires string"))))
+          (let ls (call jp::unescape_string l_raw 0 (len l_raw)))
+          (let rs (call jp::unescape_string r_raw 0 (len r_raw)))
+          (ret (call mk_bool (call str_contains rs ls)))))
+      (ret (call mk_err "operator 'in' requires list, map, or string"))))
+
+  (fn eval_arith_op
+    (params (val bop i64) (ref l_raw bytes) (ref r_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let kl (call raw_kind l_raw)) (let kr (call raw_kind r_raw))
+      (if (eq bop ca::BOP_ADD)
+        (then
+          (if (and (eq kl jp::JSON_STRING) (eq kr jp::JSON_STRING))
+            (then
+              (let sa (call jp::unescape_string l_raw 0 (len l_raw)))
+              (let sb2 (call jp::unescape_string r_raw 0 (len r_raw)))
+              (let cap0 (select (and (le (len sa) 30000) (le (len sb2) 30000)) (add (add (len sa) (len sb2)) 8) 4096))
+              (let out (call sb::str_buf_new (select (le cap0 65536) cap0 4096)))
+              (do (call sb::str_buf_push_bytes out sa))
+              (do (call sb::str_buf_push_bytes out sb2))
+              (ret (call mk_str (call sb::str_buf_finish out)))))
+          (if (and (eq kl jp::JSON_ARRAY) (eq kr jp::JSON_ARRAY))
+            (then (ret (call concat_json_arrays l_raw r_raw))))))
+      (let ba (alloc 1)) (let bb (alloc 1))
+      (let ok_a (call parse_strict_i64 l_raw ba))
+      (let ok_b (call parse_strict_i64 r_raw bb))
+      (if (not (and ok_a ok_b))
+        (then (ret (call mk_err "arithmetic operator type mismatch"))))
+      (let a (load ba 0)) (let b (load bb 0))
+      (if (eq bop ca::BOP_ADD)
+        (then
+          (if (or (and (gt b 0) (gt a (sub 9223372036854775807 b)))
+                  (and (lt b 0) (lt a (sub -9223372036854775808 b))))
+            (then (ret (call mk_err "integer overflow"))))
+          (ret (call mk_i64 (add a b)))))
+      (if (eq bop ca::BOP_SUB)
+        (then
+          (if (or (and (lt b 0) (gt a (add 9223372036854775807 b)))
+                  (and (gt b 0) (lt a (add -9223372036854775808 b))))
+            (then (ret (call mk_err "integer overflow"))))
+          (ret (call mk_i64 (sub a b)))))
+      (if (eq bop ca::BOP_MUL)
+        (then
+          (if (or (gt a 2147483647) (lt a -2147483647) (gt b 2147483647) (lt b -2147483647))
+            (then (ret (call mk_err "integer multiplication out of safe range"))))
+          (ret (call mk_i64 (mul a b)))))
+      (if (eq b 0) (then (ret (call mk_err "division by zero"))))
+      (if (and (eq a -9223372036854775808) (eq b -1)) (then (ret (call mk_err "integer overflow"))))
+      (if (eq bop ca::BOP_DIV) (then (ret (call mk_i64 (div a b)))))
+      (if (eq bop ca::BOP_MOD) (then (ret (call mk_i64 (rem a b)))))
+      (ret (call mk_err "unknown arithmetic operator"))))
+
+  (fn eval_binary_eager
+    (params (val bop i64) (ref l_raw bytes) (ref r_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (eq bop ca::BOP_EQ) (then (ret (call mk_bool (call vals_equal l_raw r_raw)))))
+      (if (eq bop ca::BOP_NE) (then (ret (call mk_bool (not (call vals_equal l_raw r_raw))))))
+      (if (eq bop ca::BOP_IN) (then (ret (call eval_in_op l_raw r_raw))))
+      (if (or (eq bop ca::BOP_LT) (or (eq bop ca::BOP_LE) (or (eq bop ca::BOP_GT) (eq bop ca::BOP_GE))))
+        (then
+          (let cb (alloc 1))
+          (if (not (call vals_compare l_raw r_raw cb)) (then (ret (call mk_err "comparison type mismatch"))))
+          (let c (load cb 0))
+          (if (eq bop ca::BOP_LT) (then (ret (call mk_bool (lt c 0)))))
+          (if (eq bop ca::BOP_LE) (then (ret (call mk_bool (le c 0)))))
+          (if (eq bop ca::BOP_GT) (then (ret (call mk_bool (gt c 0)))))
+          (ret (call mk_bool (ge c 0)))))
+      (ret (call eval_arith_op bop l_raw r_raw))))
+
+  (fn eval_select_raw
+    (params (ref obj_raw bytes) (ref field bytes) (val test_only bool))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sp (alloc 2))
+      (let rc (call jp::object_find_span obj_raw 0 (len obj_raw) field sp))
+      (if test_only (then (ret (call mk_bool (eq rc 1)))))
+      (if (ne rc 1) (then (ret (call mk_err "no such field"))))
+      (let s (load sp 0)) (let e (load sp 1))
+      (if (or (lt s 0) (lt e s) (gt e (len obj_raw))) (then (ret (call mk_err "invalid field span"))))
+      (ret (call mk_ok (subslice_bytes obj_raw s (sub e s))))))
+
+  (fn eval_index_raw
+    (params (ref tgt_raw bytes) (ref idx_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let kt (call raw_kind tgt_raw))
+      (if (eq kt jp::JSON_ARRAY)
+        (then
+          (let ib (alloc 1))
+          (if (not (call parse_strict_i64 idx_raw ib)) (then (ret (call mk_err "list index must be int"))))
+          (let idx (load ib 0))
+          (let sp (alloc 2))
+          (if (ne (call jp::array_get_span tgt_raw 0 (len tgt_raw) idx sp) 1)
+            (then (ret (call mk_err "list index out of bounds"))))
+          (let s (load sp 0)) (let e (load sp 1))
+          (if (or (lt s 0) (lt e s) (gt e (len tgt_raw))) (then (ret (call mk_err "invalid element span"))))
+          (ret (call mk_ok (subslice_bytes tgt_raw s (sub e s))))))
+      (if (eq kt jp::JSON_OBJECT)
+        (then
+          (if (ne (call raw_kind idx_raw) jp::JSON_STRING) (then (ret (call mk_err "map index must be string"))))
+          (let key (call jp::unescape_string idx_raw 0 (len idx_raw)))
+          (ret (call eval_select_raw tgt_raw key false))))
+      (ret (call mk_err "index target must be list or map"))))
+
+  (fn eval_builtin_size
+    (params (ref v_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let k (call raw_kind v_raw))
+      (if (eq k jp::JSON_STRING)
+        (then (ret (call mk_i64 (len (call jp::unescape_string v_raw 0 (len v_raw)))))))
+      (if (eq k jp::JSON_ARRAY)
+        (then
+          (let n (call jp::array_len v_raw 0 (len v_raw)))
+          (if (lt n 0) (then (ret (call mk_err "invalid list"))))
+          (ret (call mk_i64 n))))
+      (if (eq k jp::JSON_OBJECT) (then (ret (call mk_i64 (call json_obj_count v_raw)))))
+      (ret (call mk_err "size() requires string, list, or map"))))
+
+  (fn eval_builtin_call
+    (params (ref fname bytes) (val has_recv bool) (ref recv_raw bytes) (ref arg0_raw bytes) (val argc i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let fnl (len fname))
+      (if (and (eq fnl 4) (call cur::slices_eq fname 0 4 "size" 0 4))
+        (then
+          (if (and has_recv (eq argc 0)) (then (ret (call eval_builtin_size recv_raw))))
+          (if (and (not has_recv) (eq argc 1)) (then (ret (call eval_builtin_size arg0_raw))))
+          (ret (call mk_err "size() takes 1 argument"))))
+      (if (and has_recv (eq argc 1) (eq (call raw_kind recv_raw) jp::JSON_STRING) (eq (call raw_kind arg0_raw) jp::JSON_STRING))
+        (then
+          (let s (call jp::unescape_string recv_raw 0 (len recv_raw)))
+          (let a (call jp::unescape_string arg0_raw 0 (len arg0_raw)))
+          (let sl (len s)) (let al (len a))
+          (if (and (eq fnl 10) (call cur::slices_eq fname 0 10 "startsWith" 0 10))
+            (then (ret (call mk_bool (and (ge sl al) (call cur::slices_eq s 0 al a 0 al))))))
+          (if (and (eq fnl 8) (call cur::slices_eq fname 0 8 "endsWith" 0 8))
+            (then (ret (call mk_bool (and (ge sl al) (call cur::slices_eq s (sub sl al) al a 0 al))))))
+          (if (and (eq fnl 8) (call cur::slices_eq fname 0 8 "contains" 0 8))
+            (then (ret (call mk_bool (call str_contains s a)))))))
+      (if (and (not has_recv) (eq argc 1))
+        (then
+          (let ka (call raw_kind arg0_raw))
+          (if (and (eq fnl 3) (call cur::slices_eq fname 0 3 "int" 0 3))
+            (then
+              (let ib (alloc 1))
+              (if (call parse_strict_i64 arg0_raw ib) (then (ret (call mk_i64 (load ib 0)))))
+              (if (eq ka jp::JSON_STRING)
+                (then
+                  (let ss (call jp::unescape_string arg0_raw 0 (len arg0_raw)))
+                  (if (call parse_i64_from_str ss ib) (then (ret (call mk_i64 (load ib 0)))))))
+              (if (eq ka jp::JSON_BOOL)
+                (then (ret (call mk_i64 (select (eq (call jp::parse_bool_span arg0_raw 0 (len arg0_raw)) 1) 1 0)))))
+              (ret (call mk_err "int() conversion failed"))))
+          (if (and (eq fnl 6) (call cur::slices_eq fname 0 6 "string" 0 6))
+            (then
+              (if (eq ka jp::JSON_STRING) (then (ret (call mk_ok arg0_raw))))
+              (if (eq ka jp::JSON_BOOL)
+                (then (ret (call mk_str (select (eq (call jp::parse_bool_span arg0_raw 0 (len arg0_raw)) 1) "true" "false")))))
+              (let ib (alloc 1))
+              (if (call parse_strict_i64 arg0_raw ib)
+                (then
+                  (let nb (call sb::str_buf_new 32))
+                  (do (call sb::str_buf_push_i64 nb (load ib 0)))
+                  (ret (call mk_str (call sb::str_buf_finish nb)))))
+              (ret (call mk_err "string() conversion failed"))))
+          (if (and (eq fnl 4) (call cur::slices_eq fname 0 4 "bool" 0 4))
+            (then
+              (if (eq ka jp::JSON_BOOL) (then (ret (call mk_ok arg0_raw))))
+              (if (eq ka jp::JSON_STRING)
+                (then
+                  (let ss (call jp::unescape_string arg0_raw 0 (len arg0_raw)))
+                  (if (and (eq (len ss) 4) (call cur::slices_eq ss 0 4 "true" 0 4)) (then (ret (call mk_bool true))))
+                  (if (and (eq (len ss) 5) (call cur::slices_eq ss 0 5 "false" 0 5)) (then (ret (call mk_bool false))))))
+              (ret (call mk_err "bool() conversion failed"))))))
+      (ret (call mk_err "unsupported CEL function or argument count"))))
+)

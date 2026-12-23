@@ -1,0 +1,215 @@
+; OpenAPI `x-kubernetes-validations` / `x-cel-validations` CEL validator & field-bound lowerer.
+; Stage-0 (`v0.11.0`) compatible: `while` loops and 2-arg `add`/`bor` only.
+(module cli/gen/openapi_spoke
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use std/cel/ast as ca)
+  (use cli/gen/ir as ir)
+
+  (fn is_self_field
+    (params (ref ast bytes) (val nid i64) (ref fname bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (call ca::cel_kind ast nid) ca::NK_SELECT) (then (ret false)))
+      (let f (call ca::cel_str_val ast nid))
+      (if (or (ne (len f) (len fname)) (not (call cur::slices_eq f 0 (len f) fname 0 (len fname)))) (then (ret false)))
+      (let recv (call ca::cel_c0 ast nid))
+      (if (ne (call ca::cel_kind ast recv) ca::NK_IDENT) (then (ret false)))
+      (let rn (call ca::cel_str_val ast recv))
+      (ret (and (eq (len rn) 4) (call cur::slices_eq rn 0 4 "self" 0 4)))))
+
+  (fn is_size_of_self_field
+    (params (ref ast bytes) (val nid i64) (ref fname bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (call ca::cel_kind ast nid) ca::NK_CALL) (then (ret false)))
+      (let nm (call ca::cel_str_val ast nid))
+      (if (or (ne (len nm) 4) (not (call cur::slices_eq nm 0 4 "size" 0 4))) (then (ret false)))
+      (if (ne (call ca::cel_aux ast nid) 0)
+        (then (ret (and (eq (call ca::cel_c2 ast nid) 0) (call is_self_field ast (call ca::cel_c0 ast nid) fname)))))
+      (if (ne (call ca::cel_c2 ast nid) 1) (then (ret false)))
+      (ret (call is_self_field ast (call ca::cel_extra_at ast (call ca::cel_c1 ast nid)) fname))))
+
+  (fn extract_int_lit
+    (params (ref ast bytes) (val nid i64) (mut out buf))
+    (eff)
+    (req (ge (len out) 1))
+    (ret bool)
+    (body
+      (let k (call ca::cel_kind ast nid))
+      (if (eq k ca::NK_INT)
+        (then (store out 0 (call ca::cel_int_val ast nid)) (ret true)))
+      (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NEG))
+        (then
+          (let c0 (call ca::cel_c0 ast nid))
+          (if (eq (call ca::cel_kind ast c0) ca::NK_INT)
+            (then
+              (let v (call ca::cel_int_val ast c0))
+              (if (eq v -9223372036854775808) (then (ret false)))
+              (store out 0 (sub 0 v))
+              (ret true)))))
+      (ret false)))
+
+  (fn apply_int_bound
+    (params (val op i64) (val v i64) (mut b buf))
+    (eff)
+    (req (ge (len b) 6))
+    (ret unit)
+    (body
+      (if (eq op ca::BOP_GE)
+        (then
+          (if (or (eq (load b 0) 0) (gt v (load b 1))) (then (store b 0 1) (store b 1 v)))))
+      (if (and (eq op ca::BOP_GT) (lt v 9223372036854775807))
+        (then
+          (let v1 (add v 1))
+          (if (or (eq (load b 0) 0) (gt v1 (load b 1))) (then (store b 0 1) (store b 1 v1)))))
+      (if (eq op ca::BOP_LE)
+        (then
+          (if (or (eq (load b 2) 0) (lt v (load b 3))) (then (store b 2 1) (store b 3 v)))))
+      (if (and (eq op ca::BOP_LT) (gt v -9223372036854775808))
+        (then
+          (let v1 (sub v 1))
+          (if (or (eq (load b 2) 0) (lt v1 (load b 3))) (then (store b 2 1) (store b 3 v1)))))
+      (ret unit)))
+
+  (fn apply_len_bound
+    (params (val op i64) (val v i64) (mut b buf))
+    (eff)
+    (req (ge (len b) 6))
+    (ret unit)
+    (body
+      (if (or (and (eq op ca::BOP_GE) (ge v 1)) (and (eq op ca::BOP_GT) (ge v 0)))
+        (then (store b 4 1)))
+      (if (and (eq op ca::BOP_LE) (gt v 0) (le v 1048576))
+        (then
+          (if (or (eq (load b 5) 0) (lt v (load b 5))) (then (store b 5 v)))))
+      (if (and (eq op ca::BOP_LT) (gt v 1) (le v 1048576))
+        (then
+          (let v1 (sub v 1))
+          (if (or (eq (load b 5) 0) (lt v1 (load b 5))) (then (store b 5 v1)))))
+      (ret unit)))
+
+  ; Walks `&&` conjunctions in `ast` lowering pure field bounds for `fname` into `b[0..6]`.
+  (fn walk_cel_bounds
+    (params (ref ast bytes) (val nid i64) (ref fname bytes) (val tk i64) (mut b buf) (val depth i64))
+    (eff alloc)
+    (req (and (ge (len b) 6) (ge depth 0) (le depth 16)))
+    (decreases (sub 16 depth))
+    (ret unit)
+    (body
+      (if (ge depth 16) (then (ret unit)))
+      (if (ne (call ca::cel_kind ast nid) ca::NK_BINARY) (then (ret unit)))
+      (let op (call ca::cel_aux ast nid))
+      (let lhs (call ca::cel_c0 ast nid))
+      (let rhs (call ca::cel_c1 ast nid))
+      (if (eq op ca::BOP_AND)
+        (then
+          (do (call walk_cel_bounds ast lhs fname tk b (add depth 1)))
+          (do (call walk_cel_bounds ast rhs fname tk b (add depth 1)))
+          (ret unit)))
+      (let ib (alloc 1))
+      (if (and (eq tk ir::TY_INT) (call is_self_field ast lhs fname))
+        (then
+          (if (call extract_int_lit ast rhs ib)
+            (then (do (call apply_int_bound op (load ib 0) b))))))
+      (if (eq tk ir::TY_BYTES)
+        (then
+          (if (and (eq op ca::BOP_NE) (call is_self_field ast lhs fname) (eq (call ca::cel_kind ast rhs) ca::NK_STR) (eq (len (call ca::cel_str_val ast rhs)) 0))
+            (then (store b 4 1)))
+          (if (call is_size_of_self_field ast lhs fname)
+            (then
+              (if (call extract_int_lit ast rhs ib)
+                (then (do (call apply_len_bound op (load ib 0) b))))))))
+      (ret unit)))
+
+  (fn validate_cel_arr
+    (params (ref j bytes) (val as0 i64) (val ae0 i64))
+    (eff alloc)
+    (req (and (ge as0 0) (le as0 ae0) (le ae0 (len j))))
+    (ret bool)
+    (body
+      (let cnt0 (call jp::array_len j as0 ae0))
+      (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 32) 32 cnt0)))
+      (let sp (alloc 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (if (gt (call jp::array_get_span j as0 ae0 i sp) 0)
+          (then
+            (let rs (load sp 0)) (let re (load sp 1))
+            (if (and (ge rs as0) (le rs re) (le re ae0))
+              (then
+                (let rule (call jp::get_string_at j rs re "rule" ""))
+                (if (gt (len rule) 0)
+                  (then
+                    (if (not (call ca::cel_is_valid_expr rule)) (then (ret false)))))))))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn validate_schema_cel_rules
+    (params (ref j bytes) (val ss i64) (val se i64))
+    (eff alloc)
+    (req (and (ge ss 0) (le ss se) (le se (len j))))
+    (ret bool)
+    (body
+      (let sp (alloc 2))
+      (if (gt (call jp::object_find_span j ss se "x-kubernetes-validations" sp) 0)
+        (then
+          (let s (load sp 0)) (let e (load sp 1))
+          (if (and (ge s ss) (le s e) (le e se))
+            (then (if (not (call validate_cel_arr j s e)) (then (ret false)))))))
+      (if (gt (call jp::object_find_span j ss se "x-cel-validations" sp) 0)
+        (then
+          (let s (load sp 0)) (let e (load sp 1))
+          (if (and (ge s ss) (le s e) (le e se))
+            (then (if (not (call validate_cel_arr j s e)) (then (ret false)))))))
+      (ret true)))
+
+  (fn lower_cel_arr_for_field
+    (params (ref j bytes) (val as0 i64) (val ae0 i64) (ref fname bytes) (val tk i64) (mut b buf))
+    (eff alloc)
+    (req (and (ge as0 0) (le as0 ae0) (le ae0 (len j)) (ge (len b) 6)))
+    (ret unit)
+    (body
+      (let cnt0 (call jp::array_len j as0 ae0))
+      (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 32) 32 cnt0)))
+      (let sp (alloc 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (if (gt (call jp::array_get_span j as0 ae0 i sp) 0)
+          (then
+            (let rs (load sp 0)) (let re (load sp 1))
+            (if (and (ge rs as0) (le rs re) (le re ae0))
+              (then
+                (let rule (call jp::get_string_at j rs re "rule" ""))
+                (if (gt (len rule) 0)
+                  (then
+                    (let pr (call ca::parse_cel rule))
+                    (if (and (gt (len pr) 1) (eq (load_u8 pr 0) 0))
+                      (then
+                        (let ast (subslice_bytes pr 1 (sub (len pr) 1)))
+                        (if (call ca::cel_validate ast)
+                          (then (do (call walk_cel_bounds ast (call ca::cel_root ast) fname tk b 0))))))))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn apply_schema_cel_bounds
+    (params (ref j bytes) (val ss i64) (val se i64) (ref fname bytes) (val tk i64) (mut b buf))
+    (eff alloc)
+    (req (and (ge ss 0) (le ss se) (le se (len j)) (ge (len b) 6)))
+    (ret unit)
+    (body
+      (let sp (alloc 2))
+      (if (gt (call jp::object_find_span j ss se "x-kubernetes-validations" sp) 0)
+        (then
+          (let s (load sp 0)) (let e (load sp 1))
+          (if (and (ge s ss) (le s e) (le e se))
+            (then (do (call lower_cel_arr_for_field j s e fname tk b))))))
+      (if (gt (call jp::object_find_span j ss se "x-cel-validations" sp) 0)
+        (then
+          (let s (load sp 0)) (let e (load sp 1))
+          (if (and (ge s ss) (le s e) (le e se))
+            (then (do (call lower_cel_arr_for_field j s e fname tk b))))))
+      (ret unit)))
+)

@@ -16959,6 +16959,188 @@ class NativeCliSuite:
                 f"expected schema drift failure, got rc={c_schema_drift.returncode} stderr={c_schema_drift.stderr!r}"
             )
 
+    def test_cel_ast_eval_sql_where_http_policy_and_gen_lowering(self) -> None:
+        """Suite #86: `std/cel/ast`, `ext/cel/{eval,sql,http}`, SQL==Mock parity & OpenAPI CEL lowering."""
+        for target in ("plates/std/cel", "plates/ext/cel"):
+            vr = run_cmd([self.terrane, "verify", target, "-j", "4"], cwd=self.repo_root)
+            assert b"verify dir ok" in vr.stdout, f"verify failed for {target}:\n{vr.stdout}\n{vr.stderr}"
+            tr = run_cmd([self.terrane, "test", target], cwd=self.repo_root)
+            assert b"passed" in tr.stdout, f"test failed for {target}:\n{tr.stdout}\n{tr.stderr}"
+
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane-cel-e2e-") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+
+            # 1. Generate SQL Plate exposing `schema_columns_Order()` for `ext/cel/sql`
+            sql_schema = root / "orders.schema.md"
+            sql_schema.write_text(
+                "## Schema\n"
+                "### table orders -> Order\n"
+                "- id: int (1..=100000) primary key\n"
+                "- total_cents: int (0..=10000000)\n"
+                "- customer: text (1..=64)\n"
+                "- status: text (1..=32)\n\n"
+                "## Queries\n"
+                "### read get_order(id: int)\n"
+                "```sql\n"
+                "SELECT id, total_cents, customer, status FROM orders WHERE id = :1\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            pg_dir = root / "plates" / "orders_pg"
+            run_cmd(
+                [self.terrane, "gen", "db", str(sql_schema), "--dialect", "postgres", "--name", "orders_pg", "-o", str(pg_dir)],
+                cwd=root,
+            )
+            v_pg = run_cmd([self.terrane, "verify", str(pg_dir)], cwd=root)
+            assert b"verify dir ok" in v_pg.stdout, f"orders_pg verify failed:\n{v_pg.stdout}\n{v_pg.stderr}"
+
+            # 2. Generate OpenAPI Plate with `x-kubernetes-validations` CEL rules lowered to Z3-verified `validate_Item`
+            oas_path = root / "items.json"
+            oas_path.write_text(
+                json.dumps({
+                    "openapi": "3.1.0",
+                    "servers": [{"url": "https://api.items.test"}],
+                    "components": {
+                        "schemas": {
+                            "Item": {
+                                "type": "object",
+                                "properties": {
+                                    "price": {"type": "integer"},
+                                    "sku": {"type": "string"},
+                                },
+                                "x-kubernetes-validations": [
+                                    {"rule": "self.price >= 10 && self.price <= 50000 && size(self.sku) >= 1 && size(self.sku) <= 16"}
+                                ],
+                            }
+                        }
+                    },
+                    "paths": {
+                        "/items/{sku}": {
+                            "get": {
+                                "operationId": "get_item",
+                                "parameters": [{"name": "sku", "in": "path", "schema": {"type": "string"}}],
+                            }
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
+            items_dir = root / "plates" / "items_api"
+            run_cmd(
+                [self.terrane, "gen", "client", "--openapi", str(oas_path), "--name", "items_api", "-o", str(items_dir)],
+                cwd=root,
+            )
+            v_items = run_cmd([self.terrane, "verify", str(items_dir)], cwd=root)
+            assert b"verify dir ok" in v_items.stdout, f"items_api verify failed:\n{v_items.stdout}\n{v_items.stderr}"
+            # Verify generated spec contains lowered Z3 bounds from CEL rule!
+            types_spec = (items_dir / "types.trn.v.md").read_text(encoding="utf-8")
+            assert "v.price >= 10 and v.price <= 50000" in types_spec, f"missing lowered price CEL bound:\n{types_spec}"
+            assert "len(v.sku) > 0 and len(v.sku) <= 16" in types_spec, f"missing lowered sku CEL bound:\n{types_spec}"
+
+            # 3. Reject invalid CEL syntax in OpenAPI `x-kubernetes-validations` fail-closed
+            bad_oas = root / "bad_cel_oas.json"
+            bad_oas.write_text(
+                json.dumps({
+                    "openapi": "3.1.0",
+                    "components": {
+                        "schemas": {
+                            "Broken": {
+                                "type": "object",
+                                "properties": {"id": {"type": "integer"}},
+                                "x-kubernetes-validations": [{"rule": "self.id >="}],
+                            }
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
+            r_bad = run_cmd(
+                [self.terrane, "gen", "client", "--openapi", str(bad_oas), "-o", str(root / "plates" / "bad_items")],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_bad.returncode != 0 and b"invalid CEL rule" in r_bad.stderr
+
+            # 4. Native consumer proving SQL == Mock parity with ONE shared CEL predicate, HTTP ABAC, and lowered OpenAPI validation
+            app_dir = root / "plates" / "cel_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# cel_app\n\nExercises CEL unified query/mock parity, HTTP ABAC, and lowered OpenAPI guards.\n\n"
+                "## Permissions\n- Only: `alloc, io`\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# cel_app/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc`)\n"
+                "- `ext` (allow: `alloc`)\n"
+                "- `orders_pg` (allow: `alloc`)\n"
+                "- `items_api` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `e2e test driver`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                """(module cel_app/main
+  (use std/core/slice as sl)
+  (use ext/sql/driver as sq)
+  (use ext/cel/eval as ce)
+  (use ext/cel/sql as cs)
+  (use ext/cel/http as ch)
+  (use orders_pg/types as ot)
+  (use orders_pg/repo as orep)
+  (use items_api/types as it)
+
+  (fn main
+    (params)
+    (eff alloc io)
+    (ret i64)
+    (body
+      ; ONE shared CEL predicate compiled to Postgres SQL WHERE AND evaluated on JSON-encoded mock records
+      (let pred "total_cents >= 500 && customer.startsWith('Ad') && status in ['paid', 'shipped']")
+      (let w (call cs::compile_where pred (call orep::schema_columns_Order) (call orep::dialect)))
+      (if (not (call cs::where_is_ok w)) (then (ret 10)))
+      (if (not (call sl::bytes_eq (call cs::where_sql w) "((\\"total_cents\\" >= $1 AND \\"customer\\" LIKE $2 ESCAPE '\\\\') AND \\"status\\" IN ($3, $4))")) (then (ret 11)))
+      (let wp (call cs::where_params w))
+      (if (ne (call sq::params_count wp) 4) (then (ret 12)))
+      (if (ne (call sq::params_int_at wp 0) 500) (then (ret 13)))
+      (if (not (call sl::bytes_eq (call sq::params_text_at wp 1) "Ad%")) (then (ret 14)))
+      ; Evaluate exact same `pred` against serialized Order records (mock parity!)
+      (let o_hit (new ot::Order 1 1200 "Ada" "paid"))
+      (let o_low (new ot::Order 2 200 "Ada" "paid"))
+      (let o_can (new ot::Order 3 1200 "Ada" "cancelled"))
+      (if (ne (call ce::eval_json_bool pred (call ot::encode_Order_json o_hit)) 1) (then (ret 15)))
+      (if (ne (call ce::eval_json_bool pred (call ot::encode_Order_json o_low)) 0) (then (ret 16)))
+      (if (ne (call ce::eval_json_bool pred (call ot::encode_Order_json o_can)) 0) (then (ret 17)))
+      ; Reject undeclared column (SQL injection guard)
+      (if (call cs::where_is_ok (call cs::compile_where "1 == 1 || evil == 1" (call orep::schema_columns_Order) 2)) (then (ret 18)))
+
+      ; Lowered OpenAPI `x-kubernetes-validations` CEL bounds enforced by `validate_Item`
+      (if (not (call it::validate_Item (new it::Item 100 "SKU-1"))) (then (ret 20)))
+      (if (call it::validate_Item (new it::Item 9 "SKU-1")) (then (ret 21)))
+      (if (call it::validate_Item (new it::Item 50001 "SKU-1")) (then (ret 22)))
+      (if (call it::validate_Item (new it::Item 100 "")) (then (ret 23)))
+      (if (call it::validate_Item (new it::Item 100 "0123456789ABCDEFG")) (then (ret 24)))
+
+      ; HTTP ABAC policy middleware
+      (let pol "auth.role == 'admin' || (method == 'GET' && path.startsWith('/items/'))")
+      (if (not (call ch::eval_http_policy pol "DELETE" "/items/1" "" "u1" "admin")) (then (ret 30)))
+      (if (not (call ch::eval_http_policy pol "GET" "/items/1" "" "u2" "guest")) (then (ret 31)))
+      (if (call ch::eval_http_policy pol "DELETE" "/items/1" "" "u2" "guest") (then (ret 32)))
+
+      (do (host io.write_bytes "CEL_UNIFIED_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            app_bin = root / f"cel_app{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/cel_app", "--native", "--no-verify", "-o", str(app_bin)], cwd=root)
+            run_out = run_cmd([str(app_bin)], cwd=root)
+            assert run_out.stdout.strip() == b"CEL_UNIFIED_E2E_OK", f"cel_app failed:\n{run_out.stdout!r}\n{run_out.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -17046,6 +17228,7 @@ class NativeCliSuite:
             self.test_browser_wasm_client_dir_and_at_wasm_bundling,
             self.test_browser_wasm_web_platform_api_suite,
             self.test_terrane_gen_hub_sql_openapi_and_drift_lock,
+            self.test_cel_ast_eval_sql_where_http_policy_and_gen_lowering,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

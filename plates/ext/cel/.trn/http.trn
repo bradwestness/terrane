@@ -1,0 +1,103 @@
+; Declarative HTTP ABAC/RBAC CEL policy middleware helper (`ext/cel/http`).
+(module ext/cel/http
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use ext/cel/eval as ce)
+
+  (fn to_lower_ascii
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff alloc)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ret bytes)
+    (body
+      (let n (sub end start))
+      (let b (call sb::str_buf_new (select (le n 256) (add n 8) 64)))
+      (let_mut i start)
+      (while (inv (and (ge i start) (le i end) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+        (decreases (sub end i))
+        (lt i end)
+        (let c (load_u8 s i))
+        (if (and (ge c 65) (le c 90))
+          (then (do (call sb::str_buf_push_u8 b (add c 32))))
+          (else (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn trim_s
+    (params (ref b bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len b))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut p s)
+      (while (inv (and (ge p s) (le p e))) (decreases (sub e p))
+        (and (lt p e) (or (eq (load_u8 b p) 32) (eq (load_u8 b p) 9)))
+        (set p (add p 1)))
+      (ret p)))
+
+  (fn trim_e
+    (params (ref b bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len b))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut p e)
+      (while (inv (and (ge p s) (le p e))) (decreases (sub p s))
+        (and (gt p s) (or (eq (load_u8 b (sub p 1)) 32) (or (eq (load_u8 b (sub p 1)) 9) (eq (load_u8 b (sub p 1)) 13))))
+        (set p (sub p 1)))
+      (ret p)))
+
+  (fn build_http_context_json
+    (params (ref method bytes) (ref path bytes) (ref headers bytes) (ref auth_sub bytes) (ref auth_role bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "method" method))
+      (do (call jb::json_field_str j "path" path))
+      (do (call jb::json_key j "headers"))
+      (do (call jb::json_begin_object j))
+      (let hn (len headers))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p hn) (ge (get j count) 0) (le (get j count) (len (get j data)))
+                       (ge (get j need_comma) 0) (le (get j need_comma) 1) (ge (get j depth) 0) (le (get j depth) 64)))
+        (decreases (sub hn p))
+        (lt p hn)
+        (let nl (call cur::index_of_byte headers p hn 10))
+        (let e (select (ge nl 0) nl hn))
+        (let col (call cur::index_of_byte headers p e 58))
+        (if (and (gt col p) (lt col e))
+          (then
+            (let ks (call trim_s headers p col))
+            (let ke (call trim_e headers ks col))
+            (let vs (call trim_s headers (add col 1) e))
+            (let ve (call trim_e headers vs e))
+            (if (gt ke ks)
+              (then
+                (let klow (call to_lower_ascii headers ks ke))
+                (do (call jb::json_field_str j klow (subslice_bytes headers vs (sub ve vs))))))))
+        (set p (select (ge nl 0) (add nl 1) hn)))
+      (do (call jb::json_end_object j))
+      (do (call jb::json_key j "auth"))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "sub" auth_sub))
+      (do (call jb::json_field_str j "role" auth_role))
+      (do (call jb::json_end_object j))
+      (do (call jb::json_end_object j))
+      (let res (call jb::json_finish j))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+
+  (fn eval_http_policy
+    (params (ref policy_cel bytes) (ref method bytes) (ref path bytes) (ref headers bytes) (ref auth_sub bytes) (ref auth_role bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let ctx (call build_http_context_json method path headers auth_sub auth_role))
+      (ret (eq (call ce::eval_json_bool policy_cel ctx) 1))))
+)

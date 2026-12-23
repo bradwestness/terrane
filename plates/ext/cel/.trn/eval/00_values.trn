@@ -1,0 +1,294 @@
+; `ext/cel/eval` part 0: JSON-backed CEL values, lexical env stack, comparisons, and helpers.
+(module ext/cel/eval
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use std/json/builder as jb)
+  (use std/cel/ast as ca)
+
+  (const MAX_EVAL_DEPTH i64 48)
+  (const DEFAULT_MAX_STEPS i64 10000)
+
+  (fn mk_ok
+    (params (ref json_val bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len json_val))
+      (let b (call sb::str_buf_new (select (le n 60000) (add n 8) 4096)))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b json_val))
+      (let res (call sb::str_buf_finish b))
+      (if (eq (len res) 0) (then (ret "\x01value emit overflow")))
+      (ret res)))
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b 1))
+      (do (call sb::str_buf_push_bytes b msg))
+      (let res (call sb::str_buf_finish b))
+      (if (eq (len res) 0) (then (ret "\x01CEL error")))
+      (ret res)))
+
+  (fn mk_bool
+    (params (val v bool))
+    (eff)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if v (then (ret "\x00true")))
+      (ret "\x00false")))
+
+  (fn mk_i64
+    (params (val v i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 32))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_i64 b v))
+      (let res (call sb::str_buf_finish b))
+      (if (eq (len res) 0) (then (ret "\x01int emit overflow")))
+      (ret res)))
+
+  (fn mk_str
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let j (call jb::json_new (select (le n 30000) (add n 16) 4096)))
+      (do (call jb::json_str j s))
+      (ret (call mk_ok (call jb::json_finish j)))))
+
+  (fn is_ok
+    (params (ref rv bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (gt (len rv) 1) (eq (load_u8 rv 0) 0)))))
+
+  (fn raw_of
+    (params (ref rv bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (le (len rv) 1) (then (ret "")))
+      (ret (subslice_bytes rv 1 (sub (len rv) 1)))))
+
+  (fn raw_kind
+    (params (ref raw bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (ret (call jp::value_kind raw 0 (len raw)))))
+
+  (fn rd_u32
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let n (len b))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  ; Prepends `(name, raw_json)` to immutable lexical binding stack `env`.
+  (fn bind_prepend
+    (params (ref env bytes) (ref name bytes) (ref val_raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let en (len env)) (let nn (len name)) (let vn (len val_raw))
+      (let cap0 (select (and (le en 40000) (le nn 1000) (le vn 20000)) (add (add en nn) (add vn 16)) 4096))
+      (let b (call sb::str_buf_new (select (le cap0 65536) cap0 4096)))
+      (do (call sb::str_buf_push_u32_le b nn))
+      (do (call sb::str_buf_push_bytes b name))
+      (do (call sb::str_buf_push_u32_le b vn))
+      (do (call sb::str_buf_push_bytes b val_raw))
+      (do (call sb::str_buf_push_bytes b env))
+      (ret (call sb::str_buf_finish b))))
+
+  ; Looks up innermost binding `name` in `env`; returns `"\x00" + raw_json` or `""` if absent.
+  (fn bind_lookup
+    (params (ref env bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len env)) (let nl (len name))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (if (gt 4 (sub n p)) (then (break)))
+        (let kl (call rd_u32 env p))
+        (let p1 (add p 4))
+        (if (gt kl (sub n p1)) (then (break)))
+        (let p2 (add p1 kl))
+        (if (gt 4 (sub n p2)) (then (break)))
+        (let vl (call rd_u32 env p2))
+        (let p3 (add p2 4))
+        (if (gt vl (sub n p3)) (then (break)))
+        (if (and (eq kl nl) (call cur::slices_eq env p1 kl name 0 nl))
+          (then (ret (call mk_ok (subslice_bytes env p3 vl)))))
+        (set p (add p3 vl)))
+      (ret "")))
+
+  (fn parse_strict_i64
+    (params (ref raw bytes) (mut out buf))
+    (eff)
+    (req (ge (len out) 1))
+    (ret bool)
+    (body
+      (let n (len raw))
+      (if (ne (call jp::value_kind raw 0 n) jp::JSON_NUMBER) (then (ret false)))
+      (let v0 (call jp::parse_i64_span raw 0 n 0))
+      (let v1 (call jp::parse_i64_span raw 0 n 1))
+      (if (ne v0 v1) (then (ret false)))
+      (store out 0 v0)
+      (ret true)))
+
+  (fn parse_i64_from_str
+    (params (ref s bytes) (mut out buf))
+    (eff)
+    (req (ge (len out) 1))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (eq n 0) (then (ret false)))
+      (let v0 (call jp::parse_i64_span s 0 n 0))
+      (let v1 (call jp::parse_i64_span s 0 n 1))
+      (if (ne v0 v1) (then (ret false)))
+      (store out 0 v0)
+      (ret true)))
+
+  (fn str_contains
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let hn (len hay)) (let nn (len needle))
+      (if (eq nn 0) (then (ret true)))
+      (if (gt nn hn) (then (ret false)))
+      (let lim (sub hn nn))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
+        (if (call cur::slices_eq hay i nn needle 0 nn) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn cmp_bytes
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let na (len a)) (let nb (len b))
+      (let m (select (lt na nb) na nb))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i m))) (decreases (sub m i)) (lt i m)
+        (let ca (load_u8 a i)) (let cb (load_u8 b i))
+        (if (lt ca cb) (then (ret -1)))
+        (if (gt ca cb) (then (ret 1)))
+        (set i (add i 1)))
+      (if (lt na nb) (then (ret -1)))
+      (if (gt na nb) (then (ret 1)))
+      (ret 0)))
+
+  ; Counts top-level entries in a JSON object slice `raw[0..n)`.
+  (fn json_obj_count
+    (params (ref raw bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (ne (call jp::value_kind raw 0 n) jp::JSON_OBJECT) (then (ret 0)))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (and (lt p n) (ne (load_u8 raw p) 123))
+        (set p (add p 1)))
+      (if (ge p n) (then (ret 0)))
+      (set p (add p 1))
+      (let_mut cnt 0)
+      (while (inv (and (ge p 0) (le p n) (ge cnt 0))) (decreases (sub n p)) (lt p n)
+        (let p0 p)
+        (let c (load_u8 raw p))
+        (if (or (eq c 32) (or (eq c 9) (or (eq c 10) (or (eq c 13) (eq c 44)))))
+          (then (set p (add p 1)))
+          (elif (eq c 125) (break))
+          (else
+            (let ke (call jp::skip_value raw p n))
+            (if (le ke p) (then (break)))
+            (set p ke)
+            (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (and (lt p n) (ne (load_u8 raw p) 58))
+              (set p (add p 1)))
+            (if (ge p n) (then (break)))
+            (set p (add p 1))
+            (let ve (call jp::skip_value raw p n))
+            (if (le ve p) (then (break)))
+            (set p ve)
+            (if (lt cnt 1000000) (then (set cnt (add cnt 1))))))
+        (if (le p p0) (then (break))))
+      (ret cnt)))
+
+  (fn vals_equal
+    (params (ref a_raw bytes) (ref b_raw bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let ka (call raw_kind a_raw)) (let kb (call raw_kind b_raw))
+      (if (ne ka kb) (then (ret false)))
+      (if (eq ka jp::JSON_NULL) (then (ret true)))
+      (if (eq ka jp::JSON_BOOL)
+        (then (ret (eq (call jp::parse_bool_span a_raw 0 (len a_raw)) (call jp::parse_bool_span b_raw 0 (len b_raw))))))
+      (if (eq ka jp::JSON_NUMBER)
+        (then
+          (let ba (alloc 1)) (let bb (alloc 1))
+          (let ok_a (call parse_strict_i64 a_raw ba))
+          (let ok_b (call parse_strict_i64 b_raw bb))
+          (if (and ok_a ok_b)
+            (then (ret (eq (load ba 0) (load bb 0)))))))
+      (if (eq ka jp::JSON_STRING)
+        (then
+          (let sa (call jp::unescape_string a_raw 0 (len a_raw)))
+          (let sb2 (call jp::unescape_string b_raw 0 (len b_raw)))
+          (ret (and (eq (len sa) (len sb2)) (call cur::slices_eq sa 0 (len sa) sb2 0 (len sb2))))))
+      (ret (and (eq (len a_raw) (len b_raw)) (call cur::slices_eq a_raw 0 (len a_raw) b_raw 0 (len b_raw))))))
+
+  ; Compares `a_raw` and `b_raw` (`int` or `string`); writes `-1/0/1` to `out[0]`, returns ok.
+  (fn vals_compare
+    (params (ref a_raw bytes) (ref b_raw bytes) (mut out buf))
+    (eff alloc)
+    (req (ge (len out) 1))
+    (ret bool)
+    (body
+      (let ka (call raw_kind a_raw)) (let kb (call raw_kind b_raw))
+      (if (ne ka kb) (then (ret false)))
+      (if (eq ka jp::JSON_NUMBER)
+        (then
+          (let ba (alloc 1)) (let bb (alloc 1))
+          (let ok_a (call parse_strict_i64 a_raw ba))
+          (let ok_b (call parse_strict_i64 b_raw bb))
+          (if (not (and ok_a ok_b)) (then (ret false)))
+          (let va (load ba 0)) (let vb (load bb 0))
+          (store out 0 (select (lt va vb) -1 (select (gt va vb) 1 0)))
+          (ret true)))
+      (if (eq ka jp::JSON_STRING)
+        (then
+          (let sa (call jp::unescape_string a_raw 0 (len a_raw)))
+          (let sb2 (call jp::unescape_string b_raw 0 (len b_raw)))
+          (store out 0 (call cmp_bytes sa sb2))
+          (ret true)))
+      (ret false)))
+)
