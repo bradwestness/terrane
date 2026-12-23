@@ -69,15 +69,19 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
+            cross_target: ""
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
-          - os: macos-latest
+            cross_target: ""
+          - os: ubuntu-latest
             target: aarch64-apple-darwin
             archive: tar.gz
+            cross_target: macos-arm64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
+            cross_target: ""
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -86,7 +90,7 @@ jobs:
           ref: refs/tags/${{ needs.validate.outputs.tag }}
 
       - name: Build and verify self-hosted native toolchain (Stage 0 -> Stage 1 == Stage 2, Unix)
-        if: matrix.archive == 'tar.gz'
+        if: matrix.archive == 'tar.gz' && matrix.cross_target == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +103,32 @@ jobs:
              /tmp/terrane-rel/bin/terrane-net \
              /tmp/terrane-rel/bin/terrane-mcp \
              /tmp/terrane-rel/pkg/
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext \
+            | tar -xf - -C /tmp/terrane-rel/pkg
+          tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
+            terrane terrane-verify terrane-build terrane-net terrane-mcp plates
+
+      - name: Cross-compile bit-exact self-signed Mach-O toolchain (${{ matrix.cross_target }})
+        if: matrix.cross_target != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-rel
+          rm -rf /tmp/terrane-rel/pkg /tmp/terrane-rel/cross-check
+          mkdir -p /tmp/terrane-rel/pkg/plates /tmp/terrane-rel/cross-check dist
+          for pair in \
+            "plates/tools/terrane:terrane" \
+            "plates/tools/terrane_verify:terrane-verify" \
+            "plates/tools/terrane_build:terrane-build" \
+            "plates/tools/terrane_net:terrane-net" \
+            "plates/tools/terrane_mcp:terrane-mcp"; do
+            plate="${pair%%:*}"
+            name="${pair##*:}"
+            /tmp/terrane-rel/bin/terrane build "$plate" --target "${{ matrix.cross_target }}" --no-cache --no-verify -o "/tmp/terrane-rel/pkg/$name"
+            /tmp/terrane-rel/bin/terrane build "$plate" --target "${{ matrix.cross_target }}" --no-cache --no-verify -o "/tmp/terrane-rel/cross-check/$name"
+            cmp -s "/tmp/terrane-rel/pkg/$name" "/tmp/terrane-rel/cross-check/$name"
+            chmod +x "/tmp/terrane-rel/pkg/$name"
+          done
           tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext \
             | tar -xf - -C /tmp/terrane-rel/pkg
           tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
