@@ -1,0 +1,307 @@
+; Parallel multi-core Plate discovery, DAG edge builder, and `__worker_build` helper.
+(module tools/terrane_build/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use cli/argv/tlv as tlv)
+  (use cli/plate/dag as dag)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+  (use tools/common/trno as trno)
+  (use tools/plate_link/build as pl)
+  (use tools/plate_link/serve_synth as synth)
+
+  (const BUILD_ALL_MAX_PLATES i64 256)
+  (const BUILD_ALL_MAX_EDGES i64 4096)
+  (const BUILD_ALL_MAX_JOBS i64 16)
+
+  (fn parse_jobs_opt
+    (params (ref s bytes) (val def_jobs i64))
+    (eff)
+    (req (and (ge def_jobs 1) (le def_jobs BUILD_ALL_MAX_JOBS)))
+    (ens (and (ge result 1) (le result BUILD_ALL_MAX_JOBS)))
+    (ret i64)
+    (body
+      (let n (len s))
+      (if (eq n 0) (then (ret def_jobs)))
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 1000))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 s i))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret def_jobs)))
+        (let next (add (mul acc 10) (sub ch 48)))
+        (if (gt next 1000) (then (set acc 1000)) (else (set acc next)))
+        (set i (add i 1)))
+      (if (lt acc 1) (then (ret 1)))
+      (if (gt acc BUILD_ALL_MAX_JOBS) (then (ret BUILD_ALL_MAX_JOBS)))
+      (ret acc)))
+
+  ; Extracts the Plate's canonical name from `# <name>` on the first non-empty line, or fallback.
+  (fn extract_manifest_name
+    (params (ref md bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len md))
+      (let nl (call cur::index_of_byte md 0 n 10))
+      (let e0 (select (ge nl 0) nl n))
+      (let e (select (and (gt e0 0) (eq (load_u8 md (sub e0 1)) 13)) (sub e0 1) e0))
+      (if (and (gt e 2) (eq (load_u8 md 0) 35) (eq (load_u8 md 1) 32))
+        (then
+          (let_mut s 2)
+          (while (inv (and (ge s 2) (le s e))) (decreases (sub e s))
+            (and (lt s e) (eq (load_u8 md s) 32))
+            (set s (add s 1)))
+          (let_mut t e)
+          (while (inv (and (ge t s) (le t e))) (decreases (sub t s))
+            (and (gt t s) (or (eq (load_u8 md (sub t 1)) 32) (eq (load_u8 md (sub t 1)) 9)))
+            (set t (sub t 1)))
+          (if (gt t s) (then (ret (subslice_bytes md s (sub t s)))))))
+      (ret fallback)))
+
+  ; Recursively discovers Plate directories containing `_plate.trn.v.md`, returning `\n`-delimited paths.
+  (fn discover_plate_dirs
+    (params (ref root bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 512))
+      (let listing (host fs.list root))
+      (let ln (len listing))
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos ln) (ge g 0) (le g 16384))) (decreases (sub 16384 g)) (and (lt pos ln) (lt g 16384))
+        (let nl (call cur::index_of_byte listing pos ln 10))
+        (let e0 (select (ge nl pos) nl ln))
+        (let e (select (and (gt e0 pos) (eq (load_u8 listing (sub e0 1)) 13)) (sub e0 1) e0))
+        (let elen (sub e pos))
+        (if (ge elen 15)
+          (then
+            (let rel (subslice_bytes listing pos elen))
+            (if (and (call u::has_suffix rel "_plate.trn.v.md")
+                     (not (call u::has_substring rel "/tests/"))
+                     (not (call u::has_substring rel "\\tests\\"))
+                     (not (call u::has_substring rel "/.terrane/"))
+                     (not (call u::has_substring rel "\\.terrane\\"))
+                     (not (call u::has_substring rel "/.git/")))
+              (then
+                (if (eq elen 15)
+                  (then
+                    (do (call sb::str_buf_push_bytes out root))
+                    (do (call sb::str_buf_push_u8 out 10)))
+                  (else
+                    (let sep (load_u8 rel (sub elen 16)))
+                    (if (or (eq sep 47) (eq sep 92))
+                      (then
+                        (let pdir (subslice_bytes rel 0 (sub elen 16)))
+                        (if (not (call cur::slices_eq pdir 0 (len pdir) "tests" 0 5))
+                          (then
+                            (do (call sb::str_buf_push_bytes out pdir))
+                            (do (call sb::str_buf_push_u8 out 10))))))))))))
+        (set pos (select (ge nl pos) (add nl 1) ln))
+        (set g (add g 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Splits `\n`-delimited lines into `(starts, lens)`, returning count `0..=max_n`.
+  (fn split_lines_offsets
+    (params (ref raw bytes) (mut starts buf) (mut lens buf) (val max_n i64))
+    (eff)
+    (req (and (ge max_n 0) (le max_n BUILD_ALL_MAX_PLATES) (ge (len starts) max_n) (ge (len lens) max_n)))
+    (ens (and (ge result 0) (le result max_n)))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (let_mut cnt 0)
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt max_n) (ge g 0) (le g 4096)))
+        (decreases (sub 4096 g)) (and (lt pos n) (lt cnt max_n) (lt g 4096))
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (let e (select (ge nl pos) nl n))
+        (if (gt e pos)
+          (then
+            (store starts cnt pos)
+            (store lens cnt (sub e pos))
+            (set cnt (add cnt 1))))
+        (set pos (select (ge nl pos) (add nl 1) n))
+        (set g (add g 1)))
+      (ret cnt)))
+
+  ; Maps a Plate path to a clean artifact path under `out_dir`.
+  (fn compute_all_out_path
+    (params (ref out_dir bytes) (ref root bytes) (ref pdir bytes) (val is_native bool) (val is_comp bool) (ref triple bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pn (len pdir))
+      (let rn (len root))
+      (let_mut rel_s 0)
+      (if (and (gt rn 0) (lt rn pn) (call cur::slices_eq pdir 0 rn root 0 rn)
+               (or (eq (load_u8 pdir rn) 47) (eq (load_u8 pdir rn) 92)))
+        (then (set rel_s (add rn 1))))
+      (let sb_n (call sb::str_buf_new 64))
+      (let_mut i rel_s)
+      (while (inv (and (ge i rel_s) (le i pn))) (decreases (sub pn i)) (lt i pn)
+        (let ch (load_u8 pdir i))
+        (if (or (eq ch 47) (eq ch 92) (eq ch 32))
+          (then (do (call sb::str_buf_push_u8 sb_n 95)))
+          (else (do (call sb::str_buf_push_u8 sb_n ch))))
+        (set i (add i 1)))
+      (if (eq (get sb_n count) 0) (then (do (call sb::str_buf_push_bytes sb_n "plate"))))
+      (let is_llvm (call cur::slices_eq triple 0 (len triple) "llvm" 0 4))
+      (let is_win (call cur::slices_eq triple 0 (len triple) "x86_64-pc-windows-msvc" 0 22))
+      (if is_llvm
+        (then (do (call sb::str_buf_push_bytes sb_n ".ll")))
+        (elif (and is_native is_win)
+          (do (call sb::str_buf_push_bytes sb_n ".exe")))
+        (elif is_native
+          (do (call sb::str_buf_push_bytes sb_n "")))
+        (elif is_comp
+          (do (call sb::str_buf_push_bytes sb_n ".component.wasm")))
+        (else
+          (do (call sb::str_buf_push_bytes sb_n ".wasm"))))
+      (ret (call u::path_join2 out_dir (call sb::str_buf_finish sb_n)))))
+
+  (fn write_build_worker_res
+    (params (ref res_path bytes) (val ok_b bool) (val nbytes i64) (val cached_b bool) (val t0 i64) (ref err_msg bytes))
+    (eff alloc clock fs)
+    (ret i64)
+    (body
+      (let t1 (call clk::mono_ns))
+      (let_mut dt_ms 0)
+      (if (and (ge t0 0) (gt t1 t0)) (then (set dt_ms (div (sub t1 t0) 1000000))))
+      (let rsb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes rsb (select ok_b "1|" "0|")))
+      (do (call sb::str_buf_push_i64 rsb nbytes))
+      (do (call sb::str_buf_push_bytes rsb (select cached_b "|1|" "|0|")))
+      (do (call sb::str_buf_push_i64 rsb dt_ms))
+      (do (call sb::str_buf_push_u8 rsb 124))
+      (do (call sb::str_buf_push_bytes rsb err_msg))
+      (let _wr (host fs.write_bytes res_path (call sb::str_buf_finish rsb)))
+      (ret (select ok_b 0 1))))
+
+  ; Compiles one Plate quietly and writes `<ok01>|<bytes>|<cached01>|<elapsed_ms>|<err>` to `res_path`.
+  (fn build_one_plate_to_res
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes) (ref res_path bytes))
+    (eff alloc io clock fs)
+    (ret i64)
+    (body
+      (let t0 (call clk::mono_ns))
+      (do (call ensure_build_cache_dirs use_cache))
+      (if (and is_native (not no_verify))
+        (then
+          (if (not (call verify_plate_gate target use_cache "native build"))
+            (then (ret (call write_build_worker_res res_path false 0 false t0 "verify gate failed"))))))
+      (let_mut linked_src (alloc_bytes 0))
+      (if is_native
+        (then
+          (let plan (call pl::resolve_plate_plan target))
+          (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0) (lt (len (call pl::extract_entrypoint_paths plan)) 8))
+            (then
+              (let synth (call synth::synthesize_routes_server target "127.0.0.1" (bor 2130706433 (shl 8080 32)) false false))
+              (if (gt (len synth) 4)
+                (then
+                  (let mkl (call tlv::read_u32_le synth 0))
+                  (if (and (ge mkl 0) (lt mkl (sub (len synth) 4)))
+                    (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
+      (if (eq (len linked_src) 0)
+        (then (set linked_src (call pl::load_linked_plate_src target))))
+      (if (eq (len linked_src) 0)
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "failed to link Plate"))))
+      (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
+      (let is_llvm (call cur::slices_eq triple 0 (len triple) "llvm" 0 4))
+      (let fmt_tag (select is_llvm "llvm" (select is_native "native" (select is_comp "component" "wasm"))))
+      (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) linked_src))
+      (if use_cache
+        (then
+          (let hit_len (call try_load_cached_artifact art_key triple out_path is_native))
+          (if (gt hit_len 0)
+            (then (ret (call write_build_worker_res res_path true hit_len true t0 ""))))))
+      (if (gt (len linked_src) 4194303)
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "source exceeds 4 MiB limit"))))
+      (let toks (call compiler/sexpr_lexer::tokenize linked_src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module linked_src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "static check failed"))))
+      (let_mut payload (alloc_bytes 0))
+      (if is_native
+        (then (set payload (call emit_native_bytes_for_target (call prepare_native_src linked_src ast) triple)))
+        (else
+          (let orig_len (len linked_src))
+          (let lifted (call compiler/ir_opt::lift_closures linked_src ast))
+          (let_mut work_src linked_src)
+          (let_mut work_ast ast)
+          (if (and (ne (len lifted) orig_len) (le (len lifted) 4194303))
+            (then
+              (let last_ (call compiler/sexpr_parser::parse_tokens (call compiler/sexpr_lexer::tokenize lifted)))
+              (if (and (ge (len last_) 4) (eq (load last_ 0) 0)) (then (set work_src lifted) (set work_ast last_)))))
+          (if is_comp
+            (then (set payload (call emit_component_bytes work_src work_ast)))
+            (else (set payload (call compiler/wasm_emit::emit_module work_src work_ast))))))
+      (if (eq (len payload) 0)
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "code emission failed"))))
+      (if (not (host fs.write_bytes out_path payload))
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "failed writing output"))))
+      (if (and is_native (not is_llvm)) (then (let _cm (host fs.chmod_exec out_path))))
+      (if use_cache (then (do (call save_cached_artifact art_key triple payload))))
+      (ret (call write_build_worker_res res_path true (len payload) false t0 ""))))
+
+  ; Internal parallel worker: `__worker_build\0<plate_dir>\0<out_path>\0<flags_ch>\0<res_path>[\0<target_opt>]`
+  (fn run_internal_build_worker
+    (params (ref argv bytes) (val s0 i64))
+    (eff alloc io clock fs)
+    (ret i64)
+    (body
+      (let n (len argv))
+      (if (or (lt s0 0) (ge s0 n) (gt n 65536)) (then (ret 1)))
+      (let z1 (call cur::index_of_byte argv s0 n 0))
+      (if (le z1 s0) (then (ret 1)))
+      (let pdir (subslice_bytes argv s0 (sub z1 s0)))
+      (let s1 (add z1 1))
+      (let z2 (call cur::index_of_byte argv s1 n 0))
+      (if (le z2 s1) (then (ret 1)))
+      (let out_p (subslice_bytes argv s1 (sub z2 s1)))
+      (let s2 (add z2 1))
+      (let z3 (call cur::index_of_byte argv s2 n 0))
+      (if (le z3 s2) (then (ret 1)))
+      (let fb (sub (load_u8 argv s2) 48))
+      (let is_nat (ne (band fb 1) 0))
+      (let is_comp (ne (band fb 2) 0))
+      (let use_c (ne (band fb 4) 0))
+      (let no_ver (ne (band fb 8) 0))
+      (let s3 (add z3 1))
+      (if (ge s3 n) (then (ret 1)))
+      (let z4 (call cur::index_of_byte argv s3 n 0))
+      (let_mut res_p (alloc_bytes 0))
+      (let_mut tgt (alloc_bytes 0))
+      (if (gt z4 s3)
+        (then
+          (set res_p (subslice_bytes argv s3 (sub z4 s3)))
+          (if (lt (add z4 1) n)
+            (then (set tgt (subslice_bytes argv (add z4 1) (sub n (add z4 1)))))))
+        (else (set res_p (subslice_bytes argv s3 (sub n s3)))))
+      (ret (call build_one_plate_to_res pdir out_p is_nat is_comp use_c no_ver tgt res_p))))
+
+  (fn spawn_build_worker
+    (params (ref self_exe bytes) (ref pdir bytes) (ref out_p bytes) (val is_nat bool) (val is_comp bool) (val use_c bool) (val no_ver bool) (ref res_p bytes) (ref tgt bytes))
+    (eff alloc proc)
+    (ret i64)
+    (body
+      (let fb (add 48 (bor (select is_nat 1 0) (bor (select is_comp 2 0) (bor (select use_c 4 0) (select no_ver 8 0))))))
+      (let a (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes a "__worker_build"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a pdir))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_p))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_u8 a fb))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a res_p))
+      (if (gt (len tgt) 0)
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a tgt))))
+      (ret (host proc.spawn self_exe (call sb::str_buf_finish a)))))
+)

@@ -185,6 +185,19 @@ Maps a unary `f64` intrinsic name (`fabs`..`f64_from_bits`) to its canonical cod
 
 - Returns `0 <= result <= 10`
 
+### `simd_op_code(src: bytes, off: int, ln: int) -> int`
+
+Maps a 128-bit SIMD intrinsic name (`simd_xor_bytes`..`simd_dot_f64`) to its canonical code `1..8`, or `0` otherwise.
+
+- Returns `0 <= result <= 8`
+
+| src | off | ln | returns |
+| --- | --- | --- | --- |
+| "simd_xor_bytes" | 0 | 14 | 1 |
+| "simd_find_u8" | 0 | 12 | 6 |
+| "simd_dot_f64" | 0 | 12 | 8 |
+| "add" | 0 | 3 | 0 |
+
 ### `intern_str_lit(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 
 Decodes and hash-deduplicates a quoted string literal inside `ctx.ro` prefixed by an 8-byte-aligned

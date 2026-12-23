@@ -82,6 +82,38 @@
           (if (not (call read_uleb32 src p1 end tmp)) (then (ret -1)))
           (let p2 (load tmp 1))
           (ret (select (and (ge p2 p1) (le p2 end)) p2 -1))))
+      (if (eq op 253)
+        (then
+          (if (not (call read_uleb32 src pos end tmp)) (then (ret -1)))
+          (let sub_op (load tmp 0))
+          (let p1 (load tmp 1))
+          (if (or (lt p1 pos) (gt p1 end)) (then (ret -1)))
+          ; v128.load (0..10), v128.store (11), v128.load32/64_zero (92..93) -> memarg (align, offset)
+          (if (or (le sub_op 11) (eq sub_op 92) (eq sub_op 93))
+            (then
+              (if (not (call read_uleb32 src p1 end tmp)) (then (ret -1)))
+              (let p2 (load tmp 1))
+              (if (or (lt p2 p1) (gt p2 end)) (then (ret -1)))
+              (if (not (call read_uleb32 src p2 end tmp)) (then (ret -1)))
+              (let p3 (load tmp 1))
+              (ret (select (and (ge p3 p2) (le p3 end)) p3 -1))))
+          ; v128.const (12) / i8x16.shuffle (13) -> 16 literal bytes
+          (if (or (eq sub_op 12) (eq sub_op 13))
+            (then (if (le 16 (sub end p1)) (then (ret (add p1 16))) (else (ret -1)))))
+          ; extract_lane / replace_lane (21..34) -> 1 lane index byte
+          (if (and (ge sub_op 21) (le sub_op 34))
+            (then (if (le 1 (sub end p1)) (then (ret (add p1 1))) (else (ret -1)))))
+          ; load_lane / store_lane (84..91) -> memarg + 1 lane byte
+          (if (and (ge sub_op 84) (le sub_op 91))
+            (then
+              (if (not (call read_uleb32 src p1 end tmp)) (then (ret -1)))
+              (let p2 (load tmp 1))
+              (if (or (lt p2 p1) (gt p2 end)) (then (ret -1)))
+              (if (not (call read_uleb32 src p2 end tmp)) (then (ret -1)))
+              (let p3 (load tmp 1))
+              (if (or (lt p3 p2) (ge p3 end)) (then (ret -1)))
+              (ret (add p3 1))))
+          (ret p1)))
       (ret pos)))
 
   ; Pre-indexes block/loop/if/else/end jump targets for one function body `src[exec_off..body_end]`.

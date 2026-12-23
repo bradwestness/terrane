@@ -176,42 +176,6 @@
         (then (do (host io.write_err "error: failed writing output\n")) (ret -1)))
       (let _cm (host fs.chmod_exec out_path))
       (ret (len payload))))
-  (fn emit_build_json
-    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val cached bool))
-    (eff alloc io)
-    (ret unit)
-    (body
-      (let jb (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes jb "{\"out\":"))
-      (do (call u::push_json_str jb out_path 0 (len out_path)))
-      (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
-      (do (call sb::str_buf_push_i64 jb nbytes))
-      (do (call sb::str_buf_push_bytes jb ",\"native\":"))
-      (do (call sb::str_buf_push_bytes jb (select (and is_native (not is_llvm)) "true" "false")))
-      (do (call sb::str_buf_push_bytes jb ",\"llvm\":"))
-      (do (call sb::str_buf_push_bytes jb (select is_llvm "true" "false")))
-      (do (call sb::str_buf_push_bytes jb ",\"component\":"))
-      (do (call sb::str_buf_push_bytes jb (select is_comp "true" "false")))
-      (do (call sb::str_buf_push_bytes jb ",\"cached\":"))
-      (do (call sb::str_buf_push_bytes jb (select cached "true" "false")))
-      (do (call sb::str_buf_push_bytes jb "}\n"))
-      (do (host io.write_bytes (call sb::str_buf_finish jb)))
-      (ret unit)))
-  (fn emit_build_summary
-    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val json_out bool) (val cached bool))
-    (eff alloc io)
-    (ret unit)
-    (body
-      (if json_out
-        (then (do (call emit_build_json out_path nbytes is_native is_comp is_llvm cached)) (ret unit)))
-      (let lbl (select is_llvm "llvm ir emit ok: " (select is_native "native emit ok: " (select is_comp "component emit ok: " "wasm emit ok: "))))
-      (do
-        (host io.write_bytes lbl)
-        (host io.write_bytes out_path)
-        (host io.write_bytes " (")
-        (host io.write_i64 nbytes)
-        (host io.write_bytes (select cached " bytes, cached)\n" " bytes)\n")))
-      (ret unit)))
 
   (fn emit_component_bytes
     (params (ref src bytes) (ref ast buf))
@@ -508,7 +472,7 @@
   ; Returns `-1` if `argv` is not an internal command, otherwise `0` (ok) or `1` (error).
   (fn try_internal_cmd
     (params (ref argv bytes))
-    (eff alloc io fs)
+    (eff alloc io clock fs)
     (ret i64)
     (body
       (let n (len argv))
@@ -518,7 +482,9 @@
       (let is_comp (call cur::slices_eq argv 0 z1 "__emit_component" 0 16))
       (let is_wio (call cur::slices_eq argv 0 z1 "__run_wasm_stdio" 0 16))
       (let is_wpipe (call cur::slices_eq argv 0 z1 "__run_wasm_pipe" 0 15))
-      (if (and (not is_nat) (not is_comp) (not is_wio) (not is_wpipe)) (then (ret -1)))
+      (let is_wbld (call cur::slices_eq argv 0 z1 "__worker_build" 0 14))
+      (if (and (not is_nat) (not is_comp) (not is_wio) (not is_wpipe) (not is_wbld)) (then (ret -1)))
+      (if is_wbld (then (ret (call run_internal_build_worker argv (add z1 1)))))
       (if is_wio (then (ret (call run_internal_wasm_stdio argv (add z1 1)))))
       (if is_wpipe (then (ret (call run_internal_wasm_pipe argv (add z1 1)))))
       (let s1 (add z1 1))
@@ -553,7 +519,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs)
+    (eff alloc io clock fs proc)
     (ret i64)
     (body
       (let argv (host io.args))
@@ -578,7 +544,11 @@
       (if (eq cmd 4)
         (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache no_verify target_opt))))
       (if (eq cmd 5)
-        (then (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt))))
+        (then
+          (if (call tlv::has_tlv_tag res 47)
+            (then
+              (ret (call run_build_all_plates file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt (call tlv::find_tlv_bytes res 39)))))
+          (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt))))
       (if (eq cmd 6)
         (then
           (if (call u::has_suffix file ".wasm")

@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Build Scale, IR Ergonomics & Browser Wasm
+## Now — IR Ergonomics & Browser Wasm
 
-- **Wasm SIMD128 & Parallel Multi-Core Plate Builds:** Add SIMD128 lowering for vector-heavy `.wasm` modules and parallelize multi-Plate dependency builds (`terrane build --all`) directly inside `terrane-build`.
 - **IR Ergonomics & Native ISA Hygiene:** Add structured `(for i lo hi ...)` loops with automatic `lo <= i <= hi` / `(decreases (sub hi i))` Z3 inference, N-ary variadic `(bor ...)` / `(add ...)` lowering for clean bitfield assembly, and opportunistic migration of hot native codegen sites from raw decimal opcodes to typed `native/common/enc` helpers.
 
 ## Next — Browser Wasm Lowering & Ecosystem

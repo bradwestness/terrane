@@ -153,4 +153,20 @@
       (if (call span_eq_lit src off ln "f64_to_i64") (then (ret 9)))
       (if (or (call span_eq_lit src off ln "f64_to_bits") (call span_eq_lit src off ln "f64_from_bits")) (then (ret 10)))
       (ret 0)))
+
+  (fn simd_op_code
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ens (and (ge result 0) (le result 8)))
+    (ret i64)
+    (body
+      (if (call span_eq_lit src off ln "simd_xor_bytes") (then (ret 1)))
+      (if (call span_eq_lit src off ln "simd_add_i64") (then (ret 2)))
+      (if (call span_eq_lit src off ln "simd_sub_i64") (then (ret 3)))
+      (if (call span_eq_lit src off ln "simd_add_f64") (then (ret 4)))
+      (if (call span_eq_lit src off ln "simd_mul_f64") (then (ret 5)))
+      (if (call span_eq_lit src off ln "simd_find_u8") (then (ret 6)))
+      (if (call span_eq_lit src off ln "simd_sum_i64") (then (ret 7)))
+      (if (call span_eq_lit src off ln "simd_dot_f64") (then (ret 8)))
+      (ret 0)))
 )

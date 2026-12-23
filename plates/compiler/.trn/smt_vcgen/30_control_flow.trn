@@ -1399,6 +1399,45 @@
                               (let _cf (call fld_set st d_h -3 carr))))))))))))
           (ret 0)))
 
+      ; Mutating 128-bit SIMD statements: (simd_xor_bytes|simd_add_i64|simd_sub_i64|simd_add_f64|simd_mul_f64 dst a b n)
+      (if (and (or (and (eq klen 14) (eq kh 6079884035542438))
+                   (and (eq klen 12) (or (eq kh 4340310042220092) (eq kh 4431935741141375) (eq kh 4340310042168609) (eq kh 4401615207223416))))
+               (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (if (and (ge a3 0) (lt a3 node_count))
+                (then
+                  (let a4 (load ast (add 7 (mul a3 4))))
+                  (if (and (ge a4 0) (lt a4 node_count))
+                    (then
+                      (let d_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
+                      (let x_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a2 sm 1 0))
+                      (let y_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a3 sm 1 0))
+                      (let n_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a4 sm 1 0))
+                      (let _s0 (call emit_simd_nonneg src st pool out n_h sm))
+                      (let _s1 (call emit_simd_len_bound src st pool out d_h n_h sm))
+                      (let _s2 (call emit_simd_len_bound src st pool out x_h n_h sm))
+                      (let _s3 (call emit_simd_len_bound src st pool out y_h n_h sm))
+                      (if (ge (call fld_get st d_h -3) 0)
+                        (then
+                          (let sarr (call pool_fresh st pool "arr" 3))
+                          (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
+                            (then
+                              (let dspan (load ast (add 5 (mul a1 4))))
+                              (let dlen (band dspan MASK_U32))
+                              (let dh (call hash_slice src (shr_u dspan 32) dlen))
+                              (let old_dl (call blen_get_or_init st pool d_h))
+                              (let new_d (call pool_fresh st pool "buf" 0))
+                              (let _db (call blen_set st new_d old_dl))
+                              (let _cf (call fld_set st new_d -3 sarr))
+                              (let _de (call env_set st dh dlen new_d)))
+                            (else
+                              (let _cf (call fld_set st d_h -3 sarr))))))))))))
+          (ret 0)))
+
       ; (set_field target field value) -> copy-on-write struct handle so `old_env` stays immutable
       (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
         (then

@@ -168,13 +168,15 @@ Build and serve a capability-confined HTTP API Plate (including declarative `## 
 | `--fs-read-only` | Read-only filesystem sandbox |
 | `--z3 <path\|wasm>` | Custom Z3 solver when `--verify` is enabled |
 
-### `terrane build <target> -o <out>`
+### `terrane build [target] [-o <out>]`
 
-Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Core Wasm 1.0 module, a WebAssembly Component, or a standalone native executable. Native builds (`--native` / `--target`) automatically run `terrane verify` before code generation unless `--no-verify` is explicitly passed.
+Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Core Wasm 1.0/2.0 module, a WebAssembly Component, or a standalone native executable. Pass `--all [dir]` to discover every Plate under `[dir]` (default `.`), schedule workspace dependency waves topologically, and build all executable Plates in parallel across `-j <N>` worker processes inside `terrane-build`. Native builds (`--native` / `--target`) automatically run `terrane verify` before code generation unless `--no-verify` is explicitly passed.
 
 | Flag | Description |
 | :--- | :--- |
-| `-o, --out <path>` | Output binary or `.wasm` path *(required)* |
+| `--all` | Discover all Plates under `[target]` (default `.`) and build them in dependency-ordered parallel waves into `-o <out_dir>` (default `.terrane/out`) |
+| `-j, --jobs <N>` | Parallel worker count for `--all` builds (`1..=16`, default `4`) |
+| `-o, --out <path>` | Output binary, `.wasm` path, or output directory when `--all` is set |
 | `--native` | Emit a standalone zero-dependency native executable (verifies spec/contracts by default) |
 | `--target <triple>` | Cross-compile target (implies `--native`): `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, or `llvm` / `llvm-ir` to emit LLVM 18+ IR (full LLVM triples also accepted) |
 | `--component` | Emit a WebAssembly Component (`.component.wasm`) |

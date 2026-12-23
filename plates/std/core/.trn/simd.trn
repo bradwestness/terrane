@@ -1,0 +1,85 @@
+; Pure Z3-bounds-verified 128-bit SIMD vector operations (Wasm SIMD128 / SSE2 / NEON / LLVM IR).
+(module std/core/simd
+  (fn xor_bytes
+    (params (mut dst bytes) (ref a bytes) (ref b bytes) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len dst)) (le n (len a)) (le n (len b))))
+    (ens (eq (len dst) (old (len dst))))
+    (ret unit)
+    (body
+      (simd_xor_bytes dst a b n)
+      (ret unit)))
+
+  (fn find_u8
+    (params (ref data bytes) (val start i64) (val n i64) (val needle i64))
+    (eff)
+    (req (and (ge start 0) (ge n 0) (le (add start n) (len data))))
+    (ens (or (eq result -1) (and (ge result start) (lt result (add start n)))))
+    (ret i64)
+    (body
+      (ret (simd_find_u8 data start n needle))))
+
+  (fn add_i64
+    (params (mut dst buf) (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len dst)) (le n (len a)) (le n (len b))))
+    (ens (eq (len dst) (old (len dst))))
+    (ret unit)
+    (body
+      (simd_add_i64 dst a b n)
+      (ret unit)))
+
+  (fn sub_i64
+    (params (mut dst buf) (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len dst)) (le n (len a)) (le n (len b))))
+    (ens (eq (len dst) (old (len dst))))
+    (ret unit)
+    (body
+      (simd_sub_i64 dst a b n)
+      (ret unit)))
+
+  (fn sum_i64
+    (params (ref a buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len a))))
+    (ret i64)
+    (body
+      (ret (simd_sum_i64 a n))))
+
+  (fn add_f64
+    (params (mut dst buf) (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len dst)) (le n (len a)) (le n (len b))))
+    (ens (eq (len dst) (old (len dst))))
+    (ret unit)
+    (body
+      (simd_add_f64 dst a b n)
+      (ret unit)))
+
+  (fn mul_f64
+    (params (mut dst buf) (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len dst)) (le n (len a)) (le n (len b))))
+    (ens (eq (len dst) (old (len dst))))
+    (ret unit)
+    (body
+      (simd_mul_f64 dst a b n)
+      (ret unit)))
+
+  (fn dot_f64
+    (params (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len a)) (le n (len b))))
+    (ret f64)
+    (body
+      (ret (simd_dot_f64 a b n))))
+
+  (fn dot_f64_bits
+    (params (ref a buf) (ref b buf) (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n (len a)) (le n (len b))))
+    (ret i64)
+    (body
+      (ret (f64_to_bits (simd_dot_f64 a b n)))))
+)

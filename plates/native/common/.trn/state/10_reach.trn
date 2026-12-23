@@ -194,6 +194,10 @@
           (then
             (let ho (call ast_a ast hd))
             (let hl (call ast_b ast hd))
+            (let sc (call simd_op_code src ho hl))
+            (if (gt sc 0)
+              (then
+                (do (call mark_rt_slot ctx (select (le sc 5) 124 (select (eq sc 6) 125 (select (eq sc 7) 126 127)))))))
             (if (and discover_fns (call span_eq_lit src ho hl "call"))
               (then
                 (let cn (call ast_next ast hd))

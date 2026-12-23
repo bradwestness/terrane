@@ -210,6 +210,48 @@
               (let _ir (call emit_i64_range_asm st pool iv))
               (ret iv)))
           (ret (call real_expr_add st (call pool_fresh st pool "fuop" 2)))))
+      ; Pure 128-bit SIMD expression intrinsics: `simd_find_u8`, `simd_sum_i64`, `simd_dot_f64`
+      (if (and (eq flen 12) (or (eq fh 4365775461466064) (eq fh 4431938980640506) (eq fh 4355900867986349)))
+        (then
+          (let arg2 (load ast (add 7 (mul arg1 4))))
+          (if (or (lt arg2 0) (ge arg2 node_count)) (then (ret -1)))
+          (let a1_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks (add rdepth 1)))
+          (let a2_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg2 span_meta emit_checks (add rdepth 1)))
+          (if (eq fh 4431938980640506)
+            (then
+              (if (eq emit_checks 1)
+                (then
+                  (let _o1 (call emit_simd_nonneg src st pool out a2_h span_meta))
+                  (let _o2 (call emit_simd_len_bound src st pool out a1_h a2_h span_meta))))
+              (let sv (call pool_fresh st pool "ssum" 0))
+              (let _sr (call emit_i64_range_asm st pool sv))
+              (ret sv)))
+          (let arg3 (load ast (add 7 (mul arg2 4))))
+          (if (or (lt arg3 0) (ge arg3 node_count)) (then (ret -1)))
+          (let a3_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg3 span_meta emit_checks (add rdepth 1)))
+          (if (eq fh 4355900867986349)
+            (then
+              (if (eq emit_checks 1)
+                (then
+                  (let _o1 (call emit_simd_nonneg src st pool out a3_h span_meta))
+                  (let _o2 (call emit_simd_len_bound src st pool out a1_h a3_h span_meta))
+                  (let _o3 (call emit_simd_len_bound src st pool out a2_h a3_h span_meta))))
+              (ret (call real_expr_add st (call pool_fresh st pool "sdot" 2)))))
+          ; simd_find_u8(data, start, n, needle)
+          (let arg4 (load ast (add 7 (mul arg3 4))))
+          (if (and (ge arg4 0) (lt arg4 node_count))
+            (then (let _a4 (call encode_expr src ast node_count fn_tbl fn_count st pool out arg4 span_meta emit_checks (add rdepth 1)))))
+          (if (eq emit_checks 1)
+            (then (let _ob (call emit_simd_range_bound src st pool out a1_h a2_h a3_h span_meta))))
+          (let fv (call pool_fresh st pool "sfind" 0))
+          (let _fr (call emit_i64_range_asm st pool fv))
+          (let is_bv (eq (load st ST_SMT_MODE) MODE_BV64))
+          (let neg1 (call pool_intern_str st pool (select is_bv "#xffffffffffffffff" "(- 1)")))
+          (let is_m1 (call pool_sexpr2 st pool "=" fv neg1))
+          (let end_h (call pool_sexpr2 st pool (select is_bv "bvadd" "+") a2_h a3_h))
+          (let in_rng (call pool_sexpr2 st pool "and" (call pool_int_cmp st pool 17 fv a2_h) (call pool_int_cmp st pool 14 fv end_h)))
+          (let _fa (call asm_push st (call pool_sexpr2 st pool "or" is_m1 in_rng)))
+          (ret fv)))
       (ret -1)))
 
   ; Encodes a Terrane expression AST node `nid` into an SMT-LIB2 handle in `pool`.
@@ -2132,11 +2174,13 @@
                         (let _cp (call copy_struct_fields st tgt_h new_st))
                         (let _fs (call fld_set st new_st fh2 fsym))
                         (let _es (call env_set st th tlen new_st))))))))
-            ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) -> copy-on-write buffer array havoc
+            ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) / (simd_* dst ...) -> copy-on-write buffer array havoc
             (if (and (eq (load st ST_TRACK_ARRAYS) 1)
                      (or (and (eq klen 5) (eq kh 207630364001408))
                          (or (and (eq klen 8) (eq kh 872859103270382))
-                             (and (eq klen 10) (eq kh 5350554302160622))))
+                             (or (and (eq klen 10) (eq kh 5350554302160622))
+                                 (or (and (eq klen 14) (eq kh 6079884035542438))
+                                     (and (eq klen 12) (or (eq kh 4340310042220092) (eq kh 4431935741141375) (eq kh 4340310042168609) (eq kh 4401615207223416)))))))
                      (ge a1 0) (lt a1 node_count))
               (then
                 (let bspan (load ast (add 5 (mul a1 4))))

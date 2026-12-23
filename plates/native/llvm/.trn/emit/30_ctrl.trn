@@ -88,6 +88,27 @@
       (do (call push_val st v5))
       (do (call push_b st ")\n"))))
 
+  (fn emit_simd_binop_stmt
+    (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val sc i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge sc 1) (le sc 5) (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (ret unit)
+    (body
+      (let a2 (call cs::ast_next ast a1))
+      (let a3 (call cs::ast_next ast a2))
+      (let a4 (call cs::ast_next ast a3))
+      (let v1 (call coerce_val st (call emit_expr ctx st src ast a1 (add depth 1)) true))
+      (let v2 (call coerce_val st (call emit_expr ctx st src ast a2 (add depth 1)) true))
+      (let v3 (call coerce_val st (call emit_expr ctx st src ast a3 (add depth 1)) true))
+      (let v4 (call coerce_val st (call emit_expr ctx st src ast a4 (add depth 1)) false))
+      (do (call push_b st "  call void @trn_rt_simd_binop(ptr "))
+      (do (call push_val st v1)) (do (call push_b st ", ptr "))
+      (do (call push_val st v2)) (do (call push_b st ", ptr "))
+      (do (call push_val st v3)) (do (call push_b st ", i64 "))
+      (do (call push_val st v4)) (do (call push_b st ", i64 "))
+      (do (call push_i64 st (sub sc 1)))
+      (do (call push_b st ")\n"))))
+
   (fn emit_set_field_stmt
     (params (mut ctx cs::EmitState) (mut st LlvmState) (ref src bytes) (ref ast buf) (val a1 i64) (val depth i64))
     (eff alloc)
@@ -263,6 +284,9 @@
         (then (do (call emit_store_elem ctx st src ast a1 true depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "copy_bytes")
         (then (do (call emit_copy_bytes_stmt ctx st src ast a1 depth)) (ret unit)))
+      (let sc (call cs::simd_op_code src ho hl))
+      (if (and (ge sc 1) (le sc 5))
+        (then (do (call emit_simd_binop_stmt ctx st src ast sc a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "set_field")
         (then (do (call emit_set_field_stmt ctx st src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "arena_scope")
