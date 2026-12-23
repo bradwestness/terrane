@@ -4,11 +4,9 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Verified Boundary Codegen (`terrane gen`)
+## Now — Verified Boundary Codegen (`terrane gen` Phase 2 Spokes)
 
-- **Verified Boundary Codegen (`terrane gen` Hub-and-Spoke Substrate):** Lift external impedance mismatches (SQL, REST, gRPC, GraphQL, event schemas) out of unverified string literals into reproducible, human-reviewable `.trn.v.md` Plates verified by Z3 from day one. One shared, pure-Terrane hub (`plates/cli/gen`) defines a canonical Boundary IR (records, tagged unions, bounded/nullable types, Z3 field invariants, typed operations, and least-privilege `read`/`write`/`net` capability tags) plus deterministic emitters for `.trn.v.md` specs, Z3-verified `.trn` structs/codecs/guards, offline `std/sim` mock transports/repositories, and BLAKE3 schema-drift locks (`terrane gen --check`). Thin pluggable flavor spokes target the hub:
-  - *SQL / Schema Flavor (`terrane gen db` + `ext/sql` common driver contract):* Compiles human-reviewed `## Schema` + `## Queries` specs into dialect-safe parameterized queries (`$1`, `?1`, `?`, `@p1`), typed row structs with Z3 invariants, read/write capability separation, forward migrations, and `std/sim` in-memory repos across `ext/sqlite`, `ext/postgres`, and upcoming `ext/mysql`/`ext/mssql`.
-  - *OpenAPI / REST Flavor (`terrane gen client --openapi`):* Kiota-style OpenAPI 3.x generator emitting URL-escaped builders, strict `std/json` codecs, pinned-host `ext/http` + `ext/resilience` clients, and `std/sim` HTTP mocks.
+- **Additional `terrane gen` Flavor Spokes (targeting the shipped `cli/gen/ir` + `cli/gen/emit` hub):** Expand the verified hub-and-spoke boundary codegen substrate beyond the shipped SQL (`terrane gen db` + `ext/sql`) and OpenAPI 3.x (`terrane gen client --openapi`) spokes:
   - *Protobuf / gRPC Flavor (`terrane gen client --proto`):* `.proto` generator emitting `std/proto` codecs and typed `ext/grpc` client/server stubs.
   - *GraphQL Flavor (`terrane gen client --graphql`):* StrawberryShake-style SDL + `.graphql` operation generator emitting selection-set-exact response structs and typed `ext/http` query/mutation clients.
   - *Event / Payload Schema Flavor (`terrane gen schema`):* JSON Schema / Avro / Protobuf / XSD / WSDL payload & SOAP codecs for `ext/kafka`, `ext/nats`, `std/xml`, and webhooks.

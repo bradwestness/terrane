@@ -45,6 +45,7 @@
       (if (eq cmd 17) (then (ret (call run_std_list file (call tlv::find_tlv_bytes res 19) is_json))))
       (if (eq cmd 21) (then (ret (call run_openapi file (call tlv::find_tlv_bytes res 14)))))
       (if (eq cmd 28) (then (ret (call run_lsp_stdio))))
+      (if (eq cmd 31) (then (ret (call run_gen res))))
       (do (host io.write_err "error: command not owned by terrane-mcp\n"))
       (ret 2)))
 )

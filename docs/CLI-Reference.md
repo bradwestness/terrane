@@ -10,7 +10,7 @@ Terrane ships as five capability-scoped native binaries behind the `terrane` ent
 | `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, `oracle` grammar/RL evaluator, and doc/WIT/OpenAPI emitters |
 | `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
 | `terrane-net` | Hot-reload dev watcher (`dev`), external dependency fetcher (`fetch`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
-| `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle (`mcp`) and Language Server Protocol server (`lsp`) |
+| `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle (`mcp`), Language Server Protocol server (`lsp`), Verified Boundary Codegen (`gen`), and `doc`/`init`/`openapi`/`wit`/`std list`/`plate inspect` |
 
 ## Global Options
 
@@ -43,6 +43,25 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | `--workspace` | Scaffold a multi-Plate workspace (`plates/` layout) |
 | `--force` | Overwrite existing files in the target directory |
 | `--json` | Emit machine-readable JSON output |
+
+### `terrane gen <db|client|--check> ...`
+
+Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, and BLAKE3 drift lockfile `gen.lock`) from external schemas via the `cli/gen` hub-and-spoke codegen substrate, or fail closed on drift in CI.
+
+```text
+terrane gen db <schema.md> [--dialect sqlite|postgres|mysql|mssql] [--name <plate>] [-o <dir>] [--json]
+terrane gen client --openapi <spec.json> [--name <plate>] [-o <dir>] [--json]
+terrane gen --check <dir> [schema_file] [--json]
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--dialect <name>` | Target SQL dialect for `gen db`: `sqlite` (default), `postgres`, `mysql`, or `mssql` |
+| `--openapi <spec.json>` | OpenAPI 3.0/3.1 JSON specification input for `gen client` |
+| `--name <plate>` | Override the generated Plate identifier (defaults to sanitized input filename stem) |
+| `-o, --out <dir>` | Output Plate directory (defaults to `plates/<name>`) |
+| `--check` | Verify `<dir>/gen.lock` against live disk files and input schema BLAKE3 digest (exits `1` on drift) |
+| `--json` | Emit structured JSON status output |
 
 ### `terrane std list [filter]`
 

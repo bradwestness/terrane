@@ -1,0 +1,342 @@
+; OpenAPI 3.x / REST flavor spoke targeting `cli/gen/ir` (`cli/gen/openapi_spoke`).
+; Stage-0 (`v0.11.0`) compatible: `while` loops and 2-arg `add`/`bor` only.
+(module cli/gen/openapi_spoke
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use std/json/parser as jp)
+  (use cli/gen/ir as ir)
+
+  (fn is_jws (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (eq c 32) (or (eq c 9) (or (eq c 10) (eq c 13)))))))
+
+  (fn skip_jws
+    (params (ref b bytes) (val p i64) (val e i64))
+    (eff)
+    (req (and (ge p 0) (le p e) (le e (len b))))
+    (ens (and (ge result p) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i p)
+      (while (inv (and (ge i p) (le i e))) (decreases (sub e i)) (and (lt i e) (call is_jws (load_u8 b i)))
+        (set i (add i 1)))
+      (ret i)))
+
+  ; Advances one JSON object member starting at `pos` inside `{...}`, storing
+  ; `[key_s, key_e, val_s, val_e]` into `sp` and returning next position (`-1` if done/invalid).
+  (fn next_obj_entry
+    (params (ref b bytes) (val pos i64) (val end i64) (mut sp buf))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len b)) (ge (len sp) 4)))
+    (ens (and (ge result -1) (le result end)))
+    (ret i64)
+    (body
+      (let_mut p (call skip_jws b pos end))
+      (if (ge p end) (then (ret -1)))
+      (let c0 (load_u8 b p))
+      (if (eq c0 125) (then (ret -1)))
+      (if (eq c0 44) (then (set p (call skip_jws b (add p 1) end))))
+      (if (or (ge p end) (ne (load_u8 b p) 34)) (then (ret -1)))
+      (let ks p)
+      (let ke (call jp::skip_value b p end))
+      (if (or (le ke ks) (gt ke end)) (then (ret -1)))
+      (let cp (call skip_jws b ke end))
+      (if (or (ge cp end) (ne (load_u8 b cp) 58)) (then (ret -1)))
+      (let vs (call skip_jws b (add cp 1) end))
+      (if (ge vs end) (then (ret -1)))
+      (let ve (call jp::skip_value b vs end))
+      (if (or (le ve vs) (gt ve end)) (then (ret -1)))
+      (store sp 0 ks) (store sp 1 ke) (store sp 2 vs) (store sp 3 ve)
+      (ret ve)))
+
+  (fn sanitize_ident
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n0 (len raw))
+      (let n (select (le n0 60) n0 60))
+      (let out (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 raw i))
+        (let ok (or (and (ge c 65) (le c 90)) (or (and (ge c 97) (le c 122)) (or (and (ge c 48) (le c 57)) (eq c 95)))))
+        (if ok
+          (then
+            (if (and (eq (get out count) 0) (and (ge c 48) (le c 57))) (then (do (call sb::str_buf_push_u8 out 95))))
+            (do (call sb::str_buf_push_u8 out c)))
+          (else
+            (if (gt (get out count) 0) (then (do (call sb::str_buf_push_u8 out 95))))))
+        (set i (add i 1)))
+      (let res (call sb::str_buf_finish out))
+      (if (eq (len res) 0) (then (ret "op")))
+      (ret res)))
+
+  (fn json_schema_type
+    (params (ref j bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len j))))
+    (ret i64)
+    (body
+      (let ts (call jp::get_string_at j s e "type" ""))
+      (let n (len ts))
+      (if (or (call cur::slices_eq ts 0 n "integer" 0 7) (call cur::slices_eq ts 0 n "int" 0 3)) (then (ret ir::TY_INT)))
+      (if (call cur::slices_eq ts 0 n "boolean" 0 7) (then (ret ir::TY_BOOL)))
+      (if (call cur::slices_eq ts 0 n "number" 0 6) (then (ret ir::TY_F64)))
+      (ret ir::TY_BYTES)))
+
+  (fn arr_has_str
+    (params (ref j bytes) (val s i64) (val e i64) (ref want bytes))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len j))))
+    (ret bool)
+    (body
+      (let cnt0 (call jp::array_len j s e))
+      (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 128) 128 cnt0)))
+      (let wn (len want))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let item (call jp::array_string_at j s e i ""))
+        (if (and (eq (len item) wn) (call cur::slices_eq item 0 wn want 0 wn)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn parse_schema_record
+    (params (ref j bytes) (ref ir_in bytes) (ref raw_name bytes) (val ss i64) (val se i64))
+    (eff alloc)
+    (req (and (ge ss 0) (le ss se) (le se (len j))))
+    (ret bytes)
+    (body
+      (let pspan (alloc 2))
+      (if (le (call jp::object_find_span j ss se "properties" pspan) 0) (then (ret ir_in)))
+      (let ps (load pspan 0))
+      (let pe (load pspan 1))
+      (if (or (lt ps ss) (gt pe se) (ge ps pe) (ne (load_u8 j ps) 123)) (then (ret ir_in)))
+      (let rspan (alloc 2))
+      (let has_req (gt (call jp::object_find_span j ss se "required" rspan) 0))
+      (let rs (select has_req (load rspan 0) 0))
+      (let re (select has_req (load rspan 1) 0))
+      (let rname (call sanitize_ident raw_name))
+      (let fblob (call sb::str_buf_new 256))
+      (let sp (alloc 4))
+      (let_mut fcnt 0)
+      (let_mut p (add ps 1))
+      (while (inv (and (ge p (add ps 1)) (le p pe) (ge fcnt 0) (le fcnt 64)
+                       (ge (get fblob count) 0) (le (get fblob count) (len (get fblob data)))))
+        (decreases (sub pe p))
+        (and (lt p pe) (lt fcnt 64))
+        (let nxt (call next_obj_entry j p pe sp))
+        (if (le nxt p) (then (break)))
+        (let ks (load sp 0)) (let ke (load sp 1)) (let vs (load sp 2)) (let ve (load sp 3))
+        (if (and (ge ks 0) (le ks ke) (le ke (len j)) (ge vs 0) (le vs ve) (le ve (len j)))
+          (then
+            (let kname (call jp::unescape_string j ks ke))
+            (let fname (call sanitize_ident kname))
+            (let tk (call json_schema_type j vs ve))
+            (let is_req (and has_req (ge rs 0) (le rs re) (le re (len j)) (call arr_has_str j rs re kname)))
+            (let_mut fl (select is_req 0 ir::FL_NULLABLE))
+            (let_mut minv 0)
+            (let_mut maxv 0)
+            (let_mut maxl 0)
+            (if (eq tk ir::TY_BYTES)
+              (then
+                (let ml (call jp::get_i64_at j vs ve "maxLength" 0))
+                (if (gt ml 0) (then (set fl (bor fl ir::FL_HAS_MAX_LEN)) (set maxl ml)))
+                (let minl (call jp::get_i64_at j vs ve "minLength" 0))
+                (if (or (ge minl 1) is_req) (then (set fl (bor fl ir::FL_NON_EMPTY))))))
+            (if (eq tk ir::TY_INT)
+              (then
+                (let mn_sp (alloc 2))
+                (let mx_sp (alloc 2))
+                (let has_mn (gt (call jp::object_find_span j vs ve "minimum" mn_sp) 0))
+                (let has_mx (gt (call jp::object_find_span j vs ve "maximum" mx_sp) 0))
+                (if (and has_mn has_mx)
+                  (then
+                    (let mn (call jp::get_i64_at j vs ve "minimum" 0))
+                    (let mx (call jp::get_i64_at j vs ve "maximum" 0))
+                    (if (le mn mx) (then (set fl (bor fl ir::FL_HAS_RANGE)) (set minv mn) (set maxv mx)))))))
+            (do (call sb::str_buf_push_bytes fblob (call ir::encode_field fname tk fl minv maxv maxl (add fcnt 1) kname)))
+            (set fcnt (add fcnt 1))))
+        (set p nxt))
+      (if (eq fcnt 0) (then (ret ir_in)))
+      (ret (call ir::ir_append_record ir_in rname raw_name fcnt (call sb::str_buf_finish fblob)))))
+
+  (fn method_kind
+    (params (ref m bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len m))
+      (if (call cur::slices_eq m 0 n "get" 0 3) (then (ret ir::OP_GET)))
+      (if (call cur::slices_eq m 0 n "post" 0 4) (then (ret ir::OP_POST)))
+      (if (call cur::slices_eq m 0 n "put" 0 3) (then (ret ir::OP_PUT)))
+      (if (call cur::slices_eq m 0 n "patch" 0 5) (then (ret ir::OP_PATCH)))
+      (if (call cur::slices_eq m 0 n "delete" 0 6) (then (ret ir::OP_DELETE)))
+      (ret 0)))
+
+  (fn parse_path_op
+    (params (ref j bytes) (ref ir_in bytes) (ref route bytes) (ref meth bytes) (val os i64) (val oe i64))
+    (eff alloc)
+    (req (and (ge os 0) (le os oe) (le oe (len j))))
+    (ret bytes)
+    (body
+      (let mk (call method_kind meth))
+      (if (eq mk 0) (then (ret ir_in)))
+      (let oid0 (call jp::get_string_at j os oe "operationId" ""))
+      (let_mut oname "")
+      (if (gt (len oid0) 0)
+        (then (set oname (call sanitize_ident oid0)))
+        (else
+          (let sb0 (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes sb0 meth))
+          (do (call sb::str_buf_push_u8 sb0 95))
+          (do (call sb::str_buf_push_bytes sb0 route))
+          (set oname (call sanitize_ident (call sb::str_buf_finish sb0)))))
+      (let psp (alloc 2))
+      (let pblob (call sb::str_buf_new 128))
+      (let_mut pcnt 0)
+      (if (gt (call jp::object_find_span j os oe "parameters" psp) 0)
+        (then
+          (let pas (load psp 0)) (let pae (load psp 1))
+          (if (and (ge pas os) (le pas pae) (le pae oe))
+            (then
+              (let raw_cnt0 (call jp::array_len j pas pae))
+              (let raw_cnt (select (lt raw_cnt0 0) 0 (select (gt raw_cnt0 32) 32 raw_cnt0)))
+              (let isp (alloc 2))
+              (let_mut i 0)
+              (while (inv (and (ge i 0) (le i raw_cnt) (ge pcnt 0) (le pcnt 32)
+                               (ge (get pblob count) 0) (le (get pblob count) (len (get pblob data)))))
+                (decreases (sub raw_cnt i))
+                (and (lt i raw_cnt) (lt pcnt 32))
+                (if (gt (call jp::array_get_span j pas pae i isp) 0)
+                  (then
+                    (let ps (load isp 0)) (let pe (load isp 1))
+                    (if (and (ge ps pas) (le ps pe) (le pe pae))
+                      (then
+                        (let nm (call sanitize_ident (call jp::get_string_at j ps pe "name" "")))
+                        (let loc (call jp::get_string_at j ps pe "in" ""))
+                        (let ssp (alloc 2))
+                        (let_mut tk ir::TY_BYTES)
+                        (if (gt (call jp::object_find_span j ps pe "schema" ssp) 0)
+                          (then
+                            (let scs (load ssp 0)) (let sce (load ssp 1))
+                            (if (and (ge scs ps) (le scs sce) (le sce pe)) (then (set tk (call json_schema_type j scs sce))))))
+                        (let src_k (select (call cur::slices_eq loc 0 (len loc) "path" 0 4) ir::PSRC_PATH
+                                     (select (call cur::slices_eq loc 0 (len loc) "query" 0 5) ir::PSRC_QUERY 0)))
+                        (if (gt src_k 0)
+                          (then
+                            (do (call sb::str_buf_push_bytes pblob (call ir::encode_param nm tk src_k 0 0 0 0)))
+                            (set pcnt (add pcnt 1))))))))
+                (set i (add i 1)))))))
+      (ret (call ir::ir_append_op ir_in oname mk ir::RET_ONE "bytes" route pcnt (call sb::str_buf_finish pblob)))))
+
+  (fn parse_openapi_to_ir
+    (params (ref openapi_json bytes) (ref plate_name bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (not (call ir::is_valid_ident plate_name)) (then (ret "\x01invalid plate name for openapi_spoke")))
+      (if (not (call jp::validate openapi_json)) (then (ret "\x01invalid OpenAPI JSON document")))
+      (let jn (len openapi_json))
+      (let ver (call jp::get_string_at openapi_json 0 jn "openapi" ""))
+      (if (or (lt (len ver) 2) (not (call cur::slices_eq ver 0 2 "3." 0 2)))
+        (then (ret "\x01missing or unsupported OpenAPI 3.x 'openapi' version")))
+      ; Extract & validate pinned server base URL
+      (let_mut base_url "https://api.example.com")
+      (let svsp (alloc 2))
+      (if (gt (call jp::object_find_span openapi_json 0 jn "servers" svsp) 0)
+        (then
+          (let svs (load svsp 0)) (let sve (load svsp 1))
+          (if (and (ge svs 0) (le svs sve) (le sve jn) (gt (call jp::array_len openapi_json svs sve) 0))
+            (then
+              (let s0sp (alloc 2))
+              (if (gt (call jp::array_get_span openapi_json svs sve 0 s0sp) 0)
+                (then
+                  (let s0s (load s0sp 0)) (let s0e (load s0sp 1))
+                  (if (and (ge s0s svs) (le s0s s0e) (le s0e sve))
+                    (then
+                      (let u0 (call jp::get_string_at openapi_json s0s s0e "url" ""))
+                      (if (gt (len u0) 0)
+                        (then
+                          (let ok_sc (or (and (ge (len u0) 8) (call cur::slices_eq u0 0 8 "https://" 0 8))
+                                         (and (ge (len u0) 7) (call cur::slices_eq u0 0 7 "http://" 0 7))))
+                          (if (not ok_sc) (then (ret "\x01unsafe OpenAPI server URL scheme (expected https:// or http://)")))
+                          (set base_url u0)))))))))))
+      (let src_hash (call b3::blake3_hex openapi_json))
+      (let_mut ir_b (call ir::ir_new plate_name "openapi" base_url src_hash))
+
+      ; Parse `components.schemas`
+      (let csp (alloc 2))
+      (let ssp (alloc 2))
+      (let sp (alloc 4))
+      (if (gt (call jp::object_find_span openapi_json 0 jn "components" csp) 0)
+        (then
+          (let cs (load csp 0)) (let ce (load csp 1))
+          (if (and (ge cs 0) (le cs ce) (le ce jn))
+            (then
+              (if (gt (call jp::object_find_span openapi_json cs ce "schemas" ssp) 0)
+                (then
+                  (let scs (load ssp 0)) (let sce (load ssp 1))
+                  (if (and (ge scs cs) (lt scs sce) (le sce ce) (eq (load_u8 openapi_json scs) 123))
+                    (then
+                      (let_mut p (add scs 1))
+                      (let_mut sc 0)
+                      (while (inv (and (ge p (add scs 1)) (le p sce) (ge sc 0) (le sc 64)))
+                        (decreases (sub sce p))
+                        (and (lt p sce) (lt sc 64))
+                        (let nxt (call next_obj_entry openapi_json p sce sp))
+                        (if (le nxt p) (then (break)))
+                        (let ks (load sp 0)) (let ke (load sp 1)) (let vs (load sp 2)) (let ve (load sp 3))
+                        (if (and (ge ks 0) (le ks ke) (le ke jn) (ge vs 0) (le vs ve) (le ve jn))
+                          (then
+                            (let sname (call jp::unescape_string openapi_json ks ke))
+                            (set ir_b (call parse_schema_record openapi_json ir_b sname vs ve))))
+                        (set p nxt)
+                        (set sc (add sc 1)))))))))))
+
+      ; Parse `paths`
+      (let psp (alloc 2))
+      (let sp2 (alloc 4))
+      (if (gt (call jp::object_find_span openapi_json 0 jn "paths" psp) 0)
+        (then
+          (let ps (load psp 0)) (let pe (load psp 1))
+          (if (and (ge ps 0) (lt ps pe) (le pe jn) (eq (load_u8 openapi_json ps) 123))
+            (then
+              (let_mut p (add ps 1))
+              (let_mut pc 0)
+              (while (inv (and (ge p (add ps 1)) (le p pe) (ge pc 0) (le pc 128)))
+                (decreases (sub pe p))
+                (and (lt p pe) (lt pc 128))
+                (let nxt (call next_obj_entry openapi_json p pe sp))
+                (if (le nxt p) (then (break)))
+                (let ks (load sp 0)) (let ke (load sp 1)) (let vs (load sp 2)) (let ve (load sp 3))
+                (if (and (ge ks 0) (le ks ke) (le ke jn) (ge vs 0) (lt vs ve) (le ve jn) (eq (load_u8 openapi_json vs) 123))
+                  (then
+                    (let route (call jp::unescape_string openapi_json ks ke))
+                    (let_mut mp (add vs 1))
+                    (let_mut mc 0)
+                    (while (inv (and (ge mp (add vs 1)) (le mp ve) (ge mc 0) (le mc 16)))
+                      (decreases (sub ve mp))
+                      (and (lt mp ve) (lt mc 16))
+                      (let mnxt (call next_obj_entry openapi_json mp ve sp2))
+                      (if (le mnxt mp) (then (break)))
+                      (let mks (load sp2 0)) (let mke (load sp2 1)) (let mvs (load sp2 2)) (let mve (load sp2 3))
+                      (if (and (ge mks 0) (le mks mke) (le mke jn) (ge mvs 0) (le mvs mve) (le mve jn))
+                        (then
+                          (let meth (call jp::unescape_string openapi_json mks mke))
+                          (set ir_b (call parse_path_op openapi_json ir_b route meth mvs mve))))
+                      (set mp mnxt)
+                      (set mc (add mc 1)))))
+                (set p nxt)
+                (set pc (add pc 1)))))))
+
+      (let out (call sb::str_buf_new (select (le (len ir_b) 60000) (add (len ir_b) 16) 4096)))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_bytes out ir_b))
+      (let res (call sb::str_buf_finish out))
+      (if (eq (len res) 0) (then (ret "\x01openapi_spoke emit overflow")))
+      (ret res)))
+)
