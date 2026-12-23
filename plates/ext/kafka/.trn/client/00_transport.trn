@@ -1,0 +1,370 @@
+; `ext/kafka/client` part 0: Configs, connection state, TCP/TLS transport, framing RPC, and SASL handshake.
+(module ext/kafka/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/rand as rnd)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/kafka/batch as batch)
+  (use ext/kafka/wire as wire)
+  (use ext/kafka/sasl as sasl)
+
+  (const MAX_FRAME_BYTES i64 16777216)
+
+  (struct KafkaConfig
+    (field host bytes)
+    (field port i64)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field client_id bytes)
+    (field sasl_mech i64)
+    (field username bytes)
+    (field password bytes)
+    (field oauth_token bytes)
+    (field authzid bytes)
+    (field timeout_ms i64))
+
+  (struct KafkaConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field client_id bytes)
+    (field corr_id i64)
+    (field timeout_ms i64)
+    (field last_err bytes))
+
+  (struct KafkaFetchResult
+    (field ok bool)
+    (field error_code i64)
+    (field high_watermark i64)
+    (field decoded_krb1 bytes)
+    (field err bytes))
+
+  (struct KafkaConsumer
+    (field group_id bytes)
+    (field topic bytes)
+    (field partition i64)
+    (field member_id bytes)
+    (field generation_id i64)
+    (field next_offset i64)
+    (field use_kip848 bool)
+    (field heartbeat_interval_ms i64)
+    (field joined bool)
+    (field last_err bytes))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn kafka_config_default
+    (params (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (and (eq (get result port) port) (not (get result use_tls)) (eq (get result sasl_mech) 0)))
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new KafkaConfig host port false tc "terrane-kafka" 0 "" "" "" "" 5000))))
+
+  (fn kafka_config_tls
+    (params (ref host bytes) (val port i64) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (and (eq (get result port) port) (get result use_tls) (eq (get result sasl_mech) 0)))
+    (body
+      (ret (new KafkaConfig host port true tls_cfg "terrane-kafka" 0 "" "" "" "" 5000))))
+
+  (fn kafka_config_with_sasl_plain
+    (params (val cfg KafkaConfig) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (eq (get result sasl_mech) 1))
+    (body
+      (ret (new KafkaConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
+             (get cfg client_id) 1 username password "" "" (get cfg timeout_ms)))))
+
+  (fn kafka_config_with_scram_sha256
+    (params (val cfg KafkaConfig) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (eq (get result sasl_mech) 2))
+    (body
+      (ret (new KafkaConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
+             (get cfg client_id) 2 username password "" "" (get cfg timeout_ms)))))
+
+  (fn kafka_config_with_scram_sha512
+    (params (val cfg KafkaConfig) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (eq (get result sasl_mech) 3))
+    (body
+      (ret (new KafkaConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
+             (get cfg client_id) 3 username password "" "" (get cfg timeout_ms)))))
+
+  (fn kafka_config_with_oauthbearer
+    (params (val cfg KafkaConfig) (ref token bytes) (ref authzid bytes))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (eq (get result sasl_mech) 4))
+    (body
+      (ret (new KafkaConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
+             (get cfg client_id) 4 "" "" token authzid (get cfg timeout_ms)))))
+
+  (fn next_corr_id
+    (params (mut conn KafkaConn))
+    (eff)
+    (ret i64)
+    (body
+      (let c (get conn corr_id))
+      (let_mut nxt 1)
+      (if (and (ge c 1) (lt c 2000000000)) (then (set nxt (add c 1))))
+      (set_field conn corr_id nxt)
+      (ret nxt)))
+
+  (fn be_u32
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add (mul b0 16777216) (mul b1 65536)) (add (mul b2 256) b3)))))
+
+  (fn be_i32
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (call be_u32 src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn transport_write
+    (params (mut conn KafkaConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn KafkaConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_exact_n
+    (params (mut conn KafkaConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (or (not (get conn ok)) (le want 0) (gt want MAX_FRAME_BYTES)) (then (ret "")))
+      (let_mut out (call sb::str_buf_new (select (le want 65536) want 65536)))
+      (let_mut got 0)
+      (let_mut reads 0)
+      (while (inv (and (ge got 0) (le got want) (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads))
+        (and (lt got want) (lt reads 4096))
+        (let rem (sub want got))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call transport_read conn ask))
+        (let clen (len chunk))
+        (if (eq clen 0)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "connection closed during read")
+            (ret "")))
+        (if (gt clen rem)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "read overflow")
+            (ret "")))
+        (do (call sb::str_buf_push_bytes out chunk))
+        (set got (add got clen))
+        (set reads (add reads 1)))
+      (if (ne got want)
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "incomplete frame read")
+          (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn kafka_is_open
+    (params (ref conn KafkaConn))
+    (eff)
+    (ret bool)
+    (ens (eq result (get conn ok)))
+    (body (ret (get conn ok))))
+
+  (fn kafka_last_error
+    (params (ref conn KafkaConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn kafka_close
+    (params (mut conn KafkaConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn kafka_rpc
+    (params (mut conn KafkaConn) (ref req_frame bytes) (val expected_corr_id i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (not (call transport_write conn req_frame))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "write failed")
+          (ret "")))
+      (let hdr (call read_exact_n conn 4))
+      (if (ne (len hdr) 4) (then (ret "")))
+      (let flen (call be_u32 hdr 0))
+      (if (or (lt flen 4) (gt flen MAX_FRAME_BYTES))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "invalid Kafka response frame size")
+          (ret "")))
+      (let resp (call read_exact_n conn flen))
+      (if (ne (len resp) flen) (then (ret "")))
+      (if (ne (call be_i32 resp 0) expected_corr_id)
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "Kafka correlation ID mismatch")
+          (ret "")))
+      (if (not (get conn ok)) (then (ret "")))
+      (ret resp)))
+
+  (fn do_sasl_scram
+    (params (mut conn KafkaConn) (val is_sha512 bool) (ref username bytes) (ref password bytes))
+    (eff alloc net rng)
+    (ret bool)
+    (body
+      (let nonce (call rnd::url_token 18))
+      (let cfb (call sasl::scram_client_first_bare username nonce))
+      (let cf (call sasl::scram_client_first username nonce))
+      (let c1 (call next_corr_id conn))
+      (let req1 (call wire::encode_sasl_auth_req c1 (get conn client_id) cf))
+      (let r1_raw (call kafka_rpc conn req1 c1))
+      (let r1 (call wire::decode_sasl_auth_resp r1_raw))
+      (if (or (not (get r1 ok)) (ne (get r1 error_code) 0))
+        (then
+          (set_field conn last_err "SASL SCRAM client-first rejected")
+          (ret false)))
+      (let sf (call sasl::scram_compute_final is_sha512 password cfb (get r1 auth_bytes)))
+      (if (not (get sf ok))
+        (then
+          (set_field conn last_err (get sf err))
+          (ret false)))
+      (let c2 (call next_corr_id conn))
+      (let req2 (call wire::encode_sasl_auth_req c2 (get conn client_id) (get sf client_final)))
+      (let r2_raw (call kafka_rpc conn req2 c2))
+      (let r2 (call wire::decode_sasl_auth_resp r2_raw))
+      (if (or (not (get r2 ok)) (ne (get r2 error_code) 0))
+        (then
+          (set_field conn last_err "SASL SCRAM client-final rejected")
+          (ret false)))
+      (if (not (call sasl::kafka_scram_verify_server_final (get r2 auth_bytes) (get sf expected_server_sig_b64)))
+        (then
+          (set_field conn last_err "SASL SCRAM server signature verification failed")
+          (ret false)))
+      (ret true)))
+
+  (fn do_sasl_auth
+    (params (mut conn KafkaConn) (ref cfg KafkaConfig))
+    (eff alloc net rng)
+    (ret bool)
+    (body
+      (let mech (get cfg sasl_mech))
+      (if (eq mech sasl::SASL_NONE) (then (ret true)))
+      (let mname (call sasl::sasl_mech_name mech))
+      (if (eq (len mname) 0)
+        (then
+          (set_field conn last_err "unsupported SASL mechanism")
+          (ret false)))
+      (let c0 (call next_corr_id conn))
+      (let hreq (call wire::encode_sasl_handshake_req c0 (get conn client_id) mname))
+      (let hraw (call kafka_rpc conn hreq c0))
+      (if (ne (call wire::decode_sasl_handshake_err hraw) 0)
+        (then
+          (set_field conn last_err "SASL handshake rejected")
+          (ret false)))
+      (if (eq mech sasl::SASL_SCRAM_SHA256)
+        (then (ret (call do_sasl_scram conn false (get cfg username) (get cfg password)))))
+      (if (eq mech sasl::SASL_SCRAM_SHA512)
+        (then (ret (call do_sasl_scram conn true (get cfg username) (get cfg password)))))
+      (let_mut tok "")
+      (if (eq mech sasl::SASL_PLAIN)
+        (then (set tok (call sasl::sasl_plain_payload (get cfg username) (get cfg password))))
+        (else (set tok (call sasl::sasl_oauthbearer_payload (get cfg oauth_token) (get cfg authzid)))))
+      (let c1 (call next_corr_id conn))
+      (let areq (call wire::encode_sasl_auth_req c1 (get conn client_id) tok))
+      (let araw (call kafka_rpc conn areq c1))
+      (let aresp (call wire::decode_sasl_auth_resp araw))
+      (if (or (not (get aresp ok)) (ne (get aresp error_code) 0))
+        (then
+          (set_field conn last_err "SASL authenticate failed")
+          (ret false)))
+      (ret true)))
+
+  (fn kafka_connect
+    (params (ref cfg KafkaConfig))
+    (eff alloc clock fs net rng)
+    (ret KafkaConn)
+    (body
+      (let_mut conn (new KafkaConn false false -1 (call dummy_tls) (get cfg client_id) 0 (get cfg timeout_ms) ""))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then
+          (set_field conn last_err "invalid broker port")
+          (ret conn)))
+      (if (get cfg use_tls)
+        (then
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then
+              (set_field conn last_err "TLS connect failed")
+              (ret conn)))
+          (set conn (new KafkaConn true true -1 tc (get cfg client_id) 0 (get cfg timeout_ms) "")))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then
+              (set_field conn last_err "TCP connect failed")
+              (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new KafkaConn true false fd (call dummy_tls) (get cfg client_id) 0 (get cfg timeout_ms) ""))))
+      (let c0 (call next_corr_id conn))
+      (let vraw (call kafka_rpc conn (call wire::encode_api_versions_req c0 (get cfg client_id)) c0))
+      (if (ne (call wire::decode_api_versions_err vraw) 0)
+        (then
+          (do (call kafka_close conn))
+          (set_field conn last_err "ApiVersions handshake failed")
+          (ret conn)))
+      (if (not (call do_sasl_auth conn cfg))
+        (then
+          (do (call kafka_close conn))
+          (ret conn)))
+      (ret conn))))

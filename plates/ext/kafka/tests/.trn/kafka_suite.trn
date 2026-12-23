@@ -1,0 +1,112 @@
+; Unit tests for `ext/kafka/batch`, `ext/kafka/wire`, and `ext/kafka/sasl`.
+(module ext/kafka/tests/kafka_suite
+  (use std/core/cursor as cur)
+  (use ext/kafka/batch as batch)
+  (use ext/kafka/wire as wire)
+  (use ext/kafka/sasl as sasl)
+
+  (fn check_codec_roundtrip
+    (params (val codec i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h1 (call batch::batch_pack_header "" "trace-id" "abc-99"))
+      (let h2 (call batch::batch_pack_header h1 "env" "prod"))
+      (let p1 (call batch::batch_pack_record "" "k0" "hello-kafka-record-zero-payload" 0 h2))
+      (let p2 (call batch::batch_pack_record p1 "k1" "hello-kafka-record-one-payload" 25 ""))
+      (let raw (call batch::batch_encode 42 1700000000000 codec p2))
+      (if (lt (len raw) 61) (then (ret false)))
+      (let dec (call batch::batch_decode raw 65536))
+      (if (or (lt (len dec) 2) (ne (load_u8 dec 0) 0)) (then (ret false)))
+      (let krb1 (subslice_bytes dec 1 (sub (len dec) 1)))
+      (if (ne (call batch::batch_base_offset krb1) 42) (then (ret false)))
+      (if (ne (call batch::batch_record_count krb1) 2) (then (ret false)))
+      (if (ne (call batch::batch_record_offset krb1 0) 42) (then (ret false)))
+      (if (ne (call batch::batch_record_offset krb1 1) 43) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_key krb1 0) "k0")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_value krb1 0) "hello-kafka-record-zero-payload")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_key krb1 1) "k1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_value krb1 1) "hello-kafka-record-one-payload")) (then (ret false)))
+      (if (ne (call batch::batch_record_header_count krb1 0) 2) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_header_key krb1 0 0) "trace-id")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_header_val krb1 0 0) "abc-99")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_header_key krb1 0 1) "env")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_header_val krb1 0 1) "prod")) (then (ret false)))
+      ; Corrupt one payload byte and verify CRC32C fails closed.
+      (let n (len raw))
+      (let bad (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store_u8 bad i (load_u8 raw i))
+        (set i (add i 1)))
+      (store_u8 bad (sub n 1) (bxor (load_u8 bad (sub n 1)) 1))
+      (let dec_bad (call batch::batch_decode bad 65536))
+      (if (or (eq (len dec_bad) 0) (eq (load_u8 dec_bad 0) 0)) (then (ret false)))
+      (ret true)))
+
+  (fn test_batch_crc32c_and_codecs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call check_codec_roundtrip batch::CODEC_NONE)) (then (ret false)))
+      (if (not (call check_codec_roundtrip batch::CODEC_GZIP)) (then (ret false)))
+      (if (not (call check_codec_roundtrip batch::CODEC_ZSTD)) (then (ret false)))
+      (ret true)))
+
+  (fn test_wire_tier1_and_consumer_group_codecs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Produce v3 response: corr=7, 1 topic "ev", 1 part 0, err=0, base_offset=100
+      (let pr (call wire::decode_produce_resp "\x00\x00\x00\x07\x00\x00\x00\x01\x00\x02ev\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x64\xff\xff\xff\xff\xff\xff\xff\xff"))
+      (if (or (not (get pr ok)) (ne (get pr error_code) 0) (ne (get pr base_offset) 100)) (then (ret false)))
+      ; FindCoordinator v1 response: corr=8, throttle=0, err=0, msg=null(-1), node=1, host="127.0.0.1", port=9092
+      (let cr (call wire::decode_find_coordinator_resp "\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00\x00\x01\x00\x09127.0.0.1\x00\x00\x23\x84"))
+      (if (or (not (get cr ok)) (ne (get cr error_code) 0) (ne (get cr port) 9092)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get cr host) "127.0.0.1")) (then (ret false)))
+      ; KIP-848 ConsumerGroupHeartbeat v0 flexible response: corr=9, htags=0, throttle=0, err=0, emsg=0(null), mid="m1"(len+1=3), epoch=1, hb=3000, asg!=0xff, 1 topic(len+1=2), uuid(16B), 1 part(len+1=2), part=2
+      (let kr (call wire::decode_kip848_heartbeat_resp "\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x00\x03m1\x00\x00\x00\x01\x00\x00\x0b\xb8\x01\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x00\x00\x00\x02\x00"))
+      (if (or (not (get kr ok)) (ne (get kr error_code) 0) (ne (get kr member_epoch) 1) (ne (get kr partition) 2)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get kr member_id) "m1")) (then (ret false)))
+      ; Truncated frames fail closed
+      (let bad_m (call wire::decode_metadata_resp "\x00\x01"))
+      (if (get bad_m ok) (then (ret false)))
+      (let bad_f (call wire::decode_fetch_resp "\x00\x01"))
+      (if (get bad_f ok) (then (ret false)))
+      (let bad_k (call wire::decode_kip848_heartbeat_resp "\x00\x01"))
+      (if (get bad_k ok) (then (ret false)))
+      ; Verify KIP-848 request encoder emits valid frame
+      (let kreq (call wire::encode_kip848_heartbeat_req 9 "trn" "grp1" "" 0 "events" 30000))
+      (if (lt (len kreq) 26) (then (ret false)))
+      (ret true)))
+
+  (fn test_sasl_plain_scram256_scram512_and_oauthbearer
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pl (call sasl::sasl_plain_payload "admin" "pw123"))
+      (if (not (call cur::bytes_eq pl "\x00admin\x00pw123")) (then (ret false)))
+      (let oa (call sasl::sasl_oauthbearer_payload "jwt.tok.sig" "svc"))
+      (if (not (call cur::bytes_eq oa "n,a=svc,\x01auth=Bearer jwt.tok.sig\x01\x01")) (then (ret false)))
+      ; SCRAM-SHA-256 and SCRAM-SHA-512 roundtrip against valid server-first
+      (let cfb (call sasl::scram_client_first_bare "alice" "cnonce42"))
+      (let sfirst "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=4")
+      (let sf256 (call sasl::scram_compute_final false "secret" cfb sfirst))
+      (if (or (not (get sf256 ok)) (eq (len (get sf256 client_final)) 0) (eq (len (get sf256 expected_server_sig_b64)) 0))
+        (then (ret false)))
+      (let sf512 (call sasl::scram_compute_final true "secret" cfb sfirst))
+      (if (or (not (get sf512 ok)) (eq (len (get sf512 client_final)) 0) (eq (len (get sf512 expected_server_sig_b64)) 0))
+        (then (ret false)))
+      ; Signatures for SHA-256 vs SHA-512 must differ in length (44 vs 88 base64 chars)
+      (if (or (ne (len (get sf256 expected_server_sig_b64)) 44) (ne (len (get sf512 expected_server_sig_b64)) 88))
+        (then (ret false)))
+      ; Reject mismatched server nonce prefix
+      (let bad_nonce (call sasl::scram_compute_final true "secret" cfb "r=WRONGsrv99,s=c2FsdDEyMzQ=,i=4"))
+      (if (get bad_nonce ok) (then (ret false)))
+      ; Reject 0 iterations
+      (let bad_it (call sasl::scram_compute_final false "secret" cfb "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=0"))
+      (if (get bad_it ok) (then (ret false)))
+      (ret true))))

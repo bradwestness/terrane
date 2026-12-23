@@ -1,0 +1,316 @@
+; `ext/kafka/wire` part 0: Kafka API constants, response structs, BE & compact primitives, and framing.
+(module ext/kafka/wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const API_PRODUCE i64 0)
+  (const API_FETCH i64 1)
+  (const API_LIST_OFFSETS i64 2)
+  (const API_METADATA i64 3)
+  (const API_OFFSET_COMMIT i64 8)
+  (const API_OFFSET_FETCH i64 9)
+  (const API_FIND_COORDINATOR i64 10)
+  (const API_JOIN_GROUP i64 11)
+  (const API_HEARTBEAT i64 12)
+  (const API_LEAVE_GROUP i64 13)
+  (const API_SYNC_GROUP i64 14)
+  (const API_SASL_HANDSHAKE i64 17)
+  (const API_API_VERSIONS i64 18)
+  (const API_SASL_AUTHENTICATE i64 36)
+  (const API_CONSUMER_GROUP_HEARTBEAT i64 68)
+
+  (const OFFSET_EARLIEST i64 -2)
+  (const OFFSET_LATEST i64 -1)
+  (const MASK32 i64 4294967295)
+
+  (struct KafkaMetaResp
+    (field ok bool)
+    (field error_code i64)
+    (field broker_id i64)
+    (field broker_host bytes)
+    (field broker_port i64)
+    (field partition_count i64)
+    (field leader_id i64))
+
+  (struct KafkaOffsetResp
+    (field ok bool)
+    (field error_code i64)
+    (field offset i64)
+    (field timestamp i64))
+
+  (struct KafkaProduceResp
+    (field ok bool)
+    (field error_code i64)
+    (field base_offset i64))
+
+  (struct KafkaFetchResp
+    (field ok bool)
+    (field error_code i64)
+    (field high_watermark i64)
+    (field records bytes))
+
+  (struct KafkaSaslResp
+    (field ok bool)
+    (field error_code i64)
+    (field error_msg bytes)
+    (field auth_bytes bytes))
+
+  (struct KafkaCoordResp
+    (field ok bool)
+    (field error_code i64)
+    (field node_id i64)
+    (field host bytes)
+    (field port i64))
+
+  (struct KafkaJoinResp
+    (field ok bool)
+    (field error_code i64)
+    (field generation_id i64)
+    (field leader_id bytes)
+    (field member_id bytes))
+
+  (struct KafkaSyncResp
+    (field ok bool)
+    (field error_code i64)
+    (field topic bytes)
+    (field partition i64))
+
+  (struct KafkaKip848Resp
+    (field ok bool)
+    (field error_code i64)
+    (field member_id bytes)
+    (field member_epoch i64)
+    (field heartbeat_interval_ms i64)
+    (field has_assignment bool)
+    (field partition i64))
+
+  (fn push_i16_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_i32_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_i64_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 56) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 48) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 40) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 32) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_uvarint
+    (params (mut b sb::StrBuf) (val u_in i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let_mut u (select (lt u_in 0) 0 u_in))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 10) (ge u 0))) (decreases (sub 10 g))
+        (and (ge u 128) (lt g 10))
+        (do (call sb::str_buf_push_u8 b (add (rem u 128) 128)))
+        (set u (div u 128))
+        (set g (add g 1)))
+      (do (call sb::str_buf_push_u8 b (rem u 128)))
+      (ret unit)))
+
+  (fn push_kstr
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_i16_be b (len s)))
+      (do (call sb::str_buf_push_bytes b s))
+      (ret unit)))
+
+  (fn push_kbytes
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_i32_be b (len s)))
+      (do (call sb::str_buf_push_bytes b s))
+      (ret unit)))
+
+  (fn push_compact_str
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let slen (len s))
+      (if (gt slen 16777216)
+        (then (do (call push_uvarint b 1)) (ret unit)))
+      (do (call push_uvarint b (add slen 1)))
+      (do (call sb::str_buf_push_bytes b s))
+      (ret unit)))
+
+  (fn rd_i16_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -32768) (le result 32767)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 2) (gt off (sub n 2))) (then (ret 0)))
+      (let u (add (mul (load_u8 src off) 256) (load_u8 src (add off 1))))
+      (if (ge u 32768) (then (ret (sub u 65536))))
+      (ret u)))
+
+  (fn rd_u32_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add (mul b0 16777216) (mul b1 65536)) (add (mul b2 256) b3)))))
+
+  (fn rd_i32_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (body
+      (let u (call rd_u32_be src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn rd_i64_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let hi (call rd_i32_be src off))
+      (let lo (call rd_u32_be src (add off 4)))
+      (ret (add (mul hi 4294967296) lo))))
+
+  (fn rd_uvarint
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret i64)
+    (req (ge (len out_pos) 1))
+    (ens (and (ge result -1) (le result 2147483647)))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (ge pos n) (gt n 16777216)) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut mult 1)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 5) (ge acc 0) (le acc 2147483647) (ge mult 1) (le mult 268435456)))
+        (decreases (sub 5 i)) (lt i 5)
+        (let p (add pos i))
+        (if (ge p n) (then (ret -1)))
+        (let b (load_u8 src p))
+        (let low (rem b 128))
+        (if (and (eq i 4) (gt low 7)) (then (ret -1)))
+        (let term (mul low mult))
+        (if (gt term (sub 2147483647 acc)) (then (ret -1)))
+        (set acc (add acc term))
+        (if (lt b 128)
+          (then (store out_pos 0 (add p 1)) (ret acc)))
+        (if (and (lt i 4) (le mult 2097152)) (then (set mult (mul mult 128))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Read a Kafka nullable string `[i16 len][bytes]` at `pos`, storing next offset in `out_pos[0]` (or `-1` on error).
+  (fn rd_kstr
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret bytes)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (gt n 16777216) (lt (sub n pos) 2))
+        (then (store out_pos 0 -1) (ret "")))
+      (let slen (call rd_i16_be src pos))
+      (let sstart (add pos 2))
+      (if (lt slen 0)
+        (then (store out_pos 0 sstart) (ret "")))
+      (if (gt slen (sub n sstart))
+        (then (store out_pos 0 -1) (ret "")))
+      (store out_pos 0 (add sstart slen))
+      (ret (subslice_bytes src sstart slen))))
+
+  ; Read a Kafka nullable bytes `[i32 len][bytes]` at `pos`.
+  (fn rd_kbytes
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret bytes)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (gt n 16777216) (lt (sub n pos) 4))
+        (then (store out_pos 0 -1) (ret "")))
+      (let blen (call rd_i32_be src pos))
+      (let bstart (add pos 4))
+      (if (lt blen 0)
+        (then (store out_pos 0 bstart) (ret "")))
+      (if (gt blen (sub n bstart))
+        (then (store out_pos 0 -1) (ret "")))
+      (store out_pos 0 (add bstart blen))
+      (ret (subslice_bytes src bstart blen))))
+
+  ; Read a Kafka compact nullable string `[uvarint len+1][bytes]` at `pos`.
+  (fn rd_compact_str
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret bytes)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (gt n 16777216)) (then (store out_pos 0 -1) (ret "")))
+      (let u (call rd_uvarint src pos out_pos))
+      (if (lt u 0) (then (store out_pos 0 -1) (ret "")))
+      (let sstart (load out_pos 0))
+      (if (eq u 0) (then (ret "")))
+      (let slen (sub u 1))
+      (if (or (lt sstart 0) (gt sstart n) (gt slen (sub n sstart)))
+        (then (store out_pos 0 -1) (ret "")))
+      (store out_pos 0 (add sstart slen))
+      (ret (subslice_bytes src sstart slen))))
+
+  ; Wrap payload with 4-byte BE size + Kafka Request Header v1 (or v2 when `flexible == true`).
+  (fn frame_req
+    (params (val api_key i64) (val api_ver i64) (val corr_id i64) (ref client_id bytes) (val flexible bool) (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut inner (call sb::str_buf_new 64))
+      (do (call push_i16_be inner api_key))
+      (do (call push_i16_be inner api_ver))
+      (do (call push_i32_be inner corr_id))
+      (do (call push_kstr inner client_id))
+      (if flexible (then (do (call sb::str_buf_push_u8 inner 0))))
+      (do (call sb::str_buf_push_bytes inner body))
+      (let ib (call sb::str_buf_finish inner))
+      (let_mut out (call sb::str_buf_new 64))
+      (do (call push_i32_be out (len ib)))
+      (do (call sb::str_buf_push_bytes out ib))
+      (ret (call sb::str_buf_finish out)))))

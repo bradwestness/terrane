@@ -1,0 +1,215 @@
+; `ext/kafka/batch` part 0: Castagnoli CRC32C, big-endian helpers, and ZigZag varints.
+(module ext/kafka/batch
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/compress/gzip as gz)
+  (use std/compress/zstd as zdec)
+  (use std/compress/zstd_enc as zenc)
+
+  (const CODEC_NONE i64 0)
+  (const CODEC_GZIP i64 1)
+  (const CODEC_ZSTD i64 4)
+
+  (const MAX_RECORDS i64 1024)
+  (const MAX_HEADERS i64 64)
+  (const CRC32C_POLY i64 2197175160)
+  (const MASK32 i64 4294967295)
+
+  (fn batch_crc32c_slice
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt start 0) (lt length 0) (gt start n) (gt length (sub n start)) (gt n 16777216))
+        (then (ret 0)))
+      (let_mut crc MASK32)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i length))) (decreases (sub length i)) (lt i length)
+        (let b (load_u8 src (add start i)))
+        (set crc (bxor crc b))
+        (let_mut bit 0)
+        (while (inv (and (ge bit 0) (le bit 8))) (decreases (sub 8 bit)) (lt bit 8)
+          (let lsb (band crc 1))
+          (set crc (shr_u crc 1))
+          (if (ne lsb 0) (then (set crc (bxor crc CRC32C_POLY))))
+          (set bit (add bit 1)))
+        (set i (add i 1)))
+      (let res (band (bxor crc MASK32) MASK32))
+      (if (or (lt res 0) (gt res MASK32)) (then (ret 0)))
+      (ret res)))
+
+  (fn crc32c
+    (params (ref src bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body (ret (call batch_crc32c_slice src 0 (len src)))))
+
+  (fn zigzag_encode
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (req (and (ge v -1073741824) (le v 1073741823)))
+    (ens (ge result 0))
+    (body
+      (if (ge v 0) (then (ret (mul v 2))))
+      (ret (sub (mul (sub 0 v) 2) 1))))
+
+  (fn zigzag_decode
+    (params (val u i64))
+    (eff)
+    (ret i64)
+    (req (and (ge u 0) (le u 2147483647)))
+    (body
+      (if (eq (rem u 2) 0) (then (ret (div u 2))))
+      (ret (sub 0 (add (div u 2) 1)))))
+
+  (fn push_i16_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_i32_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_i64_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 56) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 48) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 40) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 32) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn rd_u32_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add (mul b0 16777216) (mul b1 65536)) (add (mul b2 256) b3)))))
+
+  (fn rd_i32_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (body
+      (let u (call rd_u32_be src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn rd_u16_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 65535)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 2) (gt off (sub n 2))) (then (ret 0)))
+      (ret (add (mul (load_u8 src off) 256) (load_u8 src (add off 1))))))
+
+  (fn rd_i64_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let hi (call rd_i32_be src off))
+      (let lo (call rd_u32_be src (add off 4)))
+      (ret (add (mul hi 4294967296) lo))))
+
+  (fn push_uvarint
+    (params (mut b sb::StrBuf) (val u_in i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let_mut u (select (lt u_in 0) 0 u_in))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 10) (ge u 0))) (decreases (sub 10 g))
+        (and (ge u 128) (lt g 10))
+        (do (call sb::str_buf_push_u8 b (add (rem u 128) 128)))
+        (set u (div u 128))
+        (set g (add g 1)))
+      (do (call sb::str_buf_push_u8 b (rem u 128)))
+      (ret unit)))
+
+  (fn push_varint
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let clamped (select (lt v -1073741824) -1073741824 (select (gt v 1073741823) 1073741823 v)))
+      (do (call push_uvarint b (call zigzag_encode clamped)))
+      (ret unit)))
+
+  ; Reads a Kafka unsigned varint (up to 5 bytes / 31 bits) starting at `pos`, storing next offset in `out_pos[0]`.
+  ; Returns decoded value (`0..2147483647`) or `-1` on error/truncation.
+  (fn read_uvarint
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret i64)
+    (req (ge (len out_pos) 1))
+    (ens (and (ge result -1) (le result 2147483647)))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (ge pos n) (gt n 16777216)) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut mult 1)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 5) (ge acc 0) (le acc 2147483647) (ge mult 1) (le mult 268435456)))
+        (decreases (sub 5 i)) (lt i 5)
+        (let p (add pos i))
+        (if (ge p n) (then (ret -1)))
+        (let b (load_u8 src p))
+        (let low (rem b 128))
+        (if (and (eq i 4) (gt low 7)) (then (ret -1)))
+        (let term (mul low mult))
+        (if (gt term (sub 2147483647 acc)) (then (ret -1)))
+        (set acc (add acc term))
+        (if (lt b 128)
+          (then
+            (store out_pos 0 (add p 1))
+            (ret acc)))
+        (if (and (lt i 4) (le mult 2097152)) (then (set mult (mul mult 128))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn read_varint
+    (params (ref src bytes) (val pos i64) (mut out_pos buf) (mut ok_out buf))
+    (eff)
+    (ret i64)
+    (req (and (ge (len out_pos) 1) (ge (len ok_out) 1)))
+    (body
+      (let u (call read_uvarint src pos out_pos))
+      (if (lt u 0)
+        (then (store ok_out 0 0) (ret 0)))
+      (store ok_out 0 1)
+      (ret (call zigzag_decode u)))))

@@ -1,0 +1,157 @@
+; `ext/kafka/batch` part 2: Decoded `KRB1` record-batch readers and roundtrip check.
+(module ext/kafka/batch
+  (fn krb1_valid
+    (params (ref d bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len d))
+      (if (lt n 24) (then (ret false)))
+      (if (not (call cur::slices_eq d 0 4 "KRB1" 0 4)) (then (ret false)))
+      (let codec (call cur::read_u32_le d 12))
+      (let rcnt (call cur::read_u32_le d 16))
+      (let poff (call cur::read_u32_le d 20))
+      (if (or (lt codec 0) (gt codec 7) (lt rcnt 0) (gt rcnt MAX_RECORDS)) (then (ret false)))
+      (ret (and (eq poff (add 24 (mul rcnt 40))) (le poff n)))))
+
+  (fn batch_base_offset
+    (params (ref d bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (not (call krb1_valid d)) (then (ret -1)))
+      (ret (call cur::read_i64_le d 4))))
+
+  (fn batch_codec
+    (params (ref d bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -1) (le result 7)))
+    (body
+      (if (not (call krb1_valid d)) (then (ret -1)))
+      (let c (call cur::read_u32_le d 12))
+      (if (or (lt c 0) (gt c 7)) (then (ret -1)))
+      (ret c)))
+
+  (fn batch_record_count
+    (params (ref d bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MAX_RECORDS)))
+    (body
+      (if (not (call krb1_valid d)) (then (ret 0)))
+      (let c (call cur::read_u32_le d 16))
+      (if (or (lt c 0) (gt c MAX_RECORDS)) (then (ret 0)))
+      (ret c)))
+
+  (fn batch_record_offset
+    (params (ref d bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let cnt (call batch_record_count d))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret -1)))
+      (ret (call cur::read_i64_le d (add 24 (mul idx 40))))))
+
+  (fn batch_record_timestamp
+    (params (ref d bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let cnt (call batch_record_count d))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret 0)))
+      (ret (call cur::read_i64_le d (add (add 24 (mul idx 40)) 8)))))
+
+  (fn krb1_pool_slice
+    (params (ref d bytes) (val idx i64) (val field_off i64))
+    (eff)
+    (ret bytes)
+    (req (and (ge field_off 16) (le field_off 32)))
+    (body
+      (let cnt (call batch_record_count d))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret "")))
+      (let poff (call cur::read_u32_le d 20))
+      (let rbase (add 24 (mul idx 40)))
+      (let soff (call cur::read_u32_le d (add rbase field_off)))
+      (let slen (call cur::read_u32_le d (add rbase (add field_off 4))))
+      (let n (len d))
+      (if (or (lt poff 0) (gt poff n) (lt soff 0) (lt slen 0)) (then (ret "")))
+      (let avail (sub n poff))
+      (if (or (gt soff avail) (gt slen (sub avail soff))) (then (ret "")))
+      (ret (subslice_bytes d (add poff soff) slen))))
+
+  (fn batch_record_key
+    (params (ref d bytes) (val idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call krb1_pool_slice d idx 16))))
+
+  (fn batch_record_value
+    (params (ref d bytes) (val idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call krb1_pool_slice d idx 24))))
+
+  (fn batch_record_header_count
+    (params (ref d bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MAX_HEADERS)))
+    (body (ret (call count_packed_headers (call krb1_pool_slice d idx 32)))))
+
+  (fn read_packed_header_part
+    (params (ref hdrs bytes) (val hidx i64) (val want_val bool))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len hdrs))
+      (if (or (lt hidx 0) (ge hidx MAX_HEADERS) (gt n 16777216)) (then (ret "")))
+      (let_mut off 0)
+      (let_mut cur 0)
+      (while (inv (and (ge off 0) (le off n) (ge cur 0) (le cur MAX_HEADERS))) (decreases (sub n off))
+        (and (lt off n) (lt cur MAX_HEADERS))
+        (if (gt 4 (sub n off)) (then (ret "")))
+        (let kl (call cur::read_u32_le hdrs off))
+        (let ks (add off 4))
+        (if (or (lt kl 0) (gt kl (sub n ks))) (then (ret "")))
+        (let vo (add ks kl))
+        (if (gt 4 (sub n vo)) (then (ret "")))
+        (let vl (call cur::read_u32_le hdrs vo))
+        (let vs (add vo 4))
+        (if (or (lt vl 0) (gt vl (sub n vs))) (then (ret "")))
+        (if (eq cur hidx)
+          (then
+            (if want_val (then (ret (subslice_bytes hdrs vs vl))))
+            (ret (subslice_bytes hdrs ks kl))))
+        (set off (add vs vl))
+        (set cur (add cur 1)))
+      (ret "")))
+
+  (fn batch_record_header_key
+    (params (ref d bytes) (val idx i64) (val hidx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call read_packed_header_part (call krb1_pool_slice d idx 32) hidx false))))
+
+  (fn batch_record_header_val
+    (params (ref d bytes) (val idx i64) (val hidx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call read_packed_header_part (call krb1_pool_slice d idx 32) hidx true))))
+
+  (fn batch_roundtrip_check
+    (params (val codec i64) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pr (call batch_pack_record "" key val 5 ""))
+      (let wire (call batch_encode 100 1700000000 codec pr))
+      (if (eq (len wire) 0) (then (ret "")))
+      (let dec (call batch_decode wire 65536))
+      (if (or (lt (len dec) 2) (ne (load_u8 dec 0) 0)) (then (ret "")))
+      (let krb (subslice_bytes dec 1 (sub (len dec) 1)))
+      (let_mut out (call sb::str_buf_new 32))
+      (do (call sb::str_buf_push_bytes out (call batch_record_key krb 0)))
+      (do (call sb::str_buf_push_u8 out 58))
+      (do (call sb::str_buf_push_bytes out (call batch_record_value krb 0)))
+      (ret (call sb::str_buf_finish out)))))
