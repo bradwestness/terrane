@@ -17377,6 +17377,87 @@ class NativeCliSuite:
             chk = run_cmd([self.terrane, "gen", "--check", str(proto_dir), str(proto_f), "--json"], cwd=root)
             assert json.loads(chk.stdout.decode("utf-8"))["ok"] is True
 
+    def test_xml_serdes_xpath_xslt_and_xquery(self) -> None:
+        """Suite #88: Pure-Terrane XML 1.0 + Namespaces (XXE/Billion-Laughs immune), XPath 1.0/2.0, XSLT 1.0/2.0, and XQuery 1.0/3.1 FLWOR."""
+        exe_ext = ".exe" if sys.platform == "win32" else ""
+        # 1. Verify std/xml and ext/xml modules (Z3 proofs + scenarios + Wasm limits) and run unit suites.
+        run_cmd([self.terrane, "verify", "plates/std/xml", "-j", "2"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/xml", "-j", "2"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/std/xml"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/xml"], cwd=self.repo_root)
+
+        # 2. Build and run a live native consumer exercising XML serdes, XPath, XSLT, XQuery, and XXE rejection.
+        with tempfile.TemporaryDirectory(prefix="trn_xml_e2e_") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+            app = root / "plates" / "xml_app"
+            (app / ".trn").mkdir(parents=True)
+            (app / "_plate.trn.v.md").write_text(
+                "# xml_app\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/xml` (allow: `alloc`)\n"
+                "- `ext/xml` (allow: `alloc`)\n",
+                encoding="utf-8",
+            )
+            (app / "main.trn.v.md").write_text(
+                "# xml_app/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/xml` (allow: `alloc`)\n"
+                "- `ext/xml` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `e2e native test`\n",
+                encoding="utf-8",
+            )
+            (app / ".trn" / "main.trn").write_text(
+                """(module xml_app/main
+  (use std/core/cursor as cur)
+  (use std/xml/doc as xdoc)
+  (use std/xml/xpath as xp)
+  (use ext/xml/xslt as xslt)
+  (use ext/xml/xquery as xq)
+
+  (fn main
+    (params)
+    (eff alloc io)
+    (ret i64)
+    (body
+      ; 1. XML 1.0 + Namespaces + CDATA + entities + canonical/pretty roundtrip + XXE rejection
+      (let src "<?xml version=\\"1.0\\"?><ns:inv xmlns=\\"urn:inv\\" xmlns:ns=\\"urn:ns\\"><!-- hdr --><item sku=\\"A1\\"><name><![CDATA[Bolt & Nut]]></name><qty>4</qty><unit>15</unit></item><item sku=\\"B2\\"><name>Washer</name><qty>10</qty><unit>3</unit></item></ns:inv>")
+      (if (not (call xdoc::xml_is_valid src)) (then (ret 10)))
+      (if (call xdoc::xml_is_valid "<!DOCTYPE x [<!ENTITY xxe SYSTEM \\"file:///etc/passwd\\">]><x>&xxe;</x>") (then (ret 11)))
+      (if (call xdoc::xml_is_valid "<unb:tag/>") (then (ret 12)))
+      (let canon (call xdoc::xml_roundtrip "<r><!-- drop --><a/></r>" -1))
+      (if (not (call cur::bytes_eq canon "<r><a></a></r>")) (then (ret 13)))
+
+      ; 2. XPath 1.0/2.0 axes, predicates, namespace-uri, and aggregates
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text src "namespace-uri(/inv)") "urn:ns")) (then (ret 20)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text src "//item[@sku='A1']/name/text()") "Bolt & Nut")) (then (ret 21)))
+      (if (ne (call xp::xpath_eval_i64 src "sum(//qty)" -1) 14) (then (ret 22)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text src "//item[1]/following-sibling::item[1]/@sku") "B2")) (then (ret 23)))
+
+      ; 3. XSLT 1.0/2.0 template matching, sorting, AVTs, HTML void tags, and text output
+      (let xsl "<xsl:stylesheet version=\\"1.0\\" xmlns:xsl=\\"http://www.w3.org/1999/XSL/Transform\\"><xsl:output method=\\"html\\"/><xsl:template match=\\"/\\"><ul><xsl:apply-templates select=\\"//item\\"><xsl:sort select=\\"unit\\" data-type=\\"number\\" order=\\"ascending\\"/></xsl:apply-templates></ul></xsl:template><xsl:template match=\\"item\\"><li sku=\\"{@sku}\\"><xsl:value-of select=\\"name\\"/></li><br/></xsl:template></xsl:stylesheet>")
+      (let rendered (call xslt::xslt_transform_or_empty src xsl))
+      (if (not (call cur::bytes_eq rendered "<ul><li sku=\\"B2\\">Washer</li><br><li sku=\\"A1\\">Bolt &amp; Nut</li><br></ul>")) (then (ret 30)))
+
+      ; 4. XQuery 1.0/3.1 FLWOR with let, where, order by descending, user function, and direct XML constructor
+      (let q "declare function local:line($sku, $total) { <line sku=\\"{$sku}\\">{$total}</line> }; <totals>{for $it in //item let $t := $it/qty * $it/unit where $t >= 30 order by $t descending return local:line($it/@sku, $t)}</totals>")
+      (let xq_out (call xq::xquery_eval_or_empty src q))
+      (if (not (call cur::bytes_eq xq_out "<totals><line sku=\\"A1\\">60</line><line sku=\\"B2\\">30</line></totals>")) (then (ret 40)))
+
+      (do (host io.write_bytes "XML_STACK_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            bin_p = root / f"xml_app{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/xml_app", "--native", "--no-verify", "-o", str(bin_p)], cwd=root)
+            out = run_cmd([str(bin_p)], cwd=root)
+            assert out.stdout.strip() == b"XML_STACK_E2E_OK", f"xml_app failed:\n{out.stdout!r}\n{out.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -17466,6 +17547,7 @@ class NativeCliSuite:
             self.test_terrane_gen_hub_sql_openapi_and_drift_lock,
             self.test_cel_ast_eval_sql_where_http_policy_and_gen_lowering,
             self.test_terrane_gen_phase2_proto_graphql_schema,
+            self.test_xml_serdes_xpath_xslt_and_xquery,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

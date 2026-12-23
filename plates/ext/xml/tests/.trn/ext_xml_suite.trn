@@ -1,0 +1,55 @@
+; Unit tests for `ext/xml/xslt` and `ext/xml/xquery`.
+(module ext/xml/tests/ext_xml_suite
+  (use std/core/cursor as cur)
+  (use ext/xml/xslt as xslt)
+  (use ext/xml/xquery as xq)
+
+  (fn test_xslt_modes_sort_vars_and_html
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let xml "<catalog><book id=\"1\" feat=\"no\"><title>Zebra</title><price>30</price></book><book id=\"2\" feat=\"yes\"><title>Alpha</title><price>10</price></book><book id=\"3\" feat=\"no\"><title>Beta</title><price>20</price></book></catalog>")
+      ; 1. Modes + priority predicate match + sort descending + variable + HTML void <br>
+      (let xsl "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:output method=\"html\"/><xsl:template match=\"/\"><div><xsl:apply-templates select=\"//book\" mode=\"row\"><xsl:sort select=\"price\" data-type=\"number\" order=\"descending\"/></xsl:apply-templates></div></xsl:template><xsl:template match=\"book[@feat='yes']\" mode=\"row\"><b id=\"{@id}\"><xsl:value-of select=\"title\"/></b><br/></xsl:template><xsl:template match=\"book\" mode=\"row\"><span id=\"{@id}\"><xsl:value-of select=\"title\"/></span><br/></xsl:template></xsl:stylesheet>")
+      (let html (call xslt::xslt_transform_or_empty xml xsl))
+      (if (not (call cur::bytes_eq html "<div><span id=\"1\">Zebra</span><br><span id=\"3\">Beta</span><br><b id=\"2\">Alpha</b><br></div>"))
+        (then (ret false)))
+      ; 2. Dynamic <xsl:element> + <xsl:attribute> + <xsl:copy-of>
+      (let xsl2 "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:template match=\"/\"><xsl:element name=\"wrap\"><xsl:attribute name=\"count\"><xsl:value-of select=\"count(//book)\"/></xsl:attribute><xsl:copy-of select=\"//book[@id='2']/title\"/></xsl:element></xsl:template></xsl:stylesheet>")
+      (let out2 (call xslt::xslt_transform_or_empty xml xsl2))
+      (if (not (call cur::bytes_eq out2 "<wrap count=\"3\"><title>Alpha</title></wrap>"))
+        (then (ret false)))
+      ; 3. XXE blocked in both XML input and XSLT stylesheet
+      (let xxe "<!DOCTYPE x [<!ENTITY e \"boom\">]><x>&e;</x>")
+      (let r_bad1 (call xslt::xslt_transform xxe xsl))
+      (if (eq (load_u8 r_bad1 0) 0) (then (ret false)))
+      (let r_bad2 (call xslt::xslt_transform xml xxe))
+      (if (eq (load_u8 r_bad2 0) 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_xquery_flwor_funcs_and_constructors
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let xml "<db><orders><o id=\"1\" uid=\"u2\" amt=\"50\"/><o id=\"2\" uid=\"u1\" amt=\"20\"/><o id=\"3\" uid=\"u2\" amt=\"80\"/></orders><users><u id=\"u1\">Ada</u><u id=\"u2\">Grace</u></users></db>")
+      ; 1. Multi-for join + let + where + order by descending + user function + comment
+      (let q "(: join orders to users :) declare function local:row($u, $amt) { <row user=\"{$u}\">{$amt}</row> }; <report>{for $o in //o for $u in //u where $o/@uid = $u/@id and $o/@amt >= 30 order by $o/@amt descending return local:row($u/text(), $o/@amt)}</report>")
+      (if (not (call xq::xquery_validate q)) (then (ret false)))
+      (let out (call xq::xquery_eval_or_empty xml q))
+      (if (not (call cur::bytes_eq out "<report><row user=\"Grace\">80</row><row user=\"Grace\">50</row></report>"))
+        (then (ret false)))
+      ; 2. Nested constructors & safe escaping of < and & inside interpolated text
+      (let xml2 "<m><t>a &lt; b &amp; c</t></m>")
+      (let out2 (call xq::xquery_eval_or_empty xml2 "<out><msg>{//t/text()}</msg></out>"))
+      (if (not (call cur::bytes_eq out2 "<out><msg>a &lt; b &amp; c</msg></out>"))
+        (then (ret false)))
+      ; 3. Integer range + if/then/else
+      (let out3 (call xq::xquery_eval_or_empty "<r/>" "<p>{for $n in 1 to 4 return if ($n mod 2 = 0) then <e>{$n}</e> else <o>{$n}</o>}</p>"))
+      (if (not (call cur::bytes_eq out3 "<p><o>1</o><e>2</e><o>3</o><e>4</e></p>"))
+        (then (ret false)))
+      ; 4. XXE blocked
+      (let bad (call xq::xquery_eval "<!DOCTYPE x><x/>" "//x"))
+      (if (eq (load_u8 bad 0) 0) (then (ret false)))
+      (ret true))))

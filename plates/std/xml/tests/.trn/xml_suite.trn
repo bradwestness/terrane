@@ -1,0 +1,70 @@
+; Unit tests for `std/xml/doc` and `std/xml/xpath`.
+(module std/xml/tests/xml_suite
+  (use std/core/cursor as cur)
+  (use std/xml/doc as xdoc)
+  (use std/xml/xpath as xp)
+
+  (fn test_xml_doc_and_security
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Namespaces 1.0 + entities + CDATA + comment + PI + xml:lang
+      (let doc_src "<?xml version=\"1.0\"?><ns:feed xmlns=\"urn:def\" xmlns:ns=\"urn:ns\" xml:lang=\"en\"><!-- note --><?pi data?><item id=\"1\"><![CDATA[a<b&c]]> &amp; &#65; &#x42;</item></ns:feed>")
+      (let pr (call xdoc::parse_xml doc_src))
+      (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret false)))
+      (let dom (subslice_bytes pr 1 (sub (len pr) 1)))
+      (if (not (call xdoc::xml_validate_dom dom)) (then (ret false)))
+      (let rt (call xdoc::xml_root dom))
+      (if (not (call cur::bytes_eq (call xdoc::xml_name dom rt) "ns:feed")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xdoc::xml_local_name dom rt) "feed")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xdoc::xml_ns_uri dom rt) "urn:ns")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xdoc::xml_attr_get dom rt "xml:lang") "\x00en")) (then (ret false)))
+      ; Child <item> inherits default namespace urn:def and decodes CDATA + entities
+      (if (not (call cur::bytes_eq (call xdoc::xml_text dom rt) "a<b&c & A B")) (then (ret false)))
+      ; 2. Compact, pretty, and canonical serialization
+      (if (not (call cur::bytes_eq (call xdoc::xml_roundtrip "<a><b/></a>" 0) "<a><b/></a>")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xdoc::xml_roundtrip "<a><!-- c --><b/></a>" -1) "<a><b></b></a>")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xdoc::xml_roundtrip "<a><b/></a>" 2) "<a>\n  <b/>\n</a>")) (then (ret false)))
+      ; 3. Security & well-formedness rejections (XXE, Billion Laughs, unbound prefix, dup attr, bad comment)
+      (if (call xdoc::xml_is_valid "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><foo>&xxe;</foo>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;\">]><lolz>&lol2;</lolz>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<a xmlns:p=\"\"><p:b/></a>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<unb:a/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<a k=\"1\" k=\"2\"/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<a></b>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<!-- a -- b --><a/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<a x=\"&bogus;\"/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<a/><b/>") (then (ret false)))
+      (ret true)))
+
+  (fn test_xpath_axes_predicates_and_funcs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let xml "<store><book id=\"b1\" cat=\"sys\"><title>Terrane</title><price>30</price></book><book id=\"b2\" cat=\"web\"><title>Pave</title><price>20</price></book><book id=\"b3\" cat=\"sys\"><title>Wasm</title><price>50</price></book></store>")
+      ; Predicates, comparison, and/or/not, positional [last()]
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "//book[@cat='sys' and price > 35]/title/text()") "Wasm")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "/store/book[last()]/title") "Wasm")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_texts_nl xml "//book[position() <= 2]/@id") "b1\nb2")) (then (ret false)))
+      ; Axes: following-sibling, preceding-sibling, parent, ancestor
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "//book[@id='b1']/following-sibling::book[1]/@id") "b2")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "//book[@id='b3']/preceding-sibling::book[1]/@id") "b1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "//title[. = 'Pave']/../@id") "b2")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "name(//price[1]/ancestor::store)") "store")) (then (ret false)))
+      ; Union, sum, count, arithmetic, string functions
+      (if (ne (call xp::xpath_eval_i64 xml "sum(//book[@cat='sys']/price)" -1) 80) (then (ret false)))
+      (if (ne (call xp::xpath_count xml "//book[@cat='web'] | //book[@id='b3']") 2) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "substring(concat('hello-', 'terrane'), 7, 7)") "terrane")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "substring-after('a:b:c', ':')") "b:c")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call xp::xpath_select_text xml "substring-before('a:b:c', ':')") "a")) (then (ret false)))
+      (if (not (call xp::xpath_eval_bool xml "contains(//book[1]/title, 'err') and starts-with(//book[1]/title, 'Ter')")) (then (ret false)))
+      ; Variable env evaluation
+      (let pr (call xdoc::parse_xml xml))
+      (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret false)))
+      (let dom (subslice_bytes pr 1 (sub (len pr) 1)))
+      (let env (call xp::xpath_env_bind "" "want" "\x01web"))
+      (let v (call xp::xpath_eval_env dom (call xdoc::xml_root dom) 1 1 "//book[@cat=$want]/title/text()" env))
+      (if (not (call cur::bytes_eq (call xp::xpath_val_to_string dom v) "Pave")) (then (ret false)))
+      (ret true))))

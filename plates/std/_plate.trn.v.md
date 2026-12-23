@@ -11,6 +11,7 @@ Terrane standard library meta-plate bundling:
 - TOML v1.0 configuration parser (`std/toml`: `Only: alloc`)
 - Protocol Buffers v3 wire codec (`std/proto`: `Only: alloc`)
 - Pure HTML5 XSS-safe structured builder & URL validator (`std/html`: `Only: alloc`)
+- Pure XML 1.0 + Namespaces DOM parser, serializer & XPath selector engine (`std/xml`: `Only: alloc`)
 - Production cryptography primitives (`std/crypto`: `Only: alloc, clock, rng`)
 - Virtualized host, stream, process & simulation plates (`std/io`, `std/time`, `std/rand`, `std/async`, `std/fs`, `std/http`, `std/db`, `std/net`, `std/proc`, `std/sim`)
 
@@ -31,6 +32,7 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 - `std/proto`
 - `std/html`
 - `std/cel`
+- `std/xml`
 - `std/crypto`
 - `std/io`
 - `std/time`

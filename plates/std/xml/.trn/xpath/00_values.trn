@@ -1,0 +1,488 @@
+; `std/xml/xpath` part 0: XPath value encoding, node-set union/order, type conversions, and env.
+(module std/xml/xpath
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/xml/doc as xdoc)
+
+  (const XP_NODESET i64 0)
+  (const XP_STRING i64 1)
+  (const XP_NUMBER i64 2)
+  (const XP_BOOL i64 3)
+  (const XP_ERR i64 4)
+
+  (const MAX_XP_DEPTH i64 24)
+  (const MAX_STEPS i64 50000)
+  (const MAX_NS_ITEMS i64 1024)
+  (const MAX_EXPR_LEN i64 65536)
+
+  ; Mutable evaluation cursor & step-budget state (input slices passed separately by ref).
+  (struct XpState
+    (field pos i64)
+    (field steps i64)
+    (field err bytes))
+
+  (fn xp_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b XP_ERR))
+      (do (call sb::str_buf_push_bytes b msg))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x04XPath error")))
+      (ret out)))
+
+  (fn xp_str
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 32))
+      (do (call sb::str_buf_push_u8 b XP_STRING))
+      (do (call sb::str_buf_push_bytes b s))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x01")))
+      (ret out)))
+
+  (fn xp_num
+    (params (val n i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_u8 b XP_NUMBER))
+      (do (call sb::str_buf_push_i64_le b n))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x02\x00\x00\x00\x00\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn xp_bool
+    (params (val v bool))
+    (eff)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (if v (then (ret "\x03\x01")))
+      (ret "\x03\x00")))
+
+  (fn xp_empty_ns
+    (params)
+    (eff)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body (ret "\x00\x00\x00\x00\x00")))
+
+  (fn xp_single_ns
+    (params (val nid i64) (val attr_p1 i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_u8 b XP_NODESET))
+      (do (call sb::str_buf_push_u32_le b 1))
+      (do (call sb::str_buf_push_u32_le b nid))
+      (do (call sb::str_buf_push_u32_le b attr_p1))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x00\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn xp_tag
+    (params (ref v bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq (len v) 0) (then (ret XP_ERR)))
+      (ret (load_u8 v 0))))
+
+  (fn xp_tick
+    (params (mut st XpState))
+    (eff)
+    (ret bool)
+    (body
+      (if (gt (len (get st err)) 0) (then (ret false)))
+      (let s (get st steps))
+      (if (or (lt s 0) (ge s MAX_STEPS))
+        (then
+          (set_field st err "XPath step budget exceeded")
+          (ret false)))
+      (set_field st steps (add s 1))
+      (ret true)))
+
+  (fn xp_fail
+    (params (mut st XpState) (ref msg bytes))
+    (eff)
+    (ret unit)
+    (body
+      (if (eq (len (get st err)) 0)
+        (then (set_field st err msg)))
+      (ret unit)))
+
+  (fn xpath_val_nodeset_len
+    (params (ref v bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MAX_NS_ITEMS)))
+    (body
+      (if (or (lt (len v) 5) (ne (load_u8 v 0) XP_NODESET)) (then (ret 0)))
+      (let cnt (call cur::read_u32_le v 1))
+      (if (or (lt cnt 0) (gt cnt MAX_NS_ITEMS)) (then (ret 0)))
+      (if (lt (len v) (add 5 (mul cnt 8))) (then (ret 0)))
+      (ret cnt)))
+
+  (fn xpath_val_node_id
+    (params (ref v bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -1) (le result 2047)))
+    (body
+      (let cnt (call xpath_val_nodeset_len v))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret -1)))
+      (let nid (call cur::read_u32_le v (add 5 (mul idx 8))))
+      (if (or (lt nid 0) (gt nid 2047)) (then (ret -1)))
+      (ret nid)))
+
+  (fn xpath_val_attr_idx
+    (params (ref v bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -1) (le result 4095)))
+    (body
+      (let cnt (call xpath_val_nodeset_len v))
+      (if (or (lt idx 0) (ge idx cnt)) (then (ret -1)))
+      (let ap1 (call cur::read_u32_le v (add 9 (mul idx 8))))
+      (if (or (le ap1 0) (gt ap1 4096)) (then (ret -1)))
+      (ret (sub ap1 1))))
+
+  (fn item_string_val
+    (params (ref dom bytes) (val nid i64) (val aidx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ge aidx 0) (then (ret (call xdoc::xml_attr_val dom nid aidx))))
+      (ret (call xdoc::xml_text dom nid))))
+
+  (fn parse_i64_trimmed
+    (params (ref s bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len s))
+      (if (gt n 16777216) (then (ret 0)))
+      (let a (call cur::trim_start s 0 n))
+      (let b (call cur::trim_end s a n))
+      (if (ge a b) (then (ret 0)))
+      (let_mut neg false)
+      (let_mut i a)
+      (if (eq (load_u8 s i) 45)
+        (then (set neg true) (set i (add i 1)))
+        (else (if (eq (load_u8 s i) 43) (then (set i (add i 1))))))
+      (if (ge i b) (then (ret 0)))
+      (let_mut acc 0)
+      (while (inv (and (ge i a) (le i b) (ge acc 0) (le acc 900000000000000000))) (decreases (sub b i)) (lt i b)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57))
+          (then
+            (if neg (then (ret (sub 0 acc))))
+            (ret acc)))
+        (if (gt acc 89999999999999999)
+          (then
+            (if neg (then (ret (sub 0 acc))))
+            (ret acc)))
+        (set acc (add (mul acc 10) (sub c 48)))
+        (set i (add i 1)))
+      (if neg (then (ret (sub 0 acc))))
+      (ret acc)))
+
+  (fn xpath_val_to_string
+    (params (ref dom bytes) (ref v bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len v) 0) (then (ret "")))
+      (let t (call xp_tag v))
+      (if (eq t XP_STRING)
+        (then (ret (subslice_bytes v 1 (sub (len v) 1)))))
+      (if (eq t XP_BOOL)
+        (then
+          (if (and (ge (len v) 2) (ne (load_u8 v 1) 0)) (then (ret "true")))
+          (ret "false")))
+      (if (eq t XP_NUMBER)
+        (then
+          (if (lt (len v) 9) (then (ret "0")))
+          (let num (call cur::read_i64_le v 1))
+          (let_mut sb_out (call sb::str_buf_new 24))
+          (do (call sb::str_buf_push_i64 sb_out num))
+          (ret (call sb::str_buf_finish sb_out))))
+      (if (eq t XP_NODESET)
+        (then
+          (let cnt (call xpath_val_nodeset_len v))
+          (if (eq cnt 0) (then (ret "")))
+          (let nid (call xpath_val_node_id v 0))
+          (let aidx (call xpath_val_attr_idx v 0))
+          (ret (call item_string_val dom nid aidx))))
+      (ret "")))
+
+  (fn xpath_val_to_bool
+    (params (ref dom bytes) (ref v bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let t (call xp_tag v))
+      (if (eq t XP_BOOL) (then (ret (and (ge (len v) 2) (ne (load_u8 v 1) 0)))))
+      (if (eq t XP_NUMBER) (then (ret (and (ge (len v) 9) (ne (call cur::read_i64_le v 1) 0)))))
+      (if (eq t XP_STRING) (then (ret (gt (len v) 1))))
+      (if (eq t XP_NODESET) (then (ret (gt (call xpath_val_nodeset_len v) 0))))
+      (ret false)))
+
+  (fn xpath_val_to_i64
+    (params (ref dom bytes) (ref v bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let t (call xp_tag v))
+      (if (eq t XP_NUMBER)
+        (then
+          (if (lt (len v) 9) (then (ret 0)))
+          (ret (call cur::read_i64_le v 1))))
+      (if (eq t XP_BOOL)
+        (then
+          (if (and (ge (len v) 2) (ne (load_u8 v 1) 0)) (then (ret 1)))
+          (ret 0)))
+      (let s (call xpath_val_to_string dom v))
+      (ret (call parse_i64_trimmed s))))
+
+  (fn xpath_env_bind
+    (params (ref env bytes) (ref name bytes) (ref val bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len env)))
+    (body
+      (let_mut out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes out env))
+      (do (call sb::str_buf_push_u32_le out (len name)))
+      (do (call sb::str_buf_push_bytes out name))
+      (do (call sb::str_buf_push_u32_le out (len val)))
+      (do (call sb::str_buf_push_bytes out val))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) (len env)) (then (ret env)))
+      (ret res)))
+
+  (fn xpath_env_get
+    (params (ref env bytes) (ref name bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len env))
+      (if (gt n 16777216) (then (ret "")))
+      (let_mut off 0)
+      (let_mut found "")
+      (while (inv (and (ge off 0) (le off n))) (decreases (sub n off)) (lt off n)
+        (if (gt 4 (sub n off))
+          (then (set off n))
+          (else
+            (let nlen (call cur::read_u32_le env off))
+            (let nstart (add off 4))
+            (if (or (lt nlen 0) (gt nlen (sub n nstart)))
+              (then (set off n))
+              (else
+                (let voff (add nstart nlen))
+                (if (gt 4 (sub n voff))
+                  (then (set off n))
+                  (else
+                    (let vlen (call cur::read_u32_le env voff))
+                    (let vstart (add voff 4))
+                    (if (or (lt vlen 0) (gt vlen (sub n vstart)))
+                      (then (set off n))
+                      (else
+                        (if (call cur::slices_eq env nstart nlen name 0 (len name))
+                          (then (set found (subslice_bytes env vstart vlen))))
+                        (set off (add vstart vlen)))))))))))
+      (ret found)))
+
+  ; Insert `(nid, ap1)` into sorted, deduplicated `(nids, ap1s)` arrays (`cnt <= MAX_NS_ITEMS`).
+  (fn ns_insert_sorted
+    (params (mut nids buf) (mut ap1s buf) (val cnt i64) (val nid i64) (val ap1 i64))
+    (eff)
+    (ret i64)
+    (req (and (ge cnt 0) (le cnt MAX_NS_ITEMS) (ge (len nids) MAX_NS_ITEMS) (ge (len ap1s) MAX_NS_ITEMS)))
+    (ens (and (ge result cnt) (le result MAX_NS_ITEMS)))
+    (body
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos cnt))) (decreases (sub cnt pos)) (lt pos cnt)
+        (let en (load nids pos))
+        (let ea (load ap1s pos))
+        (if (and (eq en nid) (eq ea ap1)) (then (ret cnt)))
+        (if (or (gt en nid) (and (eq en nid) (gt ea ap1)))
+          (then
+            (if (ge cnt MAX_NS_ITEMS) (then (ret cnt)))
+            (let_mut k cnt)
+            (while (inv (and (ge k pos) (le k cnt))) (decreases (sub k pos)) (gt k pos)
+              (store nids k (load nids (sub k 1)))
+              (store ap1s k (load ap1s (sub k 1)))
+              (set k (sub k 1)))
+            (store nids pos nid)
+            (store ap1s pos ap1)
+            (ret (add cnt 1))))
+        (set pos (add pos 1)))
+      (if (ge cnt MAX_NS_ITEMS) (then (ret cnt)))
+      (store nids cnt nid)
+      (store ap1s cnt ap1)
+      (ret (add cnt 1))))
+
+  (fn ns_encode
+    (params (ref nids buf) (ref ap1s buf) (val cnt i64))
+    (eff alloc)
+    (ret bytes)
+    (req (and (ge cnt 0) (le cnt MAX_NS_ITEMS) (ge (len nids) MAX_NS_ITEMS) (ge (len ap1s) MAX_NS_ITEMS)))
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b XP_NODESET))
+      (do (call sb::str_buf_push_u32_le b cnt))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (do (call sb::str_buf_push_u32_le b (load nids i)))
+        (do (call sb::str_buf_push_u32_le b (load ap1s i)))
+        (set i (add i 1)))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x00\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn ns_union
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut nids (alloc MAX_NS_ITEMS))
+      (let_mut ap1s (alloc MAX_NS_ITEMS))
+      (let_mut cnt 0)
+      (let na (call xpath_val_nodeset_len a))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i na) (ge cnt 0) (le cnt MAX_NS_ITEMS))) (decreases (sub na i)) (lt i na)
+        (let nid (call xpath_val_node_id a i))
+        (let aidx (call xpath_val_attr_idx a i))
+        (set cnt (call ns_insert_sorted nids ap1s cnt nid (add aidx 1)))
+        (set i (add i 1)))
+      (let nb (call xpath_val_nodeset_len b))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j nb) (ge cnt 0) (le cnt MAX_NS_ITEMS))) (decreases (sub nb j)) (lt j nb)
+        (let nid (call xpath_val_node_id b j))
+        (let aidx (call xpath_val_attr_idx b j))
+        (set cnt (call ns_insert_sorted nids ap1s cnt nid (add aidx 1)))
+        (set j (add j 1)))
+      (ret (call ns_encode nids ap1s cnt))))
+
+  ; Scalar XPath equality helper (non-recursive).
+  (fn xp_compare_scalar_eq
+    (params (ref dom bytes) (ref lhs bytes) (ref rhs bytes) (val is_ne bool))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tl (call xp_tag lhs))
+      (let tr (call xp_tag rhs))
+      (if (or (eq tl XP_BOOL) (eq tr XP_BOOL))
+        (then
+          (let bl (call xpath_val_to_bool dom lhs))
+          (let br (call xpath_val_to_bool dom rhs))
+          (ret (select is_ne (ne bl br) (eq bl br)))))
+      (if (or (eq tl XP_NUMBER) (eq tr XP_NUMBER))
+        (then
+          (let nl (call xpath_val_to_i64 dom lhs))
+          (let nr (call xpath_val_to_i64 dom rhs))
+          (ret (select is_ne (ne nl nr) (eq nl nr)))))
+      (let sl (call xpath_val_to_string dom lhs))
+      (let sr (call xpath_val_to_string dom rhs))
+      (let eqs (call cur::bytes_eq sl sr))
+      (ret (select is_ne (not eqs) eqs))))
+
+  ; Existential XPath equality (`=` when `is_ne == false`, `!=` when `is_ne == true`).
+  (fn xp_compare_eq
+    (params (ref dom bytes) (ref lhs bytes) (ref rhs bytes) (val is_ne bool))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tl (call xp_tag lhs))
+      (let tr (call xp_tag rhs))
+      (if (and (eq tl XP_NODESET) (ne tr XP_NODESET))
+        (then
+          (let cnt (call xpath_val_nodeset_len lhs))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+            (let s (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (if (call xp_compare_scalar_eq dom (call xp_str s) rhs is_ne) (then (ret true)))
+            (set i (add i 1)))
+          (ret false)))
+      (if (and (ne tl XP_NODESET) (eq tr XP_NODESET))
+        (then
+          (let cnt (call xpath_val_nodeset_len rhs))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+            (let s (call item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
+            (if (call xp_compare_scalar_eq dom lhs (call xp_str s) is_ne) (then (ret true)))
+            (set i (add i 1)))
+          (ret false)))
+      (if (and (eq tl XP_NODESET) (eq tr XP_NODESET))
+        (then
+          (let nl (call xpath_val_nodeset_len lhs))
+          (let nr (call xpath_val_nodeset_len rhs))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i nl))) (decreases (sub nl i)) (lt i nl)
+            (let sl (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (let_mut j 0)
+            (while (inv (and (ge j 0) (le j nr))) (decreases (sub nr j)) (lt j nr)
+              (let sr (call item_string_val dom (call xpath_val_node_id rhs j) (call xpath_val_attr_idx rhs j)))
+              (let eqs (call cur::bytes_eq sl sr))
+              (if (or (and (not is_ne) eqs) (and is_ne (not eqs))) (then (ret true)))
+              (set j (add j 1)))
+            (set i (add i 1)))
+          (ret false)))
+      (ret (call xp_compare_scalar_eq dom lhs rhs is_ne))))
+
+  ; Numeric relational comparison (`op`: 1=<, 2=<=, 3=>, 4=>=), supporting node-sets.
+  (fn rel_i64
+    (params (val a i64) (val b i64) (val op i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (eq op 1) (then (ret (lt a b))))
+      (if (eq op 2) (then (ret (le a b))))
+      (if (eq op 3) (then (ret (gt a b))))
+      (ret (ge a b))))
+
+  (fn xp_compare_rel
+    (params (ref dom bytes) (ref lhs bytes) (ref rhs bytes) (val op i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tl (call xp_tag lhs))
+      (let tr (call xp_tag rhs))
+      (if (and (eq tl XP_NODESET) (ne tr XP_NODESET))
+        (then
+          (let rv (call xpath_val_to_i64 dom rhs))
+          (let cnt (call xpath_val_nodeset_len lhs))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+            (let s (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (if (call rel_i64 (call parse_i64_trimmed s) rv op) (then (ret true)))
+            (set i (add i 1)))
+          (ret false)))
+      (if (and (ne tl XP_NODESET) (eq tr XP_NODESET))
+        (then
+          (let lv (call xpath_val_to_i64 dom lhs))
+          (let cnt (call xpath_val_nodeset_len rhs))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+            (let s (call item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
+            (if (call rel_i64 lv (call parse_i64_trimmed s) op) (then (ret true)))
+            (set i (add i 1)))
+          (ret false)))
+      (let lv (call xpath_val_to_i64 dom lhs))
+      (let rv (call xpath_val_to_i64 dom rhs))
+      (ret (call rel_i64 lv rv op)))))
