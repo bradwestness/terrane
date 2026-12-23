@@ -7,7 +7,7 @@ Terrane ships as five capability-scoped native binaries behind the `terrane` ent
 | Binary | Responsibility |
 | :--- | :--- |
 | `terrane` | Thin CLI argument parser and command dispatcher (zero compiler, SMT, or network authority) |
-| `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, and doc/WIT/OpenAPI emitters |
+| `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, `oracle` grammar/RL evaluator, and doc/WIT/OpenAPI emitters |
 | `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
 | `terrane-net` | Hot-reload dev watcher (`dev`), external dependency fetcher (`fetch`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
 | `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle (`mcp`) and Language Server Protocol server (`lsp`) |
@@ -291,6 +291,37 @@ Start the interactive stdio **Language Server Protocol (LSP)** server (`Content-
 - **Live Diagnostics (`textDocument/publishDiagnostics`):** Real-time error checking on open, edit, and save for `.trn.v.md` VerifiedMark specs, `.trn` modules (`sexpr_lexer`, `sexpr_parser`, `ir_checker`), and Pave `views/*` templates (`cli/plate/view_synth`).
 - **VerifiedMark Contract Hover (`textDocument/hover`):** Hovering any function/symbol in `.trn` (including cross-plate `alias::fn` imports) or `.trn.v.md` displays its signature, docstring, `Given`/`Returns` contracts, `## Permissions`, and `## Limits`; hovering `@asset(...)`, `@svg(...)`, or `{{ param }}` in Pave views shows asset resolution and `@params` types.
 - **Go-to-Definition (`textDocument/definition`) & Document Symbols (`textDocument/documentSymbol`):** Jump across `.trn` ↔ `.trn.v.md` ↔ imported `std/`/`ext/` Plates and from Pave `views/*.html` `@asset`/`@svg` tags directly to `assets/*`.
+
+### `terrane oracle <subcommand>`
+
+Grammar-constrained decoding exporter and parallel JSONL Reinforcement Learning (RL) verification oracle backed by `terrane-verify`'s Z3 worker pool.
+
+#### `terrane oracle grammar`
+
+Export canonical grammar masks for constrained decoding engines (`llama.cpp`, Outlines, Guidance, XGrammar, vLLM):
+
+| Flag | Description |
+| :--- | :--- |
+| `--format <gbnf\|ebnf>` | Output grammar format: `gbnf` (default, `llama.cpp` GBNF) or `ebnf` (W3C/ISO EBNF) |
+| `--target <trn\|spec>` | Language grammar target: `trn` (default, canonical `.trn` SSA/ANF IR) or `spec` (VerifiedMark `0.5` `.trn.v.md`) |
+| `-o, --out <path>` | Write grammar to `<path>` instead of stdout |
+
+#### `terrane oracle eval [batch.jsonl]`
+
+Evaluate a batch of JSONL candidate completions from `[batch.jsonl]` (or stdin when omitted or `-`) across parallel Z3 worker processes, emitting one deterministic JSONL reward record per input line in original order.
+
+| Flag | Description |
+| :--- | :--- |
+| `-j, --jobs <N>` | Parallel verification worker count (default: `1`) |
+| `-o, --out <path>` | Write JSONL results to `<path>` instead of stdout |
+| `--smt-mode <mode>` | Default SMT integer model (`unbounded`, `checked`, `bv`) |
+| `--overflow` | Enable checked integer overflow verification by default |
+| `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 proof cache |
+| `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
+
+**Input JSONL fields:** `id` (string or integer), `spec` (inline `.trn.v.md`), `code` (inline `.trn`), `spec_path` / `code_path` (on-disk alternatives), optional `mode` (`verify` default, `check`, or `lint`), and optional `overflow` (`unbounded` | `checked` | `bv`).
+
+**Output JSONL fields:** `id`, `passed`, `stage`, `reward` (`0.0000`–`1.0000`), `proved`, `total`, `scenarios`, `wasm_bytes`, `elapsed_ms`, and optional `error` / `witness` (`smt` | `scenario` | `vacuity`). Shaped rewards advance monotonically across compiler stages: `parse` (`0.00`) < `spec_parse` (`0.05`) < `check` (`0.10`) < `capability` (`0.15`) < `link` (`0.20`) < `overlay` (`0.25`) < `proof` (`0.30`–`0.75` proportional to `proved/total`) < `wasm` (`0.80`) < `scenario` (`0.85`) < `vacuity` (`0.95`) < `ok` (`1.00`).
 
 ### `terrane lex <file>` / `terrane parse <file>` / `terrane bootstrap`
 

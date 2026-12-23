@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Grammar-Constrained Decoding & Parallel JSONL RL Oracle (`terrane oracle`):**
+  - **Canonical GBNF & EBNF grammar exporter (`cli/oracle/grammar`, `terrane oracle grammar`):** Export complete `llama.cpp`-compatible GBNF and W3C/ISO EBNF grammars for both `.trn` SSA/ANF IR (`--target trn`) and VerifiedMark `0.5` `.trn.v.md` specifications (`--target spec`) via `--format gbnf|ebnf` and `-o <path>` (`63/63` Z3 proofs).
+  - **Zero-dependency JSONL RL batch oracle (`cli/oracle/jsonl`, `tools/terrane_verify`, `cli/argv/router`, `terrane oracle eval`):** Added `terrane oracle eval [batch.jsonl|-] [-j <N>] [-o <path>]` evaluating inline (`spec`/`code`) and on-disk (`spec_path`/`code_path`) candidates across `verify`, `check`, and `lint` modes over `terrane-verify`'s parallel worker pool (`__worker_oracle`). Emits deterministic order-preserving JSONL with Z3-verified monotonic shaped RL rewards (`232/232` proofs, `0.0000`..`1.0000` spanning `parse` -> `spec_parse` -> `check` -> `capability` -> `link` -> `overlay` -> `proof` proportional to `proved/total` -> `wasm` -> `scenario` -> `vacuity` -> `ok`), proof/scenario/Wasm counts, wall-clock latency, and structured SMT/scenario/vacuity witness JSON. Covered by `plates/cli/oracle/tests/oracle_suite` and E2E Suite #79 (`test_terrane_oracle_grammar_and_jsonl_batch`).
+
+### Changed
+- **Stage-0 Bootstrap Lockfile (`scripts/stage0-toolchain.lock`):** Bumped pinned Stage-0 toolchain from `v0.10.0` to `v0.11.0` (Phase 5 native optimizer, expanded GPR register allocation, modern `io_uring`, positional SQLite I/O, and benchmark hygiene).
+
 ## [0.11.0] - 2026-12-22
 
 ### Changed

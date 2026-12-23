@@ -35,8 +35,11 @@
   (const CMD_DEV i64 26)
   (const CMD_FETCH i64 27)
   (const CMD_LSP i64 28)
+  (const CMD_ORACLE_GRAMMAR i64 29)
+  (const CMD_ORACLE_EVAL i64 30)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
+  (const CMD_ORACLE_GROUP i64 102)
 
   ; TLV tags
   (const TAG_POS i64 1)
@@ -84,23 +87,25 @@
   (const TAG_FROZEN i64 43)
   (const TAG_LOCKFILE i64 44)
   (const TAG_NO_VERIFY i64 45)
+  (const TAG_FORMAT i64 46)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 198671598)
+  (const M_JSON i64 1272413422)
   (const M_SELF_HOSTED i64 150)
-  (const M_OVERFLOW i64 132)
-  (const M_NO_CACHE i64 67387572)
+  (const M_OVERFLOW i64 1073741956)
+  (const M_NO_CACHE i64 1141129396)
   (const M_AOT i64 112)
   (const M_NATIVE i64 48)
+  (const M_TARGET i64 536870960)
   (const M_VERIFY i64 67633184)
   (const M_CHECK i64 167772416)
   (const M_FS_RO i64 524352)
   (const M_FS_ROOT i64 524352)
-  (const M_Z3 i64 802980)
-  (const M_SMT_MODE i64 132)
+  (const M_Z3 i64 1074544804)
+  (const M_SMT_MODE i64 1073741956)
   (const M_FN i64 68)
   (const M_SPEC i64 80)
-  (const M_OUT i64 14681392)
+  (const M_OUT i64 1625294128)
   (const M_ARGS i64 64)
   (const M_SEED i64 262336)
   (const M_FUEL i64 64)
@@ -119,10 +124,11 @@
   (const M_UPGRADE_ONLY i64 33554432)
   (const M_DEV_ONLY i64 67108864)
   (const M_FETCH_ONLY i64 134217728)
-  (const M_JOBS i64 278660)
+  (const M_JOBS i64 1074020484)
   (const M_NO_VERIFY i64 112)
+  (const M_ORACLE_GRAMMAR_ONLY i64 536870912)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -251,6 +257,7 @@
       (let _22 (call std/alloc/str_map::str_map_insert m "dev" CMD_DEV))
       (let _23 (call std/alloc/str_map::str_map_insert m "fetch" CMD_FETCH))
       (let _24 (call std/alloc/str_map::str_map_insert m "lsp" CMD_LSP))
+      (let _25 (call std/alloc/str_map::str_map_insert m "oracle" CMD_ORACLE_GROUP))
       (ret m)))
 
   ; Packs `(takes_val << 40) | (tag << 32) | allowed_mask` for the flag lookup table.
@@ -310,12 +317,13 @@
       (let _38 (call std/alloc/str_map::str_map_insert m "--source" (call pack_flag 1 TAG_SOURCE M_UPGRADE_ONLY)))
       (let _39 (call std/alloc/str_map::str_map_insert m "-j" (call pack_flag 1 TAG_JOBS M_JOBS)))
       (let _40 (call std/alloc/str_map::str_map_insert m "--jobs" (call pack_flag 1 TAG_JOBS M_JOBS)))
-      (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_NATIVE)))
+      (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_TARGET)))
       (let _42 (call std/alloc/str_map::str_map_insert m "--interval" (call pack_flag 1 TAG_INTERVAL M_DEV_ONLY)))
       (let _43 (call std/alloc/str_map::str_map_insert m "--max-reloads" (call pack_flag 1 TAG_MAX_RELOADS M_DEV_ONLY)))
       (let _44 (call std/alloc/str_map::str_map_insert m "--frozen" (call pack_flag 0 TAG_FROZEN M_FETCH_ONLY)))
       (let _45 (call std/alloc/str_map::str_map_insert m "--lockfile" (call pack_flag 1 TAG_LOCKFILE M_FETCH_ONLY)))
       (let _46 (call std/alloc/str_map::str_map_insert m "--no-verify" (call pack_flag 0 TAG_NO_VERIFY M_NO_VERIFY)))
+      (let _47 (call std/alloc/str_map::str_map_insert m "--format" (call pack_flag 1 TAG_FORMAT M_ORACLE_GRAMMAR_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -360,24 +368,40 @@
       (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22)))
       (ret (or is_short is_triple))))
 
-  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 28` without shifting overflow.
+  ; Returns `true` if `src[s..s+l]` is a valid oracle grammar format (`gbnf` or `ebnf`).
+  (fn is_valid_grammar_format
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "gbnf" 0 4) (call std/core/cursor::slices_eq src s l "ebnf" 0 4)))))
+
+  ; Returns `true` if `src[s..s+l]` is a valid oracle grammar target (`trn` or `spec`).
+  (fn is_valid_grammar_target
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "trn" 0 3) (call std/core/cursor::slices_eq src s l "spec" 0 4)))))
+
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 30` without shifting overflow.
   (fn cmd_bit
     (params (val cmd_id i64))
     (eff)
-    (req (and (ge cmd_id 1) (le cmd_id 28)))
+    (req (and (ge cmd_id 1) (le cmd_id 30)))
     (ret i64)
     (body
       (let_mut b 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 268435456)))
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 1073741824)))
         (decreases (sub cmd_id i))
-        (and (lt i cmd_id) (le b 134217728))
+        (and (lt i cmd_id) (le b 536870912))
         (set b (mul b 2))
         (set i (add i 1)))
       (ret b)))
 
-  ; Maps a validated CLI command ID (`1..=28`) to its owning capability-scoped tool binary:
+  ; Maps a validated CLI command ID (`1..=30`) to its owning capability-scoped tool binary:
   ; `1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, `0` = invalid.
   (fn tool_for_cmd
     (params (val cmd_id i64))
@@ -385,7 +409,7 @@
     (ens (and (ge result 0) (le result 4)))
     (ret i64)
     (body
-      (if (or (eq cmd_id CMD_CHECK) (eq cmd_id CMD_PROVE) (eq cmd_id CMD_GRAPH) (eq cmd_id CMD_VERIFY) (eq cmd_id CMD_LEX) (eq cmd_id CMD_PARSE) (eq cmd_id CMD_PLATE_VERIFY) (eq cmd_id CMD_TEST) (eq cmd_id CMD_LINT))
+      (if (or (eq cmd_id CMD_CHECK) (eq cmd_id CMD_PROVE) (eq cmd_id CMD_GRAPH) (eq cmd_id CMD_VERIFY) (eq cmd_id CMD_LEX) (eq cmd_id CMD_PARSE) (eq cmd_id CMD_PLATE_VERIFY) (eq cmd_id CMD_TEST) (eq cmd_id CMD_LINT) (eq cmd_id CMD_ORACLE_GRAMMAR) (eq cmd_id CMD_ORACLE_EVAL))
         (then (ret 1)))
       (if (or (eq cmd_id CMD_EMIT) (eq cmd_id CMD_BUILD) (eq cmd_id CMD_RUN) (eq cmd_id CMD_BOOTSTRAP) (eq cmd_id CMD_PLATE_COMPOSE))
         (then (ret 2)))
@@ -515,7 +539,24 @@
             (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 28))
+      (if (eq cmd_id CMD_ORACLE_GROUP)
+        (then
+          (if (lt ntoks 2)
+            (then (ret (call make_err "error: expected subcommand 'grammar' or 'eval' after 'oracle'\n"))))
+          (let s1 (load starts 1))
+          (let l1 (load lens 1))
+          (if (or (lt s1 0) (lt l1 0) (gt s1 (len argv_nul)) (gt l1 (sub (len argv_nul) s1)))
+            (then (ret (call make_err "error: invalid subcommand after 'oracle'\n"))))
+          (if (call is_help_flag argv_nul s1 l1)
+            (then (ret (call make_help STATUS_PRINT))))
+          (if (call std/core/cursor::slices_eq argv_nul s1 l1 "grammar" 0 7)
+            (then (set cmd_id CMD_ORACLE_GRAMMAR))
+            (elif (call std/core/cursor::slices_eq argv_nul s1 l1 "eval" 0 4)
+              (set cmd_id CMD_ORACLE_EVAL))
+            (else (ret (call make_err_slice "error: unknown oracle subcommand '" argv_nul s1 l1 "' (expected grammar or eval)\n"))))
+          (set idx 2)))
+
+      (if (or (lt cmd_id 1) (gt cmd_id 30))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))
@@ -607,8 +648,17 @@
                               (then (ret (call make_err_slice "error: invalid --profile '" argv_nul vs vl "' (expected core or wasm)\n"))))))
                         (if (eq tag TAG_TARGET)
                           (then
-                            (if (not (call is_valid_native_target argv_nul vs vl))
-                              (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, or llvm)\n"))))))
+                            (if (eq cmd_id CMD_ORACLE_GRAMMAR)
+                              (then
+                                (if (not (call is_valid_grammar_target argv_nul vs vl))
+                                  (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected trn or spec)\n")))))
+                              (else
+                                (if (not (call is_valid_native_target argv_nul vs vl))
+                                  (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, or llvm)\n"))))))))
+                        (if (eq tag TAG_FORMAT)
+                          (then
+                            (if (not (call is_valid_grammar_format argv_nul vs vl))
+                              (then (ret (call make_err_slice "error: invalid --format '" argv_nul vs vl "' (expected gbnf or ebnf)\n"))))))
                         (do (call emit_tlv out tag argv_nul vs vl)))))
                   (else
                     (do (call emit_tlv out TAG_POS argv_nul ts tl))

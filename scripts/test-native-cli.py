@@ -15313,6 +15313,135 @@ class NativeCliSuite:
                 eof_ls.close()
                 eof_thr.join(timeout=2.0)
 
+    def test_terrane_oracle_grammar_and_jsonl_batch(self) -> None:
+        """Suite #79: `terrane oracle grammar` (GBNF/EBNF for .trn/.trn.v.md) and parallel `terrane oracle eval` JSONL RL reward harness."""
+        # 1. Grammar exports: all 4 combinations of (gbnf|ebnf) x (trn|spec) + -o output
+        with tempfile.TemporaryDirectory(prefix="trn_oracle_e2e_") as td:
+            td_path = Path(td)
+            g_trn = run_cmd([self.terrane, "oracle", "grammar"], cwd=self.repo_root).stdout.decode("utf-8")
+            assert "root ::= ws module ws" in g_trn and "fn-decl ::=" in g_trn and "quant-expr ::=" in g_trn
+            assert "op-name ::=" in g_trn and "lambda-expr ::=" in g_trn
+            # Every GBNF non-empty non-comment line must have a valid `rule ::= ...` form
+            gbnf_rules = [ln for ln in g_trn.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+            assert len(gbnf_rules) >= 40 and all("::=" in ln for ln in gbnf_rules), gbnf_rules[:5]
+
+            e_trn = run_cmd(
+                [self.terrane, "oracle", "grammar", "--format", "ebnf", "--target", "trn"],
+                cwd=self.repo_root,
+            ).stdout.decode("utf-8")
+            assert "program         = ws, module, ws ;" in e_trn and "lambda_expr" in e_trn
+
+            spec_out = td_path / "spec.gbnf"
+            run_cmd(
+                [self.terrane, "oracle", "grammar", "--format", "gbnf", "--target", "spec", "-o", str(spec_out)],
+                cwd=self.repo_root,
+            )
+            g_spec = spec_out.read_text(encoding="utf-8")
+            assert "## Permissions" in g_spec and "## Behavior" in g_spec and "expect-fail-sec ::=" in g_spec
+
+            e_spec = run_cmd(
+                [self.terrane, "oracle", "grammar", "--format", "ebnf", "--target", "spec"],
+                cwd=self.repo_root,
+            ).stdout.decode("utf-8")
+            assert "spec            = header" in e_spec and "unchecked_item" in e_spec
+
+            # 2. Mixed 6-candidate JSONL batch via stdin AND file with `-j 4` parallel workers
+            good_spec = (
+                "# cand\n\n"
+                "## Permissions\n- Only: `pure`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 0 B\n- Fuel: <= 10000\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `clamp_pos(x: int) -> int`\n"
+                "- Returns `result >= 0`\n"
+                "- When `x > 0`, returns `result == x`\n\n"
+                "| x | returns |\n| --- | --- |\n| -5 | 0 |\n| 7 | 7 |\n"
+            )
+            good_code = (
+                "(module cand\n"
+                "  (fn clamp_pos (params (val x i64)) (eff) (ret i64)\n"
+                "    (body (if (gt x 0) (then (ret x))) (ret 0))))\n"
+            )
+            syntax_bad_code = "(module cand (fn clamp_pos (params"
+            cap_bad_code = (
+                "(module cand\n"
+                "  (fn clamp_pos (params (val x i64)) (eff fs) (ret i64)\n"
+                "    (body (let _w (host fs.write_bytes \"/tmp/nope\" \"x\")) (ret (select (gt x 0) x 0)))))\n"
+            )
+            proof_bad_code = (
+                "(module cand\n"
+                "  (fn clamp_pos (params (val x i64)) (eff) (ret i64)\n"
+                "    (body (if (gt x 0) (then (ret (sub x 1)))) (ret 0))))\n"
+            )
+            vacuity_spec = (
+                "# cand\n\n"
+                "## Permissions\n- Only: `pure`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 0 B\n- Fuel: <= 10000\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `weak_fn(x: int) -> int`\n"
+                "- Returns `result >= 0`\n"
+            )
+            vacuity_code = (
+                "(module cand\n"
+                "  (fn weak_fn (params (val x i64)) (eff) (ret i64)\n"
+                "    (body (ret 0))))\n"
+            )
+
+            batch_items = [
+                {"id": "ok-1", "spec": good_spec, "code": good_code},
+                {"id": "parse-2", "spec": good_spec, "code": syntax_bad_code},
+                {"id": "cap-3", "spec": good_spec, "code": cap_bad_code},
+                {"id": "proof-4", "spec": good_spec, "code": proof_bad_code},
+                {"id": "vacuity-5", "spec": vacuity_spec, "code": vacuity_code},
+                {"id": "check-6", "spec": good_spec, "code": good_code, "mode": "check"},
+            ]
+            batch_text = "\n".join(json.dumps(it) for it in batch_items) + "\n"
+            batch_file = td_path / "batch.jsonl"
+            batch_file.write_text(batch_text, encoding="utf-8")
+            out_file = td_path / "out.jsonl"
+
+            # File input + parallel `-j 4` + `-o out.jsonl`
+            run_cmd(
+                [self.terrane, "oracle", "eval", str(batch_file), "-j", "4", "--no-cache", "-o", str(out_file)],
+                cwd=self.repo_root,
+            )
+            rows = [json.loads(ln) for ln in out_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            assert [r["id"] for r in rows] == ["ok-1", "parse-2", "cap-3", "proof-4", "vacuity-5", "check-6"], rows
+
+            by_id = {r["id"]: r for r in rows}
+            assert by_id["ok-1"]["passed"] is True and by_id["ok-1"]["stage"] == "ok" and by_id["ok-1"]["reward"] == 1.0, by_id["ok-1"]
+            assert by_id["ok-1"]["proved"] >= 2 and by_id["ok-1"]["scenarios"] >= 2 and by_id["ok-1"]["wasm_bytes"] > 0, by_id["ok-1"]
+
+            assert by_id["parse-2"]["passed"] is False and by_id["parse-2"]["stage"] == "parse" and by_id["parse-2"]["reward"] == 0.0, by_id["parse-2"]
+            assert by_id["cap-3"]["passed"] is False and by_id["cap-3"]["stage"] == "capability" and by_id["cap-3"]["reward"] == 0.15, by_id["cap-3"]
+            assert by_id["proof-4"]["passed"] is False and by_id["proof-4"]["stage"] == "proof", by_id["proof-4"]
+            assert 0.3 <= by_id["proof-4"]["reward"] < 0.8, by_id["proof-4"]
+            assert "witness" in by_id["proof-4"] and by_id["proof-4"]["witness"]["kind"] == "smt", by_id["proof-4"]
+
+            assert by_id["vacuity-5"]["passed"] is False and by_id["vacuity-5"]["stage"] == "vacuity" and by_id["vacuity-5"]["reward"] == 0.95, by_id["vacuity-5"]
+            assert by_id["check-6"]["passed"] is True and by_id["check-6"]["stage"] == "ok" and by_id["check-6"]["reward"] == 1.0, by_id["check-6"]
+
+            # Strictly monotonic reward progression for RL credit assignment
+            assert (
+                by_id["parse-2"]["reward"]
+                < by_id["cap-3"]["reward"]
+                < by_id["proof-4"]["reward"]
+                < by_id["vacuity-5"]["reward"]
+                < by_id["ok-1"]["reward"]
+            ), rows
+
+            # 3. Also verify stdin streaming mode (`terrane oracle eval -j 2`) + on-disk spec_path
+            stdin_batch = json.dumps({"id": "disk-7", "spec_path": "examples/snippets/ring_math.trn.v.md"}) + "\n"
+            r_stdin = subprocess.run(
+                [self.terrane, "oracle", "eval", "-j", "2"],
+                input=stdin_batch.encode("utf-8"),
+                cwd=self.repo_root,
+                capture_output=True,
+                timeout=30,
+                check=True,
+            )
+            disk_row = json.loads(r_stdin.stdout.decode("utf-8").strip())
+            assert disk_row["id"] == "disk-7" and disk_row["passed"] is True and disk_row["reward"] == 1.0, disk_row
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -15393,6 +15522,7 @@ class NativeCliSuite:
             self.test_phase5c_uring_pbuf_multishot_templates_and_fair_accept,
             self.test_phase5c_sqlite_positional_io_and_pg_pipeline,
             self.test_phase5d_benchmark_hygiene_microsecond_latency_and_errors,
+            self.test_terrane_oracle_grammar_and_jsonl_batch,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

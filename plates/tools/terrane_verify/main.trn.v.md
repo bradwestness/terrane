@@ -1,14 +1,15 @@
 # tools/terrane_verify/main
 
 Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`,
-`parse`, `graph`, and internal `__verify_file_json`).
+`parse`, `graph`, `oracle`, and internal `__verify_file_json`).
 
 ## Permissions
-- Only: `alloc, io, fs, smt, proc`
+- Only: `alloc, io, clock, fs, smt, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, fs, proc`)
+- `std` (allow: `alloc, clock, fs, proc`)
 - `cli/argv` (allow: `alloc`)
+- `cli/oracle` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
 - `cli/verify` (allow: `alloc, fs`)
@@ -25,7 +26,8 @@ Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `test`, `pl
 
 ### `main() -> int`
 
-Executes `lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`, `parse`, `graph`, or
-internal `__verify_file_json` / `__verify_quiet` / `__prove_quiet` on bare metal with zero `net`, `http`, or `native/*` codegen.
+Executes `lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`, `parse`, `graph`,
+`oracle <grammar|eval>`, or internal `__verify_file_json` / `__verify_quiet` / `__prove_quiet`
+on bare metal with zero `net`, `http`, or `native/*` codegen.
 
 - Returns `result >= 0`
