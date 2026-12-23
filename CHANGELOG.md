@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 - **VerifiedMark Core `0.5` & WebAssembly Profile `0.5` Spec-Strength Hardening (Phase 4):**
   - **Contract primitives `exists`, `count`, and `permutation` (`compiler/{orchestrator,plate_linker,spec_verify,ir_checker,smt_vcgen}`):** Added parse, binder-shadowing, arity/type-checking, and Z3 SMT-LIB2 lowering for `exists(i, lo, hi, body)`, `count(i, lo, hi, body)` (with non-negative/upper bounds and `exists` bridge), and `permutation(a, b)` (with reflexivity, symmetry, transitivity, length-equality, and swap-preservation axioms), plus cross-plate qualified struct literals (`ns::Type { ... }`) in `spec_values` and `tools/terrane_verify/scenarios`.

@@ -13581,9 +13581,11 @@ class NativeCliSuite:
             # Build WITH default Z3 verification enabled (proves 100% obligations pass, then catches stack overflow cleanly!)
             run_cmd([self.terrane, "build", "stack_ovf", "--native", "--no-cache", "-o", str(so_bin)], cwd=ws)
             r3 = subprocess.run([str(so_bin)], capture_output=True, text=True, timeout=15)
-            assert r3.returncode == 139, f"main stack overflow: expected rc 139, got {r3.returncode}; stderr={r3.stderr!r}"
-            expect_so_kind = "STACK_OVERFLOW" if is_win else "SIGSEGV"
-            assert expect_so_kind in r3.stderr and "deep_rec" in r3.stderr and "stack backtrace:" in r3.stderr, r3.stderr
+            is_mac = sys.platform == "darwin"
+            valid_so_rcs = (138, 139) if is_mac else (139,)
+            assert r3.returncode in valid_so_rcs, f"main stack overflow: expected rc in {valid_so_rcs}, got {r3.returncode}; stderr={r3.stderr!r}"
+            expect_so_kinds = ("STACK_OVERFLOW",) if is_win else (("SIGSEGV", "SIGBUS") if is_mac else ("SIGSEGV",))
+            assert any(k in r3.stderr for k in expect_so_kinds) and "deep_rec" in r3.stderr and "stack backtrace:" in r3.stderr, r3.stderr
 
             # 4. Deep recursion stack overflow on a WORKER thread (tests per-thread stack guard + sigaltstack / SetThreadStackGuarantee!)
             wso_src = ws / "worker_so.trn"
@@ -13600,8 +13602,8 @@ class NativeCliSuite:
             )
             run_cmd([self.terrane, "emit", str(wso_src), "--native", "--no-cache", "--no-verify", "-o", str(wso_bin)], cwd=ws)
             r4 = subprocess.run([str(wso_bin)], capture_output=True, text=True, timeout=15)
-            assert r4.returncode == 139, f"worker stack overflow: expected rc 139, got {r4.returncode}; stderr={r4.stderr!r}"
-            assert expect_so_kind in r4.stderr and "worker_rec" in r4.stderr and "stack backtrace:" in r4.stderr, r4.stderr
+            assert r4.returncode in valid_so_rcs, f"worker stack overflow: expected rc in {valid_so_rcs}, got {r4.returncode}; stderr={r4.stderr!r}"
+            assert any(k in r4.stderr for k in expect_so_kinds) and "worker_rec" in r4.stderr and "stack backtrace:" in r4.stderr, r4.stderr
 
             # 5. Hardware SIGFPE / integer divide-by-zero (x86-64 only — ARM64 sdiv returns 0 without trapping)
             import platform
