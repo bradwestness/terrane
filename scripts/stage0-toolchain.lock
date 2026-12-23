@@ -3,9 +3,9 @@
 # download and SHA-256-verify the previous GitHub Release (`vN-1`) 5-tool
 # native archive (`terrane`, `terrane-verify`, `terrane-build`, `terrane-net`,
 # `terrane-mcp`) with zero external compilers required.
-STAGE0_VERSION=0.9.0
+STAGE0_VERSION=0.10.0
 STAGE0_REPO=bradwestness/terrane
-SHA256_x86_64_unknown_linux_gnu=850611cf00c97c5c8747a379878957cc5b915ac93b86222f4b724d27edc5ca96
-SHA256_aarch64_unknown_linux_gnu=f67de9d38f3c1f4e0aacc57040accd23b6bc122c41b529a8b503577437f2a399
-SHA256_aarch64_apple_darwin=1c37daf40a0f7b77638fe619f42ff50b953594e31a0e551ad6969ed4f413463b
-SHA256_x86_64_pc_windows_msvc=74e793a5164d9e877ff489903eb80537a87df9607441ec4545028ca995dc475e
+SHA256_x86_64_unknown_linux_gnu=7ba8d9bd093c07e97a23357694f3483df743c8fc8d3f1f21e8886f6ee91b77d0
+SHA256_aarch64_unknown_linux_gnu=3015b97d1102016c4bdb1b908cb1b085d359911d3885e0103006fc62049b540b
+SHA256_aarch64_apple_darwin=677ef2e78b0a0d5730c334bf045e0f84a2e94298d226ce6eb96a9e1a9bb3b87c
+SHA256_x86_64_pc_windows_msvc=f92d8b69d260fc04f8303e0ca82765529921cdf7f5281dfff22a8d5c1671dbd0

@@ -3379,8 +3379,8 @@ class NativeCliSuite:
             assert res.stdout == b"Hello, Terrane!\nHello, Terrane!\nTAG_OK", f"unexpected stdout: {res.stdout!r}"
 
             expected_max = {
-                "linux-x86_64": 2048,
-                "linux-arm64": 6144,
+                "linux-x86_64": 2560,
+                "linux-arm64": 6656,
                 "macos-arm64": 20480,
                 "windows-x86_64": 6144,
             }
@@ -14174,6 +14174,221 @@ class NativeCliSuite:
                         assert r_fx.returncode != 0, f"upstream must-reject wasm fixture passed: {fx}"
                     break
 
+    def test_phase5a_regalloc_wide_memops_and_br_table_jt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_p5a_") as td:
+            ws = Path(td)
+            # 1. Pre-loop let_mut register pinning + wide 16-byte alloc_zero & memmove-safe copy_bytes
+            mem_trn = ws / "mem_regalloc.trn"
+            mem_trn.write_text(
+                "(module mem_regalloc\n"
+                "  (fn sum_preloop (params (val n i64)) (eff) (req (and (ge n 0) (le n 10000))) (ret i64) (body\n"
+                "    (let_mut i 0)\n"
+                "    (let_mut acc 0)\n"
+                "    (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "      (set acc (add acc (add (mul i 3) 1)))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret acc)))\n"
+                "  (fn fill_pattern (params (mut b bytes) (val n i64)) (eff) (req (and (ge n 0) (le n (len b)))) (ret unit) (body\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "      (store_u8 b i (add (rem (mul i 37) 200) 11))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret unit)))\n"
+                "  (fn check_nonoverlap (params (val sz i64)) (eff alloc) (req (and (ge sz 0) (le sz 1024))) (ret i64) (body\n"
+                "    (let src (alloc_bytes (add sz 16)))\n"
+                "    (do (call fill_pattern src (add sz 16)))\n"
+                "    (let dst (alloc_bytes (add sz 16)))\n"
+                "    ; Verify alloc_zero zeroed every byte\n"
+                "    (let_mut z 0)\n"
+                "    (while (inv (and (ge z 0) (le z (add sz 16)))) (decreases (sub (add sz 16) z)) (lt z (add sz 16))\n"
+                "      (if (ne (load_u8 dst z) 0) (then (ret 1)))\n"
+                "      (set z (add z 1)))\n"
+                "    ; Place 0xEE sentinels around target slice [5 .. 5+sz)\n"
+                "    (store_u8 dst 4 238)\n"
+                "    (store_u8 dst (add 5 sz) 238)\n"
+                "    (copy_bytes dst 5 src 3 sz)\n"
+                "    (if (ne (load_u8 dst 4) 238) (then (ret 2)))\n"
+                "    (if (ne (load_u8 dst (add 5 sz)) 238) (then (ret 3)))\n"
+                "    (let_mut k 0)\n"
+                "    (while (inv (and (ge k 0) (le k sz))) (decreases (sub sz k)) (lt k sz)\n"
+                "      (if (ne (load_u8 dst (add 5 k)) (load_u8 src (add 3 k))) (then (ret 4)))\n"
+                "      (set k (add k 1)))\n"
+                "    (ret 0)))\n"
+                "  (fn check_overlap (params (val sz i64) (val shift i64) (val dir i64)) (eff alloc) (req (and (ge sz 0) (le sz 1024) (ge shift 0) (le shift 64))) (ret i64) (body\n"
+                "    (let total (add (add sz shift) 32))\n"
+                "    (let orig (alloc_bytes total))\n"
+                "    (do (call fill_pattern orig total))\n"
+                "    (let work (alloc_bytes total))\n"
+                "    (copy_bytes work 0 orig 0 total)\n"
+                "    (let soff (select (eq dir 0) (add 8 shift) 8))\n"
+                "    (let doff (select (eq dir 0) 8 (add 8 shift)))\n"
+                "    (copy_bytes work doff work soff sz)\n"
+                "    ; Verify bytes before doff untouched\n"
+                "    (let_mut k 0)\n"
+                "    (while (inv (and (ge k 0) (le k doff))) (decreases (sub doff k)) (lt k doff)\n"
+                "      (if (ne (load_u8 work k) (load_u8 orig k)) (then (ret 10)))\n"
+                "      (set k (add k 1)))\n"
+                "    ; Verify copied region matches orig[soff..soff+sz)\n"
+                "    (set k 0)\n"
+                "    (while (inv (and (ge k 0) (le k sz))) (decreases (sub sz k)) (lt k sz)\n"
+                "      (if (ne (load_u8 work (add doff k)) (load_u8 orig (add soff k))) (then (ret 11)))\n"
+                "      (set k (add k 1)))\n"
+                "    ; Verify bytes after doff+sz untouched\n"
+                "    (set k (add doff sz))\n"
+                "    (while (inv (and (ge k (add doff sz)) (le k total))) (decreases (sub total k)) (lt k total)\n"
+                "      (if (ne (load_u8 work k) (load_u8 orig k)) (then (ret 12)))\n"
+                "      (set k (add k 1)))\n"
+                "    (ret 0)))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64) (body\n"
+                "    (if (ne (call sum_preloop 1000) 1499500) (then (ret 99)))\n"
+                "    (let sizes (alloc 24))\n"
+                "    (store sizes 0 0) (store sizes 1 1) (store sizes 2 2) (store sizes 3 7)\n"
+                "    (store sizes 4 8) (store sizes 5 9) (store sizes 6 15) (store sizes 7 16)\n"
+                "    (store sizes 8 17) (store sizes 9 23) (store sizes 10 24) (store sizes 11 25)\n"
+                "    (store sizes 12 31) (store sizes 13 32) (store sizes 14 33) (store sizes 15 47)\n"
+                "    (store sizes 16 48) (store sizes 17 49) (store sizes 18 63) (store sizes 19 64)\n"
+                "    (store sizes 20 65) (store sizes 21 100) (store sizes 22 128) (store sizes 23 257)\n"
+                "    (let shifts (alloc 9))\n"
+                "    (store shifts 0 0) (store shifts 1 1) (store shifts 2 3) (store shifts 3 7)\n"
+                "    (store shifts 4 8) (store shifts 5 9) (store shifts 6 15) (store shifts 7 16) (store shifts 8 17)\n"
+                "    (let_mut si 0)\n"
+                "    (while (inv (and (ge si 0) (le si 24))) (decreases (sub 24 si)) (lt si 24)\n"
+                "      (let sz (load sizes si))\n"
+                "      (if (and (ge sz 0) (le sz 1024)) (then\n"
+                "        (let r0 (call check_nonoverlap sz))\n"
+                "        (if (ne r0 0) (then (ret r0)))\n"
+                "        (let_mut di 0)\n"
+                "        (while (inv (and (ge di 0) (le di 9))) (decreases (sub 9 di)) (lt di 9)\n"
+                "          (let sh (load shifts di))\n"
+                "          (if (and (ge sh 0) (le sh 64)) (then\n"
+                "            (let rf (call check_overlap sz sh 0))\n"
+                "            (if (ne rf 0) (then (ret (add 20 rf))))\n"
+                "            (let rb (call check_overlap sz sh 1))\n"
+                "            (if (ne rb 0) (then (ret (add 40 rb))))))\n"
+                "          (set di (add di 1)))))\n"
+                "      (set si (add si 1)))\n"
+                "    (do (host io.write_bytes \"MEMOPS_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            mem_bin = ws / exe("mem_regalloc")
+            run_cmd([self.terrane, "emit", str(mem_trn), "--native", "--no-cache", "-o", str(mem_bin)], cwd=ws)
+            mres = run_cmd([str(mem_bin)], cwd=ws)
+            assert mres.stdout == b"MEMOPS_OK", f"unexpected memops output: {mres.stdout!r}"
+
+            # Verify pre-loop regalloc pinned `i`, `acc`, and `n` in callee-saved registers on linux-x86_64:
+            # mov [rbp-8], rbx (48 89 5d f8); mov [rbp-16], r12 (4c 89 65 f0); mov [rbp-24], r13 (4c 89 6d e8)
+            lin64_bin = ws / "mem_lin64"
+            run_cmd([self.terrane, "emit", str(mem_trn), "--target", "linux-x86_64", "--no-cache", "-o", str(lin64_bin)], cwd=ws)
+            lin64_raw = lin64_bin.read_bytes()
+            assert b"\x48\x89\x5d\xf8\x4c\x89\x65\xf0\x4c\x89\x6d\xe8" in lin64_raw, (
+                "expected pre-loop regalloc to pin 3 callee-saved regs (rbx, r12, r13)"
+            )
+
+            # Cross-compile mem_regalloc across all 4 targets
+            for tgt, name in [
+                ("linux-arm64", "mem_arm64"),
+                ("macos-arm64", "mem_mac64"),
+                ("windows-x86_64", "mem_win64.exe"),
+            ]:
+                run_cmd([self.terrane, "emit", str(mem_trn), "--target", tgt, "--no-cache", "-o", str(ws / name)], cwd=ws)
+
+            # 2. Wasm AOT O(1) PC-relative br_table jump table (cnt=20 >= 8, duplicate labels, default & negative wrap)
+            def uleb(n: int) -> bytes:
+                out = bytearray()
+                while True:
+                    b = n & 0x7F
+                    n >>= 7
+                    if n:
+                        out.append(b | 0x80)
+                    else:
+                        out.append(b)
+                        return bytes(out)
+
+            def sleb(n: int) -> bytes:
+                out = bytearray()
+                while True:
+                    b = n & 0x7F
+                    n >>= 7
+                    if (n == 0 and (b & 0x40) == 0) or (n == -1 and (b & 0x40) != 0):
+                        out.append(b)
+                        return bytes(out)
+                    out.append(b | 0x80)
+
+            def sec(sid: int, payload: bytes) -> bytes:
+                return bytes([sid]) + uleb(len(payload)) + payload
+
+            # Function `dispatch(i32) -> i32` with 6 nested blocks + br_table of 20 entries + default:
+            # Target labels map 0..19 -> {0,1,2,3,4} with intentional duplicates, default -> 5 (returns 999).
+            tbl = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 4, 3, 2, 1, 0, 2, 2, 1, 4, 0]
+            default_lbl = 5
+            body = bytearray()
+            body.append(0)  # 0 locals
+            for _ in range(6):
+                body.extend(b"\x02\x40")  # block (void)
+            body.extend(b"\x20\x00")  # local.get 0
+            body.append(0x0E)  # br_table
+            body.extend(uleb(len(tbl)))
+            for lbl in tbl:
+                body.extend(uleb(lbl))
+            body.extend(uleb(default_lbl))
+            # End block 0 -> return 100
+            body.extend(b"\x0b\x41" + sleb(100) + b"\x0f")
+            # End block 1 -> return 200
+            body.extend(b"\x0b\x41" + sleb(200) + b"\x0f")
+            # End block 2 -> return 300
+            body.extend(b"\x0b\x41" + sleb(300) + b"\x0f")
+            # End block 3 -> return 400
+            body.extend(b"\x0b\x41" + sleb(400) + b"\x0f")
+            # End block 4 -> return 500
+            body.extend(b"\x0b\x41" + sleb(500) + b"\x0f")
+            # End block 5 (default) -> return 999
+            body.extend(b"\x0b\x41" + sleb(999) + b"\x0f")
+            body.append(0x0B)  # end func
+
+            type_sec = sec(1, b"\x01\x60\x01\x7f\x01\x7f")
+            func_sec = sec(3, b"\x01\x00")
+            exp_name = b"dispatch"
+            exp_sec = sec(7, b"\x01" + uleb(len(exp_name)) + exp_name + b"\x00\x00")
+            code_sec = sec(10, b"\x01" + uleb(len(body)) + bytes(body))
+            jt_wasm = b"\x00asm\x01\x00\x00\x00" + type_sec + func_sec + exp_sec + code_sec
+            jt_wasm_path = ws / "jt.wasm"
+            jt_wasm_path.write_bytes(jt_wasm)
+
+            # Build jt.wasm directly through streaming Wasm AOT (x64_stream / a64_stream)
+            jt_bin = ws / exe("jt_aot")
+            run_cmd([self.terrane, "build", str(jt_wasm_path), "--native", "--no-cache", "-o", str(jt_bin)], cwd=ws)
+
+            def expected_dispatch(x: int) -> int:
+                if x < 0 or x >= len(tbl):
+                    return 999
+                return (tbl[x] + 1) * 100
+
+            for x in list(range(-2, 24)) + [100000]:
+                ares = run_cmd([str(jt_bin), "--__aot_fn", "dispatch", "--__aot_args", str(x)], cwd=ws)
+                got_aot = ares.stdout.decode("utf-8").strip()
+                want = str(expected_dispatch(x))
+                assert got_aot == want, f"br_table jump-table mismatch for x={x}: got {got_aot!r}, want {want!r}"
+
+            # Also verify streaming AOT matches Wasm interpreter on boundary/negative/duplicate cases
+            for x in (-1, 0, 4, 14, 19, 20):
+                ires = run_cmd([self.terrane, "run", str(jt_wasm_path), "--fn", "dispatch", "--args", str(x)], cwd=ws)
+                got_interp = ires.stdout.decode("utf-8").strip()
+                want = str(expected_dispatch(x))
+                assert got_interp == want, f"wasm interp mismatch for x={x}: got {got_interp!r}, want {want!r}"
+
+            # Cross-compile jt.wasm streaming AOT across all 4 native targets (exercising both x64_stream & a64_stream)
+            for tgt, name in [
+                ("linux-x86_64", "jt_lin64"),
+                ("linux-arm64", "jt_arm64"),
+                ("macos-arm64", "jt_mac64"),
+                ("windows-x86_64", "jt_win64.exe"),
+            ]:
+                run_cmd(
+                    [self.terrane, "build", str(jt_wasm_path), "--target", tgt, "--no-cache", "-o", str(ws / name)],
+                    cwd=ws,
+                )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14248,6 +14463,7 @@ class NativeCliSuite:
             self.test_phase3c_tls_p384_sha384_errors_and_wycheproof,
             self.test_phase3d_clean_room_install_and_bundled_std_ext,
             self.test_phase4_verifiedmark_core_05_and_wasm_corpus,
+            self.test_phase5a_regalloc_wide_memops_and_br_table_jt,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

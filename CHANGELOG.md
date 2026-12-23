@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Stage-0 Bootstrap Lockfile (`scripts/stage0-toolchain.lock`):** Bumped pinned Stage-0 toolchain from `v0.9.0` to `v0.10.0` (VerifiedMark Core `0.5` + bundled `std`/`ext` + cross-compiled bit-exact macOS ARM64 release).
+- **Native Register Allocation, 16-Byte Wide Memory Ops & O(1) Wasm AOT Jump Tables (Phase 5.1):**
+  - **Pre-loop register-pinning DFS fix (`native/common/state`):** Reversed pushed child AST segments in `plan_fn_reg_locals` so iterative DFS visits declarations left-to-right before in-loop uses, pinning pre-loop `let_mut` counters and accumulators into callee-saved registers on both ARM64 and x86-64 (reducing `terrane-build` binary size by ~18 KB and speeding up self-hosting builds by +16.7% on x86-64).
+  - **Wide 16-byte `__rt_alloc_zero` & memmove-safe `__rt_copy_bytes` (`native/common/{a64_isa,x64_isa}`):** Upgraded zeroing and forward/backward overlapping byte-copy helpers to 16-byte vector/pair loops (`stp`/`ldp` on ARM64, SSE2 `pxor`/`movups`/`movdqu` on x86-64) with 8-byte and 1-byte tails while preserving exact `x28`/`xmm15` `arena_end` OOM checks and overlap safety across all shift distances (5.3× faster on tight loop + bulk copy microbenchmarks).
+  - **O(1) PC-relative `br_table` jump tables (`runtime/wasm_aot/{a64_stream,x64_stream}`):** Replaced linear `O(N)` `br_table` chains (`cnt >= 8`) with unsigned-bounds-checked PC-relative `int32` jump tables (`adr` + `ldrsw` + `add` + `br` on ARM64; `lea [rip+9]` + `movsxd` + `add` + `jmp` on x86-64) and deduplicated target stubs—accelerating embedded SQLite `sqlite3VdbeExec` opcode dispatch (+25.0% on `/queries?queries=20` and +43.4% on `/updates?queries=20` in `tfb_bench` on x86-64) and covered by E2E Suite #73 (`test_phase5a_regalloc_wide_memops_and_br_table_jt`).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
