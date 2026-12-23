@@ -1,0 +1,66 @@
+; Unit tests for `ext/mysql/auth` and `ext/mysql/wire`.
+(module ext/mysql/tests/mysql_suite
+  (use std/core/cursor as cur)
+  (use ext/sql/driver as sqld)
+  (use ext/mysql/auth as auth)
+  (use ext/mysql/wire as wire)
+
+  (fn test_auth_handshake_and_prepared_wire
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Handshake v10 with 8B+12B split nonce and caching_sha2_password plugin
+      (let hs_pkt
+        "\x0a8.4.0\x00\x07\x00\x00\x0012345678\x00\xff\xff\xff\x02\x00\xff\x01\x15\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00901234567890\x00caching_sha2_password\x00")
+      (let hs (call wire::decode_handshake_v10 hs_pkt))
+      (if (or (not (get hs ok)) (ne (get hs conn_id) 7)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get hs server_ver) "8.4.0")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get hs auth_nonce) "12345678901234567890")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get hs auth_plugin) "caching_sha2_password")) (then (ret false)))
+      ; 2. Auth scrambles & SSLRequest + HandshakeResponse41
+      (let sc2 (call auth::caching_sha2_scramble "secret" (get hs auth_nonce)))
+      (if (ne (len sc2) 32) (then (ret false)))
+      (let sslr (call wire::encode_ssl_request wire::CAP_PROTOCOL_41))
+      (if (ne (len sslr) 32) (then (ret false)))
+      (let hr (call wire::encode_handshake_response41 "root" sc2 "appdb" "caching_sha2_password" wire::CAP_PROTOCOL_41))
+      (if (lt (len hr) 60) (then (ret false)))
+      ; 3. OK & ERR decoding
+      (let okp (call wire::decode_ok_packet "\x00\x03\x09\x02\x00\x00\x00"))
+      (if (or (not (get okp ok)) (ne (get okp affected_rows) 3) (ne (get okp last_insert_id) 9)) (then (ret false)))
+      (let erp (call wire::decode_err_packet "\xff\x15\x04#28000Access denied"))
+      (if (or (not (get erp ok)) (ne (get erp error_code) 1045)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get erp sql_state) "28000")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get erp message) "Access denied")) (then (ret false)))
+      ; 4. COM_STMT_EXECUTE with ext/sql/driver TLV (INT, TEXT, BOOL, NULL)
+      (let p0 (call sqld::params_new))
+      (let p1 (call sqld::params_push_int p0 25))
+      (let p2 (call sqld::params_push_text p1 "pro"))
+      (let p3 (call sqld::params_push_bool p2 true))
+      (let p4 (call sqld::params_push_null p3))
+      (let ex (call wire::encode_com_stmt_execute 5 p4))
+      ; Byte 0=0x17, bytes 1..4=stmt_id(5), byte 10=null_bitmap(0x08 -> param 3 NULL), byte 11=new_params(1)
+      (if (or (lt (len ex) 24) (ne (load_u8 ex 0) 23) (ne (load_u8 ex 1) 5) (ne (load_u8 ex 10) 8) (ne (load_u8 ex 11) 1))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_text_binary_rows_and_msr1
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; ColumnDefinition41 for col "id" (type LONGLONG=8)
+      (let cd (call wire::decode_col_def41 "\x03def\x03app\x05items\x05items\x02id\x02id\x0c\x3f\x00\x14\x00\x00\x00\x08\x03\x42\x00\x00\x00"))
+      (if (or (not (get cd ok)) (ne (get cd col_type) 8)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get cd name) "id")) (then (ret false)))
+      ; Binary row with 3 cols (LONGLONG=8, VAR_STRING=253, TINY=1): col 1 is NULL -> bit (1+2)=3 -> mask 0x08
+      (let brow (call wire::decode_binary_row_cells "\x00\x08\x65\x00\x00\x00\x00\x00\x00\x00\x01" 3 "\x08\xfd\x01"))
+      (if (or (lt (len brow) 2) (ne (load_u8 brow 0) 0)) (then (ret false)))
+      (let cells (subslice_bytes brow 1 (sub (len brow) 1)))
+      (let cols "\x02\x00\x00\x00id\x04\x00\x00\x00name\x06\x00\x00\x00active")
+      (let msr (call wire::msr1_build cols cells 3 1))
+      (if (or (ne (call wire::msr1_col_count msr) 3) (ne (call wire::msr1_row_count msr) 1)) (then (ret false)))
+      (if (ne (call wire::msr1_cell_i64 msr 0 0) 101) (then (ret false)))
+      (if (not (call wire::msr1_cell_is_null msr 0 1)) (then (ret false)))
+      (if (ne (call wire::msr1_cell_i64 msr 0 2) 1) (then (ret false)))
+      (ret true))))

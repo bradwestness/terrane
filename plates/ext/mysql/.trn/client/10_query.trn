@@ -1,0 +1,275 @@
+; `ext/mysql/client` part 1: COM_PING, COM_QUERY, binary prepared statements, transactions, and MSR1 readers.
+(module ext/mysql/client
+  (fn push_u32_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn is_eof_terminator
+    (params (ref pkt bytes) (val dep_eof bool))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len pkt))
+      (if (eq n 0) (then (ret false)))
+      (if (ne (load_u8 pkt 0) 254) (then (ret false)))
+      (if dep_eof (then (ret (ge n 7))))
+      (ret (lt n 9))))
+
+  (fn read_resultset
+    (params (mut conn MysqlConn) (val is_binary bool))
+    (eff alloc net)
+    (ret MysqlResult)
+    (body
+      (let first (call read_packet conn))
+      (let fn_len (len first))
+      (if (or (not (get conn ok)) (eq fn_len 0))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (let tag (load_u8 first 0))
+      (if (eq tag 0)
+        (then
+          (let okp (call wire::decode_ok_packet first))
+          (ret (new MysqlResult (get okp ok) (get okp affected_rows) (get okp last_insert_id) 0 "" ""))))
+      (if (eq tag 255)
+        (then
+          (let er (call wire::decode_err_packet first))
+          (set_field conn last_err_code (get er error_code))
+          (set_field conn last_err (get er message))
+          (ret (new MysqlResult false 0 0 (get er error_code) (get er message) ""))))
+      ; Resultset column count (1..=128)
+      (let ncols (select (lt tag 251) tag 0))
+      (if (or (le ncols 0) (gt ncols 128))
+        (then (ret (new MysqlResult false 0 0 -1 "unsupported MySQL column count" ""))))
+      (let_mut cols_b (call sb::str_buf_new 128))
+      (let col_types (alloc_bytes ncols))
+      (let_mut ci 0)
+      (while (inv (and (ge ci 0) (le ci ncols))) (decreases (sub ncols ci)) (lt ci ncols)
+        (let cpkt (call read_packet conn))
+        (let cd (call wire::decode_col_def41 cpkt))
+        (if (or (not (get conn ok)) (not (get cd ok)))
+          (then (ret (new MysqlResult false 0 0 -1 "invalid MySQL ColumnDefinition41" ""))))
+        (let cname (get cd name))
+        (do (call push_u32_le cols_b (len cname)))
+        (do (call sb::str_buf_push_bytes cols_b cname))
+        (store_u8 col_types ci (band (get cd col_type) 255))
+        (set ci (add ci 1)))
+      (let dep_eof (get conn deprecate_eof))
+      (if (not dep_eof)
+        (then (let _eof (call read_packet conn))))
+      (let_mut rows_b (call sb::str_buf_new 256))
+      (let_mut nrows 0)
+      (while (inv (and (ge nrows 0) (le nrows 4096))) (decreases (sub 4096 nrows)) (lt nrows 4096)
+        (let rpkt (call read_packet conn))
+        (if (or (not (get conn ok)) (eq (len rpkt) 0))
+          (then (ret (new MysqlResult false 0 0 -1 "truncated MySQL resultset" ""))))
+        (if (eq (load_u8 rpkt 0) 255)
+          (then
+            (let er (call wire::decode_err_packet rpkt))
+            (set_field conn last_err_code (get er error_code))
+            (set_field conn last_err (get er message))
+            (ret (new MysqlResult false 0 0 (get er error_code) (get er message) ""))))
+        (if (call is_eof_terminator rpkt dep_eof) (then (break)))
+        (let_mut dec "")
+        (if is_binary
+          (then (set dec (call wire::decode_binary_row_cells rpkt ncols col_types)))
+          (else (set dec (call wire::decode_text_row_cells rpkt ncols))))
+        (let dlen (len dec))
+        (if (or (lt dlen 2) (ne (load_u8 dec 0) 0))
+          (then (ret (new MysqlResult false 0 0 -1 "invalid MySQL row encoding" ""))))
+        (do (call sb::str_buf_push_slice rows_b dec 1 (sub dlen 1)))
+        (set nrows (add nrows 1)))
+      (let msr1 (call wire::msr1_build (call sb::str_buf_finish cols_b) (call sb::str_buf_finish rows_b) ncols nrows))
+      (ret (new MysqlResult true nrows 0 0 "" msr1))))
+
+  (fn mysql_ping
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call send_packet conn 0 "\x0e")) (then (ret false)))
+      (let resp (call read_packet conn))
+      (if (or (not (get conn ok)) (eq (len resp) 0)) (then (ret false)))
+      (ret (eq (load_u8 resp 0) 0))))
+
+  (fn mysql_query
+    (params (mut conn MysqlConn) (ref sql bytes))
+    (eff alloc net)
+    (ret MysqlResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new MysqlResult false 0 0 -1 "connection closed" ""))))
+      (if (not (call send_packet conn 0 (call wire::encode_com_query sql)))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (let r (call read_resultset conn false))
+      (if (not (get conn ok))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (ret r)))
+
+  (fn mysql_exec
+    (params (mut conn MysqlConn) (ref sql bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let r (call mysql_query conn sql))
+      (if (or (not (get conn ok)) (not (get r ok))) (then (ret -1)))
+      (ret (get r affected_rows))))
+
+  (fn skip_def_packets
+    (params (mut conn MysqlConn) (val count i64) (val dep_eof bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (le count 0) (then (ret true)))
+      (let lim (select (le count 512) count 512))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let _p (call read_packet conn))
+        (if (not (get conn ok)) (then (ret false)))
+        (set i (add i 1)))
+      (if (not dep_eof)
+        (then
+          (let _eof (call read_packet conn))
+          (if (not (get conn ok)) (then (ret false)))))
+      (ret true)))
+
+  (fn mysql_query_params
+    (params (mut conn MysqlConn) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ret MysqlResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new MysqlResult false 0 0 -1 "connection closed" ""))))
+      ; 1. COM_STMT_PREPARE
+      (if (not (call send_packet conn 0 (call wire::encode_com_stmt_prepare sql)))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (let prep_pkt (call read_packet conn))
+      (if (or (not (get conn ok)) (eq (len prep_pkt) 0))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (if (eq (load_u8 prep_pkt 0) 255)
+        (then
+          (let er (call wire::decode_err_packet prep_pkt))
+          (set_field conn last_err_code (get er error_code))
+          (set_field conn last_err (get er message))
+          (ret (new MysqlResult false 0 0 (get er error_code) (get er message) ""))))
+      (let sp (call wire::decode_stmt_prepare_ok prep_pkt))
+      (if (not (get sp ok))
+        (then (ret (new MysqlResult false 0 0 -1 "invalid COM_STMT_PREPARE_OK" ""))))
+      (let dep_eof (get conn deprecate_eof))
+      (if (not (call skip_def_packets conn (get sp num_params) dep_eof))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (if (not (call skip_def_packets conn (get sp num_cols) dep_eof))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      ; 2. COM_STMT_EXECUTE
+      (let exec_pkt (call wire::encode_com_stmt_execute (get sp stmt_id) params_tlv))
+      (if (not (call send_packet conn 0 exec_pkt))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (let res (call read_resultset conn true))
+      ; 3. COM_STMT_CLOSE (fire-and-forget)
+      (if (get conn ok)
+        (then (let _c (call send_packet conn 0 (call wire::encode_com_stmt_close (get sp stmt_id))))))
+      (if (not (get conn ok))
+        (then (ret (new MysqlResult false 0 0 -1 (get conn last_err) ""))))
+      (ret res)))
+
+  (fn mysql_exec_params
+    (params (mut conn MysqlConn) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let r (call mysql_query_params conn sql params_tlv))
+      (if (or (not (get conn ok)) (not (get r ok))) (then (ret -1)))
+      (ret (get r affected_rows))))
+
+  (fn mysql_begin
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mysql_query conn "START TRANSACTION"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mysql_commit
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mysql_query conn "COMMIT"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mysql_rollback
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mysql_query conn "ROLLBACK"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mysql_with_tx
+    (params (mut conn MysqlConn) (val body MysqlTxFn))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (if (not (call mysql_begin conn)) (then (ret -1)))
+      (let rc (call_fn body conn))
+      (if (or (lt rc 0) (not (get conn ok)))
+        (then
+          (let _rb (call mysql_rollback conn))
+          (if (not (get conn ok)) (then (ret -1)))
+          (ret rc)))
+      (if (not (call mysql_commit conn))
+        (then
+          (let _rb2 (call mysql_rollback conn))
+          (ret -1)))
+      (if (not (get conn ok)) (then (ret -1)))
+      (ret rc)))
+
+  (fn mysql_col_count
+    (params (ref res MysqlResult))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 128)))
+    (body (ret (call wire::msr1_col_count (get res msr1)))))
+
+  (fn mysql_row_count
+    (params (ref res MysqlResult))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 4096)))
+    (body (ret (call wire::msr1_row_count (get res msr1)))))
+
+  (fn mysql_col_name
+    (params (ref res MysqlResult) (val col_idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call wire::msr1_col_name (get res msr1) col_idx))))
+
+  (fn mysql_cell_is_null
+    (params (ref res MysqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret bool)
+    (body (ret (call wire::msr1_cell_is_null (get res msr1) row_idx col_idx))))
+
+  (fn mysql_cell_text
+    (params (ref res MysqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call wire::msr1_cell_text (get res msr1) row_idx col_idx))))
+
+  (fn mysql_cell_i64
+    (params (ref res MysqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret i64)
+    (body (ret (call wire::msr1_cell_i64 (get res msr1) row_idx col_idx)))))

@@ -1,0 +1,296 @@
+; `ext/mysql/wire` part 0: Constants, structs, LE & length-encoded codecs, and 4-byte packet framing.
+(module ext/mysql/wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as sqld)
+
+  (const COM_QUIT i64 1)
+  (const COM_INIT_DB i64 2)
+  (const COM_QUERY i64 3)
+  (const COM_PING i64 14)
+  (const COM_STMT_PREPARE i64 22)
+  (const COM_STMT_EXECUTE i64 23)
+  (const COM_STMT_CLOSE i64 25)
+
+  (const CAP_LONG_PASSWORD i64 1)
+  (const CAP_LONG_FLAG i64 4)
+  (const CAP_CONNECT_WITH_DB i64 8)
+  (const CAP_PROTOCOL_41 i64 512)
+  (const CAP_SSL i64 2048)
+  (const CAP_TRANSACTIONS i64 8192)
+  (const CAP_SECURE_CONNECTION i64 32768)
+  (const CAP_PLUGIN_AUTH i64 524288)
+  (const CAP_DEPRECATE_EOF i64 16777216)
+
+  (const MYSQL_TYPE_TINY i64 1)
+  (const MYSQL_TYPE_SHORT i64 2)
+  (const MYSQL_TYPE_LONG i64 3)
+  (const MYSQL_TYPE_NULL i64 6)
+  (const MYSQL_TYPE_LONGLONG i64 8)
+  (const MYSQL_TYPE_INT24 i64 9)
+  (const MYSQL_TYPE_VARCHAR i64 15)
+  (const MYSQL_TYPE_BIT i64 16)
+  (const MYSQL_TYPE_NEWDECIMAL i64 246)
+  (const MYSQL_TYPE_BLOB i64 252)
+  (const MYSQL_TYPE_VAR_STRING i64 253)
+  (const MYSQL_TYPE_STRING i64 254)
+
+  (const MAX_COLS i64 128)
+  (const MAX_ROWS i64 4096)
+  (const MASK32 i64 4294967295)
+
+  (struct MysqlHeader
+    (field ok bool)
+    (field length i64)
+    (field seq_id i64))
+
+  (struct MysqlHandshake
+    (field ok bool)
+    (field proto_ver i64)
+    (field server_ver bytes)
+    (field conn_id i64)
+    (field cap_flags i64)
+    (field auth_nonce bytes)
+    (field auth_plugin bytes))
+
+  (struct MysqlOk
+    (field ok bool)
+    (field affected_rows i64)
+    (field last_insert_id i64)
+    (field status_flags i64)
+    (field warnings i64))
+
+  (struct MysqlErr
+    (field ok bool)
+    (field error_code i64)
+    (field sql_state bytes)
+    (field message bytes))
+
+  (struct MysqlStmtPrep
+    (field ok bool)
+    (field stmt_id i64)
+    (field num_cols i64)
+    (field num_params i64)
+    (field warning_count i64))
+
+  (struct MysqlColDef
+    (field ok bool)
+    (field name bytes)
+    (field col_type i64)
+    (field flags i64))
+
+  (fn push_u16_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (ret unit)))
+
+  (fn push_u24_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (ret unit)))
+
+  (fn push_u32_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn push_i64_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 32) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 40) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 48) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 56) 255)))
+      (ret unit)))
+
+  (fn push_lenenc_int
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (and (ge v 0) (lt v 251))
+        (then (do (call sb::str_buf_push_u8 b v)) (ret unit)))
+      (if (and (ge v 0) (lt v 65536))
+        (then (do (call sb::str_buf_push_u8 b 252)) (do (call push_u16_le b v)) (ret unit)))
+      (if (and (ge v 0) (lt v 16777216))
+        (then (do (call sb::str_buf_push_u8 b 253)) (do (call push_u24_le b v)) (ret unit)))
+      (do (call sb::str_buf_push_u8 b 254))
+      (do (call push_i64_le b v))
+      (ret unit)))
+
+  (fn push_lenenc_str
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_lenenc_int b (len s)))
+      (do (call sb::str_buf_push_bytes b s))
+      (ret unit)))
+
+  (fn rd_u16_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 65535)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 2) (gt off (sub n 2))) (then (ret 0)))
+      (ret (add (load_u8 src off) (mul (load_u8 src (add off 1)) 256)))))
+
+  (fn rd_i16_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -32768) (le result 32767)))
+    (body
+      (let u (call rd_u16_le src off))
+      (if (ge u 32768) (then (ret (sub u 65536))))
+      (ret u)))
+
+  (fn rd_u24_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 16777215)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 3) (gt off (sub n 3))) (then (ret 0)))
+      (ret (add (load_u8 src off) (add (mul (load_u8 src (add off 1)) 256) (mul (load_u8 src (add off 2)) 65536))))))
+
+  (fn rd_u32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  (fn rd_i32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (body
+      (let u (call rd_u32_le src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn rd_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let lo (call rd_u32_le src off))
+      (let hi (call rd_i32_le src (add off 4)))
+      (ret (add (mul hi 4294967296) lo))))
+
+  (fn rd_lenenc_int
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret i64)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (ge pos n) (gt n 16777216)) (then (store out_pos 0 -1) (ret 0)))
+      (let b (load_u8 src pos))
+      (if (lt b 251) (then (store out_pos 0 (add pos 1)) (ret b)))
+      (if (eq b 252)
+        (then
+          (if (lt (sub n pos) 3) (then (store out_pos 0 -1) (ret 0)))
+          (store out_pos 0 (add pos 3))
+          (ret (call rd_u16_le src (add pos 1)))))
+      (if (eq b 253)
+        (then
+          (if (lt (sub n pos) 4) (then (store out_pos 0 -1) (ret 0)))
+          (store out_pos 0 (add pos 4))
+          (ret (call rd_u24_le src (add pos 1)))))
+      (if (eq b 254)
+        (then
+          (if (lt (sub n pos) 9) (then (store out_pos 0 -1) (ret 0)))
+          (store out_pos 0 (add pos 9))
+          (ret (call rd_i64_le src (add pos 1)))))
+      (store out_pos 0 -1)
+      (ret 0)))
+
+  (fn rd_lenenc_str
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret bytes)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (let slen (call rd_lenenc_int src pos out_pos))
+      (let p1 (load out_pos 0))
+      (if (or (lt p1 0) (gt p1 n) (lt slen 0) (gt slen (sub n p1)))
+        (then (store out_pos 0 -1) (ret "")))
+      (store out_pos 0 (add p1 slen))
+      (ret (subslice_bytes src p1 slen))))
+
+  (fn rd_nul_str
+    (params (ref src bytes) (val pos i64) (mut out_pos buf))
+    (eff)
+    (ret bytes)
+    (req (ge (len out_pos) 1))
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (ge pos n) (gt n 16777216)) (then (store out_pos 0 -1) (ret "")))
+      (let z (call cur::index_of_byte src pos n 0))
+      (if (lt z 0)
+        (then (store out_pos 0 n) (ret (subslice_bytes src pos (sub n pos)))))
+      (store out_pos 0 (add z 1))
+      (ret (subslice_bytes src pos (sub z pos)))))
+
+  (fn mysql_frame_packet
+    (params (val seq_id i64) (ref payload bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 4))
+    (body
+      (let n (len payload))
+      (if (gt n 16777215) (then (ret "\x00\x00\x00\x00")))
+      (let_mut cap 65536)
+      (if (le n 65000) (then (set cap (add n 4))))
+      (let_mut b (call sb::str_buf_new cap))
+      (do (call push_u24_le b n))
+      (do (call sb::str_buf_push_u8 b (band seq_id 255)))
+      (do (call sb::str_buf_push_bytes b payload))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 4) (then (ret "\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn mysql_parse_header
+    (params (ref hdr4 bytes))
+    (eff alloc)
+    (ret MysqlHeader)
+    (body
+      (if (lt (len hdr4) 4) (then (ret (new MysqlHeader false 0 0))))
+      (ret (new MysqlHeader true (call rd_u24_le hdr4 0) (load_u8 hdr4 3))))))
