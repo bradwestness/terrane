@@ -4,14 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Verified Boundary Codegen (`terrane gen` Phase 2 Spokes)
-
-- **Additional `terrane gen` Flavor Spokes (targeting the shipped `cli/gen/ir` + `cli/gen/emit` hub + `std/cel` validation lowering):** Expand the verified hub-and-spoke boundary codegen substrate beyond the shipped SQL (`terrane gen db` + `ext/sql`), OpenAPI 3.x (`terrane gen client --openapi` + `x-kubernetes-validations` CEL lowering), and `ext/cel` query/policy stack:
-  - *Protobuf / gRPC Flavor (`terrane gen client --proto`):* `.proto` generator emitting `std/proto` codecs, `buf.validate` CEL rule lowering via `std/cel/ast`, and typed `ext/grpc` client/server stubs.
-  - *GraphQL Flavor (`terrane gen client --graphql`):* StrawberryShake-style SDL + `.graphql` operation generator emitting selection-set-exact response structs and typed `ext/http` query/mutation clients.
-  - *Event / Payload Schema Flavor (`terrane gen schema`):* JSON Schema / Avro / Protobuf / XSD / WSDL payload & SOAP codecs for `ext/kafka`, `ext/nats`, `std/xml`, and webhooks.
-
-## Next — XML Stack & Messaging/Data Stores
+## Now — XML Stack & Messaging/Data Stores
 
 - **XML Serdes, XPath, XQuery & XSLT (`std/xml`, `ext/xml`):** Pure-Terrane, Z3-verified XML document and query/transformation stack — structurally immune to XXE and Billion Laughs entity-expansion attacks (zero external DTD resolution, Z3-checked depth and allocation bounds):
   - *XML 1.0 + Namespaces Codec (`std/xml`):* Streaming/tree parser, strict well-formedness & namespace validation, CDATA/PI/comment handling, and canonical/pretty serializer under `std`'s tight Wasm ceiling.

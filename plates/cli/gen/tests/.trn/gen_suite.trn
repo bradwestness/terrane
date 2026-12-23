@@ -3,11 +3,14 @@
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use cli/gen/ir as ir)
-  (use cli/gen/sql_spoke as gsql)
-  (use cli/gen/openapi_spoke as goas)
+  (use cli/gen/sql as gsql)
+  (use cli/gen/openapi as goas)
+  (use cli/gen/proto as gproto)
+  (use cli/gen/graphql as ggql)
+  (use cli/gen/schema as gsch)
   (use cli/gen/emit as gemit)
 
-  (fn test_sql_spoke_and_hub_emit
+  (fn test_sql_and_emit
     (params)
     (eff alloc)
     (ret bool)
@@ -46,7 +49,7 @@
       (if (or (eq (len bad_lk) 0) (ne (load_u8 bad_lk 0) 1)) (then (ret false)))
       (ret true)))
 
-  (fn test_openapi_spoke_and_hub_emit
+  (fn test_openapi_and_emit
     (params)
     (eff alloc)
     (ret bool)
@@ -65,5 +68,42 @@
       (let bad "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"file:///etc/passwd\"}]}")
       (let rb (call goas::parse_openapi_to_ir bad "pet_api"))
       (if (or (eq (len rb) 0) (ne (load_u8 rb 0) 1)) (then (ret false)))
+      (ret true)))
+
+  (fn test_proto_graphql_and_schema_generators
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Proto spoke + buf.validate CEL + RPC service
+      (let psrc "syntax = \"proto3\";\npackage acme.v1;\nmessage Req {\n  option (buf.validate.message).cel = { expression: \"this.count >= 1 && this.count <= 50\" };\n  int64 count = 1;\n  string name = 2;\n}\nservice Echo { rpc Ping (Req) returns (Req); }\n")
+      (let pr (call gproto::parse_proto_to_ir psrc "echo_rpc"))
+      (if (or (lt (len pr) 5) (ne (load_u8 pr 0) 0)) (then (ret false)))
+      (let pir (subslice_bytes pr 1 (sub (len pr) 1)))
+      (if (or (ne (call ir::ir_record_count pir) 1) (ne (call ir::ir_op_count pir) 1)) (then (ret false)))
+      (let pbun (call gemit::emit_plate_bundle pir))
+      (if (or (lt (len pbun) 10) (ne (load_u8 pbun 0) 0) (ne (call ir::rd_u32 pbun 1) 8)) (then (ret false)))
+      ; Reject duplicate field number
+      (let pdup (call gproto::parse_proto_to_ir "message Bad { int64 a = 1; string b = 1; }" "bad_rpc"))
+      (if (or (eq (len pdup) 0) (ne (load_u8 pdup 0) 1)) (then (ret false)))
+
+      ; GraphQL spoke (SDL + operations)
+      (let gsrc "type Post { id: ID! title: String! likes: Int }\nquery GetPost($id: ID!) { post(id: $id) { id title } }\n")
+      (let gr (call ggql::parse_graphql_to_ir gsrc "blog_gql"))
+      (if (or (lt (len gr) 5) (ne (load_u8 gr 0) 0)) (then (ret false)))
+      (let gir (subslice_bytes gr 1 (sub (len gr) 1)))
+      (if (or (ne (call ir::ir_record_count gir) 1) (ne (call ir::ir_op_count gir) 1)) (then (ret false)))
+      (let gbun (call gemit::emit_plate_bundle gir))
+      (if (or (lt (len gbun) 10) (ne (load_u8 gbun 0) 0)) (then (ret false)))
+
+      ; Schema spoke: JSON Schema + Avro + XSD/WSDL (+ XXE rejection)
+      (let jsr (call gsch::parse_schema_to_ir "{\"title\":\"Evt\",\"type\":\"object\",\"required\":[\"id\"],\"properties\":{\"id\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":99}}}" "ev_js"))
+      (if (or (lt (len jsr) 5) (ne (load_u8 jsr 0) 0)) (then (ret false)))
+      (let avr (call gsch::parse_schema_to_ir "{\"type\":\"record\",\"name\":\"User\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"nick\",\"type\":[\"null\",\"string\"]}]}" "ev_avro"))
+      (if (or (lt (len avr) 5) (ne (load_u8 avr 0) 0)) (then (ret false)))
+      (let xsr (call gsch::parse_schema_to_ir "<wsdl:definitions><xs:complexType name=\"Inv\"><xs:element name=\"id\" type=\"xs:int\"/></xs:complexType><wsdl:operation name=\"Pay\"/></wsdl:definitions>" "ev_wsdl"))
+      (if (or (lt (len xsr) 5) (ne (load_u8 xsr 0) 0)) (then (ret false)))
+      (let xxe (call gsch::parse_schema_to_ir "<!DOCTYPE x><xs:schema/>" "ev_xxe"))
+      (if (or (eq (len xxe) 0) (ne (load_u8 xxe 0) 1)) (then (ret false)))
       (ret true)))
 )

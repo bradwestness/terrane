@@ -85,6 +85,8 @@
       (do (call sb::str_buf_push_bytes out "`) produced by `terrane gen`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/json` (allow: `alloc`)\n"))
       (if (call cur::slices_eq flavor 0 (len flavor) "db" 0 2)
         (then (do (call sb::str_buf_push_bytes out "- `ext/sql` (allow: `alloc`)\n"))))
+      (if (call cur::slices_eq flavor 0 (len flavor) "proto" 0 5)
+        (then (do (call sb::str_buf_push_bytes out "- `std/proto` (allow: `alloc`)\n"))))
       (do (call sb::str_buf_push_bytes out "\n## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 1 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n"))
       (ret (call sb::str_buf_finish out))))
 

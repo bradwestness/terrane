@@ -1,6 +1,6 @@
-; SQL / Schema flavor spoke targeting `cli/gen/ir` (`cli/gen/sql_spoke`).
+; SQL / Schema flavor spoke targeting `cli/gen/ir` (`cli/gen/sql`).
 ; Stage-0 (`v0.11.0`) compatible: `while` loops and 2-arg `add`/`bor` only.
-(module cli/gen/sql_spoke
+(module cli/gen/sql
   (use std/core/cursor as cur)
   (use std/core/parse as cp)
   (use std/alloc/str_buf as sb)
@@ -162,7 +162,7 @@
       (do (call sb::str_buf_push_bytes out b))
       (do (call sb::str_buf_push_bytes out c))
       (let res (call sb::str_buf_finish out))
-      (if (eq (len res) 0) (then (ret "\x01sql_spoke error")))
+      (if (eq (len res) 0) (then (ret "\x01sql error")))
       (ret res)))
 
   ; Parses one schema column bullet `- col_name: type [(lo..=hi)] [primary key]` into an encoded field.
@@ -260,7 +260,7 @@
       (if (not (call valid_dialect dialect_name))
         (then (ret "\x01unsupported SQL dialect (expected sqlite, postgres, mysql, or mssql)")))
       (if (not (call ir::is_valid_ident plate_name))
-        (then (ret "\x01invalid plate name for sql_spoke")))
+        (then (ret "\x01invalid plate name for sql")))
       (let src_hash (call b3::blake3_hex spec_md))
       (let_mut ir_b (call ir::ir_new plate_name "db" dialect_name src_hash))
       (let n (len spec_md))
@@ -377,6 +377,6 @@
       (do (call sb::str_buf_push_u8 out 0))
       (do (call sb::str_buf_push_bytes out ir_b))
       (let res (call sb::str_buf_finish out))
-      (if (eq (len res) 0) (then (ret "\x01sql_spoke emit overflow")))
+      (if (eq (len res) 0) (then (ret "\x01sql emit overflow")))
       (ret res)))
 )

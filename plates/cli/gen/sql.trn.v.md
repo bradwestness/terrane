@@ -1,4 +1,4 @@
-# cli/gen/sql_spoke
+# cli/gen/sql
 
 SQL / Schema flavor spoke for `terrane gen db`. Parses human-reviewed Markdown `## Schema` +
 `## Queries` specs, enforces read/write SQL capability separation and bind-placeholder arity,
