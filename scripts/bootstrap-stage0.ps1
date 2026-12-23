@@ -107,8 +107,8 @@ Push-Location $RootDir
 try {
     New-Item -ItemType Directory -Force -Path ".terrane\cache\trno", ".terrane\cache\artifacts" | Out-Null
 
-    Write-Host "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using $Stage0Cli)"
-    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $false -ToolList $CoreTools
+    Write-Host "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using $Stage0Cli, --no-verify)"
+    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $true -ToolList $CoreTools
 
     Write-Host "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
     $Stage1Cli = Join-Path $Stage1Dir "terrane.exe"

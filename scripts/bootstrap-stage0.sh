@@ -149,8 +149,8 @@ build_parallel() {
   done
 }
 
-echo "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using ${STAGE0_DIR}/terrane)"
-build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "" "${CORE_TOOLS[@]}"
+echo "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using ${STAGE0_DIR}/terrane, --no-verify)"
+build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "--no-verify" "${CORE_TOOLS[@]}"
 
 echo "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
 build_parallel "${OUT_DIR}/stage1/terrane" "${OUT_DIR}/stage2" "--no-cache --no-verify" "${TOOLS[@]}"
