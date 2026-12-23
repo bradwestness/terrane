@@ -1,0 +1,210 @@
+; `std/xml/doc` part 3: XML text/attribute escaping and canonical/compact/pretty serialization.
+(module std/xml/doc
+  (fn push_escaped_text
+    (params (mut out sb::StrBuf) (ref src bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (if (eq c 38)
+          (then (do (call sb::str_buf_push_bytes out "&amp;")))
+          (else
+            (if (eq c 60)
+              (then (do (call sb::str_buf_push_bytes out "&lt;")))
+              (else
+                (if (eq c 62)
+                  (then (do (call sb::str_buf_push_bytes out "&gt;")))
+                  (else (do (call sb::str_buf_push_u8 out c))))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn xml_escape_text
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut out (call sb::str_buf_new 32))
+      (do (call push_escaped_text out src))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_escaped_attr
+    (params (mut out sb::StrBuf) (ref src bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (if (eq c 38)
+          (then (do (call sb::str_buf_push_bytes out "&amp;")))
+          (else
+            (if (eq c 60)
+              (then (do (call sb::str_buf_push_bytes out "&lt;")))
+              (else
+                (if (eq c 62)
+                  (then (do (call sb::str_buf_push_bytes out "&gt;")))
+                  (else
+                    (if (eq c 34)
+                      (then (do (call sb::str_buf_push_bytes out "&quot;")))
+                      (else
+                        (if (eq c 9)
+                          (then (do (call sb::str_buf_push_bytes out "&#9;")))
+                          (else
+                            (if (eq c 10)
+                              (then (do (call sb::str_buf_push_bytes out "&#10;")))
+                              (else
+                                (if (eq c 13)
+                                  (then (do (call sb::str_buf_push_bytes out "&#13;")))
+                                  (else (do (call sb::str_buf_push_u8 out c))))))))))))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn xml_escape_attr
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut out (call sb::str_buf_new 32))
+      (do (call push_escaped_attr out src))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_indent
+    (params (mut out sb::StrBuf) (val count i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let lim (select (gt count 512) 512 (select (lt count 0) 0 count)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (do (call sb::str_buf_push_u8 out 32))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn has_elem_children_only
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bool)
+    (body
+      (let_mut ch (call xml_first_child dom id))
+      (let_mut saw_elem false)
+      (let_mut guard 0)
+      (while (inv (and (ge guard 0) (le guard MAX_NODES))) (decreases (sub MAX_NODES guard))
+        (and (ge ch 0) (lt guard MAX_NODES))
+        (let ck (call xml_kind dom ch))
+        (if (or (eq ck XML_TEXT) (eq ck XML_CDATA)) (then (ret false)))
+        (if (eq ck XML_ELEMENT) (then (set saw_elem true)))
+        (set ch (call xml_next_sibling dom ch))
+        (set guard (add guard 1)))
+      (ret saw_elem)))
+
+  (fn serialize_node
+    (params (ref dom bytes) (val id i64) (val indent i64) (val depth i64) (mut out sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (req (and (ge depth 0) (le depth MAX_DEPTH)))
+    (decreases (sub MAX_DEPTH depth))
+    (body
+      (let k (call xml_kind dom id))
+      (if (eq k XML_TEXT)
+        (then
+          (do (call push_escaped_text out (call xml_name dom id)))
+          (ret unit)))
+      (if (eq k XML_CDATA)
+        (then
+          (if (lt indent 0)
+            (then (do (call push_escaped_text out (call xml_name dom id))))
+            (else
+              (do (call sb::str_buf_push_bytes out "<![CDATA["))
+              (do (call sb::str_buf_push_bytes out (call xml_name dom id)))
+              (do (call sb::str_buf_push_bytes out "]]>"))))
+          (ret unit)))
+      (if (eq k XML_COMMENT)
+        (then
+          (if (ge indent 0)
+            (then
+              (do (call sb::str_buf_push_bytes out "<!--"))
+              (do (call sb::str_buf_push_bytes out (call xml_name dom id)))
+              (do (call sb::str_buf_push_bytes out "-->"))))
+          (ret unit)))
+      (if (eq k XML_PI)
+        (then
+          (do (call sb::str_buf_push_bytes out "<?"))
+          (do (call sb::str_buf_push_bytes out (call xml_name dom id)))
+          (let data (call xml_ns_uri dom id))
+          (if (gt (len data) 0)
+            (then
+              (do (call sb::str_buf_push_u8 out 32))
+              (do (call sb::str_buf_push_bytes out data))))
+          (do (call sb::str_buf_push_bytes out "?>"))
+          (ret unit)))
+      (if (ne k XML_ELEMENT) (then (ret unit)))
+      (let qname (call xml_name dom id))
+      (do (call sb::str_buf_push_u8 out 60))
+      (do (call sb::str_buf_push_bytes out qname))
+      (let ac (call xml_attr_count dom id))
+      (let_mut ai 0)
+      (while (inv (and (ge ai 0) (le ai ac))) (decreases (sub ac ai)) (lt ai ac)
+        (do (call sb::str_buf_push_u8 out 32))
+        (do (call sb::str_buf_push_bytes out (call xml_attr_name dom id ai)))
+        (do (call sb::str_buf_push_bytes out "=\""))
+        (do (call push_escaped_attr out (call xml_attr_val dom id ai)))
+        (do (call sb::str_buf_push_u8 out 34))
+        (set ai (add ai 1)))
+      (let fc (call xml_first_child dom id))
+      (if (lt fc 0)
+        (then
+          (if (lt indent 0)
+            (then
+              (do (call sb::str_buf_push_bytes out "></"))
+              (do (call sb::str_buf_push_bytes out qname))
+              (do (call sb::str_buf_push_u8 out 62)))
+            (else (do (call sb::str_buf_push_bytes out "/>"))))
+          (ret unit)))
+      (do (call sb::str_buf_push_u8 out 62))
+      (let step (select (gt indent 8) 8 (select (gt indent 0) indent 0)))
+      (let pretty (and (gt step 0) (call has_elem_children_only dom id)))
+      (if (lt depth MAX_DEPTH)
+        (then
+          (let_mut ch fc)
+          (let_mut guard 0)
+          (while (inv (and (ge guard 0) (le guard MAX_NODES))) (decreases (sub MAX_NODES guard))
+            (and (ge ch 0) (lt guard MAX_NODES))
+            (if pretty
+              (then
+                (do (call sb::str_buf_push_u8 out 10))
+                (do (call push_indent out (mul (add depth 1) step)))))
+            (do (call serialize_node dom ch indent (add depth 1) out))
+            (set ch (call xml_next_sibling dom ch))
+            (set guard (add guard 1)))
+          (if pretty
+            (then
+              (do (call sb::str_buf_push_u8 out 10))
+              (do (call push_indent out (mul depth step)))))))
+      (do (call sb::str_buf_push_bytes out "</"))
+      (do (call sb::str_buf_push_bytes out qname))
+      (do (call sb::str_buf_push_u8 out 62))
+      (ret unit)))
+
+  (fn xml_serialize
+    (params (ref dom bytes) (val indent i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let root (call xml_root dom))
+      (if (lt root 0) (then (ret "")))
+      (let_mut out (call sb::str_buf_new 64))
+      (do (call serialize_node dom root indent 0 out))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn xml_roundtrip
+    (params (ref src bytes) (val indent i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let res (call parse_xml src))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0)) (then (ret "")))
+      (ret (call xml_serialize (subslice_bytes res 1 (sub (len res) 1)) indent)))))

@@ -1,0 +1,271 @@
+; `ext/xml/xquery` part 0: XQuery state, comment/whitespace skipping, scanning, and prolog parser.
+(module ext/xml/xquery
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/xml/doc as xdoc)
+  (use std/xml/xpath as xp)
+
+  (const XQ_FRAG i64 5)
+  (const MAX_XQ_DEPTH i64 24)
+  (const MAX_XQ_STEPS i64 50000)
+  (const MAX_XQ_FUNCS i64 32)
+  (const MAX_XQ_PARAMS i64 8)
+  (const MAX_FLWOR_TUPLES i64 256)
+  (const MAX_QUERY_LEN i64 65536)
+
+  ; Function table stores slices into the original `query` bytes.
+  (struct XqState
+    (field fn_cnt i64)
+    (field fn_noff buf)
+    (field fn_nlen buf)
+    (field fn_pcnt buf)
+    (field fn_pstart buf)
+    (field fn_boff buf)
+    (field fn_blen buf)
+    (field p_cnt i64)
+    (field p_off buf)
+    (field p_len buf)
+    (field steps i64)
+    (field err bytes))
+
+  (fn xq_fail
+    (params (mut st XqState) (ref msg bytes))
+    (eff)
+    (ret unit)
+    (body
+      (if (eq (len (get st err)) 0) (then (set_field st err msg)))
+      (ret unit)))
+
+  (fn xq_tick
+    (params (mut st XqState))
+    (eff)
+    (ret bool)
+    (body
+      (if (gt (len (get st err)) 0) (then (ret false)))
+      (let s (get st steps))
+      (if (or (lt s 0) (ge s MAX_XQ_STEPS))
+        (then (set_field st err "XQuery step budget exceeded") (ret false)))
+      (set_field st steps (add s 1))
+      (ret true)))
+
+  (fn is_xq_name_start
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (then (ret true)))
+      (ret (eq c 95))))
+
+  (fn is_xq_name_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (call is_xq_name_start c) (then (ret true)))
+      (if (and (ge c 48) (le c 57)) (then (ret true)))
+      (ret (or (eq c 45) (eq c 46) (eq c 58)))))
+
+  ; Skip ASCII whitespace and `(: ... :)` XQuery comments (supports nesting up to 16).
+  (fn skip_xq_ws
+    (params (ref src bytes) (val p_in i64) (val end i64))
+    (eff)
+    (ret i64)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge p_in 0) (le p_in end) (le end (len src))))
+    (ens (and (ge result p_in) (le result end)))
+    (body
+      (let_mut p p_in)
+      (let_mut done false)
+      (while (inv (and (ge p p_in) (le p end))) (decreases (add (sub end p) (select done 0 1)))
+        (and (lt p end) (not done))
+        (let p1 (call cur::trim_start src p end))
+        (set p p1)
+        (if (and (ge (sub end p) 2) (call cur::slices_eq src p 2 "(:" 0 2))
+          (then
+            (let p_after (add p 2))
+            (set p p_after)
+            (let_mut cd 1)
+            (while (inv (and (ge p p_after) (le p end) (ge cd 0) (le cd 64))) (decreases (sub end p))
+              (and (lt p end) (gt cd 0))
+              (if (and (ge (sub end p) 2) (call cur::slices_eq src p 2 "(:" 0 2))
+                (then
+                  (if (lt cd 64) (then (set cd (add cd 1))))
+                  (set p (add p 2)))
+                (else
+                  (if (and (ge (sub end p) 2) (call cur::slices_eq src p 2 ":)" 0 2))
+                    (then (set cd (sub cd 1)) (set p (add p 2)))
+                    (else (set p (add p 1))))))))
+          (else (set done true))))
+      (ret p)))
+
+  (fn trim_xq_end
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (ret i64)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result start) (le result end)))
+    (body (ret (call cur::trim_end src start end))))
+
+  (fn match_xq_kw
+    (params (ref src bytes) (val p i64) (val end i64) (ref kw bytes))
+    (eff)
+    (ret bool)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge p 0) (le p end) (le end (len src))))
+    (ens (implies result (le (len kw) (sub end p))))
+    (body
+      (let klen (len kw))
+      (if (gt klen (sub end p)) (then (ret false)))
+      (if (not (call cur::slices_eq src p klen kw 0 klen)) (then (ret false)))
+      (let after (add p klen))
+      (if (and (lt after end) (call is_xq_name_char (load_u8 src after))) (then (ret false)))
+      (ret true)))
+
+  (fn scan_ident_end
+    (params (ref src bytes) (val p i64) (val end i64))
+    (eff)
+    (ret i64)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge p 0) (le p end) (le end (len src))))
+    (ens (and (ge result p) (le result end)))
+    (body
+      (if (or (ge p end) (not (call is_xq_name_start (load_u8 src p)))) (then (ret p)))
+      (let_mut i (add p 1))
+      (while (inv (and (ge i p) (le i end))) (decreases (sub end i))
+        (and (lt i end) (call is_xq_name_char (load_u8 src i)))
+        (set i (add i 1)))
+      (ret i)))
+
+  ; Find matching closing delimiter (`open_c` -> `close_c`) respecting strings and comments.
+  ; `p_open` must point at `open_c`. Returns index of matching `close_c` or `-1`.
+  (fn find_matching_delim
+    (params (ref src bytes) (val p_open i64) (val end i64) (val open_c i64) (val close_c i64))
+    (eff)
+    (ret i64)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge p_open 0) (lt p_open end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result p_open) (lt result end))))
+    (body
+      (let_mut i (add p_open 1))
+      (let_mut d 1)
+      (let_mut quote 0)
+      (while (inv (and (ge i (add p_open 1)) (le i end) (ge d 0) (le d 256))) (decreases (sub end i))
+        (and (lt i end) (gt d 0))
+        (let c (load_u8 src i))
+        (if (ne quote 0)
+          (then
+            (if (eq c quote) (then (set quote 0)))
+            (set i (add i 1)))
+          (else
+            (if (and (ge (sub end i) 2) (call cur::slices_eq src i 2 "(:" 0 2))
+              (then
+                (let nxt (call skip_xq_ws src i end))
+                (set i (select (le nxt i) (add i 1) nxt)))
+              (else
+                (if (or (eq c 34) (eq c 39))
+                  (then (set quote c) (set i (add i 1)))
+                  (else
+                    (if (and (eq c open_c) (lt d 256)) (then (set d (add d 1))))
+                    (if (eq c close_c)
+                      (then
+                        (set d (sub d 1))
+                        (if (eq d 0) (then (ret i)))))
+                    (set i (add i 1)))))))))
+      (ret -1)))
+
+  ; Parse all `declare function <qname>($p1, ...) { body };` prolog items. Returns body start offset.
+  (fn parse_one_decl
+    (params (ref src bytes) (val p0 i64) (val end i64) (mut st XqState))
+    (eff)
+    (ret i64)
+    (req (and (le (len src) MAX_QUERY_LEN) (ge p0 0) (le (add p0 7) end) (le end (len src))))
+    (ens (and (ge result -1) (le result end)))
+    (body
+      (let p1 (call skip_xq_ws src (add p0 7) end))
+      (if (not (call match_xq_kw src p1 end "function"))
+        (then (do (call xq_fail st "expected 'function' after 'declare'")) (ret -1)))
+      (let p2 (call skip_xq_ws src (add p1 8) end))
+      (let ne (call scan_ident_end src p2 end))
+      (if (le ne p2) (then (do (call xq_fail st "expected function name")) (ret -1)))
+      (let lp (call skip_xq_ws src ne end))
+      (if (or (ge lp end) (ne (load_u8 src lp) 40))
+        (then (do (call xq_fail st "expected '(' in declare function")) (ret -1)))
+      (let rp (call find_matching_delim src lp end 40 41))
+      (if (lt rp 0) (then (do (call xq_fail st "unterminated parameter list")) (ret -1)))
+      (let fc (get st fn_cnt))
+      (let pbase (get st p_cnt))
+      (if (or (lt fc 0) (ge fc MAX_XQ_FUNCS) (lt pbase 0) (gt pbase 256))
+        (then (do (call xq_fail st "XQuery function limit exceeded")) (ret -1)))
+      (let_mut pc 0)
+      (let_mut curp (call skip_xq_ws src (add lp 1) rp))
+      (while (inv (and (ge curp lp) (le curp rp) (ge pc 0) (le pc MAX_XQ_PARAMS))) (decreases (sub rp curp))
+        (and (lt curp rp) (lt pc MAX_XQ_PARAMS))
+        (if (ne (load_u8 src curp) 36)
+          (then (do (call xq_fail st "expected '$param' in declare function")) (ret -1)))
+        (let ps (add curp 1))
+        (let pe (call scan_ident_end src ps rp))
+        (if (le pe ps) (then (do (call xq_fail st "invalid parameter name")) (ret -1)))
+        (let pidx (get st p_cnt))
+        (let po (get st p_off)) (let pl (get st p_len))
+        (if (and (ge pidx 0) (lt pidx 256) (ge (len po) 256) (ge (len pl) 256))
+          (then
+            (store po pidx ps)
+            (store pl pidx (sub pe ps))
+            (set_field st p_cnt (add pidx 1))
+            (set pc (add pc 1))))
+        ; Skip optional `as Type` until `,` or `rp`.
+        (let comma (call cur::index_of_byte src pe rp 44))
+        (if (lt comma 0) (then (set curp rp)) (else (set curp (call skip_xq_ws src (add comma 1) rp)))))
+      ; Skip optional return type `as Type` before `{`.
+      (let lb (call cur::index_of_byte src (add rp 1) end 123))
+      (if (lt lb 0) (then (do (call xq_fail st "expected '{' for function body")) (ret -1)))
+      (let rb (call find_matching_delim src lb end 123 125))
+      (if (lt rb 0) (then (do (call xq_fail st "unterminated function body")) (ret -1)))
+      (let semi (call skip_xq_ws src (add rb 1) end))
+      (if (or (ge semi end) (ne (load_u8 src semi) 59))
+        (then (do (call xq_fail st "expected ';' after declare function")) (ret -1)))
+      (let fno (get st fn_noff)) (let fnl (get st fn_nlen))
+      (let fpc (get st fn_pcnt)) (let fps (get st fn_pstart))
+      (let fbo (get st fn_boff)) (let fbl (get st fn_blen))
+      (if (and (ge (len fno) MAX_XQ_FUNCS) (ge (len fnl) MAX_XQ_FUNCS)
+               (ge (len fpc) MAX_XQ_FUNCS) (ge (len fps) MAX_XQ_FUNCS)
+               (ge (len fbo) MAX_XQ_FUNCS) (ge (len fbl) MAX_XQ_FUNCS))
+        (then
+          (store fno fc p2)
+          (store fnl fc (sub ne p2))
+          (store fpc fc pc)
+          (store fps fc pbase)
+          (store fbo fc (add lb 1))
+          (store fbl fc (sub rb (add lb 1)))
+          (set_field st fn_cnt (add fc 1))))
+      (ret (add semi 1))))
+
+  (fn parse_prolog
+    (params (ref src bytes) (mut st XqState))
+    (eff)
+    (ret i64)
+    (req (le (len src) MAX_QUERY_LEN))
+    (ens (and (ge result -1) (le result (len src))))
+    (body
+      (let n (len src))
+      (let_mut p (call skip_xq_ws src 0 n))
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p))
+        (and (lt p n) (call match_xq_kw src p n "declare"))
+        (let nxt (call parse_one_decl src p n st))
+        (if (or (lt nxt 0) (le nxt p)) (then (ret -1)))
+        (set p (call skip_xq_ws src nxt n)))
+      (ret p)))
+
+  (fn find_user_func
+    (params (ref src bytes) (ref st XqState) (ref name bytes))
+    (eff)
+    (ret i64)
+    (req (le (len src) MAX_QUERY_LEN))
+    (ens (and (ge result -1) (lt result MAX_XQ_FUNCS)))
+    (body
+      (let fc (get st fn_cnt))
+      (let fno (get st fn_noff)) (let fnl (get st fn_nlen))
+      (if (or (le fc 0) (gt fc MAX_XQ_FUNCS) (lt (len fno) MAX_XQ_FUNCS) (lt (len fnl) MAX_XQ_FUNCS))
+        (then (ret -1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i fc))) (decreases (sub fc i)) (lt i fc)
+        (if (call cur::slices_eq src (load fno i) (load fnl i) name 0 (len name)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1))))

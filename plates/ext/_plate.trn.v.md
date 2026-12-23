@@ -28,6 +28,7 @@ Wasm ceiling.
 - `ext/browser`
 - `ext/sql`
 - `ext/cel`
+- `ext/xml`
 
 ## Limits
 - Wasm size: <= 352 KB

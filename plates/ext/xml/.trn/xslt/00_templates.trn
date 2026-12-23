@@ -1,0 +1,383 @@
+; `ext/xml/xslt` part 0: XSLT constants, stylesheet indexing, match patterns, and `<xsl:sort>`.
+(module ext/xml/xslt
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/xml/doc as xdoc)
+  (use std/xml/xpath as xp)
+
+  (const OUT_XML i64 0)
+  (const OUT_HTML i64 1)
+  (const OUT_TEXT i64 2)
+
+  (const MAX_XSLT_DEPTH i64 32)
+  (const MAX_XSLT_STEPS i64 50000)
+  (const MAX_TEMPLATES i64 128)
+  (const MAX_SORT_ITEMS i64 512)
+
+  (struct XsltCtx
+    (field is_root bool)
+    (field ctx i64)
+    (field pos i64)
+    (field size i64))
+
+  (struct XsltState
+    (field out_method i64)
+    (field tpl_cnt i64)
+    (field tpl_nodes buf)
+    (field steps i64)
+    (field err bytes))
+
+  (fn is_xsl_elem
+    (params (ref xdom bytes) (val nid i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (call xdoc::xml_kind xdom nid) xdoc::XML_ELEMENT) (then (ret false)))
+      (ret (call cur::bytes_eq (call xdoc::xml_ns_uri xdom nid) "http://www.w3.org/1999/XSL/Transform"))))
+
+  (fn attr_or_empty
+    (params (ref dom bytes) (val nid i64) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let v (call xdoc::xml_attr_get dom nid name))
+      (if (le (len v) 1) (then (ret "")))
+      (ret (subslice_bytes v 1 (sub (len v) 1)))))
+
+  (fn attr_present
+    (params (ref dom bytes) (val nid i64) (ref name bytes))
+    (eff alloc)
+    (ret bool)
+    (body (ret (gt (len (call xdoc::xml_attr_get dom nid name)) 0))))
+
+  (fn xslt_tick
+    (params (mut st XsltState))
+    (eff)
+    (ret bool)
+    (body
+      (if (gt (len (get st err)) 0) (then (ret false)))
+      (let s (get st steps))
+      (if (or (lt s 0) (ge s MAX_XSLT_STEPS))
+        (then
+          (set_field st err "XSLT step budget exceeded")
+          (ret false)))
+      (set_field st steps (add s 1))
+      (ret true)))
+
+  (fn is_all_ws
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (gt n 16777216) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 32) (ne c 9) (ne c 10) (ne c 13)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_html_void
+    (params (ref nm bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (call cur::bytes_eq nm "br") (call cur::bytes_eq nm "hr")
+              (call cur::bytes_eq nm "img") (call cur::bytes_eq nm "input"))
+        (then (ret true)))
+      (ret (or (call cur::bytes_eq nm "meta") (call cur::bytes_eq nm "link") (call cur::bytes_eq nm "area")))))
+
+  (fn index_stylesheet
+    (params (ref xdom bytes) (mut st XsltState))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let root (call xdoc::xml_root xdom))
+      (if (lt root 0) (then (ret false)))
+      (if (not (call is_xsl_elem xdom root)) (then (ret false)))
+      (let loc (call xdoc::xml_local_name xdom root))
+      (if (and (not (call cur::bytes_eq loc "stylesheet")) (not (call cur::bytes_eq loc "transform")))
+        (then (ret false)))
+      (let_mut ch (call xdoc::xml_first_child xdom root))
+      (let_mut guard 0)
+      (while (inv (and (ge guard 0) (le guard 2048))) (decreases (sub 2048 guard))
+        (and (ge ch 0) (lt guard 2048))
+        (if (call is_xsl_elem xdom ch)
+          (then
+            (let cloc (call xdoc::xml_local_name xdom ch))
+            (if (call cur::bytes_eq cloc "output")
+              (then
+                (let meth (call attr_or_empty xdom ch "method"))
+                (if (call cur::bytes_eq meth "html") (then (set_field st out_method OUT_HTML)))
+                (if (call cur::bytes_eq meth "text") (then (set_field st out_method OUT_TEXT)))))
+            (if (and (call cur::bytes_eq cloc "template") (call attr_present xdom ch "match"))
+              (then
+                (let tc (get st tpl_cnt))
+                (let tbuf (get st tpl_nodes))
+                (if (and (ge tc 0) (lt tc MAX_TEMPLATES) (ge (len tbuf) MAX_TEMPLATES))
+                  (then
+                    (store tbuf tc ch)
+                    (set_field st tpl_cnt (add tc 1))))))))
+        (set ch (call xdoc::xml_next_sibling xdom ch))
+        (set guard (add guard 1)))
+      (ret true)))
+
+  ; Match a single step pattern (e.g. `*`, `book`, `ns:book`, `text()`, `node()`, `book[@id='1']`).
+  (fn match_step_pattern
+    (params (ref sdom bytes) (val nid i64) (ref step bytes) (ref env bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let slen (len step))
+      (if (or (eq slen 0) (gt slen 4096)) (then (ret -1)))
+      (let brk (call cur::index_of_byte step 0 slen 91))
+      (let_mut head step)
+      (let_mut pred "")
+      (if (and (ge brk 0) (eq (load_u8 step (sub slen 1)) 93) (gt (sub slen 1) brk))
+        (then
+          (set head (subslice_bytes step 0 brk))
+          (set pred (subslice_bytes step (add brk 1) (sub (sub slen 1) (add brk 1))))))
+      (let k (call xdoc::xml_kind sdom nid))
+      (let_mut prio -1)
+      (if (call cur::bytes_eq head "node()")
+        (then (set prio 0))
+        (else
+          (if (call cur::bytes_eq head "text()")
+            (then (if (or (eq k xdoc::XML_TEXT) (eq k xdoc::XML_CDATA)) (then (set prio 0))))
+            (else
+              (if (call cur::bytes_eq head "*")
+                (then (if (eq k xdoc::XML_ELEMENT) (then (set prio 1))))
+                (else
+                  (if (eq k xdoc::XML_ELEMENT)
+                    (then
+                      (let qn (call xdoc::xml_name sdom nid))
+                      (let ln (call xdoc::xml_local_name sdom nid))
+                      (if (or (call cur::bytes_eq qn head) (call cur::bytes_eq ln head))
+                        (then (set prio 2)))))))))))
+      (if (lt prio 0) (then (ret -1)))
+      (if (gt (len pred) 0)
+        (then
+          (let pv (call xp::xpath_eval_env sdom nid 1 1 pred env))
+          (if (not (call xp::xpath_val_to_bool sdom pv)) (then (ret -1)))
+          (ret 5)))
+      (ret prio)))
+
+  ; Match one non-union XSLT pattern branch against `(is_doc_root, nid)`. Returns priority >= 0 or -1.
+  (fn match_branch_pattern
+    (params (ref sdom bytes) (val is_doc_root bool) (val nid i64) (ref pat_raw bytes) (ref env bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let pn (len pat_raw))
+      (if (gt pn 4096) (then (ret -1)))
+      (let a (call cur::trim_start pat_raw 0 pn))
+      (let b (call cur::trim_end pat_raw a pn))
+      (if (ge a b) (then (ret -1)))
+      (let pat (subslice_bytes pat_raw a (sub b a)))
+      (if (call cur::bytes_eq pat "/")
+        (then (if is_doc_root (then (ret 5))) (ret -1)))
+      (if is_doc_root (then (ret -1)))
+      (let plen (len pat))
+      ; Walk right-to-left over `/` path segments.
+      (let_mut cur_id nid)
+      (let_mut seg_end plen)
+      (let_mut steps_ok 0)
+      (let_mut best_p 0)
+      (let_mut guard 0)
+      (while (inv (and (ge seg_end 0) (le seg_end plen) (ge guard 0) (le guard 32) (ge steps_ok 0) (le steps_ok guard))) (decreases (sub 32 guard))
+        (and (gt seg_end 0) (lt guard 32))
+        (let_mut slash -1)
+        (let_mut k (sub seg_end 1))
+        (let_mut bdepth 0)
+        (while (inv (and (ge k -1) (lt k seg_end) (ge bdepth 0) (ge slash -1) (lt slash seg_end))) (decreases (add k 1)) (ge k 0)
+          (let ch (load_u8 pat k))
+          (if (eq ch 93) (then (if (lt bdepth 64) (then (set bdepth (add bdepth 1))))))
+          (if (and (eq ch 91) (gt bdepth 0)) (then (set bdepth (sub bdepth 1))))
+          (if (and (eq ch 47) (eq bdepth 0) (lt slash 0)) (then (set slash k)))
+          (set k (sub k 1)))
+        (let seg_start (select (ge slash 0) (add slash 1) 0))
+        (if (or (lt cur_id 0) (ge seg_start seg_end)) (then (ret -1)))
+        (let seg (subslice_bytes pat seg_start (sub seg_end seg_start)))
+        (let mp (call match_step_pattern sdom cur_id seg env))
+        (if (lt mp 0) (then (ret -1)))
+        (if (eq steps_ok 0) (then (set best_p mp)))
+        (set steps_ok (add steps_ok 1))
+        (if (le slash 0)
+          (then
+            (if (eq slash 0)
+              (then (if (ge (call xdoc::xml_parent sdom cur_id) 0) (then (ret -1)))))
+            (set seg_end 0))
+          (else
+            (set cur_id (call xdoc::xml_parent sdom cur_id))
+            (set seg_end slash)))
+        (set guard (add guard 1)))
+      (if (gt steps_ok 1) (then (ret 5)))
+      (ret best_p)))
+
+  ; Match full `|`-separated match pattern; returns highest priority >= 0 or -1.
+  (fn match_pattern
+    (params (ref sdom bytes) (val is_doc_root bool) (val nid i64) (ref pat bytes) (ref env bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let n (len pat))
+      (if (gt n 4096) (then (ret -1)))
+      (let_mut start 0)
+      (let_mut best -1)
+      (let_mut i 0)
+      (let_mut bdepth 0)
+      (while (inv (and (ge i 0) (le i n) (ge start 0) (le start i) (ge bdepth 0))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 pat i))
+        (if (and (eq c 91) (lt bdepth 64)) (then (set bdepth (add bdepth 1))))
+        (if (and (eq c 93) (gt bdepth 0)) (then (set bdepth (sub bdepth 1))))
+        (if (and (eq c 124) (eq bdepth 0))
+          (then
+            (let p (call match_branch_pattern sdom is_doc_root nid (subslice_bytes pat start (sub i start)) env))
+            (if (gt p best) (then (set best p)))
+            (set start (add i 1))))
+        (set i (add i 1)))
+      (if (le start n)
+        (then
+          (let p (call match_branch_pattern sdom is_doc_root nid (subslice_bytes pat start (sub n start)) env))
+          (if (gt p best) (then (set best p)))))
+      (ret best)))
+
+  (fn parse_prio_int
+    (params (ref s bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -100000) (le result 100000)))
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 16)) (then (ret 0)))
+      (let_mut neg false)
+      (let_mut i 0)
+      (if (eq (load_u8 s 0) 45) (then (set neg true) (set i 1)))
+      (let_mut acc 0)
+      (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 100000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57)) (then (set i n))
+          (else
+            (if (le acc 9999) (then (set acc (add (mul acc 10) (sub c 48)))))
+            (set i (add i 1)))))
+      (if neg (then (ret (sub 0 acc))))
+      (ret acc)))
+
+  (fn find_best_template
+    (params (ref sdom bytes) (ref xdom bytes) (ref st XsltState) (val is_doc_root bool) (val nid i64) (ref mode bytes) (ref env bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let tc (get st tpl_cnt))
+      (let tbuf (get st tpl_nodes))
+      (if (or (le tc 0) (gt tc MAX_TEMPLATES) (lt (len tbuf) MAX_TEMPLATES)) (then (ret -1)))
+      (let_mut best_node -1)
+      (let_mut best_prio -1000000)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i tc))) (decreases (sub tc i)) (lt i tc)
+        (let tnode (load tbuf i))
+        (let tmode (call attr_or_empty xdom tnode "mode"))
+        (if (call cur::bytes_eq tmode mode)
+          (then
+            (let mpat (call attr_or_empty xdom tnode "match"))
+            (let mp (call match_pattern sdom is_doc_root nid mpat env))
+            (if (ge mp 0)
+              (then
+                (let_mut prio mp)
+                (if (call attr_present xdom tnode "priority")
+                  (then (set prio (add 10 (mul (call parse_prio_int (call attr_or_empty xdom tnode "priority")) 10)))))
+                (if (ge prio best_prio)
+                  (then
+                    (set best_prio prio)
+                    (set best_node tnode)))))))
+        (set i (add i 1)))
+      (ret best_node)))
+
+  ; Sort a node-set by `<xsl:sort>` (if present as a child of `instr_node`), returning sorted order indices.
+  (fn find_sort_child
+    (params (ref xdom bytes) (val instr_node i64))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut ch (call xdoc::xml_first_child xdom instr_node))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 128))) (decreases (sub 128 g))
+        (and (ge ch 0) (lt g 128))
+        (if (and (call is_xsl_elem xdom ch) (call cur::bytes_eq (call xdoc::xml_local_name xdom ch) "sort"))
+          (then (ret ch)))
+        (set ch (call xdoc::xml_next_sibling xdom ch))
+        (set g (add g 1)))
+      (ret -1)))
+
+  (fn sort_nodeset
+    (params (ref sdom bytes) (ref xdom bytes) (val sort_node i64) (ref ns bytes) (ref env bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let cnt0 (call xp::xpath_val_nodeset_len ns))
+      (if (or (le cnt0 1) (lt sort_node 0)) (then (ret ns)))
+      (let cnt (select (gt cnt0 MAX_SORT_ITEMS) MAX_SORT_ITEMS cnt0))
+      (let sel0 (call attr_or_empty xdom sort_node "select"))
+      (let sel (select (gt (len sel0) 0) sel0 "."))
+      (let is_num (call cur::bytes_eq (call attr_or_empty xdom sort_node "data-type") "number"))
+      (let is_desc (call cur::bytes_eq (call attr_or_empty xdom sort_node "order") "descending"))
+      (let_mut order (alloc MAX_SORT_ITEMS))
+      (let_mut knums (alloc MAX_SORT_ITEMS))
+      (let_mut koffs (alloc MAX_SORT_ITEMS))
+      (let_mut klens (alloc MAX_SORT_ITEMS))
+      (let_mut kpool (call sb::str_buf_new 128))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (store order i i)
+        (let nid (call xp::xpath_val_node_id ns i))
+        (let kv (call xp::xpath_eval_env sdom nid (add i 1) cnt sel env))
+        (if is_num
+          (then (store knums i (call xp::xpath_val_to_i64 sdom kv)))
+          (else
+            (let ks (call xp::xpath_val_to_string sdom kv))
+            (let off (get kpool count))
+            (do (call sb::str_buf_push_bytes kpool ks))
+            (store koffs i off)
+            (store klens i (len ks))))
+        (set i (add i 1)))
+      (let pdata (call sb::str_buf_as_bytes kpool))
+      (let_mut a 1)
+      (while (inv (and (ge a 1) (le a cnt))) (decreases (sub cnt a)) (lt a cnt)
+        (let key_idx (load order a))
+        (let_mut b a)
+        (let_mut done false)
+        (while (inv (and (ge b 0) (le b a))) (decreases (add b (select done 0 1))) (and (gt b 0) (not done))
+          (let prev_idx (load order (sub b 1)))
+          (let_mut cmp 0)
+          (if (and (ge prev_idx 0) (lt prev_idx MAX_SORT_ITEMS) (ge key_idx 0) (lt key_idx MAX_SORT_ITEMS))
+            (then
+              (if is_num
+                (then
+                  (let pv (load knums prev_idx))
+                  (let kv (load knums key_idx))
+                  (if (lt pv kv) (then (set cmp -1)) (else (if (gt pv kv) (then (set cmp 1))))))
+                (else
+                  (set cmp (call cur::cmp_slices pdata (load koffs prev_idx) (load klens prev_idx)
+                                                 pdata (load koffs key_idx) (load klens key_idx)))))))
+          (let swap (select is_desc (lt cmp 0) (gt cmp 0)))
+          (if swap
+            (then
+              (store order b prev_idx)
+              (set b (sub b 1)))
+            (else (set done true))))
+        (store order b key_idx)
+        (set a (add a 1)))
+      (let_mut out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 out xp::XP_NODESET))
+      (do (call sb::str_buf_push_u32_le out cnt))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j cnt))) (decreases (sub cnt j)) (lt j cnt)
+        (let oi (load order j))
+        (let nid (call xp::xpath_val_node_id ns oi))
+        (let aidx (call xp::xpath_val_attr_idx ns oi))
+        (do (call sb::str_buf_push_u32_le out nid))
+        (do (call sb::str_buf_push_u32_le out (add aidx 1)))
+        (set j (add j 1)))
+      (ret (call sb::str_buf_finish out)))))
