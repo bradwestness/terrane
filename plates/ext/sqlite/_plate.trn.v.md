@@ -12,6 +12,7 @@ with zero external `.so`/`.dll` dependencies.
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/fs` (allow: `alloc, fs`)
+- `ext/sql` (allow: `alloc`)
 
 ## Wasm
 - `sqlite3` <- `wasm/sqlite3.wasm` (blake3: `c94142a766b2439c4488f7292e5644bd9440ec29b21990914223a9ea7175c18b`)

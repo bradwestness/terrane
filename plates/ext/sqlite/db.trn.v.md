@@ -10,6 +10,7 @@ Ergonomic, parameterized SQLite 3 database wrapper (`SqliteDb`) backed by ahead-
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/fs` (allow: `alloc, fs`)
+- `ext/sql` (allow: `alloc`)
 
 ## Constants
 - `SQLITE_OK = 0`
@@ -149,3 +150,17 @@ Prepares `sql`, executes `query_json`, finalizes, and returns the JSON array byt
 Executes closure `body` inside an atomic SQLite transaction (`BEGIN` -> `body(db)` -> `COMMIT`
 when `result >= 0`, or automatic `ROLLBACK` when `result < 0` or `COMMIT` fails). Returns `-1` if
 `db` is closed or `BEGIN`/`COMMIT` fails, otherwise returns `body`'s result code.
+
+### `bind_tlv(db: SqliteDb, stmt: int, params_tlv: bytes) -> bool`
+
+Binds all typed parameters in `ext/sql/driver` / `ext/cel/sql` `params_tlv` onto 1-based `?1..?N`
+slots of prepared statement `stmt`.
+
+- Unchecked: `binds parameters into live WASI sqlite3 statement handle; covered by E2E Suite #92`
+
+### `query_json_tlv(db: SqliteDb, sql: bytes, params_tlv: bytes) -> bytes`
+
+Prepares `sql`, binds `ext/sql/driver` / `ext/cel/sql` `params_tlv`, executes `query_json`,
+finalizes, and returns the JSON array bytes (or `""` on error).
+
+- Unchecked: `executes parameterized query over live WASI sqlite3 handle; covered by E2E Suite #92`

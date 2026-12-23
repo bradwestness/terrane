@@ -191,4 +191,35 @@
           (ret -1)))
       (let _rb2 (call pg_exec conn "ROLLBACK"))
       (ret rc)))
+
+  (fn pg_query_tlv
+    (params (mut conn PgConn) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ret PgResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" "connection closed"))))
+      (let p (call wire::pg_params_new))
+      (let pcnt0 (call sqld::params_count params_tlv))
+      (let pcnt (select (and (gt pcnt0 0) (le pcnt0 128)) pcnt0 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i pcnt))) (decreases (sub pcnt i)) (lt i pcnt)
+        (let k (call sqld::params_kind_at params_tlv i))
+        (if (eq k sqld::PARAM_INT)
+          (then (do (call wire::pg_param_int p (call sqld::params_int_at params_tlv i))))
+          (else
+            (if (eq k sqld::PARAM_TEXT)
+              (then (do (call wire::pg_param_text p (call sqld::params_text_at params_tlv i))))
+              (else
+                (if (eq k sqld::PARAM_BOOL)
+                  (then
+                    (if (ne (call sqld::params_int_at params_tlv i) 0)
+                      (then (do (call wire::pg_param_text p "true")))
+                      (else (do (call wire::pg_param_text p "false")))))
+                  (else (do (call wire::pg_param_null p))))))))
+        (set i (add i 1)))
+      (let r (call pg_query_params conn sql p))
+      (if (not (get conn ok))
+        (then (ret (new PgResult false (get conn tx_status) 0 0 0 "" "" (get conn last_err)))))
+      (ret r)))
 )

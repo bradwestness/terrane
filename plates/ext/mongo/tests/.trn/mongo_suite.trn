@@ -1,0 +1,67 @@
+; Unit tests for `ext/mongo/bson`, `ext/mongo/cel`, and `ext/mongo/wire`.
+(module ext/mongo/tests/mongo_suite
+  (use std/core/cursor as cur)
+  (use ext/mongo/bson as bson)
+  (use ext/mongo/cel as mcel)
+  (use ext/mongo/wire as wire)
+
+  (fn test_bson_and_wire_zstd_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b0 (call bson::bson_put_str "" "name" "terrane-mongo-repeated-repeated-repeated"))
+      (let b1 (call bson::bson_put_i64 b0 "count" 123456789))
+      (let b2 (call bson::bson_put_bool b1 "active" true))
+      (let b3 (call bson::bson_put_bin b2 "sig" 0 "\xde\xad\xbe\xef"))
+      (let doc (call bson::bson_finish b3))
+      (if (not (call bson::bson_validate doc)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call bson::bson_get_str doc "name") "terrane-mongo-repeated-repeated-repeated")) (then (ret false)))
+      (if (ne (call bson::bson_get_i64 doc "count") 123456789) (then (ret false)))
+      (if (not (call bson::bson_get_bool doc "active")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call bson::bson_get_bin doc "sig") "\xde\xad\xbe\xef")) (then (ret false)))
+      ; OP_MSG roundtrip
+      (let f1 (call wire::encode_op_msg 7 doc))
+      (let r1 (call wire::decode_wire_reply f1 65536))
+      (if (or (not (get r1 ok)) (ne (get r1 request_id) 7) (ne (get r1 op_code) wire::OP_MSG)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get r1 doc) doc)) (then (ret false)))
+      ; OP_COMPRESSED (ZSTD) roundtrip
+      (let f2 (call wire::encode_op_compressed_msg 8 doc wire::COMPRESSOR_ZSTD))
+      (let r2 (call wire::decode_wire_reply f2 65536))
+      (if (or (not (get r2 ok)) (ne (get r2 request_id) 8) (ne (get r2 op_code) wire::OP_COMPRESSED)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get r2 doc) doc)) (then (ret false)))
+      (ret true)))
+
+  (fn test_mongo_cel_filter_compiler_and_injection_guard
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Complex filter: price >= 25 && status in ['open', 'pro']
+      (let c1 (call mcel::mongo_compile_cel "price >= 25 && status in ['open', 'pro']"))
+      (if (not (call mcel::mongo_cel_is_ok c1)) (then (ret false)))
+      (let f1 (call mcel::mongo_cel_bson c1))
+      (if (not (call bson::bson_validate f1)) (then (ret false)))
+      (let and_arr (call bson::bson_get_doc f1 "$and"))
+      (if (ne (call bson::bson_array_len and_arr) 2) (then (ret false)))
+      (let lhs (call bson::bson_array_doc_at and_arr 0))
+      (let price_op (call bson::bson_get_doc lhs "price"))
+      (if (ne (call bson::bson_get_i64 price_op "$gte") 25) (then (ret false)))
+      (let rhs (call bson::bson_array_doc_at and_arr 1))
+      (let st_op (call bson::bson_get_doc rhs "status"))
+      (let in_arr (call bson::bson_get_doc st_op "$in"))
+      (if (not (call bson::bson_array_contains_str in_arr "pro")) (then (ret false)))
+      ; 2. startsWith with regex metacharacters escaped ('.' -> '\.')
+      (let c2 (call mcel::mongo_compile_cel "sku.startsWith('v1.2')"))
+      (if (not (call mcel::mongo_cel_is_ok c2)) (then (ret false)))
+      (let sku_op (call bson::bson_get_doc (call mcel::mongo_cel_bson c2) "sku"))
+      (if (not (call cur::bytes_eq (call bson::bson_get_str sku_op "$regex") "^v1\\.2")) (then (ret false)))
+      ; 3. has(doc.email) -> { email: { $exists: true } }
+      (let c3 (call mcel::mongo_compile_cel "has(doc.email)"))
+      (if (not (call mcel::mongo_cel_is_ok c3)) (then (ret false)))
+      (let em_op (call bson::bson_get_doc (call mcel::mongo_cel_bson c3) "email"))
+      (if (not (call bson::bson_get_bool em_op "$exists")) (then (ret false)))
+      ; 4. Reject invalid/unsupported constructs fail-closed
+      (let bad1 (call mcel::mongo_compile_cel "price + 1 == 2"))
+      (if (call mcel::mongo_cel_is_ok bad1) (then (ret false)))
+      (ret true))))
