@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-22
+
 ### Changed
 - **Benchmark Hygiene: Separate-Core `wrk` Harness, Microsecond Latency Histograms & Transparent Loopback Labeling (Phase 5.4):**
   - **Microsecond latency histograms & strict connection error accounting (`ext/bench/{stats,http}`):** Added a 128-bucket log-linear microsecond histogram (`HIST_US_BUCKETS = 128`: 10 µs steps up to 630 µs, 100 µs up to 3.8 ms, 2 ms up to 66 ms; `hist_us_bucket`, `hist_us_bucket_val`, `hist_us_percentile_from_buf`, `summarize_hist_us`, verified with `227/227` Z3 proofs and VerifiedMark `0.5` Stage 10 vacuity refutation), switched `ext/bench/http` per-request timing from coarse `clk::now_ms` to monotonic `clk::mono_ns` (emitting `p50_us`/`p95_us`/`p99_us`/`mean_us` in JSON summaries), and fixed connection error accounting so failed `tcp::connect` attempts (including all-connect-failed workers) and unexpected mid-flight EOFs (`nr == 0` with in-flight requests) are always counted in `errors`.
