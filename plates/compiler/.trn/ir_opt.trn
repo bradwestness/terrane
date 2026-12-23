@@ -595,6 +595,36 @@
               (store res 1 0)))
           (ret unit)))
 
+      ; N-ary constant folding for `(add e1 e2 ...)` and `(bor e1 e2 ...)`
+      (if (and (eq flen 3) (or (eq fh tok::H_ADD) (eq fh tok::H_BOR)) (ge (load ast (add 7 (mul a2 4))) 0))
+        (then
+          (let is_add (eq fh tok::H_ADD))
+          (let_mut acc 0)
+          (let_mut ok_all 1)
+          (let_mut first_v 1)
+          (let_mut ch a1)
+          (let_mut cg 0)
+          (while
+            (inv (and (ge cg 0) (le cg node_count)))
+            (decreases (sub node_count cg))
+            (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+            (do (call eval_const src ast node_count st ch (add depth 1) res))
+            (if (ne (load res 0) 1)
+              (then (set ok_all 0) (break)))
+            (let cv (load res 1))
+            (if (eq first_v 1)
+              (then (set acc cv) (set first_v 0))
+              (else
+                (if is_add
+                  (then (set acc (add acc cv)))
+                  (else (set acc (bor acc cv))))))
+            (set ch (load ast (add 7 (mul ch 4))))
+            (set cg (add cg 1)))
+          (if (and (eq ok_all 1) (eq first_v 0))
+            (then (store res 0 1) (store res 1 acc))
+            (else (store res 0 0)))
+          (ret unit)))
+
       ; Evaluate LHS (strictly binary ops only: require no 3rd argument)
       (if (ge (load ast (add 7 (mul a2 4))) 0) (then (ret unit)))
       (do (call eval_const src ast node_count st a1 (add depth 1) res))
@@ -719,6 +749,7 @@
                     (if (and (eq flen 3) (eq fh tok::H_RET)) (then (set has_ret 1)))
                     (if (and (eq flen 2) (eq fh tok::H_IF)) (then (set has_if 1)))
                     (if (or (and (eq flen 5) (eq fh tok::H_WHILE))
+                            (and (eq flen 3) (eq fh tok::H_FOR))
                             (and (eq flen 5) (eq fh tok::H_MATCH))
                             (and (eq flen 6) (eq fh tok::H_SWITCH))
                             (and (eq flen 5) (eq fh tok::H_SCOPE))
@@ -1193,6 +1224,16 @@
                                                             (store st (add b 3) uid)
                                                             (store st (add b 4) nid)
                                                             (store st 4 (add sc 1))))))))))))))))))))))
+                    ; (for i lo hi ...) loop variable shadows outer bindings
+                    (if (and (eq flen 3) (eq fh tok::H_FOR) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let fnsp (load ast (add 5 (mul a1 4))))
+                        (let fnl (band fnsp tok::MASK_U32))
+                        (let fnh (call tok::hash_slice src (shr_u fnsp 32) fnl))
+                        (do (call add_shadow st fnh fnl))
+                        (let fex (call lookup_sra st fnh fnl))
+                        (if (and (ge fex 0) (lt fex MAX_SRA))
+                          (then (store st (add (add SRA_BASE (mul fex 5)) 2) -1)))))
                     ; (case (Variant b0 b1) ...) pattern binders
                     (if (and (eq flen 4) (eq fh tok::H_CASE) (ge a1 0) (lt a1 node_count))
                       (then
@@ -2196,6 +2237,52 @@
             (set br (load ast (add 7 (mul br 4))))
             (set bg (add bg 1)))
           (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (for i lo hi (inv ...)* body...)
+      (if (and (eq klen 3) (eq kh tok::H_FOR) (ge a1 0) (lt a1 node_count))
+        (then
+          (let lo_n (load ast (add 7 (mul a1 4))))
+          (let_mut hi_n -1)
+          (if (and (ge lo_n 0) (lt lo_n node_count)) (then (set hi_n (load ast (add 7 (mul lo_n 4))))))
+          (if (and (ge lo_n 0) (lt lo_n node_count) (ge hi_n 0) (lt hi_n node_count))
+            (then
+              (do (call w_lit out wr "(for "))
+              (do (call w_node_raw src ast node_count a1 out wr))
+              (do (call w_u8 out wr 32))
+              (do (call emit_opt_expr src ast node_count st lo_n (add depth 1) out wr))
+              (do (call w_u8 out wr 32))
+              (do (call emit_opt_expr src ast node_count st hi_n (add depth 1) out wr))
+              (let saved_ren (load st 5))
+              (let ispan (load ast (add 5 (mul a1 4))))
+              (let ilen (band ispan tok::MASK_U32))
+              (do (call push_ren st (call tok::hash_slice src (shr_u ispan 32) ilen) ilen 0 0 0))
+              (let_mut ch (load ast (add 7 (mul hi_n 4))))
+              (let_mut cg 0)
+              (while
+                (inv (and (ge cg 0) (le cg node_count)))
+                (decreases (sub node_count cg))
+                (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+                (let cb (add 4 (mul ch 4)))
+                (let_mut skip 0)
+                (if (eq (shr_u (load ast cb) 56) 1)
+                  (then
+                    (let cfc (load ast (add cb 2)))
+                    (if (and (ge cfc 0) (lt cfc node_count))
+                      (then
+                        (let csp (load ast (add 5 (mul cfc 4))))
+                        (let cl2 (band csp tok::MASK_U32))
+                        (let chh (call tok::hash_slice src (shr_u csp 32) cl2))
+                        (if (and (eq cl2 3) (eq chh tok::H_INV)) (then (set skip 1)))))))
+                (if (eq skip 0) (then (break)))
+                (set ch (load ast (add cb 3)))
+                (set cg (add cg 1)))
+              (if (ge ch 0)
+                (then
+                  (do (call w_u8 out wr 32))
+                  (do (call emit_opt_stmt_list src ast node_count st ch (add depth 1) out wr))))
+              (store st 5 saved_ren)
+              (do (call w_u8 out wr 41))))
           (ret unit)))
 
       ; (while (inv ...)* (decreases ...)? cond body...)

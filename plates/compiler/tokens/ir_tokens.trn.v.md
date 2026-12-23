@@ -35,6 +35,7 @@ Pure zero-allocation Terrane IR keyword hash constants (53-bit polynomial rollin
 - `H_ELIF = 1584932999337`
 - `H_ELSE = 1584933000646`
 - `H_WHILE = 207631514920248`
+- `H_FOR = 12098742748`
 - `H_LOOP = 1584948788253`
 - `H_INV = 12098794104`
 - `H_DECREASES = 1357405092102696`

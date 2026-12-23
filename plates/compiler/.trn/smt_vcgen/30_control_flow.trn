@@ -1252,6 +1252,122 @@
           (let _an (call asm_push st not_cond))))
       (ret 0)))
 
+  ; Verifies structured `(for i lo hi [(inv ...)] body...)` with automatic `lo <= i <= hi`
+  ; bounds inference and structural termination (`decreases hi - i`, immutable `i`, fixed `hi`).
+  (fn walk_for
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val var_id i64) (val lo_id i64) (val hi_id i64) (val inv_head i64) (val body_first i64) (val span_meta i64) (val rdepth i64))
+    (eff alloc)
+    (req (and
+      (ge node_count 0)
+      (ge (len ast) (add 4 (mul node_count 4)))
+      (ge fn_count 0)
+      (ge (len fn_tbl) (mul fn_count 4))
+      (ge (len st) ST_WORDS)))
+    (decreases (sub 256 rdepth))
+    (ret i64)
+    (body
+      (if (or (lt rdepth 0) (ge rdepth 256)) (then (ret 0)))
+      (if (or (lt var_id 0) (ge var_id node_count) (lt lo_id 0) (ge lo_id node_count) (lt hi_id 0) (ge hi_id node_count)) (then (ret 0)))
+      (let ispan (load ast (add 5 (mul var_id 4))))
+      (let ilen (band ispan MASK_U32))
+      (let ih (call hash_slice src (shr_u ispan 32) ilen))
+      (let lo_h (call encode_expr src ast node_count fn_tbl fn_count st pool out lo_id span_meta 1 0))
+      (let hi_h (call encode_expr src ast node_count fn_tbl fn_count st pool out hi_id span_meta 1 0))
+      (let_mut saved_env_n (load st 8))
+      (if (lt saved_env_n 0) (then (set saved_env_n 0)))
+      (if (gt saved_env_n 256) (then (set saved_env_n 256)))
+
+      ; 1. Prove optional user `(inv ...)` holds on entry with `i = lo`.
+      (let _ep0 (call env_push st ih ilen lo_h))
+      (let _e1 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 1 span_meta))
+      (store st 8 saved_env_n)
+
+      ; 2. Havoc all variables/buffers mutated in `body`, then introduce fresh loop counter `i_sym`.
+      (let _hv (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool body_first 0))
+      (let i_sym (call pool_fresh st pool "fi" 0))
+      (let _ep1 (call env_push st ih ilen i_sym))
+      ; Automatic range invariant: `(lo <= hi => lo <= i <= hi) and (lo > hi => i == lo)`
+      (let lo_le_hi (call pool_int_cmp st pool 15 lo_h hi_h))
+      (let lo_le_i (call pool_int_cmp st pool 15 lo_h i_sym))
+      (let i_le_hi (call pool_int_cmp st pool 15 i_sym hi_h))
+      (let i_eq_lo (call pool_sexpr2 st pool "=" i_sym lo_h))
+      (let auto_in (call pool_sexpr2 st pool "and" lo_le_i i_le_hi))
+      (let auto_inv (call pool_sexpr3 st pool "ite" lo_le_hi auto_in i_eq_lo))
+      (let _aa (call asm_push st auto_inv))
+      (let _e0 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 0 span_meta))
+
+      ; Snapshot havocked state for post-loop continuation
+      (let_mut havoc_env_n (load st 8))
+      (if (lt havoc_env_n 0) (then (set havoc_env_n 0)))
+      (if (gt havoc_env_n 256) (then (set havoc_env_n 256)))
+      (let_mut havoc_fld_n (load st 12))
+      (if (lt havoc_fld_n 0) (then (set havoc_fld_n 0)))
+      (if (gt havoc_fld_n MAX_FLDS) (then (set havoc_fld_n MAX_FLDS)))
+      (let havoc_asm_n (load st 10))
+      (let havoc_env (alloc (add havoc_env_n 1)))
+      (let havoc_fld (alloc (add havoc_fld_n 1)))
+      (let_mut idx 0)
+      (while
+        (inv (and (ge idx 0) (le idx havoc_env_n)))
+        (decreases (sub havoc_env_n idx))
+        (lt idx havoc_env_n)
+        (store havoc_env idx (load st (add 2354 (mul idx 3))))
+        (set idx (add idx 1)))
+      (set idx 0)
+      (while
+        (inv (and (ge idx 0) (le idx havoc_fld_n)))
+        (decreases (sub havoc_fld_n idx))
+        (lt idx havoc_fld_n)
+        (store havoc_fld idx (load st (add ST_FLD_VAL_BASE (mul idx 3))))
+        (set idx (add idx 1)))
+
+      ; 3. Step loop body under `i < hi` (so `lo <= i < hi` holds automatically!)
+      (let cond_h (call pool_int_cmp st pool 14 i_sym hi_h))
+      (let _ac (call asm_push st cond_h))
+      (let depth (load st 7))
+      (if (and (ge depth 0) (lt depth 32))
+        (then
+          (store st (add 2320 depth) inv_head)
+          (store st (add ST_DEC_V0_STACK depth) -1)
+          (store st (add ST_DEC_EXPR_STACK depth) -1)
+          (store st 7 (add depth 1))))
+      (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
+      (store st 7 depth)
+
+      ; 4. Advance `i -> i + 1` and prove optional user `(inv ...)` is preserved
+      (if (eq exited 0)
+        (then
+          (let one_h (call pool_u64_handle st pool 1))
+          (let i_next (call encode_binop_tag st pool 1 i_sym one_h))
+          (let _es (call env_set st ih ilen i_next))
+          (let _e2 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 2 span_meta))))
+
+      ; 5. Restore havocked state, assume loop exit (`i == ite(lo <= hi, hi, lo)` if no `break`), and pop `i` from scope
+      (store st 8 saved_env_n)
+      (store st 10 havoc_asm_n)
+      (store st 12 havoc_fld_n)
+      (set idx 0)
+      (while
+        (inv (and (ge idx 0) (le idx saved_env_n)))
+        (decreases (sub saved_env_n idx))
+        (lt idx saved_env_n)
+        (if (lt idx havoc_env_n)
+          (then (store st (add 2354 (mul idx 3)) (load havoc_env idx))))
+        (set idx (add idx 1)))
+      (set idx 0)
+      (while
+        (inv (and (ge idx 0) (le idx havoc_fld_n)))
+        (decreases (sub havoc_fld_n idx))
+        (lt idx havoc_fld_n)
+        (store st (add ST_FLD_VAL_BASE (mul idx 3)) (load havoc_fld idx))
+        (set idx (add idx 1)))
+      (if (eq (call body_has_break src ast node_count body_first 0) 0)
+        (then
+          (let i_eq_hi (call pool_sexpr2 st pool "=" i_sym hi_h))
+          (let exit_eq (call pool_sexpr3 st pool "ite" lo_le_hi i_eq_hi i_eq_lo))
+          (let _an (call asm_push st exit_eq))))
+      (ret 0)))
+
   ; Introduces a fresh named SMT constant `dv_N` with `(assert (= dv_N vh))` for arithmetic/`tdiv`/`trem`
   ; bindings in functions that use `div`/`rem`, preventing exponential macro expansion of nested `tdiv`/`trem`.
   (fn maybe_name_div_expr
@@ -1554,6 +1670,36 @@
       ; (switch scrut (case K body...) ... [(default body...)])
       (if (and (eq klen 6) (eq kh 177980790006853))
         (then (ret (call walk_switch src ast node_count fn_tbl fn_count st pool out a1 sm (add rdepth 1)))))
+
+      ; (for i lo hi [(inv ...)] body...)
+      (if (and (eq klen 3) (eq kh 12098742748) (ge a1 0) (lt a1 node_count))
+        (then
+          (let lo_id (load ast (add 7 (mul a1 4))))
+          (let_mut hi_id -1)
+          (if (and (ge lo_id 0) (lt lo_id node_count)) (then (set hi_id (load ast (add 7 (mul lo_id 4))))))
+          (if (and (ge lo_id 0) (lt lo_id node_count) (ge hi_id 0) (lt hi_id node_count))
+            (then
+              (let inv_head (load ast (add 7 (mul hi_id 4))))
+              (let_mut body_first inv_head)
+              (let_mut fg 0)
+              (while
+                (inv (and (ge fg 0) (le fg node_count)))
+                (decreases (sub node_count fg))
+                (and (ge body_first 0) (lt body_first node_count) (lt fg node_count))
+                (let fcfc (load ast (add 6 (mul body_first 4))))
+                (let fcn (load ast (add 7 (mul body_first 4))))
+                (let_mut is_inv 0)
+                (if (and (eq (shr_u (load ast (add 4 (mul body_first 4))) 56) 1) (ge fcfc 0) (lt fcfc node_count))
+                  (then
+                    (let ispan (load ast (add 5 (mul fcfc 4))))
+                    (let ilen (band ispan MASK_U32))
+                    (let ih (call hash_slice src (shr_u ispan 32) ilen))
+                    (if (and (eq ilen 3) (eq ih 12098794104)) (then (set is_inv 1)))))
+                (if (eq is_inv 0) (then (break)))
+                (set body_first fcn)
+                (set fg (add fg 1)))
+              (let _wf (call walk_for src ast node_count fn_tbl fn_count st pool out a1 lo_id hi_id inv_head body_first sm (add rdepth 1)))))
+          (ret 0)))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))

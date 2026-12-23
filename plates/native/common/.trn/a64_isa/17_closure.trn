@@ -1,6 +1,7 @@
 ; OS-agnostic AArch64 first-class function pointer & closure codegen (`fn_ref`, `closure`, `call_fn`).
 (module native/common/a64_isa
   (use native/common/state as cs)
+  (use native/common/enc as enc)
 
   ; (fn_ref FType target_fn) -> (fn_ptr | 1) in x0 (pure, zero alloc, 100% PIC).
   (fn a64_emit_fn_ref
@@ -14,11 +15,11 @@
       (if (lt fidx 0) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
       ; adrp x0, page; add x0, x0, #lo12 (patched by call_reloc loop)
       (do (call cs::add_call_reloc ctx (load (get ctx st) 0) fidx))
-      (do (call a64_insn ctx 2415919104))
-      (do (call a64_insn ctx 2432696320))
+      (do (call a64_insn ctx (call enc::a64_adrp 0)))
+      (do (call a64_insn ctx (call enc::a64_add_imm 0 0 0)))
       ; movz x10, #1; orr x0, x0, x10
-      (do (call a64_insn ctx 3531604010))
-      (do (call a64_insn ctx 2852782080))))
+      (do (call a64_insn ctx (call enc::a64_movz 10 1)))
+      (do (call a64_insn ctx (call enc::a64_orr_reg 0 0 10)))))
 
   ; (closure FType target_fn env_expr) -> 16-byte heap object [fn_ptr, env_val] in x0.
   (fn a64_emit_closure
@@ -39,12 +40,12 @@
       (do (call a64_call_rt ctx 15))
       ; adrp x9, page; add x9, x9, #lo12; str x9, [x0, #0]
       (do (call cs::add_call_reloc ctx (load (get ctx st) 0) fidx))
-      (do (call a64_insn ctx 2415919113))
-      (do (call a64_insn ctx 2432696617))
-      (do (call a64_insn ctx 4177526793))
+      (do (call a64_insn ctx (call enc::a64_adrp 9)))
+      (do (call a64_insn ctx (call enc::a64_add_imm 9 9 0)))
+      (do (call a64_insn ctx (call enc::a64_str_uoff 9 0 0)))
       ; pop x10; str x10, [x0, #8]
       (do (call a64_pop_reg ctx 10))
-      (do (call a64_insn ctx 4177527818))))
+      (do (call a64_insn ctx (call enc::a64_str_uoff 10 0 1)))))
 
   ; (call_fn cb a0..a_{argc-1}) -> indirect call via blr x9 handling fn_ref (LSB=1) and closure (LSB=0).
   (fn a64_emit_call_fn
@@ -81,20 +82,20 @@
       ; Pop cb -> x9; tbnz x9, #0, is_ref
       (do (call a64_pop_reg ctx 9))
       (let j_ref (load (get ctx st) 0))
-      (do (call a64_insn ctx 922746889))
+      (do (call a64_insn ctx (call enc::a64_tbnz 9 0 0)))
       ; Capturing closure: ldr x0, [x9, #8]; ldr x9, [x9, #0]; b do_call
-      (do (call a64_insn ctx 4181722400))
-      (do (call a64_insn ctx 4181721385))
+      (do (call a64_insn ctx (call enc::a64_ldr_uoff 0 9 1)))
+      (do (call a64_insn ctx (call enc::a64_ldr_uoff 9 9 0)))
       (let j_done (load (get ctx st) 0))
-      (do (call a64_insn ctx 335544320))
+      (do (call a64_insn ctx (call enc::a64_b 0)))
       ; Non-capturing fn_ref: patch tbnz, clear bit 0 (movz x10,#1; bic x9,x9,x10), shift x1..x_{argc} -> x0..x_{argc-1}
       (let ref_off (load (get ctx st) 0))
       (if (and (ge ref_off 0) (le ref_off cs::MAX_CODE) (ge j_ref 0) (le j_ref cs::MAX_CODE))
         (then
           (let rel_w (shr (sub ref_off j_ref) 2))
-          (do (call cs::patch_u32_le ctx j_ref (bor 922746889 (shl (band rel_w 16383) 5))))))
-      (do (call a64_insn ctx 3531604010))
-      (do (call a64_insn ctx 2318008617))
+          (do (call cs::patch_u32_le ctx j_ref (call enc::a64_tbnz 9 0 rel_w)))))
+      (do (call a64_insn ctx (call enc::a64_movz 10 1)))
+      (do (call a64_insn ctx (call enc::a64_bic_reg 9 9 10)))
       (let_mut k 0)
       (while
         (inv (and (ge k 0) (le k argc) (le argc 7)))
@@ -104,5 +105,5 @@
         (set k (add k 1)))
       ; do_call: blr x9
       (do (call a64_patch_b ctx j_done (load (get ctx st) 0)))
-      (do (call a64_insn ctx 3594453280))))
+      (do (call a64_insn ctx (call enc::a64_blr 9)))))
 )

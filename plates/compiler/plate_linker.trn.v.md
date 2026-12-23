@@ -14,7 +14,7 @@ Composes monotonic `_plate.trn.v.md` capability and budget ceilings, verifies mo
 - `ERR_INVALID_EDGE = 2`
 
 ## Limits
-- Wasm size: <= 52 KB
+- Wasm size: <= 56 KB
 - Memory: <= 256 KB
 
 ## Behavior

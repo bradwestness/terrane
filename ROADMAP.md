@@ -4,11 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — IR Ergonomics & Browser Wasm
-
-- **IR Ergonomics & Native ISA Hygiene:** Add structured `(for i lo hi ...)` loops with automatic `lo <= i <= hi` / `(decreases (sub hi i))` Z3 inference, N-ary variadic `(bor ...)` / `(add ...)` lowering for clean bitfield assembly, and opportunistic migration of hot native codegen sites from raw decimal opcodes to typed `native/common/enc` helpers.
-
-## Next — Browser Wasm Lowering & Ecosystem
+## Now — Browser Wasm Lowering
 
 - **Browser Wasm Lowering — Phase 1 (`js.*` Handle Micro-Kernel):** Replace the monolithic ~20 KB JS bridges (`BRIDGE_SRC` + `DEVICE_BRIDGE_JS`) and pipe/base64 string marshaling with a minimal ~700 B generic JS handle micro-kernel (`js.get`/`js.set`/`js.call`/`js.new`/`js.then`/`js.on`/`js.drop` + direct raw `bytes` transfer, paving the way for Wasm `externref`), moving `ext/browser/{dom,device}` (WebRTC, Media, WebSocket, Files, Clipboard, Notifications, Pave OOB/SSE) into pure Z3-verified Terrane compiled directly to `.wasm`.
 - **Browser Wasm Lowering — Phase 2 (Compile-Time `client/` + `@wasm` Bundling):** Build on the micro-kernel so Plates can declare `client/<name>.trn.v.md` browser-targeted modules that are auto-compiled during `terrane build`, content-fingerprinted, and mounted via a single `@wasm(...)` directive in Pave views emitting an immutable, CSP-friendly `WebAssembly.instantiateStreaming` boot module with zero inline `<script>` ceremony.
@@ -18,6 +14,9 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
   - *Networking, Realtime & Workers:* WebRTC DataChannels, multi-peer & binary WebSockets, full streaming `fetch`/`AbortController`/`sendBeacon`, WebTransport, Web Push (`PushManager`) & Background Sync, and Web Workers/`SharedWorker`.
   - *Input, Observers & Mobile PWA:* rich Keyboard/Pointer/Touch/Drag-and-Drop events, `ResizeObserver`/`IntersectionObserver`/`MutationObserver`, `matchMedia`, `focus`/`scrollIntoView`/`getBoundingClientRect`, cancellable timers (`clearTimeout`/`setInterval`), Web Share, App Badging, Vibration, Page Visibility, `popstate`/SPA navigation, online/offline events, Gamepad, and DeviceMotion/DeviceOrientation.
   - *Security, Identity & Hardware:* WebCrypto (`crypto.subtle`), WebAuthn/Passkeys (`navigator.credentials`), Geolocation, Permissions API, and WebBluetooth/WebUSB/WebSerial/WebHID/WebMIDI/WebNFC.
+
+## Next — Verified Boundary Codegen (`terrane gen`)
+
 - **Verified Boundary Codegen (`terrane gen` Hub-and-Spoke Substrate):** Lift external impedance mismatches (SQL, REST, gRPC, GraphQL, event schemas) out of unverified string literals into reproducible, human-reviewable `.trn.v.md` Plates verified by Z3 from day one. One shared, pure-Terrane hub (`plates/cli/gen`) defines a canonical Boundary IR (records, tagged unions, bounded/nullable types, Z3 field invariants, typed operations, and least-privilege `read`/`write`/`net` capability tags) plus deterministic emitters for `.trn.v.md` specs, Z3-verified `.trn` structs/codecs/guards, offline `std/sim` mock transports/repositories, and BLAKE3 schema-drift locks (`terrane gen --check`). Thin pluggable flavor spokes target the hub:
   - *SQL / Schema Flavor (`terrane gen db` + `ext/sql` common driver contract):* Compiles human-reviewed `## Schema` + `## Queries` specs into dialect-safe parameterized queries (`$1`, `?1`, `?`, `@p1`), typed row structs with Z3 invariants, read/write capability separation, forward migrations, and `std/sim` in-memory repos across `ext/sqlite`, `ext/postgres`, and upcoming `ext/mysql`/`ext/mssql`.
   - *OpenAPI / REST Flavor (`terrane gen client --openapi`):* Kiota-style OpenAPI 3.x generator emitting URL-escaped builders, strict `std/json` codecs, pinned-host `ext/http` + `ext/resilience` clients, and `std/sim` HTTP mocks.

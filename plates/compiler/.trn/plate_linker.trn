@@ -1432,6 +1432,64 @@
           (do (call rw_byte out st 41))
           (ret shad_len)))
 
+      ; (for i lo hi (inv e)* stmts...)
+      (if (and (call slice_eq_lit src hs hl "for") (ge a1 0) (lt a1 node_count))
+        (then
+          (let lo_n (load ast (add 7 (mul a1 4))))
+          (let_mut hi_n -1)
+          (if (and (ge lo_n 0) (lt lo_n node_count)) (then (set hi_n (load ast (add 7 (mul lo_n 4))))))
+          (let vspan (load ast (add 5 (mul a1 4))))
+          (let vs (shr_u vspan 32))
+          (let vl (band vspan 0xFFFF_FFFF))
+          (do (call rw_byte out st 32))
+          (do (call rw_slice out st src vs vl))
+          (if (and (ge lo_n 0) (lt lo_n node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_expr src ast node_count lo_n ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))
+          (if (and (ge hi_n 0) (lt hi_n node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_expr src ast node_count hi_n ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))
+          (let_mut inner_sl shad_len)
+          (if (lt inner_sl 256)
+            (then
+              (store shad inner_sl vspan)
+              (set inner_sl (add inner_sl 1))))
+          (let_mut cur -1)
+          (if (and (ge hi_n 0) (lt hi_n node_count)) (then (set cur (load ast (add 7 (mul hi_n 4))))))
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (let ckind (shr_u (load ast (add 4 (mul cur 4))) 56))
+            (let cfc (load ast (add 6 (mul cur 4))))
+            (let_mut is_clause false)
+            (if (and (eq ckind 1) (ge cfc 0) (lt cfc node_count))
+              (then
+                (let kspan (load ast (add 5 (mul cfc 4))))
+                (let ks (shr_u kspan 32))
+                (let kl (band kspan 0xFFFF_FFFF))
+                (if (call slice_eq_lit src ks kl "inv")
+                  (then
+                    (set is_clause true)
+                    (do (call rw_lit out st " (inv"))
+                    (let ce (load ast (add 7 (mul cfc 4))))
+                    (if (and (ge ce 0) (lt ce node_count))
+                      (then
+                        (do (call rw_byte out st 32))
+                        (do (call rw_expr src ast node_count ce ns types_tbl types_cnt consts_tbl consts_cnt shad inner_sl 0 out st (add depth 1)))))
+                    (do (call rw_byte out st 41))))))
+            (if (not is_clause) (then (break)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (if (and (ge cur 0) (lt cur node_count))
+            (then
+              (do (call rw_block src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad inner_sl out st (add depth 1)))))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
       ; (while (inv e)* [(decreases e)] cond stmts...)
       (if (and (call slice_eq_lit src hs hl "while") (ge a1 0) (lt a1 node_count))
         (then

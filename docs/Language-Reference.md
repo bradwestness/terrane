@@ -118,10 +118,10 @@ Every function parameter explicitly declares one of four ownership modes:
 
 | Category | Operators | Notes |
 | :--- | :--- | :--- |
-| Arithmetic | `(add a b)`, `(sub a b)`, `(mul a b)`, `(div a b)`, `(rem a b)`, `(neg a)` | Z3 proves `b != 0` on `div`/`rem`; overflow checked per `unbounded` / `checked` / `bv` mode. |
+| Arithmetic | `(add a b ...)`, `(sub a b)`, `(mul a b)`, `(div a b)`, `(rem a b)`, `(neg a)` | `add` is N-ary (`>= 2` operands, left-associative with per-step overflow checking). Z3 proves `b != 0` on `div`/`rem`; overflow checked per `unbounded` / `checked` / `bv` mode. |
 | Floating-Point (`f64`) | `(fadd a b)`, `(fsub a b)`, `(fmul a b)`, `(fdiv a b)`, `(fmin a b)`, `(fmax a b)`, `(fabs a)`, `(fneg a)`, `(fsqrt a)`, `(ffloor a)`, `(fceil a)`, `(ftrunc a)`, `(fnearest a)` | Hardware IEEE-754 binary64 ops across Wasm (`f64.*`), x86-64 SSE2/SSE4.1, ARMv8-A FP, and LLVM IR. |
 | Float Comparisons & Casts | `(feq a b)`, `(fne a b)`, `(flt a b)`, `(fle a b)`, `(fgt a b)`, `(fge a b)`, `(i64_to_f64 n)`, `(f64_to_i64 x)`, `(f64_to_bits x)`, `(f64_from_bits bits)` | NaN-safe IEEE-754 comparisons returning `bool`, signed integer conversions, and zero-cost 64-bit bit-pattern reinterpretation. See `std/math/float` and `std/math/decimal`. |
-| Bitwise & Shifts | `(band a b)`, `(bor a b)`, `(bxor a b)`, `(shl a b)`, `(shr a b)`, `(shr_u a b)` | `shr` is arithmetic right shift; `shr_u` is logical unsigned right shift. Proved via Z3 64-bit bit-vectors. |
+| Bitwise & Shifts | `(band a b)`, `(bor a b ...)`, `(bxor a b)`, `(shl a b)`, `(shr a b)`, `(shr_u a b)` | `bor` is N-ary (`>= 2` operands, left-associative for clean bitfield assembly). `shr` is arithmetic right shift; `shr_u` is logical unsigned right shift. Proved via Z3 64-bit bit-vectors. |
 | Comparisons | `(eq a b)`, `(ne a b)`, `(lt a b)`, `(le a b)`, `(gt a b)`, `(ge a b)` | Return `bool`. |
 | Logic | `(and a b ...)`, `(or a b ...)`, `(not a)`, `(implies a b)` | Variadic `and`/`or` supported; `implies` is used in contracts. |
 | Conditional Value | `(select cond then_val else_val)` | Branchless typed expression returning `then_val` or `else_val` (both arms must have equal type). |
@@ -228,7 +228,22 @@ Capability effect-row subtyping is enforced statically: a pure function can sati
 - Enforces compile-time exhaustiveness (`E0111`), rejects duplicate variant arms (`E0112`), rejects arms after wildcard `_` (`E0113`), and rejects redundant wildcards (`E0114`).
 - Narrows enum discriminants and payload types in Z3 SMT proofs.
 
-### Loops & Total Termination (`while`)
+### Loops & Total Termination (`for` and `while`)
+
+Structured `(for i lo hi [(inv ...)] body...)` loops automatically infer `lo <= i < hi` inside the loop body, evaluate `hi` once before iteration, forbid mutating `i` (`E0202`), prove structural termination (`decreases (sub hi i)`), and establish `i == hi` on normal exit (when `lo <= hi`):
+
+```lisp
+(for i 0 (len data)
+  (store_u8 data i 0))
+
+; Optional (inv ...) for accumulators (automatically conjoined with lo <= i <= hi)
+(let_mut sum 0)
+(for i 0 n
+  (inv (and (ge sum 0) (le sum (mul i 255))))
+  (set sum (add sum (load_u8 data i))))
+```
+
+For general condition-driven loops, use `(while ...)`:
 
 ```lisp
 (let_mut i 0)
@@ -241,7 +256,7 @@ Capability effect-row subtyping is enforced statically: a pure function can sati
 ```
 
 - `(inv <pred>)` declares the loop invariant proved on entry and preserved across every iteration (and `(continue)`).
-- `(decreases <expr>)` proves total termination in Z3 (`measure >= 0` on entry and strictly decreases every back-edge).
+- `(decreases <expr>)` proves total termination in Z3 (`measure >= 0` on entry and strictly decreases every back-edge); inferred automatically for `(for ...)`.
 - `(break)` and `(continue)` are rejected outside loops (`E0110`).
 
 ### Lexical Arena Reclamation (`arena_scope`)

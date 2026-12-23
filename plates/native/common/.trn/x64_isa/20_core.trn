@@ -417,6 +417,17 @@
         (then
           (let a2 (call cs::ast_next ast a1))
           (do (call x64_emit_binop_fast ctx src ast bop a1 a2 depth))
+          (if (or (eq bop 1) (eq bop 7))
+            (then
+              (let_mut nx (call cs::ast_next ast a2))
+              (let_mut ng 0)
+              (while (inv (and (ge ng 0) (le ng 256))) (decreases (sub 256 ng)) (and (ge nx 0) (lt ng 256))
+                (do (call cs::emit_u8 ctx 80))
+                (do (call x64_emit_expr ctx src ast nx (add depth 1)))
+                (do (call cs::emit_u8 ctx 89))
+                (do (call x64_emit_binop_insn ctx bop))
+                (set nx (call cs::ast_next ast nx))
+                (set ng (add ng 1)))))
           (ret unit)))
       (do (call cs::fail_emit ctx 4))))
 
@@ -619,10 +630,9 @@
             (else (do (call x64_emit2 ctx 49 192))))
           (do (call x64_emit_epilogue ctx))
           (ret unit)))
-      (if (call cs::span_eq_lit src ho hl "if")
-        (then (do (call x64_emit_if ctx src ast hd depth)) (ret unit)))
-      (if (call cs::span_eq_lit src ho hl "while")
-        (then (do (call x64_emit_while ctx src ast hd depth)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "if") (then (do (call x64_emit_if ctx src ast hd depth)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "while") (then (do (call x64_emit_while ctx src ast hd depth)) (ret unit)))
+      (if (call cs::span_eq_lit src ho hl "for") (then (do (call x64_emit_for ctx src ast hd depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "break")
         (then
           (do (call cs::emit_u8 ctx 233))

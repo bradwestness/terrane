@@ -32,6 +32,7 @@
   (const H_ELIF           i64 1584932999337)
   (const H_ELSE           i64 1584933000646)
   (const H_WHILE          i64 207631514920248)
+  (const H_FOR            i64 12098742748)
   (const H_LOOP           i64 1584948788253)
   (const H_INV            i64 12098794104)
   (const H_DECREASES      i64 1357405092102696)

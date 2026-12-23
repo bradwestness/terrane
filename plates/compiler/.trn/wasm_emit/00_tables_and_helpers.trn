@@ -1610,7 +1610,8 @@
                     (let flen (band fspan MASK_U32))
                     (let fh (call hash_slice src (shr_u fspan 32) flen))
                     (let a1 (load ast (add fcb 3)))
-                    (let next_loop (select (and (eq flen 5) (eq fh 207631514920248)) 1 in_loop))
+                    (let next_loop (select (or (and (eq flen 5) (eq fh 207631514920248))
+                                               (and (eq flen 3) (eq fh 12098742748))) 1 in_loop))
                     (let is_deref (or
                       (and (eq flen 4) (eq fh 1584948786407))
                       (or (and (eq flen 5) (eq fh 207630364001408))
