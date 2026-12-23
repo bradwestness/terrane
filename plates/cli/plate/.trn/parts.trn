@@ -292,7 +292,7 @@
           (elif (call cur::slices_eq src hs hn "struct" 0 6)
             (do (call sb::str_buf_push_bytes structs_sb "\n  "))
             (do (call emit_sexpr_raw src ast nc cur 0 last_line structs_sb)))
-          (elif (call cur::slices_eq src hs hn "enum" 0 4)
+          (elif (or (call cur::slices_eq src hs hn "enum" 0 4) (call cur::slices_eq src hs hn "fn_type" 0 7))
             (do (call sb::str_buf_push_bytes enums_sb "\n  "))
             (do (call emit_sexpr_raw src ast nc cur 0 last_line enums_sb)))
           (elif (call cur::slices_eq src hs hn "fn" 0 2)

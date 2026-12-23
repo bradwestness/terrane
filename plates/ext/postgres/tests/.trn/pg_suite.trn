@@ -9,11 +9,15 @@
     (eff alloc)
     (ret bool)
     (body
-      ; 1. SSLRequest & Sync / Terminate exact wire bytes
+      ; 1. SSLRequest & Sync / Flush / Close / Terminate exact wire bytes
       (let sslr (call wire::encode_ssl_request))
       (if (or (ne (len sslr) 8) (ne (load_u8 sslr 3) 8) (ne (load_u8 sslr 4) 4) (ne (load_u8 sslr 7) 47)) (then (ret false)))
       (let sync_b (call wire::encode_sync))
       (if (or (ne (len sync_b) 5) (ne (load_u8 sync_b 0) 83) (ne (load_u8 sync_b 4) 4)) (then (ret false)))
+      (let flush_b (call wire::encode_flush))
+      (if (or (ne (len flush_b) 5) (ne (load_u8 flush_b 0) 72) (ne (load_u8 flush_b 4) 4)) (then (ret false)))
+      (let close_b (call wire::encode_close 83 "s0"))
+      (if (or (ne (len close_b) 9) (ne (load_u8 close_b 0) 67) (ne (load_u8 close_b 5) 83)) (then (ret false)))
 
       ; 2. Decode DataRow with 2 columns: "alice" and NULL (-1)
       (let dr_msg (call wire::decode_msg "D\x00\x00\x00\x13\x00\x02\x00\x00\x00\x05alice\xff\xff\xff\xff" 0))

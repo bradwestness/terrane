@@ -14756,6 +14756,406 @@ class NativeCliSuite:
             if sys.platform.startswith("linux"):
                 _exercise_server(["--uring"], True)
 
+    def test_phase5c_sqlite_positional_io_and_pg_pipeline(self) -> None:
+        """Suite #77: Positional WASI SQLite page I/O + Postgres prepared-stmt cache, Extended Query pipelining & non-blocking I/O."""
+        import socket as _sock
+        import sqlite3
+        import struct
+        import threading
+
+        with tempfile.TemporaryDirectory(prefix="trn_p5c_io_pg_") as td:
+            ws = Path(td)
+            sq_dir = ws / "sq_data"
+            sq_dir.mkdir()
+            shutil.copytree(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+
+            # In-process PostgreSQL v3 mock server tracking Parse/Bind/Execute/Sync wire stats
+            pg_lock = threading.Lock()
+            pg_metrics: dict[str, int] = {
+                "conns": 0,
+                "parses": 0,
+                "binds": 0,
+                "execs": 0,
+                "syncs": 0,
+                "max_execs_per_sync": 0,
+            }
+            stop_ev = threading.Event()
+
+            def pg_frame(tag: bytes, body: bytes) -> bytes:
+                return tag + struct.pack("!I", len(body) + 4) + body
+
+            def pg_recv_exact(conn: _sock.socket, n: int) -> bytes | None:
+                buf = bytearray()
+                while len(buf) < n:
+                    chunk = conn.recv(n - len(buf))
+                    if not chunk:
+                        return None
+                    buf += chunk
+                return bytes(buf)
+
+            def eval_query(sql_s: str, params: list[str | None]) -> bytes:
+                k = int(params[0]) if params and params[0] is not None else 0
+                if "+ 1000" in sql_s:
+                    val = str(k + 1000).encode("utf-8")
+                elif "+ 100" in sql_s:
+                    val = str(k * 10 + 100).encode("utf-8")
+                else:
+                    val = str(k * 10).encode("utf-8")
+                rd = struct.pack("!H", 1) + b"v\x00" + struct.pack("!IhIhih", 0, 0, 23, 4, -1, 0)
+                dr = struct.pack("!H", 1) + struct.pack("!i", len(val)) + val
+                return pg_frame(b"T", rd) + pg_frame(b"D", dr) + pg_frame(b"C", b"SELECT 1\x00")
+
+            def handle_pg(conn: _sock.socket) -> None:
+                try:
+                    conn.settimeout(10.0)
+                    hdr = pg_recv_exact(conn, 8)
+                    if not hdr:
+                        return
+                    slen, scode = struct.unpack("!II", hdr)
+                    if scode == 80877103:
+                        conn.sendall(b"N")
+                        hdr = pg_recv_exact(conn, 8)
+                        if not hdr:
+                            return
+                        slen, _ = struct.unpack("!II", hdr)
+                    if slen > 8:
+                        pg_recv_exact(conn, slen - 8)
+                    with pg_lock:
+                        pg_metrics["conns"] += 1
+                    conn.sendall(pg_frame(b"R", struct.pack("!I", 0)) + pg_frame(b"Z", b"I"))
+
+                    stmts: dict[str, str] = {}
+                    cur_sql = ""
+                    cur_params: list[str | None] = []
+                    ext_out = bytearray()
+                    batch_execs = 0
+                    while not stop_ev.is_set():
+                        qh = pg_recv_exact(conn, 5)
+                        if not qh:
+                            break
+                        qtag = qh[0:1]
+                        qlen = struct.unpack("!I", qh[1:])[0]
+                        qbody = pg_recv_exact(conn, qlen - 4) if qlen > 4 else b""
+                        if qbody is None:
+                            break
+                        if qtag == b"X":
+                            break
+                        elif qtag == b"P":
+                            z1 = qbody.index(0)
+                            z2 = qbody.index(0, z1 + 1)
+                            sname = qbody[:z1].decode("utf-8")
+                            sql_s = qbody[z1 + 1 : z2].decode("utf-8")
+                            stmts[sname] = sql_s
+                            with pg_lock:
+                                pg_metrics["parses"] += 1
+                            ext_out += pg_frame(b"1", b"")
+                        elif qtag == b"B":
+                            z1 = qbody.index(0)
+                            z2 = qbody.index(0, z1 + 1)
+                            sname = qbody[z1 + 1 : z2].decode("utf-8")
+                            if sname not in stmts:
+                                ext_out += pg_frame(b"E", f"SERROR\x00C26000\x00Munknown stmt {sname}\x00\x00".encode())
+                                cur_sql = ""
+                                continue
+                            cur_sql = stmts[sname]
+                            off = z2 + 1
+                            n_fmt = struct.unpack("!H", qbody[off : off + 2])[0]
+                            off += 2 + 2 * n_fmt
+                            n_par = struct.unpack("!H", qbody[off : off + 2])[0]
+                            off += 2
+                            cur_params = []
+                            for _ in range(n_par):
+                                plen = struct.unpack("!i", qbody[off : off + 4])[0]
+                                off += 4
+                                if plen < 0:
+                                    cur_params.append(None)
+                                else:
+                                    cur_params.append(qbody[off : off + plen].decode("utf-8"))
+                                    off += plen
+                            with pg_lock:
+                                pg_metrics["binds"] += 1
+                            ext_out += pg_frame(b"2", b"")
+                        elif qtag == b"D":
+                            pass
+                        elif qtag == b"E":
+                            batch_execs += 1
+                            with pg_lock:
+                                pg_metrics["execs"] += 1
+                            ext_out += eval_query(cur_sql, cur_params)
+                        elif qtag == b"S":
+                            with pg_lock:
+                                pg_metrics["syncs"] += 1
+                                if batch_execs > pg_metrics["max_execs_per_sync"]:
+                                    pg_metrics["max_execs_per_sync"] = batch_execs
+                            batch_execs = 0
+                            conn.sendall(bytes(ext_out) + pg_frame(b"Z", b"I"))
+                            ext_out.clear()
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+            ls = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            ls.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+            ls.bind(("127.0.0.1", 0))
+            ls.listen(16)
+            ls.settimeout(0.2)
+            pg_port = ls.getsockname()[1]
+
+            def accept_loop() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = ls.accept()
+                    except _sock.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_pg, args=(c,), daemon=True).start()
+
+            srv_thr = threading.Thread(target=accept_loop, daemon=True)
+            srv_thr.start()
+
+            try:
+                app_dir = ws / "plates" / "p5c_io_pg"
+                (app_dir / ".trn").mkdir(parents=True)
+                deps = (
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, io, clock, fs, net, rng`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                    "- `ext/postgres` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                )
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# p5c_io_pg\n\n## Permissions\n- Only: `alloc, io, clock, fs, net, rng`\n\n"
+                    + deps
+                    + "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# p5c_io_pg/main\n\n## Permissions\n- Only: `alloc, io, clock, fs, net, rng`\n\n"
+                    + deps
+                    + "## Behavior\n\n### `main() -> int`\n- Unchecked: `phase 5.3B positional sqlite and postgres pipeline e2e`\n",
+                    encoding="utf-8",
+                )
+                sq_lit = str(sq_dir).replace("\\", "\\\\").replace('"', '\\"')
+                (app_dir / ".trn" / "main.trn").write_text(
+                    "(module p5c_io_pg/main\n"
+                    "  (use std/alloc/str_buf as sb)\n"
+                    "  (use ext/tls/conn as tls)\n"
+                    "  (use ext/sqlite/db as sq)\n"
+                    "  (use ext/postgres/wire as pgw)\n"
+                    "  (use ext/postgres/client as pg)\n\n"
+                    "  (fn make_pad (params (val n i64)) (eff alloc) (ret bytes) (body\n"
+                    "    (let b (call sb::str_buf_new 2048))\n"
+                    "    (let_mut i 0)\n"
+                    "    (while (inv (and (ge i 0) (le i 2048))) (decreases (sub 2048 i)) (and (lt i n) (lt i 2048))\n"
+                    "      (do (call sb::str_buf_push_u8 b (add 65 (rem i 26))))\n"
+                    "      (set i (add i 1)))\n"
+                    "    (ret (call sb::str_buf_finish b))))\n\n"
+                    "  (fn test_sqlite_positional (params) (eff alloc io fs) (ret i64) (body\n"
+                    f"    (let db (call sq::open_file \"{sq_lit}\" \"big.db\"))\n"
+                    "    (if (not (call sq::is_open db)) (then (ret 10)))\n"
+                    "    (if (not (call sq::exec db \"PRAGMA journal_mode=WAL; CREATE TABLE blobs(id INTEGER PRIMARY KEY, score INTEGER NOT NULL, body TEXT NOT NULL);\")) (then (ret 11)))\n"
+                    "    (let pad (call make_pad 2000))\n"
+                    "    (if (not (call sq::exec db \"BEGIN;\")) (then (ret 12)))\n"
+                    "    (let st_ins (call sq::prepare db \"INSERT INTO blobs(id, score, body) VALUES(?1, ?2, ?3);\"))\n"
+                    "    (if (le st_ins 0) (then (ret 13)))\n"
+                    "    (let_mut i 1)\n"
+                    "    (while (inv (and (ge i 1) (le i 601))) (decreases (sub 601 i)) (le i 600)\n"
+                    "      (let _b1 (call sq::bind_int db st_ins 1 i))\n"
+                    "      (let _b2 (call sq::bind_int db st_ins 2 (mul i 7)))\n"
+                    "      (let _b3 (call sq::bind_text db st_ins 3 pad))\n"
+                    "      (if (ne (call sq::step db st_ins) sq::SQLITE_DONE) (then (ret 13)))\n"
+                    "      (let _rs (call sq::reset db st_ins))\n"
+                    "      (set i (add i 1)))\n"
+                    "    (let _fi (call sq::finalize db st_ins))\n"
+                    "    (if (not (call sq::exec db \"COMMIT;\")) (then (ret 14)))\n"
+                    "    ; 200 random point lookups across the ~1.5 MB DB file\n"
+                    "    (let st_sel (call sq::prepare db \"SELECT score FROM blobs WHERE id = ?1;\"))\n"
+                    "    (if (le st_sel 0) (then (ret 15)))\n"
+                    "    (let_mut r 0)\n"
+                    "    (while (inv (and (ge r 0) (le r 200))) (decreases (sub 200 r)) (lt r 200)\n"
+                    "      (let id (add (rem (mul (add r 1) 137) 600) 1))\n"
+                    "      (let _bs (call sq::bind_int db st_sel 1 id))\n"
+                    "      (if (ne (call sq::step db st_sel) sq::SQLITE_ROW) (then (ret 15)))\n"
+                    "      (if (ne (call sq::col_int db st_sel 0) (mul id 7)) (then (ret 15)))\n"
+                    "      (let _rs2 (call sq::reset db st_sel))\n"
+                    "      (set r (add r 1)))\n"
+                    "    (let _fs (call sq::finalize db st_sel))\n"
+                    "    ; 100 indexed updates + delete half + VACUUM (tests positional pwrite + truncate + fdatasync)\n"
+                    "    (if (not (call sq::exec db \"BEGIN;\")) (then (ret 16)))\n"
+                    "    (let st_upd (call sq::prepare db \"UPDATE blobs SET score = ?1 WHERE id = ?2;\"))\n"
+                    "    (if (le st_upd 0) (then (ret 17)))\n"
+                    "    (let_mut u 1)\n"
+                    "    (while (inv (and (ge u 1) (le u 101))) (decreases (sub 101 u)) (le u 100)\n"
+                    "      (let _u1 (call sq::bind_int db st_upd 1 (add (mul u 7) 1000)))\n"
+                    "      (let _u2 (call sq::bind_int db st_upd 2 u))\n"
+                    "      (if (ne (call sq::step db st_upd) sq::SQLITE_DONE) (then (ret 17)))\n"
+                    "      (let _ru (call sq::reset db st_upd))\n"
+                    "      (set u (add u 1)))\n"
+                    "    (let _fu (call sq::finalize db st_upd))\n"
+                    "    (if (not (call sq::exec db \"COMMIT;\")) (then (ret 18)))\n"
+                    "    (if (not (call sq::exec db \"DELETE FROM blobs WHERE id > 300; VACUUM;\")) (then (ret 19)))\n"
+                    "    (let cnt (call sq::query_scalar_int db \"SELECT count(*) FROM blobs;\"))\n"
+                    "    (if (ne cnt 300) (then (ret 20)))\n"
+                    "    (let _c (call sq::close db))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn test_pg_pipeline_sync (params (mut c1 pg::PgConn)) (eff alloc net) (ret i64) (body\n"
+                    "    ; 1. Statement-cached queries: 5 calls -> 1 Parse\n"
+                    "    (let_mut k 1)\n"
+                    "    (while (inv (and (ge k 1) (le k 6))) (decreases (sub 6 k)) (le k 5)\n"
+                    "      (let qp (call pgw::pg_params_new))\n"
+                    "      (do (call pgw::pg_param_int qp k))\n"
+                    "      (let res (call pg::pg_query_cached c1 \"SELECT val FROM kv WHERE k = $1\" qp))\n"
+                    "      (if (or (not (get res ok)) (ne (call pg::pg_result_cell_int res 0 0) (mul k 10))) (then (ret 31)))\n"
+                    "      (set k (add k 1)))\n"
+                    "    (if (ne (call pg::pg_cached_stmt_count c1) 1) (then (ret 32)))\n"
+                    "    ; 2. 20-query Extended Query pipeline in 1 Sync (0 new Parses!)\n"
+                    "    (do (call pg::pg_pipeline_begin c1))\n"
+                    "    (set k 1)\n"
+                    "    (while (inv (and (ge k 1) (le k 21))) (decreases (sub 21 k)) (le k 20)\n"
+                    "      (let qp (call pgw::pg_params_new))\n"
+                    "      (do (call pgw::pg_param_int qp k))\n"
+                    "      (if (not (call pg::pg_pipeline_add c1 \"SELECT val FROM kv WHERE k = $1\" qp)) (then (ret 33)))\n"
+                    "      (set k (add k 1)))\n"
+                    "    (if (ne (call pg::pg_pipeline_flush c1) 20) (then (ret 34)))\n"
+                    "    (set k 1)\n"
+                    "    (while (inv (and (ge k 1) (le k 21))) (decreases (sub 21 k)) (le k 20)\n"
+                    "      (let res (call pg::pg_pipeline_next c1))\n"
+                    "      (if (or (not (get res ok)) (ne (call pg::pg_result_cell_int res 0 0) (mul k 10))) (then (ret 35)))\n"
+                    "      (set k (add k 1)))\n"
+                    "    (if (ne (call pg::pg_pipeline_pending c1) 0) (then (ret 36)))\n"
+                    "    ; 3. Explicit pg_prepare + pg_exec_prepared\n"
+                    "    (if (not (call pg::pg_prepare c1 \"custom_add\" \"SELECT val + 1000 FROM kv WHERE k = $1\")) (then (ret 37)))\n"
+                    "    (let pp (call pgw::pg_params_new))\n"
+                    "    (do (call pgw::pg_param_int pp 42))\n"
+                    "    (let pr (call pg::pg_exec_prepared c1 \"custom_add\" pp))\n"
+                    "    (if (or (not (get pr ok)) (ne (call pg::pg_result_cell_int pr 0 0) 1042)) (then (ret 38)))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn drain_nb_conn (params (mut c pg::PgConn) (mut state buf)) (eff alloc net) (req (ge (len state) 2)) (ret i64) (body\n"
+                    "    (let rd (call pg::pg_poll_read_nb c))\n"
+                    "    (if (lt rd 0) (then (ret -1)))\n"
+                    "    (let_mut d 0)\n"
+                    "    (while (inv (and (ge d 0) (le d 16))) (decreases (sub 16 d)) (and (lt (load state 0) 10) (lt d 16))\n"
+                    "      (let r (call pg::pg_try_next_result c))\n"
+                    "      (if (not (get r ok)) (then (break)))\n"
+                    "      (let v (call pg::pg_result_cell_int r 0 0))\n"
+                    "      (let s0 (load state 1))\n"
+                    "      (if (and (ge v 0) (le v 10000) (ge s0 0) (le s0 990000)) (then (store state 1 (add s0 v))))\n"
+                    "      (let g0 (load state 0))\n"
+                    "      (if (and (ge g0 0) (lt g0 10)) (then (store state 0 (add g0 1))))\n"
+                    "      (set d (add d 1)))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn test_pg_pipeline (params) (eff alloc clock fs net rng) (ret i64) (body\n"
+                    f"    (let cfg0 (call pg::pg_config_default \"127.0.0.1\" {pg_port} \"u\" \"\" \"db\"))\n"
+                    "    (let cfg (call pg::pg_config_with_ssl cfg0 pg::SSL_DISABLE (call tls::tls_config_default)))\n"
+                    "    (let c1 (call pg::pg_connect cfg))\n"
+                    "    (if (not (call pg::pg_is_open c1)) (then (ret 30)))\n"
+                    "    (let e_sync (call test_pg_pipeline_sync c1))\n"
+                    "    (if (ne e_sync 0) (then (ret e_sync)))\n"
+                    "    ; 4. Non-blocking multiplexed pipelining across 2 concurrent connections\n"
+                    "    (let c2 (call pg::pg_connect cfg))\n"
+                    "    (if (or (not (call pg::pg_is_open c2)) (lt (call pg::pg_fd c1) 0) (lt (call pg::pg_fd c2) 0)) (then (ret 39)))\n"
+                    "    (let nb1 (call pg::pg_set_nonblock c1 true))\n"
+                    "    (let nb2 (call pg::pg_set_nonblock c2 true))\n"
+                    "    (if (or (not nb1) (not nb2)) (then (ret 40)))\n"
+                    "    (do (call pg::pg_pipeline_begin c1))\n"
+                    "    (do (call pg::pg_pipeline_begin c2))\n"
+                    "    (let_mut k 1)\n"
+                    "    (while (inv (and (ge k 1) (le k 11))) (decreases (sub 11 k)) (le k 10)\n"
+                    "      (let p1 (call pgw::pg_params_new))\n"
+                    "      (do (call pgw::pg_param_int p1 k))\n"
+                    "      (if (not (call pg::pg_pipeline_add c1 \"SELECT val + 100 FROM kv WHERE k = $1\" p1)) (then (ret 41)))\n"
+                    "      (let p2 (call pgw::pg_params_new))\n"
+                    "      (do (call pgw::pg_param_int p2 k))\n"
+                    "      (if (not (call pg::pg_pipeline_add c2 \"SELECT val FROM kv WHERE k = $1\" p2)) (then (ret 42)))\n"
+                    "      (set k (add k 1)))\n"
+                    "    (let_mut s1 1)\n"
+                    "    (let_mut s2 1)\n"
+                    "    (let_mut sg 0)\n"
+                    "    (while (inv (and (ge sg 0) (le sg 200))) (decreases (sub 200 sg)) (and (or (eq s1 1) (eq s2 1)) (lt sg 200))\n"
+                    "      (if (eq s1 1) (then (set s1 (call pg::pg_pipeline_send_nb c1))))\n"
+                    "      (if (eq s2 1) (then (set s2 (call pg::pg_pipeline_send_nb c2))))\n"
+                    "      (if (or (lt s1 0) (lt s2 0)) (then (ret 43)))\n"
+                    "      (set sg (add sg 1)))\n"
+                    "    (if (or (ne s1 0) (ne s2 0)) (then (ret 44)))\n"
+                    "    (let st1 (alloc 2))\n"
+                    "    (let st2 (alloc 2))\n"
+                    "    (let_mut it 0)\n"
+                    "    (while (inv (and (ge it 0) (le it 5000))) (decreases (sub 5000 it)) (and (or (lt (load st1 0) 10) (lt (load st2 0) 10)) (lt it 5000))\n"
+                    "      (if (lt (load st1 0) 10) (then (if (lt (call drain_nb_conn c1 st1) 0) (then (ret 45)))))\n"
+                    "      (if (lt (load st2 0) 10) (then (if (lt (call drain_nb_conn c2 st2) 0) (then (ret 46)))))\n"
+                    "      (if (lt (load st1 0) 10) (then (let _w1 (call pg::pg_wait_ready c1 false 20)))\n"
+                    "        (else (if (lt (load st2 0) 10) (then (let _w2 (call pg::pg_wait_ready c2 false 20))))))\n"
+                    "      (set it (add it 1)))\n"
+                    "    ; sum1 = sum_{k=1..10}(10*k + 100) = 550 + 1000 = 1550; sum2 = 550\n"
+                    "    (if (or (ne (load st1 0) 10) (ne (load st2 0) 10) (ne (load st1 1) 1550) (ne (load st2 1) 550)) (then (ret 47)))\n"
+                    "    (if (ne (call pg::pg_cached_stmt_count c1) 2) (then (ret 48)))\n"
+                    "    (do (call pg::pg_close c1))\n"
+                    "    (do (call pg::pg_close c2))\n"
+                    "    (ret 0)))\n\n"
+                    "  (fn main (params) (eff alloc io clock fs net rng) (ret i64) (body\n"
+                    "    (let e1 (call test_sqlite_positional))\n"
+                    "    (if (ne e1 0) (then (ret e1)))\n"
+                    "    (let e2 (call test_pg_pipeline))\n"
+                    "    (if (ne e2 0) (then (ret e2)))\n"
+                    "    (do (host io.write_bytes \"PHASE5C_IO_PG_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+                out_bin = ws / exe("p5c_io_pg")
+                run_cmd([self.terrane, "build", "plates/p5c_io_pg", "--native", "--no-cache", "-o", str(out_bin)], cwd=ws)
+                t0 = time.monotonic()
+                res = run_cmd([str(out_bin)], cwd=ws)
+                dt = time.monotonic() - t0
+                assert res.stdout == b"PHASE5C_IO_PG_OK", f"p5c_io_pg failed: out={res.stdout!r} err={res.stderr!r}"
+                assert dt < 15.0, f"positional SQLite + pipelined PG took unexpectedly long: {dt:.2f}s"
+
+                # Verify SQLite file integrity & post-VACUUM contents with Python's stdlib sqlite3
+                db_path = sq_dir / "big.db"
+                assert db_path.exists() and db_path.stat().st_size > 500_000, f"expected >500 KB db, got {db_path.stat().st_size}"
+                con = sqlite3.connect(str(db_path))
+                try:
+                    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                    assert con.execute("SELECT count(*) FROM blobs").fetchone()[0] == 300
+                    assert con.execute("SELECT score FROM blobs WHERE id = 1").fetchone()[0] == 1007
+                    assert con.execute("SELECT score FROM blobs WHERE id = 100").fetchone()[0] == 1700
+                    assert con.execute("SELECT score FROM blobs WHERE id = 300").fetchone()[0] == 2100
+                finally:
+                    con.close()
+
+                # Verify Postgres wire stats: 4 total Parses (c1: s0 + custom_add + s1, c2: s0), 46 Execs, 20-query 1-RTT pipeline!
+                with pg_lock:
+                    m = dict(pg_metrics)
+                assert m["parses"] == 4, f"expected exactly 4 Parses (cache reuse!), got {m}"
+                assert m["execs"] == 46, f"expected 46 Executes (5+20+1+10+10), got {m}"
+                assert m["max_execs_per_sync"] == 20, f"expected 20-query single-Sync pipeline, got {m}"
+                assert m["syncs"] == 10, f"expected 10 Syncs (5 cached + 1 pipe20 + 1 prepare + 1 exec_prep + 2 nb pipes), got {m}"
+
+                # Cross-compile check across all 4 native targets
+                for tgt, magic in (
+                    ("linux-x86_64", b"\x7fELF"),
+                    ("linux-arm64", b"\x7fELF"),
+                    ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                    ("windows-x86_64", b"MZ"),
+                ):
+                    tb = ws / f"p5c_io_pg_{tgt}"
+                    run_cmd([self.terrane, "build", "plates/p5c_io_pg", "--native", "--no-verify", "--target", tgt, "-o", str(tb)], cwd=ws)
+                    assert tb.read_bytes().startswith(magic), f"bad magic for {tgt}"
+            finally:
+                stop_ev.set()
+                try:
+                    ls.close()
+                except OSError:
+                    pass
+                srv_thr.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14834,6 +15234,7 @@ class NativeCliSuite:
             self.test_phase5b_ir_opt_native_and_expanded_regalloc,
             self.test_tcb_ir_opt_differential_and_wasm_treeshaking,
             self.test_phase5c_uring_pbuf_multishot_templates_and_fair_accept,
+            self.test_phase5c_sqlite_positional_io_and_pg_pipeline,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

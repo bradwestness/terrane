@@ -82,6 +82,24 @@ Encodes the 5-byte `'S'` `Sync` message.
 
 - Returns `len(result) == 5`
 
+### `encode_flush() -> bytes`
+
+Encodes the 5-byte `'H'` `Flush` message instructing the server to flush buffered query responses
+without ending an Extended Query pipeline.
+
+- Returns `len(result) == 5`
+
+### `encode_close(kind_byte: int, name: bytes) -> bytes`
+
+Encodes a `'C'` `Close` message for a prepared statement (`kind_byte = 83` `'S'`) or portal
+(`kind_byte = 80` `'P'`).
+
+- Returns `len(result) >= 7`
+
+| kind_byte | name | returns |
+| --- | --- | --- |
+| 83 | "s0" | "C\x00\x00\x00\x08Ss0\x00" |
+
 ### `encode_terminate() -> bytes`
 
 Encodes the 5-byte `'X'` `Terminate` message.

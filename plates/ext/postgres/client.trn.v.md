@@ -92,3 +92,124 @@ Serializes all result rows in `res` as a JSON array of objects (`[{"col":"val",.
 
 Executes closure `body(conn)` inside an atomic PostgreSQL transaction (`BEGIN` -> `body(conn)` ->
 `COMMIT` when `result >= 0`, or automatic `ROLLBACK` when `result < 0` or `COMMIT` fails).
+
+### `pg_conn_empty() -> PgConn`
+
+Creates a closed placeholder `PgConn` value for lazy connection pool slots.
+
+- Unchecked: `constructs inert closed PgConn struct for pool initialization`
+
+### `pg_fd(conn: PgConn) -> int`
+
+Returns the underlying plain-TCP socket descriptor (`>= 0`) for external `epoll`/`kqueue`/`poll`
+event loops, or `-1` when closed or wrapped in TLS.
+
+- Returns `result >= -1`
+- Unchecked: `inspects live PgConn socket descriptor; covered by E2E non-blocking Postgres suite`
+
+### `pg_cached_stmt_count(conn: PgConn) -> int`
+
+Returns the number of prepared statements currently cached on `conn` (`0..=64`).
+
+- Unchecked: `inspects live PgConn statement cache count (0 is valid on fresh conn); covered by E2E suite`
+
+### `pg_pipeline_pending(conn: PgConn) -> int`
+
+Returns the number of in-flight pipelined queries currently awaiting backend responses on `conn`.
+
+- Unchecked: `inspects live PgConn pipeline counter (0 is valid when idle); covered by E2E suite`
+
+### `pg_prepare(conn: PgConn, stmt_name: bytes, sql: bytes) -> bool`
+
+Prepares named server-side statement `stmt_name` for `sql` once (`Parse` + `Sync`) and drains
+through `ReadyForQuery`. Returns `true` on success.
+
+- Unchecked: `performs network Parse+Sync round-trip via net effect; covered by E2E Postgres suite`
+
+### `pg_exec_prepared(conn: PgConn, stmt_name: bytes, params: ext/postgres/wire::PgParams) -> PgResult`
+
+Executes an already-prepared statement `stmt_name` (`Bind` + `Describe` + `Execute` + `Sync`,
+skipping `Parse`) and returns the collected `PgResult`.
+
+- Unchecked: `executes prepared statement over network via net effect; covered by E2E Postgres suite`
+
+### `pg_query_cached(conn: PgConn, sql: bytes, params: ext/postgres/wire::PgParams) -> PgResult`
+
+Executes parameterized `sql` using `conn`'s per-connection prepared-statement cache (up to 64
+distinct statements): pipelines `Parse` + `Bind` + `Describe` + `Execute` + `Sync` on the first
+invocation and caches the named statement, then skips `Parse` on all subsequent calls.
+
+- Unchecked: `executes statement-cached query over network via net effect; covered by E2E Postgres suite`
+
+### `pg_pipeline_begin(conn: PgConn) -> unit`
+
+Resets `conn`'s outbound Extended Query pipeline batch buffer for queueing multiple queries into a
+single network round trip.
+
+- Unchecked: `resets mutable pipeline batch buffer on PgConn`
+
+### `pg_pipeline_add(conn: PgConn, sql: bytes, params: ext/postgres/wire::PgParams) -> bool`
+
+Appends one parameterized query to `conn`'s outbound pipeline batch (emitting `Parse` only on
+statement-cache miss, followed by `Bind` + `Describe` + `Execute`) without performing network I/O.
+
+- Unchecked: `appends wire frames to mutable pipeline batch buffer; covered by E2E Postgres suite`
+
+### `pg_pipeline_add_prepared(conn: PgConn, stmt_name: bytes, params: ext/postgres/wire::PgParams) -> bool`
+
+Appends `Bind` + `Describe` + `Execute` for an explicitly prepared statement `stmt_name` to
+`conn`'s outbound pipeline batch without performing network I/O.
+
+- Unchecked: `appends prepared-statement wire frames to mutable pipeline batch buffer`
+
+### `pg_pipeline_flush(conn: PgConn) -> int`
+
+Appends a single `Sync` message to the queued pipeline batch, writes the entire batch in one
+network write, and returns total in-flight pipelined queries (`>= 0`) or `-1` on write error.
+
+- Unchecked: `writes pipelined batch over network via net effect; covered by E2E Postgres suite`
+
+### `pg_pipeline_next(conn: PgConn) -> PgResult`
+
+Reads and returns the next pipelined query's `PgResult` from `conn` (consuming the trailing
+`ReadyForQuery` automatically when the final in-flight query completes).
+
+- Unchecked: `reads next pipelined query response via net effect; covered by E2E Postgres suite`
+
+### `pg_set_nonblock(conn: PgConn, enable: bool) -> bool`
+
+Switches `conn`'s plain-TCP socket between non-blocking (`true`) and blocking (`false`) mode via
+`std/net/tcp::set_nonblocking`.
+
+- Unchecked: `toggles O_NONBLOCK on live PgConn socket via net effect; covered by E2E Postgres suite`
+
+### `pg_wait_ready(conn: PgConn, want_write: bool, timeout_ms: int) -> int`
+
+Polls `conn`'s socket for readability (and writability when `want_write` is `true`) up to
+`timeout_ms` milliseconds via `std/net/tcp::poll_ready`.
+
+- Unchecked: `polls live PgConn socket readiness via net effect; covered by E2E Postgres suite`
+
+### `pg_pipeline_send_nb(conn: PgConn) -> int`
+
+Non-blockingly flushes queued/staged pipeline bytes (appending `Sync` once) via
+`std/net/tcp::write_nb`. Returns `0` when completely sent, `1` when more bytes remain (`EAGAIN`,
+poll for write readiness), or `-1` on error.
+
+- Unchecked: `performs non-blocking socket write via net effect; covered by E2E Postgres suite`
+
+### `pg_poll_read_nb(conn: PgConn) -> int`
+
+Performs one non-blocking socket read into `conn`'s receive buffer via `std/net/tcp::read_into`.
+Returns bytes read (`> 0`), `0` on `EAGAIN` (no data ready yet), or `-1` on EOF/socket error.
+
+- Unchecked: `performs non-blocking socket read via net effect; covered by E2E Postgres suite`
+
+### `pg_try_next_result(conn: PgConn) -> PgResult`
+
+Non-blocking pipelined response decoder: if a complete query result is already buffered in
+`conn.rx_buf`, consumes its frames and returns the populated `PgResult`; otherwise leaves
+`conn.rx_buf` untouched and returns an empty pending result (`ok == false`, `tx_status == 0`,
+`err_msg == ""`) without blocking.
+
+- Unchecked: `decodes buffered non-blocking PgResult state machine; covered by E2E Postgres suite`
