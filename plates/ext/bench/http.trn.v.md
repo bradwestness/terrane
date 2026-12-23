@@ -40,8 +40,9 @@ or invalid bounds.
 
 Spawns `cfg.threads` OS worker threads holding `cfg.conns` persistent non-blocking HTTP/1.1
 keep-alive connections to `(cfg.host, cfg.port)`, sends `cfg.pipeline`-deep pipelined `GET`
-batches for `cfg.duration_ms` milliseconds, validates every `HTTP/1.1 200` response, and returns
-a structured `ext/bench/stats::Summary`.
+batches for `cfg.duration_ms` milliseconds, records monotonic microsecond latency via
+`std/time/clock::mono_ns`, counts every connection failure, unexpected mid-flight EOF, write
+failure, and non-200 status as an error, and returns a structured `ext/bench/stats::Summary`.
 
 ### `run_http_bench_json(host: bytes, port: int, path: bytes, threads: int, conns: int, pipeline: int, duration_ms: int) -> int`
 

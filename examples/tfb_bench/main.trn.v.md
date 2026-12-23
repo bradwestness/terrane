@@ -1,7 +1,7 @@
 # tfb_bench/main
 
-Multi-core **TechEmpower Framework Benchmarks** HTTP/1.1 server and built-in load generator
-entrypoint (`--host`, `--port`, `--threads`, `--max-conns`, `--uring`, `--bench`).
+Multi-core **TFB-inspired HTTP/1.1 & embedded-SQLite loopback benchmark** server and built-in load
+generator entrypoint (`--host`, `--port`, `--threads`, `--max-conns`, `--uring`, `--bench`).
 
 ## Permissions
 - Only: `alloc, async, clock, fs, io, net, rng`

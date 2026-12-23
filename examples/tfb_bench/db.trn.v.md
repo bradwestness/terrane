@@ -1,9 +1,9 @@
 # tfb_bench/db
 
-TechEmpower SQLite 3.55.0 database layer (`TfbDb`) backed by `ext/sqlite/db`: seeds the standard
-10,000-row `World` table and 12-row `Fortune` table (including XSS & UTF-8 test rows), prepares
-reusable statements per worker thread, and renders `/db`, `/queries`, `/fortunes` (via Pave
-`views/fortunes.html` + `views/fortune_row.html`), and `/updates`.
+TFB-inspired embedded SQLite 3.55.0 database layer (`TfbDb`) backed by `ext/sqlite/db`: seeds the
+10,000-row in-memory `World` table and 12-row `Fortune` table (including XSS & UTF-8 test rows),
+prepares reusable statements per worker thread, and renders `/db`, `/queries`, `/fortunes` (via
+Pave `views/fortunes.html` + `views/fortune_row.html`), and `/updates`.
 
 ## Permissions
 - Only: `alloc, fs, io`

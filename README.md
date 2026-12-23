@@ -86,7 +86,7 @@ Browse [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples)
 | [`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse) | Live Bluesky Jetstream SSE + `wss://` radar console with pure-Terrane browser `.wasm` charts and an interactive **3D Word Cloud** (`ext/browser` bidirectional JS ↔ Terrane closure interop) |
 | [`examples/peercall/`](https://github.com/bradwestness/terrane/tree/main/examples/peercall) | Private 1:1 **Video Call, Chat & File Drop PWA** using `ext/browser/{pwa,device}` (Service Worker, Camera/Mic, WebRTC, Files API, Notifications, Clipboard) + pure-Terrane WebSocket room signaling |
 | [`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot) | Full-text docs search engine importing a 131 KB zero-import **Rust** `.wasm` library (`fst` + Snowball stemmer + Okapi BM25) |
-| [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench) | Multi-worker TechEmpower HTTP benchmark (`epoll`/`kqueue` + opt-in Linux `io_uring`) |
+| [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench) | Multi-worker TFB-inspired HTTP/1.1 & embedded-SQLite loopback benchmark (`epoll`/`kqueue` + opt-in Linux `io_uring`) |
 | [`examples/snippets/`](https://github.com/bradwestness/terrane/tree/main/examples/snippets) | Bite-sized Z3 proofs, fuzzing, structured async (`scope`/`join`/`race`), and multi-seed DST simulations |
 
 ## Documentation

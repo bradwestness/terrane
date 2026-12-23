@@ -15156,6 +15156,163 @@ class NativeCliSuite:
                     pass
                 srv_thr.join(timeout=2.0)
 
+    def test_phase5d_benchmark_hygiene_microsecond_latency_and_errors(self) -> None:
+        """Suite #78: Microsecond latency histograms, connect/EOF error counting, Fortune #6 fix, and separate-core wrk harness parsers."""
+        import importlib.util
+        import socket as _sock
+        import threading
+        import urllib.request
+
+        # 1. Unit-test scripts/bench-techempower.py CPU partitioning and `wrk --latency` microsecond parser
+        prev_dwbc = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec = importlib.util.spec_from_file_location("bench_tfb", self.repo_root / "scripts" / "bench-techempower.py")
+            assert spec and spec.loader
+            btfb = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(btfb)
+        finally:
+            sys.dont_write_bytecode = prev_dwbc
+
+        s_cpus, c_cpus = btfb.partition_cpu_sets(16, 4, 6)
+        assert s_cpus == "0-3" and c_cpus == "4-9", (s_cpus, c_cpus)
+        s_cpus2, c_cpus2 = btfb.partition_cpu_sets(2, 4, 4)
+        assert s_cpus2 == "0" and c_cpus2 == "1", (s_cpus2, c_cpus2)
+        assert btfb.parse_duration_us("142.30us") == 142
+        assert btfb.parse_duration_us("1.25ms") == 1250
+        assert btfb.parse_duration_us("0.50s") == 500_000
+
+        sample_wrk = (
+            "Running 2s test @ http://127.0.0.1:8080/plaintext\n"
+            "  4 threads and 64 connections\n"
+            "  Thread Stats   Avg      Stdev     Max   +/- Stdev\n"
+            "    Latency   215.40us  110.20us   3.40ms   89.10%\n"
+            "    Req/Sec   180.00k    12.00k  210.00k    75.00%\n"
+            "  Latency Distribution\n"
+            "     50%  180.00us\n"
+            "     75%  240.00us\n"
+            "     90%  350.00us\n"
+            "     99%    1.15ms\n"
+            "  1440000 requests in 2.00s, 180.00MB read\n"
+            "  Socket errors: connect 0, read 2, write 1, timeout 0\n"
+            "  Non-2xx or 3xx responses: 4\n"
+            "Requests/sec: 720000.50\n"
+        )
+        parsed = btfb.parse_wrk_output(sample_wrk, "/plaintext", 4, 64, 1, 2000)
+        assert parsed["req_per_sec"] == 720000, parsed
+        assert parsed["requests"] == 1440000, parsed
+        assert parsed["mean_us"] == 215, parsed
+        assert parsed["p50_us"] == 180 and parsed["p90_us"] == 350 and parsed["p99_us"] == 1150, parsed
+        assert parsed["errors"] == 7, parsed
+
+        # 2. Verify live `tfb_bench` microsecond latency fields, Fortune #6 fix, and error counting on closed/EOF sockets
+        with tempfile.TemporaryDirectory(prefix="trn_p5d_bench_") as td:
+            tfb_bin = Path(td) / exe("tfb_bench")
+            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
+
+            srv = subprocess.Popen(
+                [str(tfb_bin), "--host", "127.0.0.1", "--port", "0", "--threads", "2", "--max-conns", "64"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert srv.stdout is not None
+                banner = srv.stdout.readline().strip()
+                assert banner.startswith("TFB_READY http://127.0.0.1:"), banner
+                port = int(banner.split(":")[2].split()[0])
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/fortunes", timeout=5) as r:
+                    html = r.read().decode("utf-8")
+                    assert "Tom Christiansen" in html and "Christaensen" not in html, "Fortune #6 typo not fixed"
+
+                br = run_cmd(
+                    [
+                        str(tfb_bin), "--bench",
+                        "--host", "127.0.0.1", "--port", str(port),
+                        "--path", "/plaintext",
+                        "--threads", "2", "--conns", "8",
+                        "--pipeline", "1", "--duration", "250",
+                    ],
+                    cwd=self.repo_root,
+                )
+                d = json.loads(br.stdout.decode("utf-8").strip())
+                assert d["requests"] > 100 and d["errors"] == 0, d
+                assert "p50_us" in d and "p95_us" in d and "p99_us" in d and "mean_us" in d, d
+                assert 0 <= d["p50_us"] <= d["p95_us"] <= d["p99_us"] <= 66000 and d["p99_us"] > 0, d
+            finally:
+                srv.terminate()
+                srv.wait(timeout=5)
+
+            # 3. Failed connect must report errors > 0 and non-zero exit code
+            s_closed = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            s_closed.bind(("127.0.0.1", 0))
+            closed_port = s_closed.getsockname()[1]
+            s_closed.close()
+            r_closed = subprocess.run(
+                [
+                    str(tfb_bin), "--bench",
+                    "--host", "127.0.0.1", "--port", str(closed_port),
+                    "--path", "/plaintext",
+                    "--threads", "2", "--conns", "4",
+                    "--pipeline", "1", "--duration", "200",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert r_closed.returncode != 0, f"expected non-zero rc on closed port: {r_closed.stdout!r}"
+            d_closed = json.loads(r_closed.stdout.strip())
+            assert d_closed["requests"] == 0 and d_closed["errors"] >= 4, d_closed
+
+            # 4. Premature server EOF mid-flight must be counted as an error
+            stop_eof = threading.Event()
+            eof_ls = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            eof_ls.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+            eof_ls.bind(("127.0.0.1", 0))
+            eof_ls.listen(16)
+            eof_ls.settimeout(0.2)
+            eof_port = eof_ls.getsockname()[1]
+
+            def eof_accept() -> None:
+                while not stop_eof.is_set():
+                    try:
+                        c, _ = eof_ls.accept()
+                    except _sock.timeout:
+                        continue
+                    except OSError:
+                        break
+                    try:
+                        c.settimeout(1.0)
+                        c.recv(4096)
+                    except OSError:
+                        pass
+                    finally:
+                        c.close()
+
+            eof_thr = threading.Thread(target=eof_accept, daemon=True)
+            eof_thr.start()
+            try:
+                r_eof = subprocess.run(
+                    [
+                        str(tfb_bin), "--bench",
+                        "--host", "127.0.0.1", "--port", str(eof_port),
+                        "--path", "/plaintext",
+                        "--threads", "1", "--conns", "2",
+                        "--pipeline", "1", "--duration", "200",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                assert r_eof.returncode != 0, f"expected non-zero rc on premature EOF: {r_eof.stdout!r}"
+                d_eof = json.loads(r_eof.stdout.strip())
+                assert d_eof["errors"] >= 2, d_eof
+            finally:
+                stop_eof.set()
+                eof_ls.close()
+                eof_thr.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -15235,6 +15392,7 @@ class NativeCliSuite:
             self.test_tcb_ir_opt_differential_and_wasm_treeshaking,
             self.test_phase5c_uring_pbuf_multishot_templates_and_fair_accept,
             self.test_phase5c_sqlite_positional_io_and_pg_pipeline,
+            self.test_phase5d_benchmark_hygiene_microsecond_latency_and_errors,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
