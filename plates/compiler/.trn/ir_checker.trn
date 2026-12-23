@@ -267,7 +267,26 @@
       (if (and (eq length 3) (eq h 12098708421)) (then (ret 4096)))
       (ret 0)))
 
-  ; Maps browser `dom.*` host ops to their return type ID (2=i64, 5=unit, 7=bytes), or 0 if not a `dom.*` op.
+  ; Maps browser `js.*` handle micro-kernel host ops to return type ID (2=i64, 4=bool, 5=unit, 7=bytes), or 0.
+  (fn js_host_op_ret_tid
+    (params (val h i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (eq length 6) (or (eq h 177632263948017) (eq h 177632263862338) (eq h 177632263877007) (eq h 177632263638857) (eq h 177632263740122) (eq h 177632263860252))) (then (ret 2)))
+      (if (and (eq length 6) (eq h 177632263946054)) (then (ret 5)))
+      (if (and (eq length 5) (eq h 207627710137000)) (then (ret 2)))
+      (if (and (eq length 7) (eq h 5255428031412050)) (then (ret 2)))
+      (if (and (eq length 7) (or (eq h 5255428060981366) (eq h 5255428033952275))) (then (ret 5)))
+      (if (and (eq length 8) (eq h 3913928514253907)) (then (ret 2)))
+      (if (and (eq length 9) (eq h 8322168540611361)) (then (ret 7)))
+      (if (and (eq length 9) (eq h 8322168540431567)) (then (ret 2)))
+      (if (and (eq length 10) (eq h 332968958124622)) (then (ret 4)))
+      (if (and (eq length 10) (eq h 266888470002132)) (then (ret 2)))
+      (if (and (eq length 11) (eq h 7590136517927427)) (then (ret 7)))
+      (ret 0)))
+
+  ; Maps browser `dom.*` and `js.*` host ops to their return type ID (2=i64, 4=bool, 5=unit, 7=bytes), or 0.
   (fn dom_host_op_ret_tid
     (params (val h i64) (val length i64))
     (eff)
@@ -292,7 +311,7 @@
       (if (and (eq length 11) (eq h 4219260230586235)) (then (ret 7)))
       (if (and (eq length 15) (eq h 6486539774328567)) (then (ret 2)))
       (if (and (eq length 14) (eq h 6581453961638363)) (then (ret 7)))
-      (ret 0)))
+      (ret (call js_host_op_ret_tid h length))))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))

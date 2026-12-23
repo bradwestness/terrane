@@ -20,12 +20,12 @@ Native unit tests for `ext/browser/bridge` and `ext/browser/pwa`.
 
 ### `test_browser_bridge() -> bool`
 
-Verifies `bridge_js`, `bridge_http_response`, and `bridge_script_tag` emit valid `TerraneWasm`
-loader assets with `dom.*` imports, `__indirect_function_table` closure dispatch, and `opts.js`
-bidirectional JS interop.
+Verifies `bridge_js`, `bridge_http_response`, and `bridge_script_tag` emit the compact
+`TerraneWasm` `js.*` handle micro-kernel (`<= 4096` bytes) with `__indirect_function_table`
+closure dispatch, raw `Uint8Array` transfer (`js.to_bytes`), and `js.drop` handle reclamation.
 
 ### `test_browser_pwa_and_device_bridge() -> bool`
 
 Verifies `pwa_manifest_response`, `pwa_service_worker_response`, `pwa_head_tags`,
-`device_bridge_js`, and `device_bridge_script_tag` emit valid PWA manifests, Service Workers,
-HTML tags, and `TerraneDevice` capability bridge assets.
+`device_bridge_js` (`<= 512` bytes), and `device_bridge_script_tag` emit valid PWA manifests,
+Service Workers, HTML tags, and the minimal `TerraneDevice` options/install shim.

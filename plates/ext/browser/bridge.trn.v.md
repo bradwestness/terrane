@@ -1,9 +1,9 @@
 # ext/browser/bridge
 
-Browser-side WebAssembly loader, `dom` capability host runtime, closure dispatcher
-(`__indirect_function_table`), and explicit bidirectional JS interop bridge (`bridge_js`,
+Minimal browser-side WebAssembly loader and generic `js.*` handle micro-kernel (`bridge_js`,
 `bridge_http_response`, `bridge_script_tag`) supporting both zero-import `Only: alloc` modules
-(auto-resetting arena per call) and stateful `Only: alloc, dom` browser apps.
+(auto-resetting arena per call) and stateful `Only: alloc, dom` browser apps compiled directly
+from pure Terrane (`ext/browser/js`, `ext/browser/dom`, `ext/browser/device`).
 
 ## Permissions
 - Only: `alloc`
@@ -22,13 +22,14 @@ Browser-side WebAssembly loader, `dom` capability host runtime, closure dispatch
 
 ### `bridge_js() -> bytes`
 
-Returns the compact, self-contained browser JavaScript runtime (`window.TerraneWasm`) supporting
-`TerraneWasm.load(url, opts)` with the complete `dom.*` Wasm import namespace, `__indirect_function_table`
-closure invocation, capability-scoped `opts.js` interop (`dom.js_call`, `dom.js_call_i64`,
-`dom.js_call_cb`), `.callText`, `.callBytes`, `.callI64`, `.callClosureText`, `.callClosureI64`,
+Returns the minimal, self-contained browser JavaScript handle micro-kernel (`window.TerraneWasm`)
+supporting `TerraneWasm.load(url, opts)` with the 17-op generic `js.*` Wasm import namespace
+(including direct raw `Uint8Array` transfer and free-list handle reclamation),
+`__indirect_function_table` closure invocation, prototype-free `opts.js` capability interop,
+`.callText`, `.callBytes`, `.callI64`, `.callVoid`, `.callClosureText`, `.callClosureI64`,
 and automatic `mount()` bootstrap.
 
-- Returns `len(result) >= 64`
+- Returns `len(result) >= 64 and len(result) <= 4096`
 
 ### `bridge_http_response() -> bytes`
 

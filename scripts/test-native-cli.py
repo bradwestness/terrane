@@ -9644,8 +9644,8 @@ class NativeCliSuite:
             )
             checked_client = (self.repo_root / "examples" / "skypulse" / "assets" / "client.wasm").read_bytes()
             assert re_client.read_bytes() == checked_client, "examples/skypulse/assets/client.wasm is out of sync with client.trn"
-            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 24576
-            assert b"dom.js_call_cb" in checked_client and b"__indirect_function_table" in checked_client
+            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 32768
+            assert b"js.call" in checked_client and b"js.fn" in checked_client and b"__indirect_function_table" in checked_client
 
             # Verify client.wasm bidirectional JS <-> Terrane closure + SVG sparkline + Pave /stream fetch live in V8!
             js_rt = shutil.which("node") or shutil.which("deno")
@@ -10259,7 +10259,7 @@ class NativeCliSuite:
             run_cmd([self.terrane, "build", "plates/dom_demo", "--no-cache", "-o", str(wasm_out)], cwd=root)
             wbytes = wasm_out.read_bytes()
             assert b"__indirect_function_table" in wbytes, "missing closure table export"
-            assert b"dom.js_call_cb" in wbytes, "missing dom.js_call_cb import"
+            assert b"js.call" in wbytes and b"js.fn" in wbytes, "missing js.call/js.fn micro-kernel imports"
 
             # 2. Negative capability check: Only: alloc module cannot invoke dom.*
             bad_plate = root / "plates" / "dom_denied"
@@ -11220,8 +11220,8 @@ class NativeCliSuite:
             )
             checked_client = (self.repo_root / "examples" / "peercall" / "assets" / "client.wasm").read_bytes()
             assert re_client.read_bytes() == checked_client, "examples/peercall/assets/client.wasm out of sync"
-            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 32768
-            assert b"dom.js_call_cb" in checked_client and b"__indirect_function_table" in checked_client
+            assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 65536
+            assert b"js.call" in checked_client and b"js.to_bytes" in checked_client and b"__indirect_function_table" in checked_client
 
             # 1. Live V8 execution of peercall/client.wasm with real TerraneWasm + TerraneDevice bridges
             js_rt = shutil.which("node") or shutil.which("deno")
@@ -15770,6 +15770,170 @@ class NativeCliSuite:
             g_ebnf = run_cmd([self.terrane, "oracle", "grammar", "--format", "ebnf", "--target", "trn"], cwd=self.repo_root).stdout.decode("utf-8")
             assert "for-stmt ::=" in g_gbnf and "for_stmt        =" in g_ebnf
 
+    def test_browser_wasm_js_handle_microkernel(self) -> None:
+        """Suite #82: Browser Wasm Lowering Phase 1 (`js.*` Handle Micro-Kernel) —
+        verifies compact JS micro-kernel & shim size budgets, capability denial of `js.*`
+        under `Only: alloc`, free-list handle reuse (zero leak), JS exception capture,
+        direct zero-base64 `Uint8Array` <-> `bytes` transfer, and pure-Terrane
+        `file_pick_raw` / `file_save_raw` / `ws_send_bytes` in live V8."""
+        br_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+        pwa_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "pwa.trn").read_text(encoding="utf-8")
+        m_br = re.search(r'\(const BRIDGE_SRC bytes "(.*)"\)', br_trn)
+        m_dv = re.search(r'\(const DEVICE_BRIDGE_JS bytes "(.*)"\)', pwa_trn)
+        assert m_br and m_dv
+        bridge_js = m_br.group(1).replace('\\"', '"').replace("\\n", "\n")
+        device_js = m_dv.group(1).replace('\\"', '"').replace("\\n", "\n")
+        assert len(bridge_js) <= 4096, f"BRIDGE_SRC grew too large: {len(bridge_js)} B"
+        assert len(device_js) <= 512, f"DEVICE_BRIDGE_JS grew too large: {len(device_js)} B"
+        assert "dom.set_text" not in bridge_js and "rtcCreateOffer" not in device_js
+
+        with tempfile.TemporaryDirectory(prefix="trn_js_uk_") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext" / "browser", root / "plates" / "ext" / "browser")
+
+            # 1. Negative capability check: Only: alloc cannot invoke `js.*`
+            bad = root / "plates" / "js_denied"
+            (bad / ".trn").mkdir(parents=True)
+            (bad / "_plate.trn.v.md").write_text("# js_denied\n\n## Permissions\n- Only: `alloc`\n", encoding="utf-8")
+            (bad / "main.trn.v.md").write_text(
+                "# js_denied/main\n\n## Behavior\n\n### `f() -> int`\n- Unchecked: `test fixture`\n",
+                encoding="utf-8",
+            )
+            (bad / ".trn" / "main.trn").write_text(
+                "(module js_denied/main\n"
+                "  (fn f (params) (eff dom) (ret i64) (body (ret (host js.obj)))))\n",
+                encoding="utf-8",
+            )
+            r_deny = run_cmd([self.terrane, "verify", "plates/js_denied/main.trn.v.md"], cwd=root, expect_ok=False)
+            assert r_deny.returncode != 0, "expected Only: alloc module using js.obj to be rejected"
+
+            # 2. Full micro-kernel + direct raw bytes + handle reuse + raw device APIs fixture
+            demo = root / "plates" / "js_uk_demo"
+            (demo / ".trn").mkdir(parents=True)
+            (demo / "_plate.trn.v.md").write_text(
+                "# js_uk_demo\n\n"
+                "## Permissions\n- Only: `alloc, dom`\n\n"
+                "## Entrypoint\n- `main::mount`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 512 KB\n- Fuel: <= 500,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (demo / "main.trn.v.md").write_text(
+                "# js_uk_demo/main\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Behavior\n\n"
+                "### `check_handle_reuse() -> int`\n- Unchecked: `test fixture`\n\n"
+                "### `roundtrip_raw(raw: bytes) -> bytes`\n- Unchecked: `test fixture`\n\n"
+                "### `check_js_throw() -> bytes`\n- Unchecked: `test fixture`\n\n"
+                "### `mount() -> unit`\n- Unchecked: `test fixture`\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "main.trn").write_text(
+                "(module js_uk_demo/main\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/browser/js as js)\n"
+                "  (use ext/browser/dom as dom)\n"
+                "  (use ext/browser/device as dev)\n"
+                "  (fn check_handle_reuse (params) (eff dom) (ret i64)\n"
+                "    (body\n"
+                "      (let_mut max_h 0)\n"
+                "      (for i 0 500\n"
+                "        (let o (call js::obj))\n"
+                "        (if (gt o max_h) (then (set max_h o)))\n"
+                "        (do (call js::drop o)))\n"
+                "      (ret max_h)))\n"
+                "  (fn roundtrip_raw (params (ref raw bytes)) (eff dom) (ret bytes)\n"
+                "    (body\n"
+                "      (let u8 (call js::bytes_u8 raw))\n"
+                "      (let fn_h (call js::get js::JS_CAPS \"xorBytes\"))\n"
+                "      (let res (call js::call1 fn_h \"\" u8))\n"
+                "      (do (call js::drop fn_h))\n"
+                "      (do (call js::drop u8))\n"
+                "      (ret (call js::to_bytes_drop res))))\n"
+                "  (fn check_js_throw (params) (eff dom) (ret bytes)\n"
+                "    (body\n"
+                "      (let fn_h (call js::get js::JS_CAPS \"boom\"))\n"
+                "      (let r (call js::call0 fn_h \"\"))\n"
+                "      (do (call js::drop fn_h))\n"
+                "      (if (call js::is_err r) (then (ret (call js::last_err))))\n"
+                "      (do (call js::drop r))\n"
+                "      (ret \"no-error\")))\n"
+                "  (fn mount (params) (eff alloc dom) (ret unit)\n"
+                "    (body\n"
+                "      (let on_ws (lambda dom::JsCallback (cap) (params (ref ev bytes)) (ret \"\")))\n"
+                "      (let _w (call dev::ws_connect \"/raw\" on_ws))\n"
+                "      (let _sb (call dev::ws_send_bytes \"\\x00\\x7f\\x80\\xff\"))\n"
+                "      (let on_raw (lambda dev::FileRawCallback (cap) (params (ref nm bytes) (ref mm bytes) (ref dat bytes))\n"
+                "                    (let _sv (call dev::file_save_raw nm mm dat))\n"
+                "                    (let out (call sb::str_buf_new 64))\n"
+                "                    (do (call sb::str_buf_push_bytes out nm))\n"
+                "                    (do (call sb::str_buf_push_u8 out 58))\n"
+                "                    (do (call sb::str_buf_push_i64 out (len dat)))\n"
+                "                    (do (call dom::set_text \"#raw-out\" (call sb::str_buf_finish out)))\n"
+                "                    (ret unit)))\n"
+                "      (let _fp (call dev::file_pick_raw \"*/*\" on_raw))\n"
+                "      (ret unit)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", "plates/js_uk_demo/main.trn.v.md"], cwd=root)
+            wasm_out = root / "js_uk_demo.wasm"
+            run_cmd([self.terrane, "build", "plates/js_uk_demo", "--no-cache", "-o", str(wasm_out)], cwd=root)
+
+            js_rt = shutil.which("node") or shutil.which("deno")
+            if js_rt:
+                harness = root / "uk_test.mjs"
+                harness.write_text(
+                    "import fs from 'node:fs';\n"
+                    "const rawEl = { textContent: '' };\n"
+                    "const sentBin = [], savedBlobs = [], downloads = [];\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.location = { protocol: 'http:', host: 'localhost', origin: 'http://localhost', href: 'http://localhost/' };\n"
+                    "globalThis.document = {\n"
+                    "  querySelector: s => s === '#raw-out' ? rawEl : null,\n"
+                    "  body: { appendChild() {} },\n"
+                    "  createElement: tag => ({ tag, style: {}, click() { if (tag === 'a') downloads.push(this.download); }, remove() {} }),\n"
+                    "};\n"
+                    "globalThis.Blob = class MockBlob { constructor(parts, opts) { savedBlobs.push({ u8: parts[0], type: opts.type }); } };\n"
+                    "globalThis.URL.createObjectURL = () => 'blob:raw';\n"
+                    "globalThis.URL.revokeObjectURL = () => {};\n"
+                    "globalThis.WebSocket = class MockWS { constructor() { this.readyState = 1; } send(d) { sentBin.push(d); } close() {} };\n"
+                    "globalThis.showOpenFilePicker = async () => [{ getFile: async () => ({ name: 'bin.dat', type: 'application/octet-stream', size: 6, arrayBuffer: async () => new Uint8Array([0, 1, 127, 128, 254, 255]).buffer }) }];\n"
+                    f"{bridge_js}\n"
+                    f"{device_js}\n"
+                    f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(wasm_out))}));\n"
+                    "const mod = await window.TerraneWasm.load(wasmBytes, {\n"
+                    "  js: {\n"
+                    "    ...window.TerraneDevice.createBridge(),\n"
+                    "    xorBytes: u8 => u8.map(b => b ^ 0x55),\n"
+                    "    boom: () => { throw new Error('expected-js-boom'); },\n"
+                    "  }\n"
+                    "});\n"
+                    "await new Promise(r => setTimeout(r, 20));\n"
+                    "const maxH = mod.callI64('check_handle_reuse');\n"
+                    "if (maxH > 32) throw new Error('handle leak: maxH=' + maxH);\n"
+                    "const rt = mod.callBytes('roundtrip_raw', new Uint8Array([0, 1, 127, 128, 254, 255]));\n"
+                    "const exp = [0x55, 0x54, 0x2a, 0xd5, 0xab, 0xaa];\n"
+                    "if (rt.length !== 6 || exp.some((v, i) => rt[i] !== v)) throw new Error('bad raw roundtrip: ' + Array.from(rt));\n"
+                    "const errMsg = mod.callText('check_js_throw');\n"
+                    "if (errMsg !== 'expected-js-boom') throw new Error('bad js throw: ' + errMsg);\n"
+                    "if (sentBin.length !== 1 || !(sentBin[0] instanceof Uint8Array) || Array.from(sentBin[0]).join(',') !== '0,127,128,255') throw new Error('bad ws_send_bytes');\n"
+                    "if (rawEl.textContent !== 'bin.dat:6') throw new Error('bad file_pick_raw: ' + rawEl.textContent);\n"
+                    "if (savedBlobs.length !== 1 || Array.from(savedBlobs[0].u8).join(',') !== '0,1,127,128,254,255' || downloads[0] !== 'bin.dat') throw new Error('bad file_save_raw');\n"
+                    "console.log('JS_MICROKERNEL_V8_OK');\n",
+                    encoding="utf-8",
+                )
+                cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
+                jres = run_cmd(cmd, cwd=root)
+                assert jres.stdout.strip() == b"JS_MICROKERNEL_V8_OK", f"micro-kernel V8 test failed: {jres.stdout!r} {jres.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -15853,6 +16017,7 @@ class NativeCliSuite:
             self.test_terrane_oracle_grammar_and_jsonl_batch,
             self.test_wasm_simd128_and_parallel_build_all,
             self.test_ir_ergonomics_for_variadic_and_enc,
+            self.test_browser_wasm_js_handle_microkernel,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

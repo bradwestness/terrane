@@ -1,11 +1,10 @@
 # ext/browser/pwa
 
 Progressive Web App (PWA) manifest & Service Worker emitters, `<head>` metadata tags, and the
-opt-in `window.TerraneDevice` browser capability bridge (`device_bridge_js`,
-`device_bridge_script_tag`) exposing Service Worker registration, PWA install prompt, Web
-Notifications, Clipboard, Files API (File System Access with `<input type="file">`/download
-fallback), Camera & Microphone (`getUserMedia`), browser WebSockets, and 1:1 WebRTC
-(`RTCPeerConnection`) to Z3-verified Terrane (`Only: alloc, dom`) browser modules.
+tiny `window.TerraneDevice` options & `beforeinstallprompt` capture shim (`device_bridge_js`,
+`device_bridge_script_tag`). All browser device APIs (Service Worker registration, Web
+Notifications, Clipboard, Files API, Camera & Microphone, WebSockets, and 1:1 WebRTC) are lowered
+directly in pure Z3-verified Terrane (`ext/browser/device`) over the generic `js.*` micro-kernel.
 
 ## Permissions
 - Only: `alloc`
@@ -17,7 +16,7 @@ fallback), Camera & Microphone (`getUserMedia`), browser WebSockets, and 1:1 Web
 - `std/html` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 16 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
 - Overflow: checked
@@ -62,10 +61,10 @@ mobile web-app capability tags, and `<link rel="icon">`).
 
 ### `device_bridge_js() -> bytes`
 
-Returns the compact, self-contained browser JavaScript runtime (`window.TerraneDevice`) exposing
-`TerraneDevice.createBridge(opts)` for `TerraneWasm.load(url, { js: TerraneDevice.createBridge() })`.
+Returns the tiny `window.TerraneDevice` options and early `beforeinstallprompt` capture shim
+(`<= 512` bytes) for `TerraneWasm.load(url, { js: TerraneDevice.createBridge(opts) })`.
 
-- Returns `len(result) >= 64`
+- Returns `len(result) >= 64 and len(result) <= 512`
 
 ### `device_bridge_script_tag() -> bytes`
 

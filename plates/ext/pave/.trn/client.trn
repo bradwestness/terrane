@@ -76,5 +76,6 @@
       (do (call dom::on "delegate:form[pave-get],form[pave-post],form[pave-put],form[pave-patch],form[pave-delete],form[pave-target]" "submit" on_ev))
       (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "input" on_ev))
       (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "change" on_ev))
+      (do (call dom::scan_sse))
       (ret unit)))
 )

@@ -1,16 +1,21 @@
 # ext/browser/dom
 
-Typed, Z3-verified browser DOM manipulation, closure-driven event listeners (`EventHandler`,
-`FetchHandler`, `TimerHandler`, `FrameHandler`), SSE subscriptions, and capability-scoped
-bidirectional JavaScript interop (`JsCallback`, `js_call`, `js_call_i64`, `js_call_cb`).
+Pure-Terrane, Z3-verified browser DOM manipulation, Pave OOB/SSE/delegated event handling,
+`fetch`, timers, and capability-scoped bidirectional JavaScript interop (`EventHandler`,
+`FetchHandler`, `TimerHandler`, `FrameHandler`, `JsCallback`, `js_call`, `js_call_i64`,
+`js_call_cb`) lowered directly over the generic `js.*` handle micro-kernel (`ext/browser/js`).
 
 ## Permissions
 - Only: `alloc, dom`
 
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+
 ## Limits
-- Wasm size: <= 12 KB
+- Wasm size: <= 32 KB
 - Memory: <= 256 KB
-- Fuel: <= 250,000
+- Fuel: <= 500,000
 - Overflow: checked
 
 ## Behavior
@@ -26,7 +31,15 @@ Sets `innerHTML` on the first element matching CSS selector `sel`.
 ### `swap(sel: bytes, mode: bytes, html: bytes) -> unit`
 
 Performs a HATEOAS DOM swap on `sel` using `mode` (`"innerHTML"`, `"outerHTML"`, `"beforeend"`,
-`"afterbegin"`, `"beforebegin"`, `"afterend"`, `"delete"`, or `"none"`).
+`"afterbegin"`, `"beforebegin"`, `"afterend"`, `"delete"`, or `"none"`), applying any
+`[pave-swap-oob]` out-of-band fragments and refreshing `[pave-sse]` subscriptions.
+
+### `scan_sse() -> unit`
+
+Scans the document for `[pave-sse]` and `[pave-sse-swap]` declarative Server-Sent Event targets
+and wires them onto the shared `EventSource` registry.
+
+- Unchecked: `browser DOM SSE host FFI`
 
 ### `set_attr(sel: bytes, name: bytes, val: bytes) -> unit`
 
@@ -83,7 +96,8 @@ Writes `msg` to the browser developer console (`console.log`).
 
 ### `js_call(fn_name: bytes, arg: bytes) -> bytes`
 
-Calls explicitly capability-granted JavaScript function `js[fn_name](arg)` and returns its UTF-8 result.
+Calls explicitly capability-granted JavaScript function `js[fn_name](arg)` and returns its UTF-8
+(or raw `Uint8Array`) result.
 
 ### `js_call_i64(fn_name: bytes, a: int, b: int) -> int`
 

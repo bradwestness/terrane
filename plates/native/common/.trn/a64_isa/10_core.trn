@@ -289,17 +289,17 @@
     (body
       (let nc (load (get ctx st) 12))
       (if (or (lt depth 0) (ge depth cs::MAX_RECUR) (lt nc 0) (gt nc 1000000)) (then (ret unit)))
-      (let patches (alloc 32))
+      (let patches (alloc 256))
       (let_mut pcnt 0)
       (let_mut cur (call cs::ast_next ast hd))
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g nc) (ge pcnt 0) (le pcnt 32)))
+        (inv (and (ge g 0) (le g nc) (ge pcnt 0) (le pcnt 256)))
         (decreases (sub nc g))
         (and (ge cur 0) (lt g nc))
         (do (call a64_emit_expr ctx src ast cur (add depth 1)))
         (let nx (call cs::ast_next ast cur))
-        (if (and (ge nx 0) (lt pcnt 32))
+        (if (and (ge nx 0) (lt pcnt 256))
           (then
             (store patches pcnt (load (get ctx st) 0))
             (set pcnt (add pcnt 1))

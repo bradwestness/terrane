@@ -21,7 +21,7 @@ Z3-verified browser Terrane WebAssembly controller (`examples/peercall/assets/cl
 - `ext/browser` (allow: `alloc, dom`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 64 KB
 - Memory: <= 2 MB
 - Fuel: <= 1,000,000
 - Max fn branches: <= 45
