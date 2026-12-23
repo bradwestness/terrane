@@ -1,0 +1,453 @@
+; Pure-Terrane browser WebAudio, Web Speech, Screen Share, Device Switch, MediaRecorder & WebCodecs (`ext/browser/media`).
+(module ext/browser/media
+  (use std/alloc/str_buf as sb)
+  (use ext/browser/js as js)
+
+  ; --- WebAudio & AudioWorklet ---
+  (fn audio_ctx_new
+    (params)
+    (eff dom)
+    (ret i64)
+    (body
+      (let c0 (call js::get js::JS_GLOBAL "AudioContext"))
+      (let ctor (select (gt c0 0) c0 (call js::get js::JS_GLOBAL "webkitAudioContext")))
+      (if (le ctor 0) (then (ret 0)))
+      (let ctx (call js::new0 ctor))
+      (do (call js::drop ctor))
+      (ret (select (gt ctx 0) ctx 0))))
+
+  (fn audio_ctx_resume
+    (params (val ctx i64) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (if (le ctx 0) (then (do (call_fn cb "err")) (ret false)))
+      (let p (call js::call0 ctx "resume"))
+      (if (le p 0) (then (do (call_fn cb "err")) (ret false)))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _r i64) (val _a i64)) (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn audio_ctx_close
+    (params (val ctx i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt ctx 0)
+        (then
+          (do (call js::drop (call js::call0 ctx "close")))
+          (do (call js::drop ctx))))
+      (ret unit)))
+
+  (fn audio_destination
+    (params (val ctx i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le ctx 0) (then (ret 0)))
+      (ret (call js::get ctx "destination"))))
+
+  (fn audio_osc_new
+    (params (val ctx i64) (ref wave_type bytes) (ref freq_hz bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le ctx 0) (then (ret 0)))
+      (let osc (call js::call0 ctx "createOscillator"))
+      (if (le osc 0) (then (ret 0)))
+      (if (gt (len wave_type) 0) (then (do (call js::set_str osc "type" wave_type))))
+      (let freq (call js::get osc "frequency"))
+      (if (gt freq 0)
+        (then
+          (do (call js::set_num_str freq "value" freq_hz))
+          (do (call js::drop freq))))
+      (ret osc)))
+
+  (fn audio_gain_new
+    (params (val ctx i64) (ref gain_val bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le ctx 0) (then (ret 0)))
+      (let gn (call js::call0 ctx "createGain"))
+      (if (le gn 0) (then (ret 0)))
+      (let param (call js::get gn "gain"))
+      (if (gt param 0)
+        (then
+          (do (call js::set_num_str param "value" gain_val))
+          (do (call js::drop param))))
+      (ret gn)))
+
+  (fn audio_connect
+    (params (val src_node i64) (val dst_node i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt src_node 0) (gt dst_node 0))
+        (then (do (call js::drop (call js::call1 src_node "connect" dst_node)))))
+      (ret unit)))
+
+  (fn audio_beep
+    (params (val ctx i64) (ref wave_type bytes) (ref freq_hz bytes) (ref gain_val bytes) (ref dur_sec bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le ctx 0) (then (ret false)))
+      (let osc (call audio_osc_new ctx wave_type freq_hz))
+      (let gn (call audio_gain_new ctx gain_val))
+      (let dst (call audio_destination ctx))
+      (if (or (le osc 0) (le gn 0) (le dst 0))
+        (then (do (call js::drop osc)) (do (call js::drop gn)) (do (call js::drop dst)) (ret false)))
+      (do (call audio_connect osc gn))
+      (do (call audio_connect gn dst))
+      (let now_h (call js::get ctx "currentTime"))
+      (let dur_h (call js::num_str dur_sec))
+      (let now_i (call js::to_i64 now_h))
+      (do (call js::drop (call js::call1 osc "start" now_h)))
+      (let safe_now (select (and (gt now_i 0) (lt now_i 1000000000)) now_i 0))
+      (let stop_h (select (gt safe_now 0) (call js::num (add safe_now 1)) dur_h))
+      (do (call js::drop (call js::call1 osc "stop" stop_h)))
+      (if (ne stop_h dur_h) (then (do (call js::drop stop_h))))
+      (do (call js::drop dur_h)) (do (call js::drop now_h))
+      (do (call js::drop dst)) (do (call js::drop gn)) (do (call js::drop osc))
+      (ret true)))
+
+  (fn audio_worklet_add_module
+    (params (val ctx i64) (ref module_url bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (if (le ctx 0) (then (do (call_fn cb "err")) (ret false)))
+      (let aw (call js::get ctx "audioWorklet"))
+      (if (le aw 0) (then (do (call_fn cb "err")) (ret false)))
+      (let p (call js::call1_str aw "addModule" module_url))
+      (do (call js::drop aw))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _r i64) (val _a i64)) (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn audio_worklet_node
+    (params (val ctx i64) (ref processor_name bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le ctx 0) (then (ret 0)))
+      (let ctor (call js::get js::JS_GLOBAL "AudioWorkletNode"))
+      (if (le ctor 0) (then (ret 0)))
+      (let nh (call js::str processor_name))
+      (let node (call js::new2 ctor ctx nh))
+      (do (call js::drop nh)) (do (call js::drop ctor))
+      (ret (select (gt node 0) node 0))))
+
+  ; --- Web Speech (TTS & STT) ---
+  (fn speech_speak
+    (params (ref text bytes) (ref lang bytes) (ref rate bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let syn (call js::get js::JS_GLOBAL "speechSynthesis"))
+      (let uctor (call js::get js::JS_GLOBAL "SpeechSynthesisUtterance"))
+      (if (or (le syn 0) (le uctor 0))
+        (then (do (call js::drop syn)) (do (call js::drop uctor)) (do (call_fn cb "err")) (ret false)))
+      (let th (call js::str text))
+      (let utt (call js::new1 uctor th))
+      (do (call js::drop th)) (do (call js::drop uctor))
+      (if (le utt 0) (then (do (call js::drop syn)) (do (call_fn cb "err")) (ret false)))
+      (if (gt (len lang) 0) (then (do (call js::set_str utt "lang" lang))))
+      (if (gt (len rate) 0) (then (do (call js::set_num_str utt "rate" rate))))
+      (let on_end (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "end")) (ret 0))))
+      (let on_err (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0))))
+      (do (call js::set utt "onend" on_end))
+      (do (call js::set utt "onerror" on_err))
+      (do (call js::drop (call js::call1 syn "speak" utt)))
+      (do (call js::drop on_end)) (do (call js::drop on_err)) (do (call js::drop utt)) (do (call js::drop syn))
+      (ret true)))
+
+  (fn speech_cancel
+    (params)
+    (eff dom)
+    (ret unit)
+    (body
+      (let syn (call js::get js::JS_GLOBAL "speechSynthesis"))
+      (if (gt syn 0) (then (do (call js::drop (call js::call0 syn "cancel"))) (do (call js::drop syn))))
+      (ret unit)))
+
+  (fn speech_listen
+    (params (ref lang bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let c0 (call js::get js::JS_GLOBAL "SpeechRecognition"))
+      (let ctor (select (gt c0 0) c0 (call js::get js::JS_GLOBAL "webkitSpeechRecognition")))
+      (if (le ctor 0) (then (do (call_fn cb "err:unsupported")) (ret 0)))
+      (let rec (call js::new0 ctor))
+      (do (call js::drop ctor))
+      (if (le rec 0) (then (do (call_fn cb "err:init")) (ret 0)))
+      (if (gt (len lang) 0) (then (do (call js::set_str rec "lang" lang))))
+      (let on_res (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+                                      (let rs (call js::get ev "results"))
+                                      (let r0 (call js::get_idx rs 0))
+                                      (let a0 (call js::get_idx r0 0))
+                                      (let txt (call js::get_str a0 "transcript"))
+                                      (do (call js::drop a0)) (do (call js::drop r0)) (do (call js::drop rs))
+                                      (do (call_fn cb txt))
+                                      (ret 0))))
+      (let on_err (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+                                      (let out (call sb::str_buf_new 48))
+                                      (do (call sb::str_buf_push_bytes out "err:"))
+                                      (do (call sb::str_buf_push_bytes out (call js::get_str ev "error")))
+                                      (do (call_fn cb (call sb::str_buf_finish out)))
+                                      (ret 0))))
+      (do (call js::set rec "onresult" on_res))
+      (do (call js::set rec "onerror" on_err))
+      (do (call js::drop on_res)) (do (call js::drop on_err))
+      (do (call js::drop (call js::call0 rec "start")))
+      (ret rec)))
+
+  (fn speech_stop
+    (params (val rec i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt rec 0)
+        (then
+          (do (call js::drop (call js::call0 rec "stop")))
+          (do (call js::drop rec))))
+      (ret unit)))
+
+  ; --- Screen Sharing & Device Switching ---
+  (fn attach_stream_to_video
+    (params (val sel_h i64) (val stream i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le sel_h 0) (then (ret unit)))
+      (let el (call js::call1 js::JS_DOC "querySelector" sel_h))
+      (if (gt el 0)
+        (then
+          (do (call js::set el "srcObject" stream))
+          (do (call js::drop (call js::call0 el "play")))
+          (do (call js::drop el))))
+      (ret unit)))
+
+  (fn display_media_start
+    (params (ref video_sel bytes) (val audio bool) (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let md (call js::get js::JS_NAV "mediaDevices"))
+      (if (le md 0) (then (do (call_fn cb 0)) (ret false)))
+      (let opts (call js::obj))
+      (do (call js::set_bool opts "video" true))
+      (do (call js::set_bool opts "audio" audio))
+      (let p (call js::call1 md "getDisplayMedia" opts))
+      (do (call js::drop opts)) (do (call js::drop md))
+      (let sh (select (gt (len video_sel) 0) (call js::str video_sel) 0))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback) (sh i64)) (params (val st i64) (val _a i64))
+                (let kept (call js::retain st))
+                (do (call attach_stream_to_video sh kept))
+                (do (call js::drop sh))
+                (do (call_fn cb kept))
+                (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback) (sh i64)) (params (val _e i64) (val _a i64))
+                (do (call js::drop sh)) (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn media_enumerate_devices
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let md (call js::get js::JS_NAV "mediaDevices"))
+      (if (le md 0) (then (do (call_fn cb "")) (ret false)))
+      (let p (call js::call0 md "enumerateDevices"))
+      (do (call js::drop md))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val list i64) (val _a i64))
+                (let cnt0 (call js::get_i64 list "length"))
+                (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 64) 64 cnt0)))
+                (let out (call sb::str_buf_new 256))
+                (for i 0 cnt (inv (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+                  (let d (call js::get_idx list i))
+                  (if (gt d 0)
+                    (then
+                      (do (call sb::str_buf_push_bytes out (call js::get_str d "kind")))
+                      (do (call sb::str_buf_push_u8 out 124))
+                      (do (call sb::str_buf_push_bytes out (call js::get_str d "deviceId")))
+                      (do (call sb::str_buf_push_u8 out 124))
+                      (do (call sb::str_buf_push_bytes out (call js::get_str d "label")))
+                      (do (call sb::str_buf_push_u8 out 10))
+                      (do (call js::drop d)))))
+                (do (call_fn cb (call sb::str_buf_finish out)))
+                (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64))
+                (do (call_fn cb "")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn device_id_constraint
+    (params (ref dev_id bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (eq (len dev_id) 0) (then (ret js::JS_FALSE)))
+      (let ex (call js::obj))
+      (do (call js::set_str ex "exact" dev_id))
+      (let c (call js::obj))
+      (do (call js::set c "deviceId" ex))
+      (do (call js::drop ex))
+      (ret c)))
+
+  (fn media_start_device
+    (params (ref video_sel bytes) (ref video_device_id bytes) (ref audio_device_id bytes) (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let md (call js::get js::JS_NAV "mediaDevices"))
+      (if (le md 0) (then (do (call_fn cb 0)) (ret false)))
+      (let vc (call device_id_constraint video_device_id))
+      (let ac (call device_id_constraint audio_device_id))
+      (let opts (call js::obj))
+      (do (call js::set opts "video" vc))
+      (do (call js::set opts "audio" ac))
+      (let p (call js::call1 md "getUserMedia" opts))
+      (do (call js::drop vc)) (do (call js::drop ac)) (do (call js::drop opts)) (do (call js::drop md))
+      (let sh (select (gt (len video_sel) 0) (call js::str video_sel) 0))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback) (sh i64)) (params (val st i64) (val _a i64))
+                (let kept (call js::retain st))
+                (do (call attach_stream_to_video sh kept))
+                (do (call js::drop sh))
+                (do (call_fn cb kept))
+                (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback) (sh i64)) (params (val _e i64) (val _a i64))
+                (do (call js::drop sh)) (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn stream_stop
+    (params (val stream i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le stream 0) (then (ret unit)))
+      (let tracks (call js::call0 stream "getTracks"))
+      (if (gt tracks 0)
+        (then
+          (let cnt0 (call js::get_i64 tracks "length"))
+          (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 32) 32 cnt0)))
+          (for i 0 cnt
+            (let tr (call js::get_idx tracks i))
+            (if (gt tr 0) (then (do (call js::drop (call js::call0 tr "stop"))) (do (call js::drop tr)))))
+          (do (call js::drop tracks))))
+      (do (call js::drop stream))
+      (ret unit)))
+
+  ; --- MediaRecorder ---
+  (fn recorder_start
+    (params (val stream i64) (ref mime_type bytes) (val timeslice_ms i64) (val on_chunk js::BytesCallback) (val on_stop js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "MediaRecorder"))
+      (if (or (le stream 0) (le ctor 0)) (then (do (call js::drop ctor)) (ret 0)))
+      (let opts (call js::obj))
+      (if (gt (len mime_type) 0) (then (do (call js::set_str opts "mimeType" mime_type))))
+      (let rec (call js::new2 ctor stream opts))
+      (do (call js::drop opts)) (do (call js::drop ctor))
+      (if (le rec 0) (then (ret 0)))
+      (let h_dat (call js::fn_wrap (lambda js::JsHandler (cap (on_chunk js::BytesCallback)) (params (val ev i64) (val _a i64))
+                                     (let blob (call js::get ev "data"))
+                                     (if (le blob 0) (then (ret 0)))
+                                     (let pab (call js::call0 blob "arrayBuffer"))
+                                     (do (call js::drop blob))
+                                     (let ok (lambda js::JsHandler (cap (on_chunk js::BytesCallback)) (params (val ab i64) (val _b i64))
+                                               (do (call_fn on_chunk (call js::to_bytes ab))) (ret 0)))
+                                     (do (call js::then_ok_drop pab ok))
+                                     (ret 0))))
+      (let h_stp (call js::fn_wrap (lambda js::JsHandler (cap (on_stop js::TextCallback)) (params (val _e i64) (val _a i64))
+                                     (do (call_fn on_stop "stopped")) (ret 0))))
+      (do (call js::set rec "ondataavailable" h_dat))
+      (do (call js::set rec "onstop" h_stp))
+      (do (call js::drop h_dat)) (do (call js::drop h_stp))
+      (if (gt timeslice_ms 0)
+        (then
+          (let ms_h (call js::num timeslice_ms))
+          (do (call js::drop (call js::call1 rec "start" ms_h)))
+          (do (call js::drop ms_h)))
+        (else (do (call js::drop (call js::call0 rec "start")))))
+      (ret rec)))
+
+  (fn recorder_stop
+    (params (val rec i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt rec 0)
+        (then
+          (do (call js::drop (call js::call0 rec "stop")))
+          (do (call js::drop rec))))
+      (ret unit)))
+
+  ; --- WebCodecs ---
+  (fn webcodecs_supported (params) (eff dom) (ret bool)
+    (body (ret (and (call js::has_prop js::JS_GLOBAL "VideoEncoder") (call js::has_prop js::JS_GLOBAL "VideoDecoder")))))
+
+  (fn codec_new_by_name
+    (params (ref ctor_name bytes) (val on_out js::HandleCallback) (val on_err js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL ctor_name))
+      (if (le ctor 0) (then (ret 0)))
+      (let init (call js::obj))
+      (let fo (call js::fn_wrap (lambda js::JsHandler (cap (on_out js::HandleCallback)) (params (val item i64) (val _a i64))
+                                  (do (call_fn on_out (call js::retain item))) (ret 0))))
+      (let fe (call js::fn_wrap (lambda js::JsHandler (cap (on_err js::TextCallback)) (params (val e i64) (val _a i64))
+                                  (let m (call js::get_str e "message"))
+                                  (do (call_fn on_err (select (gt (len m) 0) m (call js::to_str e))))
+                                  (ret 0))))
+      (do (call js::set init "output" fo))
+      (do (call js::set init "error" fe))
+      (let inst (call js::new1 ctor init))
+      (do (call js::drop fo)) (do (call js::drop fe)) (do (call js::drop init)) (do (call js::drop ctor))
+      (ret (select (gt inst 0) inst 0))))
+
+  (fn video_encoder_new (params (val on_chunk js::HandleCallback) (val on_err js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call codec_new_by_name "VideoEncoder" on_chunk on_err))))
+
+  (fn video_decoder_new (params (val on_frame js::HandleCallback) (val on_err js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call codec_new_by_name "VideoDecoder" on_frame on_err))))
+
+  (fn audio_encoder_new (params (val on_chunk js::HandleCallback) (val on_err js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call codec_new_by_name "AudioEncoder" on_chunk on_err))))
+
+  (fn audio_decoder_new (params (val on_data js::HandleCallback) (val on_err js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call codec_new_by_name "AudioDecoder" on_data on_err))))
+
+  (fn codec_configure
+    (params (val codec i64) (ref config_json bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le codec 0) (then (ret false)))
+      (let cfg (call js::json_parse config_json))
+      (if (le cfg 0) (then (ret false)))
+      (let r (call js::call1 codec "configure" cfg))
+      (do (call js::drop cfg))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn codec_close
+    (params (val codec i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt codec 0)
+        (then
+          (do (call js::drop (call js::call0 codec "close")))
+          (do (call js::drop codec))))
+      (ret unit)))
+)

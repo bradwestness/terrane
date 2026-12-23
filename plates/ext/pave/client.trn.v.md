@@ -14,7 +14,7 @@ partial swaps.
 - `ext/browser` (allow: `alloc, dom`)
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 20 KB
 - Memory: <= 256 KB
 - Fuel: <= 500,000
 - Overflow: checked

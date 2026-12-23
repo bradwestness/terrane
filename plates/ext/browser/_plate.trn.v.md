@@ -21,6 +21,23 @@ Modules:
 - `ext/browser/device` — pure-Terrane Z3-verified browser PWA, Files API (both direct raw `bytes`
   and base64-compatible), Camera & Microphone (`getUserMedia`), Web Notifications, Clipboard,
   WebSockets (text + raw binary), and 1:1 WebRTC (`RTCPeerConnection`) lowered over `ext/browser/js`.
+- `ext/browser/storage` — `localStorage`/`sessionStorage`, IndexedDB, Origin Private File System
+  (OPFS, raw `bytes`), window `Cache` API, `BroadcastChannel`, and Web Locks.
+- `ext/browser/graphics` — Canvas 2D (including zero-base64 RGBA `ImageData`), `OffscreenCanvas`,
+  WebGL / WebGL2, WebGPU, Fullscreen API, Picture-in-Picture, and Screen Wake Lock.
+- `ext/browser/media` — WebAudio (`AudioContext` + `AudioWorklet`), Web Speech (TTS/STT),
+  `getDisplayMedia` screen sharing, `enumerateDevices` camera/mic switching, `MediaRecorder`
+  (raw `bytes` chunks), and WebCodecs (`VideoEncoder`/`VideoDecoder`/`AudioEncoder`/`AudioDecoder`).
+- `ext/browser/net` — streaming `fetch` + `AbortController` + `sendBeacon`, multi-peer text & binary
+  WebSockets, WebRTC DataChannels, WebTransport, Web Push (`PushManager`) & Background Sync, and
+  Web Workers / `SharedWorker`.
+- `ext/browser/ux` — Keyboard/Pointer/Touch/Drag-and-Drop events, `ResizeObserver`/
+  `IntersectionObserver`/`MutationObserver`, `matchMedia`, focus/layout (`getBoundingClientRect`),
+  cancellable timers (`setTimeout`/`setInterval`/`requestAnimationFrame`), Web Share, App Badging,
+  Vibration, Page Visibility, `popstate`/History, online/offline, Gamepad, and DeviceMotion/Orientation.
+- `ext/browser/sec` — WebCrypto (`crypto.getRandomValues` + `crypto.subtle` digest/HMAC/AES-GCM),
+  WebAuthn/Passkeys (`navigator.credentials`), Geolocation, Permissions API, WebBluetooth, WebUSB,
+  WebSerial, WebHID, WebMIDI, and WebNFC.
 
 ## Permissions
 - Only: `alloc, dom`

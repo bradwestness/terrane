@@ -228,3 +228,55 @@ Converts handle `h` to `int` and drops `h`.
 ### `to_bool_drop(h: int) -> bool`
 Converts handle `h` to `bool` and drops `h`.
 - Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `call4(obj: int, method: bytes, a0: int, a1: int, a2: int, a3: int) -> int`
+Calls four-argument method `obj[method](a0, a1, a2, a3)` and drops the temporary argument array.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `call5(obj: int, method: bytes, a0: int, a1: int, a2: int, a3: int, a4: int) -> int`
+Calls five-argument method `obj[method](a0, a1, a2, a3, a4)` and drops the temporary argument array.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `call6(obj: int, method: bytes, a0: int, a1: int, a2: int, a3: int, a4: int, a5: int) -> int`
+Calls six-argument method `obj[method](a0, a1, a2, a3, a4, a5)` and drops the temporary argument array.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `set_num(obj: int, key: bytes, v: int) -> unit`
+Sets `obj[key] = v` and drops the temporary JS number handle.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `num_str(s: bytes) -> int`
+Parses decimal/numeric string `s` via `Number(s)` into a JS `Number` handle (useful for fractional values such as `"0.5"` or `"6.283185"`).
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `set_num_str(obj: int, key: bytes, s: bytes) -> unit`
+Sets `obj[key] = Number(s)` and drops the temporary JS number handle.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `json_parse(s: bytes) -> int`
+Parses UTF-8 JSON string `s` via `JSON.parse(s)` and returns the resulting JS handle (`-1` on syntax error).
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `json_stringify(h: int) -> bytes`
+Serializes JS handle `h` via `JSON.stringify(h)` into UTF-8 `bytes` (`""` on error).
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `query_el(sel: bytes) -> int`
+Returns `document.querySelector(sel)` handle (`0` when not found).
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `then_ok_drop(promise: int, on_ok: JsHandler) -> unit`
+Attaches fulfillment closure `on_ok` to `promise` and drops both `promise` and the returned chained Promise handle.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `then_cb_drop(promise: int, on_ok: JsHandler, on_err: JsHandler) -> unit`
+Attaches fulfillment and rejection closures to `promise` and drops both `promise` and the returned chained Promise handle.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `off_event(target: int, ev: bytes, fn_h: int) -> unit`
+Detaches JS listener handle `fn_h` via `target.removeEventListener(ev, fn_h)`.
+- Unchecked: `browser JS handle micro-kernel host FFI`
+
+### `retain(h: int) -> int`
+Duplicates a live JS handle into a new owned handle slot so it outlives an auto-dropped callback parameter.
+- Unchecked: `browser JS handle micro-kernel host FFI`

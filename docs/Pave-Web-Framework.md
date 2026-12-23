@@ -133,12 +133,18 @@ When building HTML fragments programmatically via `std/html/builder::HtmlBuilder
 
 For `(disk)` mounts and large/mutable media, `ext/pave/static` streams files directly from disk in bounded 64 KB `pread` chunks (`static_serve_file`) with Z3-proved path-traversal & dotfile rejection (`static_resolve_safe_path`), O(1) BLAKE3 `ETag`/`304 Not Modified`, and RFC 9110 `206 Partial Content` / `416` byte-range streaming.
 
-### `ext/browser/{pwa,device}` — Opt-In PWA & Browser Hardware/Device Hooks
+### `ext/browser/{pwa,device,storage,graphics,media,net,ux,sec}` — Opt-In Web Platform API Suite
 
-When a Pave app wants installable Progressive Web App support or native browser hardware APIs—without adding bytes to standard Pave apps—pair `ext/browser/pwa` on the server with `ext/browser/device` inside your `Only: alloc, dom` browser `.wasm` controller:
+When a Pave app wants installable Progressive Web App support or rich browser Web Platform APIs—with zero extra JS and pay-for-what-you-import Wasm tree-shaking—import only the modules you need inside your `client/<name>.trn.v.md` (`Only: alloc, dom`) module:
 
-- **Server (`ext/browser/pwa`):** `pwa_manifest_response(...)` (`/manifest.webmanifest`), `pwa_service_worker_response(...)` (`/sw.js`), `pwa_head_tags(...)`, and `device_bridge_script_tag()` (`window.TerraneDevice.createBridge()`).
-- **Browser Wasm (`ext/browser/device`):** `register_sw`, `pwa_install`, `notify_request` / `notify_send`, `clipboard_write` / `clipboard_read`, `file_pick` / `file_save`, `media_start` / `media_stop` / `media_toggle_mic` / `media_toggle_cam`, `ws_connect` / `ws_send` / `ws_close`, and 1:1 WebRTC (`rtc_init`, `rtc_create_offer`, `rtc_handle_offer`, `rtc_handle_answer`, `rtc_add_ice`, `rtc_hangup`). See [`examples/peercall/`](../examples/peercall/README.md) for a complete 1:1 video call, chat, and file-drop PWA.
+- **Server (`ext/browser/pwa`):** `pwa_manifest_response(...)` (`/manifest.webmanifest`), `pwa_service_worker_response(...)` (`/sw.js`), `pwa_head_tags(...)`, and `device_bridge_script_tag()`.
+- **Core DOM & Device (`ext/browser/{js,dom,device}`):** Typed JS handle FFI (`js`), DOM/Pave/SSE/fetch (`dom`), and PWA install, ServiceWorker, Notifications, Clipboard, Files API (raw `bytes` + base64), Camera/Mic, WebSockets, and 1:1 WebRTC (`device`). See [`examples/peercall/`](../examples/peercall/README.md).
+- **Storage & Cross-Tab (`ext/browser/storage`):** `localStorage`/`sessionStorage`, IndexedDB, OPFS (raw `bytes`), window `Cache` API, `BroadcastChannel`, and Web Locks.
+- **Graphics & Display (`ext/browser/graphics`):** Canvas 2D (including raw RGBA `ImageData`), `OffscreenCanvas`, WebGL/WebGL2, WebGPU, Fullscreen, Picture-in-Picture, and Screen Wake Lock.
+- **Media, Audio & Speech (`ext/browser/media`):** WebAudio (`AudioContext` + `AudioWorklet`), Web Speech (TTS/STT), `getDisplayMedia` screen sharing, `enumerateDevices` camera/mic switching, `MediaRecorder` (raw `bytes` chunks), and WebCodecs.
+- **Networking & Workers (`ext/browser/net`):** Streaming `fetch` + `AbortController` + `sendBeacon`, multi-peer text & binary WebSockets, WebRTC DataChannels, WebTransport, Web Push (`PushManager`) & Background Sync, and Web Workers / `SharedWorker`.
+- **Input, Observers & Mobile UX (`ext/browser/ux`):** Keyboard/Pointer/Touch/Drag-and-Drop events, `ResizeObserver`/`IntersectionObserver`/`MutationObserver`, `matchMedia`, focus/layout, cancellable timers, Web Share, App Badging, Vibration, Page Visibility, `popstate`/History, online/offline, Gamepad, and DeviceMotion/Orientation.
+- **Security, Identity & Hardware (`ext/browser/sec`):** WebCrypto (`crypto.getRandomValues` + `crypto.subtle` SHA/HMAC/AES-GCM), WebAuthn/Passkeys, Geolocation, Permissions API, WebBluetooth, WebUSB, WebSerial, WebHID, WebMIDI, and WebNFC.
 
 ### `ext/pave/dev` — `terrane dev` Browser Live-Reload
 

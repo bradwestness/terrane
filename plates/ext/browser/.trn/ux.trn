@@ -1,0 +1,477 @@
+; Pure-Terrane browser Input, Observers, Layout, Timers, Mobile PWA, Navigation, Gamepad & Sensors (`ext/browser/ux`).
+(module ext/browser/ux
+  (use std/alloc/str_buf as sb)
+  (use ext/browser/js as js)
+
+  (fn target_or_win
+    (params (ref sel bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (eq (len sel) 0) (then (ret js::JS_WIN)))
+      (ret (call js::query_el sel))))
+
+  (fn drop_if_el
+    (params (val tgt i64))
+    (eff dom)
+    (ret unit)
+    (body (if (ne tgt js::JS_WIN) (then (do (call js::drop tgt)))) (ret unit)))
+
+  ; --- Rich Input Events ---
+  (fn on_key
+    (params (ref sel bytes) (ref event bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let tgt (call target_or_win sel))
+      (if (le tgt 0) (then (ret unit)))
+      (do (call js::on_event tgt event (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (let out (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "key")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "code")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_u8 out (select (call js::get_bool ev "ctrlKey") 49 48)))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_u8 out (select (call js::get_bool ev "shiftKey") 49 48)))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_u8 out (select (call js::get_bool ev "altKey") 49 48)))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_u8 out (select (call js::get_bool ev "metaKey") 49 48)))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (do (call drop_if_el tgt))
+      (ret unit)))
+
+  (fn on_pointer
+    (params (ref sel bytes) (ref event bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let tgt (call target_or_win sel))
+      (if (le tgt 0) (then (ret unit)))
+      (do (call js::on_event tgt event (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (let out (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_i64 out (call js::get_i64 ev "clientX")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_i64 out (call js::get_i64 ev "clientY")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_i64 out (call js::get_i64 ev "button")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "pointerType")))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (do (call drop_if_el tgt))
+      (ret unit)))
+
+  (fn on_touch
+    (params (ref sel bytes) (ref event bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let tgt (call target_or_win sel))
+      (if (le tgt 0) (then (ret unit)))
+      (do (call js::on_event tgt event (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (let ts (call js::get ev "touches"))
+            (let cnt (select (gt ts 0) (call js::get_i64 ts "length") 0))
+            (let t0 (select (and (gt ts 0) (gt cnt 0)) (call js::get_idx ts 0) 0))
+            (let out (call sb::str_buf_new 48))
+            (do (call sb::str_buf_push_i64 out cnt))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_i64 out (select (gt t0 0) (call js::get_i64 t0 "clientX") 0)))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_i64 out (select (gt t0 0) (call js::get_i64 t0 "clientY") 0)))
+            (do (call js::drop t0)) (do (call js::drop ts))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (do (call drop_if_el tgt))
+      (ret unit)))
+
+  (fn on_drag_drop
+    (params (ref sel bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let tgt (call target_or_win sel))
+      (if (le tgt 0) (then (ret unit)))
+      (do (call js::on_event tgt "dragover" (lambda js::JsHandler (cap) (params (val ev i64) (val _a i64))
+            (do (call js::drop (call js::call0 ev "preventDefault"))) (ret 0))))
+      (do (call js::on_event tgt "drop" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (do (call js::drop (call js::call0 ev "preventDefault")))
+            (let dt (call js::get ev "dataTransfer"))
+            (let fl (select (gt dt 0) (call js::get dt "files") 0))
+            (let fc (select (gt fl 0) (call js::get_i64 fl "length") 0))
+            (let th (select (gt dt 0) (call js::call1_str dt "getData" "text/plain") 0))
+            (let txt (select (gt th 0) (call js::to_str_drop th) ""))
+            (do (call js::drop fl)) (do (call js::drop dt))
+            (let out (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_i64 out fc))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out txt))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (do (call drop_if_el tgt))
+      (ret unit)))
+
+  ; --- Observers ---
+  (fn observe_resize
+    (params (ref sel bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (let ctor (call js::get js::JS_GLOBAL "ResizeObserver"))
+      (if (or (le el 0) (le ctor 0)) (then (do (call js::drop el)) (do (call js::drop ctor)) (ret 0)))
+      (let fn_h (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val entries i64) (val _a i64))
+                                    (let e0 (call js::get_idx entries 0))
+                                    (let cr (select (gt e0 0) (call js::get e0 "contentRect") 0))
+                                    (let out (call sb::str_buf_new 32))
+                                    (do (call sb::str_buf_push_i64 out (select (gt cr 0) (call js::get_i64 cr "width") 0)))
+                                    (do (call sb::str_buf_push_u8 out 124))
+                                    (do (call sb::str_buf_push_i64 out (select (gt cr 0) (call js::get_i64 cr "height") 0)))
+                                    (do (call js::drop cr)) (do (call js::drop e0))
+                                    (do (call_fn cb (call sb::str_buf_finish out)))
+                                    (ret 0))))
+      (let obs (call js::new1 ctor fn_h))
+      (do (call js::drop fn_h)) (do (call js::drop ctor))
+      (if (gt obs 0) (then (do (call js::drop (call js::call1 obs "observe" el)))))
+      (do (call js::drop el))
+      (ret (select (gt obs 0) obs 0))))
+
+  (fn observe_intersection
+    (params (ref sel bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (let ctor (call js::get js::JS_GLOBAL "IntersectionObserver"))
+      (if (or (le el 0) (le ctor 0)) (then (do (call js::drop el)) (do (call js::drop ctor)) (ret 0)))
+      (let fn_h (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val entries i64) (val _a i64))
+                                    (let e0 (call js::get_idx entries 0))
+                                    (let out (call sb::str_buf_new 32))
+                                    (do (call sb::str_buf_push_u8 out (select (and (gt e0 0) (call js::get_bool e0 "isIntersecting")) 49 48)))
+                                    (do (call sb::str_buf_push_u8 out 124))
+                                    (do (call sb::str_buf_push_bytes out (select (gt e0 0) (call js::get_str e0 "intersectionRatio") "0")))
+                                    (do (call js::drop e0))
+                                    (do (call_fn cb (call sb::str_buf_finish out)))
+                                    (ret 0))))
+      (let obs (call js::new1 ctor fn_h))
+      (do (call js::drop fn_h)) (do (call js::drop ctor))
+      (if (gt obs 0) (then (do (call js::drop (call js::call1 obs "observe" el)))))
+      (do (call js::drop el))
+      (ret (select (gt obs 0) obs 0))))
+
+  (fn observe_mutation
+    (params (ref sel bytes) (val child_list bool) (val subtree bool) (val attrs bool) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (let ctor (call js::get js::JS_GLOBAL "MutationObserver"))
+      (if (or (le el 0) (le ctor 0)) (then (do (call js::drop el)) (do (call js::drop ctor)) (ret 0)))
+      (let fn_h (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val recs i64) (val _a i64))
+                                    (let out (call sb::str_buf_new 16))
+                                    (do (call sb::str_buf_push_i64 out (call js::get_i64 recs "length")))
+                                    (do (call_fn cb (call sb::str_buf_finish out)))
+                                    (ret 0))))
+      (let obs (call js::new1 ctor fn_h))
+      (do (call js::drop fn_h)) (do (call js::drop ctor))
+      (if (gt obs 0)
+        (then
+          (let cfg (call js::obj))
+          (do (call js::set_bool cfg "childList" child_list))
+          (do (call js::set_bool cfg "subtree" subtree))
+          (do (call js::set_bool cfg "attributes" attrs))
+          (do (call js::drop (call js::call2 obs "observe" el cfg)))
+          (do (call js::drop cfg))))
+      (do (call js::drop el))
+      (ret (select (gt obs 0) obs 0))))
+
+  (fn observer_disconnect
+    (params (val obs i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt obs 0) (then (do (call js::drop (call js::call0 obs "disconnect"))) (do (call js::drop obs))))
+      (ret unit)))
+
+  ; --- Media Queries, Focus & Layout ---
+  (fn match_media
+    (params (ref query bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (let mql (call js::call1_str js::JS_WIN "matchMedia" query))
+      (if (le mql 0) (then (ret false)))
+      (let m (call js::get_bool mql "matches"))
+      (do (call js::drop mql))
+      (ret m)))
+
+  (fn on_media_change
+    (params (ref query bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let mql (call js::call1_str js::JS_WIN "matchMedia" query))
+      (if (le mql 0) (then (ret 0)))
+      (do (call js::on_event mql "change" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (do (call_fn cb (select (call js::get_bool ev "matches") "1" "0"))) (ret 0))))
+      (ret mql)))
+
+  (fn focus_el
+    (params (ref sel bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call js::query_el sel))
+      (if (gt el 0) (then (do (call js::drop (call js::call0 el "focus"))) (do (call js::drop el))))
+      (ret unit)))
+
+  (fn scroll_into_view
+    (params (ref sel bytes) (val smooth bool))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret unit)))
+      (let opts (call js::obj))
+      (do (call js::set_str opts "behavior" (select smooth "smooth" "auto")))
+      (do (call js::drop (call js::call1 el "scrollIntoView" opts)))
+      (do (call js::drop opts)) (do (call js::drop el))
+      (ret unit)))
+
+  (fn get_rect
+    (params (ref sel bytes))
+    (eff alloc dom)
+    (ret bytes)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret "")))
+      (let r (call js::call0 el "getBoundingClientRect"))
+      (do (call js::drop el))
+      (if (le r 0) (then (ret "")))
+      (let out (call sb::str_buf_new 48))
+      (do (call sb::str_buf_push_i64 out (call js::get_i64 r "x")))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_i64 out (call js::get_i64 r "y")))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_i64 out (call js::get_i64 r "width")))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_i64 out (call js::get_i64 r "height")))
+      (do (call js::drop r))
+      (ret (call sb::str_buf_finish out))))
+
+  ; --- Cancellable Timers & RAF ---
+  (fn timer_sched
+    (params (ref fn_name bytes) (val ms i64) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let fh (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _a i64) (val _b i64)) (do (call_fn cb "tick")) (ret 0))))
+      (let mh (call js::num (select (ge ms 0) ms 0)))
+      (let id (call js::to_i64_drop (call js::call2 js::JS_GLOBAL fn_name fh mh)))
+      (do (call js::drop fh)) (do (call js::drop mh))
+      (ret id)))
+
+  (fn timer_cancel
+    (params (ref fn_name bytes) (val id i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (let ih (call js::num id))
+      (do (call js::drop (call js::call1 js::JS_GLOBAL fn_name ih)))
+      (do (call js::drop ih))
+      (ret unit)))
+
+  (fn timeout_set (params (val ms i64) (val cb js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call timer_sched "setTimeout" ms cb))))
+
+  (fn timeout_clear (params (val id i64)) (eff dom) (ret unit)
+    (body (do (call timer_cancel "clearTimeout" id)) (ret unit)))
+
+  (fn interval_set (params (val ms i64) (val cb js::TextCallback)) (eff alloc dom) (ret i64)
+    (body (ret (call timer_sched "setInterval" ms cb))))
+
+  (fn interval_clear (params (val id i64)) (eff dom) (ret unit)
+    (body (do (call timer_cancel "clearInterval" id)) (ret unit)))
+
+  (fn raf_request
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret i64)
+    (body
+      (let fh (call js::fn_wrap (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ts i64) (val _b i64))
+                                  (do (call_fn cb (call js::to_str ts))) (ret 0))))
+      (let id (call js::to_i64_drop (call js::call1 js::JS_GLOBAL "requestAnimationFrame" fh)))
+      (do (call js::drop fh))
+      (ret id)))
+
+  (fn raf_cancel (params (val id i64)) (eff dom) (ret unit)
+    (body (do (call timer_cancel "cancelAnimationFrame" id)) (ret unit)))
+
+  ; --- Mobile PWA UX ---
+  (fn web_share
+    (params (ref title bytes) (ref text bytes) (ref url bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (if (not (call js::has_prop js::JS_NAV "share")) (then (do (call_fn cb "err")) (ret false)))
+      (let data (call js::obj))
+      (if (gt (len title) 0) (then (do (call js::set_str data "title" title))))
+      (if (gt (len text) 0) (then (do (call js::set_str data "text" text))))
+      (if (gt (len url) 0) (then (do (call js::set_str data "url" url))))
+      (let p (call js::call1 js::JS_NAV "share" data))
+      (do (call js::drop data))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _r i64) (val _a i64)) (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn badge_set
+    (params (val count i64))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (not (call js::has_prop js::JS_NAV "setAppBadge")) (then (ret false)))
+      (let ch (call js::num (select (ge count 0) count 0)))
+      (let r (call js::call1 js::JS_NAV "setAppBadge" ch))
+      (do (call js::drop ch))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn badge_clear
+    (params)
+    (eff dom)
+    (ret bool)
+    (body
+      (if (not (call js::has_prop js::JS_NAV "clearAppBadge")) (then (ret false)))
+      (let r (call js::call0 js::JS_NAV "clearAppBadge"))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn vibrate
+    (params (val ms i64))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (not (call js::has_prop js::JS_NAV "vibrate")) (then (ret false)))
+      (let mh (call js::num (select (ge ms 0) ms 0)))
+      (let r (call js::call1 js::JS_NAV "vibrate" mh))
+      (do (call js::drop mh))
+      (if (le r 0) (then (ret false)))
+      (ret (call js::to_bool_drop r))))
+
+  (fn visibility_state (params) (eff dom) (ret bytes)
+    (body (ret (call js::get_str js::JS_DOC "visibilityState"))))
+
+  (fn on_visibility
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call js::on_event js::JS_DOC "visibilitychange" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64))
+            (do (call_fn cb (call js::get_str js::JS_DOC "visibilityState"))) (ret 0))))
+      (ret unit)))
+
+  ; --- SPA Navigation & Connectivity ---
+  (fn on_popstate
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call js::on_event js::JS_WIN "popstate" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64))
+            (let out (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_bytes out (call js::get_str js::JS_LOC "pathname")))
+            (do (call sb::str_buf_push_bytes out (call js::get_str js::JS_LOC "search")))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (ret unit)))
+
+  (fn history_replace
+    (params (ref url bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let eh (call js::str ""))
+      (let uh (call js::str url))
+      (do (call js::drop (call js::call3 js::JS_HIST "replaceState" js::JS_NULL eh uh)))
+      (do (call js::drop eh)) (do (call js::drop uh))
+      (ret unit)))
+
+  (fn history_back (params) (eff dom) (ret unit)
+    (body (do (call js::drop (call js::call0 js::JS_HIST "back"))) (ret unit)))
+
+  (fn is_online (params) (eff dom) (ret bool)
+    (body (ret (call js::get_bool js::JS_NAV "onLine"))))
+
+  (fn on_online_change
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call js::on_event js::JS_WIN "online" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "1")) (ret 0))))
+      (do (call js::on_event js::JS_WIN "offline" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "0")) (ret 0))))
+      (ret unit)))
+
+  ; --- Gamepad & Device Sensors ---
+  (fn gamepad_summary
+    (params (val index i64))
+    (eff alloc dom)
+    (ret bytes)
+    (body
+      (if (or (lt index 0) (not (call js::has_prop js::JS_NAV "getGamepads"))) (then (ret "")))
+      (let pads (call js::call0 js::JS_NAV "getGamepads"))
+      (if (le pads 0) (then (ret "")))
+      (let pad (call js::get_idx pads index))
+      (do (call js::drop pads))
+      (if (le pad 0) (then (ret "")))
+      (let axes (call js::get pad "axes"))
+      (let btns (call js::get pad "buttons"))
+      (let b0 (select (gt btns 0) (call js::get_idx btns 0) 0))
+      (let out (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes out (call js::get_str pad "id")))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_i64 out (select (gt axes 0) (call js::get_i64 axes "length") 0)))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_i64 out (select (gt btns 0) (call js::get_i64 btns "length") 0)))
+      (do (call sb::str_buf_push_u8 out 124))
+      (do (call sb::str_buf_push_u8 out (select (and (gt b0 0) (call js::get_bool b0 "pressed")) 49 48)))
+      (do (call js::drop b0)) (do (call js::drop btns)) (do (call js::drop axes)) (do (call js::drop pad))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn on_device_motion
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call js::on_event js::JS_WIN "devicemotion" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (let acc (call js::get ev "accelerationIncludingGravity"))
+            (let out (call sb::str_buf_new 48))
+            (do (call sb::str_buf_push_bytes out (select (gt acc 0) (call js::get_str acc "x") "0")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (select (gt acc 0) (call js::get_str acc "y") "0")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (select (gt acc 0) (call js::get_str acc "z") "0")))
+            (do (call js::drop acc))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (ret unit)))
+
+  (fn on_device_orientation
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call js::on_event js::JS_WIN "deviceorientation" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val ev i64) (val _a i64))
+            (let out (call sb::str_buf_new 48))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "alpha")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "beta")))
+            (do (call sb::str_buf_push_u8 out 124))
+            (do (call sb::str_buf_push_bytes out (call js::get_str ev "gamma")))
+            (do (call_fn cb (call sb::str_buf_finish out)))
+            (ret 0))))
+      (ret unit)))
+)
