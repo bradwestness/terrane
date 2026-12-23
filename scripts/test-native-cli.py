@@ -15164,10 +15164,15 @@ class NativeCliSuite:
         import urllib.request
 
         # 1. Unit-test scripts/bench-techempower.py CPU partitioning and `wrk --latency` microsecond parser
-        spec = importlib.util.spec_from_file_location("bench_tfb", self.repo_root / "scripts" / "bench-techempower.py")
-        assert spec and spec.loader
-        btfb = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(btfb)
+        prev_dwbc = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec = importlib.util.spec_from_file_location("bench_tfb", self.repo_root / "scripts" / "bench-techempower.py")
+            assert spec and spec.loader
+            btfb = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(btfb)
+        finally:
+            sys.dont_write_bytecode = prev_dwbc
 
         s_cpus, c_cpus = btfb.partition_cpu_sets(16, 4, 6)
         assert s_cpus == "0-3" and c_cpus == "4-9", (s_cpus, c_cpus)
