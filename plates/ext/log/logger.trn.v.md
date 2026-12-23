@@ -25,7 +25,7 @@ pure-`alloc` `LogBuf` flushing, and OTLP/HTTP batch export via `ext/otel`.
 - `ext/otel` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked

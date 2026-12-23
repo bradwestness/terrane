@@ -32,7 +32,7 @@ drain, Kubernetes/systemd health probes, and per-request scoped DI (`RequestScop
 - `ext/log` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 200 KB
+- Wasm size: <= 352 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

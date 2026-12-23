@@ -12,7 +12,7 @@
   ; Table capacities & layout inside `st` (`buf`)
   (const MAX_CONSTS i64 512)
   (const MAX_STRUCTS i64 256)
-  (const MAX_FNS i64 256)
+  (const MAX_FNS i64 512)
   (const MAX_SHADOW i64 512)
   (const MAX_SRA i64 32)
   (const MAX_REN i64 512)
@@ -29,14 +29,14 @@
   ;  12: sra_uid     13: inl_depth
   (const CONSTS_BASE i64 16)       ; 512 * 4 = 2048 -> ends 2064
   (const STRUCTS_BASE i64 2064)    ; 256 * 20 = 5120 -> ends 7184
-  (const FNS_BASE i64 7184)        ; 256 * 8 = 2048 -> ends 9232
-  (const SHADOW_BASE i64 9232)     ; 512 * 2 = 1024 -> ends 10256
-  (const SRA_BASE i64 10256)       ; 32 * 5  = 160  -> ends 10416
-  (const REN_BASE i64 10416)       ; 512 * 5 = 2560 -> ends 12976
-  (const SCAN_STK_BASE i64 12976)  ; 256 words      -> ends 13232
-  (const TMP_ARGS_BASE i64 13232)  ; 16 * 5  = 80   -> ends 13312
-  (const CALL_CNT_BASE i64 13312)  ; 256 words      -> ends 13568
-  (const ST_WORDS i64 13600)
+  (const FNS_BASE i64 7184)        ; 512 * 8 = 4096 -> ends 11280
+  (const SHADOW_BASE i64 11280)    ; 512 * 2 = 1024 -> ends 12304
+  (const SRA_BASE i64 12304)       ; 32 * 5  = 160  -> ends 12464
+  (const REN_BASE i64 12464)       ; 512 * 5 = 2560 -> ends 15024
+  (const SCAN_STK_BASE i64 15024)  ; 256 words      -> ends 15280
+  (const TMP_ARGS_BASE i64 15280)  ; 16 * 5  = 80   -> ends 15360
+  (const CALL_CNT_BASE i64 15360)  ; 512 words      -> ends 15872
+  (const ST_WORDS i64 15904)
 
   ; Returns `k` (`1..=62`) when `v == (1 << k)`, or `-1` otherwise.
   (fn pow2_shift
@@ -434,8 +434,11 @@
       (if (and is_bin (ge a1 0) (lt a1 node_count))
         (then
           (let a2 (load ast (add 7 (mul a1 4))))
-          (ret (and (call is_pure_expr src ast node_count a1 (add depth 1))
-                    (call is_pure_expr src ast node_count a2 (add depth 1))))))
+          (if (and (ge a2 0) (lt a2 node_count) (lt (load ast (add 7 (mul a2 4))) 0))
+            (then
+              (ret (and (call is_pure_expr src ast node_count a1 (add depth 1))
+                        (call is_pure_expr src ast node_count a2 (add depth 1))))))
+          (ret false)))
       (if (and (eq flen 6) (eq fh tok::H_SELECT) (ge a1 0) (lt a1 node_count))
         (then
           (let a2 (load ast (add 7 (mul a1 4))))
@@ -494,8 +497,8 @@
                   (store res 0 rk)
                   (store res 1 (load st (add rb 3)))))
               (ret unit)))
-          ; Check unshadowed module-level `(const ...)`
-          (if (not (call is_shadowed st h l))
+          ; Check unshadowed module-level `(const ...)` (skip if shadow table overflowed)
+          (if (and (lt (load st 3) MAX_SHADOW) (not (call is_shadowed st h l)))
             (then
               (let cidx (call lookup_const st h l))
               (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
@@ -551,22 +554,52 @@
                 (else (store res 0 0)))))
           (ret unit)))
 
-      ; Evaluate LHS
+      ; N-ary left-to-right short-circuit folding for `(and e1 e2 ...)` and `(or e1 e2 ...)`
+      (if (or (and (eq flen 3) (eq fh tok::H_AND)) (and (eq flen 2) (eq fh tok::H_OR)))
+        (then
+          (let is_and (eq flen 3))
+          (let_mut all_const 1)
+          (let_mut ch a1)
+          (let_mut cg 0)
+          (while
+            (inv (and (ge cg 0) (le cg node_count)))
+            (decreases (sub node_count cg))
+            (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+            (do (call eval_const src ast node_count st ch (add depth 1) res))
+            (let ck (load res 0))
+            (let cv (load res 1))
+            (if (ne ck 2)
+              (then
+                (set all_const 0)
+                (break)))
+            (if (and is_and (eq cv 0))
+              (then
+                (store res 0 2)
+                (store res 1 0)
+                (ret unit)))
+            (if (and (not is_and) (ne cv 0))
+              (then
+                (store res 0 2)
+                (store res 1 1)
+                (ret unit)))
+            (set ch (load ast (add 7 (mul ch 4))))
+            (set cg (add cg 1)))
+          (if (and (eq all_const 1) (lt ch 0))
+            (then
+              (store res 0 2)
+              (store res 1 (select is_and 1 0)))
+            (else
+              (store res 0 0)
+              (store res 1 0)))
+          (ret unit)))
+
+      ; Evaluate LHS (strictly binary ops only: require no 3rd argument)
+      (if (ge (load ast (add 7 (mul a2 4))) 0) (then (ret unit)))
       (do (call eval_const src ast node_count st a1 (add depth 1) res))
       (let lk (load res 0))
       (let lv (load res 1))
       (if (eq lk 0) (then (ret unit)))
       ; Short-circuit boolean folding on known LHS
-      (if (and (eq lk 2) (eq flen 3) (eq fh tok::H_AND) (eq lv 0))
-        (then
-          (store res 0 2)
-          (store res 1 0)
-          (ret unit)))
-      (if (and (eq lk 2) (eq flen 2) (eq fh tok::H_OR) (ne lv 0))
-        (then
-          (store res 0 2)
-          (store res 1 1)
-          (ret unit)))
       (if (and (eq lk 2) (eq flen 7) (eq fh tok::H_IMPLIES) (eq lv 0))
         (then
           (store res 0 2)
@@ -788,7 +821,21 @@
       (let_mut ok_inline 1)
       (let_mut stmt_cnt 0)
       (let_mut last_is_ret 0)
-      (if (or (gt eff_mask 1) (gt pcnt 12) (lt body_n 0) (ge body_n node_count))
+      ; Never inline streaming Wasm AOT stub entrypoints (`wf_<digit>...`) replaced post-codegen!
+      (let ns0 (shr_u nspan 32))
+      (if (and (ge ns0 0) (ge nlen 4) (le (add ns0 nlen) (len src)))
+        (then
+          (let slim (sub nlen 3))
+          (let_mut si 0)
+          (while (inv (and (ge si 0) (le si slim))) (decreases (sub slim si)) (lt si slim)
+            (if (and (eq (load_u8 src (add ns0 si)) 119)
+                     (eq (load_u8 src (add ns0 (add si 1))) 102)
+                     (eq (load_u8 src (add ns0 (add si 2))) 95))
+              (then
+                (let sd (load_u8 src (add ns0 (add si 3))))
+                (if (and (ge sd 48) (le sd 57)) (then (set ok_inline 0)))))
+            (set si (add si 1)))))
+      (if (or (eq ok_inline 0) (gt eff_mask 1) (gt pcnt 12) (lt body_n 0) (ge body_n node_count))
         (then (set ok_inline 0))
         (else
           (let_mut sn body_n)
@@ -1311,6 +1358,7 @@
       (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))
       (if (ge depth MAX_DEPTH)
         (then
+          (if (or (gt (load st 5) 0) (gt (load st 4) 0)) (then (store wr 1 1)))
           (do (call w_node_raw src ast node_count nid out wr))
           (ret unit)))
 
@@ -1422,11 +1470,11 @@
                           (do (call emit_opt_expr src ast node_count st keep_n (add depth 1) out wr))
                           (ret unit)))))))))))
 
-      ; 3d. Binary algebraic identities & power-of-two multiply strength reduction
+      ; 3d. Binary algebraic identities & power-of-two multiply strength reduction (strictly 2 args!)
       (if (and (ge a1 0) (lt a1 node_count))
         (then
           (let a2 (load ast (add 7 (mul a1 4))))
-          (if (and (ge a2 0) (lt a2 node_count))
+          (if (and (ge a2 0) (lt a2 node_count) (lt (load ast (add 7 (mul a2 4))) 0))
             (then
               (let lres (alloc 2))
               (let rres (alloc 2))
@@ -1523,6 +1571,14 @@
                       (or (and (eq flen 6) (eq fh 177476583627129))
                           (and (eq flen 7) (eq fh 5219799761782846))))))
         (then (set raw_arg2 1)))
+      ; Preserve function symbol in `(host thread.spawn worker_fn arg)`
+      (if (and (eq flen 4) (eq fh tok::H_HOST) (ge a1 0) (lt a1 node_count))
+        (then
+          (let hsp (load ast (add 5 (mul a1 4))))
+          (let hs (shr_u hsp 32))
+          (let hl (band hsp tok::MASK_U32))
+          (if (and (eq hl 12) (eq (call tok::hash_slice src hs hl) (call tok::hash_slice "thread.spawn" 0 12)))
+            (then (set raw_arg2 1)))))
       (let_mut ch a1)
       (let_mut ci 0)
       (let_mut cg 0)
@@ -1982,16 +2038,28 @@
               (do (call w_u8 out wr 41))
               (ret unit)))))
 
-      ; (do expr)
+      ; (do expr1 expr2 ...)
       (if (and (eq klen 2) (eq kh tok::H_DO) (ge a1 0) (lt a1 node_count))
         (then
-          (let fidx (call find_inlineable_call src ast node_count st a1 0))
-          (if (ge fidx 0)
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (lt a2 0)
             (then
-              (do (call emit_inlined_stmt_call src ast node_count st a1 fidx 0 -1 depth out wr))
-              (ret unit)))
-          (do (call w_lit out wr "(do "))
-          (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+              (let fidx (call find_inlineable_call src ast node_count st a1 0))
+              (if (ge fidx 0)
+                (then
+                  (do (call emit_inlined_stmt_call src ast node_count st a1 fidx 0 -1 depth out wr))
+                  (ret unit)))))
+          (do (call w_lit out wr "(do"))
+          (let_mut dc a1)
+          (let_mut dg 0)
+          (while
+            (inv (and (ge dg 0) (le dg node_count)))
+            (decreases (sub node_count dg))
+            (and (ge dc 0) (lt dc node_count) (lt dg node_count))
+            (do (call w_u8 out wr 32))
+            (do (call emit_opt_expr src ast node_count st dc (add depth 1) out wr))
+            (set dc (load ast (add 7 (mul dc 4))))
+            (set dg (add dg 1)))
           (do (call w_u8 out wr 41))
           (ret unit)))
 
@@ -2356,7 +2424,28 @@
           (let fb (add FNS_BASE (mul fidx 8)))
           (set params_n (load st (add fb 2)))
           (set body_n (load st (add fb 3)))
-          (set ceff (load st (add fb 4)))))
+          (set ceff (load st (add fb 4))))
+        (else
+          ; Function past `MAX_FNS`: extract `params_n` & `body_n` directly so bodies are never dropped!
+          (let_mut scl (load ast (add 7 (mul name_n 4))))
+          (let_mut scg 0)
+          (while
+            (inv (and (ge scg 0) (le scg node_count)))
+            (decreases (sub node_count scg))
+            (and (ge scl 0) (lt scl node_count) (lt scg node_count))
+            (let scb (add 4 (mul scl 4)))
+            (let scfc (load ast (add scb 2)))
+            (if (and (eq (shr_u (load ast scb) 56) 1) (ge scfc 0) (lt scfc node_count))
+              (then
+                (let sksp (load ast (add 5 (mul scfc 4))))
+                (let skl (band sksp tok::MASK_U32))
+                (let skh (call tok::hash_slice src (shr_u sksp 32) skl))
+                (if (and (eq skl 6) (eq skh tok::H_PARAMS))
+                  (then (set params_n (load ast (add 7 (mul scfc 4))))))
+                (if (and (eq skl 4) (eq skh tok::H_BODY))
+                  (then (set body_n (load ast (add 7 (mul scfc 4))))))))
+            (set scl (load ast (add scb 3)))
+            (set scg (add scg 1)))))
 
       (store st 5 0)
       (store st 7 MAX_INL_BUDGET)
@@ -2421,7 +2510,7 @@
       (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret src)))
       (let node_count (load ast 1))
       (let root_id (load ast 2))
-      (if (or (le node_count 0) (gt node_count 262144)) (then (ret src)))
+      (if (or (le node_count 0) (gt node_count 1048576)) (then (ret src)))
       (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret src)))
       (if (or (lt root_id 0) (ge root_id node_count)) (then (ret src)))
       (let rb (add 4 (mul root_id 4)))
@@ -2748,7 +2837,7 @@
       (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret src)))
       (let node_count (load ast 1))
       (let root_id (load ast 2))
-      (if (or (le node_count 0) (gt node_count 262144)) (then (ret src)))
+      (if (or (le node_count 0) (gt node_count 1048576)) (then (ret src)))
       (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret src)))
       (if (eq (call ast_has_lambda src ast node_count) 0) (then (ret src)))
       (if (or (lt root_id 0) (ge root_id node_count)) (then (ret src)))

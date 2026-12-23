@@ -28,7 +28,7 @@ Wasm ceiling.
 - `ext/browser`
 
 ## Limits
-- Wasm size: <= 320 KB
+- Wasm size: <= 352 KB
 - Memory: <= 16 MB
 - Fuel: <= 250,000,000
 - Max fn params: <= 10

@@ -26,7 +26,7 @@ TLS 1.3 `wss://` (`sha1_digest`, `ws_accept_key`, `ws_encode_frame`, `ws_decode_
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 224 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked

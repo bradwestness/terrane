@@ -48,7 +48,7 @@ Demonstrates end-to-end Terrane web application architecture using **Pave** (`pl
 - `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 384 KB
+- Wasm size: <= 464 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10

@@ -229,4 +229,22 @@
       (if (eq (len opt) 0) (then (ret false)))
       (if (call contains opt "(switch ") (then (ret false)))
       (if (not (call contains opt "(ret 33)")) (then (ret false)))
+      (ret true)))
+
+  (fn test_ir_opt_multiform_do_nary_bool_and_float_literals
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn f (params (val x i64)) (eff io) (ret bool) (body (do (host io.write_i64 1) (host io.write_i64 2)) (if (not (or false false true)) (then (ret false))) (if (and true true false) (then (ret false))) (let y (fadd 1.5 3.75)) (ret (or (eq x 1) (eq x 2) (eq x 3))))))")
+      (let opt (call opt_src src))
+      (if (eq (len opt) 0) (then (ret false)))
+      ; Multi-form `(do ...)` must preserve BOTH host calls
+      (if (not (call contains opt "(host io.write_i64 2)")) (then (ret false)))
+      ; N-ary `(or false false true)` must fold to `true` (eliminating `if (not true)`) and `(and true true false)` to `false`
+      (if (call contains opt "(ret false)") (then (ret false)))
+      ; Float literals must remain untouched (`1.5` and `3.75`, never parsed as `15`/`375`)
+      (if (or (not (call contains opt "1.5")) (not (call contains opt "3.75"))) (then (ret false)))
+      ; 3-arg `(or (eq x 1) (eq x 2) (eq x 3))` must keep all 3 terms
+      (if (not (call contains opt "(eq x 3)")) (then (ret false)))
       (ret true))))

@@ -74,6 +74,22 @@
         (then (do (call cs::fail_emit ctx 3)) (ret unit)))
       (do (call cs::patch_u32_le ctx disp_off (sub target_off (add disp_off 4))))))
 
+  (fn x64_push_param_reg
+    (params (mut ctx cs::EmitState) (val idx i64))
+    (eff)
+    (ret unit)
+    (body
+      (switch idx
+        (case 0 (do (call cs::emit_u8 ctx 87)))
+        (case 1 (do (call cs::emit_u8 ctx 86)))
+        (case 2 (do (call cs::emit_u8 ctx 82)))
+        (case 3 (do (call cs::emit_u8 ctx 81)))
+        (case 4 (do (call x64_emit2 ctx 65 80)))
+        (case 5 (do (call x64_emit2 ctx 65 81)))
+        (case 6 (do (call x64_emit2 ctx 65 82)))
+        (case 7 (do (call x64_emit2 ctx 65 83)))
+        (default (do (call cs::fail_emit ctx 4))))))
+
   (fn x64_emit_epilogue
     (params (mut ctx cs::EmitState))
     (eff)
@@ -639,10 +655,11 @@
             (store (get ctx tables) (add base 4) (load (get ctx st) 0))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
-            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n 3))
+            (let max_r (select (call x64_is_leaf_fn src ast body_n) 9 3))
+            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n max_r))
             (let fsz (load (get ctx st) 103))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
-            ; Prologue: push rbp; mov rbp, rsp; sub rsp, fsz; save pinned callee-saved regs
+            ; Prologue: push rbp; mov rbp, rsp; sub rsp, fsz; save pinned callee-saved GPRs (rbx, r12, r13; r8..r11/rsi/rdi are caller-saved!)
             (do (call x64_emit4 ctx 85 72 137 229))
             (do (call x64_emit3 ctx 72 129 236))
             (do (call cs::emit_u32_le ctx fsz))
@@ -652,13 +669,26 @@
             (if (gt pcnt 0)
               (then
                 (let plim (select (gt pcnt 8) 8 pcnt))
-                (let_mut pi 0)
-                (while
-                  (inv (and (ge pi 0) (le pi plim)))
-                  (decreases (sub plim pi))
-                  (lt pi plim)
-                  (do (call x64_store_param_reg ctx pi pi))
-                  (set pi (add pi 1)))
+                (if (gt used 3)
+                  (then
+                    ; Leaf fn using caller-saved GPRs (r8..r11/rsi/rdi): stage incoming arg regs via stack to prevent clobber
+                    (let_mut pi 0)
+                    (while (inv (and (ge pi 0) (le pi plim))) (decreases (sub plim pi)) (lt pi plim)
+                      (do (call x64_push_param_reg ctx pi))
+                      (set pi (add pi 1)))
+                    (let_mut pj (sub plim 1))
+                    (while (inv (and (ge pj -1) (lt pj plim))) (decreases (add pj 1)) (ge pj 0)
+                      (do (call cs::emit_u8 ctx 88))
+                      (do (call x64_store_local_rax ctx pj))
+                      (set pj (sub pj 1))))
+                  (else
+                    (let_mut pi 0)
+                    (while
+                      (inv (and (ge pi 0) (le pi plim)))
+                      (decreases (sub plim pi))
+                      (lt pi plim)
+                      (do (call x64_store_param_reg ctx pi pi))
+                      (set pi (add pi 1)))))
                 (if (gt pcnt 8)
                   (then
                     (let pmax (select (gt pcnt 32) 32 pcnt))

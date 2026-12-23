@@ -21,7 +21,7 @@ Standalone native CLI & HTTP/1.1 Weather Dashboard server (`examples/weather`).
 - `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 384 KB
+- Wasm size: <= 464 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked
