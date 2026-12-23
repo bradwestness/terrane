@@ -8,6 +8,7 @@
   (use tools/common/os as os)
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
+  (use tools/plate_link/client_build as cb)
   (use tools/plate_link/serve_synth as synth)
   (use runtime/wasm_aot/lift as wa)
   (use runtime/wasm_aot/x64_stream as x64s)
@@ -316,6 +317,9 @@
         (then (if (not (call verify_emit_native_gate path use_cache)) (then (ret 1)))))
       (if (call u::has_suffix path ".trn.v.md")
         (then
+          (if (not (call cb::is_client_spec_path path))
+            (then
+              (if (not (call cb::ensure_plate_clients (call cb::find_plate_dir_for_spec path) use_cache)) (then (ret 1)))))
           (let linked (call pl::link_spec_path path))
           (if (eq (len linked) 0) (then (ret 1)))
           (ret (call compile_or_load_src linked out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
@@ -336,6 +340,8 @@
       (do (call ensure_build_cache_dirs use_cache))
       (if (call u::has_suffix target ".wasm")
         (then (ret (call build_wasm_aot_target target out_path json_out use_cache target_opt))))
+      (if (not (call cb::ensure_plate_clients (call cb::resolve_plate_dir_for_target target) use_cache))
+        (then (ret 1)))
       (if (and is_native (not no_verify))
         (then (if (not (call verify_plate_gate target use_cache "native build")) (then (ret 1)))))
       (let_mut linked_src (alloc_bytes 0))
@@ -371,6 +377,8 @@
           (set src (host fs.read_bytes target)))
         (else
           (let tgt (select (gt (len target) 0) target "."))
+          (if (not (call cb::ensure_plate_clients (call cb::resolve_plate_dir_for_target tgt) true))
+            (then (ret 1)))
           (set src (call pl::load_linked_plate_src tgt))))
       (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))

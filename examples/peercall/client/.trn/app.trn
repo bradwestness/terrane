@@ -1,5 +1,5 @@
-; Z3-verified browser Terrane Wasm controller for PeerCall (`peercall/client`, `Only: alloc, dom`).
-(module peercall/client
+; Z3-verified browser Terrane Wasm controller for PeerCall (`peercall/client/app`, `Only: alloc, dom`).
+(module peercall/client/app
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/text/str as str)

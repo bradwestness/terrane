@@ -1,5 +1,5 @@
-; Unified browser Terrane WebAssembly controller (`skypulse/client`, `Only: alloc, dom`).
-(module skypulse/client
+; Unified browser Terrane WebAssembly controller (`skypulse/client/app`, `Only: alloc, dom`).
+(module skypulse/client/app
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/text/str as str)

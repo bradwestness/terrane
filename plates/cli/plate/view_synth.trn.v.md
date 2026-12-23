@@ -6,10 +6,11 @@ Parses typed `<!-- @params ... -->` or leading `@params ...` headers, enforces f
 compile-time structural validation (HTML5 balanced tags & void elements for `.html`; strict
 case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for `.xml`/`.rss`/`.atom`/`.svg`;
 disallowing `<script>` in `.svg`), validates `@if`/`@else`/`@endif` branch balance, declared
-variable references, and compile-time `@asset(...)` / `@svg(...)` references against
-`_plate.trn.v.md` `## Assets`, and synthesizes a 100% dependency-free, Z3-verifiable
-`<plate>/views/<name>` module exporting `render(...) -> bytes` with format-aware auto-escaping
-(HTML, XML, JSON, or plain UTF-8) and safe URL scheme validation on HTML/SVG URL attributes.
+variable references, and compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references
+against `_plate.trn.v.md` `## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100%
+dependency-free, Z3-verifiable `<plate>/views/<name>` module exporting `render(...) -> bytes` with
+format-aware auto-escaping (HTML, XML, JSON, or plain UTF-8) and safe URL scheme validation on
+HTML/SVG URL attributes.
 
 ## Dependencies
 - `std` (allow: `alloc, fs`)

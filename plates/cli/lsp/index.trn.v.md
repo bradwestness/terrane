@@ -67,12 +67,13 @@ Extracts a VerifiedMark Markdown hover card for `sym` from `spec_src` (signature
 
 ### `lsp_view_ref_at(text: bytes, line0: int, col0: int) -> bytes`
 
-Inspects a Pave `views/*` template at `(line0, col0)` and returns `"asset:<path>"` for `@asset('...')`, `"svg:<path>"` for `@svg('...')`, `"param:<name>"` for `{{ name }}`, or empty bytes.
+Inspects a Pave `views/*` template at `(line0, col0)` and returns `"asset:<path>"` for `@asset('...')`, `"svg:<path>"` for `@svg('...')`, `"wasm:<name>"` for `@wasm('...')`, `"param:<name>"` for `{{ name }}`, or empty bytes.
 
 | text | line0 | col0 | returns |
 | --- | --- | --- | --- |
 | "<link href=\"@asset('app.css')\">" | 0 | 22 | "asset:app.css" |
 | "<span>@svg('icons/ok.svg')</span>" | 0 | 15 | "svg:icons/ok.svg" |
+| "@wasm('app')" | 0 | 8 | "wasm:app" |
 | "<h1>{{ title }}</h1>" | 0 | 9 | "param:title" |
 
 ### `lsp_view_param_type(view_src: bytes, name: bytes) -> bytes`

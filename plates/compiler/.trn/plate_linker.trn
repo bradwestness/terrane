@@ -1807,7 +1807,7 @@
 
       (let scaled (add (mul (len src) 2) 256))
       (let_mut out_cap (select (gt scaled 256) scaled 256))
-      (if (gt out_cap 4194304) (then (set out_cap 4194304)))
+      (if (gt out_cap 8388608) (then (set out_cap 8388608)))
       (let out (alloc_bytes out_cap))
       (let st (alloc 4))
       (store st 0 0)
@@ -2088,7 +2088,7 @@
       ; Re-emit `(module <ns> ...)` omitting `(use ...)` and expanding `<alias>::<rest>`
       (let scaled (add (mul (len src) 3) 512))
       (let_mut out_cap (select (gt scaled 512) scaled 512))
-      (if (gt out_cap 4194304) (then (set out_cap 4194304)))
+      (if (gt out_cap 8388608) (then (set out_cap 8388608)))
       (let out (alloc_bytes out_cap))
       (let st (alloc 4))
       (store st 0 0)

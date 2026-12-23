@@ -43,7 +43,7 @@
   @raw(pave_client)
   <script src="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.min.js"></script>
   <script src="@asset('wordcloud3d.js')"></script>
-  <script>TerraneWasm.load("@asset('client.wasm')", { js: window.SkyPulseWordCloud.createBridge() });</script>
+  @wasm('app', bridge='SkyPulseWordCloud.createBridge')
   @if (dev_mode)<script>@raw(dev_script)</script>@endif
 </body>
 </html>

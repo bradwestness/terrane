@@ -6,7 +6,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 ## Now — Browser Wasm Lowering
 
-- **Browser Wasm Lowering — Phase 2 (Compile-Time `client/` + `@wasm` Bundling):** Build on the Phase 1 `js.*` handle micro-kernel so Plates can declare `client/<name>.trn.v.md` browser-targeted modules that are auto-compiled during `terrane build`, content-fingerprinted, and mounted via a single `@wasm(...)` directive in Pave views emitting an immutable, CSP-friendly `WebAssembly.instantiateStreaming` boot module with zero inline `<script>` ceremony.
 - **Browser Wasm Lowering — Phase 3 (Typed `ext/browser` Web Platform API Suite):** Layer zero-JS, Z3-verified Terrane wrappers on top of the Phase 1 micro-kernel so apps only pay Wasm bytes for what they import across:
   - *Storage & Cross-Tab:* `localStorage`/`sessionStorage`, IndexedDB, OPFS, window `Cache` API, `BroadcastChannel`, and Web Locks.
   - *Media, Graphics & Audio:* Canvas 2D, WebGL/WebGL2, WebGPU, `OffscreenCanvas`, WebAudio (`AudioContext`/`AudioWorklet`), Web Speech (TTS/STT), `getDisplayMedia` (screen sharing), `enumerateDevices` (camera/mic switching), `MediaRecorder`, WebCodecs, Fullscreen, Picture-in-Picture, and Screen Wake Lock.

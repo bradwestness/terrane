@@ -104,7 +104,7 @@
 
   @raw(pave_client)
   @raw(device_bridge)
-  <script>TerraneWasm.load("@asset('client.wasm')", { js: window.TerraneDevice.createBridge({ maxFileBytes: 360000 }) });</script>
+  @wasm('app', bridge='TerraneDevice.createBridge', opts='{"maxFileBytes":360000}')
   @if (dev_mode)<script>@raw(dev_script)</script>@endif
 </body>
 </html>

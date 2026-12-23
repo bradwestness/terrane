@@ -339,6 +339,8 @@
       (if (gt (len a1) 0) (then (ret a1)))
       (let s1 (call extract_quoted_call ln col "@svg(" "svg:"))
       (if (gt (len s1) 0) (then (ret s1)))
+      (let w1 (call extract_quoted_call ln col "@wasm(" "wasm:"))
+      (if (gt (len w1) 0) (then (ret w1)))
       ; Check `{{ name }}`
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)

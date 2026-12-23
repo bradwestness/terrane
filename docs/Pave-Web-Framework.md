@@ -40,6 +40,8 @@ my_app/
 │   ├── app.css
 │   └── icons/
 │       └── check.svg
+├── client/                  # Optional browser-targeted Terrane Wasm modules (Only: alloc, dom)
+│   └── app.trn.v.md         # Auto-compiled & fingerprinted; mounted via @wasm('app')
 ├── views/                   # Top-level compile-time verified templates (<plate>/views/<stem>)
 │   ├── page.html
 │   ├── item_row.html
@@ -47,7 +49,7 @@ my_app/
 └── .trn/                    # Agent-authored canonical Terrane IR implementations
 ```
 
-All files under `views/` and `assets/` are compiled **in memory** during `terrane verify` / `terrane build` / `terrane dev`—zero generated code is checked into git.
+All files under `views/`, `assets/`, and `client/` are compiled automatically during `terrane verify` / `terrane build` / `terrane dev`—zero generated code or `.wasm` artifacts need to be checked into git.
 
 ---
 
@@ -85,6 +87,7 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 - **`@if (cond)` / `@if (!cond)` / `@else` / `@endif`** — Conditional blocks verified for balanced tags across every branch.
 - **`@asset('app.css')`** — Compile-time folds to the BLAKE3-fingerprinted URL (e.g., `/static/app.a1b2c3d4.css`); fails compilation if the file does not exist in `assets/`.
 - **`@svg('icons/check.svg')`** — Compile-time inlines a validated SVG from `assets/` (rejecting `<script>` tags at compile time).
+- **`@wasm('app')`** (or **`@wasm('app', bridge='MyBridge.createBridge', opts='{"k":1}')`**) — Auto-compiles `client/app.trn.v.md` (`Only: alloc, dom`) into `.trn/build/client/app.wasm` alongside the shared `terrane.boot.mjs` ES module loader, bundles both into `<plate>/assets` with BLAKE3-fingerprinted immutable URLs, validates the module existence and dotted JS bridge identifier at compile time, and emits a single strict-CSP `<script type="module" src="/static/terrane.boot.<h8>.mjs" data-wasm="/static/app.<h8>.wasm"...></script>` tag powered by `WebAssembly.instantiateStreaming` with zero inline `<script>` ceremony. Browser modules under `client/` can also directly import pure sibling modules from the same Plate (e.g., `my_app/radar`).
 
 ---
 
@@ -186,4 +189,5 @@ For relational persistence without standing up an external database server, pair
 - **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Flagship dual-mode **Pave + SQLite + CLI + JSON API** app pairing `views/*.html`, `## Assets` CSS & Lucide SVGs, `ext/pave/{page,dev}`, declarative `## Config`/`## Services`/`## Routes`, and embedded file-backed **SQLite 3.55.0** (`ext/sqlite/db`) in a single self-contained native binary.
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — Full Open-Meteo 7-day weather dashboard using Pave (`views/*.html`, strict XML RSS 2.0 `views/feed.xml`, `assets/` CSS + 16 weather icons, `ext/pave/{page,hx,dev}`), `ext/http/{client,middleware,server}`, `ext/storage/cache`, and `ext/cli/app`.
 - **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text documentation search engine pairing a BLAKE3-pinned Rust `## Wasm` library (`fst` v0.4.7 + `rust-stemmers` v1.2.0 + Okapi BM25, `Only: alloc`) with a live Pave WebAssembly HATEOAS search-as-you-type web UI.
-- **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Live Bluesky Jetstream `wss://` + SSE radar console running isomorphic `radar.wasm` (4.3 KB) and `cloud.wasm` (4.2 KB, `Only: alloc, dom`) with bidirectional JS ↔ Terrane closure interop driving an interactive Three.js 3D trending word cloud.
+- **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Live Bluesky Jetstream `wss://` + SSE radar console running auto-bundled `client/app.trn.v.md` (`Only: alloc, dom`, mounted via `@wasm('app', bridge='SkyPulseWordCloud.createBridge')`, sharing pure `skypulse/radar`) with bidirectional JS ↔ Terrane closure interop driving an interactive Three.js 3D trending word cloud.
+- **[`examples/peercall/`](https://github.com/bradwestness/terrane/tree/main/examples/peercall)** — Installable 1:1 WebRTC video call, chat, and file-drop PWA using `ext/browser/{pwa,device}`, RFC 6455 WebSocket room signaling, and auto-bundled `client/app.trn.v.md` mounted via `@wasm('app', bridge='TerraneDevice.createBridge', opts='...')`.

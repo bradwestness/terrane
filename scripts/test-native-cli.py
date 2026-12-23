@@ -9634,16 +9634,18 @@ class NativeCliSuite:
         res_ww = run_cmd([self.terrane, "test", "plates/ext/browser"], cwd=self.repo_root)
         assert b"test ok:" in res_ww.stdout, f"ext/browser test failed:\n{res_ww.stdout}\n{res_ww.stderr}"
 
-        # Verify unified client.wasm re-emits deterministically & matches checked-in asset
+        # Verify unified client/app.trn.v.md emits deterministically and no checked-in assets/client.wasm remains
+        assert not (self.repo_root / "examples" / "skypulse" / "assets" / "client.wasm").exists(), (
+            "examples/skypulse/assets/client.wasm should not be checked in (auto-built from client/app.trn.v.md)"
+        )
         with tempfile.TemporaryDirectory(prefix="trn_skypulse_") as td:
             out_dir = Path(td)
-            re_client = out_dir / "client.wasm"
+            re_client = out_dir / "app.wasm"
             run_cmd(
-                [self.terrane, "emit", "examples/skypulse/client.trn.v.md", "-o", str(re_client), "--no-cache"],
+                [self.terrane, "emit", "examples/skypulse/client/app.trn.v.md", "-o", str(re_client), "--no-cache"],
                 cwd=self.repo_root,
             )
-            checked_client = (self.repo_root / "examples" / "skypulse" / "assets" / "client.wasm").read_bytes()
-            assert re_client.read_bytes() == checked_client, "examples/skypulse/assets/client.wasm is out of sync with client.trn"
+            checked_client = re_client.read_bytes()
             assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 32768
             assert b"js.call" in checked_client and b"js.fn" in checked_client and b"__indirect_function_table" in checked_client
 
@@ -9724,6 +9726,10 @@ class NativeCliSuite:
                 [self.terrane, "build", "examples/skypulse", "--native", "--no-cache", "-o", str(bin_path)],
                 cwd=self.repo_root,
             )
+            auto_wasm = self.repo_root / "examples" / "skypulse" / ".trn" / "build" / "client" / "app.wasm"
+            assert auto_wasm.exists() and auto_wasm.read_bytes() == checked_client, (
+                "auto-built examples/skypulse/.trn/build/client/app.wasm missing or out of sync"
+            )
 
             # 1. CLI probe --mock
             rp = run_cmd([str(bin_path), "probe", "--mock"], cwd=self.repo_root)
@@ -9769,9 +9775,20 @@ class NativeCliSuite:
                 st_idx, _, html = http_get("/")
                 assert st_idx == 200 and b"SkyPulse" in html and b"window.TerraneWasm=" in html
                 assert b'pave-sse="/events?lang=all"' in html and b'pave-get="/stream"' in html
-                m_wasm = re.search(rb"/static/client\.[0-9a-f]{8}\.wasm", html)
-                assert m_wasm is not None, f"missing fingerprinted client.wasm URL in HTML"
-                st_w, h_w, b_w = http_get(m_wasm.group(0).decode())
+                assert b"SkyPulseWordCloud.createBridge()" not in html, (
+                    "SkyPulse should boot app.wasm via @wasm module tag, not inline TerraneWasm.load"
+                )
+                m_tag = re.search(
+                    rb'<script type="module" src="(/static/terrane\.boot\.[0-9a-f]{8}\.mjs)" '
+                    rb'data-wasm="(/static/app\.[0-9a-f]{8}\.wasm)" '
+                    rb'data-bridge="SkyPulseWordCloud\.createBridge"></script>',
+                    html,
+                )
+                assert m_tag is not None, f"missing @wasm module tag in SkyPulse HTML"
+                st_b, h_b, b_b = http_get(m_tag.group(1).decode())
+                assert st_b == 200 and "javascript" in h_b.get("content-type", "")
+                assert b"WebAssembly.instantiateStreaming" in b_b and b"export const load=" in b_b
+                st_w, h_w, b_w = http_get(m_tag.group(2).decode())
                 assert st_w == 200 and h_w.get("content-type") == "application/wasm" and b_w == checked_client
 
                 # Pave /stream partial updates pave-sse URL & filter input cleanly
@@ -11211,15 +11228,17 @@ class NativeCliSuite:
         res_pv = run_cmd([self.terrane, "verify", "examples/peercall"], cwd=self.repo_root)
         assert b"verify dir ok: 2/2" in res_pv.stdout, f"peercall verify failed:\n{res_pv.stdout}\n{res_pv.stderr}"
 
+        assert not (self.repo_root / "examples" / "peercall" / "assets" / "client.wasm").exists(), (
+            "examples/peercall/assets/client.wasm should not be checked in (auto-built from client/app.trn.v.md)"
+        )
         with tempfile.TemporaryDirectory(prefix="trn_peercall_") as td:
             out_dir = Path(td)
-            re_client = out_dir / "client.wasm"
+            re_client = out_dir / "app.wasm"
             run_cmd(
-                [self.terrane, "emit", "examples/peercall/client.trn.v.md", "-o", str(re_client), "--no-cache"],
+                [self.terrane, "emit", "examples/peercall/client/app.trn.v.md", "-o", str(re_client), "--no-cache"],
                 cwd=self.repo_root,
             )
-            checked_client = (self.repo_root / "examples" / "peercall" / "assets" / "client.wasm").read_bytes()
-            assert re_client.read_bytes() == checked_client, "examples/peercall/assets/client.wasm out of sync"
+            checked_client = re_client.read_bytes()
             assert checked_client.startswith(b"\x00asm\x01\x00\x00\x00") and len(checked_client) < 65536
             assert b"js.call" in checked_client and b"js.to_bytes" in checked_client and b"__indirect_function_table" in checked_client
 
@@ -11339,6 +11358,10 @@ class NativeCliSuite:
                 [self.terrane, "build", "examples/peercall", "--native", "--no-cache", "-o", str(bin_path)],
                 cwd=self.repo_root,
             )
+            auto_wasm = self.repo_root / "examples" / "peercall" / ".trn" / "build" / "client" / "app.wasm"
+            assert auto_wasm.exists() and auto_wasm.read_bytes() == checked_client, (
+                "auto-built examples/peercall/.trn/build/client/app.wasm missing or out of sync"
+            )
             pr = run_cmd([str(bin_path), "probe"], cwd=out_dir)
             assert b"peercall probe ok:" in pr.stdout, f"probe failed: {pr.stdout!r} {pr.stderr!r}"
 
@@ -11367,14 +11390,26 @@ class NativeCliSuite:
                         time.sleep(0.025)
                 assert ready, "peercall server failed to start"
 
-                # Verify PWA routes: /, /manifest.webmanifest, /sw.js, hashed /static/client.*.wasm
+                # Verify PWA routes: /, /manifest.webmanifest, /sw.js, hashed /static/app.*.wasm & /static/terrane.boot.*.mjs
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/?room=alpha", timeout=2.0) as r:
                     html = r.read().decode("utf-8")
                 assert 'value="alpha"' in html and 'rel="manifest"' in html
                 assert "window.TerraneWasm=" in html and "window.TerraneDevice=" in html
-                m_wasm = re.search(r'(/static/client\.[0-9a-f]+\.wasm)', html)
-                assert m_wasm, f"hashed client.wasm not found in HTML"
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}{m_wasm.group(1)}", timeout=2.0) as r:
+                assert "TerraneDevice.createBridge(" not in html, (
+                    "PeerCall should boot app.wasm via @wasm module tag, not inline TerraneWasm.load"
+                )
+                m_tag = re.search(
+                    r'<script type="module" src="(/static/terrane\.boot\.[0-9a-f]{8}\.mjs)" '
+                    r'data-wasm="(/static/app\.[0-9a-f]{8}\.wasm)" '
+                    r'data-bridge="TerraneDevice\.createBridge" '
+                    r'data-opts="\{&quot;maxFileBytes&quot;:360000\}"></script>',
+                    html,
+                )
+                assert m_tag, f"missing @wasm module tag in PeerCall HTML"
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{m_tag.group(1)}", timeout=2.0) as r:
+                    boot_js = r.read().decode("utf-8")
+                    assert "WebAssembly.instantiateStreaming" in boot_js and "export const load=" in boot_js
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{m_tag.group(2)}", timeout=2.0) as r:
                     assert r.read() == checked_client
 
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=2.0) as r:
@@ -15934,6 +15969,288 @@ class NativeCliSuite:
                 jres = run_cmd(cmd, cwd=root)
                 assert jres.stdout.strip() == b"JS_MICROKERNEL_V8_OK", f"micro-kernel V8 test failed: {jres.stdout!r} {jres.stderr!r}"
 
+    def test_browser_wasm_client_dir_and_at_wasm_bundling(self) -> None:
+        """Suite #83: Browser Wasm Lowering Phase 2 — compile-time client/<name>.trn.v.md auto-bundling,
+        @wasm(...) Pave directive, strict-CSP zero-inline-script WebAssembly.instantiateStreaming boot module,
+        intra-plate sibling sharing, and compile-time must-reject validation."""
+        import urllib.request
+
+        # 1. Verify ext/browser/bridge::boot_module_js() and tools/plate_link/client_build::TERRANE_BOOT_MJS match byte-for-byte
+        br_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+        cb_trn = (self.repo_root / "plates" / "tools" / "plate_link" / ".trn" / "client_build.trn").read_text(encoding="utf-8")
+        m_bs = re.search(r'\(const BRIDGE_SRC bytes "(.*)"\)', br_trn)
+        m_bt = re.search(r'\(const BOOT_TRAILER bytes "(.*)"\)', br_trn)
+        m_cb = re.search(r'\(const TERRANE_BOOT_MJS bytes "(.*)"\)', cb_trn)
+        assert m_bs and m_bt and m_cb, "missing BRIDGE_SRC / BOOT_TRAILER / TERRANE_BOOT_MJS constants"
+        def _unesc(s: str) -> str:
+            return s.replace('\\"', '"').replace("\\n", "\n")
+        boot_from_bridge = _unesc(m_bs.group(1)) + _unesc(m_bt.group(1))
+        boot_from_tools = _unesc(m_cb.group(1))
+        assert boot_from_bridge == boot_from_tools, (
+            f"TERRANE_BOOT_MJS in client_build.trn drifted from ext/browser/bridge::boot_module_js() "
+            f"({len(boot_from_tools)} B vs {len(boot_from_bridge)} B)"
+        )
+        assert "WebAssembly.instantiateStreaming" in boot_from_tools
+        assert "export const load=" in boot_from_tools
+
+        with tempfile.TemporaryDirectory(prefix="trn_client_bundle_") as td:
+            root = Path(td)
+            # Symlink std & ext plates for clean scratch workspace resolution
+            plates_root = root / "plates"
+            plates_root.mkdir()
+            os.symlink(self.repo_root / "plates" / "std", plates_root / "std")
+            os.symlink(self.repo_root / "plates" / "ext", plates_root / "ext")
+
+            demo = plates_root / "csp_demo"
+            (demo / ".trn").mkdir(parents=True)
+            (demo / "client" / ".trn").mkdir(parents=True)
+            (demo / "views").mkdir(parents=True)
+
+            # Intentionally NO `## Assets` section — client/ auto-synthesizes csp_demo/assets under /static/
+            (demo / "_plate.trn.v.md").write_text(
+                "# csp_demo\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, dom, net, io`\n\n"
+                "## Entrypoint\n"
+                "- `main::main`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 64 KB\n"
+                "- Memory: <= 1024 KB\n"
+                "- Fuel: <= 2,000,000\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            # Pure shared sibling module imported by client/counter.trn.v.md
+            (demo / "math.trn.v.md").write_text(
+                "# csp_demo/math\n\n"
+                "## Permissions\n- Only: `pure`\n\n"
+                "## Behavior\n\n"
+                "### `answer(x: int) -> int`\n"
+                "- Given `x >= 0 and x <= 1000`\n"
+                "- Returns `result == x + 40`\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "math.trn").write_text(
+                "(module csp_demo/math\n"
+                "  (fn answer (params (val x i64)) (eff) (ret i64)\n"
+                "    (req (and (ge x 0) (le x 1000)))\n"
+                "    (ens (eq result (add x 40)))\n"
+                "    (body (ret (add x 40)))))\n",
+                encoding="utf-8",
+            )
+            # Browser client module under client/ sharing csp_demo/math
+            (demo / "client" / "counter.trn.v.md").write_text(
+                "# csp_demo/client/counter\n\n"
+                "## Permissions\n- Only: `alloc, dom`\n\n"
+                "## Dependencies\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `ext/browser` (allow: `alloc, dom`)\n\n"
+                "## Behavior\n\n"
+                "### `mount() -> unit`\n"
+                "- Unchecked: `browser DOM entrypoint`\n",
+                encoding="utf-8",
+            )
+            (demo / "client" / ".trn" / "counter.trn").write_text(
+                "(module csp_demo/client/counter\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/browser/dom as dom)\n"
+                "  (use csp_demo/math as m)\n"
+                "  (fn mount (params) (eff alloc dom) (ret unit)\n"
+                "    (body\n"
+                "      (let n (call m::answer 2))\n"
+                "      (let out (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes out \"ans=\"))\n"
+                "      (do (call sb::str_buf_push_i64 out n))\n"
+                "      (do (call dom::set_text \"#out\" (call sb::str_buf_finish out)))\n"
+                "      (ret unit))))\n",
+                encoding="utf-8",
+            )
+            # Zero-inline-script strict-CSP view with @wasm('counter')
+            (demo / "views" / "index.html").write_text(
+                "<!DOCTYPE html>\n"
+                "<html><body>\n"
+                "<div id=\"out\">loading</div>\n"
+                "@wasm('counter')\n"
+                "</body></html>\n",
+                encoding="utf-8",
+            )
+            (demo / "main.trn.v.md").write_text(
+                "# csp_demo/main\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> unit`\n"
+                "- Unchecked: `test server entrypoint`\n",
+                encoding="utf-8",
+            )
+            (demo / ".trn" / "main.trn").write_text(
+                "(module csp_demo/main\n"
+                "  (use std/core/slice as sl)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/http/serve as srv)\n"
+                "  (use std/http/server as hs)\n"
+                "  (use csp_demo/assets as assets)\n"
+                "  (use csp_demo/views/index as index_view)\n"
+                "  (fn handle (params (ref target bytes) (ref hdrs bytes)) (eff alloc) (ret bytes)\n"
+                "    (body\n"
+                "      (if (call sl::bytes_eq target \"/\")\n"
+                "        (then (ret (call hs::ok_html (call index_view::render)))))\n"
+                "      (if (call sl::starts_with target \"/static/\")\n"
+                "        (then (ret (call assets::serve target hdrs))))\n"
+                "      (ret (call hs::not_found \"nope\"))))\n"
+                "  (fn main (params) (eff alloc net io) (ret unit)\n"
+                "    (body\n"
+                "      (let packed (call srv::listen \"127.0.0.1\" 0))\n"
+                "      (let lfd (call srv::listener_fd packed))\n"
+                "      (let port (call srv::listener_port packed))\n"
+                "      (let out (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes out \"PORT=\"))\n"
+                "      (do (call sb::str_buf_push_i64 out port))\n"
+                "      (do (call sb::str_buf_push_u8 out 10))\n"
+                "      (do (host io.write_bytes (call sb::str_buf_finish out)))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 8))) (decreases (sub 8 i)) (lt i 8)\n"
+                "        (let cfd (call srv::accept lfd))\n"
+                "        (if (ge cfd 0)\n"
+                "          (then\n"
+                "            (let req (call srv::read_request cfd \"\"))\n"
+                "            (if (get req ok)\n"
+                "              (then\n"
+                "                (let env_resp (call handle (get req target) (get req headers)))\n"
+                "                (let _w (call srv::write_envelope cfd env_resp false))))\n"
+                "            (do (call srv::close cfd))))\n"
+                "        (set i (add i 1)))\n"
+                "      (do (call srv::close lfd))\n"
+                "      (ret unit))))\n",
+                encoding="utf-8",
+            )
+
+            # 2. Verify entire Plate from clean state (auto-builds client/counter.wasm + terrane.boot.mjs)
+            rv = run_cmd([self.terrane, "verify", "plates/csp_demo"], cwd=root)
+            assert b"verify dir ok: 3/3" in rv.stdout, f"csp_demo verify failed:\n{rv.stdout}\n{rv.stderr}"
+            built_wasm = demo / ".trn" / "build" / "client" / "counter.wasm"
+            built_boot = demo / ".trn" / "build" / "client" / "terrane.boot.mjs"
+            assert built_wasm.exists() and built_boot.exists()
+            assert built_boot.read_text(encoding="utf-8") == boot_from_tools
+
+            # 3. Build standalone native server binary & test live HTTP + CSP + ETag + V8 instantiateStreaming
+            bin_path = root / exe("csp_demo")
+            run_cmd([self.terrane, "build", "plates/csp_demo", "--native", "-o", str(bin_path)], cwd=root)
+
+            srv = subprocess.Popen([str(bin_path)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert srv.stdout is not None
+                banner = srv.stdout.readline().decode("utf-8", "replace").strip()
+                assert banner.startswith("PORT="), f"unexpected banner: {banner!r}"
+                port = int(banner.split("=", 1)[1])
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2.0) as r:
+                    html = r.read().decode("utf-8")
+                assert html, "csp_demo server did not respond"
+
+                # Zero inline <script> blocks: only the single external module tag
+                assert "<script>" not in html and "<script " in html
+                scripts = re.findall(r"<script[^>]*>.*?</script>", html, re.S)
+                assert len(scripts) == 1, f"expected exactly 1 strict-CSP <script> tag, got {scripts!r}"
+                m = re.match(
+                    r'^<script type="module" src="(/static/terrane\.boot\.[0-9a-f]{8}\.mjs)" '
+                    r'data-wasm="(/static/counter\.[0-9a-f]{8}\.wasm)"></script>$',
+                    scripts[0],
+                )
+                assert m is not None, f"unexpected @wasm script tag: {scripts[0]!r}"
+                boot_url, wasm_url = m.group(1), m.group(2)
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{boot_url}", timeout=2.0) as r:
+                    assert "javascript" in r.headers.get("Content-Type", "")
+                    assert "immutable" in r.headers.get("Cache-Control", "")
+                    boot_bytes = r.read()
+                    assert boot_bytes.decode("utf-8") == boot_from_tools
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{wasm_url}", timeout=2.0) as r:
+                    assert r.headers.get("Content-Type") == "application/wasm"
+                    assert "immutable" in r.headers.get("Cache-Control", "")
+                    etag = r.headers.get("ETag", "")
+                    assert etag
+                    wasm_bytes = r.read()
+                    assert wasm_bytes == built_wasm.read_bytes()
+
+                # Verify 304 Not Modified on If-None-Match
+                req_304 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{wasm_url}", headers={"If-None-Match": etag}
+                )
+                try:
+                    urllib.request.urlopen(req_304, timeout=2.0)
+                    raise AssertionError("expected 304 Not Modified")
+                except urllib.error.HTTPError as e:
+                    assert e.code == 304, f"expected 304, got {e.code}"
+            finally:
+                srv.terminate()
+                try:
+                    srv.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    srv.kill()
+
+            # 4. Execute fetched terrane.boot.<h8>.mjs live in V8 via WebAssembly.instantiateStreaming!
+            js_rt = shutil.which("node") or shutil.which("deno")
+            if js_rt:
+                boot_file = root / "terrane.boot.mjs"
+                boot_file.write_bytes(boot_bytes)
+                wasm_file = root / "counter.wasm"
+                wasm_file.write_bytes(wasm_bytes)
+                v8_driver = root / "boot_esm_v8.mjs"
+                v8_driver.write_text(
+                    "import fs from 'node:fs';\n"
+                    f"const wasmBuf = fs.readFileSync({json.dumps(str(wasm_file))});\n"
+                    "let streamingCalled = false;\n"
+                    "const origStream = WebAssembly.instantiateStreaming;\n"
+                    "WebAssembly.instantiateStreaming = async (src, imp) => {\n"
+                    "  streamingCalled = true;\n"
+                    "  const resp = await src;\n"
+                    "  return WebAssembly.instantiate(await resp.arrayBuffer(), imp);\n"
+                    "};\n"
+                    "const outEl = { textContent: 'loading' };\n"
+                    "const scriptTag = {\n"
+                    "  dataset: { wasm: '/static/counter.wasm' },\n"
+                    "  getAttribute(k) { return k === 'data-wasm' ? '/static/counter.wasm' : null; },\n"
+                    "};\n"
+                    "globalThis.window = globalThis;\n"
+                    "globalThis.document = {\n"
+                    "  querySelector: s => s === '#out' ? outEl : null,\n"
+                    "  querySelectorAll: s => s.includes('data-wasm') ? [scriptTag] : [],\n"
+                    "};\n"
+                    "globalThis.fetch = async (u) => new Response(wasmBuf, { status: 200, headers: { 'Content-Type': 'application/wasm' } });\n"
+                    f"await import({json.dumps(boot_file.as_uri())});\n"
+                    "await new Promise(r => setTimeout(r, 30));\n"
+                    "if (!streamingCalled) throw new Error('WebAssembly.instantiateStreaming was not called');\n"
+                    "if (outEl.textContent !== 'ans=42') throw new Error('expected ans=42, got ' + outEl.textContent);\n"
+                    "if (scriptTag.__tb !== 1) throw new Error('missing scriptTag.__tb === 1');\n"
+                    "console.log('BOOT_ESM_STREAMING_OK');\n",
+                    encoding="utf-8",
+                )
+                cmd = [js_rt, str(v8_driver)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(v8_driver)]
+                jr = run_cmd(cmd, cwd=root)
+                assert jr.stdout.strip() == b"BOOT_ESM_STREAMING_OK", f"boot ESM V8 test failed: {jr.stdout!r} {jr.stderr!r}"
+
+            # 5. Compile-time must-reject checks for @wasm(...)
+            idx_view = demo / "views" / "index.html"
+            for bad_dir, expect_sub in (
+                ("@wasm('missing')", b"client/missing.trn.v.md"),
+                ("@wasm('counter', bridge='alert(1)')", b"invalid @wasm bridge path"),
+                ("@wasm('counter', evil='1')", b"@wasm"),
+            ):
+                idx_view.write_text(f"<html><body>{bad_dir}</body></html>\n", encoding="utf-8")
+                rb = run_cmd([self.terrane, "verify", "plates/csp_demo/main.trn.v.md"], cwd=root, expect_ok=False)
+                assert rb.returncode != 0, f"expected {bad_dir!r} to fail compile-time validation"
+                combined = rb.stdout + rb.stderr
+                assert expect_sub in combined, f"expected {expect_sub!r} in output for {bad_dir!r}, got:\n{combined.decode('utf-8', 'replace')}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -16018,6 +16335,7 @@ class NativeCliSuite:
             self.test_wasm_simd128_and_parallel_build_all,
             self.test_ir_ergonomics_for_variadic_and_enc,
             self.test_browser_wasm_js_handle_microkernel,
+            self.test_browser_wasm_client_dir_and_at_wasm_bundling,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
