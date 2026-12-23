@@ -1,0 +1,76 @@
+; Unit tests for `ext/mssql/utf16` and `ext/mssql/tds`.
+(module ext/mssql/tests/mssql_suite
+  (use std/core/cursor as cur)
+  (use ext/sql/driver as sqld)
+  (use ext/mssql/utf16 as u16)
+  (use ext/mssql/tds as tds)
+
+  (fn test_utf16_and_tds_framing
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. UTF-8 <-> UTF-16LE roundtrip including 2/3/4-byte codepoints
+      (let s "Caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x9a\x80")
+      (let w (call u16::utf8_to_utf16le s))
+      (if (ne (call u16::utf16le_char_len w) 9) (then (ret false)))
+      (if (not (call cur::bytes_eq (call u16::utf16le_to_utf8 w) s)) (then (ret false)))
+      ; 2. Multi-packet TDS framing: 600 bytes split at 512 B -> 2 packets (512 + 104 = 616 B)
+      (let big (alloc_bytes 600))
+      (let framed (call tds::tds_frame_packets tds::TDS_SQL_BATCH big 512 1))
+      (if (ne (len framed) 616) (then (ret false)))
+      (let h1 (call tds::tds_parse_header (subslice_bytes framed 0 8)))
+      (let h2 (call tds::tds_parse_header (subslice_bytes framed 512 8)))
+      (if (or (not (get h1 ok)) (ne (get h1 status) tds::STATUS_NORMAL) (ne (get h1 length) 512)) (then (ret false)))
+      (if (or (not (get h2 ok)) (ne (get h2 status) tds::STATUS_EOM) (ne (get h2 length) 104)) (then (ret false)))
+      ; 3. PRELOGIN roundtrip
+      (let pl (call tds::encode_prelogin tds::ENCRYPT_ON true))
+      (if (ne (call tds::decode_prelogin_encrypt pl) tds::ENCRYPT_ON) (then (ret false)))
+      ; 4. LOGIN7 SQL Auth vs Entra ID FEDAUTH (OptionFlags3 bit 0x10)
+      (let l_sql (call tds::encode_login7 "db.local" "app" "sa" "pw123" "suite" ""))
+      (if (ne (load_u8 l_sql 27) 0) (then (ret false)))
+      (let l_fed (call tds::encode_login7 "db.local" "app" "" "" "suite" "jwt.entra.token"))
+      (if (ne (load_u8 l_fed 27) 16) (then (ret false)))
+      ; 5. sp_executesql RPC with ext/sql/driver TLV params (INT, TEXT, BOOL, NULL)
+      (let p0 (call sqld::params_new))
+      (let p1 (call sqld::params_push_int p0 42))
+      (let p2 (call sqld::params_push_text p1 "hello"))
+      (let p3 (call sqld::params_push_bool p2 true))
+      (let p4 (call sqld::params_push_null p3))
+      (let rpc (call tds::encode_rpc_sp_executesql "SELECT @p1, @p2, @p3, @p4" p4 99))
+      ; Verify ALL_HEADERS (22 B) + ProcNameLen=0xFFFF + ProcID=0x000A (Sp_ExecuteSql)
+      (if (or (lt (len rpc) 40) (ne (load_u8 rpc 22) 255) (ne (load_u8 rpc 23) 255) (ne (load_u8 rpc 24) 10))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_tds_token_stream_row_nbcrow_plp_and_envchange
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Token stream:
+      ;   COLMETADATA (0x81): 2 cols:
+      ;     col0: INTN (0x26), max=8, name="id"
+      ;     col1: NVARCHAR(MAX) PLP (0xE7, 0xFFFF, 5B coll), name="nm"
+      ;   ROW (0xD1): col0=42 (len=8, i64_le 42), col1=PLP "ok" (total=4, chunk=4, "o\0k\0", end=0)
+      ;   NBCROW (0xD2): bitmap=0x02 (col1 NULL), col0=7 (len=4, i32_le 7)
+      ;   ENVCHANGE (0xE3): len=11, type=8 (BeginTxn), new_len=8, txn_desc=55, old_len=0
+      ;   DONE (0xFD): status=0x10 (DONE_COUNT), curcmd=0xC1, rowcount=2
+      (let stream
+        "\x81\x02\x00\x00\x00\x00\x00\x00\x00\x26\x08\x02i\x00d\x00\x00\x00\x00\x00\x00\x00\xe7\xff\xff\x09\x04\xd0\x00\x34\x02n\x00m\x00\xd1\x08\x2a\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00o\x00k\x00\x00\x00\x00\x00\xd2\x02\x04\x07\x00\x00\x00\xe3\x0b\x00\x08\x08\x37\x00\x00\x00\x00\x00\x00\x00\x00\xfd\x10\x00\xc1\x00\x02\x00\x00\x00\x00\x00\x00\x00")
+      (let r (call tds::decode_tds_tokens stream))
+      (if (or (not (get r ok)) (ne (get r rows_affected) 2)) (then (ret false)))
+      (if (or (not (get r has_txn_change)) (ne (get r txn_desc) 55)) (then (ret false)))
+      (let tsr (get r tsr1))
+      (if (or (ne (call tds::tsr1_col_count tsr) 2) (ne (call tds::tsr1_row_count tsr) 2)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call tds::tsr1_col_name tsr 0) "id")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call tds::tsr1_col_name tsr 1) "nm")) (then (ret false)))
+      (if (ne (call tds::tsr1_cell_i64 tsr 0 0) 42) (then (ret false)))
+      (if (not (call cur::bytes_eq (call tds::tsr1_cell_text tsr 0 1) "ok")) (then (ret false)))
+      (if (ne (call tds::tsr1_cell_i64 tsr 1 0) 7) (then (ret false)))
+      (if (not (call tds::tsr1_cell_is_null tsr 1 1)) (then (ret false)))
+      ; ERROR token (0xAA): len=14, err_num=102, state=1, class=15, msg_chars=3 "bad"
+      (let er (call tds::decode_tds_tokens "\xaa\x0e\x00\x66\x00\x00\x00\x01\x0f\x03\x00b\x00a\x00d\x00"))
+      (if (or (get er ok) (ne (get er error_number) 102)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get er error_msg) "bad")) (then (ret false)))
+      (ret true))))
