@@ -1,0 +1,489 @@
+; Pure-Terrane browser Fetch/Streaming, Multi-Peer WS, RTCDataChannel, WebTransport, Push/Sync & Workers (`ext/browser/net`).
+(module ext/browser/net
+  (use ext/browser/js as js)
+
+  (fn_type FetchBytesCallback (params i64 bytes) (eff alloc dom) (ret unit))
+
+  (fn dispatch_msg_event
+    (params (val ev i64) (val on_text js::TextCallback) (val on_bytes js::BytesCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let dat (call js::get ev "data"))
+      (if (le dat 0) (then (ret unit)))
+      (if (call js::has_prop dat "byteLength")
+        (then (do (call_fn on_bytes (call js::to_bytes_drop dat))))
+        (else (do (call_fn on_text (call js::to_str_drop dat)))))
+      (ret unit)))
+
+  ; --- AbortController, Streaming Fetch & sendBeacon ---
+  (fn abort_controller_new
+    (params)
+    (eff dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "AbortController"))
+      (if (le ctor 0) (then (ret 0)))
+      (let c (call js::new0 ctor))
+      (do (call js::drop ctor))
+      (ret (select (gt c 0) c 0))))
+
+  (fn abort_cancel
+    (params (val ctrl i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt ctrl 0)
+        (then
+          (do (call js::drop (call js::call0 ctrl "abort")))
+          (do (call js::drop ctrl))))
+      (ret unit)))
+
+  (fn fetch_ex
+    (params (ref method bytes) (ref url bytes) (ref headers_json bytes) (ref body bytes) (val abort_ctrl i64) (val on_done FetchBytesCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let init (call js::obj))
+      (if (gt (len method) 0) (then (do (call js::set_str init "method" method))))
+      (if (gt (len headers_json) 0)
+        (then
+          (let hdrs (call js::json_parse headers_json))
+          (if (gt hdrs 0) (then (do (call js::set init "headers" hdrs)) (do (call js::drop hdrs))))))
+      (if (gt (len body) 0)
+        (then
+          (let bh (call js::bytes_u8 body))
+          (do (call js::set init "body" bh))
+          (do (call js::drop bh))))
+      (if (gt abort_ctrl 0)
+        (then
+          (let sig (call js::get abort_ctrl "signal"))
+          (if (gt sig 0) (then (do (call js::set init "signal" sig)) (do (call js::drop sig))))))
+      (let uh (call js::str url))
+      (let p (call js::call2 js::JS_GLOBAL "fetch" uh init))
+      (do (call js::drop uh)) (do (call js::drop init))
+      (if (le p 0) (then (do (call_fn on_done 0 "")) (ret false)))
+      (let on_resp (lambda js::JsHandler (cap (on_done FetchBytesCallback)) (params (val resp i64) (val _a i64))
+                     (let st (call js::get_i64 resp "status"))
+                     (let pab (call js::call0 resp "arrayBuffer"))
+                     (let ok (lambda js::JsHandler (cap (on_done FetchBytesCallback) (st i64)) (params (val ab i64) (val _b i64))
+                               (do (call_fn on_done st (call js::to_bytes ab))) (ret 0)))
+                     (let er (lambda js::JsHandler (cap (on_done FetchBytesCallback) (st i64)) (params (val _e i64) (val _b i64))
+                               (do (call_fn on_done st "")) (ret 0)))
+                     (do (call js::then_cb_drop pab ok er))
+                     (ret 0)))
+      (let on_err (lambda js::JsHandler (cap (on_done FetchBytesCallback)) (params (val _e i64) (val _a i64))
+                    (do (call_fn on_done 0 "")) (ret 0)))
+      (do (call js::then_cb_drop p on_resp on_err))
+      (ret true)))
+
+  (fn start_stream_pump
+    (params (val reader i64) (val on_chunk js::BytesCallback) (val on_done js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let cell (call js::arr))
+      (let step (lambda js::JsHandler (cap (reader i64) (cell i64) (on_chunk js::BytesCallback) (on_done js::TextCallback)) (params (val _a i64) (val _b i64))
+                  (let pr (call js::call0 reader "read"))
+                  (let ok (lambda js::JsHandler (cap (reader i64) (cell i64) (on_chunk js::BytesCallback) (on_done js::TextCallback)) (params (val res i64) (val _c i64))
+                            (if (call js::get_bool res "done")
+                              (then (do (call js::drop reader)) (do (call js::drop cell)) (do (call_fn on_done "ok")) (ret 0)))
+                            (let vh (call js::get res "value"))
+                            (if (gt vh 0) (then (do (call_fn on_chunk (call js::to_bytes_drop vh)))))
+                            (let fn_h (call js::get_idx cell 0))
+                            (do (call js::drop (call js::call0 fn_h "")))
+                            (do (call js::drop fn_h))
+                            (ret 0)))
+                  (let er (lambda js::JsHandler (cap (reader i64) (cell i64) (on_done js::TextCallback)) (params (val _e i64) (val _c i64))
+                            (do (call js::drop reader)) (do (call js::drop cell)) (do (call_fn on_done "err")) (ret 0)))
+                  (do (call js::then_cb_drop pr ok er))
+                  (ret 0)))
+      (let step_h (call js::fn_wrap step))
+      (do (call js::push cell step_h))
+      (do (call js::drop (call js::call0 step_h "")))
+      (do (call js::drop step_h))
+      (ret unit)))
+
+  (fn fetch_stream
+    (params (ref url bytes) (val abort_ctrl i64) (val on_chunk js::BytesCallback) (val on_done js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let init (call js::obj))
+      (if (gt abort_ctrl 0)
+        (then
+          (let sig (call js::get abort_ctrl "signal"))
+          (if (gt sig 0) (then (do (call js::set init "signal" sig)) (do (call js::drop sig))))))
+      (let uh (call js::str url))
+      (let p (call js::call2 js::JS_GLOBAL "fetch" uh init))
+      (do (call js::drop uh)) (do (call js::drop init))
+      (if (le p 0) (then (do (call_fn on_done "err")) (ret false)))
+      (let ok (lambda js::JsHandler (cap (on_chunk js::BytesCallback) (on_done js::TextCallback)) (params (val resp i64) (val _a i64))
+                (let body (call js::get resp "body"))
+                (if (le body 0) (then (do (call_fn on_done "err")) (ret 0)))
+                (let rdr (call js::call0 body "getReader"))
+                (do (call js::drop body))
+                (if (le rdr 0) (then (do (call_fn on_done "err")) (ret 0)))
+                (do (call start_stream_pump rdr on_chunk on_done))
+                (ret 0)))
+      (let er (lambda js::JsHandler (cap (on_done js::TextCallback)) (params (val _e i64) (val _a i64))
+                (do (call_fn on_done "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn send_beacon
+    (params (ref url bytes) (ref data bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (let uh (call js::str url))
+      (let bh (call js::bytes_u8 data))
+      (let r (call js::call2 js::JS_NAV "sendBeacon" uh bh))
+      (do (call js::drop uh)) (do (call js::drop bh))
+      (if (le r 0) (then (ret false)))
+      (ret (call js::to_bool_drop r))))
+
+  ; --- Multi-Peer & Binary WebSockets ---
+  (fn ws_open
+    (params (ref url bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "WebSocket"))
+      (if (le ctor 0) (then (ret 0)))
+      (let uh (call js::str url))
+      (let ws (call js::new1 ctor uh))
+      (do (call js::drop uh)) (do (call js::drop ctor))
+      (if (le ws 0) (then (ret 0)))
+      (do (call js::set_str ws "binaryType" "arraybuffer"))
+      (ret ws)))
+
+  (fn ws_on_open
+    (params (val ws i64) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (gt ws 0)
+        (then (do (call js::on_event ws "open" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "open")) (ret 0))))))
+      (ret unit)))
+
+  (fn ws_on_message
+    (params (val ws i64) (val on_text js::TextCallback) (val on_bytes js::BytesCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (gt ws 0)
+        (then (do (call js::on_event ws "message" (lambda js::JsHandler (cap (on_text js::TextCallback) (on_bytes js::BytesCallback)) (params (val ev i64) (val _a i64))
+                    (do (call dispatch_msg_event ev on_text on_bytes)) (ret 0))))))
+      (ret unit)))
+
+  (fn ws_on_close
+    (params (val ws i64) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (gt ws 0)
+        (then (do (call js::on_event ws "close" (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "close")) (ret 0))))))
+      (ret unit)))
+
+  (fn ws_send_text
+    (params (val ws i64) (ref msg bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (or (le ws 0) (ne (call js::get_i64 ws "readyState") 1)) (then (ret false)))
+      (let r (call js::call1_str ws "send" msg))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn ws_send_bin
+    (params (val ws i64) (ref data bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (or (le ws 0) (ne (call js::get_i64 ws "readyState") 1)) (then (ret false)))
+      (let bh (call js::bytes_u8 data))
+      (let r (call js::call1 ws "send" bh))
+      (do (call js::drop bh))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn ws_ready_state (params (val ws i64)) (eff dom) (ret i64)
+    (body (ret (select (gt ws 0) (call js::get_i64 ws "readyState") 3))))
+
+  (fn ws_shutdown
+    (params (val ws i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt ws 0) (then (do (call js::drop (call js::call0 ws "close"))) (do (call js::drop ws))))
+      (ret unit)))
+
+  ; --- WebRTC DataChannels ---
+  (fn rtc_create_dc
+    (params (val pc i64) (ref label bytes) (val ordered bool))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le pc 0) (then (ret 0)))
+      (let lh (call js::str label))
+      (let opts (call js::obj))
+      (do (call js::set_bool opts "ordered" ordered))
+      (let dc (call js::call2 pc "createDataChannel" lh opts))
+      (do (call js::drop lh)) (do (call js::drop opts))
+      (if (le dc 0) (then (ret 0)))
+      (do (call js::set_str dc "binaryType" "arraybuffer"))
+      (ret dc)))
+
+  (fn rtc_on_dc
+    (params (val pc i64) (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (le pc 0) (then (ret unit)))
+      (do (call js::on_event pc "datachannel" (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val ev i64) (val _a i64))
+            (let ch (call js::get ev "channel"))
+            (if (gt ch 0) (then (do (call js::set_str ch "binaryType" "arraybuffer"))))
+            (do (call_fn cb (select (gt ch 0) ch 0)))
+            (ret 0))))
+      (ret unit)))
+
+  (fn dc_on_open (params (val dc i64) (val cb js::TextCallback)) (eff alloc dom) (ret unit)
+    (body (do (call ws_on_open dc cb)) (ret unit)))
+
+  (fn dc_on_message (params (val dc i64) (val on_text js::TextCallback) (val on_bytes js::BytesCallback)) (eff alloc dom) (ret unit)
+    (body (do (call ws_on_message dc on_text on_bytes)) (ret unit)))
+
+  (fn dc_send_text
+    (params (val dc i64) (ref msg bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le dc 0) (then (ret false)))
+      (let r (call js::call1_str dc "send" msg))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn dc_send_bytes
+    (params (val dc i64) (ref data bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le dc 0) (then (ret false)))
+      (let bh (call js::bytes_u8 data))
+      (let r (call js::call1 dc "send" bh))
+      (do (call js::drop bh))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn dc_close (params (val dc i64)) (eff dom) (ret unit)
+    (body (do (call ws_shutdown dc)) (ret unit)))
+
+  ; --- WebTransport ---
+  (fn webtransport_supported (params) (eff dom) (ret bool)
+    (body (ret (call js::has_prop js::JS_GLOBAL "WebTransport"))))
+
+  (fn webtransport_open
+    (params (ref url bytes) (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "WebTransport"))
+      (if (le ctor 0) (then (do (call_fn cb 0)) (ret false)))
+      (let uh (call js::str url))
+      (let wt (call js::new1 ctor uh))
+      (do (call js::drop uh)) (do (call js::drop ctor))
+      (if (le wt 0) (then (do (call_fn cb 0)) (ret false)))
+      (let pr (call js::get wt "ready"))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback) (wt i64)) (params (val _r i64) (val _a i64))
+                (do (call_fn cb wt)) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback) (wt i64)) (params (val _e i64) (val _a i64))
+                (do (call js::drop wt)) (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop pr ok er))
+      (ret true)))
+
+  (fn webtransport_send_datagram
+    (params (val wt i64) (ref data bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (if (le wt 0) (then (do (call_fn cb "err")) (ret false)))
+      (let dg (call js::get wt "datagrams"))
+      (let wrb (select (gt dg 0) (call js::get dg "writable") 0))
+      (let wr (select (gt wrb 0) (call js::call0 wrb "getWriter") 0))
+      (do (call js::drop wrb)) (do (call js::drop dg))
+      (if (le wr 0) (then (do (call_fn cb "err")) (ret false)))
+      (let bh (call js::bytes_u8 data))
+      (let pw (call js::call1 wr "write" bh))
+      (do (call js::drop bh))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback) (wr i64)) (params (val _r i64) (val _a i64))
+                (do (call js::drop (call js::call0 wr "releaseLock")))
+                (do (call js::drop wr))
+                (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback) (wr i64)) (params (val _e i64) (val _a i64))
+                (do (call js::drop (call js::call0 wr "releaseLock")))
+                (do (call js::drop wr))
+                (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop pw ok er))
+      (ret true)))
+
+  (fn webtransport_close (params (val wt i64)) (eff dom) (ret unit)
+    (body (do (call ws_shutdown wt)) (ret unit)))
+
+  ; --- Web Push & Background Sync ---
+  (fn sw_ready_promise
+    (params)
+    (eff dom)
+    (ret i64)
+    (body
+      (let sw (call js::get js::JS_NAV "serviceWorker"))
+      (if (le sw 0) (then (ret 0)))
+      (let p (call js::get sw "ready"))
+      (do (call js::drop sw))
+      (ret p)))
+
+  (fn push_subscribe
+    (params (ref vapid_key bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let pr (call sw_ready_promise))
+      (if (le pr 0) (then (do (call_fn cb "")) (ret false)))
+      (let kh (call js::bytes_u8 vapid_key))
+      (let on_r (lambda js::JsHandler (cap (cb js::TextCallback) (kh i64)) (params (val reg i64) (val _a i64))
+                  (let pm (call js::get reg "pushManager"))
+                  (if (le pm 0) (then (do (call js::drop kh)) (do (call_fn cb "")) (ret 0)))
+                  (let opts (call js::obj))
+                  (do (call js::set_bool opts "userVisibleOnly" true))
+                  (do (call js::set opts "applicationServerKey" kh))
+                  (let ps (call js::call1 pm "subscribe" opts))
+                  (do (call js::drop opts)) (do (call js::drop kh)) (do (call js::drop pm))
+                  (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val sub i64) (val _b i64))
+                            (do (call_fn cb (call js::json_stringify sub))) (ret 0)))
+                  (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _b i64))
+                            (do (call_fn cb "")) (ret 0)))
+                  (do (call js::then_cb_drop ps ok er))
+                  (ret 0)))
+      (let on_e (lambda js::JsHandler (cap (cb js::TextCallback) (kh i64)) (params (val _e i64) (val _a i64))
+                  (do (call js::drop kh)) (do (call_fn cb "")) (ret 0)))
+      (do (call js::then_cb_drop pr on_r on_e))
+      (ret true)))
+
+  (fn push_get_subscription
+    (params (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let pr (call sw_ready_promise))
+      (if (le pr 0) (then (do (call_fn cb "")) (ret false)))
+      (let on_r (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val reg i64) (val _a i64))
+                  (let pm (call js::get reg "pushManager"))
+                  (if (le pm 0) (then (do (call_fn cb "")) (ret 0)))
+                  (let ps (call js::call0 pm "getSubscription"))
+                  (do (call js::drop pm))
+                  (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val sub i64) (val _b i64))
+                            (do (call_fn cb (select (gt sub 0) (call js::json_stringify sub) ""))) (ret 0)))
+                  (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _b i64))
+                            (do (call_fn cb "")) (ret 0)))
+                  (do (call js::then_cb_drop ps ok er))
+                  (ret 0)))
+      (let on_e (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64))
+                  (do (call_fn cb "")) (ret 0)))
+      (do (call js::then_cb_drop pr on_r on_e))
+      (ret true)))
+
+  (fn bg_sync_register
+    (params (ref tag bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let pr (call sw_ready_promise))
+      (if (le pr 0) (then (do (call_fn cb "err")) (ret false)))
+      (let th (call js::str tag))
+      (let on_r (lambda js::JsHandler (cap (cb js::TextCallback) (th i64)) (params (val reg i64) (val _a i64))
+                  (let sy (call js::get reg "sync"))
+                  (if (le sy 0) (then (do (call js::drop th)) (do (call_fn cb "err")) (ret 0)))
+                  (let ps (call js::call1 sy "register" th))
+                  (do (call js::drop th)) (do (call js::drop sy))
+                  (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _v i64) (val _b i64)) (do (call_fn cb "ok")) (ret 0)))
+                  (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _b i64)) (do (call_fn cb "err")) (ret 0)))
+                  (do (call js::then_cb_drop ps ok er))
+                  (ret 0)))
+      (let on_e (lambda js::JsHandler (cap (cb js::TextCallback) (th i64)) (params (val _e i64) (val _a i64))
+                  (do (call js::drop th)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop pr on_r on_e))
+      (ret true)))
+
+  ; --- Web Workers & SharedWorker ---
+  (fn worker_new
+    (params (ref script_url bytes) (val is_module bool))
+    (eff dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "Worker"))
+      (if (le ctor 0) (then (ret 0)))
+      (let uh (call js::str script_url))
+      (let opts (call js::obj))
+      (do (call js::set_str opts "type" (select is_module "module" "classic")))
+      (let w (call js::new2 ctor uh opts))
+      (do (call js::drop uh)) (do (call js::drop opts)) (do (call js::drop ctor))
+      (ret (select (gt w 0) w 0))))
+
+  (fn worker_post_text
+    (params (val w i64) (ref msg bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le w 0) (then (ret false)))
+      (let r (call js::call1_str w "postMessage" msg))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn worker_post_bytes
+    (params (val w i64) (ref data bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (le w 0) (then (ret false)))
+      (let bh (call js::bytes_u8 data))
+      (let r (call js::call1 w "postMessage" bh))
+      (do (call js::drop bh))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r))
+      (ret ok)))
+
+  (fn worker_on_message (params (val w i64) (val on_text js::TextCallback) (val on_bytes js::BytesCallback)) (eff alloc dom) (ret unit)
+    (body (do (call ws_on_message w on_text on_bytes)) (ret unit)))
+
+  (fn worker_terminate
+    (params (val w i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt w 0) (then (do (call js::drop (call js::call0 w "terminate"))) (do (call js::drop w))))
+      (ret unit)))
+
+  (fn shared_worker_new
+    (params (ref script_url bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "SharedWorker"))
+      (if (le ctor 0) (then (ret 0)))
+      (let uh (call js::str script_url))
+      (let sw (call js::new1 ctor uh))
+      (do (call js::drop uh)) (do (call js::drop ctor))
+      (if (le sw 0) (then (ret 0)))
+      (let port (call js::get sw "port"))
+      (do (call js::drop sw))
+      (if (gt port 0) (then (do (call js::drop (call js::call0 port "start")))))
+      (ret (select (gt port 0) port 0))))
+
+  (fn shared_worker_close (params (val port i64)) (eff dom) (ret unit)
+    (body (do (call ws_shutdown port)) (ret unit)))
+)

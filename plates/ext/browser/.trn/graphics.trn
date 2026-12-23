@@ -1,0 +1,391 @@
+; Pure-Terrane browser Graphics, Canvas 2D, OffscreenCanvas, WebGL, WebGPU, Fullscreen, PiP & Wake Lock (`ext/browser/graphics`).
+(module ext/browser/graphics
+  (use ext/browser/js as js)
+
+  ; --- Canvas 2D ---
+  (fn canvas_2d
+    (params (ref sel bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret 0)))
+      (let ctx (call js::call1_str el "getContext" "2d"))
+      (do (call js::drop el))
+      (ret (select (gt ctx 0) ctx 0))))
+
+  (fn ctx_fill_style (params (val ctx i64) (ref style bytes)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::set_str ctx "fillStyle" style)))) (ret unit)))
+
+  (fn ctx_stroke_style (params (val ctx i64) (ref style bytes)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::set_str ctx "strokeStyle" style)))) (ret unit)))
+
+  (fn ctx_line_width (params (val ctx i64) (val width i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::set_num ctx "lineWidth" width)))) (ret unit)))
+
+  (fn ctx_font (params (val ctx i64) (ref font bytes)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::set_str ctx "font" font)))) (ret unit)))
+
+  (fn call4_i64
+    (params (val o i64) (ref m bytes) (val a i64) (val b i64) (val c i64) (val d i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le o 0) (then (ret unit)))
+      (let ha (call js::num a)) (let hb (call js::num b))
+      (let hc (call js::num c)) (let hd (call js::num d))
+      (do (call js::drop (call js::call4 o m ha hb hc hd)))
+      (do (call js::drop ha)) (do (call js::drop hb)) (do (call js::drop hc)) (do (call js::drop hd))
+      (ret unit)))
+
+  (fn call2_i64
+    (params (val o i64) (ref m bytes) (val a i64) (val b i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le o 0) (then (ret unit)))
+      (let ha (call js::num a)) (let hb (call js::num b))
+      (do (call js::drop (call js::call2 o m ha hb)))
+      (do (call js::drop ha)) (do (call js::drop hb))
+      (ret unit)))
+
+  (fn ctx_clear_rect (params (val ctx i64) (val x i64) (val y i64) (val w i64) (val h i64)) (eff dom) (ret unit)
+    (body (do (call call4_i64 ctx "clearRect" x y w h)) (ret unit)))
+
+  (fn ctx_fill_rect (params (val ctx i64) (val x i64) (val y i64) (val w i64) (val h i64)) (eff dom) (ret unit)
+    (body (do (call call4_i64 ctx "fillRect" x y w h)) (ret unit)))
+
+  (fn ctx_stroke_rect (params (val ctx i64) (val x i64) (val y i64) (val w i64) (val h i64)) (eff dom) (ret unit)
+    (body (do (call call4_i64 ctx "strokeRect" x y w h)) (ret unit)))
+
+  (fn ctx_begin_path (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "beginPath"))))) (ret unit)))
+
+  (fn ctx_move_to (params (val ctx i64) (val x i64) (val y i64)) (eff dom) (ret unit)
+    (body (do (call call2_i64 ctx "moveTo" x y)) (ret unit)))
+
+  (fn ctx_line_to (params (val ctx i64) (val x i64) (val y i64)) (eff dom) (ret unit)
+    (body (do (call call2_i64 ctx "lineTo" x y)) (ret unit)))
+
+  (fn ctx_arc
+    (params (val ctx i64) (val x i64) (val y i64) (val r i64) (ref start_rad bytes) (ref end_rad bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le ctx 0) (then (ret unit)))
+      (let hx (call js::num x)) (let hy (call js::num y)) (let hr (call js::num r))
+      (let hs (call js::num_str start_rad)) (let he (call js::num_str end_rad))
+      (do (call js::drop (call js::call5 ctx "arc" hx hy hr hs he)))
+      (do (call js::drop hx)) (do (call js::drop hy)) (do (call js::drop hr))
+      (do (call js::drop hs)) (do (call js::drop he))
+      (ret unit)))
+
+  (fn ctx_close_path (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "closePath"))))) (ret unit)))
+
+  (fn ctx_fill (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "fill"))))) (ret unit)))
+
+  (fn ctx_stroke (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "stroke"))))) (ret unit)))
+
+  (fn ctx_fill_text
+    (params (val ctx i64) (ref text bytes) (val x i64) (val y i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le ctx 0) (then (ret unit)))
+      (let ht (call js::str text)) (let hx (call js::num x)) (let hy (call js::num y))
+      (do (call js::drop (call js::call3 ctx "fillText" ht hx hy)))
+      (do (call js::drop ht)) (do (call js::drop hx)) (do (call js::drop hy))
+      (ret unit)))
+
+  (fn ctx_save (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "save"))))) (ret unit)))
+
+  (fn ctx_restore (params (val ctx i64)) (eff dom) (ret unit)
+    (body (if (gt ctx 0) (then (do (call js::drop (call js::call0 ctx "restore"))))) (ret unit)))
+
+  (fn ctx_translate (params (val ctx i64) (val x i64) (val y i64)) (eff dom) (ret unit)
+    (body (do (call call2_i64 ctx "translate" x y)) (ret unit)))
+
+  (fn ctx_scale
+    (params (val ctx i64) (ref sx bytes) (ref sy bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le ctx 0) (then (ret unit)))
+      (let hx (call js::num_str sx)) (let hy (call js::num_str sy))
+      (do (call js::drop (call js::call2 ctx "scale" hx hy)))
+      (do (call js::drop hx)) (do (call js::drop hy))
+      (ret unit)))
+
+  (fn ctx_put_rgba
+    (params (val ctx i64) (val x i64) (val y i64) (val w i64) (val h i64) (ref rgba bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (if (or (le ctx 0) (le w 0) (le h 0)) (then (ret false)))
+      (let c_ctor (call js::get js::JS_GLOBAL "Uint8ClampedArray"))
+      (let i_ctor (call js::get js::JS_GLOBAL "ImageData"))
+      (if (or (le c_ctor 0) (le i_ctor 0))
+        (then (do (call js::drop c_ctor)) (do (call js::drop i_ctor)) (ret false)))
+      (let u8 (call js::bytes_u8 rgba))
+      (let clamped (call js::new1 c_ctor u8))
+      (let hw (call js::num w)) (let hh (call js::num h))
+      (let args (call js::arr))
+      (do (call js::push args clamped)) (do (call js::push args hw)) (do (call js::push args hh))
+      (let img (call js::new_obj i_ctor args))
+      (let hx (call js::num x)) (let hy (call js::num y))
+      (let r (select (gt img 0) (call js::call3 ctx "putImageData" img hx hy) -1))
+      (let ok (not (call js::is_err r)))
+      (do (call js::drop r)) (do (call js::drop hx)) (do (call js::drop hy))
+      (do (call js::drop img)) (do (call js::drop args)) (do (call js::drop hw)) (do (call js::drop hh))
+      (do (call js::drop clamped)) (do (call js::drop u8)) (do (call js::drop c_ctor)) (do (call js::drop i_ctor))
+      (ret ok)))
+
+  (fn ctx_get_rgba
+    (params (val ctx i64) (val x i64) (val y i64) (val w i64) (val h i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (if (or (le ctx 0) (le w 0) (le h 0)) (then (ret "")))
+      (let hx (call js::num x)) (let hy (call js::num y)) (let hw (call js::num w)) (let hh (call js::num h))
+      (let img (call js::call4 ctx "getImageData" hx hy hw hh))
+      (do (call js::drop hx)) (do (call js::drop hy)) (do (call js::drop hw)) (do (call js::drop hh))
+      (if (le img 0) (then (ret "")))
+      (let dat (call js::get img "data"))
+      (do (call js::drop img))
+      (ret (call js::to_bytes_drop dat))))
+
+  ; --- OffscreenCanvas ---
+  (fn offscreen_new
+    (params (val w i64) (val h i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let ctor (call js::get js::JS_GLOBAL "OffscreenCanvas"))
+      (if (le ctor 0) (then (ret 0)))
+      (let hw (call js::num w)) (let hh (call js::num h))
+      (let osc (call js::new2 ctor hw hh))
+      (do (call js::drop hw)) (do (call js::drop hh)) (do (call js::drop ctor))
+      (ret (select (gt osc 0) osc 0))))
+
+  (fn offscreen_2d
+    (params (val osc i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le osc 0) (then (ret 0)))
+      (let ctx (call js::call1_str osc "getContext" "2d"))
+      (ret (select (gt ctx 0) ctx 0))))
+
+  (fn offscreen_transfer_from
+    (params (ref sel bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret 0)))
+      (let osc (call js::call0 el "transferControlToOffscreen"))
+      (do (call js::drop el))
+      (ret (select (gt osc 0) osc 0))))
+
+  ; --- WebGL / WebGL2 ---
+  (fn canvas_webgl
+    (params (ref sel bytes) (val webgl2 bool))
+    (eff dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret 0)))
+      (let gl (call js::call1_str el "getContext" (select webgl2 "webgl2" "webgl")))
+      (do (call js::drop el))
+      (ret (select (gt gl 0) gl 0))))
+
+  (fn gl_viewport (params (val gl i64) (val x i64) (val y i64) (val w i64) (val h i64)) (eff dom) (ret unit)
+    (body (do (call call4_i64 gl "viewport" x y w h)) (ret unit)))
+
+  (fn gl_clear_color
+    (params (val gl i64) (ref r bytes) (ref g bytes) (ref b bytes) (ref a bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le gl 0) (then (ret unit)))
+      (let hr (call js::num_str r)) (let hg (call js::num_str g))
+      (let hb (call js::num_str b)) (let ha (call js::num_str a))
+      (do (call js::drop (call js::call4 gl "clearColor" hr hg hb ha)))
+      (do (call js::drop hr)) (do (call js::drop hg)) (do (call js::drop hb)) (do (call js::drop ha))
+      (ret unit)))
+
+  (fn gl_clear
+    (params (val gl i64) (val mask i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le gl 0) (then (ret unit)))
+      (let hm (call js::num mask))
+      (do (call js::drop (call js::call1 gl "clear" hm)))
+      (do (call js::drop hm))
+      (ret unit)))
+
+  (fn gl_compile_shader
+    (params (val gl i64) (val shader_type i64) (ref src bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le gl 0) (then (ret 0)))
+      (let ht (call js::num shader_type))
+      (let sh (call js::call1 gl "createShader" ht))
+      (do (call js::drop ht))
+      (if (le sh 0) (then (ret 0)))
+      (let hs (call js::str src))
+      (do (call js::drop (call js::call2 gl "shaderSource" sh hs)))
+      (do (call js::drop hs))
+      (do (call js::drop (call js::call1 gl "compileShader" sh)))
+      (ret sh)))
+
+  (fn gl_link_program
+    (params (val gl i64) (val vert_shader i64) (val frag_shader i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (or (le gl 0) (le vert_shader 0) (le frag_shader 0)) (then (ret 0)))
+      (let prog (call js::call0 gl "createProgram"))
+      (if (le prog 0) (then (ret 0)))
+      (do (call js::drop (call js::call2 gl "attachShader" prog vert_shader)))
+      (do (call js::drop (call js::call2 gl "attachShader" prog frag_shader)))
+      (do (call js::drop (call js::call1 gl "linkProgram" prog)))
+      (ret prog)))
+
+  (fn gl_use_program
+    (params (val gl i64) (val prog i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt gl 0) (gt prog 0)) (then (do (call js::drop (call js::call1 gl "useProgram" prog)))))
+      (ret unit)))
+
+  (fn gl_draw_arrays
+    (params (val gl i64) (val mode i64) (val first i64) (val count i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (le gl 0) (then (ret unit)))
+      (let hm (call js::num mode)) (let hf (call js::num first)) (let hc (call js::num count))
+      (do (call js::drop (call js::call3 gl "drawArrays" hm hf hc)))
+      (do (call js::drop hm)) (do (call js::drop hf)) (do (call js::drop hc))
+      (ret unit)))
+
+  ; --- WebGPU ---
+  (fn gpu_supported (params) (eff dom) (ret bool)
+    (body (ret (call js::has_prop js::JS_NAV "gpu"))))
+
+  (fn gpu_request_adapter
+    (params (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let gpu (call js::get js::JS_NAV "gpu"))
+      (if (le gpu 0) (then (do (call_fn cb 0)) (ret false)))
+      (let p (call js::call0 gpu "requestAdapter"))
+      (do (call js::drop gpu))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val ad i64) (val _a i64))
+                (do (call_fn cb (call js::retain ad))) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val _e i64) (val _a i64))
+                (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn gpu_request_device
+    (params (val adapter i64) (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (if (le adapter 0) (then (do (call_fn cb 0)) (ret false)))
+      (let p (call js::call0 adapter "requestDevice"))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val dev i64) (val _a i64))
+                (do (call_fn cb (call js::retain dev))) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val _e i64) (val _a i64))
+                (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn gpu_canvas_context
+    (params (ref sel bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let el (call js::query_el sel))
+      (if (le el 0) (then (ret 0)))
+      (let ctx (call js::call1_str el "getContext" "webgpu"))
+      (do (call js::drop el))
+      (ret (select (gt ctx 0) ctx 0))))
+
+  ; --- Fullscreen, Picture-in-Picture & Screen Wake Lock ---
+  (fn fullscreen_enter
+    (params (ref sel bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let el (select (gt (len sel) 0) (call js::query_el sel) (call js::get js::JS_DOC "documentElement")))
+      (if (le el 0) (then (do (call_fn cb "err")) (ret false)))
+      (let p (call js::call0 el "requestFullscreen"))
+      (do (call js::drop el))
+      (if (le p 0) (then (do (call_fn cb "err")) (ret false)))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _r i64) (val _a i64)) (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn fullscreen_exit (params) (eff dom) (ret unit)
+    (body (do (call js::drop (call js::call0 js::JS_DOC "exitFullscreen"))) (ret unit)))
+
+  (fn fullscreen_active (params) (eff dom) (ret bool)
+    (body (ret (call js::has_prop js::JS_DOC "fullscreenElement"))))
+
+  (fn pip_enter
+    (params (ref video_sel bytes) (val cb js::TextCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let el (call js::query_el video_sel))
+      (if (le el 0) (then (do (call_fn cb "err")) (ret false)))
+      (let p (call js::call0 el "requestPictureInPicture"))
+      (do (call js::drop el))
+      (if (le p 0) (then (do (call_fn cb "err")) (ret false)))
+      (let ok (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _r i64) (val _a i64)) (do (call_fn cb "ok")) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::TextCallback)) (params (val _e i64) (val _a i64)) (do (call_fn cb "err")) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn pip_exit (params) (eff dom) (ret unit)
+    (body (do (call js::drop (call js::call0 js::JS_DOC "exitPictureInPicture"))) (ret unit)))
+
+  (fn wake_lock_request
+    (params (val cb js::HandleCallback))
+    (eff alloc dom)
+    (ret bool)
+    (body
+      (let wl (call js::get js::JS_NAV "wakeLock"))
+      (if (le wl 0) (then (do (call_fn cb 0)) (ret false)))
+      (let p (call js::call1_str wl "request" "screen"))
+      (do (call js::drop wl))
+      (let ok (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val s i64) (val _a i64))
+                (do (call_fn cb (call js::retain s))) (ret 0)))
+      (let er (lambda js::JsHandler (cap (cb js::HandleCallback)) (params (val _e i64) (val _a i64))
+                (do (call_fn cb 0)) (ret 0)))
+      (do (call js::then_cb_drop p ok er))
+      (ret true)))
+
+  (fn wake_lock_release
+    (params (val sentinel i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (gt sentinel 0)
+        (then
+          (do (call js::drop (call js::call0 sentinel "release")))
+          (do (call js::drop sentinel))))
+      (ret unit)))
+)
