@@ -29,6 +29,7 @@ Wasm ceiling.
 - `ext/sql`
 - `ext/cel`
 - `ext/xml`
+- `ext/kafka`
 
 ## Limits
 - Wasm size: <= 352 KB

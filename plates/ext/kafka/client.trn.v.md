@@ -1,0 +1,152 @@
+# ext/kafka/client
+
+Pure-Terrane, Z3-verified Apache Kafka broker client over dual-stack TCP (`std/net/tcp`) and
+pure-Terrane TLS 1.3 (`ext/tls`). Supports SASL `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`, and
+`OAUTHBEARER` authentication, Tier 1 `ApiVersions` / `Metadata` / `ListOffsets` / `Produce` /
+`Fetch` (with RecordBatch v2 CRC32C verification and `none` / `gzip` / `zstd` compression),
+and Tier 2 `poll()`-driven consumer groups supporting both classic
+`FindCoordinator` / `JoinGroup` / `SyncGroup` / `Heartbeat` / `LeaveGroup` and KIP-848
+`ConsumerGroupHeartbeat` plus `OffsetFetch` / `OffsetCommit`.
+
+## Permissions
+- Only: `alloc, clock, fs, net, rng`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
+- `std/crypto` (allow: `alloc, rng`)
+- `std/net` (allow: `alloc, fs, net`)
+- `ext/tls` (allow: `alloc, clock, fs, net, rng`)
+
+## Limits
+- Wasm size: <= 256 KB
+- Memory: <= 4 MB
+- Fuel: <= 20,000,000
+- Overflow: checked
+- Max fn branches: <= 35
+- Max file lines: <= 500
+
+## Behavior
+
+### `kafka_config_default(host: bytes, port: int) -> KafkaConfig`
+Creates a cleartext TCP `KafkaConfig` targeting `(host, port)` with `client_id = "terrane-kafka"`,
+`sasl_mech = SASL_NONE`, and `timeout_ms = 5000`.
+- Returns `result.port == port and not result.use_tls and result.sasl_mech == 0`
+
+### `kafka_config_tls(host: bytes, port: int, tls_cfg: ext/tls/conn::TlsConfig) -> KafkaConfig`
+Creates a TLS 1.3 `KafkaConfig` targeting `(host, port)` using `tls_cfg`.
+- Returns `result.port == port and result.use_tls and result.sasl_mech == 0`
+
+### `kafka_config_with_sasl_plain(cfg: KafkaConfig, username: bytes, password: bytes) -> KafkaConfig`
+Returns a copy of `cfg` configured for SASL `PLAIN` authentication.
+- Returns `result.sasl_mech == 1`
+
+### `kafka_config_with_scram_sha256(cfg: KafkaConfig, username: bytes, password: bytes) -> KafkaConfig`
+Returns a copy of `cfg` configured for SASL `SCRAM-SHA-256` authentication.
+- Returns `result.sasl_mech == 2`
+
+### `kafka_config_with_scram_sha512(cfg: KafkaConfig, username: bytes, password: bytes) -> KafkaConfig`
+Returns a copy of `cfg` configured for SASL `SCRAM-SHA-512` authentication.
+- Returns `result.sasl_mech == 3`
+
+### `kafka_config_with_oauthbearer(cfg: KafkaConfig, token: bytes, authzid: bytes) -> KafkaConfig`
+Returns a copy of `cfg` configured for SASL `OAUTHBEARER` authentication.
+- Returns `result.sasl_mech == 4`
+
+### `kafka_connect(cfg: KafkaConfig) -> KafkaConn`
+Connects over TCP or TLS 1.3 to `(cfg.host, cfg.port)`, negotiates `ApiVersions` v0, and runs
+`SaslHandshake` v1 + `SaslAuthenticate` v1 when `cfg.sasl_mech != SASL_NONE`. Fails closed on
+invalid ports, handshake errors, or SCRAM server-signature mismatch.
+- When `cfg.port < 1 or cfg.port > 65535`, returns `not result.ok`
+
+### `kafka_is_open(conn: KafkaConn) -> bool`
+Returns `true` iff `conn` is open and healthy.
+- Returns `result == conn.ok`
+
+### `kafka_last_error(conn: KafkaConn) -> bytes`
+Returns the last transport or protocol error recorded on `conn` (or `""` if none).
+- Unchecked: `trivial field accessor on KafkaConn; covered by E2E Suite #89`
+
+### `kafka_close(conn: KafkaConn) -> unit`
+Closes `conn` (sending TLS `close_notify` when encrypted) and marks it closed.
+- Unchecked: `performs live TCP/TLS socket teardown; covered by E2E Suite #89`
+
+### `kafka_rpc(conn: KafkaConn, req_frame: bytes, expected_corr_id: int) -> bytes`
+Writes a length-prefixed Kafka request frame, reads the 4-byte length prefix and exact response
+body (`4..=16777216` bytes), and verifies that the response correlation ID matches
+`expected_corr_id`. Returns `""` on error.
+- When `not conn.ok`, returns `len(result) == 0`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_api_versions_max(conn: KafkaConn, api_key: int) -> int`
+Queries `ApiVersions` v0 and returns the broker's maximum supported version for `api_key`, or
+`-1` on error.
+- When `not conn.ok`, returns `result == -1`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_metadata(conn: KafkaConn, topic: bytes) -> ext/kafka/wire::KafkaMetaResp`
+Queries `Metadata` v1 for `topic` (or all topics when `topic` is empty).
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_list_offsets(conn: KafkaConn, topic: bytes, partition: int, timestamp: int) -> ext/kafka/wire::KafkaOffsetResp`
+Queries `ListOffsets` v2 for `(topic, partition)` at `timestamp` (`OFFSET_EARLIEST = -2`,
+`OFFSET_LATEST = -1`).
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_produce_batch(conn: KafkaConn, topic: bytes, partition: int, acks: int, timeout_ms: int, batch_bytes: bytes) -> ext/kafka/wire::KafkaProduceResp`
+Sends a pre-encoded RecordBatch v2 payload via `Produce` v3.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_produce_one(conn: KafkaConn, topic: bytes, partition: int, key: bytes, val: bytes, codec: int) -> ext/kafka/wire::KafkaProduceResp`
+Encodes a single `(key, val)` record into a RecordBatch v2 frame using `codec` (`CODEC_NONE`,
+`CODEC_GZIP`, or `CODEC_ZSTD`) and produces it with `acks = 1`.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_fetch(conn: KafkaConn, topic: bytes, partition: int, fetch_offset: int, max_bytes: int, max_wait_ms: int) -> KafkaFetchResult`
+Executes `Fetch` v4 for `(topic, partition)` at `fetch_offset`, verifies CRC32C and decompresses
+any returned RecordBatch v2 payload (`none`/`gzip`/`zstd`) into a `KRB1` buffer inspectable with
+`ext/kafka/batch::batch_record_*`.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_find_coordinator(conn: KafkaConn, group_id: bytes) -> ext/kafka/wire::KafkaCoordResp`
+Queries `FindCoordinator` v1 for consumer group `group_id`.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_offset_fetch(conn: KafkaConn, group_id: bytes, topic: bytes, partition: int) -> ext/kafka/wire::KafkaOffsetResp`
+Queries `OffsetFetch` v3 for committed offset of `(group_id, topic, partition)`.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_offset_commit(conn: KafkaConn, group_id: bytes, generation_id: int, member_id: bytes, topic: bytes, partition: int, offset: int) -> int`
+Commits `offset` for `(group_id, topic, partition)` via `OffsetCommit` v3, returning the broker
+error code (`0` on success, `-1` on transport error).
+- When `not conn.ok`, returns `result == -1`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_consumer_new(group_id: bytes, topic: bytes, partition: int, use_kip848: bool) -> KafkaConsumer`
+Constructs a `KafkaConsumer` configured for classic `JoinGroup`/`SyncGroup` (`use_kip848 = false`)
+or KIP-848 `ConsumerGroupHeartbeat` (`use_kip848 = true`).
+- Returns `not result.joined and result.use_kip848 == use_kip848`
+
+### `kafka_consumer_join(conn: KafkaConn, consumer: KafkaConsumer) -> bool`
+Joins the consumer group (via KIP-848 `ConsumerGroupHeartbeat` or classic
+`FindCoordinator` -> `JoinGroup` -> `SyncGroup`) and resolves `consumer.next_offset` via
+`OffsetFetch` with `ListOffsets(OFFSET_EARLIEST)` fallback.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_consumer_poll(conn: KafkaConn, consumer: KafkaConsumer, max_bytes: int, max_wait_ms: int) -> KafkaFetchResult`
+Sends a consumer-group heartbeat, fetches records from `consumer.next_offset`, verifies CRC32C
+and decompresses into `KRB1`, and advances `consumer.next_offset` past received records.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_consumer_commit(conn: KafkaConn, consumer: KafkaConsumer) -> bool`
+Commits `consumer.next_offset` via `OffsetCommit` v3.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_consumer_leave(conn: KafkaConn, consumer: KafkaConsumer) -> bool`
+Gracefully leaves the consumer group (KIP-848 `member_epoch = -1` or classic `LeaveGroup` v1)
+and clears `consumer.joined`.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`

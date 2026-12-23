@@ -1,0 +1,219 @@
+; `ext/kafka/client` part 2: Tier 2 consumer groups (classic Join/Sync/Heartbeat/Leave + KIP-848) & poll().
+(module ext/kafka/client
+  (fn kafka_find_coordinator
+    (params (mut conn KafkaConn) (ref group_id bytes))
+    (eff alloc net)
+    (ret wire::KafkaCoordResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaCoordResp false -1 -1 "" 0))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_find_coordinator_req cid (get conn client_id) group_id))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_find_coordinator_resp raw))))
+
+  (fn kafka_offset_fetch
+    (params (mut conn KafkaConn) (ref group_id bytes) (ref topic bytes) (val partition i64))
+    (eff alloc net)
+    (ret wire::KafkaOffsetResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaOffsetResp false -1 -1 0))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_offset_fetch_req cid (get conn client_id) group_id topic partition))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_offset_fetch_resp raw))))
+
+  (fn kafka_offset_commit
+    (params (mut conn KafkaConn) (ref group_id bytes) (val generation_id i64) (ref member_id bytes) (ref topic bytes) (val partition i64) (val offset i64))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_offset_commit_req cid (get conn client_id) group_id generation_id member_id topic partition offset))
+      (let raw (call kafka_rpc conn req cid))
+      (if (eq (len raw) 0) (then (ret -1)))
+      (ret (call wire::decode_offset_commit_err raw))))
+
+  (fn kafka_consumer_new
+    (params (ref group_id bytes) (ref topic bytes) (val partition i64) (val use_kip848 bool))
+    (eff alloc)
+    (ret KafkaConsumer)
+    (ens (and (not (get result joined)) (eq (get result use_kip848) use_kip848)))
+    (body
+      (let p (select (lt partition 0) 0 partition))
+      (ret (new KafkaConsumer group_id topic p "" 0 0 use_kip848 3000 false ""))))
+
+  (fn join_kip848
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_kip848_heartbeat_req cid (get conn client_id)
+                 (get consumer group_id) (get consumer member_id) 0 (get consumer topic) 30000))
+      (let raw (call kafka_rpc conn req cid))
+      (let r (call wire::decode_kip848_heartbeat_resp raw))
+      (if (or (not (get r ok)) (ne (get r error_code) 0))
+        (then
+          (set_field consumer last_err "KIP-848 ConsumerGroupHeartbeat join failed")
+          (ret false)))
+      (set_field consumer member_id (get r member_id))
+      (set_field consumer generation_id (get r member_epoch))
+      (if (gt (get r heartbeat_interval_ms) 0)
+        (then (set_field consumer heartbeat_interval_ms (get r heartbeat_interval_ms))))
+      (if (and (get r has_assignment) (ge (get r partition) 0))
+        (then (set_field consumer partition (get r partition))))
+      (ret true)))
+
+  (fn join_classic
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let coord (call kafka_find_coordinator conn (get consumer group_id)))
+      (if (or (not (get coord ok)) (ne (get coord error_code) 0))
+        (then
+          (set_field consumer last_err "FindCoordinator failed")
+          (ret false)))
+      (let c1 (call next_corr_id conn))
+      (let jreq (call wire::encode_join_group_req c1 (get conn client_id)
+                  (get consumer group_id) (get consumer member_id) (get consumer topic) 30000))
+      (let jr (call wire::decode_join_group_resp (call kafka_rpc conn jreq c1)))
+      (if (or (not (get jr ok)) (ne (get jr error_code) 0))
+        (then
+          (set_field consumer last_err "JoinGroup failed")
+          (ret false)))
+      (set_field consumer member_id (get jr member_id))
+      (set_field consumer generation_id (get jr generation_id))
+      (let is_leader (call cur::bytes_eq (get jr leader_id) (get jr member_id)))
+      (let asg_part (select is_leader (get consumer partition) -1))
+      (let c2 (call next_corr_id conn))
+      (let sreq (call wire::encode_sync_group_req c2 (get conn client_id)
+                  (get consumer group_id) (get consumer generation_id) (get consumer member_id)
+                  (get consumer topic) asg_part))
+      (let sr (call wire::decode_sync_group_resp (call kafka_rpc conn sreq c2)))
+      (if (or (not (get sr ok)) (ne (get sr error_code) 0))
+        (then
+          (set_field consumer last_err "SyncGroup failed")
+          (ret false)))
+      (if (ge (get sr partition) 0)
+        (then (set_field consumer partition (get sr partition))))
+      (ret true)))
+
+  (fn kafka_consumer_join
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok))
+        (then
+          (set_field consumer last_err "connection closed")
+          (ret false)))
+      (let_mut ok_join false)
+      (if (get consumer use_kip848)
+        (then (set ok_join (call join_kip848 conn consumer)))
+        (else (set ok_join (call join_classic conn consumer))))
+      (if (not ok_join) (then (ret false)))
+      (let ofr (call kafka_offset_fetch conn (get consumer group_id) (get consumer topic) (get consumer partition)))
+      (if (and (get ofr ok) (eq (get ofr error_code) 0) (ge (get ofr offset) 0))
+        (then (set_field consumer next_offset (get ofr offset)))
+        (else
+          (let lo (call kafka_list_offsets conn (get consumer topic) (get consumer partition) wire::OFFSET_EARLIEST))
+          (if (and (get lo ok) (eq (get lo error_code) 0) (ge (get lo offset) 0))
+            (then (set_field consumer next_offset (get lo offset)))
+            (else (set_field consumer next_offset 0)))))
+      (if (not (get conn ok))
+        (then
+          (set_field consumer last_err "connection closed during join")
+          (ret false)))
+      (set_field consumer joined true)
+      (ret true)))
+
+  (fn send_consumer_heartbeat
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (get consumer use_kip848)
+        (then
+          (let cid (call next_corr_id conn))
+          (let req (call wire::encode_kip848_heartbeat_req cid (get conn client_id)
+                     (get consumer group_id) (get consumer member_id)
+                     (get consumer generation_id) (get consumer topic) 30000))
+          (let r (call wire::decode_kip848_heartbeat_resp (call kafka_rpc conn req cid)))
+          (if (or (not (get r ok)) (ne (get r error_code) 0))
+            (then
+              (set_field consumer last_err "KIP-848 heartbeat failed")
+              (ret false)))
+          (set_field consumer generation_id (get r member_epoch))
+          (ret true)))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_heartbeat_req cid (get conn client_id)
+                 (get consumer group_id) (get consumer generation_id) (get consumer member_id)))
+      (let err (call wire::decode_throttle_err (call kafka_rpc conn req cid)))
+      (if (ne err 0)
+        (then
+          (set_field consumer last_err "classic Heartbeat failed")
+          (ret false)))
+      (ret true)))
+
+  (fn kafka_consumer_poll
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer) (val max_bytes i64) (val max_wait_ms i64))
+    (eff alloc net)
+    (ret KafkaFetchResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new KafkaFetchResult false -1 0 "" "connection closed"))))
+      (if (not (get consumer joined))
+        (then (ret (new KafkaFetchResult false -1 0 "" "consumer not joined"))))
+      (if (not (call send_consumer_heartbeat conn consumer))
+        (then (ret (new KafkaFetchResult false -1 0 "" (get consumer last_err)))))
+      (let res (call kafka_fetch conn (get consumer topic) (get consumer partition)
+                 (get consumer next_offset) max_bytes max_wait_ms))
+      (if (and (get res ok) (gt (len (get res decoded_krb1)) 0))
+        (then
+          (let boff (call batch::batch_base_offset (get res decoded_krb1)))
+          (let cnt (call batch::batch_record_count (get res decoded_krb1)))
+          (if (and (ge boff 0) (gt cnt 0) (le cnt 1000000) (le boff 9000000000000000000))
+            (then (set_field consumer next_offset (add boff cnt))))))
+      (ret res)))
+
+  (fn kafka_consumer_commit
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (get consumer joined)) (then (ret false)))
+      (let err (call kafka_offset_commit conn (get consumer group_id)
+                 (get consumer generation_id) (get consumer member_id)
+                 (get consumer topic) (get consumer partition) (get consumer next_offset)))
+      (if (ne err 0)
+        (then
+          (set_field consumer last_err "OffsetCommit failed")
+          (ret false)))
+      (ret true)))
+
+  (fn kafka_consumer_leave
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (set_field consumer joined false)
+      (if (get consumer use_kip848)
+        (then
+          (let cid (call next_corr_id conn))
+          (let req (call wire::encode_kip848_heartbeat_req cid (get conn client_id)
+                     (get consumer group_id) (get consumer member_id) -1 "" 0))
+          (let raw (call kafka_rpc conn req cid))
+          (if (eq (len raw) 0) (then (ret false)))
+          (let r (call wire::decode_kip848_heartbeat_resp raw))
+          (ret (and (get r ok) (eq (get r error_code) 0)))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_leave_group_req cid (get conn client_id)
+                 (get consumer group_id) (get consumer member_id)))
+      (let raw (call kafka_rpc conn req cid))
+      (if (eq (len raw) 0) (then (ret false)))
+      (let err (call wire::decode_throttle_err raw))
+      (ret (eq err 0)))))

@@ -1,0 +1,193 @@
+; `ext/kafka/sasl` part 1: PLAIN, OAUTHBEARER, SCRAM-SHA-256, and SCRAM-SHA-512 state machine.
+(module ext/kafka/sasl
+  (fn sasl_mech_name
+    (params (val mech i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq mech SASL_PLAIN) (then (ret "PLAIN")))
+      (if (eq mech SASL_SCRAM_SHA256) (then (ret "SCRAM-SHA-256")))
+      (if (eq mech SASL_SCRAM_SHA512) (then (ret "SCRAM-SHA-512")))
+      (if (eq mech SASL_OAUTHBEARER) (then (ret "OAUTHBEARER")))
+      (ret "")))
+
+  (fn sasl_plain_payload
+    (params (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 2))
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b username))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b password))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret "\x00\x00")))
+      (ret out)))
+
+  (fn scram_escape_user
+    (params (ref username bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len username))
+      (let_mut b (call sb::str_buf_new 32))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 username i))
+        (if (eq ch 61)
+          (then (do (call sb::str_buf_push_bytes b "=3D")))
+          (else
+            (if (eq ch 44)
+              (then (do (call sb::str_buf_push_bytes b "=2C")))
+              (else (do (call sb::str_buf_push_u8 b ch))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn sasl_oauthbearer_payload
+    (params (ref token bytes) (ref authzid bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 17))
+    (body
+      (let_mut b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "n,"))
+      (if (gt (len authzid) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b "a="))
+          (do (call sb::str_buf_push_bytes b (call scram_escape_user authzid)))))
+      (do (call sb::str_buf_push_bytes b ",\x01auth=Bearer "))
+      (do (call sb::str_buf_push_bytes b token))
+      (do (call sb::str_buf_push_bytes b "\x01\x01"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 17) (then (ret "n,,\x01auth=Bearer \x01\x01")))
+      (ret out)))
+
+  (fn scram_client_first_bare
+    (params (ref username bytes) (ref nonce bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "n="))
+      (do (call sb::str_buf_push_bytes b (call scram_escape_user username)))
+      (do (call sb::str_buf_push_bytes b ",r="))
+      (do (call sb::str_buf_push_bytes b nonce))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn scram_client_first
+    (params (ref username bytes) (ref nonce bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "n,,"))
+      (do (call sb::str_buf_push_bytes b (call scram_client_first_bare username nonce)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn extract_attr
+    (params (ref msg bytes) (val key_ch i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let cm (call cur::index_of_byte msg pos n 44))
+        (let e (select (ge cm 0) cm n))
+        (if (and (ge (sub e pos) 2) (eq (load_u8 msg pos) key_ch) (eq (load_u8 msg (add pos 1)) 61))
+          (then (ret (subslice_bytes msg (add pos 2) (sub e (add pos 2))))))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
+      (ret "")))
+
+  (fn parse_iters
+    (params (ref s bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 1000001)))
+    (body
+      (let n (len s))
+      (if (eq n 0) (then (ret 0)))
+      (let_mut v 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge v 0) (le v 1000001))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 s i))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret 0)))
+        (if (gt v 100000) (then (ret 1000001)))
+        (set v (add (mul v 10) (sub ch 48)))
+        (if (gt v 1000000) (then (ret 1000001)))
+        (set i (add i 1)))
+      (ret v)))
+
+  (fn finish_scram_response
+    (params (ref cf_nop bytes) (ref proof bytes) (ref server_sig bytes))
+    (eff alloc)
+    (ret KafkaScramFinal)
+    (body
+      (let proof_b64 (call enc::b64_encode proof))
+      (let ssig_b64 (call enc::b64_encode server_sig))
+      (let_mut cf (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes cf cf_nop))
+      (do (call sb::str_buf_push_bytes cf ",p="))
+      (do (call sb::str_buf_push_bytes cf proof_b64))
+      (ret (new KafkaScramFinal true (call sb::str_buf_finish cf) ssig_b64 ""))))
+
+  (fn scram_compute_final
+    (params (val is_sha512 bool) (ref password bytes) (ref client_first_bare bytes) (ref server_first bytes))
+    (eff alloc)
+    (ret KafkaScramFinal)
+    (body
+      (if (or (eq (len client_first_bare) 0) (eq (len server_first) 0))
+        (then (ret (new KafkaScramFinal false "" "" "empty SCRAM message"))))
+      (let c_nonce (call extract_attr client_first_bare 114))
+      (let s_nonce (call extract_attr server_first 114))
+      (let salt_b64 (call extract_attr server_first 115))
+      (let iters_s (call extract_attr server_first 105))
+      (if (or (eq (len c_nonce) 0) (lt (len s_nonce) (len c_nonce)))
+        (then (ret (new KafkaScramFinal false "" "" "missing or short server nonce"))))
+      (if (not (call cur::slices_eq s_nonce 0 (len c_nonce) c_nonce 0 (len c_nonce)))
+        (then (ret (new KafkaScramFinal false "" "" "server nonce prefix mismatch"))))
+      (let salt (call enc::b64_decode salt_b64))
+      (let iters (call parse_iters iters_s))
+      (if (or (eq (len salt) 0) (lt iters 1) (gt iters 1000000))
+        (then (ret (new KafkaScramFinal false "" "" "invalid SCRAM salt or iteration count"))))
+      (let_mut cf_nop_b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes cf_nop_b "c=biws,r="))
+      (do (call sb::str_buf_push_bytes cf_nop_b s_nonce))
+      (let cf_nop (call sb::str_buf_finish cf_nop_b))
+      (let_mut am (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes am client_first_bare))
+      (do (call sb::str_buf_push_u8 am 44))
+      (do (call sb::str_buf_push_bytes am server_first))
+      (do (call sb::str_buf_push_u8 am 44))
+      (do (call sb::str_buf_push_bytes am cf_nop))
+      (let auth_msg (call sb::str_buf_finish am))
+      (if is_sha512
+        (then
+          (let salted512 (call pbkdf2_hmac_sha512 password salt iters))
+          (let ckey512 (call hmac_sha512 salted512 "Client Key"))
+          (let skey512 (call sha512::sha512_digest ckey512))
+          (let srv512 (call hmac_sha512 salted512 "Server Key"))
+          (let csig512 (call hmac_sha512 skey512 auth_msg))
+          (let proof512 (call xor_bytes ckey512 csig512))
+          (let ssig512 (call hmac_sha512 srv512 auth_msg))
+          (ret (call finish_scram_response cf_nop proof512 ssig512))))
+      (let salted256 (call kdf::pbkdf2_hmac_sha256 password salt iters 32))
+      (let ckey256 (call mac::hmac_sha256 salted256 "Client Key"))
+      (let skey256 (call sha256::sha256_digest ckey256))
+      (let srv256 (call mac::hmac_sha256 salted256 "Server Key"))
+      (let csig256 (call mac::hmac_sha256 skey256 auth_msg))
+      (let proof256 (call xor_bytes ckey256 csig256))
+      (let ssig256 (call mac::hmac_sha256 srv256 auth_msg))
+      (ret (call finish_scram_response cf_nop proof256 ssig256))))
+
+  (fn kafka_scram_verify_server_final
+    (params (ref server_final bytes) (ref expected_sig_b64 bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call extract_attr server_final 118))
+      (if (or (eq (len v) 0) (eq (len expected_sig_b64) 0)) (then (ret false)))
+      (ret (call enc::ct_eq v expected_sig_b64)))))

@@ -1,0 +1,91 @@
+; `ext/kafka/client` part 1: Tier 1 broker RPCs (ApiVersions, Metadata, ListOffsets, Produce, Fetch).
+(module ext/kafka/client
+  (fn kafka_api_versions_max
+    (params (mut conn KafkaConn) (val api_key i64))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_api_versions_req cid (get conn client_id)))
+      (let raw (call kafka_rpc conn req cid))
+      (if (eq (len raw) 0) (then (ret -1)))
+      (ret (call wire::decode_api_versions_max raw api_key))))
+
+  (fn kafka_metadata
+    (params (mut conn KafkaConn) (ref topic bytes))
+    (eff alloc net)
+    (ret wire::KafkaMetaResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaMetaResp false -1 -1 "" 0 0 -1))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_metadata_req cid (get conn client_id) topic))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_metadata_resp raw))))
+
+  (fn kafka_list_offsets
+    (params (mut conn KafkaConn) (ref topic bytes) (val partition i64) (val timestamp i64))
+    (eff alloc net)
+    (ret wire::KafkaOffsetResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaOffsetResp false -1 -1 0))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_list_offsets_req cid (get conn client_id) topic partition timestamp))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_list_offsets_resp raw))))
+
+  (fn kafka_produce_batch
+    (params (mut conn KafkaConn) (ref topic bytes) (val partition i64) (val acks i64) (val timeout_ms i64) (ref batch_bytes bytes))
+    (eff alloc net)
+    (ret wire::KafkaProduceResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaProduceResp false -1 -1))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_produce_req cid (get conn client_id) topic partition acks timeout_ms batch_bytes))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_produce_resp raw))))
+
+  (fn kafka_produce_one
+    (params (mut conn KafkaConn) (ref topic bytes) (val partition i64) (ref key bytes) (ref val bytes) (val codec i64))
+    (eff alloc clock net)
+    (ret wire::KafkaProduceResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaProduceResp false -1 -1))))
+      (let ns (host clock.now_ns))
+      (let ts_ms (select (gt ns 0) (div ns 1000000) 0))
+      (let packed (call batch::batch_pack_record "" key val 0 ""))
+      (let frame (call batch::batch_encode 0 ts_ms codec packed))
+      (if (eq (len frame) 0)
+        (then
+          (set_field conn last_err "RecordBatch encode failed")
+          (ret (new wire::KafkaProduceResp false -1 -1))))
+      (let tmo (get conn timeout_ms))
+      (ret (call kafka_produce_batch conn topic partition 1 tmo frame))))
+
+  (fn kafka_fetch
+    (params (mut conn KafkaConn) (ref topic bytes) (val partition i64) (val fetch_offset i64) (val max_bytes i64) (val max_wait_ms i64))
+    (eff alloc net)
+    (ret KafkaFetchResult)
+    (body
+      (if (not (get conn ok)) (then (ret (new KafkaFetchResult false -1 0 "" "connection closed"))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_fetch_req cid (get conn client_id) topic partition fetch_offset max_bytes max_wait_ms))
+      (let raw (call kafka_rpc conn req cid))
+      (let fr (call wire::decode_fetch_resp raw))
+      (if (not (get fr ok))
+        (then (ret (new KafkaFetchResult false (get fr error_code) (get fr high_watermark) "" "invalid Fetch response"))))
+      (if (ne (get fr error_code) 0)
+        (then (ret (new KafkaFetchResult false (get fr error_code) (get fr high_watermark) "" "Kafka Fetch broker error"))))
+      (let recs (get fr records))
+      (if (eq (len recs) 0)
+        (then (ret (new KafkaFetchResult true 0 (get fr high_watermark) "" ""))))
+      (let cap0 (select (and (gt max_bytes 0) (le max_bytes MAX_FRAME_BYTES)) max_bytes 1048576))
+      (let dec (call batch::batch_decode recs cap0))
+      (let dlen (len dec))
+      (if (or (lt dlen 2) (ne (load_u8 dec 0) 0))
+        (then
+          (let_mut emsg "RecordBatch decode failed")
+          (if (gt dlen 1) (then (set emsg (subslice_bytes dec 1 (sub dlen 1)))))
+          (ret (new KafkaFetchResult false -1 (get fr high_watermark) "" emsg))))
+      (let krb1 (subslice_bytes dec 1 (sub dlen 1)))
+      (ret (new KafkaFetchResult true 0 (get fr high_watermark) krb1 "")))))

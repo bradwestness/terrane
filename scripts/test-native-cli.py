@@ -17458,6 +17458,550 @@ class NativeCliSuite:
             out = run_cmd([str(bin_p)], cwd=root)
             assert out.stdout.strip() == b"XML_STACK_E2E_OK", f"xml_app failed:\n{out.stdout!r}\n{out.stderr!r}"
 
+    def test_ext_kafka_wire_sasl_produce_fetch_and_consumer_groups(self) -> None:
+        """Suite #89: Live E2E verification of ext/kafka (RecordBatch v2 CRC32C + none/gzip/zstd,
+        all 15 Kafka binary wire APIs over TCP & TLS 1.3, SASL PLAIN / SCRAM-SHA-256 /
+        SCRAM-SHA-512 / OAUTHBEARER, Produce/Fetch, classic JoinGroup/SyncGroup/Heartbeat/LeaveGroup
+        + OffsetFetch/OffsetCommit, and KIP-848 ConsumerGroupHeartbeat)."""
+        import base64
+        import hashlib
+        import hmac
+        import ssl
+        import struct
+        import threading
+
+        # 1. Verify ext/kafka plate & run unit test suite
+        run_cmd([self.terrane, "verify", "plates/ext/kafka", "-j", "4"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/kafka"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for Kafka TLS 1.3 interop test"
+
+        def py_crc32c(data: bytes) -> int:
+            crc = 0xFFFFFFFF
+            for b in data:
+                crc ^= b
+                for _ in range(8):
+                    crc = (crc >> 1) ^ (0x82F63B78 if (crc & 1) else 0)
+            return crc ^ 0xFFFFFFFF
+
+        def kstr(s: str | None) -> bytes:
+            if s is None:
+                return struct.pack(">h", -1)
+            b = s.encode("utf-8")
+            return struct.pack(">h", len(b)) + b
+
+        def kbytes(b: bytes | None) -> bytes:
+            if b is None:
+                return struct.pack(">i", -1)
+            return struct.pack(">i", len(b)) + b
+
+        def rd_uvarint(buf: bytes, pos: int) -> tuple[int, int]:
+            val = 0
+            shift = 0
+            while True:
+                b = buf[pos]
+                pos += 1
+                val |= (b & 0x7F) << shift
+                if b < 0x80:
+                    return val, pos
+                shift += 7
+
+        def rd_compact_str(buf: bytes, pos: int) -> tuple[str, int]:
+            u, pos = rd_uvarint(buf, pos)
+            if u == 0:
+                return "", pos
+            n = u - 1
+            return buf[pos : pos + n].decode("utf-8"), pos + n
+
+        def rd_kstr(buf: bytes, pos: int) -> tuple[str, int]:
+            n = struct.unpack_from(">h", buf, pos)[0]
+            pos += 2
+            if n < 0:
+                return "", pos
+            return buf[pos : pos + n].decode("utf-8"), pos + n
+
+        def rd_kbytes(buf: bytes, pos: int) -> tuple[bytes, int]:
+            n = struct.unpack_from(">i", buf, pos)[0]
+            pos += 4
+            if n < 0:
+                return b"", pos
+            return buf[pos : pos + n], pos + n
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        with tempfile.TemporaryDirectory(prefix="trn_kafka_e2e_") as td:
+            root = Path(td)
+            certs = root / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane Kafka Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            # Partition log: (topic, part) -> list of (base_offset, rec_count, raw_batch_bytes)
+            logs: dict[tuple[str, int], list[tuple[int, int, bytes]]] = {}
+            next_offsets: dict[tuple[str, int], int] = {}
+            committed: dict[tuple[str, str, int], int] = {}
+            metrics = {
+                "plain_ok": 0,
+                "plain_rejected": 0,
+                "scram256_ok": 0,
+                "scram512_ok": 0,
+                "oauth_ok": 0,
+                "tls_conns": 0,
+                "crc32c_ok": 0,
+                "classic_join": 0,
+                "classic_hb": 0,
+                "classic_leave": 0,
+                "kip848_join": 0,
+                "kip848_hb": 0,
+                "kip848_leave": 0,
+            }
+            broker_ports = {"tcp": 0, "tls": 0}
+
+            def handle_client(conn: socket.socket, is_tls: bool) -> None:
+                try:
+                    if is_tls:
+                        conn = tls_ctx.wrap_socket(conn, server_side=True)
+                        with lock:
+                            metrics["tls_conns"] += 1
+                    conn.settimeout(10.0)
+                    sasl_mech: str | None = None
+                    scram_state: dict[str, object] = {}
+                    while not stop_ev.is_set():
+                        hdr4 = recv_exact(conn, 4)
+                        if hdr4 is None:
+                            return
+                        flen = struct.unpack(">I", hdr4)[0]
+                        req = recv_exact(conn, flen)
+                        if req is None:
+                            return
+                        api_key, api_ver, corr_id = struct.unpack_from(">hhi", req, 0)
+                        _cid, pos = rd_kstr(req, 8)
+                        if api_key == 68:
+                            _htags, pos = rd_uvarint(req, pos)
+
+                        resp_body = b""
+                        if api_key == 18:  # ApiVersions v0
+                            apis = [(0, 0, 3), (1, 0, 4), (2, 0, 2), (3, 0, 1), (8, 0, 3), (9, 0, 3),
+                                    (10, 0, 1), (11, 0, 2), (12, 0, 1), (13, 0, 1), (14, 0, 1),
+                                    (17, 0, 1), (18, 0, 3), (36, 0, 1), (68, 0, 0)]
+                            resp_body = struct.pack(">hi", 0, len(apis)) + b"".join(struct.pack(">hhh", *a) for a in apis)
+                        elif api_key == 17:  # SaslHandshake v1
+                            mech, pos = rd_kstr(req, pos)
+                            sasl_mech = mech
+                            ok = mech in ("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512", "OAUTHBEARER")
+                            resp_body = struct.pack(">hi", 0 if ok else 33, 4) + kstr("PLAIN") + kstr("SCRAM-SHA-256") + kstr("SCRAM-SHA-512") + kstr("OAUTHBEARER")
+                        elif api_key == 36:  # SaslAuthenticate v1
+                            tok, pos = rd_kbytes(req, pos)
+                            if sasl_mech == "PLAIN":
+                                if tok == b"\x00alice\x00pw-plain":
+                                    with lock:
+                                        metrics["plain_ok"] += 1
+                                    resp_body = struct.pack(">h", 0) + kstr(None) + kbytes(b"")
+                                else:
+                                    with lock:
+                                        metrics["plain_rejected"] += 1
+                                    resp_body = struct.pack(">h", 58) + kstr("bad credentials") + kbytes(b"")
+                            elif sasl_mech == "OAUTHBEARER":
+                                if b"auth=Bearer jwt.kafka.ok\x01" in tok and b"a=svc-acc," in tok:
+                                    with lock:
+                                        metrics["oauth_ok"] += 1
+                                    resp_body = struct.pack(">h", 0) + kstr(None) + kbytes(b"")
+                                else:
+                                    resp_body = struct.pack(">h", 58) + kstr("bad oauth token") + kbytes(b"")
+                            elif sasl_mech in ("SCRAM-SHA-256", "SCRAM-SHA-512"):
+                                hname = "sha512" if sasl_mech == "SCRAM-SHA-512" else "sha256"
+                                hmod = hashlib.sha512 if hname == "sha512" else hashlib.sha256
+                                if not scram_state:
+                                    # client-first: "n,,n=alice,r=<cnonce>"
+                                    s = tok.decode("utf-8")
+                                    assert s.startswith("n,,"), f"bad GS2 header: {s!r}"
+                                    cfb = s[3:]
+                                    parts = dict(kv.split("=", 1) for kv in cfb.split(","))
+                                    assert parts["n"] == "alice"
+                                    salt = b"kafkasalt1234567"
+                                    iters = 16
+                                    full_nonce = parts["r"] + "srvnonce99"
+                                    sfirst = f"r={full_nonce},s={base64.b64encode(salt).decode()},i={iters}"
+                                    scram_state = {"cfb": cfb, "sfirst": sfirst, "salt": salt, "iters": iters, "nonce": full_nonce}
+                                    resp_body = struct.pack(">h", 0) + kstr(None) + kbytes(sfirst.encode("utf-8"))
+                                else:
+                                    s = tok.decode("utf-8")
+                                    cf_nop, p_part = s.rsplit(",p=", 1)
+                                    assert cf_nop == f"c=biws,r={scram_state['nonce']}"
+                                    pw = b"scram-secret-512" if hname == "sha512" else b"scram-secret-256"
+                                    salted = hashlib.pbkdf2_hmac(hname, pw, scram_state["salt"], scram_state["iters"])
+                                    ckey = hmac.new(salted, b"Client Key", hmod).digest()
+                                    skey = hmod(ckey).digest()
+                                    srvkey = hmac.new(salted, b"Server Key", hmod).digest()
+                                    auth_msg = f"{scram_state['cfb']},{scram_state['sfirst']},{cf_nop}".encode("utf-8")
+                                    csig = hmac.new(skey, auth_msg, hmod).digest()
+                                    expected_proof = bytes(a ^ b for a, b in zip(ckey, csig))
+                                    got_proof = base64.b64decode(p_part)
+                                    if hmac.compare_digest(expected_proof, got_proof):
+                                        ssig = hmac.new(srvkey, auth_msg, hmod).digest()
+                                        sfinal = ("v=" + base64.b64encode(ssig).decode()).encode("utf-8")
+                                        with lock:
+                                            metrics["scram512_ok" if hname == "sha512" else "scram256_ok"] += 1
+                                        resp_body = struct.pack(">h", 0) + kstr(None) + kbytes(sfinal)
+                                    else:
+                                        resp_body = struct.pack(">h", 58) + kstr("SCRAM proof mismatch") + kbytes(b"")
+                                    scram_state = {}
+                        elif api_key == 3:  # Metadata v1
+                            tcnt = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            topic = "orders"
+                            if tcnt > 0:
+                                topic, pos = rd_kstr(req, pos)
+                            p = broker_ports["tls" if is_tls else "tcp"]
+                            resp_body = (
+                                struct.pack(">ii", 1, 1) + kstr("127.0.0.1") + struct.pack(">i", p) + kstr(None)
+                                + struct.pack(">ii", 1, 1)
+                                + struct.pack(">h", 0) + kstr(topic) + struct.pack(">Bi", 0, 2)
+                                + struct.pack(">hiiii", 0, 0, 1, 0, 0)
+                                + struct.pack(">hiiii", 0, 1, 1, 0, 0)
+                            )
+                        elif api_key == 2:  # ListOffsets v2
+                            pos += 9  # replica_id(4) + isolation(1) + tcnt(4)
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, ts = struct.unpack_from(">iiq", req, pos)
+                            with lock:
+                                hw = next_offsets.get((topic, part), 0)
+                            off = 0 if ts == -2 else hw
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iihqq", 1, part, 0, 0, off)
+                        elif api_key == 0:  # Produce v3
+                            _tid, pos = rd_kstr(req, pos)
+                            _acks, _tmo, _tcnt = struct.unpack_from(">hii", req, pos)
+                            pos += 10
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part = struct.unpack_from(">ii", req, pos)
+                            pos += 8
+                            raw_batch, pos = rd_kbytes(req, pos)
+                            # Validate RecordBatch v2 magic == 2 and Castagnoli CRC32C in Python!
+                            assert len(raw_batch) >= 61 and raw_batch[16] == 2, f"bad batch magic/len: {len(raw_batch)}"
+                            wire_crc = struct.unpack_from(">I", raw_batch, 17)[0]
+                            calc_crc = py_crc32c(raw_batch[21:])
+                            assert wire_crc == calc_crc, f"CRC32C mismatch: wire={wire_crc:#x} calc={calc_crc:#x}"
+                            rcnt = struct.unpack_from(">i", raw_batch, 57)[0]
+                            with lock:
+                                metrics["crc32c_ok"] += 1
+                                boff = next_offsets.get((topic, part), 0)
+                                patched = struct.pack(">q", boff) + raw_batch[8:]
+                                logs.setdefault((topic, part), []).append((boff, rcnt, patched))
+                                next_offsets[(topic, part)] = boff + rcnt
+                            resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqq", 1, part, 0, boff, -1)
+                        elif api_key == 1:  # Fetch v4
+                            pos += 21  # replica(4)+wait(4)+minb(4)+maxb(4)+iso(1)+tcnt(4)
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, foff, _pmax = struct.unpack_from(">iiqi", req, pos)
+                            with lock:
+                                hw = next_offsets.get((topic, part), 0)
+                                recs = b""
+                                for boff, rcnt, raw_b in logs.get((topic, part), []):
+                                    if boff >= foff:
+                                        recs = raw_b
+                                        break
+                            resp_body = (
+                                struct.pack(">ii", 0, 1) + kstr(topic)
+                                + struct.pack(">iihqqi", 1, part, 0, hw, hw, 0)
+                                + kbytes(recs)
+                            )
+                        elif api_key == 10:  # FindCoordinator v1
+                            _gid, pos = rd_kstr(req, pos)
+                            p = broker_ports["tls" if is_tls else "tcp"]
+                            resp_body = struct.pack(">ih", 0, 0) + kstr(None) + struct.pack(">i", 1) + kstr("127.0.0.1") + struct.pack(">i", p)
+                        elif api_key == 11:  # JoinGroup v2
+                            gid, pos = rd_kstr(req, pos)
+                            mid = f"{gid}-member-1"
+                            with lock:
+                                metrics["classic_join"] += 1
+                            resp_body = struct.pack(">ihi", 0, 0, 1) + kstr("range") + kstr(mid) + kstr(mid) + struct.pack(">i", 0)
+                        elif api_key == 14:  # SyncGroup v1
+                            _gid, pos = rd_kstr(req, pos)
+                            _gen = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            _mid, pos = rd_kstr(req, pos)
+                            acnt = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            asg = b""
+                            if acnt > 0:
+                                _am, pos = rd_kstr(req, pos)
+                                asg, pos = rd_kbytes(req, pos)
+                            resp_body = struct.pack(">ih", 0, 0) + kbytes(asg)
+                        elif api_key == 12:  # Heartbeat v1
+                            with lock:
+                                metrics["classic_hb"] += 1
+                            resp_body = struct.pack(">ih", 0, 0)
+                        elif api_key == 13:  # LeaveGroup v1
+                            with lock:
+                                metrics["classic_leave"] += 1
+                            resp_body = struct.pack(">ih", 0, 0)
+                        elif api_key == 9:  # OffsetFetch v3
+                            gid, pos = rd_kstr(req, pos)
+                            _tcnt = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part = struct.unpack_from(">ii", req, pos)
+                            with lock:
+                                coff = committed.get((gid, topic, part), -1)
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iiq", 1, part, coff) + kstr(None) + struct.pack(">h", 0)
+                        elif api_key == 8:  # OffsetCommit v3
+                            gid, pos = rd_kstr(req, pos)
+                            _gen = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            _mid, pos = rd_kstr(req, pos)
+                            pos += 8  # retention_time
+                            _tcnt = struct.unpack_from(">i", req, pos)[0]
+                            pos += 4
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, off = struct.unpack_from(">iiq", req, pos)
+                            with lock:
+                                committed[(gid, topic, part)] = off
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iih", 1, part, 0)
+                        elif api_key == 68:  # KIP-848 ConsumerGroupHeartbeat v0 (flexible)
+                            gid, pos = rd_compact_str(req, pos)
+                            mid, pos = rd_compact_str(req, pos)
+                            epoch = struct.unpack_from(">i", req, pos)[0]
+                            if not mid:
+                                mid = f"{gid}-kip848-1"
+                            with lock:
+                                if epoch == 0:
+                                    metrics["kip848_join"] += 1
+                                    new_epoch = 1
+                                elif epoch == -1:
+                                    metrics["kip848_leave"] += 1
+                                    new_epoch = -1
+                                else:
+                                    metrics["kip848_hb"] += 1
+                                    new_epoch = epoch
+                            mb = mid.encode("utf-8")
+                            # Flexible resp header v1: [corr_id][uvarint header_tags=0]
+                            resp_body = (
+                                b"\x00"  # header tagged fields
+                                + struct.pack(">ih", 0, 0)  # throttle_ms, error_code
+                                + b"\x00"  # error_message = null
+                                + bytes([len(mb) + 1]) + mb
+                                + struct.pack(">ii", new_epoch, 2500)
+                                + b"\x01\x02" + (b"\x00" * 15 + b"\x01") + b"\x02" + struct.pack(">i", 0)
+                                + b"\x00"  # body tagged fields
+                            )
+
+                        frame = struct.pack(">i", corr_id) + resp_body
+                        conn.sendall(struct.pack(">I", len(frame)) + frame)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+            def serve_loop(srv_sock: socket.socket, is_tls: bool) -> None:
+                srv_sock.settimeout(0.25)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv_sock.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_client, args=(c, is_tls), daemon=True).start()
+
+            tcp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tcp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tcp_srv.bind(("127.0.0.1", 0))
+            tcp_srv.listen(16)
+            broker_ports["tcp"] = tcp_srv.getsockname()[1]
+
+            tls_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tls_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tls_srv.bind(("127.0.0.1", 0))
+            tls_srv.listen(16)
+            broker_ports["tls"] = tls_srv.getsockname()[1]
+
+            t_tcp = threading.Thread(target=serve_loop, args=(tcp_srv, False), daemon=True)
+            t_tls = threading.Thread(target=serve_loop, args=(tls_srv, True), daemon=True)
+            t_tcp.start()
+            t_tls.start()
+
+            try:
+                # 2. Build & run native Terrane Kafka E2E client app
+                app_dir = root / "plates" / "kafka_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# kafka_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# kafka_app/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/net` (allow: `alloc, fs, net`)\n- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main() -> int`\nRuns live Kafka E2E checks.\n- Unchecked: `live test driver`\n",
+                    encoding="utf-8",
+                )
+                ca_path_esc = str(ca_crt).replace("\\", "\\\\")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module kafka_app/main
+  (use std/core/cursor as cur)
+  (use ext/tls/conn as tls)
+  (use ext/kafka/batch as batch)
+  (use ext/kafka/wire as wire)
+  (use ext/kafka/client as kc)
+
+  (fn main
+    (params)
+    (eff alloc clock fs io net rng)
+    (ret i64)
+    (body
+      ; Test A: TCP + SASL PLAIN + ApiVersions + Metadata + Produce (none/gzip/zstd) + ListOffsets + Fetch
+      (let cfg_p (call kc::kafka_config_with_sasl_plain (call kc::kafka_config_default "127.0.0.1" {broker_ports["tcp"]}) "alice" "pw-plain"))
+      (let_mut c1 (call kc::kafka_connect cfg_p))
+      (if (not (call kc::kafka_is_open c1)) (then (ret 10)))
+      (if (lt (call kc::kafka_api_versions_max c1 wire::API_CONSUMER_GROUP_HEARTBEAT) 0) (then (ret 11)))
+      (let meta (call kc::kafka_metadata c1 "orders"))
+      (if (or (not (get meta ok)) (ne (get meta partition_count) 2)) (then (ret 12)))
+
+      (let p0 (call kc::kafka_produce_one c1 "orders" 0 "k0" "plain-payload-0" batch::CODEC_NONE))
+      (if (or (not (get p0 ok)) (ne (get p0 error_code) 0) (ne (get p0 base_offset) 0)) (then (ret 13)))
+      (let p1 (call kc::kafka_produce_one c1 "orders" 0 "k1" "gzip-payload-1-repeated-repeated" batch::CODEC_GZIP))
+      (if (or (not (get p1 ok)) (ne (get p1 error_code) 0) (ne (get p1 base_offset) 1)) (then (ret 14)))
+      (let p2 (call kc::kafka_produce_one c1 "orders" 0 "k2" "zstd-payload-2-repeated-repeated" batch::CODEC_ZSTD))
+      (if (or (not (get p2 ok)) (ne (get p2 error_code) 0) (ne (get p2 base_offset) 2)) (then (ret 15)))
+
+      (let lo (call kc::kafka_list_offsets c1 "orders" 0 wire::OFFSET_LATEST))
+      (if (or (not (get lo ok)) (ne (get lo offset) 3)) (then (ret 16)))
+      (let f2 (call kc::kafka_fetch c1 "orders" 0 2 65536 500))
+      (if (not (get f2 ok)) (then (ret 17)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_value (get f2 decoded_krb1) 0) "zstd-payload-2-repeated-repeated")) (then (ret 18)))
+      (do (call kc::kafka_close c1))
+
+      ; Test B: TLS 1.3 + SASL SCRAM-SHA-256 + Produce ZSTD + Fetch
+      (let ca_pem (host fs.read_bytes "{ca_path_esc}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let cfg_s256 (call kc::kafka_config_with_scram_sha256 (call kc::kafka_config_tls "127.0.0.1" {broker_ports["tls"]} tcfg) "alice" "scram-secret-256"))
+      (let_mut c2 (call kc::kafka_connect cfg_s256))
+      (if (not (call kc::kafka_is_open c2)) (then (ret 20)))
+      (let p3 (call kc::kafka_produce_one c2 "orders" 0 "k3" "tls-scram256-zstd" batch::CODEC_ZSTD))
+      (if (or (not (get p3 ok)) (ne (get p3 base_offset) 3)) (then (ret 21)))
+      (do (call kc::kafka_close c2))
+
+      ; Test C: TLS 1.3 + SASL SCRAM-SHA-512 + Classic Consumer Group (Join/Sync/Poll/Commit/Leave + Resume)
+      (let tcfg2 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let cfg_s512 (call kc::kafka_config_with_scram_sha512 (call kc::kafka_config_tls "127.0.0.1" {broker_ports["tls"]} tcfg2) "alice" "scram-secret-512"))
+      (let_mut c3 (call kc::kafka_connect cfg_s512))
+      (if (not (call kc::kafka_is_open c3)) (then (ret 30)))
+      (let_mut cons (call kc::kafka_consumer_new "cg-classic" "orders" 0 false))
+      (if (not (call kc::kafka_consumer_join c3 cons)) (then (ret 31)))
+      (let_mut seen 0)
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 6))) (decreases (sub 6 step)) (lt step 6)
+        (let r (call kc::kafka_consumer_poll c3 cons 65536 200))
+        (if (not (get r ok)) (then (ret 32)))
+        (let cnt (call batch::batch_record_count (get r decoded_krb1)))
+        (if (eq cnt 0) (then (break)))
+        (set seen (add seen cnt))
+        (set step (add step 1)))
+      (if (ne seen 4) (then (ret 33)))
+      (if (ne (get cons next_offset) 4) (then (ret 34)))
+      (if (not (call kc::kafka_consumer_commit c3 cons)) (then (ret 35)))
+      (if (not (call kc::kafka_consumer_leave c3 cons)) (then (ret 36)))
+      ; Rejoin classic group and verify OffsetFetch resumes at offset 4
+      (let_mut cons2 (call kc::kafka_consumer_new "cg-classic" "orders" 0 false))
+      (if (not (call kc::kafka_consumer_join c3 cons2)) (then (ret 37)))
+      (if (ne (get cons2 next_offset) 4) (then (ret 38)))
+      (do (call kc::kafka_consumer_leave c3 cons2))
+      (do (call kc::kafka_close c3))
+
+      ; Test D: TCP + SASL OAUTHBEARER + KIP-848 Consumer Group (ConsumerGroupHeartbeat epoch 0 -> 1 -> -1)
+      (let cfg_oa (call kc::kafka_config_with_oauthbearer (call kc::kafka_config_default "127.0.0.1" {broker_ports["tcp"]}) "jwt.kafka.ok" "svc-acc"))
+      (let_mut c4 (call kc::kafka_connect cfg_oa))
+      (if (not (call kc::kafka_is_open c4)) (then (ret 40)))
+      (let_mut kcons (call kc::kafka_consumer_new "cg-kip848" "orders" 0 true))
+      (if (not (call kc::kafka_consumer_join c4 kcons)) (then (ret 41)))
+      (if (ne (get kcons generation_id) 1) (then (ret 42)))
+      (let kr1 (call kc::kafka_consumer_poll c4 kcons 65536 200))
+      (if (or (not (get kr1 ok)) (ne (call batch::batch_record_count (get kr1 decoded_krb1)) 1)) (then (ret 43)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_value (get kr1 decoded_krb1) 0) "plain-payload-0")) (then (ret 44)))
+      (if (not (call kc::kafka_consumer_commit c4 kcons)) (then (ret 45)))
+      (if (not (call kc::kafka_consumer_leave c4 kcons)) (then (ret 46)))
+      (do (call kc::kafka_close c4))
+
+      ; Test E: Fail-closed on invalid SASL PLAIN credentials
+      (let cfg_bad (call kc::kafka_config_with_sasl_plain (call kc::kafka_config_default "127.0.0.1" {broker_ports["tcp"]}) "alice" "wrong-pw"))
+      (let cbad (call kc::kafka_connect cfg_bad))
+      (if (call kc::kafka_is_open cbad) (then (ret 50)))
+
+      (do (host io.write_bytes "KAFKA_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+                exe_ext = ".exe" if os.name == "nt" else ""
+                bin_p = root / f"kafka_app{exe_ext}"
+                run_cmd([self.terrane, "build", "plates/kafka_app", "--native", "--no-verify", "-o", str(bin_p)], cwd=root)
+                out = run_cmd([str(bin_p)], cwd=root)
+                assert out.stdout.strip() == b"KAFKA_E2E_OK", f"kafka_app failed:\n{out.stdout!r}\n{out.stderr!r}"
+            finally:
+                stop_ev.set()
+                tcp_srv.close()
+                tls_srv.close()
+                t_tcp.join(timeout=2.0)
+                t_tls.join(timeout=2.0)
+
+            assert metrics["plain_ok"] == 1, f"metrics={metrics}"
+            assert metrics["plain_rejected"] == 1, f"metrics={metrics}"
+            assert metrics["scram256_ok"] == 1, f"metrics={metrics}"
+            assert metrics["scram512_ok"] == 1, f"metrics={metrics}"
+            assert metrics["oauth_ok"] == 1, f"metrics={metrics}"
+            assert metrics["tls_conns"] == 2, f"metrics={metrics}"
+            assert metrics["crc32c_ok"] == 4, f"metrics={metrics}"
+            assert metrics["classic_join"] == 2, f"metrics={metrics}"
+            assert metrics["classic_hb"] >= 4, f"metrics={metrics}"
+            assert metrics["classic_leave"] == 2, f"metrics={metrics}"
+            assert metrics["kip848_join"] == 1, f"metrics={metrics}"
+            assert metrics["kip848_hb"] == 1, f"metrics={metrics}"
+            assert metrics["kip848_leave"] == 1, f"metrics={metrics}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -17548,6 +18092,7 @@ class NativeCliSuite:
             self.test_cel_ast_eval_sql_where_http_policy_and_gen_lowering,
             self.test_terrane_gen_phase2_proto_graphql_schema,
             self.test_xml_serdes_xpath_xslt_and_xquery,
+            self.test_ext_kafka_wire_sasl_produce_fetch_and_consumer_groups,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
