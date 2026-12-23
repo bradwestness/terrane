@@ -1,0 +1,69 @@
+; Unit tests for `cli/gen` hub & SQL/OpenAPI spokes.
+(module cli/gen/tests/gen_suite
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/gen/ir as ir)
+  (use cli/gen/sql_spoke as gsql)
+  (use cli/gen/openapi_spoke as goas)
+  (use cli/gen/emit as gemit)
+
+  (fn test_sql_spoke_and_hub_emit
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let spec "## Schema\n### table users -> User\n- id: int primary key\n- age: int (0..=150)\n- name: text\n## Queries\n### read get_user(id: int)\n```sql\nSELECT id, age, name FROM users WHERE id = :1\n```\n### write insert_user(age: int, name: text)\n```sql\nINSERT INTO users (age, name) VALUES (:1, :2)\n```\n")
+      (let r1 (call gsql::parse_sql_schema_to_ir spec "users_db" "postgres"))
+      (if (or (lt (len r1) 5) (ne (load_u8 r1 0) 0)) (then (ret false)))
+      (let ir1 (subslice_bytes r1 1 (sub (len r1) 1)))
+      (if (not (call ir::ir_validate ir1)) (then (ret false)))
+      (if (ne (call ir::ir_record_count ir1) 1) (then (ret false)))
+      (if (ne (call ir::ir_op_count ir1) 2) (then (ret false)))
+      ; Deterministic emission: identical IR produces identical bundle
+      (let b1 (call gemit::emit_plate_bundle ir1))
+      (let b2 (call gemit::emit_plate_bundle ir1))
+      (if (or (lt (len b1) 10) (ne (load_u8 b1 0) 0)) (then (ret false)))
+      (if (ne (len b1) (len b2)) (then (ret false)))
+      (if (not (call cur::slices_eq b1 0 (len b1) b2 0 (len b2))) (then (ret false)))
+      ; Must contain 8 files
+      (if (ne (call ir::rd_u32 b1 1) 8) (then (ret false)))
+      ; Reject write SQL inside ### read
+      (let bad "## Queries\n### read nuke(id: int)\n```sql\nDELETE FROM users WHERE id = :1\n```\n")
+      (let rb (call gsql::parse_sql_schema_to_ir bad "users_db" "sqlite"))
+      (if (or (eq (len rb) 0) (ne (load_u8 rb 0) 1)) (then (ret false)))
+      ; Drift lock clean vs schema drift vs file drift
+      (let lk "terrane-gen-lock/1\nschema_blake3 h1\nfile types.trn.v.md f1\n")
+      (let ft (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u32_le ft 1))
+      (do (call sb::str_buf_push_u32_le ft 14))
+      (do (call sb::str_buf_push_bytes ft "types.trn.v.md"))
+      (do (call sb::str_buf_push_u32_le ft 2))
+      (do (call sb::str_buf_push_bytes ft "f1"))
+      (let ftb (call sb::str_buf_finish ft))
+      (let ok_lk (call gemit::verify_drift_lock lk "h1" ftb))
+      (if (or (eq (len ok_lk) 0) (ne (load_u8 ok_lk 0) 0)) (then (ret false)))
+      (let bad_lk (call gemit::verify_drift_lock lk "h2" ftb))
+      (if (or (eq (len bad_lk) 0) (ne (load_u8 bad_lk 0) 1)) (then (ret false)))
+      (ret true)))
+
+  (fn test_openapi_spoke_and_hub_emit
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let oas "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"https://api.example.com\"}],\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\",\"required\":[\"id\",\"name\"],\"properties\":{\"id\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":9999},\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}}}}},\"paths\":{\"/pets/{id}\":{\"get\":{\"operationId\":\"get_pet\",\"parameters\":[{\"name\":\"id\",\"in\":\"path\",\"schema\":{\"type\":\"integer\"}}]}}}}")
+      (let r1 (call goas::parse_openapi_to_ir oas "pet_api"))
+      (if (or (lt (len r1) 5) (ne (load_u8 r1 0) 0)) (then (ret false)))
+      (let ir1 (subslice_bytes r1 1 (sub (len r1) 1)))
+      (if (not (call ir::ir_validate ir1)) (then (ret false)))
+      (if (ne (call ir::ir_record_count ir1) 1) (then (ret false)))
+      (if (ne (call ir::ir_op_count ir1) 1) (then (ret false)))
+      (let bun (call gemit::emit_plate_bundle ir1))
+      (if (or (lt (len bun) 10) (ne (load_u8 bun 0) 0)) (then (ret false)))
+      (if (ne (call ir::rd_u32 bun 1) 8) (then (ret false)))
+      ; Reject unsafe URL scheme
+      (let bad "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"file:///etc/passwd\"}]}")
+      (let rb (call goas::parse_openapi_to_ir bad "pet_api"))
+      (if (or (eq (len rb) 0) (ne (load_u8 rb 0) 1)) (then (ret false)))
+      (ret true)))
+)

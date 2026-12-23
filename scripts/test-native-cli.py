@@ -16698,7 +16698,10 @@ class NativeCliSuite:
                     "for (const f of (winEv.popstate || [])) f({});\n"
                     "for (const f of (winEv.devicemotion || [])) f({ accelerationIncludingGravity: { x: 1, y: 2, z: 9 } });\n"
                     "for (const f of (winEv.deviceorientation || [])) f({ alpha: 10, beta: 20, gamma: 30 });\n"
-                    "await new Promise(r => setTimeout(r, 80));\n"
+                    "const dl = Date.now() + 3000;\n"
+                    "while (Date.now() < dl && (!caps.sha256 || !caps.hmac || !caps.aes_pt || !caps.nfc_w || !caps.opfs || !caps.fstr_done)) {\n"
+                    "  await new Promise(r => setTimeout(r, 15));\n"
+                    "}\n"
                     "const eq = (k, exp) => { if (caps[k] !== exp) throw new Error(`${k}: got ${JSON.stringify(caps[k])}, want ${JSON.stringify(exp)}`); };\n"
                     "eq('ls', 'dark'); eq('ss', 't1'); eq('idb', 'v1'); eq('idbClosed', 1); eq('cache', 'cached-a'); eq('bc', 'ping-tab'); eq('lock', 'job1');\n"
                     "if (Array.from(caps.opfs || []).join(',') !== '0,42,255') throw new Error('opfs mismatch: ' + caps.opfs);\n"
@@ -16727,6 +16730,234 @@ class NativeCliSuite:
                 cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
                 jres = run_cmd(cmd, cwd=root)
                 assert jres.stdout.strip() == b"WEB_PLATFORM_APIS_V8_OK", f"Web Platform APIs V8 test failed:\n{jres.stdout!r}\n{jres.stderr!r}"
+
+    def test_terrane_gen_hub_sql_openapi_and_drift_lock(self) -> None:
+        """Suite #85: Verified Boundary Codegen (`terrane gen`) Hub + SQL/OpenAPI spokes + `ext/sql` + `gen.lock`."""
+        # 1. Verify & run Plate unit tests for `ext/sql` and `cli/gen`
+        for target in ("plates/ext/sql", "plates/cli/gen"):
+            vr = run_cmd([self.terrane, "verify", target, "-j", "4"], cwd=self.repo_root)
+            assert b"verify dir ok" in vr.stdout, f"verify failed for {target}:\n{vr.stdout}\n{vr.stderr}"
+            tr = run_cmd([self.terrane, "test", target], cwd=self.repo_root)
+            assert b"test suite(s) passed" in tr.stdout or b"passed" in tr.stdout, f"test failed for {target}:\n{tr.stdout}\n{tr.stderr}"
+
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane-gen-e2e-") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+
+            # 2. SQL Spoke (`terrane gen db`) across all 4 dialects + Z3 verification of generated Plate
+            sql_schema = root / "shop.schema.md"
+            sql_schema.write_text(
+                "# shop_db schema\n\n"
+                "## Schema\n\n"
+                "### table orders -> Order\n"
+                "- id: int (1..=1000000) primary key\n"
+                "- total_cents: int (0..=10000000)\n"
+                "- customer: text (1..=64)\n\n"
+                "## Queries\n\n"
+                "### read get_order(id: int)\n"
+                "```sql\n"
+                "SELECT id, total_cents, customer FROM orders WHERE id = :1\n"
+                "```\n\n"
+                "### write create_order(total_cents: int, customer: text)\n"
+                "```sql\n"
+                "INSERT INTO orders (total_cents, customer) VALUES (:1, :2)\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            for dialect, dial_id in [
+                ("sqlite", 1),
+                ("postgres", 2),
+                ("mysql", 3),
+                ("mssql", 4),
+            ]:
+                out_dir = root / "plates" / f"shop_{dialect}"
+                gr = run_cmd(
+                    [
+                        self.terrane, "gen", "db", str(sql_schema),
+                        "--dialect", dialect,
+                        "--name", f"shop_{dialect}",
+                        "-o", str(out_dir),
+                        "--json",
+                    ],
+                    cwd=root,
+                )
+                gdata = json.loads(gr.stdout.decode("utf-8"))
+                assert gdata["ok"] is True and gdata["files"] == 8, f"unexpected gen db json: {gdata}"
+                repo_trn = (out_dir / ".trn" / "repo.trn").read_text(encoding="utf-8")
+                assert f"(ret {dial_id})" in repo_trn, f"dialect {dialect} missing id {dial_id} in:\n{repo_trn}"
+                # Every generated Plate MUST pass `terrane verify` out of the box!
+                vgen = run_cmd([self.terrane, "verify", str(out_dir)], cwd=root)
+                assert b"verify dir ok" in vgen.stdout, f"generated {dialect} Plate failed verify:\n{vgen.stdout}\n{vgen.stderr}"
+
+            # 3. Reject write SQL inside `### read`
+            bad_sql = root / "bad.schema.md"
+            bad_sql.write_text(
+                "## Queries\n### read sneak(id: int)\n```sql\nDELETE FROM orders WHERE id = :1\n```\n",
+                encoding="utf-8",
+            )
+            r_bad_sql = run_cmd(
+                [self.terrane, "gen", "db", str(bad_sql), "-o", str(root / "plates" / "bad_db")],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_bad_sql.returncode != 0 and b"non-read-only" in r_bad_sql.stderr, (
+                f"expected read-only rejection, got rc={r_bad_sql.returncode} stderr={r_bad_sql.stderr!r}"
+            )
+
+            # 4. OpenAPI Spoke (`terrane gen client --openapi`) + Z3 verification of generated Plate
+            oas_path = root / "petstore.json"
+            oas_path.write_text(
+                json.dumps({
+                    "openapi": "3.1.0",
+                    "servers": [{"url": "https://api.petstore.test"}],
+                    "components": {
+                        "schemas": {
+                            "Pet": {
+                                "type": "object",
+                                "required": ["id", "name"],
+                                "properties": {
+                                    "id": {"type": "integer", "minimum": 1, "maximum": 99999},
+                                    "name": {"type": "string", "minLength": 1, "maxLength": 48},
+                                },
+                            }
+                        }
+                    },
+                    "paths": {
+                        "/pets/{id}": {
+                            "get": {
+                                "operationId": "get_pet",
+                                "parameters": [
+                                    {"name": "id", "in": "path", "schema": {"type": "integer"}},
+                                    {"name": "tag", "in": "query", "schema": {"type": "string"}},
+                                ],
+                            }
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
+            pet_dir = root / "plates" / "pet_api"
+            go = run_cmd(
+                [self.terrane, "gen", "client", "--openapi", str(oas_path), "--name", "pet_api", "-o", str(pet_dir)],
+                cwd=root,
+            )
+            assert b"gen ok: pet_api (8 files)" in go.stdout, f"unexpected gen client out: {go.stdout!r}"
+            vpet = run_cmd([self.terrane, "verify", str(pet_dir)], cwd=root)
+            assert b"verify dir ok" in vpet.stdout, f"generated OpenAPI Plate failed verify:\n{vpet.stdout}\n{vpet.stderr}"
+
+            # Reject unsafe server URL scheme
+            bad_oas = root / "bad_oas.json"
+            bad_oas.write_text('{"openapi":"3.1.0","servers":[{"url":"javascript:alert(1)"}]}', encoding="utf-8")
+            r_bad_oas = run_cmd(
+                [self.terrane, "gen", "client", "--openapi", str(bad_oas), "-o", str(root / "plates" / "bad_api")],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_bad_oas.returncode != 0 and b"unsafe OpenAPI server URL" in r_bad_oas.stderr
+
+            # 5. Native consumer exercising BOTH generated Plates (types + JSON codecs + SQL dialect + URL builder + mocks)
+            app_dir = root / "plates" / "consumer"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# consumer\n\nExercises generated SQL & OpenAPI boundary Plates.\n\n"
+                "## Permissions\n- Only: `alloc, io`\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# consumer/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc`)\n"
+                "- `shop_sqlite` (allow: `alloc`)\n"
+                "- `shop_postgres` (allow: `alloc`)\n"
+                "- `shop_mysql` (allow: `alloc`)\n"
+                "- `shop_mssql` (allow: `alloc`)\n"
+                "- `pet_api` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `e2e test driver`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                """(module consumer/main
+  (use std/core/slice as sl)
+  (use shop_sqlite/repo as sr_sq)
+  (use shop_postgres/types as st)
+  (use shop_postgres/repo as sr)
+  (use shop_postgres/mock as sm)
+  (use shop_mysql/repo as sr_my)
+  (use shop_mssql/repo as sr_ms)
+  (use pet_api/types as pt)
+  (use pet_api/client as pc)
+  (use pet_api/mock as pm)
+
+  (fn main
+    (params)
+    (eff alloc io)
+    (ret i64)
+    (body
+      ; SQL Plate: validated record + JSON codec roundtrip + all 4 SQL dialects + offline mock
+      (let ord (new st::Order 7 499 "Ada"))
+      (let bad1 (new st::Order 0 499 "Ada"))
+      (let bad2 (new st::Order 7 -1 "Ada"))
+      (if (not (call st::validate_Order ord)) (then (ret 10)))
+      (if (call st::validate_Order bad1) (then (ret 11)))
+      (if (call st::validate_Order bad2) (then (ret 12)))
+      (let oj (call st::encode_Order_json ord))
+      (let ord2 (call st::decode_Order_json oj))
+      (if (or (ne (get ord2 id) 7) (ne (get ord2 total_cents) 499)) (then (ret 13)))
+      (if (not (call sl::bytes_eq (get ord2 customer) "Ada")) (then (ret 14)))
+      (if (not (call sl::bytes_eq (call sr_sq::get_order_sql) "SELECT id, total_cents, customer FROM orders WHERE id = ?1")) (then (ret 15)))
+      (if (not (call sl::bytes_eq (call sr::get_order_sql) "SELECT id, total_cents, customer FROM orders WHERE id = $1")) (then (ret 16)))
+      (if (not (call sl::bytes_eq (call sr_my::get_order_sql) "SELECT id, total_cents, customer FROM orders WHERE id = ?")) (then (ret 17)))
+      (if (not (call sl::bytes_eq (call sr_ms::get_order_sql) "SELECT id, total_cents, customer FROM orders WHERE id = @p1")) (then (ret 18)))
+      (if (ne (call sr::dialect) 2) (then (ret 19)))
+      (let mk (call sm::mock_put "" "get_order:7" "{\\"id\\":7}"))
+      (if (not (call sl::bytes_eq (call sm::mock_get mk "get_order:7") "{\\"id\\":7}")) (then (ret 20)))
+
+      ; OpenAPI Plate: base_url + typed Pet codec + percent-encoded URL builder + offline mock
+      (if (not (call sl::bytes_eq (call pc::base_url) "https://api.petstore.test")) (then (ret 21)))
+      (let pet (new pt::Pet 42 "Milo"))
+      (let bad_pet (new pt::Pet 0 "Milo"))
+      (if (not (call pt::validate_Pet pet)) (then (ret 22)))
+      (if (call pt::validate_Pet bad_pet) (then (ret 23)))
+      (let pj (call pt::encode_Pet_json pet))
+      (let pet2 (call pt::decode_Pet_json pj))
+      (if (or (ne (get pet2 id) 42) (not (call sl::bytes_eq (get pet2 name) "Milo"))) (then (ret 24)))
+      (let url (call pc::get_pet_url 42 "good boy"))
+      (if (not (call sl::bytes_eq url "https://api.petstore.test/pets/42?tag=good%20boy")) (then (ret 25)))
+      (let pmk (call pm::mock_put "" "get_pet:42" "{\\"id\\":42,\\"name\\":\\"Milo\\"}"))
+      (if (not (call sl::bytes_eq (call pm::mock_get pmk "get_pet:42") "{\\"id\\":42,\\"name\\":\\"Milo\\"}")) (then (ret 26)))
+      (do (host io.write_bytes "GEN_HUB_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            app_bin = root / f"consumer{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/consumer", "--native", "--no-verify", "-o", str(app_bin)], cwd=root)
+            run_out = run_cmd([str(app_bin)], cwd=root)
+            assert run_out.stdout.strip() == b"GEN_HUB_E2E_OK", f"consumer failed:\n{run_out.stdout!r}\n{run_out.stderr!r}"
+
+            # 6. Drift detection (`terrane gen --check`)
+            pg_dir = root / "plates" / "shop_postgres"
+            # Clean check (standalone & with live schema)
+            c_ok = run_cmd([self.terrane, "gen", "--check", str(pg_dir), str(sql_schema), "--json"], cwd=root)
+            assert json.loads(c_ok.stdout.decode("utf-8"))["ok"] is True
+            # Tamper with a generated `.trn` file -> MUST fail closed!
+            repo_f = pg_dir / ".trn" / "repo.trn"
+            orig_repo = repo_f.read_text(encoding="utf-8")
+            repo_f.write_text(orig_repo + "\n; tampered\n", encoding="utf-8")
+            c_file_drift = run_cmd([self.terrane, "gen", "--check", str(pg_dir), str(sql_schema)], cwd=root, expect_ok=False)
+            assert c_file_drift.returncode != 0 and b"generated file drifted: .trn/repo.trn" in c_file_drift.stderr, (
+                f"expected file drift failure, got rc={c_file_drift.returncode} stderr={c_file_drift.stderr!r}"
+            )
+            repo_f.write_text(orig_repo, encoding="utf-8")
+            # Tamper with the source schema -> MUST fail closed!
+            sql_schema.write_text(sql_schema.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            c_schema_drift = run_cmd([self.terrane, "gen", "--check", str(pg_dir), str(sql_schema)], cwd=root, expect_ok=False)
+            assert c_schema_drift.returncode != 0 and b"schema_blake3 drifted" in c_schema_drift.stderr, (
+                f"expected schema drift failure, got rc={c_schema_drift.returncode} stderr={c_schema_drift.stderr!r}"
+            )
 
     def all_tests(self) -> list:
         return [
@@ -16814,6 +17045,7 @@ class NativeCliSuite:
             self.test_browser_wasm_js_handle_microkernel,
             self.test_browser_wasm_client_dir_and_at_wasm_bundling,
             self.test_browser_wasm_web_platform_api_suite,
+            self.test_terrane_gen_hub_sql_openapi_and_drift_lock,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

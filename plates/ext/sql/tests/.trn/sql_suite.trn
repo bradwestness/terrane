@@ -1,0 +1,48 @@
+; Unit tests for `ext/sql/driver`.
+(module ext/sql/tests/sql_suite
+  (use std/core/slice as sl)
+  (use ext/sql/driver as sq)
+
+  (fn test_dialects_and_read_only_guard
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let q "SELECT ':1' AS tag, name FROM users WHERE id = :1 AND age >= :2 -- :3")
+      (let r1 (call sq::rewrite_placeholders q sq::DIALECT_SQLITE))
+      (let r2 (call sq::rewrite_placeholders q sq::DIALECT_POSTGRES))
+      (let r3 (call sq::rewrite_placeholders q sq::DIALECT_MYSQL))
+      (let r4 (call sq::rewrite_placeholders q sq::DIALECT_MSSQL))
+      (if (not (call sl::bytes_eq r1 "SELECT ':1' AS tag, name FROM users WHERE id = ?1 AND age >= ?2 -- :3")) (then (ret false)))
+      (if (not (call sl::bytes_eq r2 "SELECT ':1' AS tag, name FROM users WHERE id = $1 AND age >= $2 -- :3")) (then (ret false)))
+      (if (not (call sl::bytes_eq r3 "SELECT ':1' AS tag, name FROM users WHERE id = ? AND age >= ? -- :3")) (then (ret false)))
+      (if (not (call sl::bytes_eq r4 "SELECT ':1' AS tag, name FROM users WHERE id = @p1 AND age >= @p2 -- :3")) (then (ret false)))
+      (if (ne (call sq::count_placeholders q) 2) (then (ret false)))
+      (if (not (call sq::sql_is_read_only q)) (then (ret false)))
+      (if (call sq::sql_is_read_only "SELECT 1; DELETE FROM users") (then (ret false)))
+      (if (call sq::sql_is_read_only "INSERT INTO users(name) VALUES(:1)") (then (ret false)))
+      (if (not (call sl::bytes_eq (call sq::sql_quote_ident "orders_v2" sq::DIALECT_MSSQL) "[orders_v2]")) (then (ret false)))
+      (if (ne (len (call sq::sql_quote_ident "bad;ident" sq::DIALECT_POSTGRES)) 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_typed_param_packing
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let p0 (call sq::params_new))
+      (let p1 (call sq::params_push_int p0 -42))
+      (let p2 (call sq::params_push_text p1 "alice@example.com"))
+      (let p3 (call sq::params_push_bool p2 true))
+      (let p4 (call sq::params_push_null p3))
+      (if (ne (call sq::params_count p4) 4) (then (ret false)))
+      (if (ne (call sq::params_kind_at p4 0) sq::PARAM_INT) (then (ret false)))
+      (if (ne (call sq::params_int_at p4 0) -42) (then (ret false)))
+      (if (ne (call sq::params_kind_at p4 1) sq::PARAM_TEXT) (then (ret false)))
+      (if (not (call sl::bytes_eq (call sq::params_text_at p4 1) "alice@example.com")) (then (ret false)))
+      (if (ne (call sq::params_kind_at p4 2) sq::PARAM_BOOL) (then (ret false)))
+      (if (ne (call sq::params_int_at p4 2) 1) (then (ret false)))
+      (if (ne (call sq::params_kind_at p4 3) sq::PARAM_NULL) (then (ret false)))
+      (if (ne (call sq::params_kind_at p4 4) -1) (then (ret false)))
+      (ret true)))
+)

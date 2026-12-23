@@ -37,6 +37,7 @@
   (const CMD_LSP i64 28)
   (const CMD_ORACLE_GRAMMAR i64 29)
   (const CMD_ORACLE_EVAL i64 30)
+  (const CMD_GEN i64 31)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
   (const CMD_ORACLE_GROUP i64 102)
@@ -89,9 +90,14 @@
   (const TAG_NO_VERIFY i64 45)
   (const TAG_FORMAT i64 46)
   (const TAG_ALL i64 47)
+  (const TAG_DIALECT i64 48)
+  (const TAG_OPENAPI i64 49)
+  (const TAG_PROTO i64 50)
+  (const TAG_GRAPHQL i64 51)
+  (const TAG_NAME i64 52)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 1272413422)
+  (const M_JSON i64 3419897070)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 1073741956)
   (const M_NO_CACHE i64 1141129396)
@@ -99,20 +105,21 @@
   (const M_NATIVE i64 48)
   (const M_TARGET i64 536870960)
   (const M_VERIFY i64 67633184)
-  (const M_CHECK i64 167772416)
+  (const M_CHECK i64 2315256064)
   (const M_FS_RO i64 524352)
   (const M_FS_ROOT i64 524352)
   (const M_Z3 i64 1074544804)
   (const M_SMT_MODE i64 1073741956)
   (const M_FN i64 68)
   (const M_SPEC i64 80)
-  (const M_OUT i64 1625294128)
+  (const M_OUT i64 3772777776)
   (const M_ARGS i64 64)
   (const M_SEED i64 262336)
   (const M_FUEL i64 64)
   (const M_COMPILER_DIR i64 256)
   (const M_PLATES_DIR i64 17195008)
   (const M_INIT_ONLY i64 65536)
+  (const M_FORCE i64 2147549184)
   (const M_TEST_ONLY i64 262144)
   (const M_SERVE_ONLY i64 524288)
   (const M_LINT_ONLY i64 1048576)
@@ -129,8 +136,9 @@
   (const M_NO_VERIFY i64 112)
   (const M_ORACLE_GRAMMAR_ONLY i64 536870912)
   (const M_BUILD_ONLY i64 32)
+  (const M_GEN_ONLY i64 2147483648)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build Plate(s) to .wasm, Component, or native (--all, -j <N>, --native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  gen <db|client> ...    Generate VerifiedMark boundary Plates from SQL schemas or OpenAPI (--dialect, --openapi, --check)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build Plate(s) to .wasm, Component, or native (--all, -j <N>, --native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -260,6 +268,7 @@
       (let _23 (call std/alloc/str_map::str_map_insert m "fetch" CMD_FETCH))
       (let _24 (call std/alloc/str_map::str_map_insert m "lsp" CMD_LSP))
       (let _25 (call std/alloc/str_map::str_map_insert m "oracle" CMD_ORACLE_GROUP))
+      (let _26 (call std/alloc/str_map::str_map_insert m "gen" CMD_GEN))
       (ret m)))
 
   ; Packs `(takes_val << 40) | (tag << 32) | allowed_mask` for the flag lookup table.
@@ -270,6 +279,41 @@
     (ret i64)
     (body
       (ret (add (add (mul takes_val 1099511627776) (mul tag 4294967296)) mask))))
+
+  ; Populates the second half of the CLI flag descriptor table in `StrMapI64`.
+  (fn add_flag_group_b
+    (params (mut m std/alloc/str_map::StrMapI64))
+    (eff alloc)
+    (req (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
+    (ens (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
+    (ret unit)
+    (body
+      (let _29 (call std/alloc/str_map::str_map_insert m "--release" (call pack_flag 0 TAG_RELEASE M_RELEASE)))
+      (let _30 (call std/alloc/str_map::str_map_insert m "--logo" (call pack_flag 1 TAG_LOGO M_DOC_ONLY)))
+      (let _31 (call std/alloc/str_map::str_map_insert m "--component" (call pack_flag 0 TAG_COMPONENT M_COMPONENT)))
+      (let _32 (call std/alloc/str_map::str_map_insert m "--dep" (call pack_flag 1 TAG_DEP M_PLATE_COMPOSE_ONLY)))
+      (let _33 (call std/alloc/str_map::str_map_insert m "--hash" (call pack_flag 1 TAG_HASH M_HASH)))
+      (let _34 (call std/alloc/str_map::str_map_insert m "--native" (call pack_flag 0 TAG_NATIVE M_NATIVE)))
+      (let _35 (call std/alloc/str_map::str_map_insert m "--attestations" (call pack_flag 1 TAG_ATTESTATIONS M_ATTESTATIONS)))
+      (let _36 (call std/alloc/str_map::str_map_insert m "--version" (call pack_flag 1 TAG_VERSION M_UPGRADE_ONLY)))
+      (let _37 (call std/alloc/str_map::str_map_insert m "--rollback" (call pack_flag 0 TAG_ROLLBACK M_UPGRADE_ONLY)))
+      (let _38 (call std/alloc/str_map::str_map_insert m "--source" (call pack_flag 1 TAG_SOURCE M_UPGRADE_ONLY)))
+      (let _39 (call std/alloc/str_map::str_map_insert m "-j" (call pack_flag 1 TAG_JOBS M_JOBS)))
+      (let _40 (call std/alloc/str_map::str_map_insert m "--jobs" (call pack_flag 1 TAG_JOBS M_JOBS)))
+      (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_TARGET)))
+      (let _42 (call std/alloc/str_map::str_map_insert m "--interval" (call pack_flag 1 TAG_INTERVAL M_DEV_ONLY)))
+      (let _43 (call std/alloc/str_map::str_map_insert m "--max-reloads" (call pack_flag 1 TAG_MAX_RELOADS M_DEV_ONLY)))
+      (let _44 (call std/alloc/str_map::str_map_insert m "--frozen" (call pack_flag 0 TAG_FROZEN M_FETCH_ONLY)))
+      (let _45 (call std/alloc/str_map::str_map_insert m "--lockfile" (call pack_flag 1 TAG_LOCKFILE M_FETCH_ONLY)))
+      (let _46 (call std/alloc/str_map::str_map_insert m "--no-verify" (call pack_flag 0 TAG_NO_VERIFY M_NO_VERIFY)))
+      (let _47 (call std/alloc/str_map::str_map_insert m "--format" (call pack_flag 1 TAG_FORMAT M_ORACLE_GRAMMAR_ONLY)))
+      (let _48 (call std/alloc/str_map::str_map_insert m "--all" (call pack_flag 0 TAG_ALL M_BUILD_ONLY)))
+      (let _49 (call std/alloc/str_map::str_map_insert m "--dialect" (call pack_flag 1 TAG_DIALECT M_GEN_ONLY)))
+      (let _50 (call std/alloc/str_map::str_map_insert m "--openapi" (call pack_flag 1 TAG_OPENAPI M_GEN_ONLY)))
+      (let _51 (call std/alloc/str_map::str_map_insert m "--proto" (call pack_flag 1 TAG_PROTO M_GEN_ONLY)))
+      (let _52 (call std/alloc/str_map::str_map_insert m "--graphql" (call pack_flag 1 TAG_GRAPHQL M_GEN_ONLY)))
+      (let _53 (call std/alloc/str_map::str_map_insert m "--name" (call pack_flag 1 TAG_NAME M_GEN_ONLY)))
+      (ret unit)))
 
   ; Populates the CLI flag descriptor table in `StrMapI64`.
   (fn build_flag_map
@@ -302,31 +346,12 @@
       (let _21 (call std/alloc/str_map::str_map_insert m "--fs-read-only" (call pack_flag 0 TAG_FS_RO M_FS_RO)))
       (let _22 (call std/alloc/str_map::str_map_insert m "--lib" (call pack_flag 0 TAG_LIB M_INIT_ONLY)))
       (let _23 (call std/alloc/str_map::str_map_insert m "--workspace" (call pack_flag 0 TAG_WORKSPACE M_INIT_ONLY)))
-      (let _24 (call std/alloc/str_map::str_map_insert m "--force" (call pack_flag 0 TAG_FORCE M_INIT_ONLY)))
+      (let _24 (call std/alloc/str_map::str_map_insert m "--force" (call pack_flag 0 TAG_FORCE M_FORCE)))
       (let _25 (call std/alloc/str_map::str_map_insert m "--filter" (call pack_flag 1 TAG_FILTER M_TEST_ONLY)))
       (let _26 (call std/alloc/str_map::str_map_insert m "--host" (call pack_flag 1 TAG_HOST M_SERVE_ONLY)))
       (let _27 (call std/alloc/str_map::str_map_insert m "--port" (call pack_flag 1 TAG_PORT M_SERVE_ONLY)))
       (let _28 (call std/alloc/str_map::str_map_insert m "--profile" (call pack_flag 1 TAG_PROFILE M_LINT_ONLY)))
-      (let _29 (call std/alloc/str_map::str_map_insert m "--release" (call pack_flag 0 TAG_RELEASE M_RELEASE)))
-      (let _30 (call std/alloc/str_map::str_map_insert m "--logo" (call pack_flag 1 TAG_LOGO M_DOC_ONLY)))
-      (let _31 (call std/alloc/str_map::str_map_insert m "--component" (call pack_flag 0 TAG_COMPONENT M_COMPONENT)))
-      (let _32 (call std/alloc/str_map::str_map_insert m "--dep" (call pack_flag 1 TAG_DEP M_PLATE_COMPOSE_ONLY)))
-      (let _33 (call std/alloc/str_map::str_map_insert m "--hash" (call pack_flag 1 TAG_HASH M_HASH)))
-      (let _34 (call std/alloc/str_map::str_map_insert m "--native" (call pack_flag 0 TAG_NATIVE M_NATIVE)))
-      (let _35 (call std/alloc/str_map::str_map_insert m "--attestations" (call pack_flag 1 TAG_ATTESTATIONS M_ATTESTATIONS)))
-      (let _36 (call std/alloc/str_map::str_map_insert m "--version" (call pack_flag 1 TAG_VERSION M_UPGRADE_ONLY)))
-      (let _37 (call std/alloc/str_map::str_map_insert m "--rollback" (call pack_flag 0 TAG_ROLLBACK M_UPGRADE_ONLY)))
-      (let _38 (call std/alloc/str_map::str_map_insert m "--source" (call pack_flag 1 TAG_SOURCE M_UPGRADE_ONLY)))
-      (let _39 (call std/alloc/str_map::str_map_insert m "-j" (call pack_flag 1 TAG_JOBS M_JOBS)))
-      (let _40 (call std/alloc/str_map::str_map_insert m "--jobs" (call pack_flag 1 TAG_JOBS M_JOBS)))
-      (let _41 (call std/alloc/str_map::str_map_insert m "--target" (call pack_flag 1 TAG_TARGET M_TARGET)))
-      (let _42 (call std/alloc/str_map::str_map_insert m "--interval" (call pack_flag 1 TAG_INTERVAL M_DEV_ONLY)))
-      (let _43 (call std/alloc/str_map::str_map_insert m "--max-reloads" (call pack_flag 1 TAG_MAX_RELOADS M_DEV_ONLY)))
-      (let _44 (call std/alloc/str_map::str_map_insert m "--frozen" (call pack_flag 0 TAG_FROZEN M_FETCH_ONLY)))
-      (let _45 (call std/alloc/str_map::str_map_insert m "--lockfile" (call pack_flag 1 TAG_LOCKFILE M_FETCH_ONLY)))
-      (let _46 (call std/alloc/str_map::str_map_insert m "--no-verify" (call pack_flag 0 TAG_NO_VERIFY M_NO_VERIFY)))
-      (let _47 (call std/alloc/str_map::str_map_insert m "--format" (call pack_flag 1 TAG_FORMAT M_ORACLE_GRAMMAR_ONLY)))
-      (let _48 (call std/alloc/str_map::str_map_insert m "--all" (call pack_flag 0 TAG_ALL M_BUILD_ONLY)))
+      (do (call add_flag_group_b m))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -387,24 +412,24 @@
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "trn" 0 3) (call std/core/cursor::slices_eq src s l "spec" 0 4)))))
 
-  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 30` without shifting overflow.
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 31` without shifting overflow.
   (fn cmd_bit
     (params (val cmd_id i64))
     (eff)
-    (req (and (ge cmd_id 1) (le cmd_id 30)))
+    (req (and (ge cmd_id 1) (le cmd_id 31)))
     (ret i64)
     (body
       (let_mut b 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 1073741824)))
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 2147483648)))
         (decreases (sub cmd_id i))
-        (and (lt i cmd_id) (le b 536870912))
+        (and (lt i cmd_id) (le b 1073741824))
         (set b (mul b 2))
         (set i (add i 1)))
       (ret b)))
 
-  ; Maps a validated CLI command ID (`1..=30`) to its owning capability-scoped tool binary:
+  ; Maps a validated CLI command ID (`1..=31`) to its owning capability-scoped tool binary:
   ; `1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, `0` = invalid.
   (fn tool_for_cmd
     (params (val cmd_id i64))
@@ -418,7 +443,7 @@
         (then (ret 2)))
       (if (or (eq cmd_id CMD_SERVE) (eq cmd_id CMD_PLATE_PULL) (eq cmd_id CMD_PLATE_PUSH) (eq cmd_id CMD_UPGRADE) (eq cmd_id CMD_DEV) (eq cmd_id CMD_FETCH))
         (then (ret 3)))
-      (if (or (eq cmd_id CMD_WIT) (eq cmd_id CMD_DOC) (eq cmd_id CMD_PLATE_INSPECT) (eq cmd_id CMD_MCP) (eq cmd_id CMD_INIT) (eq cmd_id CMD_STD_LIST) (eq cmd_id CMD_OPENAPI) (eq cmd_id CMD_LSP))
+      (if (or (eq cmd_id CMD_WIT) (eq cmd_id CMD_DOC) (eq cmd_id CMD_PLATE_INSPECT) (eq cmd_id CMD_MCP) (eq cmd_id CMD_INIT) (eq cmd_id CMD_STD_LIST) (eq cmd_id CMD_OPENAPI) (eq cmd_id CMD_LSP) (eq cmd_id CMD_GEN))
         (then (ret 4)))
       (ret 0)))
 
@@ -559,7 +584,7 @@
             (else (ret (call make_err_slice "error: unknown oracle subcommand '" argv_nul s1 l1 "' (expected grammar or eval)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 30))
+      (if (or (lt cmd_id 1) (gt cmd_id 31))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))

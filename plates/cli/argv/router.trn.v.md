@@ -137,10 +137,14 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"build\x00--all\x00-j\x004" | "0.1.0" | 0 |
 | b"build\x00--all\x00plates/tools\x00-o\x00out\x00--native\x00--no-verify\x00--jobs\x005\x00--json" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--all" | "0.1.0" | 2 |
+| b"gen\x00db\x00schema.md\x00--dialect\x00postgres\x00-o\x00plates/shop_db" | "0.1.0" | 0 |
+| b"gen\x00client\x00--openapi\x00api.json\x00--name\x00pet_api\x00-o\x00plates/pet_api" | "0.1.0" | 0 |
+| b"gen\x00--check\x00plates/shop_db" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--openapi\x00api.json" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=30`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=31`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -177,4 +181,5 @@ Maps a validated CLI command ID (`1..=30`) to its owning capability-scoped tool 
 | 28 | 4 |
 | 29 | 1 |
 | 30 | 1 |
-| 31 | 0 |
+| 31 | 4 |
+| 32 | 0 |

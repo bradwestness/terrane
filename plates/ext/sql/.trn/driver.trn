@@ -1,0 +1,432 @@
+; Common SQL dialect, placeholder rewriting, read-only guard, and typed parameter TLV (`ext/sql/driver`).
+(module ext/sql/driver
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const DIALECT_SQLITE i64 1)
+  (const DIALECT_POSTGRES i64 2)
+  (const DIALECT_MYSQL i64 3)
+  (const DIALECT_MSSQL i64 4)
+  (const PARAM_NULL i64 0)
+  (const PARAM_INT i64 1)
+  (const PARAM_TEXT i64 2)
+  (const PARAM_BOOL i64 3)
+
+  (fn is_ws (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (eq c 32) (eq c 9) (eq c 10) (eq c 13)))))
+
+  (fn is_digit (params (val c i64)) (eff) (ens (eq result (and (ge c 48) (le c 57)))) (ret bool)
+    (body (ret (and (ge c 48) (le c 57)))))
+
+  (fn is_ident_char (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57)) (eq c 95)))))
+
+  (fn to_upper (params (val c i64)) (eff) (ret i64)
+    (body
+      (if (and (ge c 97) (le c 122)) (then (ret (sub c 32))))
+      (ret c)))
+
+  (fn word_eq_ci
+    (params (ref s bytes) (val pos i64) (val wlen i64) (ref lit bytes))
+    (eff)
+    (req (and (ge pos 0) (ge wlen 0) (le pos (len s)) (le wlen (sub (len s) pos))))
+    (ret bool)
+    (body
+      (if (ne wlen (len lit)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i wlen))) (decreases (sub wlen i)) (lt i wlen)
+        (if (ne (call to_upper (load_u8 s (add pos i))) (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn dialect_from_name
+    (params (ref name bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 4)))
+    (ret i64)
+    (body
+      (let n (len name))
+      (if (call word_eq_ci name 0 n "SQLITE") (then (ret DIALECT_SQLITE)))
+      (if (or (call word_eq_ci name 0 n "POSTGRES") (call word_eq_ci name 0 n "POSTGRESQL")) (then (ret DIALECT_POSTGRES)))
+      (if (call word_eq_ci name 0 n "MYSQL") (then (ret DIALECT_MYSQL)))
+      (if (or (call word_eq_ci name 0 n "MSSQL") (call word_eq_ci name 0 n "SQLSERVER")) (then (ret DIALECT_MSSQL)))
+      (ret 0)))
+
+  (fn dialect_name
+    (params (val dialect i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq dialect DIALECT_SQLITE) (then (ret "sqlite")))
+      (if (eq dialect DIALECT_POSTGRES) (then (ret "postgres")))
+      (if (eq dialect DIALECT_MYSQL) (then (ret "mysql")))
+      (if (eq dialect DIALECT_MSSQL) (then (ret "mssql")))
+      (ret "")))
+
+  ; Skips a single-quoted SQL literal starting at `pos` (`sql[pos] == 39`), returning index after closing quote.
+  (fn skip_sql_string
+    (params (ref sql bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (lt pos (len sql))))
+    (ens (and (gt result pos) (le result (len sql))))
+    (ret i64)
+    (body
+      (let n (len sql))
+      (let_mut i (add pos 1))
+      (while (inv (and (gt i pos) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 sql i) 39)
+          (then
+            (if (and (gt (sub n i) 1) (eq (load_u8 sql (add i 1)) 39))
+              (then (set i (add i 2)))
+              (else (ret (add i 1)))))
+          (else (set i (add i 1)))))
+      (ret n)))
+
+  ; Skips a `-- ...` line comment starting at `pos`, returning index of `\n` or `len(sql)`.
+  (fn skip_sql_comment
+    (params (ref sql bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (lt pos (len sql))))
+    (ens (and (gt result pos) (le result (len sql))))
+    (ret i64)
+    (body
+      (let n (len sql))
+      (let_mut i (add pos 1))
+      (while (inv (and (gt i pos) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 sql i) 10) (then (ret i)))
+        (set i (add i 1)))
+      (ret n)))
+
+  (fn rewrite_placeholders
+    (params (ref sql_template bytes) (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len sql_template))
+      (let out (call sb::str_buf_new (select (le n 65500) (add n 32) 4096)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 sql_template i))
+        (if (eq c 39)
+          (then
+            (let e (call skip_sql_string sql_template i))
+            (do (call sb::str_buf_push_slice out sql_template i (sub e i)))
+            (set i e))
+          (elif (and (eq c 45) (gt (sub n i) 1) (eq (load_u8 sql_template (add i 1)) 45))
+            (let e (call skip_sql_comment sql_template i))
+            (do (call sb::str_buf_push_slice out sql_template i (sub e i)))
+            (set i e))
+          (elif (and (eq c 58) (gt (sub n i) 1) (call is_digit (load_u8 sql_template (add i 1)))
+                     (or (eq i 0) (ne (load_u8 sql_template (sub i 1)) 58)))
+            (let dstart (add i 1))
+            (let_mut j dstart)
+            (while (inv (and (ge j dstart) (le j n))) (decreases (sub n j)) (and (lt j n) (call is_digit (load_u8 sql_template j)))
+              (set j (add j 1)))
+            (if (eq dialect DIALECT_POSTGRES)
+              (then (do (call sb::str_buf_push_u8 out 36)) (do (call sb::str_buf_push_slice out sql_template dstart (sub j dstart))))
+              (elif (eq dialect DIALECT_MYSQL)
+                (do (call sb::str_buf_push_u8 out 63)))
+              (elif (eq dialect DIALECT_MSSQL)
+                (do (call sb::str_buf_push_bytes out "@p")) (do (call sb::str_buf_push_slice out sql_template dstart (sub j dstart))))
+              (else
+                (do (call sb::str_buf_push_u8 out 63)) (do (call sb::str_buf_push_slice out sql_template dstart (sub j dstart)))))
+            (set i j))
+          (else
+            (do (call sb::str_buf_push_u8 out c))
+            (set i (add i 1)))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn count_placeholders
+    (params (ref sql_template bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len sql_template))
+      (let_mut max_idx 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge max_idx 0))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 sql_template i))
+        (if (eq c 39)
+          (then (set i (call skip_sql_string sql_template i)))
+          (elif (and (eq c 45) (gt (sub n i) 1) (eq (load_u8 sql_template (add i 1)) 45))
+            (set i (call skip_sql_comment sql_template i)))
+          (elif (and (eq c 58) (gt (sub n i) 1) (call is_digit (load_u8 sql_template (add i 1)))
+                     (or (eq i 0) (ne (load_u8 sql_template (sub i 1)) 58)))
+            (let_mut j (add i 1))
+            (let_mut v 0)
+            (while (inv (and (ge j (add i 1)) (le j n) (ge v 0) (le v 1000000))) (decreases (sub n j))
+              (lt j n)
+              (let dc (load_u8 sql_template j))
+              (if (or (lt dc 48) (gt dc 57)) (then (break)))
+              (let d (sub dc 48))
+              (if (lt v 10000) (then (set v (add (mul v 10) d))))
+              (set j (add j 1)))
+            (if (gt v max_idx) (then (set max_idx v)))
+            (set i j))
+          (else (set i (add i 1)))))
+      (ret max_idx)))
+
+  (fn is_write_kw
+    (params (ref s bytes) (val pos i64) (val wlen i64))
+    (eff)
+    (req (and (ge pos 0) (ge wlen 0) (le pos (len s)) (le wlen (sub (len s) pos))))
+    (ret bool)
+    (body
+      (ret (or
+        (call word_eq_ci s pos wlen "INSERT")
+        (call word_eq_ci s pos wlen "UPDATE")
+        (call word_eq_ci s pos wlen "DELETE")
+        (call word_eq_ci s pos wlen "DROP")
+        (call word_eq_ci s pos wlen "ALTER")
+        (call word_eq_ci s pos wlen "CREATE")
+        (call word_eq_ci s pos wlen "TRUNCATE")
+        (call word_eq_ci s pos wlen "REPLACE")
+        (call word_eq_ci s pos wlen "ATTACH")
+        (call word_eq_ci s pos wlen "PRAGMA")))))
+
+  (fn sql_is_read_only
+    (params (ref sql_template bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len sql_template))
+      (let_mut i 0)
+      (let_mut seen_first false)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 sql_template i))
+        (if (call is_ws c)
+          (then (set i (add i 1)))
+          (elif (eq c 39) (set i (call skip_sql_string sql_template i)))
+          (elif (and (eq c 45) (gt (sub n i) 1) (eq (load_u8 sql_template (add i 1)) 45))
+            (set i (call skip_sql_comment sql_template i)))
+          (elif (eq c 59) (ret false))
+          (elif (call is_ident_char c)
+            (let ws i)
+            (let_mut j (add i 1))
+            (while (inv (and (gt j ws) (le j n))) (decreases (sub n j)) (and (lt j n) (call is_ident_char (load_u8 sql_template j)))
+              (set j (add j 1)))
+            (let wl (sub j ws))
+            (if (not seen_first)
+              (then
+                (set seen_first true)
+                (if (not (or (call word_eq_ci sql_template ws wl "SELECT")
+                             (call word_eq_ci sql_template ws wl "WITH")
+                             (call word_eq_ci sql_template ws wl "VALUES")
+                             (call word_eq_ci sql_template ws wl "EXPLAIN")))
+                  (then (ret false)))))
+            (if (call is_write_kw sql_template ws wl) (then (ret false)))
+            (set i j))
+          (else (set i (add i 1)))))
+      (ret seen_first)))
+
+  (fn sql_quote_ident
+    (params (ref ident bytes) (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len ident))
+      (if (or (eq n 0) (gt n 128)) (then (ret "")))
+      (let c0 (load_u8 ident 0))
+      (if (not (or (and (ge c0 65) (le c0 90)) (and (ge c0 97) (le c0 122)) (eq c0 95))) (then (ret "")))
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (not (call is_ident_char (load_u8 ident i))) (then (ret "")))
+        (set i (add i 1)))
+      (let out (call sb::str_buf_new (add n 4)))
+      (let open_c (select (eq dialect DIALECT_MYSQL) 96 (select (eq dialect DIALECT_MSSQL) 91 34)))
+      (let close_c (select (eq dialect DIALECT_MYSQL) 96 (select (eq dialect DIALECT_MSSQL) 93 34)))
+      (do (call sb::str_buf_push_u8 out open_c))
+      (do (call sb::str_buf_push_bytes out ident))
+      (do (call sb::str_buf_push_u8 out close_c))
+      (ret (call sb::str_buf_finish out))))
+
+  ; --- Typed parameter-list TLV (`[u32_le count][tag u8, payload...]*`) ---
+  (fn rd_u32
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 4) (le off (sub (len b) 4))))
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor b0 (bor (shl b1 8) (bor (shl b2 16) (shl b3 24)))))))
+
+  (fn rd_i64
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 8) (le off (sub (len b) 8))))
+    (ret i64)
+    (body
+      (let lo (call rd_u32 b off))
+      (let hi (call rd_u32 b (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn params_new
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 4))
+    (ret bytes)
+    (body (ret (alloc_bytes 4))))
+
+  (fn params_count
+    (params (ref plist bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (lt (len plist) 4) (then (ret 0)))
+      (ret (call rd_u32 plist 0))))
+
+  (fn plist_clone_inc
+    (params (ref plist bytes) (val extra i64))
+    (eff alloc)
+    (req (and (ge extra 1) (le extra 1048576)))
+    (ens (and (ge (get result count) 4) (le (get result count) (len (get result data)))))
+    (ret sb::StrBuf)
+    (body
+      (let pn (len plist))
+      (let_mut cnt0 0)
+      (if (ge pn 4) (then (set cnt0 (call rd_u32 plist 0))))
+      (let cnt (select (lt cnt0 1000000) (add cnt0 1) 1000000))
+      (let cap0 (add (select (le pn 65000) pn 4096) (select (le extra 4096) extra 4096)))
+      (let cap (select (le cap0 65536) cap0 65536))
+      (let out (call sb::str_buf_new cap))
+      (do (call sb::str_buf_push_u32_le out cnt))
+      (if (gt pn 4) (then (do (call sb::str_buf_push_slice out plist 4 (sub pn 4)))))
+      (ret out)))
+
+  (fn params_push_null
+    (params (ref plist bytes))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 1))
+      (do (call sb::str_buf_push_u8 out PARAM_NULL))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 5) (then (ret (alloc_bytes 5))))
+      (ret res)))
+
+  (fn params_push_int
+    (params (ref plist bytes) (val val i64))
+    (eff alloc)
+    (ens (ge (len result) 13))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 9))
+      (do (call sb::str_buf_push_u8 out PARAM_INT))
+      (do (call sb::str_buf_push_u32_le out (band val 4294967295)))
+      (do (call sb::str_buf_push_u32_le out (band (shr_u val 32) 4294967295)))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 13) (then (ret (alloc_bytes 13))))
+      (ret res)))
+
+  (fn params_push_bool
+    (params (ref plist bytes) (val val bool))
+    (eff alloc)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 2))
+      (do (call sb::str_buf_push_u8 out PARAM_BOOL))
+      (do (call sb::str_buf_push_u8 out (select val 1 0)))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 6) (then (ret (alloc_bytes 6))))
+      (ret res)))
+
+  (fn params_push_text
+    (params (ref plist bytes) (ref val bytes))
+    (eff alloc)
+    (ens (ge (len result) 9))
+    (ret bytes)
+    (body
+      (let vn (len val))
+      (let clamped (select (le vn 1048570) vn 1048570))
+      (let out (call plist_clone_inc plist (add clamped 5)))
+      (do (call sb::str_buf_push_u8 out PARAM_TEXT))
+      (do (call sb::str_buf_push_u32_le out clamped))
+      (if (gt clamped 0) (then (do (call sb::str_buf_push_slice out val 0 clamped))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 9) (then (ret (alloc_bytes 9))))
+      (ret res)))
+
+  ; Seeks to byte offset of 0-based param `idx` in `plist`, returning `-1` if out of bounds.
+  (fn param_offset_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ens (and (ge result -1) (lt result (len plist))))
+    (ret i64)
+    (body
+      (let n (len plist))
+      (if (or (lt n 4) (lt idx 0)) (then (ret -1)))
+      (let cnt (call rd_u32 plist 0))
+      (if (ge idx cnt) (then (ret -1)))
+      (let_mut p 4)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i idx) (ge p 4) (le p n))) (decreases (sub idx i)) (and (lt i idx) (lt p n))
+        (let tag (load_u8 plist p))
+        (set p (add p 1))
+        (if (eq tag PARAM_NULL)
+          (then (set p p))
+          (elif (eq tag PARAM_INT)
+            (if (gt 8 (sub n p)) (then (ret -1)))
+            (set p (add p 8)))
+          (elif (eq tag PARAM_BOOL)
+            (if (gt 1 (sub n p)) (then (ret -1)))
+            (set p (add p 1)))
+          (elif (eq tag PARAM_TEXT)
+            (if (gt 4 (sub n p)) (then (ret -1)))
+            (let sl (call rd_u32 plist p))
+            (set p (add p 4))
+            (if (gt sl (sub n p)) (then (ret -1)))
+            (set p (add p sl)))
+          (else (ret -1)))
+        (set i (add i 1)))
+      (if (or (ne i idx) (ge p n)) (then (ret -1)))
+      (ret p)))
+
+  (fn params_kind_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ens (and (ge result -1) (le result 3)))
+    (ret i64)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret -1)))
+      (let t (load_u8 plist p))
+      (if (gt t 3) (then (ret -1)))
+      (ret t)))
+
+  (fn params_int_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret 0)))
+      (let n (len plist))
+      (let t (load_u8 plist p))
+      (if (and (eq t PARAM_INT) (ge (sub n p) 9)) (then (ret (call rd_i64 plist (add p 1)))))
+      (if (and (eq t PARAM_BOOL) (ge (sub n p) 2)) (then (ret (load_u8 plist (add p 1)))))
+      (ret 0)))
+
+  (fn params_text_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret "")))
+      (let n (len plist))
+      (if (or (ne (load_u8 plist p) PARAM_TEXT) (lt (sub n p) 5)) (then (ret "")))
+      (let sl (call rd_u32 plist (add p 1)))
+      (let s0 (add p 5))
+      (if (gt sl (sub n s0)) (then (ret "")))
+      (ret (subslice_bytes plist s0 sl))))
+)

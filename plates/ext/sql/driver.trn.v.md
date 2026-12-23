@@ -1,0 +1,155 @@
+# ext/sql/driver
+
+Z3-verified SQL dialect normalization (`?1` SQLite, `$1` Postgres, `?` MySQL, `@p1` MSSQL),
+canonical `:1`/`:2` placeholder rewriting (skipping string literals and `--` comments),
+read-only SQL capability guard (`sql_is_read_only`), safe identifier quoting, and typed
+parameter-list TLV packing (`params_*`) for zero-interpolation parameterized execution.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+
+## Constants
+- `DIALECT_SQLITE = 1`
+- `DIALECT_POSTGRES = 2`
+- `DIALECT_MYSQL = 3`
+- `DIALECT_MSSQL = 4`
+- `PARAM_NULL = 0`
+- `PARAM_INT = 1`
+- `PARAM_TEXT = 2`
+- `PARAM_BOOL = 3`
+
+## Limits
+- Wasm size: <= 24 KB
+- Memory: <= 512 KB
+- Fuel: <= 500,000
+- Overflow: checked
+
+## Behavior
+
+### `dialect_from_name(name: bytes) -> int`
+Maps dialect name (`"sqlite"`, `"postgres"`, `"postgresql"`, `"mysql"`, `"mssql"`, `"sqlserver"`) to `1..=4`, or `0` if unknown.
+- Returns `0 <= result <= 4`
+
+| name | returns |
+| --- | --- |
+| "sqlite" | 1 |
+| "postgres" | 2 |
+| "mysql" | 3 |
+| "mssql" | 4 |
+| "oracle" | 0 |
+
+### `dialect_name(dialect: int) -> bytes`
+Returns the canonical lowercase dialect name for `1..=4`, or `""` if unknown.
+
+| dialect | returns |
+| --- | --- |
+| 1 | "sqlite" |
+| 2 | "postgres" |
+| 3 | "mysql" |
+| 4 | "mssql" |
+| 0 | "" |
+
+### `rewrite_placeholders(sql_template: bytes, dialect: int) -> bytes`
+Rewrites canonical `:1`, `:2`, ... bind placeholders outside `'...'` string literals and `--` line
+comments into dialect-specific placeholders (`?1` SQLite, `$1` Postgres, `?` MySQL, `@p1` MSSQL).
+
+| sql_template | dialect | returns |
+| --- | --- | --- |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 1 | "SELECT * FROM users WHERE id = ?1 AND active = ?2" |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 2 | "SELECT * FROM users WHERE id = $1 AND active = $2" |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 3 | "SELECT * FROM users WHERE id = ? AND active = ?" |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 4 | "SELECT * FROM users WHERE id = @p1 AND active = @p2" |
+| "SELECT ':1' AS lit, id FROM t WHERE id = :1" | 2 | "SELECT ':1' AS lit, id FROM t WHERE id = $1" |
+
+### `count_placeholders(sql_template: bytes) -> int`
+Returns the highest 1-based `:N` placeholder index referenced outside string literals and comments (`0` if none).
+- Returns `result >= 0`
+
+| sql_template | returns |
+| --- | --- |
+| "SELECT * FROM users" | 0 |
+| "SELECT * FROM users WHERE id = :1 AND age >= :2" | 2 |
+| "SELECT ':99' FROM users WHERE id = :1" | 1 |
+
+### `sql_is_read_only(sql_template: bytes) -> bool`
+Returns `true` iff `sql_template` is a single read-only query (`SELECT`, `WITH`, `VALUES`, or `EXPLAIN`)
+with no stacked semicolons and no mutating SQL keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`,
+`CREATE`, `TRUNCATE`, `REPLACE`, `ATTACH`, `PRAGMA`) outside single-quoted string literals.
+
+| sql_template | returns |
+| --- | --- |
+| "SELECT id, email FROM users WHERE id = :1" | true |
+| "SELECT 'DELETE FROM users' AS note FROM users" | true |
+| "INSERT INTO users(email) VALUES(:1)" | false |
+| "SELECT 1; DROP TABLE users" | false |
+| "UPDATE users SET active = 0 WHERE id = :1" | false |
+
+### `sql_quote_ident(ident: bytes, dialect: int) -> bytes`
+Safely quotes an ASCII SQL identifier (`[A-Za-z_][A-Za-z0-9_]*`, `<= 128` bytes) for `dialect`,
+returning `""` if invalid.
+
+| ident | dialect | returns |
+| --- | --- | --- |
+| "users" | 1 | "\"users\"" |
+| "users" | 2 | "\"users\"" |
+| "users" | 3 | "`users`" |
+| "users" | 4 | "[users]" |
+| "bad;drop" | 1 | "" |
+
+### `params_new() -> bytes`
+Returns an empty packed SQL parameter list (`[u32_le count = 0]`).
+- Returns `len(result) == 4`
+
+### `params_push_null(plist: bytes) -> bytes`
+Appends a `PARAM_NULL` entry to `plist` and increments its parameter count.
+- Returns `len(result) >= 5`
+
+### `params_push_int(plist: bytes, val: int) -> bytes`
+Appends a `PARAM_INT` 64-bit signed integer entry to `plist`.
+- Returns `len(result) >= 13`
+
+### `params_push_bool(plist: bytes, val: bool) -> bytes`
+Appends a `PARAM_BOOL` entry (`0` or `1`) to `plist`.
+- Returns `len(result) >= 6`
+
+### `params_push_text(plist: bytes, val: bytes) -> bytes`
+Appends a length-prefixed `PARAM_TEXT` UTF-8 entry to `plist`.
+- Returns `len(result) >= 9`
+
+### `params_count(plist: bytes) -> int`
+Returns the number of bound parameters in `plist` (`0` if invalid).
+- Returns `result >= 0`
+
+| plist | returns |
+| --- | --- |
+| "" | 0 |
+| "\x02\x00\x00\x00\x00\x00" | 2 |
+
+### `params_kind_at(plist: bytes, idx: int) -> int`
+Returns the parameter kind tag (`0..=3`) at 0-based `idx`, or `-1` if out of bounds.
+- Returns `-1 <= result <= 3`
+
+| plist | idx | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x03\x01" | 0 | 3 |
+| "\x01\x00\x00\x00\x03\x01" | 1 | -1 |
+
+### `params_int_at(plist: bytes, idx: int) -> int`
+Returns the `int` value of parameter `idx` (`PARAM_INT` or `0`/`1` for `PARAM_BOOL`, `0` otherwise).
+
+| plist | idx | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x03\x01" | 0 | 1 |
+| "\x01\x00\x00\x00\x03\x00" | 0 | 0 |
+
+### `params_text_at(plist: bytes, idx: int) -> bytes`
+Returns the UTF-8 text value of `PARAM_TEXT` parameter `idx`, or `""` otherwise.
+
+| plist | idx | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x02\x02\x00\x00\x00hi" | 0 | "hi" |
+| "" | 0 | "" |
