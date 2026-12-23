@@ -1,0 +1,39 @@
+; Canonical GBNF & EBNF grammar exporters for VerifiedMark 0.5 `.trn.v.md` specs (`cli/oracle/grammar`).
+(module cli/oracle/grammar
+
+  (const SPEC_GBNF bytes "# VerifiedMark 0.5 (.trn.v.md) specification grammar (GBNF)\nroot ::= header prose-opt section+\n\nheader ::= \"# \" mod-path nl\nsection ::= perms-sec | deps-sec | consts-sec | limits-sec | invs-sec | behavior-sec | expect-fail-sec\n\nperms-sec ::= \"## Permissions\" nl (\"- Only: `\" cap-list \"`\" nl | \"- Deny: `\" cap-list \"`\" nl)+\ncap-list ::= \"pure\" | cap (\", \" cap)*\ncap ::= \"alloc\" | \"io\" | \"clock\" | \"rng\" | \"async\" | \"fs\" | \"http\" | \"db\" | \"net\" | \"smt\" | \"wasm\" | \"proc\" | \"dom\"\n\ndeps-sec ::= \"## Dependencies\" nl (\"- `\" mod-path \"` (allow: `\" cap-list \"`)\" nl)+\nconsts-sec ::= \"## Constants\" nl (\"- `\" ident \" = \" const-val \"`\" nl)+\nlimits-sec ::= \"## Limits\" nl (limit-line)+\nlimit-line ::= \"- Wasm size: <= \" num \" \" (\"B\" | \"KB\" | \"MB\") nl | \"- Memory: <= \" num \" \" (\"B\" | \"KB\" | \"MB\") nl | \"- Fuel: <= \" num-comma nl | \"- Overflow: \" (\"checked\" | \"unchecked\" | \"bv\") nl\ninvs-sec ::= \"## Invariants\" nl (\"- `\" ident \"`: `\" expr-line \"`\" nl)+\n\nbehavior-sec ::= \"## Behavior\" nl (fn-spec)+\nfn-spec ::= \"### `\" ident \"(\" param-list? \") -> \" type-name \"`\" nl prose-opt (contract-item | example-table | scenario-block | unchecked-item)+\nparam-list ::= param (\", \" param)*\nparam ::= ident \": \" type-name\ntype-name ::= \"int\" | \"i64\" | \"i32\" | \"f64\" | \"bool\" | \"unit\" | \"buf\" | \"bytes\" | \"string\" | qual-ident\ncontract-item ::= \"- Given `\" expr-line \"`\" nl | \"- Returns `\" expr-line \"`\" nl | \"- When `\" expr-line \"`, returns `\" expr-line \"`\" nl\nunchecked-item ::= \"- Unchecked: `\" expr-line \"`\" nl\nexample-table ::= table-row table-sep table-row+\ntable-row ::= \"|\" ([^|\\n]+ \"|\")+ nl\ntable-sep ::= \"|\" (\" --- \" \"|\")+ nl\nscenario-block ::= \"#### Scenario: \" line-text nl (\"- \" line-text nl)+\nexpect-fail-sec ::= \"## Expect Failure\" nl \"- Stage: `\" ident \"`\" nl\n\nprose-opt ::= ([^#|-\\n] [^\\n]* nl | nl)*\nmod-path ::= ident (\"/\" ident)*\nqual-ident ::= (mod-path \"::\")? ident\nident ::= [a-zA-Z_][a-zA-Z0-9_]*\nconst-val ::= \"-\"? [0-9]+ | \"true\" | \"false\" | \"\\\"\" [^\"\\n]* \"\\\"\"\nnum ::= [0-9]+\nnum-comma ::= [0-9][0-9,]*\nexpr-line ::= [^`\\n]+\nline-text ::= [^\\n]+\nnl ::= \"\\n\"+\n")
+
+  (const SPEC_EBNF bytes "(* VerifiedMark 0.5 (.trn.v.md) specification grammar — W3C/ISO EBNF *)\nspec            = header, prose_opt, section, { section } ;\nheader          = \"# \", mod_path, nl ;\nsection         = perms_sec | deps_sec | consts_sec | limits_sec | invs_sec | behavior_sec | expect_fail_sec ;\n\nperms_sec       = \"## Permissions\", nl, perm_line, { perm_line } ;\nperm_line       = ( \"- Only: `\" | \"- Deny: `\" ), cap_list, \"`\", nl ;\ncap_list        = \"pure\" | cap, { \", \", cap } ;\ncap             = \"alloc\" | \"io\" | \"clock\" | \"rng\" | \"async\" | \"fs\" | \"http\" | \"db\" | \"net\" | \"smt\" | \"wasm\" | \"proc\" | \"dom\" ;\n\ndeps_sec        = \"## Dependencies\", nl, dep_line, { dep_line } ;\ndep_line        = \"- `\", mod_path, \"` (allow: `\", cap_list, \"`)\", nl ;\nconsts_sec      = \"## Constants\", nl, const_line, { const_line } ;\nconst_line      = \"- `\", ident, \" = \", const_val, \"`\", nl ;\nlimits_sec      = \"## Limits\", nl, limit_line, { limit_line } ;\nlimit_line      = \"- Wasm size: <= \", num, \" \", size_unit, nl | \"- Memory: <= \", num, \" \", size_unit, nl | \"- Fuel: <= \", num_comma, nl | \"- Overflow: \", overflow_mode, nl ;\nsize_unit       = \"B\" | \"KB\" | \"MB\" ;\noverflow_mode   = \"checked\" | \"unchecked\" | \"bv\" ;\ninvs_sec        = \"## Invariants\", nl, inv_line, { inv_line } ;\ninv_line        = \"- `\", ident, \"`: `\", expr_line, \"`\", nl ;\n\nbehavior_sec    = \"## Behavior\", nl, fn_spec, { fn_spec } ;\nfn_spec         = \"### `\", ident, \"(\", [ param_list ], \") -> \", type_name, \"`\", nl, prose_opt, spec_check, { spec_check } ;\nparam_list      = param, { \", \", param } ;\nparam           = ident, \": \", type_name ;\ntype_name       = \"int\" | \"i64\" | \"i32\" | \"f64\" | \"bool\" | \"unit\" | \"buf\" | \"bytes\" | \"string\" | qual_ident ;\nspec_check      = contract_item | example_table | scenario_block | unchecked_item ;\ncontract_item   = \"- Given `\", expr_line, \"`\", nl | \"- Returns `\", expr_line, \"`\", nl | \"- When `\", expr_line, \"`, returns `\", expr_line, \"`\", nl ;\nunchecked_item  = \"- Unchecked: `\", expr_line, \"`\", nl ;\nexample_table   = table_row, table_sep, table_row, { table_row } ;\nscenario_block  = \"#### Scenario: \", line_text, nl, step_line, { step_line } ;\nexpect_fail_sec = \"## Expect Failure\", nl, \"- Stage: `\", ident, \"`\", nl ;\n")
+
+  (fn emit_spec_gbnf
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let out SPEC_GBNF)
+      (if (lt (len out) 256) (then (ret (alloc_bytes 256))))
+      (ret out)))
+
+  (fn emit_spec_ebnf
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let out SPEC_EBNF)
+      (if (lt (len out) 256) (then (ret (alloc_bytes 256))))
+      (ret out)))
+
+  (fn emit_grammar
+    (params (val fmt_id i64) (val target_id i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (and (eq fmt_id FMT_GBNF) (eq target_id TARGET_TRN)) (then (ret (call emit_trn_gbnf))))
+      (if (and (eq fmt_id FMT_EBNF) (eq target_id TARGET_TRN)) (then (ret (call emit_trn_ebnf))))
+      (if (and (eq fmt_id FMT_GBNF) (eq target_id TARGET_SPEC)) (then (ret (call emit_spec_gbnf))))
+      (if (and (eq fmt_id FMT_EBNF) (eq target_id TARGET_SPEC)) (then (ret (call emit_spec_ebnf))))
+      (ret "")))
+)

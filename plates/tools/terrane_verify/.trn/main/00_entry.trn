@@ -436,7 +436,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs smt proc)
+    (eff alloc io clock fs smt proc)
     (ens (ge result 0))
     (ret i64)
     (body
@@ -444,6 +444,8 @@
       (if (gt (len argv) 65536) (then (ret 2)))
       (let wret (call try_internal_worker argv))
       (if (ge wret 0) (then (ret wret)))
+      (let oret (call try_oracle_worker argv))
+      (if (ge oret 0) (then (ret oret)))
       (let iret (call try_internal_verify_file_json argv))
       (if (ge iret 0) (then (ret iret)))
       (let qret (call try_internal_verify_quiet argv))
@@ -504,6 +506,17 @@
           (let prof (call tlv::find_tlv_bytes res 28))
           (let is_core (call cur::slices_eq prof 0 (len prof) "core" 0 4))
           (ret (call run_lint_target file is_core is_json))))
+      (if (eq cmd 29)
+        (then
+          (ret (call run_oracle_grammar (call tlv::find_tlv_bytes res 46) (call tlv::find_tlv_bytes res 40) (call tlv::find_tlv_bytes res 14)))))
+      (if (eq cmd 30)
+        (then
+          (let_mut omode -1)
+          (if (call tlv::has_tlv_tag res 4) (then (set omode 1)))
+          (let omstr (call tlv::find_tlv_bytes res 11))
+          (if (call cur::slices_eq omstr 0 (len omstr) "checked" 0 7) (then (set omode 1)))
+          (if (call cur::slices_eq omstr 0 (len omstr) "bv" 0 2) (then (set omode 2)))
+          (ret (call run_oracle_eval file (call tlv::find_tlv_bytes res 14) omode use_cache jobs z3_wasm))))
       (do (host io.write_err "error: command not owned by terrane-verify\n"))
       (ret 2)))
 )

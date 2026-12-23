@@ -127,10 +127,17 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"fetch\x00--bogus" | "0.1.0" | 2 |
 | "lsp" | "0.1.0" | 0 |
 | b"lsp\x00--bogus" | "0.1.0" | 2 |
+| b"oracle\x00grammar" | "0.1.0" | 0 |
+| b"oracle\x00grammar\x00--format\x00ebnf\x00--target\x00spec\x00-o\x00spec.ebnf" | "0.1.0" | 0 |
+| b"oracle\x00grammar\x00--format\x00bogus" | "0.1.0" | 2 |
+| b"oracle\x00grammar\x00--target\x00bogus" | "0.1.0" | 2 |
+| b"oracle\x00eval" | "0.1.0" | 0 |
+| b"oracle\x00eval\x00batch.jsonl\x00-j\x004\x00--no-cache\x00-o\x00out.jsonl" | "0.1.0" | 0 |
+| b"oracle\x00bogus" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=28`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=30`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -165,4 +172,6 @@ Maps a validated CLI command ID (`1..=28`) to its owning capability-scoped tool 
 | 26 | 3 |
 | 27 | 3 |
 | 28 | 4 |
-| 29 | 0 |
+| 29 | 1 |
+| 30 | 1 |
+| 31 | 0 |
