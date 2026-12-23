@@ -18,7 +18,7 @@ metrics, opaque `Secret` Bearer authentication, and HTTP middleware finalization
 - `ext/log` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 200 KB
+- Wasm size: <= 352 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked

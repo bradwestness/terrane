@@ -56,3 +56,7 @@ Verifies that `compiler/wasm_emit::emit_module` lowers dense integer `(switch ..
 ### `test_switch_const_scrutinee_folding() -> bool`
 
 Verifies that `compiler/ir_opt::optimize_ir` folds a `(switch ...)` with a constant scrutinee directly into its matching arm body, eliminating the `(switch ...)` form completely.
+
+### `test_ir_opt_multiform_do_nary_bool_and_float_literals() -> bool`
+
+Verifies that `compiler/ir_opt::optimize_ir` preserves all forms inside multi-form `(do e1 e2 ...)`, evaluates N-ary `(or ...)`/`(and ...)` accurately past the second operand, and never misparses `f64` literals (`1.5`, `3.75`) as integers.

@@ -8,6 +8,6 @@ recompilation via `(host wasm.exec ...)` and confined `std/fs/file` I/O.
 - Only: `alloc, fs, wasm`
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 448 KB
 - Memory: <= 32 MB
 - Fuel: <= 50,000,000

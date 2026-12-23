@@ -36,8 +36,9 @@
     (ret unit)
     (body
       (let preg (call cs::local_slot_reg ctx slot))
-      (if (and (ge preg 0) (le preg 5))
-        (then (do (call a64_mov_reg ctx (add 19 preg) reg)) (ret unit)))
+      (let hw (call a64_pin_hw preg))
+      (if (ge hw 0)
+        (then (do (call a64_mov_reg ctx hw reg)) (ret unit)))
       (let fsz (call a64_frame_sz ctx))
       ; sub x9, x29, #fsz; str xReg, [x9, #slot*8]
       (do (call a64_insn ctx (bor 3506439081 (shl fsz 10))))
@@ -104,6 +105,7 @@
       (if (ge used 1) (then (do (call a64_insn ctx 0xa97f53b3))))
       (if (ge used 3) (then (do (call a64_insn ctx 0xa97e5bb5))))
       (if (ge used 5) (then (do (call a64_insn ctx 0xa97d63b7))))
+      (if (ge used 7) (then (do (call a64_insn ctx 0xf85c83b9))))
       ; mov sp, x29; ldp x29, x30, [sp], #16; ret
       (do (call a64_insn ctx 2432697279))
       (do (call a64_insn ctx 2831252477))
@@ -625,16 +627,18 @@
             (store (get ctx tables) (add base 4) (load (get ctx st) 0))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
-            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n 6))
+            (let max_r (select (call a64_is_leaf_fn src ast body_n) 13 7))
+            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n max_r))
             (let fsz (call a64_frame_sz ctx))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
-            ; Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #fsz; save pinned x19..x24
+            ; Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #fsz; save callee-saved x19..x25 (x10..x15 are caller-saved!)
             (do (call a64_insn ctx 2847898621))
             (do (call a64_insn ctx 2432697341))
             (do (call a64_insn ctx (bor 3506439167 (shl fsz 10))))
             (if (ge used 1) (then (do (call a64_insn ctx 0xa93f53b3))))
             (if (ge used 3) (then (do (call a64_insn ctx 0xa93e5bb5))))
             (if (ge used 5) (then (do (call a64_insn ctx 0xa93d63b7))))
+            (if (ge used 7) (then (do (call a64_insn ctx 0xf81c83b9))))
             (if (gt pcnt 0)
               (then
                 (let plim (select (gt pcnt 8) 8 pcnt))

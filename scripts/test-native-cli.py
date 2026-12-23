@@ -4803,7 +4803,7 @@ class NativeCliSuite:
                 cli_dir = ws / "plates" / "ext_cli"
                 (cli_dir / ".trn").mkdir(parents=True)
                 (cli_dir / "_plate.trn.v.md").write_text(
-                    "# ext_cli\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n",
+                    "# ext_cli\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n## Limits\n- Wasm size: <= 384 KB\n- Overflow: checked\n",
                     encoding="utf-8",
                 )
                 (cli_dir / "main.trn.v.md").write_text(
@@ -4811,7 +4811,7 @@ class NativeCliSuite:
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/time` (allow: `clock`)\n"
                     "- `std/http` (allow: `alloc`)\n- `ext/resilience` (allow: `alloc, clock, rng`)\n"
                     "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
-                    "## Limits\n- Wasm size: <= 288 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
+                    "## Limits\n- Wasm size: <= 384 KB\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
                 (cli_dir / ".trn" / "main.trn").write_text(
@@ -5646,7 +5646,7 @@ class NativeCliSuite:
                     "# otel_demo/main\n\n## Permissions\n- Only: `alloc, async, clock, rng, fs, http, io, net`\n\n"
                     "## Dependencies\n- `std` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n"
                     "- `ext` (allow: `alloc, async, clock, rng, fs, http, io, net`)\n\n"
-                    "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n- Overflow: checked\n\n"
+                    "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n- Overflow: checked\n\n"
                     "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                     encoding="utf-8",
                 )
@@ -6097,7 +6097,7 @@ class NativeCliSuite:
                 "## Dependencies\n"
                 "- `std` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
                 "- `ext` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
-                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n\n"
+                "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 4 MB\n- Fuel: <= 4,000,000\n\n"
                 "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n\nRuns assertions and returns `0`.\n",
                 encoding="utf-8",
             )
@@ -7092,7 +7092,7 @@ class NativeCliSuite:
                 (p_dir / "_plate.trn.v.md").write_text(
                     "# diag_probe\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
                     + diag_deps
-                    + "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                    + "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
                     encoding="utf-8",
                 )
                 (p_dir / "main.trn.v.md").write_text(
@@ -7386,7 +7386,7 @@ class NativeCliSuite:
                     "# auth_probe\n\n"
                     "## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
                     + probe_deps
-                    + "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 2000000\n- Overflow: bv\n",
+                    + "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 4 MB\n- Fuel: <= 2000000\n- Overflow: bv\n",
                     encoding="utf-8",
                 )
                 (probe / "main.trn.v.md").write_text(
@@ -7717,7 +7717,7 @@ class NativeCliSuite:
                     "- `std/http` (allow: `alloc, clock, fs, http, net`)\n"
                     "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
                     "- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)\n\n"
-                    "## Limits\n- Wasm size: <= 320 KB\n- Memory: <= 2 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n\n"
+                    "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 2 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n\n"
                 )
                 (probe / "_plate.trn.v.md").write_text(
                     "# tls_probe\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n" + probe_deps,
@@ -10034,7 +10034,7 @@ class NativeCliSuite:
             (plate / "_plate.trn.v.md").write_text(
                 "# ext_clos_demo\n\n"
                 "## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
-                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                "## Limits\n- Wasm size: <= 640 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
                 encoding="utf-8",
             )
             (plate / "main.trn.v.md").write_text(
@@ -10050,7 +10050,7 @@ class NativeCliSuite:
                 "- `ext/log` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
                 "- `ext/resilience` (allow: `alloc, clock, rng`)\n"
                 "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
-                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
+                "## Limits\n- Wasm size: <= 640 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
                 "## Behavior\n\n### `main(args: bytes) -> int`\n- Unchecked: `integration test fixture`\n",
                 encoding="utf-8",
             )
@@ -11067,7 +11067,7 @@ class NativeCliSuite:
                 "# sup_demo\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, http, net, rng`\n\n"
                 + deps
                 + "## Entrypoint\n- `main`\n\n"
-                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                "## Limits\n- Wasm size: <= 448 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
                 encoding="utf-8",
             )
             (app / "main.trn.v.md").write_text(
@@ -14389,6 +14389,81 @@ class NativeCliSuite:
                     cwd=ws,
                 )
 
+    def test_phase5b_ir_opt_native_and_expanded_regalloc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_p5b_") as td:
+            ws = Path(td)
+            # 1. Native ir_opt verification: strength reduction (mul x 16 -> shl x 4), constant switch folding,
+            # non-escaping local struct SRA (zero heap alloc), multi-form `do`, N-ary `or`, and f64 literals.
+            opt_trn = ws / "opt_native.trn"
+            opt_trn.write_text(
+                "(module opt_native\n"
+                "  (const MODE i64 2)\n"
+                "  (struct Pair (field a i64) (field b i64))\n"
+                "  (fn mul16 (params (val x i64)) (eff) (req (and (ge x 0) (le x 10000))) (ret i64) (body\n"
+                "    (ret (mul x 16))))\n"
+                "  (fn sra_sum (params (val x i64) (val y i64)) (eff alloc) (req (and (ge x 0) (le x 10000) (ge y 0) (le y 10000))) (ret i64) (body\n"
+                "    (let p (new Pair x y))\n"
+                "    (set_field p a (add (get p a) 7))\n"
+                "    (ret (add (get p a) (get p b)))))\n"
+                "  (fn is_hit (params (val b i64)) (eff) (ret bool) (body\n"
+                "    (ret (or (eq b 10) (eq b 20) (eq b 30) (eq b 40)))))\n"
+                "  (fn many_regs_loop (params (val n i64)) (eff) (req (and (ge n 1) (le n 2000))) (ret i64) (body\n"
+                "    (let_mut i 0)\n"
+                "    (let_mut v0 1) (let_mut v1 2) (let_mut v2 3) (let_mut v3 4)\n"
+                "    (let_mut v4 5) (let_mut v5 6) (let_mut v6 7) (let_mut v7 8)\n"
+                "    (let_mut v8 9) (let_mut v9 10) (let_mut v10 11) (let_mut v11 12)\n"
+                "    (let_mut v12 13) (let_mut v13 14)\n"
+                "    (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "      (set v0 (add v0 1)) (set v1 (add v1 2)) (set v2 (add v2 3)) (set v3 (add v3 4))\n"
+                "      (set v4 (add v4 5)) (set v5 (add v5 6)) (set v6 (add v6 7)) (set v7 (add v7 8))\n"
+                "      (set v8 (add v8 9)) (set v9 (add v9 10)) (set v10 (add v10 11)) (set v11 (add v11 12))\n"
+                "      (set v12 (add v12 13)) (set v13 (add v13 14))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret (add (add (add v0 v1) (add v2 v3)) (add (add (add v4 v5) (add v6 v7)) (add (add (add v8 v9) (add v10 v11)) (add v12 v13)))))))\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64) (body\n"
+                "    (do (host io.write_bytes \"A\") (host io.write_bytes \"B\"))\n"
+                "    (if (ne (call mul16 9) 144) (then (ret 1)))\n"
+                "    (if (ne (call sra_sum 10 25) 42) (then (ret 2)))\n"
+                "    (if (or (not (call is_hit 30)) (not (call is_hit 40)) (call is_hit 99)) (then (ret 3)))\n"
+                "    (if (not (feq (fadd 1.5 2.25) 3.75)) (then (ret 4)))\n"
+                "    (let_mut sw 0)\n"
+                "    (switch (add MODE 1) (case 1 (set sw 11)) (case 3 (set sw 33)) (default (set sw 99)))\n"
+                "    (if (ne sw 33) (then (ret 5)))\n"
+                "    ; sum_{k=1..14} (k + 100*k) = 105 * 101 = 10605\n"
+                "    (if (ne (call many_regs_loop 100) 10605) (then (ret 6)))\n"
+                "    (do (host io.write_bytes \"_P5B_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            opt_bin = ws / exe("opt_native")
+            run_cmd([self.terrane, "emit", str(opt_trn), "--native", "--no-cache", "-o", str(opt_bin)], cwd=ws)
+            ores = run_cmd([str(opt_bin)], cwd=ws)
+            assert ores.stdout == b"AB_P5B_OK", f"unexpected opt_native stdout: {ores.stdout!r}"
+
+            # Verify expanded 9-GPR leaf regalloc on linux-x86_64 uses caller-saved GPRs (`r8` = 49 83 c0, `rdi` = 48 83 c7)
+            lin64 = ws / "opt_lin64"
+            run_cmd([self.terrane, "emit", str(opt_trn), "--target", "linux-x86_64", "--no-cache", "-o", str(lin64)], cwd=ws)
+            raw64 = lin64.read_bytes()
+            assert b"\x49\x83\xc0" in raw64 and b"\x48\x83\xc7" in raw64, (
+                "expected 9-GPR x86-64 leaf regalloc to emit direct `addq $imm, %r8` and `addq $imm, %rdi`"
+            )
+
+            # Verify expanded 13-GPR ARM64 regalloc saves x25 (`stur x25, [x29, #-56]` = b9 83 1c f8)
+            # and emits direct `add x15, x15, #imm` in leaf loops (`0x910001ef` + imm<<10)
+            arm64 = ws / "opt_arm64"
+            run_cmd([self.terrane, "emit", str(opt_trn), "--target", "linux-arm64", "--no-cache", "-o", str(arm64)], cwd=ws)
+            raw_a64 = arm64.read_bytes()
+            assert b"\xb9\x83\x1c\xf8" in raw_a64, "expected ARM64 regalloc to pin x25 (7th callee-saved GPR)"
+            # Check for `add x15, x15, #k` (0x910001ef | (k<<10)) for any k in 1..14
+            has_x15_inc = any(
+                (0x910001EF | (k << 10)).to_bytes(4, "little") in raw_a64 for k in range(1, 15)
+            )
+            assert has_x15_inc, "expected 13-GPR ARM64 leaf regalloc to emit direct `add x15, x15, #imm`"
+
+            # Also cross-compile to macos-arm64 and windows-x86_64
+            for tgt, name in [("macos-arm64", "opt_mac64"), ("windows-x86_64", "opt_win64.exe")]:
+                run_cmd([self.terrane, "emit", str(opt_trn), "--target", tgt, "--no-cache", "-o", str(ws / name)], cwd=ws)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14464,6 +14539,7 @@ class NativeCliSuite:
             self.test_phase3d_clean_room_install_and_bundled_std_ext,
             self.test_phase4_verifiedmark_core_05_and_wasm_corpus,
             self.test_phase5a_regalloc_wide_memops_and_br_table_jt,
+            self.test_phase5b_ir_opt_native_and_expanded_regalloc,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

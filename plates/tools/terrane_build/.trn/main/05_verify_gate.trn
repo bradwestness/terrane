@@ -124,4 +124,24 @@
           (ret false)))
       (let tgt (select (gt (len target) 0) target "."))
       (ret (call verify_plate_gate tgt true "run"))))
+
+  ; Lifts inline closures and runs `compiler/ir_opt::optimize_ir` for native codegen.
+  (fn prepare_native_src
+    (params (ref src bytes) (ref ast buf))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let lifted (call compiler/ir_opt::lift_closures src ast))
+      (let_mut cur_src src)
+      (let_mut cur_ast ast)
+      (if (and (ne (len lifted) (len src)) (le (len lifted) 4194303))
+        (then
+          (let ltoks (call compiler/sexpr_lexer::tokenize lifted))
+          (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))
+          (if (and (ge (len last_) 4) (eq (load last_ 0) 0))
+            (then (set cur_src lifted) (set cur_ast last_)))))
+      (let opt (call compiler/ir_opt::optimize_ir cur_src cur_ast))
+      (if (and (gt (len opt) 0) (le (len opt) 4194303))
+        (then (ret opt)))
+      (ret cur_src)))
 )

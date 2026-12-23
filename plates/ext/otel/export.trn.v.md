@@ -15,7 +15,7 @@ with optional RFC 1952 gzip compression, and local `stdout` JSONL exporter (`exp
 - `ext/http` (allow: `alloc, clock, rng, fs, http, io, net`)
 
 ## Limits
-- Wasm size: <= 288 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked

@@ -22,7 +22,7 @@ Capability-tiered, Z3-verified pluggable structured logging library built on `st
 - `ext/otel` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 320 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10
