@@ -11,7 +11,7 @@ literals with self-documenting, bounds-checked register/immediate builders.
 - Wasm size: <= 8 KB
 - Memory: <= 0 B
 - Fuel: <= 50,000
-- Overflow: checked
+- Overflow: bv
 
 ## Constants
 - `A64_COND_EQ = 0`
