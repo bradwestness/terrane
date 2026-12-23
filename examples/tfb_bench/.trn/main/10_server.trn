@@ -25,12 +25,43 @@
           (let _w3 (call tdb::update_worlds_into db rng 20 w_ids w_rns))))
       (ret unit)))
 
+  ; Dispatches one ready event from `pool` (`slot`, `rev`). Returns `-1` on shutdown signal, else handled requests (`>= 0`).
+  (fn dispatch_worker_event
+    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf)
+            (ref date_hdr bytes) (mut sc WorkerScratch) (val idx i64) (val own_lfd bool))
+    (eff alloc async fs io net)
+    (ret i64)
+    (body
+      (let slot (call xsrv::pool_ready_slot pool idx))
+      (let rev (call xsrv::pool_ready_events pool idx))
+      (if (eq rev 0) (then (ret 0)))
+      (if (eq slot -2)
+        (then
+          (do (call at::atomic_store (get sh stop_flag) 1))
+          (ret -1)))
+      (if (eq slot -1)
+        (then
+          (let act_c (call xsrv::pool_active_count pool))
+          (let max_acc (select own_lfd 512 (select (gt act_c 0) 4 8)))
+          (let _acc (call xsrv::pool_accept_batch pool max_acc))
+          (ret 0)))
+      (if (ne (band rev (bor POLL_ERR POLL_HUP)) 0)
+        (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (if (ne (band rev POLL_OUT) 0)
+        (then
+          (let fl (call xsrv::pool_flush_out pool slot))
+          (if (lt fl 0) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))))
+      (if (ne (band rev POLL_IN) 0)
+        (then (ret (call process_slot_readable pool slot db rng date_hdr (get sh worker_count) sc))))
+      (ret 0)))
+
   (fn worker_event_loop
-    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch))
+    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch) (val own_lfd bool))
     (eff alloc async clock fs io net)
     (ret i64)
     (body
       (let_mut date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+      (do (call refresh_worker_templates pool sc date_hdr))
       (let_mut loc_reqs 0)
       (while (inv (and (ge loc_reqs 0) (le loc_reqs 1000000000000000))) true
         (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
@@ -39,43 +70,23 @@
           (then
             (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
             (continue)))
-        ; Refresh RFC 7231 Date header on every event-loop wakeup (vDSO now_ms + O(1) sec compare)
-        ; so Date stays accurate to within 1s under continuous load as well as idle timeouts.
+        ; Refresh RFC 7231 Date header & pre-rendered templates at most once per second.
         (set date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+        (do (call refresh_worker_templates pool sc date_hdr))
         (if (eq pr 0) (then (continue)))
         (let_mut got_stop false)
         (let n_ev (select (gt pr 128) 128 pr))
         (let_mut pi 0)
-        (while (inv (and (ge pi 0) (le pi n_ev) (ge loc_reqs 0) (le loc_reqs 1000000000000000))) (decreases (sub n_ev pi)) (lt pi n_ev)
-          (let slot (call xsrv::pool_ready_slot pool pi))
-          (let rev (call xsrv::pool_ready_events pool pi))
-          (if (ne rev 0)
-            (then
-              (if (eq slot -2)
-                (then
-                  (do (call at::atomic_store (get sh stop_flag) 1))
-                  (set got_stop true)
-                  (break)))
-              (if (eq slot -1)
-                (then (let _acc (call xsrv::pool_accept_all pool)))
-                (else
-                  (if (ne (band rev (bor POLL_ERR POLL_HUP)) 0)
-                    (then (do (call xsrv::pool_close_slot pool slot)))
-                    (else
-                      (if (ne (band rev POLL_OUT) 0)
-                        (then
-                          (let fl (call xsrv::pool_flush_out pool slot))
-                          (if (lt fl 0) (then (do (call xsrv::pool_close_slot pool slot))))))
-                      (if (ne (band rev POLL_IN) 0)
-                        (then
-                          (let h (call process_slot_readable pool slot db rng date_hdr (get sh worker_count) sc))
-                          (if (and (gt h 0) (le h 4096) (ge loc_reqs 0) (le loc_reqs (sub 1000000000000000 h)))
-                            (then (set loc_reqs (add loc_reqs h))))))))))))
+        (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128) (ge loc_reqs 0) (le loc_reqs 1000000000000000))) (decreases (sub n_ev pi)) (lt pi n_ev)
+          (let h (call dispatch_worker_event sh pool db rng date_hdr sc pi own_lfd))
+          (if (lt h 0) (then (set got_stop true) (break)))
+          (if (and (gt h 0) (le h 4096) (le loc_reqs (sub 1000000000000000 h)))
+            (then (set loc_reqs (add loc_reqs h))))
           (set pi (add pi 1)))
         (if got_stop (then (break))))
       (ret loc_reqs)))
 
-  ; Per-core OS worker thread: binds own SO_REUSEPORT listener, warms up SQLite, runs non-blocking poll()/io_uring loop.
+  ; Per-core OS worker thread: binds own SO_REUSEPORT listener (Linux) or shares lfd0 fairly (macOS/Windows).
   (fn server_worker
     (params (ref arg WorkerArg))
     (eff alloc async clock fs io net)
@@ -106,10 +117,24 @@
       (let tx_buf (alloc_bytes 32768))
       (let sp (alloc 8))
       (let meta (alloc 3))
-      (let tx_st (alloc 4))
-      (let sc (new WorkerScratch rx_tmp sp meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf tx_st))
+      (let tx_st (alloc 6))
+      (let init_date (call hw::format_http_date 0))
+      (let ob (alloc 1))
+      (let tpl_plain_ka (call hw::build_static_response 200 CT_PLAIN "Hello, World!" true SERVER_NAME init_date ob))
+      (let o_plain (load ob 0))
+      (let tpl_json_ka (call hw::build_response_prefix 200 CT_JSON true SERVER_NAME init_date ob))
+      (let o_json (load ob 0))
+      (let tpl_html_ka (call hw::build_response_prefix 200 CT_HTML true SERVER_NAME init_date ob))
+      (let o_html (load ob 0))
+      (let tpl_offs (alloc 5))
+      (store tpl_offs 0 o_plain)
+      (store tpl_offs 1 o_json)
+      (store tpl_offs 2 o_html)
+      (store tpl_offs 3 -1)
+      (store tpl_offs 4 (get sh worker_count))
+      (let sc (new WorkerScratch rx_tmp sp meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf tx_st tpl_plain_ka tpl_json_ka tpl_html_ka tpl_offs))
       (let _rdy (call at::atomic_fetch_add (get sh ready_count) 1))
-      (let loc_reqs (call worker_event_loop sh pool db rng sc))
+      (let loc_reqs (call worker_event_loop sh pool db rng sc (or own_lfd (eq (get sh worker_count) 1))))
       (do (call xsrv::pool_close_all pool))
       (if own_lfd (then (do (call http::close lfd))))
       (do (call tdb::close_tfb_db db))
@@ -201,7 +226,7 @@
       (let def_w (call xsrv::default_worker_count))
       (let nw0 (call parse_int_or (call arg_value args "--threads" "") def_w))
       (let nw (select (lt nw0 1) 1 (select (gt nw0 32) 32 nw0)))
-      (let mc0 (call parse_int_or (call arg_value args "--max-conns" "64") 64))
+      (let mc0 (call parse_int_or (call arg_value args "--max-conns" "256") 256))
       (let mc (select (lt mc0 4) 4 (select (gt mc0 16384) 16384 mc0)))
       (let use_uring (call has_flag args "--uring"))
 

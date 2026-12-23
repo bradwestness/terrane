@@ -472,4 +472,121 @@
       (let res (call sb::str_buf_finish out))
       (if (lt (len res) 16) (then (ret "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")))
       (ret res)))
+
+  ; Pre-renders a reusable HTTP/1.1 header prefix ending in `"Content-Length: "`.
+  ; Writes the 29-byte `Date` offset into `out_date_off[0]` (or `-1` if `date_hdr` is not 29 bytes).
+  (fn build_response_prefix
+    (params (val status i64) (ref content_type bytes) (val keep_alive bool) (ref server_name bytes) (ref date_hdr bytes) (mut out_date_off buf))
+    (eff alloc)
+    (req (ge (len out_date_off) 1))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (store out_date_off 0 -1)
+      (let out (call sb::str_buf_new 192))
+      (if (eq status 200)
+        (then (do (call sb::str_buf_push_bytes out "HTTP/1.1 200 OK\r\nContent-Type: ")))
+        (else
+          (let st (select (and (ge status 100) (le status 599)) status 500))
+          (do (call sb::str_buf_push_bytes out "HTTP/1.1 "))
+          (do (call sb::str_buf_push_i64 out st))
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_bytes out (call status_reason st)))
+          (do (call sb::str_buf_push_bytes out "\r\nContent-Type: "))))
+      (do (call sb::str_buf_push_bytes out content_type))
+      (if (gt (len server_name) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "\r\nServer: "))
+          (do (call sb::str_buf_push_bytes out server_name))))
+      (if (eq (len date_hdr) 29)
+        (then
+          (do (call sb::str_buf_push_bytes out "\r\nDate: "))
+          (store out_date_off 0 (get out count))
+          (do (call sb::str_buf_push_bytes out date_hdr))))
+      (do (call sb::str_buf_push_bytes out (select keep_alive "\r\nConnection: keep-alive\r\nContent-Length: " "\r\nConnection: close\r\nContent-Length: ")))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 16) (then (ret "HTTP/1.1 500 Internal Server Error\r\nContent-Length: ")))
+      (ret res)))
+
+  ; Pre-renders a complete static HTTP/1.1 response (headers + body) for single-memcpy serving.
+  (fn build_static_response
+    (params (val status i64) (ref content_type bytes) (ref body bytes) (val keep_alive bool) (ref server_name bytes) (ref date_hdr bytes) (mut out_date_off buf))
+    (eff alloc)
+    (req (ge (len out_date_off) 1))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (let pref (call build_response_prefix status content_type keep_alive server_name date_hdr out_date_off))
+      (let raw_cap (add (len pref) (add (len body) 32)))
+      (let cap (select (gt raw_cap 65536) 65536 raw_cap))
+      (let out (call sb::str_buf_new cap))
+      (do (call sb::str_buf_push_bytes out pref))
+      (do (call sb::str_buf_push_i64 out (len body)))
+      (do (call sb::str_buf_push_bytes out "\r\n\r\n"))
+      (if (gt (len body) 0) (then (do (call sb::str_buf_push_bytes out body))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 16) (then (ret "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")))
+      (ret res)))
+
+  ; Overwrites the 29-byte `Date` header in-place inside a pre-rendered template buffer.
+  (fn update_template_date
+    (params (mut tpl bytes) (val date_off i64) (ref date_hdr bytes))
+    (eff)
+    (ret unit)
+    (body
+      (if (and (ge date_off 0) (eq (len date_hdr) 29) (le 29 (len tpl)) (le date_off (sub (len tpl) 29)))
+        (then (copy_bytes tpl date_off date_hdr 0 29)))
+      (ret unit)))
+
+  ; Zero-allocation templated HTTP/1.1 response writer directly into flat `dst[dst_pos..)`.
+  (fn write_templated_response
+    (params (mut dst bytes) (val dst_pos i64) (ref prefix bytes) (ref body_buf bytes) (val body_off i64) (val body_len i64))
+    (eff)
+    (req (and (ge dst_pos 0) (le dst_pos (len dst)) (ge body_off 0) (ge body_len 0) (le body_off (len body_buf)) (le body_len (sub (len body_buf) body_off))))
+    (ens (or (eq result -1) (and (ge result dst_pos) (le result (len dst)))))
+    (ret i64)
+    (body
+      (let plen (len prefix))
+      (let dcap (len dst))
+      (let avail (sub dcap dst_pos))
+      ; Compute decimal digit count for `body_len` (0..=999,999,999)
+      (let_mut nlen 1)
+      (if (ge body_len 10)
+        (then
+          (if (lt body_len 100) (then (set nlen 2))
+            (elif (lt body_len 1000) (set nlen 3))
+            (elif (lt body_len 10000) (set nlen 4))
+            (elif (lt body_len 100000) (set nlen 5))
+            (elif (lt body_len 1000000) (set nlen 6))
+            (else
+              (let_mut t body_len)
+              (set nlen 0)
+              (while (inv (and (ge nlen 0) (le nlen 20) (ge t 0))) (decreases (sub 20 nlen)) (and (gt t 0) (lt nlen 20))
+                (set t (div t 10))
+                (set nlen (add nlen 1)))))))
+      (if (or (gt plen avail) (gt (add nlen 4) (sub avail plen)) (gt body_len (sub (sub avail plen) (add nlen 4))))
+        (then (ret -1)))
+      (let_mut p dst_pos)
+      (if (gt plen 0)
+        (then
+          (copy_bytes dst p prefix 0 plen)
+          (set p (add p plen))))
+      ; Write decimal digits of `body_len` backward into `dst[p..p+nlen)`
+      (let end_num (add p nlen))
+      (let_mut v body_len)
+      (let_mut di (sub end_num 1))
+      (while (inv (and (ge di (sub p 1)) (lt di end_num) (ge v 0))) (decreases (add (sub di p) 1)) (ge di p)
+        (store_u8 dst di (add 48 (rem v 10)))
+        (set v (div v 10))
+        (set di (sub di 1)))
+      (store_u8 dst end_num 13)
+      (store_u8 dst (add end_num 1) 10)
+      (store_u8 dst (add end_num 2) 13)
+      (store_u8 dst (add end_num 3) 10)
+      (set p (add end_num 4))
+      (if (gt body_len 0)
+        (then
+          (copy_bytes dst p body_buf body_off body_len)
+          (set p (add p body_len))))
+      (ret p)))
 )

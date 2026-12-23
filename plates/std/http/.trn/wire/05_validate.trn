@@ -1,17 +1,15 @@
 ; RFC 9110 / RFC 9112 character-class and token validators shared by strict and fast HTTP/1.1 parsers (`std/http/wire`).
 (module std/http/wire
-  ; RFC 9110 §5.6.2 `tchar`: ALPHA / DIGIT / !#$%&'*+-.^_`|~
+  ; RFC 9110 §5.6.2 `tchar`: ALPHA / DIGIT / !#$%&'*+-.^_`|~ (branchless 128-bit bitmask)
   (fn is_tchar
     (params (val c i64))
     (eff)
     (ret bool)
     (body
-      (if (and (ge c 48) (le c 57)) (then (ret true)))
-      (if (and (ge c 65) (le c 90)) (then (ret true)))
-      (if (and (ge c 97) (le c 122)) (then (ret true)))
-      (if (or (eq c 45) (eq c 95) (eq c 46) (eq c 33) (eq c 35) (eq c 36) (eq c 37) (eq c 38)
-              (eq c 39) (eq c 42) (eq c 43) (eq c 94) (eq c 96) (eq c 124) (eq c 126))
-        (then (ret true)))
+      (if (and (ge c 0) (lt c 64))
+        (then (ret (ne (band (shr_u 288068722172624896 c) 1) 0))))
+      (if (and (ge c 64) (lt c 128))
+        (then (ret (ne (band (shr_u 6341068274398134270 (sub c 64)) 1) 0))))
       (ret false)))
 
   ; Returns true iff `raw[s..e)` is a non-empty RFC 9110 token (rejects spaces, tabs, CTLs, delimiters).

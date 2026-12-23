@@ -1,6 +1,6 @@
-; Opt-in Linux io_uring multishot accept/recv/send/close engine (`ext/http/server`).
+; Opt-in Linux io_uring multishot accept/recv (PBUF ring) + batched SQE + fixed-file engine (`ext/http/server`).
 ; `uring_slots` packs 4 words per slot: [+0 gen, +1 recv_inflight, +2 send_inflight, +3 close_after_send].
-; `uring_flags` packs 2 words: [0] = accept_armed, [1] = sig_armed.
+; `uring_flags` packs 6 words: [0]=accept_armed, [1]=sig_armed, [2]=batch_cnt, [3]=pbuf_active, [4]=pbuf_sz, [5]=pbuf_n.
 (module ext/http/server
 
   (fn uring_pack_tag
@@ -11,23 +11,85 @@
       (ret (bor (shl (band kind 255) 48)
                 (bor (shl (band gen 4294967295) 16) (band slot 65535))))))
 
-  ; `slab_kind`: `0 = dummy (in_slab, unused)`, `1 = in_slab`, `2 = out_slab`.
-  (fn uring_enqueue_one
-    (params (mut pool ConnPool) (val op_kind i64) (val fd i64) (val off i64) (val length i64) (val tag i64) (val slab_kind i64))
+  ; Flushes all batched SQEs (`uring_sqe[0..cnt*4)`) to the kernel ring using `out_slab`.
+  (fn uring_flush_batch
+    (params (mut pool ConnPool))
     (eff net)
     (ret bool)
     (body
       (let ring (get pool uring))
+      (let uf (get pool uring_flags))
+      (if (or (le ring 0) (lt (len uf) 6)) (then (ret false)))
+      (let_mut cnt (load uf 2))
+      (if (le cnt 0) (then (ret true)))
+      (let sqe (get pool uring_sqe))
+      (let max_c (div (len sqe) 4))
+      (if (gt cnt max_c) (then (set cnt max_c)))
+      (let slab (get pool out_slab))
+      (let_mut tries 0)
+      (while (inv (and (ge cnt 0) (le cnt max_c) (ge tries 0) (le tries 4))) (decreases (sub 4 tries)) (and (gt cnt 0) (lt tries 4))
+        (let q (call http::uring_queue ring sqe cnt slab))
+        (if (lt q 0) (then (store uf 2 0) (ret false)))
+        (if (ge q cnt) (then (store uf 2 0) (ret true)))
+        (if (gt q 0)
+          (then
+            (let rem (sub cnt q))
+            (let_mut k 0)
+            (while (inv (and (ge k 0) (le k rem))) (decreases (sub rem k)) (lt k rem)
+              (let dst_b (mul k 4))
+              (let src_b (mul (add q k) 4))
+              (if (and (lt (add dst_b 3) (len sqe)) (lt (add src_b 3) (len sqe)))
+                (then
+                  (store sqe dst_b (load sqe src_b))
+                  (store sqe (add dst_b 1) (load sqe (add src_b 1)))
+                  (store sqe (add dst_b 2) (load sqe (add src_b 2)))
+                  (store sqe (add dst_b 3) (load sqe (add src_b 3)))))
+              (set k (add k 1)))
+            (set cnt rem)))
+        (let _fl (call http::uring_enter ring (get pool uring_cqe) 0 0))
+        (set tries (add tries 1)))
+      (store uf 2 0)
+      (ret (eq cnt 0))))
+
+  ; Appends one SQE (`out_slab` or slab-independent op) to the user-space batch queue.
+  (fn uring_push_batch
+    (params (mut pool ConnPool) (val op_kind i64) (val fd i64) (val off i64) (val length i64) (val tag i64))
+    (eff net)
+    (ret bool)
+    (body
+      (let ring (get pool uring))
+      (let uf (get pool uring_flags))
+      (if (or (le ring 0) (lt (len uf) 6)) (then (ret false)))
+      (let sqe (get pool uring_sqe))
+      (let max_c (div (len sqe) 4))
+      (if (le max_c 0) (then (ret false)))
+      (let_mut cnt (load uf 2))
+      (if (or (lt cnt 0) (ge cnt max_c))
+        (then
+          (if (not (call uring_flush_batch pool)) (then (ret false)))
+          (set cnt 0)))
+      (let sqe2 (get pool uring_sqe))
+      (if (not (call http::uring_pack_sqe sqe2 cnt op_kind fd off length tag)) (then (ret false)))
+      (let uf2 (get pool uring_flags))
+      (if (ge (len uf2) 6) (then (store uf2 2 (add cnt 1))))
+      (ret true)))
+
+  ; Fallback one-shot `in_slab` RECV submission when provided buffer ring is unavailable.
+  (fn uring_enqueue_in_recv
+    (params (mut pool ConnPool) (val fd i64) (val off i64) (val length i64) (val tag i64))
+    (eff net)
+    (ret bool)
+    (body
+      (let _fb (call uring_flush_batch pool))
+      (let ring (get pool uring))
       (if (le ring 0) (then (ret false)))
       (let sqe (get pool uring_sqe))
-      (if (not (call http::uring_pack_sqe sqe 0 op_kind fd off length tag)) (then (ret false)))
-      (let slab (select (eq slab_kind 2) (get pool out_slab) (get pool in_slab)))
-      (let q1 (call http::uring_queue ring sqe 1 slab))
+      (if (not (call http::uring_pack_sqe sqe 0 URING_OP_RECV fd off length tag)) (then (ret false)))
+      (let q1 (call http::uring_queue ring sqe 1 (get pool in_slab)))
       (if (eq q1 1) (then (ret true)))
       (if (lt q1 0) (then (ret false)))
-      ; SQ ring momentarily full: submit pending SQEs non-blockingly without reaping any CQEs, then retry once.
       (let _fl (call http::uring_enter ring (get pool uring_cqe) 0 0))
-      (ret (eq (call http::uring_queue ring sqe 1 slab) 1))))
+      (ret (eq (call http::uring_queue ring sqe 1 (get pool in_slab)) 1))))
 
   (fn uring_arm_accept
     (params (mut pool ConnPool))
@@ -36,12 +98,12 @@
     (body
       (let lfd (get pool lfd))
       (let uf (get pool uring_flags))
-      (if (or (le (get pool uring) 0) (lt lfd 0) (lt (len uf) 2)) (then (ret false)))
+      (if (or (le (get pool uring) 0) (lt lfd 0) (lt (len uf) 6)) (then (ret false)))
       (if (ne (load uf 0) 0) (then (ret true)))
-      (if (call uring_enqueue_one pool URING_OP_ACCEPT_MULTI lfd 0 0 URING_TAG_ACCEPT 0)
+      (if (call uring_push_batch pool URING_OP_ACCEPT_MULTI lfd 0 0 URING_TAG_ACCEPT)
         (then
           (let uf2 (get pool uring_flags))
-          (if (ge (len uf2) 2) (then (store uf2 0 1)))
+          (if (ge (len uf2) 6) (then (store uf2 0 1)))
           (ret true)))
       (ret false)))
 
@@ -52,14 +114,99 @@
     (body
       (let sfd (get pool sig_fd))
       (let uf (get pool uring_flags))
-      (if (or (le (get pool uring) 0) (lt sfd 0) (lt (len uf) 2)) (then (ret false)))
+      (if (or (le (get pool uring) 0) (lt sfd 0) (lt (len uf) 6)) (then (ret false)))
       (if (ne (load uf 1) 0) (then (ret true)))
-      (if (call uring_enqueue_one pool URING_OP_POLL_ADD sfd 0 POLL_IN URING_TAG_SIG 0)
+      (if (call uring_push_batch pool URING_OP_POLL_ADD sfd 0 POLL_IN URING_TAG_SIG)
         (then
           (let uf2 (get pool uring_flags))
-          (if (ge (len uf2) 2) (then (store uf2 1 1)))
+          (if (ge (len uf2) 6) (then (store uf2 1 1)))
           (ret true)))
       (ret false)))
+
+  (fn pool_slot_pbuf_bid
+    (params (ref pool ConnPool) (val slot i64))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret -1)))
+      (let v (load (get pool pbuf_slot_bid) slot))
+      (ret (select (lt v 0) -1 v))))
+
+  (fn pool_slot_pbuf_len
+    (params (ref pool ConnPool) (val slot i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret 0)))
+      (let v (load (get pool pbuf_slot_len) slot))
+      (ret (select (lt v 0) 0 v))))
+
+  (fn pool_slot_pbuf_off
+    (params (ref pool ConnPool) (val slot i64))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (let uf (get pool uring_flags))
+      (if (or (lt slot 0) (ge slot cap) (lt (len uf) 6)) (then (ret -1)))
+      (let bid (load (get pool pbuf_slot_bid) slot))
+      (let psz (load uf 4))
+      (let pn (load uf 5))
+      (if (or (lt bid 0) (le pn 0) (gt pn 1024) (ge bid pn) (le psz 0) (gt psz 65536)) (then (ret -1)))
+      (let off (mul bid psz))
+      (if (or (lt off 0) (gt (add off psz) (len (get pool pbuf_slab)))) (then (ret -1)))
+      (ret off)))
+
+  (fn pool_release_pbuf
+    (params (mut pool ConnPool) (val slot i64))
+    (eff net)
+    (ret unit)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret unit)))
+      (let pbid (get pool pbuf_slot_bid))
+      (let bid (load pbid slot))
+      (if (lt bid 0) (then (ret unit)))
+      (store pbid slot -1)
+      (store (get pool pbuf_slot_len) slot 0)
+      (let _rp (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))
+      (ret unit)))
+
+  ; Copies any currently-borrowed provided buffer into `in_slab` and returns it to the ring.
+  (fn uring_drain_pbuf_to_in
+    (params (mut pool ConnPool) (val slot i64))
+    (eff net)
+    (ret bool)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret false)))
+      (let bid (load (get pool pbuf_slot_bid) slot))
+      (if (lt bid 0) (then (ret true)))
+      (let blen (load (get pool pbuf_slot_len) slot))
+      (let poff (call pool_slot_pbuf_off pool slot))
+      (let icap (call pool_slot_in_cap pool))
+      (let in_len (get pool in_len))
+      (let cur (load in_len slot))
+      (let_mut ok true)
+      (if (and (ge poff 0) (gt blen 0) (ge cur 0) (le cur icap) (le blen (sub icap cur)))
+        (then
+          (let dbase (add (mul slot icap) cur))
+          (let islab (get pool in_slab))
+          (let pslab (get pool pbuf_slab))
+          (if (and (le blen (len islab)) (le dbase (sub (len islab) blen)) (le blen (len pslab)) (le poff (sub (len pslab) blen)))
+            (then
+              (copy_bytes islab dbase pslab poff blen)
+              (store in_len slot (add cur blen)))
+            (else (set ok false))))
+        (else
+          (if (gt blen 0) (then (set ok false)))))
+      (do (call pool_release_pbuf pool slot))
+      (ret ok)))
 
   (fn pool_rearm_recv
     (params (mut pool ConnPool) (val slot i64))
@@ -68,24 +215,33 @@
     (body
       (if (le (get pool uring) 0) (then (ret true)))
       (let cap (call pool_uring_cap pool))
-      (let icap (call pool_slot_in_cap pool))
-      (if (or (lt slot 0) (ge slot cap)) (then (ret false)))
+      (let uf (get pool uring_flags))
+      (if (or (lt slot 0) (ge slot cap) (lt (len uf) 6)) (then (ret false)))
       (let cfd (load (get pool fds) slot))
       (if (lt cfd 0) (then (ret false)))
       (let us (get pool uring_slots))
       (let ub (mul slot 4))
       (if (or (ne (load us (add ub 1)) 0) (ne (load us (add ub 3)) 0)) (then (ret true)))
+      (let gen (load us ub))
+      (let tag (call uring_pack_tag URING_KIND_RECV gen slot))
+      (if (ne (load uf 3) 0)
+        (then
+          (if (call uring_push_batch pool URING_OP_RECV_MULTI cfd 0 0 tag)
+            (then
+              (let us2 (get pool uring_slots))
+              (if (lt (add ub 1) (len us2)) (then (store us2 (add ub 1) 1)))
+              (ret true)))
+          (ret false)))
+      (let icap (call pool_slot_in_cap pool))
       (let cur (load (get pool in_len) slot))
       (if (or (lt cur 0) (ge cur icap)) (then (ret false)))
       (let base (mul slot icap))
       (let rem (sub icap cur))
       (if (gt (add base icap) (len (get pool in_slab))) (then (ret false)))
-      (let gen (load us ub))
-      (let tag (call uring_pack_tag URING_KIND_RECV gen slot))
-      (if (call uring_enqueue_one pool URING_OP_RECV cfd (add base cur) rem tag 1)
+      (if (call uring_enqueue_in_recv pool cfd (add base cur) rem tag)
         (then
-          (let us2 (get pool uring_slots))
-          (if (lt (add ub 1) (len us2)) (then (store us2 (add ub 1) 1)))
+          (let us3 (get pool uring_slots))
+          (if (lt (add ub 1) (len us3)) (then (store us3 (add ub 1) 1)))
           (ret true)))
       (ret false)))
 
@@ -111,7 +267,7 @@
       (if (gt (add base olen) (len (get pool out_slab))) (then (ret false)))
       (let gen (load us ub))
       (let tag (call uring_pack_tag URING_KIND_SEND gen slot))
-      (if (call uring_enqueue_one pool URING_OP_SEND cfd (add base off) rem tag 2)
+      (if (call uring_push_batch pool URING_OP_SEND cfd (add base off) rem tag)
         (then
           (let us2 (get pool uring_slots))
           (if (lt (add ub 2) (len us2)) (then (store us2 (add ub 2) 1)))
@@ -137,6 +293,8 @@
       (store (get pool in_len) slot 0)
       (store (get pool out_off) slot 0)
       (store (get pool out_len) slot 0)
+      (store (get pool pbuf_slot_bid) slot -1)
+      (store (get pool pbuf_slot_len) slot 0)
       (let ftop (get pool free_top))
       (if (and (ge ftop 0) (lt ftop cap))
         (then
@@ -151,6 +309,9 @@
     (body
       (let cap (call pool_uring_cap pool))
       (if (or (lt slot 0) (ge slot cap)) (then (ret unit)))
+      (do (call pool_release_pbuf pool slot))
+      (let cap0 (call pool_uring_cap pool))
+      (if (ge slot cap0) (then (ret unit)))
       (let fds (get pool fds))
       (let cfd (load fds slot))
       (if (lt cfd 0) (then (ret unit)))
@@ -164,13 +325,13 @@
       (if in_r
         (then
           (let rtag (call uring_pack_tag URING_KIND_RECV gen slot))
-          (let _cr (call uring_enqueue_one pool URING_OP_CANCEL rtag 0 0 (call uring_pack_tag URING_KIND_CANCEL gen slot) 0))))
+          (let _cr (call uring_push_batch pool URING_OP_CANCEL rtag 0 0 (call uring_pack_tag URING_KIND_CANCEL gen slot)))))
       (if in_s
         (then
           (let stag (call uring_pack_tag URING_KIND_SEND gen slot))
-          (let _cs (call uring_enqueue_one pool URING_OP_CANCEL stag 0 0 (call uring_pack_tag URING_KIND_CANCEL gen slot) 0))))
-      (if (not (call uring_enqueue_one pool URING_OP_CLOSE cfd 0 0 (call uring_pack_tag URING_KIND_CLOSE gen slot) 0))
-        (then (do (call http::close cfd))))
+          (let _cs (call uring_push_batch pool URING_OP_CANCEL stag 0 0 (call uring_pack_tag URING_KIND_CANCEL gen slot)))))
+      ; NEVER call OS http::close on io_uring client descriptors (may be fixed file indices 0, 1, 2...).
+      (let _cl (call uring_push_batch pool URING_OP_CLOSE cfd 0 0 (call uring_pack_tag URING_KIND_CLOSE gen slot)))
       (let cap2 (call pool_uring_cap pool))
       (if (ge slot cap2) (then (ret unit)))
       (let fds2 (get pool fds))
@@ -178,7 +339,6 @@
       (store us2 (add ub 3) 0)
       (if (or in_r in_s)
         (then
-          ; Keep slot off free_stack until kernel cancels/completes all in-flight ops referencing its slabs!
           (store fds2 slot -2)
           (ret unit)))
       (store us2 ub (band (add (band gen 4294967295) 1) 4294967295))
@@ -224,29 +384,29 @@
       (if (eq (band flags URING_CQE_F_MORE) 0)
         (then
           (let uf (get pool uring_flags))
-          (if (ge (len uf) 2) (then (store uf 0 0)))
+          (if (ge (len uf) 6) (then (store uf 0 0)))
           (let _ra (call uring_arm_accept pool))))
       (if (lt res 0) (then (ret unit)))
       (let cap (call pool_uring_cap pool))
       (let ftop (get pool free_top))
       (if (or (le ftop 0) (gt ftop cap))
         (then
-          (if (not (call uring_enqueue_one pool URING_OP_CLOSE res 0 0 0 0))
-            (then (do (call http::close res))))
+          (let _cl (call uring_push_batch pool URING_OP_CLOSE res 0 0 0))
           (ret unit)))
       (let ntop (sub ftop 1))
       (let slot (load (get pool free_stack) ntop))
       (let fds (get pool fds))
       (if (or (lt slot 0) (ge slot cap) (ne (load fds slot) -1))
         (then
-          (if (not (call uring_enqueue_one pool URING_OP_CLOSE res 0 0 0 0))
-            (then (do (call http::close res))))
+          (let _cl2 (call uring_push_batch pool URING_OP_CLOSE res 0 0 0))
           (ret unit)))
       (set_field pool free_top ntop)
       (store fds slot res)
       (store (get pool in_len) slot 0)
       (store (get pool out_off) slot 0)
       (store (get pool out_len) slot 0)
+      (store (get pool pbuf_slot_bid) slot -1)
+      (store (get pool pbuf_slot_len) slot 0)
       (let us (get pool uring_slots))
       (let ub (mul slot 4))
       (store us (add ub 1) 0)
@@ -258,23 +418,82 @@
         (then (do (call uring_close_slot pool slot))))
       (ret unit)))
 
-  ; Handles a RECV CQE. Returns event mask to emit (`POLL_IN` or `POLL_HUP`), or `0` if none.
+  ; Appends `pbuf_slab[bid*psz .. +res]` into `in_slab` for `slot` and returns `bid` immediately.
+  (fn uring_copy_pbuf_to_in
+    (params (mut pool ConnPool) (val slot i64) (val bid i64) (val res i64))
+    (eff net)
+    (ret bool)
+    (body
+      (let cap (call pool_uring_cap pool))
+      (let uf (get pool uring_flags))
+      (if (or (lt slot 0) (ge slot cap) (lt (len uf) 6))
+        (then (let _r0 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0)) (ret false)))
+      (let psz (load uf 4))
+      (let pn (load uf 5))
+      (if (or (lt bid 0) (le pn 0) (gt pn 1024) (ge bid pn) (le psz 0) (gt psz 65536) (le res 0) (gt res psz))
+        (then (let _r1 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0)) (ret false)))
+      (if (not (call uring_drain_pbuf_to_in pool slot))
+        (then (let _r2 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0)) (ret false)))
+      (let icap (call pool_slot_in_cap pool))
+      (let in_len (get pool in_len))
+      (if (ge slot (len in_len))
+        (then (let _r3 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0)) (ret false)))
+      (let cur (load in_len slot))
+      (let poff (mul bid psz))
+      (let islab (get pool in_slab))
+      (let pslab (get pool pbuf_slab))
+      (let_mut ok false)
+      (if (and (ge cur 0) (le cur icap) (le res (sub icap cur)))
+        (then
+          (let dbase (add (mul slot icap) cur))
+          (if (and (le (add dbase res) (len islab)) (le (add poff res) (len pslab)))
+            (then
+              (copy_bytes islab dbase pslab poff res)
+              (store in_len slot (add cur res))
+              (set ok true)))))
+      (let _r4 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))
+      (ret ok)))
+
+  ; Handles a RECV / RECV_MULTI CQE. Returns event mask (`POLL_IN` or `POLL_HUP`), or `0` if none.
   (fn uring_handle_recv
-    (params (mut pool ConnPool) (val slot i64) (val gen i64) (val res i64))
+    (params (mut pool ConnPool) (val slot i64) (val gen i64) (val res i64) (val flags i64))
     (eff net)
     (ret i64)
     (body
+      (let has_buf (ne (band flags URING_CQE_F_BUFFER) 0))
+      (let has_more (ne (band flags URING_CQE_F_MORE) 0))
+      (let bid (call http::uring_cqe_bid flags))
       (let cap (call pool_uring_cap pool))
-      (if (or (lt slot 0) (ge slot cap)) (then (ret 0)))
+      (if (or (lt slot 0) (ge slot cap))
+        (then
+          (if has_buf (then (let _rb0 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))))
+          (ret 0)))
       (let us (get pool uring_slots))
       (let ub (mul slot 4))
-      (if (ne (load us ub) gen) (then (ret 0)))
-      (store us (add ub 1) 0)
+      (if (ne (load us ub) gen)
+        (then
+          (if has_buf (then (let _rb1 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))))
+          (ret 0)))
+      (if (not has_more) (then (store us (add ub 1) 0)))
       (let cfd (load (get pool fds) slot))
-      (if (eq cfd -2) (then (do (call uring_recycle_if_idle pool slot)) (ret 0)))
-      (if (lt cfd 0) (then (ret 0)))
+      (if (lt cfd 0)
+        (then
+          (if has_buf (then (let _rb2 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))))
+          (if (eq cfd -2) (then (do (call uring_recycle_if_idle pool slot))))
+          (ret 0)))
       (if (gt res 0)
         (then
+          (if has_buf
+            (then
+              (let cur_in (load (get pool in_len) slot))
+              (let cur_bid (load (get pool pbuf_slot_bid) slot))
+              (if (and (eq cur_in 0) (lt cur_bid 0))
+                (then
+                  (store (get pool pbuf_slot_bid) slot bid)
+                  (store (get pool pbuf_slot_len) slot res)
+                  (ret POLL_IN)))
+              (if (call uring_copy_pbuf_to_in pool slot bid res) (then (ret POLL_IN)))
+              (ret POLL_HUP)))
           (let icap (call pool_slot_in_cap pool))
           (let in_len (get pool in_len))
           (let cur (load in_len slot))
@@ -283,9 +502,10 @@
           (let nlen (add cur_c res_c))
           (store in_len slot (select (gt nlen icap) icap nlen))
           (ret POLL_IN)))
-      (if (eq res URING_EAGAIN)
+      (if has_buf (then (let _rb3 (call uring_push_batch pool URING_OP_PBUF_RETURN bid 0 0 0))))
+      (if (or (eq res URING_EAGAIN) (eq res URING_ENOBUFS))
         (then
-          (let _rr (call pool_rearm_recv pool slot))
+          (if (not has_more) (then (let _rr (call pool_rearm_recv pool slot))))
           (ret 0)))
       (ret POLL_HUP)))
 
@@ -336,6 +556,7 @@
     (eff net)
     (ret i64)
     (body
+      (let _fb (call uring_flush_batch pool))
       (let n (call http::uring_enter (get pool uring) (get pool uring_cqe) POOL_MAX_EVENTS timeout_ms))
       (if (le n 0) (then (ret n)))
       (let max_ev (div (len (get pool events_buf)) 2))
@@ -352,7 +573,7 @@
           (then (do (call uring_handle_accept pool res flg)))
           (elif (eq kind URING_KIND_SIG)
             (let uf (get pool uring_flags))
-            (if (ge (len uf) 2) (then (store uf 1 0)))
+            (if (ge (len uf) 6) (then (store uf 1 0)))
             (if (lt out_n max_ev)
               (then
                 (let base (mul out_n 2))
@@ -365,7 +586,7 @@
           (elif (eq kind URING_KIND_RECV)
             (let slot (band tag 65535))
             (let gen (band (shr_u tag 16) 4294967295))
-            (let ev (call uring_handle_recv pool slot gen res))
+            (let ev (call uring_handle_recv pool slot gen res flg))
             (if (and (ne ev 0) (lt out_n max_ev))
               (then
                 (let base (mul out_n 2))

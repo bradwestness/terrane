@@ -1,4 +1,4 @@
-; Multi-core TechEmpower Framework Benchmarks HTTP/1.1 server & load generator (`tfb_bench/main`).
+; Multi-core TechEmpower-inspired HTTP/1.1 server & load generator (`tfb_bench/main`).
 (module tfb_bench/main
   (use std/core/cursor as cb)
   (use std/core/parse as cp)
@@ -54,9 +54,13 @@
     (field f_lens buf)
     (field f_slab bytes)
     (field tx_buf bytes)
-    (field tx_st buf))
+    (field tx_st buf)
+    (field tpl_plain_ka bytes)
+    (field tpl_json_ka bytes)
+    (field tpl_html_ka bytes)
+    (field tpl_offs buf))
 
-  ; Dynamically serializes `{"message":"Hello, World!"}` directly into `out` per TFB `/json` spec.
+  ; Dynamically serializes `{"message":"Hello, World!"}` directly into `out` per `/json` spec.
   (fn push_json_hello
     (params (mut out sb::StrBuf))
     (eff alloc)
@@ -75,6 +79,22 @@
       (do (call sb::str_buf_push_bytes out "{\"ok\":true,\"engine\":\"terrane-native-sqlite-3.55\",\"workers\":"))
       (do (call sb::str_buf_push_i64 out workers))
       (do (call sb::str_buf_push_u8 out 125))
+      (ret unit)))
+
+  ; Refreshes the 29-byte Date slice inside pre-rendered worker templates at most once per second.
+  (fn refresh_worker_templates
+    (params (ref pool xsrv::ConnPool) (mut sc WorkerScratch) (ref date_hdr bytes))
+    (eff)
+    (ret unit)
+    (body
+      (let toffs (get sc tpl_offs))
+      (if (lt (len toffs) 4) (then (ret unit)))
+      (let psec (get pool date_sec))
+      (if (eq psec (load toffs 3)) (then (ret unit)))
+      (do (call hw::update_template_date (get sc tpl_plain_ka) (load toffs 0) date_hdr))
+      (do (call hw::update_template_date (get sc tpl_json_ka) (load toffs 1) date_hdr))
+      (do (call hw::update_template_date (get sc tpl_html_ka) (load toffs 2) date_hdr))
+      (store toffs 3 psec)
       (ret unit)))
 
   ; Zero-allocation HTTP/1.1 request parser & route classifier over `raw[start..end_pos)`.
@@ -123,167 +143,126 @@
       (if (and (eq pl 7) (call cb::slices_eq raw po 7 "/health" 0 7)) (then (ret 7)))
       (ret 8)))
 
-  ; Appends wire bytes for one non-DB or pre-fetched DB route into `resp_sb` (runs inside `arena_scope`).
-  (fn emit_route_response
-    (params (val rkind i64) (val ka bool) (val arg_v i64) (ref date_hdr bytes) (val workers i64)
-            (ref sc WorkerScratch) (mut body_sb sb::StrBuf) (mut resp_sb sb::StrBuf))
+  ; Cold-path fallback for non-keep-alive or error responses into `dst[dst_pos..dst_lim)`.
+  (fn write_cold_route_to_buf
+    (params (val rkind i64) (val ka bool) (val arg_v i64) (ref date_hdr bytes)
+            (ref sc WorkerScratch) (mut dst bytes) (val dst_pos i64) (val dst_lim i64))
     (eff alloc)
-    (ret unit)
+    (req (and (ge dst_pos 0) (le dst_pos dst_lim) (le dst_lim (len dst))))
+    (ret i64)
     (body
-      (let w_ids (get sc w_ids))
-      (let w_rns (get sc w_rns))
-      (let f_ids (get sc f_ids))
-      (let f_offs (get sc f_offs))
-      (let f_lens (get sc f_lens))
-      (let f_slab (get sc f_slab))
-      (switch rkind
-        (case 1
-          (do (call hw::push_fast_response_slice resp_sb 200 CT_PLAIN "Hello, World!" 0 13 ka SERVER_NAME date_hdr)))
-        (case 2
-          (set_field body_sb count 0)
-          (do (call push_json_hello body_sb))
-          (let bd (get body_sb data))
-          (let bl (get body_sb count))
-          (if (and (ge bl 0) (le bl (len bd)))
-            (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON bd 0 bl ka SERVER_NAME date_hdr)))))
-        (case 3
-          (set_field body_sb count 0)
-          (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
-            (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v false))))
-          (let bd (get body_sb data))
-          (let bl (get body_sb count))
-          (if (and (ge bl 0) (le bl (len bd)))
-            (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON bd 0 bl ka SERVER_NAME date_hdr)))))
-        (case 4
-          (set_field body_sb count 0)
-          (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
-            (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v true))))
-          (let bd (get body_sb data))
-          (let bl (get body_sb count))
-          (if (and (ge bl 0) (le bl (len bd)))
-            (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON bd 0 bl ka SERVER_NAME date_hdr)))))
-        (case 5
-          (if (and (ge arg_v 0) (le arg_v 64) (ge (len f_ids) 64) (ge (len f_offs) 64) (ge (len f_lens) 64))
-            (then
-              (let html (call tdb::render_fortunes_html f_ids f_offs f_lens f_slab arg_v))
-              (do (call hw::push_fast_response_slice resp_sb 200 CT_HTML html 0 (len html) ka SERVER_NAME date_hdr)))))
-        (case 6
-          (set_field body_sb count 0)
-          (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
-            (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v true))))
-          (let bd (get body_sb data))
-          (let bl (get body_sb count))
-          (if (and (ge bl 0) (le bl (len bd)))
-            (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON bd 0 bl ka SERVER_NAME date_hdr)))))
-        (case 7
-          (set_field body_sb count 0)
-          (do (call push_health_json body_sb workers))
-          (let bd (get body_sb data))
-          (let bl (get body_sb count))
-          (if (and (ge bl 0) (le bl (len bd)))
-            (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON bd 0 bl ka SERVER_NAME date_hdr)))))
-        (case 9
-          (do (call hw::push_fast_response_slice resp_sb arg_v CT_PLAIN "Bad Request" 0 11 false SERVER_NAME date_hdr)))
-        (default
-          (do (call hw::push_fast_response_slice resp_sb 404 CT_PLAIN "Not Found" 0 9 ka SERVER_NAME date_hdr))))
-      (ret unit)))
+      (let toffs (get sc tpl_offs))
+      (let_mut workers 1)
+      (if (ge (len toffs) 5) (then (set workers (load toffs 4))))
+      (let_mut out_pos -1)
+      (arena_scope
+        (let resp_sb (call sb::str_buf_new 512))
+        (let body_sb (call sb::str_buf_new 256))
+        (let w_ids (get sc w_ids))
+        (let w_rns (get sc w_rns))
+        (let f_ids (get sc f_ids))
+        (let f_offs (get sc f_offs))
+        (let f_lens (get sc f_lens))
+        (let f_slab (get sc f_slab))
+        (switch rkind
+          (case 1 (do (call hw::push_fast_response_slice resp_sb 200 CT_PLAIN "Hello, World!" 0 13 ka SERVER_NAME date_hdr)))
+          (case 2
+            (do (call push_json_hello body_sb))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len (get body_sb data))))
+              (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON (get body_sb data) 0 bl ka SERVER_NAME date_hdr)))))
+          (case 3
+            (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
+              (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v false))))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len (get body_sb data))))
+              (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON (get body_sb data) 0 bl ka SERVER_NAME date_hdr)))))
+          (case 4
+            (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
+              (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v true))))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len (get body_sb data))))
+              (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON (get body_sb data) 0 bl ka SERVER_NAME date_hdr)))))
+          (case 5
+            (if (and (ge arg_v 0) (le arg_v 64) (ge (len f_ids) 64) (ge (len f_offs) 64) (ge (len f_lens) 64))
+              (then
+                (let html (call tdb::render_fortunes_html f_ids f_offs f_lens f_slab arg_v))
+                (do (call hw::push_fast_response_slice resp_sb 200 CT_HTML html 0 (len html) ka SERVER_NAME date_hdr)))))
+          (case 6
+            (if (and (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
+              (then (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v true))))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len (get body_sb data))))
+              (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON (get body_sb data) 0 bl ka SERVER_NAME date_hdr)))))
+          (case 7
+            (do (call push_health_json body_sb workers))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len (get body_sb data))))
+              (then (do (call hw::push_fast_response_slice resp_sb 200 CT_JSON (get body_sb data) 0 bl ka SERVER_NAME date_hdr)))))
+          (case 9 (do (call hw::push_fast_response_slice resp_sb arg_v CT_PLAIN "Bad Request" 0 11 false SERVER_NAME date_hdr)))
+          (default (do (call hw::push_fast_response_slice resp_sb 404 CT_PLAIN "Not Found" 0 9 ka SERVER_NAME date_hdr))))
+        (let rlen (get resp_sb count))
+        (let rdata (get resp_sb data))
+        (if (and (ge rlen 0) (le rlen (len rdata)) (le rlen (sub dst_lim dst_pos)))
+          (then
+            (if (gt rlen 0) (then (copy_bytes dst dst_pos rdata 0 rlen)))
+            (set out_pos (add dst_pos rlen)))))
+      (ret out_pos)))
 
-  ; Writes `rdata[0..rlen)` directly when `can_direct` holds, else appends to `tx_buf`.
-  ; Updates `tx_st[0]=tx_len`, `tx_st[1]=need_flush(0/1)`. Returns `true` on success or `false` on error.
-  (fn stage_or_send_resp
-    (params (val cfd i64) (ref rdata bytes) (val rlen i64) (val can_direct bool) (mut tx_buf bytes) (mut tx_st buf))
-    (eff net)
-    (req (and (ge rlen 0) (le rlen (len rdata)) (ge (len tx_st) 2)))
-    (ret bool)
+  ; Zero-copy templated serializer writing directly into `dst[dst_pos..dst_lim)` (`out_slab` or `tx_buf`).
+  (fn write_route_to_buf
+    (params (val rkind i64) (val ka bool) (val arg_v i64) (ref date_hdr bytes)
+            (ref sc WorkerScratch) (mut dst bytes) (val dst_pos i64) (val dst_lim i64))
+    (eff alloc)
+    (req (and (ge dst_pos 0) (le dst_pos dst_lim) (le dst_lim (len dst))))
+    (ret i64)
     (body
-      (if (eq rlen 0) (then (ret true)))
-      (let tx_cap (len tx_buf))
-      (let tx_len (load tx_st 0))
-      (if (or (lt tx_len 0) (gt tx_len tx_cap)) (then (ret false)))
-      (if can_direct
+      (if (and ka (eq rkind 1))
         (then
-          (let w_res (call http::write_slice cfd rdata 0 rlen))
-          (if (eq w_res WRITE_EAGAIN)
-            (then
-              (if (le rlen tx_cap)
-                (then (copy_bytes tx_buf 0 rdata 0 rlen) (store tx_st 0 rlen) (store tx_st 1 1) (ret true)))
-              (ret false)))
-          (if (lt w_res 0) (then (ret false)))
-          (if (lt w_res rlen)
-            (then
-              (let rem_w (sub rlen w_res))
-              (if (le rem_w tx_cap)
-                (then (copy_bytes tx_buf 0 rdata w_res rem_w) (store tx_st 0 rem_w) (store tx_st 1 1) (ret true)))
-              (ret false)))
-          (ret true)))
-      (if (le rlen (sub tx_cap tx_len))
-        (then
-          (copy_bytes tx_buf tx_len rdata 0 rlen)
-          (store tx_st 0 (add tx_len rlen))
-          (ret true)))
-      (ret false)))
+          (let tpl (get sc tpl_plain_ka))
+          (let tl (len tpl))
+          (if (gt tl (sub dst_lim dst_pos)) (then (ret -1)))
+          (copy_bytes dst dst_pos tpl 0 tl)
+          (ret (add dst_pos tl))))
+      (if (or (not ka) (eq rkind 8) (eq rkind 9))
+        (then (ret (call write_cold_route_to_buf rkind ka arg_v date_hdr sc dst dst_pos dst_lim))))
+      (let toffs (get sc tpl_offs))
+      (let_mut workers 1)
+      (if (ge (len toffs) 5) (then (set workers (load toffs 4))))
+      (let_mut out_pos -1)
+      (arena_scope
+        (let body_sb (call sb::str_buf_new (select (eq rkind 2) 64 512)))
+        (let w_ids (get sc w_ids))
+        (let w_rns (get sc w_rns))
+        (let f_ids (get sc f_ids))
+        (let f_offs (get sc f_offs))
+        (let f_lens (get sc f_lens))
+        (let f_slab (get sc f_slab))
+        (if (eq rkind 5)
+          (then
+            (if (and (ge arg_v 0) (le arg_v 64) (ge (len f_ids) 64) (ge (len f_offs) 64) (ge (len f_lens) 64))
+              (then
+                (let html (call tdb::render_fortunes_html f_ids f_offs f_lens f_slab arg_v))
+                (let wn (call hw::write_templated_response dst dst_pos (get sc tpl_html_ka) html 0 (len html)))
+                (if (and (ge wn dst_pos) (le wn dst_lim)) (then (set out_pos wn))))))
+          (else
+            (if (eq rkind 2) (then (do (call push_json_hello body_sb)))
+              (elif (and (eq rkind 3) (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
+                (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v false)))
+              (elif (and (or (eq rkind 4) (eq rkind 6)) (ge arg_v 0) (le arg_v 500) (ge (len w_ids) 500) (ge (len w_rns) 500))
+                (do (call tdb::push_worlds_json body_sb w_ids w_rns arg_v true)))
+              (elif (eq rkind 7)
+                (do (call push_health_json body_sb workers))))
+            (let bd (get body_sb data))
+            (let bl (get body_sb count))
+            (if (and (ge bl 0) (le bl (len bd)))
+              (then
+                (let wn (call hw::write_templated_response dst dst_pos (get sc tpl_json_ka) bd 0 bl))
+                (if (and (ge wn dst_pos) (le wn dst_lim)) (then (set out_pos wn))))))))
+      (ret out_pos)))
 
-  (fn finish_slot_io
-    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (ref sc WorkerScratch)
-            (val direct bool) (val pos i64) (val cur_len i64) (ref tx_st buf))
-    (eff net)
-    (req (and (ge slot 0) (le slot 16384) (ge pos 0) (le pos cur_len) (ge (len tx_st) 4)))
-    (ret unit)
-    (body
-      (let tx_len (load tx_st 0))
-      (let need_flush_tx (ne (load tx_st 1) 0))
-      (let out_pending (ne (load tx_st 2) 0))
-      (let close_after (ne (load tx_st 3) 0))
-      (let rx_tmp (get sc rx_tmp))
-      (let tx_buf (get sc tx_buf))
-      (let icap (call xsrv::pool_slot_in_cap pool))
-      (if direct
-        (then
-          (if (and (lt pos cur_len) (not close_after) (le cur_len (len rx_tmp)))
-            (then
-              (let rem_n (sub cur_len pos))
-              (if (le rem_n icap)
-                (then
-                  (let dst_slab (get pool in_slab))
-                  (let in_lens (get pool in_len))
-                  (let dbase (mul slot icap))
-                  (if (and (lt slot (len in_lens)) (le rem_n (len dst_slab)) (ge dbase 0) (le dbase (sub (len dst_slab) rem_n)))
-                    (then
-                      (copy_bytes dst_slab dbase rx_tmp pos rem_n)
-                      (store in_lens slot rem_n))))
-                (else (do (call xsrv::pool_close_slot pool slot)) (ret unit))))))
-        (else
-          (if (gt pos 0) (then (do (call xsrv::pool_compact_in pool slot pos))))))
-      (if (and (gt tx_len 0) (le tx_len (len tx_buf)))
-        (then
-          (if (or out_pending need_flush_tx)
-            (then
-              (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 tx_len))
-                (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
-            (else
-              (let w_res (call http::write_slice cfd tx_buf 0 tx_len))
-              (if (eq w_res WRITE_EAGAIN)
-                (then
-                  (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 tx_len))
-                    (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
-                (elif (lt w_res 0)
-                  (do (call xsrv::pool_close_slot pool slot))
-                  (ret unit))
-                (elif (lt w_res tx_len)
-                  (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf w_res (sub tx_len w_res)))
-                    (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))))))))
-      (if close_after
-        (then
-          (do (call xsrv::pool_close_after_send pool slot)))
-        (else
-          (if (call xsrv::pool_using_uring pool)
-            (then
-              (if (not (call xsrv::pool_rearm_recv pool slot))
-                (then (do (call xsrv::pool_close_slot pool slot))))))))
-      (ret unit)))
-
-  ; Acquires readable byte count for `slot` (`io_uring` already populated `in_slab`; epoll/poll reads into `rx_tmp`).
-  ; Writes `meta[0] = direct (0/1)`, returns `cur_len > 0` or `<= 0` when nothing to parse (slot closed on EOF/error).
+  ; Acquires readable byte count for `slot`.
+  ; Writes `meta[0] = src_mode` (0=in_slab, 1=rx_tmp, 2=pbuf_slab), returns `cur_len > 0` or `0` if closed/idle.
   (fn acquire_slot_input
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (mut rx_tmp bytes) (mut meta buf))
     (eff net)
@@ -294,6 +273,11 @@
       (if (ge slot (len (get pool in_len))) (then (ret 0)))
       (if (call xsrv::pool_using_uring pool)
         (then
+          (if (ge (call xsrv::pool_slot_pbuf_bid pool slot) 0)
+            (then
+              (let pl (call xsrv::pool_slot_pbuf_len pool slot))
+              (if (gt pl 0) (then (store meta 0 2) (ret pl)))
+              (do (call xsrv::pool_release_pbuf pool slot))))
           (let in_lens_u (get pool in_len))
           (if (ge slot (len in_lens_u)) (then (ret 0)))
           (let ul (load in_lens_u slot))
@@ -309,8 +293,7 @@
       (let in_lens_p (get pool in_len))
       (if (ge slot (len in_lens_p)) (then (ret 0)))
       (let prev_in (load in_lens_p slot))
-      (let direct (and (eq prev_in 0) (le nr (len rx_tmp))))
-      (if direct
+      (if (and (eq prev_in 0) (le nr (len rx_tmp)))
         (then (store meta 0 1) (ret nr)))
       (if (not (call xsrv::pool_append_in pool slot rx_tmp nr))
         (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
@@ -318,7 +301,119 @@
       (if (ge slot (len in_lens_a)) (then (ret 0)))
       (ret (load in_lens_a slot))))
 
-  ; Processes all complete pipelined HTTP/1.1 requests buffered in `pool` slot `slot`, with zero permanent heap growth!
+  (fn slot_in_base
+    (params (val slot i64) (val icap i64))
+    (eff)
+    (req (and (ge slot 0) (le slot 16384) (ge icap 512) (le icap 16384)))
+    (ens (and (ge result 0) (le result 268435456)))
+    (ret i64)
+    (body (ret (mul slot icap))))
+
+  ; Commits or writes output bytes and compacts/releases the input source buffer (`in_slab`, `rx_tmp`, or `pbuf_slab`).
+  ; Reads `[0]=src_mode, [1]=src_base, [2]=pos, [3]=cur_len, [4]=out_written, [5]=flags(bit0=out_pending,bit1=close_after)` from `sc.tx_st`.
+  (fn finish_slot_io
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (ref sc WorkerScratch))
+    (eff net)
+    (req (and (ge slot 0) (le slot 16384)))
+    (ret unit)
+    (body
+      (let st (get sc tx_st))
+      (if (lt (len st) 6) (then (ret unit)))
+      (let src_mode (load st 0))
+      (let src_base (load st 1))
+      (let pos (load st 2))
+      (let cur_len (load st 3))
+      (let out_written (load st 4))
+      (let flags (load st 5))
+      (let out_pending (ne (band flags 1) 0))
+      (let close_after (ne (band flags 2) 0))
+      (if (or (lt src_base 0) (gt src_base 67108864) (lt pos 0) (lt cur_len pos) (gt cur_len 65536) (lt out_written 0)) (then (ret unit)))
+      (let icap (call xsrv::pool_slot_in_cap pool))
+      (if (eq src_mode 2)
+        (then
+          (if (and (lt pos cur_len) (not close_after))
+            (then
+              (let rem_n (sub cur_len pos))
+              (let pslab (get pool pbuf_slab))
+              (let dst_slab (get pool in_slab))
+              (let in_lens (get pool in_len))
+              (let dbase (call slot_in_base slot icap))
+              (if (and (le rem_n icap) (lt slot (len in_lens))
+                       (le rem_n (len pslab)) (le (add src_base pos) (sub (len pslab) rem_n))
+                       (le rem_n (len dst_slab)) (ge dbase 0) (le dbase (sub (len dst_slab) rem_n)))
+                (then
+                  (copy_bytes dst_slab dbase pslab (add src_base pos) rem_n)
+                  (store in_lens slot rem_n))
+                (else (do (call xsrv::pool_close_slot pool slot)) (ret unit)))))
+          (do (call xsrv::pool_release_pbuf pool slot)))
+        (elif (eq src_mode 1)
+          (let rx_tmp (get sc rx_tmp))
+          (if (and (lt pos cur_len) (not close_after) (le cur_len (len rx_tmp)))
+            (then
+              (let rem_n (sub cur_len pos))
+              (let dst_slab (get pool in_slab))
+              (let in_lens (get pool in_len))
+              (let dbase (call slot_in_base slot icap))
+              (if (and (le rem_n icap) (lt slot (len in_lens))
+                       (le rem_n (len dst_slab)) (ge dbase 0) (le dbase (sub (len dst_slab) rem_n)))
+                (then
+                  (copy_bytes dst_slab dbase rx_tmp pos rem_n)
+                  (store in_lens slot rem_n))
+                (else (do (call xsrv::pool_close_slot pool slot)) (ret unit))))))
+        (else
+          (if (gt pos 0) (then (do (call xsrv::pool_compact_in pool slot pos))))))
+      (if (call xsrv::pool_using_uring pool)
+        (then
+          (if (gt out_written 0)
+            (then
+              (if (not (call xsrv::pool_out_commit pool slot out_written))
+                (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))))
+        (else
+          (let tx_buf (get sc tx_buf))
+          (if (and (gt out_written 0) (le out_written (len tx_buf)))
+            (then
+              (if out_pending
+                (then
+                  (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 out_written))
+                    (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
+                (else
+                  (let w_res (call http::write_slice cfd tx_buf 0 out_written))
+                  (if (eq w_res WRITE_EAGAIN)
+                    (then
+                      (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf 0 out_written))
+                        (then (do (call xsrv::pool_close_slot pool slot)) (ret unit))))
+                    (elif (lt w_res 0)
+                      (do (call xsrv::pool_close_slot pool slot))
+                      (ret unit))
+                    (elif (lt w_res out_written)
+                      (if (not (call xsrv::pool_queue_out_slice pool slot tx_buf w_res (sub out_written w_res)))
+                        (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))))))))))
+      (if close_after
+        (then (do (call xsrv::pool_close_after_send pool slot)))
+        (else
+          (if (call xsrv::pool_using_uring pool)
+            (then
+              (if (not (call xsrv::pool_rearm_recv pool slot))
+                (then (do (call xsrv::pool_close_slot pool slot))))))))
+      (ret unit)))
+
+  ; Executes a DB route (`3=/db`, `4=/queries`, `5=/fortunes`, `6=/updates`) into `sc` scratch arrays.
+  (fn run_db_route
+    (params (val rkind i64) (val arg_v i64) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch))
+    (eff alloc fs io)
+    (ret i64)
+    (body
+      (if (or (lt (len rng) 1) (lt (len (get sc w_ids)) 500) (lt (len (get sc w_rns)) 500)
+              (lt (len (get sc f_ids)) 64) (lt (len (get sc f_offs)) 64) (lt (len (get sc f_lens)) 64))
+        (then (ret 0)))
+      (let qn (select (lt arg_v 1) 1 (select (gt arg_v 500) 500 arg_v)))
+      (if (eq rkind 3) (then (ret (call tdb::query_worlds_into db rng 1 (get sc w_ids) (get sc w_rns)))))
+      (if (eq rkind 4) (then (ret (call tdb::query_worlds_into db rng qn (get sc w_ids) (get sc w_rns)))))
+      (if (eq rkind 5) (then (ret (call tdb::fetch_fortunes_into db (get sc f_ids) (get sc f_offs) (get sc f_lens) (get sc f_slab)))))
+      (if (eq rkind 6) (then (ret (call tdb::update_worlds_into db rng qn (get sc w_ids) (get sc w_rns)))))
+      (ret 0)))
+
+  ; Processes all complete pipelined HTTP/1.1 requests buffered in `pool` slot `slot`, with zero extra copies!
   (fn process_slot_readable
     (params (mut pool xsrv::ConnPool) (val slot i64) (mut db tdb::TfbDb) (mut rng buf)
             (ref date_hdr bytes) (val workers i64) (mut sc WorkerScratch))
@@ -330,120 +425,93 @@
         (then (ret 0)))
       (let cfd (load (get pool fds) slot))
       (if (lt cfd 0) (then (ret 0)))
-      (if (or (lt (len (get sc sp)) 8) (lt (len (get sc meta)) 3) (lt (len rng) 1) (lt (len (get sc tx_st)) 4)
-              (lt (len (get sc w_ids)) 500) (lt (len (get sc w_rns)) 500)
-              (lt (len (get sc f_ids)) 64) (lt (len (get sc f_offs)) 64) (lt (len (get sc f_lens)) 64))
-        (then (ret 0)))
+      (if (or (lt (len (get sc sp)) 8) (lt (len (get sc meta)) 3) (lt (len rng) 1)) (then (ret 0)))
       (let is_u (call xsrv::pool_using_uring pool))
-      (let cur_len0 (call acquire_slot_input pool slot cfd (get sc rx_tmp) (get sc meta)))
-      (if (or (le cur_len0 0) (gt cur_len0 65536)) (then (ret 0)))
-      (let direct (ne (load (get sc meta) 0) 0))
-      (let cur_len cur_len0)
+      (let cur_len (call acquire_slot_input pool slot cfd (get sc rx_tmp) (get sc meta)))
+      (if (or (le cur_len 0) (gt cur_len 65536)) (then (ret 0)))
+      (let src_mode (load (get sc meta) 0))
       (let icap (call xsrv::pool_slot_in_cap pool))
-      (let base (select direct 0 (mul slot icap)))
-      (let src_buf (select direct (get sc rx_tmp) (get pool in_slab)))
+      (let p_off (select (eq src_mode 2) (call xsrv::pool_slot_pbuf_off pool slot) 0))
+      (if (and (eq src_mode 2) (lt p_off 0)) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (let sbase0 (call slot_in_base slot icap))
+      (let src_base (select (eq src_mode 2) p_off (select (eq src_mode 1) 0 sbase0)))
+      (let src_buf (select (eq src_mode 2) (get pool pbuf_slab) (select (eq src_mode 1) (get sc rx_tmp) (get pool in_slab))))
       (let slen (len src_buf))
+      (if (or (lt src_base 0) (gt src_base slen) (gt cur_len (sub slen src_base))) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
       (if (or (ge slot (len (get pool out_off))) (ge slot (len (get pool out_len)))) (then (ret 0)))
-      (let out_pending (or is_u (lt (load (get pool out_off) slot) (load (get pool out_len) slot))))
-      (let tx_st0 (get sc tx_st))
-      (store tx_st0 0 0)
-      (store tx_st0 1 0)
-      (store tx_st0 2 (select out_pending 1 0))
-      (store tx_st0 3 0)
+      (let_mut out_pending (or is_u (lt (load (get pool out_off) slot) (load (get pool out_len) slot))))
+      ; In io_uring mode, write directly into pool.out_slab; in epoll mode, write directly into sc.tx_buf!
+      (let u_off (select is_u (call xsrv::pool_out_begin pool slot) 0))
+      (let u_avail (select is_u (call xsrv::pool_out_avail pool slot) 0))
+      (let dst_buf (select is_u (get pool out_slab) (get sc tx_buf)))
+      (let dlen (len dst_buf))
+      (if (and is_u (or (lt u_off 0) (gt u_off dlen) (lt u_avail 0) (gt u_avail 32768)))
+        (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (let out_start (select is_u u_off 0))
+      (let out_lim (select is_u (select (gt u_avail (sub dlen u_off)) dlen (add u_off u_avail)) dlen))
+      (if (or (lt out_start 0) (gt out_start out_lim)) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))
+      (let_mut out_pos out_start)
       (let_mut pos 0)
       (let_mut handled 0)
       (let_mut close_after false)
       (let_mut g 0)
-      (while (inv (and (ge pos 0) (le pos cur_len) (ge handled 0) (le handled 4096) (ge g 0) (le g 512))) (decreases (sub 512 g)) (and (lt pos cur_len) (lt g 512) (lt handled 4096))
-        (let_mut db_rkind 0)
-        (let_mut db_ka true)
-        (let_mut db_arg 1)
-        (let_mut batch_err false)
-        (let_mut made_progress false)
-        (arena_scope
-          (let resp_sb (call sb::str_buf_new 4096))
-          (let body_sb (call sb::str_buf_new 256))
-          (let_mut ig 0)
-          (while (inv (and (ge pos 0) (le pos cur_len) (ge handled 0) (le handled 4096) (ge ig 0) (le ig 64))) (decreases (sub 64 ig)) (and (lt pos cur_len) (lt ig 64) (lt handled 4096))
-            (let s0 (add base pos))
-            (let e0 (add base cur_len))
-            (if (or (lt s0 0) (gt e0 slen) (gt s0 e0)) (then (break)))
-            (let rkind (call classify_req_span src_buf s0 e0 (get sc sp) (get sc meta)))
-            (let meta_s (get sc meta))
-            (let used (load meta_s 0))
-            (if (eq used 0) (then (break)))
-            (let ka (ne (load meta_s 1) 0))
-            (let arg_v (load meta_s 2))
-            (if (lt used 0)
-              (then
-                (set close_after true)
-                (set pos cur_len)
-                (set made_progress true)
-                (do (call emit_route_response rkind false arg_v date_hdr workers sc body_sb resp_sb))
-                (break)))
+      (while (inv (and (ge pos 0) (le pos cur_len) (ge out_pos out_start) (le out_pos out_lim) (ge handled 0) (le handled 4096) (ge g 0) (le g 512))) (decreases (sub 512 g)) (and (lt pos cur_len) (lt g 512) (lt handled 4096))
+        (let cur_slen (len src_buf))
+        (if (or (gt src_base cur_slen) (gt cur_len (sub cur_slen src_base))) (then (break)))
+        (let s0 (add src_base pos))
+        (let e0 (add src_base cur_len))
+        (if (or (lt s0 0) (gt e0 cur_slen) (gt s0 e0)) (then (break)))
+        (if (or (lt (len (get sc sp)) 8) (lt (len (get sc meta)) 3)) (then (break)))
+        (let rkind (call classify_req_span src_buf s0 e0 (get sc sp) (get sc meta)))
+        (let meta_s (get sc meta))
+        (if (lt (len meta_s) 3) (then (break)))
+        (let used (load meta_s 0))
+        (if (eq used 0) (then (break)))
+        (let ka (ne (load meta_s 1) 0))
+        (let_mut arg_v (load meta_s 2))
+        (if (lt used 0)
+          (then
+            (set close_after true)
+            (set pos cur_len))
+          (else
             (if (gt used (sub cur_len pos)) (then (break)))
-            (if (and (ge rkind 3) (le rkind 6))
-              (then
-                (set db_rkind rkind)
-                (set db_ka ka)
-                (set db_arg arg_v)
-                (set handled (add handled 1))
-                (set made_progress true)
-                (set pos (add pos used))
-                (if (not ka) (then (set close_after true)))
-                (break)))
             (set handled (add handled 1))
-            (set made_progress true)
             (set pos (add pos used))
             (if (not ka) (then (set close_after true)))
-            (do (call emit_route_response rkind ka arg_v date_hdr workers sc body_sb resp_sb))
-            (if close_after (then (break)))
-            (set ig (add ig 1)))
-          (let rlen (get resp_sb count))
-          (let rdata (get resp_sb data))
-          (if (and (gt rlen 0) (le rlen (len rdata)))
-            (then
-              (let can_dir (and (not out_pending) (eq (load (get sc tx_st) 0) 0) (eq db_rkind 0)))
-              (if (not (call stage_or_send_resp cfd rdata rlen can_dir (get sc tx_buf) (get sc tx_st)))
-                (then (set batch_err true))))))
-        (if batch_err (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
-        ; Flush staged responses to pool queue if tx_buf is filling up during large pipelines (>64 reqs)
-        (let cur_tx (load (get sc tx_st) 0))
-        (if (and (gt cur_tx 16384) (le cur_tx (len (get sc tx_buf))))
+            (if (and (ge rkind 3) (le rkind 6))
+              (then (set arg_v (call run_db_route rkind arg_v db rng sc))))))
+        (if (gt out_lim (len dst_buf)) (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+        (let_mut next_pos (call write_route_to_buf rkind (and ka (not close_after)) arg_v date_hdr sc dst_buf out_pos out_lim))
+        (if (lt next_pos 0)
           (then
-            (if (not (call xsrv::pool_queue_out_slice pool slot (get sc tx_buf) 0 cur_tx))
-              (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
-            (store (get sc tx_st) 0 0)
-            (store (get sc tx_st) 1 0)
-            (store (get sc tx_st) 2 1)))
-        (if (eq db_rkind 0)
-          (then
-            (if (or close_after (ge pos cur_len) (not made_progress)) (then (break)))
-            (set g (add g 1))
-            (continue)))
-        (let qn (select (lt db_arg 1) 1 (select (gt db_arg 500) 500 db_arg)))
-        (let_mut db_out_n qn)
-        (if (eq db_rkind 3) (then (set db_out_n (call tdb::query_worlds_into db rng 1 (get sc w_ids) (get sc w_rns)))))
-        (if (eq db_rkind 4) (then (set db_out_n (call tdb::query_worlds_into db rng qn (get sc w_ids) (get sc w_rns)))))
-        (if (eq db_rkind 5) (then (set db_out_n (call tdb::fetch_fortunes_into db (get sc f_ids) (get sc f_offs) (get sc f_lens) (get sc f_slab)))))
-        (if (eq db_rkind 6) (then (set db_out_n (call tdb::update_worlds_into db rng qn (get sc w_ids) (get sc w_rns)))))
-        (let_mut db_err false)
-        (arena_scope
-          (let resp_sb (call sb::str_buf_new 2048))
-          (let body_sb (call sb::str_buf_new 1024))
-          (do (call emit_route_response db_rkind db_ka db_out_n date_hdr workers sc body_sb resp_sb))
-          (let rlen (get resp_sb count))
-          (let rdata (get resp_sb data))
-          (if (and (gt rlen 0) (le rlen (len rdata)))
-            (then
-              (let can_dir2 (and (not out_pending) (eq (load (get sc tx_st) 0) 0) (ge pos cur_len)))
-              (if (not (call stage_or_send_resp cfd rdata rlen can_dir2 (get sc tx_buf) (get sc tx_st)))
-                (then (set db_err true))))))
-        (if db_err (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+            ; Buffer full during large pipeline: flush staged tx_buf (epoll) and retry once.
+            (if (and (not is_u) (gt out_pos out_start))
+              (then
+                (let tx_fl (get sc tx_buf))
+                (let st_n (sub out_pos out_start))
+                (if (gt st_n (len tx_fl)) (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+                (if (not (call xsrv::pool_queue_out_slice pool slot tx_fl 0 st_n))
+                  (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+                (set out_pos out_start)
+                (set out_pending true)
+                (if (gt out_lim (len dst_buf)) (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+                (set next_pos (call write_route_to_buf rkind (and ka (not close_after)) arg_v date_hdr sc dst_buf out_pos out_lim))))
+            (if (or (lt next_pos out_pos) (gt next_pos out_lim))
+              (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))))
+        (if (or (lt next_pos out_pos) (gt next_pos out_lim))
+          (then (do (call xsrv::pool_close_slot pool slot)) (ret handled)))
+        (set out_pos next_pos)
         (if close_after (then (break)))
         (set g (add g 1)))
-      (store (get sc tx_st) 3 (select close_after 1 0))
-      (do (call finish_slot_io pool slot cfd sc direct pos cur_len (get sc tx_st)))
+      (let st_f (get sc tx_st))
+      (if (ge (len st_f) 6)
+        (then
+          (store st_f 0 src_mode)
+          (store st_f 1 src_base)
+          (store st_f 2 pos)
+          (store st_f 3 cur_len)
+          (store st_f 4 (sub out_pos out_start))
+          (store st_f 5 (bor (select out_pending 1 0) (select close_after 2 0)))
+          (do (call finish_slot_io pool slot cfd sc))))
       (ret handled)))
-
 )

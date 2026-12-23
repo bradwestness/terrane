@@ -174,7 +174,8 @@ Creates an opt-in Linux `io_uring` socket submission/completion ring (`16 <= ent
 
 Packs one 4-word SQE descriptor `[op_kind, fd, (off << 32) | (length & 0xFFFFFFFF), tag]` into
 `ops[idx*4 .. idx*4+3]` (`op_kind`: `URING_OP_ACCEPT_MULTI = 1`, `URING_OP_RECV = 2`,
-`URING_OP_SEND = 3`, `URING_OP_POLL_ADD = 4`, `URING_OP_CLOSE = 5`, `URING_OP_CANCEL = 6`).
+`URING_OP_SEND = 3`, `URING_OP_POLL_ADD = 4`, `URING_OP_CLOSE = 5`, `URING_OP_CANCEL = 6`,
+`URING_OP_REG_PBUF = 7`, `URING_OP_RECV_MULTI = 8`, `URING_OP_PBUF_RETURN = 9`).
 Returns `false` if `idx`, `off`, or `length` is out of range.
 
 ### `uring_queue(ring: int, ops: buf, count: int, slab: bytes) -> int`
@@ -200,7 +201,18 @@ Returns the signed 32-bit kernel result `res` of completion `idx` in `cqe_out`, 
 
 ### `uring_cqe_flags(cqe_out: buf, idx: int) -> int`
 
-Returns the 32-bit CQE `flags` bitmask (`URING_CQE_F_MORE = 2`) of completion `idx` in `cqe_out`, or `0` if out of bounds.
+Returns the 32-bit CQE `flags` bitmask (`URING_CQE_F_BUFFER = 1`, `URING_CQE_F_MORE = 2`) of completion `idx` in `cqe_out`, or `0` if out of bounds.
+
+### `uring_cqe_bid(flags: int) -> int`
+
+Extracts the 16-bit provided buffer ID (`(flags >> 16) & 0xFFFF`) from a `URING_CQE_F_BUFFER` completion's `flags`.
+
+- Returns `0 <= result <= 65535`
+
+| flags | returns |
+| --- | --- |
+| 0 | 0 |
+| 131075 | 2 |
 
 ### `uring_close(ring: int) -> unit`
 

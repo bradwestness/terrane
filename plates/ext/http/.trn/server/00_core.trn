@@ -28,7 +28,14 @@
   (const URING_OP_POLL_ADD i64 4)
   (const URING_OP_CLOSE i64 5)
   (const URING_OP_CANCEL i64 6)
+  (const URING_OP_REG_PBUF i64 7)
+  (const URING_OP_RECV_MULTI i64 8)
+  (const URING_OP_PBUF_RETURN i64 9)
+  (const URING_CQE_F_BUFFER i64 1)
   (const URING_CQE_F_MORE i64 2)
+  (const URING_BATCH_CAP i64 512)
+  (const URING_PBUF_SZ i64 4096)
+  (const URING_ENOBUFS i64 -105)
   (const URING_KIND_ACCEPT i64 1)
   (const URING_KIND_SIG i64 2)
   (const URING_KIND_RECV i64 3)
@@ -70,7 +77,10 @@
     (field uring_slots buf)
     (field uring_sqe buf)
     (field uring_cqe buf)
-    (field uring_flags buf))
+    (field uring_flags buf)
+    (field pbuf_slab bytes)
+    (field pbuf_slot_bid buf)
+    (field pbuf_slot_len buf))
 
   (fn bind_server
     (params (ref host bytes) (val port i64))
@@ -223,12 +233,14 @@
   (fn pool_uring_cap
     (params (ref pool ConnPool))
     (eff)
-    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len))) (le result (len (get pool free_stack))) (le (mul result 4) (len (get pool uring_slots)))))
+    (ens (and (ge result 0) (le result POOL_MAX_SLOTS) (le result (len (get pool fds))) (le result (len (get pool in_len))) (le result (len (get pool out_off))) (le result (len (get pool out_len))) (le result (len (get pool free_stack))) (le (mul result 4) (len (get pool uring_slots))) (le result (len (get pool pbuf_slot_bid))) (le result (len (get pool pbuf_slot_len)))))
     (ret i64)
     (body
       (let c0 (call pool_eff_cap pool))
       (let us (div (len (get pool uring_slots)) 4))
-      (ret (select (lt c0 us) c0 us))))
+      (let c1 (select (lt c0 us) c0 us))
+      (let c2 (select (lt c1 (len (get pool pbuf_slot_bid))) c1 (len (get pool pbuf_slot_bid))))
+      (ret (select (lt c2 (len (get pool pbuf_slot_len))) c2 (len (get pool pbuf_slot_len))))))
 
   (fn pool_slot_in_cap
     (params (ref pool ConnPool))

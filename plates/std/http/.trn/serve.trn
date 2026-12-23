@@ -29,6 +29,10 @@
   (const URING_OP_POLL_ADD i64 4)
   (const URING_OP_CLOSE i64 5)
   (const URING_OP_CANCEL i64 6)
+  (const URING_OP_REG_PBUF i64 7)
+  (const URING_OP_RECV_MULTI i64 8)
+  (const URING_OP_PBUF_RETURN i64 9)
+  (const URING_CQE_F_BUFFER i64 1)
   (const URING_CQE_F_MORE i64 2)
 
   (struct HttpRequest
@@ -497,6 +501,14 @@
     (body
       (if (or (lt idx 0) (ge idx (div (len cqe_out) 3))) (then (ret 0)))
       (ret (load cqe_out (add (mul idx 3) 2)))))
+
+  (fn uring_cqe_bid
+    (params (val flags i64))
+    (eff)
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body
+      (ret (band (shr_u flags 16) 65535))))
 
   (fn uring_close
     (params (val ring i64))
