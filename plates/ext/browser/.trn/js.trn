@@ -1,0 +1,369 @@
+; Typed JavaScript handle micro-kernel FFI (`ext/browser/js`, `Only: alloc, dom`).
+(module ext/browser/js
+  (const JS_NULL i64 0)
+  (const JS_GLOBAL i64 1)
+  (const JS_DOC i64 2)
+  (const JS_WIN i64 3)
+  (const JS_NAV i64 4)
+  (const JS_LOC i64 5)
+  (const JS_HIST i64 6)
+  (const JS_CONS i64 7)
+  (const JS_CAPS i64 8)
+  (const JS_TRUE i64 9)
+  (const JS_FALSE i64 10)
+  (const JS_LAST_ERR i64 11)
+  (const JS_STATE i64 12)
+
+  (fn_type JsHandler (params i64 i64) (eff alloc dom) (ret i64))
+
+  (fn str
+    (params (ref s bytes))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.str s))))
+
+  (fn bytes_u8
+    (params (ref b bytes))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.bytes b))))
+
+  (fn num
+    (params (val v i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.num v))))
+
+  (fn from_bool
+    (params (val v bool))
+    (eff)
+    (ens (or (eq result 9) (eq result 10)))
+    (ret i64)
+    (body (ret (select v JS_TRUE JS_FALSE))))
+
+  (fn obj
+    (params)
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.obj))))
+
+  (fn arr
+    (params)
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.arr))))
+
+  (fn to_str
+    (params (val h i64))
+    (eff dom)
+    (ret bytes)
+    (body (ret (host js.to_str h))))
+
+  (fn to_bytes
+    (params (val h i64))
+    (eff dom)
+    (ret bytes)
+    (body (ret (host js.to_bytes h))))
+
+  (fn to_i64
+    (params (val h i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.to_i64 h))))
+
+  (fn to_bool
+    (params (val h i64))
+    (eff dom)
+    (ret bool)
+    (body (ret (host js.to_bool h))))
+
+  (fn is_null
+    (params (val h i64))
+    (eff)
+    (ens (eq result (eq h 0)))
+    (ret bool)
+    (body (ret (eq h 0))))
+
+  (fn is_err
+    (params (val h i64))
+    (eff)
+    (ens (eq result (lt h 0)))
+    (ret bool)
+    (body (ret (lt h 0))))
+
+  (fn last_err
+    (params)
+    (eff dom)
+    (ret bytes)
+    (body (ret (host js.to_str JS_LAST_ERR))))
+
+  (fn get
+    (params (val o i64) (ref key bytes))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.get o key))))
+
+  (fn set
+    (params (val o i64) (ref key bytes) (val v i64))
+    (eff dom)
+    (ret unit)
+    (body (do (host js.set o key v)) (ret unit)))
+
+  (fn get_idx
+    (params (val o i64) (val idx i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.get_idx o idx))))
+
+  (fn push
+    (params (val a i64) (val v i64))
+    (eff dom)
+    (ret unit)
+    (body (do (host js.push a v)) (ret unit)))
+
+  (fn call
+    (params (val o i64) (ref method bytes) (val args_arr i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.call o method args_arr))))
+
+  (fn new_obj
+    (params (val ctor i64) (val args_arr i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.new ctor args_arr))))
+
+  (fn fn_wrap
+    (params (val cb JsHandler))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.fn cb))))
+
+  (fn drop
+    (params (val h i64))
+    (eff dom)
+    (ret unit)
+    (body (do (host js.drop h)) (ret unit)))
+
+  (fn call0
+    (params (val o i64) (ref method bytes))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.call o method 0))))
+
+  (fn call1
+    (params (val o i64) (ref method bytes) (val a0 i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let a (host js.arr))
+      (do (host js.push a a0))
+      (let r (host js.call o method a))
+      (do (host js.drop a))
+      (ret r)))
+
+  (fn call2
+    (params (val o i64) (ref method bytes) (val a0 i64) (val a1 i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let a (host js.arr))
+      (do (host js.push a a0))
+      (do (host js.push a a1))
+      (let r (host js.call o method a))
+      (do (host js.drop a))
+      (ret r)))
+
+  (fn call3
+    (params (val o i64) (ref method bytes) (val a0 i64) (val a1 i64) (val a2 i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let a (host js.arr))
+      (do (host js.push a a0))
+      (do (host js.push a a1))
+      (do (host js.push a a2))
+      (let r (host js.call o method a))
+      (do (host js.drop a))
+      (ret r)))
+
+  (fn new0
+    (params (val ctor i64))
+    (eff dom)
+    (ret i64)
+    (body (ret (host js.new ctor 0))))
+
+  (fn new1
+    (params (val ctor i64) (val a0 i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let a (host js.arr))
+      (do (host js.push a a0))
+      (let r (host js.new ctor a))
+      (do (host js.drop a))
+      (ret r)))
+
+  (fn new2
+    (params (val ctor i64) (val a0 i64) (val a1 i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let a (host js.arr))
+      (do (host js.push a a0))
+      (do (host js.push a a1))
+      (let r (host js.new ctor a))
+      (do (host js.drop a))
+      (ret r)))
+
+  (fn set_str
+    (params (val o i64) (ref key bytes) (ref s bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let sh (host js.str s))
+      (do (host js.set o key sh))
+      (do (host js.drop sh))
+      (ret unit)))
+
+  (fn set_bool
+    (params (val o i64) (ref key bytes) (val v bool))
+    (eff dom)
+    (ret unit)
+    (body
+      (do (host js.set o key (select v JS_TRUE JS_FALSE)))
+      (ret unit)))
+
+  (fn get_str
+    (params (val o i64) (ref key bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let h (host js.get o key))
+      (let s (host js.to_str h))
+      (do (host js.drop h))
+      (ret s)))
+
+  (fn get_i64
+    (params (val o i64) (ref key bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let h (host js.get o key))
+      (let v (host js.to_i64 h))
+      (do (host js.drop h))
+      (ret v)))
+
+  (fn get_bool
+    (params (val o i64) (ref key bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (let h (host js.get o key))
+      (let v (host js.to_bool h))
+      (do (host js.drop h))
+      (ret v)))
+
+  (fn has_prop
+    (params (val o i64) (ref key bytes))
+    (eff dom)
+    (ret bool)
+    (body
+      (let h (host js.get o key))
+      (let ok (ne h 0))
+      (do (host js.drop h))
+      (ret ok)))
+
+  (fn call1_str
+    (params (val o i64) (ref method bytes) (ref s0 bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let h0 (host js.str s0))
+      (let r (call call1 o method h0))
+      (do (host js.drop h0))
+      (ret r)))
+
+  (fn call2_str
+    (params (val o i64) (ref method bytes) (ref s0 bytes) (ref s1 bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let h0 (host js.str s0))
+      (let h1 (host js.str s1))
+      (let r (call call2 o method h0 h1))
+      (do (host js.drop h0))
+      (do (host js.drop h1))
+      (ret r)))
+
+  (fn then_cb
+    (params (val p i64) (val on_ok JsHandler) (val on_err JsHandler))
+    (eff dom)
+    (ret i64)
+    (body
+      (let fok (host js.fn on_ok))
+      (let fer (host js.fn on_err))
+      (let r (call call2 p "then" fok fer))
+      (do (host js.drop fok))
+      (do (host js.drop fer))
+      (ret r)))
+
+  (fn then_ok
+    (params (val p i64) (val on_ok JsHandler))
+    (eff dom)
+    (ret i64)
+    (body
+      (let fok (host js.fn on_ok))
+      (let r (call call1 p "then" fok))
+      (do (host js.drop fok))
+      (ret r)))
+
+  (fn on_event
+    (params (val target i64) (ref ev bytes) (val cb JsHandler))
+    (eff dom)
+    (ret unit)
+    (body
+      (let hev (host js.str ev))
+      (let hfn (host js.fn cb))
+      (let _r (call call2 target "addEventListener" hev hfn))
+      (do (host js.drop _r))
+      (do (host js.drop hev))
+      (do (host js.drop hfn))
+      (ret unit)))
+
+  (fn to_str_drop
+    (params (val h i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let s (host js.to_str h))
+      (do (host js.drop h))
+      (ret s)))
+
+  (fn to_bytes_drop
+    (params (val h i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let b (host js.to_bytes h))
+      (do (host js.drop h))
+      (ret b)))
+
+  (fn to_i64_drop
+    (params (val h i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let v (host js.to_i64 h))
+      (do (host js.drop h))
+      (ret v)))
+
+  (fn to_bool_drop
+    (params (val h i64))
+    (eff dom)
+    (ret bool)
+    (body
+      (let v (host js.to_bool h))
+      (do (host js.drop h))
+      (ret v)))
+)

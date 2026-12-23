@@ -1,0 +1,281 @@
+; Pure-Terrane browser DOM manipulation, OOB swap, timers, and `opts.js` interop (`ext/browser/dom`).
+(module ext/browser/dom
+  (use std/core/cursor as cur)
+  (use ext/browser/js as js)
+
+  (fn_type EventHandler (params bytes) (eff alloc dom) (ret unit))
+  (fn_type FetchHandler (params i64 bytes) (eff alloc dom) (ret unit))
+  (fn_type TimerHandler (params) (eff alloc dom) (ret unit))
+  (fn_type FrameHandler (params i64) (eff alloc dom) (ret unit))
+  (fn_type JsCallback (params bytes) (eff alloc dom) (ret bytes))
+
+  (fn query
+    (params (ref sel bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (call cur::bytes_eq sel "document") (then (ret js::JS_DOC)))
+      (ret (call js::call1_str js::JS_DOC "querySelector" sel))))
+
+  (fn ser_form
+    (params (val form_h i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let fd_c (call js::get js::JS_GLOBAL "FormData"))
+      (let usp_c (call js::get js::JS_GLOBAL "URLSearchParams"))
+      (let fd (call js::new1 fd_c form_h))
+      (let usp (call js::new1 usp_c fd))
+      (let out (call js::to_str_drop (call js::call0 usp "toString")))
+      (do (call js::drop usp))
+      (do (call js::drop fd))
+      (do (call js::drop usp_c))
+      (do (call js::drop fd_c))
+      (ret out)))
+
+  (fn set_text
+    (params (ref sel bytes) (ref txt bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (gt el 0) (then (do (call js::set_str el "textContent" txt))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn set_html
+    (params (ref sel bytes) (ref html bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (gt el 0) (then (do (call js::set_str el "innerHTML" html))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn apply_oob
+    (params (ref html bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (if (lt (call cur::index_of_slice html 0 "pave-swap-oob") 0) (then (ret html)))
+      (if (not (call js::has_prop js::JS_DOC "createElement")) (then (ret html)))
+      (let tpl (call js::call1_str js::JS_DOC "createElement" "template"))
+      (if (le tpl 0) (then (ret html)))
+      (do (call js::set_str tpl "innerHTML" html))
+      (let content (call js::get tpl "content"))
+      (let oobs (call js::call1_str content "querySelectorAll" "[pave-swap-oob]"))
+      (let raw_n (call js::get_i64 oobs "length"))
+      (let n (select (and (gt raw_n 0) (le raw_n 256)) raw_n 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let node (call js::get_idx oobs i))
+        (if (gt node 0)
+          (then
+            (let id (call js::to_str_drop (call js::call1_str node "getAttribute" "id")))
+            (if (gt (len id) 0)
+              (then
+                (let dst (call js::call1_str js::JS_DOC "getElementById" id))
+                (if (gt dst 0)
+                  (then
+                    (do (call js::drop (call js::call1_str node "removeAttribute" "pave-swap-oob")))
+                    (let oh (call js::get_str node "outerHTML"))
+                    (do (call js::set_str dst "outerHTML" oh))
+                    (do (call js::drop dst))))))
+            (do (call js::drop (call js::call0 node "remove")))
+            (do (call js::drop node))))
+        (set i (add i 1)))
+      (let res (call js::get_str tpl "innerHTML"))
+      (do (call js::drop oobs))
+      (do (call js::drop content))
+      (do (call js::drop tpl))
+      (ret res)))
+
+  (fn set_attr
+    (params (ref sel bytes) (ref name bytes) (ref val bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (gt el 0) (then (do (call js::drop (call js::call2_str el "setAttribute" name val)))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn get_attr
+    (params (ref sel bytes) (ref name bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let el (call query sel))
+      (if (le el 0) (then (ret "")))
+      (let res (call js::to_str_drop (call js::call1_str el "getAttribute" name)))
+      (do (call js::drop el))
+      (ret res)))
+
+  (fn get_value
+    (params (ref sel bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let el (call query sel))
+      (if (le el 0) (then (ret "")))
+      (let tag (call js::get_str el "tagName"))
+      (let_mut res "")
+      (if (call cur::bytes_eq tag "FORM")
+        (then (set res (call ser_form el)))
+        (else (set res (call js::get_str el "value"))))
+      (do (call js::drop el))
+      (ret res)))
+
+  (fn set_value
+    (params (ref sel bytes) (ref val bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (and (gt el 0) (call js::has_prop el "value"))
+        (then (do (call js::set_str el "value" val))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn add_class
+    (params (ref sel bytes) (ref cls bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (gt el 0)
+        (then
+          (let cl (call js::get el "classList"))
+          (do (call js::drop (call js::call1_str cl "add" cls)))
+          (do (call js::drop cl))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn remove_class
+    (params (ref sel bytes) (ref cls bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let el (call query sel))
+      (if (gt el 0)
+        (then
+          (let cl (call js::get el "classList"))
+          (do (call js::drop (call js::call1_str cl "remove" cls)))
+          (do (call js::drop cl))))
+      (do (call js::drop el))
+      (ret unit)))
+
+  (fn push_url
+    (params (ref url bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt (len url) 0) (call js::has_prop js::JS_HIST "pushState"))
+        (then
+          (let st (call js::obj))
+          (let empty (call js::str ""))
+          (let uh (call js::str url))
+          (do (call js::drop (call js::call3 js::JS_HIST "pushState" st empty uh)))
+          (do (call js::drop uh))
+          (do (call js::drop empty))
+          (do (call js::drop st))))
+      (ret unit)))
+
+  (fn set_timeout
+    (params (val ms i64) (val cb TimerHandler))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let clamped (select (lt ms 0) 0 ms))
+      (let wrap (lambda js::JsHandler (cap (cb TimerHandler)) (params (val _a0 i64) (val _a1 i64))
+                  (do (call_fn cb))
+                  (ret 0)))
+      (let fh (call js::fn_wrap wrap))
+      (let mh (call js::num clamped))
+      (do (call js::drop (call js::call2 js::JS_GLOBAL "setTimeout" fh mh)))
+      (do (call js::drop mh))
+      (do (call js::drop fh))
+      (ret unit)))
+
+  (fn raf
+    (params (val cb FrameHandler))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let wrap (lambda js::JsHandler (cap (cb FrameHandler)) (params (val ts_h i64) (val _a1 i64))
+                  (do (call_fn cb (call js::to_i64 ts_h)))
+                  (ret 0)))
+      (let fh (call js::fn_wrap wrap))
+      (do (call js::drop (call js::call1 js::JS_GLOBAL "requestAnimationFrame" fh)))
+      (do (call js::drop fh))
+      (ret unit)))
+
+  (fn log
+    (params (ref msg bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (do (call js::drop (call js::call1_str js::JS_CONS "log" msg)))
+      (ret unit)))
+
+  (fn read_js_result
+    (params (val res i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (if (le res 0) (then (ret "")))
+      (if (call js::has_prop res "byteLength")
+        (then (ret (call js::to_bytes_drop res))))
+      (ret (call js::to_str_drop res))))
+
+  (fn js_call
+    (params (ref fn_name bytes) (ref arg bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let fn_h (call js::get js::JS_CAPS fn_name))
+      (if (or (le fn_h 0) (not (call js::has_prop fn_h "call")))
+        (then (do (call js::drop fn_h)) (ret "")))
+      (let ah (call js::str arg))
+      (let res (call js::call1 fn_h "" ah))
+      (do (call js::drop ah))
+      (do (call js::drop fn_h))
+      (ret (call read_js_result res))))
+
+  (fn js_call_i64
+    (params (ref fn_name bytes) (val a i64) (val b i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (let fn_h (call js::get js::JS_CAPS fn_name))
+      (if (or (le fn_h 0) (not (call js::has_prop fn_h "call")))
+        (then (do (call js::drop fn_h)) (ret 0)))
+      (let ha (call js::num a))
+      (let hb (call js::num b))
+      (let res (call js::call2 fn_h "" ha hb))
+      (do (call js::drop hb))
+      (do (call js::drop ha))
+      (do (call js::drop fn_h))
+      (if (le res 0) (then (ret 0)))
+      (ret (call js::to_i64_drop res))))
+
+  (fn js_call_cb
+    (params (ref fn_name bytes) (ref arg bytes) (val cb JsCallback))
+    (eff alloc dom)
+    (ret bytes)
+    (body
+      (let fn_h (call js::get js::JS_CAPS fn_name))
+      (if (or (le fn_h 0) (not (call js::has_prop fn_h "call")))
+        (then (do (call js::drop fn_h)) (ret "")))
+      (let wrap (lambda js::JsHandler (cap (cb JsCallback)) (params (val x_h i64) (val _a1 i64))
+                  (let out (call_fn cb (call js::to_str x_h)))
+                  (ret (call js::str out))))
+      (let ah (call js::str arg))
+      (let wh (call js::fn_wrap wrap))
+      (let res (call js::call2 fn_h "" ah wh))
+      (do (call js::drop wh))
+      (do (call js::drop ah))
+      (do (call js::drop fn_h))
+      (ret (call read_js_result res))))
+)

@@ -1326,7 +1326,7 @@
                 (then (ret (sub (band (shr_u info 8) 4095) 1))))))))
       (ret -1)))
 
-  ; Returns true for `unit`-returning browser `dom.*` host ops (Wasm void return).
+  ; Returns true for `unit`-returning browser `dom.*` and `js.*` host ops (Wasm void return).
   (fn is_void_dom_host_op
     (params (val hh i64) (val hlen i64))
     (eff)
@@ -1334,10 +1334,10 @@
     (body
       (ret (or (and (eq hlen 12) (or (eq hh 165354259820923) (eq hh 165354233099797) (eq hh 165354217364083) (eq hh 7267192283241487)))
                (and (eq hlen 13) (or (eq hh 3647010106860707) (eq hh 5887931772161)))
-               (and (eq hlen 7) (or (eq hh 5224968669224250) (eq hh 5224968669123119)))
+               (and (eq hlen 7) (or (eq hh 5224968669224250) (eq hh 5224968669123119) (eq hh 5255428060981366) (eq hh 5255428033952275)))
                (and (eq hlen 8) (eq hh 8930951565427440))
                (and (eq hlen 16) (eq hh 3297889275992670))
-               (and (eq hlen 6) (eq hh 177399749455392))
+               (and (eq hlen 6) (or (eq hh 177399749455392) (eq hh 177632263946054)))
                (and (eq hlen 10) (eq hh 6564337909431534))
                (and (eq hlen 9) (eq hh 8025947340766521))
                (and (eq hlen 15) (eq hh 4310222964526575))))))
@@ -1454,7 +1454,8 @@
             (and (eq hlen 12) (eq hh 5108049751559431))
             (and (eq hlen 12) (eq hh 7038949121973619))
             (and (eq hlen 14) (eq hh 7191861110899386))
-            (and (eq hlen 10) (eq hh 7784094592377047)))
+            (and (eq hlen 10) (eq hh 7784094592377047))
+            (and (eq hlen 10) (eq hh 332968958124622)))
             (then (ret 127)))
           (ret 126)))
       ; (race lhs rhs) -> type of lhs

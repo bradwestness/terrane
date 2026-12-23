@@ -20,7 +20,7 @@ JavaScript event-listener glue:
 - `ext/browser` (allow: `alloc, dom`)
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 32 KB
 - Memory: <= 256 KB
 - Fuel: <= 500,000
 - Overflow: checked

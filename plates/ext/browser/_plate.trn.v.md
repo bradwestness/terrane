@@ -1,20 +1,26 @@
 # ext/browser
 
-Zero-dependency browser WebAssembly runtime bridge, typed DOM & closure interop primitives,
-and opt-in PWA / browser hardware & device hooks for running Z3-verified Terrane (`Only: alloc`
+Zero-dependency browser WebAssembly runtime micro-kernel, typed JS handle FFI (`ext/browser/js`),
+pure-Terrane Z3-verified DOM & device APIs (`ext/browser/dom`, `ext/browser/device`), and PWA
+manifest/Service Worker emitters (`ext/browser/pwa`) for running Z3-verified Terrane (`Only: alloc`
 and `Only: alloc, dom`) `.wasm` modules directly in the browser — usable standalone with any HTTP
 server or wired directly into **Pave** (`ext/pave`).
 
 Modules:
-- `ext/browser/bridge` — compact `window.TerraneWasm` Wasm loader, `dom.*` host runtime,
-  `__indirect_function_table` closure dispatcher, and capability-scoped `opts.js` interop.
-- `ext/browser/dom` — typed Z3-verified browser DOM manipulation, closure event/SSE/fetch/timer
-  listeners, and bidirectional JS interop (`js_call`, `js_call_i64`, `js_call_cb`).
+- `ext/browser/bridge` — minimal `window.TerraneWasm` Wasm loader, 17-op generic `js.*` handle
+  micro-kernel (`js.get`/`js.set`/`js.call`/`js.new`/`js.fn`/`js.drop` + direct raw `bytes`
+  transfer), `__indirect_function_table` closure dispatcher, and prototype-free `opts.js` interop.
+- `ext/browser/js` — typed Z3-verified JS handle FFI (`JsHandler`, handle constants `JS_GLOBAL`..
+  `JS_STATE`, `call0..3`, `new0..2`, `then_cb`, `on_event`, direct raw `Uint8Array` transfer, and
+  explicit `drop` handle reclamation).
+- `ext/browser/dom` — pure-Terrane Z3-verified browser DOM manipulation, Pave OOB/SSE/delegated
+  event handling, `fetch`, timers, and capability-scoped bidirectional JS interop (`js_call`,
+  `js_call_i64`, `js_call_cb`) lowered directly over `ext/browser/js`.
 - `ext/browser/pwa` — W3C Web App Manifest & Service Worker builders, PWA `<head>` tags, and the
-  opt-in `window.TerraneDevice` capability bridge (Files API, Camera & Microphone `getUserMedia`,
-  Web Notifications, Clipboard, browser WebSockets, and 1:1 WebRTC `RTCPeerConnection`).
-- `ext/browser/device` — typed Z3-verified browser Terrane (`Only: alloc, dom`) hooks backed by
-  `window.TerraneDevice.createBridge()`.
+  tiny `window.TerraneDevice` options/install-event shim (~261 B).
+- `ext/browser/device` — pure-Terrane Z3-verified browser PWA, Files API (both direct raw `bytes`
+  and base64-compatible), Camera & Microphone (`getUserMedia`), Web Notifications, Clipboard,
+  WebSockets (text + raw binary), and 1:1 WebRTC (`RTCPeerConnection`) lowered over `ext/browser/js`.
 
 ## Permissions
 - Only: `alloc, dom`
@@ -24,9 +30,10 @@ Modules:
 - `std/alloc` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
+- `std/crypto` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 48 KB
 - Memory: <= 512 KB
 - Fuel: <= 1,000,000
 - Overflow: checked
