@@ -6,8 +6,8 @@ signaling), and `ext/browser/{pwa,device}` (PWA Manifest + Service Worker, Camer
 `getUserMedia`, WebRTC `RTCPeerConnection`, Files API, Web Notifications, and Clipboard).
 
 Zero third-party signaling servers, zero npm packages, and **zero hand-written inline JavaScript**:
-the entire interactive client is compiled from Z3-verified Terrane (`client.trn.v.md` ->
-`assets/client.wasm`, `Only: alloc, dom`).
+the entire interactive client is auto-compiled from Z3-verified Terrane (`client/app.trn.v.md`,
+`Only: alloc, dom`) and mounted via `@wasm('app', ...)`.
 
 ## Permissions
 - Only: `alloc, clock, rng, fs, io, net, dom`

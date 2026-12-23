@@ -38,7 +38,7 @@
   (fn tokenize
     (params (ref src bytes))
     (eff alloc)
-    (req (le (len src) 4194303))
+    (req (le (len src) 8388607))
     (ret buf)
     (body
       (let n (len src))

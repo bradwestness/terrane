@@ -1,6 +1,7 @@
-# peercall/client
+# peercall/client/app
 
-Z3-verified browser Terrane WebAssembly controller (`examples/peercall/assets/client.wasm`,
+Z3-verified browser Terrane WebAssembly controller (`examples/peercall/client/app.trn.v.md`,
+auto-compiled & fingerprinted during `terrane build` and mounted via `@wasm('app', ...)` with
 `Only: alloc, dom`) driving PeerCall's complete 1:1 PWA experience via `ext/browser/device`:
 - Registers `/sw.js` Service Worker on mount
 - Joins named rooms over `/ws?room=<id>&name=<nick>` with live peer presence badges

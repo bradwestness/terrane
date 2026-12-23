@@ -8,9 +8,9 @@ Connects directly to Bluesky's public zero-auth Jetstream firehose
 (`wss://jetstream2.us-east.bsky.network/subscribe`) with zero external libraries or proxies,
 computes rolling 30-second event velocity, trending `#hashtags`/domains, and live language mix,
 and drives a zero-inline-JS Pave dashboard with declarative `[pave-sse]`/`[pave-get]` swaps plus
-a unified `Only: alloc, dom` browser Terrane `.wasm` controller (`assets/client.wasm`) powering
-hover-scrubbable SVG sparklines and an interactive Three.js 3D Trending Word Cloud via bidirectional
-JS ↔ Terrane closure interop.
+a unified `Only: alloc, dom` browser Terrane `.wasm` controller (`client/app.trn.v.md`,
+auto-compiled & mounted via `@wasm('app', ...)`) powering hover-scrubbable SVG sparklines and an
+interactive Three.js 3D Trending Word Cloud via bidirectional JS ↔ Terrane closure interop.
 
 ## Permissions
 - Only: `alloc, clock, rng, fs, io, net, dom`

@@ -14,7 +14,7 @@ Tokenizes UTF-8 Terrane S-expression source bytes into a packed linear-memory `b
 
 Scans UTF-8 Terrane source `src` and returns a packed `buf` containing `[token_count, meta0, span0, ...]`.
 
-- Given `len(src) <= 4194303`
+- Given `len(src) <= 8388607`
 
 | src | returns |
 | --- | --- |

@@ -855,6 +855,8 @@
         (if (eq (load_u8 root_src (add ns_s i)) 47) (then (set last_sl i)))
         (set i (add i 1)))
       (if (le last_sl 0) (then (ret (alloc_bytes 0))))
+      (if (and (gt last_sl 7) (call std/core/cursor::slices_eq root_src (sub (add ns_s last_sl) 7) 7 "/client" 0 7))
+        (then (ret (call cli/plate/parts::copy_slice root_src ns_s (sub last_sl 7)))))
       (ret (call cli/plate/parts::copy_slice root_src ns_s last_sl))))
 
   ; Returns `true` iff `root_callees` calls a sibling module `<self_plate>/<mod>` not yet in `direct_mems`.

@@ -921,7 +921,9 @@
       (if (eq (len v_spec) 0)
         (then (ret (call cli/plate/parts::err_part "malformed @params header in view '" full_path "'"))))
       (let v_res (call cli/plate/view_synth::synthesize_view_module vns plate_dir full_path vraw))
-      (if (ne (load_u8 v_res 0) 0)
+      (let is_cpend (and (ge (len v_res) 20) (ne (load_u8 v_res 0) 0)
+                         (call std/core/cursor::slices_eq v_res 1 19 "__CLIENT_PENDING__:" 0 19)))
+      (if (and (ne (load_u8 v_res 0) 0) (not is_cpend))
         (then
           (let em (call cli/plate/parts::copy_slice v_res 1 (sub (len v_res) 1)))
           (let esb (call std/alloc/str_buf::str_buf_new 160))
@@ -931,7 +933,7 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes esb "': "))
           (do (call std/alloc/str_buf::str_buf_push_bytes esb em))
           (ret (call std/alloc/str_buf::str_buf_finish esb))))
-      (let v_mod (call cli/plate/parts::copy_slice v_res 1 (sub (len v_res) 1)))
+      (let v_mod (select is_cpend v_spec (call cli/plate/parts::copy_slice v_res 1 (sub (len v_res) 1))))
       (let sp_sb (call std/alloc/str_buf::str_buf_new 128))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__view_spec__:"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
@@ -1547,8 +1549,8 @@
           (then (set pos (add e 1)))
           (else (set pos llen))))
 
-      ; 3. Register synthesized `<plate>/assets` virtual member when `## Assets` is declared
-      (if (eq has_assets 1)
+      ; 3. Register synthesized `<plate>/assets` virtual member when `## Assets` or compiled `client/` artifacts exist
+      (if (or (eq has_assets 1) (and (eq has_manifest 1) (call cli/plate/assets_synth::plate_has_client_artifacts plate_dir)))
         (then
           (let aerr (call load_virtual_assets_member cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
           (if (gt (len aerr) 0) (then (ret aerr)))))

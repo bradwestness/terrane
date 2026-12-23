@@ -1,6 +1,7 @@
-# skypulse/client
+# skypulse/client/app
 
-Unified browser Terrane WebAssembly controller (`examples/skypulse/assets/client.wasm`,
+Unified browser Terrane WebAssembly controller (`examples/skypulse/client/app.trn.v.md`,
+auto-compiled & fingerprinted during `terrane build` and mounted via `@wasm('app', ...)` with
 `Only: alloc, dom`) driving SkyPulse's interactive client experience without hand-written inline
 JavaScript event-listener glue:
 - Live SVG velocity sparkline + pointer hover scrubbing via shared pure-Terrane `skypulse/radar`

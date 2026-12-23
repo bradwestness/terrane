@@ -16,21 +16,18 @@ and **zero hand-written inline JavaScript**.
   - **Web Notifications** (`device::notify_request`, `device::notify_send`) alerting on incoming messages, calls, and shared files
   - **Clipboard API** (`device::clipboard_write`) for one-click room invite links (`/?room=<name>`)
   - **Browser WebSockets** (`device::ws_connect`, `ws_send`, `ws_close`) auto-upgrading `ws://` -> `wss://` on HTTPS
-- **Z3-Verified Browser Terrane Wasm (`assets/client.wasm`, `Only: alloc, dom`):**
-  - All room state, WebRTC offer/answer/ICE signaling, XSS-escaped chat bubbles, bounded file-card storage, and hardware button toggles run inside a 20 KB Z3-verified `.wasm` module (`263/263` proofs)
+- **Auto-Bundled Z3-Verified Browser Terrane Wasm (`client/app.trn.v.md` -> `@wasm('app', bridge='TerraneDevice.createBridge', ...)`, `Only: alloc, dom`):**
+  - All room state, WebRTC offer/answer/ICE signaling, XSS-escaped chat bubbles, bounded file-card storage, and hardware button toggles compile automatically during `terrane build` (zero checked-in `.wasm` binaries) and load via `WebAssembly.instantiateStreaming`
 - **Standalone Native Signaling & PWA Server (`main.trn.v.md`):**
   - Single ~170 KB native binary (`217/217` proofs) serving compiled Pave views, `/manifest.webmanifest`, `/sw.js`, content-hashed `/static/*` assets, `/healthz`, and non-blocking multi-peer RFC 6455 `/ws?room=<id>&name=<nick>` room signaling
 
 ## Quick Start
 
 ```bash
-# 1. Verify both client.wasm and server specs (480/480 Z3 proofs)
+# 1. Verify both client/app and server specs
 terrane verify examples/peercall
 
-# 2. (Optional) Re-emit the browser Wasm controller after editing client.trn
-terrane emit examples/peercall/client.trn.v.md -o examples/peercall/assets/client.wasm
-
-# 3. Build and run the standalone native binary
+# 2. Build and run the standalone native binary (auto-compiles & bundles client/app.trn.v.md)
 terrane build examples/peercall --native -o /tmp/peercall
 /tmp/peercall serve --host 127.0.0.1 --port 8080
 ```
@@ -51,7 +48,7 @@ microphone, PWA install, and Web Notifications work seamlessly between your desk
 | File | Role |
 | --- | --- |
 | [`_plate.trn.v.md`](_plate.trn.v.md) | Plate manifest, embedded `/static/` assets, typed config, and resource ceilings |
-| [`client.trn.v.md`](client.trn.v.md) | `Only: alloc, dom` browser controller compiled to `assets/client.wasm` |
+| [`client/app.trn.v.md`](client/app.trn.v.md) | `Only: alloc, dom` browser controller auto-compiled & bundled by `terrane build` |
 | [`main.trn.v.md`](main.trn.v.md) | Native Pave + RFC 6455 WebSocket room signaling server |
 | [`views/page.html`](views/page.html) | Compile-time verified Pave view (zero hand-written inline JS) |
 | [`assets/app.css`](assets/app.css) | Retro 90s desktop conferencing 3D beveled desktop + mobile PWA theme |

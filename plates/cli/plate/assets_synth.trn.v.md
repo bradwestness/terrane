@@ -45,6 +45,20 @@ Builds a content-fingerprinted static URL by inserting `.<hash8>` before the fin
 Returns `true` iff parsed `_plate.trn.v.md` buffer `mbuf` declares at least one `## Assets` mount
 (`REC_ASSET = 46`).
 
+### `first_embed_url_prefix(mraw: bytes, mbuf: buf) -> bytes`
+
+Returns the URL prefix of the first `(embed)` `## Assets` mount in `_plate.trn.v.md` (defaulting
+to `"/static/"` when none is declared).
+
+- Returns `len(result) >= 1`
+
+### `plate_has_client_artifacts(plate_dir: bytes) -> bool`
+
+Returns `true` iff `<plate_dir>/.trn/build/client` contains at least one compiled browser `.wasm`
+or `.mjs` artifact.
+
+- Unchecked: `filesystem directory inspection for auto-built client artifacts`
+
 ### `synthesize_assets_spec(ns: bytes) -> bytes`
 
 Returns the canonical virtual `.trn.v.md` specification bytes for synthesized module `ns`

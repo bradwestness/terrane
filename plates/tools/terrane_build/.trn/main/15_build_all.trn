@@ -9,6 +9,7 @@
   (use tools/common/os as os)
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
+  (use tools/plate_link/client_build as cb)
   (use tools/plate_link/serve_synth as synth)
 
   (const BUILD_ALL_MAX_PLATES i64 256)
@@ -188,6 +189,8 @@
     (body
       (let t0 (call clk::mono_ns))
       (do (call ensure_build_cache_dirs use_cache))
+      (if (not (call cb::ensure_plate_clients (call cb::resolve_plate_dir_for_target target) use_cache))
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "client wasm build failed"))))
       (if (and is_native (not no_verify))
         (then
           (if (not (call verify_plate_gate target use_cache "native build"))

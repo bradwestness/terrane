@@ -218,6 +218,16 @@
       (let_mut lres (alloc_bytes 0))
       (if (or (call pl::spec_has_deps parsed) (call u::has_substring raw_src "::") (call u::has_substring raw_src "(use "))
         (then
+          (if (not (call tools/plate_link/client_build::is_client_spec_path spec_path))
+            (then
+              (let cpd (call tools/plate_link/client_build::find_plate_dir_for_spec spec_path))
+              (if (gt (len cpd) 0)
+                (then
+                  (if (not (call tools/plate_link/client_build::ensure_plate_clients cpd use_cache))
+                    (then
+                      (do (call sb::str_buf_push_bytes err_sb "client wasm build failed"))
+                      (store out 0 3)
+                      (ret false)))))))
           (let lreq (call pl::build_link_request_for_spec spec_path spec_src raw_src))
           (if (gt (len lreq) 4194304)
             (then (do (call sb::str_buf_push_bytes err_sb "link request exceeds 4 MiB")) (ret false)))
@@ -241,8 +251,8 @@
           (if (or (le llen 0) (gt llen (sub (len lres) 5)))
             (then (do (call sb::str_buf_push_bytes err_sb "link error: truncated linked module")) (ret false)))
           (set src (subslice_bytes lres 5 llen))))
-      (if (gt (len src) 4194303)
-        (then (do (call sb::str_buf_push_bytes err_sb "linked module exceeds 4 MiB")) (ret false)))
+      (if (gt (len src) 8388607)
+        (then (do (call sb::str_buf_push_bytes err_sb "linked module exceeds 8 MiB")) (ret false)))
       (let toks0 (call compiler/sexpr_lexer::tokenize src))
       (let ast0 (call compiler/sexpr_parser::parse_tokens toks0))
       (if (or (lt (len ast0) 4) (ne (load ast0 0) 0))
@@ -265,7 +275,7 @@
         (then (ret false)))
       (let lifted0 (call compiler/ir_opt::lift_closures src ast0))
       (let_mut wasm_ok false)
-      (if (and (ne (len lifted0) (len src)) (le (len lifted0) 4194303))
+      (if (and (ne (len lifted0) (len src)) (le (len lifted0) 8388607))
         (then
           (let l0toks (call compiler/sexpr_lexer::tokenize lifted0))
           (let l0ast (call compiler/sexpr_parser::parse_tokens l0toks))
@@ -301,9 +311,11 @@
         (let p1_wit (call sb::str_buf_new 64))
         (let p1_err (call sb::str_buf_new 64))
         (let contracted (call ov::apply_spec_overlay_native spec_src lres src ast0))
-        (if (or (eq (len contracted) 0) (gt (len contracted) 4194303))
+        (if (or (eq (len contracted) 0) (gt (len contracted) 8388607))
           (then
-            (do (call sb::str_buf_push_bytes p1_err "spec contract/route overlay failed (unknown handler, ## Behavior signature, qualified struct type, or ## Constants drift)"))
+            (if (gt (len contracted) 8388607)
+              (then (do (call sb::str_buf_push_bytes p1_err "contracted module exceeds 8 MiB")))
+              (else (do (call sb::str_buf_push_bytes p1_err "spec contract/route overlay failed (unknown handler, ## Behavior signature, qualified struct type, or ## Constants drift)"))))
             (store out 0 8))
           (else
             (let toks (call compiler/sexpr_lexer::tokenize contracted))
@@ -315,7 +327,7 @@
                 (let lifted_c (call compiler/ir_opt::lift_closures contracted ast))
                 (let_mut vc_src contracted)
                 (let_mut vc_ast ast)
-                (if (and (ne (len lifted_c) (len vc_src)) (le (len lifted_c) 4194303))
+                (if (and (ne (len lifted_c) (len vc_src)) (le (len lifted_c) 8388607))
                   (then
                     (let lctoks (call compiler/sexpr_lexer::tokenize lifted_c))
                     (let lcast (call compiler/sexpr_parser::parse_tokens lctoks))
