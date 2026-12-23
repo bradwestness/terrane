@@ -12,9 +12,10 @@ into canonical `BDY1` Boundary IR (`cli/gen/ir`).
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/cel` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 64 KB
 - Memory: <= 2 MB
 - Fuel: <= 10,000,000
 - Overflow: checked
@@ -30,3 +31,4 @@ Rejects invalid JSON, non-OpenAPI-3.x documents, and unsafe server URL schemes.
 | --- | --- | --- |
 | "{}" | "pet_api" | "\x01missing or unsupported OpenAPI 3.x 'openapi' version" |
 | "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"javascript:alert(1)\"}]}" | "pet_api" | "\x01unsafe OpenAPI server URL scheme (expected https:// or http://)" |
+| "{\"openapi\":\"3.1.0\",\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"x-kubernetes-validations\":[{\"rule\":\"self.id >=\"}]}}}}" | "pet_api" | "\x01invalid CEL rule in x-kubernetes-validations" |

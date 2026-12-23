@@ -30,6 +30,7 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 - `std/toml`
 - `std/proto`
 - `std/html`
+- `std/cel`
 - `std/crypto`
 - `std/io`
 - `std/time`

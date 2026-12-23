@@ -1,0 +1,81 @@
+; Unit tests for `ext/cel/{eval,sql,http}`.
+(module ext/cel/tests/cel_suite
+  (use std/core/cursor as cur)
+  (use std/cel/ast as ca)
+  (use ext/sql/driver as sq)
+  (use ext/cel/eval as ce)
+  (use ext/cel/sql as cs)
+  (use ext/cel/http as ch)
+
+  (fn eq_b
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (eq (len a) (len b)) (call cur::slices_eq a 0 (len a) b 0 (len b))))))
+
+  (fn test_eval_macros_and_budget
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let doc "{\"rows\":[{\"id\":1,\"tags\":[\"vip\",\"eu\"]},{\"id\":2,\"tags\":[\"vip\",\"us\"]}]}")
+      ; Nested comprehension macro: every row has a 'vip' tag
+      (if (ne (call ce::eval_json_bool "rows.all(r, r.tags.exists(t, t == 'vip'))" doc) 1) (then (ret false)))
+      (if (ne (call ce::eval_json_bool "rows.all(r, r.tags.exists(t, t == 'eu'))" doc) 0) (then (ret false)))
+      ; 3-arg map with filter predicate
+      (let mres (call ce::eval_json "xs.map(x, x > 1, x * 10)" "{\"xs\":[1,2,3]}"))
+      (if (not (call eq_b mres "\x00[20,30]")) (then (ret false)))
+      ; List concatenation + self binding + type conversions
+      (if (ne (call ce::eval_json_i64 "size([1, 2] + [3, 4, 5]) + int('7')" "{}" -1) 12) (then (ret false)))
+      (if (not (call eq_b (call ce::eval_json_str "'v=' + string(self.n)" "{\"n\":99}") "v=99")) (then (ret false)))
+      ; Step budget exhaustion fails closed
+      (let pr (call ca::parse_cel "xs.all(x, x > 0)"))
+      (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret false)))
+      (let ast (subslice_bytes pr 1 (sub (len pr) 1)))
+      (let br (call ce::eval_ast_json ast "{\"xs\":[1,2,3,4,5]}" 3))
+      (if (or (eq (len br) 0) (ne (load_u8 br 0) 1)) (then (ret false)))
+      (ret true)))
+
+  (fn test_sql_where_dialects_and_injection_guard
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let schema "id:int\ntotal_cents:int\ncustomer:text\nactive:bool\n")
+      (let expr "order.total_cents >= 500 && order.customer.startsWith('100%') && order.id in [1, 2]")
+      ; Postgres ($1, $2, $3, $4)
+      (let pg (call cs::compile_where expr schema sq::DIALECT_POSTGRES))
+      (if (not (call cs::where_is_ok pg)) (then (ret false)))
+      (let pgsql (call cs::where_sql pg))
+      (if (not (call eq_b pgsql "((\"total_cents\" >= $1 AND \"customer\" LIKE $2 ESCAPE '\\') AND \"id\" IN ($3, $4))")) (then (ret false)))
+      (let pgp (call cs::where_params pg))
+      (if (ne (call sq::params_count pgp) 4) (then (ret false)))
+      (if (ne (call sq::params_int_at pgp 0) 500) (then (ret false)))
+      (if (not (call eq_b (call sq::params_text_at pgp 1) "100\\%%")) (then (ret false)))
+      (if (ne (call sq::params_int_at pgp 2) 1) (then (ret false)))
+      (if (ne (call sq::params_int_at pgp 3) 2) (then (ret false)))
+      ; SQLite (?1), MySQL (?), MSSQL (@p1)
+      (let sq1 (call cs::compile_where "active == true && customer != null" schema sq::DIALECT_SQLITE))
+      (if (not (call eq_b (call cs::where_sql sq1) "(\"active\" = ?1 AND \"customer\" IS NOT NULL)")) (then (ret false)))
+      (let my1 (call cs::compile_where "id == -5" schema sq::DIALECT_MYSQL))
+      (if (not (call eq_b (call cs::where_sql my1) "`id` = ?")) (then (ret false)))
+      (let ms1 (call cs::compile_where "id == 7" schema sq::DIALECT_MSSQL))
+      (if (not (call eq_b (call cs::where_sql ms1) "[id] = @p1")) (then (ret false)))
+      ; Fail closed on undeclared column & type mismatch
+      (if (call cs::where_is_ok (call cs::compile_where "drop_table == 1" schema sq::DIALECT_POSTGRES)) (then (ret false)))
+      (if (call cs::where_is_ok (call cs::compile_where "total_cents == 'abc'" schema sq::DIALECT_POSTGRES)) (then (ret false)))
+      (ret true)))
+
+  (fn test_http_abac_policies
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pol "auth.role == 'admin' || (method == 'GET' && headers['x-tenant'] == 'acme' && !path.startsWith('/internal/'))")
+      (if (not (call ch::eval_http_policy pol "DELETE" "/internal/reset" "" "u1" "admin")) (then (ret false)))
+      (if (not (call ch::eval_http_policy pol "GET" "/orders" "X-Tenant: acme\n" "u2" "user")) (then (ret false)))
+      (if (call ch::eval_http_policy pol "GET" "/internal/metrics" "X-Tenant: acme\n" "u2" "user") (then (ret false)))
+      (if (call ch::eval_http_policy pol "POST" "/orders" "X-Tenant: acme\n" "u2" "user") (then (ret false)))
+      (ret true)))
+)

@@ -1,0 +1,43 @@
+; Unit tests for `std/cel/ast`.
+(module std/cel/tests/ast_suite
+  (use std/core/cursor as cur)
+  (use std/cel/ast as ca)
+
+  (fn test_parse_and_validate_ast
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Precedence: 1 + 2 * 3 -> root is BOP_ADD, rhs is BOP_MUL
+      (let r1 (call ca::parse_cel "1 + 2 * 3"))
+      (if (or (lt (len r1) 2) (ne (load_u8 r1 0) 0)) (then (ret false)))
+      (let a1 (subslice_bytes r1 1 (sub (len r1) 1)))
+      (if (not (call ca::cel_validate a1)) (then (ret false)))
+      (let rt1 (call ca::cel_root a1))
+      (if (or (ne (call ca::cel_kind a1 rt1) ca::NK_BINARY) (ne (call ca::cel_aux a1 rt1) ca::BOP_ADD)) (then (ret false)))
+      (let rhs1 (call ca::cel_c1 a1 rt1))
+      (if (or (ne (call ca::cel_kind a1 rhs1) ca::NK_BINARY) (ne (call ca::cel_aux a1 rhs1) ca::BOP_MUL)) (then (ret false)))
+      ; Hex integer & string escape decoding
+      (let r2 (call ca::parse_cel "0x2a"))
+      (if (or (lt (len r2) 2) (ne (load_u8 r2 0) 0)) (then (ret false)))
+      (let a2 (subslice_bytes r2 1 (sub (len r2) 1)))
+      (if (ne (call ca::cel_int_val a2 (call ca::cel_root a2)) 42) (then (ret false)))
+      (let r3 (call ca::parse_cel "'a\\nb'"))
+      (if (or (lt (len r3) 2) (ne (load_u8 r3 0) 0)) (then (ret false)))
+      (let a3 (subslice_bytes r3 1 (sub (len r3) 1)))
+      (let s3 (call ca::cel_str_val a3 (call ca::cel_root a3)))
+      (if (or (ne (len s3) 3) (ne (load_u8 s3 1) 10)) (then (ret false)))
+      ; Raw string preserves backslash
+      (let r4 (call ca::parse_cel "r'a\\nb'"))
+      (if (or (lt (len r4) 2) (ne (load_u8 r4 0) 0)) (then (ret false)))
+      (let a4 (subslice_bytes r4 1 (sub (len r4) 1)))
+      (let s4 (call ca::cel_str_val a4 (call ca::cel_root a4)))
+      (if (or (ne (len s4) 4) (ne (load_u8 s4 1) 92)) (then (ret false)))
+      ; Comprehension macro & has()
+      (if (not (call ca::cel_is_valid_expr "xs.map(x, x > 0, x * 2)")) (then (ret false)))
+      (if (not (call ca::cel_is_valid_expr "has(req.auth.role) && req.auth.role == 'admin'")) (then (ret false)))
+      ; Reject invalid has() target and trailing junk
+      (if (call ca::cel_is_valid_expr "has(123)") (then (ret false)))
+      (if (call ca::cel_is_valid_expr "1 2") (then (ret false)))
+      (ret true)))
+)

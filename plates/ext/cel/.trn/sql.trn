@@ -1,0 +1,364 @@
+; Schema-checked CEL-to-SQL `WHERE` compiler (`ext/cel/sql`).
+(module ext/cel/sql
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/cel/ast as ca)
+  (use ext/sql/driver as sq)
+
+  (const COL_NONE i64 0)
+  (const COL_INT i64 1)
+  (const COL_BOOL i64 2)
+  (const COL_TEXT i64 3)
+  (const MAX_SQL_DEPTH i64 32)
+
+  (struct SqlCompile
+    (field dialect i64)
+    (field sql sb::StrBuf)
+    (field params bytes)
+    (field pcnt i64)
+    (field err bytes))
+
+  (fn rd_u32
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let n (len b))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  (fn set_err
+    (params (mut st SqlCompile) (ref msg bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (eq (len (get st err)) 0) (then (set_field st err msg)))
+      (ret false)))
+
+  (fn push_sql
+    (params (mut st SqlCompile) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let b (get st sql))
+      (if (and (ge (get b count) 0) (le (get b count) (len (get b data))))
+        (then (do (call sb::str_buf_push_bytes b s))))
+      (ret unit)))
+
+  (fn push_placeholder
+    (params (mut st SqlCompile))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c (get st pcnt))
+      (if (or (lt c 0) (ge c 256)) (then (ret (call set_err st "too many SQL bind parameters"))))
+      (let n1 (add c 1))
+      (set_field st pcnt n1)
+      (let b (get st sql))
+      (if (and (ge (get b count) 0) (le (get b count) (len (get b data))))
+        (then
+          (do (call sb::str_buf_push_u8 b 58))
+          (do (call sb::str_buf_push_i64 b n1))))
+      (ret true)))
+
+  ; Looks up `col` in newline-delimited `"name:type\n"` schema; returns `COL_*`.
+  (fn lookup_col_type
+    (params (ref schema bytes) (ref col bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 3)))
+    (ret i64)
+    (body
+      (let n (len schema)) (let cn (len col))
+      (if (eq cn 0) (then (ret COL_NONE)))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let nl (call cur::index_of_byte schema p n 10))
+        (let e (select (ge nl 0) nl n))
+        (let col_p (call cur::index_of_byte schema p e 58))
+        (if (and (ge col_p p) (lt (add col_p 1) e))
+          (then
+            (let nlen (sub col_p p))
+            (if (and (eq nlen cn) (call cur::slices_eq schema p nlen col 0 cn))
+              (then
+                (let ts (add col_p 1)) (let tl (sub e ts))
+                (if (or (and (eq tl 3) (call cur::slices_eq schema ts 3 "int" 0 3))
+                        (and (eq tl 3) (call cur::slices_eq schema ts 3 "i64" 0 3)))
+                  (then (ret COL_INT)))
+                (if (and (eq tl 4) (call cur::slices_eq schema ts 4 "bool" 0 4))
+                  (then (ret COL_BOOL)))
+                (if (or (and (eq tl 4) (call cur::slices_eq schema ts 4 "text" 0 4))
+                        (or (and (eq tl 5) (call cur::slices_eq schema ts 5 "bytes" 0 5))
+                            (and (eq tl 6) (call cur::slices_eq schema ts 6 "string" 0 6))))
+                  (then (ret COL_TEXT)))))))
+        (set p (select (ge nl 0) (add nl 1) n)))
+      (ret COL_NONE)))
+
+  ; Extracts column name from `NK_IDENT` (`total_cents`) or `NK_SELECT` (`order.total_cents`).
+  (fn extract_col_name
+    (params (ref ast bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let k (call ca::cel_kind ast id))
+      (if (eq k ca::NK_IDENT) (then (ret (call ca::cel_str_val ast id))))
+      (if (and (eq k ca::NK_SELECT) (eq (call ca::cel_aux ast id) 0))
+        (then
+          (if (eq (call ca::cel_kind ast (call ca::cel_c0 ast id)) ca::NK_IDENT)
+            (then (ret (call ca::cel_str_val ast id))))))
+      (ret "")))
+
+  (fn escape_like_lit
+    (params (ref s bytes) (val pfx_pct bool) (val sfx_pct bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let b (call sb::str_buf_new (select (le n 1024) (add (mul n 2) 8) 256)))
+      (if pfx_pct (then (do (call sb::str_buf_push_u8 b 37))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 s i))
+        (if (or (eq c 92) (or (eq c 37) (eq c 95)))
+          (then (do (call sb::str_buf_push_u8 b 92))))
+        (do (call sb::str_buf_push_u8 b c))
+        (set i (add i 1)))
+      (if sfx_pct (then (do (call sb::str_buf_push_u8 b 37))))
+      (ret (call sb::str_buf_finish b))))
+
+  ; Binds a literal AST node matching `want_col_ty` and emits `:N`.
+  (fn bind_literal
+    (params (ref ast bytes) (mut st SqlCompile) (val nid i64) (val want_ty i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let k (call ca::cel_kind ast nid))
+      (if (eq want_ty COL_INT)
+        (then
+          (if (eq k ca::NK_INT)
+            (then
+              (set_field st params (call sq::params_push_int (get st params) (call ca::cel_int_val ast nid)))
+              (ret (call push_placeholder st))))
+          (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NEG))
+            (then
+              (let c0 (call ca::cel_c0 ast nid))
+              (if (eq (call ca::cel_kind ast c0) ca::NK_INT)
+                (then
+                  (let v (call ca::cel_int_val ast c0))
+                  (if (eq v -9223372036854775808) (then (ret (call set_err st "integer literal overflow"))))
+                  (set_field st params (call sq::params_push_int (get st params) (sub 0 v)))
+                  (ret (call push_placeholder st))))))
+          (ret (call set_err st "CEL SQL type mismatch"))))
+      (if (eq want_ty COL_BOOL)
+        (then
+          (if (ne k ca::NK_BOOL) (then (ret (call set_err st "CEL SQL type mismatch"))))
+          (set_field st params (call sq::params_push_bool (get st params) (ne (call ca::cel_aux ast nid) 0)))
+          (ret (call push_placeholder st))))
+      (if (eq want_ty COL_TEXT)
+        (then
+          (if (ne k ca::NK_STR) (then (ret (call set_err st "CEL SQL type mismatch"))))
+          (set_field st params (call sq::params_push_text (get st params) (call ca::cel_str_val ast nid)))
+          (ret (call push_placeholder st))))
+      (ret (call set_err st "CEL SQL type mismatch"))))
+
+  (fn sql_cmp_op_str
+    (params (val bop i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq bop ca::BOP_EQ) (then (ret " = ")))
+      (if (eq bop ca::BOP_NE) (then (ret " <> ")))
+      (if (eq bop ca::BOP_LT) (then (ret " < ")))
+      (if (eq bop ca::BOP_LE) (then (ret " <= ")))
+      (if (eq bop ca::BOP_GT) (then (ret " > ")))
+      (if (eq bop ca::BOP_GE) (then (ret " >= ")))
+      (ret "")))
+
+  (fn emit_cmp_or_in
+    (params (ref ast bytes) (ref schema bytes) (mut st SqlCompile) (val bop i64) (val lhs i64) (val rhs i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let col (call extract_col_name ast lhs))
+      (if (eq (len col) 0) (then (ret (call set_err st "SQL predicate LHS must be a schema column"))))
+      (let cty (call lookup_col_type schema col))
+      (if (eq cty COL_NONE) (then (ret (call set_err st "unknown schema column"))))
+      (let qcol (call sq::sql_quote_ident col (get st dialect)))
+      (if (eq (len qcol) 0) (then (ret (call set_err st "invalid SQL column identifier"))))
+      (if (eq bop ca::BOP_IN)
+        (then
+          (if (ne (call ca::cel_kind ast rhs) ca::NK_LIST) (then (ret (call set_err st "SQL 'in' requires a literal list"))))
+          (let es (call ca::cel_c0 ast rhs)) (let ec (call ca::cel_c1 ast rhs))
+          (if (or (lt es 0) (gt es 2048) (lt ec 0) (gt ec 128)) (then (ret (call set_err st "invalid 'in' list"))))
+          (if (eq ec 0) (then (do (call push_sql st "1 = 0")) (ret true)))
+          (do (call push_sql st qcol))
+          (do (call push_sql st " IN ("))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i ec))) (decreases (sub ec i)) (lt i ec)
+            (if (gt i 0) (then (do (call push_sql st ", "))))
+            (let eid (call ca::cel_extra_at ast (add es i)))
+            (if (not (call bind_literal ast st eid cty)) (then (ret false)))
+            (set i (add i 1)))
+          (do (call push_sql st ")"))
+          (ret true)))
+      (if (eq (call ca::cel_kind ast rhs) ca::NK_NULL)
+        (then
+          (if (eq bop ca::BOP_EQ) (then (do (call push_sql st qcol)) (do (call push_sql st " IS NULL")) (ret true)))
+          (if (eq bop ca::BOP_NE) (then (do (call push_sql st qcol)) (do (call push_sql st " IS NOT NULL")) (ret true)))
+          (ret (call set_err st "only == and != are valid against null"))))
+      (let ops (call sql_cmp_op_str bop))
+      (if (eq (len ops) 0) (then (ret (call set_err st "unsupported SQL comparison operator"))))
+      (do (call push_sql st qcol))
+      (do (call push_sql st ops))
+      (ret (call bind_literal ast st rhs cty))))
+
+  (fn emit_like_call
+    (params (ref ast bytes) (ref schema bytes) (mut st SqlCompile) (val nid i64))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (or (eq (call ca::cel_aux ast nid) 0) (ne (call ca::cel_c2 ast nid) 1))
+        (then (ret (call set_err st "unsupported CEL function in SQL WHERE"))))
+      (let mname (call ca::cel_str_val ast nid)) (let ml (len mname))
+      (let is_sw (and (eq ml 10) (call cur::slices_eq mname 0 10 "startsWith" 0 10)))
+      (let is_ew (and (eq ml 8) (call cur::slices_eq mname 0 8 "endsWith" 0 8)))
+      (let is_ct (and (eq ml 8) (call cur::slices_eq mname 0 8 "contains" 0 8)))
+      (if (not (or is_sw (or is_ew is_ct))) (then (ret (call set_err st "unsupported CEL method in SQL WHERE"))))
+      (let col (call extract_col_name ast (call ca::cel_c0 ast nid)))
+      (if (eq (len col) 0) (then (ret (call set_err st "LIKE receiver must be a schema column"))))
+      (let cty (call lookup_col_type schema col))
+      (if (eq cty COL_NONE) (then (ret (call set_err st "unknown schema column"))))
+      (if (ne cty COL_TEXT) (then (ret (call set_err st "CEL SQL type mismatch"))))
+      (let arg_id (call ca::cel_extra_at ast (call ca::cel_c1 ast nid)))
+      (if (ne (call ca::cel_kind ast arg_id) ca::NK_STR) (then (ret (call set_err st "LIKE pattern must be string literal"))))
+      (let pat (call escape_like_lit (call ca::cel_str_val ast arg_id) (or is_ew is_ct) (or is_sw is_ct)))
+      (let qcol (call sq::sql_quote_ident col (get st dialect)))
+      (do (call push_sql st qcol))
+      (do (call push_sql st " LIKE "))
+      (set_field st params (call sq::params_push_text (get st params) pat))
+      (if (not (call push_placeholder st)) (then (ret false)))
+      (do (call push_sql st " ESCAPE '\\'"))
+      (ret true)))
+
+  (fn compile_node
+    (params (ref ast bytes) (ref schema bytes) (mut st SqlCompile) (val nid i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_SQL_DEPTH)))
+    (decreases (sub MAX_SQL_DEPTH depth))
+    (ret bool)
+    (body
+      (if (ge depth MAX_SQL_DEPTH) (then (ret (call set_err st "CEL SQL predicate nesting depth exceeded"))))
+      (let nd (add depth 1))
+      (let k (call ca::cel_kind ast nid))
+      (if (eq k ca::NK_BOOL)
+        (then
+          (do (call push_sql st (select (ne (call ca::cel_aux ast nid) 0) "1 = 1" "1 = 0")))
+          (ret true)))
+      (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NOT))
+        (then
+          (do (call push_sql st "(NOT "))
+          (if (not (call compile_node ast schema st (call ca::cel_c0 ast nid) nd)) (then (ret false)))
+          (do (call push_sql st ")"))
+          (ret true)))
+      (if (eq k ca::NK_BINARY)
+        (then
+          (let op (call ca::cel_aux ast nid))
+          (let lhs (call ca::cel_c0 ast nid))
+          (let rhs (call ca::cel_c1 ast nid))
+          (if (or (eq op ca::BOP_AND) (eq op ca::BOP_OR))
+            (then
+              (do (call push_sql st "("))
+              (if (not (call compile_node ast schema st lhs nd)) (then (ret false)))
+              (do (call push_sql st (select (eq op ca::BOP_AND) " AND " " OR ")))
+              (if (not (call compile_node ast schema st rhs nd)) (then (ret false)))
+              (do (call push_sql st ")"))
+              (ret true)))
+          (ret (call emit_cmp_or_in ast schema st op lhs rhs))))
+      (if (eq k ca::NK_CALL) (then (ret (call emit_like_call ast schema st nid))))
+      (ret (call set_err st "unsupported CEL construct in SQL WHERE"))))
+
+  (fn compile_where
+    (params (ref cel_expr bytes) (ref schema_cols bytes) (val dialect i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (or (lt dialect sq::DIALECT_SQLITE) (gt dialect sq::DIALECT_MSSQL))
+        (then (ret "\x01unsupported SQL dialect")))
+      (let pr (call ca::parse_cel cel_expr))
+      (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret pr)))
+      (let ast (subslice_bytes pr 1 (sub (len pr) 1)))
+      (if (not (call ca::cel_validate ast)) (then (ret "\x01invalid CEL1 AST")))
+      (let st (new SqlCompile dialect (call sb::str_buf_new 128) (call sq::params_new) 0 ""))
+      (if (not (call compile_node ast schema_cols st (call ca::cel_root ast) 0))
+        (then
+          (let eb (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_u8 eb 1))
+          (let em (get st err))
+          (do (call sb::str_buf_push_bytes eb (select (gt (len em) 0) em "SQL WHERE compile error")))
+          (let er (call sb::str_buf_finish eb))
+          (if (eq (len er) 0) (then (ret "\x01SQL WHERE compile error")))
+          (ret er)))
+      (let sb_sql (get st sql))
+      (if (or (lt (get sb_sql count) 0) (gt (get sb_sql count) (len (get sb_sql data))))
+        (then (ret "\x01SQL buffer error")))
+      (let raw_sql (call sb::str_buf_finish sb_sql))
+      (let dial_sql (call sq::rewrite_placeholders raw_sql dialect))
+      (let ptlv (get st params))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u32_le out (len dial_sql)))
+      (do (call sb::str_buf_push_bytes out dial_sql))
+      (do (call sb::str_buf_push_u32_le out (len ptlv)))
+      (do (call sb::str_buf_push_bytes out ptlv))
+      (let res (call sb::str_buf_finish out))
+      (if (eq (len res) 0) (then (ret "\x01SQL bundle emit overflow")))
+      (ret res)))
+
+  (fn where_is_ok
+    (params (ref compiled bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (gt (len compiled) 0) (eq (load_u8 compiled 0) 0)))))
+
+  (fn where_sql
+    (params (ref compiled bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len compiled))
+      (if (or (lt n 5) (ne (load_u8 compiled 0) 0)) (then (ret "")))
+      (let sl (call rd_u32 compiled 1))
+      (if (gt sl (sub n 5)) (then (ret "")))
+      (ret (subslice_bytes compiled 5 sl))))
+
+  (fn where_params
+    (params (ref compiled bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len compiled))
+      (if (or (lt n 9) (ne (load_u8 compiled 0) 0)) (then (ret "")))
+      (let sl (call rd_u32 compiled 1))
+      (if (gt sl (sub n 9)) (then (ret "")))
+      (let p1 (add 5 sl))
+      (let pl (call rd_u32 compiled p1))
+      (let p2 (add p1 4))
+      (if (gt pl (sub n p2)) (then (ret "")))
+      (ret (subslice_bytes compiled p2 pl))))
+
+  (fn where_error
+    (params (ref compiled bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (or (le (len compiled) 1) (ne (load_u8 compiled 0) 1)) (then (ret "")))
+      (ret (subslice_bytes compiled 1 (sub (len compiled) 1)))))
+)

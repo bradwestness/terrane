@@ -402,7 +402,10 @@
         (let p1 (add p 5))
         (if (gt rlen (sub n p1)) (then (break)))
         (let rend (add p1 rlen))
-        (if (eq tag ir::TAG_RECORD) (then (do (call emit_one_record ir_b p1 rend tspec ttrn))))
+        (if (eq tag ir::TAG_RECORD)
+          (then
+            (do (call emit_one_record ir_b p1 rend tspec ttrn))
+            (if is_db (then (do (call emit_repo_schema_cols ir_b p1 rend ospec otrn))))))
         (if (eq tag ir::TAG_OP)
           (then
             (if is_db (then (do (call emit_db_op ir_b p1 rend dialect ospec otrn)))
