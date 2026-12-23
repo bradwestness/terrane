@@ -4,8 +4,8 @@
 (module cli/plate/resolver
   (const MAX_BUF i64 67108864)
   (const MAX_MOD_BYTES i64 4194303)
-  (const MAX_MEMBERS i64 512)
-  (const MAX_INCLUDES i64 128)
+  (const MAX_MEMBERS i64 1024)
+  (const MAX_INCLUDES i64 256)
   (const MAX_DEPTH i64 32)
   (const MEM_STRIDE i64 20)
   (const SPEC_HDR i64 16)

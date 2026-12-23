@@ -4,11 +4,11 @@
   (use std/core/ascii as asc)
   (use std/alloc/str_buf as sb)
 
-  (const MAX_PLATES i64 64)
+  (const MAX_PLATES i64 128)
   (const PLATE_STRIDE i64 8)
-  (const MAX_CAT_MEMS i64 512)
+  (const MAX_CAT_MEMS i64 1024)
   (const CAT_MEM_STRIDE i64 14)
-  (const MAX_MEM_DEPS i64 512)
+  (const MAX_MEM_DEPS i64 4096)
   (const MEM_DEP_STRIDE i64 6)
 
   (fn copy_slice
