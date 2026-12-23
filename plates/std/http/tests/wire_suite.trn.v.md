@@ -40,3 +40,7 @@ Exercises zero-allocation `parse_request_span_at` across pipelined HTTP/1.1 requ
 ### `test_fuzz_fast_vs_strict_parser() -> bool`
 
 Deterministically fuzzes `parse_request_span_at` (fast parser) against `parse_request_head` + `decode_chunked_body` (strict parser) across valid, chunked, pipelined, truncated, and adversarial mutated HTTP/1.1 & HTTP/1.0 inputs, asserting exact status, keep-alive, chunked, method/target, and consumed-byte parity.
+
+### `test_response_templates() -> bool`
+
+Verifies pre-rendered static response templates (`build_static_response`, `build_response_prefix`, `update_template_date`, and `write_templated_response`) produce byte-identical HTTP/1.1 responses to `push_fast_response` before and after in-place Date updates.

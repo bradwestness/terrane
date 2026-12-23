@@ -196,3 +196,51 @@ path_len, query_off, query_len]` where `flags` bit 0 is `keep_alive` and bit 1 i
 
 - Given `0 <= start and start <= end_pos and end_pos <= len(raw) and len(out_span) >= 8`
 - Returns `result >= -599 and result <= end_pos - start`
+
+### `build_response_prefix(status: int, content_type: bytes, keep_alive: bool, server_name: bytes, date_hdr: bytes, out_date_off: buf) -> bytes`
+
+Pre-renders a reusable HTTP/1.1 response header prefix ending with `"Content-Length: "` so hot
+servers can emit dynamic-length responses with a single flat `copy_bytes` instead of re-formatting
+static headers on every request. When `len(date_hdr) == 29`, records the 29-byte `Date` value
+offset in `out_date_off[0]` (else `-1`) for O(1) in-place per-second refresh via
+`update_template_date`.
+
+- Given `len(out_date_off) >= 1`
+- Returns `len(result) >= 16`
+
+| status | content_type | keep_alive | server_name | date_hdr | out_date_off | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| 200 | "text/plain" | true | "T" | "Thu, 01 Jan 1970 00:00:00 GMT" | [0] | "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nServer: T\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: keep-alive\r\nContent-Length: " |
+
+### `build_static_response(status: int, content_type: bytes, body: bytes, keep_alive: bool, server_name: bytes, date_hdr: bytes, out_date_off: buf) -> bytes`
+
+Pre-renders a complete HTTP/1.1 wire response (headers + `Content-Length` + `body`) for static
+endpoints so each request copies one contiguous byte slab. Records the 29-byte `Date` value offset
+in `out_date_off[0]` (else `-1`) for O(1) in-place per-second refresh.
+
+- Given `len(out_date_off) >= 1`
+- Returns `len(result) >= 16`
+
+| status | content_type | body | keep_alive | server_name | date_hdr | out_date_off | returns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 200 | "text/plain" | "Hi" | true | "T" | "Thu, 01 Jan 1970 00:00:00 GMT" | [0] | "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nServer: T\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nHi" |
+
+### `update_template_date(tpl: bytes, date_off: int, date_hdr: bytes) -> unit`
+
+Overwrites the 29-byte RFC 7231 `Date` field inside a pre-rendered template `tpl` at `date_off`
+with zero allocations.
+
+- Unchecked: `mutates 29-byte Date slice inside pre-rendered template buffer in place`
+
+### `write_templated_response(dst: bytes, dst_pos: int, prefix: bytes, body_buf: bytes, body_off: int, body_len: int) -> int`
+
+Appends `prefix` + decimal `body_len` + `"\r\n\r\n"` + `body_buf[body_off..body_off + body_len)`
+directly into flat destination buffer `dst` starting at `dst_pos` with zero heap/arena allocations.
+Returns the updated write cursor (`>= dst_pos`), or `-1` if `dst` lacks capacity.
+
+- Given `0 <= dst_pos and dst_pos <= len(dst) and 0 <= body_off and 0 <= body_len and body_off <= len(body_buf) and body_len <= len(body_buf) - body_off`
+- Returns `result == -1 or (dst_pos <= result and result <= len(dst))`
+
+| dst | dst_pos | prefix | body_buf | body_off | body_len | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| "0123" | 0 | "P:" | "hello" | 0 | 5 | -1 |

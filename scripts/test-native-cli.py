@@ -14647,6 +14647,115 @@ class NativeCliSuite:
                 f"expected explicit table-overflow error, got {ovf_msg!r}"
             )
 
+    def test_phase5c_uring_pbuf_multishot_templates_and_fair_accept(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_p5c_") as td:
+            ws = Path(td)
+            tfb_bin = ws / exe("tfb_bench")
+            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
+            # Cross-compile check for updated ARM64 Linux io_uring & macOS ARM64 shared-listener stubs
+            run_cmd(
+                [self.terrane, "build", "examples/tfb_bench", "--native", "--target", "linux-arm64", "--no-verify", "-o", str(ws / "tfb_a64_linux")],
+                cwd=self.repo_root,
+            )
+            run_cmd(
+                [self.terrane, "build", "examples/tfb_bench", "--native", "--target", "macos-arm64", "--no-verify", "-o", str(ws / "tfb_a64_macos")],
+                cwd=self.repo_root,
+            )
+            assert (ws / "tfb_a64_linux").stat().st_size > 4096
+            assert (ws / "tfb_a64_macos").stat().st_size > 4096
+
+            def _read_exact_responses(sock: socket.socket, count: int) -> list[bytes]:
+                buf = b""
+                out: list[bytes] = []
+                while len(out) < count:
+                    sep = buf.find(b"\r\n\r\n")
+                    while sep < 0:
+                        ch = sock.recv(16384)
+                        if not ch:
+                            raise AssertionError(f"EOF waiting for header ({len(out)}/{count} got), tail={buf!r}")
+                        buf += ch
+                        sep = buf.find(b"\r\n\r\n")
+                    head = buf[:sep]
+                    m_cl = re.search(rb"(?i)\r\nContent-Length:\s*(\d+)", head)
+                    assert m_cl, f"missing Content-Length in {head!r}"
+                    clen = int(m_cl.group(1))
+                    need = sep + 4 + clen
+                    while len(buf) < need:
+                        ch = sock.recv(16384)
+                        if not ch:
+                            raise AssertionError(f"EOF waiting for body ({len(buf)}/{need})")
+                        buf += ch
+                    out.append(buf[:need])
+                    buf = buf[need:]
+                return out
+
+            def _exercise_server(extra_args: list[str], expect_uring: bool) -> None:
+                srv = subprocess.Popen(
+                    [str(tfb_bin), "--host", "127.0.0.1", "--port", "0", "--threads", "2", "--max-conns", "128"] + extra_args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert srv.stdout is not None
+                    banner = srv.stdout.readline().decode("utf-8", errors="replace").strip()
+                    m = re.search(r"http://127\.0\.0\.1:(\d+)", banner)
+                    assert m, f"missing port in tfb_bench banner: {banner!r}"
+                    port = int(m.group(1))
+                    if expect_uring and "io=io_uring" not in banner:
+                        return  # kernel/seccomp sandbox fell back to epoll cleanly
+
+                    # 1. Verify templated responses across /plaintext, /json, /fortunes, /db, /queries
+                    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                        s.settimeout(5.0)
+                        pipe_req = (
+                            b"GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                            b"GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                            b"GET /fortunes HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                            b"GET /queries?queries=3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                        )
+                        s.sendall(pipe_req)
+                        resps = _read_exact_responses(s, 4)
+                        assert resps[0].startswith(b"HTTP/1.1 200 OK\r\n") and resps[0].endswith(b"\r\n\r\nHello, World!")
+                        assert b"\r\nServer: Terrane\r\nDate: " in resps[0] and b" GMT\r\n" in resps[0]
+                        assert resps[1].endswith(b'\r\n\r\n{"message":"Hello, World!"}')
+                        assert b"<!DOCTYPE html>" in resps[2] and b"Additional fortune added at request time." in resps[2]
+                        assert b'"randomNumber":' in resps[3]
+
+                        # 2. Split-packet partial HTTP request across two writes (tests pbuf -> in_slab spillover + PBUF return)
+                        s.sendall(b"GET /plain")
+                        time.sleep(0.02)
+                        s.sendall(b"text HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                        split_res = _read_exact_responses(s, 1)[0]
+                        assert split_res.endswith(b"\r\n\r\nHello, World!")
+                        assert b"Connection: close" in split_res
+
+                    # 3. High-concurrency multi-connection pipelined burst (exercises PBUF recycling & batched SQEs)
+                    def _worker_burst() -> None:
+                        with socket.create_connection(("127.0.0.1", port), timeout=5.0) as cs:
+                            cs.settimeout(5.0)
+                            batch = b"GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" * 16
+                            for _ in range(2):
+                                cs.sendall(batch)
+                                rs = _read_exact_responses(cs, 16)
+                                for r in rs:
+                                    assert r.endswith(b"\r\n\r\nHello, World!"), f"corrupt pipelined response: {r!r}"
+
+                    threads = [threading.Thread(target=_worker_burst) for _ in range(16)]
+                    for t in threads:
+                        t.start()
+                    for t in threads:
+                        t.join(timeout=15.0)
+                        assert not t.is_alive(), "pipelined burst worker timed out"
+                finally:
+                    srv.terminate()
+                    rc = srv.wait(timeout=5.0)
+                    if os.name != "nt":
+                        assert rc == 0, f"expected clean SIGTERM rc=0 (fixed files must not close stdio), got {rc}"
+
+            _exercise_server([], False)
+            if sys.platform.startswith("linux"):
+                _exercise_server(["--uring"], True)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14724,6 +14833,7 @@ class NativeCliSuite:
             self.test_phase5a_regalloc_wide_memops_and_br_table_jt,
             self.test_phase5b_ir_opt_native_and_expanded_regalloc,
             self.test_tcb_ir_opt_differential_and_wasm_treeshaking,
+            self.test_phase5c_uring_pbuf_multishot_templates_and_fair_accept,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

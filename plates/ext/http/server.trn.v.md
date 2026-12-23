@@ -90,12 +90,13 @@ when `max_conns <= 512` and compact slabs (`2 KB` read / `4 KB` write) when `max
 
 ### `pool_new_uring_sized(lfd: int, sig_fd: int, max_conns: int, in_cap: int, out_cap: int) -> ConnPool`
 
-Opt-in Linux `io_uring` multishot connection pool constructor (`IORING_OP_ACCEPT` with
-`IORING_ACCEPT_MULTISHOT`, batched `IORING_OP_RECV`/`IORING_OP_SEND`/`IORING_OP_CLOSE`, and
-`IORING_OP_POLL_ADD` on `sig_fd`). Attempts `std/http/serve::uring_open` with a ring sized to
-`clamp(max_conns * 2, 256, 4096)`; if `io_uring_setup` is unavailable or blocked (macOS, Windows,
-restricted seccomp containers, or older kernels), transparently falls back to `pool_new_sized`
-(`epoll`/`kqueue`/`WSAPoll`).
+Opt-in Linux `io_uring` multishot connection pool constructor (`IORING_SETUP_SINGLE_ISSUER |
+IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_COOP_TASKRUN`, sparse `IORING_REGISTER_FILES` direct
+descriptors, `IORING_REGISTER_PBUF_RING` + `IORING_RECV_MULTISHOT` zero-copy receive buffers,
+batched `IORING_OP_SEND`/`IORING_OP_CLOSE`, and `IORING_OP_POLL_ADD` on `sig_fd`). Attempts
+`std/http/serve::uring_open` with a ring sized to `clamp(max_conns * 2, 256, 4096)`; if
+`io_uring_setup` is unavailable or blocked (macOS, Windows, restricted seccomp containers, or older
+kernels), transparently falls back to `pool_new_sized` (`epoll`/`kqueue`/`WSAPoll`).
 
 ### `pool_new_uring(lfd: int, sig_fd: int, max_conns: int) -> ConnPool`
 
@@ -114,9 +115,63 @@ running on `epoll`/`kqueue`/`WSAPoll`.
 
 ### `pool_rearm_recv(pool: ConnPool, slot: int) -> bool`
 
-Queues the next asynchronous `IORING_OP_RECV` directly into `slot`'s slice of `pool.in_slab` when
-`pool_using_uring(pool)` is `true` (no-op returning `true` on `epoll`/`kqueue`/`WSAPoll`). Safe
-against duplicate arming while a receive is already in flight.
+Ensures an asynchronous receive is armed on `slot` when `pool_using_uring(pool)` is `true`
+(`IORING_RECV_MULTISHOT` using the registered provided buffer ring when available, falling back to
+one-shot `IORING_OP_RECV` into `pool.in_slab`; no-op returning `true` when already armed or on
+`epoll`/`kqueue`/`WSAPoll`).
+
+### `pool_slot_pbuf_bid(pool: ConnPool, slot: int) -> int`
+
+Returns the active provided buffer ID (`>= 0`) borrowed by `slot` from `pool.pbuf_slab`, or `-1`
+when `slot`'s input is in `pool.in_slab` or empty.
+
+- Returns `result >= -1`
+- When `slot < 0`, returns `result == -1`
+
+### `pool_slot_pbuf_len(pool: ConnPool, slot: int) -> int`
+
+Returns the number of received bytes currently stored in `slot`'s borrowed provided buffer slice
+(or `0` if none).
+
+- Unchecked: `reads live ConnPool io_uring PBUF state (0 is valid when empty); covered by E2E io_uring suite`
+
+### `pool_slot_pbuf_off(pool: ConnPool, slot: int) -> int`
+
+Returns the starting byte offset inside `pool.pbuf_slab` for `slot`'s borrowed provided buffer
+slice, or `-1` when no provided buffer is active on `slot`.
+
+- Returns `result >= -1`
+- When `slot < 0`, returns `result == -1`
+
+### `pool_release_pbuf(pool: ConnPool, slot: int) -> unit`
+
+Returns `slot`'s borrowed provided buffer back to the kernel's `io_uring` buffer ring via a
+zero-syscall user-space ring update (`URING_OP_PBUF_RETURN`) and clears `slot`'s borrowed state.
+
+- Unchecked: `mutates io_uring provided-buffer ring via net effect; covered by E2E io_uring suite`
+
+### `pool_out_begin(pool: ConnPool, slot: int) -> int`
+
+Prepares `slot`'s slice of `pool.out_slab` for direct zero-copy response writing (compacting any
+unsent prefix when no `io_uring` send is in flight) and returns the starting write byte offset in
+`pool.out_slab`, or `-1` if `slot` is invalid.
+
+- Returns `result >= -1`
+- When `slot < 0`, returns `result == -1`
+
+### `pool_out_avail(pool: ConnPool, slot: int) -> int`
+
+Returns the remaining free byte capacity in `slot`'s slice of `pool.out_slab` (`>= 0`).
+
+- Unchecked: `reads live ConnPool output slab cursor (0 is valid when full); covered by E2E suite`
+
+### `pool_out_commit(pool: ConnPool, slot: int, written: int) -> bool`
+
+Commits `written` bytes written directly into `pool.out_slab` starting at `pool_out_begin(pool,
+slot)` and schedules an asynchronous `io_uring` send (or arms `POLL_OUT` on `mux_fd`). Returns
+`false` if `slot` or `written` is out of bounds.
+
+- Unchecked: `schedules io_uring send or mux POLL_OUT via net effect; covered by E2E suite`
 
 ### `pool_close_after_send(pool: ConnPool, slot: int) -> unit`
 
@@ -138,12 +193,19 @@ Returns the effective per-slot input slab capacity in bytes (`512 <= result <= 1
 Refreshes `pool.date_hdr` via `std/http/wire::format_http_date` at most once per second and returns
 the cached 29-byte RFC 7231 IMF-fixdate header value.
 
+### `pool_accept_batch(pool: ConnPool, max_accept: int) -> int`
+
+Drains up to `clamp(max_accept, 1, 512)` incoming TCP connections from `pool.lfd` (`accept` until
+`EAGAIN`), enables `O_NONBLOCK` on each accepted socket, allocates a free slot in `O(1)`, registers
+the socket in `pool.mux_fd` (when active), and returns the number of newly accepted connections.
+Bounding `max_accept` allows multiple worker threads sharing a single listener (macOS/Windows) to
+balance accepted connections fairly across cores.
+
+- Unchecked: `accepts live TCP connections via net effect (0 is valid on EAGAIN); covered by E2E suite`
+
 ### `pool_accept_all(pool: ConnPool) -> int`
 
-Drains incoming TCP connections from `pool.lfd` (`accept` until `EAGAIN`, up to 512 per tick),
-enables `O_NONBLOCK` on each accepted socket, allocates a free slot in `O(1)` via the free-slot
-stack (closing immediately if at capacity), registers the socket in `pool.mux_fd` (when active), and
-returns the number of newly accepted connections.
+Convenience wrapper calling `pool_accept_batch(pool, 512)` for per-worker `SO_REUSEPORT` listeners.
 
 ### `pool_wait(pool: ConnPool, timeout_ms: int) -> int`
 
