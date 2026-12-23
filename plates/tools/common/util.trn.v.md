@@ -16,13 +16,13 @@ Pure string, path, JSON escaping, SMT query scanning, and sibling binary resolut
 
 ### `release_version() -> bytes`
 
-Returns the Terrane release version string (`"0.10.0"`).
+Returns the Terrane release version string (`"0.11.0"`).
 
 - Returns `5 <= len(result) and len(result) <= 64`
 
 | returns |
 | --- |
-| "0.10.0" |
+| "0.11.0" |
 
 ### `has_suffix(s: bytes, suf: bytes) -> bool`
 
