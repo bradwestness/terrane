@@ -294,28 +294,13 @@ Returns `true` iff runtime stub `slot` (`0..127`) is required by `_start` or a r
 
 ### `local_slot_reg(ctx: EmitState, slot: int) -> int`
 
-Returns the pinned callee-saved register index (`0..5`) for local `slot`, or `-1` when stored on
+Returns the pinned hardware register index (`0..14`) for local `slot`, or `-1` when stored on
 the stack frame.
 
 ### `bind_local_reg_if_pinned(ctx: EmitState, src: bytes, slot: int, off: int, ln: int) -> unit`
 
-Assigns local `slot` to its planned callee-saved register in `OFF_SLOT_REG` if `src[off..off+ln]`
-was selected by `plan_fn_reg_locals`.
-
-### `plan_fn_reg_locals(ctx: EmitState, src: bytes, ast: buf, params_n: int, body_n: int, max_regs: int) -> int`
-
-Scans a function's parameter list and body AST once to compute loop-weighted variable hotness,
-pin up to `max_regs` unshadowed hot locals into callee-saved registers (`st[102]`), and size the
-minimal 16-byte-aligned stack frame (`st[103]`). Returns the number of pinned registers.
-
-### `analyze_leaf_inlines(ctx: EmitState, src: bytes, ast: buf) -> unit`
-
-Marks pure, straight-line, small leaf functions (`<= 4` params, `<= 32` AST nodes, no calls or
-allocations) in `OFF_FN_LEAF` for direct inline expansion at call sites.
-
-### `is_fn_leaf_inline(ctx: EmitState, fidx: int) -> bool`
-
-Returns `true` iff function `fidx` was marked safe for direct leaf inlining.
+Assigns local `slot` to its planned hardware register in `OFF_SLOT_REG` if `src[off..off+ln]`
+was selected by `native/common/regalloc::plan_fn_reg_locals`.
 
 ### `find_ftype(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 

@@ -14464,6 +14464,189 @@ class NativeCliSuite:
             for tgt, name in [("macos-arm64", "opt_mac64"), ("windows-x86_64", "opt_win64.exe")]:
                 run_cmd([self.terrane, "emit", str(opt_trn), "--target", tgt, "--no-cache", "-o", str(ws / name)], cwd=ws)
 
+    def test_tcb_ir_opt_differential_and_wasm_treeshaking(self) -> None:
+        """Suite #75: raw-vs-ir_opt-vs-native differential parity (>520 fns, SRA, multi-do, N-ary bool, f64, closures),
+        wasm_emit dead-function tree-shaking & internal :: export/req-wrapper suppression, and native table-overflow fail-closed."""
+
+        def parse_wasm_sections(data: bytes) -> dict[int, bytes]:
+            assert data[:4] == b"\x00asm", "invalid wasm magic"
+            pos = 8
+            out: dict[int, bytes] = {}
+            while pos < len(data):
+                sid = data[pos]
+                pos += 1
+                sz = 0
+                shift = 0
+                while True:
+                    b = data[pos]
+                    pos += 1
+                    sz |= (b & 0x7F) << shift
+                    shift += 7
+                    if not (b & 0x80):
+                        break
+                out[sid] = data[pos : pos + sz]
+                pos += sz
+            return out
+
+        def read_uleb(buf: bytes, pos: int) -> tuple[int, int]:
+            val = 0
+            shift = 0
+            while True:
+                b = buf[pos]
+                pos += 1
+                val |= (b & 0x7F) << shift
+                shift += 7
+                if not (b & 0x80):
+                    return val, pos
+
+        with tempfile.TemporaryDirectory(prefix="terrane_tcb_diff_") as tmp:
+            ws = Path(tmp)
+
+            # 1. Differential test: >520 fns (past ir_opt MAX_FNS=512), multi-form do, N-ary and/or,
+            #    f64 literals, non-escaping SRA struct + escaping struct, 2-level leaf inline, switch, payload match, closure.
+            filler_fns = "\n".join(
+                f"  (fn filler_{i} (params (val x i64)) (eff) (ret i64) (body (ret (add x {i}))))"
+                for i in range(525)
+            )
+            (ws / ".trn").mkdir()
+            diff_trn = ws / ".trn" / "diff_mod.trn"
+            diff_body = (
+                "(module tcb/diff_mod\n"
+                "  (struct Pt (field x i64) (field y i64))\n"
+                "  (enum Res (variant Ok i64) (variant Err i64))\n"
+                "  (fn_type Unary (params i64) (ret i64))\n"
+                "  (fn leaf1 (params (val a i64) (val b i64)) (eff) (ret i64) (body (let s (add a b)) (ret (mul s 3))))\n"
+                "  (fn leaf2 (params (val k i64)) (eff) (ret i64) (body (ret (add (call leaf1 k 4) 7))))\n"
+                "  (fn use_pt (params (ref p Pt)) (eff) (ret i64) (body (ret (add (get p x) (mul (get p y) 10)))))\n"
+                "  (fn add_bias (params (val env i64) (val x i64)) (eff) (ret i64) (body (ret (add env x))))\n"
+                "  (fn poke (params (mut b buf) (val idx i64) (val v i64)) (eff) (req (and (ge idx 0) (lt idx (len b)))) (ret i64) (body (store b idx v) (ret v)))\n"
+                f"{filler_fns}\n"
+                "  (fn eval_all (params (val n i64)) (eff alloc) (req (and (ge n 0) (le n 1000))) (ret i64) (body\n"
+                "    ; Multi-form do with side effects\n"
+                "    (let b (alloc 4))\n"
+                "    (do (call poke b 0 10) (call poke b 1 20) (call poke b 2 (add (load b 0) (load b 1))))\n"
+                "    ; N-ary and/or past 2 operands\n"
+                "    (let ok_and (and (gt n 0) (lt n 100) (eq (rem n 2) 1) (ne n 9)))\n"
+                "    (let ok_or (or (eq n 1) (eq n 2) (eq n 3) (eq n 7)))\n"
+                "    (let bscore (add (select ok_and 100 0) (select ok_or 50 0)))\n"
+                "    ; f64 literal arithmetic (must not be misparsed as int by ir_opt)\n"
+                "    (let fv (fadd (fmul 1.5 (i64_to_f64 n)) 3.75))\n"
+                "    (let fi (f64_to_i64 (fmul fv 4.0)))\n"
+                "    ; Non-escaping SRA struct + escaping struct\n"
+                "    (let sra_p (new Pt n (add n 2)))\n"
+                "    (set_field sra_p x (add (get sra_p x) 5))\n"
+                "    (let sra_v (add (get sra_p x) (get sra_p y)))\n"
+                "    (let esc_p (new Pt 3 4))\n"
+                "    (let esc_v (call use_pt esc_p))\n"
+                "    ; 2-level leaf inline + past-MAX_FNS call + switch + payload enum match + closure\n"
+                "    (let l2 (call leaf2 n))\n"
+                "    (let f_lo (call filler_5 n))\n"
+                "    (let f_hi (call filler_524 n))\n"
+                "    (let_mut sw 0)\n"
+                "    (switch n (case 7 (set sw 77)) (default (set sw 11)))\n"
+                "    (let ev (make Res Ok (add n 30)))\n"
+                "    (let_mut mv 0)\n"
+                "    (match ev (case (Ok v) (set mv (mul v 2))) (case (Err e) (set mv e)))\n"
+                "    (let cl (closure Unary add_bias 19))\n"
+                "    (let cv (call_fn cl n))\n"
+                "    (ret (add (load b 2) (add bscore (add fi (add sra_v (add esc_v (add l2 (add f_lo (add f_hi (add sw (add mv cv)))))))))))))\n"
+            )
+            diff_trn.write_text(diff_body + ")\n", encoding="utf-8")
+            diff_nat_trn = ws / "diff_nat.trn"
+            diff_nat_trn.write_text(
+                diff_body
+                + "  (fn main (params) (eff alloc io) (ret i64) (body\n"
+                + "    (let r (call eval_all 7))\n"
+                + "    (do (host io.write_i64 r) (host io.write_bytes \"\\n\"))\n"
+                + "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            expected = 30 + 150 + 57 + 21 + 43 + 40 + 12 + 531 + 77 + 74 + 26
+            diff_spec = ws / "diff_mod.trn.v.md"
+            diff_spec.write_text(
+                "# tcb/diff_mod\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 128 KB\n\n"
+                f"## Behavior\n\n### `eval_all(n: int) -> int`\n\n- Given `0 <= n <= 1000`\n\n| n | returns |\n| --- | --- |\n| 7 | {expected} |\n",
+                encoding="utf-8",
+            )
+
+            # (a) Verify via Wasm scenario (exercises ir_opt -> wasm_emit -> Wasm execution!)
+            run_cmd([self.terrane, "verify", str(diff_spec)], cwd=ws)
+            # (b) Direct unoptimized Wasm emit + run (`terrane emit` skips ir_opt -> runs raw Wasm!)
+            raw_wasm = ws / "raw.wasm"
+            run_cmd([self.terrane, "emit", str(diff_trn), "--out", str(raw_wasm)], cwd=ws)
+            raw_run = run_cmd([self.terrane, "run", str(raw_wasm), "--fn", "eval_all", "--args", "7"], cwd=ws)
+            assert str(expected) in raw_run.stdout.decode("utf-8"), f"raw wasm mismatch: {raw_run.stdout!r}"
+            # (c) Native emit (exercises ir_opt -> native codegen -> native execution!)
+            nat_bin = ws / exe("diff_nat")
+            run_cmd([self.terrane, "emit", str(diff_nat_trn), "--native", "--no-cache", "-o", str(nat_bin)], cwd=ws)
+            nat_run = run_cmd([str(nat_bin)], cwd=ws)
+            assert nat_run.stdout.decode("utf-8").strip() == str(expected), f"native mismatch: {nat_run.stdout!r}"
+
+            # 2. wasm_emit dead-function tree-shaking & internal `::` export/req-wrapper suppression
+            ts_trn = ws / "treeshake.trn"
+            ts_trn.write_text(
+                "(module tcb/treeshake\n"
+                "  (fn_type Cb (params i64) (ret i64))\n"
+                "  (fn dep/m::live_helper (params (val x i64)) (eff) (req (ge x 0)) (ret i64) (body (ret (add x 41))))\n"
+                "  (fn dep/m::cb_live (params (val x i64)) (eff) (ret i64) (body (ret (mul x 3))))\n"
+                "  (fn dep/m::dead_cb (params (val x i64)) (eff) (ret i64) (body (ret (add x 999))))\n"
+                "  (fn dep/m::dead_heavy (params (val x i64)) (eff alloc net) (req (ge x 0)) (ret i64) (body\n"
+                "    (let s \"DEAD_STR_NEVER_IN_WASM\")\n"
+                "    (let _c (host net.tcp_connect \"127.0.0.1\" 80))\n"
+                "    (let f (fn_ref Cb dep/m::dead_cb))\n"
+                "    (ret (add (len s) (call_fn f x)))))\n"
+                "  (fn root_entry (params (val x i64)) (eff) (req (ge x 0)) (ret i64) (body (ret (call dep/m::live_helper x))))\n"
+                "  (fn root_indirect (params (val x i64)) (eff) (ret i64) (body\n"
+                "    (let f (fn_ref Cb dep/m::cb_live))\n"
+                "    (ret (call_fn f x)))))\n",
+                encoding="utf-8",
+            )
+            ts_wasm = ws / "treeshake.wasm"
+            run_cmd([self.terrane, "emit", str(ts_trn), "--out", str(ts_wasm)], cwd=ws)
+            wbytes = ts_wasm.read_bytes()
+            assert b"DEAD_STR_NEVER_IN_WASM" not in wbytes, "dead :: function string leaked into Wasm Data section"
+            secs = parse_wasm_sections(wbytes)
+            assert 2 not in secs, f"dead :: function host import leaked into Wasm Import section ({secs.get(2)!r})"
+            # Function section: 4 live fns + 1 root req wrapper (`root_entry`) + 1 live closure thunk (`cb_live`) = 6
+            fn_cnt, _ = read_uleb(secs[3], 0)
+            assert fn_cnt == 6, f"expected 6 Wasm functions after tree-shaking & :: req-wrapper pruning, got {fn_cnt}"
+            # Export section: ONLY root exports (`root_entry`, `root_indirect`, `__indirect_function_table`), ZERO `::` exports
+            exp_sec = secs[7]
+            exp_cnt, epos = read_uleb(exp_sec, 0)
+            exp_names: list[str] = []
+            for _ in range(exp_cnt):
+                nlen, epos = read_uleb(exp_sec, epos)
+                exp_names.append(exp_sec[epos : epos + nlen].decode("utf-8"))
+                epos += nlen + 1
+                _, epos = read_uleb(exp_sec, epos)
+            assert not any("::" in nm for nm in exp_names), f"internal :: exports leaked: {exp_names}"
+            assert "root_entry" in exp_names and "root_indirect" in exp_names, f"missing root exports: {exp_names}"
+            # Execute root exports in Wasm (including root req guard check)
+            r1 = run_cmd([self.terrane, "run", str(ts_wasm), "--fn", "root_entry", "--args", "1"], cwd=ws)
+            assert "42" in r1.stdout.decode("utf-8"), f"unexpected root_entry(1) output: {r1.stdout!r}"
+            r2 = run_cmd([self.terrane, "run", str(ts_wasm), "--fn", "root_indirect", "--args", "14"], cwd=ws)
+            assert "42" in r2.stdout.decode("utf-8"), f"unexpected root_indirect(14) output: {r2.stdout!r}"
+            r_bad = run_cmd([self.terrane, "run", str(ts_wasm), "--fn", "root_entry", "--args", "-1"], cwd=ws, expect_ok=False)
+            assert r_bad.returncode != 0, "expected root_entry(-1) runtime req guard trap"
+
+            # 3. Native table overflow (> MAX_CONSTS=2048) must fail closed, never silently drop constants
+            ovf_consts = "\n".join(f"  (const C{i} i64 {i})" for i in range(2055))
+            ovf_trn = ws / "const_ovf.trn"
+            ovf_trn.write_text(
+                f"(module tcb/const_ovf\n{ovf_consts}\n  (fn main (params) (eff) (ret i64) (body (ret C2050))))\n",
+                encoding="utf-8",
+            )
+            ovf_res = run_cmd(
+                [self.terrane, "emit", str(ovf_trn), "--native", "--no-verify", "--no-cache", "-o", str(ws / exe("ovf_bin"))],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert ovf_res.returncode != 0, "expected native emit to fail closed on > MAX_CONSTS overflow"
+            ovf_msg = (ovf_res.stderr.decode("utf-8", errors="replace") + ovf_res.stdout.decode("utf-8", errors="replace")).lower()
+            assert ("table full" in ovf_msg) or ("code=32" in ovf_msg) or ("capacity exceeded" in ovf_msg), (
+                f"expected explicit table-overflow error, got {ovf_msg!r}"
+            )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -14540,6 +14723,7 @@ class NativeCliSuite:
             self.test_phase4_verifiedmark_core_05_and_wasm_corpus,
             self.test_phase5a_regalloc_wide_memops_and_br_table_jt,
             self.test_phase5b_ir_opt_native_and_expanded_regalloc,
+            self.test_tcb_ir_opt_differential_and_wasm_treeshaking,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

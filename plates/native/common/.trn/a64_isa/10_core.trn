@@ -1,6 +1,7 @@
 ; OS-agnostic AArch64 ISA codegen core for native/common/a64_isa.
 (module native/common/a64_isa
   (use native/common/state as cs)
+  (use native/common/regalloc as ra)
 
   (fn a64_insn
     (params (mut ctx cs::EmitState) (val w i64))
@@ -612,7 +613,7 @@
     (eff alloc)
     (ret unit)
     (body
-      (do (call cs::analyze_leaf_inlines ctx src ast))
+      (do (call ra::analyze_leaf_inlines ctx src ast))
       ; Compile each module function
       (let fcnt (load (get ctx st) 2))
       (if (or (lt fcnt 0) (gt fcnt cs::MAX_FNS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
@@ -627,8 +628,8 @@
             (store (get ctx tables) (add base 4) (load (get ctx st) 0))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
-            (let max_r (select (call a64_is_leaf_fn src ast body_n) 13 7))
-            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n max_r))
+            (let max_r (select (call ra::is_leaf_fn src ast body_n) 13 7))
+            (let used (call ra::plan_fn_reg_locals ctx src ast params_n body_n max_r))
             (let fsz (call a64_frame_sz ctx))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
             ; Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #fsz; save callee-saved x19..x25 (x10..x15 are caller-saved!)
