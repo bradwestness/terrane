@@ -2871,7 +2871,7 @@
   (fn inv_lookup_fn
     (params (ref mod_src bytes) (val ns i64) (val ne i64) (ref fn_tbl buf) (val fn_cnt i64))
     (eff)
-    (req (and (ge ns 0) (le ns ne) (le ne (len mod_src)) (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)))
+    (req (and (ge ns 0) (le ns ne) (le ne (len mod_src)) (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)))
     (ens (and (ge result -1) (lt result fn_cnt)))
     (ret i64)
     (body
@@ -2919,7 +2919,7 @@
     (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val rhs i64) (val depth i64) (ref fn_tbl buf) (val fn_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref vars buf) (val vcnt i64))
     (eff)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge scnt 0) (le scnt 64) (ge (len stbl) 256) (ge (len fspans) 1536)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
     (decreases (sub 8 depth))
@@ -2995,7 +2995,7 @@
             (val vs i64) (val ve i64) (val target_sidx i64))
     (eff)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge scnt 0) (le scnt 64) (ge (len stbl) 256) (ge (len fspans) 1536)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)
               (ge vs 0) (le vs ve) (le ve (len mod_src))))
@@ -3103,7 +3103,7 @@
             (ref vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge loop_nid 0) (lt loop_nid node_count)
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
@@ -3161,7 +3161,7 @@
             (mut vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
@@ -3180,14 +3180,16 @@
           (do (call emit_ast_verbatim mod_src mod_ast node_count nid 0 out wr))
           (ret unit)))
       (let mlen (len mod_src))
+      (let is_for (call ast_atom_eq mod_src mod_ast node_count fc "for"))
       (let is_loop (or (call ast_atom_eq mod_src mod_ast node_count fc "while")
                        (call ast_atom_eq mod_src mod_ast node_count fc "loop")))
       (let is_scoped (or is_loop
-                         (or (call ast_atom_eq mod_src mod_ast node_count fc "body")
-                             (or (call ast_atom_eq mod_src mod_ast node_count fc "then")
-                                 (or (call ast_atom_eq mod_src mod_ast node_count fc "else")
-                                     (or (call ast_atom_eq mod_src mod_ast node_count fc "arm")
-                                         (call ast_atom_eq mod_src mod_ast node_count fc "arena_scope")))))))
+                         (or is_for
+                             (or (call ast_atom_eq mod_src mod_ast node_count fc "body")
+                                 (or (call ast_atom_eq mod_src mod_ast node_count fc "then")
+                                     (or (call ast_atom_eq mod_src mod_ast node_count fc "else")
+                                         (or (call ast_atom_eq mod_src mod_ast node_count fc "arm")
+                                             (call ast_atom_eq mod_src mod_ast node_count fc "arena_scope"))))))))
       (do (call w_u8 out wr CH_LPAREN))
       (do (call emit_ast_verbatim mod_src mod_ast node_count fc 0 out wr))
       (if is_loop
@@ -3202,6 +3204,9 @@
         (and (ge ch 0) (lt ch node_count) (lt g node_count))
         (do (call w_u8 out wr CH_SPACE))
         (do (call emit_node_with_loop_invs mod_src mod_ast node_count ch (add depth 1) fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl vars cur_vcnt out wr))
+        (if (and is_for (eq g 2))
+          (then
+            (do (call emit_loop_auto_invs mod_src mod_ast node_count nid fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl vars cur_vcnt out wr))))
         (if (and is_scoped (eq (shr_u (load mod_ast (add 4 (mul ch 4))) 56) 1) (lt cur_vcnt 128))
           (then
             (let sfc (load mod_ast (add 6 (mul ch 4))))
@@ -3238,7 +3243,7 @@
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
               (ge mpc 0) (le mpc 32) (ge (len mp_spans) 128)
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640) (ge (len wr) 2)))
     (ret unit)
@@ -3273,7 +3278,7 @@
     (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val cur i64) (ref fn_tbl buf) (val fn_cnt i64) (ref invs_tlv bytes) (val inv_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge cur 0) (lt cur node_count)
-              (ge fn_cnt 0) (le fn_cnt 2048) (ge (len fn_tbl) 10240)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1536) (ge (len itbl) 640) (ge (len wr) 2)))
     (ret unit)
@@ -3456,13 +3461,13 @@
         (then (ret (call mk_err "missing module name"))))
       (let first_item (load mod_ast (add 7 (mul mod_ns 4))))
 
-      ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 2048 fns, 5 words each [nid, name_s, name_e, ret_sidx, mut_mask]
-      (let fn_tbl (alloc 10240))
+      ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 4096 fns, 5 words each [nid, name_s, name_e, ret_sidx, mut_mask]
+      (let fn_tbl (alloc 20480))
       (let_mut fn_cnt 0)
       (let_mut cur first_item)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g node_count) (ge fn_cnt 0) (le fn_cnt 2048)))
+        (inv (and (ge g 0) (le g node_count) (ge fn_cnt 0) (le fn_cnt 4096)))
         (decreases (sub node_count g))
         (and (ge cur 0) (lt cur node_count) (lt g node_count))
         (if (eq (shr_u (load mod_ast (add 4 (mul cur 4))) 56) 1)
@@ -3471,7 +3476,7 @@
             (if (and (ge ifc 0) (lt ifc node_count) (call ast_atom_eq mod_src mod_ast node_count ifc "fn"))
               (then
                 (let nid_nm (load mod_ast (add 7 (mul ifc 4))))
-                (if (and (ge nid_nm 0) (lt nid_nm node_count) (lt fn_cnt 2048))
+                (if (and (ge nid_nm 0) (lt nid_nm node_count) (lt fn_cnt 4096))
                   (then
                     (let sw (load mod_ast (add 5 (mul nid_nm 4))))
                     (let ns (shr_u sw 32))
@@ -4124,7 +4129,7 @@
   (fn inv_find_fn_mut_mask
     (params (ref buf_b bytes) (val s i64) (val e i64) (ref mod_src bytes) (ref ftbl buf) (val fcnt i64))
     (eff)
-    (req (and (ge s 0) (le s e) (le e (len buf_b)) (ge fcnt 0) (le fcnt 2048) (ge (len ftbl) 6144)))
+    (req (and (ge s 0) (le s e) (le e (len buf_b)) (ge fcnt 0) (le fcnt 4096) (ge (len ftbl) 12288)))
     (ret i64)
     (body
       (let_mut i 0)
@@ -4176,19 +4181,19 @@
       ; Pass 1: index `(struct <Name> (field <fname> <fty>)...)` and `(fn <Name> (params ...))` mut masks
       (let stbl (alloc 256))
       (let fspans (alloc 1536))
-      (let ftbl (alloc 6144))
+      (let ftbl (alloc 12288))
       (let scnt (call inv_index_structs mod_src mod_ast node_count first_item stbl fspans))
       (let_mut fcnt 0)
       (let_mut cur first_item)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g node_count) (ge fcnt 0) (le fcnt 2048)))
+        (inv (and (ge g 0) (le g node_count) (ge fcnt 0) (le fcnt 4096)))
         (decreases (sub node_count g))
         (and (ge cur 0) (lt cur node_count) (lt g node_count))
         (if (eq (shr_u (load mod_ast (add 4 (mul cur 4))) 56) 1)
           (then
             (let ifc (load mod_ast (add 6 (mul cur 4))))
-            (if (and (ge ifc 0) (lt ifc node_count) (call ast_atom_eq mod_src mod_ast node_count ifc "fn") (lt fcnt 2048))
+            (if (and (ge ifc 0) (lt ifc node_count) (call ast_atom_eq mod_src mod_ast node_count ifc "fn") (lt fcnt 4096))
               (then
                 (let fnm (load mod_ast (add 7 (mul ifc 4))))
                 (if (and (ge fnm 0) (lt fnm node_count))

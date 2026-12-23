@@ -1,6 +1,7 @@
 ; Hardware ARMv8-A FP lowering for all 23 native `f64` intrinsics in AArch64 codegen.
 (module native/common/a64_isa
   (use native/common/state as cs)
+  (use native/common/enc as enc)
 
   (fn a64_emit_float_op
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
@@ -16,21 +17,24 @@
           (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
           (do (call a64_push_x0 ctx))
           (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
-          (do (call a64_insn ctx 2852127713))
+          (do (call a64_insn ctx (call enc::a64_mov_reg 1 0)))
           (do (call a64_pop_reg ctx 0))
           ; fmov d0, x0; fmov d1, x1
-          (do (call a64_insn ctx 2657550336))
-          (do (call a64_insn ctx 2657550369))
+          (do (call a64_insn ctx (call enc::a64_fmov_d_x 0 0)))
+          (do (call a64_insn ctx (call enc::a64_fmov_d_x 1 1)))
           (if (le fb 6)
             (then
-              (let ins (select (eq fb 1) 509683712 (select (eq fb 2) 509687808 (select (eq fb 3) 509675520 (select (eq fb 4) 509679616 (select (eq fb 5) 509696000 509691904))))))
-              (do (call a64_insn ctx ins))
-              (do (call a64_insn ctx 2657484800))
+              (do (call a64_insn ctx (call enc::a64_fp_binop fb 0 0 1)))
+              (do (call a64_insn ctx (call enc::a64_fmov_x_d 0 0)))
               (ret true)))
           ; fcmp d0, d1; cset x0, cond
-          (do (call a64_insn ctx 509681664))
-          (let cs_ins (select (eq fb 7) 2594117600 (select (eq fb 8) 2594113504 (select (eq fb 9) 2594133984 (select (eq fb 10) 2594146272 (select (eq fb 11) 2594166752 2594158560))))))
-          (do (call a64_insn ctx cs_ins))
+          (do (call a64_insn ctx (call enc::a64_fcmp 0 1)))
+          (let cond (select (eq fb 7) enc::A64_COND_EQ
+                    (select (eq fb 8) enc::A64_COND_NE
+                    (select (eq fb 9) enc::A64_COND_MI
+                    (select (eq fb 10) enc::A64_COND_LS
+                    (select (eq fb 11) enc::A64_COND_GT enc::A64_COND_GE))))))
+          (do (call a64_insn ctx (call enc::a64_cset 0 cond)))
           (ret true)))
       (let fu (call cs::float_unop_code src ho hl))
       (if (eq fu 0) (then (ret false)))
@@ -39,20 +43,20 @@
       (if (eq fu 8)
         (then
           ; scvtf d0, x0; fmov x0, d0
-          (do (call a64_insn ctx 2657222656))
-          (do (call a64_insn ctx 2657484800))
+          (do (call a64_insn ctx (call enc::a64_scvtf 0 0)))
+          (do (call a64_insn ctx (call enc::a64_fmov_x_d 0 0)))
           (ret true)))
       ; fmov d0, x0
-      (do (call a64_insn ctx 2657550336))
+      (do (call a64_insn ctx (call enc::a64_fmov_d_x 0 0)))
       (if (eq fu 9)
         (then
           ; fcvtzs x0, d0 (saturating!)
-          (do (call a64_insn ctx 2658664448))
+          (do (call a64_insn ctx (call enc::a64_fcvtzs 0 0)))
           (ret true)))
       ; 1=fabs, 2=fneg, 3=fsqrt, 4=fnearest(frintn), 5=ffloor(frintm), 6=fceil(frintp), 7=ftrunc(frintz)
-      (let uins (select (eq fu 1) 509657088 (select (eq fu 2) 509689856 (select (eq fu 3) 509722624 (select (eq fu 4) 509886464 (select (eq fu 5) 509952000 (select (eq fu 6) 509919232 509984768)))))))
-      (do (call a64_insn ctx uins))
+      (if (and (ge fu 1) (le fu 7))
+        (then (do (call a64_insn ctx (call enc::a64_fp_unop fu 0 0)))))
       ; fmov x0, d0
-      (do (call a64_insn ctx 2657484800))
+      (do (call a64_insn ctx (call enc::a64_fmov_x_d 0 0)))
       (ret true)))
 )

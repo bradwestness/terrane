@@ -26,7 +26,7 @@
       (let cnt (call tlv::read_u32_le b pos))
       (let_mut p (add pos 4))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i 2048) (ge p -1))) (decreases (sub 2048 i)) (and (lt i cnt) (lt i 2048))
+      (while (inv (and (ge i 0) (le i 8192) (ge p -1))) (decreases (sub 8192 i)) (and (lt i cnt) (lt i 8192))
         (set p (call u::skip_u32_str b p))
         (if (lt p 0) (then (ret -1)))
         (set i (add i 1)))

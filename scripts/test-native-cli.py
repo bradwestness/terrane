@@ -15642,6 +15642,134 @@ class NativeCliSuite:
             trep = json.loads(r_tools.stdout.decode("utf-8"))
             assert trep["ok"] is True and trep["built"] == 5 and trep["failed"] == 0 and trep["waves"] >= 2, trep
 
+    def test_ir_ergonomics_for_variadic_and_enc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_ir_erg_") as td:
+            td_path = Path(td)
+
+            # 1. Structured `(for i lo hi ...)` + N-ary `(add ...)` / `(bor ...)` verified with ZERO manual loop invariants/decreases!
+            ep = td_path / "erg_demo"
+            (ep / ".trn").mkdir(parents=True)
+            (ep / "_plate.trn.v.md").write_text(
+                "# erg_demo\n\n## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `erg_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (ep / "main.trn.v.md").write_text(
+                "# erg_demo/main\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\nExercises `(for ...)` auto-bounds, optional `(inv ...)`, `break`, empty range, and N-ary `add`/`bor`.\n\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (ep / ".trn" / "main.trn").write_text(
+                "(module erg_demo/main\n"
+                "  (fn fill_and_sum (params (mut b buf)) (eff) (req (le (len b) 64)) (ens (and (ge result 0) (le result (mul (len b) 100)))) (ret i64)\n"
+                "    (body\n"
+                "      ; Zero (inv ...) / (decreases ...) needed: Z3 infers 0 <= i < len(b) automatically!\n"
+                "      (for i 0 (len b)\n"
+                "        (store b i (add i 1 2)))\n"
+                "      ; Optional (inv ...) for accumulator + post-loop i == len(b) inference\n"
+                "      (let_mut acc 0)\n"
+                "      (for i 0 (len b)\n"
+                "        (inv (and (ge acc 0) (le acc (mul i 100))))\n"
+                "        (let v (load b i))\n"
+                "        (if (and (ge v 0) (le v 100)) (then (set acc (add acc v)))))\n"
+                "      (ret acc)))\n"
+                "  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64)\n"
+                "    (body\n"
+                "      (let arr (alloc 8))\n"
+                "      (let s (call fill_and_sum arr))\n"
+                "      ; Empty range lo >= hi executes 0 iterations\n"
+                "      (let_mut empty_hits 0)\n"
+                "      (for k 5 3\n"
+                "        (inv (and (ge empty_hits 0) (le empty_hits 10)))\n"
+                "        (if (lt empty_hits 10) (then (set empty_hits (add empty_hits 1)))))\n"
+                "      ; Break inside (for ...)\n"
+                "      (let_mut stopped 0)\n"
+                "      (for j 0 10\n"
+                "        (inv (and (ge stopped 0) (le stopped 10)))\n"
+                "        (if (eq j 4) (then (set stopped j) (break))))\n"
+                "      ; N-ary variadic (add ...) and (bor ...) including compile-time constant fold & runtime mix\n"
+                "      (let c_sum (add 1 2 3 4 5))\n"
+                "      (let c_enc (bor 0x8B000000 (shl 1 16) (shl 26 5) 3))\n"
+                "      (let r_enc (bor 0xF9400000 (shl stopped 10) (shl 9 5) 0))\n"
+                "      (let r_sum (add s empty_hits stopped c_sum))\n"
+                "      (do (host io.write_i64 r_sum) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 c_enc) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 r_enc) (host io.write_bytes \"\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            # Full Z3 verification of the Plate
+            run_cmd([self.terrane, "verify", "erg_demo/main.trn.v.md", "--no-cache"], cwd=td_path)
+
+            # Differential parity: Wasm (`runtime/wasm` + V8) == Native == LLVM IR
+            erg_wasm = td_path / "erg_demo.wasm"
+            run_cmd([self.terrane, "build", "erg_demo", "--no-cache", "-o", str(erg_wasm)], cwd=td_path)
+            deno_bin = shutil.which("deno")
+            if deno_bin:
+                run_cmd(
+                    [deno_bin, "eval", f"const b = await Deno.readFile({json.dumps(str(erg_wasm))}); new WebAssembly.Module(b);"],
+                    cwd=self.repo_root,
+                )
+            wasm_out = run_cmd([self.terrane, "run", str(erg_wasm)], cwd=td_path).stdout.decode("utf-8").strip()
+
+            erg_bin = td_path / ("erg_demo.exe" if IS_WINDOWS else "erg_demo_bin")
+            run_cmd([self.terrane, "build", "erg_demo", "--native", "--no-cache", "-o", str(erg_bin)], cwd=td_path)
+            nat_out = run_cmd([str(erg_bin)], cwd=td_path).stdout.decode("utf-8").strip()
+            # s = sum_{i=0..7}(i+3) = 52; r_sum = 52 + 0 + 4 + 15 = 71
+            # c_enc = 0x8B000000 | (1<<16) | (26<<5) | 3 = 2332099395
+            # r_enc = 0xF9400000 | (4<<10) | (9<<5) | 0 = 4181725472
+            expected = "71,2332099395,4181725472"
+            assert wasm_out == expected and nat_out == expected, (wasm_out, nat_out, expected)
+
+            # LLVM IR + cross-target native emission smoke
+            erg_ll = td_path / "erg_demo.ll"
+            run_cmd([self.terrane, "build", "erg_demo", "--target", "llvm", "--no-verify", "--no-cache", "-o", str(erg_ll)], cwd=td_path)
+            ll_txt = erg_ll.read_text(encoding="utf-8")
+            assert "icmp slt i64" in ll_txt and "or i64" in ll_txt, ll_txt[:400]
+            for tgt, ext in (("linux-arm64", ".a64"), ("macos-arm64", ".macho"), ("windows-x86_64", ".exe")):
+                out_x = td_path / f"erg_demo{ext}"
+                run_cmd([self.terrane, "build", "erg_demo", "--target", tgt, "--no-verify", "--no-cache", "-o", str(out_x)], cwd=td_path)
+                assert out_x.stat().st_size > 1024
+
+            # 2. Must-reject: mutating `(for i ...)` counter via `(set i ...)` fails static check (E0202)
+            bad_set = td_path / "bad_for_set.trn"
+            bad_set.write_text(
+                "(module bad_for_set\n"
+                "  (fn f (params (val n i64)) (eff) (ret i64)\n"
+                "    (body (for i 0 n (set i (add i 1))) (ret 0))))\n",
+                encoding="utf-8",
+            )
+            r_set = run_cmd([self.terrane, "check", str(bad_set)], cwd=self.repo_root, expect_ok=False)
+            assert r_set.returncode != 0, (r_set.stdout, r_set.stderr)
+
+            # 3. Must-reject: out-of-bounds index inside `(for i 0 (len b) ...)` rejected by Z3
+            bad_oob = td_path / "bad_for_oob.trn"
+            bad_oob.write_text(
+                "(module bad_for_oob\n"
+                "  (fn f (params (mut b buf)) (eff) (ret unit)\n"
+                "    (body (for i 0 (len b) (store b (add i 1) 0)) (ret unit))))\n",
+                encoding="utf-8",
+            )
+            r_oob = run_cmd([self.terrane, "prove", str(bad_oob), "--no-cache"], cwd=self.repo_root, expect_ok=False)
+            assert r_oob.returncode != 0 and b"buf_bounds" in (r_oob.stdout + r_oob.stderr), (r_oob.stdout, r_oob.stderr)
+
+            # 4. Must-reject: N-ary `(add ...)` overflow on 3rd operand caught in Checked mode
+            bad_ovf = td_path / "bad_nary_ovf.trn"
+            bad_ovf.write_text(
+                "(module bad_nary_ovf\n"
+                "  (fn f (params (val x i64)) (eff) (req (ge x 0)) (ret i64)\n"
+                "    (body (ret (add x 1 9223372036854775807)))))\n",
+                encoding="utf-8",
+            )
+            r_ovf = run_cmd([self.terrane, "prove", str(bad_ovf), "--smt-mode", "checked", "--no-cache"], cwd=self.repo_root, expect_ok=False)
+            assert r_ovf.returncode != 0 and b"add_no_overflow" in (r_ovf.stdout + r_ovf.stderr), (r_ovf.stdout, r_ovf.stderr)
+
+            # 5. Oracle grammars include `for-stmt` / `for_stmt`
+            g_gbnf = run_cmd([self.terrane, "oracle", "grammar", "--format", "gbnf", "--target", "trn"], cwd=self.repo_root).stdout.decode("utf-8")
+            g_ebnf = run_cmd([self.terrane, "oracle", "grammar", "--format", "ebnf", "--target", "trn"], cwd=self.repo_root).stdout.decode("utf-8")
+            assert "for-stmt ::=" in g_gbnf and "for_stmt        =" in g_ebnf
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -15724,6 +15852,7 @@ class NativeCliSuite:
             self.test_phase5d_benchmark_hygiene_microsecond_latency_and_errors,
             self.test_terrane_oracle_grammar_and_jsonl_batch,
             self.test_wasm_simd128_and_parallel_build_all,
+            self.test_ir_ergonomics_for_variadic_and_enc,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

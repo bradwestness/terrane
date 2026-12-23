@@ -157,6 +157,15 @@
                 (set skip_hd true)
                 (if (call cs::span_eq_lit src ho hl "while")
                   (then (set child_dep (select (lt dcl 5) (add dcl 1) 5))))
+                (if (call cs::span_eq_lit src ho hl "for")
+                  (then
+                    (set child_dep (select (lt dcl 5) (add dcl 1) 5))
+                    (let vn (call cs::ast_next ast hd))
+                    (if (eq (call cs::ast_kind ast vn) 0)
+                      (then
+                        (do (call reg_find_or_add_decl src names cnts scores ncnt (call cs::ast_a ast vn) (call cs::ast_b ast vn) true (shl 1 (mul child_dep 3))))
+                        (if (lt total_decls 510) (then (set total_decls (add total_decls 2))) (else (set total_decls 512)))
+                        (set hd vn)))))
                 (if (or (call cs::span_eq_lit src ho hl "let") (call cs::span_eq_lit src ho hl "let_mut"))
                   (then
                     (let vn (call cs::ast_next ast hd))

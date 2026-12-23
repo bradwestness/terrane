@@ -1,0 +1,231 @@
+; Pure, Z3-verified AArch64 and x86-64 typed instruction encoders for native codegen.
+(module native/common/enc
+  (const A64_COND_EQ i64 0)
+  (const A64_COND_NE i64 1)
+  (const A64_COND_MI i64 4)
+  (const A64_COND_LS i64 9)
+  (const A64_COND_GE i64 10)
+  (const A64_COND_LT i64 11)
+  (const A64_COND_GT i64 12)
+  (const A64_COND_LE i64 13)
+
+  (const X64_RAX i64 0)
+  (const X64_RCX i64 1)
+  (const X64_RDX i64 2)
+  (const X64_RBX i64 3)
+  (const X64_RSP i64 4)
+  (const X64_RBP i64 5)
+  (const X64_RSI i64 6)
+  (const X64_RDI i64 7)
+
+  (const X64_CC_E  i64 132)
+  (const X64_CC_NE i64 133)
+  (const X64_CC_L  i64 140)
+  (const X64_CC_GE i64 141)
+  (const X64_CC_LE i64 142)
+  (const X64_CC_G  i64 143)
+
+  (fn a64_add_reg
+    (params (val rd i64) (val rn i64) (val rm i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge rn 0) (lt rn 32) (ge rm 0) (lt rm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0x8B000000 (shl rm 16)) (shl rn 5)) rd))))
+
+  (fn a64_add_imm
+    (params (val rd i64) (val rn i64) (val imm12 i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge rn 0) (lt rn 32) (ge imm12 0) (lt imm12 4096)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0x91000000 (shl imm12 10)) (shl rn 5)) rd))))
+
+  (fn a64_orr_reg
+    (params (val rd i64) (val rn i64) (val rm i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge rn 0) (lt rn 32) (ge rm 0) (lt rm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0xAA000000 (shl rm 16)) (shl rn 5)) rd))))
+
+  (fn a64_bic_reg
+    (params (val rd i64) (val rn i64) (val rm i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge rn 0) (lt rn 32) (ge rm 0) (lt rm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0x8A200000 (shl rm 16)) (shl rn 5)) rd))))
+
+  (fn a64_mov_reg
+    (params (val rd i64) (val rm i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge rm 0) (lt rm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0xAA0003E0 (shl rm 16)) rd))))
+
+  (fn a64_movz
+    (params (val rd i64) (val imm16 i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge imm16 0) (lt imm16 65536)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0xD2800000 (shl imm16 5)) rd))))
+
+  (fn a64_cmp_reg
+    (params (val rn i64) (val rm i64))
+    (eff)
+    (req (and (ge rn 0) (lt rn 32) (ge rm 0) (lt rm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0xEB00001F (shl rm 16)) (shl rn 5)))))
+
+  (fn a64_cset
+    (params (val rd i64) (val cond i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge cond 0) (lt cond 16)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x9A9F07E0 (shl (bxor cond 1) 12)) rd))))
+
+  (fn a64_ldr_uoff
+    (params (val rt i64) (val rn i64) (val idx8 i64))
+    (eff)
+    (req (and (ge rt 0) (lt rt 32) (ge rn 0) (lt rn 32) (ge idx8 0) (lt idx8 4096)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0xF9400000 (shl idx8 10)) (shl rn 5)) rt))))
+
+  (fn a64_str_uoff
+    (params (val rt i64) (val rn i64) (val idx8 i64))
+    (eff)
+    (req (and (ge rt 0) (lt rt 32) (ge rn 0) (lt rn 32) (ge idx8 0) (lt idx8 4096)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0xF9000000 (shl idx8 10)) (shl rn 5)) rt))))
+
+  (fn a64_adrp
+    (params (val rd i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor 0x90000000 rd))))
+
+  (fn a64_b
+    (params (val imm26 i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor 0x14000000 (band imm26 67108863)))))
+
+  (fn a64_bcond
+    (params (val cond i64) (val imm19 i64))
+    (eff)
+    (req (and (ge cond 0) (lt cond 16)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x54000000 (shl (band imm19 524287) 5)) cond))))
+
+  (fn a64_tbnz
+    (params (val rt i64) (val bit i64) (val imm14 i64))
+    (eff)
+    (req (and (ge rt 0) (lt rt 32) (ge bit 0) (lt bit 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor (bor 0x37000000 (shl bit 19)) (shl (band imm14 16383) 5)) rt))))
+
+  (fn a64_blr
+    (params (val rn i64))
+    (eff)
+    (req (and (ge rn 0) (lt rn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor 0xD63F0000 (shl rn 5)))))
+
+  (fn a64_fmov_d_x
+    (params (val dd i64) (val rn i64))
+    (eff)
+    (req (and (ge dd 0) (lt dd 32) (ge rn 0) (lt rn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x9E670000 (shl rn 5)) dd))))
+
+  (fn a64_fmov_x_d
+    (params (val rd i64) (val dn i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge dn 0) (lt dn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x9E660000 (shl dn 5)) rd))))
+
+  (fn a64_scvtf
+    (params (val dd i64) (val rn i64))
+    (eff)
+    (req (and (ge dd 0) (lt dd 32) (ge rn 0) (lt rn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x9E620000 (shl rn 5)) dd))))
+
+  (fn a64_fcvtzs
+    (params (val rd i64) (val dn i64))
+    (eff)
+    (req (and (ge rd 0) (lt rd 32) (ge dn 0) (lt dn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x9E780000 (shl dn 5)) rd))))
+
+  (fn a64_fcmp
+    (params (val dn i64) (val dm i64))
+    (eff)
+    (req (and (ge dn 0) (lt dn 32) (ge dm 0) (lt dm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (bor (bor 0x1E602000 (shl dm 16)) (shl dn 5)))))
+
+  (fn a64_fp_binop
+    (params (val op i64) (val dd i64) (val dn i64) (val dm i64))
+    (eff)
+    (req (and (ge op 1) (le op 6) (ge dd 0) (lt dd 32) (ge dn 0) (lt dn 32) (ge dm 0) (lt dm 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let base (select (eq op 1) 0x1E602800
+                (select (eq op 2) 0x1E603800
+                (select (eq op 3) 0x1E600800
+                (select (eq op 4) 0x1E601800
+                (select (eq op 5) 0x1E605800 0x1E604800))))))
+      (ret (bor (bor (bor base (shl dm 16)) (shl dn 5)) dd))))
+
+  (fn a64_fp_unop
+    (params (val op i64) (val dd i64) (val dn i64))
+    (eff)
+    (req (and (ge op 1) (le op 7) (ge dd 0) (lt dd 32) (ge dn 0) (lt dn 32)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let base (select (eq op 1) 0x1E60C000
+                (select (eq op 2) 0x1E614000
+                (select (eq op 3) 0x1E61C000
+                (select (eq op 4) 0x1E644000
+                (select (eq op 5) 0x1E654000
+                (select (eq op 6) 0x1E64C000 0x1E65C000)))))))
+      (ret (bor (bor base (shl dn 5)) dd))))
+
+  (fn x64_rex
+    (params (val w i64) (val r i64) (val x i64) (val b i64))
+    (eff)
+    (req (and (ge w 0) (le w 1) (ge r 0) (le r 1) (ge x 0) (le x 1) (ge b 0) (le b 1)))
+    (ens (and (ge result 64) (le result 79)))
+    (ret i64)
+    (body (ret (add 64 (add (mul w 8) (add (mul r 4) (add (mul x 2) b)))))))
+
+  (fn x64_modrm
+    (params (val mod_bits i64) (val reg i64) (val rm i64))
+    (eff)
+    (req (and (ge mod_bits 0) (le mod_bits 3) (ge reg 0) (le reg 7) (ge rm 0) (le rm 7)))
+    (ens (and (ge result 0) (le result 255)))
+    (ret i64)
+    (body (ret (add (mul mod_bits 64) (add (mul reg 8) rm)))))
+)
