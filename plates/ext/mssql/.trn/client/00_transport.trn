@@ -1,0 +1,278 @@
+; `ext/mssql/client` part 0: Configs, connection state, TCP/TLS 1.3 transport, TDS framing I/O, and PRELOGIN/LOGIN7.
+(module ext/mssql/client
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/mssql/tds as tds)
+
+  (const MAX_MSG_BYTES i64 16777216)
+
+  (struct MssqlConfig
+    (field host bytes)
+    (field port i64)
+    (field database bytes)
+    (field username bytes)
+    (field password bytes)
+    (field app_name bytes)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field fedauth_token bytes)
+    (field timeout_ms i64))
+
+  (struct MssqlConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field pkt_size i64)
+    (field pkt_id i64)
+    (field txn_desc i64)
+    (field server_name bytes)
+    (field last_err bytes)
+    (field last_err_num i64))
+
+  (struct MssqlResult
+    (field ok bool)
+    (field rows_affected i64)
+    (field error_number i64)
+    (field error_msg bytes)
+    (field tsr1 bytes))
+
+  (fn_type MssqlTxFn (params MssqlConn) (eff alloc net) (ret i64))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn mssql_config_default
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret MssqlConfig)
+    (ens (and (eq (get result port) port) (not (get result use_tls))))
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new MssqlConfig host port database username password "terrane-mssql" false tc "" 5000))))
+
+  (fn mssql_config_tls8
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ret MssqlConfig)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (body
+      (ret (new MssqlConfig host port database username password "terrane-mssql" true tls_cfg "" 5000))))
+
+  (fn mssql_config_with_fedauth
+    (params (val cfg MssqlConfig) (ref bearer_token bytes))
+    (eff alloc)
+    (ret MssqlConfig)
+    (ens (eq (len (get result fedauth_token)) (len bearer_token)))
+    (body
+      (ret (new MssqlConfig (get cfg host) (get cfg port) (get cfg database) (get cfg username)
+             (get cfg password) (get cfg app_name) (get cfg use_tls) (get cfg tls_cfg)
+             bearer_token (get cfg timeout_ms)))))
+
+  (fn next_pkt_id
+    (params (mut conn MssqlConn))
+    (eff)
+    (ret i64)
+    (body
+      (let p (get conn pkt_id))
+      (let_mut nxt 1)
+      (if (and (ge p 1) (lt p 255)) (then (set nxt (add p 1))))
+      (set_field conn pkt_id nxt)
+      (ret nxt)))
+
+  (fn transport_write
+    (params (mut conn MssqlConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn MssqlConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_exact_n
+    (params (mut conn MssqlConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (or (not (get conn ok)) (le want 0) (gt want MAX_MSG_BYTES)) (then (ret "")))
+      (let_mut cap 65536)
+      (if (le want 65536) (then (set cap want)))
+      (let_mut out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut reads 0)
+      (while (inv (and (ge got 0) (le got want) (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads))
+        (and (lt got want) (lt reads 4096))
+        (let rem (sub want got))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call transport_read conn ask))
+        (let clen (len chunk))
+        (if (eq clen 0)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "connection closed during TDS read")
+            (ret "")))
+        (if (gt clen rem)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "TDS read overflow")
+            (ret "")))
+        (do (call sb::str_buf_push_bytes out chunk))
+        (set got (add got clen))
+        (set reads (add reads 1)))
+      (if (ne got want)
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "incomplete TDS packet")
+          (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn tds_roundtrip
+    (params (mut conn MssqlConn) (val pkt_type i64) (ref payload bytes))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (let pid (call next_pkt_id conn))
+      (let pkt_sz (get conn pkt_size))
+      (let wire_pkt (call tds::tds_frame_packets pkt_type payload pkt_sz pid))
+      (if (not (call transport_write conn wire_pkt))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "TDS write failed")
+          (ret "")))
+      (let_mut acc (call sb::str_buf_new 256))
+      (let_mut total 0)
+      (let_mut pkts 0)
+      (while (inv (and (ge pkts 0) (le pkts 4096) (ge total 0) (le total MAX_MSG_BYTES))) (decreases (sub 4096 pkts)) (lt pkts 4096)
+        (let hdr8 (call read_exact_n conn 8))
+        (if (ne (len hdr8) 8) (then (ret "")))
+        (let h (call tds::tds_parse_header hdr8))
+        (if (or (not (get h ok)) (lt (get h length) 8) (gt (get h length) 65535))
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "invalid TDS response header")
+            (ret "")))
+        (let plen (sub (get h length) 8))
+        (if (gt plen (sub MAX_MSG_BYTES total))
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "TDS response exceeds size limit")
+            (ret "")))
+        (if (gt plen 0)
+          (then
+            (let body (call read_exact_n conn plen))
+            (if (ne (len body) plen) (then (ret "")))
+            (do (call sb::str_buf_push_bytes acc body))
+            (set total (add total plen))))
+        (if (ne (band (get h status) tds::STATUS_EOM) 0)
+          (then
+            (if (not (get conn ok)) (then (ret "")))
+            (ret (call sb::str_buf_finish acc))))
+        (set pkts (add pkts 1)))
+      (set_field conn ok false)
+      (set_field conn last_err "TDS response packet limit exceeded")
+      (ret "")))
+
+  (fn mssql_is_open
+    (params (ref conn MssqlConn))
+    (eff)
+    (ret bool)
+    (ens (eq result (get conn ok)))
+    (body (ret (get conn ok))))
+
+  (fn mssql_last_error
+    (params (ref conn MssqlConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn mssql_server_name
+    (params (ref conn MssqlConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn server_name))))
+
+  (fn mssql_close
+    (params (mut conn MssqlConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn mssql_connect
+    (params (ref cfg MssqlConfig))
+    (eff alloc clock fs net rng)
+    (ret MssqlConn)
+    (body
+      (let_mut conn (new MssqlConn false false -1 (call dummy_tls) 4096 0 0 "" "" 0))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then
+          (set_field conn last_err "invalid SQL Server port")
+          (ret conn)))
+      (if (get cfg use_tls)
+        (then
+          ; MS-TDS 8.0 Strict Encryption: TLS 1.3 handshake before PRELOGIN / LOGIN7.
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then
+              (set_field conn last_err "TDS 8.0 TLS connect failed")
+              (ret conn)))
+          (set conn (new MssqlConn true true -1 tc 4096 0 0 "" "" 0)))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then
+              (set_field conn last_err "TCP connect failed")
+              (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new MssqlConn true false fd (call dummy_tls) 4096 0 0 "" "" 0))))
+      ; 1. PRELOGIN
+      (let enc_mode (select (get cfg use_tls) tds::ENCRYPT_ON tds::ENCRYPT_OFF))
+      (let fed_req (gt (len (get cfg fedauth_token)) 0))
+      (let pre_req (call tds::encode_prelogin enc_mode fed_req))
+      (let pre_resp (call tds_roundtrip conn tds::TDS_PRELOGIN pre_req))
+      (if (lt (call tds::decode_prelogin_encrypt pre_resp) 0)
+        (then
+          (do (call mssql_close conn))
+          (set_field conn last_err "PRELOGIN handshake failed")
+          (ret conn)))
+      ; 2. LOGIN7 (SQL Auth or Entra ID FEDAUTH)
+      (let login_req (call tds::encode_login7 (get cfg host) (get cfg database) (get cfg username)
+                       (get cfg password) (get cfg app_name) (get cfg fedauth_token)))
+      (let login_resp (call tds_roundtrip conn tds::TDS_LOGIN7 login_req))
+      (let tok (call tds::decode_tds_tokens login_resp))
+      (if (or (not (get tok ok)) (not (get tok login_ok)))
+        (then
+          (do (call mssql_close conn))
+          (let em (get tok error_msg))
+          (if (gt (len em) 0)
+            (then (set_field conn last_err em))
+            (else (set_field conn last_err "LOGIN7 rejected")))
+          (set_field conn last_err_num (get tok error_number))
+          (ret conn)))
+      (set_field conn server_name (get tok server_name))
+      (ret conn))))

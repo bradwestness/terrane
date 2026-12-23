@@ -1,0 +1,153 @@
+; `ext/mssql/client` part 1: SQL_BATCH, parameterized sp_executesql RPC, transactions, and result readers.
+(module ext/mssql/client
+  (fn exec_tds_payload
+    (params (mut conn MssqlConn) (val pkt_type i64) (ref payload bytes))
+    (eff alloc net)
+    (ret MssqlResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new MssqlResult false 0 -1 "connection closed" ""))))
+      (let raw (call tds_roundtrip conn pkt_type payload))
+      (if (or (not (get conn ok)) (eq (len raw) 0))
+        (then (ret (new MssqlResult false 0 -1 (get conn last_err) ""))))
+      (let tok (call tds::decode_tds_tokens raw))
+      (if (get tok has_txn_change)
+        (then (set_field conn txn_desc (get tok txn_desc))))
+      (if (not (get tok ok))
+        (then
+          (set_field conn last_err (get tok error_msg))
+          (set_field conn last_err_num (get tok error_number))))
+      (ret (new MssqlResult (get tok ok) (get tok rows_affected) (get tok error_number) (get tok error_msg) (get tok tsr1)))))
+
+  (fn mssql_query
+    (params (mut conn MssqlConn) (ref sql bytes))
+    (eff alloc net)
+    (ret MssqlResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new MssqlResult false 0 -1 "connection closed" ""))))
+      (let tx (get conn txn_desc))
+      (let batch (call tds::encode_sql_batch sql tx))
+      (let r (call exec_tds_payload conn tds::TDS_SQL_BATCH batch))
+      (if (not (get conn ok))
+        (then (ret (new MssqlResult false 0 -1 (get conn last_err) ""))))
+      (ret r)))
+
+  (fn mssql_exec
+    (params (mut conn MssqlConn) (ref sql bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let r (call mssql_query conn sql))
+      (if (or (not (get conn ok)) (not (get r ok))) (then (ret -1)))
+      (ret (get r rows_affected))))
+
+  (fn mssql_query_params
+    (params (mut conn MssqlConn) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ret MssqlResult)
+    (body
+      (if (not (get conn ok))
+        (then (ret (new MssqlResult false 0 -1 "connection closed" ""))))
+      (let tx (get conn txn_desc))
+      (let rpc (call tds::encode_rpc_sp_executesql sql params_tlv tx))
+      (let r (call exec_tds_payload conn tds::TDS_RPC rpc))
+      (if (not (get conn ok))
+        (then (ret (new MssqlResult false 0 -1 (get conn last_err) ""))))
+      (ret r)))
+
+  (fn mssql_exec_params
+    (params (mut conn MssqlConn) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (let r (call mssql_query_params conn sql params_tlv))
+      (if (or (not (get conn ok)) (not (get r ok))) (then (ret -1)))
+      (ret (get r rows_affected))))
+
+  (fn mssql_begin
+    (params (mut conn MssqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mssql_query conn "BEGIN TRANSACTION"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mssql_commit
+    (params (mut conn MssqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mssql_query conn "COMMIT TRANSACTION"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mssql_rollback
+    (params (mut conn MssqlConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let r (call mssql_query conn "ROLLBACK TRANSACTION"))
+      (ret (and (get conn ok) (get r ok)))))
+
+  (fn mssql_with_tx
+    (params (mut conn MssqlConn) (val body MssqlTxFn))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret -1)))
+      (if (not (call mssql_begin conn)) (then (ret -1)))
+      (let rc (call_fn body conn))
+      (if (or (lt rc 0) (not (get conn ok)))
+        (then
+          (let _rb (call mssql_rollback conn))
+          (if (not (get conn ok)) (then (ret -1)))
+          (ret rc)))
+      (if (not (call mssql_commit conn))
+        (then
+          (let _rb2 (call mssql_rollback conn))
+          (ret -1)))
+      (if (not (get conn ok)) (then (ret -1)))
+      (ret rc)))
+
+  (fn mssql_col_count
+    (params (ref res MssqlResult))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 128)))
+    (body (ret (call tds::tsr1_col_count (get res tsr1)))))
+
+  (fn mssql_row_count
+    (params (ref res MssqlResult))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 4096)))
+    (body (ret (call tds::tsr1_row_count (get res tsr1)))))
+
+  (fn mssql_col_name
+    (params (ref res MssqlResult) (val col_idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call tds::tsr1_col_name (get res tsr1) col_idx))))
+
+  (fn mssql_cell_is_null
+    (params (ref res MssqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret bool)
+    (body (ret (call tds::tsr1_cell_is_null (get res tsr1) row_idx col_idx))))
+
+  (fn mssql_cell_text
+    (params (ref res MssqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call tds::tsr1_cell_text (get res tsr1) row_idx col_idx))))
+
+  (fn mssql_cell_i64
+    (params (ref res MssqlResult) (val row_idx i64) (val col_idx i64))
+    (eff)
+    (ret i64)
+    (body (ret (call tds::tsr1_cell_i64 (get res tsr1) row_idx col_idx)))))

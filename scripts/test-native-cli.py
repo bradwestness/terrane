@@ -18002,6 +18002,424 @@ class NativeCliSuite:
             assert metrics["kip848_hb"] == 1, f"metrics={metrics}"
             assert metrics["kip848_leave"] == 1, f"metrics={metrics}"
 
+    def test_ext_mssql_tds8_login_fedauth_sp_executesql_and_cel(self) -> None:
+        """Suite #90: Live E2E verification of ext/mssql (MS-TDS 8.0 Strict TLS 1.3 before
+        PRELOGIN/LOGIN7, TDS 7.4 cleartext, SQL Auth password de-obfuscation, Entra ID OAuth
+        FEDAUTH Feature Extension 0x02, SQL_BATCH with ROW/NBCROW/PLP UTF-16LE, CEL ->
+        ext/cel/sql DIALECT_MSSQL -> sp_executesql RPC 0x03, ENVCHANGE transaction descriptors
+        + mssql_with_tx commit/rollback, and fail-closed ERROR token handling)."""
+        import ssl
+        import struct
+        import threading
+
+        # 1. Verify ext/mssql plate & run unit test suite
+        run_cmd([self.terrane, "verify", "plates/ext/mssql", "-j", "4"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/mssql"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for MS-TDS 8.0 TLS 1.3 interop test"
+
+        def deobfuscate_tds_pw(obf: bytes) -> str:
+            raw = bytes((((b ^ 0xA5) & 0x0F) << 4) | (((b ^ 0xA5) >> 4) & 0x0F) for b in obf)
+            return raw.decode("utf-16-le")
+
+        def tds_pkt(pkt_type: int, payload: bytes, pkt_id: int = 1) -> bytes:
+            return struct.pack(">BBHHBB", pkt_type, 1, len(payload) + 8, 0, pkt_id & 0xFF, 0) + payload
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        def recv_tds_msg(sock: socket.socket) -> tuple[int, bytes] | None:
+            acc = bytearray()
+            pkt_type = 0
+            while True:
+                hdr = recv_exact(sock, 8)
+                if hdr is None:
+                    return None
+                pkt_type, status, length = struct.unpack_from(">BBH", hdr, 0)
+                if length > 8:
+                    body = recv_exact(sock, length - 8)
+                    if body is None:
+                        return None
+                    acc.extend(body)
+                if status & 1:
+                    return pkt_type, bytes(acc)
+
+        def tok_loginack(srv: str) -> bytes:
+            su = srv.encode("utf-16-le")
+            body = bytes([1]) + struct.pack(">I", 0x74000004) + bytes([len(srv)]) + su + bytes([16, 0, 1, 0])
+            return bytes([0xAD]) + struct.pack("<H", len(body)) + body
+
+        def tok_error(err_num: int, msg: str) -> bytes:
+            mu = msg.encode("utf-16-le")
+            body = struct.pack("<IBBH", err_num, 1, 15, len(msg)) + mu + bytes([0, 0]) + struct.pack("<I", 1)
+            return bytes([0xAA]) + struct.pack("<H", len(body)) + body
+
+        def tok_done(rows: int = 0, is_err: bool = False, has_count: bool = True) -> bytes:
+            st = (0x10 if has_count else 0) | (0x02 if is_err else 0)
+            return bytes([0xFD]) + struct.pack("<HHQ", st, 0xC1, rows)
+
+        def tok_env_txn(etype: int, new_txn: int | None) -> bytes:
+            if new_txn is not None:
+                body = bytes([etype, 8]) + struct.pack("<Q", new_txn) + bytes([0])
+            else:
+                body = bytes([etype, 0, 0])
+            return bytes([0xE3]) + struct.pack("<H", len(body)) + body
+
+        def tok_plp(text: str) -> bytes:
+            u = text.encode("utf-16-le")
+            return struct.pack("<Q", len(u)) + (struct.pack("<I", len(u)) + u if u else b"") + struct.pack("<I", 0)
+
+        def rd_plp_u16(buf: bytes, pos: int) -> tuple[str | None, int]:
+            total = struct.unpack_from("<q", buf, pos)[0]
+            pos += 8
+            if total == -1:
+                return None, pos
+            out = bytearray()
+            while True:
+                clen = struct.unpack_from("<I", buf, pos)[0]
+                pos += 4
+                if clen == 0:
+                    break
+                out.extend(buf[pos : pos + clen])
+                pos += clen
+            return out.decode("utf-16-le"), pos
+
+        with tempfile.TemporaryDirectory(prefix="trn_mssql_e2e_") as td:
+            root = Path(td)
+            certs = root / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane MSSQL Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            metrics = {
+                "tds8_tls": 0,
+                "sql_auth_ok": 0,
+                "sql_auth_fail": 0,
+                "fedauth_ok": 0,
+                "rpc_sp_executesql": 0,
+                "tx_begin": 0,
+                "tx_commit": 0,
+                "tx_rollback": 0,
+                "tx_desc_matched": 0,
+            }
+            next_txn_id = [0x1000]
+
+            def handle_client(conn: socket.socket, is_tds8_tls: bool) -> None:
+                try:
+                    if is_tds8_tls:
+                        conn = tls_ctx.wrap_socket(conn, server_side=True)
+                        with lock:
+                            metrics["tds8_tls"] += 1
+                    conn.settimeout(10.0)
+                    active_txn = 0
+                    while not stop_ev.is_set():
+                        msg = recv_tds_msg(conn)
+                        if msg is None:
+                            return
+                        ptype, body = msg
+                        if ptype == 18:  # PRELOGIN
+                            # Echo minimal valid PRELOGIN response with ENCRYPTION option
+                            enc = 1 if is_tds8_tls else 0
+                            pl_resp = bytes([0x01, 0x00, 0x06, 0x00, 0x01, 0xFF, enc])
+                            conn.sendall(tds_pkt(4, pl_resp))
+                        elif ptype == 16:  # LOGIN7
+                            opt3 = body[27]
+                            ib_user, cch_user = struct.unpack_from("<HH", body, 40)
+                            ib_pass, cch_pass = struct.unpack_from("<HH", body, 44)
+                            ib_ext, cb_ext = struct.unpack_from("<HH", body, 56)
+                            if (opt3 & 0x10) and cb_ext == 4:
+                                ext_off = struct.unpack_from("<I", body, ib_ext)[0]
+                                fid = body[ext_off]
+                                _flen = struct.unpack_from("<I", body, ext_off + 1)[0]
+                                fopt = body[ext_off + 5]
+                                tlen = struct.unpack_from("<I", body, ext_off + 6)[0]
+                                tok = body[ext_off + 10 : ext_off + 10 + tlen].decode("utf-16-le")
+                                if fid == 2 and fopt == 2 and tok == "eyJ.entra.jwt":
+                                    with lock:
+                                        metrics["fedauth_ok"] += 1
+                                    fack = bytes([0xAE, 0x02, 0x00, 0x00, 0x00, 0x00, 0xFF])
+                                    conn.sendall(tds_pkt(4, fack + tok_loginack("AzureSQL-Entra") + tok_done(0, False, False)))
+                                else:
+                                    conn.sendall(tds_pkt(4, tok_error(18456, "FedAuth token rejected") + tok_done(0, True, False)))
+                            else:
+                                user = body[ib_user : ib_user + cch_user * 2].decode("utf-16-le")
+                                pw = deobfuscate_tds_pw(body[ib_pass : ib_pass + cch_pass * 2])
+                                if user == "sa" and pw == "S3cr3t!SQL":
+                                    with lock:
+                                        metrics["sql_auth_ok"] += 1
+                                    conn.sendall(tds_pkt(4, tok_loginack("SQLServer-TDS8" if is_tds8_tls else "SQLServer-74") + tok_done(0, False, False)))
+                                else:
+                                    with lock:
+                                        metrics["sql_auth_fail"] += 1
+                                    conn.sendall(tds_pkt(4, tok_error(18456, "Login failed for user 'sa'") + tok_done(0, True, False)))
+                        elif ptype == 1:  # SQL_BATCH
+                            ah_len = struct.unpack_from("<I", body, 0)[0]
+                            txn_desc = struct.unpack_from("<Q", body, 10)[0]
+                            sql = body[ah_len:].decode("utf-16-le")
+                            if sql == "BEGIN TRANSACTION":
+                                with lock:
+                                    next_txn_id[0] += 1
+                                    active_txn = next_txn_id[0]
+                                    metrics["tx_begin"] += 1
+                                conn.sendall(tds_pkt(4, tok_env_txn(8, active_txn) + tok_done(0, False, True)))
+                            elif sql == "COMMIT TRANSACTION":
+                                assert txn_desc == active_txn and active_txn != 0, f"commit txn mismatch: {txn_desc} vs {active_txn}"
+                                active_txn = 0
+                                with lock:
+                                    metrics["tx_commit"] += 1
+                                conn.sendall(tds_pkt(4, tok_env_txn(9, None) + tok_done(0, False, True)))
+                            elif sql == "ROLLBACK TRANSACTION":
+                                assert txn_desc == active_txn and active_txn != 0, f"rollback txn mismatch: {txn_desc} vs {active_txn}"
+                                active_txn = 0
+                                with lock:
+                                    metrics["tx_rollback"] += 1
+                                conn.sendall(tds_pkt(4, tok_env_txn(10, None) + tok_done(0, False, True)))
+                            elif sql.startswith("INSERT"):
+                                if active_txn != 0:
+                                    assert txn_desc == active_txn, f"in-tx txn_desc mismatch: {txn_desc} vs {active_txn}"
+                                    with lock:
+                                        metrics["tx_desc_matched"] += 1
+                                conn.sendall(tds_pkt(4, tok_done(1, False, True)))
+                            elif sql == "BAD SYNTAX":
+                                conn.sendall(tds_pkt(4, tok_error(102, "Incorrect syntax near 'BAD'") + tok_done(0, True, False)))
+                            else:
+                                # Return 2 rows: ROW (PLP UTF-16LE + INTN + BITN) + NBCROW (NULL col1)
+                                coll = bytes([0x09, 0x04, 0xD0, 0x00, 0x34])
+                                c0 = struct.pack("<IHBB", 0, 0, 0x26, 8) + bytes([2]) + "id".encode("utf-16-le")
+                                c1 = struct.pack("<IHBH", 0, 0, 0xE7, 0xFFFF) + coll + bytes([4]) + "name".encode("utf-16-le")
+                                c2 = struct.pack("<IHBB", 0, 0, 0x68, 1) + bytes([6]) + "active".encode("utf-16-le")
+                                colmeta = bytes([0x81]) + struct.pack("<H", 3) + c0 + c1 + c2
+                                r0 = bytes([0xD1, 8]) + struct.pack("<q", 101) + tok_plp("Café 🚀") + bytes([1, 1])
+                                r1 = bytes([0xD2, 0x02, 4]) + struct.pack("<i", 102) + bytes([1, 0])
+                                conn.sendall(tds_pkt(4, colmeta + r0 + r1 + tok_done(2, False, True)))
+                        elif ptype == 3:  # RPC sp_executesql
+                            ah_len = struct.unpack_from("<I", body, 0)[0]
+                            pos = ah_len
+                            pname_len, proc_id, _opts = struct.unpack_from("<HHH", body, pos)
+                            pos += 6
+                            assert pname_len == 0xFFFF and proc_id == 0x000A, f"expected Sp_ExecuteSql, got {pname_len:#x}/{proc_id:#x}"
+                            # Param 1: @stmt (NVARCHAR(MAX) PLP)
+                            assert body[pos] == 0 and body[pos + 2] == 0xE7
+                            stmt, pos = rd_plp_u16(body, pos + 10)
+                            # Param 2: @params decl (NVARCHAR(MAX) PLP)
+                            assert body[pos] == 0 and body[pos + 2] == 0xE7
+                            decls, pos = rd_plp_u16(body, pos + 10)
+                            assert decls == "@p1 bigint,@p2 nvarchar(max)", f"unexpected decls: {decls!r}"
+                            # Param 3: @p1 (INTN 8B)
+                            n1 = body[pos]
+                            p1_name = body[pos + 1 : pos + 1 + n1 * 2].decode("utf-16-le")
+                            pos += 1 + n1 * 2 + 1  # status
+                            assert p1_name == "@p1" and body[pos] == 0x26 and body[pos + 2] == 8
+                            p1_val = struct.unpack_from("<q", body, pos + 3)[0]
+                            pos += 11
+                            # Param 4: @p2 (NVARCHAR(MAX) PLP)
+                            n2 = body[pos]
+                            p2_name = body[pos + 1 : pos + 1 + n2 * 2].decode("utf-16-le")
+                            pos += 1 + n2 * 2 + 1  # status
+                            assert p2_name == "@p2" and body[pos] == 0xE7
+                            p2_val, pos = rd_plp_u16(body, pos + 8)
+                            assert "@p1" in stmt and "@p2" in stmt and p1_val == 25 and p2_val == "pro", (stmt, p1_val, p2_val)
+                            with lock:
+                                metrics["rpc_sp_executesql"] += 1
+                            coll = bytes([0x09, 0x04, 0xD0, 0x00, 0x34])
+                            c0 = struct.pack("<IHBB", 0, 0, 0x26, 8) + bytes([5]) + "price".encode("utf-16-le")
+                            c1 = struct.pack("<IHBH", 0, 0, 0xE7, 0xFFFF) + coll + bytes([3]) + "tag".encode("utf-16-le")
+                            colmeta = bytes([0x81]) + struct.pack("<H", 2) + c0 + c1
+                            r0 = bytes([0xD1, 8]) + struct.pack("<q", 49) + tok_plp("pro")
+                            conn.sendall(tds_pkt(4, colmeta + r0 + bytes([0x79, 0, 0, 0, 0]) + tok_done(1, False, True)))
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+            def serve_loop(srv_sock: socket.socket, is_tls: bool) -> None:
+                srv_sock.settimeout(0.25)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv_sock.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_client, args=(c, is_tls), daemon=True).start()
+
+            tls_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tls_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tls_srv.bind(("127.0.0.1", 0))
+            tls_srv.listen(16)
+            tls_port = tls_srv.getsockname()[1]
+
+            tcp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tcp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tcp_srv.bind(("127.0.0.1", 0))
+            tcp_srv.listen(16)
+            tcp_port = tcp_srv.getsockname()[1]
+
+            t_tls = threading.Thread(target=serve_loop, args=(tls_srv, True), daemon=True)
+            t_tcp = threading.Thread(target=serve_loop, args=(tcp_srv, False), daemon=True)
+            t_tls.start()
+            t_tcp.start()
+
+            try:
+                app_dir = root / "plates" / "mssql_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+                deps = (
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/cel` (allow: `alloc`)\n- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n- `ext/sql` (allow: `alloc`)\n"
+                    "- `ext/cel` (allow: `alloc`)\n- `ext/mssql` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                )
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# mssql_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# mssql_app/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Behavior\n\n### `main() -> int`\nRuns live MSSQL E2E checks.\n- Unchecked: `live test driver`\n",
+                    encoding="utf-8",
+                )
+                ca_path_esc = str(ca_crt).replace("\\", "\\\\")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module mssql_app/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
+  (use ext/cel/sql as csql)
+  (use ext/mssql/client as ms)
+
+  (fn main
+    (params)
+    (eff alloc clock fs io net rng)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "{ca_path_esc}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+
+      ; Test A: MS-TDS 8.0 Strict TLS 1.3 + SQL Auth LOGIN7
+      (let cfg8 (call ms::mssql_config_tls8 "127.0.0.1" {tls_port} "appdb" "sa" "S3cr3t!SQL" tcfg))
+      (let_mut c1 (call ms::mssql_connect cfg8))
+      (if (not (call ms::mssql_is_open c1)) (then (ret 10)))
+      (if (not (call cur::bytes_eq (call ms::mssql_server_name c1) "SQLServer-TDS8")) (then (ret 11)))
+
+      ; Test B: SQL_BATCH returning ROW (PLP UTF-16LE + INTN + BITN) + NBCROW (NULL bitmap)
+      (let r1 (call ms::mssql_query c1 "SELECT id, name, active FROM items"))
+      (if (or (not (get r1 ok)) (ne (call ms::mssql_col_count r1) 3) (ne (call ms::mssql_row_count r1) 2)) (then (ret 20)))
+      (if (ne (call ms::mssql_cell_i64 r1 0 0) 101) (then (ret 21)))
+      (if (not (call cur::bytes_eq (call ms::mssql_cell_text r1 0 1) "Caf\\xc3\\xa9 \\xf0\\x9f\\x9a\\x80")) (then (ret 22)))
+      (if (ne (call ms::mssql_cell_i64 r1 0 2) 1) (then (ret 23)))
+      (if (ne (call ms::mssql_cell_i64 r1 1 0) 102) (then (ret 24)))
+      (if (not (call ms::mssql_cell_is_null r1 1 1)) (then (ret 25)))
+
+      ; Test C: CEL -> ext/cel/sql DIALECT_MSSQL -> sp_executesql RPC (0x03, ProcID 0x000A)
+      (let comp (call csql::compile_where "price >= 25 && tag == 'pro'" "price:int\\ntag:text\\n" sqld::DIALECT_MSSQL))
+      (if (not (call csql::where_is_ok comp)) (then (ret 30)))
+      (let_mut qbuf (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes qbuf "SELECT price, tag FROM products WHERE "))
+      (do (call sb::str_buf_push_bytes qbuf (call csql::where_sql comp)))
+      (let r2 (call ms::mssql_query_params c1 (call sb::str_buf_finish qbuf) (call csql::where_params comp)))
+      (if (or (not (get r2 ok)) (ne (call ms::mssql_row_count r2) 1)) (then (ret 31)))
+      (if (ne (call ms::mssql_cell_i64 r2 0 0) 49) (then (ret 32)))
+      (if (not (call cur::bytes_eq (call ms::mssql_cell_text r2 0 1) "pro")) (then (ret 33)))
+
+      ; Test D: Closure transactions (mssql_with_tx commit + rollback) with ENVCHANGE txn_desc tracking
+      (let tx_ok (lambda ms::MssqlTxFn (cap) (params (mut c ms::MssqlConn))
+                   (let aff (call ms::mssql_exec c "INSERT INTO audit VALUES(1)"))
+                   (if (ne aff 1) (then (ret -1)))
+                   (ret 7)))
+      (if (ne (call ms::mssql_with_tx c1 tx_ok) 7) (then (ret 40)))
+      (let tx_ab (lambda ms::MssqlTxFn (cap) (params (mut c ms::MssqlConn))
+                   (let _a (call ms::mssql_exec c "INSERT INTO audit VALUES(2)"))
+                   (ret -9)))
+      (if (ne (call ms::mssql_with_tx c1 tx_ab) -9) (then (ret 41)))
+
+      ; Test F1: Fail-closed SQL ERROR token
+      (let rerr (call ms::mssql_query c1 "BAD SYNTAX"))
+      (if (or (get rerr ok) (ne (get rerr error_number) 102)) (then (ret 45)))
+      (do (call ms::mssql_close c1))
+
+      ; Test E: MS-TDS 8.0 Strict TLS 1.3 + Microsoft Entra ID OAuth FEDAUTH (FeatureId 0x02)
+      (let tcfg2 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let cfg_fed (call ms::mssql_config_with_fedauth (call ms::mssql_config_tls8 "127.0.0.1" {tls_port} "azuredb" "" "" tcfg2) "eyJ.entra.jwt"))
+      (let_mut c2 (call ms::mssql_connect cfg_fed))
+      (if (not (call ms::mssql_is_open c2)) (then (ret 50)))
+      (if (not (call cur::bytes_eq (call ms::mssql_server_name c2) "AzureSQL-Entra")) (then (ret 51)))
+      (do (call ms::mssql_close c2))
+
+      ; Test F2: TDS 7.4 cleartext + fail-closed SQL Auth login rejection
+      (let cfg_bad (call ms::mssql_config_default "127.0.0.1" {tcp_port} "appdb" "sa" "wrong-pw"))
+      (let cbad (call ms::mssql_connect cfg_bad))
+      (if (call ms::mssql_is_open cbad) (then (ret 60)))
+      (if (not (call cur::bytes_eq (call ms::mssql_last_error cbad) "Login failed for user 'sa'")) (then (ret 61)))
+
+      (do (host io.write_bytes "MSSQL_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+                exe_ext = ".exe" if os.name == "nt" else ""
+                bin_p = root / f"mssql_app{exe_ext}"
+                run_cmd([self.terrane, "build", "plates/mssql_app", "--native", "--no-verify", "-o", str(bin_p)], cwd=root)
+                out = run_cmd([str(bin_p)], cwd=root)
+                assert out.stdout.strip() == b"MSSQL_E2E_OK", f"mssql_app failed:\n{out.stdout!r}\n{out.stderr!r}"
+            finally:
+                stop_ev.set()
+                tls_srv.close()
+                tcp_srv.close()
+                t_tls.join(timeout=2.0)
+                t_tcp.join(timeout=2.0)
+
+            assert metrics["tds8_tls"] == 2, f"metrics={metrics}"
+            assert metrics["sql_auth_ok"] == 1, f"metrics={metrics}"
+            assert metrics["sql_auth_fail"] == 1, f"metrics={metrics}"
+            assert metrics["fedauth_ok"] == 1, f"metrics={metrics}"
+            assert metrics["rpc_sp_executesql"] == 1, f"metrics={metrics}"
+            assert metrics["tx_begin"] == 2, f"metrics={metrics}"
+            assert metrics["tx_commit"] == 1, f"metrics={metrics}"
+            assert metrics["tx_rollback"] == 1, f"metrics={metrics}"
+            assert metrics["tx_desc_matched"] == 2, f"metrics={metrics}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -18093,6 +18511,7 @@ class NativeCliSuite:
             self.test_terrane_gen_phase2_proto_graphql_schema,
             self.test_xml_serdes_xpath_xslt_and_xquery,
             self.test_ext_kafka_wire_sasl_produce_fetch_and_consumer_groups,
+            self.test_ext_mssql_tds8_login_fedauth_sp_executesql_and_cel,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -1,0 +1,226 @@
+; `ext/mssql/tds` part 0: Constants, structs, endian helpers, and 8-byte TDS packet framing.
+(module ext/mssql/tds
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as sqld)
+  (use ext/mssql/utf16 as u16)
+
+  (const TDS_SQL_BATCH i64 1)
+  (const TDS_RPC i64 3)
+  (const TDS_TABULAR_RESULT i64 4)
+  (const TDS_ATTENTION i64 6)
+  (const TDS_LOGIN7 i64 16)
+  (const TDS_PRELOGIN i64 18)
+
+  (const STATUS_NORMAL i64 0)
+  (const STATUS_EOM i64 1)
+  (const STATUS_RESET_CONN i64 8)
+
+  (const ENCRYPT_OFF i64 0)
+  (const ENCRYPT_ON i64 1)
+  (const ENCRYPT_NOT_SUP i64 2)
+  (const ENCRYPT_REQ i64 3)
+
+  (const TOK_RETURNSTATUS i64 121)
+  (const TOK_COLMETADATA i64 129)
+  (const TOK_ERROR i64 170)
+  (const TOK_INFO i64 171)
+  (const TOK_LOGINACK i64 173)
+  (const TOK_FEATUREEXTACK i64 174)
+  (const TOK_ROW i64 209)
+  (const TOK_NBCROW i64 210)
+  (const TOK_ENVCHANGE i64 227)
+  (const TOK_DONE i64 253)
+  (const TOK_DONEPROC i64 254)
+  (const TOK_DONEINPROC i64 255)
+
+  (const MAX_COLS i64 128)
+  (const MAX_ROWS i64 4096)
+  (const MASK32 i64 4294967295)
+
+  (struct TdsHeader
+    (field ok bool)
+    (field pkt_type i64)
+    (field status i64)
+    (field length i64)
+    (field spid i64)
+    (field pkt_id i64))
+
+  (struct TdsTokenResult
+    (field ok bool)
+    (field rows_affected i64)
+    (field error_number i64)
+    (field error_msg bytes)
+    (field login_ok bool)
+    (field server_name bytes)
+    (field has_txn_change bool)
+    (field txn_desc i64)
+    (field tsr1 bytes))
+
+  (fn push_u16_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (ret unit)))
+
+  (fn push_u32_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn push_i64_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 32) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 40) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 48) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 56) 255)))
+      (ret unit)))
+
+  (fn push_u16_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn rd_u16_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 65535)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 2) (gt off (sub n 2))) (then (ret 0)))
+      (ret (add (load_u8 src off) (mul (load_u8 src (add off 1)) 256)))))
+
+  (fn rd_i16_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -32768) (le result 32767)))
+    (body
+      (let u (call rd_u16_le src off))
+      (if (ge u 32768) (then (ret (sub u 65536))))
+      (ret u)))
+
+  (fn rd_u16_be
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 65535)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 2) (gt off (sub n 2))) (then (ret 0)))
+      (ret (add (mul (load_u8 src off) 256) (load_u8 src (add off 1))))))
+
+  (fn rd_u32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  (fn rd_i32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (body
+      (let u (call rd_u32_le src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn rd_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let lo (call rd_u32_le src off))
+      (let hi (call rd_i32_le src (add off 4)))
+      (ret (add (mul hi 4294967296) lo))))
+
+  (fn tds_frame_packets
+    (params (val pkt_type i64) (ref payload bytes) (val max_pkt_size i64) (val start_pkt_id i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 8))
+    (body
+      (let_mut mps max_pkt_size)
+      (if (lt mps 512) (then (set mps 512)))
+      (if (gt mps 32768) (then (set mps 32768)))
+      (let chunk_cap (sub mps 8))
+      (let n (len payload))
+      (let_mut init_cap 4096)
+      (if (le n 4096) (then (set init_cap (add n 16))))
+      (let_mut out (call sb::str_buf_new init_cap))
+      (if (or (eq n 0) (gt n 16777216))
+        (then
+          (do (call sb::str_buf_push_u8 out (band pkt_type 255)))
+          (do (call sb::str_buf_push_u8 out STATUS_EOM))
+          (do (call push_u16_be out 8))
+          (do (call push_u16_be out 0))
+          (do (call sb::str_buf_push_u8 out (band start_pkt_id 255)))
+          (do (call sb::str_buf_push_u8 out 0))
+          (let r0 (call sb::str_buf_finish out))
+          (if (lt (len r0) 8) (then (ret "\x00\x01\x00\x08\x00\x00\x01\x00")))
+          (ret r0)))
+      (let_mut pos 0)
+      (let_mut pid (band start_pkt_id 255))
+      (while (inv (and (ge pos 0) (le pos n) (ge pid 0) (le pid 255))) (decreases (sub n pos)) (lt pos n)
+        (let rem (sub n pos))
+        (let take (select (le rem chunk_cap) rem chunk_cap))
+        (let next_pos (add pos take))
+        (let st (select (ge next_pos n) STATUS_EOM STATUS_NORMAL))
+        (do (call sb::str_buf_push_u8 out (band pkt_type 255)))
+        (do (call sb::str_buf_push_u8 out st))
+        (do (call push_u16_be out (add take 8)))
+        (do (call push_u16_be out 0))
+        (do (call sb::str_buf_push_u8 out pid))
+        (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_slice out payload pos take))
+        (set pos next_pos)
+        (set pid (band (add pid 1) 255)))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 8) (then (ret "\x00\x01\x00\x08\x00\x00\x01\x00")))
+      (ret res)))
+
+  (fn tds_parse_header
+    (params (ref hdr8 bytes))
+    (eff alloc)
+    (ret TdsHeader)
+    (body
+      (if (lt (len hdr8) 8) (then (ret (new TdsHeader false 0 0 0 0 0))))
+      (let pt (load_u8 hdr8 0))
+      (let st (load_u8 hdr8 1))
+      (let ln (call rd_u16_be hdr8 2))
+      (let sp (call rd_u16_be hdr8 4))
+      (let pid (load_u8 hdr8 6))
+      (if (lt ln 8) (then (ret (new TdsHeader false pt st ln sp pid))))
+      (ret (new TdsHeader true pt st ln sp pid)))))

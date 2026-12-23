@@ -1,0 +1,175 @@
+; Pure-Terrane UTF-8 <-> UTF-16LE codec and MS-TDS LOGIN7 password obfuscator (`ext/mssql/utf16`).
+(module ext/mssql/utf16
+  (use std/alloc/str_buf as sb)
+
+  (fn push_u16_le
+    (params (mut b sb::StrBuf) (val cu i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band cu 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u cu 8) 255)))
+      (ret unit)))
+
+  (fn push_utf8_cp
+    (params (mut b sb::StrBuf) (val cp i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (and (ge cp 0) (lt cp 128))
+        (then (do (call sb::str_buf_push_u8 b cp)) (ret unit)))
+      (if (and (ge cp 128) (lt cp 2048))
+        (then
+          (do (call sb::str_buf_push_u8 b (bor 192 (shr_u cp 6))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band cp 63))))
+          (ret unit)))
+      (if (and (ge cp 2048) (lt cp 65536))
+        (then
+          (do (call sb::str_buf_push_u8 b (bor 224 (shr_u cp 12))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band (shr_u cp 6) 63))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band cp 63))))
+          (ret unit)))
+      (if (and (ge cp 65536) (le cp 1114111))
+        (then
+          (do (call sb::str_buf_push_u8 b (bor 240 (shr_u cp 18))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band (shr_u cp 12) 63))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band (shr_u cp 6) 63))))
+          (do (call sb::str_buf_push_u8 b (bor 128 (band cp 63))))
+          (ret unit)))
+      ; Fallback U+FFFD
+      (do (call sb::str_buf_push_u8 b 239))
+      (do (call sb::str_buf_push_u8 b 191))
+      (do (call sb::str_buf_push_u8 b 189))
+      (ret unit)))
+
+  (fn is_cont
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge b 128) (le b 191)))))
+
+  (fn decode_utf8_step
+    (params (ref src bytes) (val pos i64) (val n i64) (mut out_cp buf))
+    (eff)
+    (ret i64)
+    (req (and (ge pos 0) (lt pos n) (le n (len src)) (le n 16777216) (ge (len out_cp) 1)))
+    (ens (and (ge result 1) (le result 4)))
+    (body
+      (let b0 (load_u8 src pos))
+      (if (lt b0 128)
+        (then (store out_cp 0 b0) (ret 1)))
+      (if (and (ge b0 194) (le b0 223) (ge (sub n pos) 2))
+        (then
+          (let b1 (load_u8 src (add pos 1)))
+          (if (call is_cont b1)
+            (then
+              (store out_cp 0 (bor (shl (band b0 31) 6) (band b1 63)))
+              (ret 2)))))
+      (if (and (ge b0 224) (le b0 239) (ge (sub n pos) 3))
+        (then
+          (let b1 (load_u8 src (add pos 1)))
+          (let b2 (load_u8 src (add pos 2)))
+          (if (and (call is_cont b1) (call is_cont b2))
+            (then
+              (let cp (bor (shl (band b0 15) 12) (shl (band b1 63) 6) (band b2 63)))
+              (if (and (ge cp 2048) (or (lt cp 55296) (gt cp 57343)))
+                (then (store out_cp 0 cp) (ret 3)))))))
+      (if (and (ge b0 240) (le b0 244) (ge (sub n pos) 4))
+        (then
+          (let b1 (load_u8 src (add pos 1)))
+          (let b2 (load_u8 src (add pos 2)))
+          (let b3 (load_u8 src (add pos 3)))
+          (if (and (call is_cont b1) (call is_cont b2) (call is_cont b3))
+            (then
+              (let cp (bor (shl (band b0 7) 18) (shl (band b1 63) 12) (shl (band b2 63) 6) (band b3 63)))
+              (if (and (ge cp 65536) (le cp 1114111))
+                (then (store out_cp 0 cp) (ret 4)))))))
+      (store out_cp 0 65533)
+      (ret 1)))
+
+  (fn utf8_to_utf16le
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (eq (rem (len result) 2) 0))
+    (body
+      (let n (len src))
+      (if (or (eq n 0) (gt n 16777216)) (then (ret "")))
+      (let_mut b (call sb::str_buf_new (select (le n 32768) (mul n 2) 65536)))
+      (let_mut cpb (alloc 1))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let step (call decode_utf8_step src pos n cpb))
+        (let cp (load cpb 0))
+        (if (and (ge cp 65536) (le cp 1114111))
+          (then
+            (let u (sub cp 65536))
+            (do (call push_u16_le b (add 55296 (shr_u u 10))))
+            (do (call push_u16_le b (add 56320 (band u 1023)))))
+          (else (do (call push_u16_le b cp))))
+        (if (gt step (sub n pos))
+          (then (set pos n))
+          (else (set pos (add pos step)))))
+      (let out (call sb::str_buf_finish b))
+      (if (ne (rem (len out) 2) 0) (then (ret "")))
+      (ret out)))
+
+  (fn utf16le_to_utf8
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n0 (len src))
+      (if (or (lt n0 2) (gt n0 16777216)) (then (ret "")))
+      (let n (sub n0 (rem n0 2)))
+      (let_mut b (call sb::str_buf_new (select (le n 65536) n 65536)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (eq (rem pos 2) 0))) (decreases (sub n pos)) (lt pos n)
+        (let cu (add (load_u8 src pos) (mul (load_u8 src (add pos 1)) 256)))
+        (if (and (ge cu 55296) (le cu 56319))
+          (then
+            (if (ge (sub n pos) 4)
+              (then
+                (let cu2 (add (load_u8 src (add pos 2)) (mul (load_u8 src (add pos 3)) 256)))
+                (if (and (ge cu2 56320) (le cu2 57343))
+                  (then
+                    (let cp (add 65536 (add (mul (sub cu 55296) 1024) (sub cu2 56320))))
+                    (do (call push_utf8_cp b cp))
+                    (set pos (add pos 4)))
+                  (else
+                    (do (call push_utf8_cp b 65533))
+                    (set pos (add pos 2)))))
+              (else
+                (do (call push_utf8_cp b 65533))
+                (set pos (add pos 2)))))
+          (else
+            (if (and (ge cu 56320) (le cu 57343))
+              (then (do (call push_utf8_cp b 65533)))
+              (else (do (call push_utf8_cp b cu))))
+            (set pos (add pos 2)))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn utf16le_char_len
+    (params (ref u16 bytes))
+    (eff)
+    (ret i64)
+    (ens (ge result 0))
+    (body (ret (div (len u16) 2))))
+
+  (fn tds_password_obfuscate
+    (params (ref password_utf8 bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (eq (rem (len result) 2) 0))
+    (body
+      (let u16 (call utf8_to_utf16le password_utf8))
+      (let n (len u16))
+      (if (or (eq n 0) (gt n 16777216)) (then (ret "")))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let x (load_u8 u16 i))
+        (let swapped (bor (shl (band x 15) 4) (shr_u x 4)))
+        (store_u8 out i (bxor swapped 165))
+        (set i (add i 1)))
+      (ret out))))

@@ -1,0 +1,331 @@
+; `ext/mssql/tds` part 1: PRELOGIN, LOGIN7 (SQL Auth + Entra ID FEDAUTH), SQL_BATCH, and sp_executesql RPC.
+(module ext/mssql/tds
+  (fn encode_prelogin
+    (params (val encrypt_mode i64) (val fedauth_req bool))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 39))
+    (body
+      ; Option header table: 5 or 6 entries * 5 B + 1 B terminator = 26 B or 31 B.
+      (let data_start (select fedauth_req 31 26))
+      (let_mut b (call sb::str_buf_new 64))
+      ; 0x00 VERSION (6 B)
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call push_u16_be b data_start))
+      (do (call push_u16_be b 6))
+      ; 0x01 ENCRYPTION (1 B)
+      (do (call sb::str_buf_push_u8 b 1))
+      (do (call push_u16_be b (add data_start 6)))
+      (do (call push_u16_be b 1))
+      ; 0x02 INSTOPT (1 B NUL)
+      (do (call sb::str_buf_push_u8 b 2))
+      (do (call push_u16_be b (add data_start 7)))
+      (do (call push_u16_be b 1))
+      ; 0x03 THREADID (4 B)
+      (do (call sb::str_buf_push_u8 b 3))
+      (do (call push_u16_be b (add data_start 8)))
+      (do (call push_u16_be b 4))
+      ; 0x04 MARS (1 B)
+      (do (call sb::str_buf_push_u8 b 4))
+      (do (call push_u16_be b (add data_start 12)))
+      (do (call push_u16_be b 1))
+      (if fedauth_req
+        (then
+          ; 0x06 FEDAUTHREQUIRED (1 B)
+          (do (call sb::str_buf_push_u8 b 6))
+          (do (call push_u16_be b (add data_start 13)))
+          (do (call push_u16_be b 1))))
+      ; Terminator 0xFF
+      (do (call sb::str_buf_push_u8 b 255))
+      ; Data: VERSION 7.4.0.0 (6 B)
+      (do (call sb::str_buf_push_u8 b 7))
+      (do (call sb::str_buf_push_u8 b 4))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_u8 b 0))
+      ; ENCRYPTION (1 B)
+      (do (call sb::str_buf_push_u8 b (band encrypt_mode 255)))
+      ; INSTOPT (1 B NUL)
+      (do (call sb::str_buf_push_u8 b 0))
+      ; THREADID (4 B)
+      (do (call push_u32_le b 1))
+      ; MARS = 0 (1 B)
+      (do (call sb::str_buf_push_u8 b 0))
+      (if fedauth_req (then (do (call sb::str_buf_push_u8 b 1))))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 39) (then (ret "\x00\x00\x1a\x00\x06\x01\x00\x20\x00\x01\x02\x00\x21\x00\x01\x03\x00\x22\x00\x04\x04\x00\x26\x00\x01\xff\x07\x04\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn decode_prelogin_encrypt
+    (params (ref payload bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -1) (le result 255)))
+    (body
+      (let n (len payload))
+      (if (or (lt n 6) (gt n 65536)) (then (ret -1)))
+      (let_mut pos 0)
+      (let_mut steps 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge steps 0) (le steps 32))) (decreases (sub 32 steps))
+        (and (lt pos n) (lt steps 32))
+        (let tok (load_u8 payload pos))
+        (if (eq tok 255) (then (ret -1)))
+        (if (lt (sub n pos) 5) (then (ret -1)))
+        (let off (call rd_u16_be payload (add pos 1)))
+        (let dlen (call rd_u16_be payload (add pos 3)))
+        (if (eq tok 1)
+          (then
+            (if (or (lt dlen 1) (ge off n)) (then (ret -1)))
+            (ret (load_u8 payload off))))
+        (set pos (add pos 5))
+        (set steps (add steps 1)))
+      (ret -1)))
+
+  (fn safe_off94
+    (params (val d i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 94) (le result 16777310)))
+    (body
+      (if (and (ge d 0) (le d 16777216)) (then (ret (add 94 d))))
+      (ret 94)))
+
+  (fn encode_login7
+    (params (ref host bytes) (ref database bytes) (ref username bytes) (ref password bytes) (ref app_name bytes) (ref fedauth_token bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 94))
+    (body
+      (let has_fed (gt (len fedauth_token) 0))
+      (let host_u (call u16::utf8_to_utf16le host))
+      (let user_u (select has_fed "" (call u16::utf8_to_utf16le username)))
+      (let pass_o (select has_fed "" (call u16::tds_password_obfuscate password)))
+      (let app_u (call u16::utf8_to_utf16le (select (gt (len app_name) 0) app_name "terrane-mssql")))
+      (let clt_u (call u16::utf8_to_utf16le "terrane-tds"))
+      (let db_u (call u16::utf8_to_utf16le database))
+      (let tok_u (select has_fed (call u16::utf8_to_utf16le fedauth_token) ""))
+      (let_mut var_b (call sb::str_buf_new 256))
+      (let off_host 94)
+      (do (call sb::str_buf_push_bytes var_b host_u))
+      (let off_user (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b user_u))
+      (let off_pass (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b pass_o))
+      (let off_app (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b app_u))
+      (let off_srv (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b host_u))
+      (let off_ext_slot (call safe_off94 (get var_b count)))
+      (let_mut ext_slot_len 0)
+      (if has_fed
+        (then
+          (set ext_slot_len 4)
+          (let cl_len (select (le (len clt_u) 65536) (len clt_u) 0))
+          (let db_len (select (le (len db_u) 65536) (len db_u) 0))
+          (let ext_target (add (add off_ext_slot 4) (add cl_len db_len)))
+          (do (call push_u32_le var_b ext_target))))
+      (let off_clt (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b clt_u))
+      (let off_db (call safe_off94 (get var_b count)))
+      (do (call sb::str_buf_push_bytes var_b db_u))
+      (let off_end (call safe_off94 (get var_b count)))
+      (if has_fed
+        (then
+          (let tlen (select (le (len tok_u) 1048576) (len tok_u) 0))
+          (let feat_len (add 5 tlen))
+          (do (call sb::str_buf_push_u8 var_b 2))
+          (do (call push_u32_le var_b feat_len))
+          (do (call sb::str_buf_push_u8 var_b 2))
+          (do (call push_u32_le var_b tlen))
+          (do (call sb::str_buf_push_bytes var_b tok_u))
+          (do (call sb::str_buf_push_u8 var_b 255))))
+      (let var_bytes (call sb::str_buf_finish var_b))
+      (let vlen (select (le (len var_bytes) 16777216) (len var_bytes) 0))
+      (let total_len (add 94 vlen))
+      (let_mut hcap 256)
+      (if (le total_len 65000) (then (set hcap (add total_len 8))))
+      (let_mut h (call sb::str_buf_new hcap))
+      (do (call push_u32_le h total_len))       ; Length (0..3)
+      (do (call push_u32_le h 1946157060))      ; TDSVersion 0x74000004 (4..7)
+      (do (call push_u32_le h 4096))            ; PacketSize (8..11)
+      (do (call push_u32_le h 1))               ; ClientProgVer (12..15)
+      (do (call push_u32_le h 1))               ; ClientPID (16..19)
+      (do (call push_u32_le h 0))               ; ConnectionID (20..23)
+      (do (call sb::str_buf_push_u8 h 224))     ; OptionFlags1 (24): USE_DB + INIT_LANG + WARN
+      (do (call sb::str_buf_push_u8 h 3))       ; OptionFlags2 (25): INIT_LANG + ODBC
+      (do (call sb::str_buf_push_u8 h 0))       ; TypeFlags (26)
+      (do (call sb::str_buf_push_u8 h (select has_fed 16 0))) ; OptionFlags3 (27): fExtension=0x10
+      (do (call push_u32_le h 0))               ; ClientTimeZone (28..31)
+      (do (call push_u32_le h 1033))            ; ClientLCID en-US (32..35)
+      ; Offset/Len pairs (36..93 = 58 bytes):
+      (do (call push_u16_le h off_host)) (do (call push_u16_le h (call u16::utf16le_char_len host_u)))
+      (do (call push_u16_le h off_user)) (do (call push_u16_le h (call u16::utf16le_char_len user_u)))
+      (do (call push_u16_le h off_pass)) (do (call push_u16_le h (call u16::utf16le_char_len pass_o)))
+      (do (call push_u16_le h off_app))  (do (call push_u16_le h (call u16::utf16le_char_len app_u)))
+      (do (call push_u16_le h off_srv))  (do (call push_u16_le h (call u16::utf16le_char_len host_u)))
+      (do (call push_u16_le h off_ext_slot)) (do (call push_u16_le h ext_slot_len))
+      (do (call push_u16_le h off_clt))  (do (call push_u16_le h (call u16::utf16le_char_len clt_u)))
+      (do (call push_u16_le h off_end))  (do (call push_u16_le h 0)) ; Language
+      (do (call push_u16_le h off_db))   (do (call push_u16_le h (call u16::utf16le_char_len db_u)))
+      ; ClientID (6 B MAC address placeholder)
+      (do (call sb::str_buf_push_u8 h 0)) (do (call sb::str_buf_push_u8 h 0))
+      (do (call sb::str_buf_push_u8 h 0)) (do (call sb::str_buf_push_u8 h 0))
+      (do (call sb::str_buf_push_u8 h 0)) (do (call sb::str_buf_push_u8 h 0))
+      (do (call push_u16_le h off_end))  (do (call push_u16_le h 0)) ; SSPI
+      (do (call push_u16_le h off_end))  (do (call push_u16_le h 0)) ; AtchDBFile
+      (do (call push_u16_le h off_end))  (do (call push_u16_le h 0)) ; ChangePassword
+      (do (call push_u32_le h 0))                                    ; cbSSPILong
+      (do (call sb::str_buf_push_bytes h var_bytes))
+      (let out (call sb::str_buf_finish h))
+      (if (lt (len out) 94) (then (ret (alloc_bytes 94))))
+      (ret out)))
+
+  (fn push_all_headers
+    (params (mut b sb::StrBuf) (val txn_desc i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u32_le b 22))         ; TotalLength
+      (do (call push_u32_le b 18))         ; HeaderLength
+      (do (call push_u16_le b 2))          ; HeaderType = TransactionDescriptor
+      (do (call push_i64_le b txn_desc))   ; 8-byte TransactionDescriptor
+      (do (call push_u32_le b 1))          ; OutstandingRequestCount
+      (ret unit)))
+
+  (fn encode_sql_batch
+    (params (ref sql_utf8 bytes) (val txn_desc i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 22))
+    (body
+      (let sql_u (call u16::utf8_to_utf16le sql_utf8))
+      (let_mut cap 256)
+      (if (le (len sql_u) 65000) (then (set cap (add 22 (len sql_u)))))
+      (let_mut b (call sb::str_buf_new cap))
+      (do (call push_all_headers b txn_desc))
+      (do (call sb::str_buf_push_bytes b sql_u))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 22) (then (ret (alloc_bytes 22))))
+      (ret out)))
+
+  (fn push_nvarchar_plp_param
+    (params (mut b sb::StrBuf) (ref name_utf8 bytes) (ref val_utf8 bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let name_u (call u16::utf8_to_utf16le name_utf8))
+      (let nchars (call u16::utf16le_char_len name_u))
+      (do (call sb::str_buf_push_u8 b (band nchars 255)))
+      (do (call sb::str_buf_push_bytes b name_u))
+      (do (call sb::str_buf_push_u8 b 0))   ; StatusFlags
+      (do (call sb::str_buf_push_u8 b 231)) ; NVARCHARTYPE 0xE7
+      (do (call push_u16_le b 65535))       ; MaxLen = 0xFFFF (PLP NVARCHAR(MAX))
+      ; Default SQL_Latin1_General_CP1_CI_AS collation (5 B)
+      (do (call sb::str_buf_push_u8 b 9))
+      (do (call sb::str_buf_push_u8 b 4))
+      (do (call sb::str_buf_push_u8 b 208))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_u8 b 52))
+      (let val_u (call u16::utf8_to_utf16le val_utf8))
+      (let vlen (len val_u))
+      (do (call push_i64_le b vlen))        ; PLP TotalLength
+      (if (gt vlen 0)
+        (then
+          (do (call push_u32_le b vlen))    ; ChunkLength
+          (do (call sb::str_buf_push_bytes b val_u))))
+      (do (call push_u32_le b 0))           ; PLP Terminator
+      (ret unit)))
+
+  (fn build_param_decls
+    (params (ref params_tlv bytes) (val pcnt i64))
+    (eff alloc)
+    (ret bytes)
+    (req (and (ge pcnt 0) (le pcnt 128)))
+    (body
+      (let_mut d (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i pcnt))) (decreases (sub pcnt i)) (lt i pcnt)
+        (if (gt i 0) (then (do (call sb::str_buf_push_u8 d 44))))
+        (do (call sb::str_buf_push_bytes d "@p"))
+        (do (call sb::str_buf_push_i64 d (add i 1)))
+        (let k (call sqld::params_kind_at params_tlv i))
+        (if (eq k sqld::PARAM_INT)
+          (then (do (call sb::str_buf_push_bytes d " bigint")))
+          (else
+            (if (eq k sqld::PARAM_BOOL)
+              (then (do (call sb::str_buf_push_bytes d " bit")))
+              (else (do (call sb::str_buf_push_bytes d " nvarchar(max)"))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish d))))
+
+  (fn push_rpc_one_param
+    (params (mut b sb::StrBuf) (ref params_tlv bytes) (val idx i64))
+    (eff alloc)
+    (ret unit)
+    (req (and (ge idx 0) (lt idx 128)))
+    (body
+      (let_mut nm (call sb::str_buf_new 8))
+      (do (call sb::str_buf_push_bytes nm "@p"))
+      (do (call sb::str_buf_push_i64 nm (add idx 1)))
+      (let pname (call sb::str_buf_finish nm))
+      (let k (call sqld::params_kind_at params_tlv idx))
+      (if (eq k sqld::PARAM_TEXT)
+        (then
+          (do (call push_nvarchar_plp_param b pname (call sqld::params_text_at params_tlv idx)))
+          (ret unit)))
+      (let name_u (call u16::utf8_to_utf16le pname))
+      (do (call sb::str_buf_push_u8 b (band (call u16::utf16le_char_len name_u) 255)))
+      (do (call sb::str_buf_push_bytes b name_u))
+      (do (call sb::str_buf_push_u8 b 0))
+      (if (eq k sqld::PARAM_INT)
+        (then
+          (do (call sb::str_buf_push_u8 b 38)) ; INTNTYPE 0x26
+          (do (call sb::str_buf_push_u8 b 8))
+          (do (call sb::str_buf_push_u8 b 8))
+          (do (call push_i64_le b (call sqld::params_int_at params_tlv idx)))
+          (ret unit)))
+      (if (eq k sqld::PARAM_BOOL)
+        (then
+          (do (call sb::str_buf_push_u8 b 104)) ; BITNTYPE 0x68
+          (do (call sb::str_buf_push_u8 b 1))
+          (do (call sb::str_buf_push_u8 b 1))
+          (do (call sb::str_buf_push_u8 b (select (ne (call sqld::params_int_at params_tlv idx) 0) 1 0)))
+          (ret unit)))
+      ; PARAM_NULL -> NVARCHAR(MAX) PLP NULL (0xFFFFFFFFFFFFFFFF)
+      (do (call sb::str_buf_push_u8 b 231))
+      (do (call push_u16_le b 65535))
+      (do (call sb::str_buf_push_u8 b 9))
+      (do (call sb::str_buf_push_u8 b 4))
+      (do (call sb::str_buf_push_u8 b 208))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_u8 b 52))
+      (do (call push_i64_le b -1))
+      (ret unit)))
+
+  (fn encode_rpc_sp_executesql
+    (params (ref sql_utf8 bytes) (ref params_tlv bytes) (val txn_desc i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 34))
+    (body
+      (let_mut b (call sb::str_buf_new 128))
+      (do (call push_all_headers b txn_desc))
+      (do (call push_u16_le b 65535))       ; ProcNameLen = 0xFFFF (use ProcID)
+      (do (call push_u16_le b 10))          ; ProcID = 0x000A (Sp_ExecuteSql)
+      (do (call push_u16_le b 0))           ; OptionFlags
+      ; Param 1: @stmt (unnamed NVARCHAR(MAX) PLP)
+      (do (call push_nvarchar_plp_param b "" sql_utf8))
+      (let pcnt0 (call sqld::params_count params_tlv))
+      (let pcnt (select (and (gt pcnt0 0) (le pcnt0 128)) pcnt0 0))
+      (if (gt pcnt 0)
+        (then
+          (let decls (call build_param_decls params_tlv pcnt))
+          (do (call push_nvarchar_plp_param b "" decls))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i pcnt))) (decreases (sub pcnt i)) (lt i pcnt)
+            (do (call push_rpc_one_param b params_tlv i))
+            (set i (add i 1)))))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 34) (then (ret (alloc_bytes 34))))
+      (ret out))))
