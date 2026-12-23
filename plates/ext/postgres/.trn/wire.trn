@@ -239,6 +239,35 @@
       (store_u8 out 0 83) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 0) (store_u8 out 4 4)
       (ret out)))
 
+  (fn encode_flush
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 5))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 5))
+      (store_u8 out 0 72) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 0) (store_u8 out 4 4)
+      (ret out)))
+
+  (fn encode_close
+    (params (val kind_byte i64) (ref name bytes))
+    (eff alloc)
+    (ens (ge (len result) 7))
+    (ret bytes)
+    (body
+      (let nlen (select (le (len name) 1024) (len name) 1024))
+      (let out (alloc_bytes (add nlen 7)))
+      (store_u8 out 0 67)
+      (let mlen (add nlen 6))
+      (store_u8 out 1 (band (shr_u mlen 24) 255))
+      (store_u8 out 2 (band (shr_u mlen 16) 255))
+      (store_u8 out 3 (band (shr_u mlen 8) 255))
+      (store_u8 out 4 (band mlen 255))
+      (store_u8 out 5 (band kind_byte 255))
+      (if (gt nlen 0) (then (copy_bytes out 6 name 0 nlen)))
+      (store_u8 out (add nlen 6) 0)
+      (ret out)))
+
   (fn encode_terminate
     (params)
     (eff alloc)

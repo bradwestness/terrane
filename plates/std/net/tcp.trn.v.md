@@ -116,3 +116,34 @@ Opens an outbound IPv6 TCP connection to 16-byte `ip16` on `port` (`1..=65535`).
 descriptor `>= 0` or `-1`.
 
 - Returns `result >= -1`
+
+### `set_nonblocking(fd: int, enable: bool) -> bool`
+
+Enables (`enable == true`) or disables (`enable == false`) non-blocking I/O (`O_NONBLOCK` /
+`FIONBIO`) on TCP socket `fd`. Returns `true` on success.
+
+- Unchecked: `configures O_NONBLOCK/FIONBIO via net effect; covered by E2E non-blocking TCP/Postgres suites`
+
+### `poll_ready(fd: int, want_write: bool, timeout_ms: int) -> int`
+
+Polls single TCP socket `fd` for readability (and writability when `want_write` is `true`) up to
+`timeout_ms` milliseconds (`0..=600000`). Returns `-1` on invalid `fd` or error, `0` on timeout,
+or a readiness bitmask (`bit 0` = readable, `bit 1` = writable, `bit 2` = error/hangup).
+
+- Returns `-1 <= result <= 7`
+- When `fd < 0`, returns `result == -1`
+
+### `read_into(fd: int, dst: bytes) -> int`
+
+Performs a zero-allocation non-blocking read into `dst`, returning bytes read (`> 0`), `0` on clean
+EOF, `-1` on `EAGAIN`/`EWOULDBLOCK`, or `-2` on invalid `fd`/empty `dst`/socket error.
+
+- When `fd < 0`, returns `result == -2`
+
+### `write_nb(fd: int, data: bytes, off: int, length: int) -> int`
+
+Zero-copy, length-bounded socket write of `data[off..off + length)` with `MSG_NOSIGNAL` /
+`SO_NOSIGPIPE`. Returns bytes written (`>= 0`), `-2` on non-blocking `EAGAIN`/`EWOULDBLOCK`, or
+`-1` on invalid arguments or socket error.
+
+- When `fd < 0`, returns `result == -1`

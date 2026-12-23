@@ -16,10 +16,7 @@
     (params)
     (eff alloc)
     (ret pg::PgConn)
-    (body
-      (let e (alloc_bytes 0))
-      (let dt (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))
-      (ret (new pg::PgConn false false -1 dt "" 0 73 ""))))
+    (body (ret (call pg::pg_conn_empty))))
 
   (fn is_healthy
     (params (ref c pg::PgConn))

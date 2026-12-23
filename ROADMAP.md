@@ -6,8 +6,7 @@ Terrane is currently **experimental**. New feature work is paused while we execu
 
 ## Now — Phase 5: Native Performance & Credible Benchmarks
 
-1. **HTTP, I/O & storage throughput:** Fix macOS multi-core connection balancing (`SO_REUSEPORT`), rework `--uring` (provided buffers, multishot recv, registered files, zero extra copies), pre-render static response headers + single-pass/SIMD header parsing, replace full-file reload/rewrite in file-backed SQLite with positional page I/O, and make `ext/postgres` non-blocking & pipelined.
-2. **Benchmark hygiene:** Update the harness to separate-core `wrk` with microsecond latency and relabel results as TFB-inspired embedded-SQLite loopback (TechEmpower FrameworkBenchmarks was archived in March 2026).
+1. **Benchmark hygiene:** Update the harness to separate-core `wrk` with microsecond latency and relabel results as TFB-inspired embedded-SQLite loopback (TechEmpower FrameworkBenchmarks was archived in March 2026).
 
 ## Later — Agentic Training, Build Scale & Ecosystem
 

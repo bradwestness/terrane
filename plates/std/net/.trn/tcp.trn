@@ -186,4 +186,52 @@
       (if (or (lt fd 0) (lt timeout_ms 0)) (then (ret false)))
       (if (not (call set_timeout fd timeout_ms)) (then (ret false)))
       (ret (call write_all fd data))))
+
+  (fn set_nonblocking
+    (params (val fd i64) (val enable bool))
+    (eff net)
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (ret (eq (host net.tcp_set_nonblock fd (select enable 1 0)) 0))))
+
+  (fn poll_ready
+    (params (val fd i64) (val want_write bool) (val timeout_ms i64))
+    (eff alloc net)
+    (ens (and (ge result -1) (le result 7)))
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (lt timeout_ms 0)) (then (ret -1)))
+      (let tms (select (gt timeout_ms 600000) 600000 timeout_ms))
+      (let ev (select want_write 5 1))
+      (let fds (alloc 1))
+      (store fds 0 (bor (band fd 4294967295) (shl ev 32)))
+      (let pr (host net.tcp_poll fds 1 tms))
+      (if (lt pr 0) (then (ret -1)))
+      (if (eq pr 0) (then (ret 0)))
+      (let rev (band (shr_u (load fds 0) 48) 65535))
+      (let b0 (select (ne (band rev 1) 0) 1 0))
+      (let b1 (select (ne (band rev 4) 0) 2 0))
+      (let b2 (select (ne (band rev 24) 0) 4 0))
+      (ret (add b0 (add b1 b2)))))
+
+  (fn read_into
+    (params (val fd i64) (mut dst bytes))
+    (eff net)
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (eq (len dst) 0)) (then (ret -2)))
+      (ret (host net.tcp_recv_into fd dst))))
+
+  (fn write_nb
+    (params (val fd i64) (ref data bytes) (val off i64) (val length i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (lt fd 0) (then (ret -1)))
+      (if (eq length 0) (then (ret 0)))
+      (let dlen (len data))
+      (if (or (lt off 0) (lt length 0) (gt off dlen) (gt length (sub dlen off)))
+        (then (ret -1)))
+      (ret (host net.tcp_write_slice fd data off length))))
 )
