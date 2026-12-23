@@ -4,8 +4,12 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Verified Boundary Codegen (`terrane gen` Phase 2 Spokes)
+## Now — Verified Boundary Codegen (`terrane gen` Phase 2) & CEL Unified Query/Policy Engine
 
+- **CEL Unified Query, Filter & Validation Engine (`plates/ext/cel`):** Pure-Terrane, Z3-verified Google Common Expression Language (`Only: alloc`, bounded AST/cost/recursion ceilings) serving as Terrane's unified, non-Turing-complete expression and predicate syntax across boundaries (avoiding stringly-typed predicates and compiler-level LINQ complexity while keeping VerifiedMark on SMT-LIB2):
+  - *Core CEL Parser, Type-Checker & Evaluator (`ext/cel`):* Complete CEL lexer/parser, bounded AST evaluator, standard macros (`has`, `all`, `exists`, `exists_one`, `map`, `filter`), and direct `std/json` evaluation (JSON querying, feature flags, webhook/event filters, and `ext/http` ABAC/RBAC policy middleware).
+  - *Typed SQL `WHERE` & Mock Parity (`ext/cel/sql` + `terrane gen db`):* Compiles schema-checked CEL predicates directly into dialect-safe parameterized SQL `WHERE` clauses (`?1`/`$1`/`?`/`@p1` + typed `ext/sql/driver` parameter TLV, zero SQL injection) while evaluating the exact same CEL predicate in-memory against generated `mock` stores for offline tests.
+  - *Boundary Schema Validation Lowering (`terrane gen` spokes):* Lowers embedded CEL rules from OpenAPI (`x-kubernetes-validations`) and Protobuf (`buf.validate` / Protovalidate) straight into Z3-verified `validate_*` guards and VerifiedMark contracts.
 - **Additional `terrane gen` Flavor Spokes (targeting the shipped `cli/gen/ir` + `cli/gen/emit` hub):** Expand the verified hub-and-spoke boundary codegen substrate beyond the shipped SQL (`terrane gen db` + `ext/sql`) and OpenAPI 3.x (`terrane gen client --openapi`) spokes:
   - *Protobuf / gRPC Flavor (`terrane gen client --proto`):* `.proto` generator emitting `std/proto` codecs and typed `ext/grpc` client/server stubs.
   - *GraphQL Flavor (`terrane gen client --graphql`):* StrawberryShake-style SDL + `.graphql` operation generator emitting selection-set-exact response structs and typed `ext/http` query/mutation clients.
