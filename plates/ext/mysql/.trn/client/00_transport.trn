@@ -1,0 +1,339 @@
+; `ext/mysql/client` part 0: Configs, TCP/TLS STARTTLS transport, packet I/O, and MySQL handshake/auth.
+(module ext/mysql/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/mysql/auth as auth)
+  (use ext/mysql/wire as wire)
+
+  (const MAX_PKT_BYTES i64 16777215)
+
+  (struct MysqlConfig
+    (field host bytes)
+    (field port i64)
+    (field database bytes)
+    (field username bytes)
+    (field password bytes)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field timeout_ms i64))
+
+  (struct MysqlConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field server_ver bytes)
+    (field conn_id i64)
+    (field cap_flags i64)
+    (field deprecate_eof bool)
+    (field last_seq i64)
+    (field last_err bytes)
+    (field last_err_code i64))
+
+  (struct MysqlResult
+    (field ok bool)
+    (field affected_rows i64)
+    (field last_insert_id i64)
+    (field error_code i64)
+    (field error_msg bytes)
+    (field msr1 bytes))
+
+  (fn_type MysqlTxFn (params MysqlConn) (eff alloc net) (ret i64))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn mysql_config_default
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ret MysqlConfig)
+    (ens (and (eq (get result port) port) (not (get result use_tls))))
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new MysqlConfig host port database username password false tc 5000))))
+
+  (fn mysql_config_tls
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ret MysqlConfig)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (body
+      (ret (new MysqlConfig host port database username password true tls_cfg 5000))))
+
+  (fn transport_write
+    (params (mut conn MysqlConn) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls) (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn MysqlConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls) (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_exact_n
+    (params (mut conn MysqlConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (or (not (get conn ok)) (le want 0) (gt want MAX_PKT_BYTES)) (then (ret "")))
+      (let_mut cap 65536)
+      (if (le want 65536) (then (set cap want)))
+      (let_mut out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut reads 0)
+      (while (inv (and (ge got 0) (le got want) (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads))
+        (and (lt got want) (lt reads 4096))
+        (let rem (sub want got))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call transport_read conn ask))
+        (let clen (len chunk))
+        (if (eq clen 0)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "connection closed during MySQL read")
+            (ret "")))
+        (if (gt clen rem)
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "MySQL read overflow")
+            (ret "")))
+        (do (call sb::str_buf_push_bytes out chunk))
+        (set got (add got clen))
+        (set reads (add reads 1)))
+      (if (ne got want)
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "incomplete MySQL packet")
+          (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn send_packet
+    (params (mut conn MysqlConn) (val seq_id i64) (ref payload bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let pkt (call wire::mysql_frame_packet seq_id payload))
+      (if (not (call transport_write conn pkt))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "MySQL write failed")
+          (ret false)))
+      (ret true)))
+
+  (fn read_packet
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (let hdr4 (call read_exact_n conn 4))
+      (if (ne (len hdr4) 4) (then (ret "")))
+      (let h (call wire::mysql_parse_header hdr4))
+      (if (or (not (get h ok)) (lt (get h length) 0) (gt (get h length) MAX_PKT_BYTES))
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "invalid MySQL packet header")
+          (ret "")))
+      (set_field conn last_seq (get h seq_id))
+      (let plen (get h length))
+      (if (eq plen 0) (then (ret "")))
+      (let body (call read_exact_n conn plen))
+      (if (ne (len body) plen) (then (ret "")))
+      (ret body)))
+
+  (fn mysql_is_open
+    (params (ref conn MysqlConn))
+    (eff)
+    (ret bool)
+    (ens (eq result (get conn ok)))
+    (body (ret (get conn ok))))
+
+  (fn mysql_server_version
+    (params (ref conn MysqlConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn server_ver))))
+
+  (fn mysql_last_error
+    (params (ref conn MysqlConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn mysql_close
+    (params (mut conn MysqlConn))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (let _q (call send_packet conn 0 "\x01"))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn complete_auth_loop
+    (params (mut conn MysqlConn) (ref password bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let_mut rounds 0)
+      (while (inv (and (ge rounds 0) (le rounds 4))) (decreases (sub 4 rounds)) (lt rounds 4)
+        (let pkt (call read_packet conn))
+        (let n (len pkt))
+        (if (or (not (get conn ok)) (eq n 0))
+          (then
+            (set_field conn last_err "connection closed during MySQL auth")
+            (ret false)))
+        (let tag (load_u8 pkt 0))
+        (if (eq tag 0) (then (ret true)))
+        (if (eq tag 255)
+          (then
+            (let er (call wire::decode_err_packet pkt))
+            (set_field conn last_err_code (get er error_code))
+            (set_field conn last_err (get er message))
+            (ret false)))
+        (if (eq tag 1)
+          (then
+            ; AuthMoreData (caching_sha2_password): 0x03 fast-auth ok, 0x04 perform full auth
+            (if (and (ge n 2) (eq (load_u8 pkt 1) 3))
+              (then (set rounds (add rounds 1)))
+              (else
+                (if (and (ge n 2) (eq (load_u8 pkt 1) 4))
+                  (then
+                    (if (not (get conn use_tls))
+                      (then
+                        (set_field conn last_err "caching_sha2_password full auth requires TLS")
+                        (ret false)))
+                    (let_mut pb (call sb::str_buf_new 64))
+                    (do (call sb::str_buf_push_bytes pb password))
+                    (do (call sb::str_buf_push_u8 pb 0))
+                    (let nseq (band (add (band (get conn last_seq) 255) 1) 255))
+                    (if (not (call send_packet conn nseq (call sb::str_buf_finish pb))) (then (ret false)))
+                    (set rounds (add rounds 1)))
+                  (else
+                    (set_field conn last_err "unsupported MySQL AuthMoreData state")
+                    (ret false))))))
+          (else
+            (if (eq tag 254)
+              (then
+                ; AuthSwitchRequest: [0xFE][plugin\0][nonce(\0)]
+                (let z (call cur::index_of_byte pkt 1 n 0))
+                (if (lt z 1)
+                  (then
+                    (set_field conn last_err "malformed AuthSwitchRequest")
+                    (ret false)))
+                (let nplug (subslice_bytes pkt 1 (sub z 1)))
+                (let dstart (add z 1))
+                (let_mut dlen (sub n dstart))
+                (if (and (gt dlen 0) (eq (load_u8 pkt (sub n 1)) 0))
+                  (then (set dlen (sub dlen 1))))
+                (let nnonce (select (gt dlen 0) (subslice_bytes pkt dstart dlen) ""))
+                (let nresp (call auth::mysql_auth_response nplug password nnonce (get conn use_tls)))
+                (if (and (gt (len password) 0) (eq (len nresp) 0))
+                  (then
+                    (set_field conn last_err "unsupported AuthSwitch plugin or TLS required")
+                    (ret false)))
+                (let nseq (band (add (band (get conn last_seq) 255) 1) 255))
+                (if (not (call send_packet conn nseq nresp)) (then (ret false)))
+                (set rounds (add rounds 1)))
+              (else
+                (set_field conn last_err "unexpected MySQL authentication packet")
+                (ret false))))))
+      (set_field conn last_err "MySQL auth round limit exceeded")
+      (ret false)))
+
+  (fn mysql_connect
+    (params (ref cfg MysqlConfig))
+    (eff alloc clock fs net rng)
+    (ret MysqlConn)
+    (body
+      (let_mut conn (new MysqlConn false false -1 (call dummy_tls) "" 0 0 false 0 "" 0))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then
+          (set_field conn last_err "invalid MySQL port")
+          (ret conn)))
+      (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+      (if (lt fd 0)
+        (then
+          (set_field conn last_err "TCP connect failed")
+          (ret conn)))
+      (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+      (set conn (new MysqlConn true false fd (call dummy_tls) "" 0 0 false 0 "" 0))
+      ; 1. Read Initial Handshake v10 (seq 0)
+      (let hs_pkt (call read_packet conn))
+      (let hs (call wire::decode_handshake_v10 hs_pkt))
+      (if (not (get hs ok))
+        (then
+          (do (call mysql_close conn))
+          (set_field conn last_err "invalid MySQL Handshake v10")
+          (ret conn)))
+      (set_field conn server_ver (get hs server_ver))
+      (set_field conn conn_id (get hs conn_id))
+      (let srv_caps (get hs cap_flags))
+      (let dep_eof (ne (band srv_caps wire::CAP_DEPRECATE_EOF) 0))
+      (set_field conn deprecate_eof dep_eof)
+      (let base_caps (bor wire::CAP_LONG_PASSWORD wire::CAP_LONG_FLAG wire::CAP_PROTOCOL_41
+                          wire::CAP_TRANSACTIONS wire::CAP_SECURE_CONNECTION wire::CAP_PLUGIN_AUTH))
+      (let_mut caps base_caps)
+      (if dep_eof (then (set caps (bor caps wire::CAP_DEPRECATE_EOF))))
+      (if (gt (len (get cfg database)) 0) (then (set caps (bor caps wire::CAP_CONNECT_WITH_DB))))
+      (let_mut seq 1)
+      ; 2. Optional STARTTLS (SSLRequest + TLS 1.3 handshake)
+      (if (get cfg use_tls)
+        (then
+          (if (eq (band srv_caps wire::CAP_SSL) 0)
+            (then
+              (do (call mysql_close conn))
+              (set_field conn last_err "MySQL server does not advertise CAP_SSL")
+              (ret conn)))
+          (set caps (bor caps wire::CAP_SSL))
+          (if (not (call send_packet conn seq (call wire::encode_ssl_request caps)))
+            (then
+              (do (call mysql_close conn))
+              (ret conn)))
+          (let tc (call tls::tls_handshake_client fd (get cfg host) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then
+              (do (call tcp::close fd))
+              (set_field conn ok false)
+              (set_field conn fd -1)
+              (set_field conn last_err "MySQL STARTTLS TLS 1.3 handshake failed")
+              (ret conn)))
+          (set_field conn use_tls true)
+          (set_field conn tconn tc)
+          (set seq 2)))
+      (set_field conn cap_flags caps)
+      ; 3. HandshakeResponse41
+      (let plug0 (get hs auth_plugin))
+      (let plug (select (gt (len plug0) 0) plug0 "caching_sha2_password"))
+      (let aresp (call auth::mysql_auth_response plug (get cfg password) (get hs auth_nonce) (get cfg use_tls)))
+      (let hr41 (call wire::encode_handshake_response41 (get cfg username) aresp (get cfg database) plug caps))
+      (if (not (call send_packet conn seq hr41))
+        (then
+          (do (call mysql_close conn))
+          (ret conn)))
+      (if (not (call complete_auth_loop conn (get cfg password)))
+        (then
+          (do (call mysql_close conn))
+          (ret conn)))
+      (ret conn))))

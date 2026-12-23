@@ -18420,6 +18420,480 @@ class NativeCliSuite:
             assert metrics["tx_rollback"] == 1, f"metrics={metrics}"
             assert metrics["tx_desc_matched"] == 2, f"metrics={metrics}"
 
+    def test_ext_mysql_tls_caching_sha2_prepared_and_cel(self) -> None:
+        """Suite #91: Live E2E verification of ext/mysql (STARTTLS SSLRequest -> TLS 1.3,
+        caching_sha2_password fast-auth & TLS-only full-auth, AuthSwitchRequest ->
+        mysql_native_password, COM_PING, COM_QUERY text resultsets, CEL -> ext/cel/sql
+        DIALECT_MYSQL -> COM_STMT_PREPARE / COM_STMT_EXECUTE binary protocol + COM_STMT_CLOSE,
+        mysql_with_tx commit/rollback, and fail-closed security rejections)."""
+        import hashlib
+        import ssl
+        import struct
+        import threading
+
+        # 1. Verify ext/mysql plate & run unit test suite
+        run_cmd([self.terrane, "verify", "plates/ext/mysql", "-j", "4"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/mysql"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for MySQL STARTTLS TLS 1.3 interop test"
+
+        def py_caching_sha2(pw: bytes, nonce: bytes) -> bytes:
+            h1 = hashlib.sha256(pw).digest()
+            h2 = hashlib.sha256(h1).digest()
+            h3 = hashlib.sha256(h2 + nonce).digest()
+            return bytes(a ^ b for a, b in zip(h1, h3))
+
+        def py_mysql_native(pw: bytes, nonce: bytes) -> bytes:
+            h1 = hashlib.sha1(pw).digest()
+            h2 = hashlib.sha1(h1).digest()
+            h3 = hashlib.sha1(nonce + h2).digest()
+            return bytes(a ^ b for a, b in zip(h1, h3))
+
+        def lenc_str(s: bytes) -> bytes:
+            n = len(s)
+            if n < 251:
+                return bytes([n]) + s
+            return bytes([252]) + struct.pack("<H", n) + s
+
+        def rd_lenc_str(buf: bytes, pos: int) -> tuple[bytes, int]:
+            b = buf[pos]
+            pos += 1
+            if b < 251:
+                return buf[pos : pos + b], pos + b
+            if b == 252:
+                n = struct.unpack_from("<H", buf, pos)[0]
+                return buf[pos + 2 : pos + 2 + n], pos + 2 + n
+            raise ValueError(f"unsupported lenenc prefix {b}")
+
+        def send_pkt(sock: socket.socket, seq: int, payload: bytes) -> None:
+            n = len(payload)
+            hdr = bytes([n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, seq & 0xFF])
+            sock.sendall(hdr + payload)
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        def recv_pkt(sock: socket.socket) -> tuple[int, bytes] | None:
+            hdr = recv_exact(sock, 4)
+            if hdr is None:
+                return None
+            plen = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16)
+            seq = hdr[3]
+            body = recv_exact(sock, plen) if plen > 0 else b""
+            if body is None:
+                return None
+            return seq, body
+
+        def col_def(name: str, col_type: int) -> bytes:
+            nb = name.encode("utf-8")
+            return (
+                lenc_str(b"def") + lenc_str(b"appdb") + lenc_str(b"items") + lenc_str(b"items")
+                + lenc_str(nb) + lenc_str(nb)
+                + bytes([0x0C]) + struct.pack("<HIBHB", 0x3F, 64, col_type, 0, 0)
+            )
+
+        def ok_pkt(aff: int = 0, lid: int = 0, tag: int = 0) -> bytes:
+            return bytes([tag, aff & 0xFF, lid & 0xFF]) + struct.pack("<HH", 0x0002, 0)
+
+        def err_pkt(code: int, state: str, msg: str) -> bytes:
+            return bytes([0xFF]) + struct.pack("<H", code) + b"#" + state.encode("ascii") + msg.encode("utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="trn_mysql_e2e_") as td:
+            root = Path(td)
+            certs = root / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane MySQL Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            metrics = {
+                "starttls": 0,
+                "fast_auth_ok": 0,
+                "full_auth_ok": 0,
+                "native_switch_ok": 0,
+                "auth_denied": 0,
+                "ping_ok": 0,
+                "stmt_prepare": 0,
+                "stmt_execute": 0,
+                "stmt_close": 0,
+                "tx_begin": 0,
+                "tx_commit": 0,
+                "tx_rollback": 0,
+            }
+
+            def handle_client(conn: socket.socket) -> None:
+                try:
+                    conn.settimeout(10.0)
+                    nonce1 = b"12345678"
+                    nonce2 = b"901234567890"
+                    full_nonce = nonce1 + nonce2
+                    # CAP_LONG_PASSWORD|LONG_FLAG|CONNECT_WITH_DB|PROTOCOL_41|SSL|TRANSACTIONS|SECURE_CONN|PLUGIN_AUTH|DEPRECATE_EOF
+                    caps = 1 | 4 | 8 | 512 | 2048 | 8192 | 32768 | 524288 | 16777216
+                    hs = (
+                        bytes([10]) + b"8.4.0-terrane\x00"
+                        + struct.pack("<I", 42) + nonce1 + bytes([0])
+                        + struct.pack("<HBHHB", caps & 0xFFFF, 255, 0x0002, (caps >> 16) & 0xFFFF, 21)
+                        + (b"\x00" * 10) + nonce2 + bytes([0]) + b"caching_sha2_password\x00"
+                    )
+                    send_pkt(conn, 0, hs)
+
+                    p1 = recv_pkt(conn)
+                    if p1 is None:
+                        return
+                    seq, body = p1
+                    client_caps = struct.unpack_from("<I", body, 0)[0]
+                    is_tls = False
+                    if (client_caps & 2048) and len(body) == 32:
+                        # STARTTLS upgrade!
+                        conn = tls_ctx.wrap_socket(conn, server_side=True)
+                        is_tls = True
+                        with lock:
+                            metrics["starttls"] += 1
+                        p2 = recv_pkt(conn)
+                        if p2 is None:
+                            return
+                        seq, body = p2
+
+                    # Parse HandshakeResponse41
+                    pos = 32
+                    z = body.index(0, pos)
+                    user = body[pos:z].decode("utf-8")
+                    pos = z + 1
+                    alen = body[pos]
+                    pos += 1
+                    aresp = body[pos : pos + alen]
+
+                    if user == "fast":
+                        if aresp == py_caching_sha2(b"fast-pw", full_nonce):
+                            with lock:
+                                metrics["fast_auth_ok"] += 1
+                            send_pkt(conn, seq + 1, bytes([0x01, 0x03]))
+                            send_pkt(conn, seq + 2, ok_pkt())
+                        else:
+                            with lock:
+                                metrics["auth_denied"] += 1
+                            send_pkt(conn, seq + 1, err_pkt(1045, "28000", "Access denied for user 'fast'"))
+                            return
+                    elif user == "fullauth":
+                        # Request full auth (0x01, 0x04)
+                        send_pkt(conn, seq + 1, bytes([0x01, 0x04]))
+                        pf = recv_pkt(conn)
+                        if pf is None:
+                            return
+                        seqf, fbody = pf
+                        if is_tls and fbody == b"full-secret\x00":
+                            with lock:
+                                metrics["full_auth_ok"] += 1
+                            send_pkt(conn, seqf + 1, ok_pkt())
+                        else:
+                            send_pkt(conn, seqf + 1, err_pkt(1045, "28000", "Full auth failed"))
+                            return
+                    elif user == "legacy":
+                        # AuthSwitchRequest to mysql_native_password
+                        nat_nonce = b"abcdefghijklmnopqrst"
+                        send_pkt(conn, seq + 1, bytes([0xFE]) + b"mysql_native_password\x00" + nat_nonce + bytes([0]))
+                        pn = recv_pkt(conn)
+                        if pn is None:
+                            return
+                        seqn, nbody = pn
+                        if nbody == py_mysql_native(b"legacy-pw", nat_nonce):
+                            with lock:
+                                metrics["native_switch_ok"] += 1
+                            send_pkt(conn, seqn + 1, ok_pkt())
+                        else:
+                            send_pkt(conn, seqn + 1, err_pkt(1045, "28000", "Native auth failed"))
+                            return
+                    else:
+                        with lock:
+                            metrics["auth_denied"] += 1
+                        send_pkt(conn, seq + 1, err_pkt(1045, "28000", "Access denied"))
+                        return
+
+                    # Command loop
+                    stmts: dict[int, str] = {}
+                    next_sid = 1
+                    while not stop_ev.is_set():
+                        pkt = recv_pkt(conn)
+                        if pkt is None:
+                            return
+                        _cseq, cbody = pkt
+                        if not cbody:
+                            return
+                        cmd = cbody[0]
+                        if cmd == 1:  # COM_QUIT
+                            return
+                        elif cmd == 14:  # COM_PING
+                            with lock:
+                                metrics["ping_ok"] += 1
+                            send_pkt(conn, 1, ok_pkt())
+                        elif cmd == 3:  # COM_QUERY
+                            sql = cbody[1:].decode("utf-8")
+                            if sql == "START TRANSACTION":
+                                with lock:
+                                    metrics["tx_begin"] += 1
+                                send_pkt(conn, 1, ok_pkt())
+                            elif sql == "COMMIT":
+                                with lock:
+                                    metrics["tx_commit"] += 1
+                                send_pkt(conn, 1, ok_pkt())
+                            elif sql == "ROLLBACK":
+                                with lock:
+                                    metrics["tx_rollback"] += 1
+                                send_pkt(conn, 1, ok_pkt())
+                            elif sql.startswith("INSERT"):
+                                send_pkt(conn, 1, ok_pkt(1, 77))
+                            elif sql == "BAD SQL":
+                                send_pkt(conn, 1, err_pkt(1064, "42000", "You have an error in your SQL syntax"))
+                            else:
+                                # Text resultset (2 cols, 2 rows, row 1 col 1 NULL)
+                                send_pkt(conn, 1, bytes([2]))
+                                send_pkt(conn, 2, col_def("id", 8))
+                                send_pkt(conn, 3, col_def("label", 253))
+                                send_pkt(conn, 4, lenc_str(b"10") + lenc_str(b"alpha"))
+                                send_pkt(conn, 5, lenc_str(b"20") + bytes([0xFB]))
+                                send_pkt(conn, 6, ok_pkt(0, 0, 0xFE))
+                        elif cmd == 22:  # COM_STMT_PREPARE
+                            sql = cbody[1:].decode("utf-8")
+                            sid = next_sid
+                            next_sid += 1
+                            stmts[sid] = sql
+                            with lock:
+                                metrics["stmt_prepare"] += 1
+                            nparams = sql.count("?")
+                            # COM_STMT_PREPARE_OK: [0x00][u32 stmt_id][u16 ncols=2][u16 nparams][u8 0][u16 warn=0]
+                            send_pkt(conn, 1, bytes([0]) + struct.pack("<IHHBH", sid, 2, nparams, 0, 0))
+                            s = 2
+                            for i in range(nparams):
+                                send_pkt(conn, s, col_def(f"p{i+1}", 253))
+                                s += 1
+                            send_pkt(conn, s, col_def("price", 8))
+                            send_pkt(conn, s + 1, col_def("tag", 253))
+                        elif cmd == 23:  # COM_STMT_EXECUTE
+                            sid = struct.unpack_from("<I", cbody, 1)[0]
+                            sql = stmts.get(sid, "")
+                            # Parse 2 params from CEL: price >= ? AND tag = ?
+                            # Header: cmd(1) + stmt_id(4) + flags(1) + iter(4) = 10
+                            pos = 10
+                            null_bm = cbody[pos]
+                            pos += 1
+                            new_flag = cbody[pos]
+                            pos += 1
+                            assert null_bm == 0 and new_flag == 1
+                            t0, _u0, t1, _u1 = cbody[pos], cbody[pos + 1], cbody[pos + 2], cbody[pos + 3]
+                            pos += 4
+                            assert t0 == 8 and t1 == 253, (t0, t1)
+                            v0 = struct.unpack_from("<q", cbody, pos)[0]
+                            pos += 8
+                            v1, pos = rd_lenc_str(cbody, pos)
+                            assert "?" in sql and v0 == 25 and v1 == b"pro", (sql, v0, v1)
+                            with lock:
+                                metrics["stmt_execute"] += 1
+                            # Binary resultset: 2 rows (row 0: 49, "pro"; row 1: 99, NULL via bit (1+2)=3 -> 0x08)
+                            send_pkt(conn, 1, bytes([2]))
+                            send_pkt(conn, 2, col_def("price", 8))
+                            send_pkt(conn, 3, col_def("tag", 253))
+                            send_pkt(conn, 4, bytes([0x00, 0x00]) + struct.pack("<q", 49) + lenc_str(b"pro"))
+                            send_pkt(conn, 5, bytes([0x00, 0x08]) + struct.pack("<q", 99))
+                            send_pkt(conn, 6, ok_pkt(0, 0, 0xFE))
+                        elif cmd == 25:  # COM_STMT_CLOSE
+                            with lock:
+                                metrics["stmt_close"] += 1
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(16)
+            port = srv.getsockname()[1]
+
+            def serve_loop() -> None:
+                srv.settimeout(0.25)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_client, args=(c,), daemon=True).start()
+
+            t_srv = threading.Thread(target=serve_loop, daemon=True)
+            t_srv.start()
+
+            try:
+                app_dir = root / "plates" / "mysql_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+                deps = (
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/cel` (allow: `alloc`)\n- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n- `ext/sql` (allow: `alloc`)\n"
+                    "- `ext/cel` (allow: `alloc`)\n- `ext/mysql` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                )
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# mysql_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# mysql_app/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Behavior\n\n### `main() -> int`\nRuns live MySQL E2E checks.\n- Unchecked: `live test driver`\n",
+                    encoding="utf-8",
+                )
+                ca_path_esc = str(ca_crt).replace("\\", "\\\\")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module mysql_app/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
+  (use ext/cel/sql as csql)
+  (use ext/mysql/client as my)
+
+  (fn main
+    (params)
+    (eff alloc clock fs io net rng)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "{ca_path_esc}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+
+      ; Test A: STARTTLS TLS 1.3 + caching_sha2_password fast-auth + COM_PING + COM_QUERY + CEL binary prepared stmt + tx
+      (let cfg1 (call my::mysql_config_tls "127.0.0.1" {port} "appdb" "fast" "fast-pw" tcfg))
+      (let_mut c1 (call my::mysql_connect cfg1))
+      (if (not (call my::mysql_is_open c1)) (then (ret 10)))
+      (if (not (call cur::bytes_eq (call my::mysql_server_version c1) "8.4.0-terrane")) (then (ret 11)))
+      (if (not (call my::mysql_ping c1)) (then (ret 12)))
+
+      ; Text COM_QUERY with NULL
+      (let r1 (call my::mysql_query c1 "SELECT id, label FROM items"))
+      (if (or (not (get r1 ok)) (ne (call my::mysql_col_count r1) 2) (ne (call my::mysql_row_count r1) 2)) (then (ret 20)))
+      (if (ne (call my::mysql_cell_i64 r1 0 0) 10) (then (ret 21)))
+      (if (not (call cur::bytes_eq (call my::mysql_cell_text r1 0 1) "alpha")) (then (ret 22)))
+      (if (ne (call my::mysql_cell_i64 r1 1 0) 20) (then (ret 23)))
+      (if (not (call my::mysql_cell_is_null r1 1 1)) (then (ret 24)))
+
+      ; CEL -> ext/cel/sql DIALECT_MYSQL -> Binary Prepared Statement (COM_STMT_PREPARE + EXECUTE + CLOSE)
+      (let comp (call csql::compile_where "price >= 25 && tag == 'pro'" "price:int\\ntag:text\\n" sqld::DIALECT_MYSQL))
+      (if (not (call csql::where_is_ok comp)) (then (ret 30)))
+      (let_mut qbuf (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes qbuf "SELECT price, tag FROM products WHERE "))
+      (do (call sb::str_buf_push_bytes qbuf (call csql::where_sql comp)))
+      (let r2 (call my::mysql_query_params c1 (call sb::str_buf_finish qbuf) (call csql::where_params comp)))
+      (if (or (not (get r2 ok)) (ne (call my::mysql_row_count r2) 2)) (then (ret 31)))
+      (if (ne (call my::mysql_cell_i64 r2 0 0) 49) (then (ret 32)))
+      (if (not (call cur::bytes_eq (call my::mysql_cell_text r2 0 1) "pro")) (then (ret 33)))
+      (if (ne (call my::mysql_cell_i64 r2 1 0) 99) (then (ret 34)))
+      (if (not (call my::mysql_cell_is_null r2 1 1)) (then (ret 35)))
+
+      ; Closure transactions (commit + rollback)
+      (let tx_ok (lambda my::MysqlTxFn (cap) (params (mut c my::MysqlConn))
+                   (if (ne (call my::mysql_exec c "INSERT INTO audit VALUES(1)") 1) (then (ret -1)))
+                   (ret 7)))
+      (if (ne (call my::mysql_with_tx c1 tx_ok) 7) (then (ret 40)))
+      (let tx_ab (lambda my::MysqlTxFn (cap) (params (mut c my::MysqlConn))
+                   (let _a (call my::mysql_exec c "INSERT INTO audit VALUES(2)"))
+                   (ret -3)))
+      (if (ne (call my::mysql_with_tx c1 tx_ab) -3) (then (ret 41)))
+
+      ; Fail-closed SQL syntax ERR_Packet
+      (let rerr (call my::mysql_query c1 "BAD SQL"))
+      (if (or (get rerr ok) (ne (get rerr error_code) 1064)) (then (ret 45)))
+      (do (call my::mysql_close c1))
+
+      ; Test B: STARTTLS TLS 1.3 + caching_sha2_password FULL AUTH (0x01 0x04)
+      (let tcfg2 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      (let cfg2 (call my::mysql_config_tls "127.0.0.1" {port} "appdb" "fullauth" "full-secret" tcfg2))
+      (let_mut c2 (call my::mysql_connect cfg2))
+      (if (not (call my::mysql_is_open c2)) (then (ret 50)))
+      (do (call my::mysql_close c2))
+
+      ; Test C: TCP + AuthSwitchRequest -> mysql_native_password
+      (let cfg3 (call my::mysql_config_default "127.0.0.1" {port} "appdb" "legacy" "legacy-pw"))
+      (let_mut c3 (call my::mysql_connect cfg3))
+      (if (not (call my::mysql_is_open c3)) (then (ret 60)))
+      (do (call my::mysql_close c3))
+
+      ; Test D1: Fail-closed when caching_sha2_password requests full auth over plaintext TCP
+      (let cfg_pt (call my::mysql_config_default "127.0.0.1" {port} "appdb" "fullauth" "full-secret"))
+      (let cpt (call my::mysql_connect cfg_pt))
+      (if (call my::mysql_is_open cpt) (then (ret 70)))
+
+      ; Test D2: Fail-closed on invalid credentials
+      (let cfg_bad (call my::mysql_config_default "127.0.0.1" {port} "appdb" "fast" "wrong-pw"))
+      (let cbad (call my::mysql_connect cfg_bad))
+      (if (call my::mysql_is_open cbad) (then (ret 71)))
+      (if (not (call cur::bytes_eq (call my::mysql_last_error cbad) "Access denied for user 'fast'")) (then (ret 72)))
+
+      (do (host io.write_bytes "MYSQL_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+                exe_ext = ".exe" if os.name == "nt" else ""
+                bin_p = root / f"mysql_app{exe_ext}"
+                run_cmd([self.terrane, "build", "plates/mysql_app", "--native", "--no-verify", "-o", str(bin_p)], cwd=root)
+                out = run_cmd([str(bin_p)], cwd=root)
+                assert out.stdout.strip() == b"MYSQL_E2E_OK", f"mysql_app failed:\n{out.stdout!r}\n{out.stderr!r}"
+            finally:
+                stop_ev.set()
+                srv.close()
+                t_srv.join(timeout=2.0)
+
+            assert metrics["starttls"] == 2, f"metrics={metrics}"
+            assert metrics["fast_auth_ok"] == 1, f"metrics={metrics}"
+            assert metrics["full_auth_ok"] == 1, f"metrics={metrics}"
+            assert metrics["native_switch_ok"] == 1, f"metrics={metrics}"
+            assert metrics["auth_denied"] == 1, f"metrics={metrics}"
+            assert metrics["ping_ok"] == 1, f"metrics={metrics}"
+            assert metrics["stmt_prepare"] == 1, f"metrics={metrics}"
+            assert metrics["stmt_execute"] == 1, f"metrics={metrics}"
+            assert metrics["stmt_close"] == 1, f"metrics={metrics}"
+            assert metrics["tx_begin"] == 2, f"metrics={metrics}"
+            assert metrics["tx_commit"] == 1, f"metrics={metrics}"
+            assert metrics["tx_rollback"] == 1, f"metrics={metrics}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -18512,6 +18986,7 @@ class NativeCliSuite:
             self.test_xml_serdes_xpath_xslt_and_xquery,
             self.test_ext_kafka_wire_sasl_produce_fetch_and_consumer_groups,
             self.test_ext_mssql_tds8_login_fedauth_sp_executesql_and_cel,
+            self.test_ext_mysql_tls_caching_sha2_prepared_and_cel,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

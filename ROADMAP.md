@@ -6,8 +6,7 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 ## Now — Messaging & Data Stores
 
-- **Pure-Terrane Database & Messaging Clients (`ext/`):** Expand zero-C-dependency, Z3-verified wire clients alongside `ext/postgres`, `ext/sqlite`, `ext/redis`, `ext/kafka`, and `ext/mssql`:
-  - *MySQL / MariaDB / TiDB (`ext/mysql`):* Open MySQL binary TCP protocol with `caching_sha2_password` (`std/crypto/{rsa,sha512}` + `ext/tls`) and binary prepared statements.
+- **Pure-Terrane Database & Messaging Clients (`ext/`):** Expand zero-C-dependency, Z3-verified wire clients alongside `ext/postgres`, `ext/sqlite`, `ext/redis`, `ext/kafka`, `ext/mssql`, and `ext/mysql`:
   - *MongoDB (`ext/mongo`):* Open `OP_MSG` + BSON codec with SCRAM-SHA-256, `ext/tls`, and `std/compress/zstd`.
   - *ClickHouse (`ext/clickhouse`) & Cassandra / ScyllaDB (`ext/cassandra`):* ClickHouse HTTP(S) (`RowBinary`/`JSONEachRow` + Zstd, optional native TCP) and CQL Native v4/v5 binary TCP.
   - *NATS (`ext/nats`) & RabbitMQ (`ext/amqp`):* Lightweight NATS + JetStream TCP/TLS client and AMQP 0-9-1 broker client.
