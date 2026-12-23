@@ -499,4 +499,28 @@
       (if (le (add cp 2) n)
         (then (do (call sb::str_buf_push_slice out sn (add cp 2) (sub n (add cp 2))))))
       (ret (call sb::str_buf_finish out))))
+
+  ; Materializes a mutable heap copy of a bytes literal arg so `mut bytes` callees never write into `.rodata`.
+  (fn sc_emit_mut_bytes_arg
+    (params (ref ae_s bytes) (mut pre sb::StrBuf) (mut call_sb sb::StrBuf) (mut meta buf))
+    (eff alloc)
+    (req (ge (len meta) 3))
+    (ret unit)
+    (body
+      (let byid (load meta 1))
+      (if (and (ge byid 0) (lt byid 100000000)) (then (store meta 1 (add byid 1))))
+      (do (call sb::str_buf_push_bytes pre "    (let __by"))
+      (do (call sb::str_buf_push_i64 pre byid))
+      (do (call sb::str_buf_push_bytes pre " (alloc_bytes (len "))
+      (do (call sb::str_buf_push_bytes pre ae_s))
+      (do (call sb::str_buf_push_bytes pre ")))\n    (copy_bytes __by"))
+      (do (call sb::str_buf_push_i64 pre byid))
+      (do (call sb::str_buf_push_bytes pre " 0 "))
+      (do (call sb::str_buf_push_bytes pre ae_s))
+      (do (call sb::str_buf_push_bytes pre " 0 (len "))
+      (do (call sb::str_buf_push_bytes pre ae_s))
+      (do (call sb::str_buf_push_bytes pre "))\n"))
+      (do (call sb::str_buf_push_bytes call_sb "__by"))
+      (do (call sb::str_buf_push_i64 call_sb byid))
+      (ret unit)))
 )

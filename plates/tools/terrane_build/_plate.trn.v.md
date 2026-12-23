@@ -4,11 +4,11 @@ Capability-scoped zero-Rust native builder executable (`terrane-build`) handling
 `run`, `plate compose`, and `bootstrap` (plus internal silent `--native` and `--component` emission
 for sibling tools).
 
-Strictly isolated to `alloc, io, fs` — zero `smt`, zero `net`, zero `http`, and zero `db` code.
+Strictly isolated to `alloc, io, clock, fs, proc` — zero `smt`, zero `net`, zero `http`, and zero `db` code.
 Sole binary in the `terrane` toolchain linking the target-isolated `native/*` backends.
 
 ## Permissions
-- Only: `alloc, io, fs`
+- Only: `alloc, io, clock, fs, proc`
 
 ## Entrypoint
 - `tools/terrane_build/main::main`

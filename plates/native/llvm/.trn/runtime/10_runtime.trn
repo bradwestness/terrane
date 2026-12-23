@@ -132,7 +132,8 @@
       (do (call emit_libc_decls ctx b))
       (do (call sb::str_buf_push_bytes b RT_GLOBALS))
       (do (call sb::str_buf_push_bytes b RT_ARENA_FN))
-      (do (call sb::str_buf_push_bytes b RT_DESC_FNS))))
+      (do (call sb::str_buf_push_bytes b RT_DESC_FNS))
+      (do (call emit_simd_runtime ctx b))))
 
   (fn emit_c_main_wrapper
     (params (mut b sb::StrBuf) (val main_ret_ptr bool) (val main_has_arg bool))

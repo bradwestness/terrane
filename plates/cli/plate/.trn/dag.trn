@@ -1,0 +1,124 @@
+; Pure multi-Plate dependency wave scheduler & `_plate.trn.v.md` metadata extractor.
+(module cli/plate/dag
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_PLATES i64 256)
+  (const MAX_EDGES i64 4096)
+
+  ; Computes Kahn's topological wave assignment for `n` Plates.
+  ; Edge `k`: `edges_u[k]` depends on `edges_v[k]` (so `out_waves[v] < out_waves[u]`).
+  ; Returns number of waves (`0..=n`), or `-1` on a dependency cycle.
+  (fn plan_plate_waves
+    (params (val n i64) (ref edges_u buf) (ref edges_v buf) (val edge_count i64) (mut out_waves buf))
+    (eff alloc)
+    (req (and (ge n 0) (le n MAX_PLATES) (ge edge_count 0) (le edge_count MAX_EDGES)
+              (ge (len edges_u) edge_count) (ge (len edges_v) edge_count) (ge (len out_waves) n)))
+    (ens (or (eq result -1) (and (ge result 0) (le result n))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store out_waves i -1)
+        (set i (add i 1)))
+      (if (eq n 0) (then (ret 0)))
+      (let ready (alloc n))
+      (let_mut scheduled 0)
+      (let_mut wave 0)
+      (while (inv (and (ge wave 0) (le wave n) (ge scheduled 0) (le scheduled n)))
+        (decreases (sub n wave))
+        (and (lt wave n) (lt scheduled n))
+        (let_mut u0 0)
+        (while (inv (and (ge u0 0) (le u0 n))) (decreases (sub n u0)) (lt u0 n)
+          (store ready u0 (select (lt (load out_waves u0) 0) 1 0))
+          (set u0 (add u0 1)))
+        (let_mut ek 0)
+        (while (inv (and (ge ek 0) (le ek edge_count))) (decreases (sub edge_count ek)) (lt ek edge_count)
+          (let u (load edges_u ek))
+          (let v (load edges_v ek))
+          (if (and (ge u 0) (lt u n) (ge v 0) (lt v n))
+            (then
+              (let wv (load out_waves v))
+              (if (or (lt wv 0) (ge wv wave))
+                (then (store ready u 0)))))
+          (set ek (add ek 1)))
+        (let_mut placed 0)
+        (let_mut u1 0)
+        (while (inv (and (ge u1 0) (le u1 n) (ge placed 0) (le placed u1))) (decreases (sub n u1)) (lt u1 n)
+          (if (eq (load ready u1) 1)
+            (then
+              (store out_waves u1 wave)
+              (set placed (add placed 1))))
+          (set u1 (add u1 1)))
+        (if (eq placed 0) (then (break)))
+        (let next_sched (add scheduled placed))
+        (if (gt next_sched n) (then (set scheduled n)) (else (set scheduled next_sched)))
+        (set wave (add wave 1)))
+      (if (lt scheduled n) (then (ret -1)))
+      (ret wave)))
+
+  ; Returns `true` if `_plate.trn.v.md` declares `## Entrypoint` or `## Routes`.
+  (fn manifest_is_executable
+    (params (ref manifest_md bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len manifest_md))
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096))) (decreases (sub 4096 g)) (and (lt pos n) (lt g 4096))
+        (let nl (call cur::index_of_byte manifest_md pos n 10))
+        (let end0 (select (ge nl pos) nl n))
+        (let end (select (and (gt end0 pos) (eq (load_u8 manifest_md (sub end0 1)) 13)) (sub end0 1) end0))
+        (let llen (sub end pos))
+        (if (and (ge llen 13) (call cur::slices_eq manifest_md pos 13 "## Entrypoint" 0 13))
+          (then (ret true)))
+        (if (and (ge llen 9) (call cur::slices_eq manifest_md pos 9 "## Routes" 0 9))
+          (then (ret true)))
+        (set pos (select (ge nl pos) (add nl 1) n))
+        (set g (add g 1)))
+      (ret false)))
+
+  ; Extracts `\n`-separated dependency names from `## Dependencies` in `_plate.trn.v.md`.
+  (fn parse_manifest_deps
+    (params (ref manifest_md bytes))
+    (eff alloc)
+    (req (le (len manifest_md) 131072))
+    (ens (le (len result) (add (len manifest_md) 1)))
+    (ret bytes)
+    (body
+      (let n (len manifest_md))
+      (let out (call sb::str_buf_new 128))
+      (let_mut in_deps false)
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub 4096 g)) (and (lt pos n) (lt g 4096))
+        (let nl (call cur::index_of_byte manifest_md pos n 10))
+        (let end0 (select (ge nl pos) nl n))
+        (let end (select (and (gt end0 pos) (eq (load_u8 manifest_md (sub end0 1)) 13)) (sub end0 1) end0))
+        (let llen (sub end pos))
+        (let next_pos (select (ge nl pos) (add nl 1) n))
+        (if (and (ge llen 3) (call cur::slices_eq manifest_md pos 3 "## " 0 3))
+          (then
+            (set in_deps (and (ge llen 15) (call cur::slices_eq manifest_md pos 15 "## Dependencies" 0 15))))
+          (else
+            (if (and in_deps (ge llen 4) (eq (load_u8 manifest_md pos) 45))
+              (then
+                (let b1 (call cur::index_of_byte manifest_md pos end 96))
+                (if (and (ge b1 pos) (lt (add b1 1) end))
+                  (then
+                    (let b2 (call cur::index_of_byte manifest_md (add b1 1) end 96))
+                    (if (and (gt b2 (add b1 1)) (le b2 end))
+                      (then
+                        (let dlen (sub b2 (add b1 1)))
+                        (if (le (add (get out count) (add dlen 1)) (add n 1))
+                          (then
+                            (do (call sb::str_buf_push_slice out manifest_md (add b1 1) dlen))
+                            (do (call sb::str_buf_push_u8 out 10))))))))))))
+        (set pos next_pos)
+        (set g (add g 1)))
+      (let res (call sb::str_buf_finish out))
+      (if (gt (len res) (add n 1)) (then (ret (alloc_bytes 0))))
+      (ret res)))
+)

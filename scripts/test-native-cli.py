@@ -15442,6 +15442,206 @@ class NativeCliSuite:
             disk_row = json.loads(r_stdin.stdout.decode("utf-8").strip())
             assert disk_row["id"] == "disk-7" and disk_row["passed"] is True and disk_row["reward"] == 1.0, disk_row
 
+    def test_wasm_simd128_and_parallel_build_all(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_simd_par_") as td:
+            td_path = Path(td)
+
+            # 1. Emit `std/core/simd` -> `.wasm` and verify real Wasm 2.0 SIMD128 `0xFD` opcodes + V8 validation
+            simd_wasm = td_path / "simd.wasm"
+            run_cmd(
+                [self.terrane, "emit", "plates/std/core/simd.trn.v.md", "-o", str(simd_wasm)],
+                cwd=self.repo_root,
+            )
+            wbytes = simd_wasm.read_bytes()
+            for marker in (
+                b"\xfd\x00",
+                b"\xfd\x0b",
+                b"\xfd\x51",
+                b"\xfd\x0f",
+                b"\xfd\x23",
+                b"\xfd\x64",
+                b"\xfd\xce\x01",
+                b"\xfd\xd1\x01",
+                b"\xfd\xf0\x01",
+                b"\xfd\xf2\x01",
+            ):
+                assert marker in wbytes, f"missing Wasm SIMD128 opcode {marker.hex()} in std/core/simd.wasm"
+
+            deno_bin = shutil.which("deno")
+            if deno_bin:
+                js = f"""
+                const b = await Deno.readFile({json.dumps(str(simd_wasm))});
+                if (!WebAssembly.validate(b)) throw new Error("std/core/simd.wasm failed V8 WebAssembly.validate");
+                const {{ instance }} = await WebAssembly.instantiate(b);
+                const e = instance.exports;
+                if (typeof e.xor_bytes !== "function" || typeof e.dot_f64 !== "function") throw new Error("missing exports");
+                """
+                run_cmd([deno_bin, "eval", js], cwd=self.repo_root)
+
+            # 2. Cross-target differential parity: Wasm SIMD128 (`runtime/wasm`) == Native (SSE2/NEON) == LLVM IR
+            dp = td_path / "simd_diff"
+            (dp / ".trn").mkdir(parents=True)
+            (dp / "_plate.trn.v.md").write_text(
+                "# simd_diff\n\n## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `simd_diff/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (dp / "main.trn.v.md").write_text(
+                "# simd_diff/main\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\nRuns all 8 SIMD128 intrinsics and prints deterministic checksums.\n\n- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (dp / ".trn" / "main.trn").write_text(
+                "(module simd_diff/main\n"
+                "  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64)\n"
+                "    (body\n"
+                "      (let a (alloc_bytes 37))\n"
+                "      (let b (alloc_bytes 37))\n"
+                "      (let dst (alloc_bytes 37))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 37))) (decreases (sub 37 i)) (lt i 37)\n"
+                "        (store_u8 a i (band (add (mul i 3) 7) 255))\n"
+                "        (store_u8 b i (band (bxor 165 i) 255))\n"
+                "        (set i (add i 1)))\n"
+                "      (simd_xor_bytes dst a b 37)\n"
+                "      (let_mut xsum 0)\n"
+                "      (let_mut j 0)\n"
+                "      (while (inv (and (ge j 0) (le j 37) (ge xsum 0) (le xsum (mul j 255)))) (decreases (sub 37 j)) (lt j 37)\n"
+                "        (set xsum (add xsum (load_u8 dst j)))\n"
+                "        (set j (add j 1)))\n"
+                "      (let fhit (simd_find_u8 dst 0 37 (load_u8 dst 35)))\n"
+                "      (let va (alloc 5))\n"
+                "      (let vb (alloc 5))\n"
+                "      (let vd (alloc 5))\n"
+                "      (store va 0 10) (store va 1 -20) (store va 2 300) (store va 3 4000) (store va 4 50000)\n"
+                "      (store vb 0 1) (store vb 1 2) (store vb 2 -3) (store vb 3 4) (store vb 4 5)\n"
+                "      (simd_add_i64 vd va vb 5)\n"
+                "      (let s_add (simd_sum_i64 vd 5))\n"
+                "      (simd_sub_i64 vd va vb 5)\n"
+                "      (let s_sub (simd_sum_i64 vd 5))\n"
+                "      (let fa (alloc 5))\n"
+                "      (let fb (alloc 5))\n"
+                "      (let fd (alloc 5))\n"
+                "      (store fa 0 (f64_to_bits 1.5)) (store fa 1 (f64_to_bits -2.0)) (store fa 2 (f64_to_bits 3.25)) (store fa 3 (f64_to_bits 4.0)) (store fa 4 (f64_to_bits 0.5))\n"
+                "      (store fb 0 (f64_to_bits 2.0)) (store fb 1 (f64_to_bits 3.0)) (store fb 2 (f64_to_bits 4.0)) (store fb 3 (f64_to_bits -0.5)) (store fb 4 (f64_to_bits 10.0))\n"
+                "      (simd_add_f64 fd fa fb 5)\n"
+                "      (let fa4 (load fd 4))\n"
+                "      (simd_mul_f64 fd fa fb 5)\n"
+                "      (let fm2 (load fd 2))\n"
+                "      (let dbits (f64_to_bits (simd_dot_f64 fa fb 5)))\n"
+                "      (do (host io.write_i64 xsum) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 fhit) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 s_add) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 s_sub) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 fa4) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 fm2) (host io.write_bytes \",\")\n"
+                "          (host io.write_i64 dbits) (host io.write_bytes \"\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            diff_wasm = td_path / "simd_diff.wasm"
+            run_cmd([self.terrane, "build", str(dp), "-o", str(diff_wasm)], cwd=self.repo_root)
+            wasm_out = run_cmd([self.terrane, "run", str(diff_wasm)], cwd=self.repo_root).stdout.decode("utf-8").strip()
+
+            diff_bin = td_path / ("simd_diff.exe" if IS_WINDOWS else "simd_diff_bin")
+            run_cmd([self.terrane, "build", str(dp), "--native", "-o", str(diff_bin)], cwd=self.repo_root)
+            nat_out = run_cmd([str(diff_bin)], cwd=self.repo_root).stdout.decode("utf-8").strip()
+            assert wasm_out == nat_out and ",54299,54281," in nat_out, (wasm_out, nat_out)
+
+            # LLVM IR lowering + cross-compilation smoke across all 4 native targets
+            diff_ll = td_path / "simd_diff.ll"
+            run_cmd([self.terrane, "build", str(dp), "--target", "llvm", "--no-verify", "-o", str(diff_ll)], cwd=self.repo_root)
+            ll_txt = diff_ll.read_text(encoding="utf-8")
+            for sym in ("<16 x i8>", "<2 x i64>", "<2 x double>", "@trn_rt_simd_binop", "@trn_rt_simd_find_u8", "@trn_rt_simd_sum_i64", "@trn_rt_simd_dot_f64"):
+                assert sym in ll_txt, f"missing {sym} in LLVM IR"
+            for tgt, ext in (("linux-arm64", ".a64"), ("macos-arm64", ".macho"), ("windows-x86_64", ".exe")):
+                out_x = td_path / f"simd_diff{ext}"
+                run_cmd([self.terrane, "build", str(dp), "--target", tgt, "--no-verify", "-o", str(out_x)], cwd=self.repo_root)
+                assert out_x.stat().st_size > 1024
+
+            # 3. Z3 must reject out-of-bounds `simd_*` calls
+            bad_trn = td_path / "bad_simd.trn"
+            bad_trn.write_text(
+                "(module bad_simd\n"
+                "  (fn oob (params (mut dst bytes) (ref a bytes) (ref b bytes))\n"
+                "    (eff) (req (and (eq (len dst) (len a)) (eq (len b) (len a)))) (ret unit)\n"
+                "    (body (simd_xor_bytes dst a b (add (len a) 1)) (ret unit))))\n",
+                encoding="utf-8",
+            )
+            r_oob = run_cmd([self.terrane, "prove", str(bad_trn), "--no-cache"], cwd=self.repo_root, expect_ok=False)
+            assert r_oob.returncode != 0 and b"simd_bounds" in (r_oob.stdout + r_oob.stderr), (r_oob.stdout, r_oob.stderr)
+
+            # 4. Parallel multi-core Plate builds (`terrane build --all`): diamond DAG, cache hits, cycle rejection, tools build
+            ws = td_path / "ws"
+            def mk_plate(name: str, deps: list[str], executable: bool, msg: str = "") -> None:
+                p = ws / name
+                (p / ".trn").mkdir(parents=True)
+                dep_sec = "\n## Dependencies\n" + "".join(f"- `{d}` (allow: `pure`)\n" for d in deps) + "\n" if deps else "\n"
+                ep_sec = f"## Entrypoint\n- `{name}/main::main`\n\n" if executable else ""
+                (p / "_plate.trn.v.md").write_text(
+                    f"# {name}\n\n## Permissions\n- Only: `alloc, io`\n{dep_sec}{ep_sec}## Limits\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                if executable:
+                    (p / "main.trn.v.md").write_text(
+                        f"# {name}/main\n\n## Permissions\n- Only: `alloc, io`\n\n## Behavior\n\n### `main() -> int`\nPrints tag.\n\n- Returns `result == 0`\n",
+                        encoding="utf-8",
+                    )
+                    (p / ".trn" / "main.trn").write_text(
+                        f"(module {name}/main\n  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64)\n    (body (do (host io.write_bytes \"{msg}\\n\")) (ret 0))))\n",
+                        encoding="utf-8",
+                    )
+
+            mk_plate("core_lib", [], False)
+            mk_plate("mid_a", ["core_lib"], True, "MID_A")
+            mk_plate("mid_b", ["core_lib"], True, "MID_B")
+            mk_plate("top_app", ["mid_a", "mid_b"], True, "TOP_APP")
+
+            out_ws = td_path / "ws_out"
+            r_all = run_cmd(
+                [self.terrane, "build", "--all", str(ws), "-o", str(out_ws), "--native", "--no-verify", "-j", "4", "--json"],
+                cwd=self.repo_root,
+            )
+            rep = json.loads(r_all.stdout.decode("utf-8"))
+            assert rep["ok"] is True and rep["waves"] == 3 and rep["built"] == 3 and rep["failed"] == 0, rep
+            by_name = {p["name"]: p for p in rep["plates"]}
+            assert by_name["mid_a"]["wave"] == 1 and by_name["mid_b"]["wave"] == 1 and by_name["top_app"]["wave"] == 2, rep
+            top_out = run_cmd([by_name["top_app"]["out"]], cwd=self.repo_root).stdout.decode("utf-8").strip()
+            assert top_out == "TOP_APP", top_out
+
+            # Second run should hit artifact cache for all 3 Plates
+            r_cached = run_cmd(
+                [self.terrane, "build", "--all", str(ws), "-o", str(out_ws), "--native", "--no-verify", "-j", "4", "--json"],
+                cwd=self.repo_root,
+            )
+            rep2 = json.loads(r_cached.stdout.decode("utf-8"))
+            assert rep2["ok"] is True and rep2["built"] == 3 and rep2["cached"] == 3, rep2
+
+            # Cyclic dependency graph must fail closed
+            cyc = td_path / "cyc"
+            for nm, dep in (("cyc_a", "cyc_b"), ("cyc_b", "cyc_a")):
+                cp = cyc / nm
+                (cp / ".trn").mkdir(parents=True)
+                (cp / "_plate.trn.v.md").write_text(
+                    f"# {nm}\n\n## Permissions\n- Only: `io`\n\n## Dependencies\n- `{dep}` (allow: `pure`)\n\n## Entrypoint\n- `{nm}/main::main`\n",
+                    encoding="utf-8",
+                )
+            r_cyc = run_cmd(
+                [self.terrane, "build", "--all", str(cyc), "-o", str(td_path / "cyc_out"), "--no-verify"],
+                cwd=self.repo_root,
+                expect_ok=False,
+            )
+            assert r_cyc.returncode != 0 and b"cyclic" in (r_cyc.stdout + r_cyc.stderr), (r_cyc.stdout, r_cyc.stderr)
+
+            # Real parallel multi-core build of all 5 toolchain binaries (`plates/tools`)
+            tools_out = td_path / "tools_out"
+            r_tools = run_cmd(
+                [self.terrane, "build", "--all", "plates/tools", "-o", str(tools_out), "--native", "--no-verify", "-j", "5", "--json"],
+                cwd=self.repo_root,
+            )
+            trep = json.loads(r_tools.stdout.decode("utf-8"))
+            assert trep["ok"] is True and trep["built"] == 5 and trep["failed"] == 0 and trep["waves"] >= 2, trep
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -15523,6 +15723,7 @@ class NativeCliSuite:
             self.test_phase5c_sqlite_positional_io_and_pg_pipeline,
             self.test_phase5d_benchmark_hygiene_microsecond_latency_and_errors,
             self.test_terrane_oracle_grammar_and_jsonl_batch,
+            self.test_wasm_simd128_and_parallel_build_all,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

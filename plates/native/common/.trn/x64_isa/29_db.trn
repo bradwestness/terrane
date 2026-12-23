@@ -56,7 +56,8 @@
       (if (call cs::is_rt_used ctx 41) (then (do (call x64_emit_rt_db_get ctx))))
       (if (call cs::is_rt_used ctx 42) (then (do (call x64_emit_rt_db_put ctx))))
       (if (call cs::is_rt_used ctx 43) (then (do (call x64_emit_rt_db_delete ctx))))
-      (do (call x64_emit_rt_atomics ctx))))
+      (do (call x64_emit_rt_atomics ctx))
+      (do (call x64_emit_rt_simd ctx))))
 
   (fn x64_emit_fs_host
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))

@@ -400,6 +400,7 @@
       (let_mut use_wasm_exec 0)
       (let_mut use_arena_scope 0)
       (let_mut use_mem 0)
+      (let_mut simd_mask 0)
       (let_mut ninit 0)
       (while
         (inv (and (ge ninit 0) (le ninit 92)))
@@ -536,9 +537,15 @@
               (and (eq length 3) (eq h 12098674878))
               (and (eq length 5) (eq h 207625368827322))
               (and (eq length 10) (eq h 5350554302160622)))
-              (then (set use_mem 1)))))
+              (then (set use_mem 1)))
+            (let sslot (call simd_helper_slot h length))
+            (if (and (ge sslot 0) (lt sslot 8))
+              (then
+                (set simd_mask (bor simd_mask (shl 1 sslot)))
+                (set use_mem 1)))))
         (set i (add i 1)))
       (store mod_info 1 use_mem)
+      (store mod_info MI_SIMD_MASK simd_mask)
       (let_mut imp 0)
       (set imp (call assign_import_slot mod_info 2 use_io imp))
       (set imp (call assign_import_slot mod_info 7 use_io_bytes imp))
@@ -1807,8 +1814,18 @@
       (let code_sec (alloc_bytes 2097152))
       (let fn_buf (alloc_bytes 32768))
 
+      ; Count referenced Wasm SIMD128 (`0xFD`) helper functions (0 when module uses no `simd_*`).
+      (let simd_mask (load mod_info MI_SIMD_MASK))
+      (let_mut simd_cnt 0)
+      (let_mut smi 0)
+      (while (inv (and (ge smi 0) (le smi 8) (ge simd_cnt 0) (le simd_cnt smi))) (decreases (sub 8 smi)) (lt smi 8)
+        (if (ne (band simd_mask (shl 1 smi)) 0) (then (set simd_cnt (add simd_cnt 1))))
+        (store mod_info (add MI_SIMD_FIDX_BASE smi) -1)
+        (store mod_info (add MI_SIMD_TIDX_BASE smi) -1)
+        (set smi (add smi 1)))
+
       ; Header counts for type, import, export sections (`func_sec` & `code_sec` written after Pass 1)
-      (let total_types (add imp_count (add fn_count ftype_cnt)))
+      (let total_types (add imp_count (add fn_count (add ftype_cnt simd_cnt))))
       (let_mut tpos (call write_uleb type_sec 0 total_types))
       (let_mut ipos (call write_uleb imp_sec 0 imp_count))
       (let exp_count (add root_fn_count (add (select (eq uses_mem 1) 2 0) (select (gt clos_cnt 0) 1 0))))
@@ -2021,8 +2038,41 @@
         (set tidx (add tidx 1))
         (set fti (add fti 1)))
 
-      ; Populate Function section (internal bodies + req wrappers + closure thunks) & Export section
-      (let total_defs (add (add fn_count req_fn_count) clos_cnt))
+      ; Emit Wasm SIMD128 helper signatures (only when referenced)
+      (let_mut sti 0)
+      (while (inv (and (ge sti 0) (le sti 8) (ge tpos 0) (le tpos 65536))) (decreases (sub 8 sti)) (lt sti 8)
+        (if (ne (band simd_mask (shl 1 sti)) 0)
+          (then
+            (store mod_info (add MI_SIMD_TIDX_BASE sti) tidx)
+            (set tpos (call write_u8 type_sec tpos 96))
+            (if (le sti 5)
+              (then
+                (set tpos (call write_u8 type_sec tpos 4))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (if (eq sti 5)
+                  (then (set tpos (call write_u8 type_sec tpos 1)) (set tpos (call write_u8 type_sec tpos 126)))
+                  (else (set tpos (call write_u8 type_sec tpos 0)))))
+              (elif (eq sti 6)
+                (set tpos (call write_u8 type_sec tpos 2))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 1))
+                (set tpos (call write_u8 type_sec tpos 126)))
+              (else
+                (set tpos (call write_u8 type_sec tpos 3))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 127))
+                (set tpos (call write_u8 type_sec tpos 1))
+                (set tpos (call write_u8 type_sec tpos 124))))
+            (set tidx (add tidx 1))))
+        (set sti (add sti 1)))
+
+      ; Populate Function section (internal bodies + req wrappers + closure thunks + SIMD128 helpers) & Export section
+      (let total_defs (add (add (add fn_count req_fn_count) clos_cnt) simd_cnt))
       (let_mut fpos (call write_uleb func_sec 0 total_defs))
       (let_mut cpos (call write_uleb code_sec 0 total_defs))
       (let_mut wrap_fidx (add imp_count fn_count))
@@ -2067,6 +2117,17 @@
           (then (set cwtidx (load mod_info (add FTYPES_BASE (add (mul cfty 7) 6))))))
         (set fpos (call write_uleb func_sec fpos (select (ge cwtidx 0) cwtidx 0)))
         (set cti (add cti 1)))
+      ; Append referenced SIMD128 helper function indices to Function section & record their Wasm fidx
+      (let_mut simd_fidx (add (add (add imp_count fn_count) req_fn_count) clos_cnt))
+      (let_mut sfi 0)
+      (while (inv (and (ge sfi 0) (le sfi 8) (ge fpos 0) (le fpos 16384))) (decreases (sub 8 sfi)) (lt sfi 8)
+        (if (ne (band simd_mask (shl 1 sfi)) 0)
+          (then
+            (store mod_info (add MI_SIMD_FIDX_BASE sfi) simd_fidx)
+            (let stidx (load mod_info (add MI_SIMD_TIDX_BASE sfi)))
+            (set fpos (call write_uleb func_sec fpos (select (ge stidx 0) stidx 0)))
+            (set simd_fidx (add simd_fidx 1))))
+        (set sfi (add sfi 1)))
 
       (if (eq uses_mem 1)
         (then (set epos (call write_mem_exports exp_sec epos))))
@@ -2116,6 +2177,13 @@
         (if (and (ge cfty 0) (lt cfty MAX_FTYPES))
           (then (set cpos (call emit_clos_thunk mod_info cfty tgt_fidx che cewt fn_buf code_sec cpos))))
         (set ki (add ki 1)))
+
+      ; Pass 5 over referenced Wasm SIMD128 (`0xFD`) helpers
+      (let_mut sbi 0)
+      (while (inv (and (ge sbi 0) (le sbi 8) (ge cpos 0) (le cpos 2097152))) (decreases (sub 8 sbi)) (lt sbi 8)
+        (if (ne (band simd_mask (shl 1 sbi)) 0)
+          (then (set cpos (call append_simd_wasm_body sbi code_sec cpos))))
+        (set sbi (add sbi 1)))
 
       ; Fail closed if any section scratch buffer saturated or overflowed (never emit truncated Wasm).
       (if (or (ge tpos (len type_sec))

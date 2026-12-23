@@ -1,0 +1,101 @@
+; Hardware SSE2 runtime helpers and call-site lowering for 128-bit `simd_*` intrinsics (x86-64 ELF & PE).
+(module native/common/x64_isa
+  (use native/common/state as cs)
+
+  ; Emits reachability-gated SSE2 SIMD128 runtime helpers into slots 124..127.
+  (fn x64_emit_rt_simd
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      ; Slot 124: __rt_simd_binop(rdi=dst, rsi=a, rdx=b, rcx=n, r8=kind: 0=xor,1=add64,2=sub64,3=fadd,4=fmul) -> rax=0
+      (if (call cs::is_rt_used ctx 124)
+        (then
+          (store (get ctx st) 124 (load (get ctx st) 0))
+          (do (call cs::emit_raw_bytes ctx "\x48\x85\xc9\x0f\x8e\x5c\x01\x00\x00\x48\x8b\x7f\x08\x48\x8b\x76\x08\x48\x8b\x52\x08\x4d\x85\xc0\x75\x4a\x48\x83\xf9\x10\x72\x22\xf3\x0f\x6f\x06\xf3\x0f\x6f\x0a\x66\x0f\xef\xc1\xf3\x0f\x7f\x07\x48\x83\xc6\x10\x48\x83\xc2\x10\x48\x83\xc7\x10\x48\x83\xe9\x10"))
+          (do (call cs::emit_raw_bytes ctx "\xeb\xd8\x48\x85\xc9\x0f\x84\x1a\x01\x00\x00\x8a\x06\x32\x02\x88\x07\x48\xff\xc6\x48\xff\xc2\x48\xff\xc7\x48\xff\xc9\x75\xe3\xe9\x01\x01\x00\x00\x49\x83\xf8\x01\x75\x3f\x48\x83\xf9\x02\x72\x22\xf3\x0f\x6f\x06\xf3\x0f\x6f\x0a\x66\x0f\xd4\xc1\xf3\x0f\x7f\x07"))
+          (do (call cs::emit_raw_bytes ctx "\x48\x83\xc6\x10\x48\x83\xc2\x10\x48\x83\xc7\x10\x48\x83\xe9\x02\xeb\xd8\x48\x85\xc9\x0f\x84\xca\x00\x00\x00\x48\x8b\x06\x48\x03\x02\x48\x89\x07\xe9\xbc\x00\x00\x00\x49\x83\xf8\x02\x75\x3c\x48\x83\xf9\x02\x72\x22\xf3\x0f\x6f\x06\xf3\x0f\x6f\x0a\x66\x0f\xfb"))
+          (do (call cs::emit_raw_bytes ctx "\xc1\xf3\x0f\x7f\x07\x48\x83\xc6\x10\x48\x83\xc2\x10\x48\x83\xc7\x10\x48\x83\xe9\x02\xeb\xd8\x48\x85\xc9\x0f\x84\x85\x00\x00\x00\x48\x8b\x06\x48\x2b\x02\x48\x89\x07\xeb\x7a\x49\x83\xf8\x03\x75\x3b\x48\x83\xf9\x02\x72\x22\x66\x0f\x10\x06\x66\x0f\x10\x0a\x66"))
+          (do (call cs::emit_raw_bytes ctx "\x0f\x58\xc1\x66\x0f\x11\x07\x48\x83\xc6\x10\x48\x83\xc2\x10\x48\x83\xc7\x10\x48\x83\xe9\x02\xeb\xd8\x48\x85\xc9\x74\x47\xf2\x0f\x10\x06\xf2\x0f\x58\x02\xf2\x0f\x11\x07\xeb\x39\x48\x83\xf9\x02\x72\x22\x66\x0f\x10\x06\x66\x0f\x10\x0a\x66\x0f\x59\xc1\x66\x0f"))
+          (do (call cs::emit_raw_bytes ctx "\x11\x07\x48\x83\xc6\x10\x48\x83\xc2\x10\x48\x83\xc7\x10\x48\x83\xe9\x02\xeb\xd8\x48\x85\xc9\x74\x0c\xf2\x0f\x10\x06\xf2\x0f\x59\x02\xf2\x0f\x11\x07\x31\xc0\xc3"))))
+      ; Slot 125: __rt_simd_find_u8(rdi=data, rsi=start, rdx=n, rcx=needle) -> rax=idx or -1
+      (if (call cs::is_rt_used ctx 125)
+        (then
+          (store (get ctx st) 125 (load (get ctx st) 0))
+          (do (call cs::emit_raw_bytes ctx "\x48\x85\xd2\x7e\x5d\x48\x8b\x7f\x08\x48\x01\xf7\x0f\xb6\xc9\x66\x0f\x6e\xc9\x66\x0f\x60\xc9\x66\x0f\x61\xc9\x66\x0f\x70\xc9\x00\x49\x89\xf0\x48\x83\xfa\x10\x72\x25\xf3\x0f\x6f\x07\x66\x0f\x74\xc1\x66\x0f\xd7\xc0\x85\xc0\x75\x0e\x48\x83\xc7\x10\x49\x83\xc0"))
+          (do (call cs::emit_raw_bytes ctx "\x10\x48\x83\xea\x10\xeb\xdc\x0f\xbc\xc0\x4c\x01\xc0\xc3\x48\x85\xd2\x74\x0f\x38\x0f\x74\x13\x48\xff\xc7\x49\xff\xc0\x48\xff\xca\x75\xec\x48\xc7\xc0\xff\xff\xff\xff\xc3\x4c\x89\xc0\xc3"))))
+      ; Slot 126: __rt_simd_sum_i64(rdi=a, rsi=n) -> rax=sum
+      (if (call cs::is_rt_used ctx 126)
+        (then
+          (store (get ctx st) 126 (load (get ctx st) 0))
+          (do (call cs::emit_raw_bytes ctx "\x31\xc0\x48\x85\xf6\x7e\x39\x48\x8b\x7f\x08\x66\x0f\xef\xc0\x48\x83\xfe\x02\x72\x12\xf3\x0f\x6f\x0f\x66\x0f\xd4\xc1\x48\x83\xc7\x10\x48\x83\xee\x02\xeb\xe8\x66\x48\x0f\x7e\xc0\x66\x0f\x6d\xc0\x66\x48\x0f\x7e\xc2\x48\x01\xd0\x48\x85\xf6\x74\x03\x48\x03\x07"))
+          (do (call cs::emit_raw_bytes ctx "\xc3"))))
+      ; Slot 127: __rt_simd_dot_f64(rdi=a, rsi=b, rdx=n) -> rax=f64 bits
+      (if (call cs::is_rt_used ctx 127)
+        (then
+          (store (get ctx st) 127 (load (get ctx st) 0))
+          (do (call cs::emit_raw_bytes ctx "\x66\x0f\x57\xc0\x48\x85\xd2\x7e\x49\x48\x8b\x7f\x08\x48\x8b\x76\x08\x48\x83\xfa\x02\x72\x1e\x66\x0f\x10\x0f\x66\x0f\x10\x16\x66\x0f\x59\xca\x66\x0f\x58\xc1\x48\x83\xc7\x10\x48\x83\xc6\x10\x48\x83\xea\x02\xeb\xdc\x66\x0f\x28\xc8\x66\x0f\x15\xc9\xf2\x0f\x58"))
+          (do (call cs::emit_raw_bytes ctx "\xc1\x48\x85\xd2\x74\x0c\xf2\x0f\x10\x0f\xf2\x0f\x59\x0e\xf2\x0f\x58\xc1\x66\x48\x0f\x7e\xc0\xc3"))))
+      (ret unit)))
+
+  ; Mutating 4-arg SIMD statements (`sc` in `1..=5`): calls slot 124 with `r8 = sc - 1`.
+  (fn x64_emit_simd_stmt
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val sc i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge sc 1) (le sc 5) (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
+    (ret unit)
+    (body
+      (let a2 (call cs::ast_next ast a1))
+      (let a3 (call cs::ast_next ast a2))
+      (let a4 (call cs::ast_next ast a3))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a3 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a4 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_pop_param_reg ctx 3))
+      (do (call x64_pop_param_reg ctx 2))
+      (do (call x64_pop_param_reg ctx 1))
+      (do (call x64_pop_param_reg ctx 0))
+      ; mov r8d, (sc - 1) (41 b8 <u32_le>)
+      (do (call x64_emit2 ctx 65 184))
+      (do (call cs::emit_u32_le ctx (sub sc 1)))
+      (do (call x64_call_rt ctx 124))))
+
+  ; Pure SIMD expressions (`6=simd_find_u8`, `7=simd_sum_i64`, `8=simd_dot_f64`).
+  (fn x64_emit_simd_expr
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val ho i64) (val hl i64) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (lt depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
+    (ret bool)
+    (body
+      (let sc (call cs::simd_op_code src ho hl))
+      (if (lt sc 6) (then (ret false)))
+      (let a2 (call cs::ast_next ast a1))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (if (eq sc 7)
+        (then
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 126))
+          (ret true)))
+      (let a3 (call cs::ast_next ast a2))
+      (do (call x64_emit_expr ctx src ast a3 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (if (eq sc 8)
+        (then
+          (do (call x64_pop_param_reg ctx 2))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 127))
+          (ret true)))
+      (let a4 (call cs::ast_next ast a3))
+      (do (call x64_emit_expr ctx src ast a4 (add depth 1))) (do (call cs::emit_u8 ctx 80))
+      (do (call x64_pop_param_reg ctx 3))
+      (do (call x64_pop_param_reg ctx 2))
+      (do (call x64_pop_param_reg ctx 1))
+      (do (call x64_pop_param_reg ctx 0))
+      (do (call x64_call_rt ctx 125))
+      (ret true)))
+)

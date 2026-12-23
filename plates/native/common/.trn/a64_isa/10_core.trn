@@ -387,6 +387,7 @@
           (do (call a64_patch_b ctx b_off (load (get ctx st) 0)))
           (ret unit)))
       (if (call a64_emit_float_op ctx src ast ho hl a1 depth) (then (ret unit)))
+      (if (call a64_emit_simd_expr ctx src ast ho hl a1 depth) (then (ret unit)))
       (let bop (call a64_binop_code src ho hl))
       (if (gt bop 0)
         (then
@@ -580,6 +581,8 @@
       (if (call cs::span_eq_lit src ho hl "store") (then (do (call a64_emit_store ctx src ast a1 false depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "store_u8") (then (do (call a64_emit_store ctx src ast a1 true depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "copy_bytes") (then (do (call a64_emit_copy_bytes ctx src ast a1 depth)) (ret unit)))
+      (let sc (call cs::simd_op_code src ho hl))
+      (if (and (ge sc 1) (le sc 5)) (then (do (call a64_emit_simd_stmt ctx src ast sc a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "arena_scope") (then (do (call a64_emit_arena_scope ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "set_field") (then (do (call a64_emit_set_field ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "match") (then (do (call a64_emit_match ctx src ast hd depth)) (ret unit)))

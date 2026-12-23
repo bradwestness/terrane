@@ -134,6 +134,9 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"oracle\x00eval" | "0.1.0" | 0 |
 | b"oracle\x00eval\x00batch.jsonl\x00-j\x004\x00--no-cache\x00-o\x00out.jsonl" | "0.1.0" | 0 |
 | b"oracle\x00bogus" | "0.1.0" | 2 |
+| b"build\x00--all\x00-j\x004" | "0.1.0" | 0 |
+| b"build\x00--all\x00plates/tools\x00-o\x00out\x00--native\x00--no-verify\x00--jobs\x005\x00--json" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--all" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 

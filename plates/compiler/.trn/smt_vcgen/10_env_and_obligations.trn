@@ -736,4 +736,46 @@
       (let d_le (call pool_sexpr2 st pool "<=" d_end d_len))
       (let g_dst (call pool_sexpr2 st pool "and" d_ge0 d_le))
       (ret (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_dst))))
+
+  ; Emits `0 <= n` (`simd_bounds`).
+  (fn emit_simd_nonneg
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val n_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let zero_h (call pool_zero st pool))
+      (ret (call emit_obligation src st pool out "simd_bounds" span_meta (call pool_int_cmp st pool 17 n_h zero_h)))))
+
+  ; Emits `n <= len(b)` (`simd_bounds`).
+  (fn emit_simd_len_bound
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val b_h i64) (val n_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let b_len (call blen_get_or_init st pool b_h))
+      (ret (call emit_obligation src st pool out "simd_bounds" span_meta (call pool_int_cmp st pool 15 n_h b_len)))))
+
+  ; Emits `0 <= s and 0 <= n and s + n <= len(b)` (`simd_bounds`).
+  (fn emit_simd_range_bound
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val b_h i64) (val s_h i64) (val n_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let zero_h (call pool_zero st pool))
+      (let b_len (call blen_get_or_init st pool b_h))
+      (let _o1 (call emit_obligation src st pool out "simd_bounds" span_meta (call pool_int_cmp st pool 17 n_h zero_h)))
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (let s_ge0 (call pool_int_cmp st pool 17 s_h zero_h))
+          (let s_in (call pool_int_cmp st pool 15 s_h b_len))
+          (let s_rem (call pool_sexpr2 st pool "bvsub" b_len s_h))
+          (let s_le (call pool_int_cmp st pool 15 n_h s_rem))
+          (ret (call emit_obligation src st pool out "simd_bounds" span_meta (call pool_sexpr2 st pool "and" s_ge0 (call pool_sexpr2 st pool "and" s_in s_le))))))
+      (let s_ge0 (call pool_sexpr2 st pool ">=" s_h zero_h))
+      (let s_end (call pool_sexpr2 st pool "+" s_h n_h))
+      (let s_le (call pool_sexpr2 st pool "<=" s_end b_len))
+      (ret (call emit_obligation src st pool out "simd_bounds" span_meta (call pool_sexpr2 st pool "and" s_ge0 s_le)))))
 )

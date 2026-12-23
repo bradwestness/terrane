@@ -42,7 +42,9 @@
     (field iargs buf)
     (field ires buf)
     (field yield_unknown i64)
-    (field pend buf))
+    (field pend buf)
+    (field vstack_hi buf)
+    (field locals_hi buf))
 
   (fn trap_message
     (params (val code i64))
@@ -88,7 +90,39 @@
         (alloc (mul MAX_CTRLS CTRL_W)) 0
         -1 0 0 0 0 0 0 0
         fl 0 0
-        (alloc 4) (alloc 12) (alloc 2) 0 (alloc 16)))))
+        (alloc 4) (alloc 12) (alloc 2) 0 (alloc 16)
+        (alloc MAX_STACK) (alloc MAX_LOCALS)))))
+
+  (fn vm_push_v128
+    (params (mut vm VmState) (val lo i64) (val hi i64))
+    (eff)
+    (ret bool)
+    (body
+      (let sp (get vm sp))
+      (if (or (lt sp 0) (ge sp (len (get vm vstack))) (ge sp (len (get vm vstack_hi))))
+        (then (set_field vm trap 6) (ret false)))
+      (store (get vm vstack) sp lo)
+      (store (get vm vstack_hi) sp hi)
+      (set_field vm sp (add sp 1))
+      (ret true)))
+
+  (fn vm_pop_v128
+    (params (mut vm VmState) (mut out_pair buf))
+    (eff)
+    (req (ge (len out_pair) 2))
+    (ens (and (eq (len (get vm tmp)) (old (len (get vm tmp))))
+              (eq (len (get vm locals)) (old (len (get vm locals))))
+              (eq (len (get vm locals_hi)) (old (len (get vm locals_hi))))))
+    (ret bool)
+    (body
+      (let sp (get vm sp))
+      (if (or (le sp 0) (gt sp (len (get vm vstack))) (gt sp (len (get vm vstack_hi))))
+        (then (set_field vm trap 6) (ret false)))
+      (let nsp (sub sp 1))
+      (set_field vm sp nsp)
+      (store out_pair 0 (load (get vm vstack) nsp))
+      (store out_pair 1 (load (get vm vstack_hi) nsp))
+      (ret true)))
 
   (fn vm_push
     (params (mut vm VmState) (val v i64))

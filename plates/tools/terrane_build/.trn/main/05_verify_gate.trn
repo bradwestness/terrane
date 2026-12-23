@@ -144,4 +144,42 @@
       (if (and (gt (len opt) 0) (le (len opt) 4194303))
         (then (ret opt)))
       (ret cur_src)))
+
+  (fn emit_build_json
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val cached bool))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let jb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes jb "{\"out\":"))
+      (do (call u::push_json_str jb out_path 0 (len out_path)))
+      (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
+      (do (call sb::str_buf_push_i64 jb nbytes))
+      (do (call sb::str_buf_push_bytes jb ",\"native\":"))
+      (do (call sb::str_buf_push_bytes jb (select (and is_native (not is_llvm)) "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"llvm\":"))
+      (do (call sb::str_buf_push_bytes jb (select is_llvm "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"component\":"))
+      (do (call sb::str_buf_push_bytes jb (select is_comp "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"cached\":"))
+      (do (call sb::str_buf_push_bytes jb (select cached "true" "false")))
+      (do (call sb::str_buf_push_bytes jb "}\n"))
+      (do (host io.write_bytes (call sb::str_buf_finish jb)))
+      (ret unit)))
+
+  (fn emit_build_summary
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val json_out bool) (val cached bool))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (if json_out
+        (then (do (call emit_build_json out_path nbytes is_native is_comp is_llvm cached)) (ret unit)))
+      (let lbl (select is_llvm "llvm ir emit ok: " (select is_native "native emit ok: " (select is_comp "component emit ok: " "wasm emit ok: "))))
+      (do
+        (host io.write_bytes lbl)
+        (host io.write_bytes out_path)
+        (host io.write_bytes " (")
+        (host io.write_i64 nbytes)
+        (host io.write_bytes (select cached " bytes, cached)\n" " bytes)\n")))
+      (ret unit)))
 )

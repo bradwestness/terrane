@@ -88,6 +88,7 @@
   (const TAG_LOCKFILE i64 44)
   (const TAG_NO_VERIFY i64 45)
   (const TAG_FORMAT i64 46)
+  (const TAG_ALL i64 47)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 1272413422)
@@ -124,11 +125,12 @@
   (const M_UPGRADE_ONLY i64 33554432)
   (const M_DEV_ONLY i64 67108864)
   (const M_FETCH_ONLY i64 134217728)
-  (const M_JOBS i64 1074020484)
+  (const M_JOBS i64 1074020516)
   (const M_NO_VERIFY i64 112)
   (const M_ORACLE_GRAMMAR_ONLY i64 536870912)
+  (const M_BUILD_ONLY i64 32)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build an executable Plate to .wasm, Component, or native (--native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  build [target]         Build Plate(s) to .wasm, Component, or native (--all, -j <N>, --native, --target, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -276,7 +278,7 @@
     (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
     (ret std/alloc/str_map::StrMapI64)
     (body
-      (let m (call std/alloc/str_map::str_map_new 64))
+      (let m (call std/alloc/str_map::str_map_new 128))
       (let _1 (call std/alloc/str_map::str_map_insert m "--json" (call pack_flag 0 TAG_JSON M_JSON)))
       (let _2 (call std/alloc/str_map::str_map_insert m "--self-hosted" (call pack_flag 0 TAG_SELF_HOSTED M_SELF_HOSTED)))
       (let _3 (call std/alloc/str_map::str_map_insert m "--overflow" (call pack_flag 0 TAG_OVERFLOW M_OVERFLOW)))
@@ -324,6 +326,7 @@
       (let _45 (call std/alloc/str_map::str_map_insert m "--lockfile" (call pack_flag 1 TAG_LOCKFILE M_FETCH_ONLY)))
       (let _46 (call std/alloc/str_map::str_map_insert m "--no-verify" (call pack_flag 0 TAG_NO_VERIFY M_NO_VERIFY)))
       (let _47 (call std/alloc/str_map::str_map_insert m "--format" (call pack_flag 1 TAG_FORMAT M_ORACLE_GRAMMAR_ONLY)))
+      (let _48 (call std/alloc/str_map::str_map_insert m "--all" (call pack_flag 0 TAG_ALL M_BUILD_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.

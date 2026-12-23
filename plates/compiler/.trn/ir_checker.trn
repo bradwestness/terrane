@@ -1226,6 +1226,29 @@
       (if (and (eq length 11) (eq h 6000383324030078)) (then (ret 5)))
       (ret 0)))
 
+  ; Classifies 128-bit SIMD intrinsics:
+  ;   1 = simd_xor_bytes (mut bytes, bytes, bytes, i64) -> unit
+  ;   2..5 = simd_add_i64, simd_sub_i64, simd_add_f64, simd_mul_f64 (mut buf, buf, buf, i64) -> unit
+  ;   6 = simd_find_u8 (bytes, i64, i64, i64) -> i64
+  ;   7 = simd_sum_i64 (buf, i64) -> i64
+  ;   8 = simd_dot_f64 (buf, buf, i64) -> f64
+  (fn simd_op_kind
+    (params (val h i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (eq length 14) (eq h 6079884035542438)) (then (ret 1)))
+      (if (eq length 12)
+        (then
+          (if (eq h 4340310042220092) (then (ret 2)))
+          (if (eq h 4431935741141375) (then (ret 3)))
+          (if (eq h 4340310042168609) (then (ret 4)))
+          (if (eq h 4401615207223416) (then (ret 5)))
+          (if (eq h 4365775461466064) (then (ret 6)))
+          (if (eq h 4431938980640506) (then (ret 7)))
+          (if (eq h 4355900867986349) (then (ret 8)))))
+      (ret 0)))
+
   (fn binop_kind
     (params (val h i64) (val length i64))
     (eff)
@@ -2323,6 +2346,40 @@
           (if (and (gt t1 0) (ne t1 3)) (then (let _d5 (call record_diag out 12 fm 0))))
           (ret 2)))
 
+      ; Pure 128-bit SIMD expression intrinsics (`simd_find_u8`, `simd_sum_i64`, `simd_dot_f64`)
+      (let sk (call simd_op_kind fh flen))
+      (if (and (ge sk 6) (ge a1 0) (lt a1 node_count))
+        (then
+          (let t1 (call check_expr src ast node_count st out a1 (add depth 1)))
+          (let exp1 (select (eq sk 6) 7 6))
+          (if (and (gt t1 0) (ne t1 exp1)) (then (let _ds1 (call record_diag out 12 fm 0))))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (or (lt a2 0) (ge a2 node_count))
+            (then (let _dsa1 (call record_diag out 15 fm 0)) (ret (select (eq sk 8) 3 2))))
+          (let t2 (call check_expr src ast node_count st out a2 (add depth 1)))
+          (let exp2 (select (eq sk 8) 6 2))
+          (if (and (gt t2 0) (ne t2 exp2)) (then (let _ds2 (call record_diag out 12 fm 0))))
+          (let a3 (load ast (add 7 (mul a2 4))))
+          (if (eq sk 7)
+            (then
+              (if (and (ge a3 0) (lt a3 node_count)) (then (let _dsa2 (call record_diag out 15 fm 0))))
+              (ret 2)))
+          (if (or (lt a3 0) (ge a3 node_count))
+            (then (let _dsa3 (call record_diag out 15 fm 0)) (ret (select (eq sk 8) 3 2))))
+          (let t3 (call check_expr src ast node_count st out a3 (add depth 1)))
+          (if (and (gt t3 0) (ne t3 2)) (then (let _ds3 (call record_diag out 12 fm 0))))
+          (let a4 (load ast (add 7 (mul a3 4))))
+          (if (eq sk 8)
+            (then
+              (if (and (ge a4 0) (lt a4 node_count)) (then (let _dsa4 (call record_diag out 15 fm 0))))
+              (ret 3)))
+          (if (or (lt a4 0) (ge a4 node_count) (ge (load ast (add 7 (mul a4 4))) 0))
+            (then (let _dsa5 (call record_diag out 15 fm 0)))
+            (else
+              (let t4 (call check_expr src ast node_count st out a4 (add depth 1)))
+              (if (and (gt t4 0) (ne t4 2)) (then (let _ds4 (call record_diag out 12 fm 0))))))
+          (ret 2)))
+
       ; Binary ops (including n-ary `and` / `or`!)
       (let bk (call binop_kind fh flen))
       (if (and (gt bk 0) (ge a1 0) (lt a1 node_count))
@@ -3120,6 +3177,23 @@
             (set cur (load ast (add 7 (mul cur 4))))
             (set ci (add ci 1)))
           (if (or (ne ci 5) (ge cur 0)) (then (let _dcba (call record_diag out 15 fm 0))))
+          (ret 0)))
+
+      ; Mutating 128-bit SIMD buffer statements (`simd_xor_bytes`, `simd_add_i64`, `simd_sub_i64`, `simd_add_f64`, `simd_mul_f64`)
+      (let ssk (call simd_op_kind kh klen))
+      (if (and (ge ssk 1) (le ssk 5) (ge a1 0) (lt a1 node_count))
+        (then
+          (let _cm (call check_mutable_target src ast node_count st out a1 fm))
+          (let exp_bt (select (eq ssk 1) 7 6))
+          (let_mut cur a1)
+          (let_mut ci 0)
+          (while (inv (and (ge ci 0) (le ci 4))) (decreases (sub 4 ci)) (and (ge cur 0) (lt cur node_count) (lt ci 4))
+            (let ct (call check_expr src ast node_count st out cur (add depth 1)))
+            (let want_t (select (lt ci 3) exp_bt 2))
+            (if (and (gt ct 0) (ne ct want_t)) (then (let _dsm (call record_diag out 12 fm 0))))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set ci (add ci 1)))
+          (if (or (ne ci 4) (ge cur 0)) (then (let _dsma (call record_diag out 15 fm 0))))
           (ret 0)))
 
       ; (set_field target field val)

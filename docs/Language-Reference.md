@@ -138,6 +138,11 @@ Every function parameter explicitly declares one of four ownership modes:
 | `(load_u8 b idx)` | Loads unsigned byte `0..=255` as `i64` at `b[idx]`. Z3 proves `0 <= idx < len(b)`. | pure |
 | `(store_u8 b idx val)` | Stores low 8 bits of `val` at `b[idx]`. Requires `mut`/`mv`; Z3 proves `0 <= idx < len(b)`. | pure |
 | `(copy_bytes dst dst_off src src_off count)` | Bulk copies `count` bytes (`memory.copy`). Z3 proves `count >= 0` and both `[off, off+count]` ranges in bounds. | pure |
+| `(simd_xor_bytes dst a b n)` | 128-bit bytewise XOR (`v128.xor` / SSE2 `pxor` / NEON `eor.16b` / LLVM `<16 x i8>`). Z3 proves `0 <= n <= len(dst), len(a), len(b)`. | pure |
+| `(simd_find_u8 data start n needle)` | 128-bit 16-byte vector scan (`i8x16.eq` + `i8x16.bitmask` + `ctz` / SSE2 `pcmpeqb`+`pmovmskb`+`bsf` / NEON `cmeq`+`umaxv`), returning index or `-1`. Z3 proves `[start, start+n] <= len(data)` and models `-1` or `start <= result < start + n`. | pure |
+| `(simd_add_i64 dst a b n)` / `(simd_sub_i64 dst a b n)` | 128-bit 2-lane wrapping `i64` vector add/sub (`i64x2.add`/`sub`, SSE2 `paddq`/`psubq`, NEON `add`/`sub.2d`, LLVM `<2 x i64>`). Z3 proves `0 <= n <= len(dst), len(a), len(b)`. | pure |
+| `(simd_sum_i64 a n)` | 128-bit 2-lane wrapping `i64` horizontal sum (`i64x2.add` + `extract_lane`). Z3 proves `0 <= n <= len(a)`. | pure |
+| `(simd_add_f64 dst a b n)` / `(simd_mul_f64 dst a b n)` / `(simd_dot_f64 a b n)` | 128-bit 2-lane IEEE-754 `f64` vector add/mul/dot (`f64x2.add`/`mul`, SSE2 `addpd`/`mulpd`, NEON `fadd`/`fmul.2d`, LLVM `<2 x double>`), bit-exact across all targets. Wrapped by `std/core/simd`. | pure |
 | `(subslice_bytes src off len)` | Zero-allocation immutable sub-view of `src[off..off+len]`. Z3 proves `0 <= off`, `0 <= len`, `off + len <= len(src)`. | pure |
 | `(subslice_buf src off len)` | Zero-allocation immutable sub-view of `buf[off..off+len]`. Z3 proves bounds. | pure |
 | `(new StructName arg0 ...)` | Allocates a fixed-layout struct record. | `alloc` |
