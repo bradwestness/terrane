@@ -16934,7 +16934,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             app_bin = root / f"consumer{exe_ext}"
-            run_cmd([self.terrane, "build", str(app_dir), "--native", "--no-verify", "-o", str(app_bin)], cwd=root)
+            run_cmd([self.terrane, "build", "plates/consumer", "--native", "--no-verify", "-o", str(app_bin)], cwd=root)
             run_out = run_cmd([str(app_bin)], cwd=root)
             assert run_out.stdout.strip() == b"GEN_HUB_E2E_OK", f"consumer failed:\n{run_out.stdout!r}\n{run_out.stderr!r}"
 
