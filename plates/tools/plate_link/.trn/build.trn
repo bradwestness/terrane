@@ -70,7 +70,7 @@
           (let ns0 (call read_manifest_ns "_plate.trn.v.md"))
           (if (and (gt (len ns0) 0) (le (len ns0) 256))
             (then (ret (call cli/plate/resolver::resolve_plate_at "" ns0))))))
-      (if (and (gt tn 0) (le tn 64))
+      (if (and (gt tn 0) (le tn 512))
         (then
           (let mp_sb (call sb::str_buf_new (add tn 20)))
           (do (call sb::str_buf_push_bytes mp_sb trimmed))
