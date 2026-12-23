@@ -1,6 +1,6 @@
 ; OpenAPI `x-kubernetes-validations` / `x-cel-validations` CEL validator & field-bound lowerer.
 ; Stage-0 (`v0.11.0`) compatible: `while` loops and 2-arg `add`/`bor` only.
-(module cli/gen/openapi_spoke
+(module cli/gen/openapi
   (use std/core/cursor as cur)
   (use std/json/parser as jp)
   (use std/cel/ast as ca)

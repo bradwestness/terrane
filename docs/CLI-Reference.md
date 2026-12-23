@@ -44,20 +44,25 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | `--force` | Overwrite existing files in the target directory |
 | `--json` | Emit machine-readable JSON output |
 
-### `terrane gen <db|client|--check> ...`
+### `terrane gen <db|client|schema|--check> ...`
 
 Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, and BLAKE3 drift lockfile `gen.lock`) from external schemas via the `cli/gen` hub-and-spoke codegen substrate, or fail closed on drift in CI.
 
 ```text
 terrane gen db <schema.md> [--dialect sqlite|postgres|mysql|mssql] [--name <plate>] [-o <dir>] [--json]
 terrane gen client --openapi <spec.json> [--name <plate>] [-o <dir>] [--json]
+terrane gen client --proto <file.proto> [--name <plate>] [-o <dir>] [--json]
+terrane gen client --graphql <file.graphql> [--name <plate>] [-o <dir>] [--json]
+terrane gen schema <file.json|.avsc|.xsd|.wsdl> [--name <plate>] [-o <dir>] [--json]
 terrane gen --check <dir> [schema_file] [--json]
 ```
 
 | Flag | Description |
 | :--- | :--- |
 | `--dialect <name>` | Target SQL dialect for `gen db`: `sqlite` (default), `postgres`, `mysql`, or `mssql` |
-| `--openapi <spec.json>` | OpenAPI 3.0/3.1 JSON specification input for `gen client` |
+| `--openapi <spec.json>` | OpenAPI 3.0/3.1 JSON specification input for `gen client` (lowers `x-kubernetes-validations` CEL rules) |
+| `--proto <file.proto>` | Protobuf v3 / gRPC `.proto` input for `gen client` (emits `std/proto` wire codecs, gRPC framing, and lowers `buf.validate` CEL rules) |
+| `--graphql <file.graphql>` | GraphQL SDL + executable operations input for `gen client` (emits typed JSON request builders) |
 | `--name <plate>` | Override the generated Plate identifier (defaults to sanitized input filename stem) |
 | `-o, --out <dir>` | Output Plate directory (defaults to `plates/<name>`) |
 | `--check` | Verify `<dir>/gen.lock` against live disk files and input schema BLAKE3 digest (exits `1` on drift) |

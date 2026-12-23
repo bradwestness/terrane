@@ -17141,6 +17141,242 @@ class NativeCliSuite:
             run_out = run_cmd([str(app_bin)], cwd=root)
             assert run_out.stdout.strip() == b"CEL_UNIFIED_E2E_OK", f"cel_app failed:\n{run_out.stdout!r}\n{run_out.stderr!r}"
 
+    def test_terrane_gen_phase2_proto_graphql_schema(self) -> None:
+        """Suite #87: `terrane gen` Phase 2 spokes (`--proto` + `buf.validate` CEL, `--graphql`, `schema` JSON/Avro/XSD/WSDL)."""
+        vr = run_cmd([self.terrane, "verify", "plates/cli/gen", "-j", "8"], cwd=self.repo_root)
+        assert b"verify dir ok" in vr.stdout, f"cli/gen verify failed:\n{vr.stdout}\n{vr.stderr}"
+        tr = run_cmd([self.terrane, "test", "plates/cli/gen"], cwd=self.repo_root)
+        assert b"passed" in tr.stdout, f"cli/gen test failed:\n{tr.stdout}\n{tr.stderr}"
+
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane-gen-p2-") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+
+            # 1. Protobuf / gRPC spoke (`--proto`) with Protovalidate (`buf.validate`) CEL rules
+            proto_f = root / "greeter.proto"
+            proto_f.write_text(
+                'syntax = "proto3";\n'
+                'package acme.v1;\n\n'
+                'message HelloReq {\n'
+                '  option (buf.validate.message).cel = {\n'
+                '    id: "req.bounds",\n'
+                '    expression: "this.count >= 1 && this.count <= 100 && size(this.name) >= 1 && size(this.name) <= 32"\n'
+                '  };\n'
+                '  int64 count = 1;\n'
+                '  string name = 2;\n'
+                '  bool loud = 3;\n'
+                '}\n\n'
+                'message HelloResp {\n'
+                '  string reply = 1;\n'
+                '}\n\n'
+                'service Greeter {\n'
+                '  rpc SayHello (HelloReq) returns (HelloResp);\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            proto_dir = root / "plates" / "greeter_rpc"
+            run_cmd(
+                [self.terrane, "gen", "client", "--proto", str(proto_f), "--name", "greeter_rpc", "-o", str(proto_dir)],
+                cwd=root,
+            )
+            v_proto = run_cmd([self.terrane, "verify", str(proto_dir)], cwd=root)
+            assert b"verify dir ok" in v_proto.stdout, f"greeter_rpc verify failed:\n{v_proto.stdout}\n{v_proto.stderr}"
+            # Verify buf.validate CEL rules lowered into Z3-verified `validate_HelloReq`!
+            pt_spec = (proto_dir / "types.trn.v.md").read_text(encoding="utf-8")
+            assert "v.count >= 1 and v.count <= 100" in pt_spec, f"missing lowered proto CEL bound:\n{pt_spec}"
+            assert "len(v.name) > 0 and len(v.name) <= 32" in pt_spec, f"missing lowered proto name bound:\n{pt_spec}"
+
+            # Reject duplicate field number and invalid buf.validate CEL fail-closed
+            bad_proto = root / "bad.proto"
+            bad_proto.write_text("message Bad { int64 a = 1; string b = 1; }\n", encoding="utf-8")
+            r_bp = run_cmd(
+                [self.terrane, "gen", "client", "--proto", str(bad_proto), "-o", str(root / "plates" / "bad_rpc")],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_bp.returncode != 0 and b"field number" in r_bp.stderr
+
+            # 2. GraphQL spoke (`--graphql`)
+            gql_f = root / "blog.graphql"
+            gql_f.write_text(
+                "# Blog GraphQL SDL + operations\n"
+                "type Post {\n"
+                "  id: ID!\n"
+                "  title: String!\n"
+                "  likes: Int\n"
+                "}\n\n"
+                "query GetPost($id: ID!, $limit: Int) {\n"
+                "  post(id: $id, limit: $limit) { id title likes }\n"
+                "}\n\n"
+                "mutation CreatePost($title: String!) {\n"
+                "  createPost(title: $title) { id }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            gql_dir = root / "plates" / "blog_gql"
+            run_cmd(
+                [self.terrane, "gen", "client", "--graphql", str(gql_f), "--name", "blog_gql", "-o", str(gql_dir)],
+                cwd=root,
+            )
+            v_gql = run_cmd([self.terrane, "verify", str(gql_dir)], cwd=root)
+            assert b"verify dir ok" in v_gql.stdout, f"blog_gql verify failed:\n{v_gql.stdout}\n{v_gql.stderr}"
+
+            # 3. Schema spoke (`terrane gen schema`) across JSON Schema (+ CEL), Apache Avro, and WSDL/XSD (+ XXE guard)
+            js_f = root / "order_event.schema.json"
+            js_f.write_text(
+                json.dumps({
+                    "title": "OrderEvent",
+                    "type": "object",
+                    "required": ["order_id"],
+                    "properties": {
+                        "order_id": {"type": "string"},
+                        "amount": {"type": "integer"},
+                    },
+                    "x-cel-validations": [
+                        {"rule": "self.amount >= 1 && self.amount <= 999999"}
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            js_dir = root / "plates" / "order_ev"
+            run_cmd([self.terrane, "gen", "schema", str(js_f), "--name", "order_ev", "-o", str(js_dir)], cwd=root)
+            assert b"verify dir ok" in run_cmd([self.terrane, "verify", str(js_dir)], cwd=root).stdout
+
+            avro_f = root / "user.avsc"
+            avro_f.write_text(
+                json.dumps({
+                    "type": "record",
+                    "name": "UserAvro",
+                    "fields": [
+                        {"name": "id", "type": "long"},
+                        {"name": "handle", "type": "string"},
+                        {"name": "bio", "type": ["null", "string"]},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            avro_dir = root / "plates" / "user_avro"
+            run_cmd([self.terrane, "gen", "schema", str(avro_f), "--name", "user_avro", "-o", str(avro_dir)], cwd=root)
+            assert b"verify dir ok" in run_cmd([self.terrane, "verify", str(avro_dir)], cwd=root).stdout
+
+            wsdl_f = root / "billing.wsdl"
+            wsdl_f.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema">\n'
+                '  <wsdl:types>\n'
+                '    <xs:complexType name="Invoice">\n'
+                '      <xs:sequence>\n'
+                '        <xs:element name="invoice_id" type="xs:string"/>\n'
+                '        <xs:element name="total" type="xs:int"/>\n'
+                '      </xs:sequence>\n'
+                '    </xs:complexType>\n'
+                '  </wsdl:types>\n'
+                '  <wsdl:operation name="SubmitInvoice"/>\n'
+                '</wsdl:definitions>\n',
+                encoding="utf-8",
+            )
+            wsdl_dir = root / "plates" / "billing_soap"
+            run_cmd([self.terrane, "gen", "schema", str(wsdl_f), "--name", "billing_soap", "-o", str(wsdl_dir)], cwd=root)
+            assert b"verify dir ok" in run_cmd([self.terrane, "verify", str(wsdl_dir)], cwd=root).stdout
+
+            # Reject XXE DOCTYPE/ENTITY fail-closed
+            xxe_f = root / "xxe.xsd"
+            xxe_f.write_text('<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><xs:schema/>', encoding="utf-8")
+            r_xxe = run_cmd(
+                [self.terrane, "gen", "schema", str(xxe_f), "-o", str(root / "plates" / "bad_xxe")],
+                cwd=root,
+                expect_ok=False,
+            )
+            assert r_xxe.returncode != 0 and b"XXE" in r_xxe.stderr
+
+            # 4. Native consumer exercising ALL 5 generated Phase 2 Plates end-to-end
+            app_dir = root / "plates" / "p2_consumer"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# p2_consumer\n\nExercises Protobuf/gRPC, GraphQL, JSON Schema, Avro, and WSDL/SOAP generated Plates.\n\n"
+                "## Permissions\n- Only: `alloc, io`\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# p2_consumer/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc`)\n"
+                "- `greeter_rpc` (allow: `alloc`)\n"
+                "- `blog_gql` (allow: `alloc`)\n"
+                "- `order_ev` (allow: `alloc`)\n"
+                "- `user_avro` (allow: `alloc`)\n"
+                "- `billing_soap` (allow: `alloc`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `e2e test driver`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                """(module p2_consumer/main
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use greeter_rpc/types as gt)
+  (use greeter_rpc/client as gc)
+  (use blog_gql/types as bt)
+  (use blog_gql/client as bc)
+  (use order_ev/types as ot)
+  (use user_avro/types as ut)
+  (use billing_soap/types as st)
+  (use billing_soap/client as sc)
+
+  (fn main
+    (params)
+    (eff alloc io)
+    (ret i64)
+    (body
+      ; 1. Protobuf / gRPC: buf.validate CEL bounds + binary wire roundtrip + gRPC path & 5-byte LPM frame
+      (let req (new gt::HelloReq 7 "Ada" true))
+      (if (not (call gt::validate_HelloReq req)) (then (ret 10)))
+      (if (call gt::validate_HelloReq (new gt::HelloReq 0 "Ada" true)) (then (ret 11)))
+      (if (call gt::validate_HelloReq (new gt::HelloReq 7 "" true)) (then (ret 12)))
+      (let wire (call gt::encode_HelloReq_proto req))
+      (let req2 (call gt::decode_HelloReq_proto wire))
+      (if (or (ne (get req2 count) 7) (not (get req2 loud))) (then (ret 13)))
+      (if (not (call sl::bytes_eq (get req2 name) "Ada")) (then (ret 14)))
+      (if (not (call sl::bytes_eq (call gc::rpc_SayHello_path) "/acme.v1.Greeter/SayHello")) (then (ret 15)))
+      (let fr (call gc::rpc_SayHello_frame wire))
+      (if (or (ne (len fr) (add 5 (len wire))) (ne (load_u8 fr 0) 0) (ne (load_u8 fr 4) (len wire))) (then (ret 16)))
+
+      ; 2. GraphQL: Post validation + JSON request body with typed variables
+      (if (not (call bt::validate_Post (new bt::Post "p1" "Hello" 5))) (then (ret 20)))
+      (if (call bt::validate_Post (new bt::Post "" "Hello" 5)) (then (ret 21)))
+      (let gbody (call bc::gql_GetPost_body "p1" 10))
+      (if (not (call jp::validate gbody)) (then (ret 22)))
+      (if (not (call sl::bytes_eq (call jp::get_string_or gbody "operationName" "") "GetPost")) (then (ret 23)))
+
+      ; 3. JSON Schema + lowered CEL
+      (if (not (call ot::validate_OrderEvent (new ot::OrderEvent "ord-1" 500))) (then (ret 30)))
+      (if (call ot::validate_OrderEvent (new ot::OrderEvent "ord-1" 0)) (then (ret 31)))
+
+      ; 4. Apache Avro: required handle vs nullable bio
+      (if (not (call ut::validate_UserAvro (new ut::UserAvro 42 "brad" ""))) (then (ret 40)))
+      (if (call ut::validate_UserAvro (new ut::UserAvro 42 "" "")) (then (ret 41)))
+
+      ; 5. XSD / WSDL SOAP 1.1 envelope
+      (if (not (call st::validate_Invoice (new st::Invoice "INV-9" 250))) (then (ret 50)))
+      (let env (call sc::soap_SubmitInvoice_envelope "<SubmitInvoice/>"))
+      (if (not (call sl::bytes_eq env "<soap:Envelope xmlns:soap=\\"http://schemas.xmlsoap.org/soap/envelope/\\"><soap:Body><SubmitInvoice/></soap:Body></soap:Envelope>")) (then (ret 51)))
+
+      (do (host io.write_bytes "GEN_PHASE2_SPOKES_OK\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            app_bin = root / f"p2_consumer{exe_ext}"
+            run_cmd([self.terrane, "build", "plates/p2_consumer", "--native", "--no-verify", "-o", str(app_bin)], cwd=root)
+            run_out = run_cmd([str(app_bin)], cwd=root)
+            assert run_out.stdout.strip() == b"GEN_PHASE2_SPOKES_OK", f"p2_consumer failed:\n{run_out.stdout!r}\n{run_out.stderr!r}"
+
+            # 5. Drift check on generated proto Plate
+            chk = run_cmd([self.terrane, "gen", "--check", str(proto_dir), str(proto_f), "--json"], cwd=root)
+            assert json.loads(chk.stdout.decode("utf-8"))["ok"] is True
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -17229,6 +17465,7 @@ class NativeCliSuite:
             self.test_browser_wasm_web_platform_api_suite,
             self.test_terrane_gen_hub_sql_openapi_and_drift_lock,
             self.test_cel_ast_eval_sql_where_http_policy_and_gen_lowering,
+            self.test_terrane_gen_phase2_proto_graphql_schema,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

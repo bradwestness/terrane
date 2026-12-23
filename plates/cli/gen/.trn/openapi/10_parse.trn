@@ -1,6 +1,6 @@
-; OpenAPI 3.x / REST flavor spoke targeting `cli/gen/ir` (`cli/gen/openapi_spoke`).
+; OpenAPI 3.x / REST flavor spoke targeting `cli/gen/ir` (`cli/gen/openapi`).
 ; Stage-0 (`v0.11.0`) compatible: `while` loops and 2-arg `add`/`bor` only.
-(module cli/gen/openapi_spoke
+(module cli/gen/openapi
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/alloc/blake3 as b3)
@@ -247,7 +247,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (if (not (call ir::is_valid_ident plate_name)) (then (ret "\x01invalid plate name for openapi_spoke")))
+      (if (not (call ir::is_valid_ident plate_name)) (then (ret "\x01invalid plate name for openapi")))
       (if (not (call jp::validate openapi_json)) (then (ret "\x01invalid OpenAPI JSON document")))
       (let jn (len openapi_json))
       (let ver (call jp::get_string_at openapi_json 0 jn "openapi" ""))
@@ -348,6 +348,6 @@
       (do (call sb::str_buf_push_u8 out 0))
       (do (call sb::str_buf_push_bytes out ir_b))
       (let res (call sb::str_buf_finish out))
-      (if (eq (len res) 0) (then (ret "\x01openapi_spoke emit overflow")))
+      (if (eq (len res) 0) (then (ret "\x01openapi emit overflow")))
       (ret res)))
 )
