@@ -1,11 +1,12 @@
 # ext/bench/stats
 
-Pure-allocation (`Only: alloc`), Z3-verified benchmark latency histogram (`0..63` ms buckets),
-`p50`/`p95`/`p99` quantile extraction, throughput & `ns/op` math, and JSON / Markdown summary
-formatters.
+Pure-allocation (`Only: alloc`), Z3-verified benchmark latency histograms (64-bucket `0..63 ms`
+legacy histogram and 128-bucket `0..66,000 us` log-linear microsecond histogram), `p50`/`p95`/`p99`
+quantile extraction, throughput & `ns/op` math, and JSON / Markdown summary formatters.
 
 ## Constants
 - `HIST_BUCKETS = 64`
+- `HIST_US_BUCKETS = 128`
 
 ## Permissions
 - Only: `alloc`
@@ -38,6 +39,45 @@ Clamps a millisecond sample `val_ms` into a valid histogram bucket index `0..=63
 | 63 | 63 |
 | 250 | 63 |
 
+### `hist_us_bucket(val_us: int) -> int`
+
+Maps a microsecond latency sample `val_us` into a 128-bucket log-linear histogram index
+(`0..=63`: 10 us steps up to 630 us; `64..=95`: 100 us steps up to 3,800 us; `96..=127`: 2,000 us
+steps up to 66,000 us).
+
+- Returns `0 <= result and result <= 127`
+
+| val_us | returns |
+| --- | --- |
+| -10 | 0 |
+| 0 | 0 |
+| 10 | 1 |
+| 145 | 15 |
+| 630 | 63 |
+| 631 | 64 |
+| 3800 | 95 |
+| 3801 | 96 |
+| 66000 | 127 |
+| 999999 | 127 |
+
+### `hist_us_bucket_val(bkt: int) -> int`
+
+Returns the microsecond upper-bound latency (`0..=66000`) represented by bucket `bkt` (`0..=127`).
+
+- Returns `0 <= result and result <= 66000`
+- When `bkt >= 1`, returns `result >= 10`
+
+| bkt | returns |
+| --- | --- |
+| -1 | 0 |
+| 0 | 0 |
+| 15 | 150 |
+| 63 | 630 |
+| 64 | 700 |
+| 95 | 3800 |
+| 96 | 4000 |
+| 127 | 66000 |
+
 ### `hist_new() -> Histogram`
 
 Allocates an empty 64-bucket `Histogram`.
@@ -54,6 +94,15 @@ histogram count buffer `counts`. Returns `0` when all buckets are zero.
 
 - Given `len(counts) >= 64 and 1 <= pct <= 100`
 - Returns `0 <= result and result <= 63`
+
+### `hist_us_percentile_from_buf(counts: buf, pct: int) -> int`
+
+Computes the `pct`-th percentile (`1 <= pct <= 100`) latency in microseconds (`0..=66000`) from a
+128-slot microsecond histogram buffer `counts`. Returns `0` when all buckets are zero.
+
+- Given `len(counts) >= 128 and 1 <= pct <= 100`
+- Returns `0 <= result and result <= 66000`
+- When `load(counts, 0) == 0 and load(counts, 1) > 0`, returns `result >= 10`
 
 ### `hist_percentile(h: Histogram, pct: int) -> int`
 
@@ -91,14 +140,23 @@ returning `0` when `count <= 0` or `elapsed_ms <= 0`.
 
 ### `summarize_hist(counts: buf, count: int, errors: int, bytes_total: int, elapsed_ms: int) -> Summary`
 
-Builds a `Summary` record from a 64-bucket latency buffer `counts` and aggregate run counters.
+Builds a `Summary` record from a 64-bucket millisecond latency buffer `counts` and aggregate run
+counters.
 
 - Given `len(counts) >= 64`
 
+### `summarize_hist_us(counts: buf, count: int, errors: int, bytes_total: int, elapsed_ms: int) -> Summary`
+
+Builds a `Summary` record with microsecond (`p50_us`, `p95_us`, `p99_us`, `mean_us`, `min_us`,
+`max_us`) and millisecond quantiles from a 128-bucket microsecond latency buffer `counts`.
+
+- Given `len(counts) >= 128`
+- Returns `result.ops_per_sec >= 0 and result.p50_us >= 0 and result.p50_us <= 66000 and result.p99_us >= 0 and result.p99_us <= 66000`
+
 ### `format_http_summary_json(path: bytes, threads: int, conns: int, pipeline: int, s: Summary) -> bytes`
 
-Formats a benchmark `Summary` as a single newline-terminated JSON object suitable for
-machine-readable benchmark runners.
+Formats a benchmark `Summary` as a single newline-terminated JSON object including microsecond
+(`p50_us`, `p95_us`, `p99_us`, `mean_us`) and millisecond quantiles.
 
 - Returns `len(result) >= 2`
 

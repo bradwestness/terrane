@@ -1,8 +1,9 @@
-; Pure-allocation Z3-verified benchmark latency histogram, quantiles & formatters (`ext/bench/stats`).
+; Pure-allocation Z3-verified benchmark latency histograms, quantiles & formatters (`ext/bench/stats`).
 (module ext/bench/stats
   (use std/alloc/str_buf as sb)
 
   (const HIST_BUCKETS i64 64)
+  (const HIST_US_BUCKETS i64 128)
 
   (struct Histogram
     (field counts buf)
@@ -22,7 +23,13 @@
     (field p99_ms i64)
     (field mean_ms i64)
     (field min_ms i64)
-    (field max_ms i64))
+    (field max_ms i64)
+    (field p50_us i64)
+    (field p95_us i64)
+    (field p99_us i64)
+    (field mean_us i64)
+    (field min_us i64)
+    (field max_us i64))
 
   (fn hist_bucket
     (params (val val_ms i64))
@@ -33,6 +40,30 @@
       (if (lt val_ms 0) (then (ret 0)))
       (if (gt val_ms 63) (then (ret 63)))
       (ret val_ms)))
+
+  (fn hist_us_bucket
+    (params (val val_us i64))
+    (eff)
+    (ens (and (ge result 0) (le result 127)))
+    (ret i64)
+    (body
+      (if (le val_us 0) (then (ret 0)))
+      (if (le val_us 630) (then (ret (div (add val_us 9) 10))))
+      (if (le val_us 3800) (then (ret (add 64 (div (sub val_us 631) 100)))))
+      (if (le val_us 66000) (then (ret (add 96 (div (sub val_us 3801) 2000)))))
+      (ret 127)))
+
+  (fn hist_us_bucket_val
+    (params (val bkt i64))
+    (eff)
+    (ens (and (ge result 0) (le result 66000)))
+    (ret i64)
+    (body
+      (if (le bkt 0) (then (ret 0)))
+      (if (le bkt 63) (then (ret (mul bkt 10))))
+      (if (le bkt 95) (then (ret (add 700 (mul (sub bkt 64) 100)))))
+      (if (le bkt 127) (then (ret (add 4000 (mul (sub bkt 96) 2000)))))
+      (ret 66000)))
 
   (fn hist_new
     (params)
@@ -91,6 +122,37 @@
         (if (ge acc target) (then (ret i)))
         (set i (add i 1)))
       (ret 63)))
+
+  (fn hist_us_percentile_from_buf
+    (params (ref counts buf) (val pct i64))
+    (eff)
+    (req (and (ge (len counts) HIST_US_BUCKETS) (ge pct 1) (le pct 100)))
+    (ens (and (ge result 0) (le result 66000)))
+    (ret i64)
+    (body
+      (let_mut total 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i HIST_US_BUCKETS) (ge total 0) (le total (mul i 1000000000000))
+                       (or (le i 1) (le (load counts 1) 0) (gt total 0))))
+        (decreases (sub HIST_US_BUCKETS i))
+        (lt i HIST_US_BUCKETS)
+        (let v0 (load counts i))
+        (let v (select (lt v0 0) 0 (select (gt v0 1000000000000) 1000000000000 v0)))
+        (set total (add total v))
+        (set i (add i 1)))
+      (if (le total 0) (then (ret 0)))
+      (let target (div (add (mul total pct) 99) 100))
+      (let_mut acc 0)
+      (set i 0)
+      (while (inv (and (ge i 0) (le i HIST_US_BUCKETS) (ge acc 0) (le acc (mul i 1000000000000))))
+        (decreases (sub HIST_US_BUCKETS i))
+        (lt i HIST_US_BUCKETS)
+        (let v0 (load counts i))
+        (let v (select (lt v0 0) 0 (select (gt v0 1000000000000) 1000000000000 v0)))
+        (set acc (add acc v))
+        (if (ge acc target) (then (ret (call hist_us_bucket_val i))))
+        (set i (add i 1)))
+      (ret 66000)))
 
   (fn hist_percentile
     (params (ref h Histogram) (val pct i64))
@@ -151,7 +213,8 @@
       (let_mut bi 0)
       (while (inv (and (ge bi 0) (le bi HIST_BUCKETS)
                        (ge htot 0) (le htot (mul bi 1000000000000))
-                       (ge wsum 0) (le wsum (mul bi 63000000000000))))
+                       (ge wsum 0) (le wsum (mul bi 63000000000000))
+                       (ge min_b -1) (le min_b 63) (ge max_b 0) (le max_b 63)))
         (decreases (sub HIST_BUCKETS bi))
         (lt bi HIST_BUCKETS)
         (let v0 (load counts bi))
@@ -166,7 +229,51 @@
       (let_mut mean_b 0)
       (if (gt htot 0) (then (set mean_b (div wsum htot))))
       (let min_out (select (ge min_b 0) min_b 0))
-      (ret (new Summary cnt errs tot_b el rps p50 p95 p99 mean_b min_out max_b))))
+      (let mean_c (select (and (ge mean_b 0) (le mean_b 63)) mean_b 63))
+      (ret (new Summary cnt errs tot_b el rps p50 p95 p99 mean_c min_out max_b
+                (mul p50 1000) (mul p95 1000) (mul p99 1000) (mul mean_c 1000) (mul min_out 1000) (mul max_b 1000)))))
+
+  (fn summarize_hist_us
+    (params (ref counts buf) (val count i64) (val errors i64) (val bytes_total i64) (val elapsed_ms i64))
+    (eff alloc)
+    (req (ge (len counts) HIST_US_BUCKETS))
+    (ret Summary)
+    (body
+      (let el (select (gt elapsed_ms 0) elapsed_ms 1))
+      (let cnt (select (gt count 0) count 0))
+      (let errs (select (gt errors 0) errors 0))
+      (let tot_b (select (gt bytes_total 0) bytes_total 0))
+      (let rps (call ops_per_sec cnt el))
+      (let p50u (call hist_us_percentile_from_buf counts 50))
+      (let p95u (call hist_us_percentile_from_buf counts 95))
+      (let p99u (call hist_us_percentile_from_buf counts 99))
+      (let_mut htot 0)
+      (let_mut wsum 0)
+      (let_mut min_u -1)
+      (let_mut max_u 0)
+      (let_mut bi 0)
+      (while (inv (and (ge bi 0) (le bi HIST_US_BUCKETS)
+                       (ge htot 0) (le htot (mul bi 1000000000))
+                       (ge wsum 0) (le wsum (mul bi 66000000000000))
+                       (ge min_u -1) (le min_u 66000) (ge max_u 0) (le max_u 66000)))
+        (decreases (sub HIST_US_BUCKETS bi))
+        (lt bi HIST_US_BUCKETS)
+        (let v0 (load counts bi))
+        (let v (select (lt v0 0) 0 (select (gt v0 1000000000) 1000000000 v0)))
+        (if (gt v 0)
+          (then
+            (let bv (call hist_us_bucket_val bi))
+            (if (lt min_u 0) (then (set min_u bv)))
+            (set max_u bv)
+            (set htot (add htot v))
+            (set wsum (add wsum (mul v bv)))))
+        (set bi (add bi 1)))
+      (let_mut mean_u 0)
+      (if (gt htot 0) (then (set mean_u (div wsum htot))))
+      (let min_out (select (ge min_u 0) min_u 0))
+      (ret (new Summary cnt errs tot_b el rps
+                (div p50u 1000) (div p95u 1000) (div p99u 1000) (div mean_u 1000) (div min_out 1000) (div max_u 1000)
+                p50u p95u p99u mean_u min_out max_u))))
 
   (fn format_http_summary_json
     (params (ref path bytes) (val threads i64) (val conns i64) (val pipeline i64) (ref s Summary))
@@ -174,7 +281,7 @@
     (ens (ge (len result) 2))
     (ret bytes)
     (body
-      (let out (call sb::str_buf_new 256))
+      (let out (call sb::str_buf_new 320))
       (do (call sb::str_buf_push_bytes out "{\"path\":"))
       (do (call sb::str_buf_push_json_str out path))
       (do (call sb::str_buf_push_bytes out ",\"threads\":"))
@@ -199,6 +306,14 @@
       (do (call sb::str_buf_push_i64 out (get s p95_ms)))
       (do (call sb::str_buf_push_bytes out ",\"p99_ms\":"))
       (do (call sb::str_buf_push_i64 out (get s p99_ms)))
+      (do (call sb::str_buf_push_bytes out ",\"p50_us\":"))
+      (do (call sb::str_buf_push_i64 out (get s p50_us)))
+      (do (call sb::str_buf_push_bytes out ",\"p95_us\":"))
+      (do (call sb::str_buf_push_i64 out (get s p95_us)))
+      (do (call sb::str_buf_push_bytes out ",\"p99_us\":"))
+      (do (call sb::str_buf_push_i64 out (get s p99_us)))
+      (do (call sb::str_buf_push_bytes out ",\"mean_us\":"))
+      (do (call sb::str_buf_push_i64 out (get s mean_us)))
       (do (call sb::str_buf_push_bytes out "}\n"))
       (let res (call sb::str_buf_finish out))
       (if (lt (len res) 2) (then (ret "{}\n")))
