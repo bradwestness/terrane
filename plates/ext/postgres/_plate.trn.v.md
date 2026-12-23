@@ -15,6 +15,7 @@ pooling (`PgPool`) with zero external dependencies.
 - `std/crypto` (allow: `alloc, rng`)
 - `std/net` (allow: `alloc, fs, net`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
+- `ext/sql` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 256 KB

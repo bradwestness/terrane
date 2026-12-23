@@ -6,6 +6,7 @@
   (use std/crypto/rand as crand)
   (use std/net/tcp as tcp)
   (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
   (use ext/postgres/wire as wire)
   (use ext/postgres/scram as scram)
 

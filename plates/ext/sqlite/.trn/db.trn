@@ -1,6 +1,7 @@
 ; Embedded SQLite 3.55.0 Terrane extension (`ext/sqlite/db`) backed by `ext/sqlite/wasm/sqlite3`.
 (module ext/sqlite/db
   (use ext/sqlite/wasm/sqlite3 as sq)
+  (use ext/sql/driver as sqld)
 
   (const SQLITE_OK i64 0)
   (const SQLITE_ROW i64 100)
@@ -338,4 +339,40 @@
       (if (call exec db "COMMIT") (then (ret rc)))
       (let _rb2 (call exec db "ROLLBACK"))
       (ret -1)))
+
+  (fn bind_tlv
+    (params (mut db SqliteDb) (val stmt i64) (ref params_tlv bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (or (not (call is_open db)) (le stmt 0)) (then (ret false)))
+      (let pcnt0 (call sqld::params_count params_tlv))
+      (let pcnt (select (and (gt pcnt0 0) (le pcnt0 128)) pcnt0 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i pcnt))) (decreases (sub pcnt i)) (lt i pcnt)
+        (let idx (add i 1))
+        (let k (call sqld::params_kind_at params_tlv i))
+        (let_mut ok_b false)
+        (if (or (eq k sqld::PARAM_INT) (eq k sqld::PARAM_BOOL))
+          (then (set ok_b (call bind_int db stmt idx (call sqld::params_int_at params_tlv i))))
+          (else
+            (if (eq k sqld::PARAM_TEXT)
+              (then (set ok_b (call bind_text db stmt idx (call sqld::params_text_at params_tlv i))))
+              (else (set ok_b (call bind_null db stmt idx))))))
+        (if (not ok_b) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn query_json_tlv
+    (params (mut db SqliteDb) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let st (call prepare db sql))
+      (if (le st 0) (then (ret "")))
+      (if (not (call bind_tlv db st params_tlv))
+        (then (let _f0 (call finalize db st)) (ret "")))
+      (let out (call query_json db st))
+      (let _fin (call finalize db st))
+      (ret out)))
 )

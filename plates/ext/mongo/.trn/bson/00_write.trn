@@ -1,0 +1,234 @@
+; `ext/mongo/bson` part 0: Constants, LE helpers, and BSON v1.1 document/array builders.
+(module ext/mongo/bson
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const BSON_DOUBLE i64 1)
+  (const BSON_STRING i64 2)
+  (const BSON_DOC i64 3)
+  (const BSON_ARRAY i64 4)
+  (const BSON_BINARY i64 5)
+  (const BSON_OID i64 7)
+  (const BSON_BOOL i64 8)
+  (const BSON_DATETIME i64 9)
+  (const BSON_NULL i64 10)
+  (const BSON_REGEX i64 11)
+  (const BSON_INT32 i64 16)
+  (const BSON_INT64 i64 18)
+
+  (const MASK32 i64 4294967295)
+  (const MAX_BSON_BYTES i64 16777216)
+
+  (fn push_u32_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn push_i64_le
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (band v 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 32) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 40) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 48) 255)))
+      (do (call sb::str_buf_push_u8 b (band (shr_u v 56) 255)))
+      (ret unit)))
+
+  (fn rd_u32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MASK32)))
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  (fn rd_i32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (body
+      (let u (call rd_u32_le src off))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn rd_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let lo (call rd_u32_le src off))
+      (let hi (call rd_i32_le src (add off 4)))
+      (ret (add (mul hi 4294967296) lo))))
+
+  (fn begin_body
+    (params (ref body bytes) (val tag i64) (ref key bytes))
+    (eff alloc)
+    (ret sb::StrBuf)
+    (body
+      (let_mut cap 128)
+      (if (le (len body) 64000) (then (set cap (add (len body) 64))))
+      (let_mut b (call sb::str_buf_new cap))
+      (do (call sb::str_buf_push_bytes b body))
+      (do (call sb::str_buf_push_u8 b (band tag 255)))
+      (do (call sb::str_buf_push_bytes b key))
+      (do (call sb::str_buf_push_u8 b 0))
+      (ret b)))
+
+  (fn finish_append
+    (params (ref body bytes) (mut b sb::StrBuf))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) (len body)) (then (ret body)))
+      (ret out)))
+
+  (fn bson_put_str
+    (params (ref body bytes) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (if (gt (len val) MAX_BSON_BYTES) (then (ret body)))
+      (let_mut b (call begin_body body BSON_STRING key))
+      (do (call push_u32_le b (add (len val) 1)))
+      (do (call sb::str_buf_push_bytes b val))
+      (do (call sb::str_buf_push_u8 b 0))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_i32
+    (params (ref body bytes) (ref key bytes) (val val i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let_mut b (call begin_body body BSON_INT32 key))
+      (do (call push_u32_le b val))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_i64
+    (params (ref body bytes) (ref key bytes) (val val i64))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let_mut b (call begin_body body BSON_INT64 key))
+      (do (call push_i64_le b val))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_bool
+    (params (ref body bytes) (ref key bytes) (val val bool))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let_mut b (call begin_body body BSON_BOOL key))
+      (do (call sb::str_buf_push_u8 b (select val 1 0)))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_null
+    (params (ref body bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let_mut b (call begin_body body BSON_NULL key))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_bin
+    (params (ref body bytes) (ref key bytes) (val subtype i64) (ref data bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (if (gt (len data) MAX_BSON_BYTES) (then (ret body)))
+      (let_mut b (call begin_body body BSON_BINARY key))
+      (do (call push_u32_le b (len data)))
+      (do (call sb::str_buf_push_u8 b (band subtype 255)))
+      (do (call sb::str_buf_push_bytes b data))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_doc
+    (params (ref body bytes) (ref key bytes) (ref doc_bytes bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (if (or (lt (len doc_bytes) 5) (gt (len doc_bytes) MAX_BSON_BYTES)) (then (ret body)))
+      (let_mut b (call begin_body body BSON_DOC key))
+      (do (call sb::str_buf_push_bytes b doc_bytes))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_array
+    (params (ref body bytes) (ref key bytes) (ref arr_doc bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (if (or (lt (len arr_doc) 5) (gt (len arr_doc) MAX_BSON_BYTES)) (then (ret body)))
+      (let_mut b (call begin_body body BSON_ARRAY key))
+      (do (call sb::str_buf_push_bytes b arr_doc))
+      (ret (call finish_append body b))))
+
+  (fn bson_put_regex
+    (params (ref body bytes) (ref key bytes) (ref pattern bytes) (ref opts bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) (len body)))
+    (body
+      (let_mut b (call begin_body body BSON_REGEX key))
+      (do (call sb::str_buf_push_bytes b pattern))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b opts))
+      (do (call sb::str_buf_push_u8 b 0))
+      (ret (call finish_append body b))))
+
+  (fn bson_finish
+    (params (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 5))
+    (body
+      (let n (len body))
+      (if (gt n MAX_BSON_BYTES) (then (ret "\x05\x00\x00\x00\x00")))
+      (let total (add n 5))
+      (let_mut cap 65536)
+      (if (le total 65536) (then (set cap total)))
+      (let_mut b (call sb::str_buf_new cap))
+      (do (call push_u32_le b total))
+      (do (call sb::str_buf_push_bytes b body))
+      (do (call sb::str_buf_push_u8 b 0))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 5) (then (ret "\x05\x00\x00\x00\x00")))
+      (ret out)))
+
+  (fn bson_index_key
+    (params (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let v (select (lt idx 0) 0 idx))
+      (let_mut b (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_i64 b v))
+      (ret (call sb::str_buf_finish b)))))

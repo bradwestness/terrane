@@ -1,0 +1,303 @@
+; Pure-Terrane, Z3-verified CEL-to-MongoDB BSON filter compiler (`ext/mongo/cel`).
+(module ext/mongo/cel
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/cel/ast as ca)
+  (use ext/mongo/bson as bson)
+
+  (const MAX_CEL_DEPTH i64 24)
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 b 1))
+      (do (call sb::str_buf_push_bytes b msg))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x01error")))
+      (ret out)))
+
+  (fn mk_ok
+    (params (ref doc bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let_mut cap 128)
+      (if (le (len doc) 65000) (then (set cap (add (len doc) 1))))
+      (let_mut b (call sb::str_buf_new cap))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b doc))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 1) (then (ret "\x00")))
+      (ret out)))
+
+  (fn is_safe_segment
+    (params (ref seg bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len seg))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      ; Reject `$`-prefixed segments to block MongoDB operator injection ($where, $gt, etc.).
+      (if (eq (load_u8 seg 0) 36) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 seg i) 0) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Extracts dot-joined MongoDB field path from `NK_IDENT` or nested `NK_SELECT` (stripping leading `doc.`).
+  (fn extract_field_path
+    (params (ref ast bytes) (val nid i64) (val depth i64))
+    (eff alloc)
+    (ret bytes)
+    (req (and (ge depth 0) (le depth 16)))
+    (decreases (sub 16 depth))
+    (body
+      (let k (call ca::cel_kind ast nid))
+      (if (eq k ca::NK_IDENT)
+        (then
+          (let nm (call ca::cel_str_val ast nid))
+          (if (not (call is_safe_segment nm)) (then (ret "")))
+          (ret nm)))
+      (if (and (eq k ca::NK_SELECT) (eq (call ca::cel_aux ast nid) 0) (lt depth 16))
+        (then
+          (let fld (call ca::cel_str_val ast nid))
+          (if (not (call is_safe_segment fld)) (then (ret "")))
+          (let parent (call extract_field_path ast (call ca::cel_c0 ast nid) (add depth 1)))
+          (if (eq (len parent) 0) (then (ret "")))
+          (if (call cur::bytes_eq parent "doc") (then (ret fld)))
+          (let_mut b (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes b parent))
+          (do (call sb::str_buf_push_u8 b 46))
+          (do (call sb::str_buf_push_bytes b fld))
+          (ret (call sb::str_buf_finish b))))
+      (ret "")))
+
+  (fn put_cel_lit
+    (params (ref body bytes) (ref key bytes) (ref ast bytes) (val nid i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let k (call ca::cel_kind ast nid))
+      (if (eq k ca::NK_INT)
+        (then (ret (call mk_ok (call bson::bson_put_i64 body key (call ca::cel_int_val ast nid))))))
+      (if (eq k ca::NK_STR)
+        (then (ret (call mk_ok (call bson::bson_put_str body key (call ca::cel_str_val ast nid))))))
+      (if (eq k ca::NK_BOOL)
+        (then (ret (call mk_ok (call bson::bson_put_bool body key (ne (call ca::cel_aux ast nid) 0))))))
+      (if (eq k ca::NK_NULL)
+        (then (ret (call mk_ok (call bson::bson_put_null body key)))))
+      (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NEG))
+        (then
+          (let c0 (call ca::cel_c0 ast nid))
+          (if (eq (call ca::cel_kind ast c0) ca::NK_INT)
+            (then
+              (let iv (call ca::cel_int_val ast c0))
+              (if (gt iv -9223372036854775807)
+                (then (ret (call mk_ok (call bson::bson_put_i64 body key (sub 0 iv))))))))))
+      (ret (call mk_err "MongoDB CEL filter RHS must be a scalar literal"))))
+
+  (fn mongo_cmp_op
+    (params (val bop i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq bop ca::BOP_NE) (then (ret "$ne")))
+      (if (eq bop ca::BOP_LT) (then (ret "$lt")))
+      (if (eq bop ca::BOP_LE) (then (ret "$lte")))
+      (if (eq bop ca::BOP_GT) (then (ret "$gt")))
+      (if (eq bop ca::BOP_GE) (then (ret "$gte")))
+      (ret "")))
+
+  (fn is_regex_meta
+    (params (val ch i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq ch 46) (eq ch 92) (eq ch 43) (eq ch 42) (eq ch 63) (eq ch 94) (eq ch 36)
+               (eq ch 40) (eq ch 41) (eq ch 91) (eq ch 93) (eq ch 123) (eq ch 125) (eq ch 124) (eq ch 47)))))
+
+  (fn escape_regex_lit
+    (params (ref s bytes) (val anchor_start bool) (val anchor_end bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let_mut b (call sb::str_buf_new 64))
+      (if anchor_start (then (do (call sb::str_buf_push_u8 b 94))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 s i))
+        (if (call is_regex_meta ch) (then (do (call sb::str_buf_push_u8 b 92))))
+        (do (call sb::str_buf_push_u8 b ch))
+        (set i (add i 1)))
+      (if anchor_end (then (do (call sb::str_buf_push_u8 b 36))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn compile_in
+    (params (ref ast bytes) (ref field bytes) (val rhs i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ne (call ca::cel_kind ast rhs) ca::NK_LIST)
+        (then (ret (call mk_err "MongoDB 'in' requires a literal list"))))
+      (let es (call ca::cel_c0 ast rhs))
+      (let ec (call ca::cel_c1 ast rhs))
+      (if (or (lt es 0) (gt es 2048) (lt ec 0) (gt ec 128))
+        (then (ret (call mk_err "invalid 'in' list"))))
+      (let_mut abody "")
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i ec))) (decreases (sub ec i)) (lt i ec)
+        (let eid (call ca::cel_extra_at ast (add es i)))
+        (let r (call put_cel_lit abody (call bson::bson_index_key i) ast eid))
+        (if (or (lt (len r) 2) (ne (load_u8 r 0) 0)) (then (ret r)))
+        (set abody (subslice_bytes r 1 (sub (len r) 1)))
+        (set i (add i 1)))
+      (let arr_doc (call bson::bson_finish abody))
+      (let op_doc (call bson::bson_finish (call bson::bson_put_array "" "$in" arr_doc)))
+      (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_doc "" field op_doc))))))
+
+  (fn compile_regex_call
+    (params (ref ast bytes) (val nid i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (eq (call ca::cel_aux ast nid) 0) (ne (call ca::cel_c2 ast nid) 1))
+        (then (ret (call mk_err "unsupported CEL function in MongoDB filter"))))
+      (let mname (call ca::cel_str_val ast nid))
+      (let is_sw (call cur::bytes_eq mname "startsWith"))
+      (let is_ew (call cur::bytes_eq mname "endsWith"))
+      (let is_ct (call cur::bytes_eq mname "contains"))
+      (if (not (or is_sw is_ew is_ct))
+        (then (ret (call mk_err "unsupported CEL method in MongoDB filter"))))
+      (let field (call extract_field_path ast (call ca::cel_c0 ast nid) 0))
+      (if (eq (len field) 0)
+        (then (ret (call mk_err "invalid MongoDB field path on string method"))))
+      (let arg_id (call ca::cel_extra_at ast (call ca::cel_c1 ast nid)))
+      (if (ne (call ca::cel_kind ast arg_id) ca::NK_STR)
+        (then (ret (call mk_err "string method argument must be a string literal"))))
+      (let pat (call escape_regex_lit (call ca::cel_str_val ast arg_id) is_sw is_ew))
+      (let op_doc (call bson::bson_finish (call bson::bson_put_str "" "$regex" pat)))
+      (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_doc "" field op_doc))))))
+
+  (fn compile_node
+    (params (ref ast bytes) (val nid i64) (val depth i64))
+    (eff alloc)
+    (ret bytes)
+    (req (and (ge depth 0) (le depth MAX_CEL_DEPTH)))
+    (decreases (sub MAX_CEL_DEPTH depth))
+    (body
+      (if (ge depth MAX_CEL_DEPTH) (then (ret (call mk_err "MongoDB CEL filter nesting depth exceeded"))))
+      (let nd (add depth 1))
+      (let k (call ca::cel_kind ast nid))
+      (if (eq k ca::NK_BOOL)
+        (then
+          (if (ne (call ca::cel_aux ast nid) 0)
+            (then (ret (call mk_ok (call bson::bson_finish ""))))
+            (else (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_bool "" "$expr" false))))))))
+      ; has(field) / has(doc.field) -> { field: { $exists: true } }
+      (if (and (eq k ca::NK_SELECT) (eq (call ca::cel_aux ast nid) 1))
+        (then
+          (let parent (call extract_field_path ast (call ca::cel_c0 ast nid) 0))
+          (let fld (call ca::cel_str_val ast nid))
+          (if (not (call is_safe_segment fld)) (then (ret (call mk_err "invalid field in has()"))))
+          (let_mut path "")
+          (if (and (gt (len parent) 0) (not (call cur::bytes_eq parent "doc")))
+            (then
+              (let_mut pb (call sb::str_buf_new 64))
+              (do (call sb::str_buf_push_bytes pb parent))
+              (do (call sb::str_buf_push_u8 pb 46))
+              (do (call sb::str_buf_push_bytes pb fld))
+              (set path (call sb::str_buf_finish pb)))
+            (else (set path fld)))
+          (let ex_doc (call bson::bson_finish (call bson::bson_put_bool "" "$exists" true)))
+          (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_doc "" path ex_doc))))))
+      ; !expr -> { $nor: [compile(expr)] }
+      (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NOT))
+        (then
+          (let sub_r (call compile_node ast (call ca::cel_c0 ast nid) nd))
+          (if (or (lt (len sub_r) 2) (ne (load_u8 sub_r 0) 0)) (then (ret sub_r)))
+          (let sub_doc (subslice_bytes sub_r 1 (sub (len sub_r) 1)))
+          (let arr_doc (call bson::bson_finish (call bson::bson_put_doc "" "0" sub_doc)))
+          (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_array "" "$nor" arr_doc))))))
+      (if (eq k ca::NK_CALL) (then (ret (call compile_regex_call ast nid))))
+      (if (eq k ca::NK_BINARY)
+        (then
+          (let bop (call ca::cel_aux ast nid))
+          (let lhs (call ca::cel_c0 ast nid))
+          (let rhs (call ca::cel_c1 ast nid))
+          (if (or (eq bop ca::BOP_AND) (eq bop ca::BOP_OR))
+            (then
+              (let lr (call compile_node ast lhs nd))
+              (if (or (lt (len lr) 2) (ne (load_u8 lr 0) 0)) (then (ret lr)))
+              (let rr (call compile_node ast rhs nd))
+              (if (or (lt (len rr) 2) (ne (load_u8 rr 0) 0)) (then (ret rr)))
+              (let ldoc (subslice_bytes lr 1 (sub (len lr) 1)))
+              (let rdoc (subslice_bytes rr 1 (sub (len rr) 1)))
+              (let a0 (call bson::bson_put_doc "" "0" ldoc))
+              (let a1 (call bson::bson_put_doc a0 "1" rdoc))
+              (let lop (select (eq bop ca::BOP_AND) "$and" "$or"))
+              (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_array "" lop (call bson::bson_finish a1)))))))
+          (let field (call extract_field_path ast lhs 0))
+          (if (eq (len field) 0) (then (ret (call mk_err "invalid MongoDB filter field path"))))
+          (if (eq bop ca::BOP_IN) (then (ret (call compile_in ast field rhs))))
+          (if (eq bop ca::BOP_EQ)
+            (then
+              (let vr (call put_cel_lit "" field ast rhs))
+              (if (or (lt (len vr) 2) (ne (load_u8 vr 0) 0)) (then (ret vr)))
+              (ret (call mk_ok (call bson::bson_finish (subslice_bytes vr 1 (sub (len vr) 1)))))))
+          (let mop (call mongo_cmp_op bop))
+          (if (eq (len mop) 0) (then (ret (call mk_err "unsupported MongoDB CEL binary operator"))))
+          (let vr (call put_cel_lit "" mop ast rhs))
+          (if (or (lt (len vr) 2) (ne (load_u8 vr 0) 0)) (then (ret vr)))
+          (let op_doc (call bson::bson_finish (subslice_bytes vr 1 (sub (len vr) 1))))
+          (ret (call mk_ok (call bson::bson_finish (call bson::bson_put_doc "" field op_doc))))))
+      (ret (call mk_err "unsupported CEL expression in MongoDB filter"))))
+
+  (fn mongo_compile_cel
+    (params (ref cel_expr bytes))
+    (eff alloc)
+    (ret bytes)
+    (ens (ge (len result) 1))
+    (body
+      (let parsed (call ca::parse_cel cel_expr))
+      (let pn (len parsed))
+      (if (or (lt pn 2) (ne (load_u8 parsed 0) 0))
+        (then
+          (if (gt pn 1) (then (ret parsed)))
+          (ret (call mk_err "CEL parse failed"))))
+      (let ast (subslice_bytes parsed 1 (sub pn 1)))
+      (let root (call ca::cel_root ast))
+      (if (lt root 0) (then (ret (call mk_err "empty CEL AST"))))
+      (let r (call compile_node ast root 0))
+      (if (lt (len r) 1) (then (ret (call mk_err "internal compile error"))))
+      (ret r)))
+
+  (fn mongo_cel_is_ok
+    (params (ref compiled bytes))
+    (eff)
+    (ret bool)
+    (body (ret (and (gt (len compiled) 0) (eq (load_u8 compiled 0) 0)))))
+
+  (fn mongo_cel_bson
+    (params (ref compiled bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len compiled))
+      (if (or (lt n 2) (ne (load_u8 compiled 0) 0)) (then (ret "")))
+      (ret (subslice_bytes compiled 1 (sub n 1)))))
+
+  (fn mongo_cel_error
+    (params (ref compiled bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len compiled))
+      (if (or (lt n 2) (eq (load_u8 compiled 0) 0)) (then (ret "")))
+      (ret (subslice_bytes compiled 1 (sub n 1))))))

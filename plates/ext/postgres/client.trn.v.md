@@ -15,6 +15,7 @@ closure-driven atomic transactions (`pg_with_tx`).
 - `std/crypto` (allow: `alloc, rng`)
 - `std/net` (allow: `alloc, fs, net`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
+- `ext/sql` (allow: `alloc`)
 
 ## Constants
 - `SSL_DISABLE = 0`
@@ -213,3 +214,10 @@ Non-blocking pipelined response decoder: if a complete query result is already b
 `err_msg == ""`) without blocking.
 
 - Unchecked: `decodes buffered non-blocking PgResult state machine; covered by E2E Postgres suite`
+
+### `pg_query_tlv(conn: PgConn, sql: bytes, params_tlv: bytes) -> PgResult`
+
+Executes parameterized `sql` (`$1`, `$2`, ...) using packed `ext/sql/driver` / `ext/cel/sql`
+`params_tlv`, unpacking typed parameters into PostgreSQL Extended Query `Bind` frames.
+
+- When `not conn.ok`, returns `not result.ok`

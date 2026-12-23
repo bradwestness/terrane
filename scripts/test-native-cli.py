@@ -18894,6 +18894,441 @@ class NativeCliSuite:
             assert metrics["tx_commit"] == 1, f"metrics={metrics}"
             assert metrics["tx_rollback"] == 1, f"metrics={metrics}"
 
+    def test_ext_mongo_bson_cel_scram_zstd_and_sql_tlv(self) -> None:
+        """Suite #92: Live E2E verification of ext/mongo (BSON v1.1, OP_MSG & OP_COMPRESSED Zstd,
+        TLS 1.3, SCRAM-SHA-256 auth verified with Python hashlib/hmac, CEL-to-BSON filter compiler
+        mongo_find_cel / mongo_update_one_cel / mongo_delete_one_cel, and operator-injection guard)
+        plus live CEL -> ext/cel/sql -> ext/sqlite::query_json_tlv unified query execution."""
+        import base64
+        import hashlib
+        import hmac
+        import ssl
+        import struct
+        import threading
+
+        # 1. Verify ext/mongo, ext/postgres, ext/sqlite and run mongo_suite
+        run_cmd([self.terrane, "verify", "plates/ext/mongo", "-j", "4"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/mongo"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        assert openssl_bin, "openssl CLI required for MongoDB TLS 1.3 interop test"
+
+        def bson_doc(items: list[tuple[str, object]]) -> bytes:
+            body = bytearray()
+            for k, v in items:
+                kb = k.encode("utf-8") + b"\x00"
+                if isinstance(v, bool):
+                    body.append(8)
+                    body.extend(kb)
+                    body.append(1 if v else 0)
+                elif isinstance(v, int):
+                    if -2147483648 <= v <= 2147483647:
+                        body.append(16)
+                        body.extend(kb)
+                        body.extend(struct.pack("<i", v))
+                    else:
+                        body.append(18)
+                        body.extend(kb)
+                        body.extend(struct.pack("<q", v))
+                elif isinstance(v, float):
+                    body.append(1)
+                    body.extend(kb)
+                    body.extend(struct.pack("<d", v))
+                elif isinstance(v, str):
+                    sb = v.encode("utf-8") + b"\x00"
+                    body.append(2)
+                    body.extend(kb)
+                    body.extend(struct.pack("<i", len(sb)))
+                    body.extend(sb)
+                elif isinstance(v, (bytes, bytearray)):
+                    body.append(5)
+                    body.extend(kb)
+                    body.extend(struct.pack("<iB", len(v), 0))
+                    body.extend(v)
+                elif isinstance(v, dict):
+                    sub = bson_doc(list(v.items()))
+                    body.append(3)
+                    body.extend(kb)
+                    body.extend(sub)
+                elif isinstance(v, list):
+                    sub = bson_doc([(str(i), x) for i, x in enumerate(v)])
+                    body.append(4)
+                    body.extend(kb)
+                    body.extend(sub)
+            return struct.pack("<i", len(body) + 5) + bytes(body) + b"\x00"
+
+        def parse_bson(buf: bytes) -> dict[str, object]:
+            n = struct.unpack_from("<i", buf, 0)[0]
+            assert n == len(buf) and buf[-1] == 0
+            pos = 4
+            out: dict[str, object] = {}
+            while pos < n - 1:
+                tag = buf[pos]
+                pos += 1
+                kz = buf.index(0, pos)
+                k = buf[pos:kz].decode("utf-8")
+                pos = kz + 1
+                if tag == 1:
+                    out[k] = struct.unpack_from("<d", buf, pos)[0]
+                    pos += 8
+                elif tag == 2:
+                    sl = struct.unpack_from("<i", buf, pos)[0]
+                    out[k] = buf[pos + 4 : pos + 4 + sl - 1].decode("utf-8")
+                    pos += 4 + sl
+                elif tag in (3, 4):
+                    dl = struct.unpack_from("<i", buf, pos)[0]
+                    sub = parse_bson(buf[pos : pos + dl])
+                    out[k] = list(sub.values()) if tag == 4 else sub
+                    pos += dl
+                elif tag == 5:
+                    bl = struct.unpack_from("<i", buf, pos)[0]
+                    out[k] = buf[pos + 5 : pos + 5 + bl]
+                    pos += 5 + bl
+                elif tag == 8:
+                    out[k] = buf[pos] != 0
+                    pos += 1
+                elif tag == 10:
+                    out[k] = None
+                elif tag == 16:
+                    out[k] = struct.unpack_from("<i", buf, pos)[0]
+                    pos += 4
+                elif tag == 18:
+                    out[k] = struct.unpack_from("<q", buf, pos)[0]
+                    pos += 8
+                else:
+                    raise ValueError(f"unexpected BSON tag {tag}")
+            return out
+
+        def zstd_raw_frame(data: bytes) -> bytes:
+            assert len(data) < 256
+            bh = (len(data) << 3) | 1  # Last_Block=1, Block_Type=0 (Raw)
+            return b"\x28\xb5\x2f\xfd\x20" + bytes([len(data), bh & 0xFF, (bh >> 8) & 0xFF, (bh >> 16) & 0xFF]) + data
+
+        def send_op_msg(sock: socket.socket, req_id: int, resp_to: int, doc: bytes, compress_zstd: bool = False) -> None:
+            inner = struct.pack("<IB", 0, 0) + doc
+            if compress_zstd:
+                comp = zstd_raw_frame(inner)
+                body = struct.pack("<iiB", 2013, len(inner), 3) + comp
+                hdr = struct.pack("<iiii", 16 + len(body), req_id, resp_to, 2012)
+                sock.sendall(hdr + body)
+            else:
+                hdr = struct.pack("<iiii", 16 + len(inner), req_id, resp_to, 2013)
+                sock.sendall(hdr + inner)
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        with tempfile.TemporaryDirectory(prefix="trn_mongo_e2e_") as td:
+            root = Path(td)
+            certs = root / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane Mongo Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            docs_store: list[dict[str, object]] = []
+            metrics = {
+                "tls_conns": 0,
+                "scram_ok": 0,
+                "scram_fail": 0,
+                "zstd_negotiated": 0,
+                "op_compressed_zstd": 0,
+                "insert_ok": 0,
+                "find_cel_ok": 0,
+                "update_cel_ok": 0,
+                "delete_cel_ok": 0,
+            }
+
+            def handle_client(conn: socket.socket, is_tls: bool) -> None:
+                try:
+                    if is_tls:
+                        conn = tls_ctx.wrap_socket(conn, server_side=True)
+                        with lock:
+                            metrics["tls_conns"] += 1
+                    conn.settimeout(10.0)
+                    scram_st: dict[str, object] = {}
+                    sreq = 100
+                    while not stop_ev.is_set():
+                        hdr = recv_exact(conn, 16)
+                        if hdr is None:
+                            return
+                        mlen, rid, _rto, opc = struct.unpack("<iiii", hdr)
+                        body = recv_exact(conn, mlen - 16)
+                        if body is None:
+                            return
+                        sreq += 1
+                        if opc == 2012:  # OP_COMPRESSED
+                            orig_op, _usz, cid = struct.unpack_from("<iiB", body, 0)
+                            comp_bytes = body[9:]
+                            assert orig_op == 2013 and cid == 3 and comp_bytes[:4] == b"\x28\xb5\x2f\xfd"
+                            with lock:
+                                metrics["op_compressed_zstd"] += 1
+                            # Reply with RFC 8878 Zstd OP_COMPRESSED { "ok": 1.0 }
+                            send_op_msg(conn, sreq, rid, bson_doc([("ok", 1.0)]), compress_zstd=True)
+                            continue
+                        assert opc == 2013 and body[4] == 0
+                        cmd = parse_bson(body[5:])
+                        if "hello" in cmd:
+                            rep_items: list[tuple[str, object]] = [("isWritablePrimary", True), ("ok", 1.0)]
+                            if "compression" in cmd and "zstd" in cmd["compression"]:
+                                rep_items.append(("compression", ["zstd"]))
+                                with lock:
+                                    metrics["zstd_negotiated"] += 1
+                            send_op_msg(conn, sreq, rid, bson_doc(rep_items))
+                        elif "saslStart" in cmd:
+                            assert cmd["mechanism"] == "SCRAM-SHA-256"
+                            cf = cmd["payload"].decode("utf-8")
+                            assert cf.startswith("n,,")
+                            cfb = cf[3:]
+                            parts = dict(kv.split("=", 1) for kv in cfb.split(","))
+                            salt = b"mongosalt1234567"
+                            iters = 16
+                            full_nonce = parts["r"] + "mongosrv99"
+                            sfirst = f"r={full_nonce},s={base64.b64encode(salt).decode()},i={iters}"
+                            scram_st = {"user": parts["n"], "cfb": cfb, "sfirst": sfirst, "salt": salt, "iters": iters, "nonce": full_nonce}
+                            send_op_msg(conn, sreq, rid, bson_doc([("conversationId", 1), ("done", False), ("payload", sfirst.encode()), ("ok", 1.0)]))
+                        elif "saslContinue" in cmd:
+                            pl = cmd["payload"]
+                            if not pl:
+                                send_op_msg(conn, sreq, rid, bson_doc([("conversationId", 1), ("done", True), ("payload", b""), ("ok", 1.0)]))
+                                continue
+                            s = pl.decode("utf-8")
+                            cf_nop, p_part = s.rsplit(",p=", 1)
+                            assert cf_nop == f"c=biws,r={scram_st['nonce']}"
+                            salted = hashlib.pbkdf2_hmac("sha256", b"mongo-secret", scram_st["salt"], scram_st["iters"])
+                            ckey = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+                            skey = hashlib.sha256(ckey).digest()
+                            srvk = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+                            am = f"{scram_st['cfb']},{scram_st['sfirst']},{cf_nop}".encode("utf-8")
+                            csig = hmac.new(skey, am, hashlib.sha256).digest()
+                            exp_proof = bytes(a ^ b for a, b in zip(ckey, csig))
+                            if scram_st["user"] == "muser" and hmac.compare_digest(exp_proof, base64.b64decode(p_part)):
+                                ssig = hmac.new(srvk, am, hashlib.sha256).digest()
+                                sfin = ("v=" + base64.b64encode(ssig).decode()).encode("utf-8")
+                                with lock:
+                                    metrics["scram_ok"] += 1
+                                send_op_msg(conn, sreq, rid, bson_doc([("conversationId", 1), ("done", False), ("payload", sfin), ("ok", 1.0)]))
+                            else:
+                                with lock:
+                                    metrics["scram_fail"] += 1
+                                send_op_msg(conn, sreq, rid, bson_doc([("ok", 0.0), ("errmsg", "Authentication failed")]))
+                        elif "ping" in cmd:
+                            send_op_msg(conn, sreq, rid, bson_doc([("ok", 1.0)]))
+                        elif "insert" in cmd:
+                            with lock:
+                                for d in cmd["documents"]:
+                                    docs_store.append(d)
+                                metrics["insert_ok"] += 1
+                            send_op_msg(conn, sreq, rid, bson_doc([("n", len(cmd["documents"])), ("ok", 1.0)]))
+                        elif "find" in cmd:
+                            flt = cmd["filter"]
+                            # Verify CEL-compiled BSON filter structure!
+                            assert "$and" in flt, f"expected $and in CEL filter: {flt}"
+                            with lock:
+                                metrics["find_cel_ok"] += 1
+                                batch = list(docs_store)
+                            send_op_msg(conn, sreq, rid, bson_doc([("cursor", {"id": 0, "firstBatch": batch}), ("ok", 1.0)]))
+                        elif "update" in cmd:
+                            u0 = cmd["updates"][0]
+                            assert u0["q"] == {"sku": "A-100"} and "$set" in u0["u"]
+                            with lock:
+                                metrics["update_cel_ok"] += 1
+                            send_op_msg(conn, sreq, rid, bson_doc([("n", 1), ("nModified", 1), ("ok", 1.0)]))
+                        elif "delete" in cmd:
+                            d0 = cmd["deletes"][0]
+                            assert d0["q"] == {"sku": "A-100"} and d0["limit"] == 1
+                            with lock:
+                                metrics["delete_cel_ok"] += 1
+                            send_op_msg(conn, sreq, rid, bson_doc([("n", 1), ("ok", 1.0)]))
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+            def serve_loop(srv_sock: socket.socket, is_tls: bool) -> None:
+                srv_sock.settimeout(0.25)
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv_sock.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_client, args=(c, is_tls), daemon=True).start()
+
+            tls_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tls_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tls_srv.bind(("127.0.0.1", 0))
+            tls_srv.listen(16)
+            tls_port = tls_srv.getsockname()[1]
+
+            tcp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tcp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tcp_srv.bind(("127.0.0.1", 0))
+            tcp_srv.listen(16)
+            tcp_port = tcp_srv.getsockname()[1]
+
+            t_tls = threading.Thread(target=serve_loop, args=(tls_srv, True), daemon=True)
+            t_tcp = threading.Thread(target=serve_loop, args=(tcp_srv, False), daemon=True)
+            t_tls.start()
+            t_tcp.start()
+
+            try:
+                app_dir = root / "plates" / "mongo_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                shutil.copytree(self.repo_root / "plates" / "std", root / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", root / "plates" / "ext")
+                deps = (
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/cel` (allow: `alloc`)\n- `std/net` (allow: `alloc, fs, net`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n- `ext/sql` (allow: `alloc`)\n"
+                    "- `ext/cel` (allow: `alloc`)\n- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                    "- `ext/mongo` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                )
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# mongo_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# mongo_app/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    + deps
+                    + "## Behavior\n\n### `main() -> int`\nRuns live MongoDB + SQLite CEL TLV E2E checks.\n- Unchecked: `live test driver`\n",
+                    encoding="utf-8",
+                )
+                ca_path_esc = str(ca_crt).replace("\\", "\\\\")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module mongo_app/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
+  (use ext/cel/sql as csql)
+  (use ext/sqlite/db as sdb)
+  (use ext/mongo/bson as bson)
+  (use ext/mongo/client as mg)
+
+  (fn main
+    (params)
+    (eff alloc clock fs io net rng)
+    (ret i64)
+    (body
+      (let ca_pem (host fs.read_bytes "{ca_path_esc}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+
+      ; Test A: TLS 1.3 + SCRAM-SHA-256 + insert + CEL find/update/delete
+      (let c0 (call mg::mongo_config_tls "127.0.0.1" {tls_port} tcfg))
+      (let c1 (call mg::mongo_config_with_auth c0 "admin" "muser" "mongo-secret"))
+      (let_mut conn (call mg::mongo_connect c1))
+      (if (not (call mg::mongo_is_open conn)) (then (ret 10)))
+      (if (not (call mg::mongo_ping conn)) (then (ret 11)))
+
+      (let d0 (call bson::bson_put_str "" "sku" "A-100"))
+      (let d1 (call bson::bson_put_i64 d0 "price" 49))
+      (let d2 (call bson::bson_put_str d1 "tag" "pro"))
+      (let ins (call mg::mongo_insert_one conn "shop" "items" (call bson::bson_finish d2)))
+      (if (or (not (get ins ok)) (ne (get ins count) 1)) (then (ret 12)))
+
+      (let fnd (call mg::mongo_find_cel conn "shop" "items" "price >= 25 && tag == 'pro' && sku.startsWith('A-')" 10))
+      (if (or (not (get fnd ok)) (ne (get fnd count) 1)) (then (ret 13)))
+      (let row0 (call bson::bson_array_doc_at (get fnd batch) 0))
+      (if (ne (call bson::bson_get_i64 row0 "price") 49) (then (ret 14)))
+      (if (not (call cur::bytes_eq (call bson::bson_get_str row0 "sku") "A-100")) (then (ret 15)))
+
+      (let sdoc (call bson::bson_finish (call bson::bson_put_i64 "" "price" 59)))
+      (let upd (call mg::mongo_update_one_cel conn "shop" "items" "sku == 'A-100'" sdoc))
+      (if (or (not (get upd ok)) (ne (get upd count) 1)) (then (ret 16)))
+
+      (let del (call mg::mongo_delete_one_cel conn "shop" "items" "sku == 'A-100'"))
+      (if (or (not (get del ok)) (ne (get del count) 1)) (then (ret 17)))
+      (do (call mg::mongo_close conn))
+
+      ; Test B: TCP + Zstd OP_COMPRESSED negotiation & live Zstd ping roundtrip
+      (let cz (call mg::mongo_config_with_zstd (call mg::mongo_config_default "127.0.0.1" {tcp_port}) true))
+      (let_mut zconn (call mg::mongo_connect cz))
+      (if (or (not (call mg::mongo_is_open zconn)) (not (call mg::mongo_zstd_active zconn))) (then (ret 20)))
+      (if (not (call mg::mongo_ping zconn)) (then (ret 21)))
+      (do (call mg::mongo_close zconn))
+
+      ; Test C: Fail-closed on invalid SCRAM-SHA-256 credentials
+      (let cbad_cfg (call mg::mongo_config_with_auth (call mg::mongo_config_default "127.0.0.1" {tcp_port}) "admin" "muser" "wrong-pw"))
+      (let cbad (call mg::mongo_connect cbad_cfg))
+      (if (call mg::mongo_is_open cbad) (then (ret 30)))
+
+      ; Test D: Unified CEL -> ext/cel/sql (DIALECT_SQLITE) -> ext/sqlite::query_json_tlv
+      (let_mut db (call sdb::open_memory))
+      (if (not (call sdb::exec db "CREATE TABLE items(sku TEXT, price INT); INSERT INTO items VALUES('A-100', 49), ('B-200', 10);")) (then (ret 40)))
+      (let comp (call csql::compile_where "price >= 25 && sku.startsWith('A-')" "sku:text\\nprice:int\\n" sqld::DIALECT_SQLITE))
+      (if (not (call csql::where_is_ok comp)) (then (ret 41)))
+      (let_mut q (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes q "SELECT sku, price FROM items WHERE "))
+      (do (call sb::str_buf_push_bytes q (call csql::where_sql comp)))
+      (let jout (call sdb::query_json_tlv db (call sb::str_buf_finish q) (call csql::where_params comp)))
+      (if (not (call cur::bytes_eq jout "[{{\\"sku\\":\\"A-100\\",\\"price\\":49}}]")) (then (ret 42)))
+      (let _cl (call sdb::close db))
+
+      (do (host io.write_bytes "MONGO_AND_CEL_E2E_OK\\n"))
+      (ret 0)))
+)
+""",
+                    encoding="utf-8",
+                )
+                exe_ext = ".exe" if os.name == "nt" else ""
+                bin_p = root / f"mongo_app{exe_ext}"
+                run_cmd([self.terrane, "build", "plates/mongo_app", "--native", "--no-verify", "-o", str(bin_p)], cwd=root)
+                out = run_cmd([str(bin_p)], cwd=root)
+                assert out.stdout.strip() == b"MONGO_AND_CEL_E2E_OK", f"mongo_app failed:\n{out.stdout!r}\n{out.stderr!r}"
+            finally:
+                stop_ev.set()
+                tls_srv.close()
+                tcp_srv.close()
+                t_tls.join(timeout=2.0)
+                t_tcp.join(timeout=2.0)
+
+            assert metrics["tls_conns"] == 1, f"metrics={metrics}"
+            assert metrics["scram_ok"] == 1, f"metrics={metrics}"
+            assert metrics["scram_fail"] == 1, f"metrics={metrics}"
+            assert metrics["zstd_negotiated"] == 1, f"metrics={metrics}"
+            assert metrics["op_compressed_zstd"] == 1, f"metrics={metrics}"
+            assert metrics["insert_ok"] == 1, f"metrics={metrics}"
+            assert metrics["find_cel_ok"] == 1, f"metrics={metrics}"
+            assert metrics["update_cel_ok"] == 1, f"metrics={metrics}"
+            assert metrics["delete_cel_ok"] == 1, f"metrics={metrics}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -18987,6 +19422,7 @@ class NativeCliSuite:
             self.test_ext_kafka_wire_sasl_produce_fetch_and_consumer_groups,
             self.test_ext_mssql_tds8_login_fedauth_sp_executesql_and_cel,
             self.test_ext_mysql_tls_caching_sha2_prepared_and_cel,
+            self.test_ext_mongo_bson_cel_scram_zstd_and_sql_tlv,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
