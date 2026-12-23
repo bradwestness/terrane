@@ -251,8 +251,9 @@
           (then
             (let fn_n (call ast_next ast (call ast_a ast cur)))
             (let fpos (add fstart fc))
-            (if (and (eq (call ast_kind ast fn_n) 0) (lt fpos MAX_FIELDS))
+            (if (eq (call ast_kind ast fn_n) 0)
               (then
+                (if (ge fpos MAX_FIELDS) (then (do (call fail_emit ctx 6)) (ret unit)))
                 (let fb (add OFF_FIELD (mul fpos 4)))
                 (let ft_n (call ast_next ast fn_n))
                 (store t fb (call ast_a ast fn_n))
@@ -296,8 +297,9 @@
           (then
             (let vn_n (call ast_next ast (call ast_a ast cur)))
             (let vpos (add vstart vc))
-            (if (and (eq (call ast_kind ast vn_n) 0) (lt vpos MAX_VARS))
+            (if (eq (call ast_kind ast vn_n) 0)
               (then
+                (if (ge vpos MAX_VARS) (then (do (call fail_emit ctx 6)) (ret unit)))
                 (let_mut pcur (call ast_next ast vn_n))
                 (let_mut arity 0)
                 (let_mut pg 0)
@@ -475,8 +477,9 @@
                   (then
                     (let cc (load (get ctx st) 3))
                     (let t (get ctx tables))
-                    (if (and (ge cc 0) (lt cc MAX_CONSTS))
-                      (then
+                    (if (or (lt cc 0) (ge cc MAX_CONSTS))
+                      (then (do (call fail_emit ctx 6)))
+                      (else
                         (let cb (add OFF_CONST (mul cc 4)))
                         (let vo (call ast_a ast n_val))
                         (let vl (call ast_b ast n_val))

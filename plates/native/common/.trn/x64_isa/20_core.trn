@@ -1,6 +1,7 @@
 ; OS-agnostic x86-64 ISA codegen core for native/common/x64_isa.
 (module native/common/x64_isa
   (use native/common/state as cs)
+  (use native/common/regalloc as ra)
 
   (fn x64_emit2
     (params (mut ctx cs::EmitState) (val b0 i64) (val b1 i64))
@@ -638,7 +639,7 @@
     (eff alloc)
     (ret unit)
     (body
-      (do (call cs::analyze_leaf_inlines ctx src ast))
+      (do (call ra::analyze_leaf_inlines ctx src ast))
       ; Compile each module function
       (let fcnt (load (get ctx st) 2))
       (if (or (lt fcnt 0) (gt fcnt cs::MAX_FNS)) (then (do (call cs::fail_emit ctx 6)) (ret unit)))
@@ -655,8 +656,8 @@
             (store (get ctx tables) (add base 4) (load (get ctx st) 0))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
-            (let max_r (select (call x64_is_leaf_fn src ast body_n) 9 3))
-            (let used (call cs::plan_fn_reg_locals ctx src ast params_n body_n max_r))
+            (let max_r (select (call ra::is_leaf_fn src ast body_n) 9 3))
+            (let used (call ra::plan_fn_reg_locals ctx src ast params_n body_n max_r))
             (let fsz (load (get ctx st) 103))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
             ; Prologue: push rbp; mov rbp, rsp; sub rsp, fsz; save pinned callee-saved GPRs (rbx, r12, r13; r8..r11/rsi/rdi are caller-saved!)

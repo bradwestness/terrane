@@ -26,7 +26,7 @@
   ;   0: const_cnt    1: struct_cnt   2: fn_cnt       3: shadow_cnt
   ;   4: sra_cnt      5: ren_cnt      6: inl_uid      7: inl_budget
   ;   8: cur_fn_eff   9: cur_fn_h    10: cur_fn_len  11: cur_uid
-  ;  12: sra_uid     13: inl_depth
+  ;  12: sra_uid     13: inl_depth   14: opt_abort (fail-closed fallback to unoptimized `src`)
   (const CONSTS_BASE i64 16)       ; 512 * 4 = 2048 -> ends 2064
   (const STRUCTS_BASE i64 2064)    ; 256 * 20 = 5120 -> ends 7184
   (const FNS_BASE i64 7184)        ; 512 * 8 = 4096 -> ends 11280
@@ -150,7 +150,8 @@
     (decreases (sub 64 depth))
     (ret unit)
     (body
-      (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (if (ge depth 64) (then (store wr 1 1) (ret unit)))
       (let nb (add 4 (mul nid 4)))
       (if (eq (shr_u (load ast nb) 56) 3)
         (then
@@ -351,7 +352,8 @@
           (store st (add b 2) kind)
           (store st (add b 3) v0)
           (store st (add b 4) v1)
-          (store st 5 (add n 1))))
+          (store st 5 (add n 1)))
+        (else (store st 14 1)))
       (ret unit)))
 
   ; Emits a renamed local identifier: `__in<uid>_<name>` if `uid > 0`, else `<name>`.
@@ -739,7 +741,8 @@
                       (store st (add SCAN_STK_BASE sp) ch)
                       (set sp (add sp 1))
                       (set ch (load ast (add 7 (mul ch 4))))
-                      (set cg (add cg 1))))))))))
+                      (set cg (add cg 1)))
+                    (if (ge ch 0) (then (set has_disqual 1))))))))))
       (ret (bor (shl cnt 3) (bor (shl has_if 2) (bor (shl has_ret 1) has_disqual))))))
 
   ; Analyzes a `(fn ...)` AST node and registers it in `FNS_BASE`.
@@ -1093,6 +1096,7 @@
 
       ; 2. Walk body collecting shadows (`let`, `let_mut`, `case` binders) and SRA candidates
       (if (or (lt body_n 0) (ge body_n node_count)) (then (ret unit)))
+      (let_mut sra_sat 0)
       (let_mut sp 0)
       (let_mut sn body_n)
       (let_mut sg 0)
@@ -1104,6 +1108,7 @@
         (set sp (add sp 1))
         (set sn (load ast (add 7 (mul sn 4))))
         (set sg (add sg 1)))
+      (if (ge sn 0) (then (set sra_sat 1)))
       (let_mut steps 0)
       (while
         (inv (and (ge sp 0) (le sp 256) (ge steps 0) (le steps node_count)))
@@ -1224,9 +1229,11 @@
                       (store st (add SCAN_STK_BASE sp) ch)
                       (set sp (add sp 1))
                       (set ch (load ast (add 7 (mul ch 4))))
-                      (set cg (add cg 1))))))))))
+                      (set cg (add cg 1)))
+                    (if (ge ch 0) (then (set sra_sat 1))))))))))
 
       ; 3. Escape check: disqualify any SRA candidate referenced outside `(get v fld)` / `(set_field v fld val)`
+      (if (ne sra_sat 0) (then (store st 4 0) (ret unit)))
       (if (le (load st 4) 0) (then (ret unit)))
       (set sp 0)
       (set sn body_n)
@@ -1239,6 +1246,7 @@
         (set sp (add sp 1))
         (set sn (load ast (add 7 (mul sn 4))))
         (set sg (add sg 1)))
+      (if (ge sn 0) (then (store st 4 0) (ret unit)))
       (set steps 0)
       (while
         (inv (and (ge sp 0) (le sp 256) (ge steps 0) (le steps node_count)))
@@ -1327,7 +1335,9 @@
                       (store st (add SCAN_STK_BASE sp) ch)
                       (set sp (add sp 1))
                       (set ch (load ast (add 7 (mul ch 4))))
-                      (set cg (add cg 1))))))))))
+                      (set cg (add cg 1)))
+                    (if (ge ch 0) (then (set sra_sat 1))))))))))
+      (if (or (ne sra_sat 0) (gt sp 0)) (then (store st 4 0)))
       (ret unit)))
 
   ; --- Optimized expression emitter ---
@@ -1630,7 +1640,8 @@
       ; Callee requiring `alloc` can only inline into caller that already has `alloc`
       (let ceff (load st (add fb 4)))
       (if (and (ne (band ceff 1) 0) (eq (band (load st 8) 1) 0)) (then (ret -1)))
-      ; Enforce per-function expansion budget
+      ; Enforce per-function expansion budget & rename-stack headroom
+      (if (ge (load st 5) (sub MAX_REN 32)) (then (ret -1)))
       (let cnodes (load st (add fb 6)))
       (if (gt cnodes (load st 7)) (then (ret -1)))
       ; Check arity matches
@@ -1764,7 +1775,8 @@
     (decreases (mul (sub MAX_DEPTH depth) 4))
     (ret unit)
     (body
-      (if (or (lt fidx 0) (ge fidx MAX_FNS) (ge depth MAX_DEPTH)) (then (ret unit)))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret unit)))
+      (if (ge depth MAX_DEPTH) (then (store wr 1 1) (ret unit)))
       (let fb (add FNS_BASE (mul fidx 8)))
       (let body_n (load st (add fb 3)))
       (let cnodes (load st (add fb 6)))
@@ -1854,7 +1866,7 @@
     (decreases (add (mul (sub MAX_DEPTH depth) 4) 3))
     (ret unit)
     (body
-      (if (ge depth MAX_DEPTH) (then (ret unit)))
+      (if (ge depth MAX_DEPTH) (then (store wr 1 1) (ret unit)))
       (let saved_ren (load st 5))
       (let_mut cur first_stmt)
       (let_mut g 0)
@@ -2563,7 +2575,7 @@
 
       (do (call w_lit out wr "\n)\n"))
       (let used (load wr 0))
-      (if (or (ne (load wr 1) 0) (le used 0) (gt used cap))
+      (if (or (ne (load wr 1) 0) (ne (load st 14) 0) (le used 0) (gt used cap))
         (then (ret src)))
       (ret (call trim_out out used))))
 

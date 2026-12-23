@@ -1,6 +1,7 @@
 ; x86-64 codegen optimizer: compact immediates, direct RHS operands, fused branches, fast inc, and leaf inlining.
 (module native/common/x64_isa
   (use native/common/state as cs)
+  (use native/common/regalloc as ra)
 
   (fn x64_pin_hw
     (params (val reg i64))
@@ -18,59 +19,6 @@
         (case 7 (ret 6))
         (case 8 (ret 7))
         (default (ret -1)))))
-
-  ; Returns true when `body_n` makes no calls, runtime allocations, copies, or closures (safe for caller-saved GPRs).
-  (fn x64_is_leaf_fn
-    (params (ref src bytes) (ref ast buf) (val body_n i64))
-    (eff alloc)
-    (ret bool)
-    (body
-      (if (or (lt body_n 0) (ne (call cs::ast_kind ast body_n) 1)) (then (ret false)))
-      (let stk (alloc 1024))
-      (store stk 0 body_n)
-      (let_mut sp 1)
-      (let_mut steps 0)
-      (while (inv (and (ge sp 0) (le sp 1024) (ge steps 0) (le steps 20000))) (decreases (sub 20000 steps)) (and (gt sp 0) (lt steps 20000))
-        (set sp (sub sp 1))
-        (let n (load stk sp))
-        (if (eq (call cs::ast_kind ast n) 1)
-          (then
-            (let hd (call cs::ast_a ast n))
-            (if (eq (call cs::ast_kind ast hd) 0)
-              (then
-                (let ho (call cs::ast_a ast hd))
-                (let hl (call cs::ast_b ast hd))
-                (if (or (call cs::span_eq_lit src ho hl "call")
-                        (call cs::span_eq_lit src ho hl "call_fn")
-                        (call cs::span_eq_lit src ho hl "host")
-                        (call cs::span_eq_lit src ho hl "alloc")
-                        (call cs::span_eq_lit src ho hl "alloc_bytes")
-                        (call cs::span_eq_lit src ho hl "new")
-                        (call cs::span_eq_lit src ho hl "make")
-                        (call cs::span_eq_lit src ho hl "copy_bytes")
-                        (call cs::span_eq_lit src ho hl "subslice_bytes")
-                        (call cs::span_eq_lit src ho hl "subslice_buf")
-                        (call cs::span_eq_lit src ho hl "closure")
-                        (call cs::span_eq_lit src ho hl "fn_ref")
-                        (call cs::span_eq_lit src ho hl "arena_scope"))
-                  (then (ret false)))
-                (if (or (call cs::span_eq_lit src ho hl "inv")
-                        (call cs::span_eq_lit src ho hl "decreases")
-                        (call cs::span_eq_lit src ho hl "assert")
-                        (call cs::span_eq_lit src ho hl "req")
-                        (call cs::span_eq_lit src ho hl "ens"))
-                  (then (set steps (add steps 1)) (continue)))))
-            (let_mut ch (call cs::ast_next ast hd))
-            (let_mut g 0)
-            (while (inv (and (ge g 0) (le g 512) (ge sp 0) (le sp 1024))) (decreases (sub 512 g)) (and (ge ch 0) (lt g 512))
-              (if (ge sp 1024) (then (ret false)))
-              (store stk sp ch)
-              (set sp (add sp 1))
-              (set ch (call cs::ast_next ast ch))
-              (set g (add g 1)))
-            (if (ge ch 0) (then (ret false)))))
-        (set steps (add steps 1)))
-      (ret (eq sp 0))))
 
   (fn x64_local_disp
     (params (ref ctx cs::EmitState) (val slot i64))
@@ -409,7 +357,7 @@
     (ret bool)
     (body
       (if (or (lt fidx 0) (ge fidx cs::MAX_FNS)) (then (ret false)))
-      (if (not (call cs::is_fn_leaf_inline ctx fidx)) (then (ret false)))
+      (if (not (call ra::is_fn_leaf_inline ctx fidx)) (then (ret false)))
       (let idep (load (get ctx st) 105))
       (if (or (lt idep 0) (ge idep 4) (ge depth (sub cs::MAX_RECUR 8))) (then (ret false)))
       (let old_loc (load (get ctx st) 4))

@@ -9,15 +9,279 @@
       (if (and (ge b 65) (le b 70)) (then (ret (add 10 (sub b 65)))))
       (ret -1)))
 
+  ; Returns true iff `src[start..start+length]` contains `::` (linked dependency function).
+  (fn is_dep_fn_name
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 2) (gt start src_len) (gt length (sub src_len start))) (then (ret false)))
+      (let lim (sub length 1))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (if (and (eq (load_u8 src (add start i)) 58) (eq (load_u8 src (add start (add i 1))) 58))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Marks callee `(th, tl)` reachable via open-addressing hash table `ht[0..8191]` (stores `fi + 1`).
+  (fn reach_mark_fn
+    (params (ref ht buf) (ref fn_h buf) (ref fn_l buf) (val all_fn_cnt i64) (mut reach buf) (mut q buf) (mut qtail buf) (val th i64) (val tl i64))
+    (eff)
+    (req (and (ge (len ht) 8192) (ge all_fn_cnt 0) (ge (len fn_h) all_fn_cnt) (ge (len fn_l) all_fn_cnt) (ge (len reach) all_fn_cnt) (ge (len q) (add all_fn_cnt 1)) (ge (len qtail) 2)))
+    (ret unit)
+    (body
+      (let_mut sl (band th 8191))
+      (let_mut pr 0)
+      (while (inv (and (ge pr 0) (le pr 64) (ge sl 0) (lt sl 8192))) (decreases (sub 64 pr)) (lt pr 64)
+        (let ent (load ht sl))
+        (if (eq ent 0) (then (ret unit)))
+        (let idx (sub ent 1))
+        (if (and (ge idx 0) (lt idx all_fn_cnt) (eq (load fn_h idx) th) (eq (load fn_l idx) tl))
+          (then
+            (if (eq (load reach idx) 0)
+              (then
+                (store reach idx 1)
+                (let qt (load qtail 0))
+                (if (and (ge qt 0) (lt qt all_fn_cnt))
+                  (then
+                    (store q qt idx)
+                    (store qtail 0 (add qt 1)))
+                  (else (store qtail 1 1)))))
+            (ret unit)))
+        (set sl (band (add sl 1) 8191))
+        (set pr (add pr 1)))
+      (ret unit)))
+
+  ; Fail-closed reachability BFS from root (non-`::`) functions.
+  ; Populates `reach[0..all_fn_cnt-1]`, `node_live[0..node_count-1]`, and `meta[0..3]` = `[live_fns, root_fns, use_live, export_all]`.
+  (fn compute_reachable_fns
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (val all_fn_cnt i64)
+            (mut reach buf) (mut node_live bytes) (mut meta buf))
+    (eff alloc)
+    (req (and
+      (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+      (ge all_fn_cnt 0) (ge (len reach) (add all_fn_cnt 1))
+      (ge (len node_live) (add node_count 1)) (ge (len meta) 4)))
+    (ret unit)
+    (body
+      (let fn_h (alloc (add all_fn_cnt 1)))
+      (let fn_l (alloc (add all_fn_cnt 1)))
+      (let fn_cl (alloc (add all_fn_cnt 1)))
+      (let ht (alloc 8192))
+      (let q (alloc (add all_fn_cnt 1)))
+      (let qtail (alloc 2))
+      (let_mut root_cnt 0)
+      (let_mut has_dep 0)
+      (let_mut fi 0)
+      (let_mut it first_item)
+      (let_mut ig 0)
+      (while
+        (inv (and (ge ig 0) (le ig node_count) (ge fi 0) (le fi all_fn_cnt) (ge root_cnt 0) (le root_cnt fi)))
+        (decreases (sub node_count ig))
+        (and (ge it 0) (lt it node_count) (lt ig node_count))
+        (let ifc (load ast (add 6 (mul it 4))))
+        (if (and (ge ifc 0) (lt ifc node_count))
+          (then
+            (let iks (load ast (add 5 (mul ifc 4))))
+            (let ikl (band iks MASK_U32))
+            (let ikh (call hash_slice src (shr_u iks 32) ikl))
+            (if (and (eq ikl 5) (eq ikh 207625640745202))
+              (then
+                ; Mark `(const ...)` value node live so string constants stay in `data_sec`
+                (let cn (load ast (add 7 (mul ifc 4))))
+                (if (and (ge cn 0) (lt cn node_count))
+                  (then
+                    (let ct (load ast (add 7 (mul cn 4))))
+                    (if (and (ge ct 0) (lt ct node_count))
+                      (then
+                        (let cv (load ast (add 7 (mul ct 4))))
+                        (if (and (ge cv 0) (lt cv node_count))
+                          (then (store_u8 node_live cv 1)))))))))
+            (if (and (eq ikl 2) (eq ikh 92356813) (lt fi all_fn_cnt))
+              (then
+                (let fnm (load ast (add 7 (mul ifc 4))))
+                (if (and (ge fnm 0) (lt fnm node_count))
+                  (then
+                    (let nsp (load ast (add 5 (mul fnm 4))))
+                    (let nst (shr_u nsp 32))
+                    (let nln (band nsp MASK_U32))
+                    (let nh (call hash_slice src nst nln))
+                    (store fn_h fi nh)
+                    (store fn_l fi nln)
+                    (store fn_cl fi (load ast (add 7 (mul fnm 4))))
+                    ; Insert into open-addressing hash table
+                    (let_mut sl (band nh 8191))
+                    (let_mut pr 0)
+                    (while (inv (and (ge pr 0) (le pr 64) (ge sl 0) (lt sl 8192))) (decreases (sub 64 pr)) (lt pr 64)
+                      (if (eq (load ht sl) 0)
+                        (then (store ht sl (add fi 1)) (break)))
+                      (set sl (band (add sl 1) 8191))
+                      (set pr (add pr 1)))
+                    (if (ge pr 64) (then (store qtail 1 1)))
+                    (if (call is_dep_fn_name src nst nln)
+                      (then (set has_dep 1))
+                      (else
+                        (store reach fi 1)
+                        (let qt (load qtail 0))
+                        (if (and (ge qt 0) (lt qt all_fn_cnt))
+                          (then (store q qt fi) (store qtail 0 (add qt 1))))
+                        (set root_cnt (add root_cnt 1))))
+                    (set fi (add fi 1))))))))
+        (set it (load ast (add 7 (mul it 4))))
+        (set ig (add ig 1)))
+
+      ; Fast path: standalone module (no `::` dep fns) or degenerate all-`::` module -> keep & export all
+      (if (or (eq has_dep 0) (eq root_cnt 0) (ge all_fn_cnt 6000) (ne (load qtail 1) 0))
+        (then
+          (let_mut k 0)
+          (while (inv (and (ge k 0) (le k all_fn_cnt))) (decreases (sub all_fn_cnt k)) (lt k all_fn_cnt)
+            (store reach k 1)
+            (set k (add k 1)))
+          (let exp_all (select (or (eq has_dep 0) (eq root_cnt 0)) 1 0))
+          (store meta 0 all_fn_cnt)
+          (store meta 1 (select (eq exp_all 1) all_fn_cnt root_cnt))
+          (store meta 2 0)
+          (store meta 3 exp_all)
+          (ret unit)))
+
+      ; BFS over reachable function ASTs, marking `node_live` and enqueueing referenced callees
+      (let stk (alloc 4096))
+      (let_mut qh 0)
+      (let_mut overflow 0)
+      (while
+        (inv (and (ge qh 0) (le qh all_fn_cnt)))
+        (decreases (sub all_fn_cnt qh))
+        (and (lt qh (load qtail 0)) (lt qh all_fn_cnt) (eq overflow 0))
+        (let cfi (load q qh))
+        (set qh (add qh 1))
+        (if (and (ge cfi 0) (lt cfi all_fn_cnt))
+          (then
+            (let_mut sp 0)
+            (let_mut cl (load fn_cl cfi))
+            (let_mut cg 0)
+            (while (inv (and (ge cg 0) (le cg 64) (ge sp 0) (le sp 4096))) (decreases (sub 64 cg)) (and (ge cl 0) (lt cl node_count) (lt cg 64))
+              (let cfc (load ast (add 6 (mul cl 4))))
+              (let_mut skip_cl false)
+              (if (and (ge cfc 0) (lt cfc node_count))
+                (then
+                  (let cks (load ast (add 5 (mul cfc 4))))
+                  (let ckl (band cks MASK_U32))
+                  (let ckh (call hash_slice src (shr_u cks 32) ckl))
+                  (if (or (and (eq ckl 3) (eq ckh 12098725457)) (and (eq ckl 9) (eq ckh 1357405092102696)))
+                    (then (set skip_cl true)))))
+              (if (not skip_cl)
+                (then
+                  (if (lt sp 4096)
+                    (then (store stk sp cl) (set sp (add sp 1)))
+                    (else (set overflow 1)))))
+              (set cl (load ast (add 7 (mul cl 4))))
+              (set cg (add cg 1)))
+            (if (ge cl 0) (then (set overflow 1)))
+            (let_mut stp 0)
+            (while (inv (and (ge sp 0) (le sp 4096) (ge stp 0) (le stp 500000))) (decreases (sub 500000 stp)) (and (gt sp 0) (lt stp 500000) (eq overflow 0))
+              (set sp (sub sp 1))
+              (let nd (load stk sp))
+              (set stp (add stp 1))
+              (if (and (ge nd 0) (lt nd node_count))
+                (then
+                  (store_u8 node_live nd 1)
+                  (let nb (add 4 (mul nd 4)))
+                  (if (eq (shr_u (load ast nb) 56) 1)
+                    (then
+                      (let fc (load ast (add nb 2)))
+                      (let_mut skip_kids false)
+                      (if (and (ge fc 0) (lt fc node_count) (eq (shr_u (load ast (add 4 (mul fc 4))) 56) 3))
+                        (then
+                          (let fsp (load ast (add 5 (mul fc 4))))
+                          (let fl (band fsp MASK_U32))
+                          (let fh (call hash_slice src (shr_u fsp 32) fl))
+                          (if (or (and (eq fl 3) (eq fh 12098794104))
+                                  (and (eq fl 9) (eq fh 1357405092102696))
+                                  (and (eq fl 6) (eq fh 177285203418923))
+                                  (and (eq fl 3) (eq fh 12098725457)))
+                            (then (set skip_kids true)))
+                          (if (and (eq fl 4) (eq fh 1584928314783))
+                            (then
+                              (let a1 (load ast (add 7 (mul fc 4))))
+                              (if (and (ge a1 0) (lt a1 node_count))
+                                (then
+                                  (let asp (load ast (add 5 (mul a1 4))))
+                                  (let al (band asp MASK_U32))
+                                  (do (call reach_mark_fn ht fn_h fn_l all_fn_cnt reach q qtail (call hash_slice src (shr_u asp 32) al) al))))))
+                          (if (or (and (eq fl 6) (eq fh 177476583627129)) (and (eq fl 7) (eq fh 5219799761782846)))
+                            (then
+                              (let a1 (load ast (add 7 (mul fc 4))))
+                              (if (and (ge a1 0) (lt a1 node_count))
+                                (then
+                                  (let a2 (load ast (add 7 (mul a1 4))))
+                                  (if (and (ge a2 0) (lt a2 node_count))
+                                    (then
+                                      (let asp (load ast (add 5 (mul a2 4))))
+                                      (let al (band asp MASK_U32))
+                                      (do (call reach_mark_fn ht fn_h fn_l all_fn_cnt reach q qtail (call hash_slice src (shr_u asp 32) al) al))))))))
+                          (if (and (eq fl 4) (eq fh 1584939796417))
+                            (then
+                              (let a1 (load ast (add 7 (mul fc 4))))
+                              (if (and (ge a1 0) (lt a1 node_count))
+                                (then
+                                  (let hsp (load ast (add 5 (mul a1 4))))
+                                  (let hl (band hsp MASK_U32))
+                                  (if (and (eq hl 12) (eq (call hash_slice src (shr_u hsp 32) hl) 8563763931040572))
+                                    (then
+                                      (let a2 (load ast (add 7 (mul a1 4))))
+                                      (if (and (ge a2 0) (lt a2 node_count))
+                                        (then
+                                          (let asp (load ast (add 5 (mul a2 4))))
+                                          (let al (band asp MASK_U32))
+                                          (do (call reach_mark_fn ht fn_h fn_l all_fn_cnt reach q qtail (call hash_slice src (shr_u asp 32) al) al))))))))))))
+                      (if (not skip_kids)
+                        (then
+                          (let_mut ch fc)
+                          (let_mut kg 0)
+                          (while (inv (and (ge kg 0) (le kg 2048) (ge sp 0) (le sp 4096))) (decreases (sub 2048 kg)) (and (ge ch 0) (lt ch node_count) (lt kg 2048))
+                            (if (lt sp 4096)
+                              (then (store stk sp ch) (set sp (add sp 1)))
+                              (else (set overflow 1)))
+                            (set ch (load ast (add 7 (mul ch 4))))
+                            (set kg (add kg 1)))
+                          (if (ge ch 0) (then (set overflow 1)))))))))
+            (if (ge stp 500000) (then (set overflow 1)))))))
+
+      (if (or (ne overflow 0) (ne (load qtail 1) 0))
+        (then
+          (let_mut k2 0)
+          (while (inv (and (ge k2 0) (le k2 all_fn_cnt))) (decreases (sub all_fn_cnt k2)) (lt k2 all_fn_cnt)
+            (store reach k2 1)
+            (set k2 (add k2 1)))
+          (store meta 0 all_fn_cnt)
+          (store meta 1 root_cnt)
+          (store meta 2 0)
+          (store meta 3 0)
+          (ret unit)))
+
+      (let_mut live_cnt 0)
+      (let_mut k3 0)
+      (while (inv (and (ge k3 0) (le k3 all_fn_cnt) (ge live_cnt 0) (le live_cnt k3))) (decreases (sub all_fn_cnt k3)) (lt k3 all_fn_cnt)
+        (if (eq (load reach k3) 1) (then (set live_cnt (add live_cnt 1))))
+        (set k3 (add k3 1)))
+      (store meta 0 live_cnt)
+      (store meta 1 root_cnt)
+      (store meta 2 1)
+      (store meta 3 0)
+      (ret unit)))
+
   ; Decodes all quoted string literal AST atoms into `data_sec` (starting at linear memory offset 16)
   ; and records each node's packed `(offset << 32) | decoded_len` handle in `str_tbl`.
   (fn collect_strings
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut data_sec bytes) (mut str_tbl buf))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut data_sec bytes) (mut str_tbl buf) (ref node_live bytes) (val use_live i64))
     (eff)
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len str_tbl) node_count)))
+      (ge (len str_tbl) node_count)
+      (ge (len node_live) node_count)))
     (ens (and (ge result 0) (le result (len data_sec))))
     (ret i64)
     (body
@@ -30,7 +294,7 @@
         (decreases (sub node_count i))
         (lt i node_count)
         (let nb (add 4 (mul i 4)))
-        (if (eq (shr_u (load ast nb) 56) 3)
+        (if (and (or (eq use_live 0) (ne (load_u8 node_live i) 0)) (eq (shr_u (load ast nb) 56) 3))
           (then
             (let span (load ast (add nb 1)))
             (let start (shr_u span 32))
@@ -94,11 +358,11 @@
         (then (store mod_info slot imp) (ret (add imp 1)))
         (else (store mod_info slot -1) (ret imp)))))
 
-  ; Scans all AST atoms to detect host imports (`io`/`clock`/`rng`) and linear memory usage.
+  ; Scans live AST atoms to detect host imports (`io`/`clock`/`rng`) and linear memory usage.
   (fn scan_module_caps
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut mod_info buf))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut mod_info buf) (ref node_live bytes) (val use_live i64))
     (eff)
-    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) MOD_INFO_WORDS)))
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) MOD_INFO_WORDS) (ge (len node_live) node_count)))
     (ret i64)
     (body
       (let src_len (len src))
@@ -149,7 +413,7 @@
         (decreases (sub node_count i))
         (lt i node_count)
         (let nb (add 4 (mul i 4)))
-        (if (eq (shr_u (load ast nb) 56) 3)
+        (if (and (or (eq use_live 0) (ne (load_u8 node_live i) 0)) (eq (shr_u (load ast nb) 56) 3))
           (then
             (let span (load ast (add nb 1)))
             (let start (shr_u span 32))
@@ -1097,9 +1361,9 @@
 
   ; Populates `fn_type` param/ret signatures and collects all deduplicated `(fn_ref`/`closure)` table entries.
   (fn collect_ftypes_and_closures
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (mut mod_info buf))
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (mut mod_info buf) (ref node_live bytes) (val use_live i64))
     (eff)
-    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) MOD_INFO_WORDS)))
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) MOD_INFO_WORDS) (ge (len node_live) node_count)))
     (ret unit)
     (body
       (let_mut fp 0)
@@ -1179,7 +1443,7 @@
         (set ig (add ig 1)))
       (store mod_info MI_FPARAM_CNT fp)
 
-      ; Scan all AST list nodes for `(fn_ref FType target_fn)` and `(closure FType target_fn env)`
+      ; Scan live AST list nodes for `(fn_ref FType target_fn)` and `(closure FType target_fn env)`
       (let_mut cc 0)
       (let_mut i 0)
       (while
@@ -1187,7 +1451,7 @@
         (decreases (sub node_count i))
         (lt i node_count)
         (let nb (add 4 (mul i 4)))
-        (if (eq (shr_u (load ast nb) 56) 1)
+        (if (and (or (eq use_live 0) (ne (load_u8 node_live i) 0)) (eq (shr_u (load ast nb) 56) 1))
           (then
             (let fc (load ast (add nb 2)))
             (if (and (ge fc 0) (lt fc node_count) (eq (shr_u (load ast (add 4 (mul fc 4))) 56) 3))
@@ -1285,11 +1549,6 @@
       (store mod_info 11 0)
       (store mod_info 12 0)
       (store mod_info 13 0)
-      (let imp_count (call scan_module_caps src ast node_count mod_info))
-      (let data_sec (alloc_bytes 524288))
-      (let str_tbl (alloc (add node_count 1)))
-      (let data_len (call collect_strings src ast node_count data_sec str_tbl))
-      (if (ge data_len (len data_sec)) (then (ret (alloc_bytes 0))))
 
       ; Locate first item inside `(module <ns> ...)`
       (let top_child (load ast (add 6 (mul top_node 4))))
@@ -1297,10 +1556,39 @@
       (let ns_node (load ast (add 7 (mul top_child 4))))
       (if (or (lt ns_node 0) (ge ns_node node_count)) (then (ret (alloc_bytes 0))))
       (let first_item (load ast (add 7 (mul ns_node 4))))
+
+      ; Pre-count all top-level `(fn ...)` declarations & compute reachable functions + live AST nodes
+      (let_mut all_fn_cnt 0)
+      (let_mut fit first_item)
+      (let_mut fig 0)
+      (while (inv (and (ge fig 0) (le fig node_count) (ge all_fn_cnt 0) (le all_fn_cnt fig))) (decreases (sub node_count fig)) (and (ge fit 0) (lt fit node_count) (lt fig node_count))
+        (let ffc0 (load ast (add 6 (mul fit 4))))
+        (if (and (ge ffc0 0) (lt ffc0 node_count))
+          (then
+            (let fks0 (load ast (add 5 (mul ffc0 4))))
+            (let fkl0 (band fks0 MASK_U32))
+            (if (and (eq fkl0 2) (eq (call hash_slice src (shr_u fks0 32) fkl0) 92356813))
+              (then (set all_fn_cnt (add all_fn_cnt 1))))))
+        (set fit (load ast (add 7 (mul fit 4))))
+        (set fig (add fig 1)))
+      (let fn_reach (alloc (add all_fn_cnt 1)))
+      (let node_live (alloc_bytes (add node_count 1)))
+      (let reach_meta (alloc 4))
+      (do (call compute_reachable_fns src ast node_count first_item all_fn_cnt fn_reach node_live reach_meta))
+      (let fn_count (load reach_meta 0))
+      (let root_fn_count (load reach_meta 1))
+      (let use_live (load reach_meta 2))
+      (let export_all (load reach_meta 3))
+      (if (or (lt fn_count 0) (gt fn_count all_fn_cnt) (lt root_fn_count 0) (gt root_fn_count fn_count)) (then (ret (alloc_bytes 0))))
+
+      (let imp_count (call scan_module_caps src ast node_count mod_info node_live use_live))
+      (let data_sec (alloc_bytes 524288))
+      (let str_tbl (alloc (add node_count 1)))
+      (let data_len (call collect_strings src ast node_count data_sec str_tbl node_live use_live))
+      (if (ge data_len (len data_sec)) (then (ret (alloc_bytes 0))))
       (do (call register_ftype_names src ast node_count first_item mod_info))
 
-      ; Pass 0: collect `(struct ...)`, `(enum ...)`, and `(const ...)` definitions into `mod_info` and count `(fn ...)` items
-      (let_mut fn_count 0)
+      ; Pass 0: collect `(struct ...)`, `(enum ...)`, and `(const ...)` definitions into `mod_info`
       (let_mut sc 0)
       (let_mut ft 0)
       (let_mut ec 0)
@@ -1310,7 +1598,7 @@
       (let_mut it first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc MAX_STRUCTS) (ge ft 0) (le ft MAX_FIELDS) (ge ec 0) (le ec MAX_ENUMS) (ge vc 0) (le vc MAX_VARIANTS) (ge vf 0) (le vf MAX_VFIELDS) (ge cc 0) (le cc MAX_CONSTS)))
+        (inv (and (ge ig 0) (le ig node_count) (ge sc 0) (le sc MAX_STRUCTS) (ge ft 0) (le ft MAX_FIELDS) (ge ec 0) (le ec MAX_ENUMS) (ge vc 0) (le vc MAX_VARIANTS) (ge vf 0) (le vf MAX_VFIELDS) (ge cc 0) (le cc MAX_CONSTS)))
         (decreases (sub node_count ig))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
         (let ifc (load ast (add 6 (mul it 4))))
@@ -1319,8 +1607,6 @@
             (let ikspan (load ast (add 5 (mul ifc 4))))
             (let iklen (band ikspan MASK_U32))
             (let ikh (call hash_slice src (shr_u ikspan 32) iklen))
-            (if (and (eq iklen 2) (eq ikh 92356813))
-              (then (set fn_count (add fn_count 1))))
             (if (and (eq iklen 6) (eq ikh 177979926757082) (lt sc MAX_STRUCTS))
               (then
                 (let sname_id (load ast (add 7 (mul ifc 4))))
@@ -1497,7 +1783,7 @@
         (set it (load ast (add 7 (mul it 4))))
         (set ig (add ig 1)))
       (store mod_info 5 fn_count)
-      (do (call collect_ftypes_and_closures src ast node_count first_item mod_info))
+      (do (call collect_ftypes_and_closures src ast node_count first_item mod_info node_live use_live))
       (let has_heap_struct (call classify_val_structs src ast node_count first_item mod_info))
       (let uses_mem (select (or (eq (load mod_info 1) 1) (or (eq (load mod_info 12) 1) (eq has_heap_struct 1))) 1 0))
       (store mod_info 1 uses_mem)
@@ -1510,6 +1796,7 @@
       (let fn_clauses (alloc (add fn_count 1)))
       (let fn_name_spans (alloc (add fn_count 1)))
       (let fn_has_req (alloc (add fn_count 1)))
+      (let fn_is_exp (alloc (add fn_count 1)))
       (let loc_tbl (alloc LOC_TBL_WORDS))
 
       ; Section scratch buffers (64 KB type, 1 KB imp, 16 KB fn, 128 KB exp, 1 MB code, 32 KB single fn, dynamic final)
@@ -1524,7 +1811,7 @@
       (let total_types (add imp_count (add fn_count ftype_cnt)))
       (let_mut tpos (call write_uleb type_sec 0 total_types))
       (let_mut ipos (call write_uleb imp_sec 0 imp_count))
-      (let exp_count (add fn_count (add (select (eq uses_mem 1) 2 0) (select (gt clos_cnt 0) 1 0))))
+      (let exp_count (add root_fn_count (add (select (eq uses_mem 1) 2 0) (select (gt clos_cnt 0) 1 0))))
       (let_mut epos (call write_uleb exp_sec 0 exp_count))
 
       ; Emit host import types & import entries
@@ -1539,15 +1826,17 @@
       (if (or (lt ipos 0) (ge ipos 1024)) (then (ret (alloc_bytes 0))))
       (let_mut tidx (load imp_pos 2))
 
-      ; Pass 1 over defined functions: populate fn_tbl, type_sec, fn_has_req
+      ; Pass 1 over reachable defined functions: populate fn_tbl, type_sec, fn_has_req, fn_is_exp
       (let ptypes_tmp (alloc_bytes 256))
       (let_mut cur_fn first_item)
+      (let_mut all_fi 0)
       (let_mut fi 0)
       (let_mut req_fn_count 0)
       (let_mut p1g 0)
       (while
         (inv (and
           (ge p1g 0) (le p1g node_count)
+          (ge all_fi 0) (le all_fi all_fn_cnt)
           (ge fi 0) (le fi fn_count)
           (ge req_fn_count 0) (le req_fn_count fi)
           (ge tpos 0) (le tpos 65536)))
@@ -1560,10 +1849,12 @@
             (let fkspan (load ast (add 5 (mul ffc 4))))
             (let fklen (band fkspan MASK_U32))
             (let fkh (call hash_slice src (shr_u fkspan 32) fklen))
-            (if (and (eq fklen 2) (eq fkh 92356813))
+            (if (and (eq fklen 2) (eq fkh 92356813) (lt all_fi all_fn_cnt))
               (then
+                (let is_live (eq (load fn_reach all_fi) 1))
+                (set all_fi (add all_fi 1))
                 (let fname_id (load ast (add 7 (mul ffc 4))))
-                (if (and (ge fname_id 0) (lt fname_id node_count))
+                (if (and is_live (ge fname_id 0) (lt fname_id node_count))
                   (then
                     (let nspan (load ast (add 5 (mul fname_id 4))))
                     (let first_cl (load ast (add 7 (mul fname_id 4))))
@@ -1648,6 +1939,8 @@
                       (set cl cn)
                       (set cg (add cg 1)))
 
+                    (let is_exp (or (eq export_all 1) (not (call is_dep_fn_name src nstart nlen))))
+                    (let eff_req (select (and (ne has_req 0) is_exp) 1 0))
                     (let tb (mul fi 5))
                     (store fn_tbl tb nh)
                     (store fn_tbl (add tb 1) nlen)
@@ -1656,8 +1949,9 @@
                     (store fn_tbl (add tb 4) ret_sid)
                     (store fn_clauses fi first_cl)
                     (store fn_name_spans fi nspan)
-                    (store fn_has_req fi has_req)
-                    (if (ne has_req 0) (then (set req_fn_count (add req_fn_count 1))))
+                    (store fn_has_req fi eff_req)
+                    (store fn_is_exp fi (select is_exp 1 0))
+                    (if (ne eff_req 0) (then (set req_fn_count (add req_fn_count 1))))
 
                     ; Write function type: 0x60, pcnt, ptypes..., res_cnt, [ret_wt...]
                     (set tpos (call write_u8 type_sec tpos 96))
@@ -1738,18 +2032,20 @@
         (decreases (sub fn_count ei))
         (lt ei fn_count)
         (let fn_tidx (load fn_tbl (add (mul ei 5) 2)))
-        (let nspan (load fn_name_spans ei))
-        (let nstart (shr_u nspan 32))
-        (let nlen (band nspan MASK_U32))
         (set fpos (call write_uleb func_sec fpos fn_tidx))
-        (set epos (call write_name exp_sec epos src nstart nlen))
-        (set epos (call write_u8 exp_sec epos 0))
-        (if (ne (load fn_has_req ei) 0)
+        (if (ne (load fn_is_exp ei) 0)
           (then
-            (set epos (call write_uleb exp_sec epos wrap_fidx))
-            (set wrap_fidx (add wrap_fidx 1)))
-          (else
-            (set epos (call write_uleb exp_sec epos fn_tidx))))
+            (let nspan (load fn_name_spans ei))
+            (let nstart (shr_u nspan 32))
+            (let nlen (band nspan MASK_U32))
+            (set epos (call write_name exp_sec epos src nstart nlen))
+            (set epos (call write_u8 exp_sec epos 0))
+            (if (ne (load fn_has_req ei) 0)
+              (then
+                (set epos (call write_uleb exp_sec epos wrap_fidx))
+                (set wrap_fidx (add wrap_fidx 1)))
+              (else
+                (set epos (call write_uleb exp_sec epos fn_tidx))))))
         (set ei (add ei 1)))
       (let_mut wi 0)
       (while
