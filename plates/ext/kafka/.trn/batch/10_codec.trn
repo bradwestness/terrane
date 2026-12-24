@@ -113,12 +113,36 @@
       (do (call sb::str_buf_push_bytes dst bbytes))
       (ret unit)))
 
-  (fn batch_encode
-    (params (val base_offset i64) (val base_timestamp i64) (val codec i64) (ref packed_records bytes))
+  (fn compress_batch_payload
+    (params (val codec i64) (ref raw_bytes bytes))
     (eff alloc)
     (ret bytes)
     (body
-      (if (and (ne codec CODEC_NONE) (ne codec CODEC_GZIP) (ne codec CODEC_ZSTD)) (then (ret "")))
+      (if (eq codec CODEC_NONE) (then (ret raw_bytes)))
+      (if (eq codec CODEC_GZIP)
+        (then
+          (let gr (call gz::gzip_compress raw_bytes))
+          (if (not (get gr ok)) (then (ret "")))
+          (ret (get gr data))))
+      (if (eq codec CODEC_SNAPPY)
+        (then (ret (call kcod::snappy_compress_xerial raw_bytes))))
+      (if (eq codec CODEC_LZ4)
+        (then (ret (call kcod::lz4_compress_frame raw_bytes))))
+      (if (eq codec CODEC_ZSTD)
+        (then
+          (let zr (call zenc::zstd_compress raw_bytes))
+          (if (not (get zr ok)) (then (ret "")))
+          (ret (get zr data))))
+      (ret "")))
+
+  (fn batch_encode_tx
+    (params (val base_offset i64) (val base_timestamp i64) (val codec i64) (ref packed_records bytes)
+            (val producer_id i64) (val producer_epoch i64) (val base_seq i64) (val is_tx bool))
+    (eff alloc)
+    (ens (implies (eq (len packed_records) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (lt codec CODEC_NONE) (gt codec CODEC_ZSTD)) (then (ret "")))
       (let pn (len packed_records))
       (if (or (eq pn 0) (gt pn 16777216)) (then (ret "")))
       (let_mut raw_recs (call sb::str_buf_new 128))
@@ -151,22 +175,12 @@
         (set rcnt (add rcnt 1)))
       (if (eq rcnt 0) (then (ret "")))
       (let raw_bytes (call sb::str_buf_finish raw_recs))
-      (let_mut payload "")
-      (if (eq codec CODEC_NONE)
-        (then (set payload raw_bytes))
-        (else
-          (if (eq codec CODEC_GZIP)
-            (then
-              (let gr (call gz::gzip_compress raw_bytes))
-              (if (not (get gr ok)) (then (ret "")))
-              (set payload (get gr data)))
-            (else
-              (let zr (call zenc::zstd_compress raw_bytes))
-              (if (not (get zr ok)) (then (ret "")))
-              (set payload (get zr data))))))
+      (let payload (call compress_batch_payload codec raw_bytes))
+      (if (and (ne codec CODEC_NONE) (eq (len payload) 0)) (then (ret "")))
       ; Build CRC-covered body (40 bytes metadata + compressed/raw records).
+      (let attrs (bor codec (select is_tx 16 0)))
       (let_mut crc_body (call sb::str_buf_new 128))
-      (do (call push_i16_be crc_body codec))
+      (do (call push_i16_be crc_body attrs))
       (do (call push_i32_be crc_body (sub rcnt 1)))
       (do (call push_i64_be crc_body base_timestamp))
       (let_mut max_ts base_timestamp)
@@ -174,9 +188,9 @@
                (ge max_delta 0) (le max_delta 4000000000000000000))
         (then (set max_ts (add base_timestamp max_delta))))
       (do (call push_i64_be crc_body max_ts))
-      (do (call push_i64_be crc_body -1))
-      (do (call push_i16_be crc_body -1))
-      (do (call push_i32_be crc_body -1))
+      (do (call push_i64_be crc_body producer_id))
+      (do (call push_i16_be crc_body producer_epoch))
+      (do (call push_i32_be crc_body base_seq))
       (do (call push_i32_be crc_body rcnt))
       (do (call sb::str_buf_push_bytes crc_body payload))
       (let crc_bytes (call sb::str_buf_finish crc_body))
@@ -191,6 +205,43 @@
       (do (call push_i32_be frame checksum))
       (do (call sb::str_buf_push_bytes frame crc_bytes))
       (ret (call sb::str_buf_finish frame))))
+
+  (fn batch_encode
+    (params (val base_offset i64) (val base_timestamp i64) (val codec i64) (ref packed_records bytes))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call batch_encode_tx base_offset base_timestamp codec packed_records -1 -1 -1 false))))
+
+  (fn batch_frame_len
+    (params (ref raw bytes) (val off i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (or (lt off 0) (gt off n) (lt (sub n off) 61) (gt n 16777216)) (then (ret 0)))
+      (let bl (call rd_i32_be raw (add off 8)))
+      (if (or (lt bl 49) (gt bl (sub (sub n off) 12))) (then (ret 0)))
+      (ret (add 12 bl))))
+
+  (fn batch_is_control
+    (params (ref raw bytes) (val off i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len raw))
+      (if (or (lt off 0) (gt off n) (lt (sub n off) 61)) (then (ret false)))
+      (let attrs (call rd_u16_be raw (add off 21)))
+      (ret (ne (band attrs 32) 0))))
+
+  (fn batch_producer_id
+    (params (ref raw bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (or (lt off 0) (gt off n) (lt (sub n off) 61)) (then (ret -1)))
+      (ret (call rd_i64_be raw (add off 43)))))
 
   (fn batch_err
     (params (ref msg bytes))
@@ -331,6 +382,44 @@
       (if (lt (len res) 1) (then (ret (call batch_err "KRB1 encode error"))))
       (ret res)))
 
+  (fn decompress_batch_payload
+    (params (val codec i64) (ref comp_payload bytes) (val max_out i64))
+    (eff alloc)
+    (req (and (ge max_out 0) (le max_out 16777216)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (eq codec CODEC_NONE)
+        (then
+          (if (gt (len comp_payload) max_out) (then (ret (call batch_err "uncompressed payload exceeds max_out"))))
+          (let out (alloc_bytes (add (len comp_payload) 1)))
+          (store_u8 out 0 0)
+          (if (gt (len comp_payload) 0) (then (copy_bytes out 1 comp_payload 0 (len comp_payload))))
+          (ret out)))
+      (if (eq codec CODEC_GZIP)
+        (then
+          (let gr (call gz::gzip_decompress comp_payload max_out))
+          (if (not (get gr ok)) (then (ret (call batch_err "gzip decompression failed"))))
+          (let gd (get gr data))
+          (let out (alloc_bytes (add (len gd) 1)))
+          (store_u8 out 0 0)
+          (if (gt (len gd) 0) (then (copy_bytes out 1 gd 0 (len gd))))
+          (ret out)))
+      (if (eq codec CODEC_SNAPPY)
+        (then (ret (call kcod::snappy_decompress_kafka comp_payload max_out))))
+      (if (eq codec CODEC_LZ4)
+        (then (ret (call kcod::lz4_decompress_frame comp_payload max_out))))
+      (if (eq codec CODEC_ZSTD)
+        (then
+          (let zr (call zdec::zstd_decompress comp_payload max_out))
+          (if (not (get zr ok)) (then (ret (call batch_err "zstd decompression failed"))))
+          (let zd (get zr data))
+          (let out (alloc_bytes (add (len zd) 1)))
+          (store_u8 out 0 0)
+          (if (gt (len zd) 0) (then (copy_bytes out 1 zd 0 (len zd))))
+          (ret out)))
+      (ret (call batch_err "unsupported compression codec"))))
+
   (fn batch_decode
     (params (ref raw bytes) (val max_out i64))
     (eff alloc)
@@ -357,22 +446,7 @@
       (if (or (lt rcnt 0) (gt rcnt MAX_RECORDS))
         (then (ret (call batch_err "RecordBatch v2 record count out of bounds"))))
       (let comp_payload (subslice_bytes raw 61 (sub frame_end 61)))
-      (let_mut rec_bytes "")
-      (if (eq codec CODEC_NONE)
-        (then
-          (if (gt (len comp_payload) max_out) (then (ret (call batch_err "uncompressed payload exceeds max_out"))))
-          (set rec_bytes comp_payload))
-        (else
-          (if (eq codec CODEC_GZIP)
-            (then
-              (let gr (call gz::gzip_decompress comp_payload max_out))
-              (if (not (get gr ok)) (then (ret (call batch_err "gzip decompression failed"))))
-              (set rec_bytes (get gr data)))
-            (else
-              (if (eq codec CODEC_ZSTD)
-                (then
-                  (let zr (call zdec::zstd_decompress comp_payload max_out))
-                  (if (not (get zr ok)) (then (ret (call batch_err "zstd decompression failed"))))
-                  (set rec_bytes (get zr data)))
-                (else (ret (call batch_err "unsupported compression codec"))))))))
+      (let dec (call decompress_batch_payload codec comp_payload max_out))
+      (if (ne (load_u8 dec 0) 0) (then (ret dec)))
+      (let rec_bytes (subslice_bytes dec 1 (sub (len dec) 1)))
       (ret (call decode_records_to_krb1 base_off base_ts codec rcnt rec_bytes)))))

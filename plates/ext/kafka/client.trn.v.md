@@ -173,3 +173,41 @@ Gracefully leaves the consumer group (KIP-848 `member_epoch = -1` or classic `Le
 and clears `consumer.joined`.
 - When `not conn.ok`, returns `not result`
 - Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_find_txn_coordinator(conn: KafkaConn, transactional_id: bytes) -> ext/kafka/wire::KafkaCoordResp`
+Queries `FindCoordinator` v1 with `key_type = COORD_TXN` (`1`) for `transactional_id`.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_init_producer_id(conn: KafkaConn, transactional_id: bytes, txn_timeout_ms: int) -> KafkaProducerState`
+Requests an idempotent or transactional `(producer_id, producer_epoch)` from the broker via
+`InitProducerId` v0 (pass `""` for idempotent-only or a non-empty `transactional_id` for
+transactional writes).
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_begin_txn(st: KafkaProducerState) -> bool`
+Marks an initialized transactional `KafkaProducerState` as in an active transaction.
+- When `not st.ok`, returns `not result`
+- Unchecked: `state-machine guard on KafkaProducerState; covered by live container & E2E suites`
+
+### `kafka_add_partition_to_txn(conn: KafkaConn, st: KafkaProducerState, topic: bytes, partition: int) -> bool`
+Registers `(topic, partition)` in the active transaction via `AddPartitionsToTxn` v0.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live transactional coordinator RPC; covered by live container & E2E suites`
+
+### `kafka_produce_tx_one(conn: KafkaConn, st: KafkaProducerState, topic: bytes, partition: int, key: bytes, val: bytes, codec: int) -> ext/kafka/wire::KafkaProduceResp`
+Encodes a single `(key, val)` record as an idempotent or transactional RecordBatch v2 (with
+`producer_id`, `producer_epoch`, `next_seq`, `is_tx = st.in_txn`, and any codec `0..=4`), sends
+it with `acks = -1`, and advances `st.next_seq` on success.
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_end_txn(conn: KafkaConn, st: KafkaProducerState, committed: bool) -> bool`
+Commits (`committed = true`) or aborts (`committed = false`) the active transaction via
+`EndTxn` v0 and clears `st.in_txn` on success.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live transactional coordinator RPC; covered by live container & E2E suites`
+
+### `kafka_fetch_isolated(conn: KafkaConn, topic: bytes, partition: int, fetch_offset: int, max_bytes: int, max_wait_ms: int, read_committed: bool) -> KafkaFetchResult`
+Executes `Fetch` v10 with `ISOLATION_READ_COMMITTED` (`1`) when `read_committed` is `true`
+(or `0` otherwise), skipping control batches (`isControlBatch`) and filtering any batches
+belonging to broker-reported `aborted_transactions` before decoding into `KRB1`.
+- When `not conn.ok`, returns `not result.ok`

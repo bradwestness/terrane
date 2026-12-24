@@ -2,12 +2,16 @@
 
 Pure-Terrane, Z3-verified Castagnoli CRC32C checksum (`0x82F63B78`), Kafka ZigZag varint/uvarint
 codecs, and Kafka RecordBatch v2 (`magic = 2`) encoder/decoder supporting `none` (`0`), `gzip`
-(`1`), and `zstd` (`4`) compression codecs, per-record key/value/headers, strict CRC32C
-verification, and decompression-bomb ceilings.
+(`1`), `snappy` (`2`), `lz4` (`3`), and `zstd` (`4`) compression codecs, idempotent/transactional
+producer metadata (`producerId`, `producerEpoch`, `baseSequence`, `isTransactional`,
+`isControlBatch`), per-record key/value/headers, strict CRC32C verification, and
+decompression-bomb ceilings.
 
 ## Constants
 - `CODEC_NONE = 0`
 - `CODEC_GZIP = 1`
+- `CODEC_SNAPPY = 2`
+- `CODEC_LZ4 = 3`
 - `CODEC_ZSTD = 4`
 
 ## Permissions
@@ -94,13 +98,53 @@ buffer for `batch_encode`.
 
 ### `batch_encode(base_offset: int, base_timestamp: int, codec: int, packed_records: bytes) -> bytes`
 Encodes `packed_records` into a wire-format Kafka RecordBatch v2 (`magic = 2`) with exact
-`batchLength`, Castagnoli CRC32C checksum, and `CODEC_NONE` (`0`), `CODEC_GZIP` (`1`), or
-`CODEC_ZSTD` (`4`) compression. Returns `""` on empty/invalid input or compression failure.
+`batchLength`, Castagnoli CRC32C checksum, and `CODEC_NONE` (`0`), `CODEC_GZIP` (`1`),
+`CODEC_SNAPPY` (`2`), `CODEC_LZ4` (`3`), or `CODEC_ZSTD` (`4`) compression. Returns `""` on
+empty/invalid input or compression failure.
 
 | base_offset | base_timestamp | codec | packed_records | returns |
 | --- | --- | --- | --- | --- |
 | 0 | 0 | 0 | "" | "" |
 | 0 | 0 | 99 | "\x01\x00\x00\x00k\x01\x00\x00\x00v\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" | "" |
+
+### `batch_encode_tx(base_offset: int, base_timestamp: int, codec: int, packed_records: bytes, producer_id: int, producer_epoch: int, base_seq: int, is_tx: bool) -> bytes`
+Encodes `packed_records` into a RecordBatch v2 frame carrying idempotent/transactional producer
+header metadata (`producerId`, `producerEpoch`, `baseSequence`, and attribute bit 4 when `is_tx`
+is `true`) with CRC32C computed over bytes `21..end`. Returns `""` on empty/invalid input.
+- When `len(packed_records) == 0`, returns `len(result) == 0`
+
+| base_offset | base_timestamp | codec | packed_records | producer_id | producer_epoch | base_seq | is_tx | returns |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | "" | 1 | 0 | 0 | true | "" |
+| 0 | 0 | 0 | "\x01\x00\x00\x00k\x01\x00\x00\x00v\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" | 1 | 0 | 0 | false | "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x3a\xff\xff\xff\xff\x02\x10\xd2\xc0\xfa\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x10\x00\x00\x00\x02k\x02v\x00" |
+
+### `batch_frame_len(raw: bytes, off: int) -> int`
+Returns the total byte length (`12 + batchLength`) of the RecordBatch v2 frame starting at `off`
+in `raw`, or `0` if truncated or invalid.
+- Returns `result >= 0`
+
+| raw | off | returns |
+| --- | --- | --- |
+| "" | 0 | 0 |
+| "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x31\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x30\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" | 0 | 61 |
+
+### `batch_is_control(raw: bytes, off: int) -> bool`
+Returns `true` iff the RecordBatch v2 frame at `off` has the Kafka `isControlBatch` attribute
+bit (`0x20`) set (commit/abort transaction marker).
+
+| raw | off | returns |
+| --- | --- | --- |
+| "" | 0 | false |
+| "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x31\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x30\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" | 0 | true |
+
+### `batch_producer_id(raw: bytes, off: int) -> int`
+Returns the `producerId` field (bytes `43..51`) of the RecordBatch v2 frame at `off`, or `-1`
+if truncated.
+
+| raw | off | returns |
+| --- | --- | --- |
+| "" | 0 | -1 |
+| "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x31\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x30\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" | 0 | 7 |
 
 ### `batch_decode(raw: bytes, max_out: int) -> bytes`
 Validates a Kafka RecordBatch v2 frame (`magic == 2`, exact `batchLength`, strict CRC32C
@@ -207,5 +251,7 @@ returning `key + ":" + val` on success or `""` on failure.
 | --- | --- | --- | --- |
 | 0 | "order-1" | "paid" | "order-1:paid" |
 | 1 | "order-2" | "shipped-shipped-shipped" | "order-2:shipped-shipped-shipped" |
+| 2 | "order-sn" | "snappy-snappy-snappy-snappy" | "order-sn:snappy-snappy-snappy-snappy" |
+| 3 | "order-lz" | "lz4-lz4-lz4-lz4-lz4-lz4" | "order-lz:lz4-lz4-lz4-lz4-lz4-lz4" |
 | 4 | "order-3" | "delivered-delivered-delivered" | "order-3:delivered-delivered-delivered" |
 | 99 | "bad" | "x" | "" |

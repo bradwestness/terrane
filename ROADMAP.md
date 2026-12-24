@@ -7,7 +7,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 ## Now — Messaging & Data Stores
 
 - **Pure-Terrane Database & Messaging Clients (`ext/`):** Expand zero-C-dependency, Z3-verified wire clients alongside `ext/postgres`, `ext/sqlite`, `ext/redis`, `ext/kafka`, `ext/mssql`, `ext/mysql`, `ext/mongo`, `ext/clickhouse`, `ext/cassandra`, `ext/nats`, and `ext/amqp`:
-  - *Kafka Extensions (`ext/kafka`):* Optional LZ4/Snappy RecordBatch v2 codecs and idempotent/transactional producer (`InitProducerId`/`AddPartitionsToTxn`/`EndTxn`) extensions on top of the shipped `ext/kafka` client.
   - *HTTP / gRPC-Native Data Stores:* AWS SigV4 signing (`std/crypto/mac`) and thin `ext/http` / `ext/grpc` clients for S3/R2, DynamoDB, Elasticsearch/OpenSearch, Qdrant, InfluxDB, and Turso/libSQL.
 
 ## Later — C FFI & 1.0 Launch

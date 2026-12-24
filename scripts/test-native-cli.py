@@ -20425,6 +20425,250 @@ class NativeCliSuite:
             assert nt_m == {"starttls": 1, "connect_tok": 1, "hpub": 1, "pong_rx": 1, "js_pub": 1}, f"nt_m={nt_m}"
             assert aq_m == {"tls": 1, "sasl_ok": 1, "confirm": 1, "hb_rx": 1, "pub": 1, "nack1": 1, "ack2": 1}, f"aq_m={aq_m}"
 
+    def test_ext_kafka_lz4_snappy_and_transactional_producer(self) -> None:
+        """Suite #96: pure-Terrane ext/kafka LZ4 Frame + XXH32 & Kafka Xerial Snappy codecs,
+        InitProducerId, AddPartitionsToTxn (with CONCURRENT_TRANSACTIONS retry), transactional Produce v7,
+        EndTxn(abort/commit), and KIP-98 READ_COMMITTED Fetch v10 filtering."""
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                c = sock.recv(n - len(out))
+                if not c:
+                    return None
+                out.extend(c)
+            return bytes(out)
+
+        def kstr(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return struct.pack(">h", len(b)) + b
+
+        def rd_kstr(buf: bytes, pos: int) -> tuple[str, int]:
+            n = struct.unpack_from(">h", buf, pos)[0]
+            if n < 0:
+                return "", pos + 2
+            return buf[pos + 2:pos + 2 + n].decode("utf-8"), pos + 2 + n
+
+        def crc32c(data: bytes) -> int:
+            crc = 0xFFFFFFFF
+            for b in data:
+                crc ^= b
+                for _ in range(8):
+                    lsb = crc & 1
+                    crc >>= 1
+                    if lsb:
+                        crc ^= 0x82F63B78
+            return crc ^ 0xFFFFFFFF
+
+        def make_control_batch(base_off: int, pid: int, epoch: int, is_commit: bool) -> bytes:
+            # 1-record control batch (attributes = 0x30 = isTransactional | isControlBatch)
+            key = struct.pack(">hh", 0, 1 if is_commit else 0)
+            val = struct.pack(">hii", 0, 0, 0)
+            rec = bytes([0, 0, 0, len(key) * 2]) + key + bytes([len(val) * 2]) + val + bytes([0])
+            rec_framed = bytes([len(rec) * 2]) + rec
+            crc_body = struct.pack(">hiqqqhii", 0x30, 0, 0, 0, pid, epoch, -1, 1) + rec_framed
+            crc = crc32c(crc_body)
+            return struct.pack(">qiiBI", base_off, 9 + len(crc_body), -1, 2, crc) + crc_body
+
+        def patch_batch_base_offset(batch: bytes, new_off: int) -> bytes:
+            return struct.pack(">q", new_off) + batch[8:]
+
+        with tempfile.TemporaryDirectory(prefix="trn_kafka_tx_e2e_") as td:
+            work = Path(td)
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(8)
+            srv.settimeout(0.2)
+
+            log_batches: list[bytes] = []
+            metrics = {"fc_txn": 0, "init_pid": 0, "add_retry": 0, "add_ok": 0, "lz4_tx": 0, "snappy_tx": 0, "abort": 0, "commit": 0, "fetch_rc": 0}
+
+            def handle(conn: socket.socket) -> None:
+                try:
+                    conn.settimeout(10.0)
+                    next_off = 0
+                    while not stop_ev.is_set():
+                        lh = recv_exact(conn, 4)
+                        if lh is None:
+                            return
+                        mlen = struct.unpack(">I", lh)[0]
+                        req = recv_exact(conn, mlen)
+                        if req is None:
+                            return
+                        api_key, _api_ver, corr_id = struct.unpack_from(">hhi", req, 0)
+                        _cid, pos = rd_kstr(req, 8)
+                        if api_key == 18:  # ApiVersions v0
+                            resp = struct.pack(">hi", 0, 1) + struct.pack(">hhh", 0, 0, 7)
+                        elif api_key == 10:  # FindCoordinator v1
+                            key, pos = rd_kstr(req, pos)
+                            ktype = req[pos]
+                            assert key == "tx-e2e" and ktype == 1, f"bad FindCoordinator: {key!r} type={ktype}"
+                            with lock:
+                                metrics["fc_txn"] += 1
+                            resp = struct.pack(">ihh", 0, 0, -1) + struct.pack(">i", 1) + kstr("127.0.0.1") + struct.pack(">i", port)
+                        elif api_key == 22:  # InitProducerId v0
+                            tid, pos = rd_kstr(req, pos)
+                            assert tid == "tx-e2e"
+                            with lock:
+                                metrics["init_pid"] += 1
+                            resp = struct.pack(">ihqh", 0, 0, 42, 1)
+                        elif api_key == 24:  # AddPartitionsToTxn v0
+                            tid, pos = rd_kstr(req, pos)
+                            pid, ep, _tc = struct.unpack_from(">qhi", req, pos)
+                            assert tid == "tx-e2e" and pid == 42 and ep == 1
+                            with lock:
+                                if metrics["add_retry"] == 0:
+                                    metrics["add_retry"] += 1
+                                    err = 51  # CONCURRENT_TRANSACTIONS -> must auto-retry!
+                                else:
+                                    metrics["add_ok"] += 1
+                                    err = 0
+                            resp = struct.pack(">ii", 0, 1) + kstr("orders") + struct.pack(">iih", 1, 0, err)
+                        elif api_key == 0:  # Produce v7
+                            tid, pos = rd_kstr(req, pos)
+                            acks, _tmo, _tc = struct.unpack_from(">hii", req, pos)
+                            pos += 10
+                            topic, pos = rd_kstr(req, pos)
+                            _pc, part, blen = struct.unpack_from(">iii", req, pos)
+                            pos += 12
+                            batch = req[pos:pos + blen]
+                            assert tid == "tx-e2e" and acks == -1 and topic == "orders" and part == 0
+                            attrs = struct.unpack_from(">H", batch, 21)[0]
+                            pid = struct.unpack_from(">q", batch, 43)[0]
+                            ep = struct.unpack_from(">h", batch, 51)[0]
+                            bseq = struct.unpack_from(">i", batch, 53)[0]
+                            codec = attrs & 7
+                            assert (attrs & 0x10) != 0 and pid == 42 and ep == 1
+                            payload = batch[61:]
+                            with lock:
+                                if codec == 3:  # LZ4 Frame
+                                    assert payload[:4] == b"\x04\x22\x4d\x18" and bseq == 0
+                                    metrics["lz4_tx"] += 1
+                                elif codec == 2:  # Kafka Xerial Snappy
+                                    assert payload[:8] == b"\x82SNAPPY\x00" and bseq == 1
+                                    metrics["snappy_tx"] += 1
+                                else:
+                                    raise AssertionError(f"unexpected codec {codec}")
+                                boff = next_off
+                                log_batches.append(patch_batch_base_offset(batch, boff))
+                                next_off += 1
+                            resp = struct.pack(">i", 1) + kstr("orders") + struct.pack(">iihqqq", 1, 0, 0, boff, -1, 0) + struct.pack(">i", 0)
+                        elif api_key == 26:  # EndTxn v0
+                            tid, pos = rd_kstr(req, pos)
+                            pid, ep, committed = struct.unpack_from(">qhB", req, pos)
+                            assert tid == "tx-e2e" and pid == 42 and ep == 1
+                            with lock:
+                                if committed == 0:
+                                    metrics["abort"] += 1
+                                    log_batches.append(make_control_batch(next_off, 42, 1, False))
+                                else:
+                                    metrics["commit"] += 1
+                                    log_batches.append(make_control_batch(next_off, 42, 1, True))
+                                next_off += 1
+                            resp = struct.pack(">ih", 0, 0)
+                        elif api_key == 1:  # Fetch v10
+                            _rep, _mw, _mb, _mxb, iso = struct.unpack_from(">iiiiB", req, pos)
+                            assert iso == 1, f"expected READ_COMMITTED (1), got {iso}"
+                            with lock:
+                                metrics["fetch_rc"] += 1
+                                recs = b"".join(log_batches)
+                                hw = next_off
+                            # Fetch v10 resp: throttle(4) + top_err(2) + sess(4) + topics(1) + "orders" + parts(1)
+                            # + part(0) + err(0) + hw + lso + log_start + aborted_cnt(1) + (pid=42, first_off=0) + recs
+                            resp = (
+                                struct.pack(">ihii", 0, 0, 0, 1) + kstr("orders")
+                                + struct.pack(">iihqqqi", 1, 0, 0, hw, hw, 0, 1)
+                                + struct.pack(">qq", 42, 0)
+                                + struct.pack(">i", len(recs)) + recs
+                            )
+                        else:
+                            raise AssertionError(f"unexpected Kafka api_key={api_key}")
+                        frame = struct.pack(">i", corr_id) + resp
+                        conn.sendall(struct.pack(">I", len(frame)) + frame)
+                finally:
+                    conn.close()
+
+            def serve() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle, args=(c,), daemon=True).start()
+
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+
+            try:
+                shutil.copytree(self.repo_root / "plates" / "std", work / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", work / "plates" / "ext")
+                app_dir = work / "plates" / "kafka_tx_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# kafka_tx_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n## Limits\n"
+                    "- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# kafka_tx_app/main\n\n## Dependencies\n"
+                    "- `std` (allow: `alloc, clock, fs, io, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nKafka LZ4/Snappy + Txn E2E.\n"
+                    "- Unchecked: `live mock Kafka transactional E2E entrypoint`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module kafka_tx_app/main
+  (use std/core/slice as sl)
+  (use ext/kafka/batch as kb)
+  (use ext/kafka/client as kf)
+
+  (fn main (params (ref args bytes)) (eff alloc clock fs io net rng) (ret i64)
+    (body
+      (let _a (len args))
+      (let cfg (call kf::kafka_config_default "127.0.0.1" {port}))
+      (let_mut conn (call kf::kafka_connect cfg))
+      (if (not (call kf::kafka_is_open conn)) (then (ret 1)))
+      (let fc (call kf::kafka_find_txn_coordinator conn "tx-e2e"))
+      (if (or (not (get fc ok)) (ne (get fc error_code) 0) (ne (get fc port) {port})) (then (ret 2)))
+      (let_mut tx (call kf::kafka_init_producer_id conn "tx-e2e" 30000))
+      (if (or (not (get tx ok)) (ne (get tx producer_id) 42) (ne (get tx producer_epoch) 1)) (then (ret 3)))
+      ; Txn 1 (aborted, LZ4) - hits CONCURRENT_TRANSACTIONS (51) once and auto-retries!
+      (if (not (call kf::kafka_begin_txn tx)) (then (ret 4)))
+      (if (not (call kf::kafka_add_partition_to_txn conn tx "orders" 0)) (then (ret 5)))
+      (let p1 (call kf::kafka_produce_tx_one conn tx "orders" 0 "k1" "aborted-lz4-aborted-lz4-aborted-lz4" kb::CODEC_LZ4))
+      (if (or (not (get p1 ok)) (ne (get p1 error_code) 0)) (then (ret 6)))
+      (if (not (call kf::kafka_end_txn conn tx false)) (then (ret 7)))
+      ; Txn 2 (committed, Snappy)
+      (if (not (call kf::kafka_begin_txn tx)) (then (ret 8)))
+      (if (not (call kf::kafka_add_partition_to_txn conn tx "orders" 0)) (then (ret 9)))
+      (let p2 (call kf::kafka_produce_tx_one conn tx "orders" 0 "k2" "committed-snappy-committed-snappy-ok" kb::CODEC_SNAPPY))
+      (if (or (not (get p2 ok)) (ne (get p2 error_code) 0)) (then (ret 10)))
+      (if (not (call kf::kafka_end_txn conn tx true)) (then (ret 11)))
+      ; READ_COMMITTED fetch skips aborted LZ4 batch + ABORT control batch and returns committed Snappy batch!
+      (let rc (call kf::kafka_fetch_isolated conn "orders" 0 0 65536 2000 true))
+      (if (or (not (get rc ok))
+              (not (call sl::bytes_eq (call kb::batch_record_value (get rc decoded_krb1) 0) "committed-snappy-committed-snappy-ok")))
+        (then (ret 12)))
+      (do (call kf::kafka_close conn))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r = run_cmd([self.terrane, "run", "plates/kafka_tx_app"], cwd=work)
+                assert r.returncode == 0, f"kafka_tx_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+            finally:
+                stop_ev.set()
+                srv.close()
+                t.join(timeout=2.0)
+
+            assert metrics == {"fc_txn": 1, "init_pid": 1, "add_retry": 1, "add_ok": 2, "lz4_tx": 1, "snappy_tx": 1, "abort": 1, "commit": 1, "fetch_rc": 1}, f"metrics={metrics}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -20522,6 +20766,7 @@ class NativeCliSuite:
             self.test_kafka_multibroker_cluster_routing_and_exec_envp,
             self.test_ext_clickhouse_and_cassandra_tls_zstd_cql_cel,
             self.test_ext_nats_and_amqp_tls_jetstream_confirms_cel,
+            self.test_ext_kafka_lz4_snappy_and_transactional_producer,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
