@@ -19337,9 +19337,11 @@ class NativeCliSuite:
 
         with tempfile.TemporaryDirectory(prefix="trn-mb-envp-") as td:
             work = Path(td)
+            shutil.copytree(self.repo_root / "plates" / "std", work / "plates" / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", work / "plates" / "ext")
 
             # Part A: Verify `terrane run` forwards parent environment variables (envp) to child process!
-            env_dir = work / "env_probe"
+            env_dir = work / "plates" / "env_probe"
             (env_dir / ".trn").mkdir(parents=True)
             (env_dir / "_plate.trn.v.md").write_text(
                 "# env_probe\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n"
@@ -19365,8 +19367,8 @@ class NativeCliSuite:
             child_env = os.environ.copy()
             child_env["TERRANE_ENVP_PROBE"] = "envp-inherited-ok-93"
             r_env = subprocess.run(
-                [self.terrane, "run", str(env_dir)],
-                cwd=self.repo_root,
+                [self.terrane, "run", "plates/env_probe"],
+                cwd=work,
                 env=child_env,
                 capture_output=True,
                 text=True,
@@ -19616,7 +19618,7 @@ class NativeCliSuite:
                 t.start()
 
             try:
-                mb_dir = work / "mb_kafka"
+                mb_dir = work / "plates" / "mb_kafka"
                 (mb_dir / ".trn").mkdir(parents=True)
                 (mb_dir / "_plate.trn.v.md").write_text(
                     "# mb_kafka\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n## Limits\n"
@@ -19670,7 +19672,7 @@ class NativeCliSuite:
 """,
                     encoding="utf-8",
                 )
-                r_mb = run_cmd([self.terrane, "run", str(mb_dir)], cwd=self.repo_root)
+                r_mb = run_cmd([self.terrane, "run", "plates/mb_kafka"], cwd=work)
                 assert r_mb.returncode == 0, f"mb_kafka failed: {r_mb.stdout} {r_mb.stderr}"
             finally:
                 stop_ev.set()
