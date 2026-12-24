@@ -110,6 +110,18 @@
         (set p (add p 1)))
       (ret p)))
 
+  (fn mul3_clamped
+    (params (val a i64) (val b i64) (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (let ca (select (gt a 1000000) 1000000 (select (lt a -1000000) -1000000 a)))
+      (let cb (select (gt b 1000000) 1000000 (select (lt b -1000000) -1000000 b)))
+      (let cc (select (gt c 1000000) 1000000 (select (lt c -1000000) -1000000 c)))
+      (let ab (mul ca cb))
+      (let cab (select (gt ab 1000000000000) 1000000000000 (select (lt ab -1000000000000) -1000000000000 ab)))
+      (ret (mul cab cc))))
+
   (fn process_dataset_json
     (params (ref dataset_raw bytes) (val count i64) (val mult i64))
     (eff alloc)
@@ -149,12 +161,7 @@
                         (let qe (load sp 1))
                         (if (and (ge qs p) (lt qs qe) (le qe elem_e))
                           (then (set qty (call parse_signed_exact dataset_raw qs qe 0))))))
-                    ; Clamp inputs to prevent overflow in `price * quantity * mult`
-                    (let cp_v (select (gt price 1000000) 1000000 (select (lt price -1000000) -1000000 price)))
-                    (let cq_v (select (gt qty 1000000) 1000000 (select (lt qty -1000000) -1000000 qty)))
-                    (let pq (mul cp_v cq_v))
-                    (let pq_c (select (gt pq 1000000000000) 1000000000000 (select (lt pq -1000000000000) -1000000000000 pq)))
-                    (let tot (mul pq_c mult))
+                    (let tot (call mul3_clamped price qty mult))
                     ; Splice `,"total":<tot>}` before closing `}` of item object
                     (let_mut rbrace (sub elem_e 1))
                     (while (inv (and (ge rbrace p) (lt rbrace elem_e))) (decreases (sub rbrace p))
