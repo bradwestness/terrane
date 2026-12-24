@@ -32,7 +32,7 @@ tiny native Pave desktop application shells with zero bundled browser engine:
 - Overflow: checked
 
 ## Invariants
-- `WebViewWindow`: `len(syms) == 15`
+- `WebViewWindow`: `len(syms) == 18`
 
 ## Behavior
 
@@ -94,8 +94,14 @@ Loads inline Pave HTML content `html` directly into the WebView with `base_url`.
 - Unchecked: `dynamic C FFI OS WebView HTML load boundary`
 
 ### `webview_pump_once(w: WebViewWindow, blocking: bool) -> bool`
-Pumps one iteration of the native UI event loop (`gtk_main_iteration_do` on Linux).
+Pumps one iteration of the native UI event loop (`gtk_main_iteration_do` on Linux, `NSApplication`
+`nextEventMatchingMask:untilDate:inMode:dequeue:` on macOS).
 - Unchecked: `dynamic C FFI OS WebView event loop boundary`
+
+### `webview_is_open(w: WebViewWindow) -> bool`
+Returns `true` while the native OS WebView window remains open and visible (`gtk_widget_get_visible`
+on Linux, `[NSWindow isVisible]` on macOS).
+- Unchecked: `dynamic C FFI OS WebView visibility query`
 
 ### `webview_close(w: WebViewWindow) -> unit`
 Destroys the native window and unloads WebView shared libraries.

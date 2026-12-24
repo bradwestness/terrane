@@ -8,13 +8,14 @@
   (const WEBVIEW_BACKEND_WKWEBVIEW i64 2)
   (const WEBVIEW_BACKEND_WIN32 i64 3)
 
-  ; Symbol table inside WebViewWindow.syms (len == 15):
+  ; Symbol table inside WebViewWindow.syms (len == 18):
   ;  WebKitGTK: 0=gtk_init_check 1=gtk_window_new 2=gtk_window_set_title
   ;             3=gtk_window_set_default_size 4=webkit_web_view_new
   ;             5=webkit_web_view_load_uri 6=webkit_web_view_load_html
   ;             7=gtk_container_add 8=gtk_widget_show_all 9=gtk_main_iteration_do
-  ;            10=gtk_widget_destroy
+  ;            10=gtk_widget_destroy 15=gtk_widget_get_visible
   ;  macOS:    11=objc_getClass 12=sel_registerName 13=objc_msgSend
+  ;            16=objc_autoreleasePoolPush 17=objc_autoreleasePoolPop
   ;  Win32:    14=ShellExecuteA
   (struct WebViewWindow
     (field lib i64)
@@ -63,10 +64,10 @@
   (fn load_webview_syms
     (params (val lib i64) (val aux i64))
     (eff alloc ffi)
-    (ens (eq (len result) 15))
+    (ens (eq (len result) 18))
     (ret buf)
     (body
-      (let s (alloc 15))
+      (let s (alloc 18))
       (let_mut g0 (call c::ffi_sym lib "gtk_init_check"))
       (if (and (eq g0 0) (ne aux 0)) (then (set g0 (call c::ffi_sym aux "gtk_init_check"))))
       (store s 0 g0)
@@ -98,6 +99,11 @@
       (store s 12 (call c::ffi_sym lib "sel_registerName"))
       (store s 13 (call c::ffi_sym lib "objc_msgSend"))
       (store s 14 (call c::ffi_sym lib "ShellExecuteA"))
+      (let_mut g15 (call c::ffi_sym lib "gtk_widget_get_visible"))
+      (if (and (eq g15 0) (ne aux 0)) (then (set g15 (call c::ffi_sym aux "gtk_widget_get_visible"))))
+      (store s 15 g15)
+      (store s 16 (call c::ffi_sym lib "objc_autoreleasePoolPush"))
+      (store s 17 (call c::ffi_sym lib "objc_autoreleasePoolPop"))
       (ret s)))
 
   (fn webview_open_lib
@@ -117,7 +123,9 @@
       (if (and (ne lib 0) (ne (call c::ffi_sym lib "webkit_web_view_new") 0))
         (then (set aux (call c::ffi_open_any "libgtk-3.so.0" "/usr/lib64/libgtk-3.so.0" ""))))
       (if (and (ne lib 0) (ne (call c::ffi_sym lib "objc_getClass") 0))
-        (then (set aux (call c::ffi_open "/System/Library/Frameworks/WebKit.framework/WebKit"))))
+        (then
+          (let _appkit (call c::ffi_open "/System/Library/Frameworks/AppKit.framework/AppKit"))
+          (set aux (call c::ffi_open "/System/Library/Frameworks/WebKit.framework/WebKit"))))
       (let syms (call load_webview_syms lib aux))
       (let_mut backend WEBVIEW_BACKEND_NONE)
       (if (and (ne lib 0) (ne (load syms 4) 0) (ne (load syms 1) 0))
@@ -145,6 +153,73 @@
     (eff)
     (ret i64)
     (body (ret (get w backend))))
+
+  (fn mac_create_wkwindow
+    (params (mut w WebViewWindow) (ref title bytes) (val cw i64) (val ch i64))
+    (eff alloc ffi)
+    (req (le (len title) 256))
+    (ret bool)
+    (body
+      (let syms (get w syms))
+      (let f_cls (load syms 11))
+      (let f_sel (load syms 12))
+      (let f_msg (load syms 13))
+      (let cls_app (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSApplication\0")))
+      (let cls_win (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSWindow\0")))
+      (let cls_wv (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "WKWebView\0")))
+      (let cls_inv (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSInvocation\0")))
+      (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+      (if (or (eq cls_app 0) (eq cls_win 0) (eq cls_wv 0) (eq cls_inv 0) (eq cls_str 0)) (then (ret false)))
+      (let app (call c::ffi_call2 f_msg cls_app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "sharedApplication\0"))))
+      (if (eq app 0) (then (ret false)))
+      (do (call c::ffi_call3 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setActivationPolicy:\0")) 0))
+      (do (call c::ffi_call2 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "finishLaunching\0"))))
+      (let raw_win (call c::ffi_call2 f_msg cls_win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "alloc\0"))))
+      (if (eq raw_win 0) (then (ret false)))
+      ; Use NSInvocation for initWithContentRect:styleMask:backing:defer: so CGRect passes cleanly on ARM64
+      (let s_init (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "initWithContentRect:styleMask:backing:defer:\0")))
+      (let s_isig (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "instanceMethodSignatureForSelector:\0")))
+      (let sig (call c::ffi_call3 f_msg cls_win s_isig s_init))
+      (if (eq sig 0) (then (ret false)))
+      (let inv (call c::ffi_call3 f_msg cls_inv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "invocationWithMethodSignature:\0")) sig))
+      (if (eq inv 0) (then (ret false)))
+      (do (call c::ffi_call3 f_msg inv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTarget:\0")) raw_win))
+      (do (call c::ffi_call3 f_msg inv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setSelector:\0")) s_init))
+      (let s_sarg (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setArgument:atIndex:\0")))
+      (let rect (alloc 4))
+      (store rect 0 0)
+      (store rect 1 0)
+      (store rect 2 (f64_to_bits (i64_to_f64 cw)))
+      (store rect 3 (f64_to_bits (i64_to_f64 ch)))
+      (let a_style (alloc 1))
+      (store a_style 0 15)
+      (let a_back (alloc 1))
+      (store a_back 0 2)
+      (let a_def (alloc 1))
+      (store a_def 0 0)
+      (do (call c::ffi_call4 f_msg inv s_sarg (call c::ffi_buf_ptr rect) 2))
+      (do (call c::ffi_call4 f_msg inv s_sarg (call c::ffi_buf_ptr a_style) 3))
+      (do (call c::ffi_call4 f_msg inv s_sarg (call c::ffi_buf_ptr a_back) 4))
+      (do (call c::ffi_call4 f_msg inv s_sarg (call c::ffi_buf_ptr a_def) 5))
+      (do (call c::ffi_call2 f_msg inv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "invoke\0"))))
+      (let rwin (alloc 1))
+      (store rwin 0 0)
+      (do (call c::ffi_call3 f_msg inv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "getReturnValue:\0")) (call c::ffi_buf_ptr rwin)))
+      (let win (load rwin 0))
+      (if (eq win 0) (then (ret false)))
+      (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setReleasedWhenClosed:\0")) 0))
+      (let tz (call c::ffi_cstr title))
+      (let ns_t (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr tz)))
+      (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTitle:\0")) ns_t))
+      (do (call c::ffi_call2 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "center\0"))))
+      (let wv (call c::ffi_call2 f_msg cls_wv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0"))))
+      (if (eq wv 0) (then (ret false)))
+      (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setContentView:\0")) wv))
+      (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "makeKeyAndOrderFront:\0")) 0))
+      (do (call c::ffi_call3 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "activateIgnoringOtherApps:\0")) 1))
+      (set_field w win_ptr win)
+      (set_field w view_ptr wv)
+      (ret true)))
 
   (fn webview_create_window
     (params (mut w WebViewWindow) (ref title bytes) (val width i64) (val height i64))
@@ -174,17 +249,7 @@
           (set_field w view_ptr wv)
           (ret true)))
       (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
-        (then
-          (let f_cls (load (get w syms) 11))
-          (let f_sel (load (get w syms) 12))
-          (let f_msg (load (get w syms) 13))
-          (let cls_wv (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "WKWebView\0")))
-          (if (eq cls_wv 0) (then (ret false)))
-          (let s_new (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0")))
-          (let wv (call c::ffi_call2 f_msg cls_wv s_new))
-          (if (eq wv 0) (then (ret false)))
-          (set_field w view_ptr wv)
-          (ret true)))
+        (then (ret (call mac_create_wkwindow w title cw ch))))
       (if (eq bk WEBVIEW_BACKEND_WIN32)
         (then
           (set_field w win_ptr 1)
@@ -257,11 +322,62 @@
     (eff alloc ffi)
     (ret bool)
     (body
-      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne (load (get w syms) 9) 0))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (and (eq bk WEBVIEW_BACKEND_WEBKITGTK) (ne (load syms 9) 0))
         (then
-          (let rc (call c::ffi_i32_sext (call c::ffi_call1 (load (get w syms) 9) (select blocking 1 0))))
+          (let rc (call c::ffi_i32_sext (call c::ffi_call1 (load syms 9) (select blocking 1 0))))
           (ret (ne rc 0))))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let f_push (load syms 16))
+          (let f_pop (load syms 17))
+          (let_mut pool 0)
+          (if (ne f_push 0) (then (set pool (call c::ffi_call0 f_push))))
+          (let cls_app (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSApplication\0")))
+          (let cls_date (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSDate\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let_mut got false)
+          (if (and (ne cls_app 0) (ne cls_date 0) (ne cls_str 0))
+            (then
+              (let app (call c::ffi_call2 f_msg cls_app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "sharedApplication\0"))))
+              (let_mut dsel "distantPast\0")
+              (if blocking (then (set dsel "distantFuture\0")))
+              (let dt (call c::ffi_call2 f_msg cls_date (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr dsel))))
+              (let mode (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr "kCFRunLoopDefaultMode\0")))
+              (let s_next (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "nextEventMatchingMask:untilDate:inMode:dequeue:\0")))
+              (let ev (call c::ffi_call6 f_msg app s_next -1 dt mode 1))
+              (if (ne ev 0)
+                (then
+                  (do (call c::ffi_call3 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "sendEvent:\0")) ev))
+                  (do (call c::ffi_call2 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "updateWindows\0"))))
+                  (set got true)))))
+          (if (and (ne pool 0) (ne f_pop 0)) (then (do (call c::ffi_call1 f_pop pool))))
+          (ret got)))
       (ret false)))
+
+  (fn webview_is_open
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let win (get w win_ptr))
+      (if (eq win 0) (then (ret false)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (if (ne (load syms 15) 0)
+            (then (ret (ne (call c::ffi_i32_sext (call c::ffi_call1 (load syms 15) win)) 0))))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let s_vis (call c::ffi_call1 (load syms 12) (call c::ffi_bytes_ptr "isVisible\0")))
+          (ret (ne (band (call c::ffi_call2 (load syms 13) win s_vis) 255) 0))))
+      (ret true)))
 
   (fn webview_close
     (params (mut w WebViewWindow))

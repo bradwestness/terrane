@@ -7,8 +7,8 @@ Z3-verified pure parsers with native OS C FFI telemetry probes:
   (`/sys/class/drm/card0/device/gpu_busy_percent`)
 - **Windows (`Kernel32.dll`):** `GetSystemTimes` (idle/kernel/user FILETIME) and
   `GlobalMemoryStatusEx` (`MEMORYSTATUSEX` 64-byte struct: memory load %, total & available RAM)
-- **macOS (`libSystem.B.dylib`):** `sysctlbyname("hw.memsize")`, `sysctlbyname("hw.ncpu")`, and
-  `getloadavg`
+- **macOS (`libSystem.B.dylib`):** `sysctlbyname("hw.memsize")`, Mach `host_statistics` (`HOST_CPU_LOAD_INFO`
+  with live delta CPU%), `host_statistics64` (`HOST_VM_INFO64` + `getpagesize()` active+wired RAM), and `getloadavg` fallback
 
 ## Constants
 - `TELEMETRY_BACKEND_NONE = 0`
@@ -31,7 +31,7 @@ Z3-verified pure parsers with native OS C FFI telemetry probes:
 - Overflow: checked
 
 ## Invariants
-- `TelemetryHost`: `len(syms) == 10`
+- `TelemetryHost`: `len(syms) == 12 and len(prev_cpu) == 4`
 
 ## Behavior
 
