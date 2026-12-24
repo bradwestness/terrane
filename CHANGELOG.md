@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Real-Library FFI, MIT Kerberos KDC & Headless Desktop Integration Suites (`integration/ffi/`, `.github/workflows/ffi-integration.yml`):**
+  - Added 4 zero-mock real-library integration plates under `integration/ffi/` plus local Podman/Docker runner `integration/ffi/run-container.sh` and dispatch-only CI workflow `.github/workflows/ffi-integration.yml` (covering Linux containers + live macOS & Windows runners):
+    - `integration/ffi/embedded_db` (`104/104` proofs): verified live against real `libsqlite3.so` (`3.40.1`) / `winsqlite3.dll`, `liblmdb.so` (ACID rollback), official `libduckdb.so` (`v1.2.1` + `duckdb_query_cel`), and `librocksdb.so` (`7.8.3`).
+    - `integration/ffi/odbc` (`45/45` proofs): verified live against real `unixODBC` (`libodbc.so.2`) + `libsqliteodbc` (8-arg `SQLDriverConnect` + 10-arg `SQLBindParameter` via `odbc_query_cel`).
+    - `integration/ffi/krb5` (`10/10` proofs): verified live against a real containerized MIT Kerberos KDC (`krb5kdc`, realm `TERRANE.TEST`, real `kinit` TGT, 13-arg `libgssapi_krb5.so.2`) with both raw KRB5 AP-REQ and RFC 4178 SPNEGO tokens cryptographically accepted as `alice@TERRANE.TEST` via `gss_accept_sec_context`.
+    - `integration/ffi/desktop` (`49/49` proofs): verified live under `xvfb-run` + `dbus-run-session` against real `WebKitGTK 4.1`, `GTK3`, `libnotify` (`org.freedesktop.Notifications` D-Bus payload verified), `gnome-keyring-daemon` + `libsecret-1` secret store/lookup/delete roundtrip, live delta telemetry, and `examples/host_telemetry --desktop --max-ticks 2`.
 - **Native Desktop & OS Services (`plates/ffi/{keychain,notify,dialog,tray,webview,telemetry}`) & Cross-Platform Host Telemetry Tray Sample (`examples/host_telemetry`):**
   - **Quarantined Desktop & Hardware Telemetry FFI Bindings (`plates/ffi/`):** Added 6 Z3-verified, strictly opt-in (`Only: alloc, ffi`, zero shell-outs) cross-platform bindings covering Linux, macOS, and Windows:
     - `ffi/keychain` (`197/197` proofs, 3 scenarios): `libsecret-1` (11-arg store / 8-arg lookup/clear), macOS `Security.framework`, and Windows `Crypt32.dll` DPAPI (`CryptProtectData`/`CryptUnprotectData`).

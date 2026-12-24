@@ -1,0 +1,77 @@
+; Live headless Linux desktop FFI integration suite (xvfb-run + dbus-run-session).
+(module integration/ffi/desktop/main
+  (use std/core/slice as sl)
+  (use std/time/clock as clk)
+  (use ffi/telemetry as tel)
+  (use ffi/webview as wv)
+  (use ffi/tray as tr)
+  (use ffi/notify as nf)
+  (use ffi/keychain as kc)
+
+  (fn main
+    (params)
+    (eff alloc clock io ffi)
+    (ret i64)
+    (body
+      ; 1. Real live telemetry (2 samples separated by 100ms to exercise real delta CPU% path)
+      (let th (call tel::telemetry_open))
+      (if (not (call tel::telemetry_is_ready th)) (then (ret 10)))
+      (let s1 (call tel::telemetry_sample th))
+      (do (call clk::sleep_ms 100))
+      (let s2 (call tel::telemetry_sample th))
+      (do (call tel::telemetry_close th))
+      (if (or (not (get s1 ok)) (le (get s1 mem_total_mb) 0) (not (get s2 ok))) (then (ret 11)))
+      (do (host io.write_bytes "REAL_TELEMETRY_DELTA_OK\n"))
+
+      ; 2. Real WebKitGTK window + HTML load + GTK event pump under xvfb-run
+      (let win (call wv::webview_open))
+      (if (not (call wv::webview_is_ready win)) (then (ret 20)))
+      (if (not (call wv::webview_create_window win "Terrane Live WebKitGTK Test" 640 360))
+        (then (do (call wv::webview_close win)) (ret 21)))
+      (if (not (call wv::webview_load_html win "<!doctype html><html><body style='background:#020617;color:#e2e8f0'><h1>Live WebKitGTK OK</h1></body></html>" "http://127.0.0.1/"))
+        (then (do (call wv::webview_close win)) (ret 22)))
+      (if (not (call wv::webview_is_open win))
+        (then (do (call wv::webview_close win)) (ret 23)))
+      (let_mut pi 0)
+      (while (inv (and (ge pi 0) (le pi 8))) (decreases (sub 8 pi)) (lt pi 8)
+        (do (call wv::webview_pump_once win false))
+        (do (call clk::sleep_ms 20))
+        (set pi (add pi 1)))
+      (do (call wv::webview_close win))
+      (do (host io.write_bytes "REAL_WEBKITGTK_OK\n"))
+
+      ; 3. Real GTK3 / AppIndicator3 tray icon under xvfb-run
+      (let tray (call tr::tray_open "utilities-system-monitor" "CPU 12% | RAM 45%"))
+      (if (not (call tr::tray_is_ready tray)) (then (ret 30)))
+      (if (not (call tr::tray_show tray "CPU 12% | RAM 45%"))
+        (then (do (call tr::tray_close tray)) (ret 31)))
+      (if (not (call tr::tray_set_tooltip tray "CPU 24% | RAM 46%"))
+        (then (do (call tr::tray_close tray)) (ret 32)))
+      (do (call tr::tray_close tray))
+      (do (host io.write_bytes "REAL_TRAY_OK\n"))
+
+      ; 4. Real libnotify over live D-Bus org.freedesktop.Notifications daemon
+      (let ntf (call nf::notify_open "TerraneIntegration"))
+      (if (not (call nf::notify_is_ready ntf)) (then (ret 40)))
+      (if (not (call nf::notify_send ntf "Host Telemetry Alert" "CPU 94% on live dbus" nf::NOTIFY_URGENCY_CRITICAL 5000))
+        (then (do (call nf::notify_close ntf)) (ret 41)))
+      (do (call nf::notify_close ntf))
+      (do (host io.write_bytes "REAL_LIBNOTIFY_DBUS_OK\n"))
+
+      ; 5. Real libsecret-1 over live D-Bus org.freedesktop.secrets daemon
+      (let k (call kc::keychain_open))
+      (if (not (call kc::keychain_is_ready k)) (then (ret 50)))
+      (if (not (call kc::keychain_set k "terrane.integration" "webhook" "https://hooks.terrane/live-secret"))
+        (then (do (call kc::keychain_close k)) (ret 51)))
+      (let got (call kc::keychain_get k "terrane.integration" "webhook"))
+      (if (not (call sl::bytes_eq got "https://hooks.terrane/live-secret"))
+        (then (do (call kc::keychain_close k)) (ret 52)))
+      (if (not (call kc::keychain_delete k "terrane.integration" "webhook"))
+        (then (do (call kc::keychain_close k)) (ret 53)))
+      (if (ne (len (call kc::keychain_get k "terrane.integration" "webhook")) 0)
+        (then (do (call kc::keychain_close k)) (ret 54)))
+      (do (call kc::keychain_close k))
+      (do (host io.write_bytes "REAL_LIBSECRET_DBUS_OK\n"))
+
+      (ret 0)))
+)

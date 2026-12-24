@@ -1,0 +1,152 @@
+name: FFI Real-Library Integration Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Real-library FFI integration suite to run'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - embedded_db
+          - odbc
+          - krb5
+          - desktop
+          - macos_host
+          - windows_host
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux-toolchain:
+    name: Build Terrane Toolchain (linux-x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: inputs.suite == 'all' || inputs.suite == 'embedded_db' || inputs.suite == 'odbc' || inputs.suite == 'krb5' || inputs.suite == 'desktop'
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Plan Linux FFI suite matrix
+        id: plan
+        run: |
+          if [ "${{ inputs.suite }}" = "all" ]; then
+            echo 'suites=["embedded_db","odbc","krb5","desktop"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "suites=[\"${{ inputs.suite }}\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Bootstrap Terrane toolchain
+        run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
+
+      - name: Upload Terrane binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: terrane-ffi-linux-x86_64
+          path: /tmp/terrane-boot/bin/*
+          retention-days: 1
+
+  linux-ffi-suite:
+    name: real-ffi-linux (${{ matrix.suite }})
+    needs: [build-linux-toolchain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.build-linux-toolchain.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Download Terrane binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: terrane-ffi-linux-x86_64
+          path: /tmp/terrane-boot/bin
+
+      - name: Make Terrane binaries executable
+        run: chmod +x /tmp/terrane-boot/bin/*
+
+      - name: Run real-library FFI container suite (${{ matrix.suite }})
+        env:
+          TERRANE_BIN: /tmp/terrane-boot/bin/terrane
+          TERRANE_CONTAINER_CLI: docker
+        run: ./integration/ffi/run-container.sh "${{ matrix.suite }}"
+
+      - name: Reap any leftover containers
+        if: always()
+        run: |
+          ids="$(docker ps -aq --filter label=terrane.testcontainer=1 || true)"
+          if [ -n "$ids" ]; then
+            docker rm -f $ids || true
+          fi
+
+  macos-ffi-host:
+    name: real-ffi-macos-arm64 (Mach/SQLite/Security/WebKit)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    if: inputs.suite == 'all' || inputs.suite == 'macos_host'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: brew install z3
+
+      - name: Bootstrap Terrane toolchain
+        run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
+
+      - name: Run real macOS SQLite + Host Telemetry + Desktop smoke tests
+        run: |
+          set -euo pipefail
+          /tmp/terrane-boot/bin/terrane build integration/ffi/embedded_db --native -o /tmp/ffi_edb
+          mkdir -p /tmp/trn_mac_db
+          /tmp/ffi_edb --dir /tmp/trn_mac_db --sqlite-only
+
+          /tmp/terrane-boot/bin/terrane build examples/host_telemetry --native -o /tmp/host_telemetry
+          /tmp/host_telemetry --export-svg /tmp/ht.svg --export-csv /tmp/ht.csv --export-db /tmp/ht.db
+          grep -q "<svg " /tmp/ht.svg
+          grep -q "seq,cpu_pct,mem_pct,gpu_pct,temp_c" /tmp/ht.csv
+          python3 -c "import sqlite3; c=sqlite3.connect('/tmp/ht.db'); r=c.execute('SELECT * FROM samples').fetchall(); assert len(r)==1, r; print('MACOS_SQLITE_OK:', r)"
+
+  windows-ffi-host:
+    name: real-ffi-windows-x86_64 (Win32/DPAPI/winsqlite3/ODBC/SSPI)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    if: inputs.suite == 'all' || inputs.suite == 'windows_host'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        shell: pwsh
+        run: choco install z3 -y
+
+      - name: Bootstrap Terrane toolchain
+        shell: pwsh
+        run: .\scripts\bootstrap-stage0.ps1 -OutDir C:\terrane-boot
+
+      - name: Run real Windows winsqlite3 + DPAPI + Telemetry integration tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          C:\terrane-boot\bin\terrane.exe build integration/ffi/embedded_db --native -o C:\terrane-boot\ffi_edb.exe
+          New-Item -ItemType Directory -Force -Path C:\terrane-boot\db | Out-Null
+          C:\terrane-boot\ffi_edb.exe --dir C:\terrane-boot\db --sqlite-only
+
+          C:\terrane-boot\bin\terrane.exe build examples/host_telemetry --native -o C:\terrane-boot\host_telemetry.exe
+          C:\terrane-boot\host_telemetry.exe --export-svg C:\terrane-boot\ht.svg --export-csv C:\terrane-boot\ht.csv --export-db C:\terrane-boot\ht.db
+          if (-not (Test-Path C:\terrane-boot\ht.db)) { throw "expected winsqlite3.dll to create ht.db" }
+          python -c "import sqlite3; c=sqlite3.connect(r'C:\terrane-boot\ht.db'); r=c.execute('SELECT * FROM samples').fetchall(); assert len(r)==1, r; print('WIN_SQLITE_OK:', r)"
