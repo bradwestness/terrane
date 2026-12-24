@@ -50,6 +50,21 @@
         (set i (add i 1)))
       (ret false)))
 
+  ; Classifies a `Connection` header value `raw[vs..vs+vlen)` into 0=unspecified, 1=keep-alive, 2=close.
+  ; Fast-paths exact single-token `"keep-alive"` / `"close"` before scanning multi-token values.
+  (fn classify_conn_hdr
+    (params (ref raw bytes) (val vs i64) (val vlen i64) (val cur_mode i64))
+    (eff)
+    (req (and (ge vs 0) (ge vlen 0) (le vs (len raw)) (le vlen (sub (len raw) vs))))
+    (ret i64)
+    (body
+      (if (eq cur_mode 2) (then (ret 2)))
+      (if (and (eq vlen 10) (call slices_eq_ci raw vs 10 "keep-alive" 0 10)) (then (ret 1)))
+      (if (and (eq vlen 5) (call slices_eq_ci raw vs 5 "close" 0 5)) (then (ret 2)))
+      (if (call slice_contains_ci raw vs vlen "close") (then (ret 2)))
+      (if (call slice_contains_ci raw vs vlen "keep-alive") (then (ret 1)))
+      (ret cur_mode)))
+
   ; Returns offset right after `\r\n\r\n` or `\n\n`, or `-1` if absent.
   (fn find_header_end
     (params (ref b bytes))
@@ -487,9 +502,7 @@
               (then (ret 400)))
             (store meta 2 1))
           (elif (and (eq klen 10) (eq c0_lo 99) (call slices_eq_ci raw pos 10 "connection" 0 10))
-            (if (call slice_contains_ci raw vs vlen "close")
-              (then (store meta 3 2))
-              (elif (and (ne (load meta 3) 2) (call slice_contains_ci raw vs vlen "keep-alive")) (store meta 3 1)))))
+            (store meta 3 (call classify_conn_hdr raw vs vlen (load meta 3)))))
         (set lines (add lines 1))
         (if (gt nxt lim) (then (ret (select (lt lim end_pos) 431 1))))
         (set pos nxt))

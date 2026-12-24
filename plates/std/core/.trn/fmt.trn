@@ -7,7 +7,12 @@
     (ens (and (ge result 1) (le result 20)))
     (ret i64)
     (body
-      (if (eq v_in 0) (then (ret 1)))
+      (if (and (ge v_in 0) (lt v_in 10000))
+        (then
+          (if (lt v_in 10) (then (ret 1)))
+          (if (lt v_in 100) (then (ret 2)))
+          (if (lt v_in 1000) (then (ret 3)))
+          (ret 4)))
       (let_mut extra 0)
       (let_mut v v_in)
       (if (lt v 0)
@@ -15,13 +20,14 @@
           (set extra 1)
           (if (eq v -9223372036854775808) (then (ret 20)))
           (set v (sub 0 v))))
+      (let v10 (div v 10))
       (let_mut digits 1)
       (let_mut p 1)
       (let_mut g 0)
       (while
         (inv (and (ge p 1) (ge digits 1) (le digits 19) (ge g 0) (le g 18) (eq digits (add g 1))))
         (decreases (sub 18 g))
-        (and (lt g 18) (le p (div v 10)))
+        (and (lt g 18) (le p v10))
         (set p (mul p 10))
         (set digits (add digits 1))
         (set g (add g 1)))
@@ -37,6 +43,35 @@
     (body
       (let dlen (len dst))
       (let_mut pos pos_in)
+      ; Division-free, table-free fast path for non-negative integers 0..9999 with headroom >= 4 bytes.
+      (if (and (ge v_in 0) (lt v_in 10000) (le (add pos 4) dlen))
+        (then
+          (if (lt v_in 10)
+            (then
+              (store_u8 dst pos (add 48 v_in))
+              (ret (add pos 1))))
+          (if (lt v_in 100)
+            (then
+              (let t (shr_u (mul v_in 205) 11))
+              (store_u8 dst pos (add 48 t))
+              (store_u8 dst (add pos 1) (add 48 (sub v_in (mul t 10))))
+              (ret (add pos 2))))
+          (let hi (shr_u (mul v_in 5243) 19))
+          (let lo (sub v_in (mul hi 100)))
+          (let lt_ (shr_u (mul lo 205) 11))
+          (let lo_ (sub lo (mul lt_ 10)))
+          (if (lt hi 10)
+            (then
+              (store_u8 dst pos (add 48 hi))
+              (store_u8 dst (add pos 1) (add 48 lt_))
+              (store_u8 dst (add pos 2) (add 48 lo_))
+              (ret (add pos 3))))
+          (let ht (shr_u (mul hi 205) 11))
+          (store_u8 dst pos (add 48 ht))
+          (store_u8 dst (add pos 1) (add 48 (sub hi (mul ht 10))))
+          (store_u8 dst (add pos 2) (add 48 lt_))
+          (store_u8 dst (add pos 3) (add 48 lo_))
+          (ret (add pos 4))))
       (if (eq v_in 0)
         (then
           (if (lt pos dlen)
@@ -58,12 +93,13 @@
               (set last_digit 8))
             (else
               (set v (sub 0 v))))))
+      (let v10 (div v 10))
       (let_mut div10 1)
       (let_mut g 0)
       (while
         (inv (and (ge div10 1) (ge g 0) (le g 18)))
         (decreases (sub 18 g))
-        (and (lt g 18) (le div10 (div v 10)))
+        (and (lt g 18) (le div10 v10))
         (set div10 (mul div10 10))
         (set g (add g 1)))
       (let_mut rem_v v)
@@ -73,7 +109,7 @@
         (decreases (sub 20 g2))
         (and (gt div10 0) (lt g2 20))
         (let digit (div rem_v div10))
-        (set rem_v (rem rem_v div10))
+        (set rem_v (sub rem_v (mul digit div10)))
         (if (lt pos dlen)
           (then
             (store_u8 dst pos (add 48 (band digit 15)))

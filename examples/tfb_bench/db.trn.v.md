@@ -115,6 +115,21 @@ and `views/fortunes.html` with automatic XSS escaping, safe to run inside `(aren
 
 - Unchecked: `example application I/O or stateful demo handler`
 
+### `new_fortune_scratch() -> FortuneScratch`
+
+Allocates reusable per-worker sort/render scratch buffers (`ord`, `row_d`, `row_c`, `page_d`,
+`page_c`) for zero-allocation `/fortunes` rendering via `render_fortunes_html_into`.
+
+- Unchecked: `example application I/O or stateful demo handler`
+
+### `render_fortunes_html_into(ids: buf, offs: buf, lens: buf, slab: bytes, cnt: int, fs: FortuneScratch) -> int`
+
+Sorts `cnt` fortunes ascending by UTF-8 message and renders them into caller-owned `fs.page_d` via
+zero-copy Pave `slice` templates (`views/fortune_row.html` and `views/fortunes.html`), returning
+the written HTML byte length (`0 <= result <= len(fs.page_d)`).
+
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `parse_queries_slice(raw: bytes, q_off: int, q_len: int) -> int`
 
 Zero-allocation parser extracting `queries=<n>` directly from the query-string slice

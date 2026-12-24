@@ -59,10 +59,11 @@ into a valid Terrane module namespace (`<cur_name>/views/<stem>`), or empty byte
 
 ### `synthesize_view_spec(ns: bytes, view_src: bytes) -> bytes`
 
-Parses the optional `<!-- @params ... -->` or `@params ...` header from `view_src` and returns the
-canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting `render(...) -> bytes` and
-zero-copy streaming `render_into(_d: bytes, _c: buf, ...) -> bytes`, or empty bytes if the
-`@params` header is malformed.
+Parses the optional `<!-- @params ... -->` or `@params ...` header (supporting `bytes`, `raw`,
+`slice`, `bool`, and `int`/`i64`, where `slice` expands to zero-copy `(p: bytes, p_off: int, p_len: int)`)
+from `view_src` and returns the canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting
+`render(...) -> bytes` and zero-copy streaming `render_into(_d: bytes, _c: buf, ...) -> bytes`, or empty
+bytes if the `@params` header is malformed.
 
 ### `synthesize_view_module(ns: bytes, plate_dir: bytes, view_path: bytes, view_src: bytes) -> bytes`
 

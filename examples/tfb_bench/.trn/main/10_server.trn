@@ -28,7 +28,7 @@
   ; Dispatches one ready event from `pool` (`slot`, `rev`). Returns `-1` on shutdown signal, else handled requests (`>= 0`).
   (fn dispatch_worker_event
     (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf)
-            (ref date_hdr bytes) (mut sc WorkerScratch) (val idx i64) (val own_lfd bool))
+            (mut sc WorkerScratch) (mut rsc RenderScratch) (val idx i64) (val own_lfd bool))
     (eff alloc async fs io net)
     (ret i64)
     (body
@@ -52,15 +52,16 @@
           (let fl (call xsrv::pool_flush_out pool slot))
           (if (lt fl 0) (then (do (call xsrv::pool_close_slot pool slot)) (ret 0)))))
       (if (ne (band rev POLL_IN) 0)
-        (then (ret (call process_slot_readable pool slot db rng date_hdr (get sh worker_count) sc))))
+        (then (ret (call process_slot_readable pool slot db rng sc rsc))))
       (ret 0)))
 
   (fn worker_event_loop
-    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch) (val own_lfd bool))
+    (params (ref sh ServerShared) (mut pool xsrv::ConnPool) (mut db tdb::TfbDb) (mut rng buf) (mut sc WorkerScratch) (mut rsc RenderScratch) (val own_lfd bool))
     (eff alloc async clock fs io net)
     (ret i64)
     (body
       (let_mut date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+      (set_field rsc date_hdr date_hdr)
       (do (call refresh_worker_templates pool sc date_hdr))
       (let_mut loc_reqs 0)
       (while (inv (and (ge loc_reqs 0) (le loc_reqs 1000000000000000))) true
@@ -72,13 +73,14 @@
             (continue)))
         ; Refresh RFC 7231 Date header & pre-rendered templates at most once per second.
         (set date_hdr (call xsrv::pool_update_date pool (call clk::now_ms)))
+        (set_field rsc date_hdr date_hdr)
         (do (call refresh_worker_templates pool sc date_hdr))
         (if (eq pr 0) (then (continue)))
         (let_mut got_stop false)
         (let n_ev (select (gt pr 128) 128 pr))
         (let_mut pi 0)
         (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128) (ge loc_reqs 0) (le loc_reqs 1000000000000000))) (decreases (sub n_ev pi)) (lt pi n_ev)
-          (let h (call dispatch_worker_event sh pool db rng date_hdr sc pi own_lfd))
+          (let h (call dispatch_worker_event sh pool db rng sc rsc pi own_lfd))
           (if (lt h 0) (then (set got_stop true) (break)))
           (if (and (gt h 0) (le h 4096) (le loc_reqs (sub 1000000000000000 h)))
             (then (set loc_reqs (add loc_reqs h))))
@@ -133,8 +135,9 @@
       (store tpl_offs 3 -1)
       (store tpl_offs 4 (get sh worker_count))
       (let sc (new WorkerScratch rx_tmp sp meta w_ids w_rns f_ids f_offs f_lens f_slab tx_buf tx_st tpl_plain_ka tpl_json_ka tpl_html_ka tpl_offs))
+      (let rsc (new RenderScratch (call sb::str_buf_new 24576) (call tdb::new_fortune_scratch) init_date))
       (let _rdy (call at::atomic_fetch_add (get sh ready_count) 1))
-      (let loc_reqs (call worker_event_loop sh pool db rng sc (or own_lfd (eq (get sh worker_count) 1))))
+      (let loc_reqs (call worker_event_loop sh pool db rng sc rsc (or own_lfd (eq (get sh worker_count) 1))))
       (do (call xsrv::pool_close_all pool))
       (if own_lfd (then (do (call http::close lfd))))
       (do (call tdb::close_tfb_db db))
