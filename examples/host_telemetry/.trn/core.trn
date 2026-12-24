@@ -153,7 +153,7 @@
     (ret bytes)
     (body
       (let b (call sb::str_buf_new 2048))
-      (do (call sb::str_buf_push_bytes b "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Terrane Host Telemetry</title><style>body{margin:0;padding:16px;background:#020617;color:#e2e8f0;font-family:system-ui,sans-serif}.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.pill{background:#1e293b;padding:4px 10px;border-radius:999px;font-family:monospace;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.alert{margin-top:12px;padding:8px 12px;border-radius:8px;background:#1e293b;font-size:13px}</style></head><body><div class=\"hdr\"><strong>Host Telemetry</strong><span class=\"pill\">"))
+      (do (call sb::str_buf_push_bytes b "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"dark\"><title>Terrane Host Telemetry</title><style>html,body{margin:0;background:#020617;color:#e2e8f0;font-family:system-ui,sans-serif}body{padding:16px}.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.pill{background:#1e293b;padding:4px 10px;border-radius:999px;font-family:monospace;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid svg{width:100%;height:auto;display:block}.alert{margin-top:12px;padding:8px 12px;border-radius:8px;background:#1e293b;font-size:13px}</style></head><body><div class=\"hdr\"><strong>Host Telemetry</strong><span class=\"pill\">"))
       (do (call sb::str_buf_push_bytes b status_line))
       (do (call sb::str_buf_push_bytes b "</span></div><div class=\"grid\">"))
       (do (call sb::str_buf_push_bytes b cpu_svg))

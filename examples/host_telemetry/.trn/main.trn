@@ -78,7 +78,7 @@
       (if (le (len tip0) 127) (then (set safe_tip0 tip0)))
       (let win (call wv::webview_open))
       (if (not (call wv::webview_is_ready win)) (then (ret unit)))
-      (if (not (call wv::webview_create_window win "Terrane Host Telemetry" 680 390))
+      (if (not (call wv::webview_create_window win "Terrane Host Telemetry" 660 326))
         (then
           (do (call wv::webview_close win))
           (ret unit)))
