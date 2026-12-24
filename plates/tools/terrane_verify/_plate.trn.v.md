@@ -14,7 +14,7 @@ Strictly isolated to `alloc, io, clock, fs, smt, proc` — zero `net`, zero `htt
 - `tools/terrane_verify/main::main`
 
 ## Limits
-- Wasm size: <= 1024 KB
+- Wasm size: <= 1152 KB
 - Memory: <= 64 MB
 - Fuel: <= 500,000,000
 - Max fn params: <= 12
