@@ -99,4 +99,31 @@
       (let s13 (call tc::tc_spec_with_env s12 "KAFKA_NUM_PARTITIONS" "1"))
       (let s14 (call tc::tc_spec_with_env s13 "KAFKA_AUTO_CREATE_TOPICS_ENABLE" "true"))
       (let s15 (call tc::tc_spec_with_env s14 "KAFKA_GROUP_COORDINATOR_REBALANCE_PROTOCOLS" "classic,consumer"))
-      (ret (call tc::tc_spec_with_wait_log s15 "Kafka Server started" 120000)))))
+      (ret (call tc::tc_spec_with_wait_log s15 "Kafka Server started" 120000))))
+
+  (fn tc_clickhouse_spec
+    (params (ref password bytes) (ref db bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 8123) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/clickhouse/clickhouse-server:24-alpine" 8123))
+      (let s1 (call tc::tc_spec_with_label s0 "clickhouse"))
+      (let s2 (call tc::tc_spec_with_env s1 "CLICKHOUSE_USER" "default"))
+      (let s3 (call tc::tc_spec_with_env s2 "CLICKHOUSE_PASSWORD" password))
+      (let s4 (call tc::tc_spec_with_env s3 "CLICKHOUSE_DB" db))
+      (let s5 (call tc::tc_spec_with_env s4 "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT" "1"))
+      (ret (call tc::tc_spec_with_wait_exec s5 "sh\n-c\ntr '\\0' ' ' < /proc/1/cmdline | grep -q clickhouse-server && wget -qO- http://127.0.0.1:8123/ping" 120000))))
+
+  (fn tc_cassandra_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 9042) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/cassandra:4.1" 9042))
+      (let s1 (call tc::tc_spec_with_label s0 "cassandra"))
+      (let s2 (call tc::tc_spec_with_env s1 "MAX_HEAP_SIZE" "512M"))
+      (let s3 (call tc::tc_spec_with_env s2 "HEAP_NEWSIZE" "128M"))
+      (let s4 (call tc::tc_spec_with_env s3 "CASSANDRA_SNITCH" "SimpleSnitch"))
+      (ret (call tc::tc_spec_with_wait_exec s4 "cqlsh\n-e\nSELECT release_version FROM system.local" 180000)))))

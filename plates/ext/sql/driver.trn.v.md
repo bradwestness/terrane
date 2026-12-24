@@ -17,6 +17,8 @@ parameter-list TLV packing (`params_*`) for zero-interpolation parameterized exe
 - `DIALECT_POSTGRES = 2`
 - `DIALECT_MYSQL = 3`
 - `DIALECT_MSSQL = 4`
+- `DIALECT_CLICKHOUSE = 5`
+- `DIALECT_CASSANDRA = 6`
 - `PARAM_NULL = 0`
 - `PARAM_INT = 1`
 - `PARAM_TEXT = 2`
@@ -31,8 +33,8 @@ parameter-list TLV packing (`params_*`) for zero-interpolation parameterized exe
 ## Behavior
 
 ### `dialect_from_name(name: bytes) -> int`
-Maps dialect name (`"sqlite"`, `"postgres"`, `"postgresql"`, `"mysql"`, `"mssql"`, `"sqlserver"`) to `1..=4`, or `0` if unknown.
-- Returns `0 <= result <= 4`
+Maps dialect name (`"sqlite"`, `"postgres"`, `"postgresql"`, `"mysql"`, `"mssql"`, `"sqlserver"`, `"clickhouse"`, `"cassandra"`, `"scylla"`, `"scylladb"`, `"cql"`) to `1..=6`, or `0` if unknown.
+- Returns `0 <= result <= 6`
 
 | name | returns |
 | --- | --- |
@@ -40,10 +42,13 @@ Maps dialect name (`"sqlite"`, `"postgres"`, `"postgresql"`, `"mysql"`, `"mssql"
 | "postgres" | 2 |
 | "mysql" | 3 |
 | "mssql" | 4 |
+| "clickhouse" | 5 |
+| "cassandra" | 6 |
+| "scylla" | 6 |
 | "oracle" | 0 |
 
 ### `dialect_name(dialect: int) -> bytes`
-Returns the canonical lowercase dialect name for `1..=4`, or `""` if unknown.
+Returns the canonical lowercase dialect name for `1..=6`, or `""` if unknown.
 
 | dialect | returns |
 | --- | --- |
@@ -51,6 +56,8 @@ Returns the canonical lowercase dialect name for `1..=4`, or `""` if unknown.
 | 2 | "postgres" |
 | 3 | "mysql" |
 | 4 | "mssql" |
+| 5 | "clickhouse" |
+| 6 | "cassandra" |
 | 0 | "" |
 
 ### `rewrite_placeholders(sql_template: bytes, dialect: int) -> bytes`
@@ -63,6 +70,8 @@ comments into dialect-specific placeholders (`?1` SQLite, `$1` Postgres, `?` MyS
 | "SELECT * FROM users WHERE id = :1 AND active = :2" | 2 | "SELECT * FROM users WHERE id = $1 AND active = $2" |
 | "SELECT * FROM users WHERE id = :1 AND active = :2" | 3 | "SELECT * FROM users WHERE id = ? AND active = ?" |
 | "SELECT * FROM users WHERE id = :1 AND active = :2" | 4 | "SELECT * FROM users WHERE id = @p1 AND active = @p2" |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 5 | "SELECT * FROM users WHERE id = {p1:String} AND active = {p2:String}" |
+| "SELECT * FROM users WHERE id = :1 AND active = :2" | 6 | "SELECT * FROM users WHERE id = ? AND active = ?" |
 | "SELECT ':1' AS lit, id FROM t WHERE id = :1" | 2 | "SELECT ':1' AS lit, id FROM t WHERE id = $1" |
 
 ### `count_placeholders(sql_template: bytes) -> int`
@@ -98,6 +107,8 @@ returning `""` if invalid.
 | "users" | 2 | "\"users\"" |
 | "users" | 3 | "`users`" |
 | "users" | 4 | "[users]" |
+| "users" | 5 | "`users`" |
+| "users" | 6 | "\"users\"" |
 | "bad;drop" | 1 | "" |
 
 ### `params_new() -> bytes`

@@ -1,0 +1,55 @@
+; Unit tests for `ext/clickhouse/format` and `DIALECT_CLICKHOUSE` CEL compilation.
+(module ext/clickhouse/tests/clickhouse_suite
+  (use std/core/cursor as cur)
+  (use std/compress/zstd_enc as zenc)
+  (use ext/sql/driver as sq)
+  (use ext/cel/sql as celsql)
+  (use ext/clickhouse/format as fmt)
+
+  (fn test_rowbinary_jsoneachrow_chunked_and_zstd
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b0 (call fmt::rb_push_i64 "" -123456789))
+      (let b1 (call fmt::rb_push_u32 b0 9001))
+      (let b2 (call fmt::rb_push_bool b1 true))
+      (let b3 (call fmt::rb_push_str b2 "terrane-ch"))
+      (let nx (alloc 1))
+      (let v0 (call fmt::rb_read_i64 b3 0 nx))
+      (let p1 (load nx 0))
+      (let v1 (call fmt::rb_read_u32 b3 p1 nx))
+      (let p2 (load nx 0))
+      (let v2 (call fmt::rb_read_bool b3 p2 nx))
+      (let p3 (load nx 0))
+      (let v3 (call fmt::rb_read_str b3 p3 nx))
+      (let p4 (load nx 0))
+      (if (or (ne v0 -123456789) (ne v1 9001) (not v2) (not (call cur::bytes_eq v3 "terrane-ch")) (ne p4 (len b3)))
+        (then (ret false)))
+      ; JSONEachRow
+      (let jer "{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}\r\n")
+      (if (ne (call fmt::jer_line_count jer) 2) (then (ret false)))
+      (if (not (call cur::bytes_eq (call fmt::jer_line_at jer 1) "{\"id\":2,\"name\":\"b\"}")) (then (ret false)))
+      ; Chunked decoding
+      (let ch (call fmt::ch_decode_chunked "4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n" 64))
+      (if (not (call cur::bytes_eq ch "\x00Wikipedia")) (then (ret false)))
+      ; Zstd roundtrip
+      (let zr (call zenc::zstd_compress "clickhouse-zstd-clickhouse-zstd-clickhouse-zstd"))
+      (if (not (get zr ok)) (then (ret false)))
+      (let dz (call fmt::ch_decompress_zstd (get zr data) 1024))
+      (if (not (call cur::bytes_eq dz "\x00clickhouse-zstd-clickhouse-zstd-clickhouse-zstd")) (then (ret false)))
+      (ret true)))
+
+  (fn test_clickhouse_cel_and_param_target
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c (call celsql::compile_where "price >= 25 && name.startsWith('tr')" "price:int\nname:text\n" sq::DIALECT_CLICKHOUSE))
+      (if (not (call celsql::where_is_ok c)) (then (ret false)))
+      (let wsql (call celsql::where_sql c))
+      (if (not (call cur::bytes_eq wsql "(`price` >= {p1:Int64} AND `name` LIKE {p2:String})")) (then (ret false)))
+      (let target (call fmt::ch_build_query_target "analytics" (call celsql::where_params c) true))
+      (if (not (call cur::bytes_eq target "/?database=analytics&enable_http_compression=1&param_p1=25&param_p2=tr%25"))
+        (then (ret false)))
+      (ret true))))

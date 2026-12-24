@@ -2,8 +2,8 @@
 
 Pinned, Podman- and Docker-compatible `ContainerSpec` presets (using fully-qualified OCI image
 references) for Terrane's pure-Terrane database and messaging clients: PostgreSQL 17, Redis 7,
-MySQL 8.4, Microsoft SQL Server 2022, MongoDB 7 (with Zstd wire compression enabled), and
-Apache Kafka 3.9 (single-node KRaft, zero ZooKeeper).
+MySQL 8.4, Microsoft SQL Server 2022, MongoDB 7 (with Zstd wire compression enabled),
+Apache Kafka 3.9 (single-node KRaft, zero ZooKeeper), ClickHouse 24, and Apache Cassandra 4.1.
 
 ## Permissions
 - Only: `alloc`
@@ -54,3 +54,13 @@ enabled (`--networkMessageCompressors snappy,zstd,zlib`), and `mongosh` ping exe
 Returns a `ContainerSpec` for `docker.io/apache/kafka:3.9.0` on port `9092` configured as a
 single-node KRaft broker+controller (no ZooKeeper) waiting for `"Kafka Server started"`.
 - Returns `result.exposed_port == 9092 and result.wait_kind == 1`
+
+### `tc_clickhouse_spec(password: bytes, db: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/clickhouse/clickhouse-server:24-alpine` on port `8123`
+with `CLICKHOUSE_USER=default`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`, and `/ping` exec readiness.
+- Returns `result.exposed_port == 8123 and result.wait_kind == 2`
+
+### `tc_cassandra_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/cassandra:4.1` on port `9042` with compact
+container heap sizing and `cqlsh` exec readiness.
+- Returns `result.exposed_port == 9042 and result.wait_kind == 2`

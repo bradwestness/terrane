@@ -34,6 +34,8 @@ Wasm ceiling.
 - `ext/mysql`
 - `ext/mongo`
 - `ext/testcontainers`
+- `ext/clickhouse`
+- `ext/cassandra`
 
 ## Limits
 - Wasm size: <= 352 KB

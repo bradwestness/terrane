@@ -1,0 +1,87 @@
+; Real-image Testcontainers integration test for `ext/clickhouse`.
+(module integration/containers/clickhouse/main
+  (use std/core/slice as sl)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/sql/driver as sq)
+  (use ext/clickhouse/format as fmt)
+  (use ext/clickhouse/client as ch)
+
+  (fn run_ch_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let cfg0 (call ch::ch_config_default (get c host) (get c port) "analytics" "default" "TerranePass1!"))
+      (let cfg (call ch::ch_config_with_zstd cfg0 true))
+      (if (not (call ch::ch_ping cfg))
+        (then (do (call con::eprintln "[clickhouse] FAIL: /ping failed")) (ret 1)))
+      (let ddl (call ch::ch_exec cfg "CREATE TABLE events (id Int64, name String, price Int64, active Bool) ENGINE = MergeTree ORDER BY id"))
+      (if (not (get ddl ok))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: CREATE TABLE:"))
+          (do (call con::eprintln (get ddl error_msg)))
+          (ret 2)))
+      ; Insert 2 rows via Zstd-compressed JSONEachRow
+      (let ins_j (call ch::ch_insert_json_each_row cfg "events"
+                   "{\"id\":1,\"name\":\"tr-alpha\",\"price\":10,\"active\":true}\n{\"id\":2,\"name\":\"tr-beta\",\"price\":50,\"active\":true}\n"))
+      (if (not (get ins_j ok))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: JSONEachRow insert:"))
+          (do (call con::eprintln (get ins_j error_msg)))
+          (ret 3)))
+      ; Insert 1 row via Zstd-compressed RowBinary (id=3, name="other-gamma", price=80, active=false)
+      (let rb0 (call fmt::rb_push_i64 "" 3))
+      (let rb1 (call fmt::rb_push_str rb0 "other-gamma"))
+      (let rb2 (call fmt::rb_push_i64 rb1 80))
+      (let rb3 (call fmt::rb_push_bool rb2 false))
+      (let ins_rb (call ch::ch_insert_rowbinary cfg "events" rb3))
+      (if (not (get ins_rb ok))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: RowBinary insert:"))
+          (do (call con::eprintln (get ins_rb error_msg)))
+          (ret 4)))
+      ; Query RowBinary with typed {p1:Int64} parameter over Zstd HTTP
+      (let p_tlv (call sq::params_push_int (call sq::params_new) 3))
+      (let qr_rb (call ch::ch_query_params cfg "SELECT id, name, price, active FROM events WHERE id = {p1:Int64}" p_tlv "RowBinary"))
+      (if (not (get qr_rb ok))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: RowBinary query:"))
+          (do (call con::eprintln (get qr_rb error_msg)))
+          (ret 5)))
+      (let nx (alloc 1))
+      (let r_id (call fmt::rb_read_i64 (get qr_rb body) 0 nx))
+      (let r_nm (call fmt::rb_read_str (get qr_rb body) (load nx 0) nx))
+      (let r_pr (call fmt::rb_read_i64 (get qr_rb body) (load nx 0) nx))
+      (let r_ac (call fmt::rb_read_bool (get qr_rb body) (load nx 0) nx))
+      (if (or (ne r_id 3) (not (call sl::bytes_eq r_nm "other-gamma")) (ne r_pr 80) r_ac)
+        (then (do (call con::eprintln "[clickhouse] FAIL: RowBinary decoded row mismatch")) (ret 6)))
+      ; Query via CEL (price >= 25 && name.startsWith('tr-')) -> JSONEachRow
+      (let qr_cel (call ch::ch_query_cel cfg "events" "id, name, price" "id:int\nname:text\nprice:int\nactive:bool\n"
+                    "price >= 25 && name.startsWith('tr-')" "id" 10))
+      (if (not (get qr_cel ok))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: CEL query:"))
+          (do (call con::eprintln (get qr_cel error_msg)))
+          (ret 7)))
+      (if (ne (call fmt::jer_line_count (get qr_cel body)) 1)
+        (then (do (call con::eprintln "[clickhouse] FAIL: CEL JSONEachRow line_count != 1")) (ret 8)))
+      (let line0 (call fmt::jer_line_at (get qr_cel body) 0))
+      (if (not (call sl::bytes_eq line0 "{\"id\":\"2\",\"name\":\"tr-beta\",\"price\":\"50\"}"))
+        (then
+          (do (call con::eprintln "[clickhouse] FAIL: CEL JSONEachRow row mismatch:"))
+          (do (call con::eprintln line0))
+          (ret 9)))
+      (do (call con::println "[clickhouse] PASS (HTTP + Zstd + RowBinary + JSONEachRow + CEL against real clickhouse-server:24-alpine)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_clickhouse_spec "TerranePass1!" "analytics"))
+      (ret (call rt::tc_with_container spec (lambda rt::ContainerTestFn (params (val c rt::Container))
+        (ret (call run_ch_checks c))))))))

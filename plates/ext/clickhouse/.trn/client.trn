@@ -1,0 +1,311 @@
+; `ext/clickhouse/client`: HTTP(S) + Zstd ClickHouse client with typed params, CEL queries, JSONEachRow & RowBinary.
+(module ext/clickhouse/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/compress/zstd_enc as zenc)
+  (use std/http/client_wire as cw)
+  (use std/http/server as hs)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sq)
+  (use ext/cel/sql as celsql)
+  (use ext/clickhouse/format as fmt)
+
+  (const MAX_RESP_BYTES i64 16777216)
+
+  (struct ClickHouseConfig
+    (field host bytes)
+    (field port i64)
+    (field database bytes)
+    (field username bytes)
+    (field password bytes)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field use_zstd bool)
+    (field timeout_ms i64))
+
+  (struct ClickHouseResult
+    (field ok bool)
+    (field status_code i64)
+    (field body bytes)
+    (field error_msg bytes))
+
+  (fn ch_config_default
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (not (get result use_tls)) (not (get result use_zstd))))
+    (ret ClickHouseConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new ClickHouseConfig host port database username password false tc false 10000))))
+
+  (fn ch_config_tls
+    (params (ref host bytes) (val port i64) (ref database bytes) (ref username bytes) (ref password bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (ret ClickHouseConfig)
+    (body
+      (ret (new ClickHouseConfig host port database username password true tls_cfg false 10000))))
+
+  (fn ch_config_with_zstd
+    (params (val cfg ClickHouseConfig) (val enable bool))
+    (eff alloc)
+    (ens (eq (get result use_zstd) enable))
+    (ret ClickHouseConfig)
+    (body
+      (ret (new ClickHouseConfig (get cfg host) (get cfg port) (get cfg database)
+             (get cfg username) (get cfg password) (get cfg use_tls) (get cfg tls_cfg)
+             enable (get cfg timeout_ms)))))
+
+  (fn find_head_end
+    (params (ref raw bytes))
+    (eff)
+    (ens (and (ge result -1) (le result (len raw))))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (lt n 4) (then (ret -1)))
+      (let lim (sub n 3))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (if (and (eq (load_u8 raw i) 13) (eq (load_u8 raw (add i 1)) 10)
+                 (eq (load_u8 raw (add i 2)) 13) (eq (load_u8 raw (add i 3)) 10))
+          (then (ret (add i 4))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn read_all_tcp
+    (params (val fd i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (let acc (call sb::str_buf_new 1024))
+      (let_mut total 0)
+      (let_mut reads 0)
+      (while (inv (and (ge reads 0) (le reads 2048) (ge total 0) (le total MAX_RESP_BYTES)))
+        (decreases (sub 2048 reads))
+        (and (lt reads 2048) (lt total MAX_RESP_BYTES))
+        (let rem (sub MAX_RESP_BYTES total))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call tcp::read fd ask))
+        (let clen (len chunk))
+        (if (eq clen 0) (then (set reads 2048))
+          (else
+            (if (gt clen rem) (then (ret "")))
+            (let _p (call sb::str_buf_push_bytes acc chunk))
+            (set total (add total clen))
+            (set reads (add reads 1)))))
+      (ret (call sb::str_buf_finish acc))))
+
+  (fn read_all_tls
+    (params (mut tconn tls::TlsConn))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (let acc (call sb::str_buf_new 1024))
+      (let_mut total 0)
+      (let_mut reads 0)
+      (while (inv (and (ge reads 0) (le reads 2048) (ge total 0) (le total MAX_RESP_BYTES)))
+        (decreases (sub 2048 reads))
+        (and (lt reads 2048) (lt total MAX_RESP_BYTES))
+        (let rem (sub MAX_RESP_BYTES total))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call tls::tls_read tconn ask))
+        (let clen (len chunk))
+        (if (eq clen 0) (then (set reads 2048))
+          (else
+            (if (gt clen rem) (then (ret "")))
+            (let _p (call sb::str_buf_push_bytes acc chunk))
+            (set total (add total clen))
+            (set reads (add reads 1)))))
+      (ret (call sb::str_buf_finish acc))))
+
+  (fn build_extra_headers
+    (params (ref cfg ClickHouseConfig) (val send_zstd bool) (val accept_zstd bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let hb (call sb::str_buf_new 128))
+      (if (gt (len (get cfg username)) 0)
+        (then
+          (let _u0 (call sb::str_buf_push_bytes hb "X-ClickHouse-User: "))
+          (let _u1 (call sb::str_buf_push_bytes hb (get cfg username)))
+          (let _u2 (call sb::str_buf_push_u8 hb 10))))
+      (if (gt (len (get cfg password)) 0)
+        (then
+          (let _p0 (call sb::str_buf_push_bytes hb "X-ClickHouse-Key: "))
+          (let _p1 (call sb::str_buf_push_bytes hb (get cfg password)))
+          (let _p2 (call sb::str_buf_push_u8 hb 10))))
+      (if send_zstd
+        (then (let _c0 (call sb::str_buf_push_bytes hb "Content-Encoding: zstd\n"))))
+      (if accept_zstd
+        (then (let _a0 (call sb::str_buf_push_bytes hb "Accept-Encoding: zstd\n"))))
+      (ret (call sb::str_buf_finish hb))))
+
+  (fn http_roundtrip
+    (params (ref cfg ClickHouseConfig) (ref method bytes) (ref target bytes) (ref body bytes) (val use_zstd bool))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (let port (get cfg port))
+      (if (or (lt port 1) (gt port 65535))
+        (then (ret (new ClickHouseResult false 0 "" "invalid ClickHouse port"))))
+      (let_mut wire_body body)
+      (let_mut send_zstd false)
+      (if (and use_zstd (gt (len body) 0))
+        (then
+          (let zr (call zenc::zstd_compress body))
+          (if (not (get zr ok))
+            (then (ret (new ClickHouseResult false 0 "" "zstd request compress failed"))))
+          (set wire_body (get zr data))
+          (set send_zstd true)))
+      (let hdrs (call build_extra_headers cfg send_zstd use_zstd))
+      (let req (call cw::format_http_request method (get cfg host) port target hdrs wire_body false))
+      (let_mut raw "")
+      (if (get cfg use_tls)
+        (then
+          (let_mut tc (call tls::tls_connect_with_config (get cfg host) port (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then (ret (new ClickHouseResult false 0 "" "ClickHouse TLS connect failed"))))
+          (if (not (call tls::tls_write_all tc req))
+            (then (do (call tls::tls_close tc)) (ret (new ClickHouseResult false 0 "" "ClickHouse TLS write failed"))))
+          (set raw (call read_all_tls tc))
+          (do (call tls::tls_close tc)))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) port (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then (ret (new ClickHouseResult false 0 "" "ClickHouse TCP connect failed"))))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (if (not (call tcp::write_all fd req))
+            (then (do (call tcp::close fd)) (ret (new ClickHouseResult false 0 "" "ClickHouse TCP write failed"))))
+          (set raw (call read_all_tcp fd))
+          (do (call tcp::close fd))))
+      (let hend (call find_head_end raw))
+      (if (lt hend 4)
+        (then (ret (new ClickHouseResult false 0 "" "malformed HTTP response from ClickHouse"))))
+      (let head_bytes (subslice_bytes raw 0 hend))
+      (let ph (call cw::parse_response_head head_bytes))
+      (if (not (get ph ok))
+        (then (ret (new ClickHouseResult false 0 "" "invalid HTTP response headers"))))
+      (let_mut resp_body (subslice_bytes raw hend (sub (len raw) hend)))
+      (if (get ph is_chunked)
+        (then
+          (let dc (call fmt::ch_decode_chunked resp_body MAX_RESP_BYTES))
+          (if (or (eq (len dc) 0) (ne (load_u8 dc 0) 0))
+            (then (ret (new ClickHouseResult false (get ph status) "" "chunked decode failed"))))
+          (set resp_body (subslice_bytes dc 1 (sub (len dc) 1)))))
+      (let enc (call hs::header_value (get ph headers) "content-encoding"))
+      (if (and (call cur::bytes_eq enc "zstd") (gt (len resp_body) 0))
+        (then
+          (let dz (call fmt::ch_decompress_zstd resp_body MAX_RESP_BYTES))
+          (if (or (eq (len dz) 0) (ne (load_u8 dz 0) 0))
+            (then (ret (new ClickHouseResult false (get ph status) "" "zstd response decompress failed"))))
+          (set resp_body (subslice_bytes dz 1 (sub (len dz) 1)))))
+      (let sc (get ph status))
+      (if (or (lt sc 200) (ge sc 300))
+        (then (ret (new ClickHouseResult false sc resp_body resp_body))))
+      (ret (new ClickHouseResult true sc resp_body ""))))
+
+  (fn ch_ping
+    (params (ref cfg ClickHouseConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not result)))
+    (ret bool)
+    (body
+      (let r (call http_roundtrip cfg "GET" "/ping" "" false))
+      (if (not (get r ok)) (then (ret false)))
+      (let b (get r body))
+      (ret (and (ge (len b) 2) (eq (load_u8 b 0) 79) (eq (load_u8 b 1) 107)))))
+
+  (fn ch_exec
+    (params (ref cfg ClickHouseConfig) (ref sql bytes))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (let target (call fmt::ch_build_query_target (get cfg database) "" (get cfg use_zstd)))
+      (ret (call http_roundtrip cfg "POST" target sql (get cfg use_zstd)))))
+
+  (fn ch_query_params
+    (params (ref cfg ClickHouseConfig) (ref sql bytes) (ref params_tlv bytes) (ref format_name bytes))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (let target (call fmt::ch_build_query_target (get cfg database) params_tlv (get cfg use_zstd)))
+      (let qb (call sb::str_buf_new 128))
+      (let _q0 (call sb::str_buf_push_bytes qb sql))
+      (if (gt (len format_name) 0)
+        (then
+          (let _q1 (call sb::str_buf_push_bytes qb " FORMAT "))
+          (let _q2 (call sb::str_buf_push_bytes qb format_name))))
+      (ret (call http_roundtrip cfg "POST" target (call sb::str_buf_finish qb) (get cfg use_zstd)))))
+
+  (fn ch_query_cel
+    (params (ref cfg ClickHouseConfig) (ref table bytes) (ref columns_csv bytes) (ref schema_cols bytes) (ref cel_expr bytes) (ref order_by bytes) (val limit i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (ret (new ClickHouseResult false 0 "" "invalid ClickHouse port"))))
+      (let qtbl (call sq::sql_quote_ident table sq::DIALECT_CLICKHOUSE))
+      (if (eq (len qtbl) 0)
+        (then (ret (new ClickHouseResult false 0 "" "invalid table identifier"))))
+      (let compiled (call celsql::compile_where cel_expr schema_cols sq::DIALECT_CLICKHOUSE))
+      (if (not (call celsql::where_is_ok compiled))
+        (then (ret (new ClickHouseResult false 0 "" (call celsql::where_error compiled)))))
+      (let cols (select (gt (len columns_csv) 0) columns_csv "*"))
+      (let qb (call sb::str_buf_new 192))
+      (let _q0 (call sb::str_buf_push_bytes qb "SELECT "))
+      (let _q1 (call sb::str_buf_push_bytes qb cols))
+      (let _q2 (call sb::str_buf_push_bytes qb " FROM "))
+      (let _q3 (call sb::str_buf_push_bytes qb qtbl))
+      (let _q4 (call sb::str_buf_push_bytes qb " WHERE "))
+      (let _q5 (call sb::str_buf_push_bytes qb (call celsql::where_sql compiled)))
+      (if (gt (len order_by) 0)
+        (then
+          (let _o0 (call sb::str_buf_push_bytes qb " ORDER BY "))
+          (let _o1 (call sb::str_buf_push_bytes qb order_by))))
+      (if (gt limit 0)
+        (then
+          (let _l0 (call sb::str_buf_push_bytes qb " LIMIT "))
+          (let _l1 (call sb::str_buf_push_i64 qb limit))))
+      (ret (call ch_query_params cfg (call sb::str_buf_finish qb) (call celsql::where_params compiled) "JSONEachRow"))))
+
+  (fn ch_insert_json_each_row
+    (params (ref cfg ClickHouseConfig) (ref table bytes) (ref ndjson_body bytes))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (ret (new ClickHouseResult false 0 "" "invalid ClickHouse port"))))
+      (let qtbl (call sq::sql_quote_ident table sq::DIALECT_CLICKHOUSE))
+      (if (eq (len qtbl) 0)
+        (then (ret (new ClickHouseResult false 0 "" "invalid table identifier"))))
+      (let qb (call sb::str_buf_new 256))
+      (let _q0 (call sb::str_buf_push_bytes qb "INSERT INTO "))
+      (let _q1 (call sb::str_buf_push_bytes qb qtbl))
+      (let _q2 (call sb::str_buf_push_bytes qb " FORMAT JSONEachRow\n"))
+      (let _q3 (call sb::str_buf_push_bytes qb ndjson_body))
+      (ret (call ch_exec cfg (call sb::str_buf_finish qb)))))
+
+  (fn ch_insert_rowbinary
+    (params (ref cfg ClickHouseConfig) (ref table bytes) (ref rowbinary_body bytes))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret ClickHouseResult)
+    (body
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (ret (new ClickHouseResult false 0 "" "invalid ClickHouse port"))))
+      (let qtbl (call sq::sql_quote_ident table sq::DIALECT_CLICKHOUSE))
+      (if (eq (len qtbl) 0)
+        (then (ret (new ClickHouseResult false 0 "" "invalid table identifier"))))
+      (let qb (call sb::str_buf_new 256))
+      (let _q0 (call sb::str_buf_push_bytes qb "INSERT INTO "))
+      (let _q1 (call sb::str_buf_push_bytes qb qtbl))
+      (let _q2 (call sb::str_buf_push_bytes qb " FORMAT RowBinary\n"))
+      (let _q3 (call sb::str_buf_push_bytes qb rowbinary_body))
+      (ret (call ch_exec cfg (call sb::str_buf_finish qb))))))

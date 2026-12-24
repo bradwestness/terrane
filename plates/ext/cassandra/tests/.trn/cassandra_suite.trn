@@ -1,0 +1,63 @@
+; Unit tests for `ext/cassandra/cql` and `DIALECT_CASSANDRA` CEL compilation.
+(module ext/cassandra/tests/cassandra_suite
+  (use std/core/cursor as cur)
+  (use ext/sql/driver as sq)
+  (use ext/cel/sql as celsql)
+  (use ext/cassandra/cql as cql)
+
+  (fn test_cql_v4_frames_and_result_decoders
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let st (call cql::cql_encode_startup 1))
+      (let h (call cql::cql_parse_header st))
+      (if (or (not (get h ok)) (ne (get h opcode) cql::OP_STARTUP) (ne (get h stream_id) 1)) (then (ret false)))
+      (let auth (call cql::cql_encode_auth_plain 2 "cass" "secret"))
+      (if (lt (len auth) 24) (then (ret false)))
+      ; EXECUTE with 3 params: int(4B via TYPE_INT), bigint(8B), text
+      (let p0 (call sq::params_new))
+      (let p1 (call sq::params_push_int p0 7))
+      (let p2 (call sq::params_push_int p1 500))
+      (let p3 (call sq::params_push_text p2 "beta"))
+      (let ex (call cql::cql_encode_execute_tlv 3 "\xaa\xbb" cql::CL_ONE p3 "\x00\x09\x00\x02\x00\x0d"))
+      (if (lt (len ex) 30) (then (ret false)))
+      ; BATCH frame
+      (let bt (call cql::cql_encode_batch 4 cql::BATCH_LOGGED "INSERT INTO t VALUES (1)\nINSERT INTO t VALUES (2)" cql::CL_ONE))
+      (if (lt (len bt) 40) (then (ret false)))
+      ; Decode synthetic RESULT ROWS (global spec "ks"."items", 3 cols: id bigint, name text, active bool; 1 row)
+      (let rows_body "\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x03\x00\x02ks\x00\x05items\x00\x02id\x00\x02\x00\x04name\x00\x0d\x00\x06active\x00\x04\x00\x00\x00\x01\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x04beta\x00\x00\x00\x01\x01")
+      (let dr (call cql::cql_decode_result rows_body))
+      (if (or (not (get dr ok)) (ne (get dr kind) cql::RES_ROWS)) (then (ret false)))
+      (let cs (get dr csr1))
+      (if (or (ne (call cql::csr1_col_count cs) 3) (ne (call cql::csr1_row_count cs) 1)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call cql::csr1_col_name cs 1) "name")) (then (ret false)))
+      (if (or (ne (call cql::csr1_cell_i64 cs 0 0) 42)
+              (not (call cur::bytes_eq (call cql::csr1_cell_text cs 0 1) "beta"))
+              (not (call cql::csr1_cell_bool cs 0 2)))
+        (then (ret false)))
+      ; Decode synthetic RESULT PREPARED v4 (stmt_id="\x01\x02", flags=1 global, ncols=2, pk_cnt=1, pk0=0, ks="k", tbl="t", col0="id" TYPE_INT, col1="name" TYPE_VARCHAR)
+      (let prep_body "\x00\x00\x00\x04\x00\x02\x01\x02\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x01k\x00\x01t\x00\x02id\x00\x09\x00\x04name\x00\x0d")
+      (let dp (call cql::cql_decode_result prep_body))
+      (if (or (not (get dp ok)) (ne (get dp kind) cql::RES_PREPARED)) (then (ret false)))
+      (if (or (not (call cur::bytes_eq (get dp stmt_id) "\x01\x02"))
+              (not (call cur::bytes_eq (get dp param_types) "\x00\x09\x00\x0d")))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_cassandra_cel_flat_cql_and_guards
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c (call celsql::compile_where "price >= 25 && status == 'active'" "price:int\nstatus:text\n" sq::DIALECT_CASSANDRA))
+      (if (not (call celsql::where_is_ok c)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call celsql::where_sql c) "\"price\" >= ? AND \"status\" = ?")) (then (ret false)))
+      ; CQL WHERE must reject OR, NOT, and LIKE fail-closed
+      (if (call celsql::where_is_ok (call celsql::compile_where "price == 1 || price == 2" "price:int\n" sq::DIALECT_CASSANDRA))
+        (then (ret false)))
+      (if (call celsql::where_is_ok (call celsql::compile_where "!(price == 1)" "price:int\n" sq::DIALECT_CASSANDRA))
+        (then (ret false)))
+      (if (call celsql::where_is_ok (call celsql::compile_where "status.startsWith('a')" "status:text\n" sq::DIALECT_CASSANDRA))
+        (then (ret false)))
+      (ret true))))

@@ -62,8 +62,16 @@
       (let b (get st sql))
       (if (and (ge (get b count) 0) (le (get b count) (len (get b data))))
         (then
-          (do (call sb::str_buf_push_u8 b 58))
-          (do (call sb::str_buf_push_i64 b n1))))
+          (if (eq (get st dialect) sq::DIALECT_CLICKHOUSE)
+            (then
+              (let pk (call sq::params_kind_at (get st params) c))
+              (let ty (select (eq pk sq::PARAM_INT) ":Int64}" (select (eq pk sq::PARAM_BOOL) ":Bool}" ":String}")))
+              (do (call sb::str_buf_push_bytes b "{p"))
+              (do (call sb::str_buf_push_i64 b n1))
+              (do (call sb::str_buf_push_bytes b ty)))
+            (else
+              (do (call sb::str_buf_push_u8 b 58))
+              (do (call sb::str_buf_push_i64 b n1))))))
       (ret true)))
 
   ; Looks up `col` in newline-delimited `"name:type\n"` schema; returns `COL_*`.
@@ -238,12 +246,15 @@
       (let arg_id (call ca::cel_extra_at ast (call ca::cel_c1 ast nid)))
       (if (ne (call ca::cel_kind ast arg_id) ca::NK_STR) (then (ret (call set_err st "LIKE pattern must be string literal"))))
       (let pat (call escape_like_lit (call ca::cel_str_val ast arg_id) (or is_ew is_ct) (or is_sw is_ct)))
+      (if (eq (get st dialect) sq::DIALECT_CASSANDRA)
+        (then (ret (call set_err st "CQL WHERE does not support LIKE"))))
       (let qcol (call sq::sql_quote_ident col (get st dialect)))
       (do (call push_sql st qcol))
       (do (call push_sql st " LIKE "))
       (set_field st params (call sq::params_push_text (get st params) pat))
       (if (not (call push_placeholder st)) (then (ret false)))
-      (do (call push_sql st " ESCAPE '\\'"))
+      (if (ne (get st dialect) sq::DIALECT_CLICKHOUSE)
+        (then (do (call push_sql st " ESCAPE '\\'"))))
       (ret true)))
 
   (fn compile_node
@@ -262,6 +273,8 @@
           (ret true)))
       (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NOT))
         (then
+          (if (eq (get st dialect) sq::DIALECT_CASSANDRA)
+            (then (ret (call set_err st "CQL WHERE does not support NOT"))))
           (do (call push_sql st "(NOT "))
           (if (not (call compile_node ast schema st (call ca::cel_c0 ast nid) nd)) (then (ret false)))
           (do (call push_sql st ")"))
@@ -273,11 +286,14 @@
           (let rhs (call ca::cel_c1 ast nid))
           (if (or (eq op ca::BOP_AND) (eq op ca::BOP_OR))
             (then
-              (do (call push_sql st "("))
+              (if (and (eq op ca::BOP_OR) (eq (get st dialect) sq::DIALECT_CASSANDRA))
+                (then (ret (call set_err st "CQL WHERE does not support OR"))))
+              (let flat (eq (get st dialect) sq::DIALECT_CASSANDRA))
+              (if (not flat) (then (do (call push_sql st "("))))
               (if (not (call compile_node ast schema st lhs nd)) (then (ret false)))
               (do (call push_sql st (select (eq op ca::BOP_AND) " AND " " OR ")))
               (if (not (call compile_node ast schema st rhs nd)) (then (ret false)))
-              (do (call push_sql st ")"))
+              (if (not flat) (then (do (call push_sql st ")"))))
               (ret true)))
           (ret (call emit_cmp_or_in ast schema st op lhs rhs))))
       (if (eq k ca::NK_CALL) (then (ret (call emit_like_call ast schema st nid))))
@@ -289,7 +305,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (if (or (lt dialect sq::DIALECT_SQLITE) (gt dialect sq::DIALECT_MSSQL))
+      (if (or (lt dialect sq::DIALECT_SQLITE) (gt dialect sq::DIALECT_CASSANDRA))
         (then (ret "\x01unsupported SQL dialect")))
       (let pr (call ca::parse_cel cel_expr))
       (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret pr)))
