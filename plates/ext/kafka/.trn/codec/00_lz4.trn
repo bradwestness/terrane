@@ -20,12 +20,20 @@
       (let a (band a_in MASK32))
       (let b (band b_in MASK32))
       (let alo (band a 65535))
-      (let ahi (shr_u a 16))
+      (let ahi (band (shr_u a 16) 65535))
       (let blo (band b 65535))
-      (let bhi (shr_u b 16))
+      (let bhi (band (shr_u b 16) 65535))
+      (if (or (lt alo 0) (gt alo 65535) (lt ahi 0) (gt ahi 65535)
+              (lt blo 0) (gt blo 65535) (lt bhi 0) (gt bhi 65535))
+        (then (ret 0)))
       (let lo (mul alo blo))
       (let mid (band (add (mul ahi blo) (mul alo bhi)) 65535))
-      (ret (band (add lo (shl mid 16)) MASK32))))
+      (if (or (lt mid 0) (gt mid 65535)) (then (ret 0)))
+      (let hi16 (shl mid 16))
+      (if (or (lt hi16 0) (gt hi16 MASK32)) (then (ret 0)))
+      (let res (band (add lo hi16) MASK32))
+      (if (or (lt res 0) (gt res MASK32)) (then (ret 0)))
+      (ret res)))
 
   (fn rotl32
     (params (val v_in i64) (val r i64))
@@ -35,14 +43,22 @@
     (ret i64)
     (body
       (let v (band v_in MASK32))
-      (ret (band (bor (shl v r) (shr_u v (sub 32 r))) MASK32))))
+      (let res (band (bor (shl v r) (shr_u v (sub 32 r))) MASK32))
+      (if (or (lt res 0) (gt res MASK32)) (then (ret 0)))
+      (ret res)))
 
   (fn add32
     (params (val a_in i64) (val b_in i64))
     (eff)
     (ens (and (ge result 0) (le result MASK32)))
     (ret i64)
-    (body (ret (band (add (band a_in MASK32) (band b_in MASK32)) MASK32))))
+    (body
+      (let a (band a_in MASK32))
+      (let b (band b_in MASK32))
+      (if (or (lt a 0) (gt a MASK32) (lt b 0) (gt b MASK32)) (then (ret 0)))
+      (let res (band (add a b) MASK32))
+      (if (or (lt res 0) (gt res MASK32)) (then (ret 0)))
+      (ret res)))
 
   (fn xxh32_round
     (params (val acc i64) (val lane i64))
