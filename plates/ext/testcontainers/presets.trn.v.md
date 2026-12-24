@@ -1,0 +1,56 @@
+# ext/testcontainers/presets
+
+Pinned, Podman- and Docker-compatible `ContainerSpec` presets (using fully-qualified OCI image
+references) for Terrane's pure-Terrane database and messaging clients: PostgreSQL 17, Redis 7,
+MySQL 8.4, Microsoft SQL Server 2022, MongoDB 7 (with Zstd wire compression enabled), and
+Apache Kafka 3.9 (single-node KRaft, zero ZooKeeper).
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 48 KB
+- Memory: <= 2 MB
+- Fuel: <= 5,000,000
+- Max fn params: <= 10
+- Max fn branches: <= 35
+- Max file lines: <= 500
+- Overflow: checked
+
+## Behavior
+
+### `tc_postgres_spec(password: bytes, db: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/postgres:17-alpine` on port `5432` with
+`POSTGRES_USER=postgres`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `pg_isready` exec readiness.
+- Returns `result.exposed_port == 5432 and result.wait_kind == 2`
+
+### `tc_redis_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/redis:7-alpine` on port `6379` with
+`redis-cli ping` exec readiness.
+- Returns `result.exposed_port == 6379 and result.wait_kind == 2`
+
+### `tc_mysql_spec(root_password: bytes, db: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/mysql:8.4` on port `3306` with
+`MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, and `mysqladmin ping` exec readiness.
+- Returns `result.exposed_port == 3306 and result.wait_kind == 2`
+
+### `tc_mssql_spec(sa_password: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `mcr.microsoft.com/mssql/server:2022-latest` on port `1433` with
+`ACCEPT_EULA=Y`, `MSSQL_PID=Developer`, `MSSQL_SA_PASSWORD`, and log readiness waiting for
+`"Recovery is complete"`.
+- Returns `result.exposed_port == 1433 and result.wait_kind == 1`
+
+### `tc_mongo_spec(username: bytes, password: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/mongo:7` on port `27017` with
+`MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, Zstd network message compression
+enabled (`--networkMessageCompressors snappy,zstd,zlib`), and `mongosh` ping exec readiness.
+- Returns `result.exposed_port == 27017 and result.wait_kind == 2`
+
+### `tc_kafka_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/apache/kafka:3.9.0` on port `9092` configured as a
+single-node KRaft broker+controller (no ZooKeeper) waiting for `"Kafka Server started"`.
+- Returns `result.exposed_port == 9092 and result.wait_kind == 1`

@@ -1,0 +1,287 @@
+; `ext/testcontainers/runtime`: docker/podman CLI discovery, container start/wait/logs/exec/stop, and RAII closure runner.
+(module ext/testcontainers/runtime
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/time/clock as clk)
+  (use std/net/tcp as tcp)
+  (use std/proc/cmd as cmd)
+  (use ext/testcontainers/spec as tc)
+
+  (struct Container
+    (field ok bool)
+    (field cli bytes)
+    (field id bytes)
+    (field host bytes)
+    (field port i64)
+    (field err bytes))
+
+  (fn_type ContainerTestFn (params Container) (eff alloc clock fs io net proc rng) (ret i64))
+
+  (fn fail_container
+    (params (ref cli bytes) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret Container)
+    (body
+      (ret (new Container false cli "" "127.0.0.1" -1 msg))))
+
+  (fn probe_cli_path
+    (params (ref path bytes))
+    (eff alloc proc)
+    (ret bool)
+    (body
+      (if (eq (len path) 0) (then (ret false)))
+      (let out (call cmd::run_capture path "--version" ""))
+      (ret (and (get out ok) (eq (get out exit_code) 0)))))
+
+  (fn find_bin_in_path
+    (params (ref path_env bytes) (ref bin_name bytes))
+    (eff alloc proc)
+    (ret bytes)
+    (body
+      (let n (len path_env))
+      (let bn (len bin_name))
+      (if (or (eq n 0) (eq bn 0)) (then (ret "")))
+      (let_mut pos 0)
+      (let_mut iters 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge iters 0) (le iters 64))) (decreases (sub 64 iters))
+        (and (lt pos n) (lt iters 64))
+        (let_mut end pos)
+        (while (inv (and (ge end pos) (le end n))) (decreases (sub n end))
+          (and (lt end n) (ne (load_u8 path_env end) 58))
+          (set end (add end 1)))
+        (let seg_len (sub end pos))
+        (if (and (gt seg_len 0) (le (add (add seg_len 1) bn) 480))
+          (then
+            (let cb (call sb::str_buf_new (add (add seg_len 1) bn)))
+            (let _p0 (call sb::str_buf_push_slice cb path_env pos seg_len))
+            (let _p1 (call sb::str_buf_push_u8 cb 47))
+            (let _p2 (call sb::str_buf_push_bytes cb bin_name))
+            (let cand (call sb::str_buf_finish cb))
+            (if (call probe_cli_path cand) (then (ret cand)))))
+        (set pos (select (lt end n) (add end 1) n))
+        (set iters (add iters 1)))
+      (ret "")))
+
+  (fn tc_detect_cli
+    (params)
+    (eff alloc io proc)
+    (ret bytes)
+    (body
+      (let override (call con::env_get "TERRANE_CONTAINER_CLI"))
+      (let path_env (call con::env_get "PATH"))
+      (if (gt (len override) 0)
+        (then
+          (if (eq (load_u8 override 0) 47)
+            (then (if (call probe_cli_path override) (then (ret override))))
+            (else
+              (let found_ov (call find_bin_in_path path_env override))
+              (if (gt (len found_ov) 0) (then (ret found_ov)))))))
+      (let d_path (call find_bin_in_path path_env "docker"))
+      (if (gt (len d_path) 0) (then (ret d_path)))
+      (if (call probe_cli_path "/usr/bin/docker") (then (ret "/usr/bin/docker")))
+      (if (call probe_cli_path "/usr/local/bin/docker") (then (ret "/usr/local/bin/docker")))
+      (if (call probe_cli_path "/opt/homebrew/bin/docker") (then (ret "/opt/homebrew/bin/docker")))
+      (let p_path (call find_bin_in_path path_env "podman"))
+      (if (gt (len p_path) 0) (then (ret p_path)))
+      (if (call probe_cli_path "/usr/bin/podman") (then (ret "/usr/bin/podman")))
+      (if (call probe_cli_path "/usr/local/bin/podman") (then (ret "/usr/local/bin/podman")))
+      (if (call probe_cli_path "/opt/homebrew/bin/podman") (then (ret "/opt/homebrew/bin/podman")))
+      (ret "")))
+
+  (fn force_remove_id
+    (params (ref cli bytes) (ref cid bytes))
+    (eff alloc proc)
+    (ret bool)
+    (body
+      (if (or (eq (len cli) 0) (eq (len cid) 0) (gt (len cid) 256)) (then (ret false)))
+      (let argv (call cmd::argv_join3 "rm" "-f" cid))
+      (let out (call cmd::run_capture cli argv ""))
+      (ret (and (get out ok) (eq (get out exit_code) 0)))))
+
+  (fn fetch_logs_raw
+    (params (ref cli bytes) (ref cid bytes) (val tail_lines i64))
+    (eff alloc proc)
+    (ret bytes)
+    (body
+      (if (or (eq (len cli) 0) (eq (len cid) 0) (gt (len cid) 256)) (then (ret "")))
+      (let nlines (select (lt tail_lines 1) 1 (select (gt tail_lines 1000) 1000 tail_lines)))
+      (let nb (call sb::str_buf_new 16))
+      (let _n0 (call sb::str_buf_push_i64 nb nlines))
+      (let nstr (call sb::str_buf_finish nb))
+      (if (gt (len nstr) 32) (then (ret "")))
+      (let a0 (call cmd::argv_join3 "logs" "--tail" nstr))
+      (if (gt (len a0) 256) (then (ret "")))
+      (let argv (call cmd::argv_push a0 cid))
+      (let out (call cmd::run_capture cli argv ""))
+      (let rb (call sb::str_buf_new 256))
+      (let _r0 (call sb::str_buf_push_bytes rb (get out stdout)))
+      (let _r1 (call sb::str_buf_push_bytes rb (get out stderr)))
+      (ret (call sb::str_buf_finish rb))))
+
+  (fn resolve_mapped_port
+    (params (ref cli bytes) (ref cid bytes) (val exposed_port i64))
+    (eff alloc clock proc)
+    (ret i64)
+    (body
+      (if (or (eq (len cid) 0) (gt (len cid) 256) (lt exposed_port 1) (gt exposed_port 65535))
+        (then (ret -1)))
+      (let pb (call sb::str_buf_new 16))
+      (let _p0 (call sb::str_buf_push_i64 pb exposed_port))
+      (let _p1 (call sb::str_buf_push_bytes pb "/tcp"))
+      (let pspec (call sb::str_buf_finish pb))
+      (if (gt (len pspec) 32) (then (ret -1)))
+      (let argv (call cmd::argv_join3 "port" cid pspec))
+      (let_mut attempt 0)
+      (while (inv (and (ge attempt 0) (le attempt 20))) (decreases (sub 20 attempt)) (lt attempt 20)
+        (let out (call cmd::run_capture cli argv ""))
+        (if (and (get out ok) (eq (get out exit_code) 0))
+          (then
+            (let hp (call tc::tc_parse_port_output (get out stdout)))
+            (if (ge hp 1) (then (ret hp)))))
+        (do (call clk::sleep_ms 100))
+        (set attempt (add attempt 1)))
+      (ret -1)))
+
+  (fn probe_tcp_open
+    (params (val port i64))
+    (eff alloc fs net)
+    (ret bool)
+    (body
+      (if (or (lt port 1) (gt port 65535)) (then (ret false)))
+      (let fd (call tcp::connect_timeout "127.0.0.1" port 500))
+      (if (ge fd 0)
+        (then
+          (do (call tcp::close fd))
+          (ret true)))
+      (ret false)))
+
+  (fn check_ready_once
+    (params (ref cli bytes) (ref cid bytes) (val host_port i64) (ref spec tc::ContainerSpec))
+    (eff alloc fs net proc)
+    (ret bool)
+    (body
+      (let wk (get spec wait_kind))
+      (if (eq wk tc::WAIT_TCP)
+        (then (ret (call probe_tcp_open host_port))))
+      (if (eq wk tc::WAIT_LOG)
+        (then
+          (let logs (call fetch_logs_raw cli cid 200))
+          (if (not (call tc::tc_contains_bytes logs (get spec wait_target))) (then (ret false)))
+          (ret (call probe_tcp_open host_port))))
+      (if (eq wk tc::WAIT_EXEC)
+        (then
+          (let eargv (call tc::tc_build_exec_argv cid (get spec wait_target)))
+          (if (eq (len eargv) 0) (then (ret false)))
+          (let out (call cmd::run_capture cli eargv ""))
+          (if (or (not (get out ok)) (ne (get out exit_code) 0)) (then (ret false)))
+          (ret (call probe_tcp_open host_port))))
+      (ret false)))
+
+  (fn wait_until_ready
+    (params (ref cli bytes) (ref cid bytes) (val host_port i64) (ref spec tc::ContainerSpec))
+    (eff alloc clock fs net proc)
+    (ret bool)
+    (body
+      (let timeout_ms (select (lt (get spec timeout_ms) 1000) 1000 (get spec timeout_ms)))
+      (let start_ms (call clk::mono_ms))
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 1200))) (decreases (sub 1200 step)) (lt step 1200)
+        (if (call check_ready_once cli cid host_port spec) (then (ret true)))
+        (if (call clk::mono_deadline_reached start_ms timeout_ms) (then (ret false)))
+        (do (call clk::sleep_ms 250))
+        (set step (add step 1)))
+      (ret false)))
+
+  (fn tc_start
+    (params (ref spec tc::ContainerSpec))
+    (eff alloc clock fs io net proc)
+    (ens (implies (or (lt (get spec exposed_port) 1) (gt (get spec exposed_port) 65535)) (not (get result ok))))
+    (ret Container)
+    (body
+      (let port (get spec exposed_port))
+      (if (or (lt port 1) (gt port 65535))
+        (then (ret (call fail_container "" "invalid exposed_port"))))
+      (let cli (call tc_detect_cli))
+      (if (eq (len cli) 0)
+        (then (ret (call fail_container "" "no docker or podman CLI found on PATH"))))
+      (let run_argv (call tc::tc_build_run_argv spec))
+      (if (eq (len run_argv) 0)
+        (then (ret (call fail_container cli "failed to build container run argv"))))
+      (let out (call cmd::run_capture cli run_argv ""))
+      (if (or (not (get out ok)) (ne (get out exit_code) 0))
+        (then
+          (let eb (call sb::str_buf_new 256))
+          (let _e0 (call sb::str_buf_push_bytes eb "container run failed: "))
+          (let _e1 (call sb::str_buf_push_bytes eb (get out stderr)))
+          (ret (call fail_container cli (call sb::str_buf_finish eb)))))
+      (let cid (call tc::tc_trim_container_id (get out stdout)))
+      (if (eq (len cid) 0)
+        (then (ret (call fail_container cli "empty container id from run -d"))))
+      (let host_port (call resolve_mapped_port cli cid port))
+      (if (lt host_port 1)
+        (then
+          (let _rm (call force_remove_id cli cid))
+          (ret (call fail_container cli "failed to resolve mapped host port"))))
+      (if (not (call wait_until_ready cli cid host_port spec))
+        (then
+          (let logs (call fetch_logs_raw cli cid 80))
+          (let _rm (call force_remove_id cli cid))
+          (let eb (call sb::str_buf_new 256))
+          (let _e0 (call sb::str_buf_push_bytes eb "container readiness timeout\n--- container logs ---\n"))
+          (let _e1 (call sb::str_buf_push_bytes eb logs))
+          (ret (call fail_container cli (call sb::str_buf_finish eb)))))
+      (ret (new Container true cli cid "127.0.0.1" host_port ""))))
+
+  (fn tc_stop
+    (params (mut c Container))
+    (eff alloc proc)
+    (ens (not (get c ok)))
+    (ret bool)
+    (body
+      (if (not (get c ok)) (then (ret false)))
+      (let ok_rm (call force_remove_id (get c cli) (get c id)))
+      (set_field c ok false)
+      (ret ok_rm)))
+
+  (fn tc_logs
+    (params (ref c Container) (val tail_lines i64))
+    (eff alloc proc)
+    (ens (implies (not (get c ok)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (not (get c ok)) (then (ret "")))
+      (ret (call fetch_logs_raw (get c cli) (get c id) tail_lines))))
+
+  (fn tc_exec
+    (params (ref c Container) (ref exec_lines bytes))
+    (eff alloc proc)
+    (ens (implies (not (get c ok)) (not (get result ok))))
+    (ret cmd::Output)
+    (body
+      (if (not (get c ok)) (then (ret (new cmd::Output -1 "" "container not running" false))))
+      (let argv (call tc::tc_build_exec_argv (get c id) exec_lines))
+      (if (eq (len argv) 0) (then (ret (new cmd::Output -1 "" "invalid exec argv" false))))
+      (ret (call cmd::run_capture (get c cli) argv ""))))
+
+  (fn tc_with_container
+    (params (ref spec tc::ContainerSpec) (val body ContainerTestFn))
+    (eff alloc clock fs io net proc rng)
+    (ens (implies (or (lt (get spec exposed_port) 1) (gt (get spec exposed_port) 65535)) (eq result -1)))
+    (ret i64)
+    (body
+      (let port (get spec exposed_port))
+      (if (or (lt port 1) (gt port 65535)) (then (ret -1)))
+      (let_mut c (call tc_start spec))
+      (if (not (get c ok))
+        (then
+          (do (call con::eprintln (get c err)))
+          (ret -1)))
+      (let rc (call_fn body c))
+      (if (ne rc 0)
+        (then
+          (let logs (call tc_logs c 80))
+          (do (call con::eprintln "--- container logs on failure ---"))
+          (do (call con::eprintln logs))))
+      (let _st (call tc_stop c))
+      (ret rc))))

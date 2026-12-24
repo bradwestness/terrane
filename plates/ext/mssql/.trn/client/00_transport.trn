@@ -250,8 +250,8 @@
               (ret conn)))
           (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
           (set conn (new MssqlConn true false fd (call dummy_tls) 4096 0 0 "" "" 0))))
-      ; 1. PRELOGIN
-      (let enc_mode (select (get cfg use_tls) tds::ENCRYPT_ON tds::ENCRYPT_OFF))
+      ; 1. PRELOGIN (ENCRYPT_ON for TDS 8.0 TLS, ENCRYPT_NOT_SUP for cleartext TDS 7.4)
+      (let enc_mode (select (get cfg use_tls) tds::ENCRYPT_ON tds::ENCRYPT_NOT_SUP))
       (let fed_req (gt (len (get cfg fedauth_token)) 0))
       (let pre_req (call tds::encode_prelogin enc_mode fed_req))
       (let pre_resp (call tds_roundtrip conn tds::TDS_PRELOGIN pre_req))
