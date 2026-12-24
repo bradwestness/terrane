@@ -1,0 +1,115 @@
+; Pure-Terrane InfluxDB v2/v3 HTTP(S) client (`ext/influxdb/client`).
+(module ext/influxdb/client
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/sigv4 as sv4)
+  (use ext/http/client as hc)
+
+  (struct InfluxConfig
+    (field endpoint bytes)
+    (field org bytes)
+    (field bucket bytes)
+    (field token bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct InfluxResult
+    (field ok bool)
+    (field status i64)
+    (field body bytes)
+    (field err_msg bytes))
+
+  (fn inf_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret InfluxResult)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new InfluxResult false status e msg))))
+
+  (fn influx_config_default
+    (params (ref endpoint bytes) (ref org bytes) (ref bucket bytes) (ref token bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret InfluxConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new InfluxConfig endpoint org bucket token e 10000))))
+
+  (fn influx_config_with_ca_pem
+    (params (ref cfg InfluxConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret InfluxConfig)
+    (body
+      (ret (new InfluxConfig (get cfg endpoint) (get cfg org) (get cfg bucket) (get cfg token)
+                ca_pem (get cfg timeout_ms)))))
+
+  (fn inf_send
+    (params (ref cfg InfluxConfig) (ref method bytes) (ref path bytes) (ref ct bytes) (ref accept bytes) (ref body bytes))
+    (eff alloc clock fs http net rng)
+    (ret InfluxResult)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret (call inf_err 0 "empty InfluxDB endpoint"))))
+      (let hdrs (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes hdrs "Accept: "))
+      (do (call sb::str_buf_push_bytes hdrs (select (gt (len accept) 0) accept "application/json")))
+      (if (gt (len ct) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nContent-Type: "))
+          (do (call sb::str_buf_push_bytes hdrs ct))))
+      (if (gt (len (get cfg token)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nAuthorization: Token "))
+          (do (call sb::str_buf_push_bytes hdrs (get cfg token)))))
+      (let c0 (call hc::client_new (get cfg endpoint)))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let res (call hc::client_send c4 method path (call sb::str_buf_finish hdrs) body))
+      (if (not (get res ok)) (then (ret (call inf_err (get res status) (get res err_msg)))))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300))
+        (then (ret (new InfluxResult false st (get res body) "InfluxDB non-2xx HTTP status"))))
+      (ret (new InfluxResult true st (get res body) ""))))
+
+  (fn influx_health
+    (params (ref cfg InfluxConfig))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len (get cfg endpoint)) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret false)))
+      (let r (call inf_send cfg "GET" "/health" "" "application/json" ""))
+      (ret (and (get r ok) (eq (get r status) 200)))))
+
+  (fn influx_write_lp
+    (params (ref cfg InfluxConfig) (ref lp_body bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len lp_body) 0) (gt (len (get cfg org)) 0) (gt (len (get cfg bucket)) 0)) (not (get result ok))))
+    (ret InfluxResult)
+    (body
+      (if (or (eq (len lp_body) 0) (eq (len (get cfg org)) 0) (eq (len (get cfg bucket)) 0))
+        (then (ret (call inf_err 0 "empty line protocol, org, or bucket"))))
+      (let p (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes p "/api/v2/write?org="))
+      (do (call sb::str_buf_push_bytes p (call sv4::sigv4_uri_encode (get cfg org) true)))
+      (do (call sb::str_buf_push_bytes p "&bucket="))
+      (do (call sb::str_buf_push_bytes p (call sv4::sigv4_uri_encode (get cfg bucket) true)))
+      (do (call sb::str_buf_push_bytes p "&precision=ns"))
+      (ret (call inf_send cfg "POST" (call sb::str_buf_finish p) "text/plain; charset=utf-8" "application/json" lp_body))))
+
+  (fn influx_query_flux
+    (params (ref cfg InfluxConfig) (ref flux_query bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len flux_query) 0) (gt (len (get cfg org)) 0)) (not (get result ok))))
+    (ret InfluxResult)
+    (body
+      (if (or (eq (len flux_query) 0) (eq (len (get cfg org)) 0))
+        (then (ret (call inf_err 0 "empty Flux query or org"))))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes p "/api/v2/query?org="))
+      (do (call sb::str_buf_push_bytes p (call sv4::sigv4_uri_encode (get cfg org) true)))
+      (ret (call inf_send cfg "POST" (call sb::str_buf_finish p) "application/vnd.flux" "application/csv" flux_query))))
+)

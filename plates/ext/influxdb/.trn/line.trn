@@ -1,0 +1,146 @@
+; Pure InfluxDB Line Protocol encoder (`ext/influxdb/line`).
+(module ext/influxdb/line
+  (use std/alloc/str_buf as sb)
+
+  (fn influx_escape_measurement
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 10) (ne c 13))
+          (then
+            (if (or (eq c 44) (or (eq c 32) (eq c 92)))
+              (then (do (call sb::str_buf_push_u8 out 92))))
+            (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn influx_escape_tag
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 10) (ne c 13))
+          (then
+            (if (or (eq c 44) (or (eq c 61) (or (eq c 32) (eq c 92))))
+              (then (do (call sb::str_buf_push_u8 out 92))))
+            (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn influx_escape_str_field
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 out 34))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 10) (ne c 13))
+          (then
+            (if (or (eq c 34) (eq c 92))
+              (then (do (call sb::str_buf_push_u8 out 92))))
+            (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 out 34))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_clean_tags
+    (params (mut out sb::StrBuf) (ref tags_csv bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len tags_csv))
+      (if (eq n 0) (then (ret unit)))
+      (do (call sb::str_buf_push_u8 out 44))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 tags_csv i))
+        (if (and (ne c 10) (ne c 13)) (then (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn influx_point_i64
+    (params (ref measurement bytes) (ref tags_csv bytes) (ref field_key bytes) (val v i64) (val ts_ns i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let em (call influx_escape_measurement measurement))
+      (let ef (call influx_escape_tag field_key))
+      (if (or (eq (len em) 0) (eq (len ef) 0)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out em))
+      (do (call push_clean_tags out tags_csv))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out ef))
+      (do (call sb::str_buf_push_u8 out 61))
+      (do (call sb::str_buf_push_i64 out v))
+      (do (call sb::str_buf_push_u8 out 105))
+      (if (gt ts_ns 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_i64 out ts_ns))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn influx_point_str
+    (params (ref measurement bytes) (ref tags_csv bytes) (ref field_key bytes) (ref v bytes) (val ts_ns i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let em (call influx_escape_measurement measurement))
+      (let ef (call influx_escape_tag field_key))
+      (if (or (eq (len em) 0) (eq (len ef) 0)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out em))
+      (do (call push_clean_tags out tags_csv))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out ef))
+      (do (call sb::str_buf_push_u8 out 61))
+      (do (call sb::str_buf_push_bytes out (call influx_escape_str_field v)))
+      (if (gt ts_ns 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_i64 out ts_ns))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn influx_point_bool
+    (params (ref measurement bytes) (ref tags_csv bytes) (ref field_key bytes) (val v bool) (val ts_ns i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let em (call influx_escape_measurement measurement))
+      (let ef (call influx_escape_tag field_key))
+      (if (or (eq (len em) 0) (eq (len ef) 0)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes out em))
+      (do (call push_clean_tags out tags_csv))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out ef))
+      (if v
+        (then (do (call sb::str_buf_push_bytes out "=true")))
+        (else (do (call sb::str_buf_push_bytes out "=false"))))
+      (if (gt ts_ns 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_i64 out ts_ns))))
+      (ret (call sb::str_buf_finish out))))
+)

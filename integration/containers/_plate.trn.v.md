@@ -7,11 +7,11 @@ offline and deterministic; run on demand locally via `terrane run integration/co
 or via the dispatch-only `.github/workflows/container-integration.yml` workflow.
 
 ## Permissions
-- Only: `alloc, clock, fs, io, net, proc, rng`
+- Only: `alloc, clock, fs, http, io, net, proc, rng`
 
 ## Dependencies
-- `std` (allow: `alloc, clock, fs, io, net, proc, rng`)
-- `ext` (allow: `alloc, clock, fs, io, net, proc, rng`)
+- `std` (allow: `alloc, clock, fs, http, io, net, proc, rng`)
+- `ext` (allow: `alloc, clock, fs, http, io, net, proc, rng`)
 - `ext/redis` (allow: `alloc, clock, fs, net, rng`)
 - `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
 

@@ -1,0 +1,230 @@
+; Pure-Terrane Qdrant REST vector database client (`ext/qdrant/client`).
+(module ext/qdrant/client
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use std/json/parser as jp)
+  (use ext/http/client as hc)
+  (use ext/qdrant/cel as qc)
+
+  (struct QdrantConfig
+    (field endpoint bytes)
+    (field api_key bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct QdrantResult
+    (field ok bool)
+    (field status i64)
+    (field body bytes)
+    (field err_msg bytes))
+
+  (fn q_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret QdrantResult)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new QdrantResult false status e msg))))
+
+  (fn is_safe_col
+    (params (ref s bytes))
+    (eff)
+    (ens (or (not result) (gt (len s) 0)))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 97) (le c 122))
+                    (or (and (ge c 65) (le c 90))
+                        (or (and (ge c 48) (le c 57))
+                            (or (eq c 45) (eq c 95))))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn qdrant_config_default
+    (params (ref endpoint bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret QdrantConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new QdrantConfig endpoint e e 10000))))
+
+  (fn qdrant_config_with_api_key
+    (params (ref cfg QdrantConfig) (ref api_key bytes))
+    (eff alloc)
+    (ens (eq (len (get result api_key)) (len api_key)))
+    (ret QdrantConfig)
+    (body
+      (ret (new QdrantConfig (get cfg endpoint) api_key (get cfg ca_pem) (get cfg timeout_ms)))))
+
+  (fn qdrant_config_with_ca_pem
+    (params (ref cfg QdrantConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret QdrantConfig)
+    (body
+      (ret (new QdrantConfig (get cfg endpoint) (get cfg api_key) ca_pem (get cfg timeout_ms)))))
+
+  (fn q_send
+    (params (ref cfg QdrantConfig) (ref method bytes) (ref path bytes) (ref body bytes))
+    (eff alloc clock fs http net rng)
+    (ret QdrantResult)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret (call q_err 0 "empty Qdrant endpoint"))))
+      (let hdrs (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes hdrs "Accept: application/json"))
+      (if (gt (len body) 0) (then (do (call sb::str_buf_push_bytes hdrs "\r\nContent-Type: application/json"))))
+      (if (gt (len (get cfg api_key)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\napi-key: "))
+          (do (call sb::str_buf_push_bytes hdrs (get cfg api_key)))))
+      (let c0 (call hc::client_new (get cfg endpoint)))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let res (call hc::client_send c4 method path (call sb::str_buf_finish hdrs) body))
+      (if (not (get res ok)) (then (ret (call q_err (get res status) (get res err_msg)))))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300))
+        (then (ret (new QdrantResult false st (get res body) "Qdrant non-2xx HTTP status"))))
+      (ret (new QdrantResult true st (get res body) ""))))
+
+  (fn qdrant_healthz
+    (params (ref cfg QdrantConfig))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len (get cfg endpoint)) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret false)))
+      (let r (call q_send cfg "GET" "/healthz" ""))
+      (ret (and (get r ok) (eq (get r status) 200)))))
+
+  (fn qdrant_create_collection
+    (params (ref cfg QdrantConfig) (ref collection bytes) (val vector_size i64) (ref distance bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len collection) 0) (ge vector_size 1)) (not (get result ok))))
+    (ret QdrantResult)
+    (body
+      (if (or (not (call is_safe_col collection)) (lt vector_size 1))
+        (then (ret (call q_err 0 "invalid collection or vector_size"))))
+      (let dist (select (gt (len distance) 0) distance "Cosine"))
+      (let b (call jb::json_new 128))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_key b "vectors"))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_i64 b "size" vector_size))
+      (do (call jb::json_field_str b "distance" dist))
+      (do (call jb::json_end_object b))
+      (do (call jb::json_end_object b))
+      (let p (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes p "/collections/"))
+      (do (call sb::str_buf_push_bytes p collection))
+      (ret (call q_send cfg "PUT" (call sb::str_buf_finish p) (call jb::json_finish b)))))
+
+  (fn qdrant_upsert_point
+    (params (ref cfg QdrantConfig) (ref collection bytes) (val point_id i64) (ref vector_json bytes) (ref payload_json bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len collection) 0) (ge point_id 0)) (not (get result ok))))
+    (ret QdrantResult)
+    (body
+      (if (or (not (call is_safe_col collection)) (lt point_id 0))
+        (then (ret (call q_err 0 "invalid collection or point_id"))))
+      (if (or (not (call jp::validate vector_json)) (not (call jp::validate payload_json)))
+        (then (ret (call q_err 0 "invalid vector or payload JSON"))))
+      (let b (call jb::json_new 256))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_key b "points"))
+      (do (call jb::json_begin_array b))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_i64 b "id" point_id))
+      (do (call jb::json_key b "vector"))
+      (do (call jb::json_raw b vector_json))
+      (do (call jb::json_key b "payload"))
+      (do (call jb::json_raw b payload_json))
+      (do (call jb::json_end_object b))
+      (do (call jb::json_end_array b))
+      (do (call jb::json_end_object b))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes p "/collections/"))
+      (do (call sb::str_buf_push_bytes p collection))
+      (do (call sb::str_buf_push_bytes p "/points?wait=true"))
+      (ret (call q_send cfg "PUT" (call sb::str_buf_finish p) (call jb::json_finish b)))))
+
+  (fn qdrant_search
+    (params (ref cfg QdrantConfig) (ref collection bytes) (ref vector_json bytes) (ref filter_json bytes) (val limit i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len collection) 0) (not (get result ok))))
+    (ret QdrantResult)
+    (body
+      (if (not (call is_safe_col collection)) (then (ret (call q_err 0 "invalid collection"))))
+      (if (not (call jp::validate vector_json)) (then (ret (call q_err 0 "invalid vector JSON"))))
+      (if (and (gt (len filter_json) 0) (not (call jp::validate filter_json)))
+        (then (ret (call q_err 0 "invalid filter JSON"))))
+      (let lim (select (lt limit 1) 10 (select (gt limit 1000) 1000 limit)))
+      (let b (call jb::json_new 256))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_key b "vector"))
+      (do (call jb::json_raw b vector_json))
+      (do (call jb::json_field_i64 b "limit" lim))
+      (do (call jb::json_field_bool b "with_payload" true))
+      (if (gt (len filter_json) 0)
+        (then
+          (do (call jb::json_key b "filter"))
+          (do (call jb::json_raw b filter_json))))
+      (do (call jb::json_end_object b))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes p "/collections/"))
+      (do (call sb::str_buf_push_bytes p collection))
+      (do (call sb::str_buf_push_bytes p "/points/search"))
+      (ret (call q_send cfg "POST" (call sb::str_buf_finish p) (call jb::json_finish b)))))
+
+  (fn qdrant_search_cel
+    (params (ref cfg QdrantConfig) (ref collection bytes) (ref vector_json bytes) (ref cel_expr bytes) (val limit i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len collection) 0) (not (get result ok))))
+    (ret QdrantResult)
+    (body
+      (if (not (call is_safe_col collection)) (then (ret (call q_err 0 "invalid collection"))))
+      (let br (call qc::qdrant_build_search_body vector_json cel_expr limit true))
+      (let bn (len br))
+      (if (or (lt bn 2) (ne (load_u8 br 0) 0))
+        (then
+          (let em (alloc_bytes (select (gt bn 1) (sub bn 1) 0)))
+          (if (gt bn 1) (then (copy_bytes em 0 br 1 (sub bn 1))))
+          (ret (call q_err 0 em))))
+      (let body (alloc_bytes (sub bn 1)))
+      (copy_bytes body 0 br 1 (sub bn 1))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes p "/collections/"))
+      (do (call sb::str_buf_push_bytes p collection))
+      (do (call sb::str_buf_push_bytes p "/points/search"))
+      (ret (call q_send cfg "POST" (call sb::str_buf_finish p) body))))
+
+  (fn qdrant_delete_point
+    (params (ref cfg QdrantConfig) (ref collection bytes) (val point_id i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len collection) 0) (ge point_id 0)) (not (get result ok))))
+    (ret QdrantResult)
+    (body
+      (if (or (not (call is_safe_col collection)) (lt point_id 0))
+        (then (ret (call q_err 0 "invalid collection or point_id"))))
+      (let b (call jb::json_new 64))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_key b "points"))
+      (do (call jb::json_begin_array b))
+      (do (call jb::json_i64 b point_id))
+      (do (call jb::json_end_array b))
+      (do (call jb::json_end_object b))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes p "/collections/"))
+      (do (call sb::str_buf_push_bytes p collection))
+      (do (call sb::str_buf_push_bytes p "/points/delete?wait=true"))
+      (ret (call q_send cfg "POST" (call sb::str_buf_finish p) (call jb::json_finish b)))))
+)

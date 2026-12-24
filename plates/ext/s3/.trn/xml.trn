@@ -1,0 +1,148 @@
+; Pure S3 path/query encoding and XXE-immune XML response parsers (`ext/s3/xml`).
+(module ext/s3/xml
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/sigv4 as sv4)
+  (use std/xml/doc as xd)
+
+  (fn is_alnum_lower
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57))))))
+
+  (fn s3_is_valid_bucket
+    (params (ref bucket bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len bucket))
+      (if (or (lt n 3) (gt n 63)) (then (ret false)))
+      (if (or (not (call is_alnum_lower (load_u8 bucket 0)))
+              (not (call is_alnum_lower (load_u8 bucket (sub n 1)))))
+        (then (ret false)))
+      (let_mut prev 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 bucket i))
+        (let ok_c (or (call is_alnum_lower c) (or (eq c 45) (eq c 46))))
+        (if (not ok_c) (then (ret false)))
+        (if (and (eq c 46) (eq prev 46)) (then (ret false)))
+        (set prev c)
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn s3_encode_key_path
+    (params (ref bucket bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (call s3_is_valid_bucket bucket)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out bucket))
+      (let kn (len key))
+      (if (gt kn 0)
+        (then
+          (let_mut start 0)
+          (if (eq (load_u8 key 0) 47) (then (set start 1)))
+          (if (lt start kn)
+            (then
+              (let slen (sub kn start))
+              (let trimmed (alloc_bytes slen))
+              (copy_bytes trimmed 0 key start slen)
+              (do (call sb::str_buf_push_u8 out 47))
+              (do (call sb::str_buf_push_bytes out (call sv4::sigv4_uri_encode trimmed false)))))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn s3_list_v2_query
+    (params (ref prefix bytes) (val max_keys i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes out "list-type=2"))
+      (if (gt max_keys 0)
+        (then
+          (let mk (select (gt max_keys 1000) 1000 max_keys))
+          (do (call sb::str_buf_push_bytes out "&max-keys="))
+          (do (call sb::str_buf_push_i64 out mk))))
+      (if (gt (len prefix) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "&prefix="))
+          (do (call sb::str_buf_push_bytes out (call sv4::sigv4_uri_encode prefix true)))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn find_child_elem
+    (params (ref dom bytes) (val parent_id i64) (ref local_name bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let_mut ch (call xd::xml_first_child dom parent_id))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 2048))) (decreases (sub 2048 steps)) (and (ge ch 0) (lt steps 2048))
+        (if (eq (call xd::xml_kind dom ch) xd::XML_ELEMENT)
+          (then
+            (let ln (call xd::xml_local_name dom ch))
+            (if (call cur::bytes_eq ln local_name) (then (ret ch)))))
+        (set ch (call xd::xml_next_sibling dom ch))
+        (set steps (add steps 1)))
+      (ret -1)))
+
+  (fn parse_dom_ok
+    (params (ref xml_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let res (call xd::parse_xml xml_body))
+      (let rn (len res))
+      (if (or (lt rn 2) (ne (load_u8 res 0) 0)) (then (ret (alloc_bytes 0))))
+      (let dlen (sub rn 1))
+      (let dom (alloc_bytes dlen))
+      (copy_bytes dom 0 res 1 dlen)
+      (ret dom)))
+
+  (fn s3_parse_list_keys
+    (params (ref xml_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let dom (call parse_dom_ok xml_body))
+      (if (eq (len dom) 0) (then (ret (alloc_bytes 0))))
+      (let root (call xd::xml_root dom))
+      (if (lt root 0) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (let_mut ch (call xd::xml_first_child dom root))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 2048) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub 2048 steps)) (and (ge ch 0) (lt steps 2048))
+        (if (eq (call xd::xml_kind dom ch) xd::XML_ELEMENT)
+          (then
+            (let ln (call xd::xml_local_name dom ch))
+            (if (call cur::bytes_eq ln "Contents")
+              (then
+                (let k_id (call find_child_elem dom ch "Key"))
+                (if (ge k_id 0)
+                  (then
+                    (do (call sb::str_buf_push_bytes out (call xd::xml_text dom k_id)))
+                    (do (call sb::str_buf_push_u8 out 10))))))))
+        (set ch (call xd::xml_next_sibling dom ch))
+        (set steps (add steps 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn s3_parse_error_code
+    (params (ref xml_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let dom (call parse_dom_ok xml_body))
+      (if (eq (len dom) 0) (then (ret (alloc_bytes 0))))
+      (let root (call xd::xml_root dom))
+      (if (lt root 0) (then (ret (alloc_bytes 0))))
+      (let rname (call xd::xml_local_name dom root))
+      (if (not (call cur::bytes_eq rname "Error")) (then (ret (alloc_bytes 0))))
+      (let cid (call find_child_elem dom root "Code"))
+      (if (lt cid 0) (then (ret (alloc_bytes 0))))
+      (ret (call xd::xml_text dom cid))))
+)

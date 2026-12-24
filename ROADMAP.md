@@ -4,16 +4,13 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Messaging & Data Stores
-
-- **Pure-Terrane Database & Messaging Clients (`ext/`):** Expand zero-C-dependency, Z3-verified wire clients alongside `ext/postgres`, `ext/sqlite`, `ext/redis`, `ext/kafka`, `ext/mssql`, `ext/mysql`, `ext/mongo`, `ext/clickhouse`, `ext/cassandra`, `ext/nats`, and `ext/amqp`:
-  - *HTTP / gRPC-Native Data Stores:* AWS SigV4 signing (`std/crypto/mac`) and thin `ext/http` / `ext/grpc` clients for S3/R2, DynamoDB, Elasticsearch/OpenSearch, Qdrant, InfluxDB, and Turso/libSQL.
-
-## Later — C FFI & 1.0 Launch
+## Now — Capability-Gated C FFI & Native Desktop Integration
 - **Capability-Gated C FFI & Native Desktop Integration (`ffi`):** Keep Terrane pure by default for algorithms, formats, and wire protocols, and introduce P/Invoke-style dynamic C FFI (`dlopen`/`LoadLibrary`, zero build-time C compiler required, gated by an explicit `ffi` capability and flagged as an unverified TCB boundary in VerifiedMark) strictly for unavoidable OS and vendor libraries:
   - *Embedded & Enterprise DB FFI:* DuckDB (`libduckdb`), RocksDB/LMDB, Oracle (`ODPI-C`), ODBC (`unixODBC`/`odbc32`), System SQLite (`libsqlite3`), and OS Kerberos/GSSAPI/SSPI (unlocking Active Directory / Windows Integrated Auth for `ext/mssql`, `ext/kafka`, and `ext/postgres`).
   - *Native Desktop & OS Services (`ext/desktop`):* System WebView (`WebView2` / `WKWebView` / `WebKitGTK` for tiny native Pave desktop shells), system tray / menu bar (`Shell_NotifyIconW` / `NSStatusBar` / `StatusNotifierItem`), native file/alert dialogs, OS notifications, and OS keychains (`DPAPI` / macOS Keychain / `libsecret`).
   - *Cross-Platform Host Telemetry Tray Sample (`examples/`):* One cross-compiled Linux/macOS/Windows menu-bar/systray monitor exercising native CPU/GPU/thermal telemetry FFI, pure Z3-verified Terrane SVG sparkline & area graphs in a native Pave WebView popup, threshold OS notifications with hysteresis/cooldown, native Save dialogs for SVG/CSV/DB snapshots, and OS Keychain storage for optional alert webhooks.
+
+## Later — Benchmarks & 1.0 Launch
 - **External Web Benchmark Submissions (`HttpArena` & `the-benchmarker/web-frameworks`):** Post-1.0 (after Phase 5 hardening), publish versioned GHCR toolchain images and submit reproducible, pinned Docker entries to `http-arena/HttpArena` (HTTP/1.1, JSON, compression, upload, DB, and mixed profiles) and `the-benchmarker/web-frameworks` (v2 contract).
 - **Public 1.0 Language Launch & Ecosystem Readiness:** Ship a `tree-sitter` grammar, VS Code highlighting/LSP extension, and `github-linguist` PR for `.trn`/`.trn.v.md`; add live Z3 counterexample examples to the browser playground alongside a clear 1.0 stability/non-goals doc; prepare a technical launch post, short demo video, and community home (GitHub Discussions) for Show HN / Lobste.rs / `r/ProgrammingLanguages`.
 - **Longer-Term Language & Ecosystem Gaps:** Generics/traits, unsigned integer types, debugger/profiler/coverage tooling, and a package registry.

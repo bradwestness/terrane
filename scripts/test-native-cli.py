@@ -20669,6 +20669,371 @@ class NativeCliSuite:
 
             assert metrics == {"fc_txn": 1, "init_pid": 1, "add_retry": 1, "add_ok": 2, "lz4_tx": 1, "snappy_tx": 1, "abort": 1, "commit": 1, "fetch_rc": 1}, f"metrics={metrics}"
 
+    def test_ext_sigv4_and_http_native_datastores(self) -> None:
+        """Suite #97: AWS SigV4 (verified independently in Python) + S3, DynamoDB, Elasticsearch, Qdrant, InfluxDB, and libSQL over TLS 1.3."""
+        import hashlib
+        import hmac as py_hmac
+        import ssl
+        import urllib.parse
+
+        openssl_bin = shutil.which("openssl")
+        if not openssl_bin:
+            return
+
+        def verify_sigv4_auth(method: str, target: str, hdrs: dict[str, str], body: bytes, secret: str, exp_service: str) -> None:
+            auth = hdrs.get("authorization", "")
+            assert auth.startswith("AWS4-HMAC-SHA256 "), f"missing SigV4 auth: {auth!r}"
+            parts = dict(p.strip().split("=", 1) for p in auth[len("AWS4-HMAC-SHA256 "):].split(", "))
+            cred_parts = parts["Credential"].split("/")
+            assert len(cred_parts) == 5 and cred_parts[2] == "us-east-1" and cred_parts[3] == exp_service and cred_parts[4] == "aws4_request", f"bad cred: {cred_parts}"
+            date8 = cred_parts[1]
+            amz_date = hdrs["x-amz-date"]
+            assert amz_date.startswith(date8)
+            signed_hdrs = parts["SignedHeaders"].split(";")
+            canon_hdrs = "".join(f"{h}:{hdrs[h]}\n" for h in signed_hdrs)
+            uri, _, query = target.partition("?")
+            phash = hashlib.sha256(body).hexdigest()
+            assert hdrs.get("x-amz-content-sha256") == phash
+            creq = f"{method}\n{uri}\n{query}\n{canon_hdrs}\n{parts['SignedHeaders']}\n{phash}"
+            sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{date8}/us-east-1/{exp_service}/aws4_request\n{hashlib.sha256(creq.encode()).hexdigest()}"
+            k = ("AWS4" + secret).encode()
+            for msg in (date8, "us-east-1", exp_service, "aws4_request"):
+                k = py_hmac.new(k, msg.encode(), hashlib.sha256).digest()
+            exp_sig = py_hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+            assert parts["Signature"] == exp_sig, f"SigV4 mismatch: got {parts['Signature']} != {exp_sig}\ncreq={creq!r}"
+
+        def verify_sigv4_presign(method: str, target: str, host_hdr: str, secret: str) -> None:
+            uri, _, query = target.partition("?")
+            sig_marker = "&X-Amz-Signature="
+            assert sig_marker in query, f"missing presign signature: {query!r}"
+            unsigned_q, got_sig = query.split(sig_marker, 1)
+            qmap = dict(urllib.parse.parse_qsl(unsigned_q))
+            amz_date = qmap["X-Amz-Date"]
+            date8 = amz_date[:8]
+            creq = f"{method}\n{uri}\n{unsigned_q}\nhost:{host_hdr}\n\nhost\nUNSIGNED-PAYLOAD"
+            sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{date8}/us-east-1/s3/aws4_request\n{hashlib.sha256(creq.encode()).hexdigest()}"
+            k = ("AWS4" + secret).encode()
+            for msg in (date8, "us-east-1", "s3", "aws4_request"):
+                k = py_hmac.new(k, msg.encode(), hashlib.sha256).digest()
+            exp_sig = py_hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+            assert got_sig == exp_sig, f"Presign SigV4 mismatch: {got_sig} != {exp_sig}"
+
+        with tempfile.TemporaryDirectory(prefix="trn_cloud_e2e_") as td:
+            work = Path(td)
+            certs = work / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", work / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane Cloud Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            counts = {
+                "s3_put": 0, "s3_get": 0, "s3_list": 0, "s3_presign": 0, "s3_del": 0,
+                "ddb_put": 0, "ddb_scan": 0, "es_search": 0, "qd_search": 0,
+                "inf_write": 0, "inf_query": 0, "ls_cel": 0,
+            }
+            s3_store: dict[str, bytes] = {}
+
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(32)
+            srv.settimeout(0.2)
+
+            def send_http(conn: socket.socket, status: int, ct: str, body: bytes, extra: str = "") -> None:
+                resp = (
+                    f"HTTP/1.1 {status} OK\r\nContent-Type: {ct}\r\nContent-Length: {len(body)}\r\n"
+                    f"{extra}Connection: close\r\n\r\n"
+                ).encode("ascii") + body
+                conn.sendall(resp)
+
+            def handle(raw_sock: socket.socket) -> None:
+                conn = tls_ctx.wrap_socket(raw_sock, server_side=True)
+                try:
+                    conn.settimeout(10.0)
+                    buf = bytearray()
+                    while b"\r\n\r\n" not in buf:
+                        c = conn.recv(4096)
+                        if not c:
+                            return
+                        buf.extend(c)
+                    hend = buf.index(b"\r\n\r\n") + 4
+                    lines = buf[:hend].decode("ascii", errors="replace").split("\r\n")
+                    method, target, _ = lines[0].split(" ", 2)
+                    hdrs: dict[str, str] = {}
+                    for ln in lines[1:]:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            hdrs[k.strip().lower()] = v.strip()
+                    cl = int(hdrs.get("content-length", "0"))
+                    body = bytes(buf[hend:])
+                    while len(body) < cl:
+                        c = conn.recv(cl - len(body))
+                        if not c:
+                            break
+                        body += c
+
+                    # 1. DynamoDB (X-Amz-Target: DynamoDB_20120810.*)
+                    if "x-amz-target" in hdrs:
+                        verify_sigv4_auth(method, target, hdrs, body, "ddb-secret-key", "dynamodb")
+                        op = hdrs["x-amz-target"]
+                        if op == "DynamoDB_20120810.PutItem":
+                            with lock:
+                                counts["ddb_put"] += 1
+                            send_http(conn, 200, "application/x-amz-json-1.0", b"{}")
+                        elif op == "DynamoDB_20120810.Scan":
+                            with lock:
+                                counts["ddb_scan"] += 1
+                            send_http(
+                                conn, 200, "application/x-amz-json-1.0",
+                                b'{"Items":[{"pk":{"S":"u1"},"score":{"N":"85"},"active":{"BOOL":true}},{"pk":{"S":"u2"},"score":{"N":"10"},"active":{"BOOL":false}}]}',
+                            )
+                        else:
+                            send_http(conn, 200, "application/x-amz-json-1.0", b"{}")
+                    # 2. S3 (path starts with /my-bucket)
+                    elif target.startswith("/my-bucket"):
+                        if "X-Amz-Signature=" in target:
+                            verify_sigv4_presign(method, target, hdrs["host"], "s3-secret-key")
+                            with lock:
+                                counts["s3_presign"] += 1
+                            send_http(conn, 200, "text/plain", s3_store.get("/my-bucket/docs/hi%20there.txt", b""))
+                        else:
+                            verify_sigv4_auth(method, target, hdrs, body, "s3-secret-key", "s3")
+                            assert hdrs.get("x-amz-security-token") == "sts-tok-1"
+                            if method == "PUT" and target == "/my-bucket":
+                                send_http(conn, 200, "application/xml", b"")
+                            elif method == "PUT":
+                                with lock:
+                                    s3_store[target] = body
+                                    counts["s3_put"] += 1
+                                send_http(conn, 200, "application/xml", b"", 'ETag: "abc123"\r\n')
+                            elif method == "GET" and "list-type=2" in target:
+                                with lock:
+                                    counts["s3_list"] += 1
+                                xml = b"<ListBucketResult><Contents><Key>docs/hi there.txt</Key></Contents></ListBucketResult>"
+                                send_http(conn, 200, "application/xml", xml)
+                            elif method == "GET":
+                                with lock:
+                                    counts["s3_get"] += 1
+                                send_http(conn, 200, "text/plain", s3_store.get(target, b""), 'ETag: "abc123"\r\n')
+                            elif method == "DELETE":
+                                with lock:
+                                    counts["s3_del"] += 1
+                                send_http(conn, 204, "application/xml", b"")
+                    # 3. Elasticsearch / OpenSearch
+                    elif target.startswith("/logs/"):
+                        assert hdrs.get("authorization") == "ApiKey es-key-1"
+                        if target == "/logs/_search":
+                            qobj = json.loads(body.decode("utf-8"))
+                            assert qobj == {
+                                "size": 5,
+                                "query": {"bool": {"must": [{"term": {"status": "open"}}, {"range": {"priority": {"gte": 3}}}]}},
+                            }, f"unexpected ES query: {qobj}"
+                            with lock:
+                                counts["es_search"] += 1
+                            send_http(conn, 200, "application/json", b'{"hits":{"total":{"value":1},"hits":[{"_id":"d1"}]}}')
+                        else:
+                            send_http(conn, 200, "application/json", b'{"result":"created"}')
+                    # 4. Qdrant
+                    elif target.startswith("/collections/") or target == "/healthz":
+                        assert hdrs.get("api-key") == "qd-key-1"
+                        if target == "/collections/vecs/points/search":
+                            qobj = json.loads(body.decode("utf-8"))
+                            assert qobj["filter"] == {
+                                "must": [
+                                    {"key": "city", "match": {"value": "London"}},
+                                    {"key": "score", "range": {"gte": 50}},
+                                ]
+                            }, f"unexpected Qdrant filter: {qobj}"
+                            with lock:
+                                counts["qd_search"] += 1
+                            send_http(conn, 200, "application/json", b'{"result":[{"id":1,"score":0.99}]}')
+                        else:
+                            send_http(conn, 200, "application/json", b'{"status":"ok"}')
+                    # 5. InfluxDB
+                    elif target.startswith("/api/v2/"):
+                        assert hdrs.get("authorization") == "Token inf-tok-1"
+                        if target.startswith("/api/v2/write"):
+                            assert b"cpu,host=srv1 usage=42i" in body
+                            with lock:
+                                counts["inf_write"] += 1
+                            send_http(conn, 204, "text/plain", b"")
+                        else:
+                            with lock:
+                                counts["inf_query"] += 1
+                            send_http(conn, 200, "application/csv", b",_measurement,_value\n,cpu,42\n")
+                    # 6. Turso / libSQL Hrana v2
+                    elif target == "/v2/pipeline":
+                        assert hdrs.get("authorization") == "Bearer turso-tok-1"
+                        req = json.loads(body.decode("utf-8"))
+                        stmt = req["requests"][0]["stmt"]
+                        assert 'WHERE ("role" = ?1 AND "score" >= ?2)' in stmt["sql"], f"bad SQL: {stmt}"
+                        assert stmt["args"] == [{"type": "text", "value": "eng"}, {"type": "integer", "value": "80"}], f"bad args: {stmt}"
+                        with lock:
+                            counts["ls_cel"] += 1
+                        resp = {
+                            "results": [
+                                {
+                                    "type": "ok",
+                                    "response": {
+                                        "type": "execute",
+                                        "result": {
+                                            "cols": [{"name": "name"}],
+                                            "rows": [[{"type": "text", "value": "Ada"}]],
+                                        },
+                                    },
+                                },
+                                {"type": "ok", "response": {"type": "close"}},
+                            ]
+                        }
+                        send_http(conn, 200, "application/json", json.dumps(resp).encode("utf-8"))
+                    else:
+                        send_http(conn, 200, "application/json", b'{"ok":true}')
+                finally:
+                    conn.close()
+
+            def serve() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle, args=(c,), daemon=True).start()
+
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+
+            try:
+                shutil.copytree(self.repo_root / "plates" / "std", work / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", work / "plates" / "ext")
+                app_dir = work / "plates" / "cloud_e2e_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# cloud_e2e_app\n\n## Permissions\n- Only: `alloc, clock, fs, http, io, net, rng`\n\n## Limits\n"
+                    "- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# cloud_e2e_app/main\n\n## Dependencies\n"
+                    "- `std` (allow: `alloc, clock, fs, http, io, net, rng`)\n"
+                    "- `ext/http` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/s3` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/dynamodb` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/search` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/qdrant` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/influxdb` (allow: `alloc, clock, fs, http, net, rng`)\n"
+                    "- `ext/libsql` (allow: `alloc, clock, fs, http, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nTLS 1.3 SigV4 & HTTP-native data stores E2E.\n"
+                    "- Unchecked: `live TLS 1.3 mock E2E entrypoint`\n",
+                    encoding="utf-8",
+                )
+                ep = f"https://127.0.0.1:{port}"
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module cloud_e2e_app/main
+  (use std/core/slice as sl)
+  (use ext/http/client as hc)
+  (use ext/s3/client as s3)
+  (use ext/dynamodb/client as ddb)
+  (use ext/search/client as es)
+  (use ext/qdrant/client as qd)
+  (use ext/influxdb/line as il)
+  (use ext/influxdb/client as ic)
+  (use ext/libsql/hrana as hr)
+  (use ext/libsql/client as ls)
+
+  (fn main (params (ref args bytes)) (eff alloc clock fs http io net rng) (ret i64)
+    (body
+      (let _a (len args))
+      (let ca_pem (host fs.read_bytes "ca.crt"))
+      ; 1. S3 over TLS 1.3 + SigV4 + STS token + XML ListObjectsV2 + Presigned GET
+      (let s0 (call s3::s3_config_default "{ep}" "us-east-1" "AKIA_TEST" "s3-secret-key"))
+      (let s1 (call s3::s3_config_with_ca_pem s0 ca_pem))
+      (let s2 (call s3::s3_config_with_session_token s1 "sts-tok-1"))
+      (if (not (get (call s3::s3_create_bucket s2 "my-bucket") ok)) (then (ret 1)))
+      (let r_put (call s3::s3_put_object s2 "my-bucket" "docs/hi there.txt" "text/plain" "tls-sigv4-ok"))
+      (if (not (get r_put ok)) (then (ret 2)))
+      (let r_get (call s3::s3_get_object s2 "my-bucket" "docs/hi there.txt"))
+      (if (or (not (get r_get ok)) (not (call sl::bytes_eq (get r_get body) "tls-sigv4-ok"))) (then (ret 3)))
+      (let r_ls (call s3::s3_list_objects_v2 s2 "my-bucket" "docs/" 10))
+      (if (or (not (get r_ls ok)) (not (call sl::bytes_eq (get r_ls body) "docs/hi there.txt\\n"))) (then (ret 4)))
+      (let purl (call s3::s3_presign_get s1 "my-bucket" "docs/hi there.txt" 300))
+      (let hcl (call hc::client_with_http2 (call hc::client_with_ca_pem (call hc::client_new "") ca_pem) false))
+      (let r_pre (call hc::client_get hcl purl))
+      (if (or (not (get r_pre ok)) (not (call sl::bytes_eq (get r_pre body) "tls-sigv4-ok"))) (then (ret 5)))
+      (if (not (get (call s3::s3_delete_object s2 "my-bucket" "docs/hi there.txt") ok)) (then (ret 6)))
+
+      ; 2. DynamoDB over TLS 1.3 + SigV4 + CEL Scan
+      (let dcfg (call ddb::ddb_config_with_ca_pem (call ddb::ddb_config_default "{ep}" "us-east-1" "AKIA_DDB" "ddb-secret-key") ca_pem))
+      (if (not (get (call ddb::ddb_put_item dcfg "users" "{{\\"pk\\":{{\\"S\\":\\"u1\\"}}}}") ok)) (then (ret 7)))
+      (let dscan (call ddb::ddb_scan_cel dcfg "users" "score >= 50 && active == true" 10))
+      (if (or (not (get dscan ok)) (not (call sl::bytes_eq (get dscan body) "[{{\\"pk\\":\\"u1\\",\\"score\\":85,\\"active\\":true}}]"))) (then (ret 8)))
+
+      ; 3. Elasticsearch over TLS 1.3 + ApiKey + CEL Query DSL
+      (let ecfg (call es::es_config_with_ca_pem (call es::es_config_with_api_key (call es::es_config_default "{ep}") "es-key-1") ca_pem))
+      (let esr (call es::es_search_cel ecfg "logs" "status == 'open' && priority >= 3" 5))
+      (if (not (get esr ok)) (then (ret 9)))
+
+      ; 4. Qdrant over TLS 1.3 + api-key + CEL Filter
+      (let qcfg (call qd::qdrant_config_with_ca_pem (call qd::qdrant_config_with_api_key (call qd::qdrant_config_default "{ep}") "qd-key-1") ca_pem))
+      (if (not (call qd::qdrant_healthz qcfg)) (then (ret 10)))
+      (let qsr (call qd::qdrant_search_cel qcfg "vecs" "[0.1,0.2]" "city == 'London' && score >= 50" 3))
+      (if (not (get qsr ok)) (then (ret 11)))
+
+      ; 5. InfluxDB over TLS 1.3 + Token + Line Protocol + Flux
+      (let icfg (call ic::influx_config_with_ca_pem (call ic::influx_config_default "{ep}" "terrane" "metrics" "inf-tok-1") ca_pem))
+      (let lp (call il::influx_point_i64 "cpu" "host=srv1" "usage" 42 0))
+      (if (not (get (call ic::influx_write_lp icfg lp) ok)) (then (ret 12)))
+      (if (not (get (call ic::influx_query_flux icfg "from(bucket: \\"metrics\\")") ok)) (then (ret 13)))
+
+      ; 6. Turso / libSQL over TLS 1.3 + Bearer + Hrana /v2/pipeline + CEL SQL
+      (let lcfg (call ls::libsql_config_with_ca_pem (call ls::libsql_config_default "{ep}" "turso-tok-1") ca_pem))
+      (let lsr (call ls::libsql_query_cel lcfg "devs" "name" "role:text\\nscore:int\\n" "role == 'eng' && score >= 80" "" 5))
+      (if (or (not (get lsr ok)) (ne (get lsr row_count) 1)
+              (not (call sl::bytes_eq (call hr::libsql_cell_value (get lsr result_json) 0 0) "Ada")))
+        (then (ret 14)))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r = run_cmd([self.terrane, "run", "plates/cloud_e2e_app"], cwd=work)
+                assert r.returncode == 0, f"cloud_e2e_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+            finally:
+                stop_ev.set()
+                srv.close()
+                t.join(timeout=2.0)
+
+            assert counts == {
+                "s3_put": 1, "s3_get": 1, "s3_list": 1, "s3_presign": 1, "s3_del": 1,
+                "ddb_put": 1, "ddb_scan": 1, "es_search": 1, "qd_search": 1,
+                "inf_write": 1, "inf_query": 1, "ls_cel": 1,
+            }, f"counts={counts}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -20767,6 +21132,7 @@ class NativeCliSuite:
             self.test_ext_clickhouse_and_cassandra_tls_zstd_cql_cel,
             self.test_ext_nats_and_amqp_tls_jetstream_confirms_cel,
             self.test_ext_kafka_lz4_snappy_and_transactional_producer,
+            self.test_ext_sigv4_and_http_native_datastores,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

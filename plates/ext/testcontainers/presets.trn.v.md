@@ -76,3 +76,28 @@ Returns a `ContainerSpec` for `docker.io/library/rabbitmq:4-alpine` on port `567
 `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, and log readiness waiting for
 `"Server startup complete"`.
 - Returns `result.exposed_port == 5672 and result.wait_kind == 1`
+
+### `tc_s3_spec(access_key: bytes, secret_key: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/rustfs/rustfs:latest` (S3-compatible object store) on
+port `9000` with `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY`, and HTTP `/health` exec readiness.
+- Returns `result.exposed_port == 9000 and result.wait_kind == 2`
+
+### `tc_dynamodb_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/amazon/dynamodb-local:latest` on port `8000` running
+`-jar DynamoDBLocal.jar -inMemory -sharedDb` with HTTP `curl` exec readiness.
+- Returns `result.exposed_port == 8000 and result.wait_kind == 2`
+
+### `tc_qdrant_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/qdrant/qdrant:v1.13.4` on port `6333` with log readiness
+waiting for `"Qdrant HTTP listening"`.
+- Returns `result.exposed_port == 6333 and result.wait_kind == 1`
+
+### `tc_influxdb_spec(org: bytes, bucket: bytes, token: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/influxdb:2-alpine` on port `8086` initialized
+in automated setup mode with `(org, bucket, token)` and `influx ping` exec readiness.
+- Returns `result.exposed_port == 8086 and result.wait_kind == 2`
+
+### `tc_libsql_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `ghcr.io/tursodatabase/libsql-server:latest` (`sqld`) on port `8080`
+with `SQLD_NODE=primary` and log readiness waiting for `"listening for incoming user HTTP connection"`.
+- Returns `result.exposed_port == 8080 and result.wait_kind == 1`

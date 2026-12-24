@@ -2,6 +2,7 @@
 (module std/crypto/tests/crypto_suite
   (use std/crypto/encoding as enc)
   (use std/crypto/mac as mac)
+  (use std/crypto/sigv4 as sv4)
   (use std/crypto/chacha20 as chacha)
   (use std/crypto/aes_gcm as aes)
   (use std/crypto/kdf as kdf)
@@ -281,5 +282,30 @@
       (if (not (call x509::x509_matches_host cert "127.0.0.1" "\x7f\x00\x00\x01")) (then (ret false)))
       (if (call x509::x509_matches_host cert "127.0.0.2" "\x7f\x00\x00\x02") (then (ret false)))
       (if (not (call x509::x509_matches_host cert "::1" "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01")) (then (ret false)))
+      (ret true)))
+
+  (fn test_sigv4_official_vectors
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Official AWS SigV4 IAM GET / vector
+      (let c_iam (call sv4::sigv4_creds "AKIDEXAMPLE" "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" "us-east-1" "iam"))
+      (let auth_iam (call sv4::sigv4_authorization c_iam "20150830T123600Z" "GET" "/" "Action=ListUsers&Version=2010-05-08"
+                          "content-type:application/x-www-form-urlencoded; charset=utf-8\nhost:iam.amazonaws.com\nx-amz-date:20150830T123600Z\n"
+                          "content-type;host;x-amz-date"
+                          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))
+      (if (not (call enc::ct_eq auth_iam "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7"))
+        (then (ret false)))
+      ; 2. Official AWS S3 Presigned GET URL vector (20130524T000000Z, Expires=86400)
+      (let c_s3 (call sv4::sigv4_creds "AKIAIOSFODNN7EXAMPLE" "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" "us-east-1" "s3"))
+      (let presigned (call sv4::sigv4_presign_url c_s3 "20130524T000000Z" 86400 "GET"
+                           "https://examplebucket.s3.amazonaws.com" "examplebucket.s3.amazonaws.com" "/test.txt"))
+      (let exp_url "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404")
+      (if (not (call enc::ct_eq presigned exp_url)) (then (ret false)))
+      ; 3. DynamoDB signed headers with STS session token & X-Amz-Target
+      (let c_ddb (call sv4::sigv4_creds_with_token "AKIA123" "secret456" "tok789" "us-west-2" "dynamodb"))
+      (let hdrs (call sv4::sigv4_sign_headers c_ddb "20250101T000000Z" "POST" "dynamodb.us-west-2.amazonaws.com" "/" "" "DynamoDB_20120810.GetItem" "{}"))
+      (if (lt (len hdrs) 150) (then (ret false)))
       (ret true)))
 )

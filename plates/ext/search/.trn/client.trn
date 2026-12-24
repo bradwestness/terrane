@@ -1,0 +1,224 @@
+; Pure-Terrane Elasticsearch / OpenSearch REST client (`ext/search/client`).
+(module ext/search/client
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use ext/http/client as hc)
+  (use ext/search/cel as sc)
+
+  (struct SearchConfig
+    (field endpoint bytes)
+    (field api_key bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct SearchResult
+    (field ok bool)
+    (field status i64)
+    (field body bytes)
+    (field err_msg bytes))
+
+  (fn es_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret SearchResult)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new SearchResult false status e msg))))
+
+  (fn is_safe_seg
+    (params (ref s bytes))
+    (eff)
+    (ens (or (not result) (gt (len s) 0)))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 97) (le c 122))
+                    (or (and (ge c 65) (le c 90))
+                        (or (and (ge c 48) (le c 57))
+                            (or (eq c 45) (or (eq c 95) (eq c 46)))))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn es_config_default
+    (params (ref endpoint bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret SearchConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new SearchConfig endpoint e e 10000))))
+
+  (fn es_config_with_api_key
+    (params (ref cfg SearchConfig) (ref api_key bytes))
+    (eff alloc)
+    (ens (eq (len (get result api_key)) (len api_key)))
+    (ret SearchConfig)
+    (body
+      (ret (new SearchConfig (get cfg endpoint) api_key (get cfg ca_pem) (get cfg timeout_ms)))))
+
+  (fn es_config_with_ca_pem
+    (params (ref cfg SearchConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret SearchConfig)
+    (body
+      (ret (new SearchConfig (get cfg endpoint) (get cfg api_key) ca_pem (get cfg timeout_ms)))))
+
+  (fn es_send
+    (params (ref cfg SearchConfig) (ref method bytes) (ref path bytes) (ref ct bytes) (ref body bytes))
+    (eff alloc clock fs http net rng)
+    (ret SearchResult)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret (call es_err 0 "empty search endpoint"))))
+      (let hdrs (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes hdrs "Accept: application/json"))
+      (if (gt (len ct) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nContent-Type: "))
+          (do (call sb::str_buf_push_bytes hdrs ct))))
+      (if (gt (len (get cfg api_key)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nAuthorization: ApiKey "))
+          (do (call sb::str_buf_push_bytes hdrs (get cfg api_key)))))
+      (let c0 (call hc::client_new (get cfg endpoint)))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let res (call hc::client_send c4 method path (call sb::str_buf_finish hdrs) body))
+      (if (not (get res ok)) (then (ret (call es_err (get res status) (get res err_msg)))))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300))
+        (then (ret (new SearchResult false st (get res body) "search non-2xx HTTP status"))))
+      (ret (new SearchResult true st (get res body) ""))))
+
+  (fn es_ping
+    (params (ref cfg SearchConfig))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len (get cfg endpoint)) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret false)))
+      (let r (call es_send cfg "GET" "/" "" ""))
+      (ret (and (get r ok) (eq (get r status) 200)))))
+
+  (fn es_create_index
+    (params (ref cfg SearchConfig) (ref index bytes) (ref settings_json bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len index) 0) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (not (call is_safe_seg index)) (then (ret (call es_err 0 "invalid index name"))))
+      (let body (select (gt (len settings_json) 0) settings_json "{}"))
+      (if (not (call jp::validate body)) (then (ret (call es_err 0 "invalid settings JSON"))))
+      (let p (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (ret (call es_send cfg "PUT" (call sb::str_buf_finish p) "application/json" body))))
+
+  (fn es_index_doc
+    (params (ref cfg SearchConfig) (ref index bytes) (ref doc_id bytes) (ref doc_json bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len index) 0) (gt (len doc_id) 0)) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (or (not (call is_safe_seg index)) (not (call is_safe_seg doc_id)))
+        (then (ret (call es_err 0 "invalid index or doc_id"))))
+      (if (not (call jp::validate doc_json)) (then (ret (call es_err 0 "invalid document JSON"))))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (do (call sb::str_buf_push_bytes p "/_doc/"))
+      (do (call sb::str_buf_push_bytes p doc_id))
+      (ret (call es_send cfg "PUT" (call sb::str_buf_finish p) "application/json" doc_json))))
+
+  (fn es_get_doc
+    (params (ref cfg SearchConfig) (ref index bytes) (ref doc_id bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len index) 0) (gt (len doc_id) 0)) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (or (not (call is_safe_seg index)) (not (call is_safe_seg doc_id)))
+        (then (ret (call es_err 0 "invalid index or doc_id"))))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (do (call sb::str_buf_push_bytes p "/_doc/"))
+      (do (call sb::str_buf_push_bytes p doc_id))
+      (ret (call es_send cfg "GET" (call sb::str_buf_finish p) "" ""))))
+
+  (fn es_delete_doc
+    (params (ref cfg SearchConfig) (ref index bytes) (ref doc_id bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len index) 0) (gt (len doc_id) 0)) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (or (not (call is_safe_seg index)) (not (call is_safe_seg doc_id)))
+        (then (ret (call es_err 0 "invalid index or doc_id"))))
+      (let p (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (do (call sb::str_buf_push_bytes p "/_doc/"))
+      (do (call sb::str_buf_push_bytes p doc_id))
+      (ret (call es_send cfg "DELETE" (call sb::str_buf_finish p) "" ""))))
+
+  (fn es_refresh
+    (params (ref cfg SearchConfig) (ref index bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len index) 0) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (not (call is_safe_seg index)) (then (ret (call es_err 0 "invalid index name"))))
+      (let p (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (do (call sb::str_buf_push_bytes p "/_refresh"))
+      (ret (call es_send cfg "POST" (call sb::str_buf_finish p) "" ""))))
+
+  (fn es_search
+    (params (ref cfg SearchConfig) (ref index bytes) (ref query_body_json bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len index) 0) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (not (call is_safe_seg index)) (then (ret (call es_err 0 "invalid index name"))))
+      (if (not (call jp::validate query_body_json)) (then (ret (call es_err 0 "invalid search JSON"))))
+      (let p (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 p 47))
+      (do (call sb::str_buf_push_bytes p index))
+      (do (call sb::str_buf_push_bytes p "/_search"))
+      (ret (call es_send cfg "POST" (call sb::str_buf_finish p) "application/json" query_body_json))))
+
+  (fn es_search_cel
+    (params (ref cfg SearchConfig) (ref index bytes) (ref cel_expr bytes) (val size i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len index) 0) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (not (call is_safe_seg index)) (then (ret (call es_err 0 "invalid index name"))))
+      (let body_r (call sc::es_build_search_body cel_expr size))
+      (let bn (len body_r))
+      (if (or (lt bn 2) (ne (load_u8 body_r 0) 0))
+        (then
+          (let em (alloc_bytes (select (gt bn 1) (sub bn 1) 0)))
+          (if (gt bn 1) (then (copy_bytes em 0 body_r 1 (sub bn 1))))
+          (ret (call es_err 0 em))))
+      (let body (alloc_bytes (sub bn 1)))
+      (copy_bytes body 0 body_r 1 (sub bn 1))
+      (ret (call es_search cfg index body))))
+
+  (fn es_bulk
+    (params (ref cfg SearchConfig) (ref ndjson_body bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len ndjson_body) 0) (not (get result ok))))
+    (ret SearchResult)
+    (body
+      (if (eq (len ndjson_body) 0) (then (ret (call es_err 0 "empty bulk body"))))
+      (ret (call es_send cfg "POST" "/_bulk" "application/x-ndjson" ndjson_body))))
+)

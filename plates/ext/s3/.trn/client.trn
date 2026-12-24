@@ -1,0 +1,198 @@
+; Pure-Terrane S3 / R2 / MinIO HTTP(S) client (`ext/s3/client`).
+(module ext/s3/client
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use std/crypto/sigv4 as sv4)
+  (use std/http/client_wire as cw)
+  (use std/http/server as srv)
+  (use ext/http/client as hc)
+  (use ext/s3/xml as sx)
+
+  (struct S3Config
+    (field endpoint bytes)
+    (field region bytes)
+    (field access_key bytes)
+    (field secret_key bytes)
+    (field session_token bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct S3Result
+    (field ok bool)
+    (field status i64)
+    (field etag bytes)
+    (field body bytes)
+    (field err_msg bytes))
+
+  (fn s3_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret S3Result)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new S3Result false status e e msg))))
+
+  (fn s3_config_default
+    (params (ref endpoint bytes) (ref region bytes) (ref access_key bytes) (ref secret_key bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret S3Config)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new S3Config endpoint region access_key secret_key e e 10000))))
+
+  (fn s3_config_with_ca_pem
+    (params (ref cfg S3Config) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret S3Config)
+    (body
+      (ret (new S3Config (get cfg endpoint) (get cfg region) (get cfg access_key) (get cfg secret_key)
+                (get cfg session_token) ca_pem (get cfg timeout_ms)))))
+
+  (fn s3_config_with_session_token
+    (params (ref cfg S3Config) (ref token bytes))
+    (eff alloc)
+    (ens (eq (len (get result session_token)) (len token)))
+    (ret S3Config)
+    (body
+      (ret (new S3Config (get cfg endpoint) (get cfg region) (get cfg access_key) (get cfg secret_key)
+                token (get cfg ca_pem) (get cfg timeout_ms)))))
+
+  (fn s3_send_signed
+    (params (ref cfg S3Config) (ref method bytes) (ref canonical_uri bytes)
+            (ref canonical_query bytes) (ref content_type bytes) (ref body bytes))
+    (eff alloc clock fs http net rng)
+    (ret S3Result)
+    (body
+      (let pu (call cw::parse_url (get cfg endpoint)))
+      (if (not (get pu ok)) (then (ret (call s3_err 0 "invalid S3 endpoint URL"))))
+      (let host_hdr (call sv4::sigv4_host_header (get pu host) (get pu port) (get pu is_https)))
+      (let now_s (div (call clk::now_ns) 1000000000))
+      (let amz_date (call sv4::sigv4_format_amz_date now_s))
+      (let creds (call sv4::sigv4_creds_with_token (get cfg access_key) (get cfg secret_key)
+                       (get cfg session_token) (get cfg region) "s3"))
+      (let sig_hdrs (call sv4::sigv4_sign_headers creds amz_date method host_hdr canonical_uri canonical_query "" body))
+      (let hdr_sb (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes hdr_sb sig_hdrs))
+      (if (gt (len content_type) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hdr_sb "\r\nContent-Type: "))
+          (do (call sb::str_buf_push_bytes hdr_sb content_type))))
+      (let tgt_sb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes tgt_sb canonical_uri))
+      (if (gt (len canonical_query) 0)
+        (then
+          (do (call sb::str_buf_push_u8 tgt_sb 63))
+          (do (call sb::str_buf_push_bytes tgt_sb canonical_query))))
+      (let c0 (call hc::client_new (get cfg endpoint)))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let res (call hc::client_send c4 method (call sb::str_buf_finish tgt_sb) (call sb::str_buf_finish hdr_sb) body))
+      (if (not (get res ok)) (then (ret (call s3_err (get res status) (get res err_msg)))))
+      (let st (get res status))
+      (let etag (call srv::header_value (get res headers) "etag"))
+      (if (or (lt st 200) (ge st 300))
+        (then
+          (let code (call sx::s3_parse_error_code (get res body)))
+          (let msg (select (gt (len code) 0) code "S3 non-2xx HTTP status"))
+          (ret (new S3Result false st etag (get res body) msg))))
+      (ret (new S3Result true st etag (get res body) ""))))
+
+  (fn s3_create_bucket
+    (params (ref cfg S3Config) (ref bucket bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (ge (len bucket) 3) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (lt (len bucket) 3) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (let uri (call sx::s3_encode_key_path bucket ""))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (ret (call s3_send_signed cfg "PUT" uri "" "" ""))))
+
+  (fn s3_put_object
+    (params (ref cfg S3Config) (ref bucket bytes) (ref key bytes) (ref content_type bytes) (ref body bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (call s3_err 0 "invalid S3 bucket or key"))))
+      (let uri (call sx::s3_encode_key_path bucket key))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (let ct (select (gt (len content_type) 0) content_type "application/octet-stream"))
+      (ret (call s3_send_signed cfg "PUT" uri "" ct body))))
+
+  (fn s3_get_object
+    (params (ref cfg S3Config) (ref bucket bytes) (ref key bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (call s3_err 0 "invalid S3 bucket or key"))))
+      (let uri (call sx::s3_encode_key_path bucket key))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (ret (call s3_send_signed cfg "GET" uri "" "" ""))))
+
+  (fn s3_head_object
+    (params (ref cfg S3Config) (ref bucket bytes) (ref key bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (call s3_err 0 "invalid S3 bucket or key"))))
+      (let uri (call sx::s3_encode_key_path bucket key))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (ret (call s3_send_signed cfg "HEAD" uri "" "" ""))))
+
+  (fn s3_delete_object
+    (params (ref cfg S3Config) (ref bucket bytes) (ref key bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (call s3_err 0 "invalid S3 bucket or key"))))
+      (let uri (call sx::s3_encode_key_path bucket key))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (ret (call s3_send_signed cfg "DELETE" uri "" "" ""))))
+
+  (fn s3_list_objects_v2
+    (params (ref cfg S3Config) (ref bucket bytes) (ref prefix bytes) (val max_keys i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (ge (len bucket) 3) (not (get result ok))))
+    (ret S3Result)
+    (body
+      (if (lt (len bucket) 3) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (let uri (call sx::s3_encode_key_path bucket ""))
+      (if (eq (len uri) 0) (then (ret (call s3_err 0 "invalid S3 bucket"))))
+      (let q (call sx::s3_list_v2_query prefix max_keys))
+      (let r (call s3_send_signed cfg "GET" uri q "" ""))
+      (if (not (get r ok)) (then (ret r)))
+      (let keys (call sx::s3_parse_list_keys (get r body)))
+      (ret (new S3Result true (get r status) (get r etag) keys ""))))
+
+  (fn s3_presign_get
+    (params (ref cfg S3Config) (ref bucket bytes) (ref key bytes) (val expires_secs i64))
+    (eff alloc clock)
+    (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (alloc_bytes 0))))
+      (let uri (call sx::s3_encode_key_path bucket key))
+      (if (eq (len uri) 0) (then (ret (alloc_bytes 0))))
+      (let pu (call cw::parse_url (get cfg endpoint)))
+      (if (not (get pu ok)) (then (ret (alloc_bytes 0))))
+      (let host_hdr (call sv4::sigv4_host_header (get pu host) (get pu port) (get pu is_https)))
+      (let sh (call sb::str_buf_new 96))
+      (if (get pu is_https)
+        (then (do (call sb::str_buf_push_bytes sh "https://")))
+        (else (do (call sb::str_buf_push_bytes sh "http://"))))
+      (do (call sb::str_buf_push_bytes sh host_hdr))
+      (let now_s (div (call clk::now_ns) 1000000000))
+      (let amz_date (call sv4::sigv4_format_amz_date now_s))
+      (let creds (call sv4::sigv4_creds_with_token (get cfg access_key) (get cfg secret_key)
+                       (get cfg session_token) (get cfg region) "s3"))
+      (ret (call sv4::sigv4_presign_url creds amz_date expires_secs "GET" (call sb::str_buf_finish sh) host_hdr uri))))
+)
