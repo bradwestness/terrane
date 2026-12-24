@@ -1,0 +1,126 @@
+# httparena/core
+
+Pure/alloc Z3-verified dataset JSON processor, query/body integer parser, traversal-safe static
+path sanitizer, MIME classifier, `Accept-Encoding` negotiator, `DATABASE_URL` parser, and
+named-entity HTML fortune renderer for `http-arena/HttpArena`. Zero network, filesystem, or I/O
+capabilities.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/json` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 64 KB
+- Max fn params: <= 10
+- Max fn branches: <= 60
+- Max loop depth: <= 4
+- Max fn lines: <= 150
+- Max file lines: <= 480
+- Overflow: checked
+
+## Behavior
+
+### `parse_query_i64(query: bytes, key: bytes, fallback: int) -> int`
+Extracts signed decimal integer parameter `key` from HTTP query string `query`, returning
+`fallback` if missing or non-numeric.
+
+| query | key | fallback | returns |
+| --- | --- | --- | --- |
+| "a=13&b=42" | "a" | 0 | 13 |
+| "a=13&b=42" | "b" | 0 | 42 |
+| "m=3" | "m" | 1 | 3 |
+| "min=10&max=50&limit=50" | "max" | 100 | 50 |
+| "a=abc" | "a" | 7 | 7 |
+
+### `parse_body_i64(body: bytes) -> int`
+Trims ASCII whitespace from `body` and parses a signed decimal integer (returning `0` on empty or
+non-numeric input).
+
+| body | returns |
+| --- | --- |
+| "20" | 20 |
+| "  -15\r\n" | -15 |
+| "" | 0 |
+| "abc" | 0 |
+
+### `process_dataset_json(dataset_raw: bytes, count: int, mult: int) -> bytes`
+Parses up to `count` item objects from JSON array `dataset_raw` (`id`, `name`, `category`,
+`price`, `quantity`, `active`, `tags`, `rating: {score, count}`), computes
+`total = price * quantity * mult`, and serializes `{"items":[...],"count":N}` fresh on every call.
+
+- Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
+- Returns `len(result) >= 21`
+
+| dataset_raw | count | mult | returns |
+| --- | --- | --- | --- |
+| "[]" | 5 | 2 | "{\"items\":[],\"count\":0}" |
+| "[{\"id\":1,\"name\":\"A\",\"category\":\"C\",\"price\":10,\"quantity\":3,\"active\":true,\"tags\":[\"t\"],\"rating\":{\"score\":5,\"count\":2}}]" | 1 | 2 | "{\"items\":[{\"id\":1,\"name\":\"A\",\"category\":\"C\",\"price\":10,\"quantity\":3,\"active\":true,\"tags\":[\"t\"],\"rating\":{\"score\":5,\"count\":2},\"total\":60}],\"count\":1}" |
+
+### `sanitize_static_path(raw_rel: bytes) -> bytes`
+Percent-decodes `raw_rel` and rejects empty paths, leading slashes, NUL bytes, backslashes, or
+`..` traversal segments. Returns the safe relative path or empty bytes if unsafe.
+
+- Returns `len(result) <= len(raw_rel)`
+
+| raw_rel | returns |
+| --- | --- |
+| "index.html" | "index.html" |
+| "assets/app.js" | "assets/app.js" |
+| "../etc/passwd" | "" |
+| "%2e%2e/secret" | "" |
+| "/etc/passwd" | "" |
+| "" | "" |
+
+### `mime_for_path(path: bytes) -> bytes`
+Returns the canonical HTTP `Content-Type` for static asset `path` based on its file extension.
+
+- Returns `len(result) >= 8`
+
+| path | returns |
+| --- | --- |
+| "index.html" | "text/html; charset=utf-8" |
+| "style.css" | "text/css; charset=utf-8" |
+| "app.js" | "application/javascript" |
+| "data.json" | "application/json" |
+| "font.woff2" | "font/woff2" |
+| "file.bin" | "application/octet-stream" |
+
+### `accepts_encoding(hdr: bytes, enc: bytes) -> bool`
+Returns `true` iff HTTP `Accept-Encoding` header `hdr` lists token `enc` (case-insensitive)
+without an explicit `q=0` rejection.
+
+| hdr | enc | returns |
+| --- | --- | --- |
+| "gzip, deflate, br" | "gzip" | true |
+| "gzip, deflate, br" | "br" | true |
+| "gzip;q=0, br;q=1.0" | "gzip" | false |
+| "identity" | "gzip" | false |
+| "" | "gzip" | false |
+
+### `format_fortunes_html(rows_tlv: bytes) -> bytes`
+Decodes `[i64_le id][u32_le msg_len][msg]` rows from `rows_tlv`, appends the mandatory runtime
+fortune `(0, "Additional fortune added at request time.")`, sorts by `message` in ascending byte
+order, and renders the HttpArena/TFB HTML table with named HTML entity escaping (`&lt;`, `&gt;`,
+`&amp;`, `&quot;`, `&#39;`).
+
+- Returns `len(result) >= 160`
+
+| rows_tlv | returns |
+| --- | --- |
+| "" | "<!DOCTYPE html><html><head><title>Fortunes</title></head><body><table><tr><th>id</th><th>message</th></tr><tr><td>0</td><td>Additional fortune added at request time.</td></tr></table></body></html>" |
+
+### `parse_database_url(url: bytes) -> bytes`
+Parses `postgres://user:pass@host:port/db` (or `postgresql://...`) into a 5-field length-prefixed
+buffer `[u32 host][u32 port_str][u32 user][u32 pass][u32 db]`, or empty bytes if invalid.
+
+- Returns `len(result) == 0 or len(result) >= 20`
+
+| url | returns |
+| --- | --- |
+| "postgres://bench:pass@127.0.0.1:5432/arena" | "\u0009\u0000\u0000\u0000127.0.0.1\u0004\u0000\u0000\u00005432\u0005\u0000\u0000\u0000bench\u0004\u0000\u0000\u0000pass\u0005\u0000\u0000\u0000arena" |
+| "http://invalid" | "" |
+| "" | "" |

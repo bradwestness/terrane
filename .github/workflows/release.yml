@@ -103,7 +103,7 @@ jobs:
              /tmp/terrane-rel/bin/terrane-net \
              /tmp/terrane-rel/bin/terrane-mcp \
              /tmp/terrane-rel/pkg/
-          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext \
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi \
             | tar -xf - -C /tmp/terrane-rel/pkg
           tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
             terrane terrane-verify terrane-build terrane-net terrane-mcp plates
@@ -129,7 +129,7 @@ jobs:
             cmp -s "/tmp/terrane-rel/pkg/$name" "/tmp/terrane-rel/cross-check/$name"
             chmod +x "/tmp/terrane-rel/pkg/$name"
           done
-          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext \
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi \
             | tar -xf - -C /tmp/terrane-rel/pkg
           tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
             terrane terrane-verify terrane-build terrane-net terrane-mcp plates
@@ -146,7 +146,7 @@ jobs:
           if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
           New-Item -ItemType Directory -Force -Path "$pkg\plates", dist | Out-Null
           Copy-Item "$rel\bin\*.exe" $pkg -Force
-          foreach ($sub in @('std', 'ext')) {
+          foreach ($sub in @('std', 'ext', 'ffi')) {
             Copy-Item -Recurse -Force "plates\$sub" "$pkg\plates\$sub"
             Get-ChildItem -Path "$pkg\plates\$sub" -Directory -Recurse | Where-Object {
               $_.Name -eq 'tests' -or ($_.Name -eq 'build' -and $_.Parent.Name -eq '.trn')
@@ -309,3 +309,65 @@ jobs:
             exit 0
           fi
           echo "Winget manifests generated at release-manifests/winget/manifests/b/bradwestness/terrane/${VERSION} and attached to GitHub Release."
+
+  publish-ghcr:
+    name: Publish Multi-Arch GHCR Toolchain Image
+    needs: [validate, build, publish]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
+
+      - name: Download Linux release archives (amd64 + arm64)
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*-unknown-linux-gnu
+          merge-multiple: true
+          path: dist
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          MINOR="${VERSION%.*}"
+          {
+            echo "list<<EOF"
+            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${TAG}"
+            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${VERSION}"
+            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${MINOR}"
+            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          build-args: |
+            BUILD_SOURCE=dist
+            TERRANE_VERSION=${{ needs.validate.outputs.version }}

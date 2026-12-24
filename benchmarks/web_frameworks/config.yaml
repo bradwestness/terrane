@@ -1,0 +1,15 @@
+# Framework metadata for `the-benchmarker/web-frameworks` (v2 contract).
+# Copy into `terrane/terrane/config.yaml` when submitting upstream.
+specs: v2
+
+reviewers:
+  - bradwestness
+
+framework:
+  website: terrane.westness.cc
+  github: bradwestness/terrane
+  version: 0.11
+
+engines:
+  default:
+    command: /usr/local/bin/server --host 0.0.0.0 --port 3000
