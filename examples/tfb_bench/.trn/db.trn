@@ -14,6 +14,20 @@
     (field st_commit i64)
     (field ok bool))
 
+  (struct FortuneScratch
+    (field ord buf)
+    (field row_d bytes)
+    (field row_c buf)
+    (field page_d bytes)
+    (field page_c buf))
+
+  (fn new_fortune_scratch
+    (params)
+    (eff alloc)
+    (ret FortuneScratch)
+    (body
+      (ret (new FortuneScratch (alloc 64) (alloc_bytes 4096) (alloc 1) (alloc_bytes 4096) (alloc 1)))))
+
   ; Fast deterministic per-worker xorshift64* PRNG returning `1..=10000`.
   (fn next_world_id
     (params (mut rng buf))
@@ -349,16 +363,17 @@
           (set cnt (add cnt 1))))
       (ret cnt)))
 
-  (fn render_fortunes_html
-    (params (ref ids buf) (ref offs buf) (ref lens buf) (ref slab bytes) (val cnt_in i64))
+  (fn render_fortunes_html_into
+    (params (ref ids buf) (ref offs buf) (ref lens buf) (ref slab bytes) (val cnt_in i64) (mut fs FortuneScratch))
     (eff alloc)
-    (ret bytes)
+    (ret i64)
     (body
       (let c0 (select (lt cnt_in 0) 0 (select (gt cnt_in 64) 64 cnt_in)))
       (let c1 (select (lt c0 (len ids)) c0 (len ids)))
       (let c2 (select (lt c1 (len offs)) c1 (len offs)))
       (let cnt (select (lt c2 (len lens)) c2 (len lens)))
-      (let ord (alloc 64))
+      (let ord (get fs ord))
+      (if (or (lt (len ord) 64) (lt (len (get fs row_c)) 1) (lt (len (get fs page_c)) 1)) (then (ret 0)))
       (let_mut oi 0)
       (while (inv (and (ge oi 0) (le oi cnt))) (decreases (sub cnt oi)) (lt oi cnt)
         (store ord oi oi)
@@ -378,8 +393,8 @@
               (set j (sub j 1)))
             (store ord j key_idx)
             (set si (add si 1)))))
-      (let_mut row_d (alloc_bytes 1536))
-      (let row_c (alloc 1))
+      (let_mut row_d (get fs row_d))
+      (let row_c (get fs row_c))
       (store row_c 0 0)
       (let slen (len slab))
       (let_mut ri 0)
@@ -392,19 +407,30 @@
             (let ml (load lens idx))
             (if (and (ge mo 0) (ge ml 0) (le mo slen) (le ml (sub slen mo)))
               (then
-                (let msg_s (subslice_bytes slab mo ml))
-                (set row_d (call v_row::render_into row_d row_c fid msg_s))))))
+                (set row_d (call v_row::render_into row_d row_c fid slab mo ml))))))
         (set ri (add ri 1)))
       (let rcnt (load row_c 0))
       (let rlen (select (and (ge rcnt 0) (le rcnt (len row_d))) rcnt 0))
-      (let rows_b (subslice_bytes row_d 0 rlen))
-      (let page_c (alloc 1))
+      (let_mut page_d (get fs page_d))
+      (let page_c (get fs page_c))
       (store page_c 0 0)
-      (let page_cap (select (le rlen 16384) (add rlen 256) 2048))
-      (let page_d (call v_page::render_into (alloc_bytes page_cap) page_c rows_b))
+      (set page_d (call v_page::render_into page_d page_c row_d 0 rlen))
+      (set_field fs row_d row_d)
+      (set_field fs page_d page_d)
       (let pcnt (load page_c 0))
       (let plen (select (and (ge pcnt 0) (le pcnt (len page_d))) pcnt 0))
-      (ret (subslice_bytes page_d 0 plen))))
+      (ret plen)))
+
+  (fn render_fortunes_html
+    (params (ref ids buf) (ref offs buf) (ref lens buf) (ref slab bytes) (val cnt_in i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let fs (call new_fortune_scratch))
+      (let plen (call render_fortunes_html_into ids offs lens slab cnt_in fs))
+      (let pd (get fs page_d))
+      (if (or (lt plen 0) (gt plen (len pd))) (then (ret "")))
+      (ret (subslice_bytes pd 0 plen))))
 
   (fn handle_fortunes
     (params (mut tdb TfbDb))
