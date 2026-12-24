@@ -113,6 +113,13 @@
     (ret cs::EmitState)
     (body (ret (call prepare_inner_a64_macho source false false))))
 
+  (fn prepare_harness_a64_macho_prof
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_a64_macho source false true))))
+
   (fn a64_patch_got_adrp_x9
     (params (mut code bytes) (val patch_off i64) (val data_rel_off i64))
     (eff)

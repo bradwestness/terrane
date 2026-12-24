@@ -38,6 +38,13 @@ Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) 
 
 - Given `len(source) <= 4194303`
 
+### `prepare_harness_a64_macho_prof(source: bytes) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module with `SIGPROF` and arena allocation profiling enabled (`--profile`) for streaming Wasm library appending.
+
+- Given `len(source) <= 4194303`
+- Returns `len(result.st) >= 0`
+
 ### `finalize_harness_a64_macho(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
 
 Re-patches `ADRP+ADD` rodata relocations in `final_code` and packs the final self-signed Apple Silicon ARM64 Mach-O binary.
