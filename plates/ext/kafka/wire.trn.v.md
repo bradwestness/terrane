@@ -82,6 +82,39 @@ Decodes a `Metadata` v1 response extracting the first broker (`host`, `port`, `n
 first topic's `error_code`, `partition_count`, and partition-0 `leader_id`.
 - When `len(resp) < 4`, returns `not result.ok`
 
+### `decode_metadata_partition_leader(resp: bytes, topic: bytes, partition: int) -> KafkaCoordResp`
+Resolves the leader broker `(node_id, host, port)` for `(topic, partition)` from a multi-broker
+`Metadata` v1 response (matching exact `topic` when non-empty and exact `partition`, then looking
+up `leader_id` across all advertised brokers).
+- When `len(resp) < 8`, returns `not result.ok`
+
+### `is_retriable_leader_error(err_code: int) -> bool`
+Returns `true` iff `err_code` indicates a retriable partition-leader metadata redirect
+(`3` UNKNOWN_TOPIC_OR_PARTITION, `5` LEADER_NOT_AVAILABLE, `6` NOT_LEADER_OR_FOLLOWER,
+`7` REQUEST_TIMED_OUT, or `9` REPLICA_NOT_AVAILABLE).
+
+| err_code | returns |
+| --- | --- |
+| 0 | false |
+| 3 | true |
+| 5 | true |
+| 6 | true |
+| 7 | true |
+| 9 | true |
+| 16 | false |
+
+### `is_retriable_coord_error(err_code: int) -> bool`
+Returns `true` iff `err_code` indicates a retriable group-coordinator redirect
+(`14` COORDINATOR_LOAD_IN_PROGRESS, `15` COORDINATOR_NOT_AVAILABLE, or `16` NOT_COORDINATOR).
+
+| err_code | returns |
+| --- | --- |
+| 0 | false |
+| 6 | false |
+| 14 | true |
+| 15 | true |
+| 16 | true |
+
 ### `encode_list_offsets_req(corr_id: int, client_id: bytes, topic: bytes, partition: int, timestamp: int) -> bytes`
 Encodes a Kafka `ListOffsets` v2 request (`OFFSET_EARLIEST = -2`, `OFFSET_LATEST = -1`).
 - Returns `len(result) >= 35`

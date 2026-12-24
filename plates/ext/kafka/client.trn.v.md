@@ -54,6 +54,11 @@ Returns a copy of `cfg` configured for SASL `SCRAM-SHA-512` authentication.
 Returns a copy of `cfg` configured for SASL `OAUTHBEARER` authentication.
 - Returns `result.sasl_mech == 4`
 
+### `kafka_config_with_endpoint(cfg: KafkaConfig, host: bytes, port: int) -> KafkaConfig`
+Returns a copy of `cfg` targeting broker `(host, port)` while preserving TLS, SASL, client ID,
+and timeout settings.
+- Returns `result.port == port and result.use_tls == cfg.use_tls and result.sasl_mech == cfg.sasl_mech`
+
 ### `kafka_connect(cfg: KafkaConfig) -> KafkaConn`
 Connects over TCP or TLS 1.3 to `(cfg.host, cfg.port)`, negotiates `ApiVersions` v0, and runs
 `SaslHandshake` v1 + `SaslAuthenticate` v1 when `cfg.sasl_mech != SASL_NONE`. Fails closed on
@@ -87,6 +92,11 @@ Queries `ApiVersions` v0 and returns the broker's maximum supported version for 
 
 ### `kafka_metadata(conn: KafkaConn, topic: bytes) -> ext/kafka/wire::KafkaMetaResp`
 Queries `Metadata` v1 for `topic` (or all topics when `topic` is empty).
+- When `not conn.ok`, returns `not result.ok`
+
+### `kafka_partition_leader(conn: KafkaConn, topic: bytes, partition: int) -> ext/kafka/wire::KafkaCoordResp`
+Queries `Metadata` v1 for `topic` and resolves the leader broker `(node_id, host, port)` for
+`partition`.
 - When `not conn.ok`, returns `not result.ok`
 
 ### `kafka_list_offsets(conn: KafkaConn, topic: bytes, partition: int, timestamp: int) -> ext/kafka/wire::KafkaOffsetResp`
@@ -134,6 +144,19 @@ Joins the consumer group (via KIP-848 `ConsumerGroupHeartbeat` or classic
 `OffsetFetch` with `ListOffsets(OFFSET_EARLIEST)` fallback.
 - When `not conn.ok`, returns `not result`
 - Unchecked: `performs live TCP/TLS Kafka broker RPC over net effect; covered by E2E Suite #89`
+
+### `kafka_consumer_join_on_coord(conn: KafkaConn, consumer: KafkaConsumer) -> bool`
+Runs classic `JoinGroup` -> `SyncGroup` (or KIP-848 `ConsumerGroupHeartbeat`) directly against
+the routed group coordinator connection `conn` without issuing `FindCoordinator` or
+`ListOffsets`.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live coordinator RPC over net effect; covered by multi-broker E2E suite`
+
+### `kafka_consumer_heartbeat(conn: KafkaConn, consumer: KafkaConsumer) -> bool`
+Sends a single classic `Heartbeat` v1 (or KIP-848 `ConsumerGroupHeartbeat`) request on the
+routed group coordinator connection `conn`.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live coordinator heartbeat RPC over net effect; covered by multi-broker E2E suite`
 
 ### `kafka_consumer_poll(conn: KafkaConn, consumer: KafkaConsumer, max_bytes: int, max_wait_ms: int) -> KafkaFetchResult`
 Sends a consumer-group heartbeat, fetches records from `consumer.next_offset`, verifies CRC32C

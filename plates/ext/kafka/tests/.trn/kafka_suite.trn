@@ -80,6 +80,12 @@
       ; Verify KIP-848 request encoder emits valid frame
       (let kreq (call wire::encode_kip848_heartbeat_req 9 "trn" "grp1" "" 0 "events" 30000))
       (if (lt (len kreq) 26) (then (ret false)))
+      ; Multi-broker Metadata v1 response: 2 brokers (id=1 b1:9092, id=2 b2:9093), ctrl=1, 1 topic "ev", 2 partitions (p0->leader 1, p1->leader 2)
+      (let mraw "\x00\x00\x00\x05\x00\x00\x00\x02\x00\x00\x00\x01\x00\x02b1\x00\x00\x23\x84\xff\xff\x00\x00\x00\x02\x00\x02b2\x00\x00\x23\x85\xff\xff\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x02ev\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00")
+      (let l0 (call wire::decode_metadata_partition_leader mraw "ev" 0))
+      (if (or (not (get l0 ok)) (ne (get l0 node_id) 1) (ne (get l0 port) 9092) (not (call cur::bytes_eq (get l0 host) "b1"))) (then (ret false)))
+      (let l1 (call wire::decode_metadata_partition_leader mraw "ev" 1))
+      (if (or (not (get l1 ok)) (ne (get l1 node_id) 2) (ne (get l1 port) 9093) (not (call cur::bytes_eq (get l1 host) "b2"))) (then (ret false)))
       (ret true)))
 
   (fn test_sasl_plain_scram256_scram512_and_oauthbearer

@@ -19329,6 +19329,363 @@ class NativeCliSuite:
             assert metrics["update_cel_ok"] == 1, f"metrics={metrics}"
             assert metrics["delete_cel_ok"] == 1, f"metrics={metrics}"
 
+    def test_kafka_multibroker_cluster_routing_and_exec_envp(self) -> None:
+        """Suite #93: POSIX/Windows terrane run + exec_inherit envp inheritance AND 4-broker KafkaCluster routing/failover."""
+        import socket
+        import struct
+        import threading
+
+        with tempfile.TemporaryDirectory(prefix="trn-mb-envp-") as td:
+            work = Path(td)
+
+            # Part A: Verify `terrane run` forwards parent environment variables (envp) to child process!
+            env_dir = work / "env_probe"
+            (env_dir / ".trn").mkdir(parents=True)
+            (env_dir / "_plate.trn.v.md").write_text(
+                "# env_probe\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n"
+                "- Wasm size: <= 64 KB\n- Memory: <= 2 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (env_dir / "main.trn.v.md").write_text(
+                "# env_probe/main\n\n## Dependencies\n- `std` (allow: `alloc, io`)\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nPrints TERRANE_ENVP_PROBE.\n"
+                "- Unchecked: `envp test entrypoint`\n",
+                encoding="utf-8",
+            )
+            (env_dir / ".trn" / "main.trn").write_text(
+                "(module env_probe/main\n"
+                "  (use std/io/console as con)\n"
+                "  (fn main (params (ref args bytes)) (eff alloc io) (ret i64)\n"
+                "    (body\n"
+                "      (let _a (len args))\n"
+                "      (do (call con::println (call con::env_get \"TERRANE_ENVP_PROBE\")))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            child_env = os.environ.copy()
+            child_env["TERRANE_ENVP_PROBE"] = "envp-inherited-ok-93"
+            r_env = subprocess.run(
+                [self.terrane, "run", str(env_dir)],
+                cwd=self.repo_root,
+                env=child_env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            assert r_env.returncode == 0, f"terrane run env_probe failed: {r_env.stdout} {r_env.stderr}"
+            assert "envp-inherited-ok-93" in r_env.stdout, f"envp not inherited via terrane run: {r_env.stdout!r}"
+
+            # Part B: 4-broker live multi-broker Kafka cluster (Bootstrap B0, Leader B1 -> Failover B2, Coord B3)
+            def kstr(s: str | None) -> bytes:
+                if s is None:
+                    return struct.pack(">h", -1)
+                b = s.encode("utf-8")
+                return struct.pack(">h", len(b)) + b
+
+            def kbytes(b: bytes) -> bytes:
+                return struct.pack(">i", len(b)) + b
+
+            def rd_kstr(buf: bytes, pos: int) -> tuple[str, int]:
+                ln = struct.unpack_from(">h", buf, pos)[0]
+                pos += 2
+                if ln < 0:
+                    return "", pos
+                return buf[pos : pos + ln].decode("utf-8"), pos + ln
+
+            def rd_kbytes(buf: bytes, pos: int) -> tuple[bytes, int]:
+                ln = struct.unpack_from(">i", buf, pos)[0]
+                pos += 4
+                if ln < 0:
+                    return b"", pos
+                return buf[pos : pos + ln], pos + ln
+
+            def recv_exact(sock: socket.socket, n: int) -> bytes:
+                out = bytearray()
+                while len(out) < n:
+                    chunk = sock.recv(n - len(out))
+                    if not chunk:
+                        raise EOFError("eof")
+                    out.extend(chunk)
+                return bytes(out)
+
+            lock = threading.Lock()
+            state = {
+                "leader_node": 101,
+                "b1_produces": 0,
+                "logs": [],
+                "next_off": 0,
+                "committed": -1,
+            }
+            metrics = {
+                "sasl_plain": {100: 0, 101: 0, 102: 0, 103: 0},
+                "b0_meta": 0,
+                "b0_find_coord": 0,
+                "b1_produce_ok": 0,
+                "b1_redirect_sent": 0,
+                "b2_produce_ok": 0,
+                "b2_fetch_ok": 0,
+                "b3_join": 0,
+                "b3_sync": 0,
+                "b3_hb": 0,
+                "b3_commit": 0,
+                "b3_leave": 0,
+                "wrong_broker_rpcs": 0,
+            }
+
+            servers: dict[int, socket.socket] = {}
+            ports: dict[int, int] = {}
+            for nid in (100, 101, 102, 103):
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("127.0.0.1", 0))
+                s.listen(16)
+                s.settimeout(0.2)
+                servers[nid] = s
+                ports[nid] = s.getsockname()[1]
+
+            stop_ev = threading.Event()
+
+            def handle_broker_conn(nid: int, conn: socket.socket) -> None:
+                try:
+                    conn.settimeout(5.0)
+                    while not stop_ev.is_set():
+                        try:
+                            hdr = recv_exact(conn, 4)
+                        except (EOFError, OSError):
+                            break
+                        flen = struct.unpack(">I", hdr)[0]
+                        req = recv_exact(conn, flen)
+                        api_key, _api_ver, corr_id = struct.unpack_from(">hhi", req, 0)
+                        _cid, pos = rd_kstr(req, 8)
+                        resp_body = b""
+                        if api_key == 18:  # ApiVersions v0
+                            apis = [(0, 0, 9), (1, 0, 12), (2, 0, 5), (3, 0, 9), (8, 0, 8), (9, 0, 7),
+                                    (10, 0, 3), (11, 0, 6), (12, 0, 4), (13, 0, 4), (14, 0, 4), (17, 0, 1), (18, 0, 3), (36, 0, 2)]
+                            resp_body = struct.pack(">hi", 0, len(apis)) + b"".join(struct.pack(">hhh", *a) for a in apis)
+                        elif api_key == 17:  # SaslHandshake v1
+                            resp_body = struct.pack(">hi", 0, 1) + kstr("PLAIN")
+                        elif api_key == 36:  # SaslAuthenticate v1
+                            ab, pos = rd_kbytes(req, pos)
+                            assert ab == b"\x00confluent-key\x00confluent-secret", f"bad PLAIN on {nid}: {ab!r}"
+                            with lock:
+                                metrics["sasl_plain"][nid] += 1
+                            resp_body = struct.pack(">h", 0) + kstr(None) + kbytes(b"") + struct.pack(">q", 0)
+                        elif api_key == 3:  # Metadata v1 (expected on B0)
+                            with lock:
+                                metrics["b0_meta"] += 1
+                                cur_leader = state["leader_node"]
+                            brokers_b = struct.pack(">i", 4)
+                            for b_id in (100, 101, 102, 103):
+                                brokers_b += struct.pack(">i", b_id) + kstr("127.0.0.1") + struct.pack(">i", ports[b_id]) + kstr(None)
+                            # Topic "orders" with 2 partitions: p0->100, p1->cur_leader
+                            parts_b = (
+                                struct.pack(">i", 2)
+                                + struct.pack(">hiiii", 0, 0, 100, 0, 0)
+                                + struct.pack(">hiiii", 0, 1, cur_leader, 0, 0)
+                            )
+                            resp_body = brokers_b + struct.pack(">ii", 100, 1) + struct.pack(">h", 0) + kstr("orders") + b"\x00" + parts_b
+                        elif api_key == 10:  # FindCoordinator v1 (expected on B0 -> routes to B3)
+                            with lock:
+                                metrics["b0_find_coord"] += 1
+                            resp_body = struct.pack(">ih", 0, 0) + kstr(None) + struct.pack(">i", 103) + kstr("127.0.0.1") + struct.pack(">i", ports[103])
+                        elif api_key == 0:  # Produce v7
+                            _tid, pos = rd_kstr(req, pos)
+                            pos += 10
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part = struct.unpack_from(">ii", req, pos)
+                            pos += 8
+                            raw_batch, pos = rd_kbytes(req, pos)
+                            if nid not in (101, 102):
+                                with lock:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqqq", 1, part, 6, -1, -1, 0) + struct.pack(">i", 0)
+                            else:
+                                with lock:
+                                    if nid == 101 and state["b1_produces"] >= 1:
+                                        # Simulate leader failover: B1 returns NOT_LEADER_OR_FOLLOWER (6) and shifts leader to B2 (102)!
+                                        state["leader_node"] = 102
+                                        metrics["b1_redirect_sent"] += 1
+                                        err = 6
+                                        boff = -1
+                                    else:
+                                        boff = state["next_off"]
+                                        patched = struct.pack(">q", boff) + raw_batch[8:]
+                                        state["logs"].append((boff, patched))
+                                        state["next_off"] = boff + 1
+                                        err = 0
+                                        if nid == 101:
+                                            state["b1_produces"] += 1
+                                            metrics["b1_produce_ok"] += 1
+                                        else:
+                                            metrics["b2_produce_ok"] += 1
+                                resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqqq", 1, part, err, boff, -1, 0) + struct.pack(">i", 0)
+                        elif api_key == 2:  # ListOffsets v2
+                            pos += 9
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, _ts = struct.unpack_from(">iiq", req, pos)
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iihqq", 1, part, 0, 0, 0)
+                        elif api_key == 1:  # Fetch v10 (expected on current leader B2)
+                            pos += 29
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, _cle, foff, _lso, _pmax = struct.unpack_from(">iiiqqi", req, pos)
+                            with lock:
+                                if nid != state["leader_node"]:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                    resp_body = struct.pack(">ihii", 0, 0, 0, 1) + kstr(topic) + struct.pack(">iihqqqi", 1, part, 6, 0, 0, 0, 0) + kbytes(b"")
+                                else:
+                                    metrics["b2_fetch_ok"] += 1
+                                    hw = state["next_off"]
+                                    recs = b""
+                                    for boff, raw_b in state["logs"]:
+                                        if boff >= foff:
+                                            recs = raw_b
+                                            break
+                                    resp_body = struct.pack(">ihii", 0, 0, 0, 1) + kstr(topic) + struct.pack(">iihqqqi", 1, part, 0, hw, hw, 0, 0) + kbytes(recs)
+                        elif api_key == 11:  # JoinGroup v2 (expected on Coordinator B3)
+                            with lock:
+                                if nid != 103:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                else:
+                                    metrics["b3_join"] += 1
+                            resp_body = struct.pack(">ihi", 0, 0, 1) + kstr("range") + kstr("m-mb-1") + kstr("m-mb-1") + struct.pack(">i", 0)
+                        elif api_key == 14:  # SyncGroup v1 (expected on Coordinator B3)
+                            with lock:
+                                if nid != 103:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                else:
+                                    metrics["b3_sync"] += 1
+                            asg = struct.pack(">hi", 0, 1) + kstr("orders") + struct.pack(">ii", 1, 1) + kbytes(b"")
+                            resp_body = struct.pack(">ih", 0, 0) + kbytes(asg)
+                        elif api_key == 9:  # OffsetFetch v3 (expected on Coordinator B3)
+                            _gid, pos = rd_kstr(req, pos)
+                            pos += 4
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part = struct.unpack_from(">ii", req, pos)
+                            with lock:
+                                off = state["committed"]
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iiq", 1, part, off) + kstr(None) + struct.pack(">hh", 0, 0)
+                        elif api_key == 12:  # Heartbeat v1 (expected on Coordinator B3)
+                            with lock:
+                                if nid != 103:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                else:
+                                    metrics["b3_hb"] += 1
+                            resp_body = struct.pack(">ih", 0, 0)
+                        elif api_key == 8:  # OffsetCommit v3 (expected on Coordinator B3)
+                            _gid, pos = rd_kstr(req, pos)
+                            pos += 4
+                            _mid, pos = rd_kstr(req, pos)
+                            pos += 12
+                            topic, pos = rd_kstr(req, pos)
+                            _pcnt, part, coff = struct.unpack_from(">iiq", req, pos)
+                            with lock:
+                                if nid != 103:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                else:
+                                    metrics["b3_commit"] += 1
+                                    state["committed"] = coff
+                            resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iih", 1, part, 0)
+                        elif api_key == 13:  # LeaveGroup v1 (expected on Coordinator B3)
+                            with lock:
+                                if nid != 103:
+                                    metrics["wrong_broker_rpcs"] += 1
+                                else:
+                                    metrics["b3_leave"] += 1
+                            resp_body = struct.pack(">ih", 0, 0)
+                        else:
+                            raise AssertionError(f"unexpected api_key={api_key} on broker {nid}")
+
+                        frame = struct.pack(">i", corr_id) + resp_body
+                        conn.sendall(struct.pack(">I", len(frame)) + frame)
+                finally:
+                    conn.close()
+
+            def serve_broker(nid: int) -> None:
+                srv = servers[nid]
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_broker_conn, args=(nid, c), daemon=True).start()
+
+            threads = [threading.Thread(target=serve_broker, args=(nid,), daemon=True) for nid in (100, 101, 102, 103)]
+            for t in threads:
+                t.start()
+
+            try:
+                mb_dir = work / "mb_kafka"
+                (mb_dir / ".trn").mkdir(parents=True)
+                (mb_dir / "_plate.trn.v.md").write_text(
+                    "# mb_kafka\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n## Limits\n"
+                    "- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (mb_dir / "main.trn.v.md").write_text(
+                    "# mb_kafka/main\n\n## Dependencies\n"
+                    "- `std` (allow: `alloc, clock, fs, io, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nMulti-broker KafkaCluster E2E.\n"
+                    "- Unchecked: `live multi-broker E2E entrypoint`\n",
+                    encoding="utf-8",
+                )
+                (mb_dir / ".trn" / "main.trn").write_text(
+                    f"""(module mb_kafka/main
+  (use std/core/slice as sl)
+  (use ext/kafka/batch as kb)
+  (use ext/kafka/client as kf)
+  (use ext/kafka/cluster as kc)
+
+  (fn main (params (ref args bytes)) (eff alloc clock fs io net rng) (ret i64)
+    (body
+      (let _a (len args))
+      (let cfg0 (call kf::kafka_config_default "127.0.0.1" {ports[100]}))
+      (let cfg (call kf::kafka_config_with_sasl_plain cfg0 "confluent-key" "confluent-secret"))
+      (let_mut cl (call kc::kafka_cluster_connect cfg))
+      (if (not (call kc::kafka_cluster_is_open cl)) (then (ret 1)))
+      ; First produce routes partition 1 -> Broker 101
+      (let p1 (call kc::kafka_cluster_produce_one cl "orders" 1 "k1" "msg-one-zstd-msg-one-zstd" kb::CODEC_ZSTD))
+      (if (or (not (get p1 ok)) (ne (get p1 error_code) 0) (ne (get p1 base_offset) 0)) (then (ret 2)))
+      (if (ne (call kc::kafka_cluster_leader_port cl) {ports[101]}) (then (ret 3)))
+      ; Second produce hits NOT_LEADER_OR_FOLLOWER (6) on 101 -> auto-refreshes Metadata -> succeeds on 102!
+      (let p2 (call kc::kafka_cluster_produce_one cl "orders" 1 "k2" "msg-two-failover-zstd-payload" kb::CODEC_ZSTD))
+      (if (or (not (get p2 ok)) (ne (get p2 error_code) 0) (ne (get p2 base_offset) 1)) (then (ret 4)))
+      (if (ne (call kc::kafka_cluster_leader_port cl) {ports[102]}) (then (ret 5)))
+      ; Consumer group routes coordinator -> Broker 103, fetch -> Broker 102
+      (let_mut cg (call kf::kafka_consumer_new "cg-mb" "orders" 1 false))
+      (if (not (call kc::kafka_cluster_consumer_join cl cg)) (then (ret 6)))
+      (if (ne (call kc::kafka_cluster_coord_port cl) {ports[103]}) (then (ret 7)))
+      (let f1 (call kc::kafka_cluster_consumer_poll cl cg 65536 2000))
+      (if (or (not (get f1 ok)) (not (call sl::bytes_eq (call kb::batch_record_value (get f1 decoded_krb1) 0) "msg-one-zstd-msg-one-zstd")))
+        (then (ret 8)))
+      (let f2 (call kc::kafka_cluster_consumer_poll cl cg 65536 2000))
+      (if (or (not (get f2 ok)) (not (call sl::bytes_eq (call kb::batch_record_value (get f2 decoded_krb1) 0) "msg-two-failover-zstd-payload")))
+        (then (ret 9)))
+      (if (not (call kc::kafka_cluster_consumer_commit cl cg)) (then (ret 10)))
+      (if (not (call kc::kafka_cluster_consumer_leave cl cg)) (then (ret 11)))
+      (do (call kc::kafka_cluster_close cl))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r_mb = run_cmd([self.terrane, "run", str(mb_dir)], cwd=self.repo_root)
+                assert r_mb.returncode == 0, f"mb_kafka failed: {r_mb.stdout} {r_mb.stderr}"
+            finally:
+                stop_ev.set()
+                for s in servers.values():
+                    s.close()
+                for t in threads:
+                    t.join(timeout=2.0)
+
+            assert metrics["wrong_broker_rpcs"] == 0, f"misrouted RPCs: {metrics}"
+            assert all(metrics["sasl_plain"][nid] >= 1 for nid in (100, 101, 102, 103)), f"SASL not inherited on all 4 brokers: {metrics}"
+            assert metrics["b1_produce_ok"] == 1 and metrics["b1_redirect_sent"] == 1, f"metrics={metrics}"
+            assert metrics["b2_produce_ok"] == 1 and metrics["b2_fetch_ok"] == 2, f"metrics={metrics}"
+            assert metrics["b3_join"] == 1 and metrics["b3_sync"] == 1 and metrics["b3_hb"] == 2, f"metrics={metrics}"
+            assert metrics["b3_commit"] == 1 and metrics["b3_leave"] == 1 and state["committed"] == 2, f"metrics={metrics} state={state}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -19423,6 +19780,7 @@ class NativeCliSuite:
             self.test_ext_mssql_tds8_login_fedauth_sp_executesql_and_cel,
             self.test_ext_mysql_tls_caching_sha2_prepared_and_cel,
             self.test_ext_mongo_bson_cel_scram_zstd_and_sql_tlv,
+            self.test_kafka_multibroker_cluster_routing_and_exec_envp,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -14,6 +14,7 @@ producer plus `poll()`-driven consumer group client supporting both classic
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/time` (allow: `clock`)
 - `std/compress` (allow: `alloc`)
 - `std/crypto` (allow: `alloc, rng`)
 - `std/net` (allow: `alloc, fs, net`)
