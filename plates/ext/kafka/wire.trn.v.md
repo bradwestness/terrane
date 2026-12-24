@@ -20,8 +20,15 @@ and KIP-848 `ConsumerGroupHeartbeat` (68, flexible/compact encoding).
 - `API_SYNC_GROUP = 14`
 - `API_SASL_HANDSHAKE = 17`
 - `API_API_VERSIONS = 18`
+- `API_INIT_PRODUCER_ID = 22`
+- `API_ADD_PARTITIONS_TO_TXN = 24`
+- `API_END_TXN = 26`
 - `API_SASL_AUTHENTICATE = 36`
 - `API_CONSUMER_GROUP_HEARTBEAT = 68`
+- `COORD_GROUP = 0`
+- `COORD_TXN = 1`
+- `ISOLATION_READ_UNCOMMITTED = 0`
+- `ISOLATION_READ_COMMITTED = 1`
 - `OFFSET_EARLIEST = -2`
 - `OFFSET_LATEST = -1`
 
@@ -240,3 +247,54 @@ request to join (`member_epoch = 0`), heartbeat (`member_epoch > 0`), or leave
 Decodes a KIP-848 `ConsumerGroupHeartbeat` v0 flexible response returning `ok`, `error_code`,
 `member_id`, `member_epoch`, `heartbeat_interval_ms`, and assigned `partition`.
 - When `len(resp) < 4`, returns `not result.ok`
+
+### `encode_find_coordinator_typed_req(corr_id: int, client_id: bytes, key: bytes, key_type: int) -> bytes`
+Encodes a `FindCoordinator` v1 request with explicit `key_type` (`COORD_GROUP = 0` or `COORD_TXN = 1`).
+- Returns `len(result) >= 17`
+
+### `encode_init_producer_id_req(corr_id: int, client_id: bytes, transactional_id: bytes, txn_timeout_ms: int) -> bytes`
+Encodes an `InitProducerId` v0 (API 22) request (nullable `transactional_id` for idempotent-only
+producers when empty, or non-null for transactional producers).
+- Returns `len(result) >= 20`
+
+### `decode_init_producer_id_resp(resp: bytes) -> KafkaInitPidResp`
+Decodes an `InitProducerId` v0 response returning `ok`, `error_code`, `producer_id`, and `producer_epoch`.
+- When `len(resp) < 20`, returns `not result.ok`
+
+### `encode_add_partitions_to_txn_req(corr_id: int, client_id: bytes, transactional_id: bytes, producer_id: int, producer_epoch: int, topic: bytes, partition: int) -> bytes`
+Encodes an `AddPartitionsToTxn` v0 (API 24) request registering `(topic, partition)` in the
+active transaction.
+- Returns `len(result) >= 38`
+
+### `decode_add_partitions_to_txn_err(resp: bytes) -> int`
+Decodes the partition `error_code` from an `AddPartitionsToTxn` v0 response, returning `-1` on
+truncation.
+
+| resp | returns |
+| --- | --- |
+| "" | -1 |
+| "\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01t\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" | 0 |
+
+### `encode_end_txn_req(corr_id: int, client_id: bytes, transactional_id: bytes, producer_id: int, producer_epoch: int, committed: bool) -> bytes`
+Encodes an `EndTxn` v0 (API 26) request (`committed = true` to commit, `false` to abort).
+- Returns `len(result) >= 27`
+
+### `encode_produce_tx_req(corr_id: int, client_id: bytes, transactional_id: bytes, topic: bytes, partition: int, acks: int, timeout_ms: int, batch_bytes: bytes) -> bytes`
+Encodes a Kafka `Produce` v7 request carrying an optional `transactional_id` (`-1` null when empty)
+and RecordBatch v2 payload.
+- Returns `len(result) >= 34`
+
+### `encode_fetch_isolated_req(corr_id: int, client_id: bytes, topic: bytes, partition: int, fetch_offset: int, max_bytes: int, max_wait_ms: int, isolation_level: int) -> bytes`
+Encodes a Kafka `Fetch` v10 request with explicit `isolation_level` (`0 = READ_UNCOMMITTED`,
+`1 = READ_COMMITTED`).
+- Returns `len(result) >= 64`
+
+### `decode_fetch_aborted_pids(resp: bytes) -> bytes`
+Extracts the `aborted_transactions` `[producer_id: i64_be][first_offset: i64_be]` entries from
+a `Fetch` v10 response as packed 16-byte big-endian pairs (empty if none or invalid).
+- When `len(resp) < 18`, returns `len(result) == 0`
+
+| resp | returns |
+| --- | --- |
+| "" | "" |
+| "\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01t\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00" | "\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00\x00\x00\x00\x02" |

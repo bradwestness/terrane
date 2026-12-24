@@ -5,9 +5,12 @@
   (use std/compress/gzip as gz)
   (use std/compress/zstd as zdec)
   (use std/compress/zstd_enc as zenc)
+  (use ext/kafka/codec as kcod)
 
   (const CODEC_NONE i64 0)
   (const CODEC_GZIP i64 1)
+  (const CODEC_SNAPPY i64 2)
+  (const CODEC_LZ4 i64 3)
   (const CODEC_ZSTD i64 4)
 
   (const MAX_RECORDS i64 1024)

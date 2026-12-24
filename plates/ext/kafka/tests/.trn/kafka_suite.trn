@@ -51,7 +51,19 @@
     (body
       (if (not (call check_codec_roundtrip batch::CODEC_NONE)) (then (ret false)))
       (if (not (call check_codec_roundtrip batch::CODEC_GZIP)) (then (ret false)))
+      (if (not (call check_codec_roundtrip batch::CODEC_SNAPPY)) (then (ret false)))
+      (if (not (call check_codec_roundtrip batch::CODEC_LZ4)) (then (ret false)))
       (if (not (call check_codec_roundtrip batch::CODEC_ZSTD)) (then (ret false)))
+      (let p1 (call batch::batch_pack_record "" "tk" "tx-val-tx-val-tx-val-tx-val" 0 ""))
+      (let txf (call batch::batch_encode_tx 10 1700000000000 batch::CODEC_LZ4 p1 77 3 5 true))
+      (if (or (ne (call batch::batch_frame_len txf 0) (len txf))
+              (call batch::batch_is_control txf 0)
+              (ne (call batch::batch_producer_id txf 0) 77))
+        (then (ret false)))
+      (let dec (call batch::batch_decode txf 65536))
+      (if (or (lt (len dec) 2) (ne (load_u8 dec 0) 0)) (then (ret false)))
+      (let krb1 (subslice_bytes dec 1 (sub (len dec) 1)))
+      (if (not (call cur::bytes_eq (call batch::batch_record_value krb1 0) "tx-val-tx-val-tx-val-tx-val")) (then (ret false)))
       (ret true)))
 
   (fn test_wire_tier1_and_consumer_group_codecs
@@ -86,6 +98,16 @@
       (if (or (not (get l0 ok)) (ne (get l0 node_id) 1) (ne (get l0 port) 9092) (not (call cur::bytes_eq (get l0 host) "b1"))) (then (ret false)))
       (let l1 (call wire::decode_metadata_partition_leader mraw "ev" 1))
       (if (or (not (get l1 ok)) (ne (get l1 node_id) 2) (ne (get l1 port) 9093) (not (call cur::bytes_eq (get l1 host) "b2"))) (then (ret false)))
+      ; Transactional producer wire encoders & decoders
+      (let ip_req (call wire::encode_init_producer_id_req 11 "trn" "tx-1" 60000))
+      (if (lt (len ip_req) 24) (then (ret false)))
+      (let ip_res (call wire::decode_init_producer_id_resp "\x00\x00\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x03"))
+      (if (or (not (get ip_res ok)) (ne (get ip_res error_code) 0) (ne (get ip_res producer_id) 42) (ne (get ip_res producer_epoch) 3))
+        (then (ret false)))
+      (let ap_req (call wire::encode_add_partitions_to_txn_req 12 "trn" "tx-1" 42 3 "ev" 0))
+      (if (lt (len ap_req) 38) (then (ret false)))
+      (let et_req (call wire::encode_end_txn_req 13 "trn" "tx-1" 42 3 true))
+      (if (lt (len et_req) 27) (then (ret false)))
       (ret true)))
 
   (fn test_sasl_plain_scram256_scram512_and_oauthbearer

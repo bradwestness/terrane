@@ -16,9 +16,16 @@
   (const API_SYNC_GROUP i64 14)
   (const API_SASL_HANDSHAKE i64 17)
   (const API_API_VERSIONS i64 18)
+  (const API_INIT_PRODUCER_ID i64 22)
+  (const API_ADD_PARTITIONS_TO_TXN i64 24)
+  (const API_END_TXN i64 26)
   (const API_SASL_AUTHENTICATE i64 36)
   (const API_CONSUMER_GROUP_HEARTBEAT i64 68)
 
+  (const COORD_GROUP i64 0)
+  (const COORD_TXN i64 1)
+  (const ISOLATION_READ_UNCOMMITTED i64 0)
+  (const ISOLATION_READ_COMMITTED i64 1)
   (const OFFSET_EARLIEST i64 -2)
   (const OFFSET_LATEST i64 -1)
   (const MASK32 i64 4294967295)
@@ -83,6 +90,12 @@
     (field heartbeat_interval_ms i64)
     (field has_assignment bool)
     (field partition i64))
+
+  (struct KafkaInitPidResp
+    (field ok bool)
+    (field error_code i64)
+    (field producer_id i64)
+    (field producer_epoch i64))
 
   (fn push_i16_be
     (params (mut b sb::StrBuf) (val v i64))
