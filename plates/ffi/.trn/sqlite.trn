@@ -1,0 +1,342 @@
+; Dynamic C FFI binding to system libsqlite3 with CEL WHERE integration.
+(module ffi/sqlite
+  (use ffi/cabi as c)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as drv)
+  (use ext/cel/sql as csql)
+
+  (const SYS_SQLITE_OK i64 0)
+  (const SYS_SQLITE_ROW i64 100)
+  (const SYS_SQLITE_DONE i64 101)
+
+  ; Symbol table slot indices inside SysSqliteDb.syms (len == 16):
+  ;  0: sqlite3_open           1: sqlite3_close         2: sqlite3_libversion
+  ;  3: sqlite3_exec           4: sqlite3_prepare_v2    5: sqlite3_bind_null
+  ;  6: sqlite3_bind_int64     7: sqlite3_bind_text     8: sqlite3_step
+  ;  9: sqlite3_column_int64  10: sqlite3_column_text  11: sqlite3_column_bytes
+  ; 12: sqlite3_column_double 13: sqlite3_finalize     14: sqlite3_changes
+  ; 15: sqlite3_errmsg
+  (struct SysSqliteDb
+    (field lib i64)
+    (field db i64)
+    (field syms buf))
+
+  (fn sys_sqlite_rc_ok
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 0)))
+    (ret bool)
+    (body (ret (eq rc 0))))
+
+  (fn sys_sqlite_rc_row
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 100)))
+    (ret bool)
+    (body (ret (eq rc 100))))
+
+  (fn sys_sqlite_rc_done
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 101)))
+    (ret bool)
+    (body (ret (eq rc 101))))
+
+  (fn sys_sqlite_build_select
+    (params (ref table bytes) (ref cols bytes) (ref where_clause bytes))
+    (eff alloc)
+    (req (and (le (len table) 128) (le (len cols) 4096) (le (len where_clause) 16384)))
+    (ret bytes)
+    (body
+      (if (eq (len cols) 0) (then (ret (alloc_bytes 0))))
+      (let qt (call drv::sql_quote_ident table 1))
+      (if (eq (len qt) 0) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "SELECT "))
+      (do (call sb::str_buf_push_bytes b cols))
+      (do (call sb::str_buf_push_bytes b " FROM "))
+      (do (call sb::str_buf_push_bytes b qt))
+      (if (gt (len where_clause) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " WHERE "))
+          (do (call sb::str_buf_push_bytes b where_clause))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn load_sqlite_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 16))
+    (ret buf)
+    (body
+      (let s (alloc 16))
+      (store s 0 (call c::ffi_sym lib "sqlite3_open"))
+      (store s 1 (call c::ffi_sym lib "sqlite3_close"))
+      (store s 2 (call c::ffi_sym lib "sqlite3_libversion"))
+      (store s 3 (call c::ffi_sym lib "sqlite3_exec"))
+      (store s 4 (call c::ffi_sym lib "sqlite3_prepare_v2"))
+      (store s 5 (call c::ffi_sym lib "sqlite3_bind_null"))
+      (store s 6 (call c::ffi_sym lib "sqlite3_bind_int64"))
+      (store s 7 (call c::ffi_sym lib "sqlite3_bind_text"))
+      (store s 8 (call c::ffi_sym lib "sqlite3_step"))
+      (store s 9 (call c::ffi_sym lib "sqlite3_column_int64"))
+      (store s 10 (call c::ffi_sym lib "sqlite3_column_text"))
+      (store s 11 (call c::ffi_sym lib "sqlite3_column_bytes"))
+      (store s 12 (call c::ffi_sym lib "sqlite3_column_double"))
+      (store s 13 (call c::ffi_sym lib "sqlite3_finalize"))
+      (store s 14 (call c::ffi_sym lib "sqlite3_changes"))
+      (store s 15 (call c::ffi_sym lib "sqlite3_errmsg"))
+      (ret s)))
+
+  (fn sys_sqlite_open_lib
+    (params (ref lib_path bytes) (ref db_path bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len db_path) 4096)))
+    (ret SysSqliteDb)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libsqlite3.so.0" "/lib64/libsqlite3.so.0" "libsqlite3.dylib"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0" "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0" "sqlite3.dll"))))))
+      (let syms (call load_sqlite_syms lib))
+      (let f_open (load syms 0))
+      (if (or (eq lib 0) (eq f_open 0))
+        (then (ret (new SysSqliteDb lib 0 syms))))
+      (let path_z (call c::ffi_cstr db_path))
+      (let out_db (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_call2 f_open (call c::ffi_bytes_ptr path_z) (call c::ffi_buf_ptr out_db)))
+      (let db_ptr (load out_db 0))
+      (if (ne rc 0)
+        (then
+          (if (ne db_ptr 0)
+            (then (do (call c::ffi_call1 (load syms 1) db_ptr))))
+          (ret (new SysSqliteDb lib 0 syms))))
+      (ret (new SysSqliteDb lib db_ptr syms))))
+
+  (fn sys_sqlite_open
+    (params (ref db_path bytes))
+    (eff alloc ffi)
+    (req (le (len db_path) 4096))
+    (ret SysSqliteDb)
+    (body (ret (call sys_sqlite_open_lib "" db_path))))
+
+  (fn sys_sqlite_is_open
+    (params (ref conn SysSqliteDb))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get conn lib) 0) (ne (get conn db) 0)))))
+
+  (fn sys_sqlite_version
+    (params (ref conn SysSqliteDb))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get conn syms) 2))
+      (if (eq fp 0) (then (ret (alloc_bytes 0))))
+      (let ptr (call c::ffi_call0 fp))
+      (ret (call c::ffi_read_cstr ptr 64))))
+
+  (fn sys_sqlite_exec
+    (params (ref conn SysSqliteDb) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let db (get conn db))
+      (let fp (load (get conn syms) 3))
+      (if (or (eq db 0) (eq fp 0)) (then (ret -1)))
+      (let sql_z (call c::ffi_cstr sql))
+      (ret (call c::ffi_call5 fp db (call c::ffi_bytes_ptr sql_z) 0 0 0))))
+
+  (fn sys_sqlite_prepare
+    (params (ref conn SysSqliteDb) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let db (get conn db))
+      (let fp (load (get conn syms) 4))
+      (if (or (eq db 0) (eq fp 0)) (then (ret 0)))
+      (let sql_z (call c::ffi_cstr sql))
+      (let out_stmt (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_call5 fp db (call c::ffi_bytes_ptr sql_z) (len sql) (call c::ffi_buf_ptr out_stmt) 0))
+      (if (ne rc 0) (then (ret 0)))
+      (ret (load out_stmt 0))))
+
+  (fn sys_sqlite_bind_null
+    (params (ref conn SysSqliteDb) (val stmt i64) (val idx i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 5))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_call2 fp stmt idx))))
+
+  (fn sys_sqlite_bind_i64
+    (params (ref conn SysSqliteDb) (val stmt i64) (val idx i64) (val v i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 6))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_call3 fp stmt idx v))))
+
+  (fn sys_sqlite_bind_text
+    (params (ref conn SysSqliteDb) (val stmt i64) (val idx i64) (ref text bytes))
+    (eff alloc ffi)
+    (req (le (len text) 65535))
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 7))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let z (call c::ffi_cstr text))
+      ; SQLITE_TRANSIENT = (sqlite3_destructor_type)-1 so SQLite copies the bytes safely.
+      (ret (call c::ffi_call5 fp stmt idx (call c::ffi_bytes_ptr z) (len text) -1))))
+
+  (fn sys_sqlite_bind_params
+    (params (ref conn SysSqliteDb) (val stmt i64) (ref plist bytes))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq stmt 0) (then (ret -1)))
+      (let n (call drv::params_count plist))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let kind (call drv::params_kind_at plist i))
+        (let bind_idx (add i 1))
+        (let_mut rc 0)
+        (if (eq kind 0)
+          (then (set rc (call sys_sqlite_bind_null conn stmt bind_idx)))
+          (elif (or (eq kind 1) (eq kind 3))
+            (set rc (call sys_sqlite_bind_i64 conn stmt bind_idx (call drv::params_int_at plist i))))
+          (elif (eq kind 2)
+            (let txt (call drv::params_text_at plist i))
+            (if (le (len txt) 65535)
+              (then (set rc (call sys_sqlite_bind_text conn stmt bind_idx txt)))
+              (else (set rc -1))))
+          (else (set rc -1)))
+        (if (ne rc 0) (then (ret rc)))
+        (set i (add i 1)))
+      (ret 0)))
+
+  (fn sys_sqlite_prepare_cel
+    (params (ref conn SysSqliteDb) (ref table bytes) (ref cols bytes) (ref cel_expr bytes) (ref schema_cols bytes))
+    (eff alloc ffi)
+    (req (and (le (len table) 128) (le (len cols) 4096)))
+    (ret i64)
+    (body
+      (let compiled (call csql::compile_where cel_expr schema_cols 1))
+      (if (not (call csql::where_is_ok compiled)) (then (ret 0)))
+      (let wsql (call csql::where_sql compiled))
+      (if (gt (len wsql) 16384) (then (ret 0)))
+      (let full_sql (call sys_sqlite_build_select table cols wsql))
+      (if (or (eq (len full_sql) 0) (gt (len full_sql) 65535)) (then (ret 0)))
+      (let stmt (call sys_sqlite_prepare conn full_sql))
+      (if (eq stmt 0) (then (ret 0)))
+      (let plist (call csql::where_params compiled))
+      (let brc (call sys_sqlite_bind_params conn stmt plist))
+      (if (ne brc 0)
+        (then
+          (do (call sys_sqlite_finalize conn stmt))
+          (ret 0)))
+      (ret stmt)))
+
+  (fn sys_sqlite_step
+    (params (ref conn SysSqliteDb) (val stmt i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 8))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_call1 fp stmt))))
+
+  (fn sys_sqlite_col_i64
+    (params (ref conn SysSqliteDb) (val stmt i64) (val col i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 9))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret 0)))
+      (ret (call c::ffi_call2 fp stmt col))))
+
+  (fn sys_sqlite_col_text
+    (params (ref conn SysSqliteDb) (val stmt i64) (val col i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let f_txt (load (get conn syms) 10))
+      (let f_len (load (get conn syms) 11))
+      (if (or (eq stmt 0) (eq f_txt 0) (eq f_len 0)) (then (ret (alloc_bytes 0))))
+      (let ptr (call c::ffi_call2 f_txt stmt col))
+      (if (eq ptr 0) (then (ret (alloc_bytes 0))))
+      (let n (call c::ffi_call2 f_len stmt col))
+      (if (or (le n 0) (gt n 16777216)) (then (ret (alloc_bytes 0))))
+      (ret (call c::ffi_read_bytes ptr n))))
+
+  (fn sys_sqlite_col_f64
+    (params (ref conn SysSqliteDb) (val stmt i64) (val col i64))
+    (eff alloc ffi)
+    (ret f64)
+    (body
+      (let fp (load (get conn syms) 12))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret (i64_to_f64 0))))
+      (let iargs (alloc 8))
+      (let fargs (alloc 8))
+      (store iargs 0 stmt)
+      (store iargs 1 col)
+      (ret (call c::ffi_call_f64_raw fp iargs fargs))))
+
+  (fn sys_sqlite_finalize
+    (params (ref conn SysSqliteDb) (val stmt i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 13))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret 0)))
+      (ret (call c::ffi_call1 fp stmt))))
+
+  (fn sys_sqlite_changes
+    (params (ref conn SysSqliteDb))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let db (get conn db))
+      (let fp (load (get conn syms) 14))
+      (if (or (eq db 0) (eq fp 0)) (then (ret 0)))
+      (ret (call c::ffi_call1 fp db))))
+
+  (fn sys_sqlite_errmsg
+    (params (ref conn SysSqliteDb))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let db (get conn db))
+      (let fp (load (get conn syms) 15))
+      (if (or (eq db 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let ptr (call c::ffi_call1 fp db))
+      (ret (call c::ffi_read_cstr ptr 512))))
+
+  (fn sys_sqlite_close
+    (params (mut conn SysSqliteDb))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let db (get conn db))
+      (let fp (load (get conn syms) 1))
+      (let_mut rc 0)
+      (if (and (ne db 0) (ne fp 0))
+        (then
+          (set rc (call c::ffi_call1 fp db))
+          (set_field conn db 0)))
+      (let lib (get conn lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field conn lib 0)))
+      (ret rc)))
+)

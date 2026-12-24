@@ -825,7 +825,9 @@
                                                               (or (and (eq op_len 11) (eq op_h 4219260230586235))
                                                                   (or (and (eq op_len 14) (eq op_h 6581453961638363))
                                                                       (or (and (eq op_len 9) (eq op_h 8322168540611361))
-                                                                          (and (eq op_len 11) (eq op_h 7590136517927427)))))))))))))))))
+                                                                          (or (and (eq op_len 11) (eq op_h 7590136517927427))
+                                                                              (or (and (eq op_len 14) (eq op_h 8754972189419256))
+                                                                                  (and (eq op_len 13) (eq op_h 616889820674505)))))))))))))))))))
             (then
               (let fbs (call pool_fresh st pool "host_bytes" 0))
               (let flen_sym (call pool_fresh st pool "host_len" 0))

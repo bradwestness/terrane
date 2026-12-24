@@ -174,7 +174,8 @@
         (case 9 (ret "smt"))
         (case 10 (ret "wasm"))
         (case 11 (ret "proc"))
-        (default (ret "dom")))))
+        (case 12 (ret "dom"))
+        (default (ret "ffi")))))
 
   (fn push_cap_array_json
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64) (val pure_if_empty bool))
@@ -185,9 +186,9 @@
       (let_mut cnt 0)
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 13) (ge cnt 0) (le cnt bi)))
-        (decreases (sub 13 bi))
-        (lt bi 13)
+        (inv (and (ge bi 0) (le bi 14) (ge cnt 0) (le cnt bi)))
+        (decreases (sub 14 bi))
+        (lt bi 14)
         (if (ne (band (shr_u mask bi) 1) 0)
           (then
             (if (gt cnt 0) (then (let _c (call std/alloc/str_buf::str_buf_push_u8 sb 44))))
@@ -281,6 +282,8 @@
         (then
           (let _dn (call std/alloc/str_buf::str_buf_push_bytes sb ",\"denied\":"))
           (do (call push_cap_array_json sb deny_m false))))
+      (if (ne (band allow_m 8192) 0)
+        (then (let _tcb (call std/alloc/str_buf::str_buf_push_bytes sb ",\"tcb_boundary\":\"unverified_ffi\""))))
       (let _4 (call std/alloc/str_buf::str_buf_push_bytes sb "},\"overflow\":\""))
       (if (eq ov_code 1)
         (then (let _ov1 (call std/alloc/str_buf::str_buf_push_bytes sb "unbounded")))

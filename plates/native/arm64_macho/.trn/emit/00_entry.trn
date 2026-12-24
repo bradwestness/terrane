@@ -52,6 +52,7 @@
       (do (call a64_emit_rt_threads ctx))
       (do (call a64_emit_rt_proc ctx))
       (do (call a64_emit_rt_mux ctx))
+      (do (call a64_emit_rt_ffi ctx))
       (do (call a64::a64_patch_bl ctx crash_bl (load (get ctx st) 121)))
       (do (call a64::a64_patch_bl ctx args_bl (load (get ctx st) 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
@@ -124,7 +125,7 @@
         (then (ret (call cs::emit_err_bytes 3))))
       (if (not (call a64::a64_repatch_ro_relocs final_code ctx))
         (then (ret (call cs::emit_err_bytes 6))))
-      (let need_pt (or (call cs::is_rt_used ctx 74) (call cs::is_rt_used ctx 75)))
+      (let need_pt (or (call cs::is_rt_used ctx 74) (or (call cs::is_rt_used ctx 75) (call cs::is_rt_used ctx 123))))
       (if need_pt
         (then
           (let code_aligned (mul (div (add clen 15) 16) 16))
@@ -132,7 +133,10 @@
           (let text_sz (mul (div (add raw_end 16383) 16384) 16384))
           (let data_rel (sub text_sz 4096))
           (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 88) data_rel))
-          (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 89) data_rel))))
+          (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 89) data_rel))
+          (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 140) data_rel))
+          (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 141) data_rel))
+          (do (call a64_patch_got_adrp_x9 final_code (load (get ctx st) 142) data_rel))))
       (let bin (call macho::pack_macho_arm64_opts final_code (subslice_bytes (get ctx ro) 0 rlen) need_pt))
       (ret (call cs::finish_emit_binary bin))))
 

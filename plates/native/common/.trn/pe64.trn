@@ -6,9 +6,9 @@
   (const SECT_ALIGN i64 4096)
   (const TEXT_RVA i64 4096)
   (const MAX_BODY i64 67371008)
-  (const IAT_OFFSET_IN_IDATA i64 656)
+  (const IAT_OFFSET_IN_IDATA i64 720)
   (const ILT_OFFSET_IN_IDATA i64 144)
-  (const STR_OFFSET_IN_IDATA i64 1168)
+  (const STR_OFFSET_IN_IDATA i64 1296)
   (const IMAGE_BASE i64 5368709120)
 
   (const IAT_EXIT_PROCESS i64 0)
@@ -67,6 +67,9 @@
   (const IAT_VIRTUAL_PROTECT i64 59)
   (const IAT_ADD_VECTORED_EXC_HANDLER i64 60)
   (const IAT_SET_THREAD_STACK_GUARANTEE i64 61)
+  (const IAT_LOAD_LIBRARY_A i64 62)
+  (const IAT_GET_PROC_ADDRESS i64 63)
+  (const IAT_FREE_LIBRARY i64 64)
 
   (fn push_zeros
     (params (mut b sb::StrBuf) (val n i64))
@@ -85,7 +88,7 @@
   (fn push_hint_name
     (params (mut names sb::StrBuf) (mut rvas buf) (val slot i64) (val idata_rva i64) (ref nm bytes))
     (eff alloc)
-    (req (and (ge slot 0) (lt slot 64) (ge (len rvas) 64) (ge idata_rva 0) (le idata_rva 68157440) (le (len nm) 64)))
+    (req (and (ge slot 0) (lt slot 72) (ge (len rvas) 72) (ge idata_rva 0) (le idata_rva 68157440) (le (len nm) 64)))
     (ret unit)
     (body
       (let cur (get names count))
@@ -111,7 +114,7 @@
   (fn populate_k32_imports
     (params (mut names sb::StrBuf) (mut rvas buf) (val idata_rva i64))
     (eff alloc)
-    (req (and (ge (len rvas) 64) (ge idata_rva 4096) (le idata_rva 68157440)))
+    (req (and (ge (len rvas) 72) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
       ; kernel32.dll imports (slots 0..31, 32=0 terminator)
@@ -158,13 +161,15 @@
       (do (call push_hint_name names rvas 59 idata_rva "VirtualProtect"))
       (do (call push_hint_name names rvas 60 idata_rva "AddVectoredExceptionHandler"))
       (do (call push_hint_name names rvas 61 idata_rva "SetThreadStackGuarantee"))
-      (store rvas 62 0)
-      (store rvas 63 0)))
+      (do (call push_hint_name names rvas 62 idata_rva "LoadLibraryA"))
+      (do (call push_hint_name names rvas 63 idata_rva "GetProcAddress"))
+      (do (call push_hint_name names rvas 64 idata_rva "FreeLibrary"))
+      (store rvas 65 0)))
 
   (fn populate_net_rng_imports
     (params (mut names sb::StrBuf) (mut rvas buf) (val idata_rva i64))
     (eff alloc)
-    (req (and (ge (len rvas) 64) (ge idata_rva 4096) (le idata_rva 68157440)))
+    (req (and (ge (len rvas) 72) (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret unit)
     (body
       ; ws2_32.dll imports (slots 33..43, 44=0)
@@ -196,7 +201,7 @@
     (req (and (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret bytes)
     (body
-      (let rvas (alloc 64))
+      (let rvas (alloc 72))
       (let names (call sb::str_buf_new 1024))
       ; DLL names first
       (let k32_rva (add (add idata_rva STR_OFFSET_IN_IDATA) (get names count)))
@@ -227,20 +232,20 @@
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
           (set desc_cnt (add desc_cnt 1))))
       (do (call push_zeros id (add (mul (sub 7 desc_cnt) 20) 4)))
-      ; ILT (64 x 8 = 512 bytes, offset 144..656)
+      ; ILT (72 x 8 = 576 bytes, offset 144..720)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 64)))
-        (decreases (sub 64 i))
-        (lt i 64)
+        (inv (and (ge i 0) (le i 72)))
+        (decreases (sub 72 i))
+        (lt i 72)
         (do (call sb::str_buf_push_i64_le id (load rvas i)))
         (set i (add i 1)))
-      ; IAT (64 x 8 = 512 bytes, offset 656..1168)
+      ; IAT (72 x 8 = 576 bytes, offset 720..1296)
       (set i 0)
       (while
-        (inv (and (ge i 0) (le i 64)))
-        (decreases (sub 64 i))
-        (lt i 64)
+        (inv (and (ge i 0) (le i 72)))
+        (decreases (sub 72 i))
+        (lt i 72)
         (do (call sb::str_buf_push_i64_le id (load rvas i)))
         (set i (add i 1)))
       ; DLL names + Hint/Name entries (offset 832..)
@@ -340,7 +345,7 @@
       (do (call sb::str_buf_push_u32_le b 140))
       (do (call push_zeros b 80))
       (do (call sb::str_buf_push_u32_le b (add idata_rva IAT_OFFSET_IN_IDATA)))
-      (do (call sb::str_buf_push_u32_le b 512))
+      (do (call sb::str_buf_push_u32_le b 576))
       (do (call push_zeros b 24))
       ; 4. Section Headers (2 x 40 = 80 bytes): .text and .idata
       (do (call push_sect_hdr b ".text" text_vsize TEXT_RVA text_raw FILE_ALIGN 1610612768))

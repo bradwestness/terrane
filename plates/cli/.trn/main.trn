@@ -147,7 +147,7 @@
   (fn compute_runtime_sandbox_mask
     (params (val cap_flags i64))
     (eff)
-    (ens (or (eq result -1) (and (ge result 0) (le result 8191))))
+    (ens (or (eq result -1) (and (ge result 0) (le result 16383))))
     (ret i64)
     (body
       (ret (call cli/plate/resolver::compute_runtime_sandbox_mask cap_flags))))

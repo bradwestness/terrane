@@ -104,6 +104,18 @@
       (if (call span_eq_lit src off ln "proc.pipe_write") (then (ret 83)))
       (if (call span_eq_lit src off ln "proc.pipe_read") (then (ret 84)))
       (if (call span_eq_lit src off ln "proc.pipe_close") (then (ret 85)))
+      (if (call span_eq_lit src off ln "ffi.open") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.sym") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.close") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.call") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.call_f64") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.bytes_ptr") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.buf_ptr") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.read_bytes") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.read_cstr") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.write_bytes") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.read_i64") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.write_i64") (then (ret 123)))
       (ret -1)))
 
   (fn host_op_rt_slot

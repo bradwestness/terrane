@@ -101,6 +101,7 @@
         (elif (call cur::slices_eq src s n "wasm" 0 4) (ret 1024))
         (elif (call cur::slices_eq src s n "proc" 0 4) (ret 2048))
         (elif (call cur::slices_eq src s n "dom" 0 3) (ret 4096))
+        (elif (call cur::slices_eq src s n "ffi" 0 3) (ret 8192))
         (else (ret 0)))))
 
   (fn exports_contain

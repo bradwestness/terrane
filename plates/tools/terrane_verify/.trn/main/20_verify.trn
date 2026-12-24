@@ -182,6 +182,7 @@
           (store out 0 5)
           (ret false)))
       (let eff_caps (load eff_hdr 0))
+      (if (ge (len out) 9) (then (store out 8 (select (ne (band (shr_u eff_caps 1) 8192) 0) 1 0))))
       (let eff_wasm (load eff_hdr 1))
       (let eff_arena (load eff_hdr 2))
       (let eff_fuel (load eff_hdr 3))
@@ -520,7 +521,7 @@
           (do (call os::mkdir_p ".terrane/cache/trno"))
           (do (call os::mkdir_p ".terrane/cache/proofs"))))
       (let p (select (gt (len target) 0) target (call os::default_plates_root)))
-      (let out (alloc 8))
+      (let out (alloc 9))
       (if (host fs.exists p)
         (then
           (let wit_sb (call sb::str_buf_new 64))
@@ -536,7 +537,8 @@
           (if ok
             (then
               (let is_unc (and (eq (load out 2) 0) (eq (load out 4) 0)))
-              (do (host io.write_bytes (select is_unc "verify ok (uncontracted): " "verify ok: ")) (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
+              (let tcb_sfx (select (eq (load out 8) 1) " [UNVERIFIED TCB: ffi]\n" "\n"))
+              (do (host io.write_bytes (select is_unc "verify ok (uncontracted): " "verify ok: ")) (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)") (host io.write_bytes tcb_sfx))
               (ret 0))
             (else
               (let fb (call sb::str_buf_new 192))

@@ -1,0 +1,261 @@
+; Capability-gated dynamic C FFI wrappers (`Only: alloc, ffi`).
+(module ffi/cabi
+  (fn ffi_cstr
+    (params (ref s bytes))
+    (eff alloc)
+    (req (le (len s) 65535))
+    (ens (and (eq (len result) (add (len s) 1)) (eq (load_u8 result (len s)) 0)))
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (alloc_bytes (add n 1)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (eq (len out) (add n 1))))
+        (decreases (sub n i))
+        (lt i n)
+        (store_u8 out i (load_u8 s i))
+        (set i (add i 1)))
+      (store_u8 out n 0)
+      (ret out)))
+
+  (fn ffi_is_valid_handle
+    (params (val h i64))
+    (eff)
+    (ens (eq result (ne h 0)))
+    (ret bool)
+    (body (ret (ne h 0))))
+
+  (fn ffi_is_null_ptr
+    (params (val p i64))
+    (eff)
+    (ens (eq result (eq p 0)))
+    (ret bool)
+    (body (ret (eq p 0))))
+
+  (fn ffi_alloc_out_ptr
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 1))
+    (ret buf)
+    (body
+      (let b (alloc 1))
+      (store b 0 0)
+      (ret b)))
+
+  (fn ffi_open
+    (params (ref lib_name bytes))
+    (eff alloc ffi)
+    (req (le (len lib_name) 4096))
+    (ret i64)
+    (body
+      (let z (call ffi_cstr lib_name))
+      (ret (host ffi.open z))))
+
+  (fn ffi_open_any
+    (params (ref c1 bytes) (ref c2 bytes) (ref c3 bytes))
+    (eff alloc ffi)
+    (req (and (le (len c1) 4096) (le (len c2) 4096) (le (len c3) 4096)))
+    (ret i64)
+    (body
+      (if (gt (len c1) 0)
+        (then
+          (let h1 (call ffi_open c1))
+          (if (ne h1 0) (then (ret h1)))))
+      (if (gt (len c2) 0)
+        (then
+          (let h2 (call ffi_open c2))
+          (if (ne h2 0) (then (ret h2)))))
+      (if (gt (len c3) 0)
+        (then
+          (let h3 (call ffi_open c3))
+          (if (ne h3 0) (then (ret h3)))))
+      (ret 0)))
+
+  (fn ffi_sym
+    (params (val handle i64) (ref sym_name bytes))
+    (eff alloc ffi)
+    (req (le (len sym_name) 4096))
+    (ret i64)
+    (body
+      (if (eq handle 0) (then (ret 0)))
+      (let z (call ffi_cstr sym_name))
+      (ret (host ffi.sym handle z))))
+
+  (fn ffi_close
+    (params (val handle i64))
+    (eff ffi)
+    (ret i64)
+    (body
+      (if (eq handle 0) (then (ret 0)))
+      (ret (host ffi.close handle))))
+
+  (fn ffi_call0
+    (params (val fn_ptr i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (ret (host ffi.call fn_ptr args 0))))
+
+  (fn ffi_call1
+    (params (val fn_ptr i64) (val a0 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (ret (host ffi.call fn_ptr args 1))))
+
+  (fn ffi_call2
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (ret (host ffi.call fn_ptr args 2))))
+
+  (fn ffi_call3
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (ret (host ffi.call fn_ptr args 3))))
+
+  (fn ffi_call4
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64) (val a3 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (store args 3 a3)
+      (ret (host ffi.call fn_ptr args 4))))
+
+  (fn ffi_call5
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64) (val a3 i64) (val a4 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (store args 3 a3)
+      (store args 4 a4)
+      (ret (host ffi.call fn_ptr args 5))))
+
+  (fn ffi_call6
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64) (val a3 i64) (val a4 i64) (val a5 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (store args 3 a3)
+      (store args 4 a4)
+      (store args 5 a5)
+      (ret (host ffi.call fn_ptr args 6))))
+
+  (fn ffi_call_many
+    (params (val fn_ptr i64) (ref args buf) (val argc i64))
+    (eff ffi)
+    (req (and (ge argc 0) (le argc 8) (le argc (len args))))
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (ret (host ffi.call fn_ptr args argc))))
+
+  (fn ffi_call_f64_1
+    (params (val fn_ptr i64) (val f0 f64))
+    (eff alloc ffi)
+    (ret f64)
+    (body
+      (if (eq fn_ptr 0) (then (ret (i64_to_f64 0))))
+      (let iargs (alloc 8))
+      (let fargs (alloc 8))
+      (store fargs 0 (f64_to_bits f0))
+      (ret (host ffi.call_f64 fn_ptr iargs fargs))))
+
+  (fn ffi_call_f64_2
+    (params (val fn_ptr i64) (val f0 f64) (val f1 f64))
+    (eff alloc ffi)
+    (ret f64)
+    (body
+      (if (eq fn_ptr 0) (then (ret (i64_to_f64 0))))
+      (let iargs (alloc 8))
+      (let fargs (alloc 8))
+      (store fargs 0 (f64_to_bits f0))
+      (store fargs 1 (f64_to_bits f1))
+      (ret (host ffi.call_f64 fn_ptr iargs fargs))))
+
+  (fn ffi_call_f64_raw
+    (params (val fn_ptr i64) (ref iargs buf) (ref fargs buf))
+    (eff ffi)
+    (req (and (ge (len iargs) 8) (ge (len fargs) 8)))
+    (ret f64)
+    (body
+      (if (eq fn_ptr 0) (then (ret (i64_to_f64 0))))
+      (ret (host ffi.call_f64 fn_ptr iargs fargs))))
+
+  (fn ffi_bytes_ptr
+    (params (ref b bytes))
+    (eff ffi)
+    (ret i64)
+    (body (ret (host ffi.bytes_ptr b))))
+
+  (fn ffi_buf_ptr
+    (params (ref b buf))
+    (eff ffi)
+    (ret i64)
+    (body (ret (host ffi.buf_ptr b))))
+
+  (fn ffi_read_bytes
+    (params (val ptr i64) (val n i64))
+    (eff alloc ffi)
+    (req (and (ge n 0) (le n 16777216)))
+    (ret bytes)
+    (body (ret (host ffi.read_bytes ptr n))))
+
+  (fn ffi_read_cstr
+    (params (val ptr i64) (val max_len i64))
+    (eff alloc ffi)
+    (req (and (ge max_len 0) (le max_len 16777216)))
+    (ret bytes)
+    (body (ret (host ffi.read_cstr ptr max_len))))
+
+  (fn ffi_write_bytes
+    (params (val ptr i64) (ref data bytes))
+    (eff ffi)
+    (ret i64)
+    (body (ret (host ffi.write_bytes ptr data))))
+
+  (fn ffi_read_i64
+    (params (val ptr i64) (val byte_off i64))
+    (eff ffi)
+    (ret i64)
+    (body (ret (host ffi.read_i64 ptr byte_off))))
+
+  (fn ffi_write_i64
+    (params (val ptr i64) (val byte_off i64) (val val_i64 i64))
+    (eff ffi)
+    (ret i64)
+    (body (ret (host ffi.write_i64 ptr byte_off val_i64))))
+)

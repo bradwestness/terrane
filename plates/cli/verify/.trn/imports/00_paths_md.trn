@@ -215,6 +215,7 @@
       (if (call slice_eq_ci_lit src s e "wasm") (then (ret 1024)))
       (if (call slice_eq_ci_lit src s e "proc") (then (ret 2048)))
       (if (call slice_eq_ci_lit src s e "dom") (then (ret 4096)))
+      (if (call slice_eq_ci_lit src s e "ffi") (then (ret 8192)))
       (ret -1)))
 
   (fn parse_cap_csv

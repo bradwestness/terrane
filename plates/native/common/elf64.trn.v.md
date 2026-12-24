@@ -1,7 +1,9 @@
 # native/common/elf64
 
-Self-hosted static Linux ELF64 executable packager supporting both x86-64 (`EM_X86_64`) and
-ARM64 (`EM_AARCH64`) with zero libc and zero dynamic linker.
+Self-hosted Linux ELF64 executable packager supporting both x86-64 (`EM_X86_64`) and ARM64
+(`EM_AARCH64`): zero-libc static binaries by default (`pack_elf64_x86_64`, `pack_elf64_arm64`),
+plus minimal dynamic `PT_INTERP` + `DT_NEEDED "libc.so.6"` binaries (`pack_elf64_x86_64_dyn`,
+`pack_elf64_arm64_dyn`) when capability-gated `ffi` is enabled.
 
 ## Permissions
 - Only: `alloc`
@@ -10,7 +12,7 @@ ARM64 (`EM_AARCH64`) with zero libc and zero dynamic linker.
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 20 KB
 - Memory: <= 2 MB
 - Fuel: <= 20,000,000
 - Overflow: checked
@@ -45,3 +47,37 @@ Returns empty bytes if `code` is empty or `code + rodata` exceeds `67371008` byt
 | code | rodata | returns |
 | --- | --- | --- |
 | "" | "" | "" |
+
+### `pack_elf64_x86_64_dyn(code: bytes, rodata: bytes) -> bytes`
+
+Packs x86-64 machine `code` (at file offset `0x1000`, `vaddr = 0x401000`) and `rodata` into a
+minimal dynamic Linux ELF64 executable (`PT_INTERP = /lib64/ld-linux-x86-64.so.2`,
+`DT_NEEDED = libc.so.6`) with a RW data segment holding `.dynamic` at `data_off` and `.got`
+(`dlopen`, `dlsym`, `dlclose`) at `data_off + 0x100` for capability-gated `ffi`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | returns |
+| --- | --- | --- |
+| "" | "" | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_x86_64_dyn(code, rodata)) > 4096`
+
+### `pack_elf64_arm64_dyn(code: bytes, rodata: bytes) -> bytes`
+
+Packs ARM64 machine `code` (at file offset `0x1000`, `vaddr = 0x401000`) and `rodata` into a
+minimal dynamic Linux ARM64 ELF64 executable (`PT_INTERP = /lib/ld-linux-aarch64.so.1`,
+`DT_NEEDED = libc.so.6`, `p_align = 0x10000`) with `.dynamic` at `data_off` and `.got`
+(`dlopen`, `dlsym`, `dlclose`) at `data_off + 0x100` for capability-gated `ffi`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | returns |
+| --- | --- | --- |
+| "" | "" | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_arm64_dyn(code, rodata)) > 4096`
