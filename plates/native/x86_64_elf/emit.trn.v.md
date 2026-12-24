@@ -44,3 +44,15 @@ Re-patches rodata relocations in `final_code` and packs the final static Linux x
 
 - Given `len(final_code) <= 67108864`
 - Returns `len(result) >= 1`
+
+### `emit_native_elf64_x86_64_prof(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module with built-in `SIGPROF` sampling and exact arena allocation
+profiling enabled (`--profile`). Normal builds use `emit_native_elf64_x86_64` with zero overhead.
+
+- Given `len(source) <= 4194303`
+- Returns `len(result) >= 1`
+
+| source | returns |
+| --- | --- |
+| "" | "\x01native_emit: missing (module ...)" |

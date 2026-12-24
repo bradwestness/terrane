@@ -44,3 +44,15 @@ Re-patches `ADRP+ADD` rodata relocations in `final_code` and packs the final sel
 
 - Given `len(final_code) <= 65011712`
 - Returns `len(result) >= 1`
+
+### `emit_native_macho_arm64_prof(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module for macOS ARM64 with built-in `SIGPROF` sampling (via
+`libSystem.B.dylib` `_sigaction`) and exact arena allocation profiling enabled (`--profile`).
+
+- Given `len(source) <= 4194303`
+- Returns `len(result) >= 1`
+
+| source | returns |
+| --- | --- |
+| "" | "\x01native_emit: missing (module ...)" |

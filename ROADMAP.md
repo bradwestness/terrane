@@ -7,4 +7,4 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 ## Next — Benchmarks & 1.0 Launch
 - **Upstream Web Benchmark PR Submissions (`HttpArena` & `the-benchmarker/web-frameworks`):** Cut the next tagged release (publishing multi-arch `ghcr.io/bradwestness/terrane` images) and open upstream PRs submitting `benchmarks/httparena/` to `http-arena/HttpArena` and `benchmarks/web_frameworks/` to `the-benchmarker/web-frameworks`.
 - **Public 1.0 Language Launch & Ecosystem Readiness:** Ship a `tree-sitter` grammar, VS Code highlighting/LSP extension, and `github-linguist` PR for `.trn`/`.trn.v.md`; add live Z3 counterexample examples to the browser playground alongside a clear 1.0 stability/non-goals doc; prepare a technical launch post, short demo video, and community home (GitHub Discussions) for Show HN / Lobste.rs / `r/ProgrammingLanguages`.
-- **Longer-Term Language & Ecosystem Gaps:** Generics/traits, unsigned integer types, debugger/profiler/coverage tooling, and a package registry.
+- **Longer-Term Language & Ecosystem Gaps:** Generics/traits, unsigned integer types, DWARF source-line debugger/coverage tooling, and a package registry.

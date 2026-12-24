@@ -40,3 +40,20 @@ is `true`, adds a 16 KB `__DATA` (`__got`) segment and `LC_DYLD_INFO_ONLY` bind 
 
 - Given `len(code) <= 65011712 and len(rodata) <= 524288`
 - Returns `len(result) >= 0`
+
+### `pack_macho_arm64_syms(code: bytes, rodata: bytes, need_pthreads: bool, sym_off: int) -> bytes`
+
+Packs ARM64 machine `code` and `rodata` into a self-signed Mach-O 64-bit executable. When
+`sym_off >= 0` points to a valid `"1TMYSNRT"` symbol table in `rodata`, emits `LC_SYMTAB`
+(`nlist_64` entries + string table) inside `__LINKEDIT` covered by `LC_CODE_SIGNATURE` so
+`nm`, `otool`, Instruments, and `lldb` resolve all Terrane functions.
+
+- Given `len(code) <= 65011712 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | need_pthreads | sym_off | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | false | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_macho_arm64_syms(code, rodata, false, -1)) > 16384`
