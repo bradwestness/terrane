@@ -1,0 +1,29 @@
+{
+  "display_name": "terrane",
+  "language": "Terrane",
+  "type": "emerging",
+  "mode": "standard",
+  "completeness": {
+    "routing": true,
+    "middleware": true,
+    "request": true,
+    "response": true
+  },
+  "engine": "terrane-native",
+  "description": "Self-hosted, Z3-verified Terrane native AOT HTTP/1.1 server (std/http + ext/http/server epoll/SO_REUSEPORT worker pool, zero C runtime dependencies). Dynamic per-request JSON total calculation with on-the-fly pure-Terrane gzip and Brotli compression, traversal-safe fresh static file serving with pre-compressed .br/.gz negotiation, scoped 4 MiB streaming echo/spec compliance, and per-worker prepared PostgreSQL queries (ext/postgres) for async-db and fortunes.",
+  "repo": "https://github.com/bradwestness/terrane",
+  "enabled": true,
+  "resilience": false,
+  "spec": ["h1"],
+  "tests": [
+    "baseline",
+    "limited-conn",
+    "latency-1m",
+    "latency-10k",
+    "json-comp",
+    "8gbit",
+    "async-db",
+    "fortunes"
+  ],
+  "maintainers": ["bradwestness"]
+}

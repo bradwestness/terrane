@@ -22265,6 +22265,157 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 conn.close()
                 assert len(rows) == 1, f"expected 1 SQLite telemetry row, got {rows!r}"
 
+    def test_external_benchmark_suites(self) -> None:
+        """Suite #102: Z3 verification + live HTTP compliance for web_frameworks v2 and HttpArena."""
+        import gzip
+        import hashlib
+        import json
+        import socket
+        import urllib.error
+        import urllib.request
+
+        wf_dir = self.repo_root / "benchmarks" / "web_frameworks"
+        ha_dir = self.repo_root / "benchmarks" / "httparena"
+        # 1. Verify both pure/alloc core specs with Z3 + example scenarios
+        r_wfc = run_cmd([str(self.terrane), "verify", "core.trn.v.md"], cwd=wf_dir)
+        assert "verify ok:" in r_wfc.stdout.decode("utf-8", "replace")
+        r_hac = run_cmd([str(self.terrane), "verify", "core.trn.v.md"], cwd=ha_dir)
+        assert "verify ok:" in r_hac.stdout.decode("utf-8", "replace")
+
+        def free_port() -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        def http_req(base: str, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            req = urllib.request.Request(base + path, data=body, headers=headers or {}, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, dict(resp.headers), resp.read()
+            except urllib.error.HTTPError as e:
+                return e.code, dict(e.headers), e.read()
+
+        with tempfile.TemporaryDirectory(prefix="terrane_ext_bench_") as td:
+            work = Path(td)
+            ext = ".exe" if sys.platform == "win32" else ""
+            wf_bin = work / f"wf_server{ext}"
+            ha_bin = work / f"ha_server{ext}"
+
+            run_cmd([str(self.terrane), "build", ".", "--native", "--no-verify", "-o", str(wf_bin)], cwd=wf_dir)
+            run_cmd([str(self.terrane), "build", ".", "--native", "--no-verify", "-o", str(ha_bin)], cwd=ha_dir)
+
+            # 2. Live compliance check for web_frameworks v2 (all 6 routes + 256 KiB upload)
+            wf_port = free_port()
+            wf_base = f"http://127.0.0.1:{wf_port}"
+            wf_proc = subprocess.Popen(
+                [str(wf_bin), "--host", "127.0.0.1", "--port", str(wf_port), "--workers", "1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                for _ in range(60):
+                    try:
+                        st, _, b = http_req(wf_base, "GET", "/")
+                        if st == 200 and b == b"":
+                            break
+                    except Exception:
+                        time.sleep(0.05)
+                else:
+                    raise AssertionError("web_frameworks server did not start")
+
+                assert http_req(wf_base, "GET", "/user/%30%30%30%30%30%30%34%32")[::2] == (200, b'{"id":"00000042"}')
+                assert http_req(wf_base, "GET", "/user/42")[0] == 400
+                assert http_req(wf_base, "POST", "/user", b"")[::2] == (200, b"")
+                st, _, b = http_req(wf_base, "GET", "/serialization?seed=abcdefgh")
+                assert st == 200 and json.loads(b) == [{"seed": "abcdefgh"}] * 100
+                assert http_req(wf_base, "GET", "/serialization?seed=abcdefgh&%73eed=zzzzzzzz")[0] == 400
+                items = [{"id": 2.0 if i == 2 else i} for i in range(100)]
+                payload = json.dumps({"items": items}).encode()
+                assert http_req(wf_base, "POST", "/deserialization", payload, {"Content-Type": "application/problem+json"})[::2] == (
+                    200,
+                    b'{"count":100,"checksum":4950}',
+                )
+                assert http_req(wf_base, "POST", "/deserialization", b"{bad", {"Content-Type": "text/plain"})[0] == 415
+                big = bytes([97]) + (b"B" * 262142) + bytes([100])
+                bnd = b"----TerraneSuite102"
+                mp = (
+                    b"--" + bnd + b'\r\nContent-Disposition: form-data; name="file"; filename="u.bin"\r\n\r\n'
+                    + big + b"\r\n--" + bnd + b"--\r\n"
+                )
+                st, _, b = http_req(wf_base, "POST", "/upload", mp, {"Content-Type": f"multipart/form-data; boundary={bnd.decode()}"})
+                assert st == 200 and json.loads(b) == {
+                    "first_byte": 97,
+                    "last_byte": 100,
+                    "checksum": hashlib.sha256(big).hexdigest(),
+                }
+            finally:
+                wf_proc.terminate()
+                try:
+                    wf_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    wf_proc.kill()
+
+            # 3. Live compliance check for HttpArena (baseline, json+gzip+br, echo, static, spec)
+            ds_path = work / "dataset.json"
+            static_dir = work / "static"
+            static_dir.mkdir()
+            ds_items = [
+                {"id": i, "name": f"I{i}", "category": "c", "price": 10 + i, "quantity": 2, "active": True, "tags": ["t"], "rating": {"score": 5, "count": i}}
+                for i in range(1, 11)
+            ]
+            ds_path.write_text(json.dumps(ds_items), encoding="utf-8")
+            (static_dir / "hello.txt").write_bytes(b"arena-static\n")
+            (static_dir / "hello.txt.gz").write_bytes(gzip.compress(b"arena-static\n"))
+
+            ha_port = free_port()
+            ha_base = f"http://127.0.0.1:{ha_port}"
+            ha_proc = subprocess.Popen(
+                [
+                    str(ha_bin),
+                    "--host", "127.0.0.1",
+                    "--port", str(ha_port),
+                    "--workers", "1",
+                    "--dataset", str(ds_path),
+                    "--static-dir", str(static_dir),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                for _ in range(60):
+                    try:
+                        st, _, b = http_req(ha_base, "GET", "/baseline11?a=1&b=1")
+                        if st == 200 and b == b"2":
+                            break
+                    except Exception:
+                        time.sleep(0.05)
+                else:
+                    raise AssertionError("httparena server did not start")
+
+                assert http_req(ha_base, "GET", "/pipeline")[::2] == (200, b"ok")
+                assert http_req(ha_base, "POST", "/baseline11?a=13&b=42", b"20", {"Content-Type": "text/plain"})[::2] == (200, b"75")
+                st, hdrs, b = http_req(ha_base, "GET", "/json/5?m=3", headers={"Accept-Encoding": "gzip"})
+                assert st == 200 and hdrs.get("Content-Encoding") == "gzip"
+                parsed = json.loads(gzip.decompress(b))
+                assert parsed["count"] == 5 and parsed["items"][0]["total"] == 11 * 2 * 3
+                st, hdrs, b = http_req(ha_base, "GET", "/json/5?m=1", headers={"Accept-Encoding": "br"})
+                assert st == 200 and hdrs.get("Content-Encoding") == "br" and len(b) > 0
+                assert http_req(ha_base, "POST", "/echo", b"echo-payload-123", {"Content-Type": "application/octet-stream"})[::2] == (200, b"echo-payload-123")
+                st, hdrs, b = http_req(ha_base, "GET", "/static/hello.txt", headers={"Accept-Encoding": "gzip"})
+                assert st == 200 and hdrs.get("Content-Encoding") == "gzip" and gzip.decompress(b) == b"arena-static\n"
+                assert http_req(ha_base, "GET", "/static/%2e%2e/dataset.json")[0] == 400
+                assert http_req(ha_base, "GET", "/spec")[::2] == (200, b"spec ok")
+                st, hdrs, b = http_req(ha_base, "HEAD", "/spec")
+                assert st == 200 and hdrs.get("Content-Length") == "7" and b == b""
+                st, _, b = http_req(ha_base, "GET", "/spec/headers", headers={"X-Test": "ok"})
+                assert st == 200 and b"X-Test: ok" in b
+            finally:
+                ha_proc.terminate()
+                try:
+                    ha_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    ha_proc.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -22368,6 +22519,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ext_auth_entra_wli_and_managed_identity,
             self.test_ffi_db_and_krb5_bindings,
             self.test_ffi_desktop_and_host_telemetry,
+            self.test_external_benchmark_suites,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

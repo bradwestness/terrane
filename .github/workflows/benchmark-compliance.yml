@@ -1,0 +1,49 @@
+name: External Benchmark Container Compliance
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Benchmark compliance suite to run'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - web_frameworks
+          - httparena
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark-compliance:
+    name: Container Compliance (${{ inputs.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Bootstrap Terrane toolchain
+        run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
+
+      - name: Build Containerfile and run benchmark compliance suites
+        env:
+          TERRANE_BIN_DIR: /tmp/terrane-boot/bin
+          TERRANE_CONTAINER_CLI: docker
+        run: ./benchmarks/run-benchmarks.sh "${{ inputs.suite }}"
+
+      - name: Reap any leftover containers
+        if: always()
+        run: |
+          ids="$(docker ps -aq --filter label=terrane.testcontainer=1 || true)"
+          if [ -n "$ids" ]; then
+            docker rm -f $ids || true
+          fi
