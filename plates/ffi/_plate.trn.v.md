@@ -2,8 +2,16 @@
 
 Quarantined, opt-in capability-gated dynamic C FFI plate (`Only: alloc, ffi`) providing P/Invoke-style
 runtime shared-library loading (`dlopen`/`dlsym`/`dlclose` on Linux & macOS,
-`LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows), typed C ABI call wrappers (`ffi/cabi`),
-and real-world native library bindings (`ffi/sqlite`).
+`LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows), typed C ABI call wrappers (`ffi/cabi`,
+supporting 0..16 integer/pointer arguments and IEEE-754 `f64` calls), and native C library bindings:
+- `ffi/cabi` — core dynamic loader, 0..16-arg call wrappers, C-string & struct field marshaling
+- `ffi/sqlite` — system `libsqlite3` binding with schema-checked CEL `WHERE` queries
+- `ffi/duckdb` — embedded analytical `libduckdb` binding with prepared & CEL `WHERE` queries
+- `ffi/lmdb` — memory-mapped transactional `liblmdb` KV binding
+- `ffi/rocksdb` — embedded LSM-tree `librocksdb` KV binding
+- `ffi/odbc` — universal SQL bridge (`unixODBC` / `iODBC` / Windows `odbc32.dll`) with CEL `WHERE`
+- `ffi/oracle` — Oracle Database native client (`ODPI-C` `libodpic`) with CEL `WHERE`
+- `ffi/krb5` — OS Kerberos/SPNEGO token exchange (`libgssapi_krb5`, macOS `GSS.framework`, Windows `Secur32.dll` SSPI)
 
 Keeping C FFI quarantined under `plates/ffi/` ensures `plates/std/` and `plates/ext/` remain
 mechanically incapable of invoking `ffi.*` intrinsics; consumers must explicitly opt into `ffi` in
@@ -14,7 +22,8 @@ as an unverified TCB boundary in VerifiedMark reports.
 - Only: `alloc, ffi`
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 128 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
+- Max fn params: <= 10
 - Overflow: checked

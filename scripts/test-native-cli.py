@@ -21507,6 +21507,412 @@ class NativeCliSuite:
 
             assert counts == {"wli": 1, "sp": 1, "msi": 1, "imds": 1}, f"unexpected counts: {counts}"
 
+    def test_ffi_db_and_krb5_bindings(self) -> None:
+        # 1. Verify all 6 new quarantined FFI bindings and confirm [UNVERIFIED TCB: ffi] flagging.
+        for spec_rel in (
+            "plates/ffi/lmdb.trn.v.md",
+            "plates/ffi/duckdb.trn.v.md",
+            "plates/ffi/rocksdb.trn.v.md",
+            "plates/ffi/odbc.trn.v.md",
+            "plates/ffi/oracle.trn.v.md",
+            "plates/ffi/krb5.trn.v.md",
+        ):
+            rv = run_cmd([self.terrane, "verify", spec_rel], cwd=self.repo_root)
+            assert "[UNVERIFIED TCB: ffi]" in rv.stdout.decode("utf-8", "replace"), f"missing TCB tag on {spec_rel}"
+
+        with tempfile.TemporaryDirectory(prefix="terrane-ffi-db-e2e-") as td:
+            work = Path(td)
+            plates_root = work / "plates"
+            plates_root.mkdir()
+            for sub in ("std", "ext", "ffi"):
+                dst = plates_root / sub
+                src = self.repo_root / "plates" / sub
+                try:
+                    dst.symlink_to(src, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src, dst)
+
+            lmdb_dir = work / "lmdb_data"
+            lmdb_dir.mkdir()
+
+            # Build a tiny C shared library shim when a host C compiler is available to exercise
+            # exact C ABI calls (sum16, DuckDB, RocksDB, ODBC 10-arg SQLBindParameter, Oracle 10-arg dpiConn_create,
+            # and GSSAPI 13-arg gss_init_sec_context) end-to-end against real compiled native code.
+            mock_lib_path = ""
+            cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+            if cc and sys.platform != "win32":
+                ext = ".dylib" if sys.platform == "darwin" else ".so"
+                c_src = work / "abi_mock.c"
+                so_out = work / f"libabi_mock{ext}"
+                c_src.write_text(
+                    r"""
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+int64_t sum16(int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+              int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+              int64_t a8, int64_t a9, int64_t a10, int64_t a11,
+              int64_t a12, int64_t a13, int64_t a14, int64_t a15) {
+    return a0 + 2*a1 + 3*a2 + 4*a3 + 5*a4 + 6*a5 + 7*a6 + 8*a7
+         + 9*a8 + 10*a9 + 11*a10 + 12*a11 + 13*a12 + 14*a13 + 15*a14 + 16*a15;
+}
+
+/* DuckDB C ABI subset */
+static int64_t g_duck_bound_i64 = 0;
+static char g_duck_bound_str[64];
+int32_t duckdb_open(const char *p, void **out_db) { (void)p; *out_db = (void*)0x1001; return 0; }
+void duckdb_close(void **db) { if (db) *db = NULL; }
+int32_t duckdb_connect(void *db, void **out_c) { (void)db; *out_c = (void*)0x1002; return 0; }
+void duckdb_disconnect(void **c) { if (c) *c = NULL; }
+const char *duckdb_library_version(void) { return "v1.2.0-mock"; }
+int32_t duckdb_query(void *c, const char *sql, void *res) { (void)c; (void)sql; (void)res; return 0; }
+void duckdb_destroy_result(void *res) { (void)res; }
+int64_t duckdb_row_count(void *res) { (void)res; return 1; }
+int64_t duckdb_column_count(void *res) { (void)res; return 3; }
+int64_t duckdb_value_int64(void *res, int64_t col, int64_t row) { (void)res; (void)col; (void)row; return g_duck_bound_i64; }
+char *duckdb_value_varchar(void *res, int64_t col, int64_t row) {
+    (void)res; (void)col; (void)row;
+    char *s = (char*)malloc(strlen(g_duck_bound_str) + 1);
+    strcpy(s, g_duck_bound_str);
+    return s;
+}
+double duckdb_value_double(void *res, int64_t col, int64_t row) { (void)res; (void)col; (void)row; return 4.5; }
+const char *duckdb_result_error(void *res) { (void)res; return ""; }
+void duckdb_free(void *p) { free(p); }
+int32_t duckdb_prepare(void *c, const char *sql, void **out_st) {
+    (void)c; if (!strstr(sql, "$1")) return 1;
+    *out_st = (void*)0x1003; return 0;
+}
+int32_t duckdb_bind_null(void *st, int64_t idx) { (void)st; (void)idx; return 0; }
+int32_t duckdb_bind_int64(void *st, int64_t idx, int64_t v) { (void)st; (void)idx; g_duck_bound_i64 = v; return 0; }
+int32_t duckdb_bind_varchar_length(void *st, int64_t idx, const char *v, int64_t n) {
+    (void)st; (void)idx; if (n > 63) n = 63; memcpy(g_duck_bound_str, v, (size_t)n); g_duck_bound_str[n] = 0; return 0;
+}
+int32_t duckdb_execute_prepared(void *st, void *res) { (void)st; (void)res; return 0; }
+void duckdb_destroy_prepare(void **st) { if (st) *st = NULL; }
+
+/* RocksDB C ABI subset */
+static char g_rocks_k[64], g_rocks_v[64];
+static size_t g_rocks_vl = 0;
+void *rocksdb_options_create(void) { return (void*)0x2001; }
+void rocksdb_options_destroy(void *o) { (void)o; }
+void rocksdb_options_set_create_if_missing(void *o, unsigned char v) { (void)o; (void)v; }
+void *rocksdb_open(void *o, const char *name, char **err) { (void)o; (void)name; *err = NULL; return (void*)0x2002; }
+void rocksdb_close(void *db) { (void)db; }
+void *rocksdb_writeoptions_create(void) { return (void*)0x2003; }
+void rocksdb_writeoptions_destroy(void *o) { (void)o; }
+void *rocksdb_readoptions_create(void) { return (void*)0x2004; }
+void rocksdb_readoptions_destroy(void *o) { (void)o; }
+void rocksdb_put(void *db, void *wo, const char *k, size_t kl, const char *v, size_t vl, char **err) {
+    (void)db; (void)wo; *err = NULL;
+    if (kl > 63) kl = 63; if (vl > 63) vl = 63;
+    memcpy(g_rocks_k, k, kl); g_rocks_k[kl] = 0;
+    memcpy(g_rocks_v, v, vl); g_rocks_vl = vl;
+}
+char *rocksdb_get(void *db, void *ro, const char *k, size_t kl, size_t *vl, char **err) {
+    (void)db; (void)ro; *err = NULL;
+    if (kl != strlen(g_rocks_k) || memcmp(k, g_rocks_k, kl) != 0) { *vl = 0; return NULL; }
+    char *out = (char*)malloc(g_rocks_vl + 1);
+    memcpy(out, g_rocks_v, g_rocks_vl); out[g_rocks_vl] = 0; *vl = g_rocks_vl; return out;
+}
+void rocksdb_delete(void *db, void *wo, const char *k, size_t kl, char **err) {
+    (void)db; (void)wo; (void)k; (void)kl; *err = NULL; g_rocks_k[0] = 0; g_rocks_vl = 0;
+}
+void rocksdb_free(void *p) { free(p); }
+
+/* ODBC 3.x C ABI subset (including 8-arg SQLDriverConnect & 10-arg SQLBindParameter) */
+static int64_t g_odbc_i64 = 0;
+static char g_odbc_str[64];
+static int g_odbc_fetched = 0;
+int16_t SQLAllocHandle(int16_t t, void *in_h, void **out_h) { (void)in_h; *out_h = (void*)(uintptr_t)(0x3000 + t); return 0; }
+int16_t SQLFreeHandle(int16_t t, void *h) { (void)t; (void)h; return 0; }
+int16_t SQLSetEnvAttr(void *e, int32_t attr, void *v, int32_t sl) { (void)e; (void)attr; (void)v; (void)sl; return 0; }
+int16_t SQLDriverConnect(void *dbc, void *hwnd, const char *in_cs, int16_t in_l, char *out_cs, int16_t bl, int16_t *ol, uint16_t comp) {
+    (void)dbc; (void)hwnd; (void)in_cs; (void)in_l; (void)out_cs; (void)bl; (void)comp;
+    if (ol) *ol = 0; return 0;
+}
+int16_t SQLDisconnect(void *dbc) { (void)dbc; return 0; }
+int16_t SQLExecDirect(void *st, const char *sql, int32_t l) { (void)st; (void)sql; (void)l; g_odbc_fetched = 0; return 0; }
+int16_t SQLPrepare(void *st, const char *sql, int32_t l) { (void)st; (void)l; return strchr(sql, '?') ? 0 : -1; }
+int16_t SQLBindParameter(void *st, uint16_t pn, int16_t io, int16_t vt, int16_t pt, size_t cs, int16_t dd, void *vp, int64_t bl, int64_t *ind) {
+    (void)st; (void)pn; (void)io; (void)pt; (void)cs; (void)dd; (void)bl;
+    if (vt == -25 && vp) g_odbc_i64 = *(int64_t*)vp;
+    if (vt == 1 && vp && ind && *ind > 0) { int64_t n = *ind < 63 ? *ind : 63; memcpy(g_odbc_str, vp, (size_t)n); g_odbc_str[n] = 0; }
+    return 0;
+}
+int16_t SQLExecute(void *st) { (void)st; g_odbc_fetched = 0; return 0; }
+int16_t SQLFetch(void *st) { (void)st; if (g_odbc_fetched == 0) { g_odbc_fetched = 1; return 0; } return 100; }
+int16_t SQLNumResultCols(void *st, int16_t *cnt) { (void)st; *cnt = 2; return 0; }
+int16_t SQLGetData(void *st, uint16_t col, int16_t tt, void *buf, int64_t bl, int64_t *ind) {
+    (void)st; (void)col;
+    if (tt == -25) { *(int64_t*)buf = g_odbc_i64; *ind = 8; return 0; }
+    size_t n = strlen(g_odbc_str); if ((int64_t)n >= bl) n = (size_t)(bl - 1);
+    memcpy(buf, g_odbc_str, n); ((char*)buf)[n] = 0; *ind = (int64_t)n; return 0;
+}
+int16_t SQLGetDiagRec(int16_t ht, void *h, int16_t rn, char *st, int32_t *ne, char *msg, int16_t bl, int16_t *tl) {
+    (void)ht; (void)h; (void)rn; (void)bl;
+    strcpy(st, "00000"); *ne = 0; strcpy(msg, "ok"); *tl = 2; return 0;
+}
+int16_t SQLCloseCursor(void *st) { (void)st; return 0; }
+int16_t SQLRowCount(void *st, int64_t *rc) { (void)st; *rc = 1; return 0; }
+
+/* Oracle ODPI-C 5.x C ABI subset (including 10-arg dpiConn_create & dpiData struct layout) */
+typedef struct {
+    int32_t isNull;
+    union {
+        int64_t asInt64;
+        struct { char *ptr; uint32_t length; char *encoding; } asBytes;
+    } value;
+} mock_dpiData;
+static mock_dpiData g_ora_i64, g_ora_str;
+static char g_ora_txt[64];
+static int g_ora_fetched = 0;
+int32_t dpiContext_createWithParams(uint32_t maj, uint32_t min, void *p, void **ctx, void *err) {
+    (void)p; (void)err; if (maj != 5 || min != 0) return -1; *ctx = (void*)0x4001; return 0;
+}
+int32_t dpiContext_destroy(void *ctx) { (void)ctx; return 0; }
+int32_t dpiConn_create(void *ctx, const char *u, uint32_t ul, const char *pw, uint32_t pwl,
+                       const char *cs, uint32_t csl, void *cp, void *crp, void **conn) {
+    (void)ctx; (void)u; (void)ul; (void)pw; (void)pwl; (void)cs; (void)csl; (void)cp; (void)crp;
+    *conn = (void*)0x4002; return 0;
+}
+int32_t dpiConn_close(void *c, uint32_t m, const char *t, uint32_t tl) { (void)c; (void)m; (void)t; (void)tl; return 0; }
+int32_t dpiConn_release(void *c) { (void)c; return 0; }
+int32_t dpiConn_ping(void *c) { (void)c; return 0; }
+int32_t dpiConn_commit(void *c) { (void)c; return 0; }
+int32_t dpiConn_prepareStmt(void *c, int32_t sc, const char *sql, uint32_t sl, const char *t, uint32_t tl, void **st) {
+    (void)c; (void)sc; (void)t; (void)tl;
+    if (!memchr(sql, ':', sl)) return -1;
+    *st = (void*)0x4003; return 0;
+}
+int32_t dpiStmt_bindValueByPos(void *st, uint32_t pos, uint32_t nt, mock_dpiData *d) {
+    (void)st; (void)pos;
+    if (nt == 3000) { g_ora_i64.isNull = 0; g_ora_i64.value.asInt64 = d->value.asInt64; }
+    if (nt == 3004 && !d->isNull) {
+        uint32_t n = d->value.asBytes.length < 63 ? d->value.asBytes.length : 63;
+        memcpy(g_ora_txt, d->value.asBytes.ptr, n); g_ora_txt[n] = 0;
+        g_ora_str.isNull = 0; g_ora_str.value.asBytes.ptr = g_ora_txt; g_ora_str.value.asBytes.length = n;
+    }
+    return 0;
+}
+int32_t dpiStmt_execute(void *st, uint32_t mode, uint32_t *ncols) { (void)st; (void)mode; *ncols = 2; g_ora_fetched = 0; return 0; }
+int32_t dpiStmt_fetch(void *st, int32_t *found, uint64_t *idx) {
+    (void)st; if (g_ora_fetched == 0) { g_ora_fetched = 1; *found = 1; *idx = 0; } else { *found = 0; } return 0;
+}
+int32_t dpiStmt_getQueryValue(void *st, uint32_t pos, uint32_t *nt, mock_dpiData **d) {
+    (void)st;
+    if (pos == 1) { *nt = 3000; *d = &g_ora_i64; } else { *nt = 3004; *d = &g_ora_str; }
+    return 0;
+}
+int32_t dpiStmt_release(void *st) { (void)st; return 0; }
+void dpiContext_getError(void *ctx, void *err) { (void)ctx; (void)err; }
+
+/* GSSAPI 13-arg C ABI subset */
+typedef struct { size_t length; void *value; } mock_gss_buf;
+uint32_t gss_import_name(uint32_t *min, mock_gss_buf *in_b, mock_gss_buf *nt, void **out_n) {
+    (void)in_b; (void)nt; *min = 0; *out_n = (void*)0x5001; return 0;
+}
+uint32_t gss_init_sec_context(uint32_t *min, void *cred, void **ctx, void *name, mock_gss_buf *mech,
+                              uint32_t req, uint32_t treq, void *cb, mock_gss_buf *in_t, void **act_m,
+                              mock_gss_buf *out_t, uint32_t *ret_f, uint32_t *trec) {
+    (void)cred; (void)name; (void)req; (void)treq; (void)cb; (void)in_t; (void)act_m; (void)trec;
+    *min = 0; *ctx = (void*)0x5002;
+    if (ret_f) *ret_f = 34;
+    const char *tok = (mech && mech->length == 6) ? "SPNEGO-TOK-OK" : "KRB5-TOK-OK";
+    char *cp = (char*)malloc(strlen(tok) + 1); strcpy(cp, tok);
+    out_t->length = strlen(tok); out_t->value = cp;
+    return 0;
+}
+uint32_t gss_release_buffer(uint32_t *min, mock_gss_buf *b) { *min = 0; if (b && b->value) { free(b->value); b->value = NULL; } return 0; }
+uint32_t gss_release_name(uint32_t *min, void **n) { *min = 0; if (n) *n = NULL; return 0; }
+uint32_t gss_delete_sec_context(uint32_t *min, void **c, void *t) { (void)t; *min = 0; if (c) *c = NULL; return 0; }
+uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_t *mc, mock_gss_buf *mb) {
+    (void)sv; (void)st; (void)m; (void)mc; *min = 0; mb->length = 0; mb->value = NULL; return 0;
+}
+""",
+                    encoding="utf-8",
+                )
+                cc_flags = ["-shared", "-fPIC", str(c_src), "-o", str(so_out)]
+                rc_cc = subprocess.run([cc, *cc_flags], capture_output=True, text=True)
+                assert rc_cc.returncode == 0, f"failed to compile mock ABI .so: {rc_cc.stderr}"
+                mock_lib_path = str(so_out)
+
+            app_dir = plates_root / "ffi_db_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# ffi_db_app\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `ffi/cabi` (allow: `alloc, ffi`)\n"
+                "- `ffi/lmdb` (allow: `alloc, ffi`)\n- `ffi/duckdb` (allow: `alloc, ffi`)\n"
+                "- `ffi/rocksdb` (allow: `alloc, ffi`)\n- `ffi/odbc` (allow: `alloc, ffi`)\n"
+                "- `ffi/oracle` (allow: `alloc, ffi`)\n- `ffi/krb5` (allow: `alloc, ffi`)\n\n"
+                "## Limits\n- Wasm size: <= 192 KB\n- Max fn branches: <= 64\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# ffi_db_app/main\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `ffi/cabi` (allow: `alloc, ffi`)\n"
+                "- `ffi/lmdb` (allow: `alloc, ffi`)\n- `ffi/duckdb` (allow: `alloc, ffi`)\n"
+                "- `ffi/rocksdb` (allow: `alloc, ffi`)\n- `ffi/odbc` (allow: `alloc, ffi`)\n"
+                "- `ffi/oracle` (allow: `alloc, ffi`)\n- `ffi/krb5` (allow: `alloc, ffi`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `live FFI DB + Kerberos E2E test`\n",
+                encoding="utf-8",
+            )
+            mock_esc = mock_lib_path.replace("\\", "\\\\")
+            lmdb_esc = str(lmdb_dir).replace("\\", "\\\\")
+            (app_dir / ".trn/main.trn").write_text(
+                f"""(module ffi_db_app/main
+  (use std/core/slice as sl)
+  (use ffi/cabi as c)
+  (use ffi/lmdb as lm)
+  (use ffi/duckdb as dd)
+  (use ffi/rocksdb as rk)
+  (use ffi/odbc as od)
+  (use ffi/oracle as ora)
+  (use ffi/krb5 as krb)
+
+  (fn main (params) (eff alloc io ffi) (ret i64)
+    (body
+      ; 1. Live OS Kerberos / SSPI discovery & negotiation step (13-arg GSSAPI or 9+12-arg Win32 SSPI)
+      (let k_os (call krb::krb5_open))
+      (if (call krb::krb5_is_ready k_os)
+        (then
+          (let is_win (eq (call krb::krb5_backend k_os) krb::KRB5_BACKEND_SSPI))
+          (let_mut spn "postgres@localhost")
+          (if is_win
+            (then (set spn (call krb::krb5_build_spn "MSSQLSvc" "localhost" 1433 true)))
+            (else (set spn (call krb::krb5_build_spn "postgres" "localhost" 5432 false))))
+          (if (gt (len spn) 512) (then (ret 99)))
+          (let st_os (call krb::krb5_step k_os spn true ""))
+          ; On a non-domain CI host without a TGT, OS Kerberos cleanly returns ok=false with a non-empty diagnostic or ok=true.
+          (if (and (not (get st_os ok)) (eq (len (get st_os err_msg)) 0)) (then (ret 1)))
+          (do (call krb::krb5_close k_os))
+          (do (host io.write_bytes "OS_KRB5_OK\\n"))))
+
+      ; 2. Live OS ODBC Driver Manager check (always present on Windows as odbc32.dll)
+      (let oc_os (call od::odbc_open_lib "" ""))
+      (if (call od::odbc_has_env oc_os)
+        (then
+          (do (call od::odbc_close oc_os))
+          (do (host io.write_bytes "OS_ODBC_OK\\n"))))
+
+      ; 3. Live system LMDB ACID put/get/txn-abort/del check (when liblmdb is installed on host)
+      (let env (call lm::lmdb_open "{lmdb_esc}" 4194304))
+      (if (call lm::lmdb_is_open env)
+        (then
+          (if (not (call lm::lmdb_rc_ok (call lm::lmdb_put env "k1" "terrane-lmdb"))) (then (ret 10)))
+          (if (not (call sl::bytes_eq (call lm::lmdb_get env "k1") "terrane-lmdb")) (then (ret 11)))
+          (let txn (call lm::lmdb_txn_begin env 0))
+          (if (eq txn 0) (then (ret 12)))
+          (if (not (call lm::lmdb_rc_ok (call lm::lmdb_txn_put env txn "k2" "aborted"))) (then (ret 13)))
+          (do (call lm::lmdb_txn_abort env txn))
+          (if (ne (len (call lm::lmdb_get env "k2")) 0) (then (ret 14)))
+          (if (not (call lm::lmdb_rc_ok (call lm::lmdb_del env "k1"))) (then (ret 15)))
+          (if (ne (len (call lm::lmdb_get env "k1")) 0) (then (ret 16)))
+          (do (call lm::lmdb_close env))
+          (do (host io.write_bytes "LIVE_LMDB_OK\\n"))))
+
+      ; 4. Full compiled C ABI verification (16-arg call, DuckDB+CEL, RocksDB, ODBC+CEL, Oracle+CEL, GSSAPI 13-arg)
+      (let mock_path "{mock_esc}")
+      (if (gt (len mock_path) 0)
+        (then
+          ; 4a. 16-arg ffi_call_many weighted sum: sum(k*(k+1), k=1..16) = 16*17*18/3 = 1632? Wait: a_i = i+1 -> sum((i+1)^2, i=0..15) = 1496
+          (let hm (call c::ffi_open mock_path))
+          (if (eq hm 0) (then (ret 20)))
+          (let f_s16 (call c::ffi_sym hm "sum16"))
+          (let a16 (alloc 16))
+          (let_mut idx 0)
+          (while (inv (and (ge idx 0) (le idx 16))) (decreases (sub 16 idx)) (lt idx 16)
+            (store a16 idx (add idx 1))
+            (set idx (add idx 1)))
+          (if (ne (call c::ffi_call_many f_s16 a16 16) 1496) (then (ret 21)))
+          (do (call c::ffi_close hm))
+
+          ; 4b. DuckDB + CEL WHERE ($1/$2) + f64 column
+          (let ddb (call dd::duckdb_open_lib mock_path ":memory:"))
+          (if (not (call dd::duckdb_is_open ddb)) (then (ret 30)))
+          (if (not (call sl::bytes_eq (call dd::duckdb_version ddb) "v1.2.0-mock")) (then (ret 31)))
+          (let dres (call dd::duckdb_query_cel ddb "metrics" "id, name, val" "id == 42 && name == 'ada'" "id:int\\nname:text\\n"))
+          (if (or (not (get dres ok)) (ne (call dd::duckdb_row_count ddb dres) 1)) (then (ret 32)))
+          (if (ne (call dd::duckdb_val_i64 ddb dres 0 0) 42) (then (ret 33)))
+          (if (not (call sl::bytes_eq (call dd::duckdb_val_text ddb dres 1 0) "ada")) (then (ret 34)))
+          (if (ne (f64_to_i64 (fmul (call dd::duckdb_val_f64 ddb dres 2 0) (i64_to_f64 2))) 9) (then (ret 35)))
+          (do (call dd::duckdb_destroy_result ddb dres))
+          (do (call dd::duckdb_close ddb))
+
+          ; 4c. RocksDB 7-arg put / 6-arg get / 5-arg delete
+          (let rdb (call rk::rocksdb_open_lib mock_path "/tmp/mock" true))
+          (if (not (call rk::rocksdb_is_open rdb)) (then (ret 40)))
+          (if (call rk::rocksdb_has_error (call rk::rocksdb_put rdb "rk1" "val-99")) (then (ret 41)))
+          (if (not (call sl::bytes_eq (call rk::rocksdb_get rdb "rk1") "val-99")) (then (ret 42)))
+          (if (call rk::rocksdb_has_error (call rk::rocksdb_delete rdb "rk1")) (then (ret 43)))
+          (if (ne (len (call rk::rocksdb_get rdb "rk1")) 0) (then (ret 44)))
+          (do (call rk::rocksdb_close rdb))
+
+          ; 4d. ODBC 8-arg DriverConnect + 10-arg SQLBindParameter + CEL WHERE
+          (let oc (call od::odbc_open_lib mock_path "Driver=Mock;"))
+          (if (not (call od::odbc_is_connected oc)) (then (ret 50)))
+          (let ost (call od::odbc_stmt_alloc oc))
+          (if (eq ost 0) (then (ret 51)))
+          (if (not (call od::odbc_rc_ok (call od::odbc_query_cel oc ost "orders" "id, customer" "id == 77 && customer == 'grace'" "id:int\\ncustomer:text\\n"))) (then (ret 52)))
+          (if (not (call od::odbc_rc_ok (call od::odbc_fetch oc ost))) (then (ret 53)))
+          (if (ne (call od::odbc_col_i64 oc ost 1) 77) (then (ret 54)))
+          (if (not (call sl::bytes_eq (call od::odbc_col_text oc ost 2 64) "grace")) (then (ret 55)))
+          (if (not (call od::odbc_rc_no_data (call od::odbc_fetch oc ost))) (then (ret 56)))
+          (do (call od::odbc_stmt_free oc ost))
+          (do (call od::odbc_close oc))
+
+          ; 4e. Oracle ODPI-C 10-arg dpiConn_create + 7-arg prepareStmt + :1 CEL WHERE + dpiData struct
+          (let orc (call ora::oracle_open_lib mock_path "scott" "tiger" "localhost/XEPDB1"))
+          (if (not (call ora::oracle_is_open orc)) (then (ret 60)))
+          (if (not (call ora::oracle_rc_ok (call ora::oracle_ping orc))) (then (ret 61)))
+          (let orst (call ora::oracle_query_cel orc "EMP" "ID, ENAME" "ID == 88 && ENAME == 'linus'" "ID:int\\nENAME:text\\n"))
+          (if (eq orst 0) (then (ret 62)))
+          (if (not (call ora::oracle_fetch orc orst)) (then (ret 63)))
+          (if (ne (call ora::oracle_col_i64 orc orst 1) 88) (then (ret 64)))
+          (if (not (call sl::bytes_eq (call ora::oracle_col_text orc orst 2) "linus")) (then (ret 65)))
+          (if (call ora::oracle_fetch orc orst) (then (ret 66)))
+          (do (call ora::oracle_stmt_release orc orst))
+          (do (call ora::oracle_close orc))
+
+          ; 4f. GSSAPI 13-arg gss_init_sec_context SPNEGO token roundtrip
+          (let km (call krb::krb5_open_lib mock_path))
+          (if (ne (call krb::krb5_backend km) krb::KRB5_BACKEND_GSSAPI) (then (ret 70)))
+          (let st_m (call krb::krb5_step km "postgres@db.corp.local" true ""))
+          (if (or (not (get st_m ok)) (not (get st_m complete)) (not (call sl::bytes_eq (get st_m token) "SPNEGO-TOK-OK"))) (then (ret 71)))
+          (do (call krb::krb5_close km))
+          (do (host io.write_bytes "MOCK_ABI_ALL_OK\\n"))))
+
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+
+            # Cross-compile combined FFI DB + Kerberos app to all 4 targets!
+            for tgt, fname in (
+                ("linux-x86_64", "db_x64_lin"),
+                ("linux-arm64", "db_a64_lin"),
+                ("macos-arm64", "db_a64_mac"),
+                ("windows-x86_64", "db_x64_win.exe"),
+            ):
+                rb = run_cmd(
+                    [self.terrane, "build", "--native", "--target", tgt, "plates/ffi_db_app", "-o", str(work / fname)],
+                    cwd=work,
+                )
+                assert rb.returncode == 0
+
+            # Run natively on the host OS!
+            r_run = run_cmd([self.terrane, "run", "plates/ffi_db_app"], cwd=work)
+            out = r_run.stdout.decode("utf-8", "replace")
+            if mock_lib_path:
+                assert "MOCK_ABI_ALL_OK" in out, f"expected MOCK_ABI_ALL_OK, got {out!r}"
+            if Path("/usr/lib64/liblmdb.so.0.0.0").exists():
+                assert "LIVE_LMDB_OK" in out, f"expected LIVE_LMDB_OK, got {out!r}"
+            if sys.platform == "win32":
+                assert "OS_KRB5_OK" in out and "OS_ODBC_OK" in out, f"expected OS_KRB5_OK & OS_ODBC_OK on Windows, got {out!r}"
+            elif Path("/usr/lib64/libgssapi_krb5.so.2").exists() or sys.platform == "darwin":
+                assert "OS_KRB5_OK" in out, f"expected OS_KRB5_OK on POSIX, got {out!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -21608,6 +22014,7 @@ class NativeCliSuite:
             self.test_ext_sigv4_and_http_native_datastores,
             self.test_capability_gated_c_ffi,
             self.test_ext_auth_entra_wli_and_managed_identity,
+            self.test_ffi_db_and_krb5_bindings,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
