@@ -99,8 +99,8 @@
         (set guard (add guard 1)))
       (ret cur_code)))
 
-  (fn emit_native_for_target
-    (params (ref src bytes) (ref triple bytes))
+  (fn emit_native_for_target_prof
+    (params (ref src bytes) (ref triple bytes) (val prof_mode bool))
     (eff alloc fs)
     (ret bytes)
     (body
@@ -110,10 +110,12 @@
       (let has_stream (ge (call find_stream_lib_marker src 0) 0))
       (if is_llvm
         (then
+          (if prof_mode (then (ret "\x01native_emit: --profile is not supported with --target llvm")))
           (if has_stream (then (ret "\x01llvm_emit: streaming wasm libraries require a native binary target")))
           (ret (call native/llvm/emit::emit_llvm_ir src))))
       (if has_stream
         (then
+          (if prof_mode (then (ret "\x01native_emit: --profile is not yet supported with streaming wasm libraries")))
           (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
             (then
               (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe src))
@@ -137,12 +139,25 @@
           (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
           (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
       (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
-        (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
+        (then
+          (if prof_mode (then (ret "\x01native_emit: --profile is not supported on Windows PE64 yet")))
+          (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
       (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
-        (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64 src))))
+        (then
+          (if prof_mode (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64_prof src))))
+          (ret (call native/arm64_macho/emit::emit_native_macho_arm64 src))))
       (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
-        (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
+        (then
+          (if prof_mode (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64_prof src))))
+          (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
+      (if prof_mode (then (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64_prof src))))
       (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 src))))
+
+  (fn emit_native_for_target
+    (params (ref src bytes) (ref triple bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body (ret (call emit_native_for_target_prof src triple false))))
 
   (fn emit_native_for_host
     (params (ref src bytes))
@@ -152,18 +167,24 @@
       (let triple (call os::host_target_triple))
       (ret (call emit_native_for_target src triple))))
 
-  (fn emit_native_bytes_for_target
-    (params (ref src bytes) (ref triple bytes))
+  (fn emit_native_bytes_for_target_prof
+    (params (ref src bytes) (ref triple bytes) (val prof_mode bool))
     (eff alloc io fs)
     (ret bytes)
     (body
-      (let res (call emit_native_for_target src triple))
+      (let res (call emit_native_for_target_prof src triple prof_mode))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (if (gt (len res) 1)
             (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
           (ret (alloc_bytes 0))))
       (ret (subslice_bytes res 1 (sub (len res) 1)))))
+
+  (fn emit_native_bytes_for_target
+    (params (ref src bytes) (ref triple bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body (ret (call emit_native_bytes_for_target_prof src triple false))))
 
   (fn emit_native_quiet
     (params (ref src bytes) (ref out_path bytes))
@@ -241,14 +262,14 @@
       (ret unit)))
 
   (fn compile_or_load_src
-    (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes) (ref err_prefix bytes))
+    (params (ref src bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (ref target_opt bytes) (ref err_prefix bytes) (val prof_mode bool))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
     (body
       (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
       (let is_llvm (call cur::slices_eq triple 0 (len triple) "llvm" 0 4))
-      (let fmt_tag (select is_llvm "llvm" (select is_native "native" (select is_comp "component" "wasm"))))
+      (let fmt_tag (select is_llvm "llvm" (select is_native (select prof_mode "native-prof" "native") (select is_comp "component" "wasm"))))
       (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) src))
       (if use_cache
         (then
@@ -264,7 +285,7 @@
         (then
           (let nat_src (call check_and_prepare_native_scoped src err_prefix true))
           (if (eq (len nat_src) 0) (then (ret 1)))
-          (set payload (call emit_native_bytes_for_target nat_src triple)))
+          (set payload (call emit_native_bytes_for_target_prof nat_src triple prof_mode)))
         (else
           (let toks (call compiler/sexpr_lexer::tokenize src))
           (let ast (call compiler/sexpr_parser::parse_tokens toks))
@@ -306,7 +327,7 @@
       (ret 0)))
 
   (fn run_emit
-    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes))
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes) (val prof_mode bool))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
@@ -325,15 +346,15 @@
               (if (not (call cb::ensure_plate_clients (call cb::find_plate_dir_for_spec path) use_cache)) (then (ret 1)))))
           (let linked (call link_spec_path_scoped path))
           (if (eq (len linked) 0) (then (ret 1)))
-          (ret (call compile_or_load_src linked out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
+          (ret (call compile_or_load_src linked out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n" prof_mode))))
       (let mod_res (call cli/plate/parts::read_module_at_path path))
       (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0))
         (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
       (let src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
-      (ret (call compile_or_load_src src out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
+      (ret (call compile_or_load_src src out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n" prof_mode))))
 
   (fn run_build_plate
-    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes))
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool) (val use_cache bool) (val no_verify bool) (ref target_opt bytes) (val prof_mode bool))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
@@ -349,7 +370,7 @@
         (then (if (not (call verify_plate_gate target use_cache "native build")) (then (ret 1)))))
       (let linked_src (call load_linked_plate_src_scoped target is_native))
       (if (eq (len linked_src) 0) (then (ret 1)))
-      (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n"))))
+      (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n" prof_mode))))
 
   (fn run_native_exec
     (params (ref target bytes) (ref argv_nul bytes) (val no_verify bool))
@@ -538,15 +559,19 @@
       (let use_cache (not (call tlv::has_tlv_tag res 5)))
       (let no_verify (call tlv::has_tlv_tag res 45))
       (let target_opt (call tlv::find_tlv_bytes res 40))
-      (let is_nat_or_aot (or (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 6) (gt (len target_opt) 0)))
+      (let prof_mode (call tlv::has_tlv_tag res 28))
+      (let is_nat_or_aot (or (call tlv::has_tlv_tag res 34) (call tlv::has_tlv_tag res 6) (gt (len target_opt) 0) prof_mode))
       (if (eq cmd 4)
-        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache no_verify target_opt))))
+        (then (ret (call run_emit file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) use_cache no_verify target_opt prof_mode))))
       (if (eq cmd 5)
         (then
           (if (call tlv::has_tlv_tag res 47)
             (then
               (ret (call run_build_all_plates file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt (call tlv::find_tlv_bytes res 39)))))
-          (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt))))
+          (ret (call run_build_plate file (call tlv::find_tlv_bytes res 14) is_nat_or_aot (call tlv::has_tlv_tag res 31) is_json use_cache no_verify target_opt prof_mode))))
+      (if (eq cmd 32)
+        (then
+          (ret (call run_profile_cmd file (call tlv::find_tlv_bytes res 53) (call tlv::find_tlv_bytes res 54) (call tlv::find_tlv_bytes res 55) (call tlv::find_tlv_bytes res 56) is_json use_cache no_verify (call tlv::collect_tlv_bytes_nul res 20)))))
       (if (eq cmd 6)
         (then
           (if (call u::has_suffix file ".wasm")

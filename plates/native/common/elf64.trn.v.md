@@ -81,3 +81,61 @@ minimal dynamic Linux ARM64 ELF64 executable (`PT_INTERP = /lib/ld-linux-aarch64
 
 #### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
 - `len(pack_elf64_arm64_dyn(code, rodata)) > 4096`
+
+### `pack_elf64_x86_64_syms(code: bytes, rodata: bytes, sym_off: int) -> bytes`
+
+Packs static Linux x86-64 ELF64 executable with standard non-alloc `.text`, `.rodata`, `.shstrtab`,
+`.strtab`, and `.symtab` ELF section headers populated from the embedded `"1TMYSNRT"` symbol table
+at `rodata[sym_off..]` when `sym_off >= 0` (falling back to sectionless ELF64 when `sym_off < 0`).
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | returns |
+| --- | --- | --- | --- |
+| "" | "" | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_x86_64_syms(code, rodata, -1)) > 120`
+
+### `pack_elf64_arm64_syms(code: bytes, rodata: bytes, sym_off: int) -> bytes`
+
+Packs static Linux ARM64 ELF64 executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | returns |
+| --- | --- | --- | --- |
+| "" | "" | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_arm64_syms(code, rodata, -1)) > 4096`
+
+### `pack_elf64_x86_64_dyn_syms(code: bytes, rodata: bytes, sym_off: int) -> bytes`
+
+Packs dynamic Linux x86-64 ELF64 FFI executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | returns |
+| --- | --- | --- | --- |
+| "" | "" | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_x86_64_dyn_syms(code, rodata, -1)) > 4096`
+
+### `pack_elf64_arm64_dyn_syms(code: bytes, rodata: bytes, sym_off: int) -> bytes`
+
+Packs dynamic Linux ARM64 ELF64 FFI executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | returns |
+| --- | --- | --- | --- |
+| "" | "" | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_arm64_dyn_syms(code, rodata, -1)) > 4096`

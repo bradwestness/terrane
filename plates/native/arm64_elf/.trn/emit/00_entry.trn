@@ -5,7 +5,7 @@
   (use native/common/elf64 as elf)
 
   (fn prepare_inner_a64_elf
-    (params (ref source bytes) (val prune_fns bool))
+    (params (ref source bytes) (val prune_fns bool) (val prof_mode bool))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
@@ -18,25 +18,41 @@
       (if (or (le nc 0) (gt nc 1000000) (lt first_n 0))
         (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
       (let ctx (call cs::new_emit_state nc))
+      (if prof_mode (then (store (get ctx st) 144 1)))
       (do (call cs::collect_module_items ctx source ast first_n))
       (if (ne (load (get ctx st) 1) 1) (then (ret ctx)))
       (let main_idx (load (get ctx st) 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       (do (call cs::analyze_reachability ctx source ast prune_fns))
-      ; _start: SYS_mmap arena -> x27/x28; bl rt_crash_init(x26+0x3F4000); bl rt_io_args -> x0; bl main; SYS_exit_group(x0)
+      ; _start: SYS_mmap arena -> x27/x28; bl rt_crash_init(x26+0x3F4000); [bl rt_prof_init(x26)]; bl rt_io_args -> x0; bl main; [bl rt_prof_dump(x26)]; SYS_exit_group(x0)
       (do (call a64l_emit_mmap_init ctx))
       (do (call a64::a64_insn ctx 0x914fd340))
       (let crash_bl (load (get ctx st) 0))
       (do (call a64::a64_insn ctx 2483027968))
+      (let_mut prof_init_bl -1)
+      (if prof_mode
+        (then
+          (do (call a64::a64_insn ctx 2853831648))
+          (set prof_init_bl (load (get ctx st) 0))
+          (do (call a64::a64_insn ctx 2483027968))))
       (let args_bl (load (get ctx st) 0))
       (do (call a64::a64_insn ctx 2483027968))
       (do (call cs::add_call_reloc ctx (load (get ctx st) 0) main_idx))
       (do (call a64::a64_insn ctx 2483027968))
+      (let_mut prof_dump_bl -1)
+      (if prof_mode
+        (then
+          (do (call a64::a64_insn ctx 2852127731))
+          (do (call a64::a64_insn ctx 2853831648))
+          (set prof_dump_bl (load (get ctx st) 0))
+          (do (call a64::a64_insn ctx 2483027968))
+          (do (call a64::a64_insn ctx 2853372896))))
       (do (call a64::a64_insn ctx 3531606984))
       (do (call a64::a64_insn ctx 3556769793))
       ; Shared ISA core runtime + Linux AArch64 OS syscall stubs
       (do (call a64::a64_emit_rt_core ctx))
       (do (call a64l_emit_rt_crash ctx))
+      (do (call a64l_emit_rt_prof ctx))
       (do (call a64l_emit_rt_io_fs ctx))
       (do (call a64l_emit_rt_cli_net ctx))
       (do (call a64l_emit_rt_http_tls_fetch ctx))
@@ -49,6 +65,8 @@
       (do (call a64l_emit_rt_ffi ctx))
       (do (call a64::a64_patch_bl ctx crash_bl (load (get ctx st) 121)))
       (do (call a64::a64_patch_bl ctx args_bl (load (get ctx st) 26)))
+      (if (ge prof_init_bl 0) (then (do (call a64::a64_patch_bl ctx prof_init_bl (load (get ctx st) 146)))))
+      (if (ge prof_dump_bl 0) (then (do (call a64::a64_patch_bl ctx prof_dump_bl (load (get ctx st) 147)))))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))
       (ret ctx)))
@@ -58,7 +76,7 @@
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
-    (body (ret (call prepare_inner_a64_elf source false))))
+    (body (ret (call prepare_inner_a64_elf source false false))))
 
   (fn a64l_patch_got_adrp_x9
     (params (mut code bytes) (val patch_off i64) (val data_rel_off i64))
@@ -103,19 +121,19 @@
           (do (call a64l_patch_got_adrp_x9 final_code (load st 140) data_rel))
           (do (call a64l_patch_got_adrp_x9 final_code (load st 141) data_rel))
           (do (call a64l_patch_got_adrp_x9 final_code (load st 142) data_rel))
-          (let bin (call elf::pack_elf64_arm64_dyn final_code ro_patched))
+          (let bin (call elf::pack_elf64_arm64_dyn_syms final_code ro_patched (load st 143)))
           (ret (call cs::finish_emit_binary bin))))
-      (let bin (call elf::pack_elf64_arm64 final_code ro_patched))
+      (let bin (call elf::pack_elf64_arm64_syms final_code ro_patched (load st 143)))
       (ret (call cs::finish_emit_binary bin))))
 
-  (fn emit_native_elf64_arm64
-    (params (ref source bytes))
+  (fn emit_native_elf64_arm64_inner
+    (params (ref source bytes) (val prof_mode bool))
     (eff alloc)
     (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let ctx (call prepare_inner_a64_elf source true))
+      (let ctx (call prepare_inner_a64_elf source true prof_mode))
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
@@ -125,4 +143,20 @@
       (let fc (alloc_bytes clen))
       (copy_bytes fc 0 code_buf 0 clen)
       (ret (call finalize_harness_a64_elf ctx fc))))
+
+  (fn emit_native_elf64_arm64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body (ret (call emit_native_elf64_arm64_inner source false))))
+
+  (fn emit_native_elf64_arm64_prof
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body (ret (call emit_native_elf64_arm64_inner source true))))
 )

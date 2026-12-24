@@ -68,6 +68,7 @@
       (store st 1 1)
       (store st 11 -1)
       (store st 12 node_cnt)
+      (store st 143 -1)
       (ret (new EmitState
         st
         (alloc_bytes MAX_CODE)

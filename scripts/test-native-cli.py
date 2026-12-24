@@ -3379,9 +3379,9 @@ class NativeCliSuite:
             assert res.stdout == b"Hello, Terrane!\nHello, Terrane!\nTAG_OK", f"unexpected stdout: {res.stdout!r}"
 
             expected_max = {
-                "linux-x86_64": 2560,
-                "linux-arm64": 6656,
-                "macos-arm64": 20480,
+                "linux-x86_64": 3072,
+                "linux-arm64": 7168,
+                "macos-arm64": 24576,
                 "windows-x86_64": 6144,
             }
             for tgt, name in [
@@ -22416,6 +22416,121 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 except subprocess.TimeoutExpired:
                     ha_proc.kill()
 
+    def test_native_symbols_and_profiler(self) -> None:
+        """Suite #103: ELF64 .symtab/.strtab, Mach-O LC_SYMTAB, --profile, and terrane profile SVG/JSON."""
+        import struct
+
+        with tempfile.TemporaryDirectory(prefix="terrane_prof_e2e_") as td:
+            tdp = Path(td)
+            prog = tdp / "prof_workload.trn"
+            prog.write_text(
+                "(module prof_workload\n"
+                "  (fn hot_spin\n"
+                "    (params (val n i64))\n"
+                "    (eff)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut acc 1)\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (set acc (bxor (add (mul acc 31) i) (shr_u acc 7)))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret acc)))\n"
+                "  (fn alloc_burst\n"
+                "    (params (val n i64))\n"
+                "    (eff alloc)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut tot 0)\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (arena_scope\n"
+                "          (let b (alloc_bytes 4096))\n"
+                "          (set tot (add tot (len b))))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret tot)))\n"
+                "  (fn main\n"
+                "    (params (ref argv bytes))\n"
+                "    (eff alloc io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let a (call hot_spin 45000000))\n"
+                "      (let b (call alloc_burst 8000))\n"
+                "      (do (host io.write_i64 (add (band a 255) b)))\n"
+                "      (do (host io.write_bytes \"\\n\"))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+
+            # 1. Cross-target ELF64 x86_64 + ARM64 symbol tables (works on all host OSes including Windows)
+            for tgt in ("linux-x86_64", "linux-arm64"):
+                out_bin = tdp / f"w_{tgt}"
+                run_cmd([self.terrane, "emit", str(prog), "-o", str(out_bin), "--native", "--target", tgt, "--no-verify"], cwd=self.repo_root)
+                raw = out_bin.read_bytes()
+                assert raw[:4] == b"\x7fELF"
+                e_shoff = struct.unpack_from("<Q", raw, 40)[0]
+                e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 58)
+                assert e_shoff > 0 and e_shentsize == 64 and e_shnum == 6 and e_shstrndx == 3, (
+                    f"{tgt}: missing ELF section headers ({e_shoff}, {e_shentsize}, {e_shnum}, {e_shstrndx})"
+                )
+                assert b"hot_spin\x00" in raw and b"alloc_burst\x00" in raw, f"{tgt}: missing function symbols"
+
+            # 2. Cross-target macOS ARM64 Mach-O LC_SYMTAB (cmd=2) + symbol names in __LINKEDIT
+            mac_bin = tdp / "w_macos"
+            run_cmd([self.terrane, "emit", str(prog), "-o", str(mac_bin), "--native", "--target", "macos-arm64", "--no-verify"], cwd=self.repo_root)
+            mraw = mac_bin.read_bytes()
+            magic, _, _, _, ncmds, sizeofcmds = struct.unpack_from("<IIIIII", mraw, 0)
+            assert magic == 0xFEEDFACF and ncmds >= 9, f"expected LC_SYMTAB in Mach-O, got ncmds={ncmds}"
+            off = 32
+            found_symtab = False
+            for _ in range(ncmds):
+                cmd, cmdsize = struct.unpack_from("<II", mraw, off)
+                if cmd == 2:
+                    symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", mraw, off + 8)
+                    assert symoff > 0 and nsyms >= 3 and stroff > symoff and strsize > 16
+                    found_symtab = True
+                off += cmdsize
+            assert found_symtab, "Mach-O missing LC_SYMTAB load command"
+            assert b"_hot_spin\x00" in mraw and b"_alloc_burst\x00" in mraw
+
+            # 3. Cross-target --profile emission checks on Linux & macOS targets
+            for tgt in ("linux-x86_64", "linux-arm64", "macos-arm64"):
+                pbin = tdp / f"prof_{tgt}"
+                run_cmd([self.terrane, "emit", str(prog), "-o", str(pbin), "--native", "--profile", "--target", tgt, "--no-verify"], cwd=self.repo_root)
+                assert pbin.stat().st_size > 4096
+
+            # 4. Live execution of standalone --profile binary + `terrane profile` (Linux & macOS)
+            if platform.system() in ("Linux", "Darwin"):
+                host_bin = tdp / "prof_host"
+                run_cmd([self.terrane, "emit", str(prog), "-o", str(host_bin), "--native", "--profile", "--no-verify"], cwd=self.repo_root)
+                r_standalone = subprocess.run([str(host_bin)], capture_output=True, text=True, timeout=30)
+                assert r_standalone.returncode == 0, f"profiled binary failed: {r_standalone.stderr}"
+                assert "=== Terrane Native Profile" in r_standalone.stderr, r_standalone.stderr
+                assert "alloc_burst" in r_standalone.stderr, r_standalone.stderr
+
+                svg_out = tdp / "flame.svg"
+                folded_out = tdp / "stacks.folded"
+                r_prof = run_cmd([
+                    self.terrane, "profile", str(prog), "--no-verify", "--hz", "2000", "--top", "10",
+                    "--json", "--svg", str(svg_out), "--folded", str(folded_out),
+                ], cwd=self.repo_root)
+                # Last JSON line on stdout (program output precedes profile JSON)
+                jlines = [ln for ln in r_prof.stdout.decode("utf-8", "replace").splitlines() if ln.strip().startswith("{")]
+                assert jlines, f"expected JSON profile report; stdout={r_prof.stdout!r}"
+                pdata = json.loads(jlines[-1])
+                assert pdata["ok"] is True
+                assert pdata["total_allocs"] >= 8000, f"expected >=8000 allocs, got {pdata}"
+                assert pdata["total_alloc_bytes"] >= 8000 * 4096, f"expected >=32MiB allocs, got {pdata}"
+                alloc_fns = {e["fn"] for e in pdata["alloc"]}
+                assert "alloc_burst" in alloc_fns, f"missing alloc_burst in {pdata['alloc']}"
+                if pdata["total_samples"] > 0:
+                    cpu_fns = {e["fn"] for e in pdata["cpu"]}
+                    assert "hot_spin" in cpu_fns or "<runtime>" in cpu_fns, f"unexpected cpu fns: {pdata['cpu']}"
+                assert svg_out.exists()
+                svg_txt = svg_out.read_text(encoding="utf-8")
+                assert svg_txt.startswith("<svg ") and "Terrane CPU Flamegraph" in svg_txt and "</svg>" in svg_txt
+                assert folded_out.exists()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -22520,6 +22635,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ffi_db_and_krb5_bindings,
             self.test_ffi_desktop_and_host_telemetry,
             self.test_external_benchmark_suites,
+            self.test_native_symbols_and_profiler,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
