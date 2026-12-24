@@ -22240,7 +22240,22 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             csv_lines = csv_p.read_text(encoding="utf-8").strip().splitlines()
             assert len(csv_lines) == 3 and csv_lines[0] == "seq,cpu_pct,mem_pct,gpu_pct,temp_c", csv_lines
             # Step 4c: SQLite DB snapshot export (when system libsqlite3 / sqlite3.dll is present)
-            r_ht2 = run_cmd([str(ht_bin), "--export-db", str(db_p)], cwd=work)
+            r_ht2 = run_cmd([str(ht_bin), "--export-db", str(db_p)], cwd=work, expect_ok=False)
+            if r_ht2.returncode != 0:
+                diag = [f"rc={r_ht2.returncode}", f"stdout={r_ht2.stdout!r}", f"stderr={r_ht2.stderr!r}"]
+                diag.append(f"db_exists={db_p.exists()} db_size={db_p.stat().st_size if db_p.exists() else -1}")
+                if sys.platform == "win32":
+                    wh = subprocess.run(["where", "sqlite3.dll"], capture_output=True, text=True)
+                    diag.append(f"where_sqlite3={wh.stdout.strip()!r} err={wh.stderr.strip()!r}")
+                if db_p.exists() and db_p.stat().st_size > 0:
+                    try:
+                        import sqlite3 as _sq
+                        _c = _sq.connect(str(db_p))
+                        diag.append(f"tables={_c.execute('SELECT name FROM sqlite_master').fetchall()!r}")
+                        _c.close()
+                    except Exception as _ex:
+                        diag.append(f"sq_err={_ex!r}")
+                raise AssertionError("host_telemetry --export-db failed: " + " | ".join(diag))
             tip = r_ht2.stdout.decode("utf-8", "replace").strip()
             assert "CPU " in tip and "| RAM " in tip and "| GPU " in tip, f"unexpected telemetry tip: {tip!r}"
             if db_p.exists():
