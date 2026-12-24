@@ -149,4 +149,67 @@
       (let s1 (call tc::tc_spec_with_label s0 "rabbitmq"))
       (let s2 (call tc::tc_spec_with_env s1 "RABBITMQ_DEFAULT_USER" user))
       (let s3 (call tc::tc_spec_with_env s2 "RABBITMQ_DEFAULT_PASS" password))
-      (ret (call tc::tc_spec_with_wait_log s3 "Server startup complete" 120000)))))
+      (ret (call tc::tc_spec_with_wait_log s3 "Server startup complete" 120000))))
+
+  (fn tc_s3_spec
+    (params (ref access_key bytes) (ref secret_key bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 9000) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/rustfs/rustfs:latest" 9000))
+      (let s1 (call tc::tc_spec_with_label s0 "s3"))
+      (let s2 (call tc::tc_spec_with_env s1 "RUSTFS_ACCESS_KEY" access_key))
+      (let s3 (call tc::tc_spec_with_env s2 "RUSTFS_SECRET_KEY" secret_key))
+      (ret (call tc::tc_spec_with_wait_exec s3 "curl\n-sf\nhttp://127.0.0.1:9000/health" 60000))))
+
+  (fn tc_dynamodb_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 8000) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/amazon/dynamodb-local:latest" 8000))
+      (let s1 (call tc::tc_spec_with_label s0 "dynamodb"))
+      (let s2 (call tc::tc_spec_with_arg s1 "-jar"))
+      (let s3 (call tc::tc_spec_with_arg s2 "DynamoDBLocal.jar"))
+      (let s4 (call tc::tc_spec_with_arg s3 "-inMemory"))
+      (let s5 (call tc::tc_spec_with_arg s4 "-sharedDb"))
+      (ret (call tc::tc_spec_with_wait_exec s5 "curl\n-s\n-o\n/dev/null\nhttp://127.0.0.1:8000/" 60000))))
+
+  (fn tc_qdrant_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 6333) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/qdrant/qdrant:v1.13.4" 6333))
+      (let s1 (call tc::tc_spec_with_label s0 "qdrant"))
+      (ret (call tc::tc_spec_with_wait_log s1 "Qdrant HTTP listening" 60000))))
+
+  (fn tc_influxdb_spec
+    (params (ref org bytes) (ref bucket bytes) (ref token bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 8086) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/influxdb:2-alpine" 8086))
+      (let s1 (call tc::tc_spec_with_label s0 "influxdb"))
+      (let s2 (call tc::tc_spec_with_env s1 "DOCKER_INFLUXDB_INIT_MODE" "setup"))
+      (let s3 (call tc::tc_spec_with_env s2 "DOCKER_INFLUXDB_INIT_USERNAME" "admin"))
+      (let s4 (call tc::tc_spec_with_env s3 "DOCKER_INFLUXDB_INIT_PASSWORD" "password1234"))
+      (let s5 (call tc::tc_spec_with_env s4 "DOCKER_INFLUXDB_INIT_ORG" org))
+      (let s6 (call tc::tc_spec_with_env s5 "DOCKER_INFLUXDB_INIT_BUCKET" bucket))
+      (let s7 (call tc::tc_spec_with_env s6 "DOCKER_INFLUXDB_INIT_ADMIN_TOKEN" token))
+      (ret (call tc::tc_spec_with_wait_exec s7 "influx\nping\n--host\nhttp://127.0.0.1:8086" 90000))))
+
+  (fn tc_libsql_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 8080) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "ghcr.io/tursodatabase/libsql-server:latest" 8080))
+      (let s1 (call tc::tc_spec_with_label s0 "libsql"))
+      (let s2 (call tc::tc_spec_with_env s1 "SQLD_NODE" "primary"))
+      (ret (call tc::tc_spec_with_wait_log s2 "listening for incoming user HTTP connection" 60000)))))

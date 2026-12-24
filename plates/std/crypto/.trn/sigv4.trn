@@ -1,0 +1,333 @@
+; AWS Signature Version 4 (`AWS4-HMAC-SHA256`) request signing & presigned URLs (`std/crypto/sigv4`).
+(module std/crypto/sigv4
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/sha256 as sha)
+  (use std/time/datetime as dt)
+  (use std/crypto/encoding as enc)
+  (use std/crypto/mac as mac)
+
+  (struct SigV4Creds
+    (field access_key bytes)
+    (field secret_key bytes)
+    (field session_token bytes)
+    (field region bytes)
+    (field service bytes))
+
+  (fn sigv4_creds
+    (params (ref access_key bytes) (ref secret_key bytes) (ref region bytes) (ref service bytes))
+    (eff alloc)
+    (ens (eq (len (get result session_token)) 0))
+    (ret SigV4Creds)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new SigV4Creds access_key secret_key e region service))))
+
+  (fn sigv4_creds_with_token
+    (params (ref access_key bytes) (ref secret_key bytes) (ref session_token bytes) (ref region bytes) (ref service bytes))
+    (eff alloc)
+    (ens (eq (len (get result session_token)) (len session_token)))
+    (ret SigV4Creds)
+    (body
+      (ret (new SigV4Creds access_key secret_key session_token region service))))
+
+  (fn hex_upper
+    (params (val nib i64))
+    (eff)
+    (req (and (ge nib 0) (le nib 15)))
+    (ens (and (ge result 48) (le result 70)))
+    (ret i64)
+    (body
+      (if (lt nib 10) (then (ret (add 48 nib))))
+      (ret (add 55 nib))))
+
+  (fn is_unreserved
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 65) (le c 90))
+               (or (and (ge c 97) (le c 122))
+                   (or (and (ge c 48) (le c 57))
+                       (or (eq c 45) (or (eq c 95) (or (eq c 46) (eq c 126))))))))))
+
+  (fn sigv4_uri_encode
+    (params (ref s bytes) (val encode_slash bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let out (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (call is_unreserved c) (and (not encode_slash) (eq c 47)))
+          (then (do (call sb::str_buf_push_u8 out c)))
+          (else
+            (do (call sb::str_buf_push_u8 out 37))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (div c 16))))
+            (do (call sb::str_buf_push_u8 out (call hex_upper (rem c 16))))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn sigv4_host_header
+    (params (ref host bytes) (val port i64) (val is_https bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 64))
+      (let has_colon (ge (call cur::index_of_byte host 0 (len host) 58) 0))
+      (if has_colon
+        (then
+          (do (call sb::str_buf_push_u8 out 91))
+          (do (call sb::str_buf_push_bytes out host))
+          (do (call sb::str_buf_push_u8 out 93)))
+        (else
+          (do (call sb::str_buf_push_bytes out host))))
+      (let is_default (or (and is_https (eq port 443)) (and (not is_https) (eq port 80))))
+      (if (and (not is_default) (ge port 1) (le port 65535))
+        (then
+          (do (call sb::str_buf_push_u8 out 58))
+          (do (call sb::str_buf_push_i64 out port))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_2d
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le off 65536) (le (add off 2) (len b))))
+    (ret unit)
+    (body
+      (let c (select (lt v 0) 0 (select (gt v 99) 99 v)))
+      (store_u8 b off (add 48 (div c 10)))
+      (store_u8 b (add off 1) (add 48 (rem c 10)))
+      (ret unit)))
+
+  (fn push_4d
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le off 65530) (le (add off 4) (len b))))
+    (ret unit)
+    (body
+      (let c (select (lt v 0) 0 (select (gt v 9999) 9999 v)))
+      (let hi (div c 100))
+      (let lo (rem c 100))
+      (do (call push_2d b off hi))
+      (do (call push_2d b (add off 2) lo))
+      (ret unit)))
+
+  (fn sigv4_format_amz_date
+    (params (val unix_secs i64))
+    (eff alloc)
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (let d (call dt::from_unix_secs unix_secs 0))
+      (let out (alloc_bytes 16))
+      (do (call push_4d out 0 (get d year)))
+      (do (call push_2d out 4 (get d month)))
+      (do (call push_2d out 6 (get d day)))
+      (store_u8 out 8 84)
+      (do (call push_2d out 9 (get d hour)))
+      (do (call push_2d out 11 (get d minute)))
+      (do (call push_2d out 13 (get d second)))
+      (store_u8 out 15 90)
+      (ret out)))
+
+  (fn sigv4_signing_key
+    (params (ref secret_key bytes) (ref date_yyyymmdd bytes) (ref region bytes) (ref service bytes))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (let slen (len secret_key))
+      (if (gt slen 67108800) (then (ret (alloc_bytes 32))))
+      (let pref (alloc_bytes (add 4 slen)))
+      (copy_bytes pref 0 "AWS4" 0 4)
+      (if (gt slen 0) (then (copy_bytes pref 4 secret_key 0 slen)))
+      (let k_date (call mac::hmac_sha256 pref date_yyyymmdd))
+      (let k_region (call mac::hmac_sha256 k_date region))
+      (let k_service (call mac::hmac_sha256 k_region service))
+      (ret (call mac::hmac_sha256 k_service "aws4_request"))))
+
+  (fn sigv4_canonical_request
+    (params (ref method bytes) (ref canonical_uri bytes) (ref canonical_query bytes)
+            (ref canonical_headers bytes) (ref signed_headers bytes) (ref payload_hash bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out method))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out canonical_uri))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out canonical_query))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out canonical_headers))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out signed_headers))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out payload_hash))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn sigv4_string_to_sign
+    (params (ref amz_date bytes) (ref date_yyyymmdd bytes) (ref region bytes) (ref service bytes) (ref canonical_req bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes out "AWS4-HMAC-SHA256\n"))
+      (do (call sb::str_buf_push_bytes out amz_date))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (call sb::str_buf_push_bytes out date_yyyymmdd))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out region))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out service))
+      (do (call sb::str_buf_push_bytes out "/aws4_request\n"))
+      (do (call sb::str_buf_push_bytes out (call sha::sha256_hex canonical_req)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn sigv4_signature_hex
+    (params (ref secret_key bytes) (ref amz_date bytes) (ref region bytes) (ref service bytes) (ref canonical_req bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (lt (len amz_date) 8) (then (ret (alloc_bytes 0))))
+      (let date8 (alloc_bytes 8))
+      (copy_bytes date8 0 amz_date 0 8)
+      (let k_sig (call sigv4_signing_key secret_key date8 region service))
+      (let sts (call sigv4_string_to_sign amz_date date8 region service canonical_req))
+      (let raw_sig (call mac::hmac_sha256 k_sig sts))
+      (ret (call enc::hex_encode raw_sig))))
+
+  (fn sigv4_authorization
+    (params (ref creds SigV4Creds) (ref amz_date bytes) (ref method bytes) (ref canonical_uri bytes)
+            (ref canonical_query bytes) (ref canonical_headers bytes) (ref signed_headers bytes) (ref payload_hash bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (lt (len amz_date) 8) (then (ret (alloc_bytes 0))))
+      (let date8 (alloc_bytes 8))
+      (copy_bytes date8 0 amz_date 0 8)
+      (let creq (call sigv4_canonical_request method canonical_uri canonical_query canonical_headers signed_headers payload_hash))
+      (let sig (call sigv4_signature_hex (get creds secret_key) amz_date (get creds region) (get creds service) creq))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "AWS4-HMAC-SHA256 Credential="))
+      (do (call sb::str_buf_push_bytes out (get creds access_key)))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out date8))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out (get creds region)))
+      (do (call sb::str_buf_push_u8 out 47))
+      (do (call sb::str_buf_push_bytes out (get creds service)))
+      (do (call sb::str_buf_push_bytes out "/aws4_request, SignedHeaders="))
+      (do (call sb::str_buf_push_bytes out signed_headers))
+      (do (call sb::str_buf_push_bytes out ", Signature="))
+      (do (call sb::str_buf_push_bytes out sig))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn sigv4_sign_headers
+    (params (ref creds SigV4Creds) (ref amz_date bytes) (ref method bytes) (ref host_hdr bytes)
+            (ref canonical_uri bytes) (ref canonical_query bytes) (ref amz_target bytes) (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (lt (len amz_date) 8) (then (ret (alloc_bytes 0))))
+      (let phash (call sha::sha256_hex body))
+      (let has_tok (gt (len (get creds session_token)) 0))
+      (let has_tgt (gt (len amz_target) 0))
+      ; Canonical headers in strict ASCII-sorted order:
+      ; host, x-amz-content-sha256, x-amz-date, [x-amz-security-token], [x-amz-target]
+      (let ch (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes ch "host:"))
+      (do (call sb::str_buf_push_bytes ch host_hdr))
+      (do (call sb::str_buf_push_bytes ch "\nx-amz-content-sha256:"))
+      (do (call sb::str_buf_push_bytes ch phash))
+      (do (call sb::str_buf_push_bytes ch "\nx-amz-date:"))
+      (do (call sb::str_buf_push_bytes ch amz_date))
+      (do (call sb::str_buf_push_u8 ch 10))
+      (let sh (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes sh "host;x-amz-content-sha256;x-amz-date"))
+      (if has_tok
+        (then
+          (do (call sb::str_buf_push_bytes ch "x-amz-security-token:"))
+          (do (call sb::str_buf_push_bytes ch (get creds session_token)))
+          (do (call sb::str_buf_push_u8 ch 10))
+          (do (call sb::str_buf_push_bytes sh ";x-amz-security-token"))))
+      (if has_tgt
+        (then
+          (do (call sb::str_buf_push_bytes ch "x-amz-target:"))
+          (do (call sb::str_buf_push_bytes ch amz_target))
+          (do (call sb::str_buf_push_u8 ch 10))
+          (do (call sb::str_buf_push_bytes sh ";x-amz-target"))))
+      (let ch_s (call sb::str_buf_finish ch))
+      (let sh_s (call sb::str_buf_finish sh))
+      (let auth (call sigv4_authorization creds amz_date method canonical_uri canonical_query ch_s sh_s phash))
+      (let hdrs (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes hdrs "X-Amz-Date: "))
+      (do (call sb::str_buf_push_bytes hdrs amz_date))
+      (do (call sb::str_buf_push_bytes hdrs "\r\nX-Amz-Content-Sha256: "))
+      (do (call sb::str_buf_push_bytes hdrs phash))
+      (if has_tok
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nX-Amz-Security-Token: "))
+          (do (call sb::str_buf_push_bytes hdrs (get creds session_token)))))
+      (if has_tgt
+        (then
+          (do (call sb::str_buf_push_bytes hdrs "\r\nX-Amz-Target: "))
+          (do (call sb::str_buf_push_bytes hdrs amz_target))))
+      (do (call sb::str_buf_push_bytes hdrs "\r\nAuthorization: "))
+      (do (call sb::str_buf_push_bytes hdrs auth))
+      (ret (call sb::str_buf_finish hdrs))))
+
+  (fn sigv4_presign_url
+    (params (ref creds SigV4Creds) (ref amz_date bytes) (val expires_secs i64)
+            (ref method bytes) (ref scheme_host bytes) (ref host_hdr bytes) (ref canonical_uri bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt (len amz_date) 8) (eq (len scheme_host) 0)) (then (ret (alloc_bytes 0))))
+      (let date8 (alloc_bytes 8))
+      (copy_bytes date8 0 amz_date 0 8)
+      (let exp (select (lt expires_secs 1) 1 (select (gt expires_secs 604800) 604800 expires_secs)))
+      (let cred_raw (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes cred_raw (get creds access_key)))
+      (do (call sb::str_buf_push_u8 cred_raw 47))
+      (do (call sb::str_buf_push_bytes cred_raw date8))
+      (do (call sb::str_buf_push_u8 cred_raw 47))
+      (do (call sb::str_buf_push_bytes cred_raw (get creds region)))
+      (do (call sb::str_buf_push_u8 cred_raw 47))
+      (do (call sb::str_buf_push_bytes cred_raw (get creds service)))
+      (do (call sb::str_buf_push_bytes cred_raw "/aws4_request"))
+      (let cred_enc (call sigv4_uri_encode (call sb::str_buf_finish cred_raw) true))
+      ; Query params in strict ASCII-sorted order:
+      ; X-Amz-Algorithm, X-Amz-Credential, X-Amz-Date, X-Amz-Expires, [X-Amz-Security-Token], X-Amz-SignedHeaders
+      (let q (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes q "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential="))
+      (do (call sb::str_buf_push_bytes q cred_enc))
+      (do (call sb::str_buf_push_bytes q "&X-Amz-Date="))
+      (do (call sb::str_buf_push_bytes q amz_date))
+      (do (call sb::str_buf_push_bytes q "&X-Amz-Expires="))
+      (do (call sb::str_buf_push_i64 q exp))
+      (if (gt (len (get creds session_token)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes q "&X-Amz-Security-Token="))
+          (do (call sb::str_buf_push_bytes q (call sigv4_uri_encode (get creds session_token) true)))))
+      (do (call sb::str_buf_push_bytes q "&X-Amz-SignedHeaders=host"))
+      (let q_s (call sb::str_buf_finish q))
+      (let ch (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes ch "host:"))
+      (do (call sb::str_buf_push_bytes ch host_hdr))
+      (do (call sb::str_buf_push_u8 ch 10))
+      (let creq (call sigv4_canonical_request method canonical_uri q_s (call sb::str_buf_finish ch) "host" "UNSIGNED-PAYLOAD"))
+      (let sig (call sigv4_signature_hex (get creds secret_key) amz_date (get creds region) (get creds service) creq))
+      (let url (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes url scheme_host))
+      (do (call sb::str_buf_push_bytes url canonical_uri))
+      (do (call sb::str_buf_push_u8 url 63))
+      (do (call sb::str_buf_push_bytes url q_s))
+      (do (call sb::str_buf_push_bytes url "&X-Amz-Signature="))
+      (do (call sb::str_buf_push_bytes url sig))
+      (ret (call sb::str_buf_finish url))))
+)

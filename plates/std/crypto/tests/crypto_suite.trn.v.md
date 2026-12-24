@@ -64,3 +64,9 @@ signatures, rejecting tampered messages, tampered signatures, and off-curve P-25
 Verifies RFC 7748 X25519 key agreement & low-order point rejection, NIST SP 800-38D AES-128-GCM
 Test Case 4, OpenSSL RSA-2048 RSASSA-PSS SHA-256 verification, and OpenSSL Ed25519 X.509 v3
 DER/PEM/PKCS#8 parsing, self-signature verification, and RFC 6125 wildcard/IP SAN matching.
+
+### `test_sigv4_official_vectors() -> bool`
+
+Verifies official AWS Signature Version 4 test vectors: IAM `GET /` `Authorization` header,
+S3 `GET /test.txt` signature, S3 query-authenticated presigned URL (`UNSIGNED-PAYLOAD`), and
+DynamoDB `sigv4_sign_headers` with STS session token & `X-Amz-Target`.

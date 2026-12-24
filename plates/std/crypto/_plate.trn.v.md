@@ -12,6 +12,7 @@ Zero-dependency, Z3-verified pure-Terrane cryptography primitives:
   `random_bytes`), RFC 9562 UUIDv4, and URL-safe random tokens
 - `std/crypto/ulid` (`Only: alloc, clock, rng`) — Crockford Base32 ULIDs (`ulid`, `ulid_at`)
 - `std/crypto/mac` (`Only: alloc`) — RFC 2104 HMAC-SHA256/SHA384 & RFC 5869 HKDF-SHA256/SHA384
+- `std/crypto/sigv4` (`Only: alloc`) — AWS Signature Version 4 (`AWS4-HMAC-SHA256`) request signing, header authorization, and presigned URLs
 - `std/crypto/chacha20` (`Only: alloc`) — RFC 8439 ChaCha20-Poly1305 AEAD
 - `std/crypto/aes_gcm` (`Only: alloc`) — NIST SP 800-38D AES-128-GCM & AES-256-GCM AEAD with
   branchless table-free GF(2^8) algebraic S-box
@@ -32,7 +33,7 @@ Zero-dependency, Z3-verified pure-Terrane cryptography primitives:
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
-- `std/time` (allow: `clock`)
+- `std/time` (allow: `alloc, clock`)
 - `std/rand` (allow: `rng`)
 
 ## Limits

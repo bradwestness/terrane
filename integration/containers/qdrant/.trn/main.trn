@@ -1,0 +1,65 @@
+; Real-image Testcontainers integration test for `ext/qdrant` against `qdrant/qdrant:v1.13.4`.
+(module integration/containers/qdrant/main
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/testcontainers/spec as sp)
+  (use ext/qdrant/client as qc)
+
+  (fn mk_endpoint
+    (params (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "http://"))
+      (do (call sb::str_buf_push_bytes b host))
+      (do (call sb::str_buf_push_u8 b 58))
+      (do (call sb::str_buf_push_i64 b port))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn run_qdrant_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs http io net rng)
+    (ret i64)
+    (body
+      (let ep (call mk_endpoint (get c host) (get c port)))
+      (let cfg (call qc::qdrant_config_default ep))
+      (if (not (call qc::qdrant_healthz cfg))
+        (then (do (call con::eprintln "[qdrant] FAIL: healthz")) (ret 1)))
+      (let r_cc (call qc::qdrant_create_collection cfg "docs" 4 "Cosine"))
+      (if (not (get r_cc ok))
+        (then (do (call con::eprintln "[qdrant] FAIL: create_collection:")) (do (call con::eprintln (get r_cc body))) (ret 2)))
+      (let r_u1 (call qc::qdrant_upsert_point cfg "docs" 1 "[0.9,0.1,0.0,0.0]" "{\"city\":\"London\",\"score\":90}"))
+      (if (not (get r_u1 ok)) (then (do (call con::eprintln "[qdrant] FAIL: upsert 1")) (ret 3)))
+      (let r_u2 (call qc::qdrant_upsert_point cfg "docs" 2 "[0.95,0.05,0.0,0.0]" "{\"city\":\"Paris\",\"score\":99}"))
+      (if (not (get r_u2 ok)) (then (do (call con::eprintln "[qdrant] FAIL: upsert 2")) (ret 3)))
+      (let r_s (call qc::qdrant_search_cel cfg "docs" "[1.0,0.0,0.0,0.0]" "city == 'London' && score >= 50" 5))
+      (if (or (not (get r_s ok))
+              (not (call sp::tc_contains_bytes (get r_s body) "\"London\""))
+              (call sp::tc_contains_bytes (get r_s body) "\"Paris\""))
+        (then
+          (do (call con::eprintln "[qdrant] FAIL: search_cel:"))
+          (do (call con::eprintln (get r_s body)))
+          (ret 4)))
+      (let r_d (call qc::qdrant_delete_point cfg "docs" 2))
+      (if (not (get r_d ok)) (then (do (call con::eprintln "[qdrant] FAIL: delete_point")) (ret 5)))
+      (do (call con::println "[qdrant] PASS (Healthz + CreateCollection + Upsert + CEL Filter Search + Delete against real qdrant:v1.13.4)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs http io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_qdrant_spec))
+      (let_mut c (call rt::tc_start spec))
+      (if (not (get c ok))
+        (then (do (call con::eprintln "[qdrant] FAIL: container start:")) (do (call con::eprintln (get c err))) (ret 1)))
+      (let rc (call run_qdrant_checks c))
+      (if (ne rc 0) (then (do (call con::eprintln (call rt::tc_logs c 40)))))
+      (let _st (call rt::tc_stop c))
+      (ret rc)))
+)

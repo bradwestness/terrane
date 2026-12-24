@@ -1,0 +1,144 @@
+; Pure-Terrane Turso / libSQL Hrana-over-HTTP client (`ext/libsql/client`).
+(module ext/libsql/client
+  (use std/alloc/str_buf as sb)
+  (use ext/http/client as hc)
+  (use ext/sql/driver as sq)
+  (use ext/cel/sql as csql)
+  (use ext/libsql/hrana as hr)
+
+  (struct LibSqlConfig
+    (field endpoint bytes)
+    (field auth_token bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct LibSqlResult
+    (field ok bool)
+    (field status i64)
+    (field result_json bytes)
+    (field row_count i64)
+    (field err_msg bytes))
+
+  (fn ls_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret LibSqlResult)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new LibSqlResult false status e 0 msg))))
+
+  (fn libsql_config_default
+    (params (ref endpoint bytes) (ref auth_token bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret LibSqlConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new LibSqlConfig endpoint auth_token e 10000))))
+
+  (fn libsql_config_with_ca_pem
+    (params (ref cfg LibSqlConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret LibSqlConfig)
+    (body
+      (ret (new LibSqlConfig (get cfg endpoint) (get cfg auth_token) ca_pem (get cfg timeout_ms)))))
+
+  (fn mk_http_client
+    (params (ref cfg LibSqlConfig))
+    (eff alloc)
+    (ret hc::HttpClient)
+    (body
+      (let c0 (call hc::client_new (get cfg endpoint)))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (if (gt (len (get cfg auth_token)) 0)
+        (then (ret (call hc::client_with_bearer c4 (get cfg auth_token)))))
+      (ret c4)))
+
+  (fn libsql_health
+    (params (ref cfg LibSqlConfig))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len (get cfg endpoint)) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len (get cfg endpoint)) 0) (then (ret false)))
+      (let c (call mk_http_client cfg))
+      (let r (call hc::client_send c "GET" "/health" "" ""))
+      (ret (and (get r ok) (eq (get r status) 200)))))
+
+  (fn libsql_query_params
+    (params (ref cfg LibSqlConfig) (ref sql bytes) (ref params_tlv bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len sql) 0) (not (get result ok))))
+    (ret LibSqlResult)
+    (body
+      (if (or (eq (len sql) 0) (eq (len (get cfg endpoint)) 0))
+        (then (ret (call ls_err 0 "empty SQL or libSQL endpoint"))))
+      (let sql_norm (call sq::rewrite_placeholders sql sq::DIALECT_SQLITE))
+      (let req_body (call hr::libsql_encode_pipeline_req sql_norm params_tlv))
+      (if (eq (len req_body) 0) (then (ret (call ls_err 0 "failed to encode Hrana request"))))
+      (let c (call mk_http_client cfg))
+      (let res (call hc::client_send c "POST" "/v2/pipeline" "Content-Type: application/json\r\nAccept: application/json" req_body))
+      (if (not (get res ok)) (then (ret (call ls_err (get res status) (get res err_msg)))))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300))
+        (then (ret (call ls_err st "libSQL non-2xx HTTP status"))))
+      (let ex (call hr::libsql_extract_first_result (get res body)))
+      (let en (len ex))
+      (if (or (lt en 2) (ne (load_u8 ex 0) 0))
+        (then
+          (let em (alloc_bytes (select (gt en 1) (sub en 1) 0)))
+          (if (gt en 1) (then (copy_bytes em 0 ex 1 (sub en 1))))
+          (ret (call ls_err st em))))
+      (let robj (alloc_bytes (sub en 1)))
+      (copy_bytes robj 0 ex 1 (sub en 1))
+      (let rcnt (call hr::libsql_row_count robj))
+      (ret (new LibSqlResult true st robj rcnt ""))))
+
+  (fn libsql_exec
+    (params (ref cfg LibSqlConfig) (ref sql bytes))
+    (eff alloc clock fs http net rng)
+    (ens (or (gt (len sql) 0) (not (get result ok))))
+    (ret LibSqlResult)
+    (body
+      (if (eq (len sql) 0) (then (ret (call ls_err 0 "empty SQL"))))
+      (ret (call libsql_query_params cfg sql ""))))
+
+  (fn libsql_query_cel
+    (params (ref cfg LibSqlConfig) (ref table bytes) (ref columns_csv bytes) (ref schema_cols bytes)
+            (ref cel_expr bytes) (ref order_by bytes) (val limit i64))
+    (eff alloc clock fs http net rng)
+    (ens (or (and (gt (len table) 0) (gt (len cel_expr) 0)) (not (get result ok))))
+    (ret LibSqlResult)
+    (body
+      (if (or (eq (len table) 0) (eq (len cel_expr) 0))
+        (then (ret (call ls_err 0 "empty table or CEL expression"))))
+      (let qtbl (call sq::sql_quote_ident table sq::DIALECT_SQLITE))
+      (if (eq (len qtbl) 0) (then (ret (call ls_err 0 "invalid table identifier"))))
+      (let comp (call csql::compile_where cel_expr schema_cols sq::DIALECT_SQLITE))
+      (if (not (call csql::where_is_ok comp))
+        (then (ret (call ls_err 0 (call csql::where_error comp)))))
+      (let where_sql (call csql::where_sql comp))
+      (let params_tlv (call csql::where_params comp))
+      (let cols (select (gt (len columns_csv) 0) columns_csv "*"))
+      (let q (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes q "SELECT "))
+      (do (call sb::str_buf_push_bytes q cols))
+      (do (call sb::str_buf_push_bytes q " FROM "))
+      (do (call sb::str_buf_push_bytes q qtbl))
+      (do (call sb::str_buf_push_bytes q " WHERE "))
+      (do (call sb::str_buf_push_bytes q where_sql))
+      (if (gt (len order_by) 0)
+        (then
+          (do (call sb::str_buf_push_bytes q " ORDER BY "))
+          (do (call sb::str_buf_push_bytes q order_by))))
+      (if (gt limit 0)
+        (then
+          (do (call sb::str_buf_push_bytes q " LIMIT "))
+          (do (call sb::str_buf_push_i64 q limit))))
+      (ret (call libsql_query_params cfg (call sb::str_buf_finish q) params_tlv))))
+)

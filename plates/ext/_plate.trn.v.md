@@ -38,6 +38,12 @@ Wasm ceiling.
 - `ext/cassandra`
 - `ext/nats`
 - `ext/amqp`
+- `ext/s3`
+- `ext/dynamodb`
+- `ext/search`
+- `ext/qdrant`
+- `ext/influxdb`
+- `ext/libsql`
 
 ## Limits
 - Wasm size: <= 352 KB

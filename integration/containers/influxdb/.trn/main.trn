@@ -1,0 +1,62 @@
+; Real-image Testcontainers integration test for `ext/influxdb` against `influxdb:2-alpine`.
+(module integration/containers/influxdb/main
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/testcontainers/spec as sp)
+  (use ext/influxdb/line as il)
+  (use ext/influxdb/client as ic)
+
+  (fn mk_endpoint
+    (params (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "http://"))
+      (do (call sb::str_buf_push_bytes b host))
+      (do (call sb::str_buf_push_u8 b 58))
+      (do (call sb::str_buf_push_i64 b port))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn run_influx_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs http io net rng)
+    (ret i64)
+    (body
+      (let ep (call mk_endpoint (get c host) (get c port)))
+      (let cfg (call ic::influx_config_default ep "terrane-org" "metrics" "terrane-dev-token-123"))
+      (if (not (call ic::influx_health cfg))
+        (then (do (call con::eprintln "[influxdb] FAIL: health")) (ret 1)))
+      (let pt (call il::influx_point_i64 "cpu" "host=srv01" "usage" 77 0))
+      (let r_w (call ic::influx_write_lp cfg pt))
+      (if (not (get r_w ok))
+        (then (do (call con::eprintln "[influxdb] FAIL: write_lp:")) (do (call con::eprintln (get r_w body))) (ret 2)))
+      (let flux "from(bucket: \"metrics\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"cpu\")")
+      (let r_q (call ic::influx_query_flux cfg flux))
+      (if (or (not (get r_q ok))
+              (not (call sp::tc_contains_bytes (get r_q body) "srv01"))
+              (not (call sp::tc_contains_bytes (get r_q body) "77")))
+        (then
+          (do (call con::eprintln "[influxdb] FAIL: query_flux:"))
+          (do (call con::eprintln (get r_q body)))
+          (ret 3)))
+      (do (call con::println "[influxdb] PASS (Health + Line Protocol Write + Flux Query against real influxdb:2-alpine)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs http io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_influxdb_spec "terrane-org" "metrics" "terrane-dev-token-123"))
+      (let_mut c (call rt::tc_start spec))
+      (if (not (get c ok))
+        (then (do (call con::eprintln "[influxdb] FAIL: container start:")) (do (call con::eprintln (get c err))) (ret 1)))
+      (let rc (call run_influx_checks c))
+      (if (ne rc 0) (then (do (call con::eprintln (call rt::tc_logs c 40)))))
+      (let _st (call rt::tc_stop c))
+      (ret rc)))
+)
