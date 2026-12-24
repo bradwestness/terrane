@@ -195,20 +195,7 @@
         (then
           (if (not (call verify_plate_gate target use_cache "native build"))
             (then (ret (call write_build_worker_res res_path false 0 false t0 "verify gate failed"))))))
-      (let_mut linked_src (alloc_bytes 0))
-      (if is_native
-        (then
-          (let plan (call pl::resolve_plate_plan target))
-          (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0) (lt (len (call pl::extract_entrypoint_paths plan)) 8))
-            (then
-              (let synth (call synth::synthesize_routes_server target "127.0.0.1" (bor 2130706433 (shl 8080 32)) false false))
-              (if (gt (len synth) 4)
-                (then
-                  (let mkl (call tlv::read_u32_le synth 0))
-                  (if (and (ge mkl 0) (lt mkl (sub (len synth) 4)))
-                    (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
-      (if (eq (len linked_src) 0)
-        (then (set linked_src (call pl::load_linked_plate_src target))))
+      (let linked_src (call load_linked_plate_src_scoped target is_native))
       (if (eq (len linked_src) 0)
         (then (ret (call write_build_worker_res res_path false 0 false t0 "failed to link Plate"))))
       (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
@@ -222,15 +209,19 @@
             (then (ret (call write_build_worker_res res_path true hit_len true t0 ""))))))
       (if (gt (len linked_src) 4194303)
         (then (ret (call write_build_worker_res res_path false 0 false t0 "source exceeds 4 MiB limit"))))
-      (let toks (call compiler/sexpr_lexer::tokenize linked_src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (let chk (call compiler/ir_checker::check_module linked_src ast))
-      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then (ret (call write_build_worker_res res_path false 0 false t0 "static check failed"))))
       (let_mut payload (alloc_bytes 0))
       (if is_native
-        (then (set payload (call emit_native_bytes_for_target (call prepare_native_src linked_src ast) triple)))
+        (then
+          (let nat_src (call check_and_prepare_native_scoped linked_src "" false))
+          (if (eq (len nat_src) 0)
+            (then (ret (call write_build_worker_res res_path false 0 false t0 "static check failed"))))
+          (set payload (call emit_native_bytes_for_target nat_src triple)))
         (else
+          (let toks (call compiler/sexpr_lexer::tokenize linked_src))
+          (let ast (call compiler/sexpr_parser::parse_tokens toks))
+          (let chk (call compiler/ir_checker::check_module linked_src ast))
+          (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+            (then (ret (call write_build_worker_res res_path false 0 false t0 "static check failed"))))
           (let orig_len (len linked_src))
           (let lifted (call compiler/ir_opt::lift_closures linked_src ast))
           (let_mut work_src linked_src)

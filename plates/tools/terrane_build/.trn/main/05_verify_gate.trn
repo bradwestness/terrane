@@ -6,6 +6,7 @@
   (use tools/common/util as u)
   (use tools/common/os as os)
   (use tools/plate_link/build as pl)
+  (use tools/plate_link/serve_synth as synth)
 
   ; Resolves a sibling `.trn.v.md` spec for `<dir>/.trn/<name>.trn` or `<dir>/<name>.trn`, or empty bytes.
   (fn find_spec_for_trn
@@ -144,6 +145,95 @@
       (if (and (gt (len opt) 0) (le (len opt) 4194303))
         (then (ret opt)))
       (ret cur_src)))
+
+  ; Links an executable Plate (or synthesized routes server) inside an `arena_scope`,
+  ; reclaiming all transient dependency-linking memory before checking and codegen.
+  (fn load_linked_plate_src_scoped
+    (params (ref target bytes) (val is_native bool))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 4194304))
+      (let_mut out_len 0)
+      (arena_scope
+        (let_mut linked_src (alloc_bytes 0))
+        (if is_native
+          (then
+            (let plan (call pl::resolve_plate_plan target))
+            (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0) (lt (len (call pl::extract_entrypoint_paths plan)) 8))
+              (then
+                (let synth (call synth::synthesize_routes_server target "127.0.0.1" (bor 2130706433 (shl 8080 32)) false false))
+                (if (gt (len synth) 4)
+                  (then
+                    (let mkl (call tlv::read_u32_le synth 0))
+                    (if (and (ge mkl 0) (lt mkl (sub (len synth) 4)))
+                      (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
+        (if (eq (len linked_src) 0)
+          (then (set linked_src (call pl::load_linked_plate_src target))))
+        (let n (len linked_src))
+        (if (and (gt n 0) (le n 4194303))
+          (then
+            (copy_bytes out 0 linked_src 0 n)
+            (set out_len n))))
+      (ret (subslice_bytes out 0 out_len))))
+
+  ; Links a `.trn.v.md` spec inside an `arena_scope` so transient linker scratch is reclaimed.
+  (fn link_spec_path_scoped
+    (params (ref path bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 4194304))
+      (let_mut out_len 0)
+      (arena_scope
+        (let linked (call pl::link_spec_path path))
+        (let n (len linked))
+        (if (and (gt n 0) (le n 4194303))
+          (then
+            (copy_bytes out 0 linked 0 n)
+            (set out_len n))))
+      (ret (subslice_bytes out 0 out_len))))
+
+  ; Runs `sexpr_lexer` + `sexpr_parser` + `ir_checker` + `prepare_native_src` inside an
+  ; `arena_scope`, copying only the prepared IR out so all frontend scratch is reclaimed
+  ; before native codegen runs. Returns empty bytes on check error.
+  (fn check_and_prepare_native_scoped
+    (params (ref src bytes) (ref err_prefix bytes) (val print_errs bool))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 4194304))
+      (let_mut out_len 0)
+      (arena_scope
+        (let toks (call compiler/sexpr_lexer::tokenize src))
+        (let ast (call compiler/sexpr_parser::parse_tokens toks))
+        (let chk (call compiler/ir_checker::check_module src ast))
+        (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+          (then
+            (if print_errs
+              (then
+                (do (host io.write_err err_prefix))
+                (if (and (ge (len chk) 9) (gt (load chk 2) 0))
+                  (then
+                    (let dcode (load chk 6))
+                    (let dmeta (load chk 7))
+                    (let dline (band (shr_u dmeta 28) 268435455))
+                    (let db (call sb::str_buf_new 96))
+                    (do (call sb::str_buf_push_bytes db "  diag: code="))
+                    (do (call sb::str_buf_push_i64 db dcode))
+                    (do (call sb::str_buf_push_bytes db " line="))
+                    (do (call sb::str_buf_push_i64 db dline))
+                    (do (call sb::str_buf_push_u8 db 10))
+                    (do (host io.write_err (call sb::str_buf_finish db))))))))
+          (else
+            (let prep (call prepare_native_src src ast))
+            (let n (len prep))
+            (if (and (gt n 0) (le n 4194303))
+              (then
+                (copy_bytes out 0 prep 0 n)
+                (set out_len n))))))
+      (ret (subslice_bytes out 0 out_len))))
 
   (fn emit_build_json
     (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool) (val is_llvm bool) (val cached bool))

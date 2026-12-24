@@ -73,8 +73,11 @@ if (-not (Test-Path $Stage0Cli)) {
     throw "Stage-0 terrane.exe not found at $Stage0Cli"
 }
 
-$CoreTools = @(
+$Stage0WarmTools = @(
     @("terrane", "terrane.exe"),
+    @("terrane_verify", "terrane-verify.exe")
+)
+$Stage0BuildTools = @(
     @("terrane_build", "terrane-build.exe")
 )
 $Tools = @(
@@ -107,8 +110,11 @@ Push-Location $RootDir
 try {
     New-Item -ItemType Directory -Force -Path ".terrane\cache\trno", ".terrane\cache\artifacts" | Out-Null
 
-    Write-Host "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using $Stage0Cli, --no-verify)"
-    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $true -ToolList $CoreTools
+    Write-Host "==> Stage 0 -> Stage 1a (terrane + terrane-verify to warm .terrane/cache/trno using $Stage0Cli, --no-verify)"
+    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $true -ToolList $Stage0WarmTools
+
+    Write-Host "==> Stage 0 -> Stage 1b (terrane-build using warmed .trno cache, --no-verify)"
+    Invoke-ParallelBuild -Cli $Stage0Cli -OutSub $Stage1Dir -NoCache $false -NoVerify $true -ToolList $Stage0BuildTools
 
     Write-Host "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
     $Stage1Cli = Join-Path $Stage1Dir "terrane.exe"

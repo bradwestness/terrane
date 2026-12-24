@@ -104,8 +104,11 @@ if [ ! -x "${STAGE0_DIR}/terrane" ]; then
   exit 1
 fi
 
-CORE_TOOLS=(
+STAGE0_WARM_TOOLS=(
   "terrane:terrane"
+  "terrane_verify:terrane-verify"
+)
+STAGE0_BUILD_TOOLS=(
   "terrane_build:terrane-build"
 )
 TOOLS=(
@@ -149,8 +152,11 @@ build_parallel() {
   done
 }
 
-echo "==> Stage 0 -> Stage 1 (core compiler/driver in parallel using ${STAGE0_DIR}/terrane, --no-verify)"
-build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "--no-verify" "${CORE_TOOLS[@]}"
+echo "==> Stage 0 -> Stage 1a (terrane + terrane-verify to warm .terrane/cache/trno using ${STAGE0_DIR}/terrane, --no-verify)"
+build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "--no-verify" "${STAGE0_WARM_TOOLS[@]}"
+
+echo "==> Stage 0 -> Stage 1b (terrane-build using warmed .trno cache, --no-verify)"
+build_parallel "${STAGE0_DIR}/terrane" "${OUT_DIR}/stage1" "--no-verify" "${STAGE0_BUILD_TOOLS[@]}"
 
 echo "==> Stage 1 -> Stage 2 (5 tools in parallel, --no-cache --no-verify)"
 build_parallel "${OUT_DIR}/stage1/terrane" "${OUT_DIR}/stage2" "--no-cache --no-verify" "${TOOLS[@]}"

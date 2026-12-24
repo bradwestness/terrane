@@ -259,29 +259,32 @@
               (ret 0)))))
       (if (gt (len src) 4194303)
         (then (do (host io.write_err "error: source exceeds 4 MiB limit\n")) (ret 1)))
-      (let toks (call compiler/sexpr_lexer::tokenize src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (let chk (call compiler/ir_checker::check_module src ast))
-      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
-        (then
-          (do (host io.write_err err_prefix))
-          (if (and (ge (len chk) 9) (gt (load chk 2) 0))
-            (then
-              (let dcode (load chk 6))
-              (let dmeta (load chk 7))
-              (let dline (band (shr_u dmeta 28) 268435455))
-              (let db (call sb::str_buf_new 96))
-              (do (call sb::str_buf_push_bytes db "  diag: code="))
-              (do (call sb::str_buf_push_i64 db dcode))
-              (do (call sb::str_buf_push_bytes db " line="))
-              (do (call sb::str_buf_push_i64 db dline))
-              (do (call sb::str_buf_push_u8 db 10))
-              (do (host io.write_err (call sb::str_buf_finish db)))))
-          (ret 1)))
       (let_mut payload (alloc_bytes 0))
       (if is_native
-        (then (set payload (call emit_native_bytes_for_target (call prepare_native_src src ast) triple)))
+        (then
+          (let nat_src (call check_and_prepare_native_scoped src err_prefix true))
+          (if (eq (len nat_src) 0) (then (ret 1)))
+          (set payload (call emit_native_bytes_for_target nat_src triple)))
         (else
+          (let toks (call compiler/sexpr_lexer::tokenize src))
+          (let ast (call compiler/sexpr_parser::parse_tokens toks))
+          (let chk (call compiler/ir_checker::check_module src ast))
+          (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+            (then
+              (do (host io.write_err err_prefix))
+              (if (and (ge (len chk) 9) (gt (load chk 2) 0))
+                (then
+                  (let dcode (load chk 6))
+                  (let dmeta (load chk 7))
+                  (let dline (band (shr_u dmeta 28) 268435455))
+                  (let db (call sb::str_buf_new 96))
+                  (do (call sb::str_buf_push_bytes db "  diag: code="))
+                  (do (call sb::str_buf_push_i64 db dcode))
+                  (do (call sb::str_buf_push_bytes db " line="))
+                  (do (call sb::str_buf_push_i64 db dline))
+                  (do (call sb::str_buf_push_u8 db 10))
+                  (do (host io.write_err (call sb::str_buf_finish db)))))
+              (ret 1)))
           (let lifted (call compiler/ir_opt::lift_closures src ast))
           (let_mut work_src src)
           (let_mut work_ast ast)
@@ -320,7 +323,7 @@
           (if (not (call cb::is_client_spec_path path))
             (then
               (if (not (call cb::ensure_plate_clients (call cb::find_plate_dir_for_spec path) use_cache)) (then (ret 1)))))
-          (let linked (call pl::link_spec_path path))
+          (let linked (call link_spec_path_scoped path))
           (if (eq (len linked) 0) (then (ret 1)))
           (ret (call compile_or_load_src linked out_path is_native is_comp false use_cache target_opt "emit failed: static check error\n"))))
       (let mod_res (call cli/plate/parts::read_module_at_path path))
@@ -344,20 +347,7 @@
         (then (ret 1)))
       (if (and is_native (not no_verify))
         (then (if (not (call verify_plate_gate target use_cache "native build")) (then (ret 1)))))
-      (let_mut linked_src (alloc_bytes 0))
-      (if is_native
-        (then
-          (let plan (call pl::resolve_plate_plan target))
-          (if (and (gt (len plan) 0) (eq (load_u8 plan 0) 0) (lt (len (call pl::extract_entrypoint_paths plan)) 8))
-            (then
-              (let synth (call synth::synthesize_routes_server target "127.0.0.1" (bor 2130706433 (shl 8080 32)) false false))
-              (if (gt (len synth) 4)
-                (then
-                  (let mkl (call tlv::read_u32_le synth 0))
-                  (if (and (ge mkl 0) (lt mkl (sub (len synth) 4)))
-                    (then (set linked_src (subslice_bytes synth (add 4 mkl) (sub (len synth) (add 4 mkl))))))))))))
-      (if (eq (len linked_src) 0)
-        (then (set linked_src (call pl::load_linked_plate_src target))))
+      (let linked_src (call load_linked_plate_src_scoped target is_native))
       (if (eq (len linked_src) 0) (then (ret 1)))
       (ret (call compile_or_load_src linked_src out_path is_native is_comp json_out use_cache target_opt "build failed: static check error\n"))))
 
