@@ -16,6 +16,8 @@ on:
           - mssql
           - mongo
           - kafka
+          - clickhouse
+          - cassandra
 
 permissions:
   contents: read
@@ -38,7 +40,7 @@ jobs:
         id: plan
         run: |
           if [ "${{ inputs.suite }}" = "all" ]; then
-            echo 'suites=["redis","postgres","mysql","mssql","mongo","kafka"]' >> "$GITHUB_OUTPUT"
+            echo 'suites=["redis","postgres","mysql","mssql","mongo","kafka","clickhouse","cassandra"]' >> "$GITHUB_OUTPUT"
           else
             echo "suites=[\"${{ inputs.suite }}\"]" >> "$GITHUB_OUTPUT"
           fi

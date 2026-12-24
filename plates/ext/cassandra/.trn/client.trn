@@ -1,0 +1,403 @@
+; `ext/cassandra/client`: CQL Native v4 TCP/TLS 1.3 client with SASL PLAIN, PREPARE/EXECUTE, BATCH, and CEL.
+(module ext/cassandra/client
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sq)
+  (use ext/cel/sql as celsql)
+  (use ext/cassandra/cql as cql)
+
+  (const MAX_FRAME_BYTES i64 16777216)
+
+  (struct CassandraConfig
+    (field host bytes)
+    (field port i64)
+    (field keyspace bytes)
+    (field username bytes)
+    (field password bytes)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field consistency i64)
+    (field timeout_ms i64))
+
+  (struct CassandraConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field stream_id i64)
+    (field consistency i64)
+    (field last_err bytes))
+
+  (struct CassandraPrepared
+    (field ok bool)
+    (field stmt_id bytes)
+    (field param_types bytes)
+    (field error_msg bytes))
+
+  (struct CassandraResult
+    (field ok bool)
+    (field kind i64)
+    (field csr1 bytes)
+    (field error_msg bytes))
+
+  (struct RawResp
+    (field ok bool)
+    (field opcode i64)
+    (field body bytes))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn cassandra_config_default
+    (params (ref host bytes) (val port i64) (ref keyspace bytes) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (not (get result use_tls)) (eq (get result consistency) 1)))
+    (ret CassandraConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new CassandraConfig host port keyspace username password false tc cql::CL_ONE 10000))))
+
+  (fn cassandra_config_tls
+    (params (ref host bytes) (val port i64) (ref keyspace bytes) (ref username bytes) (ref password bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (ret CassandraConfig)
+    (body
+      (ret (new CassandraConfig host port keyspace username password true tls_cfg cql::CL_ONE 10000))))
+
+  (fn cassandra_config_with_consistency
+    (params (val cfg CassandraConfig) (val consistency i64))
+    (eff alloc)
+    (ens (eq (get result consistency) consistency))
+    (ret CassandraConfig)
+    (body
+      (ret (new CassandraConfig (get cfg host) (get cfg port) (get cfg keyspace)
+             (get cfg username) (get cfg password) (get cfg use_tls) (get cfg tls_cfg)
+             consistency (get cfg timeout_ms)))))
+
+  (fn next_stream
+    (params (mut conn CassandraConn))
+    (eff)
+    (ens (eq (get conn ok) (old (get conn ok))))
+    (ret i64)
+    (body
+      (let cur_s (get conn stream_id))
+      (if (or (lt cur_s 1) (ge cur_s 30000))
+        (then
+          (set_field conn stream_id 1)
+          (ret 1)))
+      (let nxt (add cur_s 1))
+      (set_field conn stream_id nxt)
+      (ret nxt)))
+
+  (fn transport_write
+    (params (mut conn CassandraConn) (ref data bytes))
+    (eff alloc net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn CassandraConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_exact_n
+    (params (mut conn CassandraConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (or (not (get conn ok)) (le want 0) (gt want MAX_FRAME_BYTES)) (then (ret "")))
+      (let cap (select (le want 65536) want 65536))
+      (let out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut reads 0)
+      (while (inv (and (ge got 0) (le got want) (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads))
+        (and (lt got want) (lt reads 4096))
+        (let rem (sub want got))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call transport_read conn ask))
+        (let clen (len chunk))
+        (if (eq clen 0)
+          (then (set_field conn ok false) (set_field conn last_err "CQL connection closed during read") (ret "")))
+        (if (gt clen rem)
+          (then (set_field conn ok false) (set_field conn last_err "CQL read overflow") (ret "")))
+        (let _p (call sb::str_buf_push_bytes out chunk))
+        (set got (add got clen))
+        (set reads (add reads 1)))
+      (if (ne got want)
+        (then (set_field conn ok false) (set_field conn last_err "incomplete CQL frame") (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn cql_roundtrip
+    (params (mut conn CassandraConn) (ref frame bytes))
+    (eff alloc net)
+    (ret RawResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new RawResp false 0 ""))))
+      (if (not (call transport_write conn frame))
+        (then (set_field conn ok false) (set_field conn last_err "CQL write failed") (ret (new RawResp false 0 ""))))
+      (let hdr9 (call read_exact_n conn 9))
+      (if (ne (len hdr9) 9) (then (ret (new RawResp false 0 ""))))
+      (let h (call cql::cql_parse_header hdr9))
+      (if (not (get h ok))
+        (then (set_field conn ok false) (set_field conn last_err "invalid CQL response header") (ret (new RawResp false 0 ""))))
+      (let bl (get h body_len))
+      (let_mut body "")
+      (if (gt bl 0)
+        (then
+          (set body (call read_exact_n conn bl))
+          (if (ne (len body) bl) (then (ret (new RawResp false 0 ""))))))
+      (set body (call cql::cql_strip_resp_prefixes (get h flags) body))
+      (if (eq (get h opcode) cql::OP_ERROR)
+        (then
+          (let er (call cql::cql_decode_error body))
+          (set_field conn last_err (get er msg))))
+      (ret (new RawResp true (get h opcode) body))))
+
+  (fn cassandra_is_open
+    (params (ref conn CassandraConn))
+    (eff)
+    (ens (eq result (get conn ok)))
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn cassandra_last_error
+    (params (ref conn CassandraConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn cassandra_close
+    (params (mut conn CassandraConn))
+    (eff alloc net)
+    (ens (not (get conn ok)))
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn cassandra_query
+    (params (mut conn CassandraConn) (ref cql_str bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret CassandraResult)
+    (body
+      (if (not (get conn ok)) (then (ret (new CassandraResult false 0 "" "connection closed"))))
+      (let sid (call next_stream conn))
+      (let req (call cql::cql_encode_query sid cql_str (get conn consistency)))
+      (let rr (call cql_roundtrip conn req))
+      (if (or (not (get conn ok)) (not (get rr ok)))
+        (then (ret (new CassandraResult false 0 "" (get conn last_err)))))
+      (if (ne (get rr opcode) cql::OP_RESULT)
+        (then (ret (new CassandraResult false 0 "" (get conn last_err)))))
+      (let dr (call cql::cql_decode_result (get rr body)))
+      (if (not (get dr ok))
+        (then (set_field conn last_err (get dr err)) (ret (new CassandraResult false 0 "" (get dr err)))))
+      (ret (new CassandraResult true (get dr kind) (get dr csr1) ""))))
+
+  (fn cassandra_connect
+    (params (ref cfg CassandraConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret CassandraConn)
+    (body
+      (let_mut conn (new CassandraConn false false -1 (call dummy_tls) 0 (get cfg consistency) ""))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (set_field conn last_err "invalid Cassandra port") (ret conn)))
+      (if (get cfg use_tls)
+        (then
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then (set_field conn last_err "Cassandra TLS connect failed") (ret conn)))
+          (set conn (new CassandraConn true true -1 tc 0 (get cfg consistency) "")))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then (set_field conn last_err "Cassandra TCP connect failed") (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new CassandraConn true false fd (call dummy_tls) 0 (get cfg consistency) ""))))
+      ; 1. STARTUP
+      (let s1 (call next_stream conn))
+      (let r1 (call cql_roundtrip conn (call cql::cql_encode_startup s1)))
+      (if (or (not (get conn ok)) (not (get r1 ok)))
+        (then (do (call cassandra_close conn)) (ret conn)))
+      (if (eq (get r1 opcode) cql::OP_AUTHENTICATE)
+        (then
+          (let s2 (call next_stream conn))
+          (let r2 (call cql_roundtrip conn (call cql::cql_encode_auth_plain s2 (get cfg username) (get cfg password))))
+          (if (or (not (get conn ok)) (not (get r2 ok)) (ne (get r2 opcode) cql::OP_AUTH_SUCCESS))
+            (then
+              (do (call cassandra_close conn))
+              (if (eq (len (get conn last_err)) 0) (then (set_field conn last_err "CQL authentication failed")))
+              (ret conn))))
+        (else
+          (if (ne (get r1 opcode) cql::OP_READY)
+            (then
+              (do (call cassandra_close conn))
+              (if (eq (len (get conn last_err)) 0) (then (set_field conn last_err "unexpected CQL STARTUP reply")))
+              (ret conn)))))
+      ; 2. Optional USE "<keyspace>"
+      (if (gt (len (get cfg keyspace)) 0)
+        (then
+          (let qks (call sq::sql_quote_ident (get cfg keyspace) sq::DIALECT_CASSANDRA))
+          (if (eq (len qks) 0)
+            (then (do (call cassandra_close conn)) (set_field conn last_err "invalid keyspace name") (ret conn)))
+          (let ub (call sb::str_buf_new 64))
+          (let _u0 (call sb::str_buf_push_bytes ub "USE "))
+          (let _u1 (call sb::str_buf_push_bytes ub qks))
+          (let ur (call cassandra_query conn (call sb::str_buf_finish ub)))
+          (if (not (get ur ok))
+            (then (do (call cassandra_close conn)) (set_field conn last_err (get ur error_msg)) (ret conn)))))
+      (ret conn)))
+
+  (fn cassandra_prepare
+    (params (mut conn CassandraConn) (ref cql_str bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret CassandraPrepared)
+    (body
+      (if (not (get conn ok)) (then (ret (new CassandraPrepared false "" "" "connection closed"))))
+      (let sid (call next_stream conn))
+      (let rr (call cql_roundtrip conn (call cql::cql_encode_prepare sid cql_str)))
+      (if (or (not (get conn ok)) (not (get rr ok)) (ne (get rr opcode) cql::OP_RESULT))
+        (then (ret (new CassandraPrepared false "" "" (get conn last_err)))))
+      (let dr (call cql::cql_decode_result (get rr body)))
+      (if (or (not (get dr ok)) (ne (get dr kind) cql::RES_PREPARED))
+        (then (ret (new CassandraPrepared false "" "" "PREPARE did not return PREPARED result"))))
+      (ret (new CassandraPrepared true (get dr stmt_id) (get dr param_types) ""))))
+
+  (fn cassandra_execute_tlv
+    (params (mut conn CassandraConn) (ref prep CassandraPrepared) (ref params_tlv bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret CassandraResult)
+    (body
+      (if (not (get conn ok)) (then (ret (new CassandraResult false 0 "" "connection closed"))))
+      (if (not (get prep ok)) (then (ret (new CassandraResult false 0 "" "invalid prepared statement"))))
+      (let sid (call next_stream conn))
+      (let req (call cql::cql_encode_execute_tlv sid (get prep stmt_id) (get conn consistency) params_tlv (get prep param_types)))
+      (let rr (call cql_roundtrip conn req))
+      (if (or (not (get conn ok)) (not (get rr ok)) (ne (get rr opcode) cql::OP_RESULT))
+        (then (ret (new CassandraResult false 0 "" (get conn last_err)))))
+      (let dr (call cql::cql_decode_result (get rr body)))
+      (if (not (get dr ok))
+        (then (set_field conn last_err (get dr err)) (ret (new CassandraResult false 0 "" (get dr err)))))
+      (ret (new CassandraResult true (get dr kind) (get dr csr1) ""))))
+
+  (fn cassandra_query_params
+    (params (mut conn CassandraConn) (ref cql_str bytes) (ref params_tlv bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret CassandraResult)
+    (body
+      (if (not (get conn ok)) (then (ret (new CassandraResult false 0 "" "connection closed"))))
+      (let prep (call cassandra_prepare conn cql_str))
+      (if (or (not (get conn ok)) (not (get prep ok)))
+        (then (ret (new CassandraResult false 0 "" (get prep error_msg)))))
+      (ret (call cassandra_execute_tlv conn prep params_tlv))))
+
+  (fn cassandra_query_cel
+    (params (mut conn CassandraConn) (ref table bytes) (ref columns_csv bytes) (ref schema_cols bytes) (ref cel_expr bytes) (val allow_filtering bool) (val limit i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret CassandraResult)
+    (body
+      (if (not (get conn ok)) (then (ret (new CassandraResult false 0 "" "connection closed"))))
+      (let qtbl (call sq::sql_quote_ident table sq::DIALECT_CASSANDRA))
+      (if (eq (len qtbl) 0) (then (ret (new CassandraResult false 0 "" "invalid table identifier"))))
+      (let compiled (call celsql::compile_where cel_expr schema_cols sq::DIALECT_CASSANDRA))
+      (if (not (call celsql::where_is_ok compiled))
+        (then (ret (new CassandraResult false 0 "" (call celsql::where_error compiled)))))
+      (let cols (select (gt (len columns_csv) 0) columns_csv "*"))
+      (let qb (call sb::str_buf_new 192))
+      (let _q0 (call sb::str_buf_push_bytes qb "SELECT "))
+      (let _q1 (call sb::str_buf_push_bytes qb cols))
+      (let _q2 (call sb::str_buf_push_bytes qb " FROM "))
+      (let _q3 (call sb::str_buf_push_bytes qb qtbl))
+      (let _q4 (call sb::str_buf_push_bytes qb " WHERE "))
+      (let _q5 (call sb::str_buf_push_bytes qb (call celsql::where_sql compiled)))
+      (if (gt limit 0)
+        (then
+          (let _l0 (call sb::str_buf_push_bytes qb " LIMIT "))
+          (let _l1 (call sb::str_buf_push_i64 qb limit))))
+      (if allow_filtering
+        (then (let _af (call sb::str_buf_push_bytes qb " ALLOW FILTERING"))))
+      (ret (call cassandra_query_params conn (call sb::str_buf_finish qb) (call celsql::where_params compiled)))))
+
+  (fn cassandra_batch_exec
+    (params (mut conn CassandraConn) (val batch_type i64) (ref cql_lines bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let sid (call next_stream conn))
+      (let req (call cql::cql_encode_batch sid batch_type cql_lines (get conn consistency)))
+      (let rr (call cql_roundtrip conn req))
+      (ret (and (get conn ok) (get rr ok) (eq (get rr opcode) cql::OP_RESULT)))))
+
+  (fn cassandra_col_count
+    (params (ref res CassandraResult))
+    (eff)
+    (ens (and (ge result 0) (le result 128)))
+    (ret i64)
+    (body (ret (call cql::csr1_col_count (get res csr1)))))
+
+  (fn cassandra_row_count
+    (params (ref res CassandraResult))
+    (eff)
+    (ens (and (ge result 0) (le result 4096)))
+    (ret i64)
+    (body (ret (call cql::csr1_row_count (get res csr1)))))
+
+  (fn cassandra_col_name
+    (params (ref res CassandraResult) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call cql::csr1_col_name (get res csr1) col_idx))))
+
+  (fn cassandra_cell_is_null
+    (params (ref res CassandraResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret bool)
+    (body (ret (call cql::csr1_cell_is_null (get res csr1) row_idx col_idx))))
+
+  (fn cassandra_cell_text
+    (params (ref res CassandraResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call cql::csr1_cell_text (get res csr1) row_idx col_idx))))
+
+  (fn cassandra_cell_i64
+    (params (ref res CassandraResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret i64)
+    (body (ret (call cql::csr1_cell_i64 (get res csr1) row_idx col_idx))))
+
+  (fn cassandra_cell_bool
+    (params (ref res CassandraResult) (val row_idx i64) (val col_idx i64))
+    (eff alloc)
+    (ret bool)
+    (body (ret (call cql::csr1_cell_bool (get res csr1) row_idx col_idx)))))

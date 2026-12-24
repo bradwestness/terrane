@@ -19688,6 +19688,378 @@ class NativeCliSuite:
             assert metrics["b3_join"] == 1 and metrics["b3_sync"] == 1 and metrics["b3_hb"] == 2, f"metrics={metrics}"
             assert metrics["b3_commit"] == 1 and metrics["b3_leave"] == 1 and state["committed"] == 2, f"metrics={metrics} state={state}"
 
+    def test_ext_clickhouse_and_cassandra_tls_zstd_cql_cel(self) -> None:
+        """Suite #94: pure-Terrane ext/clickhouse (TLS 1.3 + Zstd + chunked + RowBinary + JSONEachRow + CEL)
+        and ext/cassandra (TLS 1.3 + CQL v4 + SASL PLAIN + BATCH + PREPARE/EXECUTE TYPE_INT + CEL)."""
+        import ssl
+        openssl_bin = shutil.which("openssl")
+        if not openssl_bin:
+            raise AssertionError("openssl required for TLS 1.3 mock ClickHouse & Cassandra E2E test")
+
+        def zstd_raw_frame(data: bytes) -> bytes:
+            assert len(data) < 256
+            bh = (len(data) << 3) | 1  # Last_Block=1, Block_Type=0 (Raw)
+            return b"\x28\xb5\x2f\xfd\x20" + bytes([len(data), bh & 0xFF, (bh >> 8) & 0xFF, (bh >> 16) & 0xFF]) + data
+
+        def chunked_encode(data: bytes) -> bytes:
+            if not data:
+                return b"0\r\n\r\n"
+            mid = max(1, len(data) // 2)
+            p1, p2 = data[:mid], data[mid:]
+            out = f"{len(p1):x}\r\n".encode("ascii") + p1 + b"\r\n"
+            if p2:
+                out += f"{len(p2):x}\r\n".encode("ascii") + p2 + b"\r\n"
+            return out + b"0\r\n\r\n"
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        def cql_str(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return struct.pack(">H", len(b)) + b
+
+        def cql_bytes(b: bytes | None) -> bytes:
+            if b is None:
+                return struct.pack(">i", -1)
+            return struct.pack(">i", len(b)) + b
+
+        def cql_frame(stream_id: int, opcode: int, body: bytes, flags: int = 0) -> bytes:
+            return struct.pack(">BBhBi", 0x84, flags, stream_id, opcode, len(body)) + body
+
+        with tempfile.TemporaryDirectory(prefix="trn_ch_cass_e2e_") as td:
+            work = Path(td)
+            certs = work / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane CH-Cass Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            ch_m = {"ping": 0, "zstd_req": 0, "rb_query": 0, "cel_query": 0, "exec": 0}
+            cs_m = {"startup": 0, "auth_ok": 0, "use_ks": 0, "batch": 0, "prepare": 0, "execute": 0}
+
+            ch_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            ch_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            ch_srv.bind(("127.0.0.1", 0))
+            ch_port = ch_srv.getsockname()[1]
+            ch_srv.listen(16)
+            ch_srv.settimeout(0.2)
+
+            cs_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            cs_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            cs_srv.bind(("127.0.0.1", 0))
+            cs_port = cs_srv.getsockname()[1]
+            cs_srv.listen(16)
+            cs_srv.settimeout(0.2)
+
+            def handle_ch(raw_sock: socket.socket) -> None:
+                conn = tls_ctx.wrap_socket(raw_sock, server_side=True)
+                try:
+                    conn.settimeout(10.0)
+                    buf = bytearray()
+                    while b"\r\n\r\n" not in buf:
+                        c = conn.recv(4096)
+                        if not c:
+                            return
+                        buf.extend(c)
+                    hend = buf.index(b"\r\n\r\n") + 4
+                    head = buf[:hend].decode("ascii", errors="replace")
+                    lines = head.split("\r\n")
+                    method, target, _ = lines[0].split(" ", 2)
+                    hdrs: dict[str, str] = {}
+                    for ln in lines[1:]:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            hdrs[k.strip().lower()] = v.strip()
+                    cl = int(hdrs.get("content-length", "0"))
+                    body = bytes(buf[hend:])
+                    while len(body) < cl:
+                        c = conn.recv(cl - len(body))
+                        if not c:
+                            break
+                        body += c
+                    assert hdrs.get("x-clickhouse-user") == "ch_admin", f"bad user hdr: {hdrs}"
+                    assert hdrs.get("x-clickhouse-key") == "ch_secret", f"bad key hdr: {hdrs}"
+                    if method == "GET" and target == "/ping":
+                        with lock:
+                            ch_m["ping"] += 1
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+                            + chunked_encode(b"Ok.\n")
+                        )
+                        conn.sendall(resp)
+                        return
+                    assert "database=analytics" in target, f"unexpected target: {target}"
+                    assert hdrs.get("content-encoding") == "zstd" and body[:4] == b"\x28\xb5\x2f\xfd"
+                    assert hdrs.get("accept-encoding") == "zstd"
+                    with lock:
+                        ch_m["zstd_req"] += 1
+                    if "param_p1=3" in target:
+                        with lock:
+                            ch_m["rb_query"] += 1
+                        rb_row = struct.pack("<q", 3) + bytes([5]) + b"gamma" + struct.pack("<q", 80) + bytes([0])
+                        payload = zstd_raw_frame(rb_row)
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Encoding: zstd\r\n"
+                            b"Transfer-Encoding: chunked\r\n\r\n" + chunked_encode(payload)
+                        )
+                        conn.sendall(resp)
+                    elif "param_p1=25" in target and "param_p2=tr-%25" in target:
+                        with lock:
+                            ch_m["cel_query"] += 1
+                        jer = b'{"id":"2","name":"tr-beta","price":"50"}\n'
+                        payload = zstd_raw_frame(jer)
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Encoding: zstd\r\n"
+                            b"Transfer-Encoding: chunked\r\n\r\n" + chunked_encode(payload)
+                        )
+                        conn.sendall(resp)
+                    else:
+                        with lock:
+                            ch_m["exec"] += 1
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                finally:
+                    conn.close()
+
+            def handle_cs(raw_sock: socket.socket) -> None:
+                conn = tls_ctx.wrap_socket(raw_sock, server_side=True)
+                try:
+                    conn.settimeout(10.0)
+                    prep_id = b"\xca\xfe\xba\xbe\x00\x01\x02\x03"
+                    while not stop_ev.is_set():
+                        hdr = recv_exact(conn, 9)
+                        if hdr is None:
+                            return
+                        ver, _flags, sid, op, blen = struct.unpack(">BBhBi", hdr)
+                        assert ver == 0x04, f"bad CQL version {ver}"
+                        body = recv_exact(conn, blen) if blen > 0 else b""
+                        if body is None:
+                            return
+                        if op == 0x01:  # STARTUP
+                            with lock:
+                                cs_m["startup"] += 1
+                            conn.sendall(cql_frame(sid, 0x03, cql_str("org.apache.cassandra.auth.PasswordAuthenticator")))
+                        elif op == 0x0F:  # AUTH_RESPONSE
+                            tok_len = struct.unpack_from(">i", body, 0)[0]
+                            tok = body[4:4 + tok_len]
+                            assert tok == b"\x00cass_user\x00cass_pass", f"bad SASL PLAIN token: {tok!r}"
+                            with lock:
+                                cs_m["auth_ok"] += 1
+                            conn.sendall(cql_frame(sid, 0x10, cql_bytes(b"")))
+                        elif op == 0x07:  # QUERY
+                            qlen = struct.unpack_from(">i", body, 0)[0]
+                            qstr = body[4:4 + qlen].decode("utf-8")
+                            if qstr == 'USE "shop"':
+                                with lock:
+                                    cs_m["use_ks"] += 1
+                                conn.sendall(cql_frame(sid, 0x08, struct.pack(">i", 3) + cql_str("shop")))
+                            else:
+                                conn.sendall(cql_frame(sid, 0x08, struct.pack(">i", 1)))
+                        elif op == 0x0D:  # BATCH
+                            btype = body[0]
+                            cnt = struct.unpack_from(">H", body, 1)[0]
+                            assert btype == 1 and cnt == 2, f"unexpected batch: type={btype} cnt={cnt}"
+                            with lock:
+                                cs_m["batch"] += 1
+                            conn.sendall(cql_frame(sid, 0x08, struct.pack(">i", 1)))
+                        elif op == 0x09:  # PREPARE
+                            qlen = struct.unpack_from(">i", body, 0)[0]
+                            qstr = body[4:4 + qlen].decode("utf-8")
+                            assert 'FROM "items" WHERE "bucket" = ? AND "price" >= ? LIMIT 10 ALLOW FILTERING' in qstr, qstr
+                            with lock:
+                                cs_m["prepare"] += 1
+                            # RES_PREPARED (4): [short bytes id][meta: flags=1(GLOBAL_TABLES_SPEC), col_cnt=2, pk_cnt=1, pk0=0, ks, tbl, (name,type)*2][res_meta: flags=4(NO_META), col_cnt=0]
+                            meta = (
+                                struct.pack(">iiiH", 1, 2, 1, 0)
+                                + cql_str("shop") + cql_str("items")
+                                + cql_str("bucket") + struct.pack(">H", 0x000D)
+                                + cql_str("price") + struct.pack(">H", 0x0009)
+                            )
+                            res_meta = struct.pack(">ii", 4, 0)
+                            pbody = struct.pack(">iH", 4, len(prep_id)) + prep_id + meta + res_meta
+                            warn_prefix = struct.pack(">H", 1) + cql_str("ALLOW FILTERING warning")
+                            conn.sendall(cql_frame(sid, 0x08, warn_prefix + pbody, flags=0x08))
+                        elif op == 0x0A:  # EXECUTE
+                            id_len = struct.unpack_from(">H", body, 0)[0]
+                            assert body[2:2 + id_len] == prep_id
+                            pos = 2 + id_len
+                            _cl, qflags = struct.unpack_from(">HB", body, pos)
+                            pos += 3
+                            assert (qflags & 1) == 1
+                            nvals = struct.unpack_from(">H", body, pos)[0]
+                            pos += 2
+                            assert nvals == 2
+                            l0 = struct.unpack_from(">i", body, pos)[0]
+                            v0 = body[pos + 4:pos + 4 + l0]
+                            pos += 4 + l0
+                            l1 = struct.unpack_from(">i", body, pos)[0]
+                            v1 = body[pos + 4:pos + 4 + l1]
+                            # Param 0 is VARCHAR "gadgets"; Param 1 MUST be 4-byte i32_be(25) matching prepared TYPE_INT!
+                            assert v0 == b"gadgets", f"bad v0={v0!r}"
+                            assert l1 == 4 and struct.unpack(">i", v1)[0] == 25, f"bad TYPE_INT param: len={l1} raw={v1!r}"
+                            with lock:
+                                cs_m["execute"] += 1
+                            # RES_ROWS (2): 3 cols (id BIGINT, name VARCHAR, active BOOLEAN), 2 rows (second has NULL name)
+                            rmeta = (
+                                struct.pack(">ii", 1, 3)
+                                + cql_str("shop") + cql_str("items")
+                                + cql_str("id") + struct.pack(">H", 0x0002)
+                                + cql_str("name") + struct.pack(">H", 0x000D)
+                                + cql_str("active") + struct.pack(">H", 0x0004)
+                            )
+                            rows = (
+                                struct.pack(">i", 2)
+                                + cql_bytes(struct.pack(">q", 2)) + cql_bytes(b"beta") + cql_bytes(b"\x01")
+                                + cql_bytes(struct.pack(">q", 9)) + cql_bytes(None) + cql_bytes(b"\x00")
+                            )
+                            conn.sendall(cql_frame(sid, 0x08, struct.pack(">i", 2) + rmeta + rows))
+                        else:
+                            raise AssertionError(f"unexpected CQL opcode {op}")
+                finally:
+                    conn.close()
+
+            def serve_loop(srv: socket.socket, handler) -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handler, args=(c,), daemon=True).start()
+
+            t_ch = threading.Thread(target=serve_loop, args=(ch_srv, handle_ch), daemon=True)
+            t_cs = threading.Thread(target=serve_loop, args=(cs_srv, handle_cs), daemon=True)
+            t_ch.start()
+            t_cs.start()
+
+            try:
+                shutil.copytree(self.repo_root / "plates" / "std", work / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", work / "plates" / "ext")
+                app_dir = work / "plates" / "ch_cass_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# ch_cass_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n## Limits\n"
+                    "- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# ch_cass_app/main\n\n## Dependencies\n"
+                    "- `std` (allow: `alloc, clock, fs, io, net, rng`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/sql` (allow: `alloc`)\n"
+                    "- `ext/clickhouse` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/cassandra` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nClickHouse + Cassandra TLS 1.3 E2E.\n"
+                    "- Unchecked: `live TLS 1.3 mock E2E entrypoint`\n",
+                    encoding="utf-8",
+                )
+                ca_pem_path = str(ca_crt).replace("\\", "/")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module ch_cass_app/main
+  (use std/core/slice as sl)
+  (use ext/tls/conn as tls)
+  (use ext/sql/driver as sq)
+  (use ext/clickhouse/format as chf)
+  (use ext/clickhouse/client as ch)
+  (use ext/cassandra/cql as cql)
+  (use ext/cassandra/client as cs)
+
+  (fn main (params (ref args bytes)) (eff alloc clock fs io net rng) (ret i64)
+    (body
+      (let _a (len args))
+      (let ca_pem (host fs.read_bytes "{ca_pem_path}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      ; --- ClickHouse over TLS 1.3 + Zstd + Chunked + RowBinary + CEL ---
+      (let ch0 (call ch::ch_config_tls "127.0.0.1" {ch_port} "analytics" "ch_admin" "ch_secret" tcfg))
+      (let chcfg (call ch::ch_config_with_zstd ch0 true))
+      (if (not (call ch::ch_ping chcfg)) (then (ret 1)))
+      (let ins (call ch::ch_insert_json_each_row chcfg "events" "{{\\"id\\":1}}\\n"))
+      (if (not (get ins ok)) (then (ret 2)))
+      (let p_rb (call sq::params_push_int (call sq::params_new) 3))
+      (let qr_rb (call ch::ch_query_params chcfg "SELECT id, name, price, active FROM events WHERE id = {{p1:Int64}}" p_rb "RowBinary"))
+      (if (not (get qr_rb ok)) (then (ret 3)))
+      (let nx (alloc 1))
+      (let rid (call chf::rb_read_i64 (get qr_rb body) 0 nx))
+      (let rnm (call chf::rb_read_str (get qr_rb body) (load nx 0) nx))
+      (let rpr (call chf::rb_read_i64 (get qr_rb body) (load nx 0) nx))
+      (let rac (call chf::rb_read_bool (get qr_rb body) (load nx 0) nx))
+      (if (or (ne rid 3) (not (call sl::bytes_eq rnm "gamma")) (ne rpr 80) rac) (then (ret 4)))
+      (let qr_cel (call ch::ch_query_cel chcfg "events" "id, name, price" "id:int\\nname:text\\nprice:int\\nactive:bool\\n"
+                    "price >= 25 && name.startsWith('tr-')" "id" 10))
+      (if (or (not (get qr_cel ok)) (ne (call chf::jer_line_count (get qr_cel body)) 1)) (then (ret 5)))
+      (if (not (call sl::bytes_eq (call chf::jer_line_at (get qr_cel body) 0) "{{\\"id\\":\\"2\\",\\"name\\":\\"tr-beta\\",\\"price\\":\\"50\\"}}"))
+        (then (ret 6)))
+      ; --- Cassandra over TLS 1.3 + SASL PLAIN + USE + BATCH + PREPARE/EXECUTE (TYPE_INT) + CEL ---
+      (let cscfg (call cs::cassandra_config_tls "127.0.0.1" {cs_port} "shop" "cass_user" "cass_pass" tcfg))
+      (let_mut cc (call cs::cassandra_connect cscfg))
+      (if (not (call cs::cassandra_is_open cc)) (then (ret 10)))
+      (let bok (call cs::cassandra_batch_exec cc cql::BATCH_UNLOGGED
+                 "INSERT INTO items (bucket, id, name) VALUES ('gadgets', 2, 'beta')\\nINSERT INTO items (bucket, id, name) VALUES ('gadgets', 9, null)"))
+      (if (not bok) (then (ret 11)))
+      ; CQL rejects OR in CEL fail-closed before hitting the wire
+      (let bad_or (call cs::cassandra_query_cel cc "items" "id, name, active" "bucket:text\\nprice:int\\n"
+                    "bucket == 'gadgets' || price >= 25" true 10))
+      (if (get bad_or ok) (then (ret 12)))
+      ; Valid flat-AND CEL compiles to PREPARE + EXECUTE with TYPE_INT auto-matched to 4-byte i32_be
+      (let cr (call cs::cassandra_query_cel cc "items" "id, name, active" "bucket:text\\nprice:int\\n"
+                "bucket == 'gadgets' && price >= 25" true 10))
+      (if (not (get cr ok)) (then (ret 13)))
+      (if (or (ne (call cs::cassandra_col_count cr) 3) (ne (call cs::cassandra_row_count cr) 2)) (then (ret 14)))
+      (if (or (ne (call cs::cassandra_cell_i64 cr 0 0) 2)
+              (not (call sl::bytes_eq (call cs::cassandra_cell_text cr 0 1) "beta"))
+              (not (call cs::cassandra_cell_bool cr 0 2)))
+        (then (ret 15)))
+      (if (or (ne (call cs::cassandra_cell_i64 cr 1 0) 9)
+              (not (call cs::cassandra_cell_is_null cr 1 1))
+              (call cs::cassandra_cell_bool cr 1 2))
+        (then (ret 16)))
+      (do (call cs::cassandra_close cc))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r = run_cmd([self.terrane, "run", "plates/ch_cass_app"], cwd=work)
+                assert r.returncode == 0, f"ch_cass_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+            finally:
+                stop_ev.set()
+                ch_srv.close()
+                cs_srv.close()
+                t_ch.join(timeout=2.0)
+                t_cs.join(timeout=2.0)
+
+            assert ch_m == {"ping": 1, "zstd_req": 3, "rb_query": 1, "cel_query": 1, "exec": 1}, f"ch_m={ch_m}"
+            assert cs_m == {"startup": 1, "auth_ok": 1, "use_ks": 1, "batch": 1, "prepare": 1, "execute": 1}, f"cs_m={cs_m}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -19783,6 +20155,7 @@ class NativeCliSuite:
             self.test_ext_mysql_tls_caching_sha2_prepared_and_cel,
             self.test_ext_mongo_bson_cel_scram_zstd_and_sql_tlv,
             self.test_kafka_multibroker_cluster_routing_and_exec_envp,
+            self.test_ext_clickhouse_and_cassandra_tls_zstd_cql_cel,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

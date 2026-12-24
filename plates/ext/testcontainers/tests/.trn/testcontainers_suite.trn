@@ -49,4 +49,8 @@
       (if (or (eq (len mg) 0) (not (call tc::tc_contains_bytes mg "snappy,zstd,zlib"))) (then (ret false)))
       (let kf (call tc::tc_build_run_argv (call pr::tc_kafka_spec)))
       (if (or (eq (len kf) 0) (not (call tc::tc_contains_bytes kf "apache/kafka:3.9.0"))) (then (ret false)))
+      (let ch (call tc::tc_build_run_argv (call pr::tc_clickhouse_spec "TerranePass1!" "analytics")))
+      (if (or (eq (len ch) 0) (not (call tc::tc_contains_bytes ch "clickhouse-server:24-alpine"))) (then (ret false)))
+      (let cs (call tc::tc_build_run_argv (call pr::tc_cassandra_spec)))
+      (if (or (eq (len cs) 0) (not (call tc::tc_contains_bytes cs "cassandra:4.1"))) (then (ret false)))
       (ret true))))

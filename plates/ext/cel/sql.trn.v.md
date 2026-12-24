@@ -26,8 +26,8 @@ in-memory `ext/cel/eval` mock evaluation.
 
 ### `compile_where(cel_expr: bytes, schema_cols: bytes, dialect: int) -> bytes`
 Compiles `cel_expr` against `schema_cols` for `dialect` (`1`=sqlite, `2`=postgres, `3`=mysql,
-`4`=mssql). Returns `"\x00" + [u32 sql_len][sql][u32 params_len][params_tlv]` on success, or
-`"\x01<reason>"` on failure.
+`4`=mssql, `5`=clickhouse `{pN:Type}`, `6`=cassandra CQL `?`). Returns
+`"\x00" + [u32 sql_len][sql][u32 params_len][params_tlv]` on success, or `"\x01<reason>"` on failure.
 - Returns `len(result) >= 1`
 
 | cel_expr | schema_cols | dialect | returns |

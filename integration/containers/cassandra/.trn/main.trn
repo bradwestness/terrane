@@ -1,0 +1,66 @@
+; Real-image Testcontainers integration test for `ext/cassandra`.
+(module integration/containers/cassandra/main
+  (use std/core/slice as sl)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/cassandra/cql as cql)
+  (use ext/cassandra/client as cs)
+
+  (fn run_cassandra_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let cfg (call cs::cassandra_config_default (get c host) (get c port) "" "" ""))
+      (let_mut conn (call cs::cassandra_connect cfg))
+      (if (not (call cs::cassandra_is_open conn))
+        (then
+          (do (call con::eprintln "[cassandra] FAIL: connect failed:"))
+          (do (call con::eprintln (call cs::cassandra_last_error conn)))
+          (ret 1)))
+      (let r_ks (call cs::cassandra_query conn "CREATE KEYSPACE testks WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}"))
+      (if (not (get r_ks ok))
+        (then (do (call con::eprintln "[cassandra] FAIL: CREATE KEYSPACE")) (do (call cs::cassandra_close conn)) (ret 2)))
+      (let r_use (call cs::cassandra_query conn "USE testks"))
+      (if (not (get r_use ok))
+        (then (do (call con::eprintln "[cassandra] FAIL: USE testks")) (do (call cs::cassandra_close conn)) (ret 3)))
+      (let r_tbl (call cs::cassandra_query conn "CREATE TABLE items (id bigint PRIMARY KEY, name text, price bigint, active boolean)"))
+      (if (not (get r_tbl ok))
+        (then (do (call con::eprintln "[cassandra] FAIL: CREATE TABLE")) (do (call cs::cassandra_close conn)) (ret 4)))
+      ; BATCH insert 3 rows
+      (let b_ok (call cs::cassandra_batch_exec conn cql::BATCH_UNLOGGED
+                  "INSERT INTO items (id, name, price, active) VALUES (1, 'alpha', 10, true)\nINSERT INTO items (id, name, price, active) VALUES (2, 'beta', 50, true)\nINSERT INTO items (id, name, price, active) VALUES (3, 'gamma', 80, false)"))
+      (if (not b_ok)
+        (then
+          (do (call con::eprintln "[cassandra] FAIL: BATCH insert:"))
+          (do (call con::eprintln (call cs::cassandra_last_error conn)))
+          (do (call cs::cassandra_close conn))
+          (ret 5)))
+      ; CEL query -> flat CQL WHERE + PREPARE/EXECUTE TLV
+      (let qr (call cs::cassandra_query_cel conn "items" "id, name, price, active"
+                "id:int\nname:text\nprice:int\nactive:bool\n"
+                "price >= 25 && active == true" true 10))
+      (do (call cs::cassandra_close conn))
+      (if (or (not (get qr ok)) (ne (call cs::cassandra_row_count qr) 1))
+        (then
+          (do (call con::eprintln "[cassandra] FAIL: CEL query row_count != 1:"))
+          (do (call con::eprintln (get qr error_msg)))
+          (ret 6)))
+      (if (or (ne (call cs::cassandra_cell_i64 qr 0 0) 2)
+              (not (call sl::bytes_eq (call cs::cassandra_cell_text qr 0 1) "beta"))
+              (ne (call cs::cassandra_cell_i64 qr 0 2) 50)
+              (not (call cs::cassandra_cell_bool qr 0 3)))
+        (then (do (call con::eprintln "[cassandra] FAIL: CEL query row values mismatch")) (ret 7)))
+      (do (call con::println "[cassandra] PASS (CQL Native v4 + BATCH + PREPARE/EXECUTE + CEL against real cassandra:4.1)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_cassandra_spec))
+      (ret (call rt::tc_with_container spec (lambda rt::ContainerTestFn (params (val c rt::Container))
+        (ret (call run_cassandra_checks c))))))))
