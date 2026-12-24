@@ -110,17 +110,42 @@
         (set p (add p 1)))
       (ret p)))
 
+  (fn clamp_sym
+    (params (val x i64) (val lim i64))
+    (eff)
+    (req (and (ge lim 0) (le lim 1000000000000)))
+    (ens (and (ge result (sub 0 lim)) (le result lim)))
+    (ret i64)
+    (body
+      (if (gt x lim) (then (ret lim)))
+      (if (lt x (sub 0 lim)) (then (ret (sub 0 lim))))
+      (ret x)))
+
+  (fn mul_checked_small
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a -1000000) (le a 1000000) (ge b -1000000) (le b 1000000)))
+    (ens (and (ge result -1000000000000) (le result 1000000000000)))
+    (ret i64)
+    (body (ret (mul a b))))
+
+  (fn mul_checked_scale
+    (params (val ab i64) (val c i64))
+    (eff)
+    (req (and (ge ab -1000000000000) (le ab 1000000000000) (ge c -1000000) (le c 1000000)))
+    (ret i64)
+    (body (ret (mul ab c))))
+
   (fn mul3_clamped
     (params (val a i64) (val b i64) (val c i64))
     (eff)
     (ret i64)
     (body
-      (let ca (select (gt a 1000000) 1000000 (select (lt a -1000000) -1000000 a)))
-      (let cb (select (gt b 1000000) 1000000 (select (lt b -1000000) -1000000 b)))
-      (let cc (select (gt c 1000000) 1000000 (select (lt c -1000000) -1000000 c)))
-      (let ab (mul ca cb))
-      (let cab (select (gt ab 1000000000000) 1000000000000 (select (lt ab -1000000000000) -1000000000000 ab)))
-      (ret (mul cab cc))))
+      (let ca (call clamp_sym a 1000000))
+      (let cb (call clamp_sym b 1000000))
+      (let cc (call clamp_sym c 1000000))
+      (let ab (call mul_checked_small ca cb))
+      (ret (call mul_checked_scale ab cc))))
 
   (fn process_dataset_json
     (params (ref dataset_raw bytes) (val count i64) (val mult i64))
