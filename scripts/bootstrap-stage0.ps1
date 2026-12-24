@@ -78,7 +78,7 @@ $Stage0WarmTools = @(
     @("terrane_verify", "terrane-verify.exe")
 )
 $Stage0BuildTools = @(
-    @("terrane_build", "terrane-build.exe")
+    ,@("terrane_build", "terrane-build.exe")
 )
 $Tools = @(
     @("terrane", "terrane.exe"),
