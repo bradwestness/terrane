@@ -126,4 +126,27 @@
       (let s2 (call tc::tc_spec_with_env s1 "MAX_HEAP_SIZE" "512M"))
       (let s3 (call tc::tc_spec_with_env s2 "HEAP_NEWSIZE" "128M"))
       (let s4 (call tc::tc_spec_with_env s3 "CASSANDRA_SNITCH" "SimpleSnitch"))
-      (ret (call tc::tc_spec_with_wait_exec s4 "cqlsh\n-e\nSELECT release_version FROM system.local" 180000)))))
+      (ret (call tc::tc_spec_with_wait_exec s4 "cqlsh\n-e\nSELECT release_version FROM system.local" 180000))))
+
+  (fn tc_nats_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 4222) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/nats:2-alpine" 4222))
+      (let s1 (call tc::tc_spec_with_label s0 "nats"))
+      (let s2 (call tc::tc_spec_with_arg s1 "-js"))
+      (ret (call tc::tc_spec_with_wait_log s2 "Server is ready" 60000))))
+
+  (fn tc_rabbitmq_spec
+    (params (ref user bytes) (ref password bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 5672) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/rabbitmq:4-alpine" 5672))
+      (let s1 (call tc::tc_spec_with_label s0 "rabbitmq"))
+      (let s2 (call tc::tc_spec_with_env s1 "RABBITMQ_DEFAULT_USER" user))
+      (let s3 (call tc::tc_spec_with_env s2 "RABBITMQ_DEFAULT_PASS" password))
+      (ret (call tc::tc_spec_with_wait_log s3 "Server startup complete" 120000)))))

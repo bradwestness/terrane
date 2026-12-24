@@ -1,0 +1,115 @@
+; `ext/nats/client` part 1: Inbox request/reply and JetStream stream, publish, durable pull consumer & explicit ack.
+(module ext/nats/client
+  (fn next_inbox
+    (params (mut conn NatsConn))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let seq (get conn inbox_seq))
+      (if (or (lt seq 1) (ge seq 1000000000))
+        (then (set_field conn inbox_seq 1))
+        (else (set_field conn inbox_seq (add seq 1))))
+      (let b (call sb::str_buf_new 32))
+      (let _p0 (call sb::str_buf_push_bytes b "_INBOX.tr."))
+      (let _p1 (call sb::str_buf_push_i64 b seq))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_request
+    (params (mut conn NatsConn) (ref subject bytes) (ref payload bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret NatsMsg)
+    (body
+      (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" "connection closed"))))
+      (let inbox (call next_inbox conn))
+      (let sid (call nats_subscribe conn inbox ""))
+      (if (eq sid 0) (then (ret (new NatsMsg false "" 0 "" "" "" (get conn last_err)))))
+      (let _u (call nats_unsubscribe conn sid 1))
+      (let pub (call np::nats_encode_pub subject inbox payload))
+      (if (eq (len pub) 0)
+        (then (ret (new NatsMsg false "" 0 "" "" "" "NATS request publish failed"))))
+      (if (not (call transport_write conn pub))
+        (then (ret (new NatsMsg false "" 0 "" "" "" "NATS request publish failed"))))
+      (ret (call nats_next_msg conn))))
+
+  (fn nats_js_create_stream
+    (params (mut conn NatsConn) (ref stream bytes) (ref subject_pattern bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let subj (call np::nats_js_stream_create_subject stream))
+      (if (eq (len subj) 0) (then (set_field conn last_err "invalid JetStream stream name") (ret false)))
+      (let body (call np::nats_js_stream_create_body stream subject_pattern))
+      (let rep (call nats_request conn subj body))
+      (if (not (get rep ok)) (then (set_field conn last_err (get rep error_msg)) (ret false)))
+      (let err_obj (call jp::get_raw_at (get rep payload) 0 (len (get rep payload)) "error" ""))
+      (if (gt (len err_obj) 0)
+        (then (set_field conn last_err (call jp::get_string_or err_obj "description" "JetStream error")) (ret false)))
+      (ret true)))
+
+  (fn nats_js_publish
+    (params (mut conn NatsConn) (ref subject bytes) (ref payload bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret np::NatsPubAck)
+    (body
+      (if (not (get conn ok)) (then (ret (new np::NatsPubAck false "" 0 "connection closed"))))
+      (let rep (call nats_request conn subject payload))
+      (if (not (get rep ok)) (then (ret (new np::NatsPubAck false "" 0 (get rep error_msg)))))
+      (ret (call np::nats_js_parse_pub_ack (get rep payload)))))
+
+  (fn nats_js_create_pull_consumer
+    (params (mut conn NatsConn) (ref stream bytes) (ref durable bytes) (ref filter_subject bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let subj (call np::nats_js_consumer_create_subject stream durable))
+      (if (eq (len subj) 0) (then (set_field conn last_err "invalid JetStream consumer name") (ret false)))
+      (let b (call sb::str_buf_new 192))
+      (let _p0 (call sb::str_buf_push_bytes b "{\"stream_name\":\""))
+      (let _p1 (call sb::str_buf_push_bytes b stream))
+      (let _p2 (call sb::str_buf_push_bytes b "\",\"config\":{\"durable_name\":\""))
+      (let _p3 (call sb::str_buf_push_bytes b durable))
+      (let _p4 (call sb::str_buf_push_bytes b "\",\"ack_policy\":\"explicit\""))
+      (if (gt (len filter_subject) 0)
+        (then
+          (let _f0 (call sb::str_buf_push_bytes b ",\"filter_subject\":\""))
+          (let _f1 (call sb::str_buf_push_bytes b filter_subject))
+          (let _f2 (call sb::str_buf_push_u8 b 34))))
+      (let _p5 (call sb::str_buf_push_bytes b "}}"))
+      (let rep (call nats_request conn subj (call sb::str_buf_finish b)))
+      (if (not (get rep ok)) (then (set_field conn last_err (get rep error_msg)) (ret false)))
+      (let err_obj (call jp::get_raw_at (get rep payload) 0 (len (get rep payload)) "error" ""))
+      (if (gt (len err_obj) 0)
+        (then (set_field conn last_err (call jp::get_string_or err_obj "description" "JetStream error")) (ret false)))
+      (ret true)))
+
+  (fn nats_js_pull_next
+    (params (mut conn NatsConn) (ref stream bytes) (ref durable bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret NatsMsg)
+    (body
+      (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" "connection closed"))))
+      (let subj (call np::nats_js_consumer_next_subject stream durable))
+      (if (eq (len subj) 0) (then (ret (new NatsMsg false "" 0 "" "" "" "invalid JetStream pull consumer"))))
+      (let m (call nats_request conn subj "{\"batch\":1,\"expires\":5000000000}"))
+      (if (not (get m ok)) (then (ret m)))
+      ; Reject JetStream status-only HMSG (e.g., "NATS/1.0 408 Request Timeout" or "NATS/1.0 404")
+      (let hdrs (get m headers))
+      (if (and (ge (len hdrs) 12) (eq (load_u8 hdrs 8) 32) (ge (load_u8 hdrs 9) 52))
+        (then (ret (new NatsMsg false (get m subject) (get m sid) "" hdrs "" "JetStream pull status error"))))
+      (ret m)))
+
+  (fn nats_js_ack
+    (params (mut conn NatsConn) (ref msg NatsMsg))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (eq (len (get msg reply_to)) 0)) (then (ret false)))
+      (ret (call nats_publish conn (get msg reply_to) "+ACK")))))

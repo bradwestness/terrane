@@ -1,0 +1,416 @@
+; `ext/nats/client`: NATS Core + Headers + JetStream client over TCP & TLS 1.3 (STARTTLS & TLS-first).
+(module ext/nats/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/cel/eval as ceval)
+  (use ext/nats/proto as np)
+
+  (const MAX_MSG_BYTES i64 16777216)
+
+  (struct NatsConfig
+    (field host bytes)
+    (field port i64)
+    (field name bytes)
+    (field user bytes)
+    (field pass bytes)
+    (field auth_token bytes)
+    (field use_tls bool)
+    (field tls_first bool)
+    (field tls_cfg tls::TlsConfig)
+    (field timeout_ms i64))
+
+  (struct NatsConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field next_sid i64)
+    (field inbox_seq i64)
+    (field rx_buf bytes)
+    (field rx_pos i64)
+    (field server_info bytes)
+    (field last_err bytes))
+
+  (struct NatsMsg
+    (field ok bool)
+    (field subject bytes)
+    (field sid i64)
+    (field reply_to bytes)
+    (field headers bytes)
+    (field payload bytes)
+    (field error_msg bytes))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn nats_config_default
+    (params (ref host bytes) (val port i64))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (not (get result use_tls))))
+    (ret NatsConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new NatsConfig host port "terrane" "" "" "" false false tc 10000))))
+
+  (fn nats_config_with_auth
+    (params (val cfg NatsConfig) (ref user bytes) (ref pass bytes) (ref auth_token bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) (get cfg port)) (eq (get result use_tls) (get cfg use_tls))))
+    (ret NatsConfig)
+    (body
+      (ret (new NatsConfig (get cfg host) (get cfg port) (get cfg name) user pass auth_token
+             (get cfg use_tls) (get cfg tls_first) (get cfg tls_cfg) (get cfg timeout_ms)))))
+
+  (fn nats_config_tls
+    (params (ref host bytes) (val port i64) (val tls_cfg tls::TlsConfig) (val tls_first bool))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (get result use_tls) (eq (get result tls_first) tls_first)))
+    (ret NatsConfig)
+    (body
+      (ret (new NatsConfig host port "terrane" "" "" "" true tls_first tls_cfg 10000))))
+
+  (fn transport_write
+    (params (mut conn NatsConn) (ref data bytes))
+    (eff alloc net)
+    (ens (and (eq (get conn ok) (old (get conn ok))) (implies (not (get conn ok)) (not result))))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn NatsConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn rx_refill
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let chunk (call transport_read conn 16384))
+      (if (eq (len chunk) 0)
+        (then (set_field conn ok false) (set_field conn last_err "NATS connection closed") (ret false)))
+      (let rp (get conn rx_pos))
+      (let rn (len (get conn rx_buf)))
+      (if (or (lt rp 0) (ge rp rn))
+        (then
+          (set_field conn rx_buf chunk)
+          (set_field conn rx_pos 0)
+          (ret true)))
+      (let rem (sub rn rp))
+      (let acc (call sb::str_buf_new (select (le rem 32768) (add rem 16384) 65536)))
+      (let _p0 (call sb::str_buf_push_slice acc (get conn rx_buf) rp rem))
+      (let _p1 (call sb::str_buf_push_bytes acc chunk))
+      (set_field conn rx_buf (call sb::str_buf_finish acc))
+      (set_field conn rx_pos 0)
+      (ret true)))
+
+  (fn slice_crlf_line
+    (params (ref b bytes) (val rp i64) (val nl i64))
+    (eff alloc)
+    (req (and (ge rp 0) (le rp nl) (lt nl (len b))))
+    (ret bytes)
+    (body
+      (let le_ (select (and (gt nl rp) (eq (load_u8 b (sub nl 1)) 13)) (sub nl 1) nl))
+      (ret (subslice_bytes b rp (sub le_ rp)))))
+
+  (fn read_line_crlf
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (let_mut iters 0)
+      (while (inv (and (ge iters 0) (le iters 512))) (decreases (sub 512 iters)) (lt iters 512)
+        (let rp (get conn rx_pos))
+        (let rn (len (get conn rx_buf)))
+        (if (and (ge rp 0) (lt rp rn))
+          (then
+            (let nl (call cur::index_of_byte (get conn rx_buf) rp rn 10))
+            (if (and (ge nl rp) (lt nl rn))
+              (then
+                (let line (call slice_crlf_line (get conn rx_buf) rp nl))
+                (set_field conn rx_pos (add nl 1))
+                (ret line)))))
+        (if (gt (len (get conn rx_buf)) 131072)
+          (then (set_field conn ok false) (set_field conn last_err "NATS protocol line too long") (ret "")))
+        (if (not (call rx_refill conn)) (then (ret "")))
+        (set iters (add iters 1)))
+      (set_field conn ok false)
+      (set_field conn last_err "NATS read_line exceeded limit")
+      (ret "")))
+
+  (fn read_exact_n
+    (params (mut conn NatsConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (eq want 0) (then (ret "")))
+      (if (or (lt want 0) (gt want MAX_MSG_BYTES))
+        (then (set_field conn ok false) (set_field conn last_err "NATS payload too large") (ret "")))
+      (let cap (select (le want 65536) want 65536))
+      (let out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut iters 0)
+      (while (inv (and (ge got 0) (le got want) (ge iters 0) (le iters 4096))) (decreases (sub 4096 iters))
+        (and (lt got want) (lt iters 4096))
+        (let rp (get conn rx_pos))
+        (let rn (len (get conn rx_buf)))
+        (if (and (ge rp 0) (lt rp rn))
+          (then
+            (let avail (sub rn rp))
+            (let need (sub want got))
+            (let take (select (le avail need) avail need))
+            (let _p (call sb::str_buf_push_slice out (get conn rx_buf) rp take))
+            (set_field conn rx_pos (add rp take))
+            (set got (add got take)))
+          (else
+            (if (not (call rx_refill conn)) (then (ret "")))))
+        (set iters (add iters 1)))
+      (if (ne got want)
+        (then (set_field conn ok false) (set_field conn last_err "incomplete NATS payload") (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn nats_is_open
+    (params (ref conn NatsConn))
+    (eff)
+    (ens (eq result (get conn ok)))
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn nats_last_error
+    (params (ref conn NatsConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn nats_close
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ens (not (get conn ok)))
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn wait_pong
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 32))) (decreases (sub 32 steps)) (lt steps 32)
+        (let line (call read_line_crlf conn))
+        (if (not (get conn ok)) (then (ret false)))
+        (let pl (call np::nats_parse_line line))
+        (if (not (get pl ok))
+          (then (set_field conn last_err "invalid NATS line waiting for PONG") (ret false)))
+        (let k (get pl kind))
+        (if (eq k np::OP_PONG) (then (ret true)))
+        (if (eq k np::OP_OK) (then (set steps (add steps 1)))
+          (elif (eq k np::OP_PING)
+            (if (not (call transport_write conn (call np::nats_encode_pong))) (then (ret false)))
+            (set steps (add steps 1)))
+          (elif (eq k np::OP_ERR)
+            (set_field conn last_err (get pl arg))
+            (ret false))
+          (elif (eq k np::OP_INFO)
+            (set_field conn server_info (get pl arg))
+            (set steps (add steps 1)))
+          (else
+            (set_field conn last_err "unexpected NATS frame waiting for PONG")
+            (ret false))))
+      (set_field conn last_err "NATS PONG timeout")
+      (ret false)))
+
+  (fn nats_ping
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call np::nats_encode_ping)))
+        (then (set_field conn ok false) (set_field conn last_err "NATS PING write failed") (ret false)))
+      (ret (call wait_pong conn))))
+
+  (fn nats_connect
+    (params (ref cfg NatsConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret NatsConn)
+    (body
+      (let_mut conn (new NatsConn false false -1 (call dummy_tls) 1 1 "" 0 "" ""))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (set_field conn last_err "invalid NATS port") (ret conn)))
+      (if (and (get cfg use_tls) (get cfg tls_first))
+        (then
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then (set_field conn last_err "NATS TLS-first connect failed") (ret conn)))
+          (set conn (new NatsConn true true -1 tc 1 1 "" 0 "" "")))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then (set_field conn last_err "NATS TCP connect failed") (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new NatsConn true false fd (call dummy_tls) 1 1 "" 0 "" ""))))
+      ; 1. Read server INFO line
+      (let info_line (call read_line_crlf conn))
+      (let parsed (call np::nats_parse_line info_line))
+      (if (or (not (get conn ok)) (not (get parsed ok)) (ne (get parsed kind) np::OP_INFO))
+        (then (do (call nats_close conn)) (set_field conn last_err "expected NATS INFO banner") (ret conn)))
+      (set_field conn server_info (get parsed arg))
+      ; 2. Optional STARTTLS upgrade after INFO
+      (if (and (get cfg use_tls) (not (get cfg tls_first)))
+        (then
+          (let tc2 (call tls::tls_handshake_client (get conn fd) (get cfg host) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc2))
+            (then
+              (set_field conn ok false)
+              (set_field conn last_err "NATS STARTTLS handshake failed")
+              (ret conn)))
+          (set_field conn use_tls true)
+          (set_field conn tconn tc2)
+          (set_field conn fd -1)
+          (set_field conn rx_buf "")
+          (set_field conn rx_pos 0)))
+      ; 3. Send CONNECT + PING and verify PONG
+      (let cmd (call np::nats_encode_connect (get cfg name) (get cfg user) (get cfg pass) (get cfg auth_token) false))
+      (let w1 (call transport_write conn cmd))
+      (let w2 (call transport_write conn (call np::nats_encode_ping)))
+      (if (or (not w1) (not w2))
+        (then (do (call nats_close conn)) (set_field conn last_err "NATS CONNECT write failed") (ret conn)))
+      (if (not (call wait_pong conn))
+        (then (do (call nats_close conn)) (ret conn)))
+      (ret conn)))
+
+  (fn nats_publish
+    (params (mut conn NatsConn) (ref subject bytes) (ref payload bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let frame (call np::nats_encode_pub subject "" payload))
+      (if (eq (len frame) 0) (then (set_field conn last_err "invalid NATS publish subject") (ret false)))
+      (ret (call transport_write conn frame))))
+
+  (fn nats_publish_headers
+    (params (mut conn NatsConn) (ref subject bytes) (ref reply_to bytes) (ref headers_kv bytes) (ref payload bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let frame (call np::nats_encode_hpub subject reply_to headers_kv payload))
+      (if (eq (len frame) 0) (then (set_field conn last_err "invalid NATS HPUB arguments") (ret false)))
+      (ret (call transport_write conn frame))))
+
+  (fn nats_subscribe
+    (params (mut conn NatsConn) (ref subject bytes) (ref queue_group bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (eq result 0)))
+    (ret i64)
+    (body
+      (if (not (get conn ok)) (then (ret 0)))
+      (let sid (get conn next_sid))
+      (if (or (lt sid 1) (ge sid 1000000000)) (then (ret 0)))
+      (let frame (call np::nats_encode_sub subject queue_group sid))
+      (if (eq (len frame) 0) (then (set_field conn last_err "invalid NATS subscribe subject") (ret 0)))
+      (if (not (call transport_write conn frame)) (then (ret 0)))
+      (set_field conn next_sid (add sid 1))
+      (ret sid)))
+
+  (fn nats_unsubscribe
+    (params (mut conn NatsConn) (val sid i64) (val max_msgs i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let frame (call np::nats_encode_unsub sid max_msgs))
+      (if (eq (len frame) 0) (then (ret false)))
+      (ret (call transport_write conn frame))))
+
+  (fn nats_next_msg
+    (params (mut conn NatsConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret NatsMsg)
+    (body
+      (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" "connection closed"))))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 64))) (decreases (sub 64 steps)) (lt steps 64)
+        (let line (call read_line_crlf conn))
+        (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" (get conn last_err)))))
+        (let pl (call np::nats_parse_line line))
+        (if (not (get pl ok))
+          (then (set_field conn last_err "invalid NATS server line") (ret (new NatsMsg false "" 0 "" "" "" "invalid NATS server line"))))
+        (let k (get pl kind))
+        (if (eq k np::OP_MSG)
+          (then
+            (let tb (get pl total_bytes))
+            (let body (call read_exact_n conn tb))
+            (let _crlf (call read_exact_n conn 2))
+            (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" (get conn last_err)))))
+            (ret (new NatsMsg true (get pl subject) (get pl sid) (get pl reply_to) "" body ""))))
+        (if (eq k np::OP_HMSG)
+          (then
+            (let hb (get pl hdr_bytes))
+            (let tb (get pl total_bytes))
+            (let raw (call read_exact_n conn tb))
+            (let _crlf (call read_exact_n conn 2))
+            (if (or (not (get conn ok)) (lt hb 0) (gt hb (len raw)))
+              (then (ret (new NatsMsg false "" 0 "" "" "" (get conn last_err)))))
+            (let hdrs (subslice_bytes raw 0 hb))
+            (let body (subslice_bytes raw hb (sub (len raw) hb)))
+            (ret (new NatsMsg true (get pl subject) (get pl sid) (get pl reply_to) hdrs body ""))))
+        (if (eq k np::OP_PING)
+          (then (if (not (call transport_write conn (call np::nats_encode_pong))) (then (ret (new NatsMsg false "" 0 "" "" "" "PONG write failed")))))
+          (elif (eq k np::OP_ERR)
+            (set_field conn last_err (get pl arg))
+            (ret (new NatsMsg false "" 0 "" "" "" (get pl arg)))))
+        (set steps (add steps 1)))
+      (ret (new NatsMsg false "" 0 "" "" "" "no NATS message received"))))
+
+  (fn nats_next_msg_cel
+    (params (mut conn NatsConn) (ref cel_expr bytes) (val max_skip i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret NatsMsg)
+    (body
+      (if (not (get conn ok)) (then (ret (new NatsMsg false "" 0 "" "" "" "connection closed"))))
+      (let lim (select (lt max_skip 0) 0 (select (gt max_skip 1024) 1024 max_skip)))
+      (let_mut seen 0)
+      (while (inv (and (ge seen 0) (le seen (add lim 1)))) (decreases (sub (add lim 1) seen)) (le seen lim)
+        (let m (call nats_next_msg conn))
+        (if (not (get m ok)) (then (ret m)))
+        (let verdict (call ceval::eval_json_bool cel_expr (get m payload)))
+        (if (eq verdict 1) (then (ret m)))
+        (if (lt verdict 0)
+          (then (ret (new NatsMsg false "" 0 "" "" "" "CEL filter evaluation failed"))))
+        (set seen (add seen 1)))
+      (ret (new NatsMsg false "" 0 "" "" "" "no message matched CEL filter")))))

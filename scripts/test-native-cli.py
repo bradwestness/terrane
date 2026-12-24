@@ -20060,6 +20060,371 @@ class NativeCliSuite:
             assert ch_m == {"ping": 1, "zstd_req": 3, "rb_query": 1, "cel_query": 1, "exec": 1}, f"ch_m={ch_m}"
             assert cs_m == {"startup": 1, "auth_ok": 1, "use_ks": 1, "batch": 1, "prepare": 1, "execute": 1}, f"cs_m={cs_m}"
 
+    def test_ext_nats_and_amqp_tls_jetstream_confirms_cel(self) -> None:
+        """Suite #95: pure-Terrane ext/nats (STARTTLS TLS 1.3 + auth_token + HPUB/HMSG + keepalive PING +
+        CEL + JetStream PubAck) and ext/amqp (amqps TLS 1.3 + SASL PLAIN + Heartbeat + Publisher Confirms +
+        Basic.Consume + CEL Nack/Ack)."""
+        import ssl
+        openssl_bin = shutil.which("openssl")
+        if not openssl_bin:
+            raise AssertionError("openssl required for TLS 1.3 mock NATS & AMQP E2E test")
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                c = sock.recv(n - len(out))
+                if not c:
+                    return None
+                out.extend(c)
+            return bytes(out)
+
+        def amqp_frame(ftype: int, chan: int, payload: bytes) -> bytes:
+            return struct.pack(">BHI", ftype, chan, len(payload)) + payload + b"\xce"
+
+        def amqp_shortstr(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return bytes([len(b)]) + b
+
+        with tempfile.TemporaryDirectory(prefix="trn_nats_amqp_e2e_") as td:
+            work = Path(td)
+            certs = work / "certs"
+            certs.mkdir()
+
+            def ossl(*a: str) -> None:
+                subprocess.check_call([openssl_bin, *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            ca_key, ca_crt = certs / "ca.key", certs / "ca.crt"
+            ossl("genpkey", "-algorithm", "ED25519", "-out", str(ca_key))
+            ossl(
+                "req", "-new", "-x509", "-key", str(ca_key),
+                "-subj", "/CN=Terrane NATS-AMQP Test CA", "-days", "365",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-out", str(ca_crt),
+            )
+            ext_srv = certs / "srv.ext"
+            ext_srv.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
+            srv_key, srv_csr, srv_crt = certs / "srv.key", certs / "srv.csr", certs / "srv.crt"
+            ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(srv_key))
+            ossl("req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr))
+            ossl(
+                "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-days", "365", "-extfile", str(ext_srv), "-out", str(srv_crt),
+            )
+
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(srv_crt), keyfile=str(srv_key))
+
+            stop_ev = threading.Event()
+            lock = threading.Lock()
+            nt_m = {"starttls": 0, "connect_tok": 0, "hpub": 0, "pong_rx": 0, "js_pub": 0}
+            aq_m = {"tls": 0, "sasl_ok": 0, "confirm": 0, "hb_rx": 0, "pub": 0, "nack1": 0, "ack2": 0}
+
+            nt_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            nt_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            nt_srv.bind(("127.0.0.1", 0))
+            nt_port = nt_srv.getsockname()[1]
+            nt_srv.listen(8)
+            nt_srv.settimeout(0.2)
+
+            aq_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            aq_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            aq_srv.bind(("127.0.0.1", 0))
+            aq_port = aq_srv.getsockname()[1]
+            aq_srv.listen(8)
+            aq_srv.settimeout(0.2)
+
+            def handle_nats(raw_sock: socket.socket) -> None:
+                raw_sock.settimeout(10.0)
+                # 1. Plaintext INFO banner, then STARTTLS upgrade!
+                raw_sock.sendall(b'INFO {"server_id":"N1","tls_required":true,"headers":true,"jetstream":true}\r\n')
+                conn = tls_ctx.wrap_socket(raw_sock, server_side=True)
+                with lock:
+                    nt_m["starttls"] += 1
+                try:
+                    buf = bytearray()
+                    subs: dict[str, int] = {}
+
+                    def rd_line() -> str | None:
+                        while b"\r\n" not in buf:
+                            c = conn.recv(4096)
+                            if not c:
+                                return None
+                            buf.extend(c)
+                        idx = buf.index(b"\r\n")
+                        ln = bytes(buf[:idx]).decode("utf-8")
+                        del buf[:idx + 2]
+                        return ln
+
+                    def rd_bytes(n: int) -> bytes:
+                        while len(buf) < n + 2:
+                            c = conn.recv(4096)
+                            if not c:
+                                raise EOFError("truncated NATS payload")
+                            buf.extend(c)
+                        data = bytes(buf[:n])
+                        del buf[:n + 2]
+                        return data
+
+                    while not stop_ev.is_set():
+                        ln = rd_line()
+                        if ln is None:
+                            return
+                        parts = ln.split()
+                        op = parts[0].upper()
+                        if op == "CONNECT":
+                            assert '"auth_token":"nats-tok"' in ln, ln
+                            with lock:
+                                nt_m["connect_tok"] += 1
+                        elif op == "PING":
+                            conn.sendall(b"PONG\r\n")
+                        elif op == "PONG":
+                            with lock:
+                                nt_m["pong_rx"] += 1
+                        elif op == "SUB":
+                            subs[parts[1]] = int(parts[-1])
+                        elif op == "UNSUB":
+                            pass
+                        elif op == "HPUB":
+                            subj = parts[1]
+                            hlen = int(parts[-2])
+                            tlen = int(parts[-1])
+                            raw = rd_bytes(tlen)
+                            with lock:
+                                nt_m["hpub"] += 1
+                            sid = subs.get("events.*", 1)
+                            # Inject a server PING keepalive right before delivering HMSG!
+                            conn.sendall(b"PING\r\n" + f"HMSG {subj} {sid} {hlen} {tlen}\r\n".encode() + raw + b"\r\n")
+                        elif op == "PUB":
+                            subj = parts[1]
+                            if len(parts) == 4:
+                                rto = parts[2]
+                                nbytes = int(parts[3])
+                            else:
+                                rto = ""
+                                nbytes = int(parts[2])
+                            body = rd_bytes(nbytes)
+                            if subj == "orders.new" and rto:
+                                with lock:
+                                    nt_m["js_pub"] += 1
+                                sid = subs.get(rto, 1)
+                                ack_b = b'{"stream":"ORDERS","seq":7}'
+                                conn.sendall(f"MSG {rto} {sid} {len(ack_b)}\r\n".encode() + ack_b + b"\r\n")
+                            else:
+                                sid = subs.get("events.*", 1)
+                                conn.sendall(f"MSG {subj} {sid} {len(body)}\r\n".encode() + body + b"\r\n")
+                finally:
+                    conn.close()
+
+            def handle_amqp(raw_sock: socket.socket) -> None:
+                conn = tls_ctx.wrap_socket(raw_sock, server_side=True)
+                with lock:
+                    aq_m["tls"] += 1
+                try:
+                    conn.settimeout(10.0)
+                    hdr = recv_exact(conn, 8)
+                    assert hdr == b"AMQP\x00\x00\x09\x01", f"bad AMQP header: {hdr!r}"
+                    # Connection.Start
+                    start_pl = struct.pack(">HHBBII", 10, 10, 0, 9, 0, 5) + b"PLAIN" + struct.pack(">I", 5) + b"en_US"
+                    conn.sendall(amqp_frame(1, 0, start_pl))
+
+                    def rd_frame():
+                        h7 = recv_exact(conn, 7)
+                        if h7 is None:
+                            return None
+                        fty, ch, sz = struct.unpack(">BHI", h7)
+                        pl = recv_exact(conn, sz) if sz > 0 else b""
+                        fe = recv_exact(conn, 1)
+                        assert fe == b"\xce"
+                        return (fty, ch, pl)
+
+                    pub_seq = 0
+                    while not stop_ev.is_set():
+                        fr = rd_frame()
+                        if fr is None:
+                            return
+                        fty, ch, pl = fr
+                        if fty == 8:  # Heartbeat reply from client!
+                            with lock:
+                                aq_m["hb_rx"] += 1
+                            continue
+                        if fty != 1:
+                            continue
+                        cid, mid = struct.unpack_from(">HH", pl, 0)
+                        if (cid, mid) == (10, 11):  # Start-Ok
+                            assert b"\x00rmq_u\x00rmq_p" in pl, f"missing SASL PLAIN: {pl!r}"
+                            with lock:
+                                aq_m["sasl_ok"] += 1
+                            conn.sendall(amqp_frame(1, 0, struct.pack(">HHHIH", 10, 30, 2047, 131072, 60)))
+                        elif (cid, mid) == (10, 31):  # Tune-Ok
+                            pass
+                        elif (cid, mid) == (10, 40):  # Connection.Open
+                            vlen = pl[4]
+                            assert pl[5:5 + vlen] == b"/app"
+                            conn.sendall(amqp_frame(1, 0, struct.pack(">HHB", 10, 41, 0)))
+                        elif (cid, mid) == (20, 10):  # Channel.Open
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HHI", 20, 11, 0)))
+                        elif (cid, mid) == (85, 10):  # Confirm.Select
+                            with lock:
+                                aq_m["confirm"] += 1
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 85, 11)))
+                        elif (cid, mid) == (40, 10):  # Exchange.Declare
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 40, 11)))
+                        elif (cid, mid) == (50, 10):  # Queue.Declare
+                            qlen = pl[6]
+                            qname = pl[7:7 + qlen].decode("utf-8")
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 50, 11) + amqp_shortstr(qname) + struct.pack(">II", 0, 0)))
+                        elif (cid, mid) == (50, 20):  # Queue.Bind
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 50, 21)))
+                        elif (cid, mid) == (60, 10):  # Basic.Qos
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 60, 11)))
+                        elif (cid, mid) == (60, 40):  # Basic.Publish (+ Header + Body)
+                            hf = rd_frame()
+                            assert hf is not None and hf[0] == 2
+                            bsz = struct.unpack_from(">Q", hf[2], 4)[0]
+                            got = 0
+                            while got < bsz:
+                                bf = rd_frame()
+                                assert bf is not None and bf[0] == 3
+                                got += len(bf[2])
+                            pub_seq += 1
+                            with lock:
+                                aq_m["pub"] += 1
+                            # Inject a broker heartbeat frame before Basic.Ack!
+                            conn.sendall(amqp_frame(8, 0, b"") + amqp_frame(1, ch, struct.pack(">HHQB", 60, 80, pub_seq, 0)))
+                        elif (cid, mid) == (60, 20):  # Basic.Consume
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HH", 60, 21) + amqp_shortstr("c1")))
+                            # Push 2 JSON deliveries: tag=1 fails CEL (total=10), tag=2 passes CEL (total=90)
+                            for dtag, body in ((1, b'{"total":10}'), (2, b'{"total":90}')):
+                                del_pl = (
+                                    struct.pack(">HH", 60, 60)
+                                    + amqp_shortstr("c1")
+                                    + struct.pack(">QB", dtag, 0)
+                                    + amqp_shortstr("orders.ex")
+                                    + amqp_shortstr("order.paid")
+                                )
+                                hdr_pl = struct.pack(">HHQH", 60, 0, len(body), 0x8000) + amqp_shortstr("application/json")
+                                conn.sendall(amqp_frame(1, ch, del_pl) + amqp_frame(2, ch, hdr_pl) + amqp_frame(3, ch, body))
+                        elif (cid, mid) == (60, 120):  # Basic.Nack
+                            dtag, bits = struct.unpack_from(">QB", pl, 4)
+                            assert dtag == 1 and bits == 0
+                            with lock:
+                                aq_m["nack1"] += 1
+                        elif (cid, mid) == (60, 80):  # Basic.Ack
+                            dtag, mult = struct.unpack_from(">QB", pl, 4)
+                            assert dtag == 2 and mult == 0
+                            with lock:
+                                aq_m["ack2"] += 1
+                        elif (cid, mid) == (10, 50):  # Connection.Close
+                            conn.sendall(amqp_frame(1, 0, struct.pack(">HH", 10, 51)))
+                            return
+                finally:
+                    conn.close()
+
+            def serve(srv: socket.socket, handler) -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handler, args=(c,), daemon=True).start()
+
+            t_nt = threading.Thread(target=serve, args=(nt_srv, handle_nats), daemon=True)
+            t_aq = threading.Thread(target=serve, args=(aq_srv, handle_amqp), daemon=True)
+            t_nt.start()
+            t_aq.start()
+
+            try:
+                shutil.copytree(self.repo_root / "plates" / "std", work / "plates" / "std")
+                shutil.copytree(self.repo_root / "plates" / "ext", work / "plates" / "ext")
+                app_dir = work / "plates" / "nats_amqp_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# nats_amqp_app\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n## Limits\n"
+                    "- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# nats_amqp_app/main\n\n## Dependencies\n"
+                    "- `std` (allow: `alloc, clock, fs, io, net, rng`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/nats` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/amqp` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nNATS + AMQP TLS 1.3 E2E.\n"
+                    "- Unchecked: `live TLS 1.3 mock E2E entrypoint`\n",
+                    encoding="utf-8",
+                )
+                ca_pem_path = str(ca_crt).replace("\\", "/")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module nats_amqp_app/main
+  (use std/core/slice as sl)
+  (use ext/tls/conn as tls)
+  (use ext/nats/proto as np)
+  (use ext/nats/client as nc)
+  (use ext/amqp/client as aq)
+
+  (fn main (params (ref args bytes)) (eff alloc clock fs io net rng) (ret i64)
+    (body
+      (let _a (len args))
+      (let ca_pem (host fs.read_bytes "{ca_pem_path}"))
+      (let tcfg (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca_pem))
+      ; --- NATS over STARTTLS TLS 1.3 + auth_token + HPUB/HMSG + server PING + CEL + JetStream PubAck ---
+      (let ncfg0 (call nc::nats_config_tls "127.0.0.1" {nt_port} tcfg false))
+      (let ncfg (call nc::nats_config_with_auth ncfg0 "" "" "nats-tok"))
+      (let_mut nconn (call nc::nats_connect ncfg))
+      (if (not (call nc::nats_is_open nconn)) (then (ret 1)))
+      (let sid (call nc::nats_subscribe nconn "events.*" ""))
+      (if (lt sid 1) (then (ret 2)))
+      (if (not (call nc::nats_publish_headers nconn "events.a" "" "X-Env: prod" "hdr-body")) (then (ret 3)))
+      (let hm (call nc::nats_next_msg nconn))
+      (if (or (not (get hm ok))
+              (not (call sl::bytes_eq (get hm payload) "hdr-body"))
+              (not (call sl::bytes_eq (call np::nats_parse_header_value (get hm headers) "x-env") "prod")))
+        (then (ret 4)))
+      (if (not (call nc::nats_publish nconn "events.c" "{{\\"v\\":5}}")) (then (ret 5)))
+      (if (not (call nc::nats_publish nconn "events.c" "{{\\"v\\":50}}")) (then (ret 5)))
+      (let cm (call nc::nats_next_msg_cel nconn "v >= 25" 4))
+      (if (or (not (get cm ok)) (not (call sl::bytes_eq (get cm payload) "{{\\"v\\":50}}"))) (then (ret 6)))
+      (let js_ack (call nc::nats_js_publish nconn "orders.new" "{{\\"ok\\":true}}"))
+      (if (or (not (get js_ack ok)) (not (call sl::bytes_eq (get js_ack stream) "ORDERS")) (ne (get js_ack seq) 7))
+        (then (ret 7)))
+      (do (call nc::nats_close nconn))
+      ; --- AMQP 0-9-1 over amqps TLS 1.3 + SASL PLAIN + Heartbeat + Confirms + CEL Consume/Nack/Ack ---
+      (let acfg (call aq::amqp_config_tls "127.0.0.1" {aq_port} "/app" "rmq_u" "rmq_p" tcfg))
+      (let_mut aconn (call aq::amqp_connect acfg))
+      (if (not (call aq::amqp_is_open aconn)) (then (ret 10)))
+      (if (not (call aq::amqp_confirm_select aconn)) (then (ret 11)))
+      (if (not (call aq::amqp_exchange_declare aconn "orders.ex" "topic" true)) (then (ret 12)))
+      (if (not (call sl::bytes_eq (call aq::amqp_queue_declare aconn "orders.q" true) "orders.q")) (then (ret 13)))
+      (if (not (call aq::amqp_queue_bind aconn "orders.q" "orders.ex" "order.*")) (then (ret 14)))
+      (if (not (call aq::amqp_basic_qos aconn 4)) (then (ret 15)))
+      (if (not (call aq::amqp_publish aconn "orders.ex" "order.paid" "application/json" "{{\\"total\\":90}}")) (then (ret 16)))
+      (if (not (call aq::amqp_basic_consume aconn "orders.q" "c1" false)) (then (ret 17)))
+      (let d (call aq::amqp_consume_next_cel aconn "total >= 50" 4 false))
+      (if (or (not (get d ok)) (ne (get d delivery_tag) 2)
+              (not (call sl::bytes_eq (get d content_type) "application/json"))
+              (not (call sl::bytes_eq (get d body) "{{\\"total\\":90}}")))
+        (then (ret 18)))
+      (if (not (call aq::amqp_ack aconn (get d delivery_tag))) (then (ret 19)))
+      (do (call aq::amqp_close aconn))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r = run_cmd([self.terrane, "run", "plates/nats_amqp_app"], cwd=work)
+                assert r.returncode == 0, f"nats_amqp_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+            finally:
+                stop_ev.set()
+                nt_srv.close()
+                aq_srv.close()
+                t_nt.join(timeout=2.0)
+                t_aq.join(timeout=2.0)
+
+            assert nt_m == {"starttls": 1, "connect_tok": 1, "hpub": 1, "pong_rx": 1, "js_pub": 1}, f"nt_m={nt_m}"
+            assert aq_m == {"tls": 1, "sasl_ok": 1, "confirm": 1, "hb_rx": 1, "pub": 1, "nack1": 1, "ack2": 1}, f"aq_m={aq_m}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -20156,6 +20521,7 @@ class NativeCliSuite:
             self.test_ext_mongo_bson_cel_scram_zstd_and_sql_tlv,
             self.test_kafka_multibroker_cluster_routing_and_exec_envp,
             self.test_ext_clickhouse_and_cassandra_tls_zstd_cql_cel,
+            self.test_ext_nats_and_amqp_tls_jetstream_confirms_cel,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
