@@ -1,0 +1,78 @@
+; Real-image Testcontainers integration test for `ext/redis`.
+(module integration/containers/redis/main
+  (use std/core/slice as sl)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/redis/resp as resp)
+  (use ext/redis/client as rd)
+
+  (fn run_redis_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let cfg (call rd::redis_config_default (get c host) (get c port)))
+      (let_mut conn (call rd::redis_connect cfg))
+      (if (not (call rd::redis_is_open conn))
+        (then
+          (do (call con::eprintln "[redis] FAIL: connect failed"))
+          (ret 1)))
+      (if (not (call rd::redis_ping conn))
+        (then
+          (do (call con::eprintln "[redis] FAIL: PING failed"))
+          (do (call rd::redis_close conn))
+          (ret 2)))
+      ; KV SET/GET + INCRBY
+      (if (not (call rd::redis_set conn "terrane:k1" "hello-real-redis"))
+        (then (do (call con::eprintln "[redis] FAIL: SET failed")) (do (call rd::redis_close conn)) (ret 3)))
+      (let gv (call rd::redis_get conn "terrane:k1"))
+      (if (not (call sl::bytes_eq (get gv str_val) "hello-real-redis"))
+        (then (do (call con::eprintln "[redis] FAIL: GET mismatch")) (do (call rd::redis_close conn)) (ret 4)))
+      (let n1 (call rd::redis_incr_by conn "terrane:counter" 10))
+      (let n2 (call rd::redis_incr_by conn "terrane:counter" 32))
+      (if (or (ne n1 10) (ne n2 42))
+        (then (do (call con::eprintln "[redis] FAIL: INCRBY mismatch")) (do (call rd::redis_close conn)) (ret 5)))
+      ; Hash + List
+      (let _hs (call rd::redis_hset conn "terrane:h" "lang" "terrane"))
+      (let hg (call rd::redis_hget conn "terrane:h" "lang"))
+      (if (not (call sl::bytes_eq (get hg str_val) "terrane"))
+        (then (do (call con::eprintln "[redis] FAIL: HGET mismatch")) (do (call rd::redis_close conn)) (ret 6)))
+      (let _lp (call rd::redis_lpush conn "terrane:list" "item-1"))
+      (let rp (call rd::redis_rpop conn "terrane:list"))
+      (if (not (call sl::bytes_eq (get rp str_val) "item-1"))
+        (then (do (call con::eprintln "[redis] FAIL: RPOP mismatch")) (do (call rd::redis_close conn)) (ret 7)))
+      ; Pipeline
+      (let_mut p (call rd::pipe_new))
+      (do (call rd::pipe_set p "terrane:p1" "pipelined"))
+      (do (call rd::pipe_incr p "terrane:p_cnt"))
+      (do (call rd::pipe_get p "terrane:p1"))
+      (let pres (call rd::pipe_exec conn p))
+      (let item2 (call resp::array_item (get pres raw_body) 2))
+      (if (not (call sl::bytes_eq (get item2 str_val) "pipelined"))
+        (then (do (call con::eprintln "[redis] FAIL: pipeline GET mismatch")) (do (call rd::redis_close conn)) (ret 8)))
+      ; Pub/Sub across 2 live connections
+      (let_mut sub (call rd::redis_connect cfg))
+      (if (not (call rd::redis_subscribe sub "terrane:events"))
+        (then (do (call con::eprintln "[redis] FAIL: SUBSCRIBE failed")) (do (call rd::redis_close sub)) (do (call rd::redis_close conn)) (ret 9)))
+      (let delivered (call rd::redis_publish conn "terrane:events" "live-msg-42"))
+      (if (lt delivered 1)
+        (then (do (call con::eprintln "[redis] FAIL: PUBLISH count < 1")) (do (call rd::redis_close sub)) (do (call rd::redis_close conn)) (ret 10)))
+      (let msg (call rd::redis_next_message sub))
+      (let payload (call resp::array_item (get msg raw_body) 2))
+      (do (call rd::redis_close sub))
+      (do (call rd::redis_close conn))
+      (if (not (call sl::bytes_eq (get payload str_val) "live-msg-42"))
+        (then (do (call con::eprintln "[redis] FAIL: Pub/Sub payload mismatch")) (ret 11)))
+      (do (call con::println "[redis] PASS (RESP3 + KV + Hash/List + Pipeline + Pub/Sub against real redis:7-alpine)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_redis_spec))
+      (ret (call rt::tc_with_container spec (lambda rt::ContainerTestFn (params (val c rt::Container))
+        (ret (call run_redis_checks c))))))))

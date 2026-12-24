@@ -1,0 +1,80 @@
+; Real-image Testcontainers integration test for `ext/mongo` + `ext/mongo/cel`.
+(module integration/containers/mongo/main
+  (use std/core/slice as sl)
+  (use std/io/console as con)
+  (use ext/testcontainers/presets as pr)
+  (use ext/testcontainers/runtime as rt)
+  (use ext/mongo/bson as bson)
+  (use ext/mongo/client as mg)
+
+  (fn make_product_doc
+    (params (ref name bytes) (val price i64) (ref status bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b0 (call bson::bson_put_str "" "name" name))
+      (let b1 (call bson::bson_put_i64 b0 "price" price))
+      (let b2 (call bson::bson_put_str b1 "status" status))
+      (ret (call bson::bson_finish b2))))
+
+  (fn run_mongo_checks
+    (params (ref c rt::Container))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let cfg0 (call mg::mongo_config_default (get c host) (get c port)))
+      (let cfg1 (call mg::mongo_config_with_auth cfg0 "admin" "root" "TerranePass1!"))
+      (let cfg2 (call mg::mongo_config_with_zstd cfg1 true))
+      (let_mut conn (call mg::mongo_connect cfg2))
+      (if (not (call mg::mongo_is_open conn))
+        (then
+          (do (call con::eprintln "[mongo] FAIL: connect failed:"))
+          (do (call con::eprintln (call mg::mongo_last_error conn)))
+          (ret 1)))
+      (if (not (call mg::mongo_zstd_active conn))
+        (then (do (call con::eprintln "[mongo] FAIL: Zstd OP_COMPRESSED not negotiated")) (do (call mg::mongo_close conn)) (ret 2)))
+      (if (not (call mg::mongo_ping conn))
+        (then (do (call con::eprintln "[mongo] FAIL: ping failed")) (do (call mg::mongo_close conn)) (ret 3)))
+      (let i1 (call mg::mongo_insert_one conn "testdb" "products" (call make_product_doc "terrane-alpha" 10 "open")))
+      (let i2 (call mg::mongo_insert_one conn "testdb" "products" (call make_product_doc "terrane-beta" 50 "pro")))
+      (let i3 (call mg::mongo_insert_one conn "testdb" "products" (call make_product_doc "other-gamma" 80 "archived")))
+      (if (or (not (get i1 ok)) (not (get i2 ok)) (not (get i3 ok)))
+        (then (do (call con::eprintln "[mongo] FAIL: insert_one failed")) (do (call mg::mongo_close conn)) (ret 4)))
+      ; CEL find: price >= 25 && status in ['open', 'pro'] && name.startsWith('terrane-')
+      (let f1 (call mg::mongo_find_cel conn "testdb" "products" "price >= 25 && status in ['open', 'pro'] && name.startsWith('terrane-')" 10))
+      (if (or (not (get f1 ok)) (ne (get f1 count) 1))
+        (then (do (call con::eprintln "[mongo] FAIL: mongo_find_cel count != 1")) (do (call mg::mongo_close conn)) (ret 5)))
+      (let doc0 (call bson::bson_array_doc_at (get f1 batch) 0))
+      (if (or (not (call sl::bytes_eq (call bson::bson_get_str doc0 "name") "terrane-beta"))
+              (ne (call bson::bson_get_i64 doc0 "price") 50))
+        (then (do (call con::eprintln "[mongo] FAIL: mongo_find_cel doc mismatch")) (do (call mg::mongo_close conn)) (ret 6)))
+      ; CEL update
+      (let set_doc (call bson::bson_finish (call bson::bson_put_i64 "" "price" 75)))
+      (let u1 (call mg::mongo_update_one_cel conn "testdb" "products" "name == 'terrane-beta'" set_doc))
+      (if (or (not (get u1 ok)) (ne (get u1 count) 1))
+        (then (do (call con::eprintln "[mongo] FAIL: mongo_update_one_cel failed")) (do (call mg::mongo_close conn)) (ret 7)))
+      ; Verify updated price
+      (let f2 (call mg::mongo_find_cel conn "testdb" "products" "price == 75" 10))
+      (if (or (not (get f2 ok)) (ne (get f2 count) 1))
+        (then (do (call con::eprintln "[mongo] FAIL: updated doc not found")) (do (call mg::mongo_close conn)) (ret 8)))
+      ; CEL delete
+      (let d1 (call mg::mongo_delete_one_cel conn "testdb" "products" "name == 'terrane-alpha'"))
+      (if (or (not (get d1 ok)) (ne (get d1 count) 1))
+        (then (do (call con::eprintln "[mongo] FAIL: mongo_delete_one_cel failed")) (do (call mg::mongo_close conn)) (ret 9)))
+      ; Fail-closed operator injection guard
+      (let bad (call mg::mongo_find_cel conn "testdb" "products" "$where == 'true'" 10))
+      (do (call mg::mongo_close conn))
+      (if (get bad ok)
+        (then (do (call con::eprintln "[mongo] FAIL: $where injection was not rejected")) (ret 10)))
+      (do (call con::println "[mongo] PASS (SCRAM-SHA-256 + OP_COMPRESSED Zstd + CEL find/update/delete against real mongo:7)"))
+      (ret 0)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let spec (call pr::tc_mongo_spec "root" "TerranePass1!"))
+      (ret (call rt::tc_with_container spec (lambda rt::ContainerTestFn (params (val c rt::Container))
+        (ret (call run_mongo_checks c))))))))

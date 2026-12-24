@@ -1,0 +1,102 @@
+; `ext/testcontainers/presets`: pinned OCI container specs for real-image integration suites.
+(module ext/testcontainers/presets
+  (use std/alloc/str_buf as sb)
+  (use ext/testcontainers/spec as tc)
+
+  (fn tc_postgres_spec
+    (params (ref password bytes) (ref db bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 5432) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/postgres:17-alpine" 5432))
+      (let s1 (call tc::tc_spec_with_label s0 "postgres"))
+      (let s2 (call tc::tc_spec_with_env s1 "POSTGRES_USER" "postgres"))
+      (let s3 (call tc::tc_spec_with_env s2 "POSTGRES_PASSWORD" password))
+      (let s4 (call tc::tc_spec_with_env s3 "POSTGRES_DB" db))
+      (let eb (call sb::str_buf_new 64))
+      (let _e0 (call sb::str_buf_push_bytes eb "pg_isready\n-h\n127.0.0.1\n-U\npostgres\n-d\n"))
+      (let _e1 (call sb::str_buf_push_bytes eb db))
+      (ret (call tc::tc_spec_with_wait_exec s4 (call sb::str_buf_finish eb) 90000))))
+
+  (fn tc_redis_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 6379) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/redis:7-alpine" 6379))
+      (let s1 (call tc::tc_spec_with_label s0 "redis"))
+      (ret (call tc::tc_spec_with_wait_exec s1 "redis-cli\nping" 60000))))
+
+  (fn tc_mysql_spec
+    (params (ref root_password bytes) (ref db bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 3306) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/mysql:8.4" 3306))
+      (let s1 (call tc::tc_spec_with_label s0 "mysql"))
+      (let s2 (call tc::tc_spec_with_env s1 "MYSQL_ROOT_PASSWORD" root_password))
+      (let s3 (call tc::tc_spec_with_env s2 "MYSQL_DATABASE" db))
+      (let eb (call sb::str_buf_new 64))
+      (let _e0 (call sb::str_buf_push_bytes eb "mysqladmin\nping\n-h\n127.0.0.1\n-uroot\n-p"))
+      (let _e1 (call sb::str_buf_push_bytes eb root_password))
+      (ret (call tc::tc_spec_with_wait_exec s3 (call sb::str_buf_finish eb) 120000))))
+
+  (fn tc_mssql_spec
+    (params (ref sa_password bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 1433) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "mcr.microsoft.com/mssql/server:2022-latest" 1433))
+      (let s1 (call tc::tc_spec_with_label s0 "mssql"))
+      (let s2 (call tc::tc_spec_with_env s1 "ACCEPT_EULA" "Y"))
+      (let s3 (call tc::tc_spec_with_env s2 "MSSQL_PID" "Developer"))
+      (let s4 (call tc::tc_spec_with_env s3 "MSSQL_SA_PASSWORD" sa_password))
+      (ret (call tc::tc_spec_with_wait_log s4 "Recovery is complete" 150000))))
+
+  (fn tc_mongo_spec
+    (params (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 27017) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/library/mongo:7" 27017))
+      (let s1 (call tc::tc_spec_with_label s0 "mongo"))
+      (let s2 (call tc::tc_spec_with_env s1 "MONGO_INITDB_ROOT_USERNAME" username))
+      (let s3 (call tc::tc_spec_with_env s2 "MONGO_INITDB_ROOT_PASSWORD" password))
+      (let s4 (call tc::tc_spec_with_arg s3 "--networkMessageCompressors"))
+      (let s5 (call tc::tc_spec_with_arg s4 "snappy,zstd,zlib"))
+      (let eb (call sb::str_buf_new 192))
+      (let _e0 (call sb::str_buf_push_bytes eb "mongosh\n--host\n127.0.0.1\n-u\n"))
+      (let _e1 (call sb::str_buf_push_bytes eb username))
+      (let _e2 (call sb::str_buf_push_bytes eb "\n-p\n"))
+      (let _e3 (call sb::str_buf_push_bytes eb password))
+      (let _e4 (call sb::str_buf_push_bytes eb "\n--authenticationDatabase\nadmin\n--quiet\n--eval\nif(!db.adminCommand('getCmdLineOpts').parsed.security)quit(1);db.adminCommand('ping').ok"))
+      (ret (call tc::tc_spec_with_wait_exec s5 (call sb::str_buf_finish eb) 120000))))
+
+  (fn tc_kafka_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 9092) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/apache/kafka:3.9.0" 9092))
+      (let s1 (call tc::tc_spec_with_label s0 "kafka"))
+      (let s2 (call tc::tc_spec_with_env s1 "KAFKA_NODE_ID" "1"))
+      (let s3 (call tc::tc_spec_with_env s2 "KAFKA_PROCESS_ROLES" "broker,controller"))
+      (let s4 (call tc::tc_spec_with_env s3 "KAFKA_LISTENERS" "PLAINTEXT://:9092,CONTROLLER://:9093"))
+      (let s5 (call tc::tc_spec_with_env s4 "KAFKA_ADVERTISED_LISTENERS" "PLAINTEXT://127.0.0.1:9092"))
+      (let s6 (call tc::tc_spec_with_env s5 "KAFKA_CONTROLLER_LISTENER_NAMES" "CONTROLLER"))
+      (let s7 (call tc::tc_spec_with_env s6 "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP" "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"))
+      (let s8 (call tc::tc_spec_with_env s7 "KAFKA_CONTROLLER_QUORUM_VOTERS" "1@localhost:9093"))
+      (let s9 (call tc::tc_spec_with_env s8 "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR" "1"))
+      (let s10 (call tc::tc_spec_with_env s9 "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR" "1"))
+      (let s11 (call tc::tc_spec_with_env s10 "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR" "1"))
+      (let s12 (call tc::tc_spec_with_env s11 "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS" "0"))
+      (let s13 (call tc::tc_spec_with_env s12 "KAFKA_NUM_PARTITIONS" "1"))
+      (let s14 (call tc::tc_spec_with_env s13 "KAFKA_AUTO_CREATE_TOPICS_ENABLE" "true"))
+      (let s15 (call tc::tc_spec_with_env s14 "KAFKA_GROUP_COORDINATOR_REBALANCE_PROTOCOLS" "classic,consumer"))
+      (ret (call tc::tc_spec_with_wait_log s15 "Kafka Server started" 120000)))))

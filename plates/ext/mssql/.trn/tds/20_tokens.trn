@@ -404,13 +404,13 @@
             (set handled true)
             (if (lt (sub n pos) 4) (then (ret (new TdsTokenResult false 0 -1 "truncated RETURNSTATUS" false "" false 0 ""))))
             (set pos (add pos 4))))
-        (if (eq tok TOK_INFO)
+        (if (or (eq tok TOK_INFO) (eq tok 169) (eq tok 165) (eq tok 164))
           (then
             (set handled true)
-            (if (lt (sub n pos) 2) (then (ret (new TdsTokenResult false 0 -1 "truncated INFO" false "" false 0 ""))))
+            (if (lt (sub n pos) 2) (then (ret (new TdsTokenResult false 0 -1 "truncated INFO/ORDER token" false "" false 0 ""))))
             (let ilen (call rd_u16_le stream pos))
             (let p1 (add pos 2))
-            (if (gt ilen (sub n p1)) (then (ret (new TdsTokenResult false 0 -1 "truncated INFO body" false "" false 0 ""))))
+            (if (gt ilen (sub n p1)) (then (ret (new TdsTokenResult false 0 -1 "truncated INFO/ORDER body" false "" false 0 ""))))
             (set pos (add p1 ilen))))
         (if (eq tok TOK_FEATUREEXTACK)
           (then

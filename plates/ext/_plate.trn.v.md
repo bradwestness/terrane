@@ -7,7 +7,7 @@ servers, CLI app runners, and high-level storage) without expanding `std`'s tigh
 Wasm ceiling.
 
 ## Permissions
-- Only: `alloc, io, clock, rng, async, fs, http, db, net, dom`
+- Only: `alloc, io, clock, rng, async, fs, http, db, net, dom, proc`
 
 ## Includes
 - `ext/brotli`
@@ -33,6 +33,7 @@ Wasm ceiling.
 - `ext/mssql`
 - `ext/mysql`
 - `ext/mongo`
+- `ext/testcontainers`
 
 ## Limits
 - Wasm size: <= 352 KB

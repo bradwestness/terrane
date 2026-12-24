@@ -17701,7 +17701,7 @@ class NativeCliSuite:
                                 hw = next_offsets.get((topic, part), 0)
                             off = 0 if ts == -2 else hw
                             resp_body = struct.pack(">ii", 0, 1) + kstr(topic) + struct.pack(">iihqq", 1, part, 0, 0, off)
-                        elif api_key == 0:  # Produce v3
+                        elif api_key == 0:  # Produce v7
                             _tid, pos = rd_kstr(req, pos)
                             _acks, _tmo, _tcnt = struct.unpack_from(">hii", req, pos)
                             pos += 10
@@ -17721,11 +17721,11 @@ class NativeCliSuite:
                                 patched = struct.pack(">q", boff) + raw_batch[8:]
                                 logs.setdefault((topic, part), []).append((boff, rcnt, patched))
                                 next_offsets[(topic, part)] = boff + rcnt
-                            resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqq", 1, part, 0, boff, -1)
-                        elif api_key == 1:  # Fetch v4
-                            pos += 21  # replica(4)+wait(4)+minb(4)+maxb(4)+iso(1)+tcnt(4)
+                            resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqqq", 1, part, 0, boff, -1, 0) + struct.pack(">i", 0)
+                        elif api_key == 1:  # Fetch v10
+                            pos += 29  # replica(4)+wait(4)+minb(4)+maxb(4)+iso(1)+sess_id(4)+sess_epoch(4)+tcnt(4)
                             topic, pos = rd_kstr(req, pos)
-                            _pcnt, part, foff, _pmax = struct.unpack_from(">iiqi", req, pos)
+                            _pcnt, part, _cle, foff, _lso, _pmax = struct.unpack_from(">iiiqqi", req, pos)
                             with lock:
                                 hw = next_offsets.get((topic, part), 0)
                                 recs = b""
@@ -17734,8 +17734,8 @@ class NativeCliSuite:
                                         recs = raw_b
                                         break
                             resp_body = (
-                                struct.pack(">ii", 0, 1) + kstr(topic)
-                                + struct.pack(">iihqqi", 1, part, 0, hw, hw, 0)
+                                struct.pack(">ihii", 0, 0, 0, 1) + kstr(topic)
+                                + struct.pack(">iihqqqi", 1, part, 0, hw, hw, 0, 0)
                                 + kbytes(recs)
                             )
                         elif api_key == 10:  # FindCoordinator v1

@@ -91,19 +91,19 @@ Decodes a `ListOffsets` v2 response returning `ok`, `error_code`, `offset`, and 
 - When `len(resp) < 4`, returns `not result.ok`
 
 ### `encode_produce_req(corr_id: int, client_id: bytes, topic: bytes, partition: int, acks: int, timeout_ms: int, batch_bytes: bytes) -> bytes`
-Encodes a Kafka `Produce` v3 request carrying a RecordBatch v2 payload.
+Encodes a Kafka `Produce` v7 request (KIP-110 ZSTD capable) carrying a RecordBatch v2 payload.
 - Returns `len(result) >= 34`
 
 ### `decode_produce_resp(resp: bytes) -> KafkaProduceResp`
-Decodes a `Produce` v3 response returning `ok`, `error_code`, and `base_offset`.
+Decodes a `Produce` v7 response returning `ok`, `error_code`, and `base_offset`.
 - When `len(resp) < 4`, returns `not result.ok`
 
 ### `encode_fetch_req(corr_id: int, client_id: bytes, topic: bytes, partition: int, fetch_offset: int, max_bytes: int, max_wait_ms: int) -> bytes`
-Encodes a Kafka `Fetch` v4 request for a single `(topic, partition)` at `fetch_offset`.
-- Returns `len(result) >= 48`
+Encodes a Kafka `Fetch` v10 request (KIP-110 ZSTD capable) for a single `(topic, partition)` at `fetch_offset`.
+- Returns `len(result) >= 64`
 
 ### `decode_fetch_resp(resp: bytes) -> KafkaFetchResp`
-Decodes a `Fetch` v4 response returning `ok`, `error_code`, `high_watermark`, and raw
+Decodes a `Fetch` v10 response returning `ok`, `error_code`, `high_watermark`, and raw
 `records` bytes (RecordBatch v2 payload).
 - When `len(resp) < 4`, returns `not result.ok`
 
