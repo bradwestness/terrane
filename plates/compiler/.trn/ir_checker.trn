@@ -249,7 +249,7 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 4096)))
+    (ens (and (ge result 0) (le result 8192)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
@@ -265,6 +265,25 @@
       (if (and (eq length 4) (eq h 1584973277521)) (then (ret 1024)))
       (if (and (eq length 4) (eq h 1584957832087)) (then (ret 2048)))
       (if (and (eq length 3) (eq h 12098708421)) (then (ret 4096)))
+      (if (and (eq length 3) (eq h 12098741560)) (then (ret 8192)))
+      (ret 0)))
+
+  ; Maps capability-gated dynamic C FFI `ffi.*` host ops to return type ID (2=i64, 3=f64, 7=bytes), or 0.
+  (fn ffi_host_op_ret_tid
+    (params (val h i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (eq length 8) (or (eq h 1202238009118968) (eq h 1202237981885376))) (then (ret 2)))
+      (if (and (eq length 7) (eq h 5234728102126581)) (then (ret 2)))
+      (if (and (eq length 9) (eq h 4370788321168894)) (then (ret 2)))
+      (if (and (eq length 12) (eq h 3186614859845041)) (then (ret 3)))
+      (if (and (eq length 13) (or (eq h 4372441540148208) (eq h 1563008102923677))) (then (ret 2)))
+      (if (and (eq length 11) (eq h 4145475958155100)) (then (ret 2)))
+      (if (and (eq length 14) (eq h 8754972189419256)) (then (ret 7)))
+      (if (and (eq length 13) (eq h 616889820674505)) (then (ret 7)))
+      (if (and (eq length 15) (eq h 8349870999522113)) (then (ret 2)))
+      (if (and (eq length 12) (eq h 4130143855859292)) (then (ret 2)))
       (ret 0)))
 
   ; Maps browser `js.*` handle micro-kernel host ops to return type ID (2=i64, 4=bool, 5=unit, 7=bytes), or 0.
@@ -316,7 +335,7 @@
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 4096)))
+    (ens (and (ge result 0) (le result 8192)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -435,6 +454,7 @@
       (if (and (eq length 17) (eq h 1674648235826088)) (then (ret 256)))
       (if (and (eq length 18) (eq h 1652410153572441)) (then (ret 256)))
       (if (gt (call dom_host_op_ret_tid h length) 0) (then (ret 4096)))
+      (if (gt (call ffi_host_op_ret_tid h length) 0) (then (ret 8192)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -554,6 +574,8 @@
       (if (and (eq length 18) (eq h 1652410153572441)) (then (ret 2)))
       (let dom_t (call dom_host_op_ret_tid h length))
       (if (gt dom_t 0) (then (ret dom_t)))
+      (let ffi_t (call ffi_host_op_ret_tid h length))
+      (if (gt ffi_t 0) (then (ret ffi_t)))
       (ret 0)))
 
   (fn is_reserved_lit

@@ -156,6 +156,7 @@
         (elif (ne (band bad_mask 1024) 0) (ret "wasm"))
         (elif (ne (band bad_mask 2048) 0) (ret "proc"))
         (elif (ne (band bad_mask 4096) 0) (ret "dom"))
+        (elif (ne (band bad_mask 8192) 0) (ret "ffi"))
         (else (ret "unknown")))))
 
   ; Formats an arbitrary S-expression AST node canonically (single-space separated).
@@ -1864,18 +1865,18 @@
     (body
       (ret (call resolve_plate_at "" plate_name))))
 
-  ; Derives the Wasmtime runtime capability sandbox mask (`0..=8191`) from packed `cap_flags`,
+  ; Derives the Wasmtime runtime capability sandbox mask (`0..=16383`) from packed `cap_flags`,
   ; or `-1` when unconstrained (no allowlist and no deny bits).
   (fn compute_runtime_sandbox_mask
     (params (val cap_flags i64))
     (eff)
-    (ens (or (eq result -1) (and (ge result 0) (le result 8191))))
+    (ens (or (eq result -1) (and (ge result 0) (le result 16383))))
     (ret i64)
     (body
       (let has_allow (band cap_flags 1))
-      (let allow (band (shr_u cap_flags 1) 8191))
-      (let deny (band (shr_u cap_flags 17) 8191))
-      (let not_deny (bxor deny 8191))
+      (let allow (band (shr_u cap_flags 1) 16383))
+      (let deny (band (shr_u cap_flags 17) 16383))
+      (let not_deny (bxor deny 16383))
       (if (ne has_allow 0)
         (then (ret (band allow not_deny))))
       (if (ne deny 0)

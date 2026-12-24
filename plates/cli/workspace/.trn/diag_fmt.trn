@@ -35,6 +35,7 @@
         (case 10 (ret "wasm"))
         (case 11 (ret "proc"))
         (case 12 (ret "dom"))
+        (case 13 (ret "ffi"))
         (default (ret "")))))
 
   (fn push_effect_names
@@ -45,9 +46,9 @@
       (let_mut any false)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 13)))
-        (decreases (sub 13 i))
-        (lt i 13)
+        (inv (and (ge i 0) (le i 14)))
+        (decreases (sub 14 i))
+        (lt i 14)
         (if (ne (band mask (shl 1 i)) 0)
           (then
             (if any (then (do (call sb::str_buf_push_bytes out ", "))))

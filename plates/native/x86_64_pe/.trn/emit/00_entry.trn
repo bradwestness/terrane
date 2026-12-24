@@ -21,7 +21,7 @@
         (let rb (add cs::OFF_IAT_REL (mul i 2)))
         (let doff (load t rb))
         (let iat_idx (load t (add rb 1)))
-        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 64))
+        (if (and (ge doff 0) (le doff (sub clen 4)) (ge iat_idx 0) (lt iat_idx 72))
           (then
             (let tgt (add (add idata_delta pe::IAT_OFFSET_IN_IDATA) (mul iat_idx 8)))
             (let rel (sub tgt (add doff 4)))
@@ -77,6 +77,7 @@
       (do (call win_emit_rt_mux ctx))
       (do (call win_emit_rt_diag ctx))
       (do (call win_emit_rt_net_ipv6 ctx))
+      (do (call win_emit_rt_ffi ctx))
       (do (call x64::x64_patch_rel32 ctx crash_disp (load (get ctx st) 121)))
       (do (call x64::x64_patch_rel32 ctx args_disp (load (get ctx st) 26)))
       ; Compile all module functions and patch call + RIP-relative rodata relocations

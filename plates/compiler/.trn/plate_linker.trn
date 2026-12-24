@@ -58,6 +58,9 @@
         (then
           (let not_allowed (band (bxor CAP_MASK_16 allow_mask) CAP_MASK_16))
           (set allow_hits (band module_eff_mask not_allowed))))
+      ; FFI (bit 13 = 8192) is an unverified TCB boundary: never implicitly granted without explicit opt-in.
+      (if (and (ne (band module_eff_mask 8192) 0) (eq (band allow_mask 8192) 0))
+        (then (set allow_hits (bor allow_hits 8192))))
       (ret (band (bor denied_hits allow_hits) CAP_MASK_16))))
 
   ; Reads optional `REC_COMPLEXITY` (kind 40) record from `spec_parser` buffer `hdr`, returning a
@@ -2495,6 +2498,7 @@
       (if (eq bit 10) (then (do (call rw_lit out st "wasm")) (ret unit)))
       (if (eq bit 11) (then (do (call rw_lit out st "proc")) (ret unit)))
       (if (eq bit 12) (then (do (call rw_lit out st "dom")) (ret unit)))
+      (if (eq bit 13) (then (do (call rw_lit out st "ffi")) (ret unit)))
       (do (call rw_lit out st "unknown"))
       (ret unit)))
 
@@ -2510,9 +2514,9 @@
       (let_mut first 1)
       (let_mut bit 0)
       (while
-        (inv (and (ge bit 0) (le bit 13)))
-        (decreases (sub 13 bit))
-        (lt bit 13)
+        (inv (and (ge bit 0) (le bit 14)))
+        (decreases (sub 14 bit))
+        (lt bit 14)
         (if (ne (band mask (shl 1 bit)) 0)
           (then
             (if (eq first 0) (then (do (call rw_lit out st ", "))))

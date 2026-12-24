@@ -65,9 +65,9 @@ Resolves `plate_name` inside the capability-confined filesystem root and returns
 
 ### `compute_runtime_sandbox_mask(cap_flags: int) -> int`
 
-Derives the Wasmtime runtime capability allowlist bitmask (`0..=8191`) from packed `cap_flags` (`has_allowlist | (allow << 1) | (deny << 17)`), or `-1` when unconstrained.
+Derives the Wasmtime runtime capability allowlist bitmask (`0..=16383`) from packed `cap_flags` (`has_allowlist | (allow << 1) | (deny << 17)`), or `-1` when unconstrained.
 
-- Returns `result == -1 or (0 <= result <= 8191)`
+- Returns `result == -1 or (0 <= result <= 16383)`
 
 | cap_flags | returns |
 | --- | --- |

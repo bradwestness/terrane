@@ -78,6 +78,7 @@
       (do (call push_cap_if out mask 1024 "wasm" any))
       (do (call push_cap_if out mask 2048 "proc" any))
       (do (call push_cap_if out mask 4096 "dom" any))
+      (do (call push_cap_if out mask 8192 "ffi" any))
       (let res (call sb::str_buf_finish out))
       (if (eq (len res) 0) (then (ret "pure")))
       (ret res)))

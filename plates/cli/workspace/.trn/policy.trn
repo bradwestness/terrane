@@ -45,6 +45,7 @@
         (case 1024 (ret "wasm"))
         (case 2048 (ret "proc"))
         (case 4096 (ret "dom"))
+        (case 8192 (ret "ffi"))
         (default (ret "unknown")))))
 
   (fn smt_mode_name

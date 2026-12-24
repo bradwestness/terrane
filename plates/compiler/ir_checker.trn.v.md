@@ -20,7 +20,7 @@ Validates structural complexity and proof-cost ceilings on an unlinked Terrane m
 
 Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`, `net`, `smt`, `wasm`) and byte length to its capability bitmask.
 
-- Returns `0 <= result <= 4096`
+- Returns `0 <= result <= 8192`
 
 | h | length | returns |
 | --- | --- | --- |
@@ -35,13 +35,14 @@ Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `
 | 12098878728 | 3 | 256 |
 | 12098965581 | 3 | 512 |
 | 1584973277521 | 4 | 1024 |
+| 12098741560 | 3 | 8192 |
 | 0 | 0 | 0 |
 
 ### `host_op_effect_bit(h: int, length: int) -> int`
 
-Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `smt.solve`, `wasm.exec`, `scope`, `join`, `race`) to its required effect bit.
+Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `smt.solve`, `wasm.exec`, `ffi.open`, `scope`, `join`, `race`) to its required effect bit.
 
-- Returns `0 <= result <= 4096`
+- Returns `0 <= result <= 8192`
 
 | h | length | returns |
 | --- | --- | --- |
@@ -79,6 +80,7 @@ Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes
 | 4051603880848718 | 9 | 256 |
 | 1646363437469722 | 9 | 512 |
 | 7353409677200226 | 9 | 1024 |
+| 1202238009118968 | 8 | 8192 |
 | 12345 | 3 | 0 |
 
 ### `is_ident_start(ch: int) -> bool`

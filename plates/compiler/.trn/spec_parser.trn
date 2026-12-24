@@ -134,7 +134,8 @@
   (const CAP_NET i64 256)
   (const CAP_PROC i64 2048)
   (const CAP_DOM i64 4096)
-  (const ALL_CORE_CAPS i64 8191)
+  (const CAP_FFI i64 8192)
+  (const ALL_CORE_CAPS i64 16383)
 
   ; ASCII constants
   (const CH_TAB i64 9)
@@ -679,6 +680,7 @@
       (if (call slice_eq_ci src a b "net") (then (ret CAP_NET)))
       (if (call slice_eq_ci src a b "proc") (then (ret CAP_PROC)))
       (if (call slice_eq_ci src a b "dom") (then (ret CAP_DOM)))
+      (if (call slice_eq_ci src a b "ffi") (then (ret CAP_FFI)))
       (if (call slice_eq_ci src a b "smt") (then (ret 512)))
       (if (call slice_eq_ci src a b "wasm") (then (ret 1024)))
       (ret -1)))

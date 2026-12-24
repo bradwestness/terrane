@@ -79,7 +79,8 @@
       (if (ne (band mask 128) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "db")) (set sep true)))
       (if (ne (band mask 256) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "net")) (set sep true)))
       (if (ne (band mask 2048) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "proc")) (set sep true)))
-      (if (ne (band mask 4096) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "dom")) (set sep true)))))
+      (if (ne (band mask 4096) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "dom")) (set sep true)))
+      (if (ne (band mask 8192) 0) (then (if sep (then (do (call sb::str_buf_push_bytes out ", ")))) (do (call sb::str_buf_push_bytes out "ffi")) (set sep true)))))
 
   (fn emit_extra_manifest_deps
     (params (ref mraw bytes) (ref mbuf buf) (mut out sb::StrBuf))

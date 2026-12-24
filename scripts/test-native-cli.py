@@ -5524,8 +5524,8 @@ class NativeCliSuite:
                             disp = struct.unpack_from("<i", raw, pos + 2)[0]
                             target_rva = t_va + (pos - t_roff) + 6 + disp
                             if i_va <= target_rva < i_va + i_vsz:
-                                off_in_iat = target_rva - (i_va + 656)
-                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8, (
+                                off_in_iat = target_rva - (i_va + 720)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 72 * 8, (
                                     f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
                                 )
                                 iat_hits += 1
@@ -5816,8 +5816,8 @@ class NativeCliSuite:
                                 disp = struct.unpack_from("<i", raw, pos + 2)[0]
                                 target_rva = t_va + (pos - t_roff) + 6 + disp
                                 if i_va <= target_rva < i_va + i_vsz:
-                                    off_in_iat = target_rva - (i_va + 656)
-                                    assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8, (
+                                    off_in_iat = target_rva - (i_va + 720)
+                                    assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 72 * 8, (
                                         f"misaligned PE64 IAT call at text+{pos - t_roff}: target_rva=0x{target_rva:x}, i_va=0x{i_va:x}"
                                     )
                                     iat_hits += 1
@@ -6057,8 +6057,8 @@ class NativeCliSuite:
                             disp = struct.unpack_from("<i", raw, pos + 2)[0]
                             target_rva = t_va + (pos - t_roff) + 6 + disp
                             if i_va <= target_rva < i_va + i_vsz:
-                                off_in_iat = target_rva - (i_va + 656)
-                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 64 * 8
+                                off_in_iat = target_rva - (i_va + 720)
+                                assert off_in_iat >= 0 and off_in_iat % 8 == 0 and off_in_iat < 72 * 8
                         pos += 1
 
     def test_app_framework_phase1_config_log_host(self) -> None:
@@ -21034,6 +21034,271 @@ class NativeCliSuite:
                 "inf_write": 1, "inf_query": 1, "ls_cel": 1,
             }, f"counts={counts}"
 
+    def test_capability_gated_c_ffi(self) -> None:
+        # 1. Verify quarantined plates/ffi/{cabi,sqlite} and check VerifiedMark TCB boundary flags.
+        for spec_rel in ("plates/ffi/cabi.trn.v.md", "plates/ffi/sqlite.trn.v.md"):
+            r_ver = run_cmd([self.terrane, "verify", spec_rel], cwd=self.repo_root)
+            assert r_ver.returncode == 0, f"verify {spec_rel} failed: {r_ver.stdout} {r_ver.stderr}"
+            ver_out = r_ver.stdout.decode("utf-8", "replace")
+            assert "[UNVERIFIED TCB: ffi]" in ver_out, f"missing TCB banner in stdout: {ver_out!r}"
+            r_json = run_cmd([self.terrane, "verify", "--json", spec_rel], cwd=self.repo_root)
+            assert r_json.returncode == 0, f"verify --json {spec_rel} failed: {r_json.stdout} {r_json.stderr}"
+            rep = json.loads(r_json.stdout.decode("utf-8"))
+            assert rep.get("passed") is True, f"json passed!=true: {rep}"
+            ev0 = rep["evidence"][0]
+            perms = ev0["effective_policy"]["permissions"]
+            assert perms.get("tcb_boundary") == "unverified_ffi", f"missing tcb_boundary: {perms}"
+            assert "ffi" in perms.get("capabilities", []), f"missing ffi capability: {perms}"
+
+        with tempfile.TemporaryDirectory(prefix="terrane-ffi-e2e-") as td:
+            work = Path(td)
+            # Symlink repo plates/ into temp workspace so ffi/* and std/* resolve cleanly.
+            plates_root = work / "plates"
+            plates_root.mkdir()
+            for sub in ("std", "ext", "ffi"):
+                dst = plates_root / sub
+                src = self.repo_root / "plates" / sub
+                try:
+                    dst.symlink_to(src, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src, dst)
+
+            # 2a. Fail-closed: plate with Only: alloc, io cannot invoke ffi.open.
+            deny_dir = plates_root / "ffi_deny_explicit"
+            (deny_dir / ".trn").mkdir(parents=True)
+            (deny_dir / "_plate.trn.v.md").write_text(
+                "# ffi_deny_explicit\n\n## Permissions\n- Only: `alloc, io`\n\n## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (deny_dir / "main.trn.v.md").write_text(
+                "# ffi_deny_explicit/main\n\n## Permissions\n- Only: `alloc, io`\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `negative ffi test`\n",
+                encoding="utf-8",
+            )
+            (deny_dir / ".trn/main.trn").write_text(
+                '(module ffi_deny_explicit/main\n  (fn main (params) (eff alloc io ffi) (ret i64)\n    (body (let h (host ffi.open "x\\0")) (ret h))))\n',
+                encoding="utf-8",
+            )
+            r_d1 = run_cmd([self.terrane, "verify", "plates/ffi_deny_explicit/main.trn.v.md"], cwd=work, expect_ok=False)
+            assert r_d1.returncode != 0, "expected ffi without explicit permission to be rejected"
+
+            # 2b. Fail-closed: plate with NO ## Permissions section at all still denies ffi!
+            imp_dir = plates_root / "ffi_deny_implicit"
+            (imp_dir / ".trn").mkdir(parents=True)
+            (imp_dir / "_plate.trn.v.md").write_text(
+                "# ffi_deny_implicit\n\n## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (imp_dir / "main.trn.v.md").write_text(
+                "# ffi_deny_implicit/main\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `negative implicit ffi test`\n",
+                encoding="utf-8",
+            )
+            (imp_dir / ".trn/main.trn").write_text(
+                '(module ffi_deny_implicit/main\n  (fn main (params) (eff alloc ffi) (ret i64)\n    (body (let h (host ffi.open "x\\0")) (ret h))))\n',
+                encoding="utf-8",
+            )
+            r_d2 = run_cmd([self.terrane, "verify", "plates/ffi_deny_implicit/main.trn.v.md"], cwd=work, expect_ok=False)
+            assert r_d2.returncode != 0, "expected omitted ## Permissions to deny ffi (strict opt-in)"
+
+            # 2c. Fail-closed: dependency attenuation without allow: ffi rejects ffi/cabi call!
+            att_dir = plates_root / "ffi_deny_atten"
+            (att_dir / ".trn").mkdir(parents=True)
+            (att_dir / "_plate.trn.v.md").write_text(
+                "# ffi_deny_atten\n\n## Permissions\n- Only: `alloc, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc`)\n\n## Limits\n- Wasm size: <= 32 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (att_dir / "main.trn.v.md").write_text(
+                "# ffi_deny_atten/main\n\n## Permissions\n- Only: `alloc, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc`)\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `negative attenuation test`\n",
+                encoding="utf-8",
+            )
+            (att_dir / ".trn/main.trn").write_text(
+                '(module ffi_deny_atten/main\n  (use ffi/cabi as c)\n  (fn main (params) (eff alloc ffi) (ret i64)\n    (body (ret (call c::ffi_open "x")))))\n',
+                encoding="utf-8",
+            )
+            r_d3 = run_cmd([self.terrane, "verify", "plates/ffi_deny_atten/main.trn.v.md"], cwd=work, expect_ok=False)
+            assert r_d3.returncode != 0, "expected dependency attenuation without allow: ffi to be rejected"
+
+            # 3. Build a non-FFI static binary and confirm Linux ELF stays 100% static (no PT_INTERP).
+            static_dir = plates_root / "static_check_app"
+            (static_dir / ".trn").mkdir(parents=True)
+            (static_dir / "_plate.trn.v.md").write_text(
+                "# static_check_app\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (static_dir / "main.trn.v.md").write_text(
+                "# static_check_app/main\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `main() -> int`\n- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (static_dir / ".trn/main.trn").write_text(
+                "(module static_check_app/main\n  (fn main (params) (eff) (ens (eq result 0)) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            static_elf = work / "static_x64"
+            r_st = run_cmd(
+                [self.terrane, "build", "--native", "--target", "linux-x86_64", "plates/static_check_app", "-o", str(static_elf)],
+                cwd=work,
+            )
+            assert r_st.returncode == 0, f"static build failed: {r_st.stdout} {r_st.stderr}"
+            st_bytes = static_elf.read_bytes()
+            assert st_bytes[:4] == b"\x7fELF" and b"ld-linux" not in st_bytes, "non-FFI Linux ELF must stay 100% static"
+
+            # 4. Cross-platform live FFI app + 4-target cross-compilation check!
+            live_dir = plates_root / "ffi_live_app"
+            (live_dir / ".trn").mkdir(parents=True)
+            (live_dir / "_plate.trn.v.md").write_text(
+                "# ffi_live_app\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc, ffi`)\n- `ffi/sqlite` (allow: `alloc, ffi`)\n- `std/core` (allow: `pure`)\n\n## Limits\n- Wasm size: <= 96 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (live_dir / "main.trn.v.md").write_text(
+                "# ffi_live_app/main\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc, ffi`)\n- `ffi/sqlite` (allow: `alloc, ffi`)\n- `std/core` (allow: `pure`)\n\n## Behavior\n\n### `main() -> int`\n- Unchecked: `live cross-platform C FFI E2E test`\n",
+                encoding="utf-8",
+            )
+            if sys.platform == "win32":
+                live_trn = """(module ffi_live_app/main
+  (use ffi/cabi as c)
+  (use std/core/slice as sl)
+  (fn main (params) (eff alloc io ffi) (ret i64)
+    (body
+      ; 1. Raw memory & pointer marshaling
+      (let mem (alloc 4))
+      (let mp (call c::ffi_buf_ptr mem))
+      (if (eq mp 0) (then (ret 1)))
+      (if (ne (call c::ffi_write_i64 mp 8 123456789) 1) (then (ret 2)))
+      (if (ne (call c::ffi_read_i64 mp 8) 123456789) (then (ret 3)))
+      (if (ne (call c::ffi_write_bytes mp "hello\\0") 6) (then (ret 4)))
+      (if (not (call sl::bytes_eq (call c::ffi_read_cstr mp 32) "hello")) (then (ret 5)))
+      (if (not (call sl::bytes_eq (call c::ffi_read_bytes mp 5) "hello")) (then (ret 6)))
+
+      ; 2. kernel32.dll: GetCurrentProcessId + lstrlenA
+      (let hk (call c::ffi_open "kernel32.dll"))
+      (if (eq hk 0) (then (ret 10)))
+      (let f_pid (call c::ffi_sym hk "GetCurrentProcessId"))
+      (let f_len (call c::ffi_sym hk "lstrlenA"))
+      (if (or (eq f_pid 0) (eq f_len 0)) (then (ret 11)))
+      (if (le (call c::ffi_call0 f_pid) 0) (then (ret 12)))
+      (let s (call c::ffi_cstr "terrane-ffi"))
+      (if (ne (call c::ffi_call1 f_len (call c::ffi_bytes_ptr s)) 11) (then (ret 13)))
+      (do (call c::ffi_close hk))
+
+      ; 3. ucrtbase.dll: pow(2.0, 10.0) == 1024.0, sqrt(81.0) == 9.0
+      (let hu (call c::ffi_open "ucrtbase.dll"))
+      (if (eq hu 0) (then (ret 20)))
+      (let f_pow (call c::ffi_sym hu "pow"))
+      (let f_sqrt (call c::ffi_sym hu "sqrt"))
+      (if (or (eq f_pow 0) (eq f_sqrt 0)) (then (ret 21)))
+      (let pw (call c::ffi_call_f64_2 f_pow (i64_to_f64 2) (i64_to_f64 10)))
+      (let sq (call c::ffi_call_f64_1 f_sqrt (i64_to_f64 81)))
+      (do (call c::ffi_close hu))
+      (if (ne (f64_to_i64 pw) 1024) (then (ret 22)))
+      (if (ne (f64_to_i64 sq) 9) (then (ret 23)))
+      (do (host io.write_bytes "WIN_FFI_OK\\n"))
+      (ret 0))))
+"""
+            else:
+                live_trn = """(module ffi_live_app/main
+  (use ffi/cabi as c)
+  (use ffi/sqlite as sq)
+  (use std/core/slice as sl)
+  (fn main (params) (eff alloc io ffi) (ret i64)
+    (body
+      ; 1. Raw memory & pointer marshaling
+      (let mem (alloc 4))
+      (let mp (call c::ffi_buf_ptr mem))
+      (if (eq mp 0) (then (ret 1)))
+      (if (ne (call c::ffi_write_i64 mp 8 987654321) 1) (then (ret 2)))
+      (if (ne (call c::ffi_read_i64 mp 8) 987654321) (then (ret 3)))
+      (if (ne (call c::ffi_write_bytes mp "terrane\\0") 8) (then (ret 4)))
+      (if (not (call sl::bytes_eq (call c::ffi_read_cstr mp 32) "terrane")) (then (ret 5)))
+      (if (not (call sl::bytes_eq (call c::ffi_read_bytes mp 7) "terrane")) (then (ret 6)))
+
+      ; 2. libc strlen + libm pow(2.0, 10.0) & sqrt(81.0)
+      (let hlibc (call c::ffi_open_any "libc.so.6" "/lib64/libc.so.6" "libSystem.B.dylib"))
+      (if (eq hlibc 0) (then (ret 10)))
+      (let f_strlen (call c::ffi_sym hlibc "strlen"))
+      (if (eq f_strlen 0) (then (ret 11)))
+      (let s (call c::ffi_cstr "terrane-ffi"))
+      (if (ne (call c::ffi_call1 f_strlen (call c::ffi_bytes_ptr s)) 11) (then (ret 12)))
+      (do (call c::ffi_close hlibc))
+
+      (let hlibm (call c::ffi_open_any "libm.so.6" "/lib64/libm.so.6" "libSystem.B.dylib"))
+      (if (eq hlibm 0) (then (ret 20)))
+      (let f_pow (call c::ffi_sym hlibm "pow"))
+      (let f_sqrt (call c::ffi_sym hlibm "sqrt"))
+      (if (or (eq f_pow 0) (eq f_sqrt 0)) (then (ret 21)))
+      (let pw (call c::ffi_call_f64_2 f_pow (i64_to_f64 2) (i64_to_f64 10)))
+      (let sqv (call c::ffi_call_f64_1 f_sqrt (i64_to_f64 81)))
+      (do (call c::ffi_close hlibm))
+      (if (ne (f64_to_i64 pw) 1024) (then (ret 22)))
+      (if (ne (f64_to_i64 sqv) 9) (then (ret 23)))
+
+      ; 3. Live ffi/sqlite against system libsqlite3 (if installed on host)
+      (let db (call sq::sys_sqlite_open ":memory:"))
+      (if (call sq::sys_sqlite_is_open db)
+        (then
+          (let ver (call sq::sys_sqlite_version db))
+          (if (eq (len ver) 0) (then (ret 30)))
+          (let rc1 (call sq::sys_sqlite_exec db "CREATE TABLE devs(id INTEGER PRIMARY KEY, name TEXT, score INTEGER, rating REAL, active INTEGER); INSERT INTO devs VALUES (1, 'Ada', 95, 4.5, 1), (2, 'Linus', 40, 3.0, 1), (3, 'Grace', 88, 5.0, 0);"))
+          (if (not (call sq::sys_sqlite_rc_ok rc1)) (then (ret 31)))
+          (if (ne (call sq::sys_sqlite_changes db) 3) (then (ret 32)))
+          (let stmt (call sq::sys_sqlite_prepare_cel db "devs" "id, name, score, rating" "active == true && score >= 80" "id:int\\nname:text\\nscore:int\\nactive:bool\\n"))
+          (if (eq stmt 0) (then (ret 33)))
+          (if (not (call sq::sys_sqlite_rc_row (call sq::sys_sqlite_step db stmt))) (then (ret 34)))
+          (if (ne (call sq::sys_sqlite_col_i64 db stmt 0) 1) (then (ret 35)))
+          (if (not (call sl::bytes_eq (call sq::sys_sqlite_col_text db stmt 1) "Ada")) (then (ret 36)))
+          (if (ne (call sq::sys_sqlite_col_i64 db stmt 2) 95) (then (ret 37)))
+          (let rat (call sq::sys_sqlite_col_f64 db stmt 3))
+          (if (ne (f64_to_i64 (fmul rat (i64_to_f64 2))) 9) (then (ret 38)))
+          (if (not (call sq::sys_sqlite_rc_done (call sq::sys_sqlite_step db stmt))) (then (ret 39)))
+          (do (call sq::sys_sqlite_finalize db stmt))
+          (do (call sq::sys_sqlite_close db))
+          (do (host io.write_bytes "SQLITE_FFI_OK:"))
+          (do (host io.write_bytes ver))
+          (do (host io.write_bytes "\\n")))
+        (else
+          (do (host io.write_bytes "POSIX_FFI_OK_NO_SQLITE\\n"))))
+      (ret 0))))
+"""
+            (live_dir / ".trn/main.trn").write_text(live_trn, encoding="utf-8")
+
+            # Cross-compile to all 4 targets and validate dynamic/import headers!
+            out_x64_elf = work / "ffi_x64_linux"
+            out_a64_elf = work / "ffi_a64_linux"
+            out_a64_mac = work / "ffi_a64_macos"
+            out_x64_win = work / "ffi_x64_win.exe"
+            for tgt, outp in (
+                ("linux-x86_64", out_x64_elf),
+                ("linux-arm64", out_a64_elf),
+                ("macos-arm64", out_a64_mac),
+                ("windows-x86_64", out_x64_win),
+            ):
+                rb = run_cmd(
+                    [self.terrane, "build", "--native", "--target", tgt, "plates/ffi_live_app", "-o", str(outp)],
+                    cwd=work,
+                )
+                assert rb.returncode == 0, f"build --target {tgt} failed: {rb.stdout} {rb.stderr}"
+
+            b_x64 = out_x64_elf.read_bytes()
+            assert b_x64[:4] == b"\x7fELF" and b"ld-linux-x86-64.so.2" in b_x64 and b"libc.so.6" in b_x64 and b"dlopen\x00dlsym\x00dlclose\x00" in b_x64
+            b_a64 = out_a64_elf.read_bytes()
+            assert b_a64[:4] == b"\x7fELF" and b"ld-linux-aarch64.so.1" in b_a64 and b"libc.so.6" in b_a64 and b"dlopen\x00dlsym\x00dlclose\x00" in b_a64
+            b_mac = out_a64_mac.read_bytes()
+            assert b_mac[:4] == b"\xcf\xfa\xed\xfe" and b"_dlopen\x00" in b_mac and b"_dlsym\x00" in b_mac and b"_dlclose\x00" in b_mac
+            b_win = out_x64_win.read_bytes()
+            assert b_win[:2] == b"MZ" and b"LoadLibraryA\x00" in b_win and b"GetProcAddress\x00" in b_win and b"FreeLibrary\x00" in b_win
+
+            # Run natively on the host OS!
+            r_run = run_cmd([self.terrane, "run", "plates/ffi_live_app"], cwd=work)
+            assert r_run.returncode == 0, f"ffi_live_app run failed ({r_run.returncode}): {r_run.stdout} {r_run.stderr}"
+            run_out = r_run.stdout.decode("utf-8", "replace")
+            if sys.platform == "win32":
+                assert "WIN_FFI_OK" in run_out, f"unexpected windows output: {run_out!r}"
+            else:
+                assert ("SQLITE_FFI_OK:" in run_out) or ("POSIX_FFI_OK_NO_SQLITE" in run_out), (
+                    f"unexpected posix output: {run_out!r}"
+                )
+                # On our dev workstation or macOS, libsqlite3 is guaranteed present:
+                if Path("/lib64/libsqlite3.so.0").exists() or sys.platform == "darwin":
+                    assert "SQLITE_FFI_OK:3." in run_out, f"expected SQLITE_FFI_OK:3.*, got {run_out!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -21133,6 +21398,7 @@ class NativeCliSuite:
             self.test_ext_nats_and_amqp_tls_jetstream_confirms_cel,
             self.test_ext_kafka_lz4_snappy_and_transactional_producer,
             self.test_ext_sigv4_and_http_native_datastores,
+            self.test_capability_gated_c_ffi,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
