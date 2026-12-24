@@ -40,3 +40,10 @@ handling, sanitized `Set-Cookie` formatting, and `Cookie` request header extract
 
 Verifies session-bound CSRF tokens, double-submit verification, RFC 7636 PKCE S256, OAuth2
 authorize URL + token form body encoding, state validation, and OIDC `nonce` enforcement.
+
+### `test_entra_wli_and_managed_identity() -> bool`
+
+Verifies Microsoft Entra ID Azure DB scope helpers, `.default` resource conversion, sovereign-cloud
+token URL construction & tenant path-traversal rejection, RFC 7523 Workload Identity and
+client-credentials form bodies, IMDS / App Service Managed Identity targets, Entra v2 + IMDS JSON
+token response parsing, and token freshness / refresh-margin checks.

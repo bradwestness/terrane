@@ -21299,6 +21299,214 @@ class NativeCliSuite:
                 if Path("/lib64/libsqlite3.so.0").exists() or sys.platform == "darwin":
                     assert "SQLITE_FFI_OK:3." in run_out, f"expected SQLITE_FFI_OK:3.*, got {run_out!r}"
 
+    def test_ext_auth_entra_wli_and_managed_identity(self) -> None:
+        import ssl
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/auth/entra.trn.v.md"], cwd=self.repo_root)
+        assert r_ver.returncode == 0
+        assert "[UNVERIFIED TCB: ffi]" not in r_ver.stdout.decode("utf-8", "replace"), "entra must be pure Terrane (no ffi)"
+
+        with tempfile.TemporaryDirectory(prefix="terrane-entra-e2e-") as td:
+            work = Path(td)
+            plates_root = work / "plates"
+            plates_root.mkdir()
+            for sub in ("std", "ext"):
+                dst = plates_root / sub
+                src = self.repo_root / "plates" / sub
+                try:
+                    dst.symlink_to(src, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src, dst)
+
+            # Generate self-signed localhost TLS 1.3 cert using openssl (same pattern as Suite #97).
+            cert_pem = work / "entra_cert.pem"
+            key_pem = work / "entra_key.pem"
+            openssl_bin = shutil.which("openssl") or "openssl"
+            run_cmd(
+                [
+                    openssl_bin, "req", "-x509", "-newkey", "ec",
+                    "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-keyout", str(key_pem), "-out", str(cert_pem),
+                    "-days", "1", "-nodes", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+                ],
+                cwd=work,
+            )
+            ca_pem_text = cert_pem.read_text(encoding="utf-8")
+
+            # Write projected Kubernetes Workload Identity OIDC JWT file.
+            k8s_jwt_file = work / "azure-identity-token"
+            k8s_jwt_file.write_text("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2E6ZGVmYXVsdDp3bGktc2EifQ.k8s-sig\n", encoding="utf-8")
+
+            counts = {"wli": 0, "sp": 0, "msi": 0, "imds": 0}
+            stop_ev = threading.Event()
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            tls_ctx.load_cert_chain(certfile=str(cert_pem), keyfile=str(key_pem))
+
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(16)
+            srv.settimeout(0.2)
+
+            def handle_conn(raw_sock: socket.socket) -> None:
+                try:
+                    with tls_ctx.wrap_socket(raw_sock, server_side=True) as conn:
+                        conn.settimeout(5.0)
+                        data = b""
+                        while b"\r\n\r\n" not in data:
+                            chunk = conn.recv(4096)
+                            if not chunk:
+                                return
+                            data += chunk
+                        head, rest = data.split(b"\r\n\r\n", 1)
+                        lines = head.decode("utf-8", "replace").split("\r\n")
+                        method, target, _ = lines[0].split(" ", 2)
+                        hdrs: dict[str, str] = {}
+                        for ln in lines[1:]:
+                            if ":" in ln:
+                                k, v = ln.split(":", 1)
+                                hdrs[k.strip().lower()] = v.strip()
+                        clen = int(hdrs.get("content-length", "0"))
+                        while len(rest) < clen:
+                            chunk = conn.recv(4096)
+                            if not chunk:
+                                break
+                            rest += chunk
+                        body_str = rest[:clen].decode("utf-8", "replace")
+                        status = "200 OK"
+                        if method == "POST" and target == "/tenant-001/oauth2/v2.0/token":
+                            if "client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer" in body_str:
+                                assert "client_id=client-wli-1" in body_str
+                                assert "k8s-sig" in body_str
+                                assert "https%3A%2F%2Fdatabase.windows.net%2F.default" in body_str
+                                counts["wli"] += 1
+                                resp_body = '{"token_type":"Bearer","expires_in":3600,"access_token":"eyJ.entra.wli.sql"}'
+                            elif "client_secret=sp-secret-9" in body_str:
+                                assert "https%3A%2F%2Fossrdbms-aad.database.windows.net%2F.default" in body_str
+                                counts["sp"] += 1
+                                resp_body = '{"token_type":"Bearer","expires_in":1800,"access_token":"eyJ.entra.sp.pg"}'
+                            else:
+                                status = "401 Unauthorized"
+                                resp_body = '{"error":"invalid_client","error_description":"unexpected grant"}'
+                        elif method == "GET" and target.startswith("/msi/token?"):
+                            assert hdrs.get("x-identity-header") == "msi-secret-hdr"
+                            assert hdrs.get("metadata") == "true"
+                            assert "resource=https%3A%2F%2Fredis.azure.com" in target
+                            assert "client_id=uami-7" in target
+                            counts["msi"] += 1
+                            resp_body = '{"access_token":"eyJ.entra.msi.redis","expires_in":"3599","token_type":"Bearer"}'
+                        elif method == "GET" and target.startswith("/metadata/identity/oauth2/token?"):
+                            assert hdrs.get("metadata") == "true"
+                            assert "resource=https%3A%2F%2Feh.servicebus.windows.net" in target
+                            counts["imds"] += 1
+                            resp_body = '{"access_token":"eyJ.entra.imds.eh","expires_in":"3599","token_type":"Bearer"}'
+                        else:
+                            status = "404 Not Found"
+                            resp_body = '{"error":"not_found"}'
+                        rb = resp_body.encode("utf-8")
+                        resp = (
+                            f"HTTP/1.1 {status}\r\n"
+                            f"Content-Type: application/json\r\n"
+                            f"Content-Length: {len(rb)}\r\n"
+                            f"Connection: close\r\n\r\n"
+                        ).encode("utf-8") + rb
+                        conn.sendall(resp)
+                except Exception:
+                    pass
+
+            def serve_loop() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_conn, args=(c,), daemon=True).start()
+
+            t = threading.Thread(target=serve_loop, daemon=True)
+            t.start()
+            try:
+                app_dir = plates_root / "entra_e2e_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# entra_e2e_app\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/auth` (allow: `alloc, io, clock, rng, fs, http, net`)\n"
+                    "- `ext/mssql` (allow: `alloc`)\n- `ext/kafka` (allow: `alloc`)\n\n"
+                    "## Limits\n- Wasm size: <= 384 KB\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# entra_e2e_app/main\n\n## Permissions\n- Only: `alloc, io, clock, rng, fs, http, net`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/auth` (allow: `alloc, io, clock, rng, fs, http, net`)\n"
+                    "- `ext/mssql` (allow: `alloc`)\n- `ext/kafka` (allow: `alloc`)\n\n"
+                    "## Behavior\n\n### `main() -> int`\n- Unchecked: `live Entra WLI + Managed Identity TLS 1.3 E2E test`\n",
+                    encoding="utf-8",
+                )
+                ep = f"https://127.0.0.1:{port}"
+                ca_esc = ca_pem_text.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+                (app_dir / ".trn/main.trn").write_text(
+                    f"""(module entra_e2e_app/main
+  (use std/core/slice as sl)
+  (use ext/auth/entra as ea)
+  (use ext/mssql/tds as tds)
+  (use ext/kafka/sasl as ks)
+  (fn main (params) (eff alloc io clock rng fs http net) (ret i64)
+    (body
+      (let ca_pem "{ca_esc}")
+
+      ; 1. AKS Workload Identity via standard AZURE_* env vars + DefaultAzureCredential chain
+      (let cfg_wli (call ea::entra_config_with_ca_pem (call ea::entra_config_from_env) ca_pem))
+      (let tok_sql (call ea::entra_acquire_token cfg_wli (call ea::entra_scope_sql)))
+      (if (or (not (get tok_sql ok)) (not (call sl::bytes_eq (get tok_sql access_token) "eyJ.entra.wli.sql"))) (then (ret 1)))
+
+      ; 2. Token cache hit via entra_get_or_refresh (must NOT trigger a second HTTP call)
+      (let tok_cached (call ea::entra_get_or_refresh cfg_wli (call ea::entra_scope_sql) tok_sql 300))
+      (if (or (not (get tok_cached ok)) (not (call sl::bytes_eq (get tok_cached access_token) "eyJ.entra.wli.sql"))) (then (ret 2)))
+
+      ; 3. Wire WLI JWT straight into Azure SQL TDS 8.0 FEDAUTH LOGIN7 packet!
+      (let login7 (call tds::encode_login7 "myserver.database.windows.net" "mydb" "" "" "terrane" (get tok_sql access_token)))
+      (if (lt (len login7) 120) (then (ret 3)))
+
+      ; 4. Service Principal client_credentials for Azure PostgreSQL / MySQL Flexible Server
+      (let cfg_sp (call ea::entra_config_with_ca_pem (call ea::entra_config_with_client_secret "{ep}" "tenant-001" "client-sp-1" "sp-secret-9") ca_pem))
+      (let tok_pg (call ea::entra_acquire_token cfg_sp (call ea::entra_scope_ossrdbms)))
+      (if (or (not (get tok_pg ok)) (not (call sl::bytes_eq (get tok_pg access_token) "eyJ.entra.sp.pg"))) (then (ret 4)))
+
+      ; 5. App Service / Container Apps Managed Identity (IDENTITY_ENDPOINT + X-IDENTITY-HEADER) for Azure Redis
+      (let cfg_msi (call ea::entra_config_with_ca_pem (call ea::entra_config_with_managed_identity "{ep}/msi/token" "msi-secret-hdr" "" "uami-7") ca_pem))
+      (let tok_redis (call ea::entra_acquire_token cfg_msi (call ea::entra_scope_redis)))
+      (if (or (not (get tok_redis ok)) (not (call sl::bytes_eq (get tok_redis access_token) "eyJ.entra.msi.redis"))) (then (ret 5)))
+
+      ; 6. Azure VM IMDS Managed Identity for Azure Event Hubs + Kafka SASL OAUTHBEARER payload!
+      (let cfg_imds (call ea::entra_config_with_ca_pem (call ea::entra_config_with_managed_identity "" "" "{ep}" "") ca_pem))
+      (let tok_eh (call ea::entra_acquire_token cfg_imds (call ea::entra_scope_eventhubs "eh.servicebus.windows.net")))
+      (if (or (not (get tok_eh ok)) (not (call sl::bytes_eq (get tok_eh access_token) "eyJ.entra.imds.eh"))) (then (ret 6)))
+      (let ob (call ks::sasl_oauthbearer_payload (get tok_eh access_token) ""))
+      (if (not (call sl::bytes_eq ob "n,,\\x01auth=Bearer eyJ.entra.imds.eh\\x01\\x01")) (then (ret 7)))
+
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                env = os.environ.copy()
+                env.update({
+                    "AZURE_AUTHORITY_HOST": ep,
+                    "AZURE_TENANT_ID": "tenant-001",
+                    "AZURE_CLIENT_ID": "client-wli-1",
+                    "AZURE_FEDERATED_TOKEN_FILE": str(k8s_jwt_file),
+                })
+                r = run_cmd([self.terrane, "run", "plates/entra_e2e_app"], cwd=work, env=env)
+                assert r.returncode == 0, f"entra_e2e_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+            finally:
+                stop_ev.set()
+                srv.close()
+                t.join(timeout=2.0)
+
+            assert counts == {"wli": 1, "sp": 1, "msi": 1, "imds": 1}, f"unexpected counts: {counts}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -21399,6 +21607,7 @@ class NativeCliSuite:
             self.test_ext_kafka_lz4_snappy_and_transactional_producer,
             self.test_ext_sigv4_and_http_native_datastores,
             self.test_capability_gated_c_ffi,
+            self.test_ext_auth_entra_wli_and_managed_identity,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
