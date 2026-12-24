@@ -1,0 +1,266 @@
+; Dynamic C FFI binding to OS system tray / menu bar icons (Linux Ayatana/GTK3, macOS NSStatusBar, Win32 Shell_NotifyIconA).
+(module ffi/tray
+  (use ffi/cabi as c)
+
+  (const TRAY_BACKEND_NONE i64 0)
+  (const TRAY_BACKEND_LINUX i64 1)
+  (const TRAY_BACKEND_MACOS i64 2)
+  (const TRAY_BACKEND_WIN32 i64 3)
+
+  ; Symbol table inside TrayIcon.syms (len == 12):
+  ;  Linux: 0=gtk_init_check 1=app_indicator_new 2=app_indicator_set_status
+  ;         3=app_indicator_set_label 4=gtk_status_icon_new_from_icon_name
+  ;         5=gtk_status_icon_set_tooltip_text 6=gtk_status_icon_set_visible
+  ;  macOS: 7=objc_getClass 8=sel_registerName 9=objc_msgSend
+  ;  Win32: 10=Shell_NotifyIconA 11=reserved
+  (struct TrayIcon
+    (field lib i64)
+    (field aux_lib i64)
+    (field backend i64)
+    (field handle i64)
+    (field is_indicator bool)
+    (field icon_id bytes)
+    (field syms buf))
+
+  (fn tray_truncate_tooltip
+    (params (ref text bytes) (val max_len i64))
+    (eff alloc)
+    (req (and (ge max_len 0) (le max_len 255)))
+    (ens (and (le (len result) max_len) (le (len result) (len text))))
+    (ret bytes)
+    (body
+      (let take (select (lt (len text) max_len) (len text) max_len))
+      (let out (alloc_bytes take))
+      (if (gt take 0) (then (copy_bytes out 0 text 0 take)))
+      (ret out)))
+
+  (fn load_tray_syms
+    (params (val lib i64) (val aux i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 12))
+    (ret buf)
+    (body
+      (let s (alloc 12))
+      (let_mut ginit (call c::ffi_sym lib "gtk_init_check"))
+      (if (and (eq ginit 0) (ne aux 0)) (then (set ginit (call c::ffi_sym aux "gtk_init_check"))))
+      (store s 0 ginit)
+      (store s 1 (call c::ffi_sym lib "app_indicator_new"))
+      (store s 2 (call c::ffi_sym lib "app_indicator_set_status"))
+      (store s 3 (call c::ffi_sym lib "app_indicator_set_label"))
+      (let_mut gsi (call c::ffi_sym lib "gtk_status_icon_new_from_icon_name"))
+      (if (and (eq gsi 0) (ne aux 0)) (then (set gsi (call c::ffi_sym aux "gtk_status_icon_new_from_icon_name"))))
+      (store s 4 gsi)
+      (let_mut gst (call c::ffi_sym lib "gtk_status_icon_set_tooltip_text"))
+      (if (and (eq gst 0) (ne aux 0)) (then (set gst (call c::ffi_sym aux "gtk_status_icon_set_tooltip_text"))))
+      (store s 5 gst)
+      (let_mut gsv (call c::ffi_sym lib "gtk_status_icon_set_visible"))
+      (if (and (eq gsv 0) (ne aux 0)) (then (set gsv (call c::ffi_sym aux "gtk_status_icon_set_visible"))))
+      (store s 6 gsv)
+      (store s 7 (call c::ffi_sym lib "objc_getClass"))
+      (store s 8 (call c::ffi_sym lib "sel_registerName"))
+      (store s 9 (call c::ffi_sym lib "objc_msgSend"))
+      (store s 10 (call c::ffi_sym lib "Shell_NotifyIconA"))
+      (store s 11 0)
+      (ret s)))
+
+  (fn tray_open_lib
+    (params (ref lib_path bytes) (ref icon_id bytes) (ref tooltip bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len icon_id) 128) (le (len tooltip) 127)))
+    (ret TrayIcon)
+    (body
+      (let_mut lib 0)
+      (let_mut aux 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libayatana-appindicator3.so.1" "libappindicator3.so.1" "libgtk-3.so.0"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "/usr/lib64/libgtk-3.so.0" "/usr/lib/libobjc.A.dylib" "Shell32.dll"))))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "app_indicator_new") 0))
+        (then (set aux (call c::ffi_open_any "libgtk-3.so.0" "/usr/lib64/libgtk-3.so.0" ""))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "objc_getClass") 0))
+        (then (set aux (call c::ffi_open "/System/Library/Frameworks/AppKit.framework/AppKit"))))
+      (let syms (call load_tray_syms lib aux))
+      (let_mut backend TRAY_BACKEND_NONE)
+      (let_mut is_ind false)
+      (if (and (ne lib 0) (or (ne (load syms 1) 0) (ne (load syms 4) 0)))
+        (then
+          (set backend TRAY_BACKEND_LINUX)
+          (set is_ind (ne (load syms 1) 0)))
+        (elif (and (ne lib 0) (ne (load syms 7) 0) (ne (load syms 8) 0) (ne (load syms 9) 0))
+          (set backend TRAY_BACKEND_MACOS))
+        (elif (and (ne lib 0) (ne (load syms 10) 0))
+          (set backend TRAY_BACKEND_WIN32)))
+      (ret (new TrayIcon lib aux backend 0 is_ind icon_id syms))))
+
+  (fn tray_open
+    (params (ref icon_id bytes) (ref tooltip bytes))
+    (eff alloc ffi)
+    (req (and (le (len icon_id) 128) (le (len tooltip) 127)))
+    (ret TrayIcon)
+    (body (ret (call tray_open_lib "" icon_id tooltip))))
+
+  (fn tray_is_ready
+    (params (ref t TrayIcon))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get t lib) 0) (ne (get t backend) TRAY_BACKEND_NONE)))))
+
+  (fn tray_backend
+    (params (ref t TrayIcon))
+    (eff)
+    (ret i64)
+    (body (ret (get t backend))))
+
+  (fn win32_tray_call
+    (params (ref t TrayIcon) (val msg i64) (ref tooltip bytes))
+    (eff alloc ffi)
+    (req (le (len tooltip) 127))
+    (ret bool)
+    (body
+      ; NOTIFYICONDATAA (64-bit Win32, cbSize=952): 0:cbSize, 16:uID=1, 20:uFlags=NIF_TIP(4), 40:szTip[128]
+      (let nid (alloc_bytes 960))
+      (let np (call c::ffi_bytes_ptr nid))
+      (if (or (le np 0) (gt np 9223372036837998591)) (then (ret false)))
+      (do (call c::ffi_write_u32 np 0 952))
+      (do (call c::ffi_write_u32 np 16 1))
+      (do (call c::ffi_write_u32 np 20 4))
+      (let tip (call tray_truncate_tooltip tooltip 127))
+      (if (gt (len tip) 0) (then (do (call c::ffi_write_bytes (add np 40) tip))))
+      (let ok (call c::ffi_i32_sext (call c::ffi_call2 (load (get t syms) 10) msg np)))
+      (ret (ne ok 0))))
+
+  (fn tray_show
+    (params (mut t TrayIcon) (ref tooltip bytes))
+    (eff alloc ffi)
+    (req (le (len tooltip) 127))
+    (ret bool)
+    (body
+      (let bk (get t backend))
+      (if (eq bk TRAY_BACKEND_LINUX)
+        (then
+          (if (ne (load (get t syms) 0) 0)
+            (then
+              (let ok_init (call c::ffi_i32_sext (call c::ffi_call2 (load (get t syms) 0) 0 0)))
+              (if (eq ok_init 0) (then (ret false)))))
+          (let_mut id_z "utilities-system-monitor\0")
+          (if (and (gt (len (get t icon_id)) 0) (le (len (get t icon_id)) 128))
+            (then (set id_z (call c::ffi_cstr (get t icon_id)))))
+          (if (get t is_indicator)
+            (then
+              (let ind (call c::ffi_call3 (load (get t syms) 1) (call c::ffi_bytes_ptr id_z) (call c::ffi_bytes_ptr id_z) 0))
+              (if (eq ind 0) (then (ret false)))
+              (set_field t handle ind)
+              (if (ne (load (get t syms) 2) 0) (then (do (call c::ffi_call2 (load (get t syms) 2) ind 1))))
+              (if (ne (load (get t syms) 3) 0)
+                (then
+                  (let tz (call c::ffi_cstr tooltip))
+                  (do (call c::ffi_call3 (load (get t syms) 3) ind (call c::ffi_bytes_ptr tz) (call c::ffi_bytes_ptr tz)))))
+              (ret true)))
+          (let si (call c::ffi_call1 (load (get t syms) 4) (call c::ffi_bytes_ptr id_z)))
+          (if (eq si 0) (then (ret false)))
+          (set_field t handle si)
+          (let tz (call c::ffi_cstr tooltip))
+          (if (ne (load (get t syms) 5) 0) (then (do (call c::ffi_call2 (load (get t syms) 5) si (call c::ffi_bytes_ptr tz)))))
+          (if (ne (load (get t syms) 6) 0) (then (do (call c::ffi_call2 (load (get t syms) 6) si 1))))
+          (ret true)))
+      (if (eq bk TRAY_BACKEND_MACOS)
+        (then
+          (let f_cls (load (get t syms) 7))
+          (let f_sel (load (get t syms) 8))
+          (let f_msg (load (get t syms) 9))
+          (let cls_sb (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSStatusBar\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (if (or (eq cls_sb 0) (eq cls_str 0)) (then (ret false)))
+          (let s_sys (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "systemStatusBar\0")))
+          (let s_item (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "statusItemWithLength:\0")))
+          (let s_btn (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "button\0")))
+          (let s_title (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTitle:\0")))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let bar (call c::ffi_call2 f_msg cls_sb s_sys))
+          (if (eq bar 0) (then (ret false)))
+          ; NSVariableStatusItemLength = -1.0 (0xbff0000000000000 in d0 via call_f64_raw)
+          (let ia (alloc 8))
+          (let fa (alloc 8))
+          (store ia 0 bar)
+          (store ia 1 s_item)
+          (store fa 0 (f64_to_bits (i64_to_f64 -1)))
+          (let item (f64_to_bits (call c::ffi_call_f64_raw f_msg ia fa)))
+          (if (eq item 0) (then (ret false)))
+          (set_field t handle item)
+          (let btn (call c::ffi_call2 f_msg item s_btn))
+          (if (ne btn 0)
+            (then
+              (let tz (call c::ffi_cstr tooltip))
+              (let ns_t (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr tz)))
+              (do (call c::ffi_call3 f_msg btn s_title ns_t))))
+          (ret true)))
+      (if (eq bk TRAY_BACKEND_WIN32)
+        (then
+          (let ok (call win32_tray_call t 0 tooltip))
+          (if ok (then (set_field t handle 1)))
+          (ret ok)))
+      (ret false)))
+
+  (fn tray_set_tooltip
+    (params (ref t TrayIcon) (ref tooltip bytes))
+    (eff alloc ffi)
+    (req (le (len tooltip) 127))
+    (ret bool)
+    (body
+      (let h (get t handle))
+      (if (eq h 0) (then (ret false)))
+      (let bk (get t backend))
+      (if (eq bk TRAY_BACKEND_LINUX)
+        (then
+          (let tz (call c::ffi_cstr tooltip))
+          (if (and (get t is_indicator) (ne (load (get t syms) 3) 0))
+            (then
+              (do (call c::ffi_call3 (load (get t syms) 3) h (call c::ffi_bytes_ptr tz) (call c::ffi_bytes_ptr tz)))
+              (ret true)))
+          (if (ne (load (get t syms) 5) 0)
+            (then
+              (do (call c::ffi_call2 (load (get t syms) 5) h (call c::ffi_bytes_ptr tz)))
+              (ret true)))
+          (ret false)))
+      (if (eq bk TRAY_BACKEND_MACOS)
+        (then
+          (let f_cls (load (get t syms) 7))
+          (let f_sel (load (get t syms) 8))
+          (let f_msg (load (get t syms) 9))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let s_btn (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "button\0")))
+          (let s_title (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTitle:\0")))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let btn (call c::ffi_call2 f_msg h s_btn))
+          (if (eq btn 0) (then (ret false)))
+          (let tz (call c::ffi_cstr tooltip))
+          (let ns_t (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr tz)))
+          (do (call c::ffi_call3 f_msg btn s_title ns_t))
+          (ret true)))
+      (if (eq bk TRAY_BACKEND_WIN32)
+        (then (ret (call win32_tray_call t 1 tooltip))))
+      (ret false)))
+
+  (fn tray_close
+    (params (mut t TrayIcon))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (if (and (eq (get t backend) TRAY_BACKEND_WIN32) (ne (get t handle) 0))
+        (then
+          (do (call win32_tray_call t 2 ""))
+          (set_field t handle 0)))
+      (let aux (get t aux_lib))
+      (if (ne aux 0)
+        (then
+          (do (call c::ffi_close aux))
+          (set_field t aux_lib 0)))
+      (let lib (get t lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field t lib 0)))
+      (ret unit)))
+)

@@ -1,0 +1,287 @@
+; Dynamic C FFI binding to native OS system WebViews (WebKitGTK, macOS WKWebView, Windows WebView2/Edge app shell).
+(module ffi/webview
+  (use ffi/cabi as c)
+  (use std/alloc/str_buf as sb)
+
+  (const WEBVIEW_BACKEND_NONE i64 0)
+  (const WEBVIEW_BACKEND_WEBKITGTK i64 1)
+  (const WEBVIEW_BACKEND_WKWEBVIEW i64 2)
+  (const WEBVIEW_BACKEND_WIN32 i64 3)
+
+  ; Symbol table inside WebViewWindow.syms (len == 15):
+  ;  WebKitGTK: 0=gtk_init_check 1=gtk_window_new 2=gtk_window_set_title
+  ;             3=gtk_window_set_default_size 4=webkit_web_view_new
+  ;             5=webkit_web_view_load_uri 6=webkit_web_view_load_html
+  ;             7=gtk_container_add 8=gtk_widget_show_all 9=gtk_main_iteration_do
+  ;            10=gtk_widget_destroy
+  ;  macOS:    11=objc_getClass 12=sel_registerName 13=objc_msgSend
+  ;  Win32:    14=ShellExecuteA
+  (struct WebViewWindow
+    (field lib i64)
+    (field aux_lib i64)
+    (field win_ptr i64)
+    (field view_ptr i64)
+    (field backend i64)
+    (field syms buf))
+
+  (fn webview_clamp_dim
+    (params (val v i64))
+    (eff)
+    (ens (and (ge result 240) (le result 3840)))
+    (ret i64)
+    (body
+      (if (lt v 240) (then (ret 240)))
+      (if (gt v 3840) (then (ret 3840)))
+      (ret v)))
+
+  (fn is_http_url
+    (params (ref u bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len u))
+      (if (and (ge n 7) (eq (load_u8 u 0) 104) (eq (load_u8 u 1) 116) (eq (load_u8 u 2) 116)
+               (eq (load_u8 u 3) 112) (eq (load_u8 u 4) 58) (eq (load_u8 u 5) 47) (eq (load_u8 u 6) 47))
+        (then (ret true)))
+      (if (and (ge n 8) (eq (load_u8 u 0) 104) (eq (load_u8 u 1) 116) (eq (load_u8 u 2) 116)
+               (eq (load_u8 u 3) 112) (eq (load_u8 u 4) 115) (eq (load_u8 u 5) 58) (eq (load_u8 u 6) 47) (eq (load_u8 u 7) 47))
+        (then (ret true)))
+      (ret false)))
+
+  (fn webview_edge_app_args
+    (params (ref url bytes))
+    (eff alloc)
+    (req (le (len url) 2048))
+    (ret bytes)
+    (body
+      (if (not (call is_http_url url)) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "--app="))
+      (do (call sb::str_buf_push_bytes b url))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn load_webview_syms
+    (params (val lib i64) (val aux i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 15))
+    (ret buf)
+    (body
+      (let s (alloc 15))
+      (let_mut g0 (call c::ffi_sym lib "gtk_init_check"))
+      (if (and (eq g0 0) (ne aux 0)) (then (set g0 (call c::ffi_sym aux "gtk_init_check"))))
+      (store s 0 g0)
+      (let_mut g1 (call c::ffi_sym lib "gtk_window_new"))
+      (if (and (eq g1 0) (ne aux 0)) (then (set g1 (call c::ffi_sym aux "gtk_window_new"))))
+      (store s 1 g1)
+      (let_mut g2 (call c::ffi_sym lib "gtk_window_set_title"))
+      (if (and (eq g2 0) (ne aux 0)) (then (set g2 (call c::ffi_sym aux "gtk_window_set_title"))))
+      (store s 2 g2)
+      (let_mut g3 (call c::ffi_sym lib "gtk_window_set_default_size"))
+      (if (and (eq g3 0) (ne aux 0)) (then (set g3 (call c::ffi_sym aux "gtk_window_set_default_size"))))
+      (store s 3 g3)
+      (store s 4 (call c::ffi_sym lib "webkit_web_view_new"))
+      (store s 5 (call c::ffi_sym lib "webkit_web_view_load_uri"))
+      (store s 6 (call c::ffi_sym lib "webkit_web_view_load_html"))
+      (let_mut g7 (call c::ffi_sym lib "gtk_container_add"))
+      (if (and (eq g7 0) (ne aux 0)) (then (set g7 (call c::ffi_sym aux "gtk_container_add"))))
+      (store s 7 g7)
+      (let_mut g8 (call c::ffi_sym lib "gtk_widget_show_all"))
+      (if (and (eq g8 0) (ne aux 0)) (then (set g8 (call c::ffi_sym aux "gtk_widget_show_all"))))
+      (store s 8 g8)
+      (let_mut g9 (call c::ffi_sym lib "gtk_main_iteration_do"))
+      (if (and (eq g9 0) (ne aux 0)) (then (set g9 (call c::ffi_sym aux "gtk_main_iteration_do"))))
+      (store s 9 g9)
+      (let_mut g10 (call c::ffi_sym lib "gtk_widget_destroy"))
+      (if (and (eq g10 0) (ne aux 0)) (then (set g10 (call c::ffi_sym aux "gtk_widget_destroy"))))
+      (store s 10 g10)
+      (store s 11 (call c::ffi_sym lib "objc_getClass"))
+      (store s 12 (call c::ffi_sym lib "sel_registerName"))
+      (store s 13 (call c::ffi_sym lib "objc_msgSend"))
+      (store s 14 (call c::ffi_sym lib "ShellExecuteA"))
+      (ret s)))
+
+  (fn webview_open_lib
+    (params (ref lib_path bytes))
+    (eff alloc ffi)
+    (req (le (len lib_path) 4096))
+    (ret WebViewWindow)
+    (body
+      (let_mut lib 0)
+      (let_mut aux 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libwebkit2gtk-4.1.so.0" "libwebkit2gtk-4.0.so.37" "/usr/lib64/libwebkit2gtk-4.1.so.0"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "/usr/lib/libobjc.A.dylib" "Shell32.dll" ""))))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "webkit_web_view_new") 0))
+        (then (set aux (call c::ffi_open_any "libgtk-3.so.0" "/usr/lib64/libgtk-3.so.0" ""))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "objc_getClass") 0))
+        (then (set aux (call c::ffi_open "/System/Library/Frameworks/WebKit.framework/WebKit"))))
+      (let syms (call load_webview_syms lib aux))
+      (let_mut backend WEBVIEW_BACKEND_NONE)
+      (if (and (ne lib 0) (ne (load syms 4) 0) (ne (load syms 1) 0))
+        (then (set backend WEBVIEW_BACKEND_WEBKITGTK))
+        (elif (and (ne lib 0) (ne (load syms 11) 0) (ne (load syms 12) 0) (ne (load syms 13) 0))
+          (set backend WEBVIEW_BACKEND_WKWEBVIEW))
+        (elif (and (ne lib 0) (ne (load syms 14) 0))
+          (set backend WEBVIEW_BACKEND_WIN32)))
+      (ret (new WebViewWindow lib aux 0 0 backend syms))))
+
+  (fn webview_open
+    (params)
+    (eff alloc ffi)
+    (ret WebViewWindow)
+    (body (ret (call webview_open_lib ""))))
+
+  (fn webview_is_ready
+    (params (ref w WebViewWindow))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get w lib) 0) (ne (get w backend) WEBVIEW_BACKEND_NONE)))))
+
+  (fn webview_backend
+    (params (ref w WebViewWindow))
+    (eff)
+    (ret i64)
+    (body (ret (get w backend))))
+
+  (fn webview_create_window
+    (params (mut w WebViewWindow) (ref title bytes) (val width i64) (val height i64))
+    (eff alloc ffi)
+    (req (le (len title) 256))
+    (ret bool)
+    (body
+      (let cw (call webview_clamp_dim width))
+      (let ch (call webview_clamp_dim height))
+      (let bk (get w backend))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (if (ne (load (get w syms) 0) 0)
+            (then
+              (let ok_init (call c::ffi_i32_sext (call c::ffi_call2 (load (get w syms) 0) 0 0)))
+              (if (eq ok_init 0) (then (ret false)))))
+          (let win (call c::ffi_call1 (load (get w syms) 1) 0))
+          (if (eq win 0) (then (ret false)))
+          (let tz (call c::ffi_cstr title))
+          (if (ne (load (get w syms) 2) 0) (then (do (call c::ffi_call2 (load (get w syms) 2) win (call c::ffi_bytes_ptr tz)))))
+          (if (ne (load (get w syms) 3) 0) (then (do (call c::ffi_call3 (load (get w syms) 3) win cw ch))))
+          (let wv (call c::ffi_call0 (load (get w syms) 4)))
+          (if (eq wv 0) (then (ret false)))
+          (if (ne (load (get w syms) 7) 0) (then (do (call c::ffi_call2 (load (get w syms) 7) win wv))))
+          (if (ne (load (get w syms) 8) 0) (then (do (call c::ffi_call1 (load (get w syms) 8) win))))
+          (set_field w win_ptr win)
+          (set_field w view_ptr wv)
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load (get w syms) 11))
+          (let f_sel (load (get w syms) 12))
+          (let f_msg (load (get w syms) 13))
+          (let cls_wv (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "WKWebView\0")))
+          (if (eq cls_wv 0) (then (ret false)))
+          (let s_new (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0")))
+          (let wv (call c::ffi_call2 f_msg cls_wv s_new))
+          (if (eq wv 0) (then (ret false)))
+          (set_field w view_ptr wv)
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WIN32)
+        (then
+          (set_field w win_ptr 1)
+          (ret true)))
+      (ret false)))
+
+  (fn webview_load_url
+    (params (ref w WebViewWindow) (ref url bytes))
+    (eff alloc ffi)
+    (req (le (len url) 2048))
+    (ret bool)
+    (body
+      (if (not (call is_http_url url)) (then (ret false)))
+      (let bk (get w backend))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let wv (get w view_ptr))
+          (let fp (load (get w syms) 5))
+          (if (or (eq wv 0) (eq fp 0)) (then (ret false)))
+          (let uz (call c::ffi_cstr url))
+          (do (call c::ffi_call2 fp wv (call c::ffi_bytes_ptr uz)))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WIN32)
+        (then
+          (let fp (load (get w syms) 14))
+          (if (eq fp 0) (then (ret false)))
+          (let args (call webview_edge_app_args url))
+          (if (or (eq (len args) 0) (gt (len args) 4096)) (then (ret false)))
+          (let az (call c::ffi_cstr args))
+          ; ShellExecuteA(NULL, "open", "msedge.exe", "--app=<url>", NULL, SW_SHOWNORMAL=1)
+          (let rc (call c::ffi_call6 fp 0 (call c::ffi_bytes_ptr "open\0") (call c::ffi_bytes_ptr "msedge.exe\0") (call c::ffi_bytes_ptr az) 0 1))
+          (ret (gt rc 32))))
+      (ret false)))
+
+  (fn webview_load_html
+    (params (ref w WebViewWindow) (ref html bytes) (ref base_url bytes))
+    (eff alloc ffi)
+    (req (and (le (len html) 65535) (le (len base_url) 1024)))
+    (ret bool)
+    (body
+      (let bk (get w backend))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let wv (get w view_ptr))
+          (let fp (load (get w syms) 6))
+          (if (or (eq wv 0) (eq fp 0)) (then (ret false)))
+          (let hz (call c::ffi_cstr html))
+          (let_mut bz "http://127.0.0.1/\0")
+          (if (gt (len base_url) 0) (then (set bz (call c::ffi_cstr base_url))))
+          (do (call c::ffi_call3 fp wv (call c::ffi_bytes_ptr hz) (call c::ffi_bytes_ptr bz)))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let wv (get w view_ptr))
+          (if (eq wv 0) (then (ret false)))
+          (let f_cls (load (get w syms) 11))
+          (let f_sel (load (get w syms) 12))
+          (let f_msg (load (get w syms) 13))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let s_load (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "loadHTMLString:baseURL:\0")))
+          (let hz (call c::ffi_cstr html))
+          (let ns_h (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr hz)))
+          (do (call c::ffi_call4 f_msg wv s_load ns_h 0))
+          (ret true)))
+      (ret false)))
+
+  (fn webview_pump_once
+    (params (ref w WebViewWindow) (val blocking bool))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne (load (get w syms) 9) 0))
+        (then
+          (let rc (call c::ffi_i32_sext (call c::ffi_call1 (load (get w syms) 9) (select blocking 1 0))))
+          (ret (ne rc 0))))
+      (ret false)))
+
+  (fn webview_close
+    (params (mut w WebViewWindow))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne (get w win_ptr) 0) (ne (load (get w syms) 10) 0))
+        (then
+          (do (call c::ffi_call1 (load (get w syms) 10) (get w win_ptr)))
+          (set_field w win_ptr 0)
+          (set_field w view_ptr 0)))
+      (let aux (get w aux_lib))
+      (if (ne aux 0)
+        (then
+          (do (call c::ffi_close aux))
+          (set_field w aux_lib 0)))
+      (let lib (get w lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field w lib 0)))
+      (ret unit)))
+)

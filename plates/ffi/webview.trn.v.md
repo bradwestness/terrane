@@ -1,0 +1,102 @@
+# ffi/webview
+
+Capability-gated dynamic C FFI binding to native OS system WebViews (`Only: alloc, ffi`) for
+tiny native Pave desktop application shells with zero bundled browser engine:
+- **Linux (`libwebkit2gtk-4.1.so.0` / `libwebkit2gtk-4.0.so.37` + `libgtk-3.so.0`):**
+  `gtk_init_check`, `gtk_window_new`, `gtk_window_set_title`, `gtk_window_set_default_size`,
+  `webkit_web_view_new`, `webkit_web_view_load_uri`, `webkit_web_view_load_html`,
+  `gtk_container_add`, `gtk_widget_show_all`, `gtk_main_iteration_do`
+- **macOS (`libobjc.A.dylib` + `WebKit.framework` + `AppKit.framework`):** `NSWindow` + `WKWebView`
+  (`loadHTMLString:baseURL:` / `loadRequest:`) via Objective-C runtime `objc_msgSend`
+- **Windows (`WebView2Loader.dll` / `Shell32.dll`):** `CreateCoreWebView2EnvironmentWithOptions`
+  discovery plus zero-dependency Edge WebView2 app-mode launch (`ShellExecuteA` with `msedge.exe --app=<url>`)
+
+## Constants
+- `WEBVIEW_BACKEND_NONE = 0`
+- `WEBVIEW_BACKEND_WEBKITGTK = 1`
+- `WEBVIEW_BACKEND_WKWEBVIEW = 2`
+- `WEBVIEW_BACKEND_WIN32 = 3`
+
+## Permissions
+- Only: `alloc, ffi`
+
+## Dependencies
+- `ffi/cabi` (allow: `alloc, ffi`)
+- `std/alloc` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 32 KB
+- Memory: <= 2 MB
+- Fuel: <= 1,000,000
+- Max fn params: <= 10
+- Overflow: checked
+
+## Invariants
+- `WebViewWindow`: `len(syms) == 15`
+
+## Behavior
+
+### `webview_clamp_dim(v: int) -> int`
+Clamps a window width or height into `240..=3840` pixels.
+- Returns `240 <= result <= 3840`
+
+| v | returns |
+| --- | --- |
+| 100 | 240 |
+| 960 | 960 |
+| 9999 | 3840 |
+
+### `webview_edge_app_args(url: bytes) -> bytes`
+Builds safe Edge `--app=<url>` CLI arguments for Windows `ShellExecuteA` WebView launch, returning
+`""` if `url` does not start with `http://` or `https://`.
+- Given `len(url) <= 2048`
+- Returns `len(result) >= 0`
+
+| url | returns |
+| --- | --- |
+| "http://127.0.0.1:8080/" | "--app=http://127.0.0.1:8080/" |
+| "https://localhost:8443/dash" | "--app=https://localhost:8443/dash" |
+| "javascript:alert(1)" | "" |
+
+### `webview_open_lib(lib_path: bytes) -> WebViewWindow`
+Loads the host OS WebView shared library (`libwebkit2gtk-4.1.so.0`, `libobjc.A.dylib` +
+`WebKit.framework`, or `WebView2Loader.dll` / `Shell32.dll` when `lib_path` is empty).
+- Given `len(lib_path) <= 4096`
+- Unchecked: `dynamic C FFI OS WebView boundary`
+
+### `webview_open() -> WebViewWindow`
+Auto-discovers and loads the host OS WebView backend.
+- Unchecked: `dynamic C FFI OS WebView boundary`
+
+### `webview_is_ready(w: WebViewWindow) -> bool`
+Returns `true` iff `w` loaded a valid native WebView backend.
+- Unchecked: `inspects FFI handle fields on WebViewWindow`
+
+### `webview_backend(w: WebViewWindow) -> int`
+Returns `WEBVIEW_BACKEND_WEBKITGTK` (`1`), `WEBVIEW_BACKEND_WKWEBVIEW` (`2`),
+`WEBVIEW_BACKEND_WIN32` (`3`), or `WEBVIEW_BACKEND_NONE` (`0`).
+- Unchecked: `inspects FFI backend tag on WebViewWindow`
+
+### `webview_create_window(w: WebViewWindow, title: bytes, width: int, height: int) -> bool`
+Creates and shows a native OS window hosting a system WebView (`width` and `height` clamped to
+`240..=3840`). Returns `true` on success (returns `false` cleanly on headless displays).
+- Given `len(title) <= 256`
+- Unchecked: `dynamic C FFI OS WebView window creation boundary`
+
+### `webview_load_url(w: WebViewWindow, url: bytes) -> bool`
+Navigates the WebView to `url` (must start with `http://` or `https://`).
+- Given `len(url) <= 2048`
+- Unchecked: `dynamic C FFI OS WebView navigation boundary`
+
+### `webview_load_html(w: WebViewWindow, html: bytes, base_url: bytes) -> bool`
+Loads inline Pave HTML content `html` directly into the WebView with `base_url`.
+- Given `len(html) <= 65535 and len(base_url) <= 1024`
+- Unchecked: `dynamic C FFI OS WebView HTML load boundary`
+
+### `webview_pump_once(w: WebViewWindow, blocking: bool) -> bool`
+Pumps one iteration of the native UI event loop (`gtk_main_iteration_do` on Linux).
+- Unchecked: `dynamic C FFI OS WebView event loop boundary`
+
+### `webview_close(w: WebViewWindow) -> unit`
+Destroys the native window and unloads WebView shared libraries.
+- Unchecked: `dynamic C FFI OS WebView teardown boundary`
