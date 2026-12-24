@@ -10,6 +10,15 @@
   (const XXH_P4 i64 668265263)
   (const XXH_P5 i64 374761393)
 
+  ; Pure-Int 16x16 unsigned multiply (kept separate from bitvector ops so Z3 stays fast).
+  (fn mul16_u
+    (params (val x i64) (val y i64))
+    (eff)
+    (req (and (ge x 0) (le x 65535) (ge y 0) (le y 65535)))
+    (ens (and (ge result 0) (le result 4294836225)))
+    (ret i64)
+    (body (ret (mul x y))))
+
   ; Overflow-safe 32-bit unsigned multiply `(a * b) mod 2^32`.
   (fn mul32
     (params (val a_in i64) (val b_in i64))
@@ -26,8 +35,8 @@
       (if (or (lt alo 0) (gt alo 65535) (lt ahi 0) (gt ahi 65535)
               (lt blo 0) (gt blo 65535) (lt bhi 0) (gt bhi 65535))
         (then (ret 0)))
-      (let lo (mul alo blo))
-      (let mid (band (add (mul ahi blo) (mul alo bhi)) 65535))
+      (let lo (call mul16_u alo blo))
+      (let mid (band (add (call mul16_u ahi blo) (call mul16_u alo bhi)) 65535))
       (if (or (lt mid 0) (gt mid 65535)) (then (ret 0)))
       (let hi16 (shl mid 16))
       (if (or (lt hi16 0) (gt hi16 MASK32)) (then (ret 0)))
@@ -87,6 +96,7 @@
           (let_mut v2 (call add32 s32 XXH_P2))
           (let_mut v3 s32)
           (let_mut v4 (band (sub (add s32 4294967296) XXH_P1) MASK32))
+          (if (or (lt v4 0) (gt v4 MASK32)) (then (set v4 0)))
           (let lim16 (sub end 16))
           (while (inv (and (ge p start) (le p end) (ge v1 0) (le v1 MASK32) (ge v2 0) (le v2 MASK32) (ge v3 0) (le v3 MASK32) (ge v4 0) (le v4 MASK32)))
             (decreases (sub end p)) (le p lim16)
@@ -115,7 +125,9 @@
       (set h (bxor h (shr_u h 13)))
       (set h (call mul32 h XXH_P3))
       (set h (bxor h (shr_u h 16)))
-      (ret (band h MASK32))))
+      (let res (band h MASK32))
+      (if (or (lt res 0) (gt res MASK32)) (then (ret 0)))
+      (ret res)))
 
   (fn push_lz4_ext_len
     (params (mut b sb::StrBuf) (val rem_in i64))
@@ -169,7 +181,8 @@
       (let_mut p start)
       (while (inv (and (ge anchor start) (le anchor p) (ge p start) (le p end))) (decreases (sub end p)) (le p mlim)
         (let v4 (call cur::read_u32_le src p))
-        (let h (band (shr_u (call mul32 v4 XXH_P1) 20) 4095))
+        (let_mut h (band (shr_u (call mul32 v4 XXH_P1) 20) 4095))
+        (if (or (lt h 0) (ge h 4096)) (then (set h 0)))
         (let cand (load ht h))
         (store ht h p)
         (if (and (ge cand start) (lt cand p) (le (sub p cand) 65535) (eq (call cur::read_u32_le src cand) v4))
@@ -244,6 +257,7 @@
         (let tok (load_u8 src p))
         (set p (add p 1))
         (let_mut llen (shr_u tok 4))
+        (if (or (lt llen 0) (gt llen 15)) (then (store out_pos 0 dp) (ret false)))
         (if (eq llen 15)
           (then
             (if (gt llen max_out) (then (store out_pos 0 dp) (ret false)))
@@ -268,8 +282,10 @@
         (let dist (bor (load_u8 src p) (shl (load_u8 src (add p 1)) 8)))
         (set p (add p 2))
         (if (or (eq dist 0) (gt dist dp)) (then (store out_pos 0 dp) (ret false)))
-        (let_mut mlen (add (band tok 15) 4))
-        (if (eq (band tok 15) 15)
+        (let m_lo (band tok 15))
+        (if (or (lt m_lo 0) (gt m_lo 15)) (then (store out_pos 0 dp) (ret false)))
+        (let_mut mlen (add m_lo 4))
+        (if (eq m_lo 15)
           (then
             (if (gt mlen max_out) (then (store out_pos 0 dp) (ret false)))
             (let_mut ext2 255)
