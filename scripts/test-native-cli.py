@@ -22227,16 +22227,22 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             svg_p = work / "cpu.svg"
             csv_p = work / "snap.csv"
             db_p = work / "snap.db"
-            r_ht = run_cmd(
-                [str(ht_bin), "--export-svg", str(svg_p), "--export-csv", str(csv_p), "--export-db", str(db_p)],
-                cwd=work,
-            )
-            tip = r_ht.stdout.decode("utf-8", "replace").strip()
-            assert "CPU " in tip and "| RAM " in tip and "| GPU " in tip, f"unexpected telemetry tip: {tip!r}"
+            # Step 4a: headless snapshot (no file export)
+            r_ht0 = run_cmd([str(ht_bin)], cwd=work)
+            tip0 = r_ht0.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip0 and "| RAM " in tip0 and "| GPU " in tip0, f"unexpected telemetry tip0: {tip0!r}"
+            # Step 4b: SVG + CSV export
+            r_ht1 = run_cmd([str(ht_bin), "--export-svg", str(svg_p), "--export-csv", str(csv_p)], cwd=work)
+            tip1 = r_ht1.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip1 and "| RAM " in tip1, f"unexpected telemetry tip1: {tip1!r}"
             svg_txt = svg_p.read_text(encoding="utf-8")
             assert svg_txt.startswith("<svg ") and "<polygon " in svg_txt and "<polyline " in svg_txt, svg_txt[:120]
             csv_lines = csv_p.read_text(encoding="utf-8").strip().splitlines()
             assert len(csv_lines) == 3 and csv_lines[0] == "seq,cpu_pct,mem_pct,gpu_pct,temp_c", csv_lines
+            # Step 4c: SQLite DB snapshot export (when system libsqlite3 / sqlite3.dll is present)
+            r_ht2 = run_cmd([str(ht_bin), "--export-db", str(db_p)], cwd=work)
+            tip = r_ht2.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip and "| RAM " in tip and "| GPU " in tip, f"unexpected telemetry tip: {tip!r}"
             if db_p.exists():
                 import sqlite3
                 conn = sqlite3.connect(str(db_p))
