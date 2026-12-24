@@ -1,0 +1,278 @@
+; Dynamic C FFI binding to system liblmdb (`Only: alloc, ffi`).
+(module ffi/lmdb
+  (use ffi/cabi as c)
+
+  (const MDB_SUCCESS i64 0)
+  (const MDB_NOTFOUND i64 -30798)
+  (const MDB_NOSUBDIR i64 16384)
+  (const MDB_RDONLY i64 131072)
+  (const MDB_CREATE i64 262144)
+
+  ; Symbol table inside LmdbEnv.syms (len == 14):
+  ;  0: mdb_env_create      1: mdb_env_set_mapsize   2: mdb_env_set_maxdbs
+  ;  3: mdb_env_open        4: mdb_env_close         5: mdb_txn_begin
+  ;  6: mdb_txn_commit      7: mdb_txn_abort         8: mdb_dbi_open
+  ;  9: mdb_put            10: mdb_get              11: mdb_del
+  ; 12: mdb_strerror       13: mdb_version
+  (struct LmdbEnv
+    (field lib i64)
+    (field env i64)
+    (field dbi i64)
+    (field syms buf))
+
+  (fn lmdb_rc_ok
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 0)))
+    (ret bool)
+    (body (ret (eq rc 0))))
+
+  (fn lmdb_rc_notfound
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc -30798)))
+    (ret bool)
+    (body (ret (eq rc -30798))))
+
+  (fn load_lmdb_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 14))
+    (ret buf)
+    (body
+      (let s (alloc 14))
+      (store s 0 (call c::ffi_sym lib "mdb_env_create"))
+      (store s 1 (call c::ffi_sym lib "mdb_env_set_mapsize"))
+      (store s 2 (call c::ffi_sym lib "mdb_env_set_maxdbs"))
+      (store s 3 (call c::ffi_sym lib "mdb_env_open"))
+      (store s 4 (call c::ffi_sym lib "mdb_env_close"))
+      (store s 5 (call c::ffi_sym lib "mdb_txn_begin"))
+      (store s 6 (call c::ffi_sym lib "mdb_txn_commit"))
+      (store s 7 (call c::ffi_sym lib "mdb_txn_abort"))
+      (store s 8 (call c::ffi_sym lib "mdb_dbi_open"))
+      (store s 9 (call c::ffi_sym lib "mdb_put"))
+      (store s 10 (call c::ffi_sym lib "mdb_get"))
+      (store s 11 (call c::ffi_sym lib "mdb_del"))
+      (store s 12 (call c::ffi_sym lib "mdb_strerror"))
+      (store s 13 (call c::ffi_sym lib "mdb_version"))
+      (ret s)))
+
+  (fn lmdb_open_lib
+    (params (ref lib_path bytes) (ref dir_path bytes) (val map_size i64) (val flags i64))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len dir_path) 4096)))
+    (ret LmdbEnv)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "liblmdb.so.0" "/usr/lib64/liblmdb.so.0.0.0" "liblmdb.so"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "liblmdb.dylib" "/opt/homebrew/lib/liblmdb.dylib" "lmdb.dll"))))))
+      (let syms (call load_lmdb_syms lib))
+      (if (or (eq lib 0) (eq (load syms 0) 0) (eq (load syms 3) 0))
+        (then (ret (new LmdbEnv lib 0 0 syms))))
+      (let out_env (call c::ffi_alloc_out_ptr))
+      (let rc0 (call c::ffi_i32_sext (call c::ffi_call1 (load syms 0) (call c::ffi_buf_ptr out_env))))
+      (let env (load out_env 0))
+      (if (or (ne rc0 0) (eq env 0))
+        (then (ret (new LmdbEnv lib 0 0 syms))))
+      (let msz (select (gt map_size 0) map_size 16777216))
+      (do (call c::ffi_call2 (load syms 1) env msz))
+      (let path_z (call c::ffi_cstr dir_path))
+      ; Mode 0664 = 436
+      (let rc1 (call c::ffi_i32_sext (call c::ffi_call4 (load syms 3) env (call c::ffi_bytes_ptr path_z) flags 436)))
+      (if (ne rc1 0)
+        (then
+          (do (call c::ffi_call1 (load syms 4) env))
+          (ret (new LmdbEnv lib 0 0 syms))))
+      ; Open unnamed default DBI inside a short txn.
+      (let out_txn (call c::ffi_alloc_out_ptr))
+      (let tflags (band flags MDB_RDONLY))
+      (let rc2 (call c::ffi_i32_sext (call c::ffi_call4 (load syms 5) env 0 tflags (call c::ffi_buf_ptr out_txn))))
+      (let txn (load out_txn 0))
+      (if (or (ne rc2 0) (eq txn 0))
+        (then
+          (do (call c::ffi_call1 (load syms 4) env))
+          (ret (new LmdbEnv lib 0 0 syms))))
+      (let out_dbi (call c::ffi_alloc_out_ptr))
+      (let rc3 (call c::ffi_i32_sext (call c::ffi_call4 (load syms 8) txn 0 0 (call c::ffi_buf_ptr out_dbi))))
+      (let dbi (band (load out_dbi 0) 4294967295))
+      (if (ne rc3 0)
+        (then
+          (do (call c::ffi_call1 (load syms 7) txn))
+          (do (call c::ffi_call1 (load syms 4) env))
+          (ret (new LmdbEnv lib 0 0 syms))))
+      (let rc4 (call c::ffi_i32_sext (call c::ffi_call1 (load syms 6) txn)))
+      (if (ne rc4 0)
+        (then
+          (do (call c::ffi_call1 (load syms 4) env))
+          (ret (new LmdbEnv lib 0 0 syms))))
+      (ret (new LmdbEnv lib env dbi syms))))
+
+  (fn lmdb_open
+    (params (ref dir_path bytes) (val map_size i64))
+    (eff alloc ffi)
+    (req (le (len dir_path) 4096))
+    (ret LmdbEnv)
+    (body (ret (call lmdb_open_lib "" dir_path map_size 0))))
+
+  (fn lmdb_is_open
+    (params (ref e LmdbEnv))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get e lib) 0) (ne (get e env) 0)))))
+
+  (fn lmdb_strerror
+    (params (ref e LmdbEnv) (val rc i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get e syms) 12))
+      (if (eq fp 0) (then (ret (alloc_bytes 0))))
+      (let ptr (call c::ffi_call1 fp rc))
+      (ret (call c::ffi_read_cstr ptr 256))))
+
+  (fn lmdb_txn_begin
+    (params (ref e LmdbEnv) (val flags i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let env (get e env))
+      (let fp (load (get e syms) 5))
+      (if (or (eq env 0) (eq fp 0)) (then (ret 0)))
+      (let out_txn (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call4 fp env 0 flags (call c::ffi_buf_ptr out_txn))))
+      (if (ne rc 0) (then (ret 0)))
+      (ret (load out_txn 0))))
+
+  (fn lmdb_txn_commit
+    (params (ref e LmdbEnv) (val txn i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get e syms) 6))
+      (if (or (eq txn 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_i32_sext (call c::ffi_call1 fp txn)))))
+
+  (fn lmdb_txn_abort
+    (params (ref e LmdbEnv) (val txn i64))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let fp (load (get e syms) 7))
+      (if (and (ne txn 0) (ne fp 0))
+        (then (do (call c::ffi_call1 fp txn))))
+      (ret unit)))
+
+  (fn lmdb_txn_put
+    (params (ref e LmdbEnv) (val txn i64) (ref key bytes) (ref val_b bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511) (le (len val_b) 16777216)))
+    (ret i64)
+    (body
+      (let fp (load (get e syms) 9))
+      (if (or (eq txn 0) (eq fp 0)) (then (ret -1)))
+      (let kv (alloc 2))
+      (store kv 0 (len key))
+      (store kv 1 (call c::ffi_bytes_ptr key))
+      (let dv (alloc 2))
+      (store dv 0 (len val_b))
+      (store dv 1 (call c::ffi_bytes_ptr val_b))
+      (ret (call c::ffi_i32_sext (call c::ffi_call5 fp txn (get e dbi) (call c::ffi_buf_ptr kv) (call c::ffi_buf_ptr dv) 0)))))
+
+  (fn lmdb_txn_get
+    (params (ref e LmdbEnv) (val txn i64) (ref key bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511)))
+    (ret bytes)
+    (body
+      (let fp (load (get e syms) 10))
+      (if (or (eq txn 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let kv (alloc 2))
+      (store kv 0 (len key))
+      (store kv 1 (call c::ffi_bytes_ptr key))
+      (let dv (alloc 2))
+      (store dv 0 0)
+      (store dv 1 0)
+      (let rc (call c::ffi_i32_sext (call c::ffi_call4 fp txn (get e dbi) (call c::ffi_buf_ptr kv) (call c::ffi_buf_ptr dv))))
+      (if (ne rc 0) (then (ret (alloc_bytes 0))))
+      (let dlen (load dv 0))
+      (let dptr (load dv 1))
+      (if (or (le dlen 0) (gt dlen 16777216) (eq dptr 0)) (then (ret (alloc_bytes 0))))
+      (ret (call c::ffi_read_bytes dptr dlen))))
+
+  (fn lmdb_txn_del
+    (params (ref e LmdbEnv) (val txn i64) (ref key bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511)))
+    (ret i64)
+    (body
+      (let fp (load (get e syms) 11))
+      (if (or (eq txn 0) (eq fp 0)) (then (ret -1)))
+      (let kv (alloc 2))
+      (store kv 0 (len key))
+      (store kv 1 (call c::ffi_bytes_ptr key))
+      (ret (call c::ffi_i32_sext (call c::ffi_call4 fp txn (get e dbi) (call c::ffi_buf_ptr kv) 0)))))
+
+  (fn lmdb_put
+    (params (ref e LmdbEnv) (ref key bytes) (ref val_b bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511) (le (len val_b) 16777216)))
+    (ret i64)
+    (body
+      (let txn (call lmdb_txn_begin e 0))
+      (if (eq txn 0) (then (ret -1)))
+      (let rc (call lmdb_txn_put e txn key val_b))
+      (if (ne rc 0)
+        (then
+          (do (call lmdb_txn_abort e txn))
+          (ret rc)))
+      (ret (call lmdb_txn_commit e txn))))
+
+  (fn lmdb_get
+    (params (ref e LmdbEnv) (ref key bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511)))
+    (ret bytes)
+    (body
+      (let txn (call lmdb_txn_begin e MDB_RDONLY))
+      (if (eq txn 0) (then (ret (alloc_bytes 0))))
+      (let out (call lmdb_txn_get e txn key))
+      (do (call lmdb_txn_abort e txn))
+      (ret out)))
+
+  (fn lmdb_del
+    (params (ref e LmdbEnv) (ref key bytes))
+    (eff alloc ffi)
+    (req (and (gt (len key) 0) (le (len key) 511)))
+    (ret i64)
+    (body
+      (let txn (call lmdb_txn_begin e 0))
+      (if (eq txn 0) (then (ret -1)))
+      (let rc (call lmdb_txn_del e txn key))
+      (if (ne rc 0)
+        (then
+          (do (call lmdb_txn_abort e txn))
+          (ret rc)))
+      (ret (call lmdb_txn_commit e txn))))
+
+  (fn lmdb_close
+    (params (mut e LmdbEnv))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let env (get e env))
+      (let fp (load (get e syms) 4))
+      (if (and (ne env 0) (ne fp 0))
+        (then
+          (do (call c::ffi_call1 fp env))
+          (set_field e env 0)))
+      (let lib (get e lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field e lib 0)))
+      (ret unit)))
+)

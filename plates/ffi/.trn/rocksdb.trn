@@ -1,0 +1,185 @@
+; Dynamic C FFI binding to RocksDB C API (`rocksdb/c.h`).
+(module ffi/rocksdb
+  (use ffi/cabi as c)
+
+  ; Symbol table inside RocksDb.syms (len == 12):
+  ;  0: rocksdb_options_create        1: rocksdb_options_destroy
+  ;  2: rocksdb_options_set_create_if_missing  3: rocksdb_open
+  ;  4: rocksdb_close                 5: rocksdb_writeoptions_create
+  ;  6: rocksdb_writeoptions_destroy  7: rocksdb_readoptions_create
+  ;  8: rocksdb_readoptions_destroy   9: rocksdb_put
+  ; 10: rocksdb_get                  11: rocksdb_delete
+  (struct RocksDb
+    (field lib i64)
+    (field db i64)
+    (field opts i64)
+    (field wopts i64)
+    (field ropts i64)
+    (field f_free i64)
+    (field syms buf))
+
+  (fn rocksdb_has_error
+    (params (ref err_msg bytes))
+    (eff)
+    (ens (eq result (gt (len err_msg) 0)))
+    (ret bool)
+    (body (ret (gt (len err_msg) 0))))
+
+  (fn load_rocksdb_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 12))
+    (ret buf)
+    (body
+      (let s (alloc 12))
+      (store s 0 (call c::ffi_sym lib "rocksdb_options_create"))
+      (store s 1 (call c::ffi_sym lib "rocksdb_options_destroy"))
+      (store s 2 (call c::ffi_sym lib "rocksdb_options_set_create_if_missing"))
+      (store s 3 (call c::ffi_sym lib "rocksdb_open"))
+      (store s 4 (call c::ffi_sym lib "rocksdb_close"))
+      (store s 5 (call c::ffi_sym lib "rocksdb_writeoptions_create"))
+      (store s 6 (call c::ffi_sym lib "rocksdb_writeoptions_destroy"))
+      (store s 7 (call c::ffi_sym lib "rocksdb_readoptions_create"))
+      (store s 8 (call c::ffi_sym lib "rocksdb_readoptions_destroy"))
+      (store s 9 (call c::ffi_sym lib "rocksdb_put"))
+      (store s 10 (call c::ffi_sym lib "rocksdb_get"))
+      (store s 11 (call c::ffi_sym lib "rocksdb_delete"))
+      (ret s)))
+
+  (fn take_rocks_err
+    (params (val f_free i64) (val err_ptr i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (if (eq err_ptr 0) (then (ret (alloc_bytes 0))))
+      (let msg (call c::ffi_read_cstr err_ptr 1024))
+      (if (ne f_free 0) (then (do (call c::ffi_call1 f_free err_ptr))))
+      (ret msg)))
+
+  (fn rocksdb_open_lib
+    (params (ref lib_path bytes) (ref dir_path bytes) (val create_if_missing bool))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len dir_path) 4096)))
+    (ret RocksDb)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "librocksdb.so" "librocksdb.dylib" "rocksdb.dll"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "librocksdb.so.8" "/opt/homebrew/lib/librocksdb.dylib" ""))))))
+      (let syms (call load_rocksdb_syms lib))
+      (let f_free (call c::ffi_sym lib "rocksdb_free"))
+      (if (or (eq lib 0) (eq (load syms 0) 0) (eq (load syms 3) 0))
+        (then (ret (new RocksDb lib 0 0 0 0 f_free syms))))
+      (let opts (call c::ffi_call0 (load syms 0)))
+      (if (eq opts 0) (then (ret (new RocksDb lib 0 0 0 0 f_free syms))))
+      (do (call c::ffi_call2 (load syms 2) opts (select create_if_missing 1 0)))
+      (let path_z (call c::ffi_cstr dir_path))
+      (let err_out (call c::ffi_alloc_out_ptr))
+      (let db (call c::ffi_call3 (load syms 3) opts (call c::ffi_bytes_ptr path_z) (call c::ffi_buf_ptr err_out)))
+      (let ep (load err_out 0))
+      (if (ne ep 0) (then (do (call take_rocks_err f_free ep))))
+      (if (eq db 0)
+        (then
+          (do (call c::ffi_call1 (load syms 1) opts))
+          (ret (new RocksDb lib 0 0 0 0 f_free syms))))
+      (let wopts (call c::ffi_call0 (load syms 5)))
+      (let ropts (call c::ffi_call0 (load syms 7)))
+      (ret (new RocksDb lib db opts wopts ropts f_free syms))))
+
+  (fn rocksdb_open
+    (params (ref dir_path bytes) (val create_if_missing bool))
+    (eff alloc ffi)
+    (req (le (len dir_path) 4096))
+    (ret RocksDb)
+    (body (ret (call rocksdb_open_lib "" dir_path create_if_missing))))
+
+  (fn rocksdb_is_open
+    (params (ref r RocksDb))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get r lib) 0) (ne (get r db) 0)))))
+
+  (fn rocksdb_put
+    (params (ref r RocksDb) (ref key bytes) (ref val_b bytes))
+    (eff alloc ffi)
+    (req (and (le (len key) 1048576) (le (len val_b) 16777216)))
+    (ret bytes)
+    (body
+      (let db (get r db))
+      (let fp (load (get r syms) 9))
+      (if (or (eq db 0) (eq fp 0)) (then (ret "rocksdb not open")))
+      (let err_out (call c::ffi_alloc_out_ptr))
+      (do (call c::ffi_call7 fp db (get r wopts) (call c::ffi_bytes_ptr key) (len key) (call c::ffi_bytes_ptr val_b) (len val_b) (call c::ffi_buf_ptr err_out)))
+      (ret (call take_rocks_err (get r f_free) (load err_out 0)))))
+
+  (fn rocksdb_get
+    (params (ref r RocksDb) (ref key bytes))
+    (eff alloc ffi)
+    (req (le (len key) 1048576))
+    (ret bytes)
+    (body
+      (let db (get r db))
+      (let fp (load (get r syms) 10))
+      (if (or (eq db 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let vlen_out (call c::ffi_alloc_out_ptr))
+      (let err_out (call c::ffi_alloc_out_ptr))
+      (let ptr (call c::ffi_call6 fp db (get r ropts) (call c::ffi_bytes_ptr key) (len key) (call c::ffi_buf_ptr vlen_out) (call c::ffi_buf_ptr err_out)))
+      (let ep (load err_out 0))
+      (if (ne ep 0) (then (do (call take_rocks_err (get r f_free) ep))))
+      (if (eq ptr 0) (then (ret (alloc_bytes 0))))
+      (let vlen (load vlen_out 0))
+      (let_mut out (alloc_bytes 0))
+      (if (and (gt vlen 0) (le vlen 16777216))
+        (then (set out (call c::ffi_read_bytes ptr vlen))))
+      (let ff (get r f_free))
+      (if (ne ff 0) (then (do (call c::ffi_call1 ff ptr))))
+      (ret out)))
+
+  (fn rocksdb_delete
+    (params (ref r RocksDb) (ref key bytes))
+    (eff alloc ffi)
+    (req (le (len key) 1048576))
+    (ret bytes)
+    (body
+      (let db (get r db))
+      (let fp (load (get r syms) 11))
+      (if (or (eq db 0) (eq fp 0)) (then (ret "rocksdb not open")))
+      (let err_out (call c::ffi_alloc_out_ptr))
+      (do (call c::ffi_call5 fp db (get r wopts) (call c::ffi_bytes_ptr key) (len key) (call c::ffi_buf_ptr err_out)))
+      (ret (call take_rocks_err (get r f_free) (load err_out 0)))))
+
+  (fn rocksdb_close
+    (params (mut r RocksDb))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let db (get r db))
+      (if (ne db 0)
+        (then
+          (do (call c::ffi_call1 (load (get r syms) 4) db))
+          (set_field r db 0)))
+      (let ro (get r ropts))
+      (if (ne ro 0)
+        (then
+          (do (call c::ffi_call1 (load (get r syms) 8) ro))
+          (set_field r ropts 0)))
+      (let wo (get r wopts))
+      (if (ne wo 0)
+        (then
+          (do (call c::ffi_call1 (load (get r syms) 6) wo))
+          (set_field r wopts 0)))
+      (let opt (get r opts))
+      (if (ne opt 0)
+        (then
+          (do (call c::ffi_call1 (load (get r syms) 1) opt))
+          (set_field r opts 0)))
+      (let lib (get r lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field r lib 0)))
+      (ret unit)))
+)

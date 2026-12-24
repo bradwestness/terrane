@@ -1,0 +1,322 @@
+; Dynamic C FFI binding to DuckDB (`libduckdb`) with CEL WHERE integration.
+(module ffi/duckdb
+  (use ffi/cabi as c)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as drv)
+  (use ext/cel/sql as csql)
+
+  (const DUCKDB_SUCCESS i64 0)
+  (const DUCKDB_ERROR i64 1)
+
+  ; Symbol table inside DuckDb.syms (len == 18):
+  ;  0: duckdb_open             1: duckdb_close              2: duckdb_connect
+  ;  3: duckdb_disconnect       4: duckdb_library_version    5: duckdb_query
+  ;  6: duckdb_destroy_result   7: duckdb_row_count          8: duckdb_column_count
+  ;  9: duckdb_value_int64     10: duckdb_value_varchar     11: duckdb_value_double
+  ; 12: duckdb_result_error    13: duckdb_free              14: duckdb_prepare
+  ; 15: duckdb_bind_int64      16: duckdb_bind_varchar_length 17: duckdb_execute_prepared
+  (struct DuckDb
+    (field lib i64)
+    (field db i64)
+    (field conn i64)
+    (field f_bind_null i64)
+    (field f_destroy_prep i64)
+    (field syms buf))
+
+  (struct DuckResult
+    (field ok bool)
+    (field raw buf))
+
+  (fn duckdb_rc_ok
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 0)))
+    (ret bool)
+    (body (ret (eq rc 0))))
+
+  (fn duckdb_build_select
+    (params (ref table bytes) (ref cols bytes) (ref where_clause bytes))
+    (eff alloc)
+    (req (and (le (len table) 128) (le (len cols) 4096) (le (len where_clause) 16384)))
+    (ret bytes)
+    (body
+      (if (eq (len cols) 0) (then (ret (alloc_bytes 0))))
+      (let qt (call drv::sql_quote_ident table 2))
+      (if (eq (len qt) 0) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "SELECT "))
+      (do (call sb::str_buf_push_bytes b cols))
+      (do (call sb::str_buf_push_bytes b " FROM "))
+      (do (call sb::str_buf_push_bytes b qt))
+      (if (gt (len where_clause) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " WHERE "))
+          (do (call sb::str_buf_push_bytes b where_clause))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn load_duckdb_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 18))
+    (ret buf)
+    (body
+      (let s (alloc 18))
+      (store s 0 (call c::ffi_sym lib "duckdb_open"))
+      (store s 1 (call c::ffi_sym lib "duckdb_close"))
+      (store s 2 (call c::ffi_sym lib "duckdb_connect"))
+      (store s 3 (call c::ffi_sym lib "duckdb_disconnect"))
+      (store s 4 (call c::ffi_sym lib "duckdb_library_version"))
+      (store s 5 (call c::ffi_sym lib "duckdb_query"))
+      (store s 6 (call c::ffi_sym lib "duckdb_destroy_result"))
+      (store s 7 (call c::ffi_sym lib "duckdb_row_count"))
+      (store s 8 (call c::ffi_sym lib "duckdb_column_count"))
+      (store s 9 (call c::ffi_sym lib "duckdb_value_int64"))
+      (store s 10 (call c::ffi_sym lib "duckdb_value_varchar"))
+      (store s 11 (call c::ffi_sym lib "duckdb_value_double"))
+      (store s 12 (call c::ffi_sym lib "duckdb_result_error"))
+      (store s 13 (call c::ffi_sym lib "duckdb_free"))
+      (store s 14 (call c::ffi_sym lib "duckdb_prepare"))
+      (store s 15 (call c::ffi_sym lib "duckdb_bind_int64"))
+      (store s 16 (call c::ffi_sym lib "duckdb_bind_varchar_length"))
+      (store s 17 (call c::ffi_sym lib "duckdb_execute_prepared"))
+      (ret s)))
+
+  (fn duckdb_open_lib
+    (params (ref lib_path bytes) (ref db_path bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len db_path) 4096)))
+    (ret DuckDb)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libduckdb.so" "libduckdb.dylib" "duckdb.dll"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "/usr/local/lib/libduckdb.so" "/opt/homebrew/lib/libduckdb.dylib" ""))))))
+      (let syms (call load_duckdb_syms lib))
+      (let f_bn (call c::ffi_sym lib "duckdb_bind_null"))
+      (let f_dp (call c::ffi_sym lib "duckdb_destroy_prepare"))
+      (if (or (eq lib 0) (eq (load syms 0) 0) (eq (load syms 2) 0))
+        (then (ret (new DuckDb lib 0 0 f_bn f_dp syms))))
+      (let out_db (call c::ffi_alloc_out_ptr))
+      (let_mut p_ptr 0)
+      (let path_z (call c::ffi_cstr db_path))
+      (if (gt (len db_path) 0) (then (set p_ptr (call c::ffi_bytes_ptr path_z))))
+      (let rc0 (call c::ffi_i32_sext (call c::ffi_call2 (load syms 0) p_ptr (call c::ffi_buf_ptr out_db))))
+      (let db (load out_db 0))
+      (if (or (ne rc0 0) (eq db 0))
+        (then (ret (new DuckDb lib 0 0 f_bn f_dp syms))))
+      (let out_conn (call c::ffi_alloc_out_ptr))
+      (let rc1 (call c::ffi_i32_sext (call c::ffi_call2 (load syms 2) db (call c::ffi_buf_ptr out_conn))))
+      (let conn (load out_conn 0))
+      (if (or (ne rc1 0) (eq conn 0))
+        (then
+          (do (call c::ffi_call1 (load syms 1) (call c::ffi_buf_ptr out_db)))
+          (ret (new DuckDb lib 0 0 f_bn f_dp syms))))
+      (ret (new DuckDb lib db conn f_bn f_dp syms))))
+
+  (fn duckdb_open
+    (params (ref db_path bytes))
+    (eff alloc ffi)
+    (req (le (len db_path) 4096))
+    (ret DuckDb)
+    (body (ret (call duckdb_open_lib "" db_path))))
+
+  (fn duckdb_is_open
+    (params (ref d DuckDb))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get d lib) 0) (ne (get d db) 0) (ne (get d conn) 0)))))
+
+  (fn duckdb_version
+    (params (ref d DuckDb))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get d syms) 4))
+      (if (eq fp 0) (then (ret (alloc_bytes 0))))
+      (ret (call c::ffi_read_cstr (call c::ffi_call0 fp) 64))))
+
+  (fn duckdb_query
+    (params (ref d DuckDb) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret DuckResult)
+    (body
+      (let raw (alloc 8))
+      (let conn (get d conn))
+      (let fp (load (get d syms) 5))
+      (if (or (eq conn 0) (eq fp 0)) (then (ret (new DuckResult false raw))))
+      (let sql_z (call c::ffi_cstr sql))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call3 fp conn (call c::ffi_bytes_ptr sql_z) (call c::ffi_buf_ptr raw))))
+      (ret (new DuckResult (eq rc 0) raw))))
+
+  (fn duckdb_exec
+    (params (ref d DuckDb) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let res (call duckdb_query d sql))
+      (let ok (get res ok))
+      (do (call duckdb_destroy_result d res))
+      (ret (select ok 0 1))))
+
+  (fn duckdb_bind_params_inner
+    (params (ref d DuckDb) (val stmt i64) (ref plist bytes))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let n (call drv::params_count plist))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let kind (call drv::params_kind_at plist i))
+        (let bidx (add i 1))
+        (let_mut rc 1)
+        (if (eq kind 0)
+          (then (set rc (call c::ffi_i32_sext (call c::ffi_call2 (get d f_bind_null) stmt bidx))))
+          (elif (or (eq kind 1) (eq kind 3))
+            (set rc (call c::ffi_i32_sext (call c::ffi_call3 (load (get d syms) 15) stmt bidx (call drv::params_int_at plist i)))))
+          (elif (eq kind 2)
+            (let txt (call drv::params_text_at plist i))
+            (if (le (len txt) 65535)
+              (then
+                (let tz (call c::ffi_cstr txt))
+                (set rc (call c::ffi_i32_sext (call c::ffi_call4 (load (get d syms) 16) stmt bidx (call c::ffi_bytes_ptr tz) (len txt)))))
+              (else (set rc 1)))))
+        (if (ne rc 0) (then (ret rc)))
+        (set i (add i 1)))
+      (ret 0)))
+
+  (fn duckdb_query_cel
+    (params (ref d DuckDb) (ref table bytes) (ref cols bytes) (ref cel_expr bytes) (ref schema_cols bytes))
+    (eff alloc ffi)
+    (req (and (le (len table) 128) (le (len cols) 4096)))
+    (ret DuckResult)
+    (body
+      (let raw (alloc 8))
+      (let conn (get d conn))
+      (let f_prep (load (get d syms) 14))
+      (let f_exec (load (get d syms) 17))
+      (if (or (eq conn 0) (eq f_prep 0) (eq f_exec 0)) (then (ret (new DuckResult false raw))))
+      (let comp (call csql::compile_where cel_expr schema_cols 2))
+      (if (not (call csql::where_is_ok comp)) (then (ret (new DuckResult false raw))))
+      (let wsql (call csql::where_sql comp))
+      (if (gt (len wsql) 16384) (then (ret (new DuckResult false raw))))
+      (let full_sql (call duckdb_build_select table cols wsql))
+      (if (or (eq (len full_sql) 0) (gt (len full_sql) 65535)) (then (ret (new DuckResult false raw))))
+      (let sql_z (call c::ffi_cstr full_sql))
+      (let out_stmt (call c::ffi_alloc_out_ptr))
+      (let rc0 (call c::ffi_i32_sext (call c::ffi_call3 f_prep conn (call c::ffi_bytes_ptr sql_z) (call c::ffi_buf_ptr out_stmt))))
+      (let stmt (load out_stmt 0))
+      (if (or (ne rc0 0) (eq stmt 0)) (then (ret (new DuckResult false raw))))
+      (let brc (call duckdb_bind_params_inner d stmt (call csql::where_params comp)))
+      (let_mut rc1 1)
+      (if (eq brc 0)
+        (then (set rc1 (call c::ffi_i32_sext (call c::ffi_call2 f_exec stmt (call c::ffi_buf_ptr raw))))))
+      (do (call c::ffi_call1 (get d f_destroy_prep) (call c::ffi_buf_ptr out_stmt)))
+      (ret (new DuckResult (eq rc1 0) raw))))
+
+  (fn duckdb_row_count
+    (params (ref d DuckDb) (ref res DuckResult))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get d syms) 7))
+      (if (eq fp 0) (then (ret 0)))
+      (ret (call c::ffi_call1 fp (call c::ffi_buf_ptr (get res raw))))))
+
+  (fn duckdb_col_count
+    (params (ref d DuckDb) (ref res DuckResult))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get d syms) 8))
+      (if (eq fp 0) (then (ret 0)))
+      (ret (call c::ffi_call1 fp (call c::ffi_buf_ptr (get res raw))))))
+
+  (fn duckdb_val_i64
+    (params (ref d DuckDb) (ref res DuckResult) (val col i64) (val row i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get d syms) 9))
+      (if (eq fp 0) (then (ret 0)))
+      (ret (call c::ffi_call3 fp (call c::ffi_buf_ptr (get res raw)) col row))))
+
+  (fn duckdb_val_text
+    (params (ref d DuckDb) (ref res DuckResult) (val col i64) (val row i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get d syms) 10))
+      (if (eq fp 0) (then (ret (alloc_bytes 0))))
+      (let ptr (call c::ffi_call3 fp (call c::ffi_buf_ptr (get res raw)) col row))
+      (if (eq ptr 0) (then (ret (alloc_bytes 0))))
+      (let out (call c::ffi_read_cstr ptr 1048576))
+      (let f_free (load (get d syms) 13))
+      (if (ne f_free 0) (then (do (call c::ffi_call1 f_free ptr))))
+      (ret out)))
+
+  (fn duckdb_val_f64
+    (params (ref d DuckDb) (ref res DuckResult) (val col i64) (val row i64))
+    (eff alloc ffi)
+    (ret f64)
+    (body
+      (let fp (load (get d syms) 11))
+      (if (eq fp 0) (then (ret (i64_to_f64 0))))
+      (let iargs (alloc 8))
+      (let fargs (alloc 8))
+      (store iargs 0 (call c::ffi_buf_ptr (get res raw)))
+      (store iargs 1 col)
+      (store iargs 2 row)
+      (ret (call c::ffi_call_f64_raw fp iargs fargs))))
+
+  (fn duckdb_result_error
+    (params (ref d DuckDb) (ref res DuckResult))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get d syms) 12))
+      (if (eq fp 0) (then (ret (alloc_bytes 0))))
+      (ret (call c::ffi_read_cstr (call c::ffi_call1 fp (call c::ffi_buf_ptr (get res raw))) 1024))))
+
+  (fn duckdb_destroy_result
+    (params (ref d DuckDb) (ref res DuckResult))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let fp (load (get d syms) 6))
+      (if (ne fp 0) (then (do (call c::ffi_call1 fp (call c::ffi_buf_ptr (get res raw))))))
+      (ret unit)))
+
+  (fn duckdb_close
+    (params (mut d DuckDb))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let conn (get d conn))
+      (if (ne conn 0)
+        (then
+          (let p (call c::ffi_alloc_out_ptr))
+          (store p 0 conn)
+          (do (call c::ffi_call1 (load (get d syms) 3) (call c::ffi_buf_ptr p)))
+          (set_field d conn 0)))
+      (let db (get d db))
+      (if (ne db 0)
+        (then
+          (let p2 (call c::ffi_alloc_out_ptr))
+          (store p2 0 db)
+          (do (call c::ffi_call1 (load (get d syms) 1) (call c::ffi_buf_ptr p2)))
+          (set_field d db 0)))
+      (let lib (get d lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field d lib 0)))
+      (ret unit)))
+)

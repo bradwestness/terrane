@@ -13,6 +13,7 @@ C-string / handle helpers.
 - Wasm size: <= 16 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
+- Max fn params: <= 10
 - Overflow: checked
 
 ## Behavior
@@ -137,9 +138,21 @@ Invokes a 6-argument C function returning an integer or pointer.
 
 ### `ffi_call_many(fn_ptr: int, args: buf, argc: int) -> int`
 
-Invokes a C function with `argc` (`0..=8`) integer/pointer arguments packed in `args[0..argc]`.
+Invokes a C function with `argc` (`0..=16`) integer/pointer arguments packed in `args[0..argc]`.
 
-- Given `argc >= 0 and argc <= 8 and argc <= len(args)`
+- Given `argc >= 0 and argc <= 16 and argc <= len(args)`
+- Unchecked: `dynamic C FFI native call boundary`
+
+### `ffi_call7(fn_ptr: int, a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int) -> int`
+
+Invokes a 7-argument C function returning an integer or pointer.
+
+- Unchecked: `dynamic C FFI native call boundary`
+
+### `ffi_call8(fn_ptr: int, a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int) -> int`
+
+Invokes an 8-argument C function returning an integer or pointer.
+
 - Unchecked: `dynamic C FFI native call boundary`
 
 ### `ffi_call_f64_1(fn_ptr: int, f0: f64) -> f64`
@@ -207,3 +220,48 @@ Writes a little-endian 64-bit integer `val` to `ptr + byte_off`, returning `1` o
 if `ptr == 0`.
 
 - Unchecked: `dynamic C FFI raw memory write boundary`
+
+### `ffi_read_u32(ptr: int, byte_off: int) -> int`
+
+Reads an unsigned little-endian 32-bit integer from `ptr + byte_off` (`0` if `ptr == 0`).
+
+- Unchecked: `dynamic C FFI raw memory read boundary`
+
+### `ffi_read_i32(ptr: int, byte_off: int) -> int`
+
+Reads a sign-extended little-endian 32-bit integer from `ptr + byte_off` (`0` if `ptr == 0`).
+
+- Unchecked: `dynamic C FFI raw memory read boundary`
+
+### `ffi_write_u32(ptr: int, byte_off: int, val: int) -> int`
+
+Writes a little-endian 32-bit integer `val` to `ptr + byte_off`, returning `4` on success or `0`
+if `ptr == 0`.
+
+- Unchecked: `dynamic C FFI raw memory write boundary`
+
+### `ffi_read_u16(ptr: int, byte_off: int) -> int`
+
+Reads an unsigned little-endian 16-bit integer from `ptr + byte_off` (`0` if `ptr == 0`).
+
+- Unchecked: `dynamic C FFI raw memory read boundary`
+
+### `ffi_write_u16(ptr: int, byte_off: int, val: int) -> int`
+
+Writes a little-endian 16-bit integer `val` to `ptr + byte_off`, returning `2` on success or `0`
+if `ptr == 0`.
+
+- Unchecked: `dynamic C FFI raw memory write boundary`
+
+### `ffi_i32_sext(v: int) -> int`
+
+Sign-extends the low 32 bits of `v` into a signed 64-bit integer.
+
+- Returns `result >= -2147483648 and result <= 2147483647`
+
+| v | returns |
+| --- | --- |
+| 0 | 0 |
+| 100 | 100 |
+| 4294967295 | -1 |
+| 4294967294 | -2 |

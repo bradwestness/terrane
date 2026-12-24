@@ -4,9 +4,8 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene) are now shipped.
 
-## Now — Native C FFI Bindings & Desktop Integration
-- **Native DB, Enterprise Auth & Desktop Integration on `ffi` (`plates/ffi/`):** Building on the shipped capability-gated `ffi` runtime (`ffi/cabi`, `ffi/sqlite`), add opt-in dynamic bindings strictly for unavoidable OS and vendor libraries:
-  - *Embedded & Enterprise DB FFI:* DuckDB (`libduckdb`), RocksDB/LMDB, Oracle (`ODPI-C`), ODBC (`unixODBC`/`odbc32`), and OS Kerberos/GSSAPI/SSPI (unlocking Active Directory / Windows Integrated Auth for `ext/mssql`, `ext/kafka`, and `ext/postgres`).
+## Now — Native Desktop & OS Services (`ffi/desktop`)
+- **Native Desktop & OS Services (`plates/ffi/desktop`):** Building on the shipped capability-gated `ffi` runtime (`plates/ffi/{cabi,sqlite,duckdb,lmdb,rocksdb,odbc,oracle,krb5}`), add opt-in cross-platform desktop OS bindings:
   - *Native Desktop & OS Services (`ffi/desktop`):* System WebView (`WebView2` / `WKWebView` / `WebKitGTK` for tiny native Pave desktop shells), system tray / menu bar (`Shell_NotifyIconW` / `NSStatusBar` / `StatusNotifierItem`), native file/alert dialogs, OS notifications, and OS keychains (`DPAPI` / macOS Keychain / `libsecret`).
   - *Cross-Platform Host Telemetry Tray Sample (`examples/`):* One cross-compiled Linux/macOS/Windows menu-bar/systray monitor exercising native CPU/GPU/thermal telemetry FFI, pure Z3-verified Terrane SVG sparkline & area graphs in a native Pave WebView popup, threshold OS notifications with hysteresis/cooldown, native Save dialogs for SVG/CSV/DB snapshots, and OS Keychain storage for optional alert webhooks.
 

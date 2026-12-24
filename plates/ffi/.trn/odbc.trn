@@ -1,0 +1,394 @@
+; Dynamic C FFI binding to ODBC 3.x Driver Manager (unixODBC / iODBC / odbc32.dll).
+(module ffi/odbc
+  (use ffi/cabi as c)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as drv)
+  (use ext/cel/sql as csql)
+
+  (const SQL_SUCCESS i64 0)
+  (const SQL_SUCCESS_WITH_INFO i64 1)
+  (const SQL_NO_DATA i64 100)
+  (const SQL_ERROR i64 -1)
+  (const SQL_HANDLE_ENV i64 1)
+  (const SQL_HANDLE_DBC i64 2)
+  (const SQL_HANDLE_STMT i64 3)
+  (const SQL_C_CHAR i64 1)
+  (const SQL_C_SBIGINT i64 -25)
+  (const SQL_C_DOUBLE i64 8)
+  (const SQL_VARCHAR i64 12)
+  (const SQL_BIGINT i64 -5)
+  (const SQL_PARAM_INPUT i64 1)
+  (const SQL_NTS i64 -3)
+  (const SQL_NULL_DATA i64 -1)
+
+  ; Symbol table inside OdbcConn.syms (len == 15):
+  ;  0: SQLAllocHandle    1: SQLFreeHandle     2: SQLSetEnvAttr
+  ;  3: SQLDriverConnect  4: SQLDisconnect     5: SQLExecDirect
+  ;  6: SQLPrepare        7: SQLBindParameter  8: SQLExecute
+  ;  9: SQLFetch         10: SQLNumResultCols 11: SQLGetData
+  ; 12: SQLGetDiagRec    13: SQLCloseCursor   14: SQLRowCount
+  (struct OdbcConn
+    (field lib i64)
+    (field henv i64)
+    (field hdbc i64)
+    (field connected bool)
+    (field syms buf))
+
+  (fn odbc_rc_ok
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (or (eq rc 0) (eq rc 1))))
+    (ret bool)
+    (body (ret (or (eq rc 0) (eq rc 1)))))
+
+  (fn odbc_rc_no_data
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 100)))
+    (ret bool)
+    (body (ret (eq rc 100))))
+
+  (fn sext16
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band v 65535))
+      (if (ge u 32768) (then (ret (sub u 65536))))
+      (ret u)))
+
+  (fn odbc_build_select
+    (params (ref table bytes) (ref cols bytes) (ref where_clause bytes))
+    (eff alloc)
+    (req (and (le (len table) 128) (le (len cols) 4096) (le (len where_clause) 16384)))
+    (ret bytes)
+    (body
+      (if (eq (len cols) 0) (then (ret (alloc_bytes 0))))
+      (let qt (call drv::sql_quote_ident table 1))
+      (if (eq (len qt) 0) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "SELECT "))
+      (do (call sb::str_buf_push_bytes b cols))
+      (do (call sb::str_buf_push_bytes b " FROM "))
+      (do (call sb::str_buf_push_bytes b qt))
+      (if (gt (len where_clause) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " WHERE "))
+          (do (call sb::str_buf_push_bytes b where_clause))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn load_odbc_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 15))
+    (ret buf)
+    (body
+      (let s (alloc 15))
+      (store s 0 (call c::ffi_sym lib "SQLAllocHandle"))
+      (store s 1 (call c::ffi_sym lib "SQLFreeHandle"))
+      (store s 2 (call c::ffi_sym lib "SQLSetEnvAttr"))
+      (store s 3 (call c::ffi_sym lib "SQLDriverConnect"))
+      (store s 4 (call c::ffi_sym lib "SQLDisconnect"))
+      (store s 5 (call c::ffi_sym lib "SQLExecDirect"))
+      (store s 6 (call c::ffi_sym lib "SQLPrepare"))
+      (store s 7 (call c::ffi_sym lib "SQLBindParameter"))
+      (store s 8 (call c::ffi_sym lib "SQLExecute"))
+      (store s 9 (call c::ffi_sym lib "SQLFetch"))
+      (store s 10 (call c::ffi_sym lib "SQLNumResultCols"))
+      (store s 11 (call c::ffi_sym lib "SQLGetData"))
+      (store s 12 (call c::ffi_sym lib "SQLGetDiagRec"))
+      (store s 13 (call c::ffi_sym lib "SQLCloseCursor"))
+      (store s 14 (call c::ffi_sym lib "SQLRowCount"))
+      (ret s)))
+
+  (fn odbc_open_lib
+    (params (ref lib_path bytes) (ref conn_str bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len conn_str) 8192)))
+    (ret OdbcConn)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libodbc.so.2" "libodbc.so" "odbc32.dll"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "libiodbc.dylib" "/opt/homebrew/lib/libodbc.dylib" ""))))))
+      (let syms (call load_odbc_syms lib))
+      (if (or (eq lib 0) (eq (load syms 0) 0) (eq (load syms 2) 0))
+        (then (ret (new OdbcConn lib 0 0 false syms))))
+      (let out_env (call c::ffi_alloc_out_ptr))
+      (let rc0 (call sext16 (call c::ffi_call3 (load syms 0) SQL_HANDLE_ENV 0 (call c::ffi_buf_ptr out_env))))
+      (let henv (load out_env 0))
+      (if (or (not (call odbc_rc_ok rc0)) (eq henv 0))
+        (then (ret (new OdbcConn lib 0 0 false syms))))
+      ; SQL_ATTR_ODBC_VERSION = 200, SQL_OV_ODBC3 = 3
+      (let rc1 (call sext16 (call c::ffi_call4 (load syms 2) henv 200 3 0)))
+      (if (not (call odbc_rc_ok rc1))
+        (then
+          (do (call c::ffi_call2 (load syms 1) SQL_HANDLE_ENV henv))
+          (ret (new OdbcConn lib 0 0 false syms))))
+      (let out_dbc (call c::ffi_alloc_out_ptr))
+      (let rc2 (call sext16 (call c::ffi_call3 (load syms 0) SQL_HANDLE_DBC henv (call c::ffi_buf_ptr out_dbc))))
+      (let hdbc (load out_dbc 0))
+      (if (or (not (call odbc_rc_ok rc2)) (eq hdbc 0))
+        (then
+          (do (call c::ffi_call2 (load syms 1) SQL_HANDLE_ENV henv))
+          (ret (new OdbcConn lib 0 0 false syms))))
+      (if (eq (len conn_str) 0)
+        (then (ret (new OdbcConn lib henv hdbc false syms))))
+      (let cs_z (call c::ffi_cstr conn_str))
+      (let out_cs (alloc_bytes 1024))
+      (let out_len (call c::ffi_alloc_out_ptr))
+      (let rc3 (call sext16 (call c::ffi_call8 (load syms 3) hdbc 0 (call c::ffi_bytes_ptr cs_z) (len conn_str)
+                                  (call c::ffi_bytes_ptr out_cs) 1024 (call c::ffi_buf_ptr out_len) 0)))
+      (ret (new OdbcConn lib henv hdbc (call odbc_rc_ok rc3) syms))))
+
+  (fn odbc_connect
+    (params (ref conn_str bytes))
+    (eff alloc ffi)
+    (req (le (len conn_str) 8192))
+    (ret OdbcConn)
+    (body (ret (call odbc_open_lib "" conn_str))))
+
+  (fn odbc_has_env
+    (params (ref conn OdbcConn))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get conn lib) 0) (ne (get conn henv) 0)))))
+
+  (fn odbc_is_connected
+    (params (ref conn OdbcConn))
+    (eff)
+    (ret bool)
+    (body (ret (and (get conn connected) (ne (get conn hdbc) 0)))))
+
+  (fn odbc_stmt_alloc
+    (params (ref conn OdbcConn))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let hdbc (get conn hdbc))
+      (let fp (load (get conn syms) 0))
+      (if (or (eq hdbc 0) (eq fp 0)) (then (ret 0)))
+      (let out_st (call c::ffi_alloc_out_ptr))
+      (let rc (call sext16 (call c::ffi_call3 fp SQL_HANDLE_STMT hdbc (call c::ffi_buf_ptr out_st))))
+      (if (not (call odbc_rc_ok rc)) (then (ret 0)))
+      (ret (load out_st 0))))
+
+  (fn odbc_stmt_free
+    (params (ref conn OdbcConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let fp (load (get conn syms) 1))
+      (if (and (ne stmt 0) (ne fp 0))
+        (then (do (call c::ffi_call2 fp SQL_HANDLE_STMT stmt))))
+      (ret unit)))
+
+  (fn odbc_exec_direct
+    (params (ref conn OdbcConn) (val stmt i64) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 5))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let sql_z (call c::ffi_cstr sql))
+      (ret (call sext16 (call c::ffi_call3 fp stmt (call c::ffi_bytes_ptr sql_z) (len sql))))))
+
+  (fn odbc_prepare
+    (params (ref conn OdbcConn) (val stmt i64) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 6))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let sql_z (call c::ffi_cstr sql))
+      (ret (call sext16 (call c::ffi_call3 fp stmt (call c::ffi_bytes_ptr sql_z) (len sql))))))
+
+  (fn odbc_bind_i64
+    (params (ref conn OdbcConn) (val stmt i64) (val param_idx i64) (ref val_buf buf))
+    (eff alloc ffi)
+    (req (and (ge (len val_buf) 1) (ge param_idx 1)))
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 7))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let args (alloc 16))
+      (store args 0 stmt)
+      (store args 1 param_idx)
+      (store args 2 SQL_PARAM_INPUT)
+      (store args 3 SQL_C_SBIGINT)
+      (store args 4 SQL_BIGINT)
+      (store args 5 0)
+      (store args 6 0)
+      (store args 7 (call c::ffi_buf_ptr val_buf))
+      (store args 8 8)
+      (store args 9 0)
+      (ret (call sext16 (call c::ffi_call_many fp args 10)))))
+
+  (fn odbc_bind_text
+    (params (ref conn OdbcConn) (val stmt i64) (val param_idx i64) (ref text_z bytes) (ref len_buf buf))
+    (eff alloc ffi)
+    (req (and (ge (len len_buf) 1) (ge param_idx 1)))
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 7))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let args (alloc 16))
+      (store args 0 stmt)
+      (store args 1 param_idx)
+      (store args 2 SQL_PARAM_INPUT)
+      (store args 3 SQL_C_CHAR)
+      (store args 4 SQL_VARCHAR)
+      (store args 5 (len text_z))
+      (store args 6 0)
+      (store args 7 (call c::ffi_bytes_ptr text_z))
+      (store args 8 (len text_z))
+      (store args 9 (call c::ffi_buf_ptr len_buf))
+      (ret (call sext16 (call c::ffi_call_many fp args 10)))))
+
+  (fn odbc_execute
+    (params (ref conn OdbcConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 8))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (ret (call sext16 (call c::ffi_call1 fp stmt)))))
+
+  (fn odbc_query_cel
+    (params (ref conn OdbcConn) (val stmt i64) (ref table bytes) (ref cols bytes) (ref cel_expr bytes) (ref schema_cols bytes))
+    (eff alloc ffi)
+    (req (and (le (len table) 128) (le (len cols) 4096)))
+    (ret i64)
+    (body
+      (let comp (call csql::compile_where cel_expr schema_cols 3))
+      (if (not (call csql::where_is_ok comp)) (then (ret -1)))
+      (let wsql (call csql::where_sql comp))
+      (if (gt (len wsql) 16384) (then (ret -1)))
+      (let full_sql (call odbc_build_select table cols wsql))
+      (if (or (eq (len full_sql) 0) (gt (len full_sql) 65535)) (then (ret -1)))
+      (let prc (call odbc_prepare conn stmt full_sql))
+      (if (not (call odbc_rc_ok prc)) (then (ret prc)))
+      (let plist (call csql::where_params comp))
+      (let n (call drv::params_count plist))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let kind (call drv::params_kind_at plist i))
+        (let bidx (add i 1))
+        (let_mut brc -1)
+        (if (or (eq kind 1) (eq kind 3))
+          (then
+            (let vb (alloc 1))
+            (store vb 0 (call drv::params_int_at plist i))
+            (set brc (call odbc_bind_i64 conn stmt bidx vb)))
+          (elif (eq kind 2)
+            (let txt (call drv::params_text_at plist i))
+            (if (le (len txt) 65535)
+              (then
+                (let tz (call c::ffi_cstr txt))
+                (let lb (alloc 1))
+                (store lb 0 (len txt))
+                (set brc (call odbc_bind_text conn stmt bidx tz lb)))
+              (else (set brc -1))))
+          (elif (eq kind 0)
+            (let nb (alloc 1))
+            (store nb 0 SQL_NULL_DATA)
+            (set brc (call odbc_bind_text conn stmt bidx "" nb))))
+        (if (not (call odbc_rc_ok brc)) (then (ret brc)))
+        (set i (add i 1)))
+      (ret (call odbc_execute conn stmt))))
+
+  (fn odbc_fetch
+    (params (ref conn OdbcConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 9))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (ret (call sext16 (call c::ffi_call1 fp stmt)))))
+
+  (fn odbc_col_i64
+    (params (ref conn OdbcConn) (val stmt i64) (val col_1based i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get conn syms) 11))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret 0)))
+      (let val_out (call c::ffi_alloc_out_ptr))
+      (let ind_out (call c::ffi_alloc_out_ptr))
+      (let rc (call sext16 (call c::ffi_call6 fp stmt col_1based SQL_C_SBIGINT (call c::ffi_buf_ptr val_out) 8 (call c::ffi_buf_ptr ind_out))))
+      (if (not (call odbc_rc_ok rc)) (then (ret 0)))
+      (ret (load val_out 0))))
+
+  (fn odbc_col_text
+    (params (ref conn OdbcConn) (val stmt i64) (val col_1based i64) (val max_len i64))
+    (eff alloc ffi)
+    (req (and (ge max_len 1) (le max_len 1048576)))
+    (ret bytes)
+    (body
+      (let fp (load (get conn syms) 11))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let buf_b (alloc_bytes (add max_len 1)))
+      (let ind_out (call c::ffi_alloc_out_ptr))
+      (let rc (call sext16 (call c::ffi_call6 fp stmt col_1based SQL_C_CHAR (call c::ffi_bytes_ptr buf_b) (add max_len 1) (call c::ffi_buf_ptr ind_out))))
+      (if (not (call odbc_rc_ok rc)) (then (ret (alloc_bytes 0))))
+      (let ind (load ind_out 0))
+      (if (le ind 0) (then (ret (alloc_bytes 0))))
+      (let take (select (gt ind max_len) max_len ind))
+      (ret (call c::ffi_read_bytes (call c::ffi_bytes_ptr buf_b) take))))
+
+  (fn odbc_diag_message
+    (params (ref conn OdbcConn) (val handle_type i64) (val handle i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get conn syms) 12))
+      (if (or (eq handle 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let state_b (alloc_bytes 16))
+      (let native_b (call c::ffi_alloc_out_ptr))
+      (let msg_b (alloc_bytes 512))
+      (let mlen_b (call c::ffi_alloc_out_ptr))
+      (let rc (call sext16 (call c::ffi_call8 fp handle_type handle 1 (call c::ffi_bytes_ptr state_b)
+                                 (call c::ffi_buf_ptr native_b) (call c::ffi_bytes_ptr msg_b) 512 (call c::ffi_buf_ptr mlen_b))))
+      (if (not (call odbc_rc_ok rc)) (then (ret (alloc_bytes 0))))
+      (let st_s (call c::ffi_read_cstr (call c::ffi_bytes_ptr state_b) 8))
+      (let mg_s (call c::ffi_read_cstr (call c::ffi_bytes_ptr msg_b) 511))
+      (let sb0 (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes sb0 st_s))
+      (do (call sb::str_buf_push_bytes sb0 ": "))
+      (do (call sb::str_buf_push_bytes sb0 mg_s))
+      (ret (call sb::str_buf_finish sb0))))
+
+  (fn odbc_close
+    (params (mut conn OdbcConn))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let hdbc (get conn hdbc))
+      (if (ne hdbc 0)
+        (then
+          (if (get conn connected)
+            (then
+              (do (call c::ffi_call1 (load (get conn syms) 4) hdbc))
+              (set_field conn connected false)))
+          (do (call c::ffi_call2 (load (get conn syms) 1) SQL_HANDLE_DBC hdbc))
+          (set_field conn hdbc 0)))
+      (let henv (get conn henv))
+      (if (ne henv 0)
+        (then
+          (do (call c::ffi_call2 (load (get conn syms) 1) SQL_HANDLE_ENV henv))
+          (set_field conn henv 0)))
+      (let lib (get conn lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field conn lib 0)))
+      (ret unit)))
+)

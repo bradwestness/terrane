@@ -1,0 +1,354 @@
+; Dynamic C FFI binding to Oracle Database via ODPI-C (`libodpic`).
+(module ffi/oracle
+  (use ffi/cabi as c)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as drv)
+  (use ext/cel/sql as csql)
+
+  (const DPI_SUCCESS i64 0)
+  (const DPI_FAILURE i64 -1)
+  (const DPI_MAJOR_VERSION i64 5)
+  (const DPI_MINOR_VERSION i64 0)
+  (const DPI_NATIVE_TYPE_INT64 i64 3000)
+  (const DPI_NATIVE_TYPE_DOUBLE i64 3003)
+  (const DPI_NATIVE_TYPE_BYTES i64 3004)
+
+  ; Symbol table inside OracleConn.syms (len == 14):
+  ;  0: dpiContext_createWithParams  1: dpiContext_destroy    2: dpiConn_create
+  ;  3: dpiConn_close                4: dpiConn_release       5: dpiConn_ping
+  ;  6: dpiConn_commit               7: dpiConn_prepareStmt   8: dpiStmt_bindValueByPos
+  ;  9: dpiStmt_execute             10: dpiStmt_fetch        11: dpiStmt_getQueryValue
+  ; 12: dpiStmt_release             13: dpiContext_getError
+  (struct OracleConn
+    (field lib i64)
+    (field ctx i64)
+    (field conn i64)
+    (field syms buf))
+
+  (fn oracle_rc_ok
+    (params (val rc i64))
+    (eff)
+    (ens (eq result (eq rc 0)))
+    (ret bool)
+    (body (ret (eq rc 0))))
+
+  (fn oracle_rewrite_binds
+    (params (ref sql bytes))
+    (eff alloc)
+    (ens (eq (len result) (len sql)))
+    (ret bytes)
+    (body
+      (let n (len sql))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (let_mut in_sq false)
+      (while
+        (inv (and (ge i 0) (le i n) (eq (len out) n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 sql i))
+        (if (eq ch 39)
+          (then
+            (set in_sq (not in_sq))
+            (store_u8 out i ch))
+          (elif (and (not in_sq) (eq ch 63) (lt (add i 1) n) (ge (load_u8 sql (add i 1)) 48) (le (load_u8 sql (add i 1)) 57))
+            (store_u8 out i 58))
+          (else (store_u8 out i ch)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn oracle_build_select
+    (params (ref table bytes) (ref cols bytes) (ref where_clause bytes))
+    (eff alloc)
+    (req (and (le (len table) 128) (le (len cols) 4096) (le (len where_clause) 16384)))
+    (ret bytes)
+    (body
+      (if (eq (len cols) 0) (then (ret (alloc_bytes 0))))
+      (let qt (call drv::sql_quote_ident table 1))
+      (if (eq (len qt) 0) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "SELECT "))
+      (do (call sb::str_buf_push_bytes b cols))
+      (do (call sb::str_buf_push_bytes b " FROM "))
+      (do (call sb::str_buf_push_bytes b qt))
+      (if (gt (len where_clause) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " WHERE "))
+          (do (call sb::str_buf_push_bytes b where_clause))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn load_oracle_syms
+    (params (val lib i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 14))
+    (ret buf)
+    (body
+      (let s (alloc 14))
+      (store s 0 (call c::ffi_sym lib "dpiContext_createWithParams"))
+      (store s 1 (call c::ffi_sym lib "dpiContext_destroy"))
+      (store s 2 (call c::ffi_sym lib "dpiConn_create"))
+      (store s 3 (call c::ffi_sym lib "dpiConn_close"))
+      (store s 4 (call c::ffi_sym lib "dpiConn_release"))
+      (store s 5 (call c::ffi_sym lib "dpiConn_ping"))
+      (store s 6 (call c::ffi_sym lib "dpiConn_commit"))
+      (store s 7 (call c::ffi_sym lib "dpiConn_prepareStmt"))
+      (store s 8 (call c::ffi_sym lib "dpiStmt_bindValueByPos"))
+      (store s 9 (call c::ffi_sym lib "dpiStmt_execute"))
+      (store s 10 (call c::ffi_sym lib "dpiStmt_fetch"))
+      (store s 11 (call c::ffi_sym lib "dpiStmt_getQueryValue"))
+      (store s 12 (call c::ffi_sym lib "dpiStmt_release"))
+      (store s 13 (call c::ffi_sym lib "dpiContext_getError"))
+      (ret s)))
+
+  (fn oracle_open_lib
+    (params (ref lib_path bytes) (ref user bytes) (ref password bytes) (ref connect_str bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len user) 1024) (le (len password) 1024) (le (len connect_str) 4096)))
+    (ret OracleConn)
+    (body
+      (let_mut lib 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else (set lib (call c::ffi_open_any "libodpic.so" "libodpic.dylib" "odpic.dll"))))
+      (let syms (call load_oracle_syms lib))
+      (if (or (eq lib 0) (eq (load syms 0) 0) (eq (load syms 2) 0))
+        (then (ret (new OracleConn lib 0 0 syms))))
+      (let out_ctx (call c::ffi_alloc_out_ptr))
+      (let err_info (alloc 16))
+      (let rc0 (call c::ffi_i32_sext (call c::ffi_call5 (load syms 0) DPI_MAJOR_VERSION DPI_MINOR_VERSION 0
+                                                        (call c::ffi_buf_ptr out_ctx) (call c::ffi_buf_ptr err_info))))
+      (let ctx (load out_ctx 0))
+      (if (or (ne rc0 0) (eq ctx 0))
+        (then (ret (new OracleConn lib 0 0 syms))))
+      (let out_conn (call c::ffi_alloc_out_ptr))
+      (let args (alloc 16))
+      (store args 0 ctx)
+      (store args 1 (call c::ffi_bytes_ptr user))
+      (store args 2 (len user))
+      (store args 3 (call c::ffi_bytes_ptr password))
+      (store args 4 (len password))
+      (store args 5 (call c::ffi_bytes_ptr connect_str))
+      (store args 6 (len connect_str))
+      (store args 7 0)
+      (store args 8 0)
+      (store args 9 (call c::ffi_buf_ptr out_conn))
+      (let rc1 (call c::ffi_i32_sext (call c::ffi_call_many (load syms 2) args 10)))
+      (let conn (load out_conn 0))
+      (if (or (ne rc1 0) (eq conn 0))
+        (then
+          (do (call c::ffi_call1 (load syms 1) ctx))
+          (ret (new OracleConn lib 0 0 syms))))
+      (ret (new OracleConn lib ctx conn syms))))
+
+  (fn oracle_connect
+    (params (ref user bytes) (ref password bytes) (ref connect_str bytes))
+    (eff alloc ffi)
+    (req (and (le (len user) 1024) (le (len password) 1024) (le (len connect_str) 4096)))
+    (ret OracleConn)
+    (body (ret (call oracle_open_lib "" user password connect_str))))
+
+  (fn oracle_is_open
+    (params (ref o OracleConn))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get o lib) 0) (ne (get o ctx) 0) (ne (get o conn) 0)))))
+
+  (fn oracle_ping
+    (params (ref o OracleConn))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let conn (get o conn))
+      (let fp (load (get o syms) 5))
+      (if (or (eq conn 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_i32_sext (call c::ffi_call1 fp conn)))))
+
+  (fn oracle_prepare
+    (params (ref o OracleConn) (ref sql bytes))
+    (eff alloc ffi)
+    (req (le (len sql) 65535))
+    (ret i64)
+    (body
+      (let conn (get o conn))
+      (let fp (load (get o syms) 7))
+      (if (or (eq conn 0) (eq fp 0)) (then (ret 0)))
+      (let out_st (call c::ffi_alloc_out_ptr))
+      ; dpiConn_prepareStmt takes 7 args: (conn, scrollable=0, sql, sqlLen, tag=NULL, tagLen=0, &stmt)
+      (let rc (call c::ffi_i32_sext (call c::ffi_call7 fp conn 0 (call c::ffi_bytes_ptr sql) (len sql) 0 0 (call c::ffi_buf_ptr out_st))))
+      (if (ne rc 0) (then (ret 0)))
+      (ret (load out_st 0))))
+
+  ; dpiData struct layout (64-bit):
+  ;   offset 0: int isNull (4B + 4B pad)
+  ;   offset 8: dpiDataBuffer union:
+  ;     asInt64 @ 8 (8B)
+  ;     asBytes: { char *ptr @ 8; uint32_t length @ 16; char *encoding @ 24; }
+  (fn oracle_bind_i64
+    (params (ref o OracleConn) (val stmt i64) (val pos_1based i64) (val v i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get o syms) 8))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let data (alloc 6))
+      (store data 0 0)
+      (store data 1 v)
+      (ret (call c::ffi_i32_sext (call c::ffi_call4 fp stmt pos_1based DPI_NATIVE_TYPE_INT64 (call c::ffi_buf_ptr data))))))
+
+  (fn oracle_bind_text
+    (params (ref o OracleConn) (val stmt i64) (val pos_1based i64) (ref text bytes))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get o syms) 8))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let data (alloc 6))
+      (store data 0 0)
+      (store data 1 (call c::ffi_bytes_ptr text))
+      (store data 2 (len text))
+      (store data 3 0)
+      (ret (call c::ffi_i32_sext (call c::ffi_call4 fp stmt pos_1based DPI_NATIVE_TYPE_BYTES (call c::ffi_buf_ptr data))))))
+
+  (fn oracle_execute
+    (params (ref o OracleConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get o syms) 9))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret -1)))
+      (let out_cols (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call3 fp stmt 0 (call c::ffi_buf_ptr out_cols))))
+      (if (ne rc 0) (then (ret -1)))
+      (ret (band (load out_cols 0) 4294967295))))
+
+  (fn oracle_query_cel
+    (params (ref o OracleConn) (ref table bytes) (ref cols bytes) (ref cel_expr bytes) (ref schema_cols bytes))
+    (eff alloc ffi)
+    (req (and (le (len table) 128) (le (len cols) 4096)))
+    (ret i64)
+    (body
+      (let comp (call csql::compile_where cel_expr schema_cols 1))
+      (if (not (call csql::where_is_ok comp)) (then (ret 0)))
+      (let wsql0 (call csql::where_sql comp))
+      (if (gt (len wsql0) 16384) (then (ret 0)))
+      (let wsql (call oracle_rewrite_binds wsql0))
+      (let full_sql (call oracle_build_select table cols wsql))
+      (if (or (eq (len full_sql) 0) (gt (len full_sql) 65535)) (then (ret 0)))
+      (let stmt (call oracle_prepare o full_sql))
+      (if (eq stmt 0) (then (ret 0)))
+      (let plist (call csql::where_params comp))
+      (let n (call drv::params_count plist))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let kind (call drv::params_kind_at plist i))
+        (let bidx (add i 1))
+        (let_mut brc -1)
+        (if (or (eq kind 1) (eq kind 3))
+          (then (set brc (call oracle_bind_i64 o stmt bidx (call drv::params_int_at plist i))))
+          (elif (eq kind 2)
+            (set brc (call oracle_bind_text o stmt bidx (call drv::params_text_at plist i))))
+          (elif (eq kind 0)
+            (let null_d (alloc 6))
+            (store null_d 0 1)
+            (set brc (call c::ffi_i32_sext (call c::ffi_call4 (load (get o syms) 8) stmt bidx DPI_NATIVE_TYPE_BYTES (call c::ffi_buf_ptr null_d))))))
+        (if (ne brc 0)
+          (then
+            (do (call oracle_stmt_release o stmt))
+            (ret 0)))
+        (set i (add i 1)))
+      (if (lt (call oracle_execute o stmt) 0)
+        (then
+          (do (call oracle_stmt_release o stmt))
+          (ret 0)))
+      (ret stmt)))
+
+  (fn oracle_fetch
+    (params (ref o OracleConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let fp (load (get o syms) 10))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret false)))
+      (let out_found (call c::ffi_alloc_out_ptr))
+      (let out_idx (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call3 fp stmt (call c::ffi_buf_ptr out_found) (call c::ffi_buf_ptr out_idx))))
+      (ret (and (eq rc 0) (ne (band (load out_found 0) 4294967295) 0)))))
+
+  (fn oracle_col_i64
+    (params (ref o OracleConn) (val stmt i64) (val pos_1based i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let fp (load (get o syms) 11))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret 0)))
+      (let out_nt (call c::ffi_alloc_out_ptr))
+      (let out_dp (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call4 fp stmt pos_1based (call c::ffi_buf_ptr out_nt) (call c::ffi_buf_ptr out_dp))))
+      (let dp (load out_dp 0))
+      (if (or (ne rc 0) (eq dp 0)) (then (ret 0)))
+      (if (ne (call c::ffi_read_u32 dp 0) 0) (then (ret 0)))
+      (ret (call c::ffi_read_i64 dp 8))))
+
+  (fn oracle_col_text
+    (params (ref o OracleConn) (val stmt i64) (val pos_1based i64))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let fp (load (get o syms) 11))
+      (if (or (eq stmt 0) (eq fp 0)) (then (ret (alloc_bytes 0))))
+      (let out_nt (call c::ffi_alloc_out_ptr))
+      (let out_dp (call c::ffi_alloc_out_ptr))
+      (let rc (call c::ffi_i32_sext (call c::ffi_call4 fp stmt pos_1based (call c::ffi_buf_ptr out_nt) (call c::ffi_buf_ptr out_dp))))
+      (let dp (load out_dp 0))
+      (if (or (ne rc 0) (eq dp 0)) (then (ret (alloc_bytes 0))))
+      (if (ne (call c::ffi_read_u32 dp 0) 0) (then (ret (alloc_bytes 0))))
+      (let sptr (call c::ffi_read_i64 dp 8))
+      (let slen (call c::ffi_read_u32 dp 16))
+      (if (or (eq sptr 0) (le slen 0) (gt slen 16777216)) (then (ret (alloc_bytes 0))))
+      (ret (call c::ffi_read_bytes sptr slen))))
+
+  (fn oracle_stmt_release
+    (params (ref o OracleConn) (val stmt i64))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let fp (load (get o syms) 12))
+      (if (and (ne stmt 0) (ne fp 0)) (then (do (call c::ffi_call1 fp stmt))))
+      (ret unit)))
+
+  (fn oracle_commit
+    (params (ref o OracleConn))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (let conn (get o conn))
+      (let fp (load (get o syms) 6))
+      (if (or (eq conn 0) (eq fp 0)) (then (ret -1)))
+      (ret (call c::ffi_i32_sext (call c::ffi_call1 fp conn)))))
+
+  (fn oracle_close
+    (params (mut o OracleConn))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let conn (get o conn))
+      (if (ne conn 0)
+        (then
+          (do (call c::ffi_call4 (load (get o syms) 3) conn 0 0 0))
+          (do (call c::ffi_call1 (load (get o syms) 4) conn))
+          (set_field o conn 0)))
+      (let ctx (get o ctx))
+      (if (ne ctx 0)
+        (then
+          (do (call c::ffi_call1 (load (get o syms) 1) ctx))
+          (set_field o ctx 0)))
+      (let lib (get o lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field o lib 0)))
+      (ret unit)))
+)

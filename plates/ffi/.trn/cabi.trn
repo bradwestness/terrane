@@ -177,11 +177,44 @@
   (fn ffi_call_many
     (params (val fn_ptr i64) (ref args buf) (val argc i64))
     (eff ffi)
-    (req (and (ge argc 0) (le argc 8) (le argc (len args))))
+    (req (and (ge argc 0) (le argc 16) (le argc (len args))))
     (ret i64)
     (body
       (if (eq fn_ptr 0) (then (ret 0)))
       (ret (host ffi.call fn_ptr args argc))))
+
+  (fn ffi_call7
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64) (val a3 i64) (val a4 i64) (val a5 i64) (val a6 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (store args 3 a3)
+      (store args 4 a4)
+      (store args 5 a5)
+      (store args 6 a6)
+      (ret (host ffi.call fn_ptr args 7))))
+
+  (fn ffi_call8
+    (params (val fn_ptr i64) (val a0 i64) (val a1 i64) (val a2 i64) (val a3 i64) (val a4 i64) (val a5 i64) (val a6 i64) (val a7 i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (eq fn_ptr 0) (then (ret 0)))
+      (let args (alloc 8))
+      (store args 0 a0)
+      (store args 1 a1)
+      (store args 2 a2)
+      (store args 3 a3)
+      (store args 4 a4)
+      (store args 5 a5)
+      (store args 6 a6)
+      (store args 7 a7)
+      (ret (host ffi.call fn_ptr args 8))))
 
   (fn ffi_call_f64_1
     (params (val fn_ptr i64) (val f0 f64))
@@ -258,4 +291,68 @@
     (eff ffi)
     (ret i64)
     (body (ret (host ffi.write_i64 ptr byte_off val_i64))))
+
+  (fn ffi_i32_sext
+    (params (val v i64))
+    (eff)
+    (ens (and (ge result -2147483648) (le result 2147483647)))
+    (ret i64)
+    (body
+      (let u (band v 4294967295))
+      (if (ge u 2147483648) (then (ret (sub u 4294967296))))
+      (ret u)))
+
+  (fn ffi_read_u32
+    (params (val ptr i64) (val byte_off i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (or (eq ptr 0) (lt byte_off 0) (gt byte_off 16777216) (gt ptr 9223372036837998591)) (then (ret 0)))
+      (let b (host ffi.read_bytes (add ptr byte_off) 4))
+      (if (lt (len b) 4) (then (ret 0)))
+      (let b0 (load_u8 b 0))
+      (let b1 (shl (load_u8 b 1) 8))
+      (let b2 (shl (load_u8 b 2) 16))
+      (let b3 (shl (load_u8 b 3) 24))
+      (ret (bor (bor b0 b1) (bor b2 b3)))))
+
+  (fn ffi_read_i32
+    (params (val ptr i64) (val byte_off i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body (ret (call ffi_i32_sext (call ffi_read_u32 ptr byte_off)))))
+
+  (fn ffi_write_u32
+    (params (val ptr i64) (val byte_off i64) (val v i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (or (eq ptr 0) (lt byte_off 0) (gt byte_off 16777216) (gt ptr 9223372036837998591)) (then (ret 0)))
+      (let b (alloc_bytes 4))
+      (store_u8 b 0 (band v 255))
+      (store_u8 b 1 (band (shr_u v 8) 255))
+      (store_u8 b 2 (band (shr_u v 16) 255))
+      (store_u8 b 3 (band (shr_u v 24) 255))
+      (ret (host ffi.write_bytes (add ptr byte_off) b))))
+
+  (fn ffi_read_u16
+    (params (val ptr i64) (val byte_off i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (or (eq ptr 0) (lt byte_off 0) (gt byte_off 16777216) (gt ptr 9223372036837998591)) (then (ret 0)))
+      (let b (host ffi.read_bytes (add ptr byte_off) 2))
+      (if (lt (len b) 2) (then (ret 0)))
+      (ret (bor (load_u8 b 0) (shl (load_u8 b 1) 8)))))
+
+  (fn ffi_write_u16
+    (params (val ptr i64) (val byte_off i64) (val v i64))
+    (eff alloc ffi)
+    (ret i64)
+    (body
+      (if (or (eq ptr 0) (lt byte_off 0) (gt byte_off 16777216) (gt ptr 9223372036837998591)) (then (ret 0)))
+      (let b (alloc_bytes 2))
+      (store_u8 b 0 (band v 255))
+      (store_u8 b 1 (band (shr_u v 8) 255))
+      (ret (host ffi.write_bytes (add ptr byte_off) b))))
 )
