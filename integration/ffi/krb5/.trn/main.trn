@@ -1,0 +1,47 @@
+; Live MIT Kerberos KDC integration suite for ffi/krb5.
+(module integration/ffi/krb5/main
+  (use std/cli/args as cli)
+  (use ffi/krb5 as krb)
+
+  (fn main
+    (params)
+    (eff alloc fs io ffi)
+    (ret i64)
+    (body
+      (let argv (host io.args))
+      (let spn (call cli::option_str argv "--spn" "" "postgres@db.terrane.test"))
+      (let out_krb5 (call cli::option_str argv "--out-krb5" "" "/tmp/krb5.tok"))
+      (let out_spnego (call cli::option_str argv "--out-spnego" "" "/tmp/spnego.tok"))
+      (if (gt (len spn) 512) (then (ret 1)))
+
+      ; 1. Raw Kerberos 5 (KRB5) AP-REQ token via real libgssapi_krb5 / GSS.framework
+      (let k1 (call krb::krb5_open))
+      (if (not (call krb::krb5_is_ready k1)) (then (ret 10)))
+      (let st1 (call krb::krb5_step k1 spn false ""))
+      (if (or (not (get st1 ok)) (eq (len (get st1 token)) 0))
+        (then
+          (do (host io.write_bytes "KRB5_ERR:"))
+          (do (host io.write_bytes (get st1 err_msg)))
+          (do (host io.write_bytes "\n"))
+          (do (call krb::krb5_close k1))
+          (ret 11)))
+      (if (gt (len out_krb5) 0) (then (do (host fs.write_bytes out_krb5 (get st1 token)))))
+      (do (call krb::krb5_close k1))
+
+      ; 2. RFC 4178 SPNEGO Negotiate token via real libgssapi_krb5 / GSS.framework
+      (let k2 (call krb::krb5_open))
+      (if (not (call krb::krb5_is_ready k2)) (then (ret 20)))
+      (let st2 (call krb::krb5_step k2 spn true ""))
+      (if (or (not (get st2 ok)) (eq (len (get st2 token)) 0))
+        (then
+          (do (host io.write_bytes "SPNEGO_ERR:"))
+          (do (host io.write_bytes (get st2 err_msg)))
+          (do (host io.write_bytes "\n"))
+          (do (call krb::krb5_close k2))
+          (ret 21)))
+      (if (gt (len out_spnego) 0) (then (do (host fs.write_bytes out_spnego (get st2 token)))))
+      (do (call krb::krb5_close k2))
+
+      (do (host io.write_bytes "REAL_KRB5_AND_SPNEGO_TOKENS_OK\n"))
+      (ret 0)))
+)

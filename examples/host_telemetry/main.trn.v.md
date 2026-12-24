@@ -33,5 +33,5 @@ Cross-platform Host Telemetry Tray & WebView application shell wiring Z3-verifie
 ### `main() -> int`
 Entrypoint supporting headless single-shot sampling/export (`--once`, `--export-svg <path>`,
 `--export-csv <path>`, `--export-db <path>`) and interactive desktop tray + WebView popup mode
-(`--desktop`).
+(`--desktop`, optionally bounded by `--max-ticks <N>` for automated headless verification).
 - Unchecked: `interactive desktop FFI entrypoint (tray, webview, notify, dialog, keychain, telemetry, sqlite)`
