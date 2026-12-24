@@ -8,7 +8,7 @@ Terrane ships as five capability-scoped native binaries behind the `terrane` ent
 | :--- | :--- |
 | `terrane` | Thin CLI argument parser and command dispatcher (zero compiler, SMT, or network authority) |
 | `terrane-verify` | Static checker, Z3 prover, VerifiedMark linter, spec verifier, test runner, `oracle` grammar/RL evaluator, and doc/WIT/OpenAPI emitters |
-| `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, and 4-platform native executable codegen |
+| `terrane-build` | WebAssembly/Component compiler, Wasm runtime, Streaming AOT, 4-platform native executable codegen, and native CPU/allocation profiler (`profile`, `--profile`) |
 | `terrane-net` | Hot-reload dev watcher (`dev`), external dependency fetcher (`fetch`), HTTP server (`serve`), OCI Plate registry (`plate pull`/`push`), and `upgrade` |
 | `terrane-mcp` | JSON-RPC 2.0 stdio MCP compiler oracle (`mcp`), Language Server Protocol server (`lsp`), Verified Boundary Codegen (`gen`), and `doc`/`init`/`openapi`/`wit`/`std list`/`plate inspect` |
 
@@ -206,6 +206,7 @@ Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Co
 | `--component` | Emit a WebAssembly Component (`.component.wasm`) |
 | `--aot` | Force Wasm-to-Native Streaming AOT lowering |
 | `--release` | Enable optimized native codegen |
+| `--profile` | Instrument native executable with `SIGPROF` CPU stack sampling and exact `__rt_alloc_zero` arena allocation tracking (Linux `x86_64`/`arm64` and macOS `arm64`; zero overhead when omitted) |
 | `--verify` | Run full Z3 spec verification before emitting |
 | `--no-verify` | Explicitly opt out of default pre-build verification on `--native` / `--target` builds |
 | `--z3 <path\|wasm>` | Custom Z3 solver for `--verify` |
@@ -224,10 +225,33 @@ Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a nativ
 | `--component` | Emit a WebAssembly Component |
 | `--aot` | Emit via Streaming Wasm AOT |
 | `--release` | Optimized native codegen |
+| `--profile` | Emit instrumented native executable with `SIGPROF` CPU stack sampling and arena allocation tracking (Linux `x86_64`/`arm64`, macOS `arm64`) |
 | `--spec <file>` | Attach a `.trn.v.md` boundary spec |
 | `--no-verify` | Explicitly opt out of default pre-emit verification on `--native` / `--target` |
 | `--no-cache` | Bypass build cache |
 | `--self-hosted` | Force self-hosted `.wasm` emitter pass |
+
+### `terrane profile [target] [-- <args...>]`
+
+Build and run a Plate or `.trn` module with zero-dependency native profiling enabled, then print CPU hotspots (self% and inclusive% via multi-thread-safe `SIGPROF` frame-pointer unwinding) and exact arena allocator attribution (bytes, allocation count, and average size per caller via `__rt_alloc_zero`), with optional FlameGraph folded stacks and interactive SVG flamegraph generation. Supported on Linux (`x86_64`, `arm64`) and macOS (`arm64`).
+
+Every standard native build also emits OS-native symbol tables by default (ELF64 `.symtab`/`.strtab` on Linux and Mach-O `LC_SYMTAB` inside signed `__LINKEDIT` on Apple Silicon) with zero runtime overhead, so external profilers and debuggers (`perf`, `nm`, `readelf`, `gdb`, `sample`, Instruments) symbolize Terrane functions out of the box.
+
+```text
+terrane profile examples/greeter
+terrane profile benchmarks/web_frameworks --hz 2000 --top 25 --svg flame.svg -- --workers 4
+terrane build benchmarks/httparena --native --profile -o /tmp/httparena-prof
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--hz <N>` | `SIGPROF` sampling frequency in Hz (`50..=10000`, default: `2000`) |
+| `--top <N>` | Number of top CPU and allocation rows to print (`1..=100`, default: `20`) |
+| `--folded <path>` | Write FlameGraph-compatible `fn1;fn2;fn3 <count>` folded stack counts to `<path>` |
+| `--svg <path>` | Generate a self-contained interactive SVG flamegraph at `<path>` |
+| `--no-verify` | Explicitly opt out of default pre-build verification |
+| `--no-cache` | Bypass `.terrane/cache/` object cache |
+| `--json` | Emit structured JSON profile summary (`cpu` and `alloc` arrays) |
 
 ---
 
@@ -370,5 +394,8 @@ See [[Contributing & Self-Hosting|Contributing-and-Self-Hosting]] for full compi
 | `TERRANE_WITH_Z3=1` | `install.sh` / `install.ps1` | Also download a pinned sibling `z3` binary into `toolchains/<ver>/bin/` |
 | `TERRANE_BASE_URL` | `install.sh` / `install.ps1` | Custom mirror base URL for release artifacts |
 | `TERRANE_RELEASE_URL` | `scripts/bootstrap-stage0.sh` | Custom Stage-0 release mirror when bootstrapping from source |
+| `TERRANE_PROFILE_HZ` | `--profile` native binaries / `terrane profile` | `SIGPROF` sampling frequency in Hz (`50..=10000`, default `2000`) |
+| `TERRANE_PROFILE_RAW` | `--profile` native binaries | Output path for raw TSV CPU/allocation profile data written cleanly on process exit (`SIGINT`/`SIGTERM` or return) |
+| `TERRANE_PROFILE_FOLDED` | `--profile` native binaries | Output path for FlameGraph-compatible folded stack counts written on exit |
 | `NO_COLOR` / `CLICOLOR_FORCE` / `TERM` | `std/io/term` | Standard terminal ANSI styling overrides |
 | `OTEL_*` | `ext/otel/export` | OpenTelemetry endpoint, service name, and header configuration |

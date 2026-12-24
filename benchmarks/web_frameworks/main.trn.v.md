@@ -1,9 +1,10 @@
 # web_frameworks/main
 
-Multi-core `SO_REUSEPORT` HTTP/1.1 server entrypoint for `the-benchmarker/web-frameworks` v2
-(listening on `0.0.0.0:3000`, configurable via `--port` or `PORT`). Dispatches all 6 v2 routes
-to the Z3-verified `web_frameworks/core` module with zero-copy `16 KiB` fast-path slabs and a
-scoped `(arena_scope ...)` streaming large-body reader (up to `4 MiB`) for `POST /upload`.
+Multi-core `SO_REUSEPORT` / `io_uring` HTTP/1.1 server entrypoint for
+`the-benchmarker/web-frameworks` v2 (listening on `0.0.0.0:3000`, configurable via `--port` or
+`PORT`, `--workers`, and `--uring`). Dispatches all 6 v2 routes to the Z3-verified
+`web_frameworks/core` module with pre-rendered response header templates, zero-copy `16 KiB`
+fast-path slabs, and a per-worker reusable `4 MiB` large-body reader for `POST /upload`.
 
 ## Permissions
 - Only: `alloc, io, clock, fs, net, async`
@@ -16,6 +17,7 @@ scoped `(arena_scope ...)` streaming large-body reader (up to `4 MiB`) for `POST
 - `std/time` (allow: `clock`)
 - `std/async` (allow: `alloc, async`)
 - `std/http` (allow: `alloc, net`)
+- `std/json` (allow: `alloc`)
 - `ext/http` (allow: `alloc, io, clock, fs, net`)
 
 ## Limits
