@@ -1,0 +1,454 @@
+; `ext/amqp/client`: AMQP 0-9-1 TCP/TLS 1.3 RabbitMQ client with Publisher Confirms & CEL filtering.
+(module ext/amqp/client
+  (use std/alloc/str_buf as sb)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/cel/eval as ceval)
+  (use ext/amqp/wire as aw)
+
+  (const MAX_AMQP_BODY i64 16777216)
+
+  (struct AmqpConfig
+    (field host bytes)
+    (field port i64)
+    (field vhost bytes)
+    (field username bytes)
+    (field password bytes)
+    (field use_tls bool)
+    (field tls_cfg tls::TlsConfig)
+    (field timeout_ms i64))
+
+  (struct AmqpConn
+    (field ok bool)
+    (field use_tls bool)
+    (field fd i64)
+    (field tconn tls::TlsConn)
+    (field confirm_mode bool)
+    (field frame_max i64)
+    (field last_err bytes))
+
+  (struct AmqpDelivery
+    (field ok bool)
+    (field delivery_tag i64)
+    (field redelivered bool)
+    (field exchange bytes)
+    (field routing_key bytes)
+    (field content_type bytes)
+    (field body bytes)
+    (field error_msg bytes))
+
+  (struct RawFrame
+    (field ok bool)
+    (field frame_type i64)
+    (field channel i64)
+    (field payload bytes))
+
+  (fn dummy_tls
+    (params)
+    (eff alloc)
+    (ret tls::TlsConn)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))))
+
+  (fn amqp_config_default
+    (params (ref host bytes) (val port i64) (ref vhost bytes) (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (not (get result use_tls))))
+    (ret AmqpConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (let vh (select (gt (len vhost) 0) vhost "/"))
+      (ret (new AmqpConfig host port vh username password false tc 10000))))
+
+  (fn amqp_config_tls
+    (params (ref host bytes) (val port i64) (ref vhost bytes) (ref username bytes) (ref password bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (ret AmqpConfig)
+    (body
+      (let vh (select (gt (len vhost) 0) vhost "/"))
+      (ret (new AmqpConfig host port vh username password true tls_cfg 10000))))
+
+  (fn transport_write
+    (params (mut conn AmqpConn) (ref data bytes))
+    (eff alloc net)
+    (ens (and (eq (get conn ok) (old (get conn ok))) (implies (not (get conn ok)) (not result))))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_write_all (get conn tconn) data))))
+      (ret (call tcp::write_all (get conn fd) data))))
+
+  (fn transport_read
+    (params (mut conn AmqpConn) (val max_bytes i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (get conn use_tls)
+        (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
+      (ret (call tcp::read (get conn fd) max_bytes))))
+
+  (fn read_exact_n
+    (params (mut conn AmqpConn) (val want i64))
+    (eff alloc net)
+    (ret bytes)
+    (body
+      (if (eq want 0) (then (ret "")))
+      (if (or (not (get conn ok)) (lt want 0) (gt want MAX_AMQP_BODY)) (then (ret "")))
+      (let cap (select (le want 65536) want 65536))
+      (let out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut reads 0)
+      (while (inv (and (ge got 0) (le got want) (ge reads 0) (le reads 4096))) (decreases (sub 4096 reads))
+        (and (lt got want) (lt reads 4096))
+        (let rem (sub want got))
+        (let ask (select (le rem 65536) rem 65536))
+        (let chunk (call transport_read conn ask))
+        (let clen (len chunk))
+        (if (eq clen 0)
+          (then (set_field conn ok false) (set_field conn last_err "AMQP connection closed") (ret "")))
+        (if (gt clen rem)
+          (then (set_field conn ok false) (set_field conn last_err "AMQP read overflow") (ret "")))
+        (let _p (call sb::str_buf_push_bytes out chunk))
+        (set got (add got clen))
+        (set reads (add reads 1)))
+      (if (ne got want)
+        (then (set_field conn ok false) (set_field conn last_err "incomplete AMQP frame") (ret "")))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Reads next non-heartbeat frame, automatically answering broker heartbeats and detecting Close methods.
+  (fn read_frame
+    (params (mut conn AmqpConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret RawFrame)
+    (body
+      (if (not (get conn ok)) (then (ret (new RawFrame false 0 0 ""))))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 32))) (decreases (sub 32 steps)) (lt steps 32)
+        (let h7 (call read_exact_n conn 7))
+        (if (ne (len h7) 7) (then (ret (new RawFrame false 0 0 ""))))
+        (let fh (call aw::amqp_parse_frame_hdr h7))
+        (if (not (get fh ok))
+          (then (set_field conn ok false) (set_field conn last_err "invalid AMQP frame header") (ret (new RawFrame false 0 0 ""))))
+        (let sz (get fh size))
+        (let_mut pl "")
+        (if (gt sz 0)
+          (then
+            (set pl (call read_exact_n conn sz))
+            (if (ne (len pl) sz) (then (ret (new RawFrame false 0 0 ""))))))
+        (let fend (call read_exact_n conn 1))
+        (if (or (ne (len fend) 1) (ne (load_u8 fend 0) aw::FRAME_END))
+          (then (set_field conn ok false) (set_field conn last_err "missing AMQP 0xCE frame-end") (ret (new RawFrame false 0 0 ""))))
+        (if (eq (get fh frame_type) aw::FRAME_HEARTBEAT)
+          (then
+            (let _hb (call transport_write conn (call aw::amqp_heartbeat_frame)))
+            (set steps (add steps 1)))
+          (else
+            (if (eq (get fh frame_type) aw::FRAME_METHOD)
+              (then
+                (let mid (call aw::amqp_parse_method_id pl))
+                (if (and (get mid ok)
+                         (or (and (eq (get mid class_id) aw::CLASS_CONNECTION) (eq (get mid method_id) aw::M_CONN_CLOSE))
+                             (and (eq (get mid class_id) aw::CLASS_CHANNEL) (eq (get mid method_id) aw::M_CHAN_CLOSE))))
+                  (then
+                    (let rsn (call aw::amqp_parse_close_reason pl))
+                    (set_field conn ok false)
+                    (set_field conn last_err (select (gt (len rsn) 0) rsn "broker closed AMQP connection/channel"))
+                    (ret (new RawFrame false 0 0 ""))))))
+            (if (not (get conn ok)) (then (ret (new RawFrame false 0 0 ""))))
+            (ret (new RawFrame true (get fh frame_type) (get fh channel) pl)))))
+      (set_field conn last_err "too many consecutive AMQP heartbeats")
+      (ret (new RawFrame false 0 0 ""))))
+
+  (fn expect_method
+    (params (mut conn AmqpConn) (val want_class i64) (val want_method i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret RawFrame)
+    (body
+      (let f (call read_frame conn))
+      (if (or (not (get conn ok)) (not (get f ok)) (ne (get f frame_type) aw::FRAME_METHOD))
+        (then (ret (new RawFrame false 0 0 ""))))
+      (let mid (call aw::amqp_parse_method_id (get f payload)))
+      (if (or (not (get mid ok)) (ne (get mid class_id) want_class) (ne (get mid method_id) want_method))
+        (then (set_field conn last_err "unexpected AMQP method reply") (ret (new RawFrame false 0 0 ""))))
+      (ret f)))
+
+  (fn read_content_body
+    (params (mut conn AmqpConn) (ref meta aw::AmqpDeliverMeta))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret AmqpDelivery)
+    (body
+      (let hf (call read_frame conn))
+      (if (or (not (get conn ok)) (not (get hf ok)) (ne (get hf frame_type) aw::FRAME_HEADER))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "expected AMQP Content-Header frame"))))
+      (let ch (call aw::amqp_parse_content_header (get hf payload)))
+      (if (not (get ch ok))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "invalid AMQP Content-Header"))))
+      (let want (get ch body_size))
+      (if (or (lt want 0) (gt want MAX_AMQP_BODY))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "AMQP body too large"))))
+      (let cap (select (le want 65536) (select (gt want 0) want 16) 65536))
+      (let out (call sb::str_buf_new cap))
+      (let_mut got 0)
+      (let_mut frames 0)
+      (while (inv (and (ge got 0) (le got want) (ge frames 0) (le frames 4096))) (decreases (sub 4096 frames))
+        (and (lt got want) (lt frames 4096))
+        (let bf (call read_frame conn))
+        (if (or (not (get conn ok)) (not (get bf ok)) (ne (get bf frame_type) aw::FRAME_BODY))
+          (then (ret (new AmqpDelivery false 0 false "" "" "" "" "expected AMQP Content-Body frame"))))
+        (let plen (len (get bf payload)))
+        (if (gt plen (sub want got))
+          (then (ret (new AmqpDelivery false 0 false "" "" "" "" "AMQP Content-Body exceeds declared size"))))
+        (let _p (call sb::str_buf_push_bytes out (get bf payload)))
+        (set got (add got plen))
+        (set frames (add frames 1)))
+      (if (or (not (get conn ok)) (ne got want))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "incomplete AMQP Content-Body"))))
+      (ret (new AmqpDelivery true (get meta delivery_tag) (get meta redelivered)
+             (get meta exchange) (get meta routing_key) (get ch content_type) (call sb::str_buf_finish out) ""))))
+
+  (fn amqp_is_open
+    (params (ref conn AmqpConn))
+    (eff)
+    (ens (eq result (get conn ok)))
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn amqp_last_error
+    (params (ref conn AmqpConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn amqp_close
+    (params (mut conn AmqpConn))
+    (eff alloc net)
+    (ens (not (get conn ok)))
+    (ret unit)
+    (body
+      (if (not (get conn ok)) (then (ret unit)))
+      (let _cl (call transport_write conn (call aw::amqp_encode_conn_close 200 "Normal shutdown")))
+      (set_field conn ok false)
+      (if (get conn use_tls)
+        (then (do (call tls::tls_close (get conn tconn))))
+        (else
+          (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd)))))))
+      (set_field conn fd -1)
+      (ret unit)))
+
+  (fn amqp_connect
+    (params (ref cfg AmqpConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret AmqpConn)
+    (body
+      (let_mut conn (new AmqpConn false false -1 (call dummy_tls) false 131072 ""))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (set_field conn last_err "invalid AMQP port") (ret conn)))
+      (if (get cfg use_tls)
+        (then
+          (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))
+          (if (not (call tls::tls_is_open tc))
+            (then (set_field conn last_err "AMQP TLS connect failed") (ret conn)))
+          (set conn (new AmqpConn true true -1 tc false 131072 "")))
+        (else
+          (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
+          (if (lt fd 0)
+            (then (set_field conn last_err "AMQP TCP connect failed") (ret conn)))
+          (let _st (call tcp::set_timeout fd (get cfg timeout_ms)))
+          (set conn (new AmqpConn true false fd (call dummy_tls) false 131072 ""))))
+      ; 1. Protocol header -> Connection.Start -> Start-Ok
+      (if (not (call transport_write conn (call aw::amqp_protocol_header)))
+        (then (do (call amqp_close conn)) (set_field conn last_err "AMQP header write failed") (ret conn)))
+      (let f_start (call expect_method conn aw::CLASS_CONNECTION aw::M_CONN_START))
+      (if (not (get f_start ok)) (then (do (call amqp_close conn)) (ret conn)))
+      (if (not (call transport_write conn (call aw::amqp_encode_start_ok (get cfg username) (get cfg password))))
+        (then (do (call amqp_close conn)) (ret conn)))
+      ; 2. Connection.Tune -> Tune-Ok
+      (let f_tune (call expect_method conn aw::CLASS_CONNECTION aw::M_CONN_TUNE))
+      (if (not (get f_tune ok)) (then (do (call amqp_close conn)) (ret conn)))
+      (let tu (call aw::amqp_parse_tune (get f_tune payload)))
+      (let cmax (select (and (get tu ok) (gt (get tu channel_max) 0)) (get tu channel_max) 256))
+      (let fmax (select (and (get tu ok) (gt (get tu frame_max) 0) (lt (get tu frame_max) 131072)) (get tu frame_max) 131072))
+      (let hbt (select (and (get tu ok) (gt (get tu heartbeat) 0) (lt (get tu heartbeat) 60)) (get tu heartbeat) 60))
+      (set_field conn frame_max fmax)
+      (if (not (call transport_write conn (call aw::amqp_encode_tune_ok cmax fmax hbt)))
+        (then (do (call amqp_close conn)) (ret conn)))
+      ; 3. Connection.Open -> Open-Ok
+      (if (not (call transport_write conn (call aw::amqp_encode_conn_open (get cfg vhost))))
+        (then (do (call amqp_close conn)) (ret conn)))
+      (let f_open (call expect_method conn aw::CLASS_CONNECTION aw::M_CONN_OPEN_OK))
+      (if (not (get f_open ok)) (then (do (call amqp_close conn)) (ret conn)))
+      ; 4. Channel.Open(1) -> Channel.Open-Ok(1)
+      (if (not (call transport_write conn (call aw::amqp_encode_channel_open 1)))
+        (then (do (call amqp_close conn)) (ret conn)))
+      (let f_ch (call expect_method conn aw::CLASS_CHANNEL aw::M_CHAN_OPEN_OK))
+      (if (not (get f_ch ok)) (then (do (call amqp_close conn)) (ret conn)))
+      (ret conn)))
+
+  (fn amqp_confirm_select
+    (params (mut conn AmqpConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call aw::amqp_encode_confirm_select 1))) (then (ret false)))
+      (let f (call expect_method conn aw::CLASS_CONFIRM aw::M_CONFIRM_SELECT_OK))
+      (if (not (get f ok)) (then (ret false)))
+      (set_field conn confirm_mode true)
+      (ret true)))
+
+  (fn amqp_exchange_declare
+    (params (mut conn AmqpConn) (ref exchange bytes) (ref ex_type bytes) (val durable bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call aw::amqp_encode_exchange_declare 1 exchange ex_type durable))) (then (ret false)))
+      (let f (call expect_method conn aw::CLASS_EXCHANGE aw::M_EX_DECLARE_OK))
+      (ret (get f ok))))
+
+  (fn amqp_queue_declare
+    (params (mut conn AmqpConn) (ref queue bytes) (val durable bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (not (get conn ok)) (then (ret "")))
+      (if (not (call transport_write conn (call aw::amqp_encode_queue_declare 1 queue durable))) (then (ret "")))
+      (let f (call expect_method conn aw::CLASS_QUEUE aw::M_Q_DECLARE_OK))
+      (if (not (get f ok)) (then (ret "")))
+      (let qok (call aw::amqp_parse_queue_declare_ok (get f payload)))
+      (if (not (get qok ok)) (then (ret "")))
+      (ret (get qok queue))))
+
+  (fn amqp_queue_bind
+    (params (mut conn AmqpConn) (ref queue bytes) (ref exchange bytes) (ref routing_key bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call aw::amqp_encode_queue_bind 1 queue exchange routing_key))) (then (ret false)))
+      (let f (call expect_method conn aw::CLASS_QUEUE aw::M_Q_BIND_OK))
+      (ret (get f ok))))
+
+  (fn amqp_basic_qos
+    (params (mut conn AmqpConn) (val prefetch_count i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call aw::amqp_encode_basic_qos 1 prefetch_count))) (then (ret false)))
+      (let f (call expect_method conn aw::CLASS_BASIC aw::M_BASIC_QOS_OK))
+      (ret (get f ok))))
+
+  (fn amqp_publish
+    (params (mut conn AmqpConn) (ref exchange bytes) (ref routing_key bytes) (ref content_type bytes) (ref body bytes))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let frames (call aw::amqp_encode_basic_publish 1 exchange routing_key content_type body))
+      (if (not (call transport_write conn frames)) (then (ret false)))
+      (if (get conn confirm_mode)
+        (then
+          (let f (call expect_method conn aw::CLASS_BASIC aw::M_BASIC_ACK))
+          (ret (get f ok))))
+      (ret true)))
+
+  (fn amqp_basic_get
+    (params (mut conn AmqpConn) (ref queue bytes) (val no_ack bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret AmqpDelivery)
+    (body
+      (if (not (get conn ok)) (then (ret (new AmqpDelivery false 0 false "" "" "" "" "connection closed"))))
+      (if (not (call transport_write conn (call aw::amqp_encode_basic_get 1 queue no_ack)))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "Basic.Get write failed"))))
+      (let f (call read_frame conn))
+      (if (or (not (get conn ok)) (not (get f ok)) (ne (get f frame_type) aw::FRAME_METHOD))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" (get conn last_err)))))
+      (let mid (call aw::amqp_parse_method_id (get f payload)))
+      (if (and (get mid ok) (eq (get mid class_id) aw::CLASS_BASIC) (eq (get mid method_id) aw::M_BASIC_GET_EMPTY))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "empty"))))
+      (if (or (not (get mid ok)) (ne (get mid class_id) aw::CLASS_BASIC) (ne (get mid method_id) aw::M_BASIC_GET_OK))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "unexpected Basic.Get reply"))))
+      (let meta (call aw::amqp_parse_basic_get_ok (get f payload)))
+      (if (not (get meta ok))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "malformed Basic.Get-Ok"))))
+      (ret (call read_content_body conn meta))))
+
+  (fn amqp_basic_consume
+    (params (mut conn AmqpConn) (ref queue bytes) (ref consumer_tag bytes) (val no_ack bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call aw::amqp_encode_basic_consume 1 queue consumer_tag no_ack))) (then (ret false)))
+      (let f (call expect_method conn aw::CLASS_BASIC aw::M_BASIC_CONSUME_OK))
+      (ret (get f ok))))
+
+  (fn amqp_consume_next
+    (params (mut conn AmqpConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret AmqpDelivery)
+    (body
+      (if (not (get conn ok)) (then (ret (new AmqpDelivery false 0 false "" "" "" "" "connection closed"))))
+      (let f (call expect_method conn aw::CLASS_BASIC aw::M_BASIC_DELIVER))
+      (if (not (get f ok))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" (get conn last_err)))))
+      (let meta (call aw::amqp_parse_basic_deliver (get f payload)))
+      (if (not (get meta ok))
+        (then (ret (new AmqpDelivery false 0 false "" "" "" "" "malformed Basic.Deliver"))))
+      (ret (call read_content_body conn meta))))
+
+  (fn amqp_ack
+    (params (mut conn AmqpConn) (val delivery_tag i64))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (ret (call transport_write conn (call aw::amqp_encode_basic_ack 1 delivery_tag false)))))
+
+  (fn amqp_nack
+    (params (mut conn AmqpConn) (val delivery_tag i64) (val requeue bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (ret (call transport_write conn (call aw::amqp_encode_basic_nack 1 delivery_tag false requeue)))))
+
+  (fn amqp_consume_next_cel
+    (params (mut conn AmqpConn) (ref cel_expr bytes) (val max_skip i64) (val requeue_skipped bool))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret AmqpDelivery)
+    (body
+      (if (not (get conn ok)) (then (ret (new AmqpDelivery false 0 false "" "" "" "" "connection closed"))))
+      (let lim (select (lt max_skip 0) 0 (select (gt max_skip 1024) 1024 max_skip)))
+      (let_mut seen 0)
+      (while (inv (and (ge seen 0) (le seen (add lim 1)))) (decreases (sub (add lim 1) seen)) (le seen lim)
+        (let d (call amqp_consume_next conn))
+        (if (not (get d ok)) (then (ret d)))
+        (let verdict (call ceval::eval_json_bool cel_expr (get d body)))
+        (if (eq verdict 1) (then (ret d)))
+        (let _nk (call amqp_nack conn (get d delivery_tag) requeue_skipped))
+        (if (lt verdict 0)
+          (then (ret (new AmqpDelivery false 0 false "" "" "" "" "CEL filter evaluation failed"))))
+        (set seen (add seen 1)))
+      (ret (new AmqpDelivery false 0 false "" "" "" "" "no delivery matched CEL filter")))))

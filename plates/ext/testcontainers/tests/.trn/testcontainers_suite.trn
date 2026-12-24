@@ -53,4 +53,8 @@
       (if (or (eq (len ch) 0) (not (call tc::tc_contains_bytes ch "clickhouse-server:24-alpine"))) (then (ret false)))
       (let cs (call tc::tc_build_run_argv (call pr::tc_cassandra_spec)))
       (if (or (eq (len cs) 0) (not (call tc::tc_contains_bytes cs "cassandra:4.1"))) (then (ret false)))
+      (let nt (call tc::tc_build_run_argv (call pr::tc_nats_spec)))
+      (if (or (eq (len nt) 0) (not (call tc::tc_contains_bytes nt "nats:2-alpine"))) (then (ret false)))
+      (let rq (call tc::tc_build_run_argv (call pr::tc_rabbitmq_spec "truser" "TerranePass1!")))
+      (if (or (eq (len rq) 0) (not (call tc::tc_contains_bytes rq "rabbitmq:4-alpine"))) (then (ret false)))
       (ret true))))

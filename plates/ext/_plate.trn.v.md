@@ -36,6 +36,8 @@ Wasm ceiling.
 - `ext/testcontainers`
 - `ext/clickhouse`
 - `ext/cassandra`
+- `ext/nats`
+- `ext/amqp`
 
 ## Limits
 - Wasm size: <= 352 KB

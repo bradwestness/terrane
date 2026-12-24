@@ -1,0 +1,473 @@
+; `ext/nats/proto`: NATS Core + Headers + JetStream pure wire codec.
+(module ext/nats/proto
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+
+  (const OP_UNKNOWN i64 0)
+  (const OP_INFO i64 1)
+  (const OP_MSG i64 2)
+  (const OP_HMSG i64 3)
+  (const OP_PING i64 4)
+  (const OP_PONG i64 5)
+  (const OP_OK i64 6)
+  (const OP_ERR i64 7)
+
+  (struct NatsLine
+    (field ok bool)
+    (field kind i64)
+    (field subject bytes)
+    (field sid i64)
+    (field reply_to bytes)
+    (field hdr_bytes i64)
+    (field total_bytes i64)
+    (field arg bytes))
+
+  (struct NatsPubAck
+    (field ok bool)
+    (field stream bytes)
+    (field seq i64)
+    (field error_msg bytes))
+
+  (fn nats_valid_token
+    (params (ref s bytes))
+    (eff)
+    (ens (implies (eq (len s) 0) (not result)))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 512)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 33) (gt c 126)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn push_json_str
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let _q0 (call sb::str_buf_push_u8 b 34))
+      (let n (len s))
+      (let lim (select (gt n 4096) 4096 n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let c (load_u8 s i))
+        (if (or (eq c 34) (eq c 92))
+          (then
+            (let _e (call sb::str_buf_push_u8 b 92))
+            (let _c (call sb::str_buf_push_u8 b c)))
+          (elif (ge c 32)
+            (let _c (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (let _q1 (call sb::str_buf_push_u8 b 34))
+      (ret unit)))
+
+  (fn nats_encode_connect
+    (params (ref name bytes) (ref user bytes) (ref pass bytes) (ref auth_token bytes) (val verbose bool))
+    (eff alloc)
+    (ens (ge (len result) 20))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (let _p0 (call sb::str_buf_push_bytes b "CONNECT {\"verbose\":"))
+      (let _p1 (call sb::str_buf_push_bytes b (select verbose "true" "false")))
+      (let _p2 (call sb::str_buf_push_bytes b ",\"pedantic\":false,\"tls_required\":false,\"lang\":\"terrane\",\"version\":\"0.1.0\",\"protocol\":1,\"headers\":true,\"no_responders\":true"))
+      (if (gt (len name) 0)
+        (then
+          (let _n0 (call sb::str_buf_push_bytes b ",\"name\":"))
+          (do (call push_json_str b name))))
+      (if (gt (len auth_token) 0)
+        (then
+          (let _t0 (call sb::str_buf_push_bytes b ",\"auth_token\":"))
+          (do (call push_json_str b auth_token)))
+        (else
+          (if (gt (len user) 0)
+            (then
+              (let _u0 (call sb::str_buf_push_bytes b ",\"user\":"))
+              (do (call push_json_str b user))
+              (let _w0 (call sb::str_buf_push_bytes b ",\"pass\":"))
+              (do (call push_json_str b pass))))))
+      (let _end (call sb::str_buf_push_bytes b "}\r\n"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 20) (then (ret "CONNECT {\"verbose\":false}\r\n")))
+      (ret out)))
+
+  (fn nats_encode_pub
+    (params (ref subject bytes) (ref reply_to bytes) (ref payload bytes))
+    (eff alloc)
+    (ens (implies (eq (len subject) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (not (call nats_valid_token subject)) (then (ret "")))
+      (if (and (gt (len reply_to) 0) (not (call nats_valid_token reply_to))) (then (ret "")))
+      (let b (call sb::str_buf_new 128))
+      (let _p0 (call sb::str_buf_push_bytes b "PUB "))
+      (let _p1 (call sb::str_buf_push_bytes b subject))
+      (if (gt (len reply_to) 0)
+        (then
+          (let _r0 (call sb::str_buf_push_u8 b 32))
+          (let _r1 (call sb::str_buf_push_bytes b reply_to))))
+      (let _s0 (call sb::str_buf_push_u8 b 32))
+      (let _s1 (call sb::str_buf_push_i64 b (len payload)))
+      (let _s2 (call sb::str_buf_push_bytes b "\r\n"))
+      (let _s3 (call sb::str_buf_push_bytes b payload))
+      (let _s4 (call sb::str_buf_push_bytes b "\r\n"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn format_nats_headers
+    (params (ref headers_kv bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let hb (call sb::str_buf_new 128))
+      (let _p0 (call sb::str_buf_push_bytes hb "NATS/1.0\r\n"))
+      (let n (len headers_kv))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte headers_kv pos n 10))
+        (let raw_e (select (ge nl 0) nl n))
+        (let le_ (select (and (gt raw_e pos) (eq (load_u8 headers_kv (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
+        (if (gt le_ pos)
+          (then
+            (let col (call cur::index_of_byte headers_kv pos le_ 58))
+            (if (gt col pos)
+              (then
+                (let _l0 (call sb::str_buf_push_slice hb headers_kv pos (sub le_ pos)))
+                (let _l1 (call sb::str_buf_push_bytes hb "\r\n"))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (let _p1 (call sb::str_buf_push_bytes hb "\r\n"))
+      (ret (call sb::str_buf_finish hb))))
+
+  (fn nats_encode_hpub
+    (params (ref subject bytes) (ref reply_to bytes) (ref headers_kv bytes) (ref payload bytes))
+    (eff alloc)
+    (ens (implies (eq (len subject) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (not (call nats_valid_token subject)) (then (ret "")))
+      (if (and (gt (len reply_to) 0) (not (call nats_valid_token reply_to))) (then (ret "")))
+      (let hblk (call format_nats_headers headers_kv))
+      (let hlen (len hblk))
+      (let plen (len payload))
+      (if (or (gt hlen 1048576) (gt plen 67108864)) (then (ret "")))
+      (let b (call sb::str_buf_new 192))
+      (let _p0 (call sb::str_buf_push_bytes b "HPUB "))
+      (let _p1 (call sb::str_buf_push_bytes b subject))
+      (if (gt (len reply_to) 0)
+        (then
+          (let _r0 (call sb::str_buf_push_u8 b 32))
+          (let _r1 (call sb::str_buf_push_bytes b reply_to))))
+      (let _s0 (call sb::str_buf_push_u8 b 32))
+      (let _s1 (call sb::str_buf_push_i64 b hlen))
+      (let _s2 (call sb::str_buf_push_u8 b 32))
+      (let _s3 (call sb::str_buf_push_i64 b (add hlen plen)))
+      (let _s4 (call sb::str_buf_push_bytes b "\r\n"))
+      (let _s5 (call sb::str_buf_push_bytes b hblk))
+      (let _s6 (call sb::str_buf_push_bytes b payload))
+      (let _s7 (call sb::str_buf_push_bytes b "\r\n"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_encode_sub
+    (params (ref subject bytes) (ref queue_group bytes) (val sid i64))
+    (eff alloc)
+    (ens (implies (lt sid 1) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (lt sid 1) (not (call nats_valid_token subject))) (then (ret "")))
+      (if (and (gt (len queue_group) 0) (not (call nats_valid_token queue_group))) (then (ret "")))
+      (let b (call sb::str_buf_new 64))
+      (let _p0 (call sb::str_buf_push_bytes b "SUB "))
+      (let _p1 (call sb::str_buf_push_bytes b subject))
+      (if (gt (len queue_group) 0)
+        (then
+          (let _q0 (call sb::str_buf_push_u8 b 32))
+          (let _q1 (call sb::str_buf_push_bytes b queue_group))))
+      (let _s0 (call sb::str_buf_push_u8 b 32))
+      (let _s1 (call sb::str_buf_push_i64 b sid))
+      (let _s2 (call sb::str_buf_push_bytes b "\r\n"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_encode_unsub
+    (params (val sid i64) (val max_msgs i64))
+    (eff alloc)
+    (ens (implies (lt sid 1) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (lt sid 1) (then (ret "")))
+      (let b (call sb::str_buf_new 32))
+      (let _p0 (call sb::str_buf_push_bytes b "UNSUB "))
+      (let _p1 (call sb::str_buf_push_i64 b sid))
+      (if (gt max_msgs 0)
+        (then
+          (let _m0 (call sb::str_buf_push_u8 b 32))
+          (let _m1 (call sb::str_buf_push_i64 b max_msgs))))
+      (let _p2 (call sb::str_buf_push_bytes b "\r\n"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_encode_ping
+    (params)
+    (eff)
+    (ens (eq (len result) 6))
+    (ret bytes)
+    (body (ret "PING\r\n")))
+
+  (fn nats_encode_pong
+    (params)
+    (eff)
+    (ens (eq (len result) 6))
+    (ret bytes)
+    (body (ret "PONG\r\n")))
+
+  (fn ascii_lower
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
+      (ret c)))
+
+  (fn slice_eq_ci
+    (params (ref a bytes) (val aoff i64) (val alen i64) (ref lit bytes))
+    (eff)
+    (req (and (ge aoff 0) (ge alen 0) (le aoff (len a)) (le alen (sub (len a) aoff))))
+    (ret bool)
+    (body
+      (if (ne alen (len lit)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i alen))) (decreases (sub alen i)) (lt i alen)
+        (if (ne (call ascii_lower (load_u8 a (add aoff i))) (call ascii_lower (load_u8 lit i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn parse_uint_range
+    (params (ref s bytes) (val lo i64) (val hi i64))
+    (eff)
+    (req (and (ge lo 0) (le lo hi) (le hi (len s))))
+    (ret i64)
+    (body
+      (if (eq lo hi) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i lo)
+      (while (inv (and (ge i lo) (le i hi) (ge acc 0) (le acc 100000000))) (decreases (sub hi i)) (lt i hi)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (if (ge acc 10000000) (then (ret -1)))
+        (set acc (add (mul acc 10) (sub c 48)))
+        (set i (add i 1)))
+      (ret acc)))
+
+  (fn split_ws_tokens
+    (params (ref s bytes) (val start i64) (mut starts buf) (mut ends buf))
+    (eff)
+    (req (and (ge start 0) (le start (len s)) (ge (len starts) 6) (ge (len ends) 6)))
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (let n (len s))
+      (let_mut pos start)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos start) (le pos n) (ge cnt 0) (le cnt 6))) (decreases (sub n pos)) (and (lt pos n) (lt cnt 6))
+        (let c0 (load_u8 s pos))
+        (if (or (eq c0 32) (eq c0 9))
+          (then (set pos (add pos 1)))
+          (else
+            (let t0 pos)
+            (set pos (add pos 1))
+            (while (inv (and (gt pos t0) (le pos n))) (decreases (sub n pos))
+              (and (lt pos n) (ne (load_u8 s pos) 32) (ne (load_u8 s pos) 9))
+              (set pos (add pos 1)))
+            (store starts cnt t0)
+            (store ends cnt pos)
+            (set cnt (add cnt 1)))))
+      (ret cnt)))
+
+  (fn mk_bad_line
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret NatsLine)
+    (body (ret (new NatsLine false OP_UNKNOWN "" 0 "" 0 0 ""))))
+
+  (fn parse_msg_line
+    (params (ref line bytes) (val arg_pos i64) (val is_hmsg bool))
+    (eff alloc)
+    (req (and (ge arg_pos 0) (le arg_pos (len line))))
+    (ret NatsLine)
+    (body
+      (let ts (alloc 6))
+      (let te (alloc 6))
+      (let ntok (call split_ws_tokens line arg_pos ts te))
+      (let min_tok (select is_hmsg 4 3))
+      (let max_tok (select is_hmsg 5 4))
+      (if (or (lt ntok min_tok) (gt ntok max_tok)) (then (ret (call mk_bad_line))))
+      (let s0 (load ts 0)) (let e0 (load te 0))
+      (let s1 (load ts 1)) (let e1 (load te 1))
+      (let n (len line))
+      (if (or (lt s0 0) (gt e0 n) (gt s0 e0) (lt s1 0) (gt e1 n) (gt s1 e1)) (then (ret (call mk_bad_line))))
+      (let subj (subslice_bytes line s0 (sub e0 s0)))
+      (let sid (call parse_uint_range line s1 e1))
+      (if (lt sid 1) (then (ret (call mk_bad_line))))
+      (let has_reply (eq ntok max_tok))
+      (let_mut rto "")
+      (if has_reply
+        (then
+          (let sr (load ts 2)) (let er (load te 2))
+          (if (or (lt sr 0) (gt er n) (gt sr er)) (then (ret (call mk_bad_line))))
+          (set rto (subslice_bytes line sr (sub er sr)))))
+      (if is_hmsg
+        (then
+          (let hi (select has_reply 3 2))
+          (let ti (select has_reply 4 3))
+          (let sh (load ts hi)) (let eh (load te hi))
+          (let st (load ts ti)) (let et (load te ti))
+          (if (or (lt sh 0) (gt eh n) (gt sh eh) (lt st 0) (gt et n) (gt st et)) (then (ret (call mk_bad_line))))
+          (let hb (call parse_uint_range line sh eh))
+          (let tb (call parse_uint_range line st et))
+          (if (or (lt hb 0) (lt tb hb) (gt tb 67108864)) (then (ret (call mk_bad_line))))
+          (ret (new NatsLine true OP_HMSG subj sid rto hb tb ""))))
+      (let bi (select has_reply 3 2))
+      (let sb0 (load ts bi)) (let eb0 (load te bi))
+      (if (or (lt sb0 0) (gt eb0 n) (gt sb0 eb0)) (then (ret (call mk_bad_line))))
+      (let nb (call parse_uint_range line sb0 eb0))
+      (if (or (lt nb 0) (gt nb 67108864)) (then (ret (call mk_bad_line))))
+      (ret (new NatsLine true OP_MSG subj sid rto 0 nb ""))))
+
+  (fn nats_parse_line
+    (params (ref line bytes))
+    (eff alloc)
+    (ens (implies (eq (len line) 0) (not (get result ok))))
+    (ret NatsLine)
+    (body
+      (let n (len line))
+      (if (eq n 0) (then (ret (call mk_bad_line))))
+      (let sp (call cur::index_of_byte line 0 n 32))
+      (let kw_end (select (ge sp 0) sp n))
+      (let arg_pos (select (ge sp 0) (add sp 1) n))
+      (if (call slice_eq_ci line 0 kw_end "PING")
+        (then (ret (new NatsLine true OP_PING "" 0 "" 0 0 ""))))
+      (if (call slice_eq_ci line 0 kw_end "PONG")
+        (then (ret (new NatsLine true OP_PONG "" 0 "" 0 0 ""))))
+      (if (call slice_eq_ci line 0 kw_end "+OK")
+        (then (ret (new NatsLine true OP_OK "" 0 "" 0 0 ""))))
+      (if (call slice_eq_ci line 0 kw_end "-ERR")
+        (then (ret (new NatsLine true OP_ERR "" 0 "" 0 0 (subslice_bytes line arg_pos (sub n arg_pos))))))
+      (if (call slice_eq_ci line 0 kw_end "INFO")
+        (then (ret (new NatsLine true OP_INFO "" 0 "" 0 0 (subslice_bytes line arg_pos (sub n arg_pos))))))
+      (if (call slice_eq_ci line 0 kw_end "MSG")
+        (then (ret (call parse_msg_line line arg_pos false))))
+      (if (call slice_eq_ci line 0 kw_end "HMSG")
+        (then (ret (call parse_msg_line line arg_pos true))))
+      (ret (call mk_bad_line))))
+
+  (fn nats_parse_header_value
+    (params (ref raw_hdrs bytes) (ref key bytes))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (let klen (len key))
+      (let n (len raw_hdrs))
+      (if (or (eq klen 0) (lt n 10)) (then (ret "")))
+      (let first_nl (call cur::index_of_byte raw_hdrs 0 n 10))
+      (if (lt first_nl 0) (then (ret "")))
+      (let_mut pos (add first_nl 1))
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte raw_hdrs pos n 10))
+        (let raw_e (select (ge nl 0) nl n))
+        (let le_ (select (and (gt raw_e pos) (eq (load_u8 raw_hdrs (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
+        (if (eq le_ pos) (then (ret "")))
+        (let col (call cur::index_of_byte raw_hdrs pos le_ 58))
+        (if (gt col pos)
+          (then
+            (if (call slice_eq_ci raw_hdrs pos (sub col pos) key)
+              (then
+                (let vs (call cur::trim_start raw_hdrs (add col 1) le_))
+                (let ve (call cur::trim_end raw_hdrs vs le_))
+                (ret (subslice_bytes raw_hdrs vs (sub ve vs)))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret "")))
+
+  (fn nats_info_tls_required
+    (params (ref info_json bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (call jp::get_bool_or info_json "tls_required" false))))
+
+  (fn nats_js_stream_create_subject
+    (params (ref stream bytes))
+    (eff alloc)
+    (ens (implies (eq (len stream) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (not (call nats_valid_token stream)) (then (ret "")))
+      (let b (call sb::str_buf_new 64))
+      (let _p0 (call sb::str_buf_push_bytes b "$JS.API.STREAM.CREATE."))
+      (let _p1 (call sb::str_buf_push_bytes b stream))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_js_stream_create_body
+    (params (ref stream bytes) (ref subject_pattern bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (let _p0 (call sb::str_buf_push_bytes b "{\"name\":"))
+      (do (call push_json_str b stream))
+      (let _p1 (call sb::str_buf_push_bytes b ",\"subjects\":["))
+      (do (call push_json_str b subject_pattern))
+      (let _p2 (call sb::str_buf_push_bytes b "],\"storage\":\"memory\"}"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn nats_js_consumer_create_subject
+    (params (ref stream bytes) (ref durable bytes))
+    (eff alloc)
+    (ens (implies (eq (len stream) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (not (call nats_valid_token stream)) (not (call nats_valid_token durable))) (then (ret "")))
+      (let b (call sb::str_buf_new 96))
+      (let _p0 (call sb::str_buf_push_bytes b "$JS.API.CONSUMER.DURABLE.CREATE."))
+      (let _p1 (call sb::str_buf_push_bytes b stream))
+      (let _p2 (call sb::str_buf_push_u8 b 46))
+      (let _p3 (call sb::str_buf_push_bytes b durable))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_js_consumer_next_subject
+    (params (ref stream bytes) (ref durable bytes))
+    (eff alloc)
+    (ens (implies (eq (len stream) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (not (call nats_valid_token stream)) (not (call nats_valid_token durable))) (then (ret "")))
+      (let b (call sb::str_buf_new 96))
+      (let _p0 (call sb::str_buf_push_bytes b "$JS.API.CONSUMER.MSG.NEXT."))
+      (let _p1 (call sb::str_buf_push_bytes b stream))
+      (let _p2 (call sb::str_buf_push_u8 b 46))
+      (let _p3 (call sb::str_buf_push_bytes b durable))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn nats_js_parse_pub_ack
+    (params (ref json_body bytes))
+    (eff alloc)
+    (ens (implies (eq (len json_body) 0) (not (get result ok))))
+    (ret NatsPubAck)
+    (body
+      (if (eq (len json_body) 0) (then (ret (new NatsPubAck false "" 0 "empty JetStream PubAck"))))
+      (let err_obj (call jp::get_raw_at json_body 0 (len json_body) "error" ""))
+      (if (gt (len err_obj) 0)
+        (then
+          (let desc (call jp::get_string_or err_obj "description" ""))
+          (ret (new NatsPubAck false "" 0 (select (gt (len desc) 0) desc "JetStream error")))))
+      (let st (call jp::get_string_or json_body "stream" ""))
+      (let seq (call jp::get_i64_or json_body "seq" 0))
+      (if (or (eq (len st) 0) (lt seq 1))
+        (then (ret (new NatsPubAck false "" 0 "invalid JetStream PubAck"))))
+      (ret (new NatsPubAck true st seq "")))))

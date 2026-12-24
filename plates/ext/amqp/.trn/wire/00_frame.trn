@@ -1,0 +1,333 @@
+; `ext/amqp/wire` part 0: AMQP 0-9-1 constants, structs, framing, and connection/channel/topology encoders.
+(module ext/amqp/wire
+  (use std/alloc/str_buf as sb)
+
+  (const FRAME_METHOD i64 1)
+  (const FRAME_HEADER i64 2)
+  (const FRAME_BODY i64 3)
+  (const FRAME_HEARTBEAT i64 8)
+  (const FRAME_END i64 206)
+  (const CLASS_CONNECTION i64 10)
+  (const CLASS_CHANNEL i64 20)
+  (const CLASS_EXCHANGE i64 40)
+  (const CLASS_QUEUE i64 50)
+  (const CLASS_BASIC i64 60)
+  (const CLASS_CONFIRM i64 85)
+  (const M_CONN_START i64 10)
+  (const M_CONN_START_OK i64 11)
+  (const M_CONN_TUNE i64 30)
+  (const M_CONN_TUNE_OK i64 31)
+  (const M_CONN_OPEN i64 40)
+  (const M_CONN_OPEN_OK i64 41)
+  (const M_CONN_CLOSE i64 50)
+  (const M_CONN_CLOSE_OK i64 51)
+  (const M_CHAN_OPEN i64 10)
+  (const M_CHAN_OPEN_OK i64 11)
+  (const M_CHAN_CLOSE i64 40)
+  (const M_CHAN_CLOSE_OK i64 41)
+  (const M_EX_DECLARE i64 10)
+  (const M_EX_DECLARE_OK i64 11)
+  (const M_Q_DECLARE i64 10)
+  (const M_Q_DECLARE_OK i64 11)
+  (const M_Q_BIND i64 20)
+  (const M_Q_BIND_OK i64 21)
+  (const M_BASIC_QOS i64 10)
+  (const M_BASIC_QOS_OK i64 11)
+  (const M_BASIC_CONSUME i64 20)
+  (const M_BASIC_CONSUME_OK i64 21)
+  (const M_BASIC_PUBLISH i64 40)
+  (const M_BASIC_DELIVER i64 60)
+  (const M_BASIC_GET i64 70)
+  (const M_BASIC_GET_OK i64 71)
+  (const M_BASIC_GET_EMPTY i64 72)
+  (const M_BASIC_ACK i64 80)
+  (const M_BASIC_NACK i64 120)
+  (const M_CONFIRM_SELECT i64 10)
+  (const M_CONFIRM_SELECT_OK i64 11)
+
+  (struct AmqpFrameHdr
+    (field ok bool)
+    (field frame_type i64)
+    (field channel i64)
+    (field size i64))
+
+  (struct AmqpMethodId
+    (field ok bool)
+    (field class_id i64)
+    (field method_id i64))
+
+  (struct AmqpTune
+    (field ok bool)
+    (field channel_max i64)
+    (field frame_max i64)
+    (field heartbeat i64))
+
+  (struct AmqpQueueOk
+    (field ok bool)
+    (field queue bytes)
+    (field msg_count i64)
+    (field consumer_count i64))
+
+  (struct AmqpDeliverMeta
+    (field ok bool)
+    (field consumer_tag bytes)
+    (field delivery_tag i64)
+    (field redelivered bool)
+    (field exchange bytes)
+    (field routing_key bytes))
+
+  (struct AmqpContentHdr
+    (field ok bool)
+    (field class_id i64)
+    (field body_size i64)
+    (field content_type bytes))
+
+  (fn push_u16_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let _p0 (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (let _p1 (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_u32_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let _p0 (call sb::str_buf_push_u8 b (band (shr_u v 24) 255)))
+      (let _p1 (call sb::str_buf_push_u8 b (band (shr_u v 16) 255)))
+      (let _p2 (call sb::str_buf_push_u8 b (band (shr_u v 8) 255)))
+      (let _p3 (call sb::str_buf_push_u8 b (band v 255)))
+      (ret unit)))
+
+  (fn push_u64_be
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u32_be b (shr_u v 32)))
+      (do (call push_u32_be b v))
+      (ret unit)))
+
+  (fn push_shortstr
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len s))
+      (let clamped (select (gt n 255) 255 n))
+      (let _l (call sb::str_buf_push_u8 b clamped))
+      (if (gt clamped 0) (then (let _s (call sb::str_buf_push_slice b s 0 clamped))))
+      (ret unit)))
+
+  (fn push_longstr
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u32_be b (len s)))
+      (let _s (call sb::str_buf_push_bytes b s))
+      (ret unit)))
+
+  (fn rd_u16_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 2) (le off (sub (len b) 2))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+
+  (fn rd_u32_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 4) (le off (sub (len b) 4))))
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor (shl b0 24) (bor (shl b1 16) (bor (shl b2 8) b3))))))
+
+  (fn rd_u64_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 8) (le off (sub (len b) 8))))
+    (ret i64)
+    (body
+      (let hi (call rd_u32_be b off))
+      (let lo (call rd_u32_be b (add off 4)))
+      (ret (bor (shl hi 32) lo))))
+
+  (fn amqp_protocol_header
+    (params)
+    (eff)
+    (ens (eq (len result) 8))
+    (ret bytes)
+    (body (ret "AMQP\x00\x00\x09\x01")))
+
+  (fn amqp_heartbeat_frame
+    (params)
+    (eff)
+    (ens (eq (len result) 8))
+    (ret bytes)
+    (body (ret "\x08\x00\x00\x00\x00\x00\x00\xce")))
+
+  (fn amqp_encode_frame
+    (params (val frame_type i64) (val channel i64) (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let n (len payload))
+      (let cap (select (le n 65500) (add n 8) 65536))
+      (let b (call sb::str_buf_new cap))
+      (let _t (call sb::str_buf_push_u8 b (band frame_type 255)))
+      (do (call push_u16_be b channel))
+      (do (call push_u32_be b n))
+      (let _p (call sb::str_buf_push_bytes b payload))
+      (let _e (call sb::str_buf_push_u8 b FRAME_END))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 8) (then (ret "\x08\x00\x00\x00\x00\x00\x00\xce")))
+      (ret out)))
+
+  (fn amqp_parse_frame_hdr
+    (params (ref hdr7 bytes))
+    (eff)
+    (ens (implies (lt (len hdr7) 7) (not (get result ok))))
+    (ret AmqpFrameHdr)
+    (body
+      (if (lt (len hdr7) 7) (then (ret (new AmqpFrameHdr false 0 0 0))))
+      (let fty (load_u8 hdr7 0))
+      (let ch (call rd_u16_be hdr7 1))
+      (let sz (call rd_u32_be hdr7 3))
+      (if (gt sz 16777216) (then (ret (new AmqpFrameHdr false fty ch sz))))
+      (ret (new AmqpFrameHdr true fty ch sz))))
+
+  (fn amqp_parse_method_id
+    (params (ref payload bytes))
+    (eff)
+    (ens (implies (lt (len payload) 4) (not (get result ok))))
+    (ret AmqpMethodId)
+    (body
+      (if (lt (len payload) 4) (then (ret (new AmqpMethodId false 0 0))))
+      (ret (new AmqpMethodId true (call rd_u16_be payload 0) (call rd_u16_be payload 2)))))
+
+  (fn amqp_encode_start_ok
+    (params (ref username bytes) (ref password bytes))
+    (eff alloc)
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body
+      ; Client properties table: product="terrane"
+      (let tb (call sb::str_buf_new 64))
+      (do (call push_shortstr tb "product"))
+      (let _ft (call sb::str_buf_push_u8 tb 83))
+      (do (call push_longstr tb "terrane"))
+      (let props (call sb::str_buf_finish tb))
+      ; SASL PLAIN response: \0user\0pass
+      (let rb (call sb::str_buf_new 64))
+      (let _z0 (call sb::str_buf_push_u8 rb 0))
+      (let _u (call sb::str_buf_push_bytes rb username))
+      (let _z1 (call sb::str_buf_push_u8 rb 0))
+      (let _p (call sb::str_buf_push_bytes rb password))
+      (let sasl (call sb::str_buf_finish rb))
+      (let b (call sb::str_buf_new 128))
+      (do (call push_u16_be b CLASS_CONNECTION))
+      (do (call push_u16_be b M_CONN_START_OK))
+      (do (call push_longstr b props))
+      (do (call push_shortstr b "PLAIN"))
+      (do (call push_longstr b sasl))
+      (do (call push_shortstr b "en_US"))
+      (let out (call amqp_encode_frame FRAME_METHOD 0 (call sb::str_buf_finish b)))
+      (if (lt (len out) 24) (then (ret "\x01\x00\x00\x00\x00\x00\x10\x00\x0a\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xce")))
+      (ret out)))
+
+  (fn amqp_parse_tune
+    (params (ref payload bytes))
+    (eff)
+    (ens (implies (lt (len payload) 12) (not (get result ok))))
+    (ret AmqpTune)
+    (body
+      (if (lt (len payload) 12) (then (ret (new AmqpTune false 0 0 0))))
+      (ret (new AmqpTune true (call rd_u16_be payload 4) (call rd_u32_be payload 6) (call rd_u16_be payload 10)))))
+
+  (fn amqp_encode_tune_ok
+    (params (val channel_max i64) (val frame_max i64) (val heartbeat i64))
+    (eff alloc)
+    (ens (eq (len result) 20))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 16))
+      (do (call push_u16_be b CLASS_CONNECTION))
+      (do (call push_u16_be b M_CONN_TUNE_OK))
+      (do (call push_u16_be b channel_max))
+      (do (call push_u32_be b frame_max))
+      (do (call push_u16_be b heartbeat))
+      (let out (call amqp_encode_frame FRAME_METHOD 0 (call sb::str_buf_finish b)))
+      (if (ne (len out) 20) (then (ret "\x01\x00\x00\x00\x00\x00\x0c\x00\x0a\x00\x1f\x00\x00\x00\x02\x00\x00\x00\x3c\xce")))
+      (ret out)))
+
+  (fn amqp_encode_conn_open
+    (params (ref vhost bytes))
+    (eff alloc)
+    (ens (ge (len result) 15))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call push_u16_be b CLASS_CONNECTION))
+      (do (call push_u16_be b M_CONN_OPEN))
+      (do (call push_shortstr b vhost))
+      (let _r1 (call sb::str_buf_push_u8 b 0))
+      (let _r2 (call sb::str_buf_push_u8 b 0))
+      (let out (call amqp_encode_frame FRAME_METHOD 0 (call sb::str_buf_finish b)))
+      (if (lt (len out) 15) (then (ret "\x01\x00\x00\x00\x00\x00\x07\x00\x0a\x00\x28\x00\x00\x00\xce")))
+      (ret out)))
+
+  (fn amqp_encode_conn_close
+    (params (val reply_code i64) (ref reply_text bytes))
+    (eff alloc)
+    (ens (ge (len result) 19))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call push_u16_be b CLASS_CONNECTION))
+      (do (call push_u16_be b M_CONN_CLOSE))
+      (do (call push_u16_be b reply_code))
+      (do (call push_shortstr b reply_text))
+      (do (call push_u16_be b 0))
+      (do (call push_u16_be b 0))
+      (let out (call amqp_encode_frame FRAME_METHOD 0 (call sb::str_buf_finish b)))
+      (if (lt (len out) 19) (then (ret "\x01\x00\x00\x00\x00\x00\x0b\x00\x0a\x00\x32\x00\xc8\x00\x00\x00\x00\x00\xce")))
+      (ret out)))
+
+  (fn amqp_encode_channel_open
+    (params (val channel i64))
+    (eff alloc)
+    (ens (eq (len result) 13))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 16))
+      (do (call push_u16_be b CLASS_CHANNEL))
+      (do (call push_u16_be b M_CHAN_OPEN))
+      (let _o (call sb::str_buf_push_u8 b 0))
+      (let out (call amqp_encode_frame FRAME_METHOD channel (call sb::str_buf_finish b)))
+      (if (ne (len out) 13) (then (ret "\x01\x00\x01\x00\x00\x00\x05\x00\x14\x00\x0a\x00\xce")))
+      (ret out)))
+
+  (fn amqp_encode_confirm_select
+    (params (val channel i64))
+    (eff alloc)
+    (ens (eq (len result) 13))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 16))
+      (do (call push_u16_be b CLASS_CONFIRM))
+      (do (call push_u16_be b M_CONFIRM_SELECT))
+      (let _nw (call sb::str_buf_push_u8 b 0))
+      (let out (call amqp_encode_frame FRAME_METHOD channel (call sb::str_buf_finish b)))
+      (if (ne (len out) 13) (then (ret "\x01\x00\x01\x00\x00\x00\x05\x00\x55\x00\x0a\x00\xce")))
+      (ret out))))

@@ -3,7 +3,8 @@
 Pinned, Podman- and Docker-compatible `ContainerSpec` presets (using fully-qualified OCI image
 references) for Terrane's pure-Terrane database and messaging clients: PostgreSQL 17, Redis 7,
 MySQL 8.4, Microsoft SQL Server 2022, MongoDB 7 (with Zstd wire compression enabled),
-Apache Kafka 3.9 (single-node KRaft, zero ZooKeeper), ClickHouse 24, and Apache Cassandra 4.1.
+Apache Kafka 3.9 (single-node KRaft, zero ZooKeeper), ClickHouse 24, Apache Cassandra 4.1,
+NATS 2 (with JetStream enabled), and RabbitMQ 4.
 
 ## Permissions
 - Only: `alloc`
@@ -64,3 +65,14 @@ with `CLICKHOUSE_USER=default`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`, and `/pi
 Returns a `ContainerSpec` for `docker.io/library/cassandra:4.1` on port `9042` with compact
 container heap sizing and `cqlsh` exec readiness.
 - Returns `result.exposed_port == 9042 and result.wait_kind == 2`
+
+### `tc_nats_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/nats:2-alpine` on port `4222` with JetStream
+enabled (`-js`) waiting for `"Server is ready"` in container logs.
+- Returns `result.exposed_port == 4222 and result.wait_kind == 1`
+
+### `tc_rabbitmq_spec(user: bytes, password: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `docker.io/library/rabbitmq:4-alpine` on port `5672` with
+`RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, and log readiness waiting for
+`"Server startup complete"`.
+- Returns `result.exposed_port == 5672 and result.wait_kind == 1`
