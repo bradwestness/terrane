@@ -92,6 +92,13 @@
     (ret cs::EmitState)
     (body (ret (call prepare_inner_x64_elf source false false))))
 
+  (fn prepare_harness_x64_elf_prof
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_x64_elf source false true))))
+
   (fn patch_elf_got_relocs_buf
     (params (mut code bytes) (ref ctx cs::EmitState) (val got_rel_to_code i64))
     (eff)

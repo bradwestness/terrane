@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated `scripts/bootstrap-stage0.sh` and `scripts/bootstrap-stage0.ps1` to warm `.terrane/cache/trno` with `terrane` + `terrane-verify` before Stage-0 (`v0.11.0`) compiles `terrane-build`, fixing cold-checkout self-hosting across Linux, macOS, and Windows.
 
 ### Added
+- **Streaming Wasm Library Profiling (`native/{x86_64_elf,arm64_elf,arm64_macho}/emit`, `tools/terrane_build`):**
+  - Added `prepare_harness_{x64_elf,a64_elf,a64_macho}_prof` so `--profile` and `terrane profile` work seamlessly on Plates importing streaming Wasm libraries (`examples/tfb_bench`, `ext/sqlite`, `examples/polyglot`, etc.) across Linux `x86_64`/`arm64` and macOS `arm64`, with E2E coverage in Suite #103.
 - **Native OS Symbol Tables (ELF64 `.symtab`/`.strtab` & Mach-O `LC_SYMTAB`) & Zero-Dependency Built-In Profiler (`terrane profile`, `--profile`):**
   - **Standard OS Symbol Tables (Always-On, Zero Runtime Overhead):** `native/common/elf64` (`359/359` proofs) now emits non-alloc `.text`, `.rodata`, `.shstrtab`, `.strtab`, and `.symtab` ELF64 sections on all Linux `x86_64` and `arm64` binaries (static and dynamic FFI), and `native/common/macho` (`414/414` proofs) emits `LC_SYMTAB` inside `__LINKEDIT` covered by `LC_CODE_SIGNATURE` on Apple Silicon Mach-O binaries — unlocking `readelf`, `nm`, `objdump`, `perf`, `samply`, Instruments, `gdb`, and `lldb` out of the box.
   - **Built-In `SIGPROF` Sampling + Exact Arena Allocation Profiler (`native/{x86_64_elf,arm64_elf,arm64_macho}/emit`, `cli/argv/router`, `tools/terrane_build`):**

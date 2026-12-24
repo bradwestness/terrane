@@ -38,6 +38,13 @@ Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) 
 
 - Given `len(source) <= 4194303`
 
+### `prepare_harness_x64_elf_prof(source: bytes) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module with `SIGPROF` and arena allocation profiling enabled (`--profile`) for streaming Wasm library appending.
+
+- Given `len(source) <= 4194303`
+- Returns `len(result.st) >= 0`
+
 ### `finalize_harness_x64_elf(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
 
 Re-patches rodata relocations in `final_code` and packs the final static Linux x86-64 ELF64 binary.

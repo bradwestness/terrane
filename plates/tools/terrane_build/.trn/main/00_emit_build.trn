@@ -114,30 +114,7 @@
           (if has_stream (then (ret "\x01llvm_emit: streaming wasm libraries require a native binary target")))
           (ret (call native/llvm/emit::emit_llvm_ir src))))
       (if has_stream
-        (then
-          (if prof_mode (then (ret "\x01native_emit: --profile is not yet supported with streaming wasm libraries")))
-          (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
-            (then
-              (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe src))
-              (let fc (call stream_libs_compile ctx src false))
-              (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
-              (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
-          (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
-            (then
-              (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho src))
-              (let fc (call stream_libs_compile ctx src true))
-              (if (or (eq (len fc) 0) (gt (len fc) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
-              (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
-          (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
-            (then
-              (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf src))
-              (let fc (call stream_libs_compile ctx src true))
-              (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
-              (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
-          (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf src))
-          (let fc (call stream_libs_compile ctx src false))
-          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
-          (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
+        (then (ret (call emit_stream_native_for_target src triple prof_mode))))
       (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
         (then
           (if prof_mode (then (ret "\x01native_emit: --profile is not supported on Windows PE64 yet")))

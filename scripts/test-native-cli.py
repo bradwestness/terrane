@@ -22531,6 +22531,17 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 assert svg_txt.startswith("<svg ") and "Terrane CPU Flamegraph" in svg_txt and "</svg>" in svg_txt
                 assert folded_out.exists()
 
+                # Streaming Wasm library profiling (examples/polyglot with Rust FST Wasm AOT)
+                r_wprof = run_cmd([
+                    self.terrane, "profile", "examples/polyglot", "--no-verify", "--json", "--", "search", "rust",
+                ], cwd=self.repo_root)
+                wlines = [ln for ln in r_wprof.stdout.decode("utf-8", "replace").splitlines() if ln.strip().startswith("{")]
+                assert wlines, f"expected JSON profile for polyglot; stdout={r_wprof.stdout!r}"
+                wp = json.loads(wlines[-1])
+                assert wp["ok"] is True and wp["total_allocs"] > 0
+                walloc = {e["fn"] for e in wp["alloc"]}
+                assert any("search_engine::" in fn for fn in walloc), f"expected search_engine allocs in {wp['alloc']}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
