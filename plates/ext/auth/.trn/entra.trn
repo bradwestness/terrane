@@ -1,0 +1,456 @@
+; Pure-Terrane Microsoft Entra ID / Workload Identity / Managed Identity credential chain.
+(module ext/auth/entra
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use std/text/str as tstr)
+  (use std/json/parser as jp)
+  (use std/http/client_wire as cw)
+  (use ext/http/client as hc)
+
+  (struct EntraConfig
+    (field authority bytes)
+    (field tenant_id bytes)
+    (field client_id bytes)
+    (field client_secret bytes)
+    (field federated_token_file bytes)
+    (field identity_endpoint bytes)
+    (field identity_header bytes)
+    (field imds_endpoint bytes)
+    (field ca_pem bytes)
+    (field timeout_ms i64))
+
+  (struct EntraToken
+    (field ok bool)
+    (field status i64)
+    (field access_token bytes)
+    (field token_type bytes)
+    (field expires_in i64)
+    (field expires_at i64)
+    (field err_msg bytes))
+
+  (fn entra_err
+    (params (val status i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret EntraToken)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new EntraToken false status e e 0 0 msg))))
+
+  (fn entra_scope_sql
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body (ret "https://database.windows.net/.default")))
+
+  (fn entra_scope_ossrdbms
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body (ret "https://ossrdbms-aad.database.windows.net/.default")))
+
+  (fn entra_scope_redis
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body (ret "https://redis.azure.com/.default")))
+
+  (fn entra_scope_storage
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body (ret "https://storage.azure.com/.default")))
+
+  (fn entra_scope_eventhubs
+    (params (ref namespace_fqdn bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len namespace_fqdn) 0) (then (ret "https://eventhubs.azure.net/.default")))
+      (let b (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes b "https://"))
+      (do (call sb::str_buf_push_bytes b namespace_fqdn))
+      (do (call sb::str_buf_push_bytes b "/.default"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn entra_scope_cosmos
+    (params (ref account_fqdn bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len account_fqdn) 0) (then (ret "https://cosmos.azure.com/.default")))
+      (let b (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes b "https://"))
+      (do (call sb::str_buf_push_bytes b account_fqdn))
+      (do (call sb::str_buf_push_bytes b "/.default"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn entra_scope_to_resource
+    (params (ref scope bytes))
+    (eff alloc)
+    (ens (le (len result) (len scope)))
+    (ret bytes)
+    (body
+      (let n (len scope))
+      (if (and (ge n 9) (call tstr::ends_with scope "/.default"))
+        (then
+          (let keep (sub n 9))
+          (let out (alloc_bytes keep))
+          (if (gt keep 0) (then (copy_bytes out 0 scope 0 keep)))
+          (ret out)))
+      (let cp (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes cp 0 scope 0 n)))
+      (ret cp)))
+
+  (fn is_safe_tenant_id
+    (params (ref tid bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len tid))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 tid i))
+        (let ok_alnum (or (and (ge ch 48) (le ch 57)) (and (ge ch 65) (le ch 90)) (and (ge ch 97) (le ch 122))))
+        (let ok_sym (or (eq ch 45) (eq ch 46) (eq ch 95)))
+        (if (not (or ok_alnum ok_sym)) (then (ret false)))
+        (if (and (eq ch 46) (lt (add i 1) n) (eq (load_u8 tid (add i 1)) 46)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn entra_token_url
+    (params (ref authority bytes) (ref tenant_id bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (call is_safe_tenant_id tenant_id)) (then (ret (alloc_bytes 0))))
+      (let auth (select (gt (len authority) 0) authority "https://login.microsoftonline.com"))
+      (let_mut alen (len auth))
+      (if (and (gt alen 0) (eq (load_u8 auth (sub alen 1)) 47))
+        (then (set alen (sub alen 1))))
+      (let b (call sb::str_buf_new 128))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i alen) (le alen (len auth))))
+        (decreases (sub alen i))
+        (lt i alen)
+        (do (call sb::str_buf_push_u8 b (load_u8 auth i)))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 b 47))
+      (do (call sb::str_buf_push_bytes b tenant_id))
+      (do (call sb::str_buf_push_bytes b "/oauth2/v2.0/token"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn push_form_kv
+    (params (mut b sb::StrBuf) (ref sep bytes) (ref k bytes) (ref v bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (gt (len sep) 0) (then (do (call sb::str_buf_push_bytes b sep))))
+      (do (call sb::str_buf_push_bytes b k))
+      (do (call sb::str_buf_push_u8 b 61))
+      (do (call sb::str_buf_push_bytes b (call tstr::url_encode v)))
+      (ret unit)))
+
+  (fn entra_wli_form_body
+    (params (ref client_id bytes) (ref federated_jwt bytes) (ref scope bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (eq (len client_id) 0) (eq (len federated_jwt) 0) (eq (len scope) 0))
+        (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 512))
+      (do (call push_form_kv b "" "grant_type" "client_credentials"))
+      (do (call push_form_kv b "&" "client_id" client_id))
+      (do (call push_form_kv b "&" "client_assertion_type" "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"))
+      (do (call push_form_kv b "&" "client_assertion" federated_jwt))
+      (do (call push_form_kv b "&" "scope" scope))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn entra_client_secret_form_body
+    (params (ref client_id bytes) (ref client_secret bytes) (ref scope bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (eq (len client_id) 0) (eq (len client_secret) 0) (eq (len scope) 0))
+        (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 256))
+      (do (call push_form_kv b "" "grant_type" "client_credentials"))
+      (do (call push_form_kv b "&" "client_id" client_id))
+      (do (call push_form_kv b "&" "client_secret" client_secret))
+      (do (call push_form_kv b "&" "scope" scope))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn entra_imds_target
+    (params (ref resource bytes) (ref client_id bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes b "/metadata/identity/oauth2/token?api-version=2018-02-01"))
+      (do (call push_form_kv b "&" "resource" resource))
+      (if (gt (len client_id) 0)
+        (then (do (call push_form_kv b "&" "client_id" client_id))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn entra_app_service_target
+    (params (ref endpoint_path bytes) (ref resource bytes) (ref client_id bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 192))
+      (if (gt (len endpoint_path) 0)
+        (then (do (call sb::str_buf_push_bytes b endpoint_path)))
+        (else (do (call sb::str_buf_push_u8 b 47))))
+      (let sep (select (call tstr::contains endpoint_path "?") "&" "?"))
+      (do (call push_form_kv b sep "api-version" "2019-08-01"))
+      (do (call push_form_kv b "&" "resource" resource))
+      (if (gt (len client_id) 0)
+        (then (do (call push_form_kv b "&" "client_id" client_id))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn parse_json_int_or_str
+    (params (ref body bytes) (ref key bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let iv (call jp::get_i64_or body key -1))
+      (if (ge iv 0) (then (ret iv)))
+      (let sv (call jp::get_string_or body key ""))
+      (if (and (gt (len sv) 0) (call tstr::is_valid_i64 sv))
+        (then
+          (let pv (call tstr::parse_i64 sv))
+          (if (ge pv 0) (then (ret pv)))))
+      (ret 0)))
+
+  (fn entra_parse_token_response
+    (params (ref body bytes) (val now_sec i64))
+    (eff alloc)
+    (req (ge now_sec 0))
+    (ens (implies (eq (len body) 0) (not (get result ok))))
+    (ret EntraToken)
+    (body
+      (if (or (eq (len body) 0) (not (call jp::validate body)))
+        (then (ret (call entra_err 0 "invalid Entra JSON response"))))
+      (let at (call jp::get_string_or body "access_token" ""))
+      (if (eq (len at) 0)
+        (then
+          (let err_desc (call jp::get_string_or body "error_description" ""))
+          (if (gt (len err_desc) 0) (then (ret (call entra_err 0 err_desc))))
+          (let err_code (call jp::get_string_or body "error" "missing access_token"))
+          (ret (call entra_err 0 err_code))))
+      (let tt (call jp::get_string_or body "token_type" "Bearer"))
+      (let_mut exp_in (call parse_json_int_or_str body "expires_in"))
+      (let exp_on (call parse_json_int_or_str body "expires_on"))
+      (let_mut exp_at 0)
+      (if (and (gt exp_in 0) (le exp_in 31536000) (le now_sec 4000000000))
+        (then (set exp_at (add now_sec exp_in)))
+        (elif (and (gt exp_on 0) (le exp_on 5000000000))
+          (set exp_at exp_on)
+          (if (gt exp_on now_sec) (then (set exp_in (sub exp_on now_sec))))))
+      (ret (new EntraToken true 200 at tt exp_in exp_at ""))))
+
+  (fn entra_token_is_fresh
+    (params (ref tok EntraToken) (val now_sec i64) (val margin_sec i64))
+    (eff)
+    (req (and (ge now_sec 0) (ge margin_sec 0) (le now_sec 4000000000) (le margin_sec 86400)))
+    (ens (eq result (and (get tok ok) (gt (len (get tok access_token)) 0) (lt (add now_sec margin_sec) (get tok expires_at)))))
+    (ret bool)
+    (body
+      (ret (and (get tok ok) (gt (len (get tok access_token)) 0) (lt (add now_sec margin_sec) (get tok expires_at))))))
+
+  (fn entra_config_empty
+    (params)
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret EntraConfig)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new EntraConfig "https://login.microsoftonline.com" e e e e e e "http://169.254.169.254" e 10000))))
+
+  (fn entra_config_from_env
+    (params)
+    (eff alloc io)
+    (ret EntraConfig)
+    (body
+      (let auth_env (host io.env_get "AZURE_AUTHORITY_HOST"))
+      (let auth (select (gt (len auth_env) 0) auth_env "https://login.microsoftonline.com"))
+      (let tid (host io.env_get "AZURE_TENANT_ID"))
+      (let cid (host io.env_get "AZURE_CLIENT_ID"))
+      (let csec (host io.env_get "AZURE_CLIENT_SECRET"))
+      (let ftf (host io.env_get "AZURE_FEDERATED_TOKEN_FILE"))
+      (let idep (host io.env_get "IDENTITY_ENDPOINT"))
+      (let idhdr (host io.env_get "IDENTITY_HEADER"))
+      (let imds_env (host io.env_get "AZURE_IMDS_ENDPOINT"))
+      (let imds (select (gt (len imds_env) 0) imds_env "http://169.254.169.254"))
+      (ret (new EntraConfig auth tid cid csec ftf idep idhdr imds "" 10000))))
+
+  (fn entra_config_with_workload_identity
+    (params (ref authority bytes) (ref tenant_id bytes) (ref client_id bytes) (ref federated_token_file bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret EntraConfig)
+    (body
+      (let auth (select (gt (len authority) 0) authority "https://login.microsoftonline.com"))
+      (let e (alloc_bytes 0))
+      (ret (new EntraConfig auth tenant_id client_id e federated_token_file e e "http://169.254.169.254" e 10000))))
+
+  (fn entra_config_with_client_secret
+    (params (ref authority bytes) (ref tenant_id bytes) (ref client_id bytes) (ref client_secret bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret EntraConfig)
+    (body
+      (let auth (select (gt (len authority) 0) authority "https://login.microsoftonline.com"))
+      (let e (alloc_bytes 0))
+      (ret (new EntraConfig auth tenant_id client_id client_secret e e e "http://169.254.169.254" e 10000))))
+
+  (fn entra_config_with_managed_identity
+    (params (ref identity_endpoint bytes) (ref identity_header bytes) (ref imds_endpoint bytes) (ref client_id bytes))
+    (eff alloc)
+    (ens (eq (get result timeout_ms) 10000))
+    (ret EntraConfig)
+    (body
+      (let imds (select (gt (len imds_endpoint) 0) imds_endpoint "http://169.254.169.254"))
+      (let e (alloc_bytes 0))
+      (ret (new EntraConfig "https://login.microsoftonline.com" e client_id e e identity_endpoint identity_header imds e 10000))))
+
+  (fn entra_config_with_ca_pem
+    (params (ref cfg EntraConfig) (ref ca_pem bytes))
+    (eff alloc)
+    (ens (eq (len (get result ca_pem)) (len ca_pem)))
+    (ret EntraConfig)
+    (body
+      (ret (new EntraConfig (get cfg authority) (get cfg tenant_id) (get cfg client_id) (get cfg client_secret)
+                (get cfg federated_token_file) (get cfg identity_endpoint) (get cfg identity_header)
+                (get cfg imds_endpoint) ca_pem (get cfg timeout_ms)))))
+
+  (fn entra_config_with_timeout
+    (params (ref cfg EntraConfig) (val timeout_ms i64))
+    (eff alloc)
+    (ens (ge (get result timeout_ms) 100))
+    (ret EntraConfig)
+    (body
+      (let t (select (lt timeout_ms 100) 100 timeout_ms))
+      (ret (new EntraConfig (get cfg authority) (get cfg tenant_id) (get cfg client_id) (get cfg client_secret)
+                (get cfg federated_token_file) (get cfg identity_endpoint) (get cfg identity_header)
+                (get cfg imds_endpoint) (get cfg ca_pem) t))))
+
+  (fn entra_http_post_token
+    (params (ref cfg EntraConfig) (ref url bytes) (ref form_body bytes))
+    (eff alloc clock rng fs http net)
+    (ret EntraToken)
+    (body
+      (if (or (eq (len url) 0) (eq (len form_body) 0))
+        (then (ret (call entra_err 0 "invalid Entra token request"))))
+      (let pu (call cw::parse_url url))
+      (if (not (get pu ok)) (then (ret (call entra_err 0 "invalid Entra authority URL"))))
+      (let c0 (call hc::client_new ""))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let hdrs "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json")
+      (let res (call hc::client_send c4 "POST" url hdrs form_body))
+      (if (not (get res ok)) (then (ret (call entra_err (get res status) (get res err_msg)))))
+      (let raw_ns (call clk::now_ns))
+      (let now_s (select (ge raw_ns 0) (div raw_ns 1000000000) 0))
+      (let tok (call entra_parse_token_response (get res body) now_s))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300) (not (get tok ok)))
+        (then (ret (call entra_err st (select (gt (len (get tok err_msg)) 0) (get tok err_msg) "Entra token endpoint rejected request")))))
+      (ret (new EntraToken true st (get tok access_token) (get tok token_type) (get tok expires_in) (get tok expires_at) ""))))
+
+  (fn entra_acquire_workload_identity
+    (params (ref cfg EntraConfig) (ref scope bytes))
+    (eff alloc clock rng fs http net)
+    (ret EntraToken)
+    (body
+      (let ftf (get cfg federated_token_file))
+      (if (eq (len ftf) 0) (then (ret (call entra_err 0 "AZURE_FEDERATED_TOKEN_FILE not configured"))))
+      (if (not (host fs.exists ftf)) (then (ret (call entra_err 0 "federated token file does not exist"))))
+      (let raw_jwt (host fs.read_bytes ftf))
+      (let jwt (call tstr::trim raw_jwt))
+      (if (eq (len jwt) 0) (then (ret (call entra_err 0 "federated token file is empty"))))
+      (let url (call entra_token_url (get cfg authority) (get cfg tenant_id)))
+      (let body (call entra_wli_form_body (get cfg client_id) jwt scope))
+      (ret (call entra_http_post_token cfg url body))))
+
+  (fn entra_acquire_client_secret
+    (params (ref cfg EntraConfig) (ref scope bytes))
+    (eff alloc clock rng fs http net)
+    (ret EntraToken)
+    (body
+      (let url (call entra_token_url (get cfg authority) (get cfg tenant_id)))
+      (let body (call entra_client_secret_form_body (get cfg client_id) (get cfg client_secret) scope))
+      (ret (call entra_http_post_token cfg url body))))
+
+  (fn entra_acquire_managed_identity
+    (params (ref cfg EntraConfig) (ref scope bytes))
+    (eff alloc clock rng fs http net)
+    (ret EntraToken)
+    (body
+      (let resource (call entra_scope_to_resource scope))
+      (if (eq (len resource) 0) (then (ret (call entra_err 0 "empty Entra resource"))))
+      (let idep (get cfg identity_endpoint))
+      (let_mut base_url (get cfg imds_endpoint))
+      (let_mut target "")
+      (let hdr_sb (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes hdr_sb "Metadata: true\r\nAccept: application/json"))
+      (if (gt (len idep) 0)
+        (then
+          (let pu (call cw::parse_url idep))
+          (if (not (get pu ok)) (then (ret (call entra_err 0 "invalid IDENTITY_ENDPOINT URL"))))
+          (set base_url "")
+          (set target (call entra_app_service_target idep resource (get cfg client_id)))
+          (if (gt (len (get cfg identity_header)) 0)
+            (then
+              (do (call sb::str_buf_push_bytes hdr_sb "\r\nX-IDENTITY-HEADER: "))
+              (do (call sb::str_buf_push_bytes hdr_sb (get cfg identity_header))))))
+        (else
+          (let pu2 (call cw::parse_url base_url))
+          (if (not (get pu2 ok)) (then (ret (call entra_err 0 "invalid IMDS endpoint URL"))))
+          (set target (call entra_imds_target resource (get cfg client_id)))))
+      (let c0 (call hc::client_new base_url))
+      (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (call hc::client_with_retry c3 1 50 200 false))
+      (let res (call hc::client_send c4 "GET" target (call sb::str_buf_finish hdr_sb) ""))
+      (if (not (get res ok)) (then (ret (call entra_err (get res status) (get res err_msg)))))
+      (let raw_ns (call clk::now_ns))
+      (let now_s (select (ge raw_ns 0) (div raw_ns 1000000000) 0))
+      (let tok (call entra_parse_token_response (get res body) now_s))
+      (let st (get res status))
+      (if (or (lt st 200) (ge st 300) (not (get tok ok)))
+        (then (ret (call entra_err st (select (gt (len (get tok err_msg)) 0) (get tok err_msg) "Managed Identity token endpoint rejected request")))))
+      (ret (new EntraToken true st (get tok access_token) (get tok token_type) (get tok expires_in) (get tok expires_at) ""))))
+
+  (fn entra_acquire_token
+    (params (ref cfg EntraConfig) (ref scope bytes))
+    (eff alloc clock rng fs http net)
+    (ret EntraToken)
+    (body
+      (if (and (gt (len (get cfg tenant_id)) 0) (gt (len (get cfg client_id)) 0) (gt (len (get cfg federated_token_file)) 0))
+        (then (ret (call entra_acquire_workload_identity cfg scope))))
+      (if (and (gt (len (get cfg tenant_id)) 0) (gt (len (get cfg client_id)) 0) (gt (len (get cfg client_secret)) 0))
+        (then (ret (call entra_acquire_client_secret cfg scope))))
+      (ret (call entra_acquire_managed_identity cfg scope))))
+
+  (fn entra_get_or_refresh
+    (params (ref cfg EntraConfig) (ref scope bytes) (ref cached EntraToken) (val margin_sec i64))
+    (eff alloc clock rng fs http net)
+    (req (and (ge margin_sec 0) (le margin_sec 86400)))
+    (ret EntraToken)
+    (body
+      (let raw_ns (call clk::now_ns))
+      (let now_s (select (and (ge raw_ns 0) (le (div raw_ns 1000000000) 4000000000)) (div raw_ns 1000000000) 0))
+      (if (call entra_token_is_fresh cached now_s margin_sec)
+        (then (ret (new EntraToken true (get cached status) (get cached access_token) (get cached token_type)
+                        (get cached expires_in) (get cached expires_at) ""))))
+      (ret (call entra_acquire_token cfg scope))))
+)

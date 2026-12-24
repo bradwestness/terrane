@@ -13,13 +13,20 @@ strictly on `std/crypto`, `std/json`, `std/text`, `std/http`, and `ext/http`:
 - `ext/auth/oauth2` (`Only: alloc, clock, rng, fs, http, net`) — RFC 7636 PKCE S256, state/nonce
   generation and validation, authorization URL building, token endpoint exchange, JWKS fetching,
   and OIDC ID-token verification
+- `ext/auth/entra` (`Only: alloc, io, clock, rng, fs, http, net`) — Pure-Terrane Microsoft Entra
+  ID / Azure Workload Identity (AKS OIDC federated token exchange), Managed Identity (IMDS &
+  App Service / Container Apps `IDENTITY_ENDPOINT`), and Service Principal credential chain with
+  pre-wired Azure SQL, PostgreSQL, MySQL, Redis, Event Hubs, Storage, and Cosmos DB scopes
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, net`
+- Only: `alloc, io, clock, rng, fs, http, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/io` (allow: `io`)
+- `std/time` (allow: `clock`)
+- `std/fs` (allow: `alloc, fs`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/http` (allow: `alloc, clock, fs, http, net`)
@@ -27,7 +34,7 @@ strictly on `std/crypto`, `std/json`, `std/text`, `std/http`, and `ext/http`:
 - `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
 
 ## Limits
-- Wasm size: <= 320 KB
+- Wasm size: <= 352 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

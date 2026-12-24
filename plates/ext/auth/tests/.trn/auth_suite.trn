@@ -5,6 +5,7 @@
   (use ext/auth/session as sess)
   (use ext/auth/csrf as csrf)
   (use ext/auth/oauth2 as oauth)
+  (use ext/auth/entra as entra)
 
   (const TEST_JWKS bytes "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"kid\":\"ed-1\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"kid\":\"ec-1\",\"x\":\"6oUuq9y0v5Ftq5_lpNpdw0Rk9e58xYSB_v2NEuXHFAQ\",\"y\":\"uqP0ir9O1VHF3MJldhFeSpORGR_PBuejHsIo5GZ_s10\"},{\"kty\":\"RSA\",\"alg\":\"RS256\",\"kid\":\"rsa-1\",\"n\":\"6v8f4uGzZXZ6BRLisuAGuC7efuXc3H2gKS67gTTjGqACHBT_SGrJIKAKo5tuNWH_SsMa2eh5q71fR-OAetSRpk3YF2Ji60li-BOAsmJgRRft_9QO91mBqkInapUI_xFq7b6OVaeoZYMfzSdbh06ujGJcmUVpyLhVbeIK9sdqeWLKqDwa18_XcyiXw178cq8jocltEMhRA77yrAIHYgm1oM5Phrnni6lGpyo12tRyZnssQ2NBbckN8ETcxXx_EFF8hvq2DaMAmcwGfwXcY6LuQBoVx0kS7I_pWQ6pwFNfG7McxC3XGNkQCg1vFs_9bBukdh0f46FuDgF3aFcztXalCQ\",\"e\":\"AQAB\"}]}")
   (const TEST_ES_JWT bytes "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVjLTEifQ.eyJzdWIiOiJ1c2VyLWVjIiwiaXNzIjoiaHR0cHM6Ly9hdXRoLmV4YW1wbGUiLCJhdWQiOlsiYXBpIiwid2ViIl0sImV4cCI6MjAwMDAwMDAwMCwibmJmIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tNDIifQ.obcMz9KJow6ZX1AkB_agTiqgcX3j6fDUKGCGNow8QFF2BCfT8sXRW6Mzv2OMgU0ot3i95-PJ_Hr0tnCRVAs0uA")
@@ -111,5 +112,37 @@
       (if (not (get oidc_ok ok)) (then (ret false)))
       (let oidc_bad_nonce (call oauth::oidc_verify_id_token TEST_ES_JWT TEST_JWKS "https://auth.example" "api" "wrong-nonce" 1750000000 30))
       (if (get oidc_bad_nonce ok) (then (ret false)))
+      (ret true)))
+
+  (fn test_entra_wli_and_managed_identity
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (not (call enc::ct_eq (call entra::entra_scope_sql) "https://database.windows.net/.default")) (then (ret false)))
+      (if (not (call enc::ct_eq (call entra::entra_scope_ossrdbms) "https://ossrdbms-aad.database.windows.net/.default")) (then (ret false)))
+      (if (not (call enc::ct_eq (call entra::entra_scope_redis) "https://redis.azure.com/.default")) (then (ret false)))
+      (if (not (call enc::ct_eq (call entra::entra_scope_eventhubs "eh.servicebus.windows.net") "https://eh.servicebus.windows.net/.default")) (then (ret false)))
+      (if (not (call enc::ct_eq (call entra::entra_scope_to_resource (call entra::entra_scope_sql)) "https://database.windows.net")) (then (ret false)))
+      (let url_pub (call entra::entra_token_url "" "72f988bf-86f1-41af-91ab-2d7cd011db47"))
+      (if (not (call enc::ct_eq url_pub "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/oauth2/v2.0/token")) (then (ret false)))
+      (if (ne (len (call entra::entra_token_url "" "../escape")) 0) (then (ret false)))
+      (let wli (call entra::entra_wli_form_body "cid-1" "hdr.pay.sig" (call entra::entra_scope_sql)))
+      (if (lt (len wli) 100) (then (ret false)))
+      (let cs (call entra::entra_client_secret_form_body "cid-1" "sec" (call entra::entra_scope_ossrdbms)))
+      (if (lt (len cs) 60) (then (ret false)))
+      (let imds (call entra::entra_imds_target "https://database.windows.net" "uami-9"))
+      (if (lt (len imds) 60) (then (ret false)))
+      ; Entra v2 integer expires_in response
+      (let t1 (call entra::entra_parse_token_response "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"eyJ.sql.tok\"}" 1750000000))
+      (if (or (not (get t1 ok)) (not (call enc::ct_eq (get t1 access_token) "eyJ.sql.tok")) (ne (get t1 expires_at) 1750003600)) (then (ret false)))
+      (if (not (call entra::entra_token_is_fresh t1 1750003000 300)) (then (ret false)))
+      (if (call entra::entra_token_is_fresh t1 1750003400 300) (then (ret false)))
+      ; IMDS string expires_in + expires_on response
+      (let t2 (call entra::entra_parse_token_response "{\"access_token\":\"eyJ.imds.tok\",\"expires_in\":\"3599\",\"expires_on\":\"1750003599\",\"token_type\":\"Bearer\"}" 1750000000))
+      (if (or (not (get t2 ok)) (not (call enc::ct_eq (get t2 access_token) "eyJ.imds.tok")) (ne (get t2 expires_in) 3599)) (then (ret false)))
+      ; Error response fails closed
+      (let t3 (call entra::entra_parse_token_response "{\"error\":\"invalid_client\",\"error_description\":\"bad assertion\"}" 1750000000))
+      (if (or (get t3 ok) (not (call enc::ct_eq (get t3 err_msg) "bad assertion"))) (then (ret false)))
       (ret true)))
 )
