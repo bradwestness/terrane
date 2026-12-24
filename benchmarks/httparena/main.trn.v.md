@@ -1,8 +1,8 @@
 # httparena/main
 
 Multi-core `SO_REUSEPORT` HTTP/1.1 server entrypoint for `http-arena/HttpArena` on port `8080`
-(configurable via `--port` / `$PORT`, `--workers`, `--dataset` / `$DATASET_PATH`, `--static-dir` /
-`$STATIC_DIR`, and `$DATABASE_URL`).
+(configurable via `--port` / `$PORT`, `--workers`, `--uring`, `--dataset` / `$DATASET_PATH`,
+`--static-dir` / `$STATIC_DIR`, and `$DATABASE_URL`).
 
 ## Permissions
 - Only: `alloc, io, clock, fs, net, async, rng`

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+- **Profiler-Driven Stdlib & HTTP Benchmark Optimizations (`std/alloc`, `std/json`, `std/http/wire`, `benchmarks/{httparena,web_frameworks}`):**
+  - **`std/json/builder` & `std/alloc/str_buf`:** Added escape-free clean-span fast paths using bulk `copy_bytes` (eliminating 6× worst-case over-allocation and 8-branch per-byte loops) and guarded `ensure_cap` calls on every push across both `JsonBuilder` and `StrBuf`.
+  - **`std/alloc/sha256`:** Inlined 32-bit `rotr32` bit-rotations directly inside `compress_block` (eliminating 576 function calls per 64-byte block; **+60%** SHA-256 upload throughput: `56.5 -> 90.2 MiB/s` single-core).
+  - **`std/http/wire`:** Inlined the branchless RFC 9110 `tchar` bitmask and 4-byte `"host"` check inside `scan_headers_single_pass`, and added an exact-byte fast path to `slices_eq_ci`.
+  - **`benchmarks/httparena` (`core`: `469/469` proofs; `main`: `517/517` proofs):** Added startup `index_dataset_json` + zero-allocation `render_indexed_dataset_into` using a per-worker reusable `64 KiB` JSON buffer, pre-rendered response templates, direct `tx_buf`/`out_slab` batching, `--uring` support, and reusable per-worker `4 MiB` large-request buffers (`GET /pipeline`: `2.29M -> 4.16M req/s` **+82%**, `GET /json/50`: `21.0K -> 429.4K req/s` **20.4×**, `POST /echo 64KiB`: `7.5K -> 36.5K req/s` **4.87×**, per-request arena churn reduced by **99.5%**).
+  - **`benchmarks/web_frameworks` (`core`: `593/593` proofs; `main`: `416/416` proofs):** Added single-pass `scan_item_object_id`, pre-rendered response templates, zero-alloc `GET /` / `POST /user` / `GET /user/{id}`, direct `tx_buf`/`out_slab` batching, `--uring` support, and reusable per-worker `4 MiB` upload buffers (`GET / (p=16)`: `2.68M -> 4.85M req/s` **+81%**, `GET /serialization`: `227K -> 292K req/s` **+29%**, `POST /deserialization`: `7.8K -> 27.9K req/s` **3.57×**, `POST /upload 256KiB`: `226 -> 361 req/s` **+60%**).
+- **Documentation (`docs/CLI-Reference.md`):** Documented `terrane profile`, `--profile` on `build`/`emit`, `TERRANE_PROFILE_{HZ,RAW,FOLDED}`, and always-on ELF64/Mach-O symbol tables.
+
 ### Fixed
 - **Cold-Cache Native Bootstrap Arena OOM (`plates/tools/terrane_build`, `scripts/bootstrap-stage0.{sh,ps1}`):**
   - Wrapped transitive Plate linking (`load_linked_plate_src_scoped`, `link_spec_path_scoped`) and frontend lex/parse/type-check/IR-opt passes (`check_and_prepare_native_scoped`) inside `(arena_scope ...)` in `terrane-build`, reclaiming >1.7 GiB of transient bump-arena scratch before native codegen so `--no-cache` cold builds of large multi-module Plates (including `terrane-build` itself) succeed comfortably within the 2 GiB arena on all 4 OS targets.

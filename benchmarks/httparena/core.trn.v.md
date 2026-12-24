@@ -47,6 +47,27 @@ non-numeric input).
 | "" | 0 |
 | "abc" | 0 |
 
+### `index_dataset_json(dataset_raw: bytes) -> DatasetIndex`
+Parses the JSON array `dataset_raw` once at startup into a flat `DatasetIndex` storing each item's
+pre-closing-brace byte slice (`item_offs`, `item_lens`) and clamped `price * quantity` product
+(`base_totals`), up to 10,000 items.
+
+- Returns `0 <= result.count <= 10000`
+
+### `render_indexed_dataset(idx: DatasetIndex, count: int, mult: int) -> bytes`
+Dynamically computes `total = base_total * mult` and serializes `{"items":[...],"count":N}` for up
+to `count` items from pre-indexed `idx` fresh on every call without re-parsing JSON.
+
+- Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
+- Returns `len(result) >= 21`
+
+### `render_indexed_dataset_into(idx: DatasetIndex, count: int, mult: int, dst: bytes) -> int`
+Zero-allocation variant of `render_indexed_dataset` writing `{"items":[...],"count":N}` directly
+into reusable caller buffer `dst`, returning bytes written (`>= 21`) or `-1` if `dst` lacks capacity.
+
+- Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
+- Returns `result == -1 or (21 <= result and result <= len(dst))`
+
 ### `process_dataset_json(dataset_raw: bytes, count: int, mult: int) -> bytes`
 Parses up to `count` item objects from JSON array `dataset_raw` (`id`, `name`, `category`,
 `price`, `quantity`, `active`, `tags`, `rating: {score, count}`), computes
