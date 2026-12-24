@@ -99,7 +99,9 @@
         (else
           (set lib (call c::ffi_open_any "libsqlite3.so.0" "/lib64/libsqlite3.so.0" "libsqlite3.dylib"))
           (if (eq lib 0)
-            (then (set lib (call c::ffi_open_any "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0" "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0" "sqlite3.dll"))))))
+            (then (set lib (call c::ffi_open_any "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0" "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0" "winsqlite3.dll"))))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open "sqlite3.dll"))))))
       (let syms (call load_sqlite_syms lib))
       (let f_open (load syms 0))
       (if (or (eq lib 0) (eq f_open 0))

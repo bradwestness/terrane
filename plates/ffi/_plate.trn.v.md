@@ -12,6 +12,12 @@ supporting 0..16 integer/pointer arguments and IEEE-754 `f64` calls), and native
 - `ffi/odbc` — universal SQL bridge (`unixODBC` / `iODBC` / Windows `odbc32.dll`) with CEL `WHERE`
 - `ffi/oracle` — Oracle Database native client (`ODPI-C` `libodpic`) with CEL `WHERE`
 - `ffi/krb5` — OS Kerberos/SPNEGO token exchange (`libgssapi_krb5`, macOS `GSS.framework`, Windows `Secur32.dll` SSPI)
+- `ffi/keychain` — OS secret storage (`libsecret-1`, macOS `Security.framework`, Windows `Crypt32.dll` DPAPI)
+- `ffi/notify` — OS desktop notifications (`libnotify`, macOS `NSUserNotification`, Windows `Shell_NotifyIconA`)
+- `ffi/dialog` — OS Save/Open file & alert dialogs (`GTK3`, macOS `AppKit`, Windows `Comdlg32`/`User32`)
+- `ffi/tray` — OS system tray / menu bar (`AppIndicator3`/`GTK3`, macOS `NSStatusBar`, Windows `Shell_NotifyIconA`)
+- `ffi/webview` — OS system WebView (`WebKitGTK`, macOS `WKWebView`, Windows WebView2/Edge app shell)
+- `ffi/telemetry` — Cross-platform host CPU/RAM/GPU/thermal telemetry (`libc` procfs/sysfs, macOS `sysctl`, Win32 `Kernel32`)
 
 Keeping C FFI quarantined under `plates/ffi/` ensures `plates/std/` and `plates/ext/` remain
 mechanically incapable of invoking `ffi.*` intrinsics; consumers must explicitly opt into `ffi` in

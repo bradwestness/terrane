@@ -1,0 +1,216 @@
+; Dynamic C FFI binding to OS desktop notifications (libnotify, macOS NSUserNotification, Win32 Shell_NotifyIconA).
+(module ffi/notify
+  (use ffi/cabi as c)
+
+  (const NOTIFY_BACKEND_NONE i64 0)
+  (const NOTIFY_BACKEND_LIBNOTIFY i64 1)
+  (const NOTIFY_BACKEND_MACOS i64 2)
+  (const NOTIFY_BACKEND_WIN32 i64 3)
+  (const NOTIFY_URGENCY_LOW i64 0)
+  (const NOTIFY_URGENCY_NORMAL i64 1)
+  (const NOTIFY_URGENCY_CRITICAL i64 2)
+
+  ; Symbol table inside Notifier.syms (len == 12):
+  ;  libnotify: 0=notify_init 1=notify_uninit 2=notify_notification_new
+  ;             3=notify_notification_set_urgency 4=notify_notification_set_timeout
+  ;             5=notify_notification_show 6=g_object_unref
+  ;  macOS:     7=objc_getClass 8=sel_registerName 9=objc_msgSend
+  ;  Win32:    10=Shell_NotifyIconA 11=MessageBeep
+  (struct Notifier
+    (field lib i64)
+    (field aux_lib i64)
+    (field backend i64)
+    (field initialized bool)
+    (field syms buf))
+
+  (fn notify_clamp_urgency
+    (params (val u i64))
+    (eff)
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (if (lt u 0) (then (ret 0)))
+      (if (gt u 2) (then (ret 2)))
+      (ret u)))
+
+  (fn load_notify_syms
+    (params (val lib i64) (val aux i64))
+    (eff alloc ffi)
+    (ens (eq (len result) 12))
+    (ret buf)
+    (body
+      (let s (alloc 12))
+      (store s 0 (call c::ffi_sym lib "notify_init"))
+      (store s 1 (call c::ffi_sym lib "notify_uninit"))
+      (store s 2 (call c::ffi_sym lib "notify_notification_new"))
+      (store s 3 (call c::ffi_sym lib "notify_notification_set_urgency"))
+      (store s 4 (call c::ffi_sym lib "notify_notification_set_timeout"))
+      (store s 5 (call c::ffi_sym lib "notify_notification_show"))
+      (store s 6 (call c::ffi_sym lib "g_object_unref"))
+      (store s 7 (call c::ffi_sym lib "objc_getClass"))
+      (store s 8 (call c::ffi_sym lib "sel_registerName"))
+      (store s 9 (call c::ffi_sym lib "objc_msgSend"))
+      (store s 10 (call c::ffi_sym lib "Shell_NotifyIconA"))
+      (let_mut mb (call c::ffi_sym lib "MessageBeep"))
+      (if (and (eq mb 0) (ne aux 0)) (then (set mb (call c::ffi_sym aux "MessageBeep"))))
+      (store s 11 mb)
+      (ret s)))
+
+  (fn notify_open_lib
+    (params (ref lib_path bytes) (ref app_name bytes))
+    (eff alloc ffi)
+    (req (and (le (len lib_path) 4096) (le (len app_name) 256)))
+    (ret Notifier)
+    (body
+      (let_mut lib 0)
+      (let_mut aux 0)
+      (if (gt (len lib_path) 0)
+        (then (set lib (call c::ffi_open lib_path)))
+        (else
+          (set lib (call c::ffi_open_any "libnotify.so.4" "/usr/lib/libobjc.A.dylib" "Shell32.dll"))
+          (if (eq lib 0)
+            (then (set lib (call c::ffi_open_any "/usr/lib64/libnotify.so.4" "libnotify.so" ""))))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "objc_getClass") 0))
+        (then (set aux (call c::ffi_open "/System/Library/Frameworks/Foundation.framework/Foundation"))))
+      (if (and (ne lib 0) (ne (call c::ffi_sym lib "Shell_NotifyIconA") 0))
+        (then (set aux (call c::ffi_open "User32.dll"))))
+      (let syms (call load_notify_syms lib aux))
+      (let_mut backend NOTIFY_BACKEND_NONE)
+      (let_mut inited false)
+      (if (and (ne lib 0) (ne (load syms 0) 0) (ne (load syms 2) 0) (ne (load syms 5) 0))
+        (then
+          (set backend NOTIFY_BACKEND_LIBNOTIFY)
+          (let_mut az "terrane\0")
+          (if (gt (len app_name) 0) (then (set az (call c::ffi_cstr app_name))))
+          (let rc (call c::ffi_i32_sext (call c::ffi_call1 (load syms 0) (call c::ffi_bytes_ptr az))))
+          (set inited (ne rc 0)))
+        (elif (and (ne lib 0) (ne (load syms 7) 0) (ne (load syms 8) 0) (ne (load syms 9) 0))
+          (set backend NOTIFY_BACKEND_MACOS)
+          (set inited true))
+        (elif (and (ne lib 0) (ne (load syms 10) 0))
+          (set backend NOTIFY_BACKEND_WIN32)
+          (set inited true)))
+      (ret (new Notifier lib aux backend inited syms))))
+
+  (fn notify_open
+    (params (ref app_name bytes))
+    (eff alloc ffi)
+    (req (le (len app_name) 256))
+    (ret Notifier)
+    (body (ret (call notify_open_lib "" app_name))))
+
+  (fn notify_is_ready
+    (params (ref n Notifier))
+    (eff)
+    (ret bool)
+    (body (ret (and (ne (get n lib) 0) (ne (get n backend) NOTIFY_BACKEND_NONE) (get n initialized)))))
+
+  (fn notify_backend
+    (params (ref n Notifier))
+    (eff)
+    (ret i64)
+    (body (ret (get n backend))))
+
+  (fn notify_send
+    (params (ref n Notifier) (ref title bytes) (ref body bytes) (val urgency i64) (val timeout_ms i64))
+    (eff alloc ffi)
+    (req (and (le (len title) 255) (le (len body) 1024)))
+    (ret bool)
+    (body
+      (if (not (call notify_is_ready n)) (then (ret false)))
+      (let urg (call notify_clamp_urgency urgency))
+      (let bk (get n backend))
+      (if (eq bk NOTIFY_BACKEND_LIBNOTIFY)
+        (then
+          (let tz (call c::ffi_cstr title))
+          (let bz (call c::ffi_cstr body))
+          (let icon_z "dialog-information\0")
+          (let notif (call c::ffi_call3 (load (get n syms) 2) (call c::ffi_bytes_ptr tz) (call c::ffi_bytes_ptr bz) (call c::ffi_bytes_ptr icon_z)))
+          (if (eq notif 0) (then (ret false)))
+          (if (ne (load (get n syms) 3) 0)
+            (then (do (call c::ffi_call2 (load (get n syms) 3) notif urg))))
+          (if (and (gt timeout_ms 0) (ne (load (get n syms) 4) 0))
+            (then (do (call c::ffi_call2 (load (get n syms) 4) notif timeout_ms))))
+          (let err_out (call c::ffi_alloc_out_ptr))
+          (let ok (call c::ffi_i32_sext (call c::ffi_call2 (load (get n syms) 5) notif (call c::ffi_buf_ptr err_out))))
+          (if (ne (load (get n syms) 6) 0)
+            (then (do (call c::ffi_call1 (load (get n syms) 6) notif))))
+          (ret (ne ok 0))))
+      (if (eq bk NOTIFY_BACKEND_MACOS)
+        (then
+          (let f_cls (load (get n syms) 7))
+          (let f_sel (load (get n syms) 8))
+          (let f_msg (load (get n syms) 9))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let cls_un (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSUserNotification\0")))
+          (let cls_ctr (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSUserNotificationCenter\0")))
+          (if (or (eq cls_str 0) (eq cls_un 0) (eq cls_ctr 0)) (then (ret false)))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let s_new (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0")))
+          (let s_title (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTitle:\0")))
+          (let s_info (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setInformativeText:\0")))
+          (let s_def (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "defaultUserNotificationCenter\0")))
+          (let s_deliv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "deliverNotification:\0")))
+          (let tz (call c::ffi_cstr title))
+          (let bz (call c::ffi_cstr body))
+          (let ns_t (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr tz)))
+          (let ns_b (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr bz)))
+          (let un (call c::ffi_call2 f_msg cls_un s_new))
+          (if (eq un 0) (then (ret false)))
+          (do (call c::ffi_call3 f_msg un s_title ns_t))
+          (do (call c::ffi_call3 f_msg un s_info ns_b))
+          (let ctr (call c::ffi_call2 f_msg cls_ctr s_def))
+          (if (eq ctr 0) (then (ret false)))
+          (do (call c::ffi_call3 f_msg ctr s_deliv un))
+          (ret true)))
+      (if (eq bk NOTIFY_BACKEND_WIN32)
+        (then
+          ; NOTIFYICONDATAA (64-bit Win32, cbSize = 952 bytes):
+          ;   0: cbSize(u32=952), 8: hWnd(0), 16: uID(u32=1), 20: uFlags(NIF_INFO=0x10),
+          ;   168: szInfo[256], 428: szInfoTitle[64], 492: dwInfoFlags(u32)
+          (let nid (alloc_bytes 960))
+          (let np (call c::ffi_bytes_ptr nid))
+          (if (or (le np 0) (gt np 9223372036837998591)) (then (ret false)))
+          (do (call c::ffi_write_u32 np 0 952))
+          (do (call c::ffi_write_u32 np 16 1))
+          (do (call c::ffi_write_u32 np 20 16))
+          (let_mut blen (len body))
+          (if (gt blen 250) (then (set blen 250)))
+          (if (gt blen 0)
+            (then
+              (let bslice (alloc_bytes blen))
+              (copy_bytes bslice 0 body 0 blen)
+              (do (call c::ffi_write_bytes (add np 168) bslice))))
+          (let_mut tlen (len title))
+          (if (gt tlen 60) (then (set tlen 60)))
+          (if (gt tlen 0)
+            (then
+              (let tslice (alloc_bytes tlen))
+              (copy_bytes tslice 0 title 0 tlen)
+              (do (call c::ffi_write_bytes (add np 428) tslice))))
+          (do (call c::ffi_write_u32 np 492 (select (eq urg 2) 3 1)))
+          (let ok (call c::ffi_i32_sext (call c::ffi_call2 (load (get n syms) 10) 1 np)))
+          (ret (ne ok 0))))
+      (ret false)))
+
+  (fn notify_close
+    (params (mut n Notifier))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (if (and (eq (get n backend) NOTIFY_BACKEND_LIBNOTIFY) (get n initialized) (ne (load (get n syms) 1) 0))
+        (then
+          (do (call c::ffi_call0 (load (get n syms) 1)))
+          (set_field n initialized false)))
+      (let aux (get n aux_lib))
+      (if (ne aux 0)
+        (then
+          (do (call c::ffi_close aux))
+          (set_field n aux_lib 0)))
+      (let lib (get n lib))
+      (if (ne lib 0)
+        (then
+          (do (call c::ffi_close lib))
+          (set_field n lib 0)))
+      (ret unit)))
+)

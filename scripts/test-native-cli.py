@@ -21913,6 +21913,358 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             elif Path("/usr/lib64/libgssapi_krb5.so.2").exists() or sys.platform == "darwin":
                 assert "OS_KRB5_OK" in out, f"expected OS_KRB5_OK on POSIX, got {out!r}"
 
+    def test_ffi_desktop_and_host_telemetry(self) -> None:
+        """Suite #101: Native Desktop & OS Services (plates/ffi/{keychain,notify,dialog,tray,webview,telemetry})
+        + Cross-Platform Host Telemetry Tray Sample (examples/host_telemetry):
+        1. Z3 verification of all 6 quarantined desktop/telemetry FFI specs ([UNVERIFIED TCB: ffi])
+           and pure examples/host_telemetry/core (ZERO ffi) + examples/host_telemetry/main.
+        2. Live OS telemetry FFI (Linux procfs/sysfs, macOS sysctlbyname/getloadavg, Windows GlobalMemoryStatusEx/GetSystemTimes)
+           and live Windows DPAPI Crypt32.dll roundtrip + OS library readiness probes.
+        3. Compiled C ABI mock shared library exercising libsecret/libnotify/GTK3/AppIndicator3/WebKitGTK end-to-end.
+        4. Live execution of examples/host_telemetry exporting SVG sparkline, CSV snapshot, and SQLite DB row,
+           plus 4-target cross-compilation (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64)."""
+        # 1. Verify all 6 desktop/telemetry FFI specs + examples/host_telemetry/{core,main}
+        for spec in (
+            "plates/ffi/keychain.trn.v.md",
+            "plates/ffi/notify.trn.v.md",
+            "plates/ffi/dialog.trn.v.md",
+            "plates/ffi/tray.trn.v.md",
+            "plates/ffi/webview.trn.v.md",
+            "plates/ffi/telemetry.trn.v.md",
+            "examples/host_telemetry/main.trn.v.md",
+        ):
+            rv = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
+            out_v = rv.stdout.decode("utf-8", "replace")
+            assert "[UNVERIFIED TCB: ffi]" in out_v, f"expected TCB banner on {spec}, got {out_v!r}"
+
+        rv_core = run_cmd([self.terrane, "verify", "examples/host_telemetry/core.trn.v.md"], cwd=self.repo_root)
+        out_core = rv_core.stdout.decode("utf-8", "replace")
+        assert "verify ok:" in out_core and "[UNVERIFIED TCB: ffi]" not in out_core, (
+            f"examples/host_telemetry/core must be pure (no ffi TCB), got {out_core!r}"
+        )
+
+        with tempfile.TemporaryDirectory(prefix="terrane-ffi-desktop-") as tmp:
+            work = Path(tmp)
+            plates_root = work / "plates"
+            plates_root.mkdir()
+            shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
+            shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
+            shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
+
+            # 2. Optional compiled C ABI mock shared library on POSIX (Linux/macOS)
+            mock_lib_path = ""
+            cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+            if cc and sys.platform != "win32":
+                ext = ".dylib" if sys.platform == "darwin" else ".so"
+                c_src = work / "mock_desktop_abi.c"
+                so_out = work / f"libmockdesktop{ext}"
+                c_src.write_text(
+                    r"""
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Mock libsecret-1 (11-arg store, 8-arg lookup, 8-arg clear, free) */
+static char g_secret[256] = {0};
+int secret_password_store_sync(const void *schema, const char *coll, const char *label, const char *pw,
+                               void *canc, void **err, const char *k1, const char *v1,
+                               const char *k2, const char *v2, void *term) {
+    (void)schema; (void)coll; (void)label; (void)canc; (void)k1; (void)v1; (void)k2; (void)v2; (void)term;
+    if (err) *err = NULL;
+    if (!pw) return 0;
+    strncpy(g_secret, pw, sizeof(g_secret) - 1);
+    g_secret[sizeof(g_secret) - 1] = '\0';
+    return 1;
+}
+char *secret_password_lookup_sync(const void *schema, void *canc, void **err,
+                                  const char *k1, const char *v1, const char *k2, const char *v2, void *term) {
+    (void)schema; (void)canc; (void)k1; (void)v1; (void)k2; (void)v2; (void)term;
+    if (err) *err = NULL;
+    if (g_secret[0] == '\0') return NULL;
+    char *cp = (char*)malloc(strlen(g_secret) + 1);
+    if (cp) strcpy(cp, g_secret);
+    return cp;
+}
+int secret_password_clear_sync(const void *schema, void *canc, void **err,
+                               const char *k1, const char *v1, const char *k2, const char *v2, void *term) {
+    (void)schema; (void)canc; (void)k1; (void)v1; (void)k2; (void)v2; (void)term;
+    if (err) *err = NULL;
+    int had = g_secret[0] != '\0';
+    g_secret[0] = '\0';
+    return had;
+}
+void secret_password_free(char *pw) { free(pw); }
+void g_error_free(void *e) { (void)e; }
+void g_object_unref(void *o) { (void)o; }
+void g_free(void *p) { free(p); }
+
+/* Mock libnotify */
+static int g_notify_count = 0;
+int notify_init(const char *app) { return app && app[0] ? 1 : 0; }
+void notify_uninit(void) {}
+void *notify_notification_new(const char *sum, const char *body, const char *icon) {
+    (void)icon;
+    return (sum && body) ? (void*)0x1001 : NULL;
+}
+void notify_notification_set_urgency(void *n, int u) { (void)n; (void)u; }
+void notify_notification_set_timeout(void *n, int t) { (void)n; (void)t; }
+int notify_notification_show(void *n, void **err) {
+    if (err) *err = NULL;
+    if (!n) return 0;
+    g_notify_count++;
+    return 1;
+}
+
+/* Mock GTK3 dialogs */
+int gtk_init_check(int *argc, char ***argv) { (void)argc; (void)argv; return 1; }
+void *gtk_file_chooser_dialog_new(const char *title, void *parent, int action,
+                                  const char *b1, int r1, const char *b2, int r2, void *term) {
+    (void)title; (void)parent; (void)action; (void)b1; (void)r1; (void)b2; (void)r2; (void)term;
+    return (void*)0x2001;
+}
+void gtk_file_chooser_set_current_name(void *d, const char *name) { (void)d; (void)name; }
+int gtk_dialog_run(void *d) { (void)d; return -3; /* GTK_RESPONSE_ACCEPT */ }
+char *gtk_file_chooser_get_filename(void *d) {
+    (void)d;
+    const char *p = "/tmp/mock_export.csv";
+    char *cp = (char*)malloc(strlen(p) + 1);
+    if (cp) strcpy(cp, p);
+    return cp;
+}
+void *gtk_message_dialog_new(void *parent, int flags, int type, int buttons, const char *fmt, const char *msg) {
+    (void)parent; (void)flags; (void)type; (void)buttons; (void)fmt; (void)msg;
+    return (void*)0x2002;
+}
+void gtk_widget_destroy(void *w) { (void)w; }
+
+/* Mock AppIndicator3 tray */
+static char g_tray_tip[128] = {0};
+void *app_indicator_new(const char *id, const char *icon, int cat) {
+    (void)id; (void)icon; (void)cat;
+    return (void*)0x3001;
+}
+void app_indicator_set_status(void *ind, int st) { (void)ind; (void)st; }
+void app_indicator_set_label(void *ind, const char *lbl, const char *guide) {
+    (void)ind; (void)guide;
+    if (lbl) { strncpy(g_tray_tip, lbl, sizeof(g_tray_tip) - 1); g_tray_tip[sizeof(g_tray_tip) - 1] = '\0'; }
+}
+
+/* Mock WebKitGTK */
+static int g_wv_loaded = 0;
+void *gtk_window_new(int type) { (void)type; return (void*)0x4001; }
+void gtk_window_set_title(void *w, const char *t) { (void)w; (void)t; }
+void gtk_window_set_default_size(void *w, int wd, int ht) { (void)w; (void)wd; (void)ht; }
+void *webkit_web_view_new(void) { return (void*)0x4002; }
+void webkit_web_view_load_uri(void *wv, const char *uri) { if (wv && uri && uri[0]) g_wv_loaded++; }
+void webkit_web_view_load_html(void *wv, const char *html, const char *base) {
+    (void)base;
+    if (wv && html && html[0]) g_wv_loaded++;
+}
+void gtk_container_add(void *c, void *ch) { (void)c; (void)ch; }
+void gtk_widget_show_all(void *w) { (void)w; }
+int gtk_main_iteration_do(int blocking) { (void)blocking; return 0; }
+int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
+""",
+                    encoding="utf-8",
+                )
+                rc_cc = subprocess.run([cc, "-shared", "-fPIC", str(c_src), "-o", str(so_out)], capture_output=True, text=True)
+                assert rc_cc.returncode == 0, f"failed to compile mock desktop ABI .so: {rc_cc.stderr}"
+                mock_lib_path = str(so_out)
+
+            # 3. Build & run desktop FFI probe app on host OS
+            app_dir = plates_root / "ffi_desktop_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# ffi_desktop_app\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `ffi/cabi` (allow: `alloc, ffi`)\n"
+                "- `ffi/keychain` (allow: `alloc, ffi`)\n- `ffi/notify` (allow: `alloc, ffi`)\n"
+                "- `ffi/dialog` (allow: `alloc, ffi`)\n- `ffi/tray` (allow: `alloc, ffi`)\n"
+                "- `ffi/webview` (allow: `alloc, ffi`)\n- `ffi/telemetry` (allow: `alloc, ffi`)\n\n"
+                "## Limits\n- Wasm size: <= 192 KB\n- Max fn branches: <= 64\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# ffi_desktop_app/main\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `ffi/cabi` (allow: `alloc, ffi`)\n"
+                "- `ffi/keychain` (allow: `alloc, ffi`)\n- `ffi/notify` (allow: `alloc, ffi`)\n"
+                "- `ffi/dialog` (allow: `alloc, ffi`)\n- `ffi/tray` (allow: `alloc, ffi`)\n"
+                "- `ffi/webview` (allow: `alloc, ffi`)\n- `ffi/telemetry` (allow: `alloc, ffi`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `live desktop FFI E2E test`\n",
+                encoding="utf-8",
+            )
+            mock_esc = mock_lib_path.replace("\\", "\\\\")
+            (app_dir / ".trn/main.trn").write_text(
+                f"""(module ffi_desktop_app/main
+  (use std/core/slice as sl)
+  (use ffi/cabi as c)
+  (use ffi/keychain as kc)
+  (use ffi/notify as nf)
+  (use ffi/dialog as dlg)
+  (use ffi/tray as tr)
+  (use ffi/webview as wv)
+  (use ffi/telemetry as tel)
+
+  (fn main (params) (eff alloc io ffi) (ret i64)
+    (body
+      ; 1. Live OS Host Telemetry (Linux procfs/sysfs, macOS sysctlbyname/getloadavg, Windows GlobalMemoryStatusEx)
+      (let th (call tel::telemetry_open))
+      (if (not (call tel::telemetry_is_ready th)) (then (ret 10)))
+      (let s (call tel::telemetry_sample th))
+      (if (or (le (get s mem_total_mb) 0) (lt (get s mem_pct) 0) (gt (get s mem_pct) 100)) (then (ret 11)))
+      (if (or (lt (get s cpu_pct) 0) (gt (get s cpu_pct) 100)) (then (ret 12)))
+      (do (call tel::telemetry_close th))
+      (do (host io.write_bytes "OS_TELEMETRY_OK\\n"))
+
+      ; 2. Live OS Keychain (Windows Crypt32.dll DPAPI encrypt/decrypt roundtrip!)
+      (let kos (call kc::keychain_open))
+      (if (call kc::keychain_is_ready kos)
+        (then
+          (if (eq (call kc::keychain_backend kos) kc::KEYCHAIN_BACKEND_DPAPI)
+            (then
+              (let ct (call kc::keychain_dpapi_protect kos "https://hooks.example/alert" "terrane-salt"))
+              (if (or (eq (len ct) 0) (gt (len ct) 1048576)) (then (ret 20)))
+              (let pt (call kc::keychain_dpapi_unprotect kos ct "terrane-salt"))
+              (if (not (call sl::bytes_eq pt "https://hooks.example/alert")) (then (ret 21)))
+              (do (host io.write_bytes "OS_DPAPI_OK\\n"))))
+          (do (call kc::keychain_close kos))
+          (do (host io.write_bytes "OS_KEYCHAIN_READY\\n"))))
+
+      ; 3. Live OS desktop subsystem readiness probes (never block waiting on GUI)
+      (let nos (call nf::notify_open "TerraneProbe"))
+      (if (call nf::notify_is_ready nos) (then (do (host io.write_bytes "OS_NOTIFY_READY\\n"))))
+      (do (call nf::notify_close nos))
+      (let dos (call dlg::dialog_open))
+      (if (call dlg::dialog_is_ready dos) (then (do (host io.write_bytes "OS_DIALOG_READY\\n"))))
+      (do (call dlg::dialog_close dos))
+      (let tos (call tr::tray_open "utilities-system-monitor" "TerraneProbe"))
+      (if (call tr::tray_is_ready tos) (then (do (host io.write_bytes "OS_TRAY_READY\\n"))))
+      (do (call tr::tray_close tos))
+      (let wos (call wv::webview_open))
+      (if (call wv::webview_is_ready wos) (then (do (host io.write_bytes "OS_WEBVIEW_READY\\n"))))
+      (do (call wv::webview_close wos))
+
+      ; 4. Full compiled C ABI roundtrip across all 5 GUI/OS desktop bindings
+      (let mock_path "{mock_esc}")
+      (if (gt (len mock_path) 0)
+        (then
+          (let hm (call c::ffi_open mock_path))
+          (if (eq hm 0) (then (ret 29)))
+          ; 4a. Keychain (libsecret 11-arg store / 8-arg lookup / 8-arg clear)
+          (let km (call kc::keychain_open_lib mock_path))
+          (if (ne (call kc::keychain_backend km) kc::KEYCHAIN_BACKEND_LIBSECRET) (then (ret 30)))
+          (if (not (call kc::keychain_set km "terrane.telemetry" "webhook" "https://hooks.local/123")) (then (ret 31)))
+          (if (not (call sl::bytes_eq (call kc::keychain_get km "terrane.telemetry" "webhook") "https://hooks.local/123")) (then (ret 32)))
+          (if (not (call kc::keychain_delete km "terrane.telemetry" "webhook")) (then (ret 33)))
+          (if (ne (len (call kc::keychain_get km "terrane.telemetry" "webhook")) 0) (then (ret 34)))
+          (do (call kc::keychain_close km))
+
+          ; 4b. Notify (libnotify)
+          (let nm (call nf::notify_open_lib mock_path "TerraneTest"))
+          (if (ne (call nf::notify_backend nm) nf::NOTIFY_BACKEND_LIBNOTIFY) (then (ret 40)))
+          (if (not (call nf::notify_send nm "CPU Alert" "CPU 92%" nf::NOTIFY_URGENCY_CRITICAL 5000)) (then (ret 41)))
+          (do (call nf::notify_close nm))
+
+          ; 4c. Dialog (GTK3 save + alert)
+          (let dm (call dlg::dialog_open_lib mock_path))
+          (if (ne (call dlg::dialog_backend dm) dlg::DIALOG_BACKEND_GTK3) (then (ret 50)))
+          (if (not (call sl::bytes_eq (call dlg::dialog_save_file dm "Save CSV" "out.csv") "/tmp/mock_export.csv")) (then (ret 51)))
+          (if (not (call dlg::dialog_alert dm "Info" "Saved!")) (then (ret 52)))
+          (do (call dlg::dialog_close dm))
+
+          ; 4d. Tray (AppIndicator3)
+          (let tm (call tr::tray_open_lib mock_path "monitor" "CPU 12%"))
+          (if (ne (call tr::tray_backend tm) tr::TRAY_BACKEND_LINUX) (then (ret 60)))
+          (if (not (call tr::tray_show tm "CPU 12%")) (then (ret 61)))
+          (if (not (call tr::tray_set_tooltip tm "CPU 44%")) (then (ret 62)))
+          (do (call tr::tray_close tm))
+
+          ; 4e. WebView (WebKitGTK window + load_html + load_url + pump)
+          (let wm (call wv::webview_open_lib mock_path))
+          (if (ne (call wv::webview_backend wm) wv::WEBVIEW_BACKEND_WEBKITGTK) (then (ret 70)))
+          (if (not (call wv::webview_create_window wm "Telemetry" 640 340)) (then (ret 71)))
+          (if (not (call wv::webview_load_html wm "<html><body>OK</body></html>" "http://127.0.0.1/")) (then (ret 72)))
+          (if (not (call wv::webview_load_url wm "http://127.0.0.1/")) (then (ret 73)))
+          (do (call wv::webview_pump_once wm false))
+          (do (call wv::webview_close wm))
+
+          ; Check call counters inside mock .so: 1 notify * 10 + 2 webview loads = 12
+          (let f_st (call c::ffi_sym hm "mock_desktop_stats"))
+          (if (ne (call c::ffi_call0 f_st) 12) (then (ret 80)))
+          (do (call c::ffi_close hm))
+          (do (host io.write_bytes "MOCK_DESKTOP_ABI_OK\\n"))))
+
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+
+            r_run = run_cmd([self.terrane, "run", "plates/ffi_desktop_app"], cwd=work)
+            out = r_run.stdout.decode("utf-8", "replace")
+            assert "OS_TELEMETRY_OK" in out, f"expected OS_TELEMETRY_OK, got {out!r}"
+            if mock_lib_path:
+                assert "MOCK_DESKTOP_ABI_OK" in out, f"expected MOCK_DESKTOP_ABI_OK, got {out!r}"
+            if sys.platform == "win32":
+                assert "OS_DPAPI_OK" in out, f"expected OS_DPAPI_OK on Windows, got {out!r}"
+                assert "OS_DIALOG_READY" in out and "OS_TRAY_READY" in out and "OS_WEBVIEW_READY" in out, out
+            elif sys.platform == "darwin":
+                assert "OS_KEYCHAIN_READY" in out and "OS_WEBVIEW_READY" in out, out
+
+            # 4. Cross-compile examples/host_telemetry across all 4 native targets + run live snapshot export!
+            for tgt, fname in (
+                ("linux-x86_64", "ht_x64_lin"),
+                ("linux-arm64", "ht_a64_lin"),
+                ("macos-arm64", "ht_a64_mac"),
+                ("windows-x86_64", "ht_x64_win.exe"),
+            ):
+                rb = run_cmd(
+                    [self.terrane, "build", "--native", "--target", tgt, "examples/host_telemetry", "-o", str(work / fname)],
+                    cwd=work,
+                )
+                assert rb.returncode == 0
+
+            ht_bin = work / ("host_telemetry.exe" if sys.platform == "win32" else "host_telemetry")
+            run_cmd([self.terrane, "build", "--native", "examples/host_telemetry", "-o", str(ht_bin)], cwd=work)
+            svg_p = work / "cpu.svg"
+            csv_p = work / "snap.csv"
+            db_p = work / "snap.db"
+            # Step 4a: headless snapshot (no file export)
+            r_ht0 = run_cmd([str(ht_bin)], cwd=work)
+            tip0 = r_ht0.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip0 and "| RAM " in tip0 and "| GPU " in tip0, f"unexpected telemetry tip0: {tip0!r}"
+            # Step 4b: SVG + CSV export
+            r_ht1 = run_cmd([str(ht_bin), "--export-svg", str(svg_p), "--export-csv", str(csv_p)], cwd=work)
+            tip1 = r_ht1.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip1 and "| RAM " in tip1, f"unexpected telemetry tip1: {tip1!r}"
+            svg_txt = svg_p.read_text(encoding="utf-8")
+            assert svg_txt.startswith("<svg ") and "<polygon " in svg_txt and "<polyline " in svg_txt, svg_txt[:120]
+            csv_lines = csv_p.read_text(encoding="utf-8").strip().splitlines()
+            assert len(csv_lines) == 3 and csv_lines[0] == "seq,cpu_pct,mem_pct,gpu_pct,temp_c", csv_lines
+            # Step 4c: SQLite DB snapshot export (when system libsqlite3 / sqlite3.dll is present)
+            r_ht2 = run_cmd([str(ht_bin), "--export-db", str(db_p)], cwd=work, expect_ok=False)
+            if r_ht2.returncode != 0:
+                diag = [f"rc={r_ht2.returncode}", f"stdout={r_ht2.stdout!r}", f"stderr={r_ht2.stderr!r}"]
+                diag.append(f"db_exists={db_p.exists()} db_size={db_p.stat().st_size if db_p.exists() else -1}")
+                if sys.platform == "win32":
+                    wh = subprocess.run(["where", "sqlite3.dll"], capture_output=True, text=True)
+                    diag.append(f"where_sqlite3={wh.stdout.strip()!r} err={wh.stderr.strip()!r}")
+                if db_p.exists() and db_p.stat().st_size > 0:
+                    try:
+                        import sqlite3 as _sq
+                        _c = _sq.connect(str(db_p))
+                        diag.append(f"tables={_c.execute('SELECT name FROM sqlite_master').fetchall()!r}")
+                        _c.close()
+                    except Exception as _ex:
+                        diag.append(f"sq_err={_ex!r}")
+                raise AssertionError("host_telemetry --export-db failed: " + " | ".join(diag))
+            tip = r_ht2.stdout.decode("utf-8", "replace").strip()
+            assert "CPU " in tip and "| RAM " in tip and "| GPU " in tip, f"unexpected telemetry tip: {tip!r}"
+            if db_p.exists():
+                import sqlite3
+                conn = sqlite3.connect(str(db_p))
+                rows = conn.execute("SELECT cpu, mem, gpu, temp_c FROM samples").fetchall()
+                conn.close()
+                assert len(rows) == 1, f"expected 1 SQLite telemetry row, got {rows!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -22015,6 +22367,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             self.test_capability_gated_c_ffi,
             self.test_ext_auth_entra_wli_and_managed_identity,
             self.test_ffi_db_and_krb5_bindings,
+            self.test_ffi_desktop_and_host_telemetry,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
