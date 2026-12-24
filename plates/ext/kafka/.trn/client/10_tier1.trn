@@ -23,6 +23,17 @@
       (let raw (call kafka_rpc conn req cid))
       (ret (call wire::decode_metadata_resp raw))))
 
+  (fn kafka_partition_leader
+    (params (mut conn KafkaConn) (ref topic bytes) (val partition i64))
+    (eff alloc net)
+    (ret wire::KafkaCoordResp)
+    (body
+      (if (not (get conn ok)) (then (ret (new wire::KafkaCoordResp false -1 -1 "" 0))))
+      (let cid (call next_corr_id conn))
+      (let req (call wire::encode_metadata_req cid (get conn client_id) topic))
+      (let raw (call kafka_rpc conn req cid))
+      (ret (call wire::decode_metadata_partition_leader raw topic partition))))
+
   (fn kafka_list_offsets
     (params (mut conn KafkaConn) (ref topic bytes) (val partition i64) (val timestamp i64))
     (eff alloc net)

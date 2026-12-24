@@ -114,6 +114,16 @@
       (ret (new KafkaConfig (get cfg host) (get cfg port) (get cfg use_tls) (get cfg tls_cfg)
              (get cfg client_id) 4 "" "" token authzid (get cfg timeout_ms)))))
 
+  (fn kafka_config_with_endpoint
+    (params (val cfg KafkaConfig) (ref host bytes) (val port i64))
+    (eff alloc)
+    (ret KafkaConfig)
+    (ens (and (eq (get result port) port) (eq (get result use_tls) (get cfg use_tls)) (eq (get result sasl_mech) (get cfg sasl_mech))))
+    (body
+      (ret (new KafkaConfig host port (get cfg use_tls) (get cfg tls_cfg)
+             (get cfg client_id) (get cfg sasl_mech) (get cfg username) (get cfg password)
+             (get cfg oauth_token) (get cfg authzid) (get cfg timeout_ms)))))
+
   (fn next_corr_id
     (params (mut conn KafkaConn))
     (eff)

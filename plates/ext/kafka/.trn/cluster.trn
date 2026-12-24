@@ -1,0 +1,362 @@
+; `ext/kafka/cluster`: multi-broker Kafka partition-leader & group-coordinator router with redirect retry.
+(module ext/kafka/cluster
+  (use std/core/cursor as cur)
+  (use std/time/clock as clk)
+  (use ext/tls/conn as tls)
+  (use ext/kafka/batch as batch)
+  (use ext/kafka/wire as wire)
+  (use ext/kafka/client as cli)
+
+  (struct KafkaCluster
+    (field ok bool)
+    (field base_cfg cli::KafkaConfig)
+    (field bootstrap cli::KafkaConn)
+    (field leader_host bytes)
+    (field leader_port i64)
+    (field leader_conn cli::KafkaConn)
+    (field coord_host bytes)
+    (field coord_port i64)
+    (field coord_conn cli::KafkaConn)
+    (field last_err bytes))
+
+  (fn closed_conn
+    (params)
+    (eff alloc)
+    (ret cli::KafkaConn)
+    (body
+      (let e (alloc_bytes 0))
+      (let tc (new tls::TlsConn false false -1 0 e e 0 e e 0 e false e 0 e 0 e))
+      (ret (new cli::KafkaConn false false -1 tc "" 0 5000 ""))))
+
+  (fn kafka_cluster_connect
+    (params (ref cfg cli::KafkaConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret KafkaCluster)
+    (body
+      (let c0 (call closed_conn))
+      (let c1 (call closed_conn))
+      (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
+        (then (ret (new KafkaCluster false cfg c0 "" 0 c0 "" 0 c1 "invalid bootstrap port"))))
+      (let bs (call cli::kafka_connect cfg))
+      (if (not (call cli::kafka_is_open bs))
+        (then (ret (new KafkaCluster false cfg bs "" 0 c0 "" 0 c1 (call cli::kafka_last_error bs)))))
+      (ret (new KafkaCluster true cfg bs "" 0 c0 "" 0 c1 ""))))
+
+  (fn kafka_cluster_is_open
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ens (eq result (get cl ok)))
+    (ret bool)
+    (body (ret (get cl ok))))
+
+  (fn kafka_cluster_last_error
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ret bytes)
+    (body (ret (get cl last_err))))
+
+  (fn kafka_cluster_leader_host
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ret bytes)
+    (body (ret (get cl leader_host))))
+
+  (fn kafka_cluster_leader_port
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ret i64)
+    (body (ret (get cl leader_port))))
+
+  (fn kafka_cluster_coord_host
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ret bytes)
+    (body (ret (get cl coord_host))))
+
+  (fn kafka_cluster_coord_port
+    (params (ref cl KafkaCluster))
+    (eff)
+    (ret i64)
+    (body (ret (get cl coord_port))))
+
+  (fn close_leader_conn
+    (params (mut cl KafkaCluster))
+    (eff alloc net)
+    (ens (eq (get cl ok) (old (get cl ok))))
+    (ret unit)
+    (body
+      (let_mut lc (get cl leader_conn))
+      (if (call cli::kafka_is_open lc) (then (do (call cli::kafka_close lc))))
+      (set_field cl leader_conn lc)
+      (set_field cl leader_host "")
+      (set_field cl leader_port 0)
+      (ret unit)))
+
+  (fn close_coord_conn
+    (params (mut cl KafkaCluster))
+    (eff alloc net)
+    (ens (eq (get cl ok) (old (get cl ok))))
+    (ret unit)
+    (body
+      (let_mut cc (get cl coord_conn))
+      (if (call cli::kafka_is_open cc) (then (do (call cli::kafka_close cc))))
+      (set_field cl coord_conn cc)
+      (set_field cl coord_host "")
+      (set_field cl coord_port 0)
+      (ret unit)))
+
+  (fn kafka_cluster_close
+    (params (mut cl KafkaCluster))
+    (eff alloc net)
+    (ens (not (get cl ok)))
+    (ret unit)
+    (body
+      (do (call close_leader_conn cl))
+      (do (call close_coord_conn cl))
+      (let_mut bs (get cl bootstrap))
+      (if (call cli::kafka_is_open bs) (then (do (call cli::kafka_close bs))))
+      (set_field cl bootstrap bs)
+      (set_field cl ok false)
+      (ret unit)))
+
+  (fn kafka_cluster_route_partition
+    (params (mut cl KafkaCluster) (ref topic bytes) (val partition i64))
+    (eff alloc clock fs net rng)
+    (ens (and (eq (get cl ok) (old (get cl ok))) (implies (not (get cl ok)) (not (get result ok)))))
+    (ret wire::KafkaCoordResp)
+    (body
+      (if (not (get cl ok)) (then (ret (new wire::KafkaCoordResp false -1 -1 "" 0))))
+      (let_mut bs (get cl bootstrap))
+      (let meta (call cli::kafka_partition_leader bs topic partition))
+      (set_field cl bootstrap bs)
+      (if (or (not (get meta ok)) (ne (get meta error_code) 0))
+        (then
+          (set_field cl last_err "Metadata partition leader lookup failed")
+          (ret meta)))
+      (let h (get meta host))
+      (let p (get meta port))
+      (if (or (eq (len h) 0) (lt p 1) (gt p 65535))
+        (then
+          (set_field cl last_err "invalid advertised leader endpoint")
+          (ret (new wire::KafkaCoordResp false -1 (get meta node_id) h p))))
+      (let cur_lc (get cl leader_conn))
+      (if (and (call cli::kafka_is_open cur_lc) (eq (get cl leader_port) p) (call cur::bytes_eq (get cl leader_host) h))
+        (then (ret meta)))
+      (do (call close_leader_conn cl))
+      (let bcfg (call cli::kafka_config_with_endpoint (get cl base_cfg) h p))
+      (let nconn (call cli::kafka_connect bcfg))
+      (if (not (call cli::kafka_is_open nconn))
+        (then
+          (set_field cl last_err (call cli::kafka_last_error nconn))
+          (ret (new wire::KafkaCoordResp false -1 (get meta node_id) h p))))
+      (set_field cl leader_host h)
+      (set_field cl leader_port p)
+      (set_field cl leader_conn nconn)
+      (ret meta)))
+
+  (fn kafka_cluster_route_coordinator
+    (params (mut cl KafkaCluster) (ref group_id bytes))
+    (eff alloc clock fs net rng)
+    (ens (and (eq (get cl ok) (old (get cl ok))) (implies (not (get cl ok)) (not (get result ok)))))
+    (ret wire::KafkaCoordResp)
+    (body
+      (if (not (get cl ok)) (then (ret (new wire::KafkaCoordResp false -1 -1 "" 0))))
+      (let_mut bs (get cl bootstrap))
+      (let cr (call cli::kafka_find_coordinator bs group_id))
+      (set_field cl bootstrap bs)
+      (if (or (not (get cr ok)) (ne (get cr error_code) 0))
+        (then
+          (set_field cl last_err "FindCoordinator lookup failed")
+          (ret cr)))
+      (let h (get cr host))
+      (let p (get cr port))
+      (if (or (eq (len h) 0) (lt p 1) (gt p 65535))
+        (then
+          (set_field cl last_err "invalid advertised coordinator endpoint")
+          (ret (new wire::KafkaCoordResp false -1 (get cr node_id) h p))))
+      (let cur_cc (get cl coord_conn))
+      (if (and (call cli::kafka_is_open cur_cc) (eq (get cl coord_port) p) (call cur::bytes_eq (get cl coord_host) h))
+        (then (ret cr)))
+      (do (call close_coord_conn cl))
+      (let bcfg (call cli::kafka_config_with_endpoint (get cl base_cfg) h p))
+      (let nconn (call cli::kafka_connect bcfg))
+      (if (not (call cli::kafka_is_open nconn))
+        (then
+          (set_field cl last_err (call cli::kafka_last_error nconn))
+          (ret (new wire::KafkaCoordResp false -1 (get cr node_id) h p))))
+      (set_field cl coord_host h)
+      (set_field cl coord_port p)
+      (set_field cl coord_conn nconn)
+      (ret cr)))
+
+  (fn kafka_cluster_produce_one
+    (params (mut cl KafkaCluster) (ref topic bytes) (val partition i64) (ref key bytes) (ref val bytes) (val codec i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not (get result ok))))
+    (ret wire::KafkaProduceResp)
+    (body
+      (if (not (get cl ok)) (then (ret (new wire::KafkaProduceResp false -1 -1))))
+      (let_mut last_res (new wire::KafkaProduceResp false -1 -1))
+      (let_mut attempt 0)
+      (while (inv (and (get cl ok) (ge attempt 0) (le attempt 3))) (decreases (sub 3 attempt)) (lt attempt 3)
+        (let rt (call kafka_cluster_route_partition cl topic partition))
+        (if (and (get rt ok) (eq (get rt error_code) 0))
+          (then
+            (let_mut lc (get cl leader_conn))
+            (let pr (call cli::kafka_produce_one lc topic partition key val codec))
+            (set_field cl leader_conn lc)
+            (if (and (get pr ok) (eq (get pr error_code) 0)) (then (ret pr)))
+            (let retryable (or (not (get pr ok)) (call wire::is_retriable_leader_error (get pr error_code))))
+            (if (not retryable) (then (ret pr)))
+            (set last_res pr)
+            (do (call close_leader_conn cl)))
+          (else
+            (if (not (call wire::is_retriable_leader_error (get rt error_code)))
+              (then (set_field cl last_err "leader routing failed")))))
+        (if (lt attempt 2) (then (do (call clk::sleep_ms 150))))
+        (set attempt (add attempt 1)))
+      (ret last_res)))
+
+  (fn kafka_cluster_fetch
+    (params (mut cl KafkaCluster) (ref topic bytes) (val partition i64) (val fetch_offset i64) (val max_bytes i64) (val max_wait_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not (get result ok))))
+    (ret cli::KafkaFetchResult)
+    (body
+      (if (not (get cl ok)) (then (ret (new cli::KafkaFetchResult false -1 0 "" "cluster closed"))))
+      (let_mut last_res (new cli::KafkaFetchResult false -1 0 "" "leader routing failed"))
+      (let_mut attempt 0)
+      (while (inv (and (get cl ok) (ge attempt 0) (le attempt 3))) (decreases (sub 3 attempt)) (lt attempt 3)
+        (let rt (call kafka_cluster_route_partition cl topic partition))
+        (if (and (get rt ok) (eq (get rt error_code) 0))
+          (then
+            (let_mut lc (get cl leader_conn))
+            (let fr (call cli::kafka_fetch lc topic partition fetch_offset max_bytes max_wait_ms))
+            (set_field cl leader_conn lc)
+            (if (and (get fr ok) (eq (get fr error_code) 0)) (then (ret fr)))
+            (let retryable (or (not (get fr ok)) (call wire::is_retriable_leader_error (get fr error_code))))
+            (if (not retryable) (then (ret fr)))
+            (set last_res fr)
+            (do (call close_leader_conn cl))))
+        (if (lt attempt 2) (then (do (call clk::sleep_ms 150))))
+        (set attempt (add attempt 1)))
+      (ret last_res)))
+
+  (fn kafka_cluster_consumer_join
+    (params (mut cl KafkaCluster) (mut consumer cli::KafkaConsumer))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get cl ok))
+        (then
+          (set_field consumer last_err "cluster closed")
+          (ret false)))
+      (let_mut joined_ok false)
+      (let_mut attempt 0)
+      (while (inv (and (get cl ok) (ge attempt 0) (le attempt 3))) (decreases (sub 3 attempt)) (and (not joined_ok) (lt attempt 3))
+        (let cr (call kafka_cluster_route_coordinator cl (get consumer group_id)))
+        (if (and (get cr ok) (eq (get cr error_code) 0))
+          (then
+            (let_mut cc (get cl coord_conn))
+            (let okj (call cli::kafka_consumer_join_on_coord cc consumer))
+            (set_field cl coord_conn cc)
+            (if okj
+              (then (set joined_ok true))
+              (else (do (call close_coord_conn cl))))))
+        (if (and (not joined_ok) (lt attempt 2)) (then (do (call clk::sleep_ms 150))))
+        (set attempt (add attempt 1)))
+      (if (not joined_ok) (then (ret false)))
+      ; OffsetFetch goes to the group coordinator; ListOffsets fallback goes to the partition leader.
+      (let_mut cc2 (get cl coord_conn))
+      (let ofr (call cli::kafka_offset_fetch cc2 (get consumer group_id) (get consumer topic) (get consumer partition)))
+      (set_field cl coord_conn cc2)
+      (if (and (get ofr ok) (eq (get ofr error_code) 0) (ge (get ofr offset) 0))
+        (then (set_field consumer next_offset (get ofr offset)))
+        (else
+          (let rt (call kafka_cluster_route_partition cl (get consumer topic) (get consumer partition)))
+          (if (and (get rt ok) (eq (get rt error_code) 0))
+            (then
+              (let_mut lc (get cl leader_conn))
+              (let lo (call cli::kafka_list_offsets lc (get consumer topic) (get consumer partition) wire::OFFSET_EARLIEST))
+              (set_field cl leader_conn lc)
+              (if (and (get lo ok) (eq (get lo error_code) 0) (ge (get lo offset) 0))
+                (then (set_field consumer next_offset (get lo offset)))
+                (else (set_field consumer next_offset 0))))
+            (else (set_field consumer next_offset 0)))))
+      (set_field consumer joined true)
+      (ret true)))
+
+  (fn kafka_cluster_consumer_poll
+    (params (mut cl KafkaCluster) (mut consumer cli::KafkaConsumer) (val max_bytes i64) (val max_wait_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not (get result ok))))
+    (ret cli::KafkaFetchResult)
+    (body
+      (if (not (get cl ok)) (then (ret (new cli::KafkaFetchResult false -1 0 "" "cluster closed"))))
+      (if (not (get consumer joined)) (then (ret (new cli::KafkaFetchResult false -1 0 "" "consumer not joined"))))
+      ; Heartbeat on coordinator (re-routing once if stale)
+      (let_mut cc (get cl coord_conn))
+      (let_mut hb_ok (call cli::kafka_consumer_heartbeat cc consumer))
+      (set_field cl coord_conn cc)
+      (if (not hb_ok)
+        (then
+          (do (call close_coord_conn cl))
+          (let cr (call kafka_cluster_route_coordinator cl (get consumer group_id)))
+          (if (and (get cr ok) (eq (get cr error_code) 0))
+            (then
+              (let_mut cc2 (get cl coord_conn))
+              (set hb_ok (call cli::kafka_consumer_heartbeat cc2 consumer))
+              (set_field cl coord_conn cc2)))))
+      (if (not hb_ok)
+        (then (ret (new cli::KafkaFetchResult false -1 0 "" (get consumer last_err)))))
+      ; Fetch on partition leader (auto-re-routing on NOT_LEADER_OR_FOLLOWER)
+      (let res (call kafka_cluster_fetch cl (get consumer topic) (get consumer partition)
+                 (get consumer next_offset) max_bytes max_wait_ms))
+      (if (and (get res ok) (gt (len (get res decoded_krb1)) 0))
+        (then
+          (let boff (call batch::batch_base_offset (get res decoded_krb1)))
+          (let cnt (call batch::batch_record_count (get res decoded_krb1)))
+          (if (and (ge boff 0) (gt cnt 0) (le cnt 1000000) (le boff 9000000000000000000))
+            (then (set_field consumer next_offset (add boff cnt))))))
+      (ret res)))
+
+  (fn kafka_cluster_consumer_commit
+    (params (mut cl KafkaCluster) (mut consumer cli::KafkaConsumer))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get cl ok)) (not (get consumer joined))) (then (ret false)))
+      (let_mut attempt 0)
+      (while (inv (and (get cl ok) (ge attempt 0) (le attempt 2))) (decreases (sub 2 attempt)) (lt attempt 2)
+        (let cr (call kafka_cluster_route_coordinator cl (get consumer group_id)))
+        (if (and (get cr ok) (eq (get cr error_code) 0))
+          (then
+            (let_mut cc (get cl coord_conn))
+            (let err (call cli::kafka_offset_commit cc (get consumer group_id)
+                       (get consumer generation_id) (get consumer member_id)
+                       (get consumer topic) (get consumer partition) (get consumer next_offset)))
+            (set_field cl coord_conn cc)
+            (if (eq err 0) (then (ret true)))
+            (if (call wire::is_retriable_coord_error err)
+              (then (do (call close_coord_conn cl)))
+              (else
+                (set_field consumer last_err "OffsetCommit failed")
+                (ret false)))))
+        (set attempt (add attempt 1)))
+      (set_field consumer last_err "OffsetCommit coordinator routing failed")
+      (ret false)))
+
+  (fn kafka_cluster_consumer_leave
+    (params (mut cl KafkaCluster) (mut consumer cli::KafkaConsumer))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get cl ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get cl ok)) (then (ret false)))
+      (let_mut cc (get cl coord_conn))
+      (let ok_lv (call cli::kafka_consumer_leave cc consumer))
+      (set_field cl coord_conn cc)
+      (ret ok_lv))))

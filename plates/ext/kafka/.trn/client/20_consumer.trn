@@ -129,6 +129,53 @@
       (set_field consumer joined true)
       (ret true)))
 
+  (fn kafka_consumer_join_on_coord
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok))
+        (then
+          (set_field consumer last_err "coordinator connection closed")
+          (ret false)))
+      (if (get consumer use_kip848)
+        (then
+          (let ok848 (call join_kip848 conn consumer))
+          (ret (and ok848 (get conn ok)))))
+      (let c1 (call next_corr_id conn))
+      (let jreq (call wire::encode_join_group_req c1 (get conn client_id)
+                  (get consumer group_id) (get consumer member_id) (get consumer topic) 30000))
+      (let jr (call wire::decode_join_group_resp (call kafka_rpc conn jreq c1)))
+      (if (or (not (get jr ok)) (ne (get jr error_code) 0))
+        (then
+          (set_field consumer last_err "JoinGroup failed")
+          (ret false)))
+      (set_field consumer member_id (get jr member_id))
+      (set_field consumer generation_id (get jr generation_id))
+      (let is_leader (call cur::bytes_eq (get jr leader_id) (get jr member_id)))
+      (let asg_part (select is_leader (get consumer partition) -1))
+      (let c2 (call next_corr_id conn))
+      (let sreq (call wire::encode_sync_group_req c2 (get conn client_id)
+                  (get consumer group_id) (get consumer generation_id) (get consumer member_id)
+                  (get consumer topic) asg_part))
+      (let sr (call wire::decode_sync_group_resp (call kafka_rpc conn sreq c2)))
+      (if (or (not (get sr ok)) (ne (get sr error_code) 0))
+        (then
+          (set_field consumer last_err "SyncGroup failed")
+          (ret false)))
+      (if (ge (get sr partition) 0)
+        (then (set_field consumer partition (get sr partition))))
+      (ret (get conn ok))))
+
+  (fn kafka_consumer_heartbeat
+    (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let ok_hb (call send_consumer_heartbeat conn consumer))
+      (ret (and ok_hb (get conn ok)))))
+
   (fn send_consumer_heartbeat
     (params (mut conn KafkaConn) (mut consumer KafkaConsumer))
     (eff alloc net)

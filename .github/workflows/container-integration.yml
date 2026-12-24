@@ -80,13 +80,12 @@ jobs:
       - name: Make Terrane binaries executable
         run: chmod +x /tmp/terrane-boot/bin/*
 
-      - name: Build and run real-image Testcontainers suite (${{ matrix.suite }})
+      - name: Run real-image Testcontainers suite (${{ matrix.suite }})
         env:
           TERRANE_CONTAINER_CLI: docker
         run: |
           set -euo pipefail
-          /tmp/terrane-boot/bin/terrane build "integration/containers/${{ matrix.suite }}" --native -o "/tmp/tc-${{ matrix.suite }}"
-          "/tmp/tc-${{ matrix.suite }}"
+          /tmp/terrane-boot/bin/terrane run "integration/containers/${{ matrix.suite }}"
 
       - name: Reap any leftover Terrane test containers
         if: always()
