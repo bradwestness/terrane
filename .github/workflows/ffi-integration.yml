@@ -104,7 +104,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Z3 solver
-        run: brew install z3
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install z3
+          z3 --version
 
       - name: Bootstrap Terrane toolchain
         run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
@@ -132,7 +134,14 @@ jobs:
 
       - name: Install Z3 solver
         shell: pwsh
-        run: choco install z3 -y
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:TEMP\z3.zip"
+          Invoke-WebRequest -Uri "https://github.com/Z3Prover/z3/releases/download/z3-4.13.4/z3-4.13.4-x64-win.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "C:\z3" -Force
+          $z3bin = (Get-ChildItem -Path "C:\z3" -Filter "z3.exe" -Recurse | Select-Object -First 1).DirectoryName
+          "$z3bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$z3bin\z3.exe" --version
 
       - name: Bootstrap Terrane toolchain
         shell: pwsh

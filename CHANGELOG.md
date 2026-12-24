@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Cold-Cache Native Bootstrap Arena OOM (`plates/tools/terrane_build`, `scripts/bootstrap-stage0.{sh,ps1}`):**
+  - Wrapped transitive Plate linking (`load_linked_plate_src_scoped`, `link_spec_path_scoped`) and frontend lex/parse/type-check/IR-opt passes (`check_and_prepare_native_scoped`) inside `(arena_scope ...)` in `terrane-build`, reclaiming >1.7 GiB of transient bump-arena scratch before native codegen so `--no-cache` cold builds of large multi-module Plates (including `terrane-build` itself) succeed comfortably within the 2 GiB arena on all 4 OS targets.
+  - Updated `scripts/bootstrap-stage0.sh` and `scripts/bootstrap-stage0.ps1` to warm `.terrane/cache/trno` with `terrane` + `terrane-verify` before Stage-0 (`v0.11.0`) compiles `terrane-build`, fixing cold-checkout self-hosting across Linux, macOS, and Windows.
+
 ### Added
 - **Real-Library FFI, MIT Kerberos KDC & Headless Desktop Integration Suites (`integration/ffi/`, `.github/workflows/ffi-integration.yml`):**
   - Added 4 zero-mock real-library integration plates under `integration/ffi/` plus local Podman/Docker runner `integration/ffi/run-container.sh` and dispatch-only CI workflow `.github/workflows/ffi-integration.yml` (covering Linux containers + live macOS & Windows runners):
