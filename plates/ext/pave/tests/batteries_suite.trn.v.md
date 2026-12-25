@@ -27,3 +27,7 @@ Verifies `FormErrors` validators, `errors_first`/`errors_has_field`, XSS-safe `e
 ### `test_flash_cookies_csrf_tags_and_password_kdf() -> bool`
 
 Verifies `ext/pave/flash` roundtrip/tamper/expiry/consume/XSS-escaping, `csrf_meta_tag`/`csrf_hidden_input`, and `hash_password_pbkdf2` / `hash_password_argon2id` + `verify_password`.
+
+### `test_csp_nonces_and_ops_metrics() -> bool`
+
+Verifies `ext/pave/guard::{csp_nonce,csp_header_with_nonce}`, `ext/pave/hyper::pave_client_script_tag_nonce`, and `ext/pave/ops::{ops_new,ops_set_ready,ops_record_req,ops_prometheus_text}`.

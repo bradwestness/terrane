@@ -2,14 +2,17 @@
 
 Compile-time verified multi-format template compiler for Plate `views/*` templates (`.html`,
 `.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`).
-Parses typed `<!-- @params ... -->` or leading `@params ...` headers, enforces format-appropriate
-compile-time structural validation (HTML5 balanced tags & void elements for `.html`; strict
-case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for `.xml`/`.rss`/`.atom`/`.svg`;
-disallowing `<script>` in `.svg`), validates `@if`/`@else`/`@endif` branch balance, declared
-variable references, and compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references
-against `_plate.trn.v.md` `## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100%
-dependency-free, Z3-verifiable `<plate>/views/<name>` module exporting `render(...) -> bytes` with
-format-aware auto-escaping (HTML, XML, JSON, or plain UTF-8) and safe URL scheme validation on
+Parses typed `<!-- @params ... -->` or leading `@params ...` headers, expands compile-time
+`@extends('layouts/base.html')` + `@slot('name')...@endslot` / `@yield('name'[, 'fallback'])`
+layouts and `@include('partials/header.html')` partials (rejecting path traversal and cycles),
+enforces format-appropriate compile-time structural validation (HTML5 balanced tags & void elements
+for `.html`; strict case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for
+`.xml`/`.rss`/`.atom`/`.svg`; disallowing `<script>` in `.svg`), validates `@if`/`@else`/`@endif`
+and `@each (item in items) ... @endeach` branch/loop tag balance, declared variable references, and
+compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against `_plate.trn.v.md`
+`## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100% dependency-free, Z3-verifiable
+`<plate>/views/<name>` module exporting `render(...) -> bytes` and streaming `render_into(...)`
+with format-aware auto-escaping (HTML, XML, JSON, or plain UTF-8) and safe URL scheme validation on
 HTML/SVG URL attributes.
 
 ## Dependencies

@@ -81,7 +81,10 @@ Every file in `views/` synthesizes a zero-dependency, Z3-verified virtual module
 </div>
 ```
 
-- **`<!-- @params name: type, ... -->`** — Declares the exact typed signature of `render(...)`. Supported types: `bytes` (auto-escaped), `raw` (pre-verified trusted fragment), `bool`, and `int`.
+- **`<!-- @params name: type, ... -->`** — Declares the exact typed signature of `render(...)` and `render_into(...)`. Supported types: `bytes` (auto-escaped), `raw` (pre-verified trusted fragment), `bool`, and `int`.
+- **`@extends('layout.html')` / `@slot('name')...@endslot` / `@yield('name'[, 'fallback'])`** — Compile-time layout inheritance (up to 4 levels deep) expanding slots into layouts before HTML tag-balance verification.
+- **`@include('partial.html')`** — Compile-time partial inclusion from `views/` (up to 8 passes, with strict path-traversal rejection).
+- **`@each (item in items) ... @endeach`** — Compile-time verified newline-delimited list iteration (up to 4 nested loops) with automatic XSS escaping on `{{ item }}` and balanced HTML tag checks.
 - **`{{ expr }}`** — Context-aware auto-escaped interpolation. Inside URL attributes (`href`, `src`, `action`, `pave-get`, `pave-post`, etc.), unsafe schemes are neutralized automatically.
 - **`@raw(var)`** — Splices a `raw` parameter directly (for composing child view outputs).
 - **`@if (cond)` / `@if (!cond)` / `@else` / `@endif`** — Conditional blocks verified for balanced tags across every branch.
@@ -119,11 +122,28 @@ Declare static asset mounts in `_plate.trn.v.md`:
 - `page_or_partial(req_headers, full_html, partial_html)` — Returns `partial_ok(partial_html)` for non-boosted Pave HATEOAS requests and `html_ok(full_html)` (with `Vary: Pave-Request`) for full browser navigations.
 - `redirect_see_other(url)` / `redirect_smart(req_headers, url)` — Safe `303 See Other` (or `Pave-Redirect` for Pave requests) that neutralizes unsafe schemes like `javascript:` to `/`.
 
+### `ext/pave/router` & `ext/pave/app` — Zero-Alloc Routing, RFC 9457 Errors & `ext/http/app` Bridge
+
+- **`ext/pave/router`** (`Only: alloc`): Zero-allocation typed multi-parameter URL matching (`:param`, `:id:int`, `*wildcard`), route group joining (`route_group_path`), RFC 3986 reverse URL formatting (`url_for_*`), `Accept` negotiation (`accepts_json`, `negotiate_format`), RFC 9457 `application/problem+json` (`problem_json`, `problem_or_html`), and `405 Allow` (`method_not_allowed`).
+- **`ext/pave/app`** (`Only: alloc, net`): Bridges Pave views (`res_html_sb`, `res_partial_sb`, `res_page_or_partial`), typed routing (`req_route_match`, `req_param_i64`, `req_param_str`), `422` validation swaps (`res_html_422`, `res_pave_headers`), smart redirects, RFC 9457 errors, and `/__dev/boot` + `/favicon.ico` directly onto `ext/http/app`.
+
+### `ext/pave/{forms,flash,guard}` — Core Web-App Batteries
+
+- **`ext/pave/forms`** (`Only: alloc`): Structured `FormErrors` validation (`validate_required`, `validate_len`, `validate_email`, `validate_int_range`) with XSS-escaped HTML (`errors_render_html`) and RFC 9457 `422` JSON field errors (`errors_render_problem_json`), plus a zero-copy streaming RFC 7578 `multipart/form-data` parser (`form_multipart_boundary`, `multipart_next`, `multipart_field`, `multipart_file`).
+- **`ext/pave/flash`** (`Only: alloc, rng`): One-shot AEAD-encrypted flash cookies (`__pave_flash`, ChaCha20-Poly1305) with automatic consume-on-read and XSS-safe banner rendering (`flash_set_cookie`, `flash_read`, `flash_attach`, `flash_consume_resp`, `flash_render_html`).
+- **`ext/pave/guard`** (`Only: alloc, rng, net`): Session & CSRF helpers (`req_session`, `csrf_mint_for_session`, `csrf_meta_tag`, `csrf_hidden_input` — auto-injected as `X-CSRF-Token` by `ext/pave/client`), strict CSP nonces (`csp_nonce`, `csp_header_with_nonce`), fail-closed route guards (`require_session`, `require_csrf`, `require_cel_policy`), and CSPRNG-salted PBKDF2-SHA256 / Argon2id password KDF helpers.
+
+### `ext/pave/{pubsub,ops,testing}` — Real-Time PubSub, Ops Mounts & Zero-Socket Controller Testing
+
+- **`ext/pave/pubsub`** (`Only: alloc, clock, fs, net, rng`): Bounded in-process topic PubSub hub (`PubSubHub`) fanning out Server-Sent Events (`pubsub_publish_sse`, `pubsub_heartbeat_sse`) and RFC 6455 WebSocket text frames (`pubsub_publish_ws_text`) with automatic dead-socket reaping, plus 1-line `res_upgrade_ws_app` (and `ext/http/app::res_upgrade_sse` / `res_hijack`) detaching live sockets from `ext/http/app`'s event loop.
+- **`ext/pave/ops`** (`Only: alloc, net`): Built-in `GET /healthz`, `GET /readyz` (`200`/`503`), and Prometheus `GET /metrics` mounts (`OpsMetrics`, `handle_ops_routes`).
+- **`ext/pave/testing`** (`Only: alloc, clock, fs, io, net, rng`): Zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`, `test_resp_header`, `test_resp_contains`) exercising `ext/http/app::AppHandler` directly in memory.
+
 ### `ext/pave/hyper` & `ext/pave/client` — Zero-CDN Terrane WebAssembly HATEOAS
 
-- Request inspection: `is_pave_request(headers)`, `is_pave_boosted(headers)`, `pave_target_header(headers)`, `pave_trigger_id(headers)`.
-- Response headers: `pave_redirect(url)`, `pave_with_trigger(resp, event)`, `pave_with_reswap(resp, strategy)`, `pave_with_retarget(resp, selector)`, `pave_with_push_url(resp, url)`.
-- Browser runtime: `pave_client_script_tag()` embeds `ext/browser/bridge` (`window.TerraneWasm`) plus the compiled **3.6 KB Z3-verified `ext/pave/client` WebAssembly HATEOAS engine** (`Only: alloc, dom`) directly into your layout—handling declarative `pave-get`, `pave-post`, `pave-put`, `pave-patch`, `pave-delete`, `pave-target`, `pave-swap`, `pave-swap-oob`, `pave-trigger` (with `delay:Nms` debouncing), `pave-vals`, `pave-confirm`, `pave-reset`, and `pave-push-url` with zero third-party JS.
+- Request inspection: `is_pave_request(headers)`, `is_pave_boosted(headers)`, `is_pave_history_restore(headers)`, `pave_target_header(headers)`, `pave_trigger_id(headers)`, `pave_current_url(headers)`.
+- Response headers: `pave_redirect(url)`, `pave_with_trigger(resp, event)`, `pave_with_reswap(resp, strategy)`, `pave_with_retarget(resp, selector)`, `pave_with_push_url(resp, url)`, `pave_with_refresh(resp)`.
+- Browser runtime: `pave_client_script_tag()` (or `pave_client_script_tag_nonce(nonce)` for strict nonce-based CSP) embeds `ext/browser/bridge` (`window.TerraneWasm`) plus the compiled Z3-verified `ext/pave/client` WebAssembly HATEOAS engine (`Only: alloc, dom`) directly into your layout—handling declarative `pave-*` clicks/forms, `pave-boost`, `pave-indicator`, `pave-disabled-elt`, `pave-encoding` (`FormData` uploads), `pave-transition` (`startViewTransition`), keyed/focus-preserving DOM `morph`, targeted OOB swaps, `422` validation swaps, auto-injected `X-CSRF-Token`, `popstate` history restore, and `Pave-*` response headers with zero third-party JS.
 
 ### `ext/pave/attrs` — Programmatic `HtmlBuilder` HATEOAS & SSE Attributes
 

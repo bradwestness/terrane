@@ -276,6 +276,14 @@ Attempts a zero-copy, zero-allocation non-blocking write of any queued output by
 Returns `0` when completely flushed, `1` if more bytes remain (`EAGAIN`, keep `POLL_OUT` armed), or
 `-1` on socket error.
 
+### `pool_detach_slot(pool: ConnPool, slot: int) -> int`
+
+Detaches an upgraded socket (SSE or WebSocket) from `pool`'s `epoll`/`kqueue`/`io_uring` slot
+table **without closing the underlying file descriptor**, returning the raw socket `fd` (or `-1` if
+invalid) so the caller owns its long-lived streaming lifecycle.
+
+- Unchecked: `detaches OS socket descriptor from epoll/kqueue mux without closing fd`
+
 ### `pool_is_h2_preface(pool: ConnPool, slot: int) -> bool`
 
 Returns `true` iff `slot`'s input slab slice currently contains at least 24 bytes starting with

@@ -4,8 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane is currently **experimental** (`0.x`). All five post-audit hardening phases (fail-closed verification, SMT/type soundness, HTTP/memory/TLS/packaging security, VerifiedMark `0.5` spec-strength, and native performance & benchmark hygiene), the Performance "Pit of Success" series (slice-native `std/`/`ext/`, `ext/http/app`, Phase 3 compiler/runtime speedups, zero-copy headers, opt-in Brotli, and slice-native `terrane gen` codecs), capability-gated C FFI (`plates/ffi/*`), and the cross-platform Host Telemetry Tray sample (`examples/host_telemetry`) are now shipped.
 
-## Now — Pave Web Framework Parity & Benchmarks
-- **Template Layouts, Partials & Live Real-Time:** Add compile-time `@extends`/`@slot`/`@include` (and optional `@each`) to `cli/plate/view_synth` + strict CSP nonce helpers, add SSE/WebSocket upgrade hooks + in-process topic PubSub (`ext/pave/pubsub`) to `ext/http/app`, built-in `/healthz`/`/readyz`/`/metrics` mounts, and an in-process `ext/pave/testing` controller test harness.
+## Now — Upstream Web Benchmark PR Submissions
 - **Upstream Web Benchmark PR Submissions (`HttpArena` & `the-benchmarker/web-frameworks`):** Cut the next tagged release (publishing multi-arch `ghcr.io/bradwestness/terrane` images) and open upstream PRs submitting `benchmarks/httparena/` to `http-arena/HttpArena` and `benchmarks/web_frameworks/` to `the-benchmarker/web-frameworks`.
 
 ## Later — 1.0 Launch & Ecosystem

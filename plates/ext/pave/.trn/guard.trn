@@ -3,6 +3,7 @@
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/html/builder as hb)
+  (use std/crypto/encoding as cenc)
   (use std/crypto/rand as crand)
   (use std/crypto/kdf as kdf)
   (use ext/http/app as app)
@@ -190,4 +191,65 @@
     (eff alloc)
     (ret bool)
     (body (ret (call kdf::password_verify password phc_hash))))
+
+  (fn csp_nonce
+    (params)
+    (eff alloc rng)
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (let raw (call crand::random_bytes 16))
+      (let out (call cenc::b64url_encode raw))
+      (if (lt (len out) 16) (then (ret "0000000000000000")))
+      (ret out)))
+
+  (fn push_csp_safe
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get b count) 0) (le (get b count) (len (get b data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ge c 32) (ne c 127) (ne c 59) (ne c 39))
+          (then (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn push_csp_extra
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get b count) 0) (le (get b count) (len (get b data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ge c 32) (ne c 127))
+          (then (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn csp_header_with_nonce
+    (params (ref nonce bytes) (ref extra_directives bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b "default-src 'self'; script-src 'self' 'nonce-"))
+      (do (call push_csp_safe b nonce))
+      (do (call sb::str_buf_push_bytes b "' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"))
+      (if (gt (len extra_directives) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b "; "))
+          (do (call push_csp_extra b extra_directives))))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 32) (then (ret "default-src 'self'; object-src 'none'")))
+      (ret out)))
 )

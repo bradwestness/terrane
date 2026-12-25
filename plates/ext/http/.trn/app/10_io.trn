@@ -133,6 +133,7 @@
         (if (eq (get res state) 0) (then (do (call res_empty res 404))))
         (set out_pos (get res dst_pos))
         (set out_st (get res state)))
+      (if (eq out_st 2) (then (ret -3)))
       (if (lt out_st 0) (then (ret out_st)))
       (if (or (lt out_pos dst_pos) (gt out_pos dst_lim)) (then (ret -2)))
       (ret out_pos)))
@@ -277,6 +278,12 @@
       (let flags (load st 5))
       (let out_pending (ne (band flags 1) 0))
       (let close_after (ne (band flags 2) 0))
+      (let hijacked (ne (band flags 4) 0))
+      (if hijacked
+        (then
+          (if (eq src_mode 2) (then (do (call xsrv::pool_release_pbuf pool slot))))
+          (let _dfd (call xsrv::pool_detach_slot pool slot))
+          (ret unit)))
       (if (or (lt src_base 0) (gt src_base 67108864) (lt pos 0) (lt cur_len pos) (gt cur_len 65536) (lt out_written 0)) (then (ret unit)))
       (let icap (call xsrv::pool_slot_in_cap pool))
       (if (eq src_mode 2)

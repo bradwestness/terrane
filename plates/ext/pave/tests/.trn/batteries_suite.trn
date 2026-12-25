@@ -5,6 +5,8 @@
   (use ext/pave/forms as forms)
   (use ext/pave/flash as flash)
   (use ext/pave/guard as guard)
+  (use ext/pave/hyper as hyper)
+  (use ext/pave/ops as ops)
 
   (fn test_form_errors_and_multipart_streaming
     (params)
@@ -92,5 +94,34 @@
       (let h_ag (call guard::hash_password_argon2id "correct-horse" 1 32 1))
       (if (not (call guard::verify_password "correct-horse" h_ag)) (then (ret false)))
       (if (call guard::verify_password "wrong-horse" h_ag) (then (ret false)))
+      (ret true)))
+
+  (fn test_csp_nonces_and_ops_metrics
+    (params)
+    (eff alloc rng)
+    (ret bool)
+    (body
+      (let n1 (call guard::csp_nonce))
+      (let n2 (call guard::csp_nonce))
+      (if (or (lt (len n1) 20) (call cur::bytes_eq n1 n2)) (then (ret false)))
+      (let csp (call guard::csp_header_with_nonce n1 "img-src 'self' data:"))
+      (if (lt (call cur::index_of_slice csp 0 "'nonce-") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice csp 0 n1) 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice csp 0 "'wasm-unsafe-eval'") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice csp 0 "img-src 'self' data:") 0) (then (ret false)))
+      (let stag (call hyper::pave_client_script_tag_nonce n1))
+      (if (lt (call cur::index_of_slice stag 0 "<script nonce=\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice stag 0 n1) 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice stag 0 "window.TerraneWasm=") 0) (then (ret false)))
+
+      (let m (call ops::ops_new))
+      (do (call ops::ops_record_req m 200))
+      (do (call ops::ops_record_req m 404))
+      (do (call ops::ops_record_req m 503))
+      (do (call ops::ops_set_ready m false))
+      (let prom (call ops::ops_prometheus_text m "demo"))
+      (if (lt (call cur::index_of_slice prom 0 "pave_http_requests_total{service=\"demo\"} 3") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice prom 0 "pave_http_errors_5xx_total{service=\"demo\"} 1") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice prom 0 "pave_app_ready{service=\"demo\"} 0") 0) (then (ret false)))
       (ret true)))
 )

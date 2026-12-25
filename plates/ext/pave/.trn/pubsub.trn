@@ -1,0 +1,210 @@
+; Bounded in-process topic PubSub hub for live SSE & WebSocket fan-out (`ext/pave/pubsub`).
+(module ext/pave/pubsub
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/serve as serve)
+  (use ext/http/app as app)
+  (use ext/http/stream as stream)
+  (use ext/http/ws as ws)
+
+  (const PUBSUB_SSE i64 0)
+  (const PUBSUB_WS i64 1)
+  (const PUBSUB_MAX_SUBS i64 256)
+  (const TOPIC_STRIDE i64 64)
+
+  (struct PubSubHub
+    (field fds buf)
+    (field kinds buf)
+    (field topic_lens buf)
+    (field topics bytes))
+
+  (fn pubsub_new
+    (params)
+    (eff alloc)
+    (ret PubSubHub)
+    (body
+      (let fds (alloc PUBSUB_MAX_SUBS))
+      (let kinds (alloc PUBSUB_MAX_SUBS))
+      (let tlens (alloc PUBSUB_MAX_SUBS))
+      (let topics (alloc_bytes (mul PUBSUB_MAX_SUBS TOPIC_STRIDE)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i PUBSUB_MAX_SUBS))) (decreases (sub PUBSUB_MAX_SUBS i)) (lt i PUBSUB_MAX_SUBS)
+        (store fds i -1)
+        (store kinds i 0)
+        (store tlens i 0)
+        (set i (add i 1)))
+      (ret (new PubSubHub fds kinds tlens topics))))
+
+  (fn slot_matches_topic
+    (params (ref hub PubSubHub) (val slot i64) (ref topic bytes))
+    (eff)
+    (req (and (ge slot 0) (lt slot PUBSUB_MAX_SUBS)))
+    (ret bool)
+    (body
+      (let tlens (get hub topic_lens))
+      (let topics (get hub topics))
+      (if (or (ge slot (len tlens)) (lt (len topics) (mul PUBSUB_MAX_SUBS TOPIC_STRIDE))) (then (ret false)))
+      (let tl (load tlens slot))
+      (if (or (le tl 0) (gt tl TOPIC_STRIDE) (ne tl (len topic))) (then (ret false)))
+      (ret (call cur::slices_eq topics (mul slot TOPIC_STRIDE) tl topic 0 tl))))
+
+  (fn pubsub_subscribe
+    (params (mut hub PubSubHub) (ref topic bytes) (val cfd i64) (val kind i64))
+    (eff)
+    (ens (and (ge result -1) (lt result 256)))
+    (ret i64)
+    (body
+      (let tl (len topic))
+      (if (or (lt cfd 0) (le tl 0) (gt tl TOPIC_STRIDE)) (then (ret -1)))
+      (let fds (get hub fds))
+      (let kinds (get hub kinds))
+      (let tlens (get hub topic_lens))
+      (let topics (get hub topics))
+      (if (or (lt (len fds) PUBSUB_MAX_SUBS) (lt (len kinds) PUBSUB_MAX_SUBS)
+              (lt (len tlens) PUBSUB_MAX_SUBS) (lt (len topics) (mul PUBSUB_MAX_SUBS TOPIC_STRIDE)))
+        (then (ret -1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i PUBSUB_MAX_SUBS))) (decreases (sub PUBSUB_MAX_SUBS i)) (lt i PUBSUB_MAX_SUBS)
+        (if (lt (load fds i) 0)
+          (then
+            (store fds i cfd)
+            (store kinds i (select (eq kind PUBSUB_WS) PUBSUB_WS PUBSUB_SSE))
+            (store tlens i tl)
+            (copy_bytes topics (mul i TOPIC_STRIDE) topic 0 tl)
+            (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn pubsub_unsubscribe
+    (params (mut hub PubSubHub) (val slot i64) (val close_fd bool))
+    (eff net)
+    (ret unit)
+    (body
+      (let fds (get hub fds))
+      (let tlens (get hub topic_lens))
+      (if (or (lt slot 0) (ge slot PUBSUB_MAX_SUBS) (ge slot (len fds)) (ge slot (len tlens))) (then (ret unit)))
+      (let cfd (load fds slot))
+      (store fds slot -1)
+      (store tlens slot 0)
+      (if (and close_fd (ge cfd 0)) (then (do (call serve::close cfd))))
+      (ret unit)))
+
+  (fn pubsub_topic_count
+    (params (ref hub PubSubHub) (ref topic bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let fds (get hub fds))
+      (if (lt (len fds) PUBSUB_MAX_SUBS) (then (ret 0)))
+      (let_mut cnt 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i PUBSUB_MAX_SUBS) (ge cnt 0) (le cnt i))) (decreases (sub PUBSUB_MAX_SUBS i)) (lt i PUBSUB_MAX_SUBS)
+        (if (and (ge (load fds i) 0) (call slot_matches_topic hub i topic))
+          (then (set cnt (add cnt 1))))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  (fn pubsub_total_count
+    (params (ref hub PubSubHub))
+    (eff)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let fds (get hub fds))
+      (if (lt (len fds) PUBSUB_MAX_SUBS) (then (ret 0)))
+      (let_mut cnt 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i PUBSUB_MAX_SUBS) (ge cnt 0) (le cnt i))) (decreases (sub PUBSUB_MAX_SUBS i)) (lt i PUBSUB_MAX_SUBS)
+        (if (ge (load fds i) 0) (then (set cnt (add cnt 1))))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  (fn broadcast_raw
+    (params (mut hub PubSubHub) (ref topic bytes) (val want_kind i64) (val skip_slot i64) (val all_topics bool) (ref frame bytes))
+    (eff alloc net)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let fds (get hub fds))
+      (let kinds (get hub kinds))
+      (if (or (lt (len fds) PUBSUB_MAX_SUBS) (lt (len kinds) PUBSUB_MAX_SUBS)) (then (ret 0)))
+      (let_mut sent 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i PUBSUB_MAX_SUBS) (ge sent 0) (le sent i))) (decreases (sub PUBSUB_MAX_SUBS i)) (lt i PUBSUB_MAX_SUBS)
+        (let cfd (load fds i))
+        (if (and (ge cfd 0) (eq (load kinds i) want_kind) (ne i skip_slot)
+                 (or all_topics (call slot_matches_topic hub i topic)))
+          (then
+            (if (call serve::write_all cfd frame)
+              (then (set sent (add sent 1)))
+              (else (do (call pubsub_unsubscribe hub i true))))))
+        (set i (add i 1)))
+      (ret sent)))
+
+  (fn pubsub_publish_sse
+    (params (mut hub PubSubHub) (ref topic bytes) (ref event_name bytes) (ref data bytes) (ref id bytes))
+    (eff alloc net)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let frame (call stream::sse_format_event event_name data id 0))
+      (ret (call broadcast_raw hub topic PUBSUB_SSE -1 false frame))))
+
+  (fn pubsub_publish_ws_text
+    (params (mut hub PubSubHub) (ref topic bytes) (ref msg bytes) (val skip_slot i64))
+    (eff alloc net)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let frame (call ws::ws_encode_frame ws::WS_OP_TEXT msg true false ""))
+      (ret (call broadcast_raw hub topic PUBSUB_WS skip_slot false frame))))
+
+  (fn pubsub_heartbeat_sse
+    (params (mut hub PubSubHub) (ref comment bytes))
+    (eff alloc net)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let frame (call stream::sse_format_comment comment))
+      (ret (call broadcast_raw hub "" PUBSUB_SSE -1 true frame))))
+
+  (fn req_headers_lf_ws
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let rs (get req req_s))
+      (let he (get req head_e))
+      (if (or (lt rs 0) (lt he rs) (gt he (len raw))) (then (ret "")))
+      (let fnl (call cur::index_of_byte raw rs he 10))
+      (if (or (lt fnl 0) (ge (add fnl 1) he)) (then (ret "")))
+      (let b (call sb::str_buf_new 256))
+      (let_mut pos (add fnl 1))
+      (while (inv (and (ge pos rs) (le pos he))) (decreases (sub he pos)) (lt pos he)
+        (let nl (call cur::index_of_byte raw pos he 10))
+        (let ep (select (ge nl 0) nl he))
+        (let_mut lp ep)
+        (if (and (gt lp pos) (eq (load_u8 raw (sub lp 1)) 13)) (then (set lp (sub lp 1))))
+        (if (gt lp pos)
+          (then (do (call sb::str_buf_push_slice b raw pos (sub lp pos))) (do (call sb::str_buf_push_u8 b 10))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn res_upgrade_ws_app
+    (params (mut res app::Response) (ref req app::Request) (ref protocol bytes))
+    (eff alloc net)
+    (ret ws::WsConn)
+    (body
+      (let m (call app::req_method_bytes req))
+      (let hdrs (call req_headers_lf_ws req))
+      (if (not (call ws::ws_is_upgrade_request m hdrs))
+        (then
+          (do (call app::res_text res 400 "Expected WebSocket Upgrade"))
+          (ret (call ws::ws_accept_upgrade -1 "" "" ""))))
+      (let cfd (call app::res_hijack res))
+      (if (lt cfd 0) (then (ret (call ws::ws_accept_upgrade -1 "" "" ""))))
+      (ret (call ws::ws_accept_upgrade cfd hdrs "" protocol))))
+)

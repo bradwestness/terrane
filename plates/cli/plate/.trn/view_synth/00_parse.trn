@@ -214,7 +214,7 @@
   (fn find_param_kind
     (params (ref src bytes) (ref pmeta buf) (val pcnt i64) (val ns i64) (val nn i64))
     (eff)
-    (req (and (ge pcnt 0) (le pcnt MAX_PARAMS) (ge (len pmeta) (mul MAX_PARAMS 3))
+    (req (and (ge pcnt 0) (le pcnt 20) (ge (len pmeta) (mul pcnt 3))
               (ge ns 0) (ge nn 0) (le ns (len src)) (le nn (sub (len src) ns))))
     (ret i64)
     (body

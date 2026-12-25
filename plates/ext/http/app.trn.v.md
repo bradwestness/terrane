@@ -276,6 +276,23 @@ then `.gz` content negotiation based on `Accept-Encoding`.
 
 - Unchecked: `filesystem-backed traversal-safe static file streaming response`
 
+### `res_hijack(res: Response) -> int`
+
+Detaches the underlying client socket `fd` from `ext/http/app`'s HTTP/1.1 keep-alive loop (marking
+`res.state = 2` so the event loop removes the slot via `pool_detach_slot` without closing `fd`) and
+returns `res.cfd` for custom streaming protocols such as WebSockets or Server-Sent Events.
+
+- Unchecked: `transfers raw TCP socket ownership out of ext/http/app event loop`
+
+### `res_upgrade_sse(res: Response) -> int`
+
+Writes the `HTTP/1.1 200 OK` `text/event-stream` (`Cache-Control: no-cache`, `Connection: keep-alive`,
+`X-Accel-Buffering: no`) SSE response header directly onto `res.cfd`, hijacks the socket out of
+`ext/http/app`'s event loop (`res.state = 2`), and returns the live socket `fd` (or `-1` on write
+failure) ready for `ext/http/stream::sse_send` or `ext/pave/pubsub::pubsub_subscribe`.
+
+- Unchecked: `writes SSE HTTP headers and hijacks live TCP socket`
+
 ### `app_worker_run(host: bytes, port: int, lfd0: int, sig_fd: int, worker_id: int, use_uring: bool, stop_flag: std/async/atomic::AtomicI64, handler: AppHandler) -> int`
 
 Runs a single high-concurrency `ConnPool` (`epoll`/`kqueue`/`io_uring`) worker loop invoking

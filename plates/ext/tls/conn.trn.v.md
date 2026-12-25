@@ -108,3 +108,10 @@ Returns `true` iff `conn` completed its handshake and has not been closed or rec
 
 Returns the human-readable failure reason recorded when `conn` failed to connect, handshake,
 or encountered a TLS alert/record error (or `""` on success).
+
+### `tls_empty_conn() -> TlsConn`
+
+Constructs an inactive closed `TlsConn` placeholder (`fd == -1`, `ok == false`) for cleartext
+wrappers that embed a `TlsConn` field without performing a TLS handshake.
+
+- Unchecked: `returns an inactive closed TlsConn placeholder with fd == -1 and ok == false`
