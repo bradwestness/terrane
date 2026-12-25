@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- **Expanded Pave Web Framework Multi-Page Wiki Guide (`docs/Pave-*.md`):** Reorganized `docs/Pave-Web-Framework.md` into a structured hub with 8 dedicated topic guides (`Pave-Routing-and-Requests`, `Pave-Views-and-Templates`, `Pave-Assets-and-Static-Files`, `Pave-HATEOAS-and-Browser-Wasm`, `Pave-Forms-Data-Binding-and-Flash`, `Pave-Auth-Security-and-Policies`, `Pave-Realtime-SSE-and-WebSockets`, and `Pave-Data-Persistence-Observability-and-Testing`), wired into `docs/_Sidebar.md`, `docs/Home.md`, and `plates/ext/pave/README.md`.
+
 ### Added
 - **Pave Web Framework Parity Phase 4 — Template Layouts/Partials/Loops, Strict CSP Nonces, Live SSE/WS PubSub, Ops Mounts & Zero-Socket Controller Testing:**
   - **Compile-Time Template Layouts, Partials & Loops (`cli/plate/view_synth`, `1,738/1,738` proofs, `18` scenarios, `86,555 B` Wasm; `cli.wasm` & Stage 2 == Stage 3 native tools refreshed):** Added `@extends('layout.html')`, `@slot('name')...@endslot`, `@yield('name'[, 'fallback'])` (up to 4 levels), `@include('partial.html')` (up to 8 passes with strict path-traversal rejection), and `@each (item in items) ... @endeach` (up to 4 nested newline-delimited loops with full XSS auto-escaping and compile-time HTML tag-balance verification) in `plates/cli/plate/.trn/view_synth/{00_parse,08_compose,10_emit}.trn`.
