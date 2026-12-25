@@ -55,6 +55,17 @@ HttpOnly[; Secure]; SameSite=<Lax|Strict|None>`), stripping CRLF/semicolon chara
 
 Builds a `Set-Cookie` header value that immediately clears `cookie_name` (`Max-Age=0`).
 
+### `cookie_value(cookie_header: bytes, cookie_name: bytes) -> bytes`
+
+Zero-copy extractor locating `cookie_name` inside a raw HTTP `Cookie` header value (e.g. from
+`ext/http/app::req_header_bytes(req, "cookie")`), returning a `bytes` subslice or empty bytes if
+absent.
+
+| cookie_header | cookie_name | returns |
+| --- | --- | --- |
+| "a=1; __notes_sid=tok123; theme=dark" | "__notes_sid" | "tok123" |
+| "a=1; b=2" | "missing" | "" |
+
 ### `cookie_get(req_headers: bytes, cookie_name: bytes) -> bytes`
 
 Extracts the value of `cookie_name` from the `Cookie:` header inside normalized `req_headers`,

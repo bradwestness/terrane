@@ -2,6 +2,7 @@
 (module ext/pave/app
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
+  (use std/html/builder as hb)
   (use std/http/server as srv)
   (use ext/http/app as app)
   (use ext/pave/page as pg)
@@ -152,8 +153,10 @@
     (eff alloc net)
     (ret unit)
     (body
-      (let raw (call sb::str_buf_as_bytes b))
-      (do (call app::res_send_envelope res (call pg::partial_ok raw)))
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (gt cnt (len (get b data)))) (then (set_field res state -2) (ret unit)))
+      (do (call app::res_header res "Vary" "Pave-Request"))
+      (do (call app::res_html_slice res 200 (get b data) 0 cnt))
       (ret unit)))
 
   (fn res_page_or_partial
@@ -161,9 +164,10 @@
     (eff alloc net)
     (ret unit)
     (body
+      (do (call app::res_header res "Vary" "Pave-Request"))
       (if (call req_wants_partial req)
-        (then (do (call app::res_send_envelope res (call pg::partial_ok partial_html))) (ret unit)))
-      (do (call app::res_send_envelope res (call srv::with_header (call srv::ok_html full_html) "Vary" "Pave-Request")))
+        (then (do (call app::res_html res 200 partial_html)) (ret unit)))
+      (do (call app::res_html res 200 full_html))
       (ret unit)))
 
   (fn res_redirect
@@ -171,9 +175,13 @@
     (eff alloc net)
     (ret unit)
     (body
+      (let safe_u (select (call hb::html_safe_href url) url "/"))
       (if (call req_is_pave req)
-        (then (do (call app::res_send_envelope res (call hy::pave_redirect url))) (ret unit)))
-      (do (call app::res_send_envelope res (call pg::redirect_see_other url)))
+        (then
+          (do (call app::res_header res "Pave-Redirect" safe_u))
+          (do (call app::res_empty res 200))
+          (ret unit)))
+      (do (call app::res_redirect_status res 303 safe_u ""))
       (ret unit)))
 
   (fn res_html_422
@@ -181,8 +189,8 @@
     (eff alloc net)
     (ret unit)
     (body
-      (let r0 (call srv::response 422 "text/html; charset=utf-8" html))
-      (do (call app::res_send_envelope res (call srv::with_header r0 "Vary" "Pave-Request")))
+      (do (call app::res_header res "Vary" "Pave-Request"))
+      (do (call app::res_html res 422 html))
       (ret unit)))
 
   (fn res_pave_headers
@@ -191,12 +199,13 @@
     (ret unit)
     (body
       (let st (select (and (ge status 100) (le status 599)) status 200))
-      (let_mut r (call srv::with_header (call srv::response st "text/html; charset=utf-8" html) "Vary" "Pave-Request"))
-      (if (gt (len retarget) 0) (then (set r (call hy::pave_with_retarget r retarget))))
-      (if (gt (len reswap) 0) (then (set r (call hy::pave_with_reswap r reswap))))
-      (if (gt (len trigger) 0) (then (set r (call hy::pave_with_trigger r trigger))))
-      (if (gt (len push_url) 0) (then (set r (call hy::pave_with_push_url r push_url))))
-      (do (call app::res_send_envelope res r))
+      (do (call app::res_header res "Vary" "Pave-Request"))
+      (if (gt (len retarget) 0) (then (do (call app::res_header res "Pave-Retarget" retarget))))
+      (if (gt (len reswap) 0) (then (do (call app::res_header res "Pave-Reswap" reswap))))
+      (if (gt (len trigger) 0) (then (do (call app::res_header res "Pave-Trigger" trigger))))
+      (if (and (gt (len push_url) 0) (call hb::html_safe_href push_url))
+        (then (do (call app::res_header res "Pave-Push-Url" push_url))))
+      (do (call app::res_html res st html))
       (ret unit)))
 
   (fn res_problem
@@ -204,7 +213,9 @@
     (eff alloc net)
     (ret unit)
     (body
-      (do (call app::res_send_envelope res (call rt::problem_response status title detail)))
+      (let st (select (and (ge status 100) (le status 599)) status 500))
+      (let pj (call rt::problem_json st title detail))
+      (do (call app::res_bytes_slice res st "application/problem+json; charset=utf-8" pj 0 (len pj)))
       (ret unit)))
 
   (fn res_negotiate_error
@@ -212,6 +223,8 @@
     (eff alloc net)
     (ret unit)
     (body
+      (if (call req_accepts_json req)
+        (then (do (call res_problem res status title detail)) (ret unit)))
       (let acc (call app::req_header_bytes req "accept"))
       (do (call app::res_send_envelope res (call rt::problem_or_html acc status title detail)))
       (ret unit)))
@@ -221,6 +234,9 @@
     (eff alloc net)
     (ret unit)
     (body
+      (do (call app::res_header res "Allow" allowed_methods))
+      (if (call req_accepts_json req)
+        (then (do (call res_problem res 405 "Method Not Allowed" "Method not allowed for this route.")) (ret unit)))
       (let acc (call app::req_header_bytes req "accept"))
       (do (call app::res_send_envelope res (call rt::method_not_allowed acc allowed_methods)))
       (ret unit)))
@@ -231,7 +247,10 @@
     (ret bool)
     (body
       (if (and (gt (len boot_token) 0) (call app::req_is req "GET" "/__dev/boot"))
-        (then (do (call app::res_send_envelope res (call pdev::dev_boot_response boot_token))) (ret true)))
+        (then
+          (do (call app::res_header res "Cache-Control" "no-store"))
+          (do (call app::res_text res 200 boot_token))
+          (ret true)))
       (if (call app::req_is req "GET" "/favicon.ico")
         (then (do (call app::res_empty res 204)) (ret true)))
       (ret false)))

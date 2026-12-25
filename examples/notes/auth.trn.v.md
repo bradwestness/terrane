@@ -1,8 +1,7 @@
 # notes/auth
 
-Google OAuth 2.0 / OpenID Connect (Authorization Code + RFC 7636 PKCE S256 + JWKS RS256/ES256/EdDSA
-ID-token verification), encrypted AEAD session cookies (`__notes_sid`), automatic CSRF protection,
-strict CSP nonces, and one-shot AEAD flash cookies (`__pave_flash`) for `examples/notes`.
+Thin Google OAuth 2.0 / OIDC route adapter for `examples/notes` powered by `ext/pave/oidc`,
+`ext/auth/oauth2::JwksCache`, `ext/pave/flash`, and `ext/pave/guard`.
 
 ## Permissions
 - Only: `alloc, clock, rng, fs, net`
@@ -11,7 +10,7 @@ strict CSP nonces, and one-shot AEAD flash cookies (`__pave_flash`) for `example
 - `std` (allow: `alloc, clock, rng`)
 - `ext/http` (allow: `alloc, clock, rng, fs, net`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
-- `ext/pave` (allow: `alloc, rng, net`)
+- `ext/pave` (allow: `alloc, clock, rng, fs, net`)
 
 ## Limits
 - Wasm size: <= 512 KB
@@ -21,37 +20,29 @@ strict CSP nonces, and one-shot AEAD flash cookies (`__pave_flash`) for `example
 
 ## Behavior
 
-### `auth_cfg_new(client_id: bytes, client_secret: bytes, session_secret: bytes, public_url: bytes, host: bytes, port: int) -> AuthCfg`
+### `auth_cfg_new(client_id: bytes, client_secret: bytes, session_secret: bytes, public_url: bytes, host: bytes, port: int) -> ext/pave/oidc::OidcConfig`
 
-Builds `AuthCfg` defaulting to Google's production OAuth 2.0 / OIDC endpoints
-(`https://accounts.google.com/o/oauth2/v2/auth`, `https://oauth2.googleapis.com/token`,
-`https://www.googleapis.com/oauth2/v3/certs`, issuer `https://accounts.google.com`). Enables OAuth
-iff both `client_id` and `client_secret` are non-empty, draws an ephemeral 32-byte CSPRNG session
-key when `session_secret` is shorter than 16 bytes, derives `<public_url>/auth/google/callback`
-(defaulting `public_url` to `http://<host>:<port>`), and enables `; Secure` cookies automatically
-when `public_url` starts with `https://`.
+Builds a Google OIDC configuration for `examples/notes` using `__notes_sid` and `__notes_oauth`
+cookies.
 
-- Unchecked: `constructs Google OAuth 2.0 / OIDC configuration with CSPRNG fallback key`
+- Unchecked: `delegates Google OIDC configuration to ext/pave/oidc`
 
-### `auth_cfg_with_oidc(cfg: AuthCfg, auth_url: bytes, token_url: bytes, jwks_url: bytes, issuer: bytes) -> AuthCfg`
+### `auth_cfg_with_oidc(cfg: ext/pave/oidc::OidcConfig, auth_url: bytes, token_url: bytes, jwks_url: bytes, issuer: bytes) -> ext/pave/oidc::OidcConfig`
 
-Overrides the OIDC authorization, token, JWKS, and issuer endpoints on `cfg` (preserving defaults
-for any empty argument).
+Overrides OIDC endpoints on `cfg` (preserving Google defaults for empty fields).
 
-- Unchecked: `returns updated AuthCfg with custom OIDC endpoints`
+- Unchecked: `delegates endpoint overrides to ext/pave/oidc`
 
-### `auth_handle_routes(cfg: AuthCfg, req: ext/http/app::Request, res: ext/http/app::Response, norm_headers: bytes) -> bool`
+### `auth_handle_routes(cfg: ext/pave/oidc::OidcConfig, jwks_cache: ext/auth/oauth2::JwksCache, req: ext/http/app::Request, res: ext/http/app::Response) -> bool`
 
 Handles `GET /login`, `GET /auth/google`, `GET /auth/google/callback`, `POST /auth/logout`, and
-`GET /auth/me` on `res`, returning `true` if matched.
+`GET /auth/me` on `res` using TTL-cached JWKS and zero-copy `ext/http/app` headers.
 
 - Unchecked: `handles OAuth 2.0 / OIDC login, callback, logout, and /auth/me endpoints`
 
-### `auth_check_web(cfg: AuthCfg, req: ext/http/app::Request, res: ext/http/app::Response) -> AuthUser`
+### `auth_check_web(cfg: ext/pave/oidc::OidcConfig, req: ext/http/app::Request, res: ext/http/app::Response) -> ext/pave/oidc::OidcUser`
 
-Checks authentication and CSRF on protected web routes when `cfg.enabled` is `true`: enforces
-`ext/pave/guard::require_session` (redirecting browsers to `/login` or returning `401` JSON) and
-enforces `ext/pave/guard::require_csrf` on mutating methods. Returns `AuthUser` with `ok == true`
-when authorized (or when `cfg.enabled == false` in local single-user mode).
+Enforces encrypted session and CSRF route guards on protected web routes when `cfg.enabled` is
+`true`.
 
-- Unchecked: `enforces encrypted session and CSRF route guards on ext/http/app`
+- Unchecked: `delegates session and CSRF enforcement to ext/pave/oidc::oidc_check_session`

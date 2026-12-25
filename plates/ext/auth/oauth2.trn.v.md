@@ -73,3 +73,19 @@ on transport or JSON validation failure.
 
 Verifies an OIDC ID token against `jwks_json` (signature + `iss`/`aud`/`exp`/`nbf`) and enforces
 constant-time `nonce` matching whenever `expected_nonce` is non-empty.
+
+### `jwks_cache_new(ttl_sec: int) -> JwksCache`
+
+Allocates an `arena_scope`-safe fixed-capacity (32 KiB) JWKS cache with TTL clamped to
+`60..=86400` seconds (defaulting to `3600` seconds when `ttl_sec <= 0`). Allocate once in outer
+server scope and reuse across requests.
+
+- Unchecked: `allocates pre-sized 32 KiB arena-safe JwksCache slab`
+
+### `oidc_verify_id_token_cached(cache: JwksCache, jwks_uri: bytes, id_token: bytes, expected_iss: bytes, expected_aud: bytes, expected_nonce: bytes, now_sec: int, leeway_sec: int) -> ext/auth/jwt::JwtResult`
+
+Verifies an OIDC ID token using `cache` with zero network calls while the cached JWKS is fresh
+(`now_sec - fetched_at < ttl_sec`). Automatically fetches and refreshes `cache` from `jwks_uri` on
+cache miss, TTL expiration, or unknown `kid` (`JWT_ERR_KEY`) for seamless provider key rotation.
+
+- Unchecked: `performs TTL-cached JWKS verification with automatic key-rotation refresh`

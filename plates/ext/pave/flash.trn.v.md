@@ -36,6 +36,13 @@ Returns a `Set-Cookie` header value immediately expiring `__pave_flash` (`Max-Ag
 
 - Returns `len(result) >= 16`
 
+### `flash_read_cookie(secret: bytes, cookie_header: bytes, now_sec: int) -> FlashMsg`
+
+Extracts and authenticates `__pave_flash` directly from a raw `Cookie` header value (e.g.
+`ext/http/app::req_header_bytes(req, "cookie")`) without building a synthetic header string.
+
+- Unchecked: `authenticates and decrypts AEAD flash cookie from raw Cookie header value`
+
 ### `flash_read(secret: bytes, req_headers: bytes, now_sec: int) -> FlashMsg`
 
 Extracts and authenticates `__pave_flash` from normalized `req_headers` (`Cookie:`), returning

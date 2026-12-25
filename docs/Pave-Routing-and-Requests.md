@@ -116,10 +116,22 @@ Avoid hardcoding duplicated prefixes or string-concatenating URLs by sharing pat
 | `app::req_is(req, "GET", "/items")` | Zero-alloc exact method + path check |
 | `app::req_path_starts_with(req, "/api/")` | Zero-alloc path prefix check |
 | `app::req_path_bytes(req)` | Zero-copy `bytes` subslice of path (no `?query`) |
+| `app::req_target_bytes(req)` | Zero-copy `bytes` subslice of full `path[?query]` target |
 | `app::req_query_i64(req, "page", 1)` | Zero-alloc integer query parameter with fallback |
 | `papp::req_query_decoded(req, "q", "")` | URL-decoded query parameter with fallback |
 | `app::req_header_bytes(req, "user-agent")` | Case-insensitive zero-copy header value |
 | `app::req_accepts_encoding(req, "gzip")` | Case-insensitive `Accept-Encoding` check |
+
+### Zero-Alloc Custom Response Headers & Cookies
+
+Queue any number of custom headers or `Set-Cookie` values directly into `res`'s reusable per-worker buffer (`app::res_header`, `app::res_set_cookie`, `app::res_redirect_status`) before calling `res_html`, `res_json`, `res_send_sb`, `res_send_jb`, `res_empty`, or any `ext/pave/app::res_*` helper—emitting everything in one pass with **zero body copies** and CRLF injection protection:
+
+```lisp
+(do (call app::res_header res "Content-Security-Policy" csp))
+(do (call app::res_set_cookie res sid_cookie))
+(do (call app::res_set_cookie res flash_cookie))
+(do (call app::res_html res 200 html))
+```
 
 ---
 

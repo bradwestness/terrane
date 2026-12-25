@@ -13,6 +13,7 @@ hypermedia web framework:
 - `ext/pave/forms` (`Only: alloc`) — structured `FormErrors` validation (`422` HTML & RFC 9457 JSON field errors) and reusable zero-copy streaming `multipart/form-data` parser (`form_multipart_boundary`, `multipart_next`, `multipart_field`, `multipart_file`)
 - `ext/pave/flash` (`Only: alloc, rng`) — one-shot authenticated-encrypted flash cookies (`__pave_flash`) built on `ext/auth/session` with automatic consume-and-clear helpers and XSS-safe HTML rendering
 - `ext/pave/guard` (`Only: alloc, rng, net`) — zero-boilerplate session, CSRF (with `<meta name="csrf-token">` auto-injection in `ext/pave/client`), strict CSP nonce helpers, auth/CEL route guards (`require_session`, `require_csrf`, `require_cel_policy`), and CSPRNG-salted PBKDF2-SHA256 / Argon2id password KDF helpers
+- `ext/pave/oidc` (`Only: alloc, clock, fs, net, rng`) — reusable OAuth 2.0 / OIDC login controllers (`oidc_google`, `oidc_with_endpoints`, `oidc_start_login`, `oidc_handle_callback` with TTL-cached JWKS + key-rotation refresh, `oidc_logout`, `oidc_check_session`, `oidc_handle_me`)
 - `ext/pave/pubsub` (`Only: alloc, clock, fs, net, rng`) — bounded in-process topic PubSub hub (`PubSubHub`) fanning out Server-Sent Events and RFC 6455 WebSocket text frames with dead-socket reaping plus 1-line `res_upgrade_ws_app` over `ext/http/app`
 - `ext/pave/ops` (`Only: alloc, net`) — built-in `/healthz`, `/readyz`, and Prometheus `/metrics` route mounts (`handle_ops_routes`, `OpsMetrics`)
 - `ext/pave/testing` (`Only: alloc, clock, fs, io, net, rng`) — zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) exercising `ext/http/app::AppHandler` directly in memory
@@ -26,6 +27,6 @@ hypermedia web framework:
 - Only: `alloc, io, clock, fs, net, dom, rng`
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 352 KB
 - Memory: <= 4 MB
 - Fuel: <= 10,000,000

@@ -13,25 +13,12 @@
   (use ext/pave/app as papp)
   (use ext/pave/page as pg)
 
-  (fn cookie_hdr_envelope
-    (params (ref req app::Request))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let cv (call app::req_header_bytes req "cookie"))
-      (if (eq (len cv) 0) (then (ret "")))
-      (let b (call sb::str_buf_new (add (select (le (len cv) 4096) (len cv) 4096) 12)))
-      (do (call sb::str_buf_push_bytes b "cookie: "))
-      (do (call sb::str_buf_push_bytes b cv))
-      (do (call sb::str_buf_push_u8 b 10))
-      (ret (call sb::str_buf_finish b))))
-
   (fn req_session
     (params (ref req app::Request) (ref key bytes) (ref cookie_name bytes) (val now_sec i64))
     (eff alloc)
     (ret sess::SessionResult)
     (body
-      (let tok (call sess::cookie_get (call cookie_hdr_envelope req) cookie_name))
+      (let tok (call sess::cookie_value (call app::req_header_bytes req "cookie") cookie_name))
       (ret (call sess::session_open key cookie_name tok now_sec))))
 
   (fn req_session_rotated
@@ -39,7 +26,7 @@
     (eff alloc)
     (ret sess::SessionResult)
     (body
-      (let tok (call sess::cookie_get (call cookie_hdr_envelope req) cookie_name))
+      (let tok (call sess::cookie_value (call app::req_header_bytes req "cookie") cookie_name))
       (ret (call sess::session_open_rotated primary_key fallback_key cookie_name tok now_sec))))
 
   (fn session_cookie_header

@@ -18,6 +18,17 @@ Reads the current virtual monotonic timestamp in milliseconds from the host `clo
 | --- |
 | DEFAULT_NOW_MS |
 
+### `now_sec() -> int`
+
+Reads the current Unix / virtual wall-clock timestamp in whole seconds (`>= 0`), derived from
+`clock.now / 1000`.
+
+- Returns `result >= 0`
+
+| returns |
+| --- |
+| 1 |
+
 ### `elapsed_ms(start_ms: int) -> int`
 
 Returns saturating milliseconds elapsed since `start_ms` (`0` if `start_ms` is in the future).
