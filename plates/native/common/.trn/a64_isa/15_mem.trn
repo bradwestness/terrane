@@ -99,9 +99,10 @@
     (ret unit)
     (body
       (let a2 (call cs::ast_next ast a1))
-      (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
-      (if (call a64_try_load_atom_reg ctx src ast a2 1)
+      (if (call a64_is_pure_atom ctx src ast a2 false)
         (then
+          (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
+          (do (call a64_try_load_atom_reg ctx src ast a2 1))
           ; ldr x0, [x0, #8] (0xf9400400 = 4181722112)
           (do (call a64_insn ctx 4181722112))
           (if is_u8
@@ -110,6 +111,16 @@
             ; ldr x0, [x0, x1, lsl #3] (0xf8617800 = 4167137280)
             (else (do (call a64_insn ctx 4167137280))))
           (ret unit)))
+      (if (call a64_is_pure_atom ctx src ast a1 false)
+        (then
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_try_load_atom_reg ctx src ast a1 1))
+          (do (call a64_insn ctx 4181722145))
+          (if is_u8
+            (then (do (call a64_insn ctx 945842208)))
+            (else (do (call a64_insn ctx 4167071776))))
+          (ret unit)))
+      (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
       (do (call a64_push_x0 ctx))
       (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
       (do (call a64_pop_reg ctx 1))
@@ -131,6 +142,27 @@
     (body
       (let a2 (call cs::ast_next ast a1))
       (let a3 (call cs::ast_next ast a2))
+      (if (and (call a64_is_pure_atom ctx src ast a1 false) (call a64_is_pure_atom ctx src ast a2 false))
+        (then
+          (do (call a64_emit_expr ctx src ast a3 (add depth 1)))
+          (do (call a64_try_load_atom_reg ctx src ast a1 1))
+          (do (call a64_try_load_atom_reg ctx src ast a2 2))
+          (do (call a64_insn ctx 4181722145))
+          (if is_u8
+            (then (do (call a64_insn ctx 941778976)))
+            (else (do (call a64_insn ctx 4163008544))))
+          (ret unit)))
+      (if (and (call a64_is_pure_atom ctx src ast a1 false) (call a64_is_pure_atom ctx src ast a3 false))
+        (then
+          (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call a64_mov_reg ctx 2 0))
+          (do (call a64_try_load_atom_reg ctx src ast a1 1))
+          (do (call a64_try_load_atom_reg ctx src ast a3 0))
+          (do (call a64_insn ctx 4181722145))
+          (if is_u8
+            (then (do (call a64_insn ctx 941778976)))
+            (else (do (call a64_insn ctx 4163008544))))
+          (ret unit)))
       (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
       (do (call a64_push_x0 ctx))
       (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
