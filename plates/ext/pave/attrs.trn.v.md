@@ -135,3 +135,35 @@ Emits an HTML-escaped `pave-sse-close` attribute naming the SSE event that close
 
 - Given `h.in_open_tag == 1`
 - Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_indicator(h: std/html/builder::HtmlBuilder, selector: bytes) -> unit`
+
+Emits an HTML-escaped `pave-indicator` CSS selector attribute designating loading-indicator elements
+that receive the `pave-request` class while a request is in flight.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_disabled_elt(h: std/html/builder::HtmlBuilder, selector: bytes) -> unit`
+
+Emits an HTML-escaped `pave-disabled-elt` selector (`"this"` or CSS selector) disabling controls
+while a request is in flight to prevent double submission.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_encoding(h: std/html/builder::HtmlBuilder, encoding: bytes) -> unit`
+
+Emits an HTML-escaped `pave-encoding` attribute (e.g. `"multipart/form-data"` for `FormData` file
+uploads).
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`
+
+### `pave_transition(h: std/html/builder::HtmlBuilder) -> unit`
+
+Emits `pave-transition="true"` on the currently open HTML start tag to wrap DOM swaps in
+`document.startViewTransition` when supported by the browser.
+
+- Given `h.in_open_tag == 1`
+- Returns `h.count >= old(h.count) and h.in_open_tag == 1 and h.depth == old(h.depth)`

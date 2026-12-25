@@ -1,0 +1,371 @@
+; Pure-Terrane in-place DOM morpher, OOB swaps, View Transitions, and full-doc body extraction (`ext/browser/dom`).
+(module ext/browser/dom
+  (use std/core/cursor as cur)
+  (use ext/browser/js as js)
+
+  (fn el_id_of
+    (params (val el i64))
+    (eff dom)
+    (ret bytes)
+    (body
+      (if (le el 0) (then (ret "")))
+      (let a (call el_attr el "id"))
+      (if (gt (len a) 0) (then (ret a)))
+      (ret (call js::get_str el "id"))))
+
+  (fn morph_attrs
+    (params (val old_el i64) (val new_el i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (let old_a (call js::get old_el "attributes"))
+      (if (gt old_a 0)
+        (then
+          (let on0 (call js::get_i64 old_a "length"))
+          (let on (select (and (gt on0 0) (le on0 128)) on0 0))
+          (let_mut k on)
+          (while (inv (and (ge k 0) (le k on))) (decreases k) (gt k 0)
+            (set k (sub k 1))
+            (let at (call js::get_idx old_a k))
+            (if (gt at 0)
+              (then
+                (let nm (call js::get_str at "name"))
+                (if (and (gt (len nm) 0)
+                         (not (call js::to_bool_drop (call js::call1_str new_el "hasAttribute" nm))))
+                  (then (do (call js::drop (call js::call1_str old_el "removeAttribute" nm)))))
+                (do (call js::drop at)))))
+          (do (call js::drop old_a))))
+      (let new_a (call js::get new_el "attributes"))
+      (if (gt new_a 0)
+        (then
+          (let nn0 (call js::get_i64 new_a "length"))
+          (let nn (select (and (gt nn0 0) (le nn0 128)) nn0 0))
+          (let_mut j 0)
+          (while (inv (and (ge j 0) (le j nn))) (decreases (sub nn j)) (lt j nn)
+            (let at (call js::get_idx new_a j))
+            (if (gt at 0)
+              (then
+                (let nm (call js::get_str at "name"))
+                (let nv (call js::get_str at "value"))
+                (if (gt (len nm) 0)
+                  (then
+                    (let ov (call el_attr old_el nm))
+                    (if (or (not (call js::to_bool_drop (call js::call1_str old_el "hasAttribute" nm)))
+                            (not (call cur::bytes_eq ov nv)))
+                      (then (do (call js::drop (call js::call2_str old_el "setAttribute" nm nv)))))))
+                (do (call js::drop at))))
+            (set j (add j 1)))
+          (do (call js::drop new_a))))
+      (let tag (call js::get_str old_el "tagName"))
+      (if (or (call cur::bytes_eq tag "INPUT") (call cur::bytes_eq tag "TEXTAREA") (call cur::bytes_eq tag "SELECT"))
+        (then
+          (let_mut focused false)
+          (if (call js::has_prop old_el "matches")
+            (then (set focused (call js::to_bool_drop (call js::call1_str old_el "matches" ":focus")))))
+          (if (not focused)
+            (then
+              (let nv (call js::get_str new_el "value"))
+              (let ov (call js::get_str old_el "value"))
+              (if (not (call cur::bytes_eq ov nv)) (then (do (call js::set_str old_el "value" nv))))
+              (if (call cur::bytes_eq tag "INPUT")
+                (then
+                  (let nchk (call js::get_bool new_el "checked"))
+                  (let ochk (call js::get_bool old_el "checked"))
+                  (if (ne ochk nchk) (then (do (call js::set_bool old_el "checked" nchk))))))))))
+      (if (call cur::bytes_eq tag "OPTION")
+        (then
+          (let nsel (call js::get_bool new_el "selected"))
+          (let osel (call js::get_bool old_el "selected"))
+          (if (ne osel nsel) (then (do (call js::set_bool old_el "selected" nsel))))))
+      (ret unit)))
+
+  (fn find_keyed_sibling
+    (params (val old_nodes i64) (val start_i i64) (val old_n i64) (ref nid bytes) (ref ntag bytes))
+    (eff dom)
+    (ret i64)
+    (body
+      (let lim (select (lt old_n 0) 0 (select (le old_n 512) old_n 512)))
+      (let_mut j (select (lt start_i 0) 0 (select (gt start_i lim) lim start_i)))
+      (while (inv (and (ge j 0) (le j lim))) (decreases (sub lim j)) (lt j lim)
+        (let cand (call js::get_idx old_nodes j))
+        (if (gt cand 0)
+          (then
+            (if (and (eq (call js::get_i64 cand "nodeType") 1)
+                     (call cur::bytes_eq (call js::get_str cand "tagName") ntag)
+                     (call cur::bytes_eq (call el_id_of cand) nid))
+              (then (ret cand)))
+            (do (call js::drop cand))))
+        (set j (add j 1)))
+      (ret 0)))
+
+  (fn morph_children
+    (params (val old_p i64) (val new_p i64) (val depth i64))
+    (eff dom)
+    (req (and (ge depth 0) (le depth 32)))
+    (decreases (sub 32 depth))
+    (ret unit)
+    (body
+      (if (or (le old_p 0) (le new_p 0) (ge depth 32)) (then (ret unit)))
+      (let new_nodes (call js::get new_p "childNodes"))
+      (let old_nodes (call js::get old_p "childNodes"))
+      (if (or (le new_nodes 0) (le old_nodes 0))
+        (then (do (call js::drop new_nodes)) (do (call js::drop old_nodes)) (ret unit)))
+      (let nn0 (call js::get_i64 new_nodes "length"))
+      (let nn (select (and (gt nn0 0) (le nn0 512)) nn0 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i nn))) (decreases (sub nn i)) (lt i nn)
+        (let nc (call js::get_idx new_nodes i))
+        (let oc (call js::get_idx old_nodes i))
+        (if (le nc 0)
+          (then (do (call js::drop oc)))
+          (elif (le oc 0)
+            (let cl (call js::call1 nc "cloneNode" js::JS_TRUE))
+            (if (gt cl 0) (then (do (call js::drop (call js::call1 old_p "appendChild" cl))) (do (call js::drop cl))))
+            (do (call js::drop nc)))
+          (else
+            (let nt (call js::get_i64 nc "nodeType"))
+            (let ot (call js::get_i64 oc "nodeType"))
+            (if (and (eq nt 3) (eq ot 3))
+              (then
+                (let nv (call js::get_str nc "nodeValue"))
+                (let ov (call js::get_str oc "nodeValue"))
+                (if (not (call cur::bytes_eq ov nv)) (then (do (call js::set_str oc "nodeValue" nv)))))
+              (elif (eq nt 1)
+                (let ntag (call js::get_str nc "tagName"))
+                (let nid (call el_id_of nc))
+                (let same_el (and (eq ot 1)
+                                  (call cur::bytes_eq (call js::get_str oc "tagName") ntag)
+                                  (call cur::bytes_eq (call el_id_of oc) nid)))
+                (if same_el
+                  (then
+                    (do (call morph_attrs oc nc))
+                    (do (call morph_children oc nc (add depth 1))))
+                  (else
+                    (let_mut matched 0)
+                    (if (gt (len nid) 0)
+                      (then
+                        (let on_now (call js::get_i64 old_nodes "length"))
+                        (set matched (call find_keyed_sibling old_nodes (add i 1) on_now nid ntag))))
+                    (if (gt matched 0)
+                      (then
+                        (do (call js::drop (call js::call2 old_p "insertBefore" matched oc)))
+                        (do (call morph_attrs matched nc))
+                        (do (call morph_children matched nc (add depth 1)))
+                        (do (call js::drop matched)))
+                      (else
+                        (let cl (call js::call1 nc "cloneNode" js::JS_TRUE))
+                        (if (gt cl 0)
+                          (then (do (call js::drop (call js::call2 old_p "insertBefore" cl oc))) (do (call js::drop cl)))))))))
+              (else
+                (let cl (call js::call1 nc "cloneNode" js::JS_TRUE))
+                (if (gt cl 0)
+                  (then (do (call js::drop (call js::call2 old_p "insertBefore" cl oc))) (do (call js::drop cl))))))
+            (do (call js::drop oc))
+            (do (call js::drop nc))))
+        (set i (add i 1)))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 512))) (decreases (sub 512 g)) (lt g 512)
+        (let rem (call js::get_i64 old_nodes "length"))
+        (if (le rem nn) (then (break)))
+        (let last (call js::get old_p "lastChild"))
+        (if (le last 0) (then (break)))
+        (do (call js::drop (call js::call1 old_p "removeChild" last)))
+        (do (call js::drop last))
+        (set g (add g 1)))
+      (do (call js::drop old_nodes))
+      (do (call js::drop new_nodes))
+      (ret unit)))
+
+  (fn morph_into
+    (params (val el i64) (ref html bytes) (val outer bool))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (not (call js::has_prop js::JS_DOC "createElement"))
+        (then
+          (do (call js::set_str el (select outer "outerHTML" "innerHTML") html))
+          (ret unit)))
+      (let tpl (call js::call1_str js::JS_DOC "createElement" "template"))
+      (if (le tpl 0)
+        (then
+          (do (call js::set_str el (select outer "outerHTML" "innerHTML") html))
+          (ret unit)))
+      (do (call js::set_str tpl "innerHTML" html))
+      (let content (call js::get tpl "content"))
+      (if outer
+        (then
+          (let first (call js::get content "firstElementChild"))
+          (if (and (gt first 0)
+                   (call cur::bytes_eq (call js::get_str first "tagName") (call js::get_str el "tagName")))
+            (then (do (call morph_attrs el first)) (do (call morph_children el first 0)))
+            (else (do (call js::set_str el "outerHTML" html))))
+          (do (call js::drop first)))
+        (else (do (call morph_children el content 0))))
+      (do (call js::drop content))
+      (do (call js::drop tpl))
+      (ret unit)))
+
+  (fn apply_single_oob
+    (params (val node i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (let spec (call el_attr node "pave-swap-oob"))
+      (let colon (call cur::index_of_byte spec 0 (len spec) 58))
+      (let_mut mode "outerHTML")
+      (let_mut dst 0)
+      (if (and (gt colon 0) (lt (add colon 1) (len spec)))
+        (then
+          (set mode (subslice_bytes spec 0 colon))
+          (let sel (subslice_bytes spec (add colon 1) (sub (len spec) (add colon 1))))
+          (set dst (call query sel)))
+        (else
+          (let id (call el_id_of node))
+          (if (gt (len id) 0)
+            (then
+              (set dst (call js::call1_str js::JS_DOC "getElementById" id))
+              (if (and (gt (len spec) 0) (not (call cur::bytes_eq spec "true")))
+                (then (set mode spec)))))))
+      (if (gt dst 0)
+        (then
+          (do (call js::drop (call js::call1_str node "removeAttribute" "pave-swap-oob")))
+          (if (call cur::bytes_eq mode "innerHTML")
+            (then (do (call js::set_str dst "innerHTML" (call js::get_str node "innerHTML"))))
+            (elif (call cur::bytes_eq mode "morph")
+              (do (call morph_into dst (call js::get_str node "innerHTML") false)))
+            (elif (call cur::bytes_eq mode "morph:outerHTML")
+              (do (call morph_into dst (call js::get_str node "outerHTML") true)))
+            (elif (call cur::bytes_eq mode "delete")
+              (do (call js::drop (call js::call0 dst "remove"))))
+            (elif (call cur::bytes_eq mode "outerHTML")
+              (do (call js::set_str dst "outerHTML" (call js::get_str node "outerHTML"))))
+            (else
+              (do (call js::drop (call js::call2_str dst "insertAdjacentHTML" mode (call js::get_str node "outerHTML"))))))
+          (do (call js::drop dst))))
+      (ret unit)))
+
+  (fn apply_oob
+    (params (ref html bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (if (lt (call cur::index_of_slice html 0 "pave-swap-oob") 0) (then (ret html)))
+      (if (not (call js::has_prop js::JS_DOC "createElement")) (then (ret html)))
+      (let tpl (call js::call1_str js::JS_DOC "createElement" "template"))
+      (if (le tpl 0) (then (ret html)))
+      (do (call js::set_str tpl "innerHTML" html))
+      (let content (call js::get tpl "content"))
+      (let oobs (call js::call1_str content "querySelectorAll" "[pave-swap-oob]"))
+      (let raw_n (call js::get_i64 oobs "length"))
+      (let n (select (and (gt raw_n 0) (le raw_n 256)) raw_n 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let node (call js::get_idx oobs i))
+        (if (gt node 0)
+          (then
+            (do (call apply_single_oob node))
+            (do (call js::drop (call js::call0 node "remove")))
+            (do (call js::drop node))))
+        (set i (add i 1)))
+      (let res (call js::get_str tpl "innerHTML"))
+      (do (call js::drop oobs))
+      (do (call js::drop content))
+      (do (call js::drop tpl))
+      (ret res)))
+
+  ; Strips optional swap modifiers like ` transition:true` to return the primary strategy word.
+  (fn primary_swap_mode
+    (params (ref mode bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len mode))
+      (let sp (call cur::index_of_byte mode 0 n 32))
+      (if (gt sp 0) (then (ret (subslice_bytes mode 0 sp))))
+      (ret mode)))
+
+  ; Extracts `<title>` -> `document.title` and `<body>` inner HTML when swapping a full doc into `body`.
+  (fn extract_body_and_title
+    (params (ref html bytes))
+    (eff dom)
+    (ret bytes)
+    (body
+      (let t_open (call cur::index_of_slice_ci html 0 "<title"))
+      (if (ge t_open 0)
+        (then
+          (let t_gt (call cur::index_of_byte html t_open (len html) 62))
+          (let t_end (call cur::index_of_slice_ci html (select (ge t_gt 0) (add t_gt 1) t_open) "</title>"))
+          (if (and (ge t_gt 0) (gt t_end (add t_gt 1)) (le t_end (len html)))
+            (then
+              (let ttl (subslice_bytes html (add t_gt 1) (sub t_end (add t_gt 1))))
+              (do (call js::set_str js::JS_DOC "title" ttl))))))
+      (let b_open (call cur::index_of_slice_ci html 0 "<body"))
+      (if (lt b_open 0) (then (ret html)))
+      (let b_gt (call cur::index_of_byte html b_open (len html) 62))
+      (if (lt b_gt 0) (then (ret html)))
+      (let b_start (add b_gt 1))
+      (let b_end (call cur::index_of_slice_ci html b_start "</body>"))
+      (if (and (ge b_end b_start) (le b_end (len html)))
+        (then (ret (subslice_bytes html b_start (sub b_end b_start)))))
+      (ret html)))
+
+  (fn do_swap_dom
+    (params (ref sel bytes) (ref mode bytes) (ref html bytes))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let raw_h (select (call cur::bytes_eq sel "body") (call extract_body_and_title html) html))
+      (let clean (call apply_oob raw_h))
+      (let strat (call primary_swap_mode mode))
+      (if (gt (len sel) 0)
+        (then
+          (let el (call query sel))
+          (if (gt el 0)
+            (then
+              (if (call cur::bytes_eq strat "innerHTML")
+                (then (do (call js::set_str el "innerHTML" clean)))
+                (elif (call cur::bytes_eq strat "outerHTML")
+                  (do (call js::set_str el "outerHTML" clean)))
+                (elif (or (call cur::bytes_eq strat "morph") (call cur::bytes_eq strat "morph:innerHTML"))
+                  (do (call morph_into el clean false)))
+                (elif (call cur::bytes_eq strat "morph:outerHTML")
+                  (do (call morph_into el clean true)))
+                (elif (call cur::bytes_eq strat "delete")
+                  (do (call js::drop (call js::call0 el "remove"))))
+                (elif (not (call cur::bytes_eq strat "none"))
+                  (do (call js::drop (call js::call2_str el "insertAdjacentHTML" strat clean)))))
+              (do (call js::drop el))))))
+      (if (not (call js::has_prop js::JS_STATE "_rs"))
+        (then
+          (let rsf (call js::fn_wrap (fn_ref js::JsHandler scan_sse_trampoline)))
+          (do (call js::set js::JS_STATE "_rs" rsf))
+          (do (call js::drop rsf))))
+      (do (call scan_sse))
+      (ret unit)))
+
+  (fn swap_ex
+    (params (ref sel bytes) (ref mode bytes) (ref html bytes) (val transition bool))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let want_vt (or transition (ge (call cur::index_of_slice mode 0 "transition:true") 0)))
+      (if (and want_vt (call js::has_prop js::JS_DOC "startViewTransition"))
+        (then
+          (let vt_cb (lambda js::JsHandler (cap (sel bytes) (mode bytes) (html bytes)) (params (val _a0 i64) (val _a1 i64))
+                       (do (call do_swap_dom sel mode html))
+                       (ret 0)))
+          (let fh (call js::fn_wrap vt_cb))
+          (do (call js::drop (call js::call1 js::JS_DOC "startViewTransition" fh)))
+          (do (call js::drop fh))
+          (ret unit)))
+      (do (call do_swap_dom sel mode html))
+      (ret unit)))
+
+  (fn swap
+    (params (ref sel bytes) (ref mode bytes) (ref html bytes))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call swap_ex sel mode html false))
+      (ret unit)))
+)

@@ -14,7 +14,8 @@
       <span class="pill">Pave Wasm + SQLite 3.55</span>
     </header>
     <section class="card">
-      <form class="compose" method="post" action="/notes" pave-post="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-reset="true">
+      <form class="compose" method="post" action="/notes" pave-post="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-reset="true" pave-indicator="#save-indicator" pave-transition="true">
+        <div id="notes-error" class="form-error" role="alert"></div>
         <div class="compose-row">
           <input type="text" name="title" placeholder="Note title" required maxlength="120">
           <input type="text" name="tag" placeholder="tag (e.g. work)" maxlength="32">
@@ -22,6 +23,7 @@
         <textarea name="body" rows="3" placeholder="Write a note stored in embedded SQLite..." maxlength="2000"></textarea>
         <div>
           <button type="submit" class="btn btn-primary">@svg('icons/plus.svg')<span>Save Note</span></button>
+          <span id="save-indicator" class="pave-indicator" aria-live="polite">Saving...</span>
         </div>
       </form>
     </section>

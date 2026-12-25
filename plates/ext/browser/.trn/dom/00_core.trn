@@ -1,10 +1,11 @@
-; Pure-Terrane browser DOM manipulation, OOB swap, timers, and `opts.js` interop (`ext/browser/dom`).
+; Pure-Terrane browser DOM manipulation, history, triggers, timers, and `opts.js` interop (`ext/browser/dom`).
 (module ext/browser/dom
   (use std/core/cursor as cur)
   (use ext/browser/js as js)
 
   (fn_type EventHandler (params bytes) (eff alloc dom) (ret unit))
   (fn_type FetchHandler (params i64 bytes) (eff alloc dom) (ret unit))
+  (fn_type PaveFetchHandler (params i64 bytes bytes) (eff alloc dom) (ret unit))
   (fn_type TimerHandler (params) (eff alloc dom) (ret unit))
   (fn_type FrameHandler (params i64) (eff alloc dom) (ret unit))
   (fn_type JsCallback (params bytes) (eff alloc dom) (ret bytes))
@@ -15,6 +16,10 @@
     (ret i64)
     (body
       (if (call cur::bytes_eq sel "document") (then (ret js::JS_DOC)))
+      (if (call cur::bytes_eq sel "body")
+        (then
+          (let b (call js::get js::JS_DOC "body"))
+          (if (gt b 0) (then (ret b)))))
       (ret (call js::call1_str js::JS_DOC "querySelector" sel))))
 
   (fn ser_form
@@ -52,44 +57,6 @@
       (if (gt el 0) (then (do (call js::set_str el "innerHTML" html))))
       (do (call js::drop el))
       (ret unit)))
-
-  (fn apply_oob
-    (params (ref html bytes))
-    (eff dom)
-    (ret bytes)
-    (body
-      (if (lt (call cur::index_of_slice html 0 "pave-swap-oob") 0) (then (ret html)))
-      (if (not (call js::has_prop js::JS_DOC "createElement")) (then (ret html)))
-      (let tpl (call js::call1_str js::JS_DOC "createElement" "template"))
-      (if (le tpl 0) (then (ret html)))
-      (do (call js::set_str tpl "innerHTML" html))
-      (let content (call js::get tpl "content"))
-      (let oobs (call js::call1_str content "querySelectorAll" "[pave-swap-oob]"))
-      (let raw_n (call js::get_i64 oobs "length"))
-      (let n (select (and (gt raw_n 0) (le raw_n 256)) raw_n 0))
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
-        (let node (call js::get_idx oobs i))
-        (if (gt node 0)
-          (then
-            (let id (call js::to_str_drop (call js::call1_str node "getAttribute" "id")))
-            (if (gt (len id) 0)
-              (then
-                (let dst (call js::call1_str js::JS_DOC "getElementById" id))
-                (if (gt dst 0)
-                  (then
-                    (do (call js::drop (call js::call1_str node "removeAttribute" "pave-swap-oob")))
-                    (let oh (call js::get_str node "outerHTML"))
-                    (do (call js::set_str dst "outerHTML" oh))
-                    (do (call js::drop dst))))))
-            (do (call js::drop (call js::call0 node "remove")))
-            (do (call js::drop node))))
-        (set i (add i 1)))
-      (let res (call js::get_str tpl "innerHTML"))
-      (do (call js::drop oobs))
-      (do (call js::drop content))
-      (do (call js::drop tpl))
-      (ret res)))
 
   (fn set_attr
     (params (ref sel bytes) (ref name bytes) (ref val bytes))
@@ -144,7 +111,7 @@
     (ret unit)
     (body
       (let el (call query sel))
-      (if (gt el 0)
+      (if (and (gt el 0) (call js::has_prop el "classList"))
         (then
           (let cl (call js::get el "classList"))
           (do (call js::drop (call js::call1_str cl "add" cls)))
@@ -158,12 +125,30 @@
     (ret unit)
     (body
       (let el (call query sel))
-      (if (gt el 0)
+      (if (and (gt el 0) (call js::has_prop el "classList"))
         (then
           (let cl (call js::get el "classList"))
           (do (call js::drop (call js::call1_str cl "remove" cls)))
           (do (call js::drop cl))))
       (do (call js::drop el))
+      (ret unit)))
+
+  (fn navigate
+    (params (ref url bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt (len url) 0) (gt js::JS_LOC 0))
+        (then (do (call js::set_str js::JS_LOC "href" url))))
+      (ret unit)))
+
+  (fn reload
+    (params)
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt js::JS_LOC 0) (call js::has_prop js::JS_LOC "reload"))
+        (then (do (call js::drop (call js::call0 js::JS_LOC "reload")))))
       (ret unit)))
 
   (fn push_url
@@ -180,6 +165,131 @@
           (do (call js::drop uh))
           (do (call js::drop empty))
           (do (call js::drop st))))
+      (ret unit)))
+
+  (fn push_history
+    (params (ref url bytes) (ref target bytes) (ref swap_mode bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (and (gt (len url) 0) (call js::has_prop js::JS_HIST "pushState"))
+        (then
+          (let st (call js::obj))
+          (do (call js::set_bool st "pave" true))
+          (do (call js::set_str st "url" url))
+          (do (call js::set_str st "target" (select (gt (len target) 0) target "body")))
+          (do (call js::set_str st "swap" (select (gt (len swap_mode) 0) swap_mode "innerHTML")))
+          (let empty (call js::str ""))
+          (let uh (call js::str url))
+          (do (call js::drop (call js::call3 js::JS_HIST "pushState" st empty uh)))
+          (do (call js::drop uh))
+          (do (call js::drop empty))
+          (do (call js::drop st))))
+      (ret unit)))
+
+  (fn init_history_state
+    (params)
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (or (le js::JS_HIST 0) (not (call js::has_prop js::JS_HIST "replaceState")))
+        (then (ret unit)))
+      (let cur_st (call js::get js::JS_HIST "state"))
+      (if (gt cur_st 0)
+        (then (do (call js::drop cur_st)) (ret unit)))
+      (let mut_u (select (gt js::JS_LOC 0) (call js::get_str js::JS_LOC "pathname") "/"))
+      (let srch (select (gt js::JS_LOC 0) (call js::get_str js::JS_LOC "search") ""))
+      (let href (select (gt js::JS_LOC 0) (call js::get_str js::JS_LOC "href") "/"))
+      (let st (call js::obj))
+      (do (call js::set_bool st "pave" true))
+      (do (call js::set_str st "url" (select (gt (len srch) 0) href mut_u)))
+      (do (call js::set_str st "target" "body"))
+      (do (call js::set_str st "swap" "innerHTML"))
+      (let empty (call js::str ""))
+      (let hh (call js::str href))
+      (do (call js::drop (call js::call3 js::JS_HIST "replaceState" st empty hh)))
+      (do (call js::drop hh))
+      (do (call js::drop empty))
+      (do (call js::drop st))
+      (ret unit)))
+
+  (fn fire_custom_ev
+    (params (ref name bytes) (val detail_h i64))
+    (eff dom)
+    (ret unit)
+    (body
+      (if (or (eq (len name) 0) (not (call js::has_prop js::JS_DOC "dispatchEvent")))
+        (then (ret unit)))
+      (let ce_c (call js::get js::JS_GLOBAL "CustomEvent"))
+      (if (le ce_c 0) (then (ret unit)))
+      (let opts (call js::obj))
+      (do (call js::set_bool opts "bubbles" true))
+      (if (gt detail_h 0) (then (do (call js::set opts "detail" detail_h))))
+      (let nh (call js::str name))
+      (let ev (call js::new2 ce_c nh opts))
+      (if (gt ev 0) (then (do (call js::drop (call js::call1 js::JS_DOC "dispatchEvent" ev)))))
+      (do (call js::drop ev))
+      (do (call js::drop nh))
+      (do (call js::drop opts))
+      (do (call js::drop ce_c))
+      (ret unit)))
+
+  (fn trim_ascii_slice
+    (params (ref s bytes) (val lo i64) (val hi i64))
+    (eff)
+    (req (and (ge lo 0) (le lo hi) (le hi (len s))))
+    (ret bytes)
+    (body
+      (let_mut a lo)
+      (let_mut b hi)
+      (while (inv (and (ge a lo) (le a b) (le b hi))) (decreases (sub b a)) (lt a b)
+        (let c (load_u8 s a))
+        (if (or (eq c 32) (eq c 9) (eq c 13) (eq c 10))
+          (then (set a (add a 1)))
+          (else (break))))
+      (while (inv (and (ge a lo) (le a b) (le b hi))) (decreases (sub b a)) (gt b a)
+        (let c (load_u8 s (sub b 1)))
+        (if (or (eq c 32) (eq c 9) (eq c 13) (eq c 10))
+          (then (set b (sub b 1)))
+          (else (break))))
+      (ret (subslice_bytes s a (sub b a)))))
+
+  (fn dispatch_trigger
+    (params (ref header_val bytes))
+    (eff dom)
+    (ret unit)
+    (body
+      (let trimmed (call trim_ascii_slice header_val 0 (len header_val)))
+      (let n (len trimmed))
+      (if (eq n 0) (then (ret unit)))
+      (if (eq (load_u8 trimmed 0) 123)
+        (then
+          (let obj (call js::json_parse trimmed))
+          (if (gt obj 0)
+            (then
+              (let obj_c (call js::get js::JS_GLOBAL "Object"))
+              (let keys (call js::call1 obj_c "keys" obj))
+              (let kn0 (call js::get_i64 keys "length"))
+              (let kn (select (and (gt kn0 0) (le kn0 64)) kn0 0))
+              (let_mut i 0)
+              (while (inv (and (ge i 0) (le i kn))) (decreases (sub kn i)) (lt i kn)
+                (let k (call js::to_str_drop (call js::get_idx keys i)))
+                (let dv (call js::get obj k))
+                (do (call fire_custom_ev k dv))
+                (do (call js::drop dv))
+                (set i (add i 1)))
+              (do (call js::drop keys))
+              (do (call js::drop obj_c))
+              (do (call js::drop obj))))
+          (ret unit)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let cm (call cur::index_of_byte trimmed pos n 44))
+        (let end_p (select (ge cm 0) cm n))
+        (let ev_name (call trim_ascii_slice trimmed pos end_p))
+        (if (gt (len ev_name) 0) (then (do (call fire_custom_ev ev_name 0))))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
       (ret unit)))
 
   (fn set_timeout

@@ -32,6 +32,28 @@
     (body
       (ret (and (call req_is_pave req) (not (call req_is_pave_boosted req))))))
 
+  (fn req_is_history_restore
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call app::req_header_bytes req "pave-history-restore-request"))
+      (ret (call cur::bytes_eq_ci v "true"))))
+
+  (fn req_pave_target
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call app::req_header_bytes req "pave-target"))))
+
+  (fn req_pave_trigger
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call app::req_header_bytes req "pave-trigger"))))
+
   (fn req_accepts_json
     (params (ref req app::Request))
     (eff alloc)
@@ -152,6 +174,29 @@
       (if (call req_is_pave req)
         (then (do (call app::res_send_envelope res (call hy::pave_redirect url))) (ret unit)))
       (do (call app::res_send_envelope res (call pg::redirect_see_other url)))
+      (ret unit)))
+
+  (fn res_html_422
+    (params (mut res app::Response) (ref html bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let r0 (call srv::response 422 "text/html; charset=utf-8" html))
+      (do (call app::res_send_envelope res (call srv::with_header r0 "Vary" "Pave-Request")))
+      (ret unit)))
+
+  (fn res_pave_headers
+    (params (mut res app::Response) (val status i64) (ref html bytes) (ref retarget bytes) (ref reswap bytes) (ref trigger bytes) (ref push_url bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let st (select (and (ge status 100) (le status 599)) status 200))
+      (let_mut r (call srv::with_header (call srv::response st "text/html; charset=utf-8" html) "Vary" "Pave-Request"))
+      (if (gt (len retarget) 0) (then (set r (call hy::pave_with_retarget r retarget))))
+      (if (gt (len reswap) 0) (then (set r (call hy::pave_with_reswap r reswap))))
+      (if (gt (len trigger) 0) (then (set r (call hy::pave_with_trigger r trigger))))
+      (if (gt (len push_url) 0) (then (set r (call hy::pave_with_push_url r push_url))))
+      (do (call app::res_send_envelope res r))
       (ret unit)))
 
   (fn res_problem

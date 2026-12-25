@@ -43,6 +43,24 @@ not `Pave-Boosted: true`).
 
 - Unchecked: `combines req_is_pave and req_is_pave_boosted`
 
+### `req_is_history_restore(req: ext/http/app::Request) -> bool`
+
+Zero-allocation check returning `true` iff `req` carries `Pave-History-Restore-Request: true`.
+
+- Unchecked: `inspects Pave-History-Restore-Request header slice on ext/http/app::Request`
+
+### `req_pave_target(req: ext/http/app::Request) -> bytes`
+
+Returns the `Pave-Target` header value on `req`, or empty bytes if absent.
+
+- Unchecked: `inspects Pave-Target header slice on ext/http/app::Request`
+
+### `req_pave_trigger(req: ext/http/app::Request) -> bytes`
+
+Returns the `Pave-Trigger` header value on `req`, or empty bytes if absent.
+
+- Unchecked: `inspects Pave-Trigger header slice on ext/http/app::Request`
+
 ### `req_accepts_json(req: ext/http/app::Request) -> bool`
 
 Zero-allocation `Accept` negotiation on `req`, returning `true` when the client explicitly prefers
@@ -109,6 +127,20 @@ Emits a `Pave-Redirect` (`200 OK`) response for Pave requests or a `303 See Othe
 redirect for browser submissions (neutralizing unsafe schemes to `/`).
 
 - Unchecked: `emits smart Pave-Redirect or 303 See Other on ext/http/app::Response`
+
+### `res_html_422(res: ext/http/app::Response, html: bytes) -> unit`
+
+Emits a `422 Unprocessable Entity` `text/html; charset=utf-8` validation fragment carrying
+`Vary: Pave-Request` so `ext/pave/client` swaps inline field errors in place.
+
+- Unchecked: `emits 422 HTML validation envelope via ext/http/app::res_send_envelope`
+
+### `res_pave_headers(res: ext/http/app::Response, status: int, html: bytes, retarget: bytes, reswap: bytes, trigger: bytes, push_url: bytes) -> unit`
+
+Emits an HTML response with status `status` (`200`, `422`, etc.) and any non-empty Pave response
+headers (`Pave-Retarget`, `Pave-Reswap`, `Pave-Trigger`, `Pave-Push-Url`) plus `Vary: Pave-Request`.
+
+- Unchecked: `attaches Pave response headers and emits via ext/http/app::res_send_envelope`
 
 ### `res_problem(res: ext/http/app::Response, status: int, title: bytes, detail: bytes) -> unit`
 

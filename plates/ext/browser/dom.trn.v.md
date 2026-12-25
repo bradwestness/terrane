@@ -13,9 +13,9 @@ Pure-Terrane, Z3-verified browser DOM manipulation, Pave OOB/SSE/delegated event
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
-- Memory: <= 256 KB
-- Fuel: <= 500,000
+- Wasm size: <= 40 KB
+- Memory: <= 512 KB
+- Fuel: <= 1,000,000
 - Overflow: checked
 
 ## Behavior
@@ -30,9 +30,19 @@ Sets `innerHTML` on the first element matching CSS selector `sel`.
 
 ### `swap(sel: bytes, mode: bytes, html: bytes) -> unit`
 
-Performs a HATEOAS DOM swap on `sel` using `mode` (`"innerHTML"`, `"outerHTML"`, `"beforeend"`,
-`"afterbegin"`, `"beforebegin"`, `"afterend"`, `"delete"`, or `"none"`), applying any
+Performs a HATEOAS DOM swap on `sel` using `mode` (`"innerHTML"`, `"outerHTML"`, `"morph"`,
+`"morph:innerHTML"`, `"morph:outerHTML"`, `"beforeend"`, `"afterbegin"`, `"beforebegin"`,
+`"afterend"`, `"delete"`, or `"none"`, optionally suffixed with `" transition:true"`), applying
 `[pave-swap-oob]` out-of-band fragments and refreshing `[pave-sse]` subscriptions.
+
+### `swap_ex(sel: bytes, mode: bytes, html: bytes, transition: bool) -> unit`
+
+Performs a HATEOAS DOM swap or in-place DOM morph on `sel` using `mode`, wrapping DOM mutations in
+`document.startViewTransition` when `transition` is `true` (or `mode` includes `"transition:true"`)
+and supported by the browser. When `sel` is `"body"` and `html` is a full HTML document, updates
+`document.title` and extracts `<body>` content before swapping.
+
+- Unchecked: `browser DOM swap/morph/ViewTransition host FFI`
 
 ### `scan_sse() -> unit`
 
@@ -67,8 +77,22 @@ Removes CSS class `cls` from the first element matching `sel`.
 
 ### `on(sel: bytes, event: bytes, cb: EventHandler) -> unit`
 
-Attaches Terrane closure `cb` to DOM `event` on `sel` (or delegated `document` matching when `sel`
-starts with `"delegate:"`).
+Attaches Terrane closure `cb` to DOM `event` on `sel`.
+
+### `on_delegate(sel: bytes, event: bytes, cb: EventHandler) -> unit`
+
+Attaches delegated Pave HATEOAS listener `cb` on `document` for elements matching CSS selector `sel`,
+handling `pave-confirm`, `pave-boost`, `pave-indicator`, in-flight double-submit prevention,
+`pave-trigger` debounce, and `FormData` multipart uploads.
+
+- Unchecked: `browser delegated Pave event listener host FFI`
+
+### `on_popstate(cb: EventHandler) -> unit`
+
+Attaches Terrane closure `cb` to `window` `popstate` history navigation events, delivering a Pave
+history-restore packet (`flags = "H"`).
+
+- Unchecked: `browser window popstate host FFI`
 
 ### `on_sse(url: bytes, event: bytes, cb: EventHandler) -> unit`
 
@@ -78,9 +102,52 @@ Subscribes closure `cb` to Server-Sent Event `event` on `url` (sharing one `Even
 
 Performs an asynchronous browser `fetch` and delivers `(status_code, response_body)` to closure `cb`.
 
+### `fetch_pave(method: bytes, url: bytes, body: bytes, target: bytes, req_id: bytes, flags: bytes, trigger_id: bytes, cb: PaveFetchHandler) -> unit`
+
+Performs an asynchronous Pave HATEOAS `fetch` forwarding `Pave-Request`, `Pave-Boosted`,
+`Pave-History-Restore-Request`, `Pave-Target`, `Pave-Trigger`, and `Pave-Current-Url` headers plus
+native `FormData` multipart uploads when flagged, clearing in-flight `pave-indicator` / disabled
+controls and `pave-reset` forms on settlement, and delivering `(status_code, response_body,
+response_headers_packet)` to closure `cb`.
+
+- Unchecked: `browser Pave fetch + FormData + header extraction host FFI`
+
+### `dispatch_trigger(header_val: bytes) -> unit`
+
+Dispatches `CustomEvent`(s) on `document` from a `Pave-Trigger` response header (supporting both
+comma-separated event names and JSON `{"eventName": detail}` objects).
+
+- Unchecked: `browser CustomEvent dispatch host FFI`
+
+### `navigate(url: bytes) -> unit`
+
+Navigates the browser window by assigning `location.href = url`.
+
+- Unchecked: `browser location navigation host FFI`
+
+### `reload() -> unit`
+
+Reloads the current browser document via `location.reload()`.
+
+- Unchecked: `browser location reload host FFI`
+
 ### `push_url(url: bytes) -> unit`
 
 Pushes `url` onto browser session history via `history.pushState`.
+
+### `push_history(url: bytes, target: bytes, swap: bytes) -> unit`
+
+Pushes `{ pave: true, url, target, swap }` onto browser session history via `history.pushState` so
+`popstate` can restore the swapped fragment or document.
+
+- Unchecked: `browser history.pushState host FFI`
+
+### `init_history_state() -> unit`
+
+Seeds the initial `{ pave: true, url, target: "body", swap: "innerHTML" }` history state via
+`history.replaceState` when `history.state` is absent.
+
+- Unchecked: `browser history.replaceState host FFI`
 
 ### `set_timeout(ms: int, cb: TimerHandler) -> unit`
 

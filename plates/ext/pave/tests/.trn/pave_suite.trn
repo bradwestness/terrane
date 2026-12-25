@@ -10,6 +10,10 @@
       (do (call ext/pave/attrs::pave_post h "/todos"))
       (do (call ext/pave/attrs::pave_target h "#todo-list"))
       (do (call ext/pave/attrs::pave_swap h "beforeend"))
+      (do (call ext/pave/attrs::pave_indicator h "#spin"))
+      (do (call ext/pave/attrs::pave_disabled_elt h "this"))
+      (do (call ext/pave/attrs::pave_encoding h "multipart/form-data"))
+      (do (call ext/pave/attrs::pave_transition h))
       (do (call std/html/builder::html_void h "input"))
       (do (call std/html/builder::html_attr h "name" "title"))
       (do (call std/html/builder::html_attr_bool h "required"))
@@ -25,7 +29,7 @@
       (do (call std/html/builder::html_i64 h 3))
       (do (call std/html/builder::html_close h "span"))
       (let html (call std/html/builder::html_finish h))
-      (let expected "<form pave-post=\"/todos\" pave-target=\"#todo-list\" pave-swap=\"beforeend\"><input name=\"title\" required><button pave-confirm=\"Add &lt;item&gt;?\">Add</button></form><span id=\"badge\" pave-swap-oob=\"true\" pave-get=\"#\">3</span>")
+      (let expected "<form pave-post=\"/todos\" pave-target=\"#todo-list\" pave-swap=\"beforeend\" pave-indicator=\"#spin\" pave-disabled-elt=\"this\" pave-encoding=\"multipart/form-data\" pave-transition=\"true\"><input name=\"title\" required><button pave-confirm=\"Add &lt;item&gt;?\">Add</button></form><span id=\"badge\" pave-swap-oob=\"true\" pave-get=\"#\">3</span>")
       (ret (call std/core/cursor::bytes_eq html expected))))
 
   (fn test_pave_hyper_headers_and_client
@@ -33,14 +37,18 @@
     (eff alloc)
     (ret bool)
     (body
-      (let hdrs "host: localhost\npave-request: true\npave-target: todo-list\n")
+      (let hdrs "host: localhost\npave-request: true\npave-target: todo-list\npave-history-restore-request: true\npave-current-url: http://localhost/todos\n")
       (if (not (call ext/pave/hyper::is_pave_request hdrs)) (then (ret false)))
+      (if (not (call ext/pave/hyper::is_pave_history_restore hdrs)) (then (ret false)))
       (if (not (call std/core/cursor::bytes_eq (call ext/pave/hyper::pave_target_header hdrs) "todo-list"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call ext/pave/hyper::pave_current_url hdrs) "http://localhost/todos"))
         (then (ret false)))
       (let r0 (call ext/pave/page::html_ok "<li>Milk</li>"))
       (let r1 (call ext/pave/hyper::pave_with_trigger r0 "todoAdded"))
       (let r2 (call ext/pave/hyper::pave_with_reswap r1 "outerHTML"))
       (let r3 (call ext/pave/hyper::pave_with_push_url r2 "/todos/1"))
+      (let r4 (call ext/pave/hyper::pave_with_refresh r3))
       (if (ne (call std/http/server::response_status r3) 200) (then (ret false)))
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body r3) "<li>Milk</li>"))
         (then (ret false)))
@@ -49,6 +57,8 @@
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r3 "Pave-Reswap") "outerHTML"))
         (then (ret false)))
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r3 "Pave-Push-Url") "/todos/1"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r4 "Pave-Refresh") "true"))
         (then (ret false)))
 
       ; Unsafe redirect URL neutralized to `/`

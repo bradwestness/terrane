@@ -135,4 +135,36 @@
     (body
       (do (call std/html/builder::html_attr h "pave-sse-close" event_name))
       (ret unit)))
+
+  (fn pave_indicator
+    (params (mut h std/html/builder::HtmlBuilder) (ref selector bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "pave-indicator" selector))
+      (ret unit)))
+
+  (fn pave_disabled_elt
+    (params (mut h std/html/builder::HtmlBuilder) (ref selector bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "pave-disabled-elt" selector))
+      (ret unit)))
+
+  (fn pave_encoding
+    (params (mut h std/html/builder::HtmlBuilder) (ref encoding bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "pave-encoding" encoding))
+      (ret unit)))
+
+  (fn pave_transition
+    (params (mut h std/html/builder::HtmlBuilder))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "pave-transition" "true"))
+      (ret unit)))
 )
