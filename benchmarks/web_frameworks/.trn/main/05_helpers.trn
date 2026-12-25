@@ -1,0 +1,78 @@
+; Zero-allocation header-length, slice-write, and `/serialization` helpers (`web_frameworks/main`).
+(module web_frameworks/main
+  (use std/core/cursor as cur)
+  (use std/core/parse as cp)
+  (use std/http/serve as http)
+
+  ; Zero-allocation `Content-Length` parser scanning `raw[start..end_pos)`, returning `>= 0` or `-1`.
+  (fn find_content_length_i64
+    (params (ref raw bytes) (val start i64) (val end_pos i64))
+    (eff)
+    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
+    (ret i64)
+    (body
+      (let nl0 (call cur::index_of_byte raw start end_pos 10))
+      (if (lt nl0 0) (then (ret -1)))
+      (let_mut pos (add nl0 1))
+      (let_mut g 0)
+      (while (inv (and (ge pos start) (le pos end_pos) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos end_pos) (lt g 64))
+        (let nl (call cur::index_of_byte raw pos end_pos 10))
+        (let le0 (select (ge nl 0) nl end_pos))
+        (let le (select (and (gt le0 pos) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
+        (if (eq le pos) (then (break)))
+        (let col (call cur::index_of_byte raw pos le 58))
+        (if (and (gt col pos) (call eq_ci raw pos (sub col pos) "content-length" 0 14))
+          (then
+            (let_mut vs (add col 1))
+            (while (inv (and (ge vs (add col 1)) (le vs le))) (decreases (sub le vs))
+              (and (lt vs le) (or (eq (load_u8 raw vs) 32) (eq (load_u8 raw vs) 9)))
+              (set vs (add vs 1)))
+            (if (lt vs le) (then (ret (call cp::parse_i64_at raw vs -1))))
+            (ret -1)))
+        (set pos (select (ge nl 0) (add nl 1) end_pos))
+        (set g (add g 1)))
+      (ret -1)))
+
+  ; Zero-allocation blocking slice write loop for large responses using reusable `pf[0]`.
+  (fn write_all_slice
+    (params (val fd i64) (ref src bytes) (val off i64) (val n i64) (mut pf buf))
+    (eff net)
+    (req (and (ge off 0) (ge n 0) (le off (len src)) (le n (sub (len src) off)) (ge (len pf) 1)))
+    (ret bool)
+    (body
+      (let_mut sent 0)
+      (let_mut iters 0)
+      (while (inv (and (ge sent 0) (le sent n) (ge iters 0) (le iters 4096))) (decreases (sub 4096 iters)) (and (lt sent n) (lt iters 4096))
+        (let w (call http::write_slice fd src (add off sent) (sub n sent)))
+        (if (gt w 0)
+          (then
+            (if (gt w (sub n sent)) (then (ret false)))
+            (set sent (add sent w)))
+          (elif (eq w WRITE_EAGAIN)
+            (store pf 0 (call http::pack_poll_fd fd POLL_OUT))
+            (if (le (call http::poll_fds pf 1 5000) 0) (then (ret false))))
+          (else (ret false)))
+        (set iters (add iters 1)))
+      (ret (eq sent n))))
+
+  ; Zero-allocation dynamic serializer for 100 `{"seed":"<8 ascii>"}` objects into `dst[0..2001)`.
+  (fn write_serialization_100
+    (params (ref raw bytes) (val seed_off i64) (mut dst bytes))
+    (eff)
+    (req (and (ge seed_off 0) (le (add seed_off 8) (len raw)) (ge (len dst) 2001)))
+    (ens (eq result 2001))
+    (ret i64)
+    (body
+      (store_u8 dst 0 91)
+      (let_mut p 1)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 100) (eq p (add 1 (mul i 20))))) (decreases (sub 100 i)) (lt i 100)
+        (copy_bytes dst p "{\"seed\":\"" 0 9)
+        (copy_bytes dst (add p 9) raw seed_off 8)
+        (store_u8 dst (add p 17) 34)
+        (store_u8 dst (add p 18) 125)
+        (store_u8 dst (add p 19) (select (lt i 99) 44 93))
+        (set p (add p 20))
+        (set i (add i 1)))
+      (ret 2001)))
+)

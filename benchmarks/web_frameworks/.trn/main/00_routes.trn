@@ -37,6 +37,7 @@
     (field meta buf)
     (field tx_st buf)
     (field user_buf bytes)
+    (field ser_buf bytes)
     (field tpl_empty_ka bytes)
     (field tpl_json_ka bytes)
     (field tpl_400_ka bytes)
@@ -45,7 +46,8 @@
 
   (struct LargeScratch
     (field big bytes)
-    (field chunk bytes))
+    (field chunk bytes)
+    (field pf buf))
 
   (fn to_lower_b
     (params (val c i64))
@@ -287,15 +289,16 @@
             (then (ret (call emit_static_or_full (get sc tpl_415_ka) dst dst_pos dst_lim))))
           (if (gt ql 0)
             (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
-          (let raw_body (subslice_bytes raw hend (sub req_e hend)))
-          (let_mut bdec raw_body)
+          (let_mut ans (alloc_bytes 0))
           (if is_ch
             (then
+              (let raw_body (subslice_bytes raw hend (sub req_e hend)))
               (let chc (alloc 1))
               (let ch (call hw::decode_chunked_body raw_body chc))
               (if (le (load chc 0) 0) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
-              (set bdec ch)))
-          (let ans (call core::eval_deserialization_body bdec))
+              (set ans (call core::eval_deserialization_body ch)))
+            (else
+              (set ans (call core::eval_deserialization_slice raw hend (sub req_e hend)))))
           (if (eq (len ans) 0) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
           (let wn (call hw::write_templated_response dst dst_pos (get sc tpl_json_ka) ans 0 (len ans)))
           (if (and (ge wn dst_pos) (le wn dst_lim)) (then (ret wn)))
@@ -374,16 +377,23 @@
                         (let wn2 (call hw::write_templated_response dst dst_pos (get sc tpl_json_ka) j 0 (len j)))
                         (set out_u (select (and (ge wn2 dst_pos) (le wn2 dst_lim)) wn2 -1)))))))
               (ret out_u)))
-          ; 4. GET /serialization?seed=abcdefgh — direct templated JSON without hs::ok_json/format_http_response!
+          ; 4. GET /serialization?seed=abcdefgh — zero-alloc dynamic 100-object JSON serializer!
           (if (and is_get (eq pl 14) (call cur::slices_eq raw po 14 "/serialization" 0 14))
             (then
+              (if (and (eq ql 13) (ge qo req_s) (le qo req_e) (le 13 (sub req_e qo)) (call is_plain_seed_query raw qo))
+                (then
+                  (let sbuf (get sc ser_buf))
+                  (if (ge (len sbuf) 2001)
+                    (then
+                      (let slen (call write_serialization_100 raw (add qo 5) sbuf))
+                      (let wn_s (call hw::write_templated_response dst dst_pos (get sc tpl_json_ka) sbuf 0 slen))
+                      (if (and (ge wn_s dst_pos) (le wn_s dst_lim)) (then (ret wn_s)))
+                      (ret -1)))))
               (let_mut out_s -2)
               (arena_scope
                 (let_mut seed (alloc_bytes 0))
-                (if (and (eq ql 13) (ge qo req_s) (le qo req_e) (le 13 (sub req_e qo)) (call is_plain_seed_query raw qo))
-                  (then (set seed (subslice_bytes raw (add qo 5) 8)))
-                  (elif (and (gt ql 0) (ge qo req_s) (le qo req_e) (le ql (sub req_e qo)))
-                    (set seed (call core::validate_serialization_query (subslice_bytes raw qo ql)))))
+                (if (and (gt ql 0) (ge qo req_s) (le qo req_e) (le ql (sub req_e qo)))
+                  (then (set seed (call core::validate_serialization_query (subslice_bytes raw qo ql)))))
                 (if (eq (len seed) 0)
                   (then (set out_s (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim)))
                   (else

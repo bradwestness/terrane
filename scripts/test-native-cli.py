@@ -22625,21 +22625,24 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             try:
                 wait_port(ha_port)
                 echo_body = b"x" * 128
+                large_echo = b"L" * 24000
                 send_keepalive_batch(ha_port, [
                     (f"GET /pipeline HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                     (f"GET /baseline11?a=13&b=42 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                     (f"POST /baseline11?a=13&b=42 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n20".encode(), 200),
                     (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: {len(echo_body)}\r\nConnection: keep-alive\r\n\r\n".encode() + echo_body, 200),
+                    (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: {len(large_echo)}\r\nConnection: keep-alive\r\n\r\n".encode() + large_echo, 20),
                     (f"GET /json/50?m=2 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                 ])
             finally:
                 ha_proc.terminate()
                 _, ha_err = ha_proc.communicate(timeout=10)
             ha_total, ha_by_fn = parse_profile_allocs(ha_err)
-            assert ha_total < 200, f"httparena hot-path allocation regression (1000 reqs -> {ha_total} allocs): {ha_by_fn}"
-            assert "dispatch_fast_into" not in ha_by_fn, f"httparena leaked per-req alloc in dispatch_fast_into: {ha_by_fn}"
+            assert ha_total < 200, f"httparena hot-path allocation regression (1020 reqs -> {ha_total} allocs): {ha_by_fn}"
+            for forbidden in ("dispatch_fast_into", "handle_large_request_on_fd", "process_slot"):
+                assert forbidden not in ha_by_fn, f"httparena leaked per-req alloc in {forbidden}: {ha_by_fn}"
 
-            # 2. web_frameworks zero-alloc hot routes (GET /, POST /user, GET /user/12345678)
+            # 2. web_frameworks zero-alloc hot routes (GET /, POST /user, GET /user/12345678, GET /serialization?seed=abcdefgh)
             wf_bin = work / "web_frameworks_prof"
             run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-verify", "-o", str(wf_bin)], cwd=self.repo_root / "benchmarks" / "web_frameworks")
             wf_port = free_port()
@@ -22655,13 +22658,15 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     (f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                     (f"POST /user HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                     (f"GET /user/12345678 HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"GET /serialization?seed=abcdefgh HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
                 ])
             finally:
                 wf_proc.terminate()
                 _, wf_err = wf_proc.communicate(timeout=10)
             wf_total, wf_by_fn = parse_profile_allocs(wf_err)
-            assert wf_total < 150, f"web_frameworks hot-path allocation regression (600 reqs -> {wf_total} allocs): {wf_by_fn}"
-            assert "dispatch_fast_into" not in wf_by_fn, f"web_frameworks leaked per-req alloc in dispatch_fast_into: {wf_by_fn}"
+            assert wf_total < 150, f"web_frameworks hot-path allocation regression (800 reqs -> {wf_total} allocs): {wf_by_fn}"
+            for forbidden in ("dispatch_fast_into", "write_serialization_100", "handle_large_request_on_fd", "process_slot"):
+                assert forbidden not in wf_by_fn, f"web_frameworks leaked per-req alloc in {forbidden}: {wf_by_fn}"
 
             # 3. tfb_bench zero-alloc hot routes (/plaintext, /json, /db, /queries?queries=20, /fortunes)
             tfb_bin = work / "tfb_bench_prof"

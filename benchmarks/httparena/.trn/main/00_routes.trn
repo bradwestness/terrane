@@ -50,13 +50,16 @@
     (field tpl_pipeline_ka bytes)
     (field tpl_plain_ka bytes)
     (field tpl_json_ka bytes)
+    (field tpl_json_gzip_ka bytes)
+    (field tpl_json_br_ka bytes)
     (field tpl_octet_ka bytes)
     (field tpl_html_ka bytes)
     (field tpl_404_ka bytes))
 
   (struct LargeScratch
     (field big bytes)
-    (field chunk bytes))
+    (field chunk bytes)
+    (field pf buf))
 
   (fn to_lower_b
     (params (val c i64))
@@ -101,6 +104,84 @@
           (then (ret (add i 2))))
         (set i (add i 1)))
       (ret -1)))
+
+  ; Zero-allocation `Content-Length` parser scanning `raw[start..end_pos)`, returning `>= 0` or `-1`.
+  (fn find_content_length_i64
+    (params (ref raw bytes) (val start i64) (val end_pos i64))
+    (eff)
+    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
+    (ret i64)
+    (body
+      (let nl0 (call cur::index_of_byte raw start end_pos 10))
+      (if (lt nl0 0) (then (ret -1)))
+      (let_mut pos (add nl0 1))
+      (let_mut g 0)
+      (while (inv (and (ge pos start) (le pos end_pos) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos end_pos) (lt g 64))
+        (let nl (call cur::index_of_byte raw pos end_pos 10))
+        (let le0 (select (ge nl 0) nl end_pos))
+        (let le (select (and (gt le0 pos) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
+        (if (eq le pos) (then (break)))
+        (let col (call cur::index_of_byte raw pos le 58))
+        (if (and (gt col pos) (call eq_ci raw pos (sub col pos) "content-length" 0 14))
+          (then
+            (let_mut vs (add col 1))
+            (while (inv (and (ge vs (add col 1)) (le vs le))) (decreases (sub le vs))
+              (and (lt vs le) (or (eq (load_u8 raw vs) 32) (eq (load_u8 raw vs) 9)))
+              (set vs (add vs 1)))
+            (if (lt vs le) (then (ret (call cp::parse_i64_at raw vs -1))))
+            (ret -1)))
+        (set pos (select (ge nl 0) (add nl 1) end_pos))
+        (set g (add g 1)))
+      (ret -1)))
+
+  ; Zero-allocation blocking slice write loop for large responses using reusable `pf[0]`.
+  (fn write_all_slice
+    (params (val fd i64) (ref src bytes) (val off i64) (val n i64) (mut pf buf))
+    (eff net)
+    (req (and (ge off 0) (ge n 0) (le off (len src)) (le n (sub (len src) off)) (ge (len pf) 1)))
+    (ret bool)
+    (body
+      (let_mut sent 0)
+      (let_mut iters 0)
+      (while (inv (and (ge sent 0) (le sent n) (ge iters 0) (le iters 4096))) (decreases (sub 4096 iters)) (and (lt sent n) (lt iters 4096))
+        (let w (call http::write_slice fd src (add off sent) (sub n sent)))
+        (if (gt w 0)
+          (then
+            (if (gt w (sub n sent)) (then (ret false)))
+            (set sent (add sent w)))
+          (elif (eq w WRITE_EAGAIN)
+            (store pf 0 (call http::pack_poll_fd fd POLL_OUT))
+            (if (le (call http::poll_fds pf 1 5000) 0) (then (ret false))))
+          (else (ret false)))
+        (set iters (add iters 1)))
+      (ret (eq sent n))))
+
+  ; Lazily initializes the per-worker 4 MiB reusable large-request buffer (zero cost if unused, zero churn after first large req).
+  (fn ensure_worker_large_buf
+    (params (mut ls LargeScratch))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (lt (len (get ls big)) MAX_LARGE_REQ)
+        (then (set_field ls big (alloc_bytes MAX_LARGE_REQ))))
+      (if (lt (len (get ls chunk)) 65536)
+        (then (set_field ls chunk (alloc_bytes 65536))))
+      (if (lt (len (get ls pf)) 1)
+        (then (set_field ls pf (alloc 1))))
+      (ret unit)))
+
+  ; Copies `src[off..off+n)` into `ls.big[0..n)` (lazily allocating `ls.big` once per worker).
+  (fn seed_large_buf
+    (params (mut ls LargeScratch) (ref src bytes) (val off i64) (val n i64))
+    (eff alloc)
+    (req (and (ge off 0) (ge n 0) (le off (len src)) (le n (sub (len src) off)) (le n MAX_LARGE_REQ)))
+    (ret bool)
+    (body
+      (do (call ensure_worker_large_buf ls))
+      (let big (get ls big))
+      (if (lt (len big) n) (then (ret false)))
+      (if (gt n 0) (then (copy_bytes big 0 src off n)))
+      (ret true)))
 
   (fn find_raw_header
     (params (ref raw bytes) (val start i64) (val end_pos i64) (ref name bytes))
