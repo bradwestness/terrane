@@ -781,6 +781,8 @@
             (then (ret (call cli/plate/resolver::resolve_plate_at "../../.terrane/vendor/plates" plate_name))))
           (if (call root_has_plate "examples" plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at "examples" plate_name))))
+          (if (call root_has_plate "benchmarks" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "benchmarks" plate_name))))
           (if (call root_has_plate ".." plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at ".." plate_name))))
           (if (and (gt (len fallback_root) 0) (call root_has_plate fallback_root plate_name))

@@ -495,8 +495,10 @@
           (if (and (eq (len pdir) 0) (not (host fs.exists target_dir)) (eq (len (call std/fs/file::list_files target_dir)) 0))
             (then
               (let ex_dir (call u::path_join2 "examples" file))
+              (let bm_dir (call u::path_join2 "benchmarks" file))
               (if (or (host fs.exists ex_dir) (gt (len (call std/fs/file::list_files ex_dir)) 0))
                 (then (set target_dir ex_dir))
+                (elif (or (host fs.exists bm_dir) (gt (len (call std/fs/file::list_files bm_dir)) 0)) (set target_dir bm_dir))
                 (elif (or (host fs.exists file) (gt (len (call std/fs/file::list_files file)) 0)) (set target_dir file)))))
           (ret (call run_verify_target_fmt target_dir -1 is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 18)

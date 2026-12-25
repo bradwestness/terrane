@@ -74,6 +74,8 @@
       (if (host fs.exists (call u::path_join2 p1 "_plate.trn.v.md")) (then (ret p1)))
       (let p2 (call u::path_join2 "examples" trimmed))
       (if (host fs.exists (call u::path_join2 p2 "_plate.trn.v.md")) (then (ret p2)))
+      (let p3 (call u::path_join2 "benchmarks" trimmed))
+      (if (host fs.exists (call u::path_join2 p3 "_plate.trn.v.md")) (then (ret p3)))
       (ret (alloc_bytes 0))))
 
   (fn write_if_changed_atomic

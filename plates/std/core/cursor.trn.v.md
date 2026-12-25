@@ -158,3 +158,41 @@ Returns the first index `>= start` where `needle` appears in `haystack`, or `-1`
 
 #### Fuzz (25 runs, `s`: bytes(0..=24))
 - `index_of_slice(s, 0, s) == 0`
+
+### `bytes_eq_ci(a: bytes, b: bytes) -> bool`
+
+Returns `true` iff `a` and `b` have equal length and match under ASCII case-insensitive comparison.
+
+| a | b | returns |
+| --- | --- | --- |
+| "Accept-Encoding" | "accept-encoding" | true |
+| "HTTP/1.1" | "http/1.1" | true |
+| "abc" | "abd" | false |
+| "ab" | "abc" | false |
+| "" | "" | true |
+
+### `index_of_slice_ci(haystack: bytes, start: int, needle: bytes) -> int`
+
+Returns the first index `>= start` where `needle` appears in `haystack` under ASCII
+case-insensitive matching, or `-1` if absent.
+
+- Given `0 <= start <= len(haystack)`
+- Returns `result == -1 or (start <= result and result + len(needle) <= len(haystack))`
+
+| haystack | start | needle | returns |
+| --- | --- | --- | --- |
+| "Hello Terrane World" | 0 | "terrane" | 6 |
+| "Hello Terrane World" | 7 | "terrane" | -1 |
+| "Content-Type: TEXT/HTML" | 0 | "text/html" | 14 |
+| "abc" | 2 | "" | 2 |
+| "hi" | 0 | "hello" | -1 |
+
+### `contains_ci(haystack: bytes, needle: bytes) -> bool`
+
+Returns `true` iff `needle` appears anywhere inside `haystack` under ASCII case-insensitive matching.
+
+| haystack | needle | returns |
+| --- | --- | --- |
+| "Breaking News: Rust & Terrane" | "terrane" | true |
+| "Breaking News" | "wasm" | false |
+| "abc" | "" | true |

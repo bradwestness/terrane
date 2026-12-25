@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Moved `examples/tfb_bench` to `benchmarks/tfb_bench` & First-Class `benchmarks/` Plate Resolution:**
+  - Moved the TechEmpower-inspired multi-core HTTP/1.1 & embedded-SQLite benchmark suite from `examples/tfb_bench/` into `benchmarks/tfb_bench/` alongside `benchmarks/httparena/` and `benchmarks/web_frameworks/`, updating `scripts/bench-techempower.py`, `scripts/test-native-cli.py`, and docs.
+  - Added `benchmarks/` alongside `plates/` and `examples/` in the workspace Plate resolver (`cli/plate/linker`, `tools/plate_link`, `tools/terrane_build`, `tools/terrane_verify`), so `terrane verify` / `terrane build` resolve `benchmarks/*` Plates directly from the repository root without needing `cd`.
+- **Promoted Reusable Example Helpers into `std/core/cursor` & `std/http/wire`:**
+  - **`std/core/cursor` (`121/121` proofs, `137` scenarios, `2,307 B` Wasm):** Added pure zero-allocation ASCII case-insensitive helpers `bytes_eq_ci`, `index_of_slice_ci`, and `contains_ci`; migrated `examples/skypulse/pulse` to use `cur::contains_ci`.
+  - **`std/http/wire` (`1,134/1,134` proofs, `35` scenarios, `25,537 B` Wasm):** Added zero-intermediate-allocation RFC 3986 `StrBuf` builders `url_encode_into` and `url_push_query_param`; migrated `examples/weather/web::build_forecast_href` to build query URLs directly into one `StrBuf`.
+
 ### Performance
 - **Zero-Copy `std/http/server` Headers, Zero-Alloc `std/json/parser` Slices, Opt-In `ext/http/brotli` & Reusable-Buffer `terrane gen` Codecs:**
   - **`std/http/server` (`612/612` proofs, `30` scenarios, `13,738 B` Wasm) & `ext/http/middleware` (`64/64` proofs):** Switched `response_content_type`, `response_body`, `response_header`, `header_value`, `path_param`, and `query_param` to zero-copy `subslice_bytes`; added single-allocation batch `with_headers` and `response_with_headers`; updated `ext/http/middleware::{apply_server_middleware,cors_preflight_response}` to batch all middleware headers in one pass instead of 4–6 sequential full-body `with_header` copies.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible TFB-inspired HTTP/1.1 & embedded-SQLite loopback benchmark runner (`examples/tfb_bench`).
+"""Reproducible TFB-inspired HTTP/1.1 & embedded-SQLite loopback benchmark runner (`benchmarks/tfb_bench`).
 
 Note: TechEmpower FrameworkBenchmarks was archived in March 2026, and the database endpoints here
 query in-process, in-memory SQLite 3.55.0 over loopback rather than a separate networked DB server.
@@ -282,10 +282,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="terrane-tfb-") as td:
         td_path = pathlib.Path(td)
         bin_path = td_path / "tfb_bench"
-        print(f"Building examples/tfb_bench with {terrane} ...")
+        print(f"Building benchmarks/tfb_bench with {terrane} ...")
         t_b0 = time.monotonic()
         subprocess.run(
-            [str(terrane), "build", "examples/tfb_bench", "--native", "-o", str(bin_path)],
+            [str(terrane), "build", "benchmarks/tfb_bench", "--native", "-o", str(bin_path)],
             cwd=str(ROOT),
             check=True,
         )

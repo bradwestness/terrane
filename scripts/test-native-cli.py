@@ -5239,13 +5239,13 @@ class NativeCliSuite:
         import signal
         import urllib.request
 
-        # 1. Lint & Z3 verify examples/tfb_bench
+        # 1. Lint & Z3 verify benchmarks/tfb_bench
         run_cmd(
-            [self.terrane, "lint", "examples/tfb_bench", "--profile", "wasm"],
+            [self.terrane, "lint", "benchmarks/tfb_bench", "--profile", "wasm"],
             cwd=self.repo_root,
         )
         ver = run_cmd(
-            [self.terrane, "verify", "examples/tfb_bench/db.trn.v.md"],
+            [self.terrane, "verify", "benchmarks/tfb_bench/db.trn.v.md"],
             cwd=self.repo_root,
         )
         assert b"verify ok" in ver.stdout, ver.stdout
@@ -5254,7 +5254,7 @@ class NativeCliSuite:
             td_path = Path(td)
             tfb_bin = td_path / exe("tfb_bench")
             run_cmd(
-                [self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)],
+                [self.terrane, "build", "benchmarks/tfb_bench", "--native", "-o", str(tfb_bin)],
                 cwd=self.repo_root,
             )
             assert tfb_bin.exists() and tfb_bin.stat().st_size > 100000
@@ -5268,7 +5268,7 @@ class NativeCliSuite:
             ]
             for tgt, out_p, hdr_ok in target_checks:
                 run_cmd(
-                    [self.terrane, "build", "examples/tfb_bench", "--native", "--target", tgt, "-o", str(out_p)],
+                    [self.terrane, "build", "benchmarks/tfb_bench", "--native", "--target", tgt, "-o", str(out_p)],
                     cwd=self.repo_root,
                 )
                 xb = out_p.read_bytes()
@@ -6812,10 +6812,10 @@ class NativeCliSuite:
 
         with tempfile.TemporaryDirectory(prefix="trn_net_uring_") as td:
             ws = Path(td)
-            # 1. Cross-compile examples/tfb_bench across all 4 native targets (verifying st[95..98] emission & fallbacks)
+            # 1. Cross-compile benchmarks/tfb_bench across all 4 native targets (verifying st[95..98] emission & fallbacks)
             tfb_native = ws / exe("tfb_uring")
             run_cmd(
-                [self.terrane, "build", "examples/tfb_bench", "--native", "--no-cache", "-o", str(tfb_native)],
+                [self.terrane, "build", "benchmarks/tfb_bench", "--native", "--no-cache", "-o", str(tfb_native)],
                 cwd=self.repo_root,
             )
             for tgt, name in [
@@ -6826,7 +6826,7 @@ class NativeCliSuite:
             ]:
                 out_p = ws / name
                 run_cmd(
-                    [self.terrane, "build", "examples/tfb_bench", "--native", "--target", tgt, "--no-cache", "-o", str(out_p)],
+                    [self.terrane, "build", "benchmarks/tfb_bench", "--native", "--target", tgt, "--no-cache", "-o", str(out_p)],
                     cwd=self.repo_root,
                 )
                 assert out_p.stat().st_size > 1_000_000, f"unexpectedly small {tgt} binary: {out_p.stat().st_size}"
@@ -13420,7 +13420,7 @@ class NativeCliSuite:
             td_path = Path(td)
             tfb_bin = td_path / exe("tfb_bench")
             run_cmd(
-                [self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)],
+                [self.terrane, "build", "benchmarks/tfb_bench", "--native", "-o", str(tfb_bin)],
                 cwd=self.repo_root,
             )
             srv = subprocess.Popen(
@@ -14686,14 +14686,14 @@ class NativeCliSuite:
         with tempfile.TemporaryDirectory(prefix="trn_p5c_") as td:
             ws = Path(td)
             tfb_bin = ws / exe("tfb_bench")
-            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "benchmarks/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
             # Cross-compile check for updated ARM64 Linux io_uring & macOS ARM64 shared-listener stubs
             run_cmd(
-                [self.terrane, "build", "examples/tfb_bench", "--native", "--target", "linux-arm64", "--no-verify", "-o", str(ws / "tfb_a64_linux")],
+                [self.terrane, "build", "benchmarks/tfb_bench", "--native", "--target", "linux-arm64", "--no-verify", "-o", str(ws / "tfb_a64_linux")],
                 cwd=self.repo_root,
             )
             run_cmd(
-                [self.terrane, "build", "examples/tfb_bench", "--native", "--target", "macos-arm64", "--no-verify", "-o", str(ws / "tfb_a64_macos")],
+                [self.terrane, "build", "benchmarks/tfb_bench", "--native", "--target", "macos-arm64", "--no-verify", "-o", str(ws / "tfb_a64_macos")],
                 cwd=self.repo_root,
             )
             assert (ws / "tfb_a64_linux").stat().st_size > 4096
@@ -15243,7 +15243,7 @@ class NativeCliSuite:
         # 2. Verify live `tfb_bench` microsecond latency fields, Fortune #6 fix, and error counting on closed/EOF sockets
         with tempfile.TemporaryDirectory(prefix="trn_p5d_bench_") as td:
             tfb_bin = Path(td) / exe("tfb_bench")
-            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "benchmarks/tfb_bench", "--native", "-o", str(tfb_bin)], cwd=self.repo_root)
 
             srv = subprocess.Popen(
                 [str(tfb_bin), "--host", "127.0.0.1", "--port", "0", "--threads", "2", "--max-conns", "64"],
@@ -22688,7 +22688,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
             # 3. tfb_bench zero-alloc hot routes (/plaintext, /json, /db, /queries?queries=20, /fortunes)
             tfb_bin = work / "tfb_bench_prof"
-            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "--profile", "--no-verify", "-o", str(tfb_bin)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", "benchmarks/tfb_bench", "--native", "--profile", "--no-verify", "-o", str(tfb_bin)], cwd=self.repo_root)
             tfb_port = free_port()
             tfb_proc = subprocess.Popen(
                 [str(tfb_bin), "--host", "127.0.0.1", "--port", str(tfb_port), "--threads", "1"],

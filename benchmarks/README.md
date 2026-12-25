@@ -10,6 +10,7 @@ external web-framework benchmarks, backed by the multi-arch GHCR toolchain image
 | --- | --- | --- | --- |
 | [`web_frameworks/`](web_frameworks/) | [`the-benchmarker/web-frameworks`](https://github.com/the-benchmarker/web-frameworks) | `3000` | Full **v2** 6-route contract (`GET /`, `GET /user/{id}`, `POST /user`, `GET /serialization`, `POST /deserialization`, `POST /upload` with streaming 256 KiB+ RFC 7578 multipart + SHA-256) |
 | [`httparena/`](httparena/) | [`http-arena/HttpArena`](https://github.com/http-arena/HttpArena) | `8080` | `baseline`, `limited-conn`, `latency-1m`, `latency-10k`, `json-comp` (gzip + Brotli), `8gbit` (`/echo`), `/static/*` (traversal-safe + `.br`/`.gz`), `/spec` & `/spec/headers`, `async-db` & `fortunes` (live PostgreSQL via `ext/postgres`) |
+| [`tfb_bench/`](tfb_bench/) | TechEmpower-inspired loopback suite | `8080` | Multi-core `SO_REUSEPORT` (`epoll`/`kqueue` + opt-in `--uring`), `/plaintext`, `/json`, `/db`, `/queries`, `/updates`, `/fortunes` (Pave streaming views + embedded SQLite 3.55.0), and built-in `ext/bench/http` load generator (`scripts/bench-techempower.py`) |
 
 ## Running Locally (Podman or Docker)
 
