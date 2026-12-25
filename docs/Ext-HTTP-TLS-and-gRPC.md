@@ -2,6 +2,8 @@
 
 Terrane ships a complete, pure-Terrane networking stack with **zero OpenSSL, curl, or libuv dependencies**: a multi-core zero-allocation HTTP/1.1 app runtime (`ext/http/app`), an ergonomic HTTP/1.1 + HTTP/2 client (`ext/http/client`), full RFC 9113 HTTP/2 (`h2_client`/`h2_server`), streaming SSE/multipart & WebSockets (`stream`/`ws`), RFC 8446 **TLS 1.3** (`ext/tls`), **gRPC-over-HTTP/2** (`ext/grpc`), and opt-in RFC 7932 **Brotli** (`ext/brotli`).
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -41,6 +43,9 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
 ```
 
 ### Zero-Allocation Handler & Startup
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (module my_api/main
@@ -90,6 +95,8 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
 )
 ```
 
+</details>
+
 ### Key `ext/http/app` Helpers
 
 - **Zero-copy `Request` inspection:** `req_is`, `req_method_is`, `req_path_is`, `req_path_starts_with`, `req_path_suffix`, `req_method_bytes`, `req_path_bytes`, `req_target_bytes`, `req_headers_bytes` (raw header block for bridging into `ext/http/middleware`), `req_header_bytes`, `req_query_i64`, `req_accepts_encoding`, `req_body_decoded`.
@@ -105,6 +112,9 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
 ## 2. Outbound HTTP/1.1 & HTTP/2 Client (`ext/http/client`)
 
 `ext/http/client` runs natively over `ext/tls/conn` and `std/http/fetch` with **only `alloc, clock, rng, fs, net`** (no `http` host capability required), so any `ext/http/app` handler can make outbound REST, webhook, or OIDC calls directly.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/client as hc)
@@ -126,6 +136,8 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
     (ret "")))
 ```
 
+</details>
+
 - **Custom CA / mTLS:** chain `client_with_ca_pem(c, ca_pem)` and `client_with_mtls(c, cert_pem, key_pem)`.
 - **Convenience helpers:** `client_get`, `client_get_json`, `client_post_json`, `client_with_request_compression`, `client_with_max_decompress`.
 
@@ -134,6 +146,9 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
 ## 3. Pure HTTP Middleware (`ext/http/middleware`) & Opt-In Brotli (`ext/brotli`)
 
 `ext/http/middleware` is `Only: alloc` and wraps `std/http/server` response envelopes (bridgeable into `ext/http/app` via `req_headers_bytes` + `res_send_envelope`):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/middleware as mw)
@@ -145,9 +160,14 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
 (let out_env (call mw::apply_server_middleware cfg2 req_headers raw_env))
 ```
 
+</details>
+
 ### Opt-In Brotli (`ext/brotli/codec` & `ext/http/brotli`)
 
 Brotli's `122 KB` static dictionary is only compiled into your binary if you import `ext/brotli`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/app as app)
@@ -159,11 +179,16 @@ Brotli's `122 KB` static dictionary is only compiled into your binary if you imp
 (do (call hbr::res_send_jb_auto_compress res req 200 b br_sc))
 ```
 
+</details>
+
 ---
 
 ## 4. Pure-Terrane TLS 1.3 (`ext/tls`)
 
 `ext/tls/conn` implements RFC 8446 TLS 1.3 (`TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`, `X25519` + `P-256`, `ECDSA-P256`/`P384`/`Ed25519`/`RSA-PSS`, ALPN, and mutual TLS) with OS CA verification (`ext/tls/verify::load_os_ca_bundle`).
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/tls/conn as tls)
@@ -188,11 +213,16 @@ Brotli's `122 KB` static dictionary is only compiled into your binary if you imp
 (let conn (call tls::tls_accept listen_fd scfg2))
 ```
 
+</details>
+
 ---
 
 ## 5. Streaming SSE, Multipart & WebSockets (`ext/http/stream`, `ext/http/ws`)
 
 ### Server-Sent Events & Multipart (`ext/http/stream`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/app as app)
@@ -209,9 +239,14 @@ Brotli's `122 KB` static dictionary is only compiled into your binary if you imp
 (do (call st::sse_client_close sc))
 ```
 
+</details>
+
 For higher-level SSE/WebSocket topic fan-out inside Pave apps, see [[Real-Time SSE, WebSockets & PubSub|Pave-Realtime-SSE-and-WebSockets]].
 
 ### WebSockets (`ext/http/ws`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/ws as ws)
@@ -225,6 +260,8 @@ For higher-level SSE/WebSocket topic fan-out inside Pave apps, see [[Real-Time S
 (do (call ws::ws_send_close conn 1000 "bye"))
 (do (call ws::ws_close conn))
 ```
+
+</details>
 
 ---
 
@@ -242,6 +279,9 @@ Declare `.proto` schemas directly in `_plate.trn.v.md` so the compiler synthesiz
 
 ### gRPC Client & Server (`ext/grpc/client`, `ext/grpc/server`)
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/grpc/client as gc)
 (use ext/grpc/server as gs)
@@ -257,6 +297,8 @@ Declare `.proto` schemas directly in `_plate.trn.v.md` so the compiler synthesiz
 (let health (call gc::grpc_health_check cli "greeter.Greeter"))
 (do (call gc::grpc_close cli))
 ```
+
+</details>
 
 On the server side, accept over `grpc_accept_h2c` or `grpc_accept_tls`, loop on `grpc_server_next_call`, delegate health/reflection via `grpc_handle_builtin`, and compose middleware interceptors with `grpc_chain_interceptor` + `grpc_serve_unary` (or `grpc_server_send_stream` for streaming RPCs).
 

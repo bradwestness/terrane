@@ -4,11 +4,16 @@
 
 Pave applications run directly on **`ext/http/app`**—Terrane's zero-allocation, multi-core HTTP/1.1 runtime (`SO_REUSEPORT` + `epoll`/`kqueue`/`io_uring` + automatic per-request `arena_scope` reclamation)—bridged by **`ext/pave/router`** and **`ext/pave/app`**.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Booting a Pave Server
 
 Use `ext/http/app::serve_app` for fixed ports, or `ext/http/server::bind_reuseport` + `ext/http/app::serve_app_listener` when you want ephemeral `--port 0` discovery and clean startup logging:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (module my_app/main
@@ -46,6 +51,8 @@ Use `ext/http/app::serve_app` for fixed ports, or `ext/http/server::bind_reusepo
 )
 ```
 
+</details>
+
 ### Why `ext/http/app` Is the Pit of Success
 - **Automatic per-request `arena_scope`:** Every request's temporary slices, parsed form values, and HTML buffers are reclaimed in O(1) as soon as `handle_http` returns—no GC pauses and zero RSS growth under load.
 - **Reusable per-worker buffers:** Grab `app::res_sb(res)` (`StrBuf`) or `app::res_jb(res)` (`JsonBuilder`) to write templates or JSON directly into pre-allocated worker scratch memory with zero intermediate copies.
@@ -64,6 +71,9 @@ Use `ext/http/app::serve_app` for fixed ports, or `ext/http/server::bind_reusepo
 | `"/files/*path"` | `"/files/css/app.css"` | `"/files/"` |
 
 ### Extracting Parameters Directly from `app::Request`
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 ; 1. Single integer parameter (zero allocation; returns fallback -1 on mismatch or non-int)
@@ -87,9 +97,14 @@ Use `ext/http/app::serve_app` for fixed ports, or `ext/http/server::bind_reusepo
 (let rel (call papp::req_param_str req "/files/*path" "path"))
 ```
 
+</details>
+
 ### Route Groups & Reverse URL Generation
 
 Avoid hardcoding duplicated prefixes or string-concatenating URLs by sharing pattern constants and formatting URLs via `url_for_*` (which automatically RFC 3986 percent-encodes `:param` segments):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (const ROUTE_NOTE_PIN bytes "/notes/:id:int/pin")
@@ -106,6 +121,8 @@ Avoid hardcoding duplicated prefixes or string-concatenating URLs by sharing pat
 (let org_url  (call router::url_for_2 ROUTE_ORG_NOTE "acme corp" "42"))
 ; => "/orgs/acme%20corp/notes/42"
 ```
+
+</details>
 
 ---
 
@@ -126,6 +143,9 @@ Avoid hardcoding duplicated prefixes or string-concatenating URLs by sharing pat
 
 Queue any number of custom headers or `Set-Cookie` values directly into `res`'s reusable per-worker buffer (`app::res_header`, `app::res_set_cookie`, `app::res_redirect_status`) before calling `res_html`, `res_json`, `res_send_sb`, `res_send_jb`, `res_empty`, or any `ext/pave/app::res_*` helper—emitting everything in one pass with **zero body copies** and CRLF injection protection:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (do (call app::res_header res "Content-Security-Policy" csp))
 (do (call app::res_set_cookie res sid_cookie))
@@ -133,11 +153,16 @@ Queue any number of custom headers or `Set-Cookie` values directly into `res`'s 
 (do (call app::res_html res 200 html))
 ```
 
+</details>
+
 ---
 
 ## 4. Content Negotiation, `405 Allow` & RFC 9457 `problem+json`
 
 Dual-mode Pave apps (serving both HTML browsers and JSON API clients on the same binary, like `examples/notes`) use `Accept` negotiation so API callers automatically receive RFC 9457 `application/problem+json` while browsers receive clean XSS-escaped HTML error pages:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 ; Check client preference (FMT_JSON = 2, FMT_HTML = 1)
@@ -160,6 +185,8 @@ Dual-mode Pave apps (serving both HTML browsers and JSON API clients on the same
 (do (call papp::res_method_not_allowed res req "GET, POST"))
 ```
 
+</details>
+
 RFC 9457 JSON output format:
 ```json
 {"type":"about:blank","title":"Not Found","status":404,"detail":"Note does not exist."}
@@ -170,6 +197,9 @@ RFC 9457 JSON output format:
 ## 5. Full-Page vs Partial SSR & Smart Redirects
 
 When a route serves both direct browser navigation (`GET /notes?q=rust`) and Pave HATEOAS partial updates (`Pave-Request: true` without `Pave-Boosted: true`):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 ; Automatically returns partial_html for Pave partial requests, or full_html for
@@ -183,13 +213,20 @@ When a route serves both direct browser navigation (`GET /notes?q=rust`) and Pav
 (do (call papp::res_partial_sb res b))            ; 200 text/html + Vary: Pave-Request
 ```
 
+</details>
+
 For redirects after mutations (POST-Redirect-GET):
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 ; Sends `200 OK` + `Pave-Redirect: /notes` for Pave requests,
 ; or `303 See Other` + `Location: /notes` for regular browser form posts.
 ; Automatically neutralizes unsafe schemes (e.g. `javascript:`) to `/`.
 (do (call papp::res_redirect res req "/notes"))
 ```
+
+</details>
 
 ---
 

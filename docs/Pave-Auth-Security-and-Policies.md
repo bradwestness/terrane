@@ -4,11 +4,16 @@
 
 **`ext/pave/guard`** (`Only: alloc, rng, net`) wires Terrane's verified cryptography (`std/crypto/kdf`), AEAD sessions (`ext/auth/session`), HMAC CSRF tokens (`ext/auth/csrf`), strict CSP nonces, and declarative Google CEL policies (`ext/cel/http`) directly onto `ext/http/app` with fail-closed one-liner route guards.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Password Hashing & Verification (Argon2id / PBKDF2)
 
 Always hash passwords with a fresh 16-byte OS CSPRNG salt in standard PHC string format (`$argon2id$v=19$...` or `$pbkdf2-sha256$...`) and verify in constant time:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/pave/guard as guard)
@@ -23,11 +28,16 @@ Always hash passwords with a fresh 16-byte OS CSPRNG salt in standard PHC string
 (let ok (call guard::verify_password submitted_password stored_phc_hash))
 ```
 
+</details>
+
 ---
 
 ## 2. Encrypted Stateless Sessions & Key Rotation
 
 `ext/pave/guard` wraps `ext/auth/session` (HKDF-SHA256 + ChaCha20-Poly1305 AEAD, `HttpOnly; SameSite=Lax; Path=/`, optional `Secure`) directly on `ext/http/app::Request`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use std/http/server as srv)
@@ -48,11 +58,16 @@ Always hash passwords with a fresh 16-byte OS CSPRNG salt in standard PHC string
 (let clr (call guard::session_clear_header "__Host-sid" true))
 ```
 
+</details>
+
 ---
 
 ## 3. Fail-Closed Route Guards (`require_session`, `require_csrf`, `require_cel_policy`)
 
 Route guards short-circuit immediately on failure—emitting the right negotiated response (`303`/`Pave-Redirect` vs RFC 9457 `401`/`403` `application/problem+json`) so handlers stay clean and fail-closed:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 ; 1. Require authenticated session:
@@ -76,17 +91,24 @@ Route guards short-circuit immediately on failure—emitting the right negotiate
   (then (ret unit)))
 ```
 
+</details>
+
 ---
 
 ## 4. Zero-Boilerplate CSRF with `ext/pave/client`
 
 Mint a session-bound HMAC-SHA256 CSRF token when rendering your layout and emit `<meta name="csrf-token" ...>` (and optionally `<input type="hidden" name="_csrf" ...>` for progressive enhancement without JS):
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (let tok      (call guard::csrf_mint_for_session csrf_secret (get sess payload) now))
 (let meta_tag (call guard::csrf_meta_tag tok))     ; <meta name="csrf-token" content="...">
 (let hid_in   (call guard::csrf_hidden_input tok)) ; <input type="hidden" name="_csrf" value="...">
 ```
+
+</details>
 
 When `meta_tag` is rendered in `<head>`, **`ext/pave/client` automatically reads `<meta name="csrf-token">` and attaches `X-CSRF-Token` to every mutating Pave request (`POST`, `PUT`, `PATCH`, `DELETE`)**—zero per-form JavaScript or manual header wiring needed.
 
@@ -95,6 +117,9 @@ When `meta_tag` is rendered in `<head>`, **`ext/pave/client` automatically reads
 ## 5. Strict Nonce-Based Content-Security-Policy (CSP)
 
 Eliminate `'unsafe-inline'` completely by generating a fresh 128-bit Base64URL CSPRNG nonce per HTML response and binding it to both the `Content-Security-Policy` header and `pave_client_script_tag_nonce`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use std/http/server as srv)
@@ -111,11 +136,16 @@ Eliminate `'unsafe-inline'` completely by generating a fresh 128-bit Base64URL C
 (do (call app::res_html res 200 html))
 ```
 
+</details>
+
 ---
 
 ## 6. Batteries-Included Google / Custom OIDC (`ext/pave/oidc`) & `examples/notes`
 
 **`ext/pave/oidc`** (`Only: alloc, clock, fs, net, rng`) packages the full Authorization Code + RFC 7636 PKCE `S256` + **arena-safe TTL-cached JWKS (`ext/auth/oauth2::JwksCache`, with automatic `kid`-rotation refresh)** + encrypted session + CSRF + flash flow into 5 one-liners:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/auth/oauth2 as oa)
@@ -135,6 +165,8 @@ Eliminate `'unsafe-inline'` completely by generating a fresh 128-bit Base64URL C
 (let user (call oidc::oidc_check_session acfg req res "/login"))
 (if (not (get user ok)) (then (ret unit)))
 ```
+
+</details>
 
 [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) (`notes/auth`, ~64 lines) is the live reference implementation. Run it locally with a Google Cloud Web OAuth Client (Authorized redirect URI `http://127.0.0.1:8080/auth/google/callback`):
 

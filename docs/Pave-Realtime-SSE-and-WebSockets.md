@@ -4,6 +4,8 @@
 
 Pave supports live Server-Sent Events (SSE) and full-duplex RFC 6455 WebSockets directly on **`ext/http/app`** via socket hijacking (`res_hijack`, `res_upgrade_sse`, `res_upgrade_ws_app`) paired with **`ext/pave/pubsub`**—a bounded, Z3-verified in-process topic PubSub hub with automatic dead-socket reaping.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. How Socket Hijacking Works on `ext/http/app`
@@ -19,6 +21,9 @@ Normal HTTP/1.1 requests are managed by `ext/http/app`'s `ConnPool` (`epoll`/`kq
 ## 2. Bounded In-Process Topic PubSub (`ext/pave/pubsub`)
 
 `PubSubHub` (`PUBSUB_MAX_SUBS = 256`, topic names up to `64` bytes) fans out formatted SSE events, SSE keep-alive heartbeats, and unmasked RFC 6455 WebSocket text frames across arbitrary topics—and automatically evicts and closes disconnected sockets whenever a write fails.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/app as app)
@@ -59,6 +64,8 @@ Normal HTTP/1.1 requests are managed by `ext/http/app`'s `ConnPool` (`epoll`/`kq
       (ret unit)))
   ...))
 ```
+
+</details>
 
 ### PubSub API Summary
 

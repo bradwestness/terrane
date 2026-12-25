@@ -4,12 +4,17 @@
 
 Pave provides zero-boilerplate data binding (URL-encoded forms, query strings, JSON, `terrane gen` codecs, and streaming `multipart/form-data` uploads), structured `FormErrors` validation (`ext/pave/forms`), and one-shot AEAD-encrypted flash cookies (`ext/pave/flash`).
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Data Binding Patterns
 
 ### URL-Encoded Forms & Query Strings
 For standard HTML `<form method="post">` and `pave-post` submissions:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/http/app as app)
@@ -25,8 +30,13 @@ For standard HTML `<form method="post">` and `pave-post` submissions:
 (let query (call papp::req_query_decoded req "q" ""))
 ```
 
+</details>
+
 ### JSON Data Binding (Zero-Copy `std/json/parser` & `terrane gen`)
 For JSON APIs (`Content-Type: application/json`), decode directly from `req`'s body slice with zero intermediate copies:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use std/json/parser as jp)
@@ -48,6 +58,8 @@ For JSON APIs (`Content-Type: application/json`), decode directly from `req`'s b
 (do (call app::res_send_jb res 200 j))
 ```
 
+</details>
+
 ---
 
 ## 2. Structured Validation (`ext/pave/forms`)
@@ -65,6 +77,9 @@ For JSON APIs (`Content-Type: application/json`), decode directly from `req`'s b
 | `errors_add(e, field, msg)` | Append custom domain/business-rule validation error |
 
 ### End-to-End `422` Validation Example (HTML + JSON Dual-Mode)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/pave/app as papp)
@@ -95,6 +110,8 @@ For JSON APIs (`Content-Type: application/json`), decode directly from `req`'s b
     (ret unit)))
 ```
 
+</details>
+
 Corresponding HTML template:
 ```html
 <div id="form-errors"></div>
@@ -121,6 +138,9 @@ Enable `pave-encoding="multipart/form-data"` on your `<form>` (so `ext/pave/clie
 </form>
 ```
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/pave/forms as forms)
 
@@ -142,6 +162,8 @@ Enable `pave-encoding="multipart/form-data"` on your `<form>` (so `ext/pave/clie
 (let bytes (call forms::multipart_part_bytes body file))
 ```
 
+</details>
+
 For multi-file uploads, iterate every part sequentially with `multipart_next(body, bnd, cursor)` using a 1-element `buf` cursor (`cursor[0] = 0`). Note that `ext/http/app` automatically switches to its lazy `4 MiB` large-request buffer when uploads exceed the standard request buffer.
 
 ---
@@ -149,6 +171,9 @@ For multi-file uploads, iterate every part sequentially with `multipart_next(bod
 ## 4. One-Shot AEAD Flash Messages (`ext/pave/flash`)
 
 Display a confirmation banner ("Note saved!") across a `303 See Other` or `Pave-Redirect` without needing server-side session storage. `ext/pave/flash` (`Only: alloc, rng`) seals `(level, message)` into an authenticated-encrypted `__pave_flash` cookie (HKDF-SHA256 + ChaCha20-Poly1305 AEAD via `ext/auth/session`, 5-minute TTL, `HttpOnly; SameSite=Lax`):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use std/time/clock as clk)
@@ -168,6 +193,8 @@ Display a confirmation banner ("Note saved!") across a `303 See Other` or `Pave-
   (then (do (call app::res_set_cookie res (call flash::flash_clear_cookie is_https)))))
 (do (call app::res_html res 200 page_html))
 ```
+
+</details>
 
 Allowed flash levels (`info`, `success`, `warning`, `error`) are normalized automatically so attacker-controlled CSS classes cannot be injected, and messages are capped at 2048 bytes and HTML-escaped.
 

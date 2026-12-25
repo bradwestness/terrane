@@ -4,11 +4,16 @@
 
 Instead of shipping React, Vue, HTMX, or an npm bundle, Pave embeds **`ext/pave/client`**—a ~27 KB Z3-verified Terrane WebAssembly module (`Only: alloc, dom`) powered by `ext/browser/dom`—directly into your HTML layout. Your server returns HTML fragments; Pave's verified Wasm driver handles clicks, forms, uploads, DOM morphing, View Transitions, CSRF headers, history navigation, and SSE live updates in the browser.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Booting the Zero-CDN Pave Client
 
 Embed the Pave Wasm client in your layout using `ext/pave/hyper`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/pave/hyper as hyper)
@@ -22,6 +27,8 @@ Embed the Pave Wasm client in your layout using `ext/pave/hyper`:
 (let csp   (call guard::csp_header_with_nonce nonce ""))
 (let client_tag (call hyper::pave_client_script_tag_nonce nonce))
 ```
+
+</details>
 
 Pass `client_tag` as a `raw` parameter (`@raw(pave_client)`) inside `<head>` or before `</body>`.
 
@@ -78,6 +85,9 @@ Use `pave-swap="morph:innerHTML"` (or `morph:outerHTML`) when updating lists, se
 
 Use `papp::res_pave_headers(res, status, html, retarget, reswap, trigger, push_url)` on `ext/http/app` (or `hyper::pave_with_*` on `std/http/server` envelopes):
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 ; On 422 validation error: retarget to #form-errors, emit CustomEvent("formInvalid")
 (do (call papp::res_pave_headers res 422 err_html "#form-errors" "innerHTML" "formInvalid" ""))
@@ -85,6 +95,8 @@ Use `papp::res_pave_headers(res, status, html, retarget, reswap, trigger, push_u
 ; On 200 success: swap main target, emit CustomEvent("noteSaved"), push /notes/42
 (do (call papp::res_pave_headers res 200 list_html "" "" "noteSaved" "/notes/42"))
 ```
+
+</details>
 
 | Header | Client Behavior |
 | :--- | :--- |

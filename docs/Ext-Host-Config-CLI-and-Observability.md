@@ -2,6 +2,8 @@
 
 These six extension plates provide the operational backbone for production Terrane services and CLIs: 12-factor typed configuration (`ext/config`), graceful lifecycle & supervised background workers (`ext/host`), opinionated CLI argument handling (`ext/cli`), structured logging (`ext/log`), capability-tiered OpenTelemetry (`ext/otel`), and backoff/circuit-breaker/rate-limit resilience (`ext/resilience`).
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -20,6 +22,9 @@ These six extension plates provide the operational backbone for production Terra
 ## 1. 12-Factor Config & Secrets (`ext/config`)
 
 You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or load them directly with `ext/config/loader`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/config/loader as cfg)
@@ -45,6 +50,8 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 (let authed (call sec::secret_check_bearer req_headers api_key))
 ```
 
+</details>
+
 ---
 
 ## 2. Lifecycle, Supervised Workers & Cron (`ext/host`)
@@ -52,6 +59,9 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 ### Monotonic Lifecycle & Probes (`ext/host/lifecycle`)
 
 `HostState` enforces legal startup/drain transitions mechanically and renders Kubernetes-ready probe envelopes (`healthz_response`, `readyz_response`):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/host/lifecycle as life)
@@ -66,7 +76,12 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 (do (call life::host_mark_stopped h))
 ```
 
+</details>
+
 ### Supervised Workers, Concurrency Limits & Cron (`ext/host/worker`, `ext/host/cron`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/host/worker as wk)
@@ -90,11 +105,16 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 (do (call wk::supervisor_drain sup))
 ```
 
+</details>
+
 ---
 
 ## 3. Opinionated CLI Apps (`ext/cli/app`)
 
 Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation boilerplate in 4 lines:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/cli/app as cli_app)
@@ -108,11 +128,16 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 (if (lt port 0) (then (ret 2)))
 ```
 
+</details>
+
 ---
 
 ## 4. Structured Logging (`ext/log`) & OpenTelemetry (`ext/otel`)
 
 `ext/otel` is strictly capability-tiered: pure modules can format/parse `TraceCtx` (`ext/otel/context`, `Only: alloc`), while exporters opt into `net` only at the edge.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/log/logger as log)
@@ -148,11 +173,16 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 (do (call omet::prom_push_runtime_metrics out))
 ```
 
+</details>
+
 *(For turnkey Pave `/healthz` + `/readyz` + `/metrics` mounting on `ext/http/app`, see `ext/pave/ops` in [[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]].)*
 
 ---
 
 ## 5. Resilience: Backoff, Circuit Breakers & Rate Limiters (`ext/resilience`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/resilience/backoff as bo)
@@ -172,6 +202,8 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 ; Full-jitter exponential backoff retry loop (up to 4 attempts, 50ms..2000ms)
 (let attempt_rc (call bo::retry_with 4 50 2000 retry_op_closure))
 ```
+
+</details>
 
 ---
 

@@ -2,6 +2,8 @@
 
 Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives you a first-party, Z3-verified extensions library (**`plates/ext/`**) plus a **zero-import Polyglot Wasm** integration path for building production-style CLIs, APIs, and web applications.
 
+> **Spec-first workflow:** Humans author `_plate.trn.v.md` and `<module>.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Config`, `## Services`, `## Routes`, `## Grpc`, `## Wasm`, `## Behavior`); AI agents query `terrane_std_catalog` (`scope: "all"`) via [[MCP Compiler Oracle|MCP-Oracle]] to inspect library signatures plus embedded `## Guidance` steering and synthesize `.trn/`. Any `.trn` snippets below are collapsed inside **Under the hood** blocks.
+
 ---
 
 ## 1. `std/` vs. `ext/` Layering
@@ -108,6 +110,9 @@ Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3
 
 - **Default zero-allocation multi-core HTTP/1.1 app runtime (`ext/http/app`):** Start new web services, REST APIs, and Pave SSR apps with `ext/http/app::serve_app` (or `serve_app_listener` for `--port 0` / custom startup banners, or `app_worker_run` for per-worker mutable state like SQLite/Postgres connections). You get multi-core `SO_REUSEPORT` + `epoll`/`kqueue`/`io_uring`, pipelined batching, zero-copy `Request` slices (`req_is`, `req_path_suffix`, `req_query_i64`, `req_header_bytes`, `req_accepts_encoding`, `req_body_decoded`), reusable per-worker `JsonBuilder`/`StrBuf`/`DeflateScratch` writers (`res_text`, `res_i64`, `res_json`, `res_jb`/`res_send_jb`/`res_send_jb_auto_gzip`, `res_sb`/`res_send_sb`, `res_static_file`, `res_send_envelope`), lazy `4 MiB` large-request handling, and automatic per-request `(arena_scope ...)` reclamation with ~30 lines of handler code:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (fn handle
   (params (ref req app::Request) (mut res app::Response))
@@ -130,6 +135,8 @@ Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3
 (ret (call app::serve_app "0.0.0.0" 8080 0 false (fn_ref app::AppHandler handle)))
 ```
 
+</details>
+
 - Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting). `https://` requests automatically negotiate HTTP/2 via TLS 1.3 ALPN `"h2,http/1.1"` with zero-reconnect HTTP/1.1 fallback (or direct multiplexed HTTP/2 + trailers via `ext/http/h2_client` and `ext/http/h2_server`).
 - Compose inbound middleware cleanly with `ext/http/middleware`: negotiated `zstd > gzip > deflate` compression (with decompression bomb caps), CORS + preflight, security headers, and constant-time Bearer token checks.
 - On Linux, `ext/http/app` and `ext/http/server` support opt-in multi-worker `io_uring` socket rings (demonstrated in [`benchmarks/web_frameworks/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/web_frameworks) and [`benchmarks/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/tfb_bench)).
@@ -145,6 +152,9 @@ Zero global state and zero runtime cost when not imported:
 ### Closure-Powered `ext/` Ergonomics (`lambda`, `fn_ref`, `call_fn`)
 
 Terrane's first-class, capability-checked closures power higher-order patterns directly across `plates/ext/` without sacrificing Z3 verification or zero-GC compilation:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 ; 1. Atomic SQLite transactions (auto-COMMIT on >= 0, auto-ROLLBACK on < 0)
@@ -168,6 +178,8 @@ Terrane's first-class, capability-checked closures power higher-order patterns d
 (let guarded (call br::breaker_call cb now_ms op))
 (let resp (call sc::with_scope rt method path headers 5000 scoped_handler))
 ```
+
+</details>
 
 See [[Language Reference|Language-Reference]] for full `fn_type`, `fn_ref`, `closure`, `lambda`, and capability effect-row subtyping rules.
 

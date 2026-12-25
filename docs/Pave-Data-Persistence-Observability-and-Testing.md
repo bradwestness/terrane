@@ -4,12 +4,17 @@
 
 This guide covers connecting databases to Pave, mounting production health/readiness/Prometheus endpoints (`ext/pave/ops`), structured logging and OpenTelemetry, zero-socket in-process controller testing (`ext/pave/testing`), live-reload development, profiling, and single-binary deployment.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Data Persistence with Pave
 
 ### Embedded SQLite (Zero External Dependencies)
 For single-binary apps, local-first tools, and read-heavy web apps, pair Pave with **`ext/sqlite/db`** (embedded SQLite 3.55.0 compiled ahead-of-time into your native binary via `## Wasm` streaming AOT—zero `libsqlite3.so` / `sqlite3.dll` required). `runtime/wasm_aot` allocates Wasm linear memory on the OS heap, making `ext/sqlite/db` 100% safe inside `ext/http/app`'s per-request `arena_scope`:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/sqlite/db as sqlite)
@@ -23,6 +28,8 @@ For single-binary apps, local-first tools, and read-heavy web apps, pair Pave wi
   (params)
   ...)))
 ```
+
+</details>
 
 See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete Pave + SQLite + JSON API + CLI app.
 
@@ -38,6 +45,9 @@ Terrane ships first-party pure-Terrane wire-protocol drivers across `plates/ext/
 
 ### Built-In Ops Mounts (`ext/pave/ops`)
 Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpoints in one line using **`ext/pave/ops`** (`Only: alloc, net`):
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/pave/ops as ops)
@@ -60,6 +70,8 @@ Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpo
 (do (call ops::ops_set_ready metrics false))
 ```
 
+</details>
+
 ### Structured Logging, Config & OpenTelemetry
 - **`ext/log`:** Structured JSON/key-value logging with level filtering.
 - **`ext/config`:** Typed environment/CLI/file configuration loading.
@@ -71,6 +83,9 @@ Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpo
 ## 3. Zero-Socket In-Process Controller Testing (`ext/pave/testing`)
 
 Test your real `ext/http/app::AppHandler`—including routes, compiled views, CSP headers, CSRF guards, `422` `FormErrors`, and `/healthz`/`/readyz`/`/metrics`—**completely in memory with zero TCP sockets, zero port conflicts, and sub-millisecond execution** using **`ext/pave/testing`**:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use std/core/cursor as cur)
@@ -99,6 +114,8 @@ Test your real `ext/http/app::AppHandler`—including routes, compiled views, CS
 (let r_post (call t::test_pave_post h "/notes" "title=Ship+Pave"))
 (if (ne (get r_post status) 200) (then (ret false)))
 ```
+
+</details>
 
 ### `ext/pave/testing` Helpers
 

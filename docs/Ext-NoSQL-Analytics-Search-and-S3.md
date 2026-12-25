@@ -2,6 +2,8 @@
 
 Terrane provides native, zero-C-dependency clients for caching, document stores, wide-column & OLAP engines, time-series, vector search, full-text search, and S3-compatible object storage — with **CEL filter pushdown** unified across MongoDB, Cassandra, ClickHouse, DynamoDB, Qdrant, and Elasticsearch/OpenSearch.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -23,6 +25,9 @@ Terrane provides native, zero-C-dependency clients for caching, document stores,
 ## 1. Redis / Valkey (`ext/redis`)
 
 Native RESP3 (with RESP2 fallback), pipelining, Pub/Sub, pooling, and atomic fixed-window rate limiting:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/redis/client as rd)
@@ -50,11 +55,16 @@ Native RESP3 (with RESP2 fallback), pipelining, Pub/Sub, pooling, and atomic fix
 (do (call rdp::redis_pool_close pool))
 ```
 
+</details>
+
 ---
 
 ## 2. MongoDB (`ext/mongo`)
 
 Speaks `OP_MSG` directly over TCP or TLS 1.3 with `SCRAM-SHA-256` authentication, negotiated Zstd wire compression, typed BSON encoding, and **CEL-to-BSON** queries:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/mongo/client as mg)
@@ -76,9 +86,14 @@ Speaks `OP_MSG` directly over TCP or TLS 1.3 with `SCRAM-SHA-256` authentication
 (do (call mg::mongo_close conn))
 ```
 
+</details>
+
 ---
 
 ## 3. Apache Cassandra & ScyllaDB (`ext/cassandra`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/cassandra/client as cas)
@@ -91,11 +106,16 @@ Speaks `OP_MSG` directly over TCP or TLS 1.3 with `SCRAM-SHA-256` authentication
 (do (call cas::cassandra_close conn))
 ```
 
+</details>
+
 ---
 
 ## 4. ClickHouse (`ext/clickhouse`)
 
 Optimized for high-volume OLAP ingestion (`JSONEachRow` and `RowBinary`) and Zstd-compressed analytics queries:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/clickhouse/client as ch)
@@ -112,11 +132,16 @@ Optimized for high-volume OLAP ingestion (`JSONEachRow` and `RowBinary`) and Zst
            "ms < 50" "ms ASC" 100))
 ```
 
+</details>
+
 ---
 
 ## 5. Amazon DynamoDB (`ext/dynamodb`)
 
 Uses built-in AWS Signature Version 4 (`std/crypto/sigv4`) with optional STS session tokens:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/dynamodb/client as ddb)
@@ -128,9 +153,14 @@ Uses built-in AWS Signature Version 4 (`std/crypto/sigv4`) with optional STS ses
 (let hits (call ddb::ddb_scan_cel cfg "orders" "total >= 100" 50))
 ```
 
+</details>
+
 ---
 
 ## 6. InfluxDB (`ext/influxdb`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/influxdb/client as inf)
@@ -142,11 +172,16 @@ Uses built-in AWS Signature Version 4 (`std/crypto/sigv4`) with optional STS ses
 (let q  (call inf::influx_query_flux cfg "from(bucket:\"telemetry\") |> range(start:-1h)"))
 ```
 
+</details>
+
 ---
 
 ## 7. Vector Search (`ext/qdrant`) & Full-Text Search (`ext/search`)
 
 ### Qdrant (`ext/qdrant`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/qdrant/client as qd)
@@ -158,7 +193,12 @@ Uses built-in AWS Signature Version 4 (`std/crypto/sigv4`) with optional STS ses
 (let res (call qd::qdrant_search_cel cfg "docs" "[0.1,0.2,0.3,0.4]" "lang == 'terrane' && public == true" 5))
 ```
 
+</details>
+
 ### Elasticsearch / OpenSearch (`ext/search`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/search/client as es)
@@ -169,11 +209,16 @@ Uses built-in AWS Signature Version 4 (`std/crypto/sigv4`) with optional STS ses
 (let hits (call es::es_search_cel cfg "articles" "views >= 500" 10))
 ```
 
+</details>
+
 ---
 
 ## 8. S3-Compatible Object Storage (`ext/s3`)
 
 Works against AWS S3, Cloudflare R2, MinIO, GCS S3-interop, and LocalStack with SigV4 request signing and presigned URLs:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/s3/client as s3)
@@ -186,6 +231,8 @@ Works against AWS S3, Cloudflare R2, MinIO, GCS S3-interop, and LocalStack with 
 (let keys (call s3x::s3_parse_list_keys (get lst body)))
 (let url  (call s3::s3_presign_get cfg "my-bucket" "reports/2026.json" 900)) ; 15-minute presigned GET URL
 ```
+
+</details>
 
 ---
 
