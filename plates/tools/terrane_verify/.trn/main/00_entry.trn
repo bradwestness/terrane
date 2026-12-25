@@ -436,7 +436,7 @@
 
   (fn main
     (params)
-    (eff alloc io clock fs smt proc)
+    (eff alloc async io clock fs smt proc)
     (ens (ge result 0))
     (ret i64)
     (body

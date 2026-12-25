@@ -1,0 +1,131 @@
+; Lock-free work-stealing OS-thread parallel combinators (`std/async/parallel`).
+(module std/async/parallel
+  (use std/async/atomic as atom)
+
+  (const MAX_PARALLEL_WORKERS i64 64)
+  (const MAX_PARALLEL_ITEMS i64 1048576)
+
+  (fn_type ParallelFn (params i64) (eff alloc async) (ret i64))
+  (fn_type ReduceFn (params i64 i64) (eff) (ret i64))
+
+  (struct WorkQueue
+    (field next atom::AtomicI64)
+    (field count i64)
+    (field results buf)
+    (field write_out bool)
+    (field failed atom::AtomicI64)
+    (field task ParallelFn))
+
+  (fn clamp_workers
+    (params (val requested i64) (val count i64))
+    (eff)
+    (ens (and (ge result 1) (le result MAX_PARALLEL_WORKERS)
+              (implies (le count 1) (eq result 1))
+              (implies (le requested 1) (eq result 1))))
+    (ret i64)
+    (body
+      (if (or (le count 1) (le requested 1)) (then (ret 1)))
+      (let capped (select (gt requested MAX_PARALLEL_WORKERS) MAX_PARALLEL_WORKERS requested))
+      (ret (select (gt capped count) count capped))))
+
+  (fn work_steal_worker
+    (params (ref q WorkQueue))
+    (eff alloc async)
+    (ret i64)
+    (body
+      (let cnt0 (get q count))
+      (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 MAX_PARALLEL_ITEMS) MAX_PARALLEL_ITEMS cnt0)))
+      (let res (get q results))
+      (let wr (get q write_out))
+      (let rlen (len res))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g MAX_PARALLEL_ITEMS))) (decreases (sub MAX_PARALLEL_ITEMS g)) (lt g MAX_PARALLEL_ITEMS)
+        (let idx (call atom::atomic_fetch_add (get q next) 1))
+        (if (or (lt idx 0) (ge idx cnt)) (then (break)))
+        (let_mut val 0)
+        (arena_scope
+          (set val (call_fn (get q task) idx)))
+        (if (and wr (lt idx rlen))
+          (then (do (host atomic.store res idx val))))
+        (if (lt val 0)
+          (then (let _f (call atom::atomic_fetch_add (get q failed) 1))))
+        (set g (add g 1)))
+      (ret 0)))
+
+  (fn run_work_queue
+    (params (ref q WorkQueue) (val nw i64))
+    (eff alloc async)
+    (req (and (ge nw 1) (le nw MAX_PARALLEL_WORKERS)))
+    (ret unit)
+    (body
+      (if (eq nw 1)
+        (then
+          (let _m0 (call work_steal_worker q))
+          (ret unit)))
+      (let ths (alloc MAX_PARALLEL_WORKERS))
+      (let_mut wi 1)
+      (while (inv (and (ge wi 1) (le wi nw))) (decreases (sub nw wi)) (lt wi nw)
+        (store ths wi (host thread.spawn work_steal_worker q))
+        (set wi (add wi 1)))
+      (let _m1 (call work_steal_worker q))
+      (let_mut ji 1)
+      (while (inv (and (ge ji 1) (le ji nw))) (decreases (sub nw ji)) (lt ji nw)
+        (let tid (load ths ji))
+        (if (gt tid 0) (then (let _j (call atom::thread_join tid))))
+        (set ji (add ji 1)))
+      (ret unit)))
+
+  (fn parallel_for
+    (params (val count i64) (val workers i64) (val task ParallelFn))
+    (eff alloc async)
+    (ens (and (ge result -1)
+              (implies (or (lt count 0) (gt count MAX_PARALLEL_ITEMS)) (eq result -1))
+              (implies (eq count 0) (eq result 0))))
+    (ret i64)
+    (body
+      (if (or (lt count 0) (gt count MAX_PARALLEL_ITEMS)) (then (ret -1)))
+      (if (eq count 0) (then (ret 0)))
+      (let nw (call clamp_workers workers count))
+      (let q (new WorkQueue (call atom::atomic_new 0) count (alloc 1) false (call atom::atomic_new 0) task))
+      (do (call run_work_queue q nw))
+      (let fail_cnt (call atom::atomic_load (get q failed)))
+      (ret (select (ge fail_cnt 0) fail_cnt 0))))
+
+  (fn parallel_map_i64
+    (params (val count i64) (val workers i64) (mut out buf) (val task ParallelFn))
+    (eff alloc async)
+    (ens (and (ge result -1)
+              (implies (or (lt count 0) (gt count MAX_PARALLEL_ITEMS) (lt (len out) count)) (eq result -1))
+              (implies (eq count 0) (eq result 0))))
+    (ret i64)
+    (body
+      (if (or (lt count 0) (gt count MAX_PARALLEL_ITEMS) (lt (len out) count)) (then (ret -1)))
+      (if (eq count 0) (then (ret 0)))
+      (let nw (call clamp_workers workers count))
+      (let q (new WorkQueue (call atom::atomic_new 0) count (alloc count) true (call atom::atomic_new 0) task))
+      (do (call run_work_queue q nw))
+      (let src (get q results))
+      (if (lt (len src) count) (then (ret -1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (store out i (host atomic.load src i))
+        (set i (add i 1)))
+      (ret count)))
+
+  (fn parallel_reduce_i64
+    (params (val count i64) (val workers i64) (val init i64) (val map_fn ParallelFn) (val reduce_fn ReduceFn))
+    (eff alloc async)
+    (ens (implies (or (le count 0) (gt count MAX_PARALLEL_ITEMS)) (eq result init)))
+    (ret i64)
+    (body
+      (if (or (le count 0) (gt count MAX_PARALLEL_ITEMS)) (then (ret init)))
+      (let tmp (alloc count))
+      (let mapped (call parallel_map_i64 count workers tmp map_fn))
+      (if (ne mapped count) (then (ret init)))
+      (let_mut acc init)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (set acc (call_fn reduce_fn acc (load tmp i)))
+        (set i (add i 1)))
+      (ret acc)))
+)

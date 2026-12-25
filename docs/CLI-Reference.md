@@ -92,7 +92,7 @@ Run the full VerifiedMark Core `0.5` boundary pipeline: static check, capability
 | `--overflow` | Enable checked integer overflow verification |
 | `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 proof cache |
 | `--seed <N>` | Override the deterministic fuzz/simulation seed |
-| `-j, --jobs <N>` | Parallel verification worker count |
+| `-j, --jobs <N>` | Parallel verification worker count using atomic work-stealing OS threads (default: auto-detected host CPU cores, clamped `1..=16`) |
 | `--attestations <path>` | Write signed/hashed verification attestation output |
 | `--self-hosted` | Force execution via the self-hosted `.wasm` compiler passes |
 | `--json` | Emit VerifiedMark Report `0.5` JSON evidence (with `summary.stub_checks` and `summary.unchecked_exports`) |
@@ -109,7 +109,7 @@ Discover and run Plate test suites under `tests/*.trn.v.md` (supports both pure 
 | `--no-cache` | Bypass proof cache |
 | `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`) |
 | `--attestations <path>` | Write test attestation evidence |
-| `-j, --jobs <N>` | Parallel test worker count |
+| `-j, --jobs <N>` | Parallel test worker count using atomic work-stealing OS threads (default: auto-detected host CPU cores, clamped `1..=16`) |
 | `--json` | Emit machine-readable JSON test report |
 
 ### `terrane lint [path...]`

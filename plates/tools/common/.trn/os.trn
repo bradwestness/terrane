@@ -10,6 +10,58 @@
     (ret bool)
     (body (ret (host fs.exists "C:\\Windows\\System32\\kernel32.dll"))))
 
+  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=16.
+  (fn host_cpu_count
+    (params)
+    (eff alloc fs)
+    (ens (and (ge result 1) (le result 16)))
+    (ret i64)
+    (body
+      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
+      (let n (len raw))
+      (if (eq n 0) (then (ret 4)))
+      (let_mut tot 0)
+      (let_mut cur 0)
+      (let_mut rstart 0)
+      (let_mut in_num false)
+      (let_mut has_range false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
+            (set in_num true))
+          (elif (eq c 45)
+            (if in_num
+              (then
+                (set rstart cur)
+                (set has_range true)
+                (set cur 0)
+                (set in_num false))))
+          (else
+            (if in_num
+              (then
+                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+                (let nt (add tot span))
+                (set tot (select (le nt 1024) nt 1024))
+                (set cur 0)
+                (set rstart 0)
+                (set in_num false)
+                (set has_range false)))))
+        (set i (add i 1)))
+      (if in_num
+        (then
+          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+          (let nt (add tot span))
+          (set tot (select (le nt 1024) nt 1024))))
+      (if (le tot 0) (then (ret 4)))
+      (if (gt tot 16) (then (ret 16)))
+      (ret tot)))
+
   (fn host_target_triple
     (params)
     (eff alloc fs)

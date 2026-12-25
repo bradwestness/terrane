@@ -4,10 +4,10 @@ Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `test`, `pl
 `parse`, `graph`, `oracle`, and internal `__verify_file_json`).
 
 ## Permissions
-- Only: `alloc, io, clock, fs, smt, proc`
+- Only: `alloc, async, io, clock, fs, smt, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, clock, fs, proc`)
+- `std` (allow: `alloc, async, clock, fs, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/oracle` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)

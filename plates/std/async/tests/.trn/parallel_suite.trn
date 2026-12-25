@@ -1,0 +1,42 @@
+; Native multi-core work-stealing tests for `std/async/parallel`.
+(module std/async/tests/parallel_suite
+  (use std/async/atomic as atom)
+  (use std/async/parallel as par)
+
+  (fn test_parallel_work_stealing_combinators
+    (params)
+    (eff alloc async)
+    (ret bool)
+    (body
+      (if (ne (call par::clamp_workers 0 10) 1) (then (ret false)))
+      (if (ne (call par::clamp_workers 8 3) 3) (then (ret false)))
+      (if (ne (call par::clamp_workers 128 100) 64) (then (ret false)))
+      (let sum_a (call atom::atomic_new 0))
+      (let fails (call par::parallel_for 32 4
+        (lambda par::ParallelFn (cap (sum_a atom::AtomicI64)) (params (val i i64))
+          (if (or (lt i 0) (gt i 1000)) (then (ret 0)))
+          (let _p (call atom::atomic_fetch_add sum_a (add i 1)))
+          (ret (select (eq (rem i 10) 9) -1 0)))))
+      ; sum(1..32) = 528; indices 9, 19, 29 return -1 (3 failures)
+      (if (ne fails 3) (then (ret false)))
+      (if (ne (call atom::atomic_load sum_a) 528) (then (ret false)))
+      (let out (alloc 32))
+      (let mapped (call par::parallel_map_i64 32 4 out
+        (lambda par::ParallelFn (cap) (params (val i i64))
+          (if (or (lt i 0) (gt i 1000)) (then (ret 0)))
+          (ret (add (mul i i) 1)))))
+      (if (ne mapped 32) (then (ret false)))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k 32))) (decreases (sub 32 k)) (lt k 32)
+        (if (ne (load out k) (add (mul k k) 1)) (then (ret false)))
+        (set k (add k 1)))
+      (let tot (call par::parallel_reduce_i64 32 4 0
+        (lambda par::ParallelFn (cap) (params (val i i64))
+          (if (or (lt i 0) (gt i 1000)) (then (ret 0)))
+          (ret (add i 1)))
+        (lambda par::ReduceFn (cap) (params (val a i64) (val b i64))
+          (if (or (lt a 0) (gt a 1000000) (lt b 0) (gt b 1000000)) (then (ret 0)))
+          (ret (add a b)))))
+      (if (ne tot 528) (then (ret false)))
+      (ret true)))
+)

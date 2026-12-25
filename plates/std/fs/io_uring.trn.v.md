@@ -31,6 +31,9 @@ positional writes plus a linked `fdatasync` in a single kernel transition.
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Prefer `std/fs/batch` (`read_files_batch`, `read_ranges_batch`, `write_ranges_batch`) for multi-file or multi-range batched I/O; drop down to `std/fs/io_uring` only when registering persistent 4 KB-aligned `std/fs/log_arena` DMA slabs across many batches.
+
 ## Invariants
 - `IoRing`: `1 <= entries <= 256 and 0 <= reg_count <= 2`
 - `IoBatch`: `1 <= cap <= 256 and 0 <= count <= cap and len(ops) == cap * 8`

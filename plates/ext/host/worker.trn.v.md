@@ -21,9 +21,40 @@ lock-free cancellation tokens (`CancelToken`), CAS-backed bounded concurrency ga
 - Overflow: checked
 
 ## Guidance
-- Use `supervisor_new` + `supervisor_run_supervised` / `supervisor_run_interval` / `supervisor_run_cron` for `SIGINT`/`SIGTERM`-aware background jobs with bounded restarts and graceful drain (`supervisor_drain`), and `concurrency_limit_new` + `with_concurrency_limit` to cap parallelism lock-free.
+- Use `parallel_for_io_auto` (or `parallel_for_io`) for concurrent multi-core I/O, filesystem, network, or HTTP work: it uses lock-free atomic work-stealing across OS threads with per-item `arena_scope` reclamation and automatic host CPU detection (`cpu_count`).
+- Use `supervisor_new` + `supervisor_spawn_worker` / `supervisor_run_supervised` / `supervisor_run_interval` / `supervisor_run_cron` for `SIGINT`/`SIGTERM`-aware background jobs with bounded restarts and graceful drain (`supervisor_drain`), and `concurrency_limit_new` + `with_concurrency_limit` to cap parallelism lock-free.
 
 ## Behavior
+
+### `cpu_count() -> int`
+
+Detects available host CPU cores (`/sys/devices/system/cpu/online` on Linux, falling back to `4`
+on other platforms) clamped to `1..=64`.
+
+- Returns `1 <= result <= 64`
+
+### `parallel_for_io(count: int, workers: int, task: IoTaskFn) -> int`
+
+Executes full-effect I/O closure `task(i)` for `i` in `0 .. count` across
+`clamp_workers(workers, count)` work-stealing OS threads (each item inside `(arena_scope ...)`).
+Returns the number of items returning `< 0` (`0` when all succeed), or `-1` on invalid `count`.
+
+- Returns `result >= -1 and ((count < 0 or count > 1048576) implies result == -1) and (count == 0 implies result == 0)`
+
+### `parallel_for_io_auto(count: int, task: IoTaskFn) -> int`
+
+Pit-of-success default wrapper around `parallel_for_io` that automatically sizes the OS-thread
+work-stealing pool to `cpu_count()`.
+
+- Returns `result >= -1 and ((count < 0 or count > 1048576) implies result == -1) and (count == 0 implies result == 0)`
+
+### `supervisor_spawn_worker(sup: Supervisor, body: WorkerFn) -> int`
+
+Spawns `supervisor_run_supervised(sup, body)` on a dedicated background OS thread via
+`(host thread.spawn ...)` and returns its native thread handle (`> 0`) for joining via
+`std/async/atomic::thread_join` after `supervisor_drain(sup)`.
+
+- Unchecked: `spawns an OS thread running supervisor_run_supervised; covered by native worker integration tests`
 
 ### `cancel_token_new() -> CancelToken`
 

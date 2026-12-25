@@ -22,8 +22,133 @@
     (field max_restarts i64)
     (field backoff_ms i64))
 
+  (const MAX_IO_WORKERS i64 64)
+  (const MAX_IO_ITEMS i64 1048576)
+
   (fn_type WorkerFn (params CancelToken) (eff alloc async clock fs http io net rng) (ret i64))
   (fn_type JobTickFn (params CancelToken i64) (eff alloc async clock fs http io net rng) (ret i64))
+  (fn_type IoTaskFn (params i64) (eff alloc async clock fs http io net rng) (ret i64))
+
+  (struct IoWorkQueue
+    (field next atom::AtomicI64)
+    (field count i64)
+    (field failed atom::AtomicI64)
+    (field task IoTaskFn))
+
+  (struct SpawnWorkerArg
+    (field sup Supervisor)
+    (field body WorkerFn))
+
+  (fn cpu_count
+    (params)
+    (eff alloc fs)
+    (ens (and (ge result 1) (le result 64)))
+    (ret i64)
+    (body
+      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
+      (let n (len raw))
+      (if (eq n 0) (then (ret 4)))
+      (let_mut tot 0)
+      (let_mut cur 0)
+      (let_mut rstart 0)
+      (let_mut in_num false)
+      (let_mut has_range false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
+            (set in_num true))
+          (elif (eq c 45)
+            (if in_num
+              (then
+                (set rstart cur)
+                (set has_range true)
+                (set cur 0)
+                (set in_num false))))
+          (else
+            (if in_num
+              (then
+                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+                (let nt (add tot span))
+                (set tot (select (le nt 1024) nt 1024))
+                (set cur 0)
+                (set rstart 0)
+                (set in_num false)
+                (set has_range false)))))
+        (set i (add i 1)))
+      (if in_num
+        (then
+          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
+          (let nt (add tot span))
+          (set tot (select (le nt 1024) nt 1024))))
+      (if (le tot 0) (then (ret 4)))
+      (if (gt tot 64) (then (ret 64)))
+      (ret tot)))
+
+  (fn io_work_steal_worker
+    (params (ref q IoWorkQueue))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let cnt0 (get q count))
+      (let cnt (select (lt cnt0 0) 0 (select (gt cnt0 MAX_IO_ITEMS) MAX_IO_ITEMS cnt0)))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g MAX_IO_ITEMS))) (decreases (sub MAX_IO_ITEMS g)) (lt g MAX_IO_ITEMS)
+        (let idx (call atom::atomic_fetch_add (get q next) 1))
+        (if (or (lt idx 0) (ge idx cnt)) (then (break)))
+        (let_mut rc 0)
+        (arena_scope
+          (set rc (call_fn (get q task) idx)))
+        (if (lt rc 0)
+          (then (let _f (call atom::atomic_fetch_add (get q failed) 1))))
+        (set g (add g 1)))
+      (ret 0)))
+
+  (fn parallel_for_io
+    (params (val count i64) (val workers i64) (val task IoTaskFn))
+    (eff alloc async clock fs http io net rng)
+    (ens (and (ge result -1)
+              (implies (or (lt count 0) (gt count MAX_IO_ITEMS)) (eq result -1))
+              (implies (eq count 0) (eq result 0))))
+    (ret i64)
+    (body
+      (if (or (lt count 0) (gt count MAX_IO_ITEMS)) (then (ret -1)))
+      (if (eq count 0) (then (ret 0)))
+      (let w0 (select (le workers 1) 1 (select (gt workers MAX_IO_WORKERS) MAX_IO_WORKERS workers)))
+      (let nw (select (gt w0 count) count w0))
+      (let q (new IoWorkQueue (call atom::atomic_new 0) count (call atom::atomic_new 0) task))
+      (if (eq nw 1)
+        (then (let _m0 (call io_work_steal_worker q)))
+        (else
+          (let ths (alloc MAX_IO_WORKERS))
+          (let_mut wi 1)
+          (while (inv (and (ge wi 1) (le wi nw))) (decreases (sub nw wi)) (lt wi nw)
+            (store ths wi (host thread.spawn io_work_steal_worker q))
+            (set wi (add wi 1)))
+          (let _m1 (call io_work_steal_worker q))
+          (let_mut ji 1)
+          (while (inv (and (ge ji 1) (le ji nw))) (decreases (sub nw ji)) (lt ji nw)
+            (let tid (load ths ji))
+            (if (gt tid 0) (then (let _j (call atom::thread_join tid))))
+            (set ji (add ji 1)))))
+      (let fail_cnt (call atom::atomic_load (get q failed)))
+      (ret (select (ge fail_cnt 0) fail_cnt 0))))
+
+  (fn parallel_for_io_auto
+    (params (val count i64) (val task IoTaskFn))
+    (eff alloc async clock fs http io net rng)
+    (ens (and (ge result -1)
+              (implies (or (lt count 0) (gt count MAX_IO_ITEMS)) (eq result -1))
+              (implies (eq count 0) (eq result 0))))
+    (ret i64)
+    (body
+      (let nw (call cpu_count))
+      (ret (call parallel_for_io count nw task))))
 
   (fn cancel_token_new
     (params)
@@ -226,6 +351,20 @@
         (if (lt rc 0) (then (break))))
       (let _d (call atom::atomic_fetch_add (get sup active_workers) -1))
       (ret runs)))
+
+  (fn spawn_worker_entry
+    (params (ref arg SpawnWorkerArg))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body (ret (call supervisor_run_supervised (get arg sup) (get arg body)))))
+
+  (fn supervisor_spawn_worker
+    (params (ref sup Supervisor) (val body WorkerFn))
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let arg (new SpawnWorkerArg sup body))
+      (ret (host thread.spawn spawn_worker_entry arg))))
 
   (fn supervisor_restarts
     (params (ref sup Supervisor))

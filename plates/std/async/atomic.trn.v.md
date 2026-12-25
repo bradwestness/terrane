@@ -20,7 +20,8 @@ sharing across cores.
 - Overflow: checked
 
 ## Guidance
-- Lock-free 64-bit atomics (`AtomicI64`) safe across OS threads; allocate shared atomic counters/stop flags once outside `(arena_scope ...)`.
+- Prefer `std/async/parallel` (`parallel_for`, `parallel_map_i64`, `parallel_reduce_i64`) for data-parallel CPU work and `ext/host/worker::parallel_for_io_auto` for concurrent I/O work instead of hand-rolling `(host thread.spawn ...)` loops.
+- Use `std/async/atomic` (`AtomicI64`, `thread_join`) directly when coordinating custom long-lived worker threads; allocate shared atomic counters/stop flags once outside `(arena_scope ...)`.
 
 ## Behavior
 

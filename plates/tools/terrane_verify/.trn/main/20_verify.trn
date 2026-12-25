@@ -506,13 +506,13 @@
 
   (fn run_verify_target
     (params (ref target bytes) (val mode_override i64))
-    (eff alloc io fs smt proc)
+    (eff alloc async io fs smt proc)
     (ret i64)
-    (body (ret (call run_verify_target_fmt target mode_override false "" true PAR_DEFAULT_JOBS ""))))
+    (body (ret (call run_verify_target_fmt target mode_override false "" true (call os::host_cpu_count) ""))))
 
   (fn run_verify_target_fmt
     (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt proc)
+    (eff alloc async io fs smt proc)
     (ens (ge result 0))
     (ret i64)
     (body
