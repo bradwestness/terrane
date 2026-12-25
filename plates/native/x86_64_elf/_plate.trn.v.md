@@ -8,7 +8,7 @@ with zero Rust, zero C compiler, zero libc, and zero external linker.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 112 KB
+- Wasm size: <= 120 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Max fn params: <= 12

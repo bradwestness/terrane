@@ -124,6 +124,28 @@ Zero-copy, length-bounded socket write of `data[off..off+length)` with `MSG_NOSI
 (`WRITE_EAGAIN`) on non-blocking backpressure before any byte was written, or `-1` (`WRITE_ERR`) on
 invalid range or socket error.
 
+### `writev_slices(fd: int, b1: bytes, b2: bytes, meta: buf) -> int`
+
+Zero-allocation 2-slice scatter-gather socket write sending `b1[meta[0]..meta[0]+meta[1])` followed
+by `b2[meta[2]..meta[2]+meta[3])` in a single syscall (`sendmsg(MSG_NOSIGNAL)` on Linux, `writev`
+on macOS, two back-to-back Winsock `send` calls on Windows). Validates `len(meta) >= 4` and both
+slice bounds before issuing the syscall. Returns total bytes written (`>= 0`), `-2` (`WRITE_EAGAIN`)
+on non-blocking backpressure before any byte was written, or `-1` (`WRITE_ERR`) on invalid range or
+socket error.
+
+- Given `len(meta) >= 4`
+- Unchecked: `delegates to OS net.writev scatter-gather socket syscall`
+
+### `writev_all(fd: int, b1: bytes, off1: int, len1: int, b2: bytes, off2: int, len2: int) -> bool`
+
+Writes `b1[off1..off1+len1)` followed by `b2[off2..off2+len2)` completely to `fd` using zero-copy
+scatter-gather `net.writev` (and `write_slice` for any remaining tail of `b2`), looping across
+partial writes and `WRITE_EAGAIN` (`poll_fds` with 5 s timeout). Returns `true` iff all
+`len1 + len2` bytes were written.
+
+- Given `0 <= off1 and 0 <= len1 and off1 <= len(b1) and len1 <= len(b1) - off1 and 0 <= off2 and 0 <= len2 and off2 <= len(b2) and len2 <= len(b2) - off2`
+- Unchecked: `loops over OS net.writev / net.tcp_write_slice / poll_fds syscalls`
+
 ### `mux_create() -> int`
 
 Creates an `O(ready)` OS readiness multiplexer (`epoll_create1(EPOLL_CLOEXEC)` on Linux, `kqueue()`

@@ -6,6 +6,7 @@
   (use std/fs/direct as fsd)
   (use std/http/server as hs)
   (use std/http/serve as serve)
+  (use ext/http/server as xsrv)
   (use ext/http/stream as st)
 
   (const CHUNK_BYTES i64 65536)
@@ -271,6 +272,8 @@
     (req (and (ge start 0) (ge total_bytes 0)))
     (ret bool)
     (body
+      (if (and (get sr ok) (not (get sr is_chunked)))
+        (then (ret (call xsrv::sendfile_all (get sr cfd) fd start total_bytes))))
       (let_mut pos start)
       (let_mut rem total_bytes)
       (let_mut guard 0)

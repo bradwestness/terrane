@@ -10,9 +10,9 @@
   (const I64_MIN i64 -9223372036854775808)
 
   ; Table capacities & layout inside `st` (`buf`)
-  (const MAX_CONSTS i64 512)
-  (const MAX_STRUCTS i64 256)
-  (const MAX_FNS i64 512)
+  (const MAX_CONSTS i64 1024)
+  (const MAX_STRUCTS i64 512)
+  (const MAX_FNS i64 2048)
   (const MAX_SHADOW i64 512)
   (const MAX_SRA i64 32)
   (const MAX_REN i64 512)
@@ -20,23 +20,23 @@
   (const MAX_INL_NODES i64 200)
   (const MAX_BRANCH_INL_NODES i64 32)
   (const MAX_ALLOC_INL_NODES i64 20)
-  (const MAX_INL_BUDGET i64 2400)
+  (const MAX_INL_BUDGET i64 4800)
 
   ; State header offsets in `st` (words `0..15`):
   ;   0: const_cnt    1: struct_cnt   2: fn_cnt       3: shadow_cnt
   ;   4: sra_cnt      5: ren_cnt      6: inl_uid      7: inl_budget
   ;   8: cur_fn_eff   9: cur_fn_h    10: cur_fn_len  11: cur_uid
   ;  12: sra_uid     13: inl_depth   14: opt_abort (fail-closed fallback to unoptimized `src`)
-  (const CONSTS_BASE i64 16)       ; 512 * 4 = 2048 -> ends 2064
-  (const STRUCTS_BASE i64 2064)    ; 256 * 20 = 5120 -> ends 7184
-  (const FNS_BASE i64 7184)        ; 512 * 8 = 4096 -> ends 11280
-  (const SHADOW_BASE i64 11280)    ; 512 * 2 = 1024 -> ends 12304
-  (const SRA_BASE i64 12304)       ; 32 * 5  = 160  -> ends 12464
-  (const REN_BASE i64 12464)       ; 512 * 5 = 2560 -> ends 15024
-  (const SCAN_STK_BASE i64 15024)  ; 256 words      -> ends 15280
-  (const TMP_ARGS_BASE i64 15280)  ; 16 * 5  = 80   -> ends 15360
-  (const CALL_CNT_BASE i64 15360)  ; 512 words      -> ends 15872
-  (const ST_WORDS i64 15904)
+  (const CONSTS_BASE i64 16)       ; 1024 * 4 = 4096 -> ends 4112
+  (const STRUCTS_BASE i64 4112)    ; 512 * 20 = 10240 -> ends 14352
+  (const FNS_BASE i64 14352)       ; 2048 * 8 = 16384 -> ends 30736
+  (const SHADOW_BASE i64 30736)    ; 512 * 2  = 1024 -> ends 31760
+  (const SRA_BASE i64 31760)       ; 32 * 5   = 160  -> ends 31920
+  (const REN_BASE i64 31920)       ; 512 * 5  = 2560 -> ends 34480
+  (const SCAN_STK_BASE i64 34480)  ; 256 words       -> ends 34736
+  (const TMP_ARGS_BASE i64 34736)  ; 16 * 5   = 80   -> ends 34816
+  (const CALL_CNT_BASE i64 34816)  ; 2048 words      -> ends 36864
+  (const ST_WORDS i64 36896)
 
   ; Returns `k` (`1..=62`) when `v == (1 << k)`, or `-1` otherwise.
   (fn pow2_shift

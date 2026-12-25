@@ -485,6 +485,7 @@
     (body
       (ret (or (call cur::slices_eq src s n ".git" 0 4)
                (call cur::slices_eq src s n ".trn" 0 4)
+               (call cur::slices_eq src s n ".terrane" 0 8)
                (call cur::slices_eq src s n "target" 0 6)
                (call cur::slices_eq src s n "site-dist" 0 9)
                (call cur::slices_eq src s n "node_modules" 0 12)))))

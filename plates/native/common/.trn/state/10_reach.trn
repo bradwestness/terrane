@@ -70,6 +70,8 @@
       (if (call span_eq_lit src off ln "sys.mem_stats") (then (ret 115)))
       (if (call span_eq_lit src off ln "net.tcp_listen_v6") (then (ret 117)))
       (if (call span_eq_lit src off ln "net.tcp_connect_v6") (then (ret 118)))
+      (if (call span_eq_lit src off ln "net.writev") (then (ret 119)))
+      (if (call span_eq_lit src off ln "fs.sendfile") (then (ret 120)))
       (if (call span_eq_lit src off ln "http.tls_fetch") (then (ret 59)))
       (if (call span_eq_lit src off ln "db.has") (then (ret 40)))
       (if (call span_eq_lit src off ln "db.get") (then (ret 41)))
@@ -104,6 +106,13 @@
       (if (call span_eq_lit src off ln "proc.pipe_write") (then (ret 83)))
       (if (call span_eq_lit src off ln "proc.pipe_read") (then (ret 84)))
       (if (call span_eq_lit src off ln "proc.pipe_close") (then (ret 85)))
+      (ret -1)))
+
+  (fn host_op_rt_slot_ffi
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
       (if (call span_eq_lit src off ln "ffi.open") (then (ret 123)))
       (if (call span_eq_lit src off ln "ffi.sym") (then (ret 123)))
       (if (call span_eq_lit src off ln "ffi.close") (then (ret 123)))
@@ -125,7 +134,9 @@
     (body
       (let s1 (call host_op_rt_slot_io_fs src off ln))
       (if (ge s1 0) (then (ret s1)))
-      (ret (call host_op_rt_slot_sys src off ln))))
+      (let s2 (call host_op_rt_slot_sys src off ln))
+      (if (ge s2 0) (then (ret s2)))
+      (ret (call host_op_rt_slot_ffi src off ln))))
 
   (fn mark_rt_slot
     (params (mut ctx EmitState) (val slot i64))

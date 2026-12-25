@@ -18,6 +18,7 @@ helpers, and elapsed-time access logging `log_request`).
 - `std/alloc` (allow: `alloc`)
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
+- `std/fs` (allow: `alloc, fs`)
 - `std/http` (allow: `alloc, net`)
 
 ## Limits
@@ -280,3 +281,30 @@ Returns `0` when completely flushed, `1` if more bytes remain (`EAGAIN`, keep `P
 Returns `true` iff `slot`'s input slab slice currently contains at least 24 bytes starting with
 the RFC 9113 HTTP/2 prior-knowledge client preface (`"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"`),
 enabling zero-allocation HTTP/2 detection in `io_uring`/`epoll`/`kqueue` event loops.
+
+### `sendfile_slice(out_fd: int, in_fd: int, off: int, length: int) -> int`
+
+Zero-copy kernel file-to-socket transfer of up to `length` bytes from open file descriptor `in_fd`
+at byte offset `off` directly to socket descriptor `out_fd` (`sendfile(2)` on Linux, stacked
+`pread`+`write` on macOS, returns `-1` on Windows for caller fallback). Returns bytes transferred
+(`>= 0`), `-2` (`WRITE_EAGAIN`) on non-blocking socket backpressure, or `-1` on error/unsupported.
+
+- Unchecked: `delegates to OS fs.sendfile kernel transfer syscall`
+
+### `sendfile_all(out_fd: int, in_fd: int, off: int, length: int) -> bool`
+
+Transfers all `length` bytes from open file descriptor `in_fd` starting at `off` to socket `out_fd`
+using `fs.sendfile` (looping across partial transfers and `WRITE_EAGAIN` via `poll_fds`), with an
+automatic portable `std/fs/direct::pread` + `std/http/serve::write_slice` fallback whenever
+`fs.sendfile` returns `-1` (such as on Windows). Returns `true` iff all `length` bytes were sent.
+
+- Given `off >= 0 and length >= 0`
+- Unchecked: `loops over OS fs.sendfile / pread / tcp_write_slice / poll_fds syscalls`
+
+### `file_size_fd(fd: int) -> int`
+
+Determines the exact byte size of an open read-only file descriptor `fd` using O(log N) positional
+`pread` probing without allocating or reading the file contents into memory.
+
+- Returns `result >= 0`
+- Unchecked: `binary-searches OS file size via positional fs.pread`
