@@ -14,7 +14,7 @@ serialization (`format_http_response` and `format_chunked_response`).
 - `std/http` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 40 KB
 - Memory: <= 512 KB
 - Fuel: <= 1,000,000
 - Overflow: checked

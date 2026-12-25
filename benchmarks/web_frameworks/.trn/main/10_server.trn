@@ -56,7 +56,7 @@
                 (let he0 (call find_head_end big 0 total))
                 (if (and (gt he0 0) (le he0 total))
                   (then
-                    (let clv (call find_content_length_i64 big 0 he0))
+                    (let clv (call hw::find_content_length_i64 big 0 he0))
                     (if (and (gt clv 0) (le clv 4194304) (le (add he0 clv) MAX_LARGE_REQ))
                       (then (set need_total (add he0 clv))))))))))
         (if (ge total MAX_LARGE_REQ) (then (set used -413) (break)))

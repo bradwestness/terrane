@@ -9,6 +9,8 @@
   (use std/http/wire as hw)
   (use std/http/server as hs)
   (use std/http/serve as http)
+  (use std/compress/deflate as def)
+  (use ext/brotli/codec as br)
   (use ext/http/server as xsrv)
   (use ext/postgres/client as pg)
   (use httparena/core as core)
@@ -44,7 +46,7 @@
                 (let he0 (call find_head_end big 0 total))
                 (if (and (gt he0 0) (le he0 total))
                   (then
-                    (let clv (call find_content_length_i64 big 0 he0))
+                    (let clv (call hw::find_content_length_i64 big 0 he0))
                     (if (and (gt clv 0) (le clv 4194304) (le (add he0 clv) MAX_LARGE_REQ))
                       (then (set need_total (add he0 clv))))))))))
         (if (ge total MAX_LARGE_REQ) (then (set used -413) (break)))
@@ -388,8 +390,32 @@
       (let tpl_html (call hw::build_response_prefix 200 "text/html; charset=utf-8" true "" "" ob))
       (let tpl_404 (call hw::build_static_response 404 "text/plain" "not found" true "" "" ob))
       (ret (new WorkerScratch (alloc_bytes 32) (alloc_bytes 65536)
-                (alloc 8) (alloc 3) (alloc 6)
+                (alloc 8) (alloc 3) (alloc 6) (alloc 2)
+                (call def::deflate_scratch_new) (call br::brotli_scratch_new)
                 tpl_pipe tpl_plain tpl_json tpl_json_gz tpl_json_br tpl_octet tpl_html tpl_404))))
+
+  (fn dispatch_ready_event
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val rev i64) (val own_lfd bool)
+            (ref sh ServerShared) (mut db pg::PgConn) (mut sc WorkerScratch)
+            (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
+    (eff alloc async clock fs net)
+    (ret bool)
+    (body
+      (if (eq slot -2)
+        (then (do (call at::atomic_store (get sh stop_flag) 1)) (ret false))
+        (elif (eq slot -1)
+          (let _acc (call xsrv::pool_accept_batch pool (select own_lfd 256 8))))
+        (elif (ne (band rev (bor POLL_ERR POLL_HUP)) 0)
+          (do (call xsrv::pool_close_slot pool slot)))
+        (else
+          (let_mut live_rev rev)
+          (if (ne (band live_rev POLL_OUT) 0)
+            (then
+              (if (lt (call xsrv::pool_flush_out pool slot) 0)
+                (then (do (call xsrv::pool_close_slot pool slot)) (set live_rev 0)))))
+          (if (ne (band live_rev POLL_IN) 0)
+            (then (do (call process_slot pool slot sh db sc rx_tmp tx_buf ls))))))
+      (ret true)))
 
   (fn server_worker
     (params (ref arg WorkerArg))
@@ -419,20 +445,7 @@
         (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128))) (decreases (sub n_ev pi)) (lt pi n_ev)
           (let slot (call xsrv::pool_ready_slot pool pi))
           (let rev (call xsrv::pool_ready_events pool pi))
-          (if (eq slot -2)
-            (then (do (call at::atomic_store (get sh stop_flag) 1)) (break))
-            (elif (eq slot -1)
-              (let _acc (call xsrv::pool_accept_batch pool (select own_lfd 256 8))))
-            (elif (ne (band rev (bor POLL_ERR POLL_HUP)) 0)
-              (do (call xsrv::pool_close_slot pool slot)))
-            (else
-              (let_mut live_rev rev)
-              (if (ne (band live_rev POLL_OUT) 0)
-                (then
-                  (if (lt (call xsrv::pool_flush_out pool slot) 0)
-                    (then (do (call xsrv::pool_close_slot pool slot)) (set live_rev 0)))))
-              (if (ne (band live_rev POLL_IN) 0)
-                (then (do (call process_slot pool slot sh db sc rx_tmp tx_buf ls))))))
+          (if (not (call dispatch_ready_event pool slot rev own_lfd sh db sc rx_tmp tx_buf ls)) (then (break)))
           (set pi (add pi 1))))
       (do (call xsrv::pool_close_all pool))
       (do (call pg::pg_close db))

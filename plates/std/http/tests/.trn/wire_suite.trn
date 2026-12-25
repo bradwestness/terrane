@@ -98,6 +98,22 @@
         (then (ret false)))
       (ret true)))
 
+  (fn check_wire_slice_helpers
+    (params (ref ae_req bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let hsp (alloc 2))
+      (if (not (call hw::find_header_slice ae_req 0 (len ae_req) "accept-encoding" hsp)) (then (ret false)))
+      (let ho (load hsp 0)) (let hl (load hsp 1))
+      (if (or (lt ho 0) (lt hl 0) (gt ho (len ae_req)) (gt hl (sub (len ae_req) ho))) (then (ret false)))
+      (if (not (call hw::header_has_token_ci_slice ae_req ho hl "br")) (then (ret false)))
+      (if (call hw::header_has_token_ci_slice ae_req ho hl "zstd") (then (ret false)))
+      (if (ne (call hw::find_content_length_i64 "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 123\r\n\r\n" 0 50) 123) (then (ret false)))
+      (if (not (call hw::find_query_slice "seed=abcdefgh&m=2" 0 17 "seed" hsp)) (then (ret false)))
+      (if (or (ne (load hsp 0) 5) (ne (load hsp 1) 8)) (then (ret false)))
+      (ret (eq (call hw::parse_query_i64_slice "seed=abcdefgh&m=-7" 0 18 "m" 1) -7))))
+
   (fn test_parse_request_span_and_slice_response
     (params)
     (eff alloc)
@@ -140,6 +156,7 @@
       (if (ne (call hw::parse_request_span_at ae_req 0 (len ae_req) sp) (len ae_req)) (then (ret false)))
       (if (ne (band (load sp 1) 7) 5) (then (ret false)))
       (if (ne (band (shr_u (load sp 1) 16) 65535) (len ae_req)) (then (ret false)))
+      (if (not (call check_wire_slice_helpers ae_req)) (then (ret false)))
       ; Incomplete chunked body returns 0 (wait for more bytes)
       (if (ne (call hw::parse_request_span_at ch_req 0 (sub (len ch_req) 3) sp) 0) (then (ret false)))
       ; 3. Zero-copy push_fast_response_slice

@@ -65,6 +65,56 @@
       (do (call store_u32_le out (add tpos 4) isize))
       (ret (new GzipResult true def::ERR_OK out))))
 
+  ; Zero-allocation RFC 1952 GZIP compressor writing header + DEFLATE + trailer directly into `sc.out[0..result)`.
+  (fn gzip_compress_slice_into
+    (params (ref src bytes) (val start i64) (val length i64) (mut sc def::DeflateScratch))
+    (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le start (len src)) (le length (sub (len src) start))))
+    (ens (or (eq result -1) (and (ge result 18) (le result (len (get sc out))))))
+    (ret i64)
+    (body
+      (if (lt (len (get sc out)) 64)
+        (then (set_field sc out (alloc_bytes 65536))))
+      (let hbuf (get sc out))
+      (if (lt (len hbuf) 18) (then (ret -1)))
+      (store_u8 hbuf 0 31)
+      (store_u8 hbuf 1 139)
+      (store_u8 hbuf 2 8)
+      (store_u8 hbuf 3 0)
+      (store_u8 hbuf 4 0)
+      (store_u8 hbuf 5 0)
+      (store_u8 hbuf 6 0)
+      (store_u8 hbuf 7 0)
+      (store_u8 hbuf 8 0)
+      (store_u8 hbuf 9 255)
+      (let end_p (call def::deflate_compress_slice_into src start length sc 10))
+      (if (or (lt end_p 10) (gt end_p (sub def::MAX_DECOMPRESS_BYTES 8))) (then (ret -1)))
+      (let need (add end_p 8))
+      (if (lt (len (get sc out)) need)
+        (then
+          (let nb (alloc_bytes need))
+          (copy_bytes nb 0 (get sc out) 0 end_p)
+          (set_field sc out nb)))
+      (let obuf (get sc out))
+      (if (lt (len obuf) need) (then (ret -1)))
+      (let crc (call chk::crc32_slice src start length))
+      (let isize (band length 4294967295))
+      (do (call store_u32_le obuf end_p crc))
+      (do (call store_u32_le obuf (add end_p 4) isize))
+      (ret need)))
+
+  ; Convenience wrapper returning a zero-copy `GzipResult` view over `sc.out`.
+  (fn gzip_compress_slice_with
+    (params (ref src bytes) (val start i64) (val length i64) (mut sc def::DeflateScratch))
+    (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le start (len src)) (le length (sub (len src) start))))
+    (ens (or (get result ok) (ne (get result err) 0)))
+    (ret GzipResult)
+    (body
+      (let n (call gzip_compress_slice_into src start length sc))
+      (if (lt n 18) (then (ret (new GzipResult false def::ERR_LIMIT ""))))
+      (ret (new GzipResult true def::ERR_OK (subslice_bytes (get sc out) 0 n)))))
+
   (fn gzip_decompress
     (params (ref src bytes) (val max_out i64))
     (eff alloc)

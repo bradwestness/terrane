@@ -38,6 +38,32 @@ Compresses `src` into a valid RFC 7932 Brotli stream using LZ77 + canonical pref
 compressed meta-block, automatically falling back to an RFC 7932 uncompressed meta-block when
 `src` is incompressible (or an empty meta-block for `""`).
 
+### `brotli_scratch_new() -> BrotliScratch`
+
+Allocates a reusable `BrotliScratch` (LZ77 hash table, command arrays, prefix codebooks, and
+64 KiB output buffer) so servers and loops can compress repeated payloads via
+`brotli_compress_slice_with` with zero per-call table allocations.
+
+- Returns `len(result.head) == 4096 and len(result.out) == 65536`
+
+### `brotli_compress_slice_into(src: bytes, start: int, length: int, sc: BrotliScratch) -> int`
+
+Zero-allocation RFC 7932 Brotli compressor writing the compressed (or uncompressed fallback)
+stream directly into `sc.out[0..result)`. Returns total compressed byte length (`>= 1`) on success
+or `-1` on error (zero heap allocations whenever `sc.out` has sufficient capacity).
+
+- Given `0 <= start and 0 <= length and start <= len(src) and length <= len(src) - start`
+- Returns `result == -1 or (1 <= result and result <= len(sc.out))`
+
+### `brotli_compress_slice_with(src: bytes, start: int, length: int, sc: BrotliScratch) -> BrotliResult`
+
+Compresses `src[start..start + length)` into a valid RFC 7932 Brotli stream using reusable
+scratch `sc` and returns a zero-copy `BrotliResult` view into `sc.out` (valid until the next call
+reusing `sc`).
+
+- Given `0 <= start and 0 <= length and start <= len(src) and length <= len(src) - start`
+- Returns `result.ok or result.err != 0`
+
 ### `brotli_decompress(src: bytes, max_out: int) -> BrotliResult`
 
 Decompresses an RFC 7932 Brotli stream up to `max_out` bytes, failing closed with `err == 3`

@@ -51,10 +51,16 @@
     (field buf i64)
     (field cnt i64))
 
+  (struct DeflateScratch
+    (field head buf)
+    (field prev buf)
+    (field out bytes)
+    (field bw BitWriter))
+
   (fn mk_err
     (params (val code i64))
     (eff alloc)
-    (ens (and (not (get result ok)) (eq (len (get result data)) 0)))
+    (ens (and (not (get result ok)) (eq (get result err) code) (eq (len (get result data)) 0)))
     (ret CompressResult)
     (body (ret (new CompressResult false code ""))))
 
