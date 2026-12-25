@@ -65,14 +65,14 @@ out_path = pathlib.Path(sys.argv[2])
 
 presets = {
     "order_fsm": {
-        "label": "order_fsm.trn.v.md — Order Fulfillment & Payment Lifecycle (FSM + Z3)",
+        "label": "Order Fulfillment Lifecycle (FSM + Z3)",
         "specPath": "examples/snippets/order_fsm.trn.v.md",
         "modulePath": "examples/snippets/.trn/order_fsm.trn",
         "spec": (root / "examples/snippets/order_fsm.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "examples/snippets/.trn/order_fsm.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent accidentally allowed cancelling a Shipped order",
-        "bugExplanation": "The spec's contract guarantees `tag(state) >= 3 => result < 0`: terminal orders (Shipped, Cancelled, Refunded) can never transition. Suppose an agent adds a buggy shortcut allowing `Shipped -> Cancelled`. Click 'Prove Live with Z3' to watch Z3 refute it with the exact failing state & event—without reading `.trn`.",
+        "bugExplanation": "The spec guarantees `tag(state) >= 3 => result < 0`: terminal orders (Shipped, Cancelled, Refunded) can never transition. Click 'Prove with Z3' to watch Z3 refute the buggy transition with the exact failing state and event.",
         "buggySource": """(module examples/order_fsm
   (enum OrderState
     (variant Pending)
@@ -125,14 +125,14 @@ presets = {
         "argHint": "state: 0=Pending, 1=Authorized, 2=Captured, 3=Shipped, 4=Cancelled, 5=Refunded · event: 0=Authorize, 1=Capture, 2=Ship, 3=Cancel, 4=Refund (try 3, 3 for Shipped+Cancel -> -1)",
     },
     "async_hedged_fetch": {
-        "label": "async_hedged_fetch.trn.v.md — Hedged Multi-Region RPC & Timeout Cancellation (async)",
+        "label": "Hedged Multi-Region RPC (deterministic async)",
         "specPath": "examples/snippets/async_hedged_fetch.trn.v.md",
         "modulePath": "examples/snippets/.trn/async_hedged_fetch.trn",
         "spec": (root / "examples/snippets/async_hedged_fetch.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "examples/snippets/.trn/async_hedged_fetch.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent violated timeout SLA postcondition & slept negative ms",
-        "bugExplanation": "The spec requires `fetch_with_timeout` to return either `payload` or `TIMEOUT_CODE (-1)` and forbids negative sleep durations. Click 'Prove Live with Z3' to watch Z3 catch both violations with concrete counterexamples.",
+        "bugExplanation": "The spec requires `fetch_with_timeout` to return either `payload` or `TIMEOUT_CODE (-1)` and forbids negative sleep durations. Click 'Prove with Z3' to watch Z3 catch both violations with concrete counterexamples.",
         "buggySource": """(module examples/async_hedged_fetch
   (const TIMEOUT_CODE i64 -1)
 
@@ -148,12 +148,13 @@ presets = {
 """,
         "defaultFn": "hedged_request",
         "mode": "scalar",
+        "showSeed": True,
         "defaultText": "",
         "defaultArgs": "20, 40, 15, 250",
         "argHint": "hedged_request(base_ms, jitter_ms, hedge_delay_ms, timeout_ms) -> 101=Primary, 202=Backup, -1=Timeout (change Seed to test deterministic replay!)",
     },
     "caesar_cipher": {
-        "label": "caesar_cipher.trn.v.md — Bounds-Proved UTF-8 Text Processor (alloc)",
+        "label": "UTF-8 Caesar Cipher (bounds proof)",
         "specPath": "examples/snippets/caesar_cipher.trn.v.md",
         "modulePath": "examples/snippets/.trn/caesar_cipher.trn",
         "spec": (root / "examples/snippets/caesar_cipher.trn.v.md").read_text(encoding="utf-8"),
@@ -186,7 +187,7 @@ presets = {
         "argHint": "shift_ascii(text, shift) rotates ASCII letters by 0..25 with Z3-proved zero out-of-bounds reads",
     },
     "geometry": {
-        "label": "geometry.trn.v.md — Bounding Boxes, Structs & Growable Arenas (alloc)",
+        "label": "Bounding Box Geometry (Only: alloc)",
         "specPath": "examples/snippets/geometry.trn.v.md",
         "modulePath": "examples/snippets/.trn/geometry.trn",
         "spec": (root / "examples/snippets/geometry.trn.v.md").read_text(encoding="utf-8"),
@@ -211,7 +212,7 @@ presets = {
         "argHint": "rect_right_edge(x, y, w, h) allocates typed Point/Rect structs in linear memory and computes right edge x + w",
     },
     "hello_world": {
-        "label": "hello_world.trn.v.md — Least-Privilege UTF-8 Console Logger (Only: io)",
+        "label": "Least-Privilege Logger (Only: io)",
         "specPath": "examples/snippets/hello_world.trn.v.md",
         "modulePath": "examples/snippets/.trn/hello_world.trn",
         "spec": (root / "examples/snippets/hello_world.trn.v.md").read_text(encoding="utf-8"),
@@ -237,7 +238,7 @@ presets = {
         "argHint": "greet(times) writes static UTF-8 data to stdout 1..10 times with zero heap allocation",
     },
     "sexpr_lexer": {
-        "label": "compiler/sexpr_lexer.trn.v.md — Self-Compile Terrane's Own Lexer! (+ _plate.trn.v.md)",
+        "label": "Self-Compile Terrane's Own Lexer (compiler)",
         "specPath": "plates/compiler/sexpr_lexer.trn.v.md",
         "modulePath": "plates/compiler/.trn/sexpr_lexer.trn",
         "policyPath": "plates/compiler/_plate.trn.v.md",

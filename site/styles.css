@@ -1546,7 +1546,129 @@ pre code {
   outline: 1px solid var(--accent);
 }
 
-/* Verification Gates */
+/* Compact Verdict Card & Inline Status Strip */
+.pg-verdict-card {
+  padding: 0.9rem 1rem;
+  background: var(--paper-elevated);
+  border-bottom: 1px solid var(--rule);
+  border-left: 3px solid var(--rule-strong);
+}
+
+.pg-verdict-card[data-state="pass"] {
+  border-left-color: var(--sage);
+}
+
+.pg-verdict-card[data-state="fail"] {
+  border-left-color: var(--crimson);
+  background: var(--crimson-soft);
+}
+
+.pg-verdict-card[data-state="warn"],
+.pg-verdict-card[data-state="running"] {
+  border-left-color: var(--ochre);
+}
+
+.pg-verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.pg-verdict-copy {
+  min-width: 0;
+  flex: 1 1 190px;
+}
+
+.pg-verdict-title {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pg-verdict-summary {
+  margin-top: 0.18rem;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.pg-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+
+.pg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+}
+
+.pg-chip[data-state="pass"] {
+  background: var(--sage-soft);
+  border-color: rgba(47, 93, 73, 0.35);
+  color: var(--sage);
+}
+
+.pg-chip[data-state="fail"] {
+  background: var(--crimson-soft);
+  border-color: rgba(153, 46, 41, 0.4);
+  color: var(--crimson);
+}
+
+.pg-chip[data-state="warn"],
+.pg-chip[data-state="ready"],
+.pg-chip[data-state="running"] {
+  background: var(--ochre-soft);
+  border-color: rgba(138, 97, 28, 0.35);
+  color: var(--ochre);
+}
+
+.pg-chip[data-state="blocked"] {
+  opacity: 0.55;
+}
+
+.pg-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-elevated);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  cursor: pointer;
+}
+
+.pg-link-btn:hover:not(:disabled) {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+}
+
+.pg-link-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pg-hood-path {
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+}
+
+/* Verification Gates (inside Under the Hood -> Passes) */
 .gate-list {
   display: flex;
   flex-direction: column;
@@ -1611,7 +1733,7 @@ pre code {
 }
 
 .pg-proof-panel {
-  margin: 0 0.9rem 0.75rem;
+  margin: 0.75rem 0 0;
   padding: 0.65rem 0.8rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--rule);

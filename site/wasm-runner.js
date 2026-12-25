@@ -87,6 +87,8 @@ export function syncRunnerControls(run, preset) {
   if (blockedEl) blockedEl.hidden = true;
   dlBtn.disabled = false;
 
+  const fnWrap = byId("pg-exec-fn-wrap");
+  const seedWrap = byId("pg-exec-seed-wrap");
   const prev = fnSel.value;
   fnSel.replaceChildren();
   for (const name of run.emitted.exports) {
@@ -102,6 +104,8 @@ export function syncRunnerControls(run, preset) {
   ) {
     fnSel.value = preset.defaultFn;
   }
+  if (fnWrap) fnWrap.hidden = run.emitted.exports.length <= 1;
+  if (seedWrap) seedWrap.hidden = !preset?.showSeed;
   syncRunnerInputVisibility();
 }
 

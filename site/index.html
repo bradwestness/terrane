@@ -559,35 +559,35 @@ and returns `0` on success or `2` on invalid flags.
 
       <!-- Section 4: Interactive Verification Workbench -->
       <section id="playground" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Interactive Verification Workbench</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Try It Live in Your Browser</h2>
         <div class="prose">
           <p>
-            The workbench below runs Terrane's own self-hosted WebAssembly compiler alongside <strong><code>z3.wasm</code></strong> directly inside your browser with no server backend. Edit any <code>.trn.v.md</code> specification, toggle <em>Simulate Agent Bug</em> to watch the compiler catch an unauthorized capability or contract defect, run live Z3 proofs, and execute the compiled <code>.wasm</code> binary immediately.
+            Terrane's self-hosted WebAssembly compiler and <strong><code>z3.wasm</code></strong> run right here in your browser with no backend. Pick an example, edit its <code>.trn.v.md</code> spec, or toggle <em>Inject Bug</em> to watch Terrane reject a bad agent implementation before any <code>.wasm</code> runs.
           </p>
         </div>
 
         <figure class="plate-figure workbench-figure">
           <figcaption class="exhibit-caption">
             <span class="exhibit-label">Plate I</span>
-            <span>Live in-browser Terrane compiler, policy checker, Z3 SMT prover, and WebAssembly sandbox.</span>
+            <span>Interactive browser sandbox: edit the human spec, prove with Z3, and run the verified <code>.wasm</code>.</span>
           </figcaption>
 
           <div class="pg-shell">
             <!-- Top Toolbar -->
             <div class="pg-toolbar">
               <div class="pg-controls pg-controls-grow">
-                <label for="pg-preset" class="pg-label">Specimen:</label>
+                <label for="pg-preset" class="pg-label">Example</label>
                 <select id="pg-preset" class="pg-select pg-select-wide" aria-label="Terrane spec preset"></select>
               </div>
               <div class="pg-controls">
                 <div class="pg-seg" role="group" aria-label="Agent implementation mode">
                   <button class="pg-seg-btn active" type="button" data-agent-mode="verified" aria-pressed="true">
                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                    <span>Verified Agent Impl</span>
+                    <span>Verified</span>
                   </button>
                   <button class="pg-seg-btn pg-seg-danger" type="button" data-agent-mode="buggy" aria-pressed="false">
                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>
-                    <span>Simulate Agent Bug</span>
+                    <span>Inject Bug</span>
                   </button>
                 </div>
               </div>
@@ -606,95 +606,56 @@ and returns `0` on success or `2` on invalid flags.
 
             <!-- Two-Column Workflow -->
             <div class="pg-workflow">
-              <!-- Stage 1: Human-Authored Spec -->
+              <!-- Left: Human-Authored Spec -->
               <div class="pg-stage-spec">
                 <div class="pg-pane-head">
                   <div class="pg-pane-title">
-                    <span class="stage-num">1</span>
                     <span>Human Spec</span>
                     <code id="pg-spec-path">examples/snippets/order_fsm.trn.v.md</code>
                   </div>
                   <div class="pg-view-toggle">
-                    <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
-                    <button class="pg-view-btn" type="button" data-spec-view="edit">Edit .trn.v.md</button>
-                    <button class="pg-view-btn" type="button" data-spec-view="wit">Generated .wit</button>
+                    <button class="pg-view-btn active" type="button" data-spec-view="rendered">Preview</button>
+                    <button class="pg-view-btn" type="button" data-spec-view="edit">Edit</button>
                     <button id="pg-spec-reset" class="pg-view-btn pg-spec-reset" type="button" hidden>Reset</button>
                   </div>
                 </div>
-                <div id="pg-spec-pills" class="spec-pill-bar"></div>
                 <div id="pg-spec-rendered" class="md-spec-body"></div>
                 <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" hidden aria-label="Editable Terrane .trn.v.md specification"></textarea>
-                <pre id="pg-spec-wit" class="pg-raw-spec" hidden></pre>
               </div>
 
-              <!-- Stage 2 & 3: Verification Gates & Live Execution -->
+              <!-- Right: Single Verdict Card + Streamlined Live Runner -->
               <div class="pg-stage-right">
-                <div class="pg-pane-head">
-                  <div class="pg-pane-title">
-                    <span class="stage-num">2</span>
-                    <span>Verification Pipeline</span>
-                    <span class="pg-sub-tag">Zero manual code review</span>
+                <div id="pg-verdict-card" class="pg-verdict-card" data-state="running">
+                  <div class="pg-verdict-head">
+                    <div class="pg-verdict-copy">
+                      <strong id="pg-verdict-title" class="pg-verdict-title">Checking...</strong>
+                      <div id="pg-verdict-summary" class="pg-verdict-summary">Loading self-hosted browser compiler...</div>
+                    </div>
+                    <button id="pg-prove-btn" class="btn btn-primary btn-sm" type="button" disabled>
+                      <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+                      <span>Prove with Z3</span>
+                    </button>
                   </div>
-                  <button id="pg-prove-btn" class="btn btn-primary btn-sm" type="button" disabled>
-                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-                    <span>Prove Live with Z3</span>
-                  </button>
+
+                  <div class="pg-status-strip" aria-label="Verification status">
+                    <span id="chip-spec" class="pg-chip" data-state="running">Spec</span>
+                    <span id="chip-check" class="pg-chip" data-state="running">Capabilities</span>
+                    <span id="chip-prove" class="pg-chip" data-state="ready">Z3</span>
+                    <span id="chip-emit" class="pg-chip" data-state="running">Wasm</span>
+                  </div>
+
+                  <pre id="pg-proof-panel" class="pg-proof-panel" hidden></pre>
                 </div>
 
-                <div class="gate-list">
-                  <div id="gate-spec" class="gate-card" data-state="running">
-                    <div class="gate-head">
-                      <strong>Spec, Policy &amp; Boundary</strong>
-                      <code>spec_parser + plate_linker + orchestrator.wasm</code>
-                    </div>
-                    <div id="gate-spec-detail" class="gate-detail">Loading self-hosted spec verifier...</div>
-                  </div>
-
-                  <div id="gate-parse" class="gate-card" data-state="running">
-                    <div class="gate-head">
-                      <strong>Lex &amp; Parse</strong>
-                      <code>sexpr_lexer + sexpr_parser.wasm</code>
-                    </div>
-                    <div id="gate-parse-detail" class="gate-detail">Loading self-hosted compiler...</div>
-                  </div>
-
-                  <div id="gate-check" class="gate-card" data-state="running">
-                    <div class="gate-head">
-                      <strong>Static &amp; Capability Boundary</strong>
-                      <code>ir_checker.wasm</code>
-                    </div>
-                    <div id="gate-check-detail" class="gate-detail">Waiting...</div>
-                  </div>
-
-                  <div id="gate-prove" class="gate-card" data-state="ready">
-                    <div class="gate-head">
-                      <strong>Z3 Formal Proof Gate</strong>
-                      <code>smt_vcgen.wasm + z3.wasm</code>
-                    </div>
-                    <div id="gate-prove-detail" class="gate-detail">Waiting...</div>
-                  </div>
-
-                  <div id="gate-emit" class="gate-card" data-state="running">
-                    <div class="gate-head">
-                      <strong>Validated WebAssembly Artifact</strong>
-                      <code>wasm_emit.wasm</code>
-                    </div>
-                    <div id="gate-emit-detail" class="gate-detail">Waiting...</div>
-                  </div>
-                </div>
-
-                <pre id="pg-proof-panel" class="pg-proof-panel" hidden></pre>
-
-                <!-- Stage 3: Live Wasm Execution -->
+                <!-- Live Wasm Execution -->
                 <div class="pg-exec-card">
                   <div class="pg-pane-head pg-pane-head-inner">
                     <div class="pg-pane-title">
-                      <span class="stage-num">3</span>
-                      <span>Execute Verified <code>.wasm</code></span>
+                      <span>Run in Browser</span>
                     </div>
-                    <button id="pg-download-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+                    <button id="pg-download-btn" class="pg-link-btn" type="button" disabled>
                       <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                      <span>Download .wasm</span>
+                      <span>.wasm</span>
                     </button>
                   </div>
 
@@ -703,11 +664,11 @@ and returns `0` on success or `2` on invalid flags.
                   <div id="pg-runner" class="pg-runner-body" hidden>
                     <p id="pg-exec-hint" class="pg-exec-hint" hidden></p>
                     <div class="pg-runner-row">
-                      <label>Export <select id="pg-exec-fn" class="pg-select" aria-label="Compiled export function"></select></label>
+                      <label id="pg-exec-fn-wrap">Export <select id="pg-exec-fn" class="pg-select" aria-label="Compiled export function"></select></label>
                       <label id="pg-exec-text-wrap">Text <input id="pg-exec-text" class="pg-input" type="text" value="" style="width:210px" /></label>
                       <label id="pg-exec-args-wrap">Args <input id="pg-exec-args" class="pg-input" type="text" value="" style="width:130px" /></label>
-                      <label>Seed <input id="pg-exec-seed" class="pg-input" type="number" value="42" style="width:72px" /></label>
-                      <button id="pg-exec-btn" class="btn btn-primary btn-sm" type="button">
+                      <label id="pg-exec-seed-wrap">Seed <input id="pg-exec-seed" class="pg-input" type="number" value="42" style="width:72px" /></label>
+                      <button id="pg-exec-btn" class="btn btn-secondary btn-sm" type="button">
                         <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
                         <span>Run</span>
                       </button>
@@ -723,28 +684,68 @@ and returns `0` on success or `2` on invalid flags.
               <summary class="pg-hood-summary">
                 <div class="pg-hood-summary-left">
                   <svg class="pg-hood-chevron" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-                  <span>Appendix: Inspect Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">examples/snippets/.trn/order_fsm.trn</code>)</span>
+                  <span>Under the hood</span>
+                  <code id="pg-module-path" class="pg-hood-path">examples/snippets/.trn/order_fsm.trn</code>
                 </div>
-                <span class="pg-hood-note">Hidden during normal authoring</span>
+                <span class="pg-hood-note">Compiler passes · .trn IR · .wit · SMT-LIB2</span>
               </summary>
 
               <div class="pg-hood-body">
                 <div class="pg-hood-bar">
                   <div class="pg-view-toggle">
-                    <button class="pg-view-btn active" type="button" data-hood-view="ir">Agent .trn IR</button>
+                    <button class="pg-view-btn active" type="button" data-hood-view="passes">Passes</button>
+                    <button class="pg-view-btn" type="button" data-hood-view="ir">Agent .trn</button>
+                    <button class="pg-view-btn" type="button" data-hood-view="wit">Generated .wit</button>
+                    <button class="pg-view-btn" type="button" data-hood-view="smt">SMT-LIB2</button>
                     <button class="pg-view-btn" type="button" data-hood-view="verdict">Verdict JSON</button>
-                    <button class="pg-view-btn" type="button" data-hood-view="check">Check Report</button>
-                    <button class="pg-view-btn" type="button" data-hood-view="smt">SMT-LIB2 VCs</button>
-                    <button class="pg-view-btn" type="button" data-hood-view="ast">AST Tree</button>
+                    <button class="pg-view-btn" type="button" data-hood-view="ast">AST</button>
                     <button class="pg-view-btn" type="button" data-hood-view="tokens">Tokens</button>
                   </div>
-                  <label class="pg-unlock-label">
+                  <label id="pg-unlock-wrap" class="pg-unlock-label" hidden>
                     <input id="pg-unlock-ir" type="checkbox" />
                     <span>Unlock IR editor</span>
                   </label>
                 </div>
 
-                <div id="pg-ir-editor-wrap">
+                <div id="pg-passes-wrap" class="gate-list">
+                  <div id="gate-spec" class="gate-card" data-state="running">
+                    <div class="gate-head">
+                      <strong>Spec, Policy &amp; Boundary</strong>
+                      <code>spec_parser + plate_linker + orchestrator.wasm</code>
+                    </div>
+                    <div id="gate-spec-detail" class="gate-detail">Loading...</div>
+                  </div>
+                  <div id="gate-parse" class="gate-card" data-state="running">
+                    <div class="gate-head">
+                      <strong>Lex &amp; Parse</strong>
+                      <code>sexpr_lexer + sexpr_parser.wasm</code>
+                    </div>
+                    <div id="gate-parse-detail" class="gate-detail">Loading...</div>
+                  </div>
+                  <div id="gate-check" class="gate-card" data-state="running">
+                    <div class="gate-head">
+                      <strong>Static &amp; Capability Boundary</strong>
+                      <code>ir_checker.wasm</code>
+                    </div>
+                    <div id="gate-check-detail" class="gate-detail">Waiting...</div>
+                  </div>
+                  <div id="gate-prove" class="gate-card" data-state="ready">
+                    <div class="gate-head">
+                      <strong>Z3 Formal Proof Gate</strong>
+                      <code>smt_vcgen.wasm + z3.wasm</code>
+                    </div>
+                    <div id="gate-prove-detail" class="gate-detail">Waiting...</div>
+                  </div>
+                  <div id="gate-emit" class="gate-card" data-state="running">
+                    <div class="gate-head">
+                      <strong>WebAssembly Emission</strong>
+                      <code>wasm_emit.wasm</code>
+                    </div>
+                    <div id="gate-emit-detail" class="gate-detail">Waiting...</div>
+                  </div>
+                </div>
+
+                <div id="pg-ir-editor-wrap" hidden>
                   <textarea id="pg-source" class="pg-editor" readonly spellcheck="false" aria-label="Agent-synthesized Terrane IR"></textarea>
                 </div>
                 <div id="pg-hood-output" class="pg-output" hidden></div>

@@ -13,7 +13,7 @@ import {
   proveQueriesWithZ3,
 } from "./wasm-prove.js";
 import { formatByteLimit, verifySpecPipelineWithWasm } from "./wasm-spec.js";
-import { extractSpecMeta, renderSpecMarkdown } from "./markdown-render.js";
+import { renderSpecMarkdown } from "./markdown-render.js";
 import {
   downloadCompiledWasm,
   runCompiledWasm,
@@ -47,9 +47,9 @@ const FALLBACK_PRESETS = {
 /** @type {Record<string, { mod: WebAssembly.Module, bytes: number }>} */
 const wasmCache = {};
 let presets = FALLBACK_PRESETS;
-let activeSpecView = "rendered"; // "rendered" | "edit" | "wit"
+let activeSpecView = "rendered"; // "rendered" | "edit"
 let activeAgentMode = "verified"; // "verified" | "buggy"
-let activeHoodView = "ir"; // "ir" | "verdict" | "check" | "smt" | "ast" | "tokens"
+let activeHoodView = "passes"; // "passes" | "ir" | "wit" | "smt" | "verdict" | "ast" | "tokens"
 let activeSpecText = "";
 let lastPipelineResult = null;
 let lastProofReport = null;
@@ -101,86 +101,10 @@ function getCurrentPreset() {
   return (key && presets[key]) || Object.values(presets)[0];
 }
 
-function renderSpecPills(specMd, specVerify, preset) {
-  const pillsEl = byId("pg-spec-pills");
-  if (!pillsEl) return;
-  pillsEl.replaceChildren();
-
-  const badges = [];
-  if (specVerify?.spec) {
-    const s = specVerify.spec;
-    if (!s.ok) {
-      badges.push({ text: `spec error: ${s.error}`, cls: "spec-pill-err" });
-    } else {
-      const capText = s.hasAllowlist
-        ? `Only: ${s.allow.length > 0 ? s.allow.join(", ") : "none"}`
-        : s.deny.length > 0
-        ? `Deny: ${s.deny.join(", ")}`
-        : "unconstrained";
-      badges.push({ text: capText, cls: "spec-pill-cap" });
-      if (s.maxWasmBytes !== null) {
-        badges.push({
-          text: `Wasm <= ${formatByteLimit(s.maxWasmBytes)}`,
-          cls: "spec-pill-limit",
-        });
-      }
-      if (s.maxArenaBytes !== null) {
-        badges.push({
-          text: `Memory <= ${formatByteLimit(s.maxArenaBytes)}`,
-          cls: "spec-pill-limit",
-        });
-      }
-      if (s.maxFuel !== null) {
-        badges.push({
-          text: `Fuel <= ${s.maxFuel.toLocaleString("en-US")}`,
-          cls: "spec-pill-limit",
-        });
-      }
-      badges.push({
-        text: `${s.exportCount} fn${
-          s.exportCount === 1 ? "" : "s"
-        } · ${s.contractCount} contracts`,
-        cls: "spec-pill-fn",
-      });
-      if (preset?.policyPath) {
-        badges.push({
-          text: `policy: ${preset.policyPath}`,
-          cls: specVerify.policy?.violationCount > 0
-            ? "spec-pill-err"
-            : "spec-pill-policy",
-        });
-      }
-    }
-  } else {
-    const meta = extractSpecMeta(specMd);
-    badges.push(
-      ...meta.permissions.map((p) => ({ text: p, cls: "spec-pill-cap" })),
-      ...meta.limits.slice(0, 2).map((l) => ({
-        text: l,
-        cls: "spec-pill-limit",
-      })),
-      {
-        text: `${meta.functions.length} fn${
-          meta.functions.length === 1 ? "" : "s"
-        }`,
-        cls: "spec-pill-fn",
-      },
-    );
-  }
-
-  for (const b of badges) {
-    const span = document.createElement("span");
-    span.className = `spec-pill ${b.cls}`;
-    span.textContent = b.text;
-    pillsEl.appendChild(span);
-  }
-}
-
-function renderSpecPane(preset, specVerify = null) {
+function renderSpecPane(preset) {
   const pathEl = byId("pg-spec-path");
   const renderedEl = byId("pg-spec-rendered");
   const specEditor = byId("pg-spec-editor");
-  const witEl = byId("pg-spec-wit");
   const resetBtn = byId("pg-spec-reset");
   const modPathEl = byId("pg-module-path");
   if (!preset) return;
@@ -200,19 +124,6 @@ function renderSpecPane(preset, specVerify = null) {
     if (specEditor.value !== specMd) specEditor.value = specMd;
     specEditor.hidden = activeSpecView !== "edit";
   }
-  if (witEl) {
-    witEl.hidden = activeSpecView !== "wit";
-    if (specVerify?.wit) {
-      witEl.textContent = specVerify.wit;
-    } else if (specVerify?.spec && !specVerify.spec.ok) {
-      witEl.textContent =
-        `// orchestrator.wasm::emit_wit unavailable: ${specVerify.spec.error}`;
-    } else {
-      witEl.textContent = "// Generating .wit via orchestrator.wasm...";
-    }
-  }
-
-  renderSpecPills(specMd, specVerify, preset);
 }
 
 function renderBugBanner(preset) {
@@ -237,10 +148,39 @@ function setGateState(id, state, detail) {
   if (detailEl) detailEl.textContent = detail;
 }
 
+function setChipState(id, state, label) {
+  const chip = byId(id);
+  if (!chip) return;
+  chip.dataset.state = state;
+  if (label !== undefined) chip.textContent = label;
+}
+
+function setVerdict(state, title, summary) {
+  const card = byId("pg-verdict-card");
+  const titleEl = byId("pg-verdict-title");
+  const summaryEl = byId("pg-verdict-summary");
+  if (card) card.dataset.state = state;
+  if (titleEl) titleEl.textContent = title;
+  if (summaryEl) summaryEl.textContent = summary;
+}
+
 function renderHoodContent() {
+  const passesWrap = byId("pg-passes-wrap");
   const editorWrap = byId("pg-ir-editor-wrap");
+  const unlockWrap = byId("pg-unlock-wrap");
   const outEl = byId("pg-hood-output");
   if (!editorWrap || !outEl) return;
+
+  if (unlockWrap) unlockWrap.hidden = activeHoodView !== "ir";
+
+  if (activeHoodView === "passes") {
+    if (passesWrap) passesWrap.hidden = false;
+    editorWrap.hidden = true;
+    outEl.hidden = true;
+    return;
+  }
+
+  if (passesWrap) passesWrap.hidden = true;
 
   if (activeHoodView === "ir") {
     editorWrap.hidden = false;
@@ -254,6 +194,22 @@ function renderHoodContent() {
 
   const run = lastPipelineResult?.run;
   if (!run) return;
+
+  if (activeHoodView === "wit") {
+    const pre = document.createElement("pre");
+    pre.className = "pg-pre";
+    if (run.specVerify?.wit) {
+      pre.textContent = run.specVerify.wit;
+    } else if (run.specVerify?.spec && !run.specVerify.spec.ok) {
+      pre.className = "pg-pre pg-pre-err";
+      pre.textContent =
+        `// orchestrator.wasm::emit_wit unavailable: ${run.specVerify.spec.error}`;
+    } else {
+      pre.textContent = "// Generating .wit via orchestrator.wasm...";
+    }
+    outEl.appendChild(pre);
+    return;
+  }
 
   if (!run.parsed.ok) {
     const pre = document.createElement("pre");
@@ -381,14 +337,25 @@ function renderPipelineGates(run, sizes) {
   const vcCount = run.vcs?.queries?.length ?? 0;
   if (proveBtn) proveBtn.disabled = !run.vcs?.ok || vcCount === 0;
 
-  renderSpecPane(preset, run.specVerify);
+  renderSpecPane(preset);
   renderSpecGate(run.specVerify, preset);
+
+  const specOk = Boolean(run.specVerify?.ok);
+  setChipState(
+    "chip-spec",
+    !run.specVerify ? "running" : specOk ? "pass" : "fail",
+    specOk ? "Spec OK" : "Spec failed",
+  );
 
   if (!run.parsed.ok) {
     setGateState("gate-parse", "fail", `Syntax error: ${run.parsed.error}`);
     setGateState("gate-check", "blocked", "Blocked by parse error");
     setGateState("gate-prove", "blocked", "Blocked by parse error");
     setGateState("gate-emit", "blocked", "No .wasm emitted");
+    setChipState("chip-check", "fail", "Parse error");
+    setChipState("chip-prove", "blocked", "Z3 blocked");
+    setChipState("chip-emit", "blocked", "No .wasm");
+    setVerdict("fail", "Blocked: syntax error", run.parsed.error);
     if (statsEl) statsEl.textContent = sizeSummary;
     renderProofPanel(null);
     syncRunnerControls(run, preset);
@@ -410,6 +377,7 @@ function renderPipelineGates(run, sizes) {
       "pass",
       `${check.fnCount} fn · effects=[${effs}] · 0 errors`,
     );
+    setChipState("chip-check", "pass", `Only: ${effs}`);
   } else {
     const first = check.diagnostics[0];
     setGateState(
@@ -419,6 +387,7 @@ function renderPipelineGates(run, sizes) {
         first?.message ?? "rejected"
       }`,
     );
+    setChipState("chip-check", "fail", "Capabilities failed");
     renderProofPanel(
       null,
       `ir_checker.wasm rejected the agent implementation before emission:\n${
@@ -428,12 +397,16 @@ function renderPipelineGates(run, sizes) {
     );
   }
 
+  let z3State = "ready";
+  let z3Chip = "Z3 ready";
   if (lastProofReport) {
     const total = lastProofReport.total ??
       lastProofReport.results?.length ?? 0;
     const allProved = lastProofReport.allProved ??
       (lastProofReport.failed === 0);
     if (allProved) {
+      z3State = "pass";
+      z3Chip = `Z3 ${lastProofReport.proved}/${total} proved`;
       setGateState(
         "gate-prove",
         "pass",
@@ -442,6 +415,8 @@ function renderPipelineGates(run, sizes) {
         } ms`,
       );
     } else {
+      z3State = "fail";
+      z3Chip = `Z3 ${lastProofReport.failed}/${total} refuted`;
       const items = lastProofReport.results ??
         lastProofReport.obligations ?? [];
       const firstFail = items.find((o) => o.status !== "proved");
@@ -456,16 +431,21 @@ function renderPipelineGates(run, sizes) {
       );
     }
   } else if (vcCount > 0) {
+    z3State = activeAgentMode === "buggy" && preset?.bugKind === "z3"
+      ? "warn"
+      : "ready";
+    z3Chip = `${vcCount} Z3 check${vcCount === 1 ? "" : "s"} ready`;
     setGateState(
       "gate-prove",
-      activeAgentMode === "buggy" && getCurrentPreset()?.bugKind === "z3"
-        ? "warn"
-        : "ready",
-      `${vcCount} SMT-LIB2 VC(s) ready — click "Prove Live with Z3"`,
+      z3State,
+      `${vcCount} SMT-LIB2 VC(s) ready — click "Prove with Z3"`,
     );
   } else {
+    z3State = "pass";
+    z3Chip = "Z3 0 VCs";
     setGateState("gate-prove", "pass", "0 obligations (trivial)");
   }
+  setChipState("chip-prove", z3State, z3Chip);
 
   if (run.emitted) {
     setGateState(
@@ -475,13 +455,68 @@ function renderPipelineGates(run, sizes) {
         run.totalElapsedMs.toFixed(1)
       } ms`,
     );
+    setChipState(
+      "chip-emit",
+      "pass",
+      `${run.emitted.wasmBytes.byteLength} B .wasm`,
+    );
   } else {
     setGateState("gate-emit", "blocked", "Blocked by capability/static check");
+    setChipState("chip-emit", "blocked", "No .wasm");
+  }
+
+  // Summarize overall verdict cleanly in one card
+  if (!check.ok) {
+    const first = check.diagnostics[0];
+    setVerdict(
+      "fail",
+      "Blocked before emission",
+      `${first?.code ?? "CHECK"}: ${
+        first?.message ?? "Static/capability check failed"
+      }`,
+    );
+  } else if (run.specVerify && !run.specVerify.ok) {
+    setVerdict(
+      "fail",
+      "Blocked by spec boundary",
+      run.specVerify.failures[0] ?? "Spec or policy boundary violated",
+    );
+  } else if (
+    lastProofReport &&
+    !(lastProofReport.allProved ?? (lastProofReport.failed === 0))
+  ) {
+    setVerdict(
+      "fail",
+      "Refuted by Z3 formal proof",
+      `Z3 found a concrete counterexample violating the spec contract.`,
+    );
+  } else if (lastProofReport) {
+    setVerdict(
+      "pass",
+      "Verified & formally proved",
+      `All ${lastProofReport.proved} Z3 obligations proved · ${
+        run.emitted?.wasmBytes.byteLength ?? 0
+      } B .wasm ready to run.`,
+    );
+  } else if (activeAgentMode === "buggy" && preset?.bugKind === "z3") {
+    setVerdict(
+      "warn",
+      "Contract bug injected — click Prove with Z3",
+      `Static checks passed, but ${vcCount} Z3 contract obligation(s) are ready to refute the bug.`,
+    );
+  } else {
+    setVerdict(
+      "pass",
+      "Checks passed — ready to prove & run",
+      `${run.emitted?.wasmBytes.byteLength ?? 0} B .wasm compiled in ${
+        run.totalElapsedMs.toFixed(1)
+      } ms · click Prove with Z3 for live SMT proofs.`,
+    );
   }
 
   if (statsEl) {
     const totalMs = run.totalElapsedMs + (run.specVerify?.elapsedMs ?? 0);
-    statsEl.textContent = `${sizeSummary} · verified & compiled in ${
+    statsEl.textContent = `100% in-browser · ${sizeSummary} · ${
       totalMs.toFixed(1)
     } ms`;
   }
@@ -509,6 +544,12 @@ async function runLiveZ3Proofs() {
   const { queries } = lastPipelineResult.run.vcs;
   proveBtn.disabled = true;
   setGateState("gate-prove", "running", "Running Z3 (Wasm) in browser...");
+  setChipState("chip-prove", "running", "Running Z3...");
+  setVerdict(
+    "running",
+    "Running Z3 in browser...",
+    "Solving SMT-LIB2 obligations with z3.wasm.",
+  );
   renderProofPanel(
     null,
     "Loading official z3-solver WebAssembly build (first run downloads ~12 MB, cached by browser)...",
@@ -640,7 +681,7 @@ function applyPreset(key) {
   activeAgentMode = "verified";
   activeSpecText = preset.spec || "";
   syncAgentModeButtons();
-  renderSpecPane(preset, null);
+  renderSpecPane(preset);
   renderBugBanner(preset);
 
   editor.value = preset.source;
@@ -694,7 +735,7 @@ function initPlaygroundControls() {
           b.getAttribute("data-spec-view") === activeSpecView,
         );
       }
-      renderSpecPane(getCurrentPreset(), lastPipelineResult?.run?.specVerify);
+      renderSpecPane(getCurrentPreset());
     });
   }
 
@@ -714,7 +755,7 @@ function initPlaygroundControls() {
     const preset = getCurrentPreset();
     if (!preset) return;
     activeSpecText = preset.spec || "";
-    renderSpecPane(preset, null);
+    renderSpecPane(preset);
     runCompilerPipeline();
   });
 
