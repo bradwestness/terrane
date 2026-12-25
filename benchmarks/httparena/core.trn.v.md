@@ -83,6 +83,14 @@ fresh on every call via `std/json/builder` from the parsed values in `idx`.
 - Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
 - Returns `len(result) >= 21`
 
+### `render_indexed_dataset_jb(idx: DatasetIndex, count: int, mult: int, b: std/json/builder::JsonBuilder) -> int`
+Zero-allocation variant of `render_indexed_dataset` resetting and serializing
+`{"items":[...],"count":N}` directly into a reusable worker-owned `JsonBuilder`, returning bytes
+written (`>= 21`) or `-1` on error.
+
+- Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
+- Returns `result == -1 or result >= 21`
+
 ### `render_indexed_dataset_into(idx: DatasetIndex, count: int, mult: int, dst: bytes) -> int`
 Reusable-buffer variant of `render_indexed_dataset` serializing `{"items":[...],"count":N}` via
 `std/json/builder` directly into caller buffer `dst` (zero heap allocation when `dst` fits),

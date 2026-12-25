@@ -175,25 +175,38 @@
     (field meta buf)
     (field tag_spans buf))
 
-  (fn push_pool_str
-    (params (mut pool sb::StrBuf) (ref val bytes) (mut out_span buf))
+  ; Appends a JSON string literal `raw[s..e)` (including quotes) decoded into `pool`, zero-alloc when escape-free.
+  (fn push_json_str_span
+    (params (ref raw bytes) (val s i64) (val e i64) (mut pool sb::StrBuf) (mut out_span buf))
     (eff alloc)
-    (req (ge (len out_span) 2))
+    (req (and (ge s 0) (le s e) (le e (len raw)) (ge (len out_span) 2)))
     (ret unit)
     (body
       (let o (get pool count))
-      (let l (len val))
-      (do (call sb::str_buf_push_bytes pool val))
+      (if (or (lt (sub e s) 2) (ne (load_u8 raw s) 34) (ne (load_u8 raw (sub e 1)) 34))
+        (then (store out_span 0 o) (store out_span 1 0) (ret unit)))
+      (let is (add s 1))
+      (let ie (sub e 1))
+      (let bs (call cur::index_of_byte raw is ie 92))
+      (if (lt bs 0)
+        (then
+          (let il (sub ie is))
+          (do (call sb::str_buf_push_slice pool raw is il))
+          (store out_span 0 o)
+          (store out_span 1 il)
+          (ret unit)))
+      (let dec (call jp::unescape_string raw s e))
+      (do (call sb::str_buf_push_bytes pool dec))
       (store out_span 0 o)
-      (store out_span 1 l)
+      (store out_span 1 (len dec))
       (ret unit)))
 
   (fn parse_item_tags
     (params (ref raw bytes) (val obj_s i64) (val obj_e i64) (mut pool sb::StrBuf)
-            (mut tag_spans buf) (val tag_used i64) (mut sp buf))
+            (mut tag_spans buf) (val tag_used i64) (mut sp buf) (mut ss buf))
     (eff alloc)
     (req (and (ge obj_s 0) (le obj_s obj_e) (le obj_e (len raw))
-              (ge tag_used 0) (le tag_used MAX_TAGS) (ge (len sp) 2)))
+              (ge tag_used 0) (le tag_used MAX_TAGS) (ge (len sp) 2) (ge (len ss) 2)))
     (ens (and (ge result tag_used) (le result MAX_TAGS)))
     (ret i64)
     (body
@@ -208,16 +221,19 @@
       (while (inv (and (ge k 0) (le k ntags) (ge tu tag_used) (le tu MAX_TAGS)))
              (decreases (sub ntags k))
              (and (lt k ntags) (lt tu MAX_TAGS))
-        (let tv (call jp::array_string_at raw ts te k ""))
-        (let o (get pool count))
-        (let l (len tv))
-        (do (call sb::str_buf_push_bytes pool tv))
-        (let tslot (mul tu 2))
-        (if (lt (add tslot 1) (len tag_spans))
+        (if (eq (call jp::array_get_span raw ts te k sp) 1)
           (then
-            (store tag_spans tslot o)
-            (store tag_spans (add tslot 1) l)
-            (set tu (add tu 1))))
+            (let es (load sp 0))
+            (let ee (load sp 1))
+            (if (and (ge es ts) (le es ee) (le ee te))
+              (then
+                (do (call push_json_str_span raw es ee pool ss))
+                (let tslot (mul tu 2))
+                (if (lt (add tslot 1) (len tag_spans))
+                  (then
+                    (store tag_spans tslot (load ss 0))
+                    (store tag_spans (add tslot 1) (load ss 1))
+                    (set tu (add tu 1))))))))
         (set k (add k 1)))
       (ret tu)))
 
@@ -249,14 +265,18 @@
                 (if (eq (call jp::value_kind dataset_raw p elem_e) 6)
                   (then
                     (let id_v (call jp::get_i64_at dataset_raw p elem_e "id" 0))
-                    (let name_s (call jp::get_string_at dataset_raw p elem_e "name" ""))
-                    (do (call push_pool_str pool name_s ss))
-                    (let no (load ss 0))
-                    (let nl (load ss 1))
-                    (let cat_s (call jp::get_string_at dataset_raw p elem_e "category" ""))
-                    (do (call push_pool_str pool cat_s ss))
-                    (let co (load ss 0))
-                    (let cl (load ss 1))
+                    (let_mut no 0) (let_mut nl 0)
+                    (if (eq (call jp::object_find_span dataset_raw p elem_e "name" sp) 1)
+                      (then
+                        (let ns (load sp 0)) (let ne_ (load sp 1))
+                        (if (and (ge ns p) (le ns ne_) (le ne_ elem_e))
+                          (then (do (call push_json_str_span dataset_raw ns ne_ pool ss)) (set no (load ss 0)) (set nl (load ss 1))))))
+                    (let_mut co 0) (let_mut cl 0)
+                    (if (eq (call jp::object_find_span dataset_raw p elem_e "category" sp) 1)
+                      (then
+                        (let cs (load sp 0)) (let ce_ (load sp 1))
+                        (if (and (ge cs p) (le cs ce_) (le ce_ elem_e))
+                          (then (do (call push_json_str_span dataset_raw cs ce_ pool ss)) (set co (load ss 0)) (set cl (load ss 1))))))
                     (let price_v (call clamp_sym (call jp::get_i64_at dataset_raw p elem_e "price" 0) 1000000))
                     (let qty_v (call clamp_sym (call jp::get_i64_at dataset_raw p elem_e "quantity" 0) 1000000))
                     (let act_v (select (call jp::get_bool_at dataset_raw p elem_e "active" false) 1 0))
@@ -271,7 +291,7 @@
                             (set r_score (call jp::get_i64_at dataset_raw rs re "score" 0))
                             (set r_count (call jp::get_i64_at dataset_raw rs re "count" 0))))))
                     (let t_start tag_used)
-                    (set tag_used (call parse_item_tags dataset_raw p elem_e pool tag_spans tag_used sp))
+                    (set tag_used (call parse_item_tags dataset_raw p elem_e pool tag_spans tag_used sp ss))
                     (let t_cnt (sub tag_used t_start))
                     (let base (mul cnt ITEM_STRIDE))
                     (store meta base id_v)
@@ -393,6 +413,19 @@
       (let res (call jb::json_finish b))
       (if (lt (len res) 21) (then (ret "{\"items\":[],\"count\":0}")))
       (ret res)))
+
+  (fn render_indexed_dataset_jb
+    (params (ref idx DatasetIndex) (val count i64) (val mult i64) (mut b jb::JsonBuilder))
+    (eff alloc)
+    (req (and (ge count 0) (le count MAX_ITEMS) (ge mult -1000000) (le mult 1000000)))
+    (ens (or (eq result -1) (ge result 21)))
+    (ret i64)
+    (body
+      (do (call jb::json_reset b))
+      (do (call serialize_dataset_into_jb b idx count mult))
+      (let cnt (get b count))
+      (if (or (lt cnt 21) (gt cnt (len (get b data)))) (then (ret -1)))
+      (ret cnt)))
 
   (fn render_indexed_dataset_into
     (params (ref idx DatasetIndex) (val count i64) (val mult i64) (mut dst bytes))

@@ -44,7 +44,7 @@
 
   (struct WorkerScratch
     (field num_buf bytes)
-    (field json_buf bytes)
+    (field json_jb jb::JsonBuilder)
     (field sp buf)
     (field meta buf)
     (field tx_st buf)
