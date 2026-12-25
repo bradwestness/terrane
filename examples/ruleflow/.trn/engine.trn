@@ -1,0 +1,261 @@
+; Pure Z3-verified payment & order event rules engine, tiered fee math, and JSON/CEL transformer.
+(module examples/ruleflow/engine
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use std/json/builder as jb)
+  (use ext/cel/eval as cel)
+
+  (const ROUTE_AUTO_APPROVE i64 0)
+  (const ROUTE_STANDARD_SETTLE i64 1)
+  (const ROUTE_MANUAL_REVIEW i64 2)
+  (const ROUTE_FRAUD_QUARANTINE i64 3)
+  (const ROUTE_DLQ i64 4)
+
+  (const TIER_STANDARD i64 0)
+  (const TIER_PREMIUM i64 1)
+  (const TIER_VIP i64 2)
+
+  (const MAX_AMOUNT_CENTS i64 1000000000)
+  (const HIGH_VALUE_THRESHOLD i64 1000000)
+  (const AUTO_APPROVE_MAX_STANDARD i64 100000)
+  (const AUTO_APPROVE_MAX_VIP i64 500000)
+  (const FRAUD_HARD_BLOCK_SCORE i64 80)
+  (const REVIEW_RISK_SCORE i64 50)
+
+  (struct RuleDecision
+    (field valid bool)
+    (field route i64)
+    (field amount_cents i64)
+    (field fee_bps i64)
+    (field fee_cents i64)
+    (field net_cents i64)
+    (field cel_escalated bool)
+    (field event_key bytes)
+    (field dest_topic bytes)
+    (field reason bytes)
+    (field out_json bytes))
+
+  (fn parse_tier
+    (params (ref tier_str bytes))
+    (eff alloc)
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (if (call sl::bytes_eq tier_str "vip") (then (ret TIER_VIP)))
+      (if (call sl::bytes_eq tier_str "premium") (then (ret TIER_PREMIUM)))
+      (ret TIER_STANDARD)))
+
+  (fn route_topic
+    (params (val route i64))
+    (eff alloc)
+    (ens (ge (len result) 12))
+    (ret bytes)
+    (body
+      (if (eq route ROUTE_AUTO_APPROVE) (then (ret "payments.approved")))
+      (if (eq route ROUTE_STANDARD_SETTLE) (then (ret "payments.settlement")))
+      (if (eq route ROUTE_MANUAL_REVIEW) (then (ret "payments.review")))
+      (if (eq route ROUTE_FRAUD_QUARANTINE) (then (ret "payments.quarantine")))
+      (ret "payments.dlq")))
+
+  (fn route_name
+    (params (val route i64))
+    (eff alloc)
+    (ens (ge (len result) 3))
+    (ret bytes)
+    (body
+      (if (eq route ROUTE_AUTO_APPROVE) (then (ret "AUTO_APPROVE")))
+      (if (eq route ROUTE_STANDARD_SETTLE) (then (ret "SETTLEMENT")))
+      (if (eq route ROUTE_MANUAL_REVIEW) (then (ret "MANUAL_REVIEW")))
+      (if (eq route ROUTE_FRAUD_QUARANTINE) (then (ret "QUARANTINE")))
+      (ret "DLQ")))
+
+  (fn compute_fee_bps
+    (params (val tier i64) (val cross_border bool))
+    (eff alloc)
+    (ens (and
+      (ge result 150) (le result 390)
+      (implies cross_border (ge result 250))
+      (implies (and (eq tier 2) (not cross_border)) (eq result 150))
+      (implies (and (eq tier 0) cross_border) (eq result 390))))
+    (ret i64)
+    (body
+      (let base (select (eq tier TIER_VIP) 150 (select (eq tier TIER_PREMIUM) 220 290)))
+      (let extra (select cross_border 100 0))
+      (ret (add base extra))))
+
+  (fn compute_fee_cents
+    (params (val amount_cents i64) (val fee_bps i64))
+    (eff alloc)
+    (req (and (ge amount_cents 0) (le amount_cents MAX_AMOUNT_CENTS) (ge fee_bps 0) (le fee_bps 1000)))
+    (ens (and
+      (ge result 0) (le result amount_cents)
+      (implies (or (eq amount_cents 0) (eq fee_bps 0)) (eq result 0))
+      (implies (and (gt amount_cents 0) (gt fee_bps 0)) (ge result 1))))
+    (ret i64)
+    (body
+      (if (or (eq amount_cents 0) (eq fee_bps 0)) (then (ret 0)))
+      (let raw (div (add (mul amount_cents fee_bps) 9999) 10000))
+      (if (gt raw amount_cents) (then (ret amount_cents)))
+      (ret raw)))
+
+  (fn compute_net_cents
+    (params (val amount_cents i64) (val fee_cents i64))
+    (eff alloc)
+    (req (and (ge fee_cents 0) (le fee_cents amount_cents) (le amount_cents MAX_AMOUNT_CENTS)))
+    (ens (and (ge result 0) (le result amount_cents) (eq (add result fee_cents) amount_cents)))
+    (ret i64)
+    (body
+      (ret (sub amount_cents fee_cents))))
+
+  (fn evaluate_route
+    (params (val amount_cents i64) (val risk_score i64) (val tier i64) (val sanctioned bool) (val cel_escalate bool))
+    (eff alloc)
+    (ens (and
+      (ge result 0) (le result 4)
+      (implies (or (le amount_cents 0) (gt amount_cents MAX_AMOUNT_CENTS) (lt risk_score 0) (gt risk_score 100)) (eq result 4))
+      (implies (and (ge amount_cents 1) (le amount_cents MAX_AMOUNT_CENTS) (ge risk_score 0) (le risk_score 100) sanctioned) (eq result 3))
+      (implies (and (ge amount_cents 1) (le amount_cents MAX_AMOUNT_CENTS) (ge risk_score 80) (le risk_score 100)) (eq result 3))
+      (implies (ge amount_cents HIGH_VALUE_THRESHOLD) (ne result 0))
+      (implies (ge risk_score REVIEW_RISK_SCORE) (ne result 0))
+      (implies cel_escalate (ne result 0))
+      (implies (and (ge amount_cents 1) (le amount_cents AUTO_APPROVE_MAX_STANDARD) (ge risk_score 0) (lt risk_score REVIEW_RISK_SCORE) (not sanctioned) (not cel_escalate)) (eq result 0))))
+    (ret i64)
+    (body
+      ; 1. Validation gate: out-of-range inputs always go to DLQ.
+      (if (or (le amount_cents 0) (gt amount_cents MAX_AMOUNT_CENTS) (lt risk_score 0) (gt risk_score 100))
+        (then (ret ROUTE_DLQ)))
+      ; 2. Hard compliance & fraud gate: sanctions and risk >= 80 dominate all tiers and CEL flags.
+      (if (or sanctioned (ge risk_score FRAUD_HARD_BLOCK_SCORE))
+        (then (ret ROUTE_FRAUD_QUARANTINE)))
+      ; 3. Escalation gate: high-value (>= $10k), elevated risk (>= 50), or dynamic CEL escalation.
+      (if (or (ge amount_cents HIGH_VALUE_THRESHOLD) (ge risk_score REVIEW_RISK_SCORE) cel_escalate)
+        (then (ret ROUTE_MANUAL_REVIEW)))
+      ; 4. Fast-track auto-approve gate: standard <= $1k, VIP <= $5k.
+      (if (le amount_cents AUTO_APPROVE_MAX_STANDARD)
+        (then (ret ROUTE_AUTO_APPROVE)))
+      (if (and (eq tier TIER_VIP) (le amount_cents AUTO_APPROVE_MAX_VIP))
+        (then (ret ROUTE_AUTO_APPROVE)))
+      ; 5. Everything else goes to standard settlement.
+      (ret ROUTE_STANDARD_SETTLE)))
+
+  (fn decision_reason
+    (params (val route i64) (val amount_cents i64) (val risk_score i64) (val sanctioned bool) (val cel_escalate bool) (val cel_err bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq route ROUTE_DLQ) (then (ret "invalid_amount_or_risk")))
+      (if (eq route ROUTE_FRAUD_QUARANTINE)
+        (then
+          (if sanctioned (then (ret "sanctions_match")))
+          (ret "fraud_score_critical")))
+      (if (eq route ROUTE_MANUAL_REVIEW)
+        (then
+          (if (ge amount_cents HIGH_VALUE_THRESHOLD) (then (ret "high_value_threshold")))
+          (if (ge risk_score REVIEW_RISK_SCORE) (then (ret "elevated_risk_score")))
+          (if cel_err (then (ret "cel_policy_error_fail_closed")))
+          (if cel_escalate (then (ret "cel_policy_escalation")))
+          (ret "manual_review")))
+      (if (eq route ROUTE_AUTO_APPROVE) (then (ret "auto_approved")))
+      (ret "standard_settlement")))
+
+  (fn build_dlq_json
+    (params (ref event_id bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call jb::json_new 256))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_str b "event_id" event_id))
+      (do (call jb::json_field_str b "route" "DLQ"))
+      (do (call jb::json_field_str b "dest_topic" "payments.dlq"))
+      (do (call jb::json_field_str b "reason" reason))
+      (do (call jb::json_key b "valid"))
+      (do (call jb::json_bool b false))
+      (do (call jb::json_end_object b))
+      (let out (call jb::json_as_bytes b))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (struct EventMeta
+    (field event_id bytes)
+    (field account_id bytes)
+    (field currency bytes)
+    (field country bytes))
+
+  (fn build_enriched_json
+    (params (ref meta EventMeta) (val route i64) (val amount_cents i64) (val fee_bps i64)
+            (val fee_cents i64) (val net_cents i64) (val cel_escalated bool) (ref reason bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call jb::json_new 512))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_str b "event_id" (get meta event_id)))
+      (do (call jb::json_field_str b "account_id" (get meta account_id)))
+      (do (call jb::json_field_str b "currency" (get meta currency)))
+      (do (call jb::json_field_str b "country" (get meta country)))
+      (do (call jb::json_field_str b "route" (call route_name route)))
+      (do (call jb::json_field_str b "dest_topic" (call route_topic route)))
+      (do (call jb::json_field_str b "reason" reason))
+      (do (call jb::json_field_i64 b "amount_cents" amount_cents))
+      (do (call jb::json_field_i64 b "fee_bps" fee_bps))
+      (do (call jb::json_field_i64 b "fee_cents" fee_cents))
+      (do (call jb::json_field_i64 b "net_cents" net_cents))
+      (do (call jb::json_key b "cel_escalated"))
+      (do (call jb::json_bool b cel_escalated))
+      (do (call jb::json_key b "valid"))
+      (do (call jb::json_bool b true))
+      (do (call jb::json_end_object b))
+      (let out (call jb::json_as_bytes b))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn evaluate_event_json
+    (params (ref raw_json bytes) (ref cel_rule bytes))
+    (eff alloc)
+    (ens (and
+      (ge (get result route) 0) (le (get result route) 4)
+      (ge (get result fee_cents) 0) (ge (get result net_cents) 0)
+      (ge (len (get result dest_topic)) 12)
+      (ge (len (get result out_json)) 2)
+      (implies (get result valid) (and (ge (get result amount_cents) 1) (le (get result amount_cents) MAX_AMOUNT_CENTS) (eq (add (get result fee_cents) (get result net_cents)) (get result amount_cents))))
+      (implies (not (get result valid)) (and (eq (get result route) 4) (eq (get result fee_cents) 0) (eq (get result net_cents) 0)))))
+    (ret RuleDecision)
+    (body
+      (if (not (call jp::validate raw_json))
+        (then
+          (let dlq_j (call build_dlq_json "unknown" "malformed_json"))
+          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 false "unknown" "payments.dlq" "malformed_json" dlq_j))))
+      (let event_id (call jp::get_string_or raw_json "event_id" "unknown"))
+      (let account_id (call jp::get_string_or raw_json "account_id" event_id))
+      (let currency (call jp::get_string_or raw_json "currency" "USD"))
+      (let country (call jp::get_string_or raw_json "country" "US"))
+      (let tier_str (call jp::get_string_or raw_json "tier" "standard"))
+      (let amount_cents (call jp::get_i64_or raw_json "amount_cents" -1))
+      (let risk_score (call jp::get_i64_or raw_json "risk_score" -1))
+      (let sanctioned (call jp::get_bool_or raw_json "sanctioned" false))
+      (let tier (call parse_tier tier_str))
+      ; Evaluate optional dynamic CEL policy (fail-closed: error escalates to manual review).
+      (let_mut cel_esc false)
+      (let_mut cel_err false)
+      (if (gt (len cel_rule) 0)
+        (then
+          (let cr (call cel::eval_json_bool cel_rule raw_json))
+          (if (eq cr 1) (then (set cel_esc true)))
+          (if (lt cr 0) (then (set cel_esc true) (set cel_err true)))))
+      (let route (call evaluate_route amount_cents risk_score tier sanctioned cel_esc))
+      (if (eq route ROUTE_DLQ)
+        (then
+          (let dlq_j (call build_dlq_json event_id "invalid_amount_or_risk"))
+          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 cel_esc account_id "payments.dlq" "invalid_amount_or_risk" dlq_j))))
+      (let cross_border (not (call sl::bytes_eq country "US")))
+      (let fee_bps (call compute_fee_bps tier cross_border))
+      (let fee_cents (call compute_fee_cents amount_cents fee_bps))
+      (let net_cents (call compute_net_cents amount_cents fee_cents))
+      (let topic (call route_topic route))
+      (let reason (call decision_reason route amount_cents risk_score sanctioned cel_esc cel_err))
+      (let meta (new EventMeta event_id account_id currency country))
+      (let out_j (call build_enriched_json meta route amount_cents fee_bps fee_cents net_cents cel_esc reason))
+      (ret (new RuleDecision true route amount_cents fee_bps fee_cents net_cents cel_esc account_id topic reason out_j)))))

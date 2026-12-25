@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **RuleFlow — Verified Payment Event Rules Engine & Kafka Router (`examples/ruleflow`, `integration/containers/ruleflow`):**
+  - Added a pure, zero-I/O decision engine (`examples/ruleflow/engine`, `Only: alloc`, `119/119` Z3 proofs, `47.9 KB` Wasm) proving high-level business invariants mathematically across all 64-bit inputs: total routing exhaustiveness (`0..=4`), sanctions and `risk_score >= 80` dominance over VIP/auto-approve paths, high-value (`>= $10,000`) protection, dynamic `ext/cel` escalation monotonicity (fail-closed on policy errors, never downgrading quarantine/DLQ), overflow-safe tiered cross-border fee math (`150..=390` bps), and strict conservation of money (`fee_cents + net_cents == amount_cents`).
+  - Added thin CLI + Kafka streaming runner (`examples/ruleflow/main`, `123/123` proofs) supporting offline `demo` / `eval` commands and live Kafka `seed` / `run` over `ext/kafka/cluster` with `CODEC_ZSTD`, plus unit tests (`examples/ruleflow/tests/ruleflow_suite`), mock-broker E2E coverage, and a real-image `apache/kafka:3.9.0` Testcontainers suite (`integration/containers/ruleflow`, `44/44` proofs) wired into `.github/workflows/container-integration.yml`.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added

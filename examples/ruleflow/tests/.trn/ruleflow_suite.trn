@@ -1,0 +1,88 @@
+; Unit & domain-invariant test suite for examples/ruleflow/engine.
+(module examples/ruleflow/tests/ruleflow_suite
+  (use examples/ruleflow/engine as eng)
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+
+  (fn test_routing_priority_and_sanctions_dominance
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Standard small clean payment -> AUTO_APPROVE (0)
+      (if (ne (call eng::evaluate_route 25000 12 eng::TIER_STANDARD false false) eng::ROUTE_AUTO_APPROVE) (then (ret false)))
+      ; VIP $3,500 clean payment -> AUTO_APPROVE (0); Standard $3,500 -> SETTLEMENT (1)
+      (if (ne (call eng::evaluate_route 350000 15 eng::TIER_VIP false false) eng::ROUTE_AUTO_APPROVE) (then (ret false)))
+      (if (ne (call eng::evaluate_route 350000 15 eng::TIER_STANDARD false false) eng::ROUTE_STANDARD_SETTLE) (then (ret false)))
+      ; High value ($10,000+) NEVER auto-approves even for zero-risk VIP
+      (if (ne (call eng::evaluate_route 1000000 0 eng::TIER_VIP false false) eng::ROUTE_MANUAL_REVIEW) (then (ret false)))
+      ; Sanctions ALWAYS quarantines even $1 zero-risk VIP
+      (if (ne (call eng::evaluate_route 100 0 eng::TIER_VIP true false) eng::ROUTE_FRAUD_QUARANTINE) (then (ret false)))
+      (if (ne (call eng::evaluate_route 100 0 eng::TIER_VIP true true) eng::ROUTE_FRAUD_QUARANTINE) (then (ret false)))
+      ; Risk >= 80 ALWAYS quarantines
+      (if (ne (call eng::evaluate_route 500 80 eng::TIER_VIP false false) eng::ROUTE_FRAUD_QUARANTINE) (then (ret false)))
+      ; Dynamic CEL escalation moves clean small payment to MANUAL_REVIEW
+      (if (ne (call eng::evaluate_route 25000 5 eng::TIER_STANDARD false true) eng::ROUTE_MANUAL_REVIEW) (then (ret false)))
+      ; Invalid amounts / risk scores ALWAYS route to DLQ
+      (if (ne (call eng::evaluate_route 0 10 eng::TIER_STANDARD false false) eng::ROUTE_DLQ) (then (ret false)))
+      (if (ne (call eng::evaluate_route -1 10 eng::TIER_STANDARD false false) eng::ROUTE_DLQ) (then (ret false)))
+      (if (ne (call eng::evaluate_route 1000000001 10 eng::TIER_VIP false false) eng::ROUTE_DLQ) (then (ret false)))
+      (if (ne (call eng::evaluate_route 5000 101 eng::TIER_VIP false false) eng::ROUTE_DLQ) (then (ret false)))
+      (ret true)))
+
+  (fn test_fee_schedule_and_money_conservation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b_std_us (call eng::compute_fee_bps eng::TIER_STANDARD false))
+      (let b_std_xb (call eng::compute_fee_bps eng::TIER_STANDARD true))
+      (let b_vip_us (call eng::compute_fee_bps eng::TIER_VIP false))
+      (if (or (ne b_std_us 290) (ne b_std_xb 390) (ne b_vip_us 150)) (then (ret false)))
+      ; 1-cent minimum fee + conservation
+      (let f_min (call eng::compute_fee_cents 1 b_vip_us))
+      (let n_min (call eng::compute_net_cents 1 f_min))
+      (if (or (ne f_min 1) (ne n_min 0) (ne (add f_min n_min) 1)) (then (ret false)))
+      ; $10M max amount cross-border standard fee without overflow
+      (let f_max (call eng::compute_fee_cents 1000000000 b_std_xb))
+      (let n_max (call eng::compute_net_cents 1000000000 f_max))
+      (if (or (ne f_max 39000000) (ne (add f_max n_max) 1000000000)) (then (ret false)))
+      (ret true)))
+
+  (fn test_event_json_transform_and_cel_fail_closed
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let cel_expr "country != 'US' && amount_cents >= 50000")
+      ; 1. Domestic clean payment -> payments.approved
+      (let d1 (call eng::evaluate_event_json
+        "{\"event_id\":\"e1\",\"account_id\":\"a1\",\"amount_cents\":25000,\"currency\":\"USD\",\"country\":\"US\",\"risk_score\":10,\"tier\":\"standard\",\"sanctioned\":false}"
+        cel_expr))
+      (if (or (not (get d1 valid)) (ne (get d1 route) eng::ROUTE_AUTO_APPROVE)) (then (ret false)))
+      (if (not (call sl::bytes_eq (get d1 dest_topic) "payments.approved")) (then (ret false)))
+      (if (not (call jp::validate (get d1 out_json))) (then (ret false)))
+      (if (ne (call jp::get_i64_or (get d1 out_json) "net_cents" -1) (get d1 net_cents)) (then (ret false)))
+      ; 2. Cross-border EUR 750.00 -> CEL escalates to payments.review
+      (let d2 (call eng::evaluate_event_json
+        "{\"event_id\":\"e2\",\"account_id\":\"a2\",\"amount_cents\":75000,\"currency\":\"EUR\",\"country\":\"DE\",\"risk_score\":15,\"tier\":\"standard\",\"sanctioned\":false}"
+        cel_expr))
+      (if (or (not (get d2 valid)) (not (get d2 cel_escalated)) (ne (get d2 route) eng::ROUTE_MANUAL_REVIEW)) (then (ret false)))
+      (if (not (call sl::bytes_eq (get d2 dest_topic) "payments.review")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call jp::get_string_or (get d2 out_json) "reason" "") "cel_policy_escalation")) (then (ret false)))
+      ; 3. Sanctioned VIP -> still quarantined even when CEL evaluates false
+      (let d3 (call eng::evaluate_event_json
+        "{\"event_id\":\"e3\",\"account_id\":\"a3\",\"amount_cents\":5000,\"currency\":\"USD\",\"country\":\"US\",\"risk_score\":2,\"tier\":\"vip\",\"sanctioned\":true}"
+        cel_expr))
+      (if (or (not (get d3 valid)) (ne (get d3 route) eng::ROUTE_FRAUD_QUARANTINE)) (then (ret false)))
+      (if (not (call sl::bytes_eq (get d3 dest_topic) "payments.quarantine")) (then (ret false)))
+      (if (not (call sl::bytes_eq (call jp::get_string_or (get d3 out_json) "reason" "") "sanctions_match")) (then (ret false)))
+      ; 4. Invalid CEL expression fails closed -> escalates to MANUAL_REVIEW
+      (let d4 (call eng::evaluate_event_json
+        "{\"event_id\":\"e4\",\"account_id\":\"a4\",\"amount_cents\":10000,\"currency\":\"USD\",\"country\":\"US\",\"risk_score\":5,\"tier\":\"standard\",\"sanctioned\":false}"
+        "broken +++ cel"))
+      (if (or (not (get d4 valid)) (not (get d4 cel_escalated)) (ne (get d4 route) eng::ROUTE_MANUAL_REVIEW)) (then (ret false)))
+      ; 5. Malformed JSON -> DLQ
+      (let d5 (call eng::evaluate_event_json "{not-json" cel_expr))
+      (if (or (get d5 valid) (ne (get d5 route) eng::ROUTE_DLQ) (not (call jp::validate (get d5 out_json)))) (then (ret false)))
+      (ret true))))
