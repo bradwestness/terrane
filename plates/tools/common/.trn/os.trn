@@ -1,5 +1,6 @@
 ; Thin native OS helpers & sibling sub-binary dispatch for `plates/tools/*`.
 (module tools/common/os
+  (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use tools/common/util as u)
   (use tools/common/install as inst)
@@ -10,57 +11,99 @@
     (ret bool)
     (body (ret (host fs.exists "C:\\Windows\\System32\\kernel32.dll"))))
 
-  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=16.
+  (fn parse_cpu_range
+    (params (ref raw bytes) (val start i64) (val end_pos i64))
+    (eff)
+    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
+    (ens (and (ge result 0) (le result 1024)))
+    (ret i64)
+    (body
+      (let_mut tot 0)
+      (let_mut cur_n 0)
+      (let_mut rstart 0)
+      (let_mut in_num false)
+      (let_mut has_range false)
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i end_pos) (ge tot 0) (le tot 1024) (ge cur_n 0) (le cur_n 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub end_pos i))
+        (lt i end_pos)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt cur_n 100) (then (set cur_n (add (mul cur_n 10) (sub c 48)))))
+            (set in_num true))
+          (elif (eq c 45)
+            (if in_num (then (set rstart cur_n) (set has_range true) (set cur_n 0) (set in_num false))))
+          (else
+            (if in_num
+              (then
+                (let span (select (and has_range (ge cur_n rstart)) (add (sub cur_n rstart) 1) 1))
+                (let nt (add tot span))
+                (set tot (select (le nt 1024) nt 1024))
+                (set cur_n 0) (set rstart 0) (set in_num false) (set has_range false)))))
+        (set i (add i 1)))
+      (if in_num
+        (then
+          (let span (select (and has_range (ge cur_n rstart)) (add (sub cur_n rstart) 1) 1))
+          (let nt (add tot span))
+          (set tot (select (le nt 1024) nt 1024))))
+      (ret tot)))
+
+  (fn parse_cg_quota
+    (params (ref raw bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 1024)))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (or (lt n 3) (eq (load_u8 raw 0) 109)) (then (ret 0)))
+      (let_mut i 0)
+      (let_mut quota 0)
+      (while (inv (and (ge i 0) (le i n) (ge quota 0) (le quota 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then (if (lt quota 100000000000) (then (set quota (add (mul quota 10) (sub c 48))))))
+          (else (break)))
+        (set i (add i 1)))
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (or (eq (load_u8 raw i) 32) (eq (load_u8 raw i) 9)))
+        (set i (add i 1)))
+      (let_mut period 0)
+      (while (inv (and (ge i 0) (le i n) (ge period 0) (le period 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c2 (load_u8 raw i))
+        (if (and (ge c2 48) (le c2 57))
+          (then (if (lt period 100000000000) (then (set period (add (mul period 10) (sub c2 48))))))
+          (else (break)))
+        (set i (add i 1)))
+      (if (or (le quota 0) (le period 0)) (then (ret 0)))
+      (let cpus (div (add quota (sub period 1)) period))
+      (ret (select (lt cpus 1) 1 (select (gt cpus 1024) 1024 cpus)))))
+
+  ; Container-aware Linux CPU count (`/proc/self/status` cpuset capped by cgroup v2 `cpu.max`, fallback `cpu/online` or 4), clamped to 1..=16.
   (fn host_cpu_count
     (params)
     (eff alloc fs)
     (ens (and (ge result 1) (le result 16)))
     (ret i64)
     (body
-      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
-      (let n (len raw))
-      (if (eq n 0) (then (ret 4)))
+      (let st (host fs.read_bytes "/proc/self/status"))
+      (let sn (len st))
+      (let idx (call cur::index_of_slice st 0 "Cpus_allowed_list:"))
       (let_mut tot 0)
-      (let_mut cur 0)
-      (let_mut rstart 0)
-      (let_mut in_num false)
-      (let_mut has_range false)
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
-        (decreases (sub n i))
-        (lt i n)
-        (let c (load_u8 raw i))
-        (if (and (ge c 48) (le c 57))
-          (then
-            (if (lt cur 100) (then (set cur (add (mul cur 10) (sub c 48)))))
-            (set in_num true))
-          (elif (eq c 45)
-            (if in_num
-              (then
-                (set rstart cur)
-                (set has_range true)
-                (set cur 0)
-                (set in_num false))))
-          (else
-            (if in_num
-              (then
-                (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
-                (let nt (add tot span))
-                (set tot (select (le nt 1024) nt 1024))
-                (set cur 0)
-                (set rstart 0)
-                (set in_num false)
-                (set has_range false)))))
-        (set i (add i 1)))
-      (if in_num
+      (if (and (ge idx 0) (le idx (sub sn 18)))
         (then
-          (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
-          (let nt (add tot span))
-          (set tot (select (le nt 1024) nt 1024))))
-      (if (le tot 0) (then (ret 4)))
-      (if (gt tot 16) (then (ret 16)))
-      (ret tot)))
+          (let vs (add idx 18))
+          (let nl (call cur::index_of_byte st vs sn 10))
+          (let ve (select (and (ge nl vs) (le nl sn)) nl sn))
+          (set tot (call parse_cpu_range st vs ve))))
+      (if (le tot 0)
+        (then
+          (let on (host fs.read_bytes "/sys/devices/system/cpu/online"))
+          (set tot (call parse_cpu_range on 0 (len on)))))
+      (if (le tot 0) (then (set tot 4)))
+      (let cg (call parse_cg_quota (host fs.read_bytes "/sys/fs/cgroup/cpu.max")))
+      (if (and (gt cg 0) (lt cg tot)) (then (set tot cg)))
+      (ret (select (lt tot 1) 1 (select (gt tot 16) 16 tot)))))
 
   (fn host_target_triple
     (params)

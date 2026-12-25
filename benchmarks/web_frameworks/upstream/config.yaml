@@ -1,0 +1,16 @@
+# Language metadata for `the-benchmarker/web-frameworks`.
+# Copy to `terrane/config.yaml` when submitting upstream.
+language:
+  version: '0.13'
+
+  files:
+    - "*.trn.v.md"
+    - ".trn/**/*.trn"
+
+  engines:
+    default:
+      command: /usr/local/bin/server --host 0.0.0.0 --port 3000
+
+framework:
+  engines:
+    - default

@@ -19,8 +19,9 @@ Detects whether the current host OS is Windows by checking for `C:\Windows\Syste
 
 ### `host_cpu_count() -> int`
 
-Detects available host CPU cores (`/sys/devices/system/cpu/online` on Linux, falling back to `4`
-on other platforms) clamped to `1..=16` as the default parallel worker count for `terrane verify`,
+Detects available container-aware CPU cores (`/proc/self/status` `Cpus_allowed_list:` capped by
+`/sys/fs/cgroup/cpu.max`, falling back to `/sys/devices/system/cpu/online` on Linux and `4` on
+other platforms) clamped to `1..=16` as the default parallel worker count for `terrane verify`,
 `terrane test`, `terrane build --all`, and `terrane bootstrap`.
 
 - Returns `1 <= result <= 16`
