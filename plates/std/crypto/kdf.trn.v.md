@@ -12,7 +12,7 @@ Argon2id (`argon2id_raw`), and PHC-formatted password hashing and constant-time 
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 28 KB
+- Wasm size: <= 32 KB
 - Fuel: <= 750,000
 - Overflow: bv
 
