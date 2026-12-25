@@ -25,6 +25,9 @@ and RFC 6455 WebSocket text broadcasting (`PUBSUB_WS = 1`), with automatic dead-
 - Fuel: <= 5,000,000
 - Overflow: checked
 
+## Guidance
+- Allocate `PubSubHub` once outside `(arena_scope ...)`. Upgrade SSE with `ext/http/app::res_upgrade_sse` or WebSockets with `res_upgrade_ws_app`, then fan out via `pubsub_subscribe` / `publish_sse` / `publish_ws_text` / `heartbeat_sse`.
+
 ## Behavior
 
 ### `pubsub_new() -> PubSubHub`

@@ -27,6 +27,9 @@ helpers, and elapsed-time access logging `log_request`).
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Low-level listener & `ConnPool` primitives; for application servers prefer `ext/http/app::serve_app` or `bind_reuseport` + `ext/http/app::serve_app_listener` rather than hand-writing an `accept` loop.
+
 ## Behavior
 
 ### `bind_server(host: bytes, port: int) -> ServerListener`

@@ -25,6 +25,9 @@ TLV bindings, `BATCH`, and schema-checked CEL queries via `ext/cel/sql` (`DIALEC
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Native CQL v4/v5 binary driver over TCP/TLS 1.3. Prefer `cassandra_prepare` + `cassandra_execute_tlv` or schema-checked `cassandra_query_cel` over raw CQL string building.
+
 ## Behavior
 
 ### `cassandra_config_default(host: bytes, port: int, keyspace: bytes, username: bytes, password: bytes) -> CassandraConfig`

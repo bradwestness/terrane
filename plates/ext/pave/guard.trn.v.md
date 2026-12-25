@@ -23,6 +23,9 @@ password KDF helpers (`Only: alloc, rng, net`) composing `ext/auth/{session,csrf
 - Fuel: <= 10,000,000
 - Overflow: checked
 
+## Guidance
+- Default auth/security guard for `ext/http/app`: `req_session_rotated`, `csrf_meta_tag` + `require_csrf` (auto-sent by `ext/pave/client`), `csp_nonce` + `csp_header_with_nonce`, `require_session`, `require_cel_policy`, and `hash_password_argon2id` / `verify_password`.
+
 ## Behavior
 
 ### `req_session(req: ext/http/app::Request, key: bytes, cookie_name: bytes, now_sec: int) -> ext/auth/session::SessionResult`

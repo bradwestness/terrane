@@ -25,6 +25,9 @@ SigV4 (`std/crypto/sigv4`), supporting `ddb_create_table`, `ddb_put_item`, `ddb_
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- AWS SigV4 DynamoDB client (`ddb_config_default`, optional `ddb_config_with_session_token`). Pair with `ext/dynamodb/codec::ddb_flatten_item` and `ddb_scan_cel` for ergonomic attribute handling.
+
 ## Behavior
 
 ### `ddb_config_default(endpoint: bytes, region: bytes, access_key: bytes, secret_key: bytes) -> DynamoConfig`

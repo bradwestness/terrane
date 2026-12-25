@@ -24,6 +24,9 @@ JSON HTTP probe responses (`Only: alloc`).
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` monotonic service lifecycle state machine (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`) with built-in `/healthz` (`healthz_response`) and `/readyz` (`readyz_response`).
+
 ## Behavior
 
 ### `host_state_new(service_name: bytes, drain_timeout_ms: int) -> HostState`

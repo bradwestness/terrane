@@ -25,6 +25,9 @@ formatters (`ext/otel/metrics`).
 ## Invariants
 - `AtomicHist`: `len(bounds) == 10 and len(buckets) == 11`
 
+## Guidance
+- Allocate `AtomicCounter`, `AtomicGauge`, and `AtomicHist` ONCE at startup outside `(arena_scope ...)` and render Prometheus `/metrics` with `prom_push_*` + `prom_push_runtime_metrics` (or use `ext/pave/ops` on Pave apps).
+
 ## Behavior
 
 ### `counter_new(name: bytes, help: bytes) -> AtomicCounter`

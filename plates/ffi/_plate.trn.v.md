@@ -33,3 +33,8 @@ as an unverified TCB boundary in VerifiedMark reports.
 - Fuel: <= 5,000,000
 - Max fn params: <= 10
 - Overflow: checked
+
+## Guidance
+- Every `ffi/*` module requires explicit `Only: alloc, ffi` — never grant `ffi` to business-logic plates that do not load native shared libraries.
+- Prefer pure-Terrane `ext/*` drivers (`ext/sqlite`, `ext/postgres`, `ext/tls`) when zero-dependency portability is the priority; use `ffi/*` when you specifically need system/enterprise C libraries (DuckDB, LMDB, RocksDB, ODBC, Oracle OCI, Kerberos/SPNEGO, OS Keychain, native WebView/Tray/Dialog/Notify/Telemetry).
+- Every `ffi/*` module exposes both auto-discovery `*_open(...)` and explicit `*_open_lib(lib_path, ...)` for pinned paths or hermetic tests; always pair open handles with their matching `*_close` / `*_destroy_*` / `*_release` call and keep long-lived handles outside `(arena_scope ...)`.

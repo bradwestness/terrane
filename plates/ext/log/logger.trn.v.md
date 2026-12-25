@@ -30,6 +30,9 @@ pure-`alloc` `LogBuf` flushing, and OTLP/HTTP batch export via `ext/otel`.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Initialize once via `logger_from_env(service, target)` outside `(arena_scope ...)` and optionally attach OTLP via `logger_with_otlp`; pass active `TraceCtx` and `req_id` to `logger_emit` for correlated JSON logs. Pure modules can buffer logs with `ext/log/record::LogBuf` and flush at the edge.
+
 ## Behavior
 
 ### `logger_new(min_level: int, sink_mask: int, service_name: bytes, target: bytes) -> Logger`

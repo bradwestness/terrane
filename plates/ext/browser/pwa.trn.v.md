@@ -21,6 +21,9 @@ directly in pure Z3-verified Terrane (`ext/browser/device`) over the generic `js
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` server-side PWA generators (`pwa_manifest_response`, `pwa_service_worker_response`, `pwa_head_tags`) — serve them directly from `ext/http/app` via `res_send_envelope`.
+
 ## Behavior
 
 ### `pwa_manifest_json(name: bytes, short_name: bytes, start_url: bytes, theme_color: bytes, bg_color: bytes, icon_url: bytes) -> bytes`

@@ -22,6 +22,9 @@ Strictly opt-in zero-allocation Brotli (`Content-Encoding: br`) response compres
 - Max file lines: <= 200
 - Overflow: checked
 
+## Guidance
+- Opt-in Brotli (`br`) + gzip negotiation over `ext/http/app`; allocate `brotli_scratch_new()` ONCE per worker outside `(arena_scope ...)` and pass it into `res_send_jb_auto_compress` / `res_json_auto_compress_slice`.
+
 ## Behavior
 
 ### `brotli_scratch_new() -> ext/brotli/codec::BrotliScratch`

@@ -20,6 +20,9 @@ lock-free cancellation tokens (`CancelToken`), CAS-backed bounded concurrency ga
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Use `supervisor_new` + `supervisor_run_supervised` / `supervisor_run_interval` / `supervisor_run_cron` for `SIGINT`/`SIGTERM`-aware background jobs with bounded restarts and graceful drain (`supervisor_drain`), and `concurrency_limit_new` + `with_concurrency_limit` to cap parallelism lock-free.
+
 ## Behavior
 
 ### `cancel_token_new() -> CancelToken`

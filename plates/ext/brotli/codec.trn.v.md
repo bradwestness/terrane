@@ -30,6 +30,9 @@ and strict Z3-proved decompression-bomb ceilings.
 - Max file lines: <= 1,200
 - Overflow: checked
 
+## Guidance
+- Opt-in RFC 7932 Brotli codec (`122 KB` static dictionary is only linked when imported); reuse a single `brotli_scratch_new()` per worker via `brotli_compress_slice_into` on hot paths.
+
 ## Behavior
 
 ### `brotli_compress(src: bytes) -> BrotliResult`

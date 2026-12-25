@@ -18,6 +18,9 @@ reader handles (`r0..r3`) and exposes closure-driven `with_write` and `with_read
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Allocate `pool_open(dir, filename, reader_count, 5000)` once outside `(arena_scope ...)` for concurrent WAL apps (1 serialized writer via `pool_with_write`, N parallel readers via `pool_with_read`).
+
 ## Behavior
 
 ### `pool_open(dir: bytes, filename: bytes, reader_count: int, busy_timeout_ms: int) -> SqlitePool`

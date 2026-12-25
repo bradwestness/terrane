@@ -682,6 +682,24 @@ class NativeCliSuite:
                 "method": "tools/call",
                 "params": {"name": "terrane_verify_file", "arguments": {"spec_path": "examples/snippets/ring_math.trn.v.md"}},
             },
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "terrane_std_catalog", "arguments": {"scope": "ext", "filter": "oauth"}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {"name": "terrane_std_catalog", "arguments": {"scope": "ffi", "filter": "duckdb"}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "terrane_std_catalog", "arguments": {"scope": "all", "filter": "arena_scope"}},
+            },
         ]
         payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
         res = run_cmd([self.terrane, "mcp"], cwd=self.repo_root, input_data=payload)
@@ -701,8 +719,21 @@ class NativeCliSuite:
             "terrane_std_catalog",
         ):
             assert expected in tools, f"missing MCP tool {expected}: {tools}"
-        for rid in (3, 4, 5, 6, 7):
+        for rid in (3, 4, 5, 6, 7, 8, 9, 10):
             assert not by_id[rid]["result"].get("isError", False), by_id[rid]
+        ext_oauth = json.loads(by_id[8]["result"]["content"][0]["text"])
+        oauth_mods = {m["module"]: m for m in ext_oauth["modules"]}
+        assert "ext/auth/oauth2" in oauth_mods and "ext/pave/oidc" in oauth_mods, oauth_mods.keys()
+        assert "JwksCache" in oauth_mods["ext/auth/oauth2"].get("guidance", ""), oauth_mods["ext/auth/oauth2"]
+        ffi_duck = json.loads(by_id[9]["result"]["content"][0]["text"])
+        ffi_mods = {m["module"]: m for m in ffi_duck["modules"]}
+        assert "ffi/duckdb" in ffi_mods and "Only: alloc, ffi" in ffi_mods["ffi/duckdb"].get("guidance", ""), ffi_mods.get("ffi/duckdb")
+        all_arena = json.loads(by_id[10]["result"]["content"][0]["text"])
+        assert all_arena["count"] >= 8 and any(m["module"] == "ext/http/app" for m in all_arena["modules"]), all_arena
+        with tempfile.TemporaryDirectory(prefix="terrane_doc_g_") as gtd:
+            run_cmd([self.terrane, "doc", "plates/ext/http", "-o", gtd], cwd=self.repo_root)
+            doc_html = (Path(gtd) / "modules" / "ext__http__app.html").read_text(encoding="utf-8")
+            assert '<details class="guidance-box">' in doc_html and "serve_app_listener" in doc_html
 
     def test_upgrade_check_and_rollback(self) -> None:
         chk = json.loads(

@@ -24,6 +24,9 @@ multiplexed client streams, automatic `WINDOW_UPDATE` flow control, HPACK compre
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Direct RFC 9113 HTTP/2 server (`h2_accept_tls` / `h2_accept_h2c`); for gRPC services prefer `ext/grpc/server` + declarative `## Grpc` in `_plate.trn.v.md`.
+
 ## Behavior
 
 ### `h2_server_from_tls(tc: ext/tls/conn::TlsConn) -> H2ServerConn`

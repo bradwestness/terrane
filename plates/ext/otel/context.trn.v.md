@@ -20,6 +20,9 @@ propagator, and browser `Server-Timing` header formatter.
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` W3C `traceparent` and `Server-Timing` codec — safe to import in pure business-logic modules without granting `clock` or `net`.
+
 ## Behavior
 
 ### `trace_ctx_empty() -> TraceCtx`

@@ -26,6 +26,10 @@ CORS + preflight, constant-time Bearer token authentication, and access log form
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` middleware for `std/http/server` response envelopes (security headers, negotiated `zstd`/`gzip`/`deflate`, CORS, Bearer auth).
+- When running on `ext/http/app`, prefer zero-alloc `ext/http/app::res_header` / `res_send_jb_auto_gzip` on hot paths; if bridging envelopes into `apply_server_middleware`, pass `ext/http/app::req_headers_bytes(req)` and emit via `res_send_envelope`.
+
 ## Behavior
 
 ### `server_mw_new(flags: int) -> ServerMiddleware`

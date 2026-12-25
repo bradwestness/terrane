@@ -34,6 +34,9 @@ Handles are `int` indices into the per-instance JS handle table (`0 = null/undef
 - Fuel: <= 250,000
 - Overflow: checked
 
+## Guidance
+- Low-level JS handle microkernel (`str`, `obj`, `arr`, `get`, `set`, `call0..6`, `then_ok_drop`, `on_event`). Pair every returned handle with `drop(h)` (or `to_str_drop` / `to_i64_drop` / `then_ok_drop`) to prevent handle leaks.
+
 ## Behavior
 
 ### `str(s: bytes) -> int`

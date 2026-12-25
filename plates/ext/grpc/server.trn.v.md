@@ -24,6 +24,9 @@ Z3-verified gRPC-over-HTTP/2 server over cleartext `h2c` and pure-Terrane TLS 1.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Declare `.proto` files and handler bindings in `_plate.trn.v.md` (`## Grpc`) to synthesize `<plate>/grpc_server::grpc_dispatch`; always handle built-in Health & Reflection via `grpc_handle_builtin` and compose middleware with `grpc_chain_interceptor` + `grpc_serve_unary`.
+
 ## Behavior
 
 ### `grpc_server_from_h2(sc: ext/http/h2_server::H2ServerConn) -> GrpcServerConn`

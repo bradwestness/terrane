@@ -25,6 +25,9 @@ and closure-ergonomic atomic transactions (`mssql_with_tx`).
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Native SQL Server & Azure SQL TDS 8.0 driver. For Azure SQL use `mssql_config_tls8` + `mssql_config_with_fedauth` with `ext/auth/entra`; prefer parameterized `mssql_query_params` / `mssql_exec_params` (`sp_executesql`) and `mssql_with_tx`.
+
 ## Behavior
 
 ### `mssql_config_default(host: bytes, port: int, database: bytes, username: bytes, password: bytes) -> MssqlConfig`

@@ -32,6 +32,12 @@ arena.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Default multi-core HTTP/1.1 runtime for all web services, REST APIs, and Pave SSR apps; always prefer `serve_app` / `serve_app_listener` / `app_worker_run` over manual `std/http/serve::accept` loops.
+- Use zero-copy `Request` slice helpers (`req_is`, `req_path_suffix`, `req_query_i64`, `req_header_bytes`, `req_headers_bytes`, `req_target_bytes`, `req_body_decoded`) and reusable per-worker writers (`res_jb`/`res_send_jb_auto_gzip`, `res_sb`/`res_send_sb`, `res_header`, `res_set_cookie`, `res_redirect_status`, `res_static_file`) instead of chaining `std/http/server::with_header`.
+- Every handler runs inside an automatic per-request `(arena_scope ...)`; allocate long-lived resources (DB pools, `JwksCache`, `BrotliScratch`, `OpsMetrics`, `PubSubHub`) once before calling `serve_app_listener`.
+- For `--port 0` ephemeral binding with a startup banner, call `ext/http/server::bind_reuseport` then `serve_app_listener`; for SSE/WebSockets, detach the live socket via `res_upgrade_sse` or `res_hijack`.
+
 ## Behavior
 
 ### `req_method_is(req: Request, method: bytes) -> bool`

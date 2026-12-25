@@ -18,6 +18,9 @@ Opinionated CLI application boilerplate helpers over `std/cli/args`, `std/io/con
 - Fuel: <= 200,000
 - Overflow: checked
 
+## Guidance
+- Start every CLI `main` with `handle_common_flags(args, KNOWN_FLAGS, VALUE_FLAGS, version, usage)` (handles `--help`/`-h`/`--version`/`-V`/unknown flags), `require_port` for TCP ports, and `die_unknown_cmd` for unrecognized subcommands.
+
 ## Behavior
 
 ### `handle_common_flags(args: bytes, known_flags: bytes, value_flags: bytes, version_line: bytes, usage_text: bytes) -> int`

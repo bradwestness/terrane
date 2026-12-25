@@ -19,6 +19,9 @@ Durable TTL key-value cache with monotonic timestamping and stale-on-error suppo
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Lightweight file-backed TTL KV cache (`Only: alloc, clock, fs`) with stale-on-error fallback; ideal for caching upstream API responses when a full SQL database is unnecessary.
+
 ## Behavior
 
 ### `cache_get(db_path: bytes, key: bytes, ttl_s: int) -> CacheLookup`

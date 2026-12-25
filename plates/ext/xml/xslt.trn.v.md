@@ -26,6 +26,9 @@ built-in default rules.
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Pure `Only: alloc` XSLT 1.0 stylesheet processor over `std/xml`; validate stylesheets via `xslt_validate` before `xslt_transform`.
+
 ## Behavior
 
 ### `xslt_validate(xslt_doc: bytes) -> bool`

@@ -18,6 +18,9 @@ Pure-Terrane, Z3-verified browser DOM manipulation, Pave OOB/SSE/delegated event
 - Fuel: <= 1,000,000
 - Overflow: checked
 
+## Guidance
+- Primary browser DOM & HATEOAS API (`set_text`, `swap`/`swap_ex` with keyed focus-preserving `morph` and View Transitions, `on`/`on_delegate`, `on_sse`, `fetch`, `fetch_pave`, `raf`). Keep non-Pave apps small by calling `on` rather than `on_delegate`.
+
 ## Behavior
 
 ### `set_text(sel: bytes, txt: bytes) -> unit`

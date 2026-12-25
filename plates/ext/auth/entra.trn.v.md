@@ -36,6 +36,9 @@ Pure-Terrane, Z3-verified Microsoft Entra ID (Azure AD) credential chain built s
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Passwordless Azure Entra ID token acquisition (Workload Identity Federation -> Managed Identity -> Client Secret via `entra_config_from_env()`). Cache the `EntraToken` outside `arena_scope` and refresh via `entra_get_or_refresh(..., 300)`; pair with `ext/mssql/client::mssql_config_with_fedauth`, Postgres, Redis, Storage, or Cosmos.
+
 ## Behavior
 
 ### `entra_scope_sql() -> bytes`

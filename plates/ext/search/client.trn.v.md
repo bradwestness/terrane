@@ -23,6 +23,9 @@ and `ext/search/cel`. Supports API key / Bearer auth, custom CA PEM TLS 1.3, `es
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Elasticsearch / OpenSearch REST client; use `es_bulk` for batch ingestion and `es_search_cel` to compile CEL expressions safely into Query DSL.
+
 ## Behavior
 
 ### `es_config_default(endpoint: bytes) -> SearchConfig`

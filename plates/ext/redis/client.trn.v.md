@@ -19,6 +19,9 @@ pipelining (`RedisPipeline`), and Pub/Sub (`SUBSCRIBE` / `PUBLISH` / `redis_next
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Native RESP3/RESP2 client over TCP or TLS 1.3 (`redis_config_tls`). Batch multi-command round trips with `pipe_new` / `pipe_exec`, and prefer `ext/redis/pool` (`redis_pool_with_conn`, `redis_rate_limit_allow`) in concurrent services.
+
 ## Behavior
 
 ### `redis_config_default(host: bytes, port: int) -> RedisConfig`

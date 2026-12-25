@@ -24,6 +24,9 @@ Pure-Terrane, Z3-verified S3 / Cloudflare R2 / MinIO HTTP(S) client built on `ex
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- AWS S3, Cloudflare R2, and MinIO client using built-in SigV4. Use `s3_presign_get` for direct browser downloads and `ext/s3/xml::s3_parse_list_keys` to iterate `s3_list_objects_v2` responses.
+
 ## Behavior
 
 ### `s3_config_default(endpoint: bytes, region: bytes, access_key: bytes, secret_key: bytes) -> S3Config`

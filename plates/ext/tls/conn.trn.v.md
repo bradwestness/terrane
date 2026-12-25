@@ -25,6 +25,10 @@ checks.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Pure-Terrane RFC 8446 TLS 1.3 transport (zero OpenSSL). Start from `tls_config_default()` (verifies against OS root CAs) and chain `tls_config_with_alpn`, `tls_config_with_ca_pem`, `tls_config_with_identity`, or `tls_config_with_require_client_cert`.
+- When linking `ext/http/ws` for cleartext-only `ws://`, use `tls_empty_conn()` so TLS handshake code is tree-shaken cleanly.
+
 ## Behavior
 
 ### `tls_config_default() -> TlsConfig`

@@ -28,6 +28,9 @@ closure-driven atomic transactions (`pg_with_tx`).
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Native PostgreSQL v3.0 driver (TLS 1.3 STARTTLS, SCRAM-SHA-256). Prefer `pg_query_cached` / `pg_query_tlv` over unparameterized `pg_exec`, wrap multi-statement mutations in `pg_with_tx`, batch reads with `pg_pipeline_*`, and use `ext/postgres/pool` + `ext/postgres/migrate` in services.
+
 ## Behavior
 
 ### `pg_config_default(host: bytes, port: int, user: bytes, password: bytes, database: bytes) -> PgConfig`

@@ -20,6 +20,9 @@ duplication) with XSS-safe HTML rendering (`Only: alloc, rng`).
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- One-shot ChaCha20-Poly1305 AEAD flash cookies (`__pave_flash`). Prefer `flash_read_cookie(ext/http/app::req_header_bytes(req, "cookie"), secret, now_s)` on `ext/http/app` handlers and clear with `res_set_cookie(res, flash_clear_cookie(secure))`.
+
 ## Behavior
 
 ### `flash_set_cookie(secret: bytes, level: bytes, message: bytes, now_sec: int, secure: bool) -> bytes`

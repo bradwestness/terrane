@@ -19,6 +19,10 @@ Structured `FormErrors` validation (`422 Unprocessable Entity` HTML and RFC 9457
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Use `errors_new` + `validate_required` / `validate_len` / `validate_email` / `validate_int_range` and emit inline `422` HTML (`errors_render_html`) or RFC 9457 JSON (`errors_render_problem_json`).
+- Use `form_multipart_boundary` + `multipart_next` / `multipart_file` for zero-copy streaming file uploads.
+
 ## Behavior
 
 ### `errors_new() -> FormErrors`

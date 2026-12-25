@@ -28,6 +28,9 @@ Ergonomic, parameterized SQLite 3 database wrapper (`SqliteDb`) backed by ahead-
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Zero-dependency embedded SQLite 3.55.0 (`sqlite3.wasm` AOT, `Only: alloc, io, fs`). Call `ext/sqlite/migrate::configure_production(db, 5000)` on file DBs for WAL + `busy_timeout`, use `with_tx` and parameterized `prepare`/`bind_*` or `query_json_tlv`, and keep `SqliteDb`/`SqlitePool` handles outside `(arena_scope ...)` (internal Wasm memory is OS-heap safe).
+
 ## Behavior
 
 ### `open_memory() -> SqliteDb`

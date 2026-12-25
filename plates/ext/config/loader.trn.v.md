@@ -22,6 +22,9 @@ fail-fast startup validation error accumulation, and plaintext-TOML secret guard
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Prefer declarative `## Config` in `_plate.trn.v.md` or `config_new` (12-factor order: defaults < TOML < `.env` < ENV < `*_FILE`/`$CREDENTIALS_DIRECTORY` < CLI). Always load passwords/API keys with `config_get_secret` (opaque `Secret`, `[REDACTED]` on display, rejects plaintext TOML by default) and fail fast via `config_is_ok` / `config_error_report`.
+
 ## Behavior
 
 ### `config_new(cli_args: bytes, env_prefix: bytes) -> ConfigSource`

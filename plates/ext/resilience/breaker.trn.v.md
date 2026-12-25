@@ -26,6 +26,9 @@ invariants.
 - `CircuitBreaker`: `0 <= state <= 2 and 1 <= threshold <= 1000 and 0 <= failures <= threshold and 1 <= cooldown_ms <= 3600000 and open_until_ms >= 0`
 - `TokenBucket`: `1000 <= cap_milli <= 1000000000 and 0 <= tokens_milli <= cap_milli and 1 <= rate_per_sec <= 1000000 and last_ms >= 0`
 
+## Guidance
+- Allocate `breaker_new` / `bucket_new` once outside `(arena_scope ...)` and guard outbound calls with `breaker_call` / `bucket_call` (or `ext/http/client::client_send_with_breaker`).
+
 ## Behavior
 
 ### `breaker_new(threshold: int, cooldown_ms: int) -> CircuitBreaker`

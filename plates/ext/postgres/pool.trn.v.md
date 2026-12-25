@@ -20,6 +20,9 @@ reconnect and automatic eviction of broken or dirty-transaction sockets), exposi
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Allocate `pg_pool_new(cfg, max_conns)` once outside `(arena_scope ...)` and run scoped work via `pg_pool_with_conn` or `pg_pool_with_tx` so connections are always returned cleanly.
+
 ## Behavior
 
 ### `pg_pool_new(cfg: ext/postgres/client::PgConfig, max_conns: int) -> PgPool`

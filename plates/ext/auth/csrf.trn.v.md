@@ -16,6 +16,9 @@ constant-time verification (`csrf_mint`, `csrf_mint_with_nonce`, `csrf_verify`,
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Use `csrf_mint` + `csrf_verify` bound to the active session ID and `std/time/clock::now_sec()`; in Pave apps prefer `ext/pave/guard::{csrf_meta_tag, require_csrf}` which integrates automatically with `ext/pave/client`.
+
 ## Behavior
 
 ### `csrf_mint_with_nonce(secret: bytes, session_id: bytes, nonce16: bytes, now_sec: int) -> bytes`

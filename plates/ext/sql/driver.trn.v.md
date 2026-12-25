@@ -30,6 +30,9 @@ parameter-list TLV packing (`params_*`) for zero-interpolation parameterized exe
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` dialect placeholder rewriter and typed TLV parameter builder (`params_new`, `params_push_int`, `params_push_text`, `params_push_bool`, `params_push_null`) shared across `ext/postgres`, `ext/mysql`, `ext/mssql`, `ext/sqlite`, `ext/libsql`, `ext/cel/sql`, and `terrane gen --from sql`.
+
 ## Behavior
 
 ### `dialect_from_name(name: bytes) -> int`
