@@ -2686,7 +2686,7 @@ class NativeCliSuite:
                         return recv_http(s, bytearray())
 
                 h1, b1 = notes_req(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: close" in h1
+                assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: keep-alive" in h1
                 assert b'pave-post="/notes"' in b1 and b'stroke="currentColor"' in b1 and b"window.TerraneWasm=" in b1
                 assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
                 m_css = re.search(rb'href="(/static/app\.[0-9a-f]{8}\.css)"', b1)
