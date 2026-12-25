@@ -20,6 +20,9 @@ subprocesses.
 - Fuel: <= 5,000,000
 - Overflow: checked
 
+## Guidance
+- Exercise `ext/http/app::AppHandler` closures directly in memory with zero TCP sockets (`test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`, `test_resp_header`, `test_resp_contains`) inside `tests/*_suite.trn.v.md`.
+
 ## Behavior
 
 ### `test_request(handler: ext/http/app::AppHandler, method: bytes, target: bytes, headers: bytes, body: bytes) -> TestResponse`

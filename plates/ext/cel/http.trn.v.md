@@ -20,6 +20,9 @@ budget.
 - Fuel: <= 10,000,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` declarative HTTP authorization (`eval_http_policy`, fail-closed on syntax/type error). In Pave apps, prefer `ext/pave/guard::require_cel_policy`.
+
 ## Behavior
 
 ### `build_http_context_json(method: bytes, path: bytes, headers: bytes, auth_sub: bytes, auth_role: bytes) -> bytes`

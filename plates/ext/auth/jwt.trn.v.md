@@ -31,6 +31,9 @@ JSON array values).
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` JWT signing (`HS256`, `EdDSA`) and verification (`HS256`, `EdDSA`, `ES256`, `RS256`, `JWKS`). Pass `std/time/clock::now_sec()` as `now_sec`; keep token verification in pure business-logic terranes without network permissions.
+
 ## Behavior
 
 ### `jwt_sign_hs256(header_json: bytes, payload_json: bytes, secret: bytes) -> bytes`

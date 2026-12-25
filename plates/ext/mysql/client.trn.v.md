@@ -25,6 +25,9 @@ closure-ergonomic atomic transactions (`mysql_with_tx`).
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Native MySQL 8 / MariaDB client (TLS 1.3 + `caching_sha2_password`). Prefer `mysql_query_params` / `mysql_exec_params` (binary prepared statements with `ext/sql/driver` TLV params) and `mysql_with_tx` over raw string interpolation.
+
 ## Behavior
 
 ### `mysql_config_default(host: bytes, port: int, database: bytes, username: bytes, password: bytes) -> MysqlConfig`

@@ -23,6 +23,9 @@ Supports `libsql_health`, `libsql_exec`, `libsql_query_params`, and `libsql_quer
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Turso / libSQL Hrana-over-HTTPS client. Prefer `libsql_query_params` or schema-checked `libsql_query_cel` over raw SQL string concatenation.
+
 ## Behavior
 
 ### `libsql_config_default(endpoint: bytes, auth_token: bytes) -> LibSqlConfig`

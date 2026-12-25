@@ -25,6 +25,10 @@ and optional Circuit Breaker fail-fast protection.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Pure `net` outbound HTTP/1.1 + HTTP/2 (ALPN `"h2"`) + TLS 1.3 client; do NOT grant the legacy `http` host capability when importing `ext/http/client`.
+- Chain `client_new` -> `client_with_timeouts` -> `client_with_bearer` / `client_with_retry` / `client_with_http2` / `client_with_ca_pem` / `client_with_mtls`, and wrap unreliable upstreams with `client_send_with_breaker`.
+
 ## Behavior
 
 ### `client_new(base_url: bytes) -> HttpClient`

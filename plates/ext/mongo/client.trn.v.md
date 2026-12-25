@@ -27,6 +27,9 @@ CEL-powered `mongo_find_cel` / `mongo_update_one_cel` / `mongo_delete_one_cel`.
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Native MongoDB `OP_MSG` client with TLS 1.3, SCRAM-SHA-256, and Zstd (`mongo_config_with_zstd`). Prefer `mongo_find_cel`, `mongo_update_one_cel`, and `mongo_delete_one_cel` for concise CEL-to-BSON filtering.
+
 ## Behavior
 
 ### `mongo_config_default(host: bytes, port: int) -> MongoConfig`

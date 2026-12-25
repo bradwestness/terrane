@@ -45,6 +45,7 @@
   (const REC_MERMAID_EDGE i64 11)
   (const REC_MERMAID_TO i64 12)
   (const REC_DOC i64 13)
+  (const REC_GUIDANCE i64 54)
   (const REC_TOPO_ALIAS i64 14)
   (const REC_TOPO_EDGE i64 15)
   (const REC_SEQ_START i64 16)
@@ -857,6 +858,37 @@
         (set i (add i 1)))
       (ret unit)))
 
+  ; Emits collapsible `## Guidance` (`REC_GUIDANCE = 54`) steering block for agents & implementers.
+  (fn emit_guidance_section
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      (let_mut has_g false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (if (eq (load spec_buf (add SPEC_HDR (mul i 6))) REC_GUIDANCE) (then (set has_g true)))
+        (set i (add i 1)))
+      (if (not has_g) (then (ret unit)))
+      (do (call w_lit out wr "<details class=\"guidance-box\"><summary>Agent &amp; Implementation Guidance</summary><pre class=\"guidance-pre\">"))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (eq (load spec_buf base) REC_GUIDANCE)
+          (then
+            (do (call w_esc_span out wr src (load spec_buf (add base 1)) (load spec_buf (add base 2))))
+            (do (call w_lit out wr "\n"))))
+        (set i (add i 1)))
+      (do (call w_lit out wr "</pre></details>"))
+      (ret unit)))
+
   ; Emits Dependencies, Constants, Topology, and Sequence sections for a module.
   (fn emit_module_sections
     (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (mut sp buf))
@@ -864,6 +896,7 @@
     (req (and (ge (len wr) 2) (ge (len sp) 4) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
     (ret unit)
     (body
+      (do (call emit_guidance_section out wr src spec_buf rec_count))
       ; 1. Dependencies
       (let_mut has_dep false)
       (let_mut i 0)

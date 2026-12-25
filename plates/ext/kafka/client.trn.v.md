@@ -27,6 +27,9 @@ and Tier 2 `poll()`-driven consumer groups supporting both classic
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Single-broker Kafka wire client. For multi-broker clusters (including Confluent Cloud and Redpanda), prefer `ext/kafka/cluster` (`kafka_cluster_connect`, `kafka_cluster_produce_one`, `kafka_cluster_consumer_*`) which handles partition-leader and coordinator routing automatically; use `codec=4` (zstd) for compact batches.
+
 ## Behavior
 
 ### `kafka_config_default(host: bytes, port: int) -> KafkaConfig`

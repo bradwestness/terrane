@@ -22,6 +22,9 @@ custom CA PEM TLS 1.3, `influx_health`, `influx_write_lp`, and `influx_query_flu
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Build properly escaped Line Protocol points via `ext/influxdb/line::influx_point_{i64,str,bool}` before calling `influx_write_lp`, and query via `influx_query_flux`.
+
 ## Behavior
 
 ### `influx_config_default(endpoint: bytes, org: bytes, bucket: bytes, token: bytes) -> InfluxConfig`

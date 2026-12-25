@@ -25,6 +25,10 @@ zero-copy `ext/http/app::res_header` / `res_set_cookie` / `res_redirect_status`.
 - Fuel: <= 10,000,000
 - Overflow: checked
 
+## Guidance
+- Turnkey Google / custom OIDC sign-in controller (`oidc_google`, `oidc_with_endpoints`, `oidc_start_login`, `oidc_handle_callback`, `oidc_logout`, `oidc_check_session`, `oidc_handle_me`).
+- Allocate `ext/auth/oauth2::jwks_cache_new(3600)` ONCE at startup outside `(arena_scope ...)` and store it in your handler context struct so JWKS keys stay cached across requests and auto-refresh on key rotation.
+
 ## Behavior
 
 ### `oidc_google(client_id: bytes, client_secret: bytes, session_secret: bytes, public_url: bytes, host: bytes, port: int) -> OidcConfig`

@@ -5,8 +5,10 @@
   (const REC_EXPORT i64 1)
   (const REC_PARAM i64 2)
   (const REC_DOC i64 13)
+  (const REC_GUIDANCE i64 54)
   (const MAX_PARAMS i64 512)
   (const MAX_EXPORTS i64 128)
+  (const MAX_GUIDANCE_BYTES i64 2048)
 
   (fn push_cap_if
     (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64) (val bit i64) (ref label bytes) (mut wrote buf))
@@ -206,6 +208,110 @@
       (if (and (ge rs 0) (le rs re) (le re (len raw)))
         (then (do (call std/alloc/str_buf::str_buf_push_slice sig_sb raw rs (sub re rs)))))))
 
+  (fn ascii_lower
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
+      (ret c)))
+
+  ; Case-insensitive ASCII substring search (`needle` inside `hay`).
+  (fn contains_ci
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let hn (len hay))
+      (let nn (len needle))
+      (if (eq nn 0) (then (ret true)))
+      (if (gt nn hn) (then (ret false)))
+      (let lim (sub hn nn))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i (add lim 1))))
+        (decreases (sub (add lim 1) i))
+        (le i lim)
+        (let_mut j 0)
+        (let_mut ok true)
+        (while
+          (inv (and (ge j 0) (le j nn)))
+          (decreases (sub nn j))
+          (lt j nn)
+          (if (ne (call ascii_lower (load_u8 hay (add i j))) (call ascii_lower (load_u8 needle j)))
+            (then (set ok false) (break)))
+          (set j (add j 1)))
+        (if ok (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Appends `REC_GUIDANCE` lines from parsed spec `(raw, sbuf)` into `gsb` (capped at `MAX_GUIDANCE_BYTES`).
+  (fn collect_guidance
+    (params (ref raw bytes) (ref sbuf buf) (mut gsb std/alloc/str_buf::StrBuf))
+    (eff alloc)
+    (req (and (ge (get gsb count) 0) (le (get gsb count) (len (get gsb data)))))
+    (ens (and (ge (get gsb count) 0) (le (get gsb count) (len (get gsb data)))))
+    (ret unit)
+    (body
+      (let slen (len sbuf))
+      (if (or (lt slen SPEC_HDR) (ne (load sbuf 0) 0)) (then (ret unit)))
+      (let rc0 (load sbuf 8))
+      (let max_rc (div (sub slen SPEC_HDR) REC_STRIDE))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let rlen (len raw))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge (get gsb count) 0) (le (get gsb count) (len (get gsb data)))))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rb REC_STRIDE) slen) (then (break)))
+        (if (eq (load sbuf rb) REC_GUIDANCE)
+          (then
+            (let gs (load sbuf (add rb 1)))
+            (let ge_ (load sbuf (add rb 2)))
+            (if (and (ge gs 0) (le gs ge_) (le ge_ rlen) (lt (get gsb count) MAX_GUIDANCE_BYTES))
+              (then
+                (let gl (sub ge_ gs))
+                (let rem (sub MAX_GUIDANCE_BYTES (get gsb count)))
+                (let take (select (le gl rem) gl rem))
+                (if (gt (get gsb count) 0)
+                  (then (do (call std/alloc/str_buf::str_buf_push_u8 gsb 10))))
+                (if (gt take 0)
+                  (then (do (call std/alloc/str_buf::str_buf_push_slice gsb raw gs take))))))))
+        (set ri (add ri 1)))
+      (ret unit)))
+
+  ; Collects parent `_plate.trn.v.md` guidance (if any) for `rel_path` into `gsb`.
+  (fn collect_parent_plate_guidance
+    (params (ref rel_path bytes) (mut gsb std/alloc/str_buf::StrBuf))
+    (eff alloc fs)
+    (req (and (ge (get gsb count) 0) (le (get gsb count) (len (get gsb data)))))
+    (ens (and (ge (get gsb count) 0) (le (get gsb count) (len (get gsb data)))))
+    (ret unit)
+    (body
+      (let rlen (len rel_path))
+      (let_mut last_sl -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rlen) (ge last_sl -1) (lt last_sl rlen)))
+        (decreases (sub rlen i))
+        (lt i rlen)
+        (if (eq (load_u8 rel_path i) 47) (then (set last_sl i)))
+        (set i (add i 1)))
+      (if (le last_sl 0) (then (ret unit)))
+      (let psb (call std/alloc/str_buf::str_buf_new 96))
+      (do (call std/alloc/str_buf::str_buf_push_slice psb rel_path 0 (add last_sl 1)))
+      (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.v.md"))
+      (let pol_path (call std/alloc/str_buf::str_buf_finish psb))
+      (if (not (call std/fs/file::exists pol_path)) (then (ret unit)))
+      (let praw (call std/fs/file::read_bytes pol_path))
+      (if (eq (len praw) 0) (then (ret unit)))
+      (let pbuf (call compiler/spec_parser::parse_spec_md praw))
+      (do (call collect_guidance praw pbuf gsb))
+      (ret unit)))
+
   ; Appends one module entry to `out` (JSON or plain text). Returns `true` if included.
   (fn emit_module_entry
     (params (ref rel_path bytes) (ref filter bytes) (val json bool) (val idx i64) (mut out std/alloc/str_buf::StrBuf))
@@ -224,12 +330,6 @@
       (if (or (lt ns 0) (le ne ns) (gt ne (len raw))) (then (ret false)))
       (let mod_name (call copy_slice raw ns (sub ne ns)))
 
-      ; Apply optional substring filter against module namespace
-      (if (gt (len filter) 0)
-        (then
-          (if (lt (call std/core/cursor::index_of_slice mod_name 0 filter) 0)
-            (then (ret false)))))
-
       ; Compose root `_plate.trn.v.md` + parent dir `_plate.trn.v.md` ceilings
       (let eff_hdr (alloc SPEC_HDR))
       (let_mut hi 0)
@@ -243,7 +343,7 @@
 
       (let perms (call format_caps_csv (load eff_hdr 4)))
 
-      ; Collect exports, params, and module doc summary
+      ; Collect exports, params, module doc summary, and `## Guidance`
       (let rc0 (load sbuf 8))
       (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
       (let rc1 (select (lt rc0 0) 0 rc0))
@@ -299,6 +399,18 @@
         (set ri (add ri 1)))
 
       (let summary (call normalize_summary raw doc_s doc_e))
+      (let gsb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call collect_guidance raw sbuf gsb))
+      (do (call collect_parent_plate_guidance rel_path gsb))
+      (let guidance (call std/alloc/str_buf::str_buf_finish gsb))
+
+      ; Apply optional case-insensitive filter across namespace, summary, and guidance
+      (if (gt (len filter) 0)
+        (then
+          (if (not (or (call contains_ci mod_name filter)
+                       (or (call contains_ci summary filter)
+                           (call contains_ci guidance filter))))
+            (then (ret false)))))
 
       (if json
         (then
@@ -309,6 +421,10 @@
           (do (call std/alloc/str_buf::str_buf_push_json_str out perms))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"summary\":"))
           (do (call std/alloc/str_buf::str_buf_push_json_str out summary))
+          (if (gt (len guidance) 0)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"guidance\":"))
+              (do (call std/alloc/str_buf::str_buf_push_json_str out guidance))))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"exports\":["))
           (let_mut ei 0)
           (while
@@ -331,6 +447,11 @@
             (then
               (do (call std/alloc/str_buf::str_buf_push_bytes out "  "))
               (do (call std/alloc/str_buf::str_buf_push_bytes out summary))
+              (do (call std/alloc/str_buf::str_buf_push_u8 out 10))))
+          (if (gt (len guidance) 0)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_bytes out "  guidance: "))
+              (do (call std/alloc/str_buf::str_buf_push_bytes out guidance))
               (do (call std/alloc/str_buf::str_buf_push_u8 out 10))))
           (if (gt exp_cnt 0)
             (then
@@ -365,24 +486,26 @@
         (set i (add i 1)))
       (ret false)))
 
-  (fn list_std_catalog_at
-    (params (ref prefix bytes) (ref filter bytes) (val json bool))
+  ; Scans a single directory prefix, appending matching module entries to `body_sb` and updating `count_buf[0]`.
+  (fn scan_catalog_prefix
+    (params (ref prefix bytes) (ref filter bytes) (val json bool) (mut count_buf buf) (mut body_sb std/alloc/str_buf::StrBuf))
     (eff alloc fs)
-    (req (and (le (len prefix) 1024) (le (len filter) 256)))
-    (ens (ge (len result) 1))
-    (ret bytes)
+    (req (and (ge (len count_buf) 1) (ge (load count_buf 0) 0) (le (load count_buf 0) 512)
+              (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+    (ens (and (ge (load count_buf 0) 0) (le (load count_buf 0) 512)
+              (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+    (ret unit)
     (body
       (let listing (call std/fs/file::list_files prefix))
       (let n (len listing))
-      (let body_sb (call std/alloc/str_buf::str_buf_new 512))
-      (let_mut count 0)
+      (let_mut count (load count_buf 0))
       (let_mut pos 0)
       (let_mut g 0)
       (while
-        (inv (and (ge pos 0) (le pos n) (ge count 0) (le count 512) (ge g 0) (le g 2048)
+        (inv (and (ge pos 0) (le pos n) (ge count 0) (le count 512) (ge g 0) (le g 4096)
                   (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
-        (decreases (sub 2048 g))
-        (and (lt pos n) (lt g 2048) (lt count 512))
+        (decreases (sub 4096 g))
+        (and (lt pos n) (lt g 4096) (lt count 512))
         (let nl (call std/core/cursor::index_of_byte listing pos n 10))
         (let end (select (ge nl 0) nl n))
         (let plen (sub end pos))
@@ -397,7 +520,41 @@
         (if (lt nl 0) (then (break)))
         (set pos (add nl 1))
         (set g (add g 1)))
+      (store count_buf 0 count)
+      (ret unit)))
 
+  (fn list_catalog_roots
+    (params (ref roots_nl bytes) (ref filter bytes) (val json bool))
+    (eff alloc fs)
+    (req (and (le (len roots_nl) 4096) (le (len filter) 256)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let body_sb (call std/alloc/str_buf::str_buf_new 512))
+      (let count_buf (alloc 1))
+      (store count_buf 0 0)
+      (let rn (len roots_nl))
+      (if (eq rn 0)
+        (then (do (call scan_catalog_prefix "" filter json count_buf body_sb)))
+        (else
+          (let_mut rpos 0)
+          (let_mut rg 0)
+          (while
+            (inv (and (ge rpos 0) (le rpos rn) (ge rg 0) (le rg 16)
+                      (ge (load count_buf 0) 0) (le (load count_buf 0) 512)
+                      (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+            (decreases (sub 16 rg))
+            (and (lt rpos rn) (lt rg 16))
+            (let nl (call std/core/cursor::index_of_byte roots_nl rpos rn 10))
+            (let rend (select (ge nl 0) nl rn))
+            (let seg (call copy_slice roots_nl rpos (sub rend rpos)))
+            (if (gt (len seg) 0)
+              (then (do (call scan_catalog_prefix seg filter json count_buf body_sb))))
+            (if (lt nl 0) (then (break)))
+            (set rpos (add nl 1))
+            (set rg (add rg 1)))))
+
+      (let count (load count_buf 0))
       (let body_bytes (call std/alloc/str_buf::str_buf_finish body_sb))
       (let out (call std/alloc/str_buf::str_buf_new 512))
       (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
@@ -414,6 +571,15 @@
             (else (do (call std/alloc/str_buf::str_buf_push_bytes out body_bytes))))))
       (ret (call std/alloc/str_buf::str_buf_finish out))))
 
+  (fn list_std_catalog_at
+    (params (ref prefix bytes) (ref filter bytes) (val json bool))
+    (eff alloc fs)
+    (req (and (le (len prefix) 1024) (le (len filter) 256)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call list_catalog_roots prefix filter json))))
+
   (fn list_std_catalog
     (params (ref filter bytes) (val json bool))
     (eff alloc fs)
@@ -421,4 +587,4 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call list_std_catalog_at "" filter json)))))
+      (ret (call list_catalog_roots "" filter json)))))

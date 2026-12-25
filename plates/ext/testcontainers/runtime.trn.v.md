@@ -26,6 +26,9 @@ containers on exit.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Ephemeral Docker/Podman integration tests (`tc_detect_cli` auto-picks podman or docker). Always prefer `tc_with_container(preset_spec, callback)` with a preset from `ext/testcontainers/presets` (15 services: Postgres, MySQL, MSSQL, Mongo, Redis, Kafka, NATS, RabbitMQ, ClickHouse, Cassandra, MinIO/S3, DynamoDB, InfluxDB, Qdrant, libSQL) so containers are always cleaned up on exit.
+
 ## Behavior
 
 ### `tc_detect_cli() -> bytes`

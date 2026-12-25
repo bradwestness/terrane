@@ -25,6 +25,9 @@ WAL record payload layout inside `"TLA1"` frames (`stream_id = 1` for `PUT`, `st
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Crash-safe 4 KB-aligned Castagnoli CRC-32C append-only WAL KV store (`Only: alloc, fs`) with automatic torn-tail recovery.
+
 ## Behavior
 
 ### `wal_encode_put(key: bytes, value: bytes) -> bytes`

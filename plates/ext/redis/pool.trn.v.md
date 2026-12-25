@@ -19,6 +19,9 @@ fixed-window rate limiting (`redis_rate_limit_allow`).
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Allocate `redis_pool_new(cfg, max_conns)` once outside `(arena_scope ...)`; use `redis_rate_limit_allow` for distributed fixed-window rate limiting.
+
 ## Behavior
 
 ### `redis_pool_new(cfg: ext/redis/client::RedisConfig, max_conns: int) -> RedisPool`

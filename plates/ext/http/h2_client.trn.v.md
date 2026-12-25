@@ -23,6 +23,9 @@ HTTP/1.1 fallback when ALPN negotiates `"http/1.1"`.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Direct RFC 9113 HTTP/2 multiplexed client (`h2_connect_h2c` / `h2_connect_tls`); for typical REST calls prefer `ext/http/client` with `client_with_http2(c, true)` which automatically handles ALPN fallback and retries.
+
 ## Behavior
 
 ### `h2_connect_h2c(host: bytes, port: int, connect_ms: int, io_ms: int) -> H2ClientConn`

@@ -26,6 +26,9 @@ Z3-verified gRPC-over-HTTP/2 client over cleartext `h2c` and pure-Terrane TLS 1.
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Pair with `## Grpc` in `_plate.trn.v.md` to synthesize typed Protobuf v3 codecs (`<plate>/grpc`). Use `grpc_connect_tls` with `tls_config_with_alpn(..., "h2")`, attach deadlines via `grpc_opts_with_timeout`, and propagate traces via `grpc_opts_with_trace`.
+
 ## Behavior
 
 ### `grpc_opts_default() -> GrpcCallOpts`

@@ -25,6 +25,9 @@ OAuth 2.0 & OpenID Connect (OIDC) client helpers built on `std/crypto`, `std/tex
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Pure `net` OAuth 2.0 PKCE (`S256`) + OIDC verifier (no `http` capability needed). Always prefer `jwks_cache_new` + `oidc_verify_id_token_cached` over fetching JWKS per request, and allocate `JwksCache` once outside `(arena_scope ...)`. For Pave apps, prefer `ext/pave/oidc`.
+
 ## Behavior
 
 ### `pkce_challenge_s256(verifier: bytes) -> bytes`

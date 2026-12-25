@@ -21,6 +21,9 @@ comprehension macros (`all`, `exists`, `exists_one`, `filter`, `map`) under a st
 - Fuel: <= 10,000,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` bounded-step CEL evaluator over JSON (`eval_json_bool`, `eval_json_i64`, `eval_json_str`). Safe for user-supplied business rules and policy expressions without Turing-complete loops.
+
 ## Behavior
 
 ### `eval_ast_json(ast: bytes, json_doc: bytes, max_steps: int) -> bytes`

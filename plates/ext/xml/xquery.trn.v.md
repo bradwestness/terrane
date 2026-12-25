@@ -25,6 +25,9 @@ immunity from `std/xml/doc`.
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Pure `Only: alloc` XPath/XQuery evaluator over `std/xml`; call `xquery_validate` on untrusted queries before `xquery_eval`.
+
 ## Behavior
 
 ### `xquery_validate(query: bytes) -> bool`

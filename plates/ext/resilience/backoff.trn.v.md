@@ -22,6 +22,9 @@ sleep (`std/time/clock`).
 - Fuel: <= 100,000
 - Overflow: checked
 
+## Guidance
+- Use `retry_with(max_attempts, base_ms, max_ms, op)` or `compute_retry_delay_ms` (honoring `Retry-After` headers with full jitter) instead of fixed-sleep retry loops.
+
 ## Behavior
 
 ### `should_retry_http(status: int, retry_500: bool) -> bool`

@@ -19,6 +19,9 @@ lightweight `OpsMetrics` counters for `ext/http/app` web services (`Only: alloc,
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Allocate `ops_new()` once outside `(arena_scope ...)`, mark ready with `ops_set_ready(ops, true)`, and dispatch `GET /healthz`, `GET /readyz`, and Prometheus `GET /metrics` in one call via `handle_ops_routes`.
+
 ## Behavior
 
 ### `ops_new() -> OpsMetrics`

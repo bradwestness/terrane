@@ -54,3 +54,7 @@ Modules:
 - Memory: <= 512 KB
 - Fuel: <= 1,000,000
 - Overflow: checked
+
+## Guidance
+- Place browser Wasm modules under `client/<name>.trn.v.md` with `Only: alloc, dom`, export `init() -> int`, and embed in Pave views via `@wasm('<name>')` — zero npm or bundler needed.
+- Always release raw JS handles created via `ext/browser/js` using `js::drop(h)` (or `*_drop` helpers) so the browser handle table stays bounded; use `dom::js_call` with explicit `opts.js` allowlists instead of arbitrary eval.

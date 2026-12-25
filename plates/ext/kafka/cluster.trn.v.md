@@ -31,6 +31,9 @@ group coordinator via `FindCoordinator`, and automatically refreshes metadata an
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Preferred production Kafka client: auto-discovers partition leaders and consumer-group coordinators from a bootstrap broker over TLS 1.3 + SASL (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`, `OAUTHBEARER`). Use `ext/kafka/batch::batch_decode` to read fetched record payloads.
+
 ## Behavior
 
 ### `kafka_cluster_connect(cfg: ext/kafka/client::KafkaConfig) -> KafkaCluster`

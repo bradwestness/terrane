@@ -50,14 +50,14 @@ Projects created with `terrane init` automatically include a ready-to-use `.mcp.
 | `terrane_verify_spec` | Verify the active graph against an inline `.trn.v.md` boundary (capabilities, anti-cheat Z3 contracts with optional `smt_mode`, Wasm budgets, and scenarios). |
 | `terrane_verify_file` | Verify a `.trn.v.md` spec file on disk (auto-resolving `.trn/<stem>.trn` and Plate dependencies via sibling `terrane-verify`) and return structured JSON verification evidence. |
 | `terrane_run` | Compile the active graph natively via sibling `terrane-build` and execute an exported function deterministically. |
-| `terrane_std_catalog` | Browse verified `plates/std/` modules, exported signatures, and required capability effects so agents reuse verified library primitives instead of reinventing them. |
+| `terrane_std_catalog` | Query verified `plates/std/`, `plates/ext/`, and `plates/ffi/` modules (`scope`: `"std"` \| `"ext"` \| `"ffi"` \| `"all"`), exported signatures, required capabilities, and `## Guidance` agent steering using a case-insensitive topic `filter` across namespaces, summaries, and guidance. |
 
 ---
 
 ## Recommended Human + Agent Loop
 
 1. **Human authors the boundary:** Write or update `<module>.trn.v.md` (and `_plate.trn.v.md` permissions/limits).
-2. **Agent discovers primitives:** Agent calls `terrane_std_catalog` to inspect verified `std/` signatures available under the Plate's capability ceiling.
+2. **Agent discovers libraries & steering:** Agent calls `terrane_std_catalog` with `scope: "all"` (or `"std"` / `"ext"` / `"ffi"`) and a topic `filter` (e.g. `"http"`, `"oauth"`, `"postgres"`, `"kafka"`, `"cel"`, `"ffi"`) to inspect verified signatures, required capabilities, and `## Guidance` pit-of-success rules (preferred entrypoints, `arena_scope` lifetime rules, and anti-patterns) before writing code.
 3. **Agent synthesizes with typed holes:** Agent submits an initial skeleton (optionally containing `(hole ?body)`) via `terrane_graph_put`, then calls `terrane_check` to inspect expected hole types and bindings in scope.
 4. **Agent iterates on Z3 counterexamples:** Agent patches functions via `terrane_graph_put` and calls `terrane_prove` / `terrane_prove_fn` until every obligation is `proved`.
 5. **Mechanical gate:** Agent writes `.trn/<module>.trn` and runs `terrane_verify_file` until capabilities, anti-cheat Z3 proofs, Wasm budgets, example tables, and fuzz scenarios all pass.

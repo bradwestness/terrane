@@ -18,6 +18,9 @@ Persistent HTTPS/1.1 keep-alive connection pooling and redirect-following fetch 
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Low-level persistent HTTPS/1.1 keep-alive client over `ext/tls/conn`; for REST/JSON/retry/HTTP2/circuit-breaker workflows prefer `ext/http/client`.
+
 ## Behavior
 
 ### `https_connect(host: bytes, port: int, cfg: ext/tls/conn::TlsConfig) -> HttpsConn`

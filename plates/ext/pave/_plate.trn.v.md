@@ -30,3 +30,8 @@ hypermedia web framework:
 - Wasm size: <= 352 KB
 - Memory: <= 4 MB
 - Fuel: <= 10,000,000
+
+## Guidance
+- Batteries-included HATEOAS web framework built on `ext/http/app`. Use `views/*.{html,xml,svg}` (`@extends`/`@slot`/`@yield`/`@include`/`@each`) + `## Assets` (BLAKE3 fingerprinting) + `ext/pave/{app,router,forms,flash,guard,oidc,pubsub,ops,testing}` instead of hand-rolling HTML strings, route parsers, or cookie parsers.
+- Keep `ext/pave/client` embedded zero-CDN via `ext/pave/hyper::pave_client_script_tag_nonce` (paired with `ext/pave/guard::csp_nonce`).
+- Write fast, deterministic controller tests with `ext/pave/testing` (`test_get`, `test_post_form`, `test_pave_post`) — zero sockets needed.

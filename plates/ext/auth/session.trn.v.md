@@ -19,6 +19,9 @@ SameSite=Lax`), and `Cookie` request header extraction.
 - Fuel: <= 1,000,000
 - Overflow: checked
 
+## Guidance
+- HKDF + ChaCha20-Poly1305 AEAD stateless cookie sessions. Prefer `session_open_rotated` (supporting zero-downtime key rotation) and zero-copy `cookie_value(cookie_hdr, name)` with `std/time/clock::now_sec()`.
+
 ## Behavior
 
 ### `session_seal_with_nonce(key: bytes, nonce12: bytes, cookie_name: bytes, payload: bytes, now_sec: int, ttl_sec: int) -> bytes`

@@ -23,6 +23,9 @@ Pure-Terrane, Z3-verified Qdrant REST vector database client built on `ext/http/
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Qdrant vector client; prefer `qdrant_search_cel` to combine vector similarity search with CEL payload filter compilation.
+
 ## Behavior
 
 ### `qdrant_config_default(endpoint: bytes) -> QdrantConfig`

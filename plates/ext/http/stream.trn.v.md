@@ -22,6 +22,10 @@ and RFC 7578 `multipart/form-data` upload parser (`stream_read_headers`, `stream
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Use `sse_begin` / `sse_send` / `sse_send_comment` after `ext/http/app::res_upgrade_sse(res)` for live SSE streams, or `ext/pave/pubsub` for multi-subscriber topic fan-out.
+- For `multipart/form-data` parsing inside Pave/HTTP handlers, prefer `ext/pave/forms::multipart_next` or `multipart_next_part` (zero-copy).
+
 ## Behavior
 
 ### `sse_format_event(event_name: bytes, data: bytes, id: bytes, retry_ms: int) -> bytes`

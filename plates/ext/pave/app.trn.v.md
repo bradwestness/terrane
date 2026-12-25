@@ -22,6 +22,9 @@ per-worker `StrBuf` (`app::res_sb`) buffers.
 - Fuel: <= 1,500,000
 - Overflow: checked
 
+## Guidance
+- Primary controller bridge over `ext/http/app`: use `res_html_sb` / `res_partial_sb` with `ext/http/app::res_sb(res)` for zero-copy SSR, `res_page_or_partial` for HATEOAS, `res_html_422` for validation errors, `res_redirect` for smart `Pave-Redirect`/`303`, and `handle_dev_and_favicon` for `/__dev/boot` + `/favicon.ico`.
+
 ## Behavior
 
 ### `req_is_pave(req: ext/http/app::Request) -> bool`

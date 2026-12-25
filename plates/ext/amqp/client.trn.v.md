@@ -25,6 +25,9 @@ JSON delivery filtering.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- AMQP 0-9-1 / RabbitMQ client over TCP or TLS 1.3. Call `amqp_confirm_select` before publishing for broker durability guarantees, set `amqp_basic_qos` before `amqp_basic_consume`, and always `amqp_ack` or `amqp_nack` deliveries.
+
 ## Behavior
 
 ### `amqp_config_default(host: bytes, port: int, vhost: bytes, username: bytes, password: bytes) -> AmqpConfig`

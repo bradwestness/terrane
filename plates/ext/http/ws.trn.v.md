@@ -31,6 +31,10 @@ TLS 1.3 `wss://` (`sha1_digest`, `ws_accept_key`, `ws_encode_frame`, `ws_decode_
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Full-duplex RFC 6455 WebSockets over `ws://` (`ws_connect`) and pure-Terrane TLS 1.3 `wss://` (`ws_connect_tls`).
+- On `ext/http/app` servers, prefer `ext/pave/pubsub::res_upgrade_ws_app` (one-line hijack + handshake) or hijack via `res_hijack` + `ws_accept_upgrade`.
+
 ## Behavior
 
 ### `sha1_digest(data: bytes) -> bytes`

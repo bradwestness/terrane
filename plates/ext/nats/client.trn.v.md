@@ -25,6 +25,9 @@ filtering, and JetStream stream/consumer/ack operations.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- Core NATS + JetStream client over TCP or TLS 1.3 (`tls_first=true` for NATS 2.10+ handshake-first TLS). Prefer `nats_js_*` for durable streams and explicit acks, and `nats_next_msg_cel` for JSON payload filtering.
+
 ## Behavior
 
 ### `nats_config_default(host: bytes, port: int) -> NatsConfig`

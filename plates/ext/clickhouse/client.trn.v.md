@@ -29,6 +29,9 @@ inserts.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Guidance
+- ClickHouse HTTP/TLS client with Zstd (`ch_config_with_zstd`). Batch inserts via `ch_insert_json_each_row` or `ch_insert_rowbinary`, and query with `ch_query_params` or `ch_query_cel`.
+
 ## Behavior
 
 ### `ch_config_default(host: bytes, port: int, database: bytes, username: bytes, password: bytes) -> ClickHouseConfig`

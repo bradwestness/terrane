@@ -22,6 +22,9 @@ in-memory `ext/cel/eval` mock evaluation.
 - Fuel: <= 5,000,000
 - Overflow: checked
 
+## Guidance
+- Always prefer `compile_where(cel_expr, schema_cols, dialect)` over string-interpolated SQL `WHERE` clauses: enforces a column allowlist and outputs dialect-native placeholders (`$1`/`?`/`@p1`) + typed TLV params (`ext/sql/driver`) with zero SQL injection risk.
+
 ## Behavior
 
 ### `compile_where(cel_expr: bytes, schema_cols: bytes, dialect: int) -> bytes`

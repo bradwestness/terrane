@@ -21,6 +21,9 @@ Multi-threaded non-blocking HTTP/1.1 keep-alive & pipelining load generator (`ht
 - Fuel: <= 2,000,000
 - Overflow: checked
 
+## Guidance
+- Multi-threaded HTTP/1.1 keep-alive/pipelining load generator (`http_bench_config`, `run_http_bench`); pair with `ext/bench/stats::format_http_summary_json` and `ext/bench/runner::timer_start`/`timer_finish` for structured JSON benchmark output.
+
 ## Behavior
 
 ### `http_bench_config(host: bytes, port: int, path: bytes, threads: int, conns: int, pipeline: int, duration_ms: int) -> HttpBenchConfig`

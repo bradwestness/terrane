@@ -26,6 +26,9 @@ group joining, verified reverse URL formatting (`url_for_*`), `Accept` content n
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` typed route matcher (`:param`, `:id:int`, `*wildcard`), reverse URL builder (`url_for_*`), `Accept` negotiator, RFC 9457 `problem_response`/`problem_or_html`, and `method_not_allowed` (`405 Allow`). Never hand-roll integer path parsing or error JSON.
+
 ## Behavior
 
 ### `route_match_slice(pattern: bytes, raw: bytes, path_off: int, path_len: int, out_spans: buf) -> bool`
