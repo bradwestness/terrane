@@ -58,3 +58,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .note-actions { display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
 .empty { text-align: center; color: var(--muted); padding: 2rem 1rem; }
 .meta { font-size: 0.82rem; color: var(--muted); margin-bottom: 0.75rem; }
+.pave-indicator { opacity: 0; margin-left: 0.65rem; font-size: 0.85rem; color: var(--muted); transition: opacity 150ms ease; }
+.pave-request .pave-indicator, .pave-indicator.pave-request { opacity: 1; }
+.form-error .err { margin: 0; color: var(--danger); font-size: 0.9rem; }

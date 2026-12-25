@@ -23625,6 +23625,362 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     proc.terminate()
                     proc.wait(timeout=5)
 
+    def test_pave_phase2_client_hateoas_parity(self) -> None:
+        """Suite #109: Verify Pave Phase 2 HATEOAS client parity in live V8 + native server:
+        Pave-Redirect (safe & XSS-blocked), Pave-Retarget, Pave-Reswap, Pave-Trigger (plain & JSON),
+        Pave-Push-Url, Pave-Refresh, 422 validation swaps (no form reset), pave-indicator + disabled-
+        during-flight double-submit prevention, keyed/focus-preserving DOM morphing, popstate history
+        restore, boosted <a> navigation (with <title>/<body> extraction + ctrlKey/cross-origin skip),
+        FormData multipart uploads, and document.startViewTransition."""
+        import base64
+
+        run_cmd([self.terrane, "verify", "plates/ext/browser/dom.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/pave"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/pave"], cwd=self.repo_root)
+
+        js_rt = shutil.which("node") or shutil.which("deno")
+        assert js_rt, "node or deno required to execute ext/pave/client.wasm in V8"
+
+        with tempfile.TemporaryDirectory(prefix="trn_pave_p2_") as td:
+            root = Path(td)
+            pave_wasm = root / "pave_client.wasm"
+            run_cmd(
+                [self.terrane, "emit", "plates/ext/pave/client.trn.v.md", "-o", str(pave_wasm)],
+                cwd=self.repo_root,
+            )
+            hyper_trn = (self.repo_root / "plates" / "ext" / "pave" / ".trn" / "hyper.trn").read_text(encoding="utf-8")
+            m_b64 = re.search(r'\(const PAVE_CLIENT_WASM_B64 bytes "([^"]+)"\)', hyper_trn)
+            assert m_b64 and base64.b64decode(m_b64.group(1)) == pave_wasm.read_bytes(), (
+                "embedded PAVE_CLIENT_WASM_B64 drifted from ext/pave/client.trn.v.md"
+            )
+
+            bridge_trn = (self.repo_root / "plates" / "ext" / "browser" / ".trn" / "bridge.trn").read_text(encoding="utf-8")
+            m_br = re.search(r'\(const TERRANE_BOOT_MJS bytes "((?:[^"\\]|\\.)*)"\)', bridge_trn)
+            if not m_br:
+                cb_trn = (self.repo_root / "plates" / "tools" / "plate_link" / ".trn" / "client_build.trn").read_text(encoding="utf-8")
+                m_br = re.search(r'\(const TERRANE_BOOT_MJS bytes "((?:[^"\\]|\\.)*)"\)', cb_trn)
+            assert m_br, "missing TERRANE_BOOT_MJS"
+            bridge_js = json.loads('"' + m_br.group(1) + '"')
+
+            harness = root / "run_pave_phase2_v8.mjs"
+            harness.write_text(
+                "import fs from 'node:fs';\n"
+                "function eq(a, b, msg) { if (a !== b) { console.error('FAIL', msg, 'got:', a, 'want:', b); process.exit(1); } }\n"
+                "class Cls { constructor() { this.s = new Set(); } add(c) { this.s.add(c); } remove(c) { this.s.delete(c); } has(c) { return this.s.has(c); } }\n"
+                "class NodeMock {\n"
+                "  constructor(nodeType, tagName, attrs = {}, text = '') {\n"
+                "    this.nodeType = nodeType; this.tagName = tagName; this.attrs = { ...attrs };\n"
+                "    this.id = attrs.id || ''; this.nodeValue = text; this.childNodes = []; this.parentNode = null;\n"
+                "    this.classList = new Cls(); this.disabled = false; this.focused = false;\n"
+                "    this.value = attrs.value || ''; this.checked = false; this.selected = false;\n"
+                "    this.resetCount = 0; this._innerHTML = ''; this.outerHTML = ''; this.origin = '';\n"
+                "  }\n"
+                "  get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }\n"
+                "  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }\n"
+                "  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }\n"
+                "  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); }\n"
+                "  removeAttribute(k) { delete this.attrs[k]; }\n"
+                "  matches(sel) { return sel === ':focus' ? this.focused : false; }\n"
+                "  get lastChild() { return this.childNodes.length ? this.childNodes[this.childNodes.length - 1] : null; }\n"
+                "  get firstElementChild() { return this.childNodes.find((c) => c.nodeType === 1) || null; }\n"
+                "  appendChild(c) {\n"
+                "    if (c.parentNode) c.parentNode.removeChild(c);\n"
+                "    c.parentNode = this; this.childNodes.push(c); return c;\n"
+                "  }\n"
+                "  removeChild(c) {\n"
+                "    const i = this.childNodes.indexOf(c);\n"
+                "    if (i >= 0) { this.childNodes.splice(i, 1); c.parentNode = null; }\n"
+                "    return c;\n"
+                "  }\n"
+                "  insertBefore(c, ref) {\n"
+                "    if (c.parentNode) c.parentNode.removeChild(c);\n"
+                "    const idx = ref ? this.childNodes.indexOf(ref) : -1;\n"
+                "    c.parentNode = this;\n"
+                "    if (idx < 0) this.childNodes.push(c); else this.childNodes.splice(idx, 0, c);\n"
+                "    return c;\n"
+                "  }\n"
+                "  cloneNode(deep) {\n"
+                "    const c = new NodeMock(this.nodeType, this.tagName, this.attrs, this.nodeValue);\n"
+                "    c.value = this.value; c.checked = this.checked;\n"
+                "    if (deep) for (const ch of this.childNodes) c.appendChild(ch.cloneNode(true));\n"
+                "    return c;\n"
+                "  }\n"
+                "  set innerHTML(v) { this._innerHTML = v; }\n"
+                "  get innerHTML() { return this._innerHTML; }\n"
+                "  reset() { this.resetCount++; }\n"
+                "  remove() { if (this.parentNode) this.parentNode.removeChild(this); }\n"
+                "  closest(sel) {\n"
+                "    let cur = this;\n"
+                "    while (cur) {\n"
+                "      if (sel === '[pave-boost]' && cur.hasAttribute('pave-boost')) return cur;\n"
+                "      if (sel === '[pave-indicator]' && cur.hasAttribute('pave-indicator')) return cur;\n"
+                "      if (sel.includes('a[href]') && cur.tagName === 'A' && cur.hasAttribute('href')) return cur;\n"
+                "      if (sel.includes('[pave-post]') && (cur.hasAttribute('pave-post') || cur.hasAttribute('pave-get'))) return cur;\n"
+                "      if (sel.includes('form') && cur.tagName === 'FORM') return cur;\n"
+                "      cur = cur.parentNode;\n"
+                "    }\n"
+                "    return null;\n"
+                "  }\n"
+                "  querySelector(sel) { return null; }\n"
+                "  querySelectorAll(sel) { return this._qsa ? this._qsa(sel) : []; }\n"
+                "  insertAdjacentHTML(pos, h) { this._adj = (this._adj || '') + pos + ':' + h; }\n"
+                "}\n"
+                "function parseSimpleHtml(html) {\n"
+                "  const frag = new NodeMock(11, '#fragment');\n"
+                "  const re = /<([a-z0-9]+)([^>]*)>(?:([^<]*)<\\/\\1>)?/gi;\n"
+                "  let m;\n"
+                "  while ((m = re.exec(html)) !== null) {\n"
+                "    const tag = m[1].toUpperCase(), attrStr = m[2] || '', inner = m[3];\n"
+                "    const attrs = {};\n"
+                "    for (const am of attrStr.matchAll(/([a-z0-9-]+)=\"([^\"]*)\"/gi)) attrs[am[1]] = am[2];\n"
+                "    const el = new NodeMock(1, tag, attrs);\n"
+                "    if (inner !== undefined && inner.length > 0) el.appendChild(new NodeMock(3, '#text', {}, inner));\n"
+                "    frag.appendChild(el);\n"
+                "  }\n"
+                "  return frag;\n"
+                "}\n"
+                "const docLs = {}, winLs = {}, customEvents = [], historyPushes = [], historyReplaces = [];\n"
+                "let vtCount = 0, reloadCount = 0;\n"
+                "const bodyEl = new NodeMock(1, 'BODY');\n"
+                "const outEl = new NodeMock(1, 'DIV', { id: 'out' });\n"
+                "const errEl = new NodeMock(1, 'DIV', { id: 'form-err' });\n"
+                "const spinEl = new NodeMock(1, 'SPAN', { id: 'spinner' });\n"
+                "const mainEl = new NodeMock(1, 'MAIN', { id: 'main' });\n"
+                "const morphEl = new NodeMock(1, 'UL', { id: 'morph-list' });\n"
+                "const li1 = new NodeMock(1, 'LI', { id: 'n1', class: 'old' }); li1.appendChild(new NodeMock(3, '#text', {}, 'First'));\n"
+                "const li2 = new NodeMock(1, 'LI', { id: 'n2' }); li2.appendChild(new NodeMock(3, '#text', {}, 'Second'));\n"
+                "const draftInput = new NodeMock(1, 'INPUT', { id: 'draft', value: 'typing' }); draftInput.focused = true;\n"
+                "morphEl.appendChild(li1); morphEl.appendChild(li2); morphEl.appendChild(draftInput);\n"
+                "const slowBtn = new NodeMock(1, 'BUTTON', { id: 'slow-btn', 'pave-post': '/slow', 'pave-target': '#out', 'pave-indicator': '#spinner' });\n"
+                "const valForm = new NodeMock(1, 'FORM', { id: 'note-form', 'pave-post': '/validate', 'pave-target': '#out', 'pave-reset': 'true' });\n"
+                "const valSubmitBtn = new NodeMock(1, 'BUTTON', { type: 'submit' });\n"
+                "valForm._qsa = () => [valSubmitBtn];\n"
+                "const morphBtn = new NodeMock(1, 'BUTTON', { id: 'morph-btn', 'pave-get': '/morph', 'pave-target': '#morph-list', 'pave-swap': 'morph', 'pave-transition': 'true' });\n"
+                "const navEl = new NodeMock(1, 'NAV', { 'pave-boost': 'true' });\n"
+                "const boostLink = new NodeMock(1, 'A', { href: '/about' }); boostLink.origin = 'http://localhost'; navEl.appendChild(boostLink);\n"
+                "const extLink = new NodeMock(1, 'A', { href: 'https://other.example/x' }); extLink.origin = 'https://other.example'; navEl.appendChild(extLink);\n"
+                "const upForm = new NodeMock(1, 'FORM', { id: 'up-form', method: 'POST', action: '/upload', enctype: 'multipart/form-data', 'pave-target': '#out', 'pave-vals': '{\"album\":\"summer\"}' });\n"
+                "const hdrBtn = new NodeMock(1, 'BUTTON', { id: 'hdr-btn', 'pave-post': '/hdrs', 'pave-target': '#out' });\n"
+                "const badRedirBtn = new NodeMock(1, 'BUTTON', { id: 'bad-redir', 'pave-post': '/bad-redir', 'pave-target': '#out' });\n"
+                "const okRedirBtn = new NodeMock(1, 'BUTTON', { id: 'ok-redir', 'pave-post': '/ok-redir', 'pave-target': '#out' });\n"
+                "const refBtn = new NodeMock(1, 'BUTTON', { id: 'ref-btn', 'pave-post': '/refresh', 'pave-target': '#out' });\n"
+                "const els = { body: bodyEl, '#out': outEl, '#form-err': errEl, '#spinner': spinEl, '#main': mainEl, '#morph-list': morphEl };\n"
+                "globalThis.location = { href: 'http://localhost/', pathname: '/', search: '', origin: 'http://localhost', reload() { reloadCount++; } };\n"
+                "globalThis.history = {\n"
+                "  state: null,\n"
+                "  pushState(st, t, u) { this.state = st; historyPushes.push({ st, u }); },\n"
+                "  replaceState(st, t, u) { this.state = st; historyReplaces.push({ st, u }); },\n"
+                "};\n"
+                "globalThis.CustomEvent = class CustomEvent { constructor(type, init) { this.type = type; this.bubbles = !!(init && init.bubbles); this.detail = init ? init.detail : null; } };\n"
+                "globalThis.FormData = class FormData {\n"
+                "  constructor(form) { this._form = form; this.entries = []; }\n"
+                "  append(k, v) { this.entries.push([k, v]); }\n"
+                "  [Symbol.iterator]() { return this.entries[Symbol.iterator](); }\n"
+                "};\n"
+                "globalThis.window = globalThis;\n"
+                "globalThis.addEventListener = (ev, fn) => { (winLs[ev] = winLs[ev] || []).push(fn); };\n"
+                "globalThis.document = {\n"
+                "  title: 'Init',\n"
+                "  body: bodyEl,\n"
+                "  querySelector: (s) => els[s] || null,\n"
+                "  querySelectorAll: (s) => (els[s] ? [els[s]] : []),\n"
+                "  getElementById: (id) => els['#' + id] || null,\n"
+                "  addEventListener(ev, fn) { (docLs[ev] = docLs[ev] || []).push(fn); },\n"
+                "  dispatchEvent(ev) { customEvents.push({ type: ev.type, detail: ev.detail, bubbles: ev.bubbles }); return true; },\n"
+                "  startViewTransition(fn) { vtCount++; fn(); return { finished: Promise.resolve() }; },\n"
+                "  createElement() {\n"
+                "    return {\n"
+                "      _html: '',\n"
+                "      content: new NodeMock(11, '#fragment'),\n"
+                "      set innerHTML(v) { this._html = v; this.content = parseSimpleHtml(v); },\n"
+                "      get innerHTML() { return this._html; },\n"
+                "    };\n"
+                "  },\n"
+                "};\n"
+                "const fetchCalls = [];\n"
+                "let resolveSlow = null;\n"
+                "function mkHdrs(map) { return { get(k) { return map[k] ?? null; } }; }\n"
+                "globalThis.fetch = async (url, init) => {\n"
+                "  fetchCalls.push({ url, init });\n"
+                "  if (url === '/slow') {\n"
+                "    await new Promise((r) => { resolveSlow = r; });\n"
+                "    return { status: 200, headers: mkHdrs({}), async text() { return '<p>DONE_SLOW</p>'; } };\n"
+                "  }\n"
+                "  if (url === '/validate') {\n"
+                "    return { status: 422, headers: mkHdrs({ 'Pave-Retarget': '#form-err', 'Pave-Reswap': 'innerHTML', 'Pave-Trigger': 'valFailed' }), async text() { return '<p>Title required</p>'; } };\n"
+                "  }\n"
+                "  if (url === '/hdrs') {\n"
+                "    return { status: 200, headers: mkHdrs({ 'Pave-Retarget': '#main', 'Pave-Reswap': 'innerHTML transition:true', 'Pave-Push-Url': '/notes/99', 'Pave-Trigger': '{\"toast\":{\"msg\":\"Saved\"}}' }), async text() { return '<p>HDR_SWAPPED</p>'; } };\n"
+                "  }\n"
+                "  if (url === '/morph') {\n"
+                "    return { status: 200, headers: mkHdrs({}), async text() { return '<li id=\"n2\" class=\"moved\">Second Updated</li><li id=\"n1\">First</li><input id=\"draft\" value=\"server-reset\">'; } };\n"
+                "  }\n"
+                "  if (url === '/about') {\n"
+                "    return { status: 200, headers: mkHdrs({}), async text() { return '<html><head><title>About Pave</title></head><body><main>About Body</main></body></html>'; } };\n"
+                "  }\n"
+                "  if (url === '/notes/1') {\n"
+                "    return { status: 200, headers: mkHdrs({}), async text() { return '<p>RESTORED_1</p>'; } };\n"
+                "  }\n"
+                "  if (url === '/upload') {\n"
+                "    return { status: 200, headers: mkHdrs({}), async text() { return '<p>UPLOAD_OK</p>'; } };\n"
+                "  }\n"
+                "  if (url === '/bad-redir') {\n"
+                "    return { status: 200, headers: mkHdrs({ 'Pave-Redirect': 'javascript:alert(1)' }), async text() { return ''; } };\n"
+                "  }\n"
+                "  if (url === '/ok-redir') {\n"
+                "    return { status: 200, headers: mkHdrs({ 'Pave-Redirect': '/login' }), async text() { return ''; } };\n"
+                "  }\n"
+                "  if (url === '/refresh') {\n"
+                "    return { status: 200, headers: mkHdrs({ 'Pave-Refresh': 'true' }), async text() { return ''; } };\n"
+                "  }\n"
+                "  return { status: 500, headers: mkHdrs({}), async text() { return '<p>ERR500</p>'; } };\n"
+                "};\n"
+                f"{bridge_js}\n"
+                f"const wasmBytes = new Uint8Array(fs.readFileSync({json.dumps(str(pave_wasm))}));\n"
+                "await window.TerraneWasm.load(wasmBytes);\n"
+                "eq(historyReplaces.length, 1, 'initial history.replaceState seeded');\n"
+                "const tick = () => new Promise((r) => setTimeout(r, 15));\n"
+                "const click = (el, extra = {}) => { for (const fn of (docLs['click'] || [])) fn({ target: el, button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, preventDefault() {}, ...extra }); };\n"
+                "const submit = (el) => { for (const fn of (docLs['submit'] || [])) fn({ target: el, preventDefault() {} }); };\n"
+                "\n"
+                "// 1. pave-indicator + disabled-during-flight + double-submit prevention\n"
+                "click(slowBtn);\n"
+                "eq(fetchCalls.length, 1, 'slow fetch started');\n"
+                "eq(slowBtn.disabled, true, 'button disabled in flight');\n"
+                "eq(slowBtn.classList.has('pave-request'), true, 'button has pave-request');\n"
+                "eq(spinEl.classList.has('pave-request'), true, 'indicator has pave-request');\n"
+                "eq(spinEl.getAttribute('aria-busy'), 'true', 'indicator aria-busy');\n"
+                "eq(fetchCalls[0].init.headers['Pave-Target'], 'out', 'Pave-Target header sent');\n"
+                "eq(fetchCalls[0].init.headers['Pave-Trigger'], 'slow-btn', 'Pave-Trigger header sent');\n"
+                "eq(fetchCalls[0].init.headers['Pave-Current-Url'], 'http://localhost/', 'Pave-Current-Url sent');\n"
+                "click(slowBtn); // duplicate click while in-flight MUST be ignored\n"
+                "eq(fetchCalls.length, 1, 'double-submit blocked while in flight');\n"
+                "resolveSlow(); await tick();\n"
+                "eq(slowBtn.disabled, false, 'button re-enabled after settle');\n"
+                "eq(spinEl.classList.has('pave-request'), false, 'indicator cleared after settle');\n"
+                "eq(outEl.innerHTML, '<p>DONE_SLOW</p>', 'slow swap applied');\n"
+                "\n"
+                "// 2. 422 validation swap + Pave-Retarget + Pave-Reswap + plain Pave-Trigger + NO form reset\n"
+                "submit(valForm); await tick();\n"
+                "eq(errEl.innerHTML, '<p>Title required</p>', '422 swapped into retargeted #form-err');\n"
+                "eq(valForm.resetCount, 0, '422 must NOT reset form');\n"
+                "eq(valSubmitBtn.disabled, false, 'form submit button re-enabled');\n"
+                "eq(customEvents.some((e) => e.type === 'valFailed' && e.bubbles), true, 'plain Pave-Trigger dispatched');\n"
+                "\n"
+                "// 3. Pave-Retarget + Pave-Reswap transition:true + Pave-Push-Url + JSON Pave-Trigger detail\n"
+                "click(hdrBtn); await tick();\n"
+                "eq(mainEl.innerHTML, '<p>HDR_SWAPPED</p>', 'Pave-Retarget swapped #main');\n"
+                "eq(vtCount >= 1, true, 'View Transition invoked from Pave-Reswap');\n"
+                "eq(historyPushes[historyPushes.length - 1].u, '/notes/99', 'Pave-Push-Url pushed');\n"
+                "eq(historyPushes[historyPushes.length - 1].st.target, '#main', 'history state saved target');\n"
+                "const toastEv = customEvents.find((e) => e.type === 'toast');\n"
+                "eq(!!toastEv && toastEv.detail && toastEv.detail.msg === 'Saved', true, 'JSON Pave-Trigger detail dispatched');\n"
+                "\n"
+                "// 4. Keyed & focus-preserving DOM morphing + pave-transition\n"
+                "const vtBefore = vtCount;\n"
+                "click(morphBtn); await tick();\n"
+                "eq(vtCount, vtBefore + 1, 'pave-transition triggered startViewTransition');\n"
+                "eq(morphEl.childNodes[0] === li2, true, 'keyed #n2 moved in place preserving DOM identity');\n"
+                "eq(li2.getAttribute('class'), 'moved', 'morphed #n2 class attr');\n"
+                "eq(li2.childNodes[0].nodeValue, 'Second Updated', 'morphed #n2 text in place');\n"
+                "eq(morphEl.childNodes[1] === li1, true, 'keyed #n1 preserved DOM identity');\n"
+                "eq(li1.hasAttribute('class'), false, 'stale class removed on morph');\n"
+                "eq(morphEl.childNodes[2] === draftInput && draftInput.value === 'typing', true, 'focused input value preserved during morph');\n"
+                "\n"
+                "// 5. Boosted <a> navigation (<title>/<body> extraction + Pave-Boosted + ctrlKey/cross-origin bypass)\n"
+                "const beforeBoost = fetchCalls.length;\n"
+                "click(boostLink, { ctrlKey: true }); await tick();\n"
+                "eq(fetchCalls.length, beforeBoost, 'ctrlKey bypasses pave-boost');\n"
+                "click(extLink); await tick();\n"
+                "eq(fetchCalls.length, beforeBoost, 'cross-origin link bypasses pave-boost');\n"
+                "click(boostLink); await tick();\n"
+                "eq(fetchCalls.length, beforeBoost + 1, 'boosted link fetched');\n"
+                "eq(fetchCalls[fetchCalls.length - 1].init.headers['Pave-Boosted'], 'true', 'Pave-Boosted header sent');\n"
+                "eq(document.title, 'About Pave', 'boosted full-doc updated document.title');\n"
+                "eq(bodyEl.innerHTML, '<main>About Body</main>', 'boosted full-doc extracted body');\n"
+                "eq(historyPushes[historyPushes.length - 1].u, '/about', 'boosted link pushed history');\n"
+                "\n"
+                "// 6. popstate history restore (sends Pave-History-Restore-Request, does not pushState)\n"
+                "const pushesBeforePop = historyPushes.length;\n"
+                "for (const fn of (winLs['popstate'] || [])) fn({ state: { pave: true, url: '/notes/1', target: '#main', swap: 'innerHTML' } });\n"
+                "await tick();\n"
+                "eq(fetchCalls[fetchCalls.length - 1].init.headers['Pave-History-Restore-Request'], 'true', 'popstate sent restore header');\n"
+                "eq(mainEl.innerHTML, '<p>RESTORED_1</p>', 'popstate restored #main');\n"
+                "eq(historyPushes.length, pushesBeforePop, 'popstate did not push duplicate history');\n"
+                "\n"
+                "// 7. FormData multipart upload (no manual Content-Type, merges pave-vals)\n"
+                "submit(upForm); await tick();\n"
+                "const upCall = fetchCalls[fetchCalls.length - 1];\n"
+                "eq(upCall.url, '/upload', 'upload url');\n"
+                "eq(upCall.init.body instanceof FormData, true, 'multipart body is native FormData');\n"
+                "eq(upCall.init.headers['Content-Type'], undefined, 'multipart leaves Content-Type for browser boundary');\n"
+                "eq(upCall.init.body.entries.some(([k, v]) => k === 'album' && v === 'summer'), true, 'pave-vals merged into FormData');\n"
+                "\n"
+                "// 8. Pave-Redirect (unsafe javascript: blocked, safe /login allowed) & Pave-Refresh\n"
+                "click(badRedirBtn); await tick();\n"
+                "eq(location.href, 'http://localhost/', 'unsafe javascript: Pave-Redirect blocked');\n"
+                "click(okRedirBtn); await tick();\n"
+                "eq(location.href, '/login', 'safe Pave-Redirect navigated');\n"
+                "click(refBtn); await tick();\n"
+                "eq(reloadCount, 1, 'Pave-Refresh triggered location.reload');\n"
+                "console.log('PAVE_PHASE2_V8_OK');\n",
+                encoding="utf-8",
+            )
+            cmd = [js_rt, str(harness)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(harness)]
+            res = run_cmd(cmd, cwd=root)
+            assert res.stdout.strip() == b"PAVE_PHASE2_V8_OK", f"Pave Phase 2 V8 parity failed: {res.stdout!r} {res.stderr!r}"
+
+            # 9. Verify examples/notes live 422 validation swap + Pave-Trigger headers
+            notes_bin = root / exe("notes_p2")
+            run_cmd([self.terrane, "build", "examples/notes", "--native", "-o", str(notes_bin)], cwd=self.repo_root)
+            db_dir = root / "db"
+            db_dir.mkdir()
+            proc = subprocess.Popen(
+                [str(notes_bin), "--db-dir", str(db_dir), "--host", "127.0.0.1", "--port", "0"],
+                cwd=root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline()
+                m = re.search(rb"http://127\.0\.0\.1:(\d+)", banner)
+                assert m, f"missing notes port in banner: {banner!r}"
+                port = int(m.group(1))
+                import http.client
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request(
+                        "POST",
+                        "/notes",
+                        body=b"title=&tag=work",
+                        headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    r422 = conn.getresponse()
+                    b_422 = r422.read()
+                    h_422 = {k.lower(): v for k, v in r422.getheaders()}
+                    assert r422.status == 422, f"expected 422 on empty title, got {r422.status} {h_422}"
+                    assert h_422.get("pave-retarget") == "#notes-error", f"missing Pave-Retarget: {h_422}"
+                    assert h_422.get("pave-trigger") == "noteValidationError", f"missing Pave-Trigger: {h_422}"
+                    assert b"Title is required." in b_422
+
+                    conn.request(
+                        "POST",
+                        "/notes",
+                        body=b"title=Phase+2+Note&tag=pave",
+                        headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    rok = conn.getresponse()
+                    b_ok = rok.read()
+                    h_ok = {k.lower(): v for k, v in rok.getheaders()}
+                    assert rok.status == 200 and h_ok.get("pave-trigger") == "noteCreated" and b"Phase 2 Note" in b_ok
+                finally:
+                    conn.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -23735,6 +24091,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_phase3_compiler_writev_sendfile_and_fs_list,
             self.test_zero_copy_headers_optin_brotli_and_gen_codecs,
             self.test_pave_phase1_app_router_negotiation_and_notes,
+            self.test_pave_phase2_client_hateoas_parity,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

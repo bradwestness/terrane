@@ -17,7 +17,7 @@ embedded, zero-CDN, Z3-verified Terrane WebAssembly HATEOAS client (`pave_client
 - `ext/browser` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 64 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
 - Overflow: checked
@@ -42,6 +42,16 @@ Returns `true` iff the incoming normalized request headers include `Pave-Boosted
 | "pave-boosted: true\n" | true |
 | "pave-request: true\n" | false |
 
+### `is_pave_history_restore(headers: bytes) -> bool`
+
+Returns `true` iff the incoming normalized request headers include
+`Pave-History-Restore-Request: true`.
+
+| headers | returns |
+| --- | --- |
+| "pave-history-restore-request: true\n" | true |
+| "pave-request: true\n" | false |
+
 ### `pave_target_header(headers: bytes) -> bytes`
 
 Returns the value of the `Pave-Target` request header, or empty bytes if absent.
@@ -60,12 +70,27 @@ Returns the value of the `Pave-Trigger` request header, or empty bytes if absent
 | "pave-trigger: create-btn\n" | "create-btn" |
 | "" | "" |
 
+### `pave_current_url(headers: bytes) -> bytes`
+
+Returns the value of the `Pave-Current-Url` request header, or empty bytes if absent.
+
+| headers | returns |
+| --- | --- |
+| "pave-current-url: http://localhost/notes\n" | "http://localhost/notes" |
+| "" | "" |
+
 ### `pave_redirect(url: bytes) -> bytes`
 
 Encodes a `200 OK` empty response carrying `Pave-Redirect: <url>` when
 `std/html/builder::html_safe_href(url)` holds (neutralizing unsafe schemes to `/`).
 
 - Returns `len(result) >= 8`
+
+### `pave_with_refresh(resp: bytes) -> bytes`
+
+Attaches `Pave-Refresh: true` to `resp` via `std/http/server::with_header`.
+
+- Returns `len(result) >= len(resp)`
 
 ### `pave_with_trigger(resp: bytes, event: bytes) -> bytes`
 

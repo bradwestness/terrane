@@ -23,6 +23,52 @@
         (set cur_i (add cur_i 1)))
       (ret (subslice_bytes pkt 0 0))))
 
+  ; Returns `true` iff HTTP status code should swap its response body into the DOM (`2xx`/`3xx`/`422`).
+  (fn should_swap_status
+    (params (val status i64))
+    (eff)
+    (ens (eq result (or (and (ge status 200) (lt status 400)) (eq status 422))))
+    (ret bool)
+    (body
+      (ret (or (and (ge status 200) (lt status 400)) (eq status 422)))))
+
+  ; Returns `true` iff `url` is a safe navigation/history URL (rejects `javascript:`, `data:`, `vbscript:`).
+  (fn is_safe_url
+    (params (ref url bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len url))
+      (if (eq n 0) (then (ret false)))
+      (let c0 (load_u8 url 0))
+      (if (or (le c0 32) (eq c0 127)) (then (ret false)))
+      (if (or (eq c0 47) (eq c0 46) (eq c0 63) (eq c0 35))
+        (then
+          ; Reject protocol-relative `//evil.example` open redirects.
+          (if (and (eq c0 47) (ge n 2) (eq (load_u8 url 1) 47)) (then (ret false)))
+          (ret true)))
+      (if (and (ge n 7) (call cur::bytes_eq_ci (subslice_bytes url 0 7) "http://")) (then (ret true)))
+      (if (and (ge n 8) (call cur::bytes_eq_ci (subslice_bytes url 0 8) "https://")) (then (ret true)))
+      (let colon (call cur::index_of_byte url 0 n 58))
+      (if (ge colon 0) (then (ret false)))
+      (ret true)))
+
+  ; Returns `true` iff ASCII byte `ch` appears in packet flag string `flags`.
+  (fn has_flag
+    (params (ref flags bytes) (val ch i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call cur::index_of_byte flags 0 (len flags) ch) 0))))
+
+  ; Returns `true` iff swap strategy `mode` requests View Transitions (`transition:true`).
+  (fn mode_has_transition
+    (params (ref mode bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call cur::index_of_slice mode 0 "transition:true") 0))))
+
   ; Builds `url + ("?" or "&") + qs` when `method == "GET"` and `qs` is non-empty.
   (fn build_url_with_query
     (params (ref url bytes) (ref qs bytes))
@@ -49,21 +95,50 @@
       (let swap0 (call field_at pkt 3))
       (let push_u (call field_at pkt 4))
       (let body (call field_at pkt 5))
+      (let req_id (call field_at pkt 7))
+      (let flags (call field_at pkt 8))
+      (let trigger_id (call field_at pkt 9))
       (let method (select (gt (len method0) 0) method0 "GET"))
       (let swap (select (gt (len swap0) 0) swap0 "innerHTML"))
-      (let is_get (or (call cur::bytes_eq method "GET") (call cur::bytes_eq method "HEAD")))
+      (let is_get (or (call cur::bytes_eq_ci method "GET") (call cur::bytes_eq_ci method "HEAD")))
       (let full_url (select is_get (call build_url_with_query url body) url))
       (let req_body (select is_get "" body))
-      (let on_resp (lambda dom::FetchHandler
-                     (cap (target bytes) (swap bytes) (push_u bytes))
-                     (params (val status i64) (ref html bytes))
-                     (if (and (ge status 200) (lt status 400))
+      (let on_resp (lambda dom::PaveFetchHandler
+                     (cap (target bytes) (swap bytes) (push_u bytes) (full_url bytes) (flags bytes))
+                     (params (val status i64) (ref html bytes) (ref hpkt bytes))
+                     (let hdr_redir (call field_at hpkt 0))
+                     (let hdr_retarget (call field_at hpkt 1))
+                     (let hdr_reswap (call field_at hpkt 2))
+                     (let hdr_trigger (call field_at hpkt 3))
+                     (let hdr_push (call field_at hpkt 4))
+                     (let hdr_refresh (call field_at hpkt 5))
+                     (if (call cur::bytes_eq_ci hdr_refresh "true")
+                       (then (do (call dom::reload)) (ret unit)))
+                     (if (gt (len hdr_redir) 0)
                        (then
-                         (do (call dom::swap target swap html))
-                         (if (gt (len push_u) 0)
-                           (then (do (call dom::push_url push_u))))))
+                         (if (call is_safe_url hdr_redir) (then (do (call dom::navigate hdr_redir))))
+                         (ret unit)))
+                     (if (call should_swap_status status)
+                       (then
+                         (let eff_tgt (select (gt (len hdr_retarget) 0) hdr_retarget target))
+                         (let eff_swp (select (gt (len hdr_reswap) 0) hdr_reswap swap))
+                         (let use_vt (or (call has_flag flags 84) (call mode_has_transition eff_swp)))
+                         (do (call dom::swap_ex eff_tgt eff_swp html use_vt))
+                         (let is_hist (call has_flag flags 72))
+                         (if (and (not is_hist) (not (call cur::bytes_eq_ci hdr_push "false")))
+                           (then
+                             (if (gt (len hdr_push) 0)
+                               (then
+                                 (if (call is_safe_url hdr_push)
+                                   (then (do (call dom::push_history hdr_push eff_tgt eff_swp)))))
+                               (elif (and (ge status 200) (lt status 400) (gt (len push_u) 0) (not (call cur::bytes_eq_ci push_u "false")))
+                                 (let dest_u (select (call cur::bytes_eq_ci push_u "true") full_url push_u))
+                                 (if (call is_safe_url dest_u)
+                                   (then (do (call dom::push_history dest_u eff_tgt eff_swp))))))))))
+                     (if (gt (len hdr_trigger) 0)
+                       (then (do (call dom::dispatch_trigger hdr_trigger))))
                      (ret unit)))
-      (do (call dom::fetch method full_url req_body on_resp))
+      (do (call dom::fetch_pave method full_url req_body target req_id flags trigger_id on_resp))
       (ret unit)))
 
   (fn mount
@@ -71,11 +146,13 @@
     (eff alloc dom)
     (ret unit)
     (body
+      (do (call dom::init_history_state))
       (let on_ev (fn_ref dom::EventHandler dispatch_packet))
-      (do (call dom::on "delegate:[pave-get],[pave-post],[pave-put],[pave-patch],[pave-delete]" "click" on_ev))
-      (do (call dom::on "delegate:form[pave-get],form[pave-post],form[pave-put],form[pave-patch],form[pave-delete],form[pave-target]" "submit" on_ev))
-      (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "input" on_ev))
-      (do (call dom::on "delegate:input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "change" on_ev))
+      (do (call dom::on_delegate "[pave-get],[pave-post],[pave-put],[pave-patch],[pave-delete],a[href]" "click" on_ev))
+      (do (call dom::on_delegate "form[pave-get],form[pave-post],form[pave-put],form[pave-patch],form[pave-delete],form[pave-target],form" "submit" on_ev))
+      (do (call dom::on_delegate "input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "input" on_ev))
+      (do (call dom::on_delegate "input[pave-trigger],textarea[pave-trigger],select[pave-trigger]" "change" on_ev))
+      (do (call dom::on_popstate on_ev))
       (do (call dom::scan_sse))
       (ret unit)))
 )
