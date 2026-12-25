@@ -10,11 +10,11 @@ Z3-verified Terrane HTTP/1.1 server implementing the complete 6-route
 - `POST /upload` (strict `415`/`400` multipart upload parsing + first/last byte + SHA-256 hex)
 
 ## Permissions
-- Only: `alloc, io, clock, fs, net, async`
+- Only: `alloc, async, clock, fs, io, net, rng`
 
 ## Dependencies
-- `std` (allow: `alloc, io, clock, fs, net, async`)
-- `ext/http` (allow: `alloc, io, clock, fs, net`)
+- `std` (allow: `alloc, async, clock, fs, io, net`)
+- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)
 
 ## Entrypoint
 - `main`

@@ -1,0 +1,272 @@
+; Core types and zero-copy `Request` slice accessors (`ext/http/app`).
+(module ext/http/app
+  (use std/core/cursor as cur)
+  (use std/async/atomic as at)
+  (use std/http/wire as hw)
+
+  (const POLL_IN i64 1)
+  (const POLL_OUT i64 4)
+  (const POLL_ERR i64 8)
+  (const POLL_HUP i64 16)
+  (const RECV_EAGAIN i64 -1)
+  (const WRITE_EAGAIN i64 -2)
+  (const MAX_LARGE_REQ i64 4227072)
+
+  (struct Request
+    (field raw bytes)
+    (field req_s i64)
+    (field req_e i64)
+    (field head_e i64)
+    (field method_off i64)
+    (field method_len i64)
+    (field path_off i64)
+    (field path_len i64)
+    (field query_off i64)
+    (field query_len i64)
+    (field flags i64))
+
+  (struct Response
+    (field cfd i64)
+    (field keep_alive bool)
+    (field dst bytes)
+    (field dst_start i64)
+    (field dst_pos i64)
+    (field dst_lim i64)
+    (field state i64)
+    (field num_buf bytes)
+    (field sb_buf bytes)
+    (field jb_buf bytes)
+    (field def_head buf)
+    (field def_prev buf)
+    (field def_out bytes))
+
+  (fn_type AppHandler
+    (params Request Response)
+    (eff alloc clock fs io net rng)
+    (ret unit))
+
+  (struct LargeScratch
+    (field big bytes)
+    (field chunk bytes)
+    (field pf buf))
+
+  (struct AppShared
+    (field host bytes)
+    (field port i64)
+    (field lfd0 i64)
+    (field sig_fd i64)
+    (field workers i64)
+    (field use_uring bool)
+    (field stop_flag at::AtomicI64)
+    (field handler AppHandler))
+
+  (struct WorkerArg
+    (field shared AppShared)
+    (field worker_id i64))
+
+  (fn req_method_is
+    (params (ref req Request) (ref method bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let mo (get req method_off))
+      (let ml (get req method_len))
+      (let nl (len method))
+      (if (or (ne ml nl) (lt mo 0) (gt mo (len raw)) (gt ml (sub (len raw) mo))) (then (ret false)))
+      (ret (call cur::slices_eq raw mo ml method 0 nl))))
+
+  (fn req_path_is
+    (params (ref req Request) (ref path bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (let nl (len path))
+      (if (or (ne pl nl) (lt po 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret false)))
+      (ret (call cur::slices_eq raw po pl path 0 nl))))
+
+  (fn req_is
+    (params (ref req Request) (ref method bytes) (ref path bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call req_method_is req method)) (then (ret false)))
+      (ret (call req_path_is req path))))
+
+  (fn req_path_starts_with
+    (params (ref req Request) (ref prefix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (let nl (len prefix))
+      (if (or (lt pl nl) (lt po 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret false)))
+      (ret (call cur::slices_eq raw po nl prefix 0 nl))))
+
+  (fn req_method_bytes
+    (params (ref req Request))
+    (eff)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let mo (get req method_off))
+      (let ml (get req method_len))
+      (if (or (lt mo 0) (le ml 0) (gt mo (len raw)) (gt ml (sub (len raw) mo))) (then (ret "")))
+      (ret (subslice_bytes raw mo ml))))
+
+  (fn req_path_bytes
+    (params (ref req Request))
+    (eff)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (if (or (lt po 0) (le pl 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret "")))
+      (ret (subslice_bytes raw po pl))))
+
+  (fn req_path_suffix
+    (params (ref req Request) (ref prefix bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (let nl (len prefix))
+      (if (or (lt pl nl) (lt po 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret "")))
+      (if (not (call cur::slices_eq raw po nl prefix 0 nl)) (then (ret "")))
+      (ret (subslice_bytes raw (add po nl) (sub pl nl)))))
+
+  (fn req_is_keep_alive
+    (params (ref req Request))
+    (eff)
+    (ret bool)
+    (body (ret (ne (band (get req flags) 1) 0))))
+
+  (fn req_is_chunked
+    (params (ref req Request))
+    (eff)
+    (ret bool)
+    (body (ret (ne (band (get req flags) 2) 0))))
+
+  (fn req_has_query
+    (params (ref req Request))
+    (eff)
+    (ens (eq result (gt (get req query_len) 0)))
+    (ret bool)
+    (body (ret (gt (get req query_len) 0))))
+
+  (fn req_query_i64
+    (params (ref req Request) (ref key bytes) (val def i64))
+    (eff)
+    (ret i64)
+    (body
+      (let raw (get req raw))
+      (let qo (get req query_off))
+      (let ql (get req query_len))
+      (if (or (le ql 0) (lt qo 0) (gt qo (len raw)) (gt ql (sub (len raw) qo))) (then (ret def)))
+      (ret (call hw::parse_query_i64_slice raw qo ql key def))))
+
+  (fn req_query_span
+    (params (ref req Request) (ref key bytes) (mut out_span buf))
+    (eff)
+    (req (ge (len out_span) 2))
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let qo (get req query_off))
+      (let ql (get req query_len))
+      (if (or (le ql 0) (lt qo 0) (gt qo (len raw)) (gt ql (sub (len raw) qo)))
+        (then (store out_span 0 0) (store out_span 1 0) (ret false)))
+      (ret (call hw::find_query_slice raw qo ql key out_span))))
+
+  (fn req_header_span
+    (params (ref req Request) (ref name bytes) (mut out_span buf))
+    (eff)
+    (req (ge (len out_span) 2))
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let hs0 (get req req_s))
+      (let he0 (get req head_e))
+      (if (or (lt hs0 0) (lt he0 hs0) (gt he0 (len raw)))
+        (then (store out_span 0 0) (store out_span 1 0) (ret false)))
+      (ret (call hw::find_header_slice raw hs0 he0 name out_span))))
+
+  (fn req_header_bytes
+    (params (ref req Request) (ref name bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let sp (alloc 2))
+      (if (not (call req_header_span req name sp)) (then (ret "")))
+      (let raw (get req raw))
+      (let vo (load sp 0))
+      (let vl (load sp 1))
+      (if (or (lt vo 0) (lt vl 0) (gt vo (len raw)) (gt vl (sub (len raw) vo))) (then (ret "")))
+      (ret (subslice_bytes raw vo vl))))
+
+  (fn req_accepts_encoding
+    (params (ref req Request) (ref token bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (eq (band (get req flags) 4) 0) (then (ret false)))
+      (let sp (alloc 2))
+      (if (not (call req_header_span req "accept-encoding" sp)) (then (ret false)))
+      (let raw (get req raw))
+      (let vo (load sp 0))
+      (let vl (load sp 1))
+      (if (or (lt vo 0) (lt vl 0) (gt vo (len raw)) (gt vl (sub (len raw) vo))) (then (ret false)))
+      (ret (call hw::header_has_token_ci_slice raw vo vl token))))
+
+  (fn req_body_off
+    (params (ref req Request))
+    (eff)
+    (ens (and (ge result 0)
+              (implies (ge (get req head_e) 0) (eq result (get req head_e)))
+              (implies (lt (get req head_e) 0) (eq result 0))))
+    (ret i64)
+    (body
+      (let he0 (get req head_e))
+      (ret (select (ge he0 0) he0 0))))
+
+  (fn req_body_len
+    (params (ref req Request))
+    (eff)
+    (ens (and (ge result 0)
+              (implies (and (ge (get req head_e) 0) (ge (get req req_e) (get req head_e)))
+                       (eq result (sub (get req req_e) (get req head_e))))
+              (implies (or (lt (get req head_e) 0) (lt (get req req_e) (get req head_e)))
+                       (eq result 0))))
+    (ret i64)
+    (body
+      (let he0 (get req head_e))
+      (let re0 (get req req_e))
+      (if (or (lt he0 0) (lt re0 he0)) (then (ret 0)))
+      (ret (sub re0 he0))))
+
+  (fn req_body_decoded
+    (params (ref req Request))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let he0 (get req head_e))
+      (let re0 (get req req_e))
+      (if (or (lt he0 0) (lt re0 he0) (gt re0 (len raw))) (then (ret "")))
+      (let slice (subslice_bytes raw he0 (sub re0 he0)))
+      (if (not (call req_is_chunked req)) (then (ret slice)))
+      (let chc (alloc 1))
+      (let dec (call hw::decode_chunked_body slice chc))
+      (if (le (load chc 0) 0) (then (ret "")))
+      (ret dec)))
+)
