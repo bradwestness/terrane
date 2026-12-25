@@ -23026,6 +23026,241 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 ):
                     assert forbidden not in by_fn, f"unexpected per-req allocation in {forbidden}: {by_fn}"
 
+    def test_phase3_compiler_writev_sendfile_and_fs_list(self) -> None:
+        """Suite #106: Phase 3 compiler/runtime universal speedups: fs.list skips .terrane/,
+        net.writev scatter-gather responses (>tx_buf), fs.sendfile zero-copy static files
+        (>16 KiB) with fallback, 6-param native leaf auto-inlining, and 4-target parity."""
+        import signal
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="trn_phase3_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "fs", "http", "io", "json", "net", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            shutil.copytree(self.repo_root / "plates" / "ext" / "http", plates / "ext" / "http")
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            scan_dir = ws / "scan_root"
+            (scan_dir / ".terrane" / "cache" / "proofs").mkdir(parents=True)
+            for i in range(120):
+                (scan_dir / ".terrane" / "cache" / "proofs" / f"p{i:03d}.proof").write_bytes(b"cached")
+            (scan_dir / ".git").mkdir()
+            (scan_dir / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+            (scan_dir / "sub").mkdir()
+            (scan_dir / "real_a.txt").write_bytes(b"hello-a")
+            (scan_dir / "sub" / "real_b.txt").write_bytes(b"hello-b")
+
+            static_dir = ws / "static"
+            static_dir.mkdir()
+            small_payload = (b"small-static-asset-" * 16)[:256]
+            big_payload = bytes(((i * 131 + 17) & 255) for i in range(131072))
+            (static_dir / "small.txt").write_bytes(small_payload)
+            (static_dir / "big.bin").write_bytes(big_payload)
+
+            plate = plates / "p3_app"
+            (plate / ".trn").mkdir(parents=True)
+            (plate / "_plate.trn.v.md").write_text(
+                "# p3_app\n\nPhase 3 universal speedup integration test app.\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 160 KB\n"
+                "- Memory: <= 4 MB\n"
+                "- Fuel: <= 5,000,000\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (plate / "main.trn.v.md").write_text(
+                "# p3_app/main\n\nTests fs.list .terrane skip, net.writev, fs.sendfile, and 6-param leaf inlining.\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/fs` (allow: `alloc, fs`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 160 KB\n"
+                "- Memory: <= 4 MB\n"
+                "- Fuel: <= 5,000,000\n"
+                "- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `mix6(a: int, b: int, c: int, d: int, e: int, f: int) -> int`\n\n"
+                "Pure 6-parameter straight-line leaf helper eligible for native auto-inlining.\n\n"
+                "- Given `0 <= a and a <= 1000 and 0 <= b and b <= 1000 and 0 <= c and c <= 1000 and 0 <= d and d <= 1000 and 0 <= e and e <= 1000 and 0 <= f and f <= 1000`\n"
+                "- Returns `result == (a * b + c * d) + (e - f)`\n\n"
+                "### `main() -> int`\n\n"
+                "Runs the Phase 3 HTTP server until SIGTERM.\n\n"
+                "- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (plate / ".trn" / "main.trn").write_text(
+                "(module p3_app/main\n"
+                "  (use std/cli/args as ca)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/http/app as app)\n\n"
+                "  (struct Cfg\n"
+                "    (field scan_dir bytes)\n"
+                "    (field static_dir bytes)\n"
+                "    (field big_body bytes))\n\n"
+                "  (fn mix6\n"
+                "    (params (val a i64) (val b i64) (val c i64) (val d i64) (val e i64) (val f i64))\n"
+                "    (eff)\n"
+                "    (req (and (ge a 0) (le a 1000) (ge b 0) (le b 1000) (ge c 0) (le c 1000)\n"
+                "              (ge d 0) (le d 1000) (ge e 0) (le e 1000) (ge f 0) (le f 1000)))\n"
+                "    (ens (eq result (add (add (mul a b) (mul c d)) (sub e f))))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let p1 (mul a b))\n"
+                "      (let p2 (mul c d))\n"
+                "      (let s (add p1 p2))\n"
+                "      (let diff (sub e f))\n"
+                "      (ret (add s diff))))\n\n"
+                "  (fn handle\n"
+                "    (params (ref cfg Cfg) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (if (call app::req_is req \"GET\" \"/mix6\")\n"
+                "        (then\n"
+                "          (let_mut acc 0)\n"
+                "          (let_mut i 0)\n"
+                "          (while (inv (and (ge i 0) (le i 10) (ge acc 0) (le acc (mul i 10000))))\n"
+                "                 (decreases (sub 10 i)) (lt i 10)\n"
+                "            (set acc (add acc (call mix6 i (add i 2) (add i 3) (add i 5) (add i 13) 7)))\n"
+                "            (set i (add i 1)))\n"
+                "          (do (call app::res_i64 res 200 acc))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/list\")\n"
+                "        (then\n"
+                "          (let listing (host fs.list (get cfg scan_dir)))\n"
+                "          (do (call app::res_text res 200 listing))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/big-writev\")\n"
+                "        (then\n"
+                "          (let bb (get cfg big_body))\n"
+                "          (do (call app::res_bytes_slice res 200 \"application/octet-stream\" bb 0 (len bb)))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_path_starts_with req \"/static/\")\n"
+                "        (then\n"
+                "          (let rel (call app::req_path_suffix req \"/static/\"))\n"
+                "          (do (call app::res_static_file res req (get cfg static_dir) rel))\n"
+                "          (ret unit)))\n"
+                "      (do (call app::res_empty res 404))\n"
+                "      (ret unit)))\n\n"
+                "  (fn make_big_body\n"
+                "    (params)\n"
+                "    (eff alloc)\n"
+                "    (ret bytes)\n"
+                "    (body\n"
+                "      (let out (alloc_bytes 98304))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 98304))) (decreases (sub 98304 i)) (lt i 98304)\n"
+                "        (store_u8 out i (band (add (mul i 73) 29) 255))\n"
+                "        (set i (add i 1)))\n"
+                "      (ret out)))\n\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let argv (host io.args))\n"
+                "      (let sdir (call ca::option_str argv \"--scan\" \"\" \"\"))\n"
+                "      (let fdir (call ca::option_str argv \"--static\" \"\" \"\"))\n"
+                "      (let cfg (new Cfg sdir fdir (call make_big_body)))\n"
+                "      (let handler (closure app::AppHandler handle cfg))\n"
+                "      (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (let msg (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes msg \"READY \"))\n"
+                "      (do (call sb::str_buf_push_i64 msg (get lis port)))\n"
+                "      (do (call sb::str_buf_push_u8 msg 10))\n"
+                "      (let _p (host io.write_bytes (call sb::str_buf_finish msg)))\n"
+                "      (ret (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false handler))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            # 1. Verify spec + Z3 proofs (including 6-param mix6 exact arithmetic postcondition)
+            vr = run_cmd([self.terrane, "verify", "plates/p3_app/main.trn.v.md"], cwd=ws)
+            assert b"verify ok:" in vr.stdout, f"verify failed: {vr.stdout!r}\n{vr.stderr!r}"
+
+            # 2. Cross-compile to all 4 targets
+            for tgt, fname, magic in (
+                ("linux-x86_64", "p3_x64", b"\x7fELF"),
+                ("linux-arm64", "p3_a64", b"\x7fELF"),
+                ("macos-arm64", "p3_mac", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", "p3_win.exe", b"MZ"),
+            ):
+                out_p = ws / fname
+                run_cmd([self.terrane, "build", "p3_app", "--native", "--target", tgt, "--no-verify", "-o", str(out_p)], cwd=ws)
+                hdr = out_p.read_bytes()[:4]
+                assert hdr.startswith(magic), f"{tgt}: unexpected magic {hdr!r}"
+
+            # 3. Build and run live on host OS
+            bin_name = "p3_host.exe" if platform.system() == "Windows" else "p3_host"
+            host_bin = ws / bin_name
+            run_cmd([self.terrane, "build", "p3_app", "--native", "--no-verify", "-o", str(host_bin)], cwd=ws)
+
+            proc = subprocess.Popen(
+                [str(host_bin), "--scan", str(scan_dir), "--static", str(static_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=ws,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                assert banner.startswith("READY "), f"unexpected banner: {banner!r}"
+                port = int(banner.split()[1])
+
+                expected_mix6 = sum((i * (i + 2) + (i + 3) * (i + 5)) + ((i + 13) - 7) for i in range(10))
+                expected_writev = bytes(((i * 73 + 29) & 255) for i in range(98304))
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/mix6", timeout=5) as r:
+                    assert r.status == 200
+                    assert int(r.read().decode()) == expected_mix6, "6-param inlined mix6 mismatch"
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/list", timeout=5) as r:
+                    assert r.status == 200
+                    listed = r.read().decode().replace("\\", "/")
+                    assert "real_a.txt" in listed and "sub/real_b.txt" in listed, f"missing files in fs.list: {listed!r}"
+                    assert ".terrane" not in listed, f"fs.list failed to skip .terrane/: {listed!r}"
+                    assert ".git" not in listed, f"fs.list failed to skip .git/: {listed!r}"
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/big-writev", timeout=5) as r:
+                    assert r.status == 200
+                    got_writev = r.read()
+                    assert len(got_writev) == len(expected_writev), f"writev len {len(got_writev)} != {len(expected_writev)}"
+                    assert got_writev == expected_writev, "net.writev scatter-gather payload mismatch"
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/small.txt", timeout=5) as r:
+                    assert r.status == 200
+                    assert r.read() == small_payload, "small static file mismatch"
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/big.bin", timeout=5) as r:
+                    assert r.status == 200
+                    got_big = r.read()
+                    assert len(got_big) == len(big_payload), f"sendfile len {len(got_big)} != {len(big_payload)}"
+                    assert got_big == big_payload, "fs.sendfile static file payload mismatch"
+            finally:
+                if platform.system() != "Windows":
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=5)
+                    assert rc == 0, f"expected clean SIGTERM exit 0, got {rc}"
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -23133,6 +23368,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_native_symbols_and_profiler,
             self.test_zero_alloc_hotpath_regression_gates,
             self.test_ext_http_app_zero_alloc_runtime,
+            self.test_phase3_compiler_writev_sendfile_and_fs_list,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

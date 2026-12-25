@@ -345,6 +345,85 @@
         (then (ret WRITE_ERR)))
       (ret (host net.tcp_write_slice fd data off length))))
 
+  (fn writev_slices
+    (params (val fd i64) (ref b1 bytes) (ref b2 bytes) (ref meta buf))
+    (eff net)
+    (req (ge (len meta) 4))
+    (ret i64)
+    (body
+      (if (lt fd 0) (then (ret WRITE_ERR)))
+      (let o1 (load meta 0))
+      (let l1 (load meta 1))
+      (let o2 (load meta 2))
+      (let l2 (load meta 3))
+      (let n1 (len b1))
+      (let n2 (len b2))
+      (if (or (lt o1 0) (lt l1 0) (gt o1 n1) (gt l1 (sub n1 o1))
+              (lt o2 0) (lt l2 0) (gt o2 n2) (gt l2 (sub n2 o2)))
+        (then (ret WRITE_ERR)))
+      (if (and (eq l1 0) (eq l2 0)) (then (ret 0)))
+      (ret (host net.writev fd b1 b2 meta))))
+
+  (fn writev_all
+    (params (val fd i64) (ref b1 bytes) (val off1 i64) (val len1 i64) (ref b2 bytes) (val off2 i64) (val len2 i64))
+    (eff alloc net)
+    (req (and (ge off1 0) (ge len1 0) (le off1 (len b1)) (le len1 (sub (len b1) off1))
+              (ge off2 0) (ge len2 0) (le off2 (len b2)) (le len2 (sub (len b2) off2))))
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (if (and (eq len1 0) (eq len2 0)) (then (ret true)))
+      (let meta (alloc 4))
+      (let pf (alloc 1))
+      (let_mut o1 off1)
+      (let_mut r1 len1)
+      (let_mut o2 off2)
+      (let_mut r2 len2)
+      (let_mut it 0)
+      (while
+        (inv (and (ge o1 off1) (ge r1 0) (le r1 len1) (eq (add o1 r1) (add off1 len1))
+                  (ge o2 off2) (ge r2 0) (le r2 len2) (eq (add o2 r2) (add off2 len2))
+                  (ge it 0) (le it MAX_WRITE_ITERS)))
+        (decreases (sub MAX_WRITE_ITERS it))
+        (and (or (gt r1 0) (gt r2 0)) (lt it MAX_WRITE_ITERS))
+        (let_mut w 0)
+        (if (gt r1 0)
+          (then
+            (if (gt r2 0)
+              (then
+                (store meta 0 o1)
+                (store meta 1 r1)
+                (store meta 2 o2)
+                (store meta 3 r2)
+                (set w (host net.writev fd b1 b2 meta)))
+              (else
+                (set w (host net.tcp_write_slice fd b1 o1 r1)))))
+          (else
+            (set w (host net.tcp_write_slice fd b2 o2 r2))))
+        (if (gt w 0)
+          (then
+            (if (gt r1 0)
+              (then
+                (if (le w r1)
+                  (then (set o1 (add o1 w)) (set r1 (sub r1 w)))
+                  (else
+                    (let rem2 (sub w r1))
+                    (set o1 (add o1 r1))
+                    (set r1 0)
+                    (let take2 (select (gt rem2 r2) r2 rem2))
+                    (set o2 (add o2 take2))
+                    (set r2 (sub r2 take2)))))
+              (else
+                (let take3 (select (gt w r2) r2 w))
+                (set o2 (add o2 take3))
+                (set r2 (sub r2 take3)))))
+          (elif (eq w WRITE_EAGAIN)
+            (store pf 0 (call pack_poll_fd fd POLL_OUT))
+            (if (le (call poll_fds pf 1 5000) 0) (then (ret false))))
+          (else (ret false)))
+        (set it (add it 1)))
+      (ret (and (eq r1 0) (eq r2 0)))))
+
   (fn mux_create
     (params)
     (eff net)

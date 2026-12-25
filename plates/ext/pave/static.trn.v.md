@@ -14,7 +14,7 @@ bounded 64 KB chunks without buffering large media files in RAM.
 - `std/alloc` (allow: `alloc`)
 - `std/fs` (allow: `alloc, fs`)
 - `std/http` (allow: `alloc, net`)
-- `ext/http` (allow: `alloc, net`)
+- `ext/http` (allow: `alloc, fs, net`)
 
 ## Limits
 - Wasm size: <= 64 KB

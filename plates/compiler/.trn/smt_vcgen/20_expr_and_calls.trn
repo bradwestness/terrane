@@ -119,7 +119,7 @@
       (while
         (inv (and (ge k 1) (le k inner_end) (ge idx 0) (le idx 128)))
         (decreases (sub inner_end k))
-        (and (lt k inner_end) (lt idx 128) (lt (load st ST_GASM_N) 900))
+        (and (lt k inner_end) (lt idx 128) (lt (load st ST_GASM_N) 1900))
         (let ch (load_u8 src (add start k)))
         (let_mut bv ch)
         (if (and (eq ch 92) (lt (add k 1) inner_end))

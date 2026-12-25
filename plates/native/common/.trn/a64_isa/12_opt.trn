@@ -237,7 +237,7 @@
       (do (call a64_insn ctx (bor (bor (bor base_op (shl imm 10)) (shl r 5)) r)))
       (ret true)))
 
-  ; Direct hygienic inlining of pure straight-line leaf helpers (0..4 params, zero bl/ret overhead).
+  ; Direct hygienic inlining of pure straight-line leaf helpers (0..6 params, zero bl/ret overhead).
   (fn a64_try_emit_leaf_inline
     (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val fidx i64) (val arg0_n i64) (val depth i64))
     (eff alloc)
@@ -254,15 +254,15 @@
       (let base (add cs::OFF_FN (mul fidx 7)))
       (let params_n (load (get ctx tables) (add base 2)))
       (let body_n (load (get ctx tables) (add base 3)))
-      (let p_off (alloc 4))
-      (let p_ln (alloc 4))
-      (let p_sidx (alloc 4))
+      (let p_off (alloc 6))
+      (let p_ln (alloc 6))
+      (let p_sidx (alloc 6))
       (let_mut pcnt 0)
       (if (and (ge params_n 0) (eq (call cs::ast_kind ast params_n) 1))
         (then
           (let_mut pc (call cs::ast_next ast (call cs::ast_a ast params_n)))
           (let_mut pg 0)
-          (while (inv (and (ge pcnt 0) (le pcnt 4) (ge pg 0) (le pg 16))) (decreases (sub 16 pg)) (and (ge pc 0) (lt pcnt 4) (lt pg 16))
+          (while (inv (and (ge pcnt 0) (le pcnt 6) (ge pg 0) (le pg 16))) (decreases (sub 16 pg)) (and (ge pc 0) (lt pcnt 6) (lt pg 16))
             (if (eq (call cs::ast_kind ast pc) 1)
               (then
                 (let nm (call cs::ast_next ast (call cs::ast_a ast pc)))
@@ -276,7 +276,7 @@
                 (set pcnt (add pcnt 1))))
             (set pc (call cs::ast_next ast pc))
             (set pg (add pg 1)))))
-      (let arg_alias (alloc 4))
+      (let arg_alias (alloc 6))
       (let_mut ac arg0_n)
       (let_mut ai 0)
       (while (inv (and (ge ai 0) (le ai pcnt))) (decreases (sub pcnt ai)) (and (ge ac 0) (lt ai pcnt))
@@ -318,7 +318,7 @@
       (store (get ctx st) 104 old_loc)
       (let_mut sc (call cs::ast_next ast (call cs::ast_a ast body_n)))
       (let_mut sg 0)
-      (while (inv (and (ge sg 0) (le sg 6))) (decreases (sub 6 sg)) (and (ge sc 0) (lt sg 6))
+      (while (inv (and (ge sg 0) (le sg 8))) (decreases (sub 8 sg)) (and (ge sc 0) (lt sg 8))
         (let shd (call cs::ast_a ast sc))
         (if (call cs::span_eq_lit src (call cs::ast_a ast shd) (call cs::ast_b ast shd) "ret")
           (then
