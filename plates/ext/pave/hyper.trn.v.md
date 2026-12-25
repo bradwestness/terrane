@@ -129,3 +129,11 @@ Returns a single self-contained `<script>` tag embedding `ext/browser/bridge` (`
 and booting the verified `ext/pave/client` WebAssembly HATEOAS driver—zero external CDN scripts.
 
 - Returns `len(result) >= 128`
+
+### `pave_client_script_tag_nonce(nonce: bytes) -> bytes`
+
+Returns the self-contained `<script nonce="...">` Pave client bootstrap tag with an HTML-escaped
+CSP `nonce` attribute so apps can enforce strict nonce-based Content-Security-Policy without
+`'unsafe-inline'`.
+
+- Returns `len(result) >= 128`

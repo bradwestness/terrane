@@ -129,3 +129,17 @@ Constant-time PHC password verifier supporting both `$argon2id$v=19$...` and `$p
 via `std/crypto/kdf::password_verify`.
 
 - Unchecked: `delegates constant-time PHC password verification to std/crypto/kdf`
+
+### `csp_nonce() -> bytes`
+
+Generates a fresh 128-bit (16-byte) Base64URL CSPRNG Content-Security-Policy nonce (`22` bytes).
+
+- Returns `len(result) >= 16`
+
+### `csp_header_with_nonce(nonce: bytes, extra_directives: bytes) -> bytes`
+
+Formats a strict Content-Security-Policy header value binding `'nonce-<nonce>'` and
+`'wasm-unsafe-eval'` (required for `ext/pave/client.wasm`), disallowing `<object>` and framing, and
+sanitizing any CR/LF characters from `nonce` and `extra_directives`.
+
+- Returns `len(result) >= 32`

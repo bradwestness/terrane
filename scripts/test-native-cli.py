@@ -24279,6 +24279,374 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 aproc.terminate()
                 aproc.wait(timeout=5)
 
+    def test_pave_phase4_layouts_realtime_ops_and_testing(self) -> None:
+        """Suite #111: Pave Phase 4 — compile-time @extends/@slot/@yield/@include/@each views (plus
+        compile-time tag/traversal rejections), CSP nonces, ext/pave/ops, zero-socket in-process
+        ext/pave/testing controller harness, and live ext/http/app SSE + WebSocket hijack with
+        ext/pave/pubsub broadcast over real loopback TCP sockets."""
+        import base64
+        import hashlib
+        import http.client
+        import socket
+
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_p4_") as td:
+            root = Path(td)
+
+            # 1. Standalone Pave Phase 4 demo plate using @extends/@slot/@yield/@include/@each,
+            #    CSP nonces, ext/pave/ops, ext/pave/testing, and ext/pave/pubsub over ext/http/app.
+            app_dir = root / "pave_p4_app"
+            (app_dir / "views").mkdir(parents=True)
+            (app_dir / ".trn").mkdir(parents=True)
+
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# pave_p4_app\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n"
+                "- `main`\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 512 KB\n"
+                "- Memory: <= 8 MB\n"
+                "- Fuel: <= 20,000,000\n",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "layout.html").write_text(
+                "<!doctype html><html><head><title>@yield('title', 'Default')</title></head>"
+                "<body>@include('nav.html')<main>@yield('body')</main>"
+                "<footer>@yield('footer', 'Built with Pave')</footer></body></html>",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "nav.html").write_text(
+                "<nav><a href=\"/\">Home</a></nav>",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "items.html").write_text(
+                "<!-- @params title: bytes, items: bytes -->\n"
+                "@extends('layout.html')\n"
+                "@slot('title'){{ title }}@endslot\n"
+                "@slot('body')\n"
+                "<h1>{{ title }}</h1>\n"
+                "<ul>@each (item in items)<li>{{ item }}</li>@endeach</ul>\n"
+                "@endslot\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# pave_p4_app/main\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n\n"
+                "Runs in-process controller tests (`--test`) or live SSE/WS PubSub server (`--serve`).\n\n"
+                "- Unchecked: `CLI entrypoint for Pave Phase 4 E2E verification`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module pave_p4_app/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/io/console as con)\n"
+                "  (use std/http/server as srv)\n"
+                "  (use ext/http/server as hsrv)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/pave/app as papp)\n"
+                "  (use ext/pave/guard as guard)\n"
+                "  (use ext/pave/hyper as hyper)\n"
+                "  (use ext/pave/ops as ops)\n"
+                "  (use ext/pave/pubsub as pubsub)\n"
+                "  (use ext/pave/testing as t)\n"
+                "  (use pave_p4_app/views/items as v_items)\n"
+                "\n"
+                "  (fn has_flag\n"
+                "    (params (ref argv bytes) (ref flag bytes))\n"
+                "    (eff)\n"
+                "    (ret bool)\n"
+                "    (body\n"
+                "      (let n (len argv))\n"
+                "      (let fl (len flag))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                "        (let z (call cur::index_of_byte argv i n 0))\n"
+                "        (let e (select (ge z 0) z n))\n"
+                "        (if (and (eq (sub e i) fl) (call cur::slices_eq argv i fl flag 0 fl)) (then (ret true)))\n"
+                "        (if (lt z 0) (then (break)))\n"
+                "        (set i (add z 1)))\n"
+                "      (ret false)))\n"
+                "\n"
+                "  (fn make_handler\n"
+                "    (params (val m ops::OpsMetrics) (val hub pubsub::PubSubHub))\n"
+                "    (eff alloc)\n"
+                "    (ret app::AppHandler)\n"
+                "    (body\n"
+                "      (ret (lambda app::AppHandler (cap (m ops::OpsMetrics) (hub pubsub::PubSubHub))\n"
+                "        (params (ref req app::Request) (mut res app::Response))\n"
+                "        (if (call ops::handle_ops_routes res req m \"p4demo\") (then (ret unit)))\n"
+                "        (if (call app::req_is req \"GET\" \"/\")\n"
+                "          (then\n"
+                "            (do (call ops::ops_record_req m 200))\n"
+                "            (let nonce (call guard::csp_nonce))\n"
+                "            (let csp (call guard::csp_header_with_nonce nonce \"img-src 'self'\"))\n"
+                "            (let html_base (call v_items::render \"Tasks <2026>\" \"Alpha\\n<script>x</script>\"))\n"
+                "            (let b (call sb::str_buf_new 1024))\n"
+                "            (do (call sb::str_buf_push_bytes b html_base))\n"
+                "            (do (call sb::str_buf_push_bytes b (call hyper::pave_client_script_tag_nonce nonce)))\n"
+                "            (let env (call srv::with_header (call srv::ok_html (call sb::str_buf_finish b)) \"Content-Security-Policy\" csp))\n"
+                "            (do (call app::res_send_envelope res env))\n"
+                "            (ret unit)))\n"
+                "        (if (call app::req_is req \"POST\" \"/echo\")\n"
+                "          (then\n"
+                "            (do (call ops::ops_record_req m 200))\n"
+                "            (let msg (call papp::req_form_or req \"msg\" \"\"))\n"
+                "            (let is_pv (call papp::req_is_pave req))\n"
+                "            (let out (call sb::str_buf_new 64))\n"
+                "            (do (call sb::str_buf_push_bytes out (select is_pv \"pave:\" \"plain:\")))\n"
+                "            (do (call sb::str_buf_push_bytes out msg))\n"
+                "            (do (call app::res_text res 200 (call sb::str_buf_finish out)))\n"
+                "            (ret unit)))\n"
+                "        (if (call app::req_is req \"GET\" \"/events\")\n"
+                "          (then\n"
+                "            (let cfd (call app::res_upgrade_sse res))\n"
+                "            (if (ge cfd 0)\n"
+                "              (then (let _sl (call pubsub::pubsub_subscribe hub \"chat\" cfd pubsub::PUBSUB_SSE))))\n"
+                "            (ret unit)))\n"
+                "        (if (call app::req_is req \"GET\" \"/ws\")\n"
+                "          (then\n"
+                "            (let wc (call pubsub::res_upgrade_ws_app res req \"\"))\n"
+                "            (if (get wc ok)\n"
+                "              (then (let _sl (call pubsub::pubsub_subscribe hub \"chat\" (get wc cfd) pubsub::PUBSUB_WS))))\n"
+                "            (ret unit)))\n"
+                "        (if (call app::req_is req \"POST\" \"/publish\")\n"
+                "          (then\n"
+                "            (let body (call app::req_body_decoded req))\n"
+                "            (let n_sse (call pubsub::pubsub_publish_sse hub \"chat\" \"msg\" body \"1\"))\n"
+                "            (let n_hb (call pubsub::pubsub_heartbeat_sse hub \"ping\"))\n"
+                "            (let n_ws (call pubsub::pubsub_publish_ws_text hub \"chat\" body -1))\n"
+                "            (let out (call sb::str_buf_new 64))\n"
+                "            (do (call sb::str_buf_push_bytes out \"{\\\"sse\\\":\"))\n"
+                "            (do (call sb::str_buf_push_i64 out n_sse))\n"
+                "            (do (call sb::str_buf_push_bytes out \",\\\"hb\\\":\"))\n"
+                "            (do (call sb::str_buf_push_i64 out n_hb))\n"
+                "            (do (call sb::str_buf_push_bytes out \",\\\"ws\\\":\"))\n"
+                "            (do (call sb::str_buf_push_i64 out n_ws))\n"
+                "            (do (call sb::str_buf_push_bytes out \"}\"))\n"
+                "            (do (call app::res_json res 200 (call sb::str_buf_finish out)))\n"
+                "            (ret unit)))\n"
+                "        (do (call ops::ops_record_req m 500))\n"
+                "        (do (call app::res_text res 404 \"not found\"))\n"
+                "        (ret unit)))))\n"
+                "\n"
+                "  (fn run_in_process_tests\n"
+                "    (params)\n"
+                "    (eff alloc clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let m (call ops::ops_new))\n"
+                "      (let hub (call pubsub::pubsub_new))\n"
+                "      (let h (call make_handler m hub))\n"
+                "      (let r_hz (call t::test_get h \"/healthz\"))\n"
+                "      (if (or (ne (get r_hz status) 200) (not (call t::test_resp_contains r_hz \"\\\"status\\\":\\\"ok\\\"\"))) (then (ret 11)))\n"
+                "      (let r_rz1 (call t::test_get h \"/readyz\"))\n"
+                "      (if (or (ne (get r_rz1 status) 200) (not (call t::test_resp_contains r_rz1 \"\\\"ready\\\":true\"))) (then (ret 12)))\n"
+                "      (do (call ops::ops_set_ready m false))\n"
+                "      (let r_rz0 (call t::test_get h \"/readyz\"))\n"
+                "      (if (or (ne (get r_rz0 status) 503) (not (call t::test_resp_contains r_rz0 \"\\\"ready\\\":false\"))) (then (ret 13)))\n"
+                "      (let r_idx (call t::test_get h \"/\"))\n"
+                "      (if (ne (get r_idx status) 200) (then (ret 14)))\n"
+                "      (if (not (call t::test_resp_contains r_idx \"<title>Tasks &lt;2026&gt;</title>\")) (then (ret 15)))\n"
+                "      (if (not (call t::test_resp_contains r_idx \"<nav><a href=\\\"/\\\">Home</a></nav>\")) (then (ret 16)))\n"
+                "      (if (not (call t::test_resp_contains r_idx \"<li>Alpha</li><li>&lt;script&gt;x&lt;/script&gt;</li>\")) (then (ret 17)))\n"
+                "      (if (not (call t::test_resp_contains r_idx \"<footer>Built with Pave</footer>\")) (then (ret 18)))\n"
+                "      (if (not (call t::test_resp_contains r_idx \"<script nonce=\\\"\")) (then (ret 19)))\n"
+                "      (let csp (call t::test_resp_header r_idx \"Content-Security-Policy\"))\n"
+                "      (if (lt (call cur::index_of_slice csp 0 \"'wasm-unsafe-eval'\") 0) (then (ret 20)))\n"
+                "      (if (lt (call cur::index_of_slice csp 0 \"'nonce-\") 0) (then (ret 21)))\n"
+                "      (let r_echo (call t::test_pave_post h \"/echo\" \"msg=hello_pave\"))\n"
+                "      (if (or (ne (get r_echo status) 200) (not (call cur::bytes_eq (get r_echo body) \"pave:hello_pave\"))) (then (ret 22)))\n"
+                "      (let r_404 (call t::test_get h \"/missing\"))\n"
+                "      (if (ne (get r_404 status) 404) (then (ret 23)))\n"
+                "      (let r_met (call t::test_get h \"/metrics\"))\n"
+                "      (if (or (ne (get r_met status) 200)\n"
+                "              (not (call t::test_resp_contains r_met \"pave_http_requests_total{service=\\\"p4demo\\\"} 3\"))\n"
+                "              (not (call t::test_resp_contains r_met \"pave_http_errors_5xx_total{service=\\\"p4demo\\\"} 1\"))\n"
+                "              (not (call t::test_resp_contains r_met \"pave_app_ready{service=\\\"p4demo\\\"} 0\")))\n"
+                "        (then (ret 24)))\n"
+                "      (do (call con::println \"IN_PROCESS_TESTS_OK\"))\n"
+                "      (ret 0)))\n"
+                "\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let argv (host io.args))\n"
+                "      (if (call has_flag argv \"--test\")\n"
+                "        (then (ret (call run_in_process_tests))))\n"
+                "      (let m (call ops::ops_new))\n"
+                "      (let hub (call pubsub::pubsub_new))\n"
+                "      (let h (call make_handler m hub))\n"
+                "      (let bnd (call hsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get bnd ok)) (then (ret 2)))\n"
+                "      (let b (call sb::str_buf_new 64))\n"
+                "      (do (call sb::str_buf_push_bytes b \"READY http://127.0.0.1:\"))\n"
+                "      (do (call sb::str_buf_push_i64 b (get bnd port)))\n"
+                "      (do (call con::println (call sb::str_buf_finish b)))\n"
+                "      (let rc (call app::serve_app_listener \"127.0.0.1\" (get bnd fd) (get bnd port) 1 false h))\n"
+                "      (do (call hsrv::close_server bnd))\n"
+                "      (ret rc)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            run_cmd([self.terrane, "verify", str(app_dir)], cwd=self.repo_root)
+            app_bin = root / exe("pave_p4_bin")
+            run_cmd([self.terrane, "build", str(app_dir), "--native", "-o", str(app_bin)], cwd=self.repo_root)
+
+            # Part A: Zero-socket in-process ext/pave/testing harness + @extends/@include/@each + CSP + ops
+            tres = run_cmd([str(app_bin), "--test"], cwd=root)
+            assert b"IN_PROCESS_TESTS_OK" in tres.stdout, f"unexpected output: {tres.stdout} {tres.stderr}"
+
+            # Part B: Live ext/http/app SSE + WebSocket hijack + ext/pave/pubsub broadcast over real TCP
+            proc = subprocess.Popen(
+                [str(app_bin), "--serve"],
+                cwd=root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert proc.stdout is not None
+                line = proc.stdout.readline()
+                m = re.search(r"http://127\.0\.0\.1:(\d+)", line)
+                assert m, f"failed to read bound port from: {line!r}"
+                port = int(m.group(1))
+
+                # Connect SSE subscriber
+                sse_sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+                ws_sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+                try:
+                    sse_sock.sendall(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                    sse_hdr = b""
+                    while b"\r\n\r\n" not in sse_hdr:
+                        chunk = sse_sock.recv(4096)
+                        assert chunk, "SSE socket closed before headers"
+                        sse_hdr += chunk
+                    assert b"200 OK" in sse_hdr and b"text/event-stream" in sse_hdr, sse_hdr
+
+                    # Connect WebSocket subscriber (RFC 6455 handshake)
+                    ws_key = base64.b64encode(b"0123456789abcdef").decode("ascii")
+                    expected_accept = base64.b64encode(
+                        hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+                    ).decode("ascii")
+                    ws_sock.sendall(
+                        (
+                            f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n"
+                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {ws_key}\r\n"
+                            f"Sec-WebSocket-Version: 13\r\n\r\n"
+                        ).encode("ascii")
+                    )
+                    ws_hdr = b""
+                    while b"\r\n\r\n" not in ws_hdr:
+                        chunk = ws_sock.recv(4096)
+                        assert chunk, "WS socket closed before 101"
+                        ws_hdr += chunk
+                    assert b"101 Switching Protocols" in ws_hdr, ws_hdr
+                    assert expected_accept.encode("ascii") in ws_hdr, ws_hdr
+
+                    # Trigger PubSub broadcast via normal HTTP POST /publish
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        c.request("POST", "/publish", body=b"hello-phase4")
+                        rp = c.getresponse()
+                        pbody = json.loads(rp.read())
+                        assert rp.status == 200 and pbody == {"sse": 1, "hb": 1, "ws": 1}, pbody
+
+                        # Verify normal HTTP keep-alive keeps serving cleanly after socket hijacks
+                        c.request("GET", "/healthz")
+                        rh = c.getresponse()
+                        assert rh.status == 200 and json.loads(rh.read())["status"] == "ok"
+                    finally:
+                        c.close()
+
+                    # Read SSE event + heartbeat from hijacked SSE socket
+                    sse_buf = sse_hdr.split(b"\r\n\r\n", 1)[1]
+                    while b":ping\n\n" not in sse_buf:
+                        chunk = sse_sock.recv(4096)
+                        assert chunk, f"SSE stream ended early: {sse_buf!r}"
+                        sse_buf += chunk
+                    assert b"event: msg\nid: 1\ndata: hello-phase4\n\n" in sse_buf, sse_buf
+                    assert b":ping\n\n" in sse_buf, sse_buf
+
+                    # Read RFC 6455 unmasked text frame from hijacked WebSocket
+                    ws_buf = ws_hdr.split(b"\r\n\r\n", 1)[1]
+                    while len(ws_buf) < 2 + len(b"hello-phase4"):
+                        chunk = ws_sock.recv(4096)
+                        assert chunk, f"WS stream ended early: {ws_buf!r}"
+                        ws_buf += chunk
+                    assert ws_buf[0] == 0x81 and ws_buf[1] == len(b"hello-phase4"), ws_buf
+                    assert ws_buf[2 : 2 + len(b"hello-phase4")] == b"hello-phase4", ws_buf
+                finally:
+                    sse_sock.close()
+                    ws_sock.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+            # Part C: Compile-time view rejections (@include traversal & unbalanced @each tags)
+            bad_trav = root / "bad_trav"
+            (bad_trav / "views").mkdir(parents=True)
+            (bad_trav / ".trn").mkdir(parents=True)
+            (bad_trav / "_plate.trn.v.md").write_text(
+                "# bad_trav\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 64 KB\n",
+                encoding="utf-8",
+            )
+            (bad_trav / "views" / "bad.html").write_text(
+                "@include('../secret.html')",
+                encoding="utf-8",
+            )
+            (bad_trav / "main.trn.v.md").write_text(
+                "# bad_trav/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `go() -> bytes`\n\n- Unchecked: `test`\n",
+                encoding="utf-8",
+            )
+            (bad_trav / ".trn" / "main.trn").write_text(
+                "(module bad_trav/main (use bad_trav/views/bad as vb) "
+                "(fn go (params) (eff alloc) (ret bytes) (body (ret (call vb::render)))))\n",
+                encoding="utf-8",
+            )
+            r_trav = run_cmd([self.terrane, "verify", str(bad_trav / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r_trav.returncode != 0, "expected @include path traversal to be rejected at compile time"
+
+            bad_each = root / "bad_each"
+            (bad_each / "views").mkdir(parents=True)
+            (bad_each / ".trn").mkdir(parents=True)
+            (bad_each / "_plate.trn.v.md").write_text(
+                "# bad_each\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 64 KB\n",
+                encoding="utf-8",
+            )
+            (bad_each / "views" / "bad.html").write_text(
+                "<!-- @params items: bytes --><ul>@each (x in items)<li><span>{{ x }}</li>@endeach</ul>",
+                encoding="utf-8",
+            )
+            (bad_each / "main.trn.v.md").write_text(
+                "# bad_each/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `go(items: bytes) -> bytes`\n\n- Unchecked: `test`\n",
+                encoding="utf-8",
+            )
+            (bad_each / ".trn" / "main.trn").write_text(
+                "(module bad_each/main (use bad_each/views/bad as vb) "
+                "(fn go (params (ref items bytes)) (eff alloc) (ret bytes) (body (ret (call vb::render items)))))\n",
+                encoding="utf-8",
+            )
+            r_each = run_cmd([self.terrane, "verify", str(bad_each / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
+            assert r_each.returncode != 0, "expected unbalanced HTML tag inside @each to be rejected at compile time"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -24391,6 +24759,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_pave_phase1_app_router_negotiation_and_notes,
             self.test_pave_phase2_client_hateoas_parity,
             self.test_pave_phase3_core_batteries_and_scaffolds,
+            self.test_pave_phase4_layouts_realtime_ops_and_testing,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

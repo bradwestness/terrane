@@ -1,0 +1,185 @@
+; Zero-socket, pure-memory in-process controller test harness for `ext/http/app::AppHandler` (`ext/pave/testing`).
+(module ext/pave/testing
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/http/wire as hw)
+  (use ext/http/app as app)
+
+  (struct TestResponse
+    (field status i64)
+    (field headers bytes)
+    (field body bytes)
+    (field raw bytes))
+
+  (fn build_http1_req
+    (params (ref method bytes) (ref target bytes) (ref headers bytes) (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let m (select (gt (len method) 0) method "GET"))
+      (let t (select (gt (len target) 0) target "/"))
+      (let b (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes b m))
+      (do (call sb::str_buf_push_u8 b 32))
+      (do (call sb::str_buf_push_bytes b t))
+      (do (call sb::str_buf_push_bytes b " HTTP/1.1\r\nHost: test.local\r\nConnection: close\r\n"))
+      (let hn (len headers))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos hn))) (decreases (sub hn pos)) (lt pos hn)
+        (let nl (call cur::index_of_byte headers pos hn 10))
+        (let ep (select (ge nl 0) nl hn))
+        (let_mut lp ep)
+        (if (and (gt lp pos) (eq (load_u8 headers (sub lp 1)) 13)) (then (set lp (sub lp 1))))
+        (if (gt lp pos)
+          (then
+            (do (call sb::str_buf_push_slice b headers pos (sub lp pos)))
+            (do (call sb::str_buf_push_bytes b "\r\n"))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (if (gt (len body) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b "Content-Length: "))
+          (do (call sb::str_buf_push_i64 b (len body)))
+          (do (call sb::str_buf_push_bytes b "\r\n"))))
+      (do (call sb::str_buf_push_bytes b "\r\n"))
+      (if (gt (len body) 0) (then (do (call sb::str_buf_push_bytes b body))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn find_crlf2
+    (params (ref raw bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len raw))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (le (add i 4) n)
+        (if (and (eq (load_u8 raw i) 13) (eq (load_u8 raw (add i 1)) 10)
+                 (eq (load_u8 raw (add i 2)) 13) (eq (load_u8 raw (add i 3)) 10))
+          (then (ret (add i 4))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn parse_wire_resp
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret TestResponse)
+    (body
+      (let n (len raw))
+      (if (eq n 0) (then (ret (new TestResponse 0 "" "" ""))))
+      (let sp1 (call cur::index_of_byte raw 0 n 32))
+      (let_mut status 0)
+      (if (and (ge sp1 0) (lt (add sp1 1) n))
+        (then (set status (call prs::parse_i64_at raw (add sp1 1) 0))))
+      (let h_end (call find_crlf2 raw))
+      (if (or (lt h_end 4) (gt h_end n)) (then (ret (new TestResponse status "" "" raw))))
+      (let first_nl (call cur::index_of_byte raw 0 h_end 10))
+      (let hb (call sb::str_buf_new 256))
+      (let lim (sub h_end 2))
+      (if (and (ge first_nl 0) (lt (add first_nl 1) lim))
+        (then
+          (let_mut pos (add first_nl 1))
+          (while (inv (and (ge pos 0) (le pos lim) (le lim n))) (decreases (sub lim pos)) (lt pos lim)
+            (let nl (call cur::index_of_byte raw pos lim 10))
+            (let ep (select (ge nl 0) nl lim))
+            (let_mut lp ep)
+            (if (and (gt lp pos) (eq (load_u8 raw (sub lp 1)) 13)) (then (set lp (sub lp 1))))
+            (if (gt lp pos)
+              (then
+                (do (call sb::str_buf_push_slice hb raw pos (sub lp pos)))
+                (do (call sb::str_buf_push_u8 hb 10))))
+            (if (lt nl 0) (then (break)))
+            (set pos (add nl 1)))))
+      (let hdrs (call sb::str_buf_finish hb))
+      (let body (subslice_bytes raw h_end (sub n h_end)))
+      (ret (new TestResponse status hdrs body raw))))
+
+  (fn test_request
+    (params (val handler app::AppHandler) (ref method bytes) (ref target bytes) (ref headers bytes) (ref body bytes))
+    (eff alloc clock fs io net rng)
+    (ret TestResponse)
+    (body
+      (let wire (call build_http1_req method target headers body))
+      (let wn (len wire))
+      (let sp (alloc 8))
+      (let used (call hw::parse_request_span_at wire 0 wn sp))
+      (if (or (le used 0) (gt used wn))
+        (then (ret (new TestResponse 400 "" "" ""))))
+      (let flags (load sp 1))
+      (let mo (load sp 2)) (let ml (load sp 3))
+      (let po (load sp 4)) (let pl (load sp 5))
+      (let qo (load sp 6)) (let ql (load sp 7))
+      (let hlen0 (band (shr_u flags 16) 65535))
+      (let hend (select (and (gt hlen0 0) (le hlen0 used)) hlen0 (call find_crlf2 wire)))
+      (let req (new app::Request wire 0 used hend mo ml po pl qo ql flags))
+      (let dst (alloc_bytes 262144))
+      (let res (new app::Response -1 false dst 0 0 262144 0 (alloc_bytes 32) (alloc_bytes 16384) (alloc_bytes 16384) (alloc 32768) (alloc 32768) (alloc_bytes 32768)))
+      (do (call_fn handler req res))
+      (if (eq (get res state) 0) (then (do (call app::res_empty res 404))))
+      (let dp (get res dst_pos))
+      (if (or (le dp 0) (gt dp (len dst))) (then (ret (new TestResponse 0 "" "" ""))))
+      (let out_wire (subslice_bytes dst 0 dp))
+      (ret (call parse_wire_resp out_wire))))
+
+  (fn test_get
+    (params (val handler app::AppHandler) (ref target bytes))
+    (eff alloc clock fs io net rng)
+    (ret TestResponse)
+    (body (ret (call test_request handler "GET" target "" ""))))
+
+  (fn test_post_form
+    (params (val handler app::AppHandler) (ref target bytes) (ref form_body bytes))
+    (eff alloc clock fs io net rng)
+    (ret TestResponse)
+    (body (ret (call test_request handler "POST" target "Content-Type: application/x-www-form-urlencoded\n" form_body))))
+
+  (fn test_pave_get
+    (params (val handler app::AppHandler) (ref target bytes))
+    (eff alloc clock fs io net rng)
+    (ret TestResponse)
+    (body (ret (call test_request handler "GET" target "Pave-Request: true\n" ""))))
+
+  (fn test_pave_post
+    (params (val handler app::AppHandler) (ref target bytes) (ref form_body bytes))
+    (eff alloc clock fs io net rng)
+    (ret TestResponse)
+    (body (ret (call test_request handler "POST" target "Pave-Request: true\nContent-Type: application/x-www-form-urlencoded\n" form_body))))
+
+  (fn test_resp_header
+    (params (ref r TestResponse) (ref name bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let hdrs (get r headers))
+      (let hn (len hdrs))
+      (let nlen (len name))
+      (if (or (eq hn 0) (eq nlen 0)) (then (ret "")))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos hn))) (decreases (sub hn pos)) (lt pos hn)
+        (let nl (call cur::index_of_byte hdrs pos hn 10))
+        (let ep (select (ge nl 0) nl hn))
+        (let col (call cur::index_of_byte hdrs pos ep 58))
+        (if (and (ge col pos) (eq (sub col pos) nlen))
+          (then
+            (if (call cur::bytes_eq_ci (subslice_bytes hdrs pos nlen) name)
+              (then
+                (let_mut vs (add col 1))
+                (while (inv (and (ge vs (add col 1)) (le vs ep))) (decreases (sub ep vs)) (lt vs ep)
+                  (let c (load_u8 hdrs vs))
+                  (if (or (eq c 32) (eq c 9)) (then (set vs (add vs 1))) (else (break))))
+                (ret (subslice_bytes hdrs vs (sub ep vs)))))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret "")))
+
+  (fn test_resp_contains
+    (params (ref r TestResponse) (ref needle bytes))
+    (eff)
+    (ens (and (or (gt (len needle) 0) (eq result true))
+              (or (le (len needle) (len (get r body))) (eq result false))))
+    (ret bool)
+    (body
+      (if (eq (len needle) 0) (then (ret true)))
+      (if (gt (len needle) (len (get r body))) (then (ret false)))
+      (ret (ge (call cur::index_of_slice (get r body) 0 needle) 0))))
+)

@@ -329,6 +329,33 @@
       (if (gt cur_a 0) (then (set_field pool active_count (sub cur_a 1))))
       (ret unit)))
 
+  (fn pool_detach_slot
+    (params (mut pool ConnPool) (val slot i64))
+    (eff net)
+    (ret i64)
+    (body
+      (let cap (call pool_eff_cap pool))
+      (if (or (lt slot 0) (ge slot cap)) (then (ret -1)))
+      (let fds (get pool fds))
+      (let cfd (load fds slot))
+      (if (lt cfd 0) (then (ret -1)))
+      (let mux_fd (get pool mux_fd))
+      (if (ge mux_fd 0)
+        (then (let _md (call http::mux_ctl mux_fd MUX_DEL cfd 0 slot))))
+      (store fds slot -1)
+      (store (get pool in_len) slot 0)
+      (store (get pool out_off) slot 0)
+      (store (get pool out_len) slot 0)
+      (store (get pool watched_out) slot 0)
+      (let ftop (get pool free_top))
+      (if (and (ge ftop 0) (lt ftop cap))
+        (then
+          (store (get pool free_stack) ftop slot)
+          (set_field pool free_top (add ftop 1))))
+      (let cur_a (get pool active_count))
+      (if (gt cur_a 0) (then (set_field pool active_count (sub cur_a 1))))
+      (ret cfd)))
+
   (fn pool_close_all
     (params (mut pool ConnPool))
     (eff net)

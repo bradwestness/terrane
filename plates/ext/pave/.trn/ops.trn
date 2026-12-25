@@ -1,0 +1,116 @@
+; Built-in `/healthz`, `/readyz`, and Prometheus `/metrics` route mounts (`ext/pave/ops`).
+(module ext/pave/ops
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use ext/http/app as app)
+
+  (struct OpsMetrics
+    (field requests_total i64)
+    (field errors_5xx i64)
+    (field ready bool))
+
+  (fn ops_new
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result requests_total) 0) (eq (get result errors_5xx) 0) (eq (get result ready) true)))
+    (ret OpsMetrics)
+    (body (ret (new OpsMetrics 0 0 true))))
+
+  (fn ops_set_ready
+    (params (mut m OpsMetrics) (val ready bool))
+    (eff)
+    (ens (eq (get m ready) ready))
+    (ret unit)
+    (body (set_field m ready ready) (ret unit)))
+
+  (fn ops_record_req
+    (params (mut m OpsMetrics) (val status i64))
+    (eff)
+    (ret unit)
+    (body
+      (let r0 (get m requests_total))
+      (if (and (ge r0 0) (lt r0 9000000000000000000))
+        (then (set_field m requests_total (add r0 1))))
+      (if (ge status 500)
+        (then
+          (let e0 (get m errors_5xx))
+          (if (and (ge e0 0) (lt e0 9000000000000000000))
+            (then (set_field m errors_5xx (add e0 1))))))
+      (ret unit)))
+
+  (fn push_prom_label
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get b count) 0) (le (get b count) (len (get b data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (eq c 34) (eq c 92))
+          (then (do (call sb::str_buf_push_u8 b 92)) (do (call sb::str_buf_push_u8 b c)))
+          (elif (and (ge c 32) (ne c 127))
+            (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn ops_prometheus_text
+    (params (ref m OpsMetrics) (ref service_name bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let svc (select (gt (len service_name) 0) service_name "app"))
+      (let b (call sb::str_buf_new 384))
+      (do (call sb::str_buf_push_bytes b "# TYPE pave_http_requests_total counter\npave_http_requests_total{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (get m requests_total)))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_http_errors_5xx_total counter\npave_http_errors_5xx_total{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (get m errors_5xx)))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_app_ready gauge\npave_app_ready{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (select (get m ready) 1 0)))
+      (do (call sb::str_buf_push_u8 b 10))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 32) (then (ret "# TYPE pave_app_ready gauge\npave_app_ready 1\n")))
+      (ret out)))
+
+  (fn handle_ops_routes
+    (params (mut res app::Response) (ref req app::Request) (ref m OpsMetrics) (ref service_name bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let svc (select (gt (len service_name) 0) service_name "app"))
+      (if (call app::req_is req "GET" "/healthz")
+        (then
+          (let b (call app::res_jb res))
+          (do (call jb::json_begin_object b))
+          (do (call jb::json_field_str b "status" "ok"))
+          (do (call jb::json_field_str b "service" svc))
+          (do (call jb::json_end_object b))
+          (do (call app::res_send_jb res 200 b))
+          (ret true)))
+      (if (call app::req_is req "GET" "/readyz")
+        (then
+          (let ok (get m ready))
+          (let b (call app::res_jb res))
+          (do (call jb::json_begin_object b))
+          (do (call jb::json_field_bool b "ready" ok))
+          (do (call jb::json_field_str b "service" svc))
+          (do (call jb::json_end_object b))
+          (do (call app::res_send_jb res (select ok 200 503) b))
+          (ret true)))
+      (if (call app::req_is req "GET" "/metrics")
+        (then
+          (let txt (call ops_prometheus_text m svc))
+          (do (call app::res_bytes_slice res 200 "text/plain; version=0.0.4; charset=utf-8" txt 0 (len txt)))
+          (ret true)))
+      (ret false)))
+)

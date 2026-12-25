@@ -138,6 +138,12 @@
     (ret TlsConn)
     (body (ret (call bad_conn_err "tls handshake failed"))))
 
+  (fn tls_empty_conn
+    (params)
+    (eff alloc)
+    (ret TlsConn)
+    (body (ret (call bad_conn_err ""))))
+
   (fn alert_err_msg
     (params (ref body bytes))
     (eff)

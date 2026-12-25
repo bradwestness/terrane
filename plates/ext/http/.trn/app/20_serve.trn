@@ -48,6 +48,7 @@
       (let out_lim (load (get wb tx_st) 2))
       (if (or (lt out_start 0) (lt out_pos out_start) (gt out_pos out_lim) (gt out_lim (len dst_buf))) (then (ret -2)))
       (let_mut nxt (call dispatch_scoped_request cfd src_buf handler wb dst_buf))
+      (if (eq nxt -3) (then (ret -3)))
       (if (and (eq nxt -1) (not is_u) (gt out_pos out_start))
         (then
           (let st_n (sub out_pos out_start))
@@ -122,6 +123,7 @@
       (let_mut out_pos out_start)
       (let_mut pos 0)
       (let_mut stop_loop false)
+      (let_mut hijacked false)
       (let_mut g 0)
       (while (inv (and (ge pos 0) (le pos cur_len) (ge out_pos out_start) (le out_pos out_lim) (ge g 0) (le g 256)))
              (decreases (sub 256 g))
@@ -150,15 +152,17 @@
             (store (get wb tx_st) 6 (select ka 1 0))
             (let nxt (call dispatch_with_retry pool slot cfd is_u src_buf handler wb dst_buf))
             (if (and (ge (len (get wb tx_st)) 4) (ne (load (get wb tx_st) 3) 0)) (then (set out_pending true)))
-            (if (or (lt nxt out_start) (gt nxt out_lim))
-              (then (set close_after (or close_after (ne nxt -1))) (set stop_loop true))
+            (if (eq nxt -3)
+              (then (set hijacked true) (set pos (add pos used)) (set stop_loop true))
+              (elif (or (lt nxt out_start) (gt nxt out_lim))
+                (set close_after (or close_after (ne nxt -1))) (set stop_loop true))
               (else (set out_pos nxt) (set pos (add pos used)) (set close_after (or close_after (not ka)))))))
         (set g (add g 1)))
       (if (ge (len (get wb meta)) 6)
         (then
           (store (get wb meta) 4 pos)
           (store (get wb meta) 5 out_pos)))
-      (ret (bor (select out_pending 1 0) (select close_after 2 0)))))
+      (ret (bor (select out_pending 1 0) (bor (select close_after 2 0) (select hijacked 4 0))))))
 
   (fn process_slot
     (params (mut pool xsrv::ConnPool) (val slot i64) (val handler AppHandler) (mut wb WorkerBuffers)

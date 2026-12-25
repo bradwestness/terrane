@@ -119,6 +119,27 @@
       (do (call res_write_static res wire))
       (ret unit)))
 
+  (fn res_hijack
+    (params (mut res Response))
+    (eff)
+    (ret i64)
+    (body
+      (set_field res state 2)
+      (ret (get res cfd))))
+
+  (fn res_upgrade_sse
+    (params (mut res Response))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (let cfd (get res cfd))
+      (if (lt cfd 0) (then (set_field res state -2) (ret -1)))
+      (let hdr "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n")
+      (if (not (call http::write_all cfd hdr))
+        (then (set_field res state -2) (ret -1)))
+      (set_field res state 2)
+      (ret cfd)))
+
   (fn res_text
     (params (mut res Response) (val status i64) (ref body bytes))
     (eff alloc net)
