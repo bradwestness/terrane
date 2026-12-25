@@ -31,3 +31,7 @@ Verifies `is_pave_request`, `pave_with_trigger`, `pave_with_reswap`, `pave_with_
 ### `test_pave_page_partial_redirects_and_dev() -> bool`
 
 Verifies `page_or_partial`, `redirect_see_other`, `redirect_smart`, `rss_ok`, `xml_ok`, `route_path`, `query_or`, `form_or`, and `ext/pave/dev` live-reload helpers.
+
+### `test_pave_router_reverse_url_and_problem_json() -> bool`
+
+Verifies `ext/pave/router` typed multi-param matching (`:param`, `:id:int`, `*wildcard`), `route_group_path`, `url_for_1`/`url_for_1_i64`/`url_for_2`, `accepts_json`/`negotiate_format`, RFC 9457 `problem_response`/`problem_or_html`, and `405` `method_not_allowed` with `Allow`.

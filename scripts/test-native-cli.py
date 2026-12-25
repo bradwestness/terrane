@@ -2686,7 +2686,7 @@ class NativeCliSuite:
                         return recv_http(s, bytearray())
 
                 h1, b1 = notes_req(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: close" in h1
+                assert b"200 OK" in h1 and b"text/html" in h1 and b"Connection: keep-alive" in h1
                 assert b'pave-post="/notes"' in b1 and b'stroke="currentColor"' in b1 and b"window.TerraneWasm=" in b1
                 assert b"&lt;script&gt;xss&lt;/script&gt;" in b1 and b"<script>xss</script>" not in b1
                 m_css = re.search(rb'href="(/static/app\.[0-9a-f]{8}\.css)"', b1)
@@ -23458,6 +23458,173 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     proc.terminate()
                     proc.wait(timeout=5)
 
+    def test_pave_phase1_app_router_negotiation_and_notes(self) -> None:
+        """Suite #108: Pave Phase 1 unified ext/pave/app + ext/pave/router over ext/http/app:
+        typed multi-param routes (:org/:id:int), *wildcard, url_for_2, res_html_sb zero-alloc SSR,
+        smart Pave-Redirect vs 303, Accept HTML vs RFC 9457 problem+json, 405 Allow, dev/favicon."""
+        import http.client
+        import signal
+
+        with tempfile.TemporaryDirectory(prefix="trn_pave_p1_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "fs", "html", "http", "io", "json", "net", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("http", "pave", "resilience", "tls", "brotli"):
+                if (self.repo_root / "plates" / "ext" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "pave_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# pave_demo\n\nPave Phase 1 unified ext/http/app + ext/pave/{app,router} E2E demo.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# pave_demo/main\n\nLive Pave Phase 1 test server.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/html` (allow: `alloc`)\n"
+                "- `std/json` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, net`)\n\n"
+                "## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\nRuns Pave Phase 1 test server.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module pave_demo/main\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/pave/router as rt)\n"
+                "  (use ext/pave/app as papp)\n\n"
+                "  (struct Cfg (field boot bytes))\n\n"
+                "  (fn handle\n"
+                "    (params (ref cfg Cfg) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (if (call papp::handle_dev_and_favicon res req (get cfg boot)) (then (ret unit)))\n"
+                "      (let sp (alloc 16))\n"
+                "      (if (call papp::req_route_match req \"/orgs/:org/notes/:id:int\" sp)\n"
+                "        (then\n"
+                "          (if (not (call app::req_method_is req \"GET\"))\n"
+                "            (then (do (call papp::res_method_not_allowed res req \"GET\")) (ret unit)))\n"
+                "          (let org (call papp::req_param_str req \"/orgs/:org/notes/:id:int\" \"org\"))\n"
+                "          (let nid (call papp::req_param_i64 req \"/orgs/:org/notes/:id:int\" \"id\" -1))\n"
+                "          (let b (call app::res_sb res))\n"
+                "          (do (call sb::str_buf_push_bytes b \"<p>\"))\n"
+                "          (do (call sb::str_buf_push_bytes b org))\n"
+                "          (do (call sb::str_buf_push_bytes b \"#\"))\n"
+                "          (do (call sb::str_buf_push_i64 b nid))\n"
+                "          (do (call sb::str_buf_push_bytes b \"</p>\"))\n"
+                "          (do (call papp::res_html_sb res b))\n"
+                "          (ret unit)))\n"
+                "      (if (call papp::req_route_match req \"/files/*path\" sp)\n"
+                "        (then\n"
+                "          (let fpath (call papp::req_param_str req \"/files/*path\" \"path\"))\n"
+                "          (do (call app::res_text res 200 fpath))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/go\")\n"
+                "        (then\n"
+                "          (let u (call rt::url_for_2 \"/orgs/:org/notes/:id:int\" \"a b\" \"7\"))\n"
+                "          (do (call papp::res_redirect res req u))\n"
+                "          (ret unit)))\n"
+                "      (do (call papp::res_negotiate_error res req 404 \"Not Found\" \"no such route\"))\n"
+                "      (ret unit)))\n\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let cfg (new Cfg \"boot-42\"))\n"
+                "      (let handler (closure app::AppHandler handle cfg))\n"
+                "      (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (let msg (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes msg \"READY \"))\n"
+                "      (do (call sb::str_buf_push_i64 msg (get lis port)))\n"
+                "      (do (call sb::str_buf_push_u8 msg 10))\n"
+                "      (let _p (host io.write_bytes (call sb::str_buf_finish msg)))\n"
+                "      (ret (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false handler))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            vr = run_cmd([self.terrane, "verify", "plates/pave_demo/main.trn.v.md"], cwd=ws)
+            assert b"verify ok:" in vr.stdout, f"pave_demo verify failed: {vr.stdout!r}\n{vr.stderr!r}"
+            host_bin = ws / exe("pave_demo")
+            run_cmd([self.terrane, "build", "pave_demo", "--native", "--no-verify", "-o", str(host_bin)], cwd=ws)
+
+            proc = subprocess.Popen(
+                [str(host_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ws
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                assert banner.startswith("READY "), f"unexpected banner: {banner!r}"
+                port = int(banner.split()[1])
+
+                def do_req(method: str, path: str, headers: dict[str, str] | None = None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        conn.request(method, path, headers=headers or {})
+                        r = conn.getresponse()
+                        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+                    finally:
+                        conn.close()
+
+                # Typed multi-param route + zero-alloc res_html_sb
+                st, hdrs, body = do_req("GET", "/orgs/acme/notes/42")
+                assert st == 200 and body == b"<p>acme#42</p>" and "text/html" in hdrs.get("content-type", "")
+
+                # Non-int rejects :id:int -> 404 RFC 9457 problem+json when Accept: application/json
+                st, hdrs, body = do_req("GET", "/orgs/acme/notes/nope", {"Accept": "application/json"})
+                assert st == 404 and "application/problem+json" in hdrs.get("content-type", "")
+                prob = json.loads(body)
+                assert prob["status"] == 404 and prob["title"] == "Not Found" and prob["detail"] == "no such route"
+
+                # Browser Accept: text/html -> HTML 404
+                st, hdrs, body = do_req("GET", "/missing", {"Accept": "text/html"})
+                assert st == 404 and "text/html" in hdrs.get("content-type", "") and b"Not Found" in body
+
+                # 405 Method Not Allowed with Allow: GET
+                st, hdrs, body = do_req("POST", "/orgs/acme/notes/42", {"Accept": "application/json"})
+                assert st == 405 and hdrs.get("allow") == "GET" and "application/problem+json" in hdrs.get("content-type", "")
+
+                # Wildcard *path
+                st, _, body = do_req("GET", "/files/a/b/c.txt")
+                assert st == 200 and body == b"a/b/c.txt"
+
+                # Smart redirect + reverse URL url_for_2
+                st, hdrs, _ = do_req("GET", "/go")
+                assert st == 303 and hdrs.get("location") == "/orgs/a%20b/notes/7"
+                st, hdrs, _ = do_req("GET", "/go", {"Pave-Request": "true"})
+                assert st == 200 and hdrs.get("pave-redirect") == "/orgs/a%20b/notes/7"
+
+                # Built-in dev boot & favicon
+                st, _, body = do_req("GET", "/__dev/boot")
+                assert st == 200 and body == b"boot-42"
+                st, _, _ = do_req("GET", "/favicon.ico")
+                assert st == 204
+            finally:
+                if platform.system() != "Windows":
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=5)
+                    assert rc == 0, f"expected clean SIGTERM exit 0, got {rc}"
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -23567,6 +23734,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ext_http_app_zero_alloc_runtime,
             self.test_phase3_compiler_writev_sendfile_and_fs_list,
             self.test_zero_copy_headers_optin_brotli_and_gen_codecs,
+            self.test_pave_phase1_app_router_negotiation_and_notes,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

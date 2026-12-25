@@ -1,0 +1,193 @@
+; Zero-allocation Pave web framework bridge over `ext/http/app` (`ext/pave/app`).
+(module ext/pave/app
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as srv)
+  (use ext/http/app as app)
+  (use ext/pave/page as pg)
+  (use ext/pave/hyper as hy)
+  (use ext/pave/dev as pdev)
+  (use ext/pave/router as rt)
+
+  (fn req_is_pave
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call app::req_header_bytes req "pave-request"))
+      (ret (call cur::bytes_eq_ci v "true"))))
+
+  (fn req_is_pave_boosted
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let v (call app::req_header_bytes req "pave-boosted"))
+      (ret (call cur::bytes_eq_ci v "true"))))
+
+  (fn req_wants_partial
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (and (call req_is_pave req) (not (call req_is_pave_boosted req))))))
+
+  (fn req_accepts_json
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (call rt::accepts_json (call app::req_header_bytes req "accept")))))
+
+  (fn req_route_match
+    (params (ref req app::Request) (ref pattern bytes) (mut out_spans buf))
+    (eff)
+    (req (ge (len out_spans) 16))
+    (ret bool)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (if (or (lt po 0) (lt pl 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret false)))
+      (ret (call rt::route_match_slice pattern raw po pl out_spans))))
+
+  (fn req_param_i64
+    (params (ref req app::Request) (ref pattern bytes) (ref name bytes) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (if (or (lt po 0) (lt pl 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret fallback)))
+      (ret (call rt::route_param_i64 pattern raw po pl name fallback))))
+
+  (fn req_param_str
+    (params (ref req app::Request) (ref pattern bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (if (or (lt po 0) (lt pl 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret "")))
+      (let sp (alloc 2))
+      (if (not (call rt::route_param_slice pattern raw po pl name sp)) (then (ret "")))
+      (let o (load sp 0))
+      (let l (load sp 1))
+      (if (or (lt o 0) (lt l 0) (gt o (len raw)) (gt l (sub (len raw) o))) (then (ret "")))
+      (ret (subslice_bytes raw o l))))
+
+  (fn req_query_decoded
+    (params (ref req app::Request) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let qo (get req query_off))
+      (let ql (get req query_len))
+      (let raw (get req raw))
+      (if (or (le ql 0) (lt qo 0) (gt qo (len raw)) (gt ql (sub (len raw) qo))) (then (ret fallback)))
+      (let sp (alloc 2))
+      (if (not (call app::req_query_span req key sp)) (then (ret fallback)))
+      (let vo (load sp 0))
+      (let vl (load sp 1))
+      (if (or (lt vo 0) (le vl 0) (gt vo (len raw)) (gt vl (sub (len raw) vo))) (then (ret fallback)))
+      (let dec (call srv::query_param_decoded (call sb_make_q raw vo vl) "v"))
+      (if (eq (len dec) 0) (then (ret fallback)))
+      (ret dec)))
+
+  (fn sb_make_q
+    (params (ref raw bytes) (val off i64) (val length i64))
+    (eff alloc)
+    (req (and (ge off 0) (ge length 0) (le off (len raw)) (le length (sub (len raw) off))))
+    (ret bytes)
+    (body
+      (let cap0 (select (le length 4096) (add length 4) 4100))
+      (let b (call sb::str_buf_new cap0))
+      (do (call sb::str_buf_push_bytes b "?v="))
+      (do (call sb::str_buf_push_slice b raw off length))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn req_form_or
+    (params (ref req app::Request) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call pg::form_or (call app::req_body_decoded req) key fallback))))
+
+  (fn res_html_sb
+    (params (mut res app::Response) (ref b sb::StrBuf))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (gt cnt (len (get b data)))) (then (set_field res state -2) (ret unit)))
+      (do (call app::res_html_slice res 200 (get b data) 0 cnt))
+      (ret unit)))
+
+  (fn res_partial_sb
+    (params (mut res app::Response) (ref b sb::StrBuf))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let raw (call sb::str_buf_as_bytes b))
+      (do (call app::res_send_envelope res (call pg::partial_ok raw)))
+      (ret unit)))
+
+  (fn res_page_or_partial
+    (params (mut res app::Response) (ref req app::Request) (ref full_html bytes) (ref partial_html bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (call req_wants_partial req)
+        (then (do (call app::res_send_envelope res (call pg::partial_ok partial_html))) (ret unit)))
+      (do (call app::res_send_envelope res (call srv::with_header (call srv::ok_html full_html) "Vary" "Pave-Request")))
+      (ret unit)))
+
+  (fn res_redirect
+    (params (mut res app::Response) (ref req app::Request) (ref url bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (call req_is_pave req)
+        (then (do (call app::res_send_envelope res (call hy::pave_redirect url))) (ret unit)))
+      (do (call app::res_send_envelope res (call pg::redirect_see_other url)))
+      (ret unit)))
+
+  (fn res_problem
+    (params (mut res app::Response) (val status i64) (ref title bytes) (ref detail bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (do (call app::res_send_envelope res (call rt::problem_response status title detail)))
+      (ret unit)))
+
+  (fn res_negotiate_error
+    (params (mut res app::Response) (ref req app::Request) (val status i64) (ref title bytes) (ref detail bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let acc (call app::req_header_bytes req "accept"))
+      (do (call app::res_send_envelope res (call rt::problem_or_html acc status title detail)))
+      (ret unit)))
+
+  (fn res_method_not_allowed
+    (params (mut res app::Response) (ref req app::Request) (ref allowed_methods bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let acc (call app::req_header_bytes req "accept"))
+      (do (call app::res_send_envelope res (call rt::method_not_allowed acc allowed_methods)))
+      (ret unit)))
+
+  (fn handle_dev_and_favicon
+    (params (mut res app::Response) (ref req app::Request) (ref boot_token bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (and (gt (len boot_token) 0) (call app::req_is req "GET" "/__dev/boot"))
+        (then (do (call app::res_send_envelope res (call pdev::dev_boot_response boot_token))) (ret true)))
+      (if (call app::req_is req "GET" "/favicon.ico")
+        (then (do (call app::res_empty res 204)) (ret true)))
+      (ret false)))
+)

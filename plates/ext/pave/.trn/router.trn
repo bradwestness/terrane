@@ -1,0 +1,403 @@
+; Zero-allocation typed multi-param URL router, reverse URLs, Accept negotiation, and RFC 9457 Problem Details (`ext/pave/router`).
+(module ext/pave/router
+  (use std/core/cursor as cur)
+  (use std/core/fmt as cfmt)
+  (use std/core/parse as cp)
+  (use std/alloc/str_buf as sb)
+  (use std/html/builder as hb)
+  (use std/json/builder as jb)
+  (use std/http/wire as hw)
+  (use std/http/server as srv)
+
+  (const FMT_HTML i64 1)
+  (const FMT_JSON i64 2)
+  (const MAX_PARAMS i64 8)
+
+  (fn next_slash_in
+    (params (ref s bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len s))))
+    (ens (and (ge result pos) (le result end)))
+    (ret i64)
+    (body
+      (let idx (call cur::index_of_byte s pos end 47))
+      (if (ge idx 0) (then (ret idx)))
+      (ret end)))
+
+  (fn is_strict_i64_slice
+    (params (ref raw bytes) (val off i64) (val length i64))
+    (eff)
+    (req (and (ge off 0) (ge length 0) (le off (len raw)) (le length (sub (len raw) off))))
+    (ret bool)
+    (body
+      (if (or (eq length 0) (gt length 20)) (then (ret false)))
+      (let end (add off length))
+      (let_mut i off)
+      (if (eq (load_u8 raw i) 45)
+        (then
+          (set i (add i 1))
+          (if (ge i end) (then (ret false)))))
+      (while (inv (and (ge i off) (le i end))) (decreases (sub end i)) (lt i end)
+        (let c (load_u8 raw i))
+        (if (or (lt c 48) (gt c 57)) (then (ret false)))
+        (set i (add i 1)))
+      (let sub_b (subslice_bytes raw off length))
+      (let v1 (call cp::parse_i64_at sub_b 0 0))
+      (let v2 (call cp::parse_i64_at sub_b 0 1))
+      (ret (eq v1 v2))))
+
+  ; Core typed segment matcher; if `want_name` is non-empty, writes matching param `[off, len]` into `out_spans[0..2)`.
+  (fn match_core
+    (params (ref pat bytes) (ref raw bytes) (val path_off i64) (val path_len i64)
+            (ref want_name bytes) (mut out_spans buf))
+    (eff)
+    (req (and (ge path_off 0) (ge path_len 0) (le path_off (len raw)) (le path_len (sub (len raw) path_off))
+              (ge (len out_spans) 2)))
+    (ret bool)
+    (body
+      (let plen (len pat))
+      (let pend (add path_off path_len))
+      (if (or (eq plen 0) (eq path_len 0)) (then (ret false)))
+      (if (or (ne (load_u8 pat 0) 47) (ne (load_u8 raw path_off) 47)) (then (ret false)))
+      (let want_len (len want_name))
+      (let_mut found_named (eq want_len 0))
+      (let_mut pi 1)
+      (let_mut ui (add path_off 1))
+      (let_mut pcnt 0)
+      (let_mut guard 0)
+      (while (inv (and (ge pi 1) (le pi plen) (ge ui (add path_off 1)) (le ui pend)
+                       (ge pcnt 0) (le pcnt MAX_PARAMS) (ge guard 0) (le guard 64)))
+        (decreases (sub 64 guard))
+        (and (lt pi plen) (lt guard 64))
+        (set guard (add guard 1))
+        (let pe (call next_slash_in pat pi plen))
+        (let seg_plen (sub pe pi))
+        (let c0 (load_u8 pat pi))
+        (if (eq c0 42)
+          (then
+            (if (ge ui pend) (then (ret false)))
+            (let rem_len (sub pend ui))
+            (if (gt want_len 0)
+              (then
+                (if (and (gt seg_plen 1)
+                         (call cur::slices_eq pat (add pi 1) (sub seg_plen 1) want_name 0 want_len))
+                  (then (store out_spans 0 ui) (store out_spans 1 rem_len) (set found_named true))))
+              (else
+                (if (and (lt pcnt MAX_PARAMS) (le (add (mul pcnt 2) 2) (len out_spans)))
+                  (then (store out_spans (mul pcnt 2) ui) (store out_spans (add (mul pcnt 2) 1) rem_len) (set pcnt (add pcnt 1))))))
+            (ret found_named)))
+        (if (ge ui pend) (then (ret false)))
+        (let ue (call next_slash_in raw ui pend))
+        (let seg_ulen (sub ue ui))
+        (if (and (gt seg_plen 1) (eq c0 58))
+          (then
+            (if (eq seg_ulen 0) (then (ret false)))
+            (let col (call cur::index_of_byte pat (add pi 1) pe 58))
+            (let n_off (add pi 1))
+            (let n_len (select (ge col 0) (sub col n_off) (sub pe n_off)))
+            (let is_int (and (ge col 0) (call cur::slices_eq pat (add col 1) (sub pe (add col 1)) "int" 0 3)))
+            (if (and (ge col 0) (not is_int)) (then (ret false)))
+            (if (and is_int (not (call is_strict_i64_slice raw ui seg_ulen))) (then (ret false)))
+            (if (gt want_len 0)
+              (then
+                (if (call cur::slices_eq pat n_off n_len want_name 0 want_len)
+                  (then (store out_spans 0 ui) (store out_spans 1 seg_ulen) (set found_named true))))
+              (else
+                (if (and (lt pcnt MAX_PARAMS) (le (add (mul pcnt 2) 2) (len out_spans)))
+                  (then (store out_spans (mul pcnt 2) ui) (store out_spans (add (mul pcnt 2) 1) seg_ulen) (set pcnt (add pcnt 1)))))))
+          (else
+            (if (not (call cur::slices_eq pat pi seg_plen raw ui seg_ulen)) (then (ret false)))))
+        (let p_has (lt pe plen))
+        (let u_has (lt ue pend))
+        (if (ne p_has u_has) (then (ret false)))
+        (if p_has
+          (then (set pi (add pe 1)) (set ui (add ue 1)))
+          (else (ret found_named))))
+      (ret (and (eq pi plen) (eq ui pend) found_named))))
+
+  (fn route_match_slice
+    (params (ref pattern bytes) (ref raw bytes) (val path_off i64) (val path_len i64) (mut out_spans buf))
+    (eff)
+    (req (and (ge path_off 0) (ge path_len 0) (le path_off (len raw)) (le path_len (sub (len raw) path_off))
+              (ge (len out_spans) 16)))
+    (ret bool)
+    (body
+      (ret (call match_core pattern raw path_off path_len "" out_spans))))
+
+  (fn route_match
+    (params (ref pattern bytes) (ref target bytes) (mut out_spans buf))
+    (eff)
+    (req (ge (len out_spans) 16))
+    (ret bool)
+    (body
+      (let q (call cur::index_of_byte target 0 (len target) 63))
+      (let plen (select (ge q 0) q (len target)))
+      (ret (call match_core pattern target 0 plen "" out_spans))))
+
+  (fn route_param_slice
+    (params (ref pattern bytes) (ref raw bytes) (val path_off i64) (val path_len i64) (ref name bytes) (mut out_span buf))
+    (eff)
+    (req (and (ge path_off 0) (ge path_len 0) (le path_off (len raw)) (le path_len (sub (len raw) path_off))
+              (ge (len out_span) 2)))
+    (ret bool)
+    (body
+      (store out_span 0 0)
+      (store out_span 1 0)
+      (if (eq (len name) 0) (then (ret false)))
+      (ret (call match_core pattern raw path_off path_len name out_span))))
+
+  (fn route_param_i64
+    (params (ref pattern bytes) (ref raw bytes) (val path_off i64) (val path_len i64) (ref name bytes) (val fallback i64))
+    (eff)
+    (req (and (ge path_off 0) (ge path_len 0) (le path_off (len raw)) (le path_len (sub (len raw) path_off))))
+    (ret i64)
+    (body
+      (let pend (add path_off path_len))
+      (let plen (len pattern))
+      (let nlen (len name))
+      (if (or (eq plen 0) (eq path_len 0) (eq nlen 0)) (then (ret fallback)))
+      (if (or (ne (load_u8 pattern 0) 47) (ne (load_u8 raw path_off) 47)) (then (ret fallback)))
+      (let_mut found_off -1)
+      (let_mut found_len 0)
+      (let_mut pi 1)
+      (let_mut ui (add path_off 1))
+      (let_mut guard 0)
+      (while (inv (and (ge pi 1) (le pi plen) (ge ui (add path_off 1)) (le ui pend)
+                       (ge guard 0) (le guard 64)))
+        (decreases (sub 64 guard))
+        (and (lt pi plen) (lt guard 64))
+        (set guard (add guard 1))
+        (let pe (call next_slash_in pattern pi plen))
+        (let seg_plen (sub pe pi))
+        (let c0 (load_u8 pattern pi))
+        (if (eq c0 42)
+          (then
+            (if (ge ui pend) (then (ret fallback)))
+            (if (and (gt seg_plen 1) (call cur::slices_eq pattern (add pi 1) (sub seg_plen 1) name 0 nlen))
+              (then (set found_off ui) (set found_len (sub pend ui))))
+            (set pi plen)
+            (set ui pend)
+            (break)))
+        (if (ge ui pend) (then (ret fallback)))
+        (let ue (call next_slash_in raw ui pend))
+        (let seg_ulen (sub ue ui))
+        (if (and (gt seg_plen 1) (eq c0 58))
+          (then
+            (if (eq seg_ulen 0) (then (ret fallback)))
+            (let col (call cur::index_of_byte pattern (add pi 1) pe 58))
+            (let n_off (add pi 1))
+            (let n_len (select (ge col 0) (sub col n_off) (sub pe n_off)))
+            (let is_int (and (ge col 0) (call cur::slices_eq pattern (add col 1) (sub pe (add col 1)) "int" 0 3)))
+            (if (and (ge col 0) (not is_int)) (then (ret fallback)))
+            (if (and is_int (not (call is_strict_i64_slice raw ui seg_ulen))) (then (ret fallback)))
+            (if (call cur::slices_eq pattern n_off n_len name 0 nlen)
+              (then (set found_off ui) (set found_len seg_ulen))))
+          (else
+            (if (not (call cur::slices_eq pattern pi seg_plen raw ui seg_ulen)) (then (ret fallback)))))
+        (let p_has (lt pe plen))
+        (let u_has (lt ue pend))
+        (if (ne p_has u_has) (then (ret fallback)))
+        (if p_has
+          (then (set pi (add pe 1)) (set ui (add ue 1)))
+          (else (set pi plen) (set ui pend) (break))))
+      (if (or (lt found_off path_off) (le found_len 0) (gt found_off (len raw)) (gt found_len (sub (len raw) found_off)))
+        (then (ret fallback)))
+      (if (not (call is_strict_i64_slice raw found_off found_len)) (then (ret fallback)))
+      (ret (call cp::parse_i64_at (subslice_bytes raw found_off found_len) 0 fallback))))
+
+  (fn route_param_str
+    (params (ref pattern bytes) (ref target bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let q (call cur::index_of_byte target 0 (len target) 63))
+      (let plen (select (ge q 0) q (len target)))
+      (let sp (alloc 2))
+      (if (not (call route_param_slice pattern target 0 plen name sp)) (then (ret "")))
+      (let o (load sp 0))
+      (let l (load sp 1))
+      (if (or (lt o 0) (lt l 0) (gt o (len target)) (gt l (sub (len target) o))) (then (ret "")))
+      (ret (subslice_bytes target o l))))
+
+  (fn route_group_path
+    (params (ref prefix bytes) (ref sub_pattern bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pn (len prefix))
+      (let sn (len sub_pattern))
+      (let_mut pe pn)
+      (while (inv (and (ge pe 0) (le pe pn))) (decreases pe)
+        (and (gt pe 0) (eq (load_u8 prefix (sub pe 1)) 47))
+        (set pe (sub pe 1)))
+      (let_mut ss 0)
+      (while (inv (and (ge ss 0) (le ss sn))) (decreases (sub sn ss))
+        (and (lt ss sn) (eq (load_u8 sub_pattern ss) 47))
+        (set ss (add ss 1)))
+      (let out (call sb::str_buf_new (add (select (le pe 512) pe 512) (add (select (le sn 512) sn 512) 4))))
+      (if (gt pe 0)
+        (then
+          (if (ne (load_u8 prefix 0) 47) (then (do (call sb::str_buf_push_u8 out 47))))
+          (do (call sb::str_buf_push_slice out prefix 0 pe))))
+      (let rem (sub sn ss))
+      (if (gt rem 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 47))
+          (do (call sb::str_buf_push_slice out sub_pattern ss rem)))
+        (else
+          (if (eq (get out count) 0) (then (do (call sb::str_buf_push_u8 out 47))))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_url_wildcard_into
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let sl (call cur::index_of_byte s pos n 47))
+        (let seg_e (select (ge sl 0) sl n))
+        (if (gt seg_e pos)
+          (then (do (call hw::url_encode_into out (subslice_bytes s pos (sub seg_e pos))))))
+        (if (ge sl 0)
+          (then (do (call sb::str_buf_push_u8 out 47)) (set pos (add sl 1)))
+          (else (set pos n))))
+      (ret unit)))
+
+  (fn url_for_2
+    (params (ref pattern bytes) (ref v0 bytes) (ref v1 bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let plen (len pattern))
+      (let out (call sb::str_buf_new 128))
+      (let_mut pos 0)
+      (let_mut idx 0)
+      (let_mut guard 0)
+      (while (inv (and (ge pos 0) (le pos plen) (ge idx 0) (le idx 64) (ge guard 0) (le guard 64)
+                       (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub 64 guard))
+        (and (lt pos plen) (lt guard 64))
+        (set guard (add guard 1))
+        (if (eq (load_u8 pattern pos) 47)
+          (then (do (call sb::str_buf_push_u8 out 47)) (set pos (add pos 1)))
+          (else
+            (let pe (call next_slash_in pattern pos plen))
+            (let c0 (load_u8 pattern pos))
+            (if (or (eq c0 58) (eq c0 42))
+              (then
+                (if (eq idx 0)
+                  (then
+                    (if (eq c0 42)
+                      (then (do (call push_url_wildcard_into out v0)))
+                      (else (do (call hw::url_encode_into out v0)))))
+                  (elif (eq idx 1)
+                    (if (eq c0 42)
+                      (then (do (call push_url_wildcard_into out v1)))
+                      (else (do (call hw::url_encode_into out v1)))))
+                  (else
+                    (do (call sb::str_buf_push_slice out pattern pos (sub pe pos)))))
+                (if (lt idx 64) (then (set idx (add idx 1)))))
+              (else
+                (do (call sb::str_buf_push_slice out pattern pos (sub pe pos)))))
+            (set pos pe))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn url_for_1
+    (params (ref pattern bytes) (ref v0 bytes))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call url_for_2 pattern v0 ""))))
+
+  (fn url_for_1_i64
+    (params (ref pattern bytes) (val v0 i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let nb (alloc_bytes 32))
+      (let nl (call cfmt::write_i64 nb 0 v0))
+      (ret (call url_for_2 pattern (subslice_bytes nb 0 nl) ""))))
+
+  (fn accepts_json
+    (params (ref accept_hdr bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let j1 (call cur::index_of_slice_ci accept_hdr 0 "application/json"))
+      (let j2 (call cur::index_of_slice_ci accept_hdr 0 "application/problem+json"))
+      (let jp (select (and (ge j1 0) (ge j2 0)) (select (lt j1 j2) j1 j2) (select (ge j1 0) j1 j2)))
+      (if (lt jp 0) (then (ret false)))
+      (let hp (call cur::index_of_slice_ci accept_hdr 0 "text/html"))
+      (if (and (ge hp 0) (lt hp jp)) (then (ret false)))
+      (ret true)))
+
+  (fn negotiate_format
+    (params (ref accept_hdr bytes))
+    (eff)
+    (ens (or (eq result 1) (eq result 2)))
+    (ret i64)
+    (body
+      (if (call accepts_json accept_hdr) (then (ret FMT_JSON)))
+      (ret FMT_HTML)))
+
+  (fn problem_json
+    (params (val status i64) (ref title bytes) (ref detail bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let st (select (and (ge status 100) (le status 599)) status 500))
+      (let j (call jb::json_new 192))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "type" "about:blank"))
+      (do (call jb::json_field_str j "title" title))
+      (do (call jb::json_field_i64 j "status" st))
+      (do (call jb::json_field_str j "detail" detail))
+      (do (call jb::json_end_object j))
+      (let res (call jb::json_finish j))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+
+  (fn problem_response
+    (params (val status i64) (ref title bytes) (ref detail bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let st (select (and (ge status 100) (le status 599)) status 500))
+      (ret (call srv::response st "application/problem+json; charset=utf-8" (call problem_json st title detail)))))
+
+  (fn problem_or_html
+    (params (ref accept_hdr bytes) (val status i64) (ref title bytes) (ref detail bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (if (call accepts_json accept_hdr)
+        (then (ret (call problem_response status title detail))))
+      (let st (select (and (ge status 100) (le status 599)) status 500))
+      (let b (call hb::html_new 256))
+      (do (call hb::html_open b "main"))
+      (do (call hb::html_open b "h1"))
+      (do (call hb::html_text b title))
+      (do (call hb::html_close b "h1"))
+      (do (call hb::html_open b "p"))
+      (do (call hb::html_text b detail))
+      (do (call hb::html_close b "p"))
+      (do (call hb::html_close b "main"))
+      (ret (call srv::html_response st (call hb::html_finish b)))))
+
+  (fn method_not_allowed
+    (params (ref accept_hdr bytes) (ref allowed_methods bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let env (call problem_or_html accept_hdr 405 "Method Not Allowed" "The requested HTTP method is not allowed for this route."))
+      (ret (call srv::with_header env "Allow" allowed_methods))))
+)

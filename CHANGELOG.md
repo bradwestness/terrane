@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pave Web Framework Parity Phase 1 — `ext/pave/router`, `ext/pave/app` (`ext/http/app` Bridge), RFC 9457 `problem+json` & Example Migrations:**
+  - **`ext/pave/router` (`217/217` proofs, `32` scenarios, `14,490 B` Wasm):** Added pure zero-allocation typed multi-parameter URL matching (`route_match_slice`, `route_match`, `route_param_slice`, `route_param_i64`, `route_param_str`) supporting `:param`, strict integer `:param:int`, and trailing `*wildcard` captures, route group joining (`route_group_path`), RFC 3986 reverse URL formatting (`url_for_1`, `url_for_1_i64`, `url_for_2`), `Accept` content negotiation (`accepts_json`, `negotiate_format`), RFC 9457 `application/problem+json` (`problem_json`, `problem_response`, `problem_or_html`), and `405 Method Not Allowed` with `Allow` headers (`method_not_allowed`).
+  - **`ext/pave/app` (`27/27` proofs, `27,097 B` Wasm):** Bridged Pave SSR (`res_html_sb`, `res_partial_sb`, `res_page_or_partial`), typed routing (`req_route_match`, `req_param_i64`, `req_param_str`), query/form extraction (`req_query_decoded`, `req_form_or`), HATEOAS headers (`req_is_pave`, `req_is_pave_boosted`, `req_wants_partial`, `res_redirect`), RFC 9457 / `405 Allow` errors (`res_problem`, `res_negotiate_error`, `res_method_not_allowed`), and built-in `/__dev/boot` + `/favicon.ico` handling (`handle_dev_and_favicon`) directly onto `ext/http/app::{Request, Response}`.
+  - **Migrated `examples/notes` & `examples/weather`:** Migrated `examples/notes` onto `ext/http/app::serve_app_listener` + `ext/pave/{app,router}` (removing hand-rolled `parse_note_action_id`, `parse_api_note_id`, `make_action_url`, and the manual `accept` loop; adding keep-alive/pipelining, `405 Allow`, and RFC 9457 `problem+json`) and migrated `examples/weather` onto `ext/pave/router` (`405 Allow`, RFC 9457 `problem_or_html`, removing duplicated `eq_lit` wrappers); covered by `pave_suite` (4/4 tests, `43/43` proofs) and E2E Suite #108 (`test_pave_phase1_app_router_negotiation_and_notes`).
+
+### Fixed
+- **`runtime/wasm_aot/lift` Arena-Scope Safety for WASI `fpaths` & `m_grow` (`plates/runtime/wasm_aot/.trn/lift/{00_preamble,10_host_shims}.trn`):** Replaced bump-arena reallocation of `AotRt.fpaths` in `fs_alloc_fd` with a pre-allocated fixed `16 KiB` (`32 x 512 B`) fd path slab (zero allocations per open/close) and moved `AotRt.mem` / `m_grow` onto OS-heap `mem.alloc_bytes` so streaming Wasm libraries (`ext/sqlite`, `examples/notes`, `benchmarks/tfb_bench`, `z3.wasm`) are 100% safe inside per-request `(arena_scope ...)` blocks.
+
 ### Changed
 - **Moved `examples/tfb_bench` to `benchmarks/tfb_bench` & First-Class `benchmarks/` Plate Resolution:**
   - Moved the TechEmpower-inspired multi-core HTTP/1.1 & embedded-SQLite benchmark suite from `examples/tfb_bench/` into `benchmarks/tfb_bench/` alongside `benchmarks/httparena/` and `benchmarks/web_frameworks/`, updating `scripts/bench-techempower.py`, `scripts/test-native-cli.py`, and docs.

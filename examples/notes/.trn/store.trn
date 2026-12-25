@@ -2,6 +2,7 @@
 (module notes/store
   (use std/alloc/str_buf as sb)
   (use std/text/str as str)
+  (use ext/pave/router as rt)
   (use ext/sqlite/db as sq)
   (use notes/views/note_item as v_item)
   (use notes/views/notes_list as v_list)
@@ -70,17 +71,6 @@
       (if (eq (len out) 0) (then (ret "[]")))
       (ret out)))
 
-  (fn make_action_url
-    (params (val id i64) (ref suffix bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let b (call sb::str_buf_new 48))
-      (do (call sb::str_buf_push_bytes b "/notes/"))
-      (do (call sb::str_buf_push_i64 b id))
-      (do (call sb::str_buf_push_bytes b suffix))
-      (ret (call sb::str_buf_finish b))))
-
   (fn make_like_pattern
     (params (ref q bytes))
     (eff alloc)
@@ -121,8 +111,8 @@
         (let nbody (call sq::col_text db st 2))
         (let ntag (call sq::col_text db st 3))
         (let npin (ne (call sq::col_int db st 4) 0))
-        (let pin_u (call make_action_url nid "/pin"))
-        (let del_u (call make_action_url nid "/delete"))
+        (let pin_u (call rt::url_for_1_i64 "/notes/:id:int/pin" nid))
+        (let del_u (call rt::url_for_1_i64 "/notes/:id:int/delete" nid))
         (let card (call v_item::render nid ntitle nbody ntag npin pin_u del_u))
         (do (call sb::str_buf_push_bytes items card))
         (set cnt (add cnt 1))
