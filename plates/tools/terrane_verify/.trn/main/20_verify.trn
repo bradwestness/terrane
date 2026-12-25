@@ -6,6 +6,7 @@
   (use cli/argv/tlv as tlv)
   (use tools/common/util as u)
   (use tools/common/os as os)
+  (use tools/common/cache as cache)
   (use tools/common/trno as trno)
   (use tools/plate_link/build as pl)
   (use tools/overlay/spec as ov)
@@ -519,7 +520,8 @@
       (if use_cache
         (then
           (do (call os::mkdir_p ".terrane/cache/trno"))
-          (do (call os::mkdir_p ".terrane/cache/proofs"))))
+          (do (call os::mkdir_p ".terrane/cache/proofs"))
+          (let _pt (call cache::cache_prune_dir_if_over "trno" 512))))
       (let p (select (gt (len target) 0) target (call os::default_plates_root)))
       (let out (alloc 9))
       (if (host fs.exists p)

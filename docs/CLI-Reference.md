@@ -213,6 +213,15 @@ Compile an executable Plate (or pre-built `.wasm` / Component `.wasm`) into a Co
 | `--no-cache` | Bypass `.terrane/cache/` object cache |
 | `--json` | Emit structured build summary JSON |
 
+### `terrane clean`
+
+Remove regenerable cache and build output files under `.terrane/cache/` (`proofs`, `artifacts`, `trno`, `aot`) and `.terrane/out/` while preserving `.terrane/bootstrap/bin` and `.terrane/spec-strength-baseline.txt`. Terrane also bounds `.terrane/cache/` automatically on every build/verify (256 fixed `.idx` proof shards capped at `16 MiB` total, `128` artifact entries, `512` `.trno` objects, and `64` AOT binaries).
+
+| Flag | Description |
+| :--- | :--- |
+| `--all` | Also remove intermediate bootstrap stage artifacts (`.terrane/bootstrap/stage0..3`) and `.terrane/tmp_dbg` |
+| `--json` | Emit structured JSON cleanup summary (`{"ok":true,"removed_files":N,"all":...}`) |
+
 ### `terrane emit <file> -o <out>`
 
 Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a native executable directly from a `.trn` or `.trn.v.md` file. Native emission (`--native` / `--target`) verifies by default unless `--no-verify` is passed.

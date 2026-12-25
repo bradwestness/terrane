@@ -150,10 +150,13 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"profile\x00greeter\x00--no-verify" | "0.1.0" | 0 |
 | "profile" | "0.1.0" | 2 |
 | b"check\x00a.trn\x00--svg\x00out.svg" | "0.1.0" | 2 |
+| "clean" | "0.1.0" | 0 |
+| b"clean\x00--all\x00--json" | "0.1.0" | 0 |
+| b"clean\x00--bogus" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=32`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=33`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -192,4 +195,5 @@ Maps a validated CLI command ID (`1..=32`) to its owning capability-scoped tool 
 | 30 | 1 |
 | 31 | 4 |
 | 32 | 2 |
-| 33 | 0 |
+| 33 | 2 |
+| 34 | 0 |

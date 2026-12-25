@@ -7,6 +7,7 @@
   (use tools/common/util as u)
   (use tools/common/os as os)
   (use tools/common/trno as trno)
+  (use tools/common/cache as cache)
   (use tools/plate_link/build as pl)
   (use tools/plate_link/client_build as cb)
   (use tools/plate_link/serve_synth as synth)
@@ -22,8 +23,29 @@
       (if use_cache
         (then
           (do (call os::mkdir_p ".terrane/cache/trno"))
-          (do (call os::mkdir_p ".terrane/cache/artifacts"))))
+          (do (call os::mkdir_p ".terrane/cache/artifacts"))
+          (let _pt (call cache::cache_prune_dir_if_over "trno" 512))))
       (ret unit)))
+
+  (fn run_clean_cmd
+    (params (val include_all bool) (val json_out bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let removed (call cache::clean_workspace_cache include_all))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"removed_files\":"))
+          (do (call sb::str_buf_push_i64 jb removed))
+          (do (call sb::str_buf_push_bytes jb ",\"all\":"))
+          (do (call sb::str_buf_push_bytes jb (select include_all "true" "false")))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb))))
+        (else
+          (do (host io.write_bytes "clean ok: removed ") (host io.write_i64 removed) (host io.write_bytes " cached/build file(s)\n"))))
+      (ret 0)))
 
   (fn resolve_native_target
     (params (ref target_opt bytes))
@@ -235,7 +257,14 @@
       (let art_path (call trno::trno_cache_path "artifacts" art_key ".trno"))
       (if (or (eq (len art_path) 0) (host fs.exists art_path)) (then (ret unit)))
       (let enc (call trno::encode_trno_artifact art_key triple payload))
-      (if (gt (len enc) 0) (then (let _w (host fs.write_bytes art_path enc))))
+      (if (gt (len enc) 0)
+        (then
+          (if (host fs.write_bytes art_path enc)
+            (then
+              (let fn_sb (call sb::str_buf_new 80))
+              (do (call sb::str_buf_push_bytes fn_sb art_key))
+              (do (call sb::str_buf_push_bytes fn_sb ".trno"))
+              (let _ev (call cache::cache_touch_and_prune "artifacts" (call sb::str_buf_finish fn_sb) 128))))))
       (ret unit)))
 
   (fn compile_or_load_src
@@ -562,6 +591,8 @@
         (then (ret (call run_bootstrap_native (call tlv::find_tlv_bytes res 18) (call tlv::find_tlv_bytes res 14) (call tlv::has_tlv_tag res 8)))))
       (if (eq cmd 22)
         (then (ret (call run_plate_compose file (call tlv::collect_tlv_bytes_nul res 32) (call tlv::find_tlv_bytes res 14) is_json))))
+      (if (eq cmd 33)
+        (then (ret (call run_clean_cmd (call tlv::has_tlv_tag res 47) is_json))))
       (do (host io.write_err "error: command not owned by terrane-build\n"))
       (ret 2)))
 )

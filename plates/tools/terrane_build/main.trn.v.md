@@ -1,6 +1,6 @@
 # tools/terrane_build/main
 
-Entrypoint for `terrane-build` (`emit`, `build`, `run`, `profile`, `plate compose`, `bootstrap`, and internal
+Entrypoint for `terrane-build` (`emit`, `build`, `run`, `profile`, `clean`, `plate compose`, `bootstrap`, and internal
 `__emit_native` / `__emit_component` sibling helpers).
 
 ## Permissions

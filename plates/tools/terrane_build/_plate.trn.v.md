@@ -1,7 +1,7 @@
 # tools/terrane_build
 
 Capability-scoped zero-Rust native builder executable (`terrane-build`) handling `emit`, `build`,
-`run`, `profile`, `plate compose`, and `bootstrap` (plus internal silent `--native` and `--component` emission
+`run`, `profile`, `clean`, `plate compose`, and `bootstrap` (plus internal silent `--native` and `--component` emission
 for sibling tools).
 
 Strictly isolated to `alloc, async, io, clock, fs, proc` — zero `smt`, zero `net`, zero `http`, and zero `db` code.
