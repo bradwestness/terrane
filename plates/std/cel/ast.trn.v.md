@@ -54,6 +54,9 @@ binary AST inspector (`MAX_DEPTH = 32`, `MAX_NODES = 512`, `MAX_TOKENS = 2048`).
 - Fuel: <= 5,000,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` Common Expression Language parser; pair with `ext/cel/eval` (JSON), `ext/cel/http` (HTTP policies), `ext/cel/sql` (parameterized SQL `WHERE`), or datastore `*_cel` clients (`mongo`, `qdrant`, `search`, `clickhouse`, `cassandra`, `dynamodb`, `nats`, `amqp`).
+
 ## Behavior
 
 ### `parse_cel(src: bytes) -> bytes`

@@ -14,6 +14,9 @@ a packed growable key arena, tombstone deletion, and automatic power-of-two reha
 ## Invariants
 - `StrMapI64`: `cap > 0 and len(offs) >= cap and len(lens) >= cap and len(hashes) >= cap and len(vals) >= cap and len(states) >= cap and 0 <= arena_len <= len(arena)`
 
+## Guidance
+- Arena-backed string-to-`i64` hash map for short-lived lookups; for long-lived caches that must outlive `(arena_scope ...)`, prefer `std/alloc/heap_map` or `std/alloc/clock_cache`.
+
 ## Behavior
 
 ### `str_map_new(min_cap: int) -> StrMapI64`

@@ -7,6 +7,9 @@ Zero-allocation signed/unsigned decimal and 64-bit hexadecimal formatting into c
 - Fuel: <= 10,000
 - Overflow: checked
 
+## Guidance
+- Zero-allocation decimal and hexadecimal integer formatting directly into caller-owned byte buffers; use on hot paths instead of allocating temporary strings via `std/text/str::format_i64`.
+
 ## Behavior
 
 ### `i64_decimal_len(v_in: int) -> int`

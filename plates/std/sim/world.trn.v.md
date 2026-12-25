@@ -24,6 +24,9 @@ flowchart LR
 ## Limits
 - Wasm size: <= 5 KB
 
+## Guidance
+- Deterministic discrete-event simulation world (`SimWorld`) for chaos/fault-injection testing (`#### Simulate`) with bit-exact seed replay.
+
 ## Behavior
 
 ### `world_new(min_lat_ms: int, jitter_ms: int, drop_pct: int, dup_pct: int) -> SimWorld`

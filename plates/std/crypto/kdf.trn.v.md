@@ -16,6 +16,9 @@ Argon2id (`argon2id_raw`), and PHC-formatted password hashing and constant-time 
 - Fuel: <= 750,000
 - Overflow: bv
 
+## Guidance
+- HKDF-SHA256, PBKDF2-SHA256, and Argon2id key derivation; for user password hashing in web apps prefer `ext/pave/guard::{hash_password_argon2id, verify_password}` which handles CSPRNG salting and PHC string formatting.
+
 ## Behavior
 
 ### `blake2b(data: bytes, out_len: int) -> bytes`

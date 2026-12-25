@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Spec-Embedded `## Guidance` Steering Across `plates/std/` (`49` specs across all 21 sub-plates):** Unlocked by bumping Stage-0 to `v0.12.0`, added pit-of-success `## Guidance` blocks across `plates/std/` (steering agents toward `ext/http/app::serve_app`, `std/time/clock::now_sec`, `std/crypto/{rand,mac::ct_eq}`, `str_buf_reset`/`json_reset`/`DeflateScratch`, zero-copy slice helpers, and `ext/*` high-level drivers), surfaced automatically via MCP `terrane_std_catalog` and collapsible `<details class="guidance-box">` blocks in `terrane doc`.
+
+### Changed
+- **Stage-0 Bootstrap Lockfile (`scripts/stage0-toolchain.lock`):** Bumped pinned Stage-0 toolchain from `v0.11.0` to `v0.12.0` with SHA-256 checksums across all 4 release targets (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`).
+
 ## [0.12.0] - 2026-12-25
 
 ### Documentation

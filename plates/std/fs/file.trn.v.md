@@ -14,6 +14,9 @@ flowchart LR
 ## Limits
 - Wasm size: <= 3 KB
 
+## Guidance
+- Capability-confined file I/O (`Only: alloc, fs`); for large HTTP static file streaming prefer `ext/http/app::res_static_file` or `ext/http/server::sendfile_all` (kernel zero-copy) instead of reading entire files into RAM.
+
 ## Behavior
 
 ### `exists(path: bytes) -> bool`

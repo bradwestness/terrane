@@ -26,6 +26,9 @@ flowchart LR
 - Fuel: <= 200,000
 - Overflow: checked
 
+## Guidance
+- Zero-allocation HTTP/1.1 wire parser & RFC 3986 URL builder (`find_header_slice`, `find_content_length_i64`, `find_query_slice`, `parse_query_i64_slice`, `header_has_token_ci_slice`, `url_encode_into`, `url_push_query_param`). Prefer `url_encode_into` / `url_push_query_param` into a single `StrBuf` instead of concatenating encoded strings.
+
 ## Behavior
 
 ### `find_header_end(buf: bytes) -> int`

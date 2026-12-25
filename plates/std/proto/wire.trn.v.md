@@ -21,6 +21,9 @@ Z3-verified Protocol Buffers v3 binary wire codec (`zigzag_encode_i32`, `zigzag_
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Low-level Protobuf v3 wire encoder/decoder; for typed service/message codecs prefer declarative `## Grpc` in `_plate.trn.v.md` or `terrane gen --from proto`.
+
 ## Behavior
 
 ### `zigzag_encode_i32(v: int) -> int`

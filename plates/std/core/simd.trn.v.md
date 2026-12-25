@@ -13,6 +13,9 @@ SIMD128 (`0xFD` `v128` instructions), x86-64 SSE2, ARM64 NEON, and LLVM 18+ `<16
 - Fuel: <= 50,000
 - Overflow: checked
 
+## Guidance
+- 128-bit SIMD byte scanning and memchr/equality accelerators (`Only: pure`); automatically lowers to Wasm SIMD128 and native vector instructions.
+
 ## Behavior
 
 ### `xor_bytes(dst: bytes, a: bytes, b: bytes, n: int) -> unit`

@@ -8,6 +8,9 @@ Virtualized deterministic monotonic clock and deadline checks.
 ## Limits
 - Wasm size: <= 4 KB
 
+## Guidance
+- Use `now_sec()` (`ens result >= 0`) for Unix epoch seconds in JWT/session/CSRF/flash/OIDC checks instead of hand-rolling `(div (call clk::now_ms) 1000)`; use `monotonic_ns()` for latency measurements and timeouts.
+
 ## Behavior
 
 ### `now_ms() -> int`

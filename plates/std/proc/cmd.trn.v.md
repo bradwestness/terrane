@@ -14,6 +14,9 @@ NUL-delimited `argv` construction backed by `eff proc` (`proc.*` host ops) acros
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Capability-gated subprocess runner (`Only: alloc, proc`) with explicit argv arrays (never invokes a shell, preventing command injection).
+
 ## Behavior
 
 ### `is_exit_ok(exit_code: int) -> bool`

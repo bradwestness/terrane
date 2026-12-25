@@ -23,6 +23,9 @@ SigV4 presigned URLs for AWS S3, Cloudflare R2, MinIO, DynamoDB, and SigV4-compa
 - Max file lines: <= 500
 - Overflow: bv
 
+## Guidance
+- Pure `Only: alloc` AWS Signature Version 4 request signer powering `ext/s3` and `ext/dynamodb`.
+
 ## Behavior
 
 ### `sigv4_creds(access_key: bytes, secret_key: bytes, region: bytes, service: bytes) -> SigV4Creds`

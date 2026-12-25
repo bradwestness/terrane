@@ -11,6 +11,9 @@ boolean flags (`--loud`, `-l`), string & integer options (`--count 3`, `--count=
 - Wasm size: <= 16 KB
 - Overflow: checked
 
+## Guidance
+- Low-level argv flag/positional parser; pair with `ext/cli/app::{handle_common_flags, require_port, die_unknown_cmd}` so every CLI handles `--help`, `--version`, and unknown flags consistently.
+
 ## Behavior
 
 ### `arg_count(args: bytes) -> int`

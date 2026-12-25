@@ -20,6 +20,9 @@ strict Z3-proved decompression-bomb ceilings.
 - Max file lines: <= 1,200
 - Overflow: checked
 
+## Guidance
+- Pure-Terrane RFC 8878 Zstd decompressor; always pass an explicit `max_out` bound to prevent decompression bombs on untrusted network input.
+
 ## Behavior
 
 ### `zstd_decompress(src: bytes, max_out: int) -> ZstdResult`

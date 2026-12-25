@@ -19,6 +19,9 @@ HTTP/2 stream tables, and session registries.
 ## Invariants
 - `HeapStrMap`: `cap > 0 and len(offs) >= cap and len(lens) >= cap and len(hashes) >= cap and len(vals) >= cap and len(states) >= cap and 0 <= arena_len <= len(arena)`
 
+## Guidance
+- OS-heap-backed string map safe across `(arena_scope ...)` boundaries; always free when permanently done.
+
 ## Behavior
 
 ### `heap_map_new(min_cap: int) -> HeapStrMap`

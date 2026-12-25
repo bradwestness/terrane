@@ -14,6 +14,9 @@ and IPv4 dotted-quad parsing primitives over `bytes`.
 - Fuel: <= 20,000
 - Overflow: checked
 
+## Guidance
+- Pure zero-allocation slice-based integer/hex parsing (`parse_i64_slice`, `parse_hex_slice`). Prefer over copying substrings before parsing.
+
 ## Behavior
 
 ### `skip_ws(src: bytes, pos: int) -> int`

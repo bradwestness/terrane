@@ -20,6 +20,9 @@ UTF-8 string unescaper (`unescape_string`, `get_string_or`) with a strict 64-lev
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Zero-copy span-based JSON parser (`object_find_span`, `array_get_span`, `get_string_at`, `get_i64_at`, `get_bool_at`, `get_raw_at`). Escape-free strings return zero-copy `subslice_bytes` views — prefer `get_*_at` over copying sub-objects.
+
 ## Behavior
 
 ### `validate(src: bytes) -> bool`

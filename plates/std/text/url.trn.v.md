@@ -18,6 +18,9 @@ query/form codecs (`form_encode_component`, `form_decode_component`, `query_get`
 - Fuel: <= 250,000
 - Overflow: checked
 
+## Guidance
+- Pure RFC 3986 URL parser; for building query strings directly into a `StrBuf` without intermediate allocations, pair with `std/http/wire::{url_encode_into, url_push_query_param}`.
+
 ## Behavior
 
 ### `url_parse(raw: bytes) -> ParsedUrl`

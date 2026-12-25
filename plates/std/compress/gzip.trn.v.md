@@ -16,6 +16,9 @@ supporting optional `FEXTRA`, `FNAME`, `FCOMMENT`, and `FHCRC` header fields, IE
 - Fuel: <= 750,000
 - Overflow: checked
 
+## Guidance
+- Reuse a worker-scoped `DeflateScratch` via `gzip_compress_slice_into` / `gzip_compress_slice_with` on hot paths; inside `ext/http/app`, `res_send_jb_auto_gzip` already manages this automatically.
+
 ## Behavior
 
 ### `gzip_compress(src: bytes) -> GzipResult`

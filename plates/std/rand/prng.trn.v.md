@@ -9,6 +9,9 @@ Seeded deterministic PRNG primitives with Z3-proved range guarantees.
 ## Limits
 - Wasm size: <= 1 KB
 
+## Guidance
+- Deterministic seeded PRNG (`Only: pure`) for reproducible simulations, fuzzing, and games. NEVER use for cryptographic keys, tokens, or nonces — use `std/crypto/rand` instead.
+
 ## Behavior
 
 ### `next_i64() -> int`

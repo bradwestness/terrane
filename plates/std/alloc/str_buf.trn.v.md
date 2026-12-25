@@ -15,6 +15,9 @@ internally so callers never need redundant wrapper functions or capacity precond
 ## Invariants
 - `StrBuf`: `0 <= count <= len(data)`
 
+## Guidance
+- Primary growable UTF-8/byte builder. On hot paths (such as HTTP workers), keep one `StrBuf` across requests and clear it with `str_buf_reset` (zero allocation), prefer `str_buf_push_slice` / `str_buf_push_json_str_slice` over temporary copies, and read without copying via `str_buf_as_bytes`.
+
 ## Behavior
 
 ### `str_buf_new(cap: int) -> StrBuf`

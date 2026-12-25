@@ -17,6 +17,9 @@ Requires only `alloc, rng` (no `clock` capability needed; timestamped ULIDs live
 - Fuel: <= 250,000
 - Overflow: bv
 
+## Guidance
+- Cryptographically secure OS CSPRNG (`Only: alloc, rng`). Always use `std/crypto/rand` for keys, nonces, tokens, and session IDs — never `std/rand/prng`.
+
 ## Behavior
 
 ### `fill_bytes(dst: bytes) -> unit`

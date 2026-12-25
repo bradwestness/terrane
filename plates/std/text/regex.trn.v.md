@@ -21,6 +21,9 @@ within a strict 128-state NFA ceiling (`MAX_STATES = 128`).
 - Fuel: <= 750,000
 - Overflow: checked
 
+## Guidance
+- Linear-time Thompson NFA regex engine (`Only: alloc`) guaranteed free of catastrophic ReDoS backtracking.
+
 ## Behavior
 
 ### `regex_compile(pattern: bytes) -> Regex`

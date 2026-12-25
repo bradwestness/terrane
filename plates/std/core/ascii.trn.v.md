@@ -7,6 +7,9 @@ Pure, zero-allocation ASCII byte classification and conversion helpers (`is_ws`,
 - Fuel: <= 5,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: pure` ASCII character classification and case folding (`is_digit`, `is_alpha`, `is_alnum`, `is_ws`, `is_hex`, `to_lower`, `to_upper`). Never duplicate ASCII range checks inline.
+
 ## Behavior
 
 ### `is_ws(b: int) -> bool`

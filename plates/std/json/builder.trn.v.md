@@ -14,6 +14,9 @@ comma bookkeeping and string escaping in HTTP API handlers and protocol serializ
 ## Invariants
 - `JsonBuilder`: `0 <= count <= len(data) and 0 <= need_comma <= 1 and 0 <= depth <= 64`
 
+## Guidance
+- Comma-aware RFC 8259 JSON serializer. In `ext/http/app` handlers, call `ext/http/app::res_jb(res)` (which reuses the worker's buffer via `json_reset`) and use slice-native `json_str_slice` / `json_field_str_slice` / `json_as_bytes` to emit JSON with zero per-request allocations.
+
 ## Behavior
 
 ### `json_new(cap: int) -> JsonBuilder`
