@@ -151,23 +151,22 @@ For multi-file uploads, iterate every part sequentially with `multipart_next(bod
 Display a confirmation banner ("Note saved!") across a `303 See Other` or `Pave-Redirect` without needing server-side session storage. `ext/pave/flash` (`Only: alloc, rng`) seals `(level, message)` into an authenticated-encrypted `__pave_flash` cookie (HKDF-SHA256 + ChaCha20-Poly1305 AEAD via `ext/auth/session`, 5-minute TTL, `HttpOnly; SameSite=Lax`):
 
 ```lisp
-(use std/http/server as srv)
 (use std/time/clock as clk)
+(use ext/http/app as app)
+(use ext/pave/app as papp)
 (use ext/pave/flash as flash)
-(use ext/pave/page as page)
 
-; 1. On POST /notes — attach sealed flash cookie to smart redirect:
-(let now (div (call clk::now_ms) 1000))
-(let r0  (call page::redirect_smart req_headers "/notes"))
-(let r1  (call flash::flash_attach r0 secret "success" "Note created!" now is_https))
-(do (call app::res_send_envelope res r1))
+; 1. On POST /notes — queue sealed flash cookie + smart redirect (zero body copy):
+(let now (call clk::now_sec))
+(do (call app::res_set_cookie res (call flash::flash_set_cookie secret "success" "Note created!" now is_https)))
+(do (call papp::res_redirect res req "/notes"))
 
-; 2. On GET /notes — read, render XSS-safe banner, and immediately expire cookie (Max-Age=0):
-(let fmsg (call flash::flash_read secret norm_req_headers now))
+; 2. On GET /notes — read directly from raw Cookie header, render XSS-safe banner, and expire cookie:
+(let fmsg (call flash::flash_read_cookie secret (call app::req_header_bytes req "cookie") now))
 (let banner_html (call flash::flash_render_html fmsg)) ; <div class="pave-flash pave-flash-success" role="status">...</div>
-(let env0 (call srv::ok_html page_html))
-(let env1 (select (get fmsg ok) (call flash::flash_consume_resp env0 is_https) env0))
-(do (call app::res_send_envelope res env1))
+(if (get fmsg ok)
+  (then (do (call app::res_set_cookie res (call flash::flash_clear_cookie is_https)))))
+(do (call app::res_html res 200 page_html))
 ```
 
 Allowed flash levels (`info`, `success`, `warning`, `error`) are normalized automatically so attacker-controlled CSS classes cannot be injected, and messages are capped at 2048 bytes and HTML-escaped.

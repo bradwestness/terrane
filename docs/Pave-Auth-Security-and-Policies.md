@@ -35,10 +35,9 @@ Always hash passwords with a fresh 16-byte OS CSPRNG salt in standard PHC string
 (use ext/pave/guard as guard)
 
 ; 1. On successful POST /login — seal JSON/text payload (<= 3072 bytes) into Set-Cookie:
-(let now (div (call clk::now_ms) 1000))
-(let sc  (call guard::session_cookie_header session_key "__Host-sid" "user:42:admin" now 86400 true))
-(let env (call srv::with_header (call page::redirect_smart hdrs "/dashboard") "Set-Cookie" sc))
-(do (call app::res_send_envelope res env))
+(let now (call clk::now_sec))
+(do (call app::res_set_cookie res (call guard::session_cookie_header session_key "__Host-sid" "user:42:admin" now 86400 true)))
+(do (call papp::res_redirect res req "/dashboard"))
 
 ; 2. Read session on subsequent requests (or rotate seamlessly with primary + fallback key):
 (let sess (call guard::req_session req session_key "__Host-sid" now))
@@ -103,27 +102,41 @@ Eliminate `'unsafe-inline'` completely by generating a fresh 128-bit Base64URL C
 (use ext/pave/hyper as hyper)
 
 (let nonce  (call guard::csp_nonce))
-(let csp    (call guard::csp_header_with_nonce nonce "img-src 'self' data:"))
 (let script (call hyper::pave_client_script_tag_nonce nonce))
 ; `csp` automatically allows `'nonce-<nonce>'` and `'wasm-unsafe-eval'` (for Wasm instantiation)
 ; while locking `object-src 'none'` and `frame-ancestors 'none'` and sanitizing CR/LF.
 
 (let html (call v_index::render title script))
-(let env  (call srv::with_header (call srv::ok_html html) "Content-Security-Policy" csp))
-(do (call app::res_send_envelope res env))
+(do (call app::res_header res "Content-Security-Policy" (call guard::csp_header_with_nonce nonce "img-src 'self' data:")))
+(do (call app::res_html res 200 html))
 ```
 
 ---
 
-## 6. Live Reference Implementation: Google OAuth 2.0 / OIDC in `examples/notes`
+## 6. Batteries-Included Google / Custom OIDC (`ext/pave/oidc`) & `examples/notes`
 
-[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) (`notes/auth`) ships a complete, verified **Sign in with Google** integration built on `ext/auth/oauth2` + `ext/pave/{guard,flash,hyper}` over pure-Terrane TLS 1.3 (zero OpenSSL, zero `http` host capability):
+**`ext/pave/oidc`** (`Only: alloc, clock, fs, net, rng`) packages the full Authorization Code + RFC 7636 PKCE `S256` + **arena-safe TTL-cached JWKS (`ext/auth/oauth2::JwksCache`, with automatic `kid`-rotation refresh)** + encrypted session + CSRF + flash flow into 5 one-liners:
 
-- **`GET /auth/google`:** Generates CSPRNG `state`, OIDC `nonce`, and RFC 7636 PKCE `S256` (`pkce_generate`), seals them in an encrypted `HttpOnly` `__notes_oauth` cookie (10-minute TTL), and redirects to Google's authorization endpoint.
-- **`GET /auth/google/callback`:** Validates `state` in constant time, exchanges the code with `code_verifier` at `https://oauth2.googleapis.com/token`, fetches `https://www.googleapis.com/oauth2/v3/certs` over pure-Terrane TLS 1.3, verifies the RS256 ID-token signature + `iss`/`aud`/`exp`/`nonce`, seals `{"sub","email","name"}` into `__notes_sid`, attaches a one-shot flash banner, and redirects to `/`.
-- **Protected UI:** Every page embeds `<meta name="csrf-token">` + a fresh CSP nonce (`csp_nonce` + `pave_client_script_tag_nonce`), enforces `require_session` + `require_csrf`, and exposes `GET /auth/me` and `POST /auth/logout`.
+```lisp
+(use ext/auth/oauth2 as oa)
+(use ext/pave/oidc as oidc)
 
-Run it locally with your Google Cloud OAuth Web Client (Authorized redirect URI `http://127.0.0.1:8080/auth/google/callback`):
+; At startup (outer arena, safe across per-request arena_scope):
+(let acfg (call oidc::oidc_google client_id client_secret session_secret public_url host port))
+(let jwks (call oa::jwks_cache_new 3600)) ; 1-hour JWKS TTL, auto-refreshes on key rotation
+
+; Inside AppHandler:
+(if (call app::req_is req "GET"  "/auth/google")          (then (do (call oidc::oidc_start_login acfg res)) (ret unit)))
+(if (call app::req_is req "GET"  "/auth/google/callback") (then (let _ok (call oidc::oidc_handle_callback acfg jwks req res "/" "/login")) (ret unit)))
+(if (call app::req_is req "POST" "/auth/logout")          (then (do (call oidc::oidc_logout acfg req res "/login")) (ret unit)))
+(if (call app::req_is req "GET"  "/auth/me")              (then (do (call oidc::oidc_handle_me acfg req res "/login")) (ret unit)))
+
+; Protect web routes (session + CSRF):
+(let user (call oidc::oidc_check_session acfg req res "/login"))
+(if (not (get user ok)) (then (ret unit)))
+```
+
+[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) (`notes/auth`, ~64 lines) is the live reference implementation. Run it locally with a Google Cloud Web OAuth Client (Authorized redirect URI `http://127.0.0.1:8080/auth/google/callback`):
 
 ```bash
 GOOGLE_CLIENT_ID="your-id.apps.googleusercontent.com" \

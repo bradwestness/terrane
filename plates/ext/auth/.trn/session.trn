@@ -239,15 +239,13 @@
         (set i (add i 1)))
       (ret true)))
 
-  (fn cookie_get
-    (params (ref req_headers bytes) (ref cookie_name bytes))
-    (eff alloc)
+  (fn cookie_value
+    (params (ref hdr bytes) (ref cookie_name bytes))
+    (eff)
     (ret bytes)
     (body
-      (if (eq (len cookie_name) 0) (then (ret (alloc_bytes 0))))
-      (let hdr (call srv::header_value req_headers "Cookie"))
       (let n (len hdr))
-      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (if (or (eq (len cookie_name) 0) (eq n 0)) (then (ret "")))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (let i_start i)
@@ -285,10 +283,15 @@
                 (while (inv (and (ge vhi vlo) (le vhi semi_pos))) (decreases (sub vhi vlo))
                        (and (gt vhi vlo) (eq (load_u8 hdr (sub vhi 1)) 32))
                   (set vhi (sub vhi 1)))
-                (let vlen (sub vhi vlo))
-                (let out (alloc_bytes vlen))
-                (if (gt vlen 0) (then (copy_bytes out 0 hdr vlo vlen)))
-                (ret out)))))
+                (ret (subslice_bytes hdr vlo (sub vhi vlo)))))))
         (if (lt semi_pos n) (then (set i (add semi_pos 1))) (else (set i n))))
-      (ret (alloc_bytes 0))))
+      (ret "")))
+
+  (fn cookie_get
+    (params (ref req_headers bytes) (ref cookie_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let hdr (call srv::header_value req_headers "Cookie"))
+      (ret (call cookie_value hdr cookie_name))))
 )

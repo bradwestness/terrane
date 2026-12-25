@@ -38,7 +38,9 @@
     (field jb_buf bytes)
     (field def_head buf)
     (field def_prev buf)
-    (field def_out bytes))
+    (field def_out bytes)
+    (field hdr_buf bytes)
+    (field hdr_len i64))
 
   (fn_type AppHandler
     (params Request Response)
@@ -128,6 +130,22 @@
       (let po (get req path_off))
       (let pl (get req path_len))
       (if (or (lt po 0) (le pl 0) (gt po (len raw)) (gt pl (sub (len raw) po))) (then (ret "")))
+      (ret (subslice_bytes raw po pl))))
+
+  (fn req_target_bytes
+    (params (ref req Request))
+    (eff)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let po (get req path_off))
+      (let pl (get req path_len))
+      (let rlen (len raw))
+      (if (or (lt po 0) (le pl 0) (gt po rlen) (gt pl (sub rlen po))) (then (ret "")))
+      (let qo (get req query_off))
+      (let ql (get req query_len))
+      (if (and (gt ql 0) (eq qo (add (add po pl) 1)) (le qo rlen) (le ql (sub rlen qo)))
+        (then (ret (subslice_bytes raw po (add (add pl 1) ql)))))
       (ret (subslice_bytes raw po pl))))
 
   (fn req_path_suffix

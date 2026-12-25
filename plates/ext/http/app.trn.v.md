@@ -70,6 +70,13 @@ Returns a zero-copy `bytes` subslice of the request path (excluding query string
 
 - Unchecked: `returns subslice_bytes of Request.raw path span`
 
+### `req_target_bytes(req: Request) -> bytes`
+
+Returns a zero-copy `bytes` subslice of the full request target (`path` plus `?query` when
+present) directly from `req.raw` with zero allocation.
+
+- Unchecked: `returns subslice_bytes of Request.raw path and query span`
+
 ### `req_path_suffix(req: Request, prefix: bytes) -> bytes`
 
 Returns a zero-copy `bytes` subslice of the request path after `prefix` (e.g. `"/user/"` -> `"42"`),
@@ -155,6 +162,30 @@ Emits an empty-body `text/plain` response with HTTP status `status` directly int
 output buffer using pre-rendered templates whenever possible.
 
 - Unchecked: `writes HTTP/1.1 wire response into Response.dst or socket`
+
+### `res_header(res: Response, name: bytes, value: bytes) -> unit`
+
+Queues a response header (`<name>: <value>\r\n`) into `res`'s reusable per-worker header buffer
+(zero heap allocation; rejects invalid names and strips CR/LF from values to prevent header
+injection). Any subsequent `res_empty`, `res_text`, `res_json*`, `res_html*`, `res_bytes_slice`,
+`res_send_sb`, `res_send_jb`, or `res_redirect_status` call emits all queued headers in one pass
+with zero body copies.
+
+- Unchecked: `appends sanitized HTTP header into reusable Response.hdr_buf`
+
+### `res_set_cookie(res: Response, cookie: bytes) -> unit`
+
+Convenience wrapper queuing a `Set-Cookie` header via `res_header` (may be called multiple times on
+the same response).
+
+- Unchecked: `queues Set-Cookie header in Response.hdr_buf`
+
+### `res_redirect_status(res: Response, status: int, location: bytes, body: bytes) -> unit`
+
+Queues `Location: <location>` (sanitizing CR/LF) and emits a redirect response (`302`, `303`,
+`307`, `308`, etc.) together with any queued `Set-Cookie` or custom headers in one zero-copy pass.
+
+- Unchecked: `emits redirect status with Location and queued headers into Response.dst`
 
 ### `res_text(res: Response, status: int, body: bytes) -> unit`
 

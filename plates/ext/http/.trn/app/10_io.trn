@@ -14,7 +14,8 @@
     (field jb_buf bytes)
     (field def_head buf)
     (field def_prev buf)
-    (field def_out bytes))
+    (field def_out bytes)
+    (field hdr_buf bytes))
 
   (fn make_worker_buffers
     (params)
@@ -24,7 +25,7 @@
       ; tx_st layout: [0]=out_start, [1]=out_pos, [2]=out_lim, [3]=queued_flag, [4]=req_s, [5]=req_e, [6]=ka
       (ret (new WorkerBuffers (alloc 8) (alloc 6) (alloc 8) (alloc_bytes 32)
                 (alloc_bytes 65536) (alloc_bytes 65536)
-                (alloc 4096) (alloc 32768) (alloc_bytes 65536)))))
+                (alloc 4096) (alloc 32768) (alloc_bytes 65536) (alloc_bytes 4096)))))
 
   (fn write_all_slice
     (params (val fd i64) (ref src bytes) (val off i64) (val n i64) (mut pf buf))
@@ -124,11 +125,12 @@
       (let dh (get wb def_head))
       (let dp (get wb def_prev))
       (let dout (get wb def_out))
+      (let hbuf (get wb hdr_buf))
       (let_mut out_pos dst_pos)
       (let_mut out_st 0)
       (arena_scope
         (let req (new Request raw req_s req_e hend mo ml po pl qo ql flags))
-        (let res (new Response cfd ka dst dst_start dst_pos dst_lim 0 nb sbb jbb dh dp dout))
+        (let res (new Response cfd ka dst dst_start dst_pos dst_lim 0 nb sbb jbb dh dp dout hbuf 0))
         (do (call_fn handler req res))
         (if (eq (get res state) 0) (then (do (call res_empty res 404))))
         (set out_pos (get res dst_pos))

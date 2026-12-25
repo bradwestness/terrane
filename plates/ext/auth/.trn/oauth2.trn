@@ -23,6 +23,10 @@
     (field expires_in i64)
     (field raw_body bytes))
 
+  (struct JwksCache
+    (field data bytes)
+    (field meta buf))
+
   (fn pkce_challenge_s256
     (params (ref verifier bytes))
     (eff alloc)
@@ -175,4 +179,48 @@
           (if (not (call enc::ct_eq got_nonce expected_nonce))
             (then (ret (new jwt::JwtResult false jwt::JWT_ERR_SIG "" "" "" "" 0))))))
       (ret r)))
+
+  (fn jwks_cache_new
+    (params (val ttl_sec i64))
+    (eff alloc)
+    (ret JwksCache)
+    (body
+      (let ttl0 (select (le ttl_sec 0) 3600 ttl_sec))
+      (let ttl (select (lt ttl0 60) 60 (select (gt ttl0 86400) 86400 ttl0)))
+      (let data (alloc_bytes 32768))
+      (let meta (alloc 3))
+      (store meta 0 0)
+      (store meta 1 0)
+      (store meta 2 ttl)
+      (ret (new JwksCache data meta))))
+
+  (fn oidc_verify_id_token_cached
+    (params (mut cache JwksCache) (ref jwks_uri bytes) (ref id_token bytes) (ref expected_iss bytes)
+            (ref expected_aud bytes) (ref expected_nonce bytes) (val now_sec i64) (val leeway_sec i64))
+    (eff alloc clock rng fs net)
+    (ret jwt::JwtResult)
+    (body
+      (let data (get cache data))
+      (let meta (get cache meta))
+      (if (and (ge (len meta) 3) (gt (len data) 0))
+        (then
+          (let clen (load meta 0))
+          (let fetched (load meta 1))
+          (let ttl (load meta 2))
+          (if (and (gt clen 0) (le clen (len data)) (ge fetched 0) (ge now_sec fetched) (lt (sub now_sec fetched) ttl))
+            (then
+              (let cached_jwks (subslice_bytes data 0 clen))
+              (let r0 (call oidc_verify_id_token id_token cached_jwks expected_iss expected_aud expected_nonce now_sec leeway_sec))
+              (if (or (get r0 ok) (ne (get r0 err_code) jwt::JWT_ERR_KEY))
+                (then (ret r0)))))))
+      (let fresh (call oidc_fetch_jwks jwks_uri))
+      (let flen (len fresh))
+      (if (eq flen 0)
+        (then (ret (new jwt::JwtResult false jwt::JWT_ERR_KEY "" "" "" "" 0))))
+      (if (and (ge (len meta) 3) (le flen (len data)))
+        (then
+          (copy_bytes data 0 fresh 0 flen)
+          (store meta 0 flen)
+          (store meta 1 now_sec)))
+      (ret (call oidc_verify_id_token id_token fresh expected_iss expected_aud expected_nonce now_sec leeway_sec))))
 )

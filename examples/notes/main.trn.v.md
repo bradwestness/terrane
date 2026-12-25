@@ -12,7 +12,7 @@ authentication with encrypted AEAD sessions, automatic CSRF, strict CSP nonces, 
 
 ## Dependencies
 - `std` (allow: `alloc, async, io, fs, clock, net, rng`)
-- `ext/pave` (allow: `alloc, rng, net`)
+- `ext/pave` (allow: `alloc, clock, rng, fs, net`)
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)

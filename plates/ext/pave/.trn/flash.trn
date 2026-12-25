@@ -54,12 +54,11 @@
       (if (lt (len hdr) 16) (then (ret "__pave_flash=; Path=/; Max-Age=0")))
       (ret hdr)))
 
-  (fn flash_read
-    (params (ref secret bytes) (ref req_headers bytes) (val now_sec i64))
+  (fn open_flash_token
+    (params (ref secret bytes) (ref tok bytes) (val now_sec i64))
     (eff alloc)
     (ret FlashMsg)
     (body
-      (let tok (call sess::cookie_get req_headers FLASH_COOKIE))
       (if (eq (len tok) 0) (then (ret (new FlashMsg false "" ""))))
       (let sr (call sess::session_open secret FLASH_COOKIE tok now_sec))
       (if (not (get sr ok)) (then (ret (new FlashMsg false "" ""))))
@@ -69,6 +68,22 @@
       (let lv (call safe_level (subslice_bytes pay 0 nl)))
       (let msg (subslice_bytes pay (add nl 1) (sub (len pay) (add nl 1))))
       (ret (new FlashMsg true lv msg))))
+
+  (fn flash_read_cookie
+    (params (ref secret bytes) (ref cookie_header bytes) (val now_sec i64))
+    (eff alloc)
+    (ret FlashMsg)
+    (body
+      (let tok (call sess::cookie_value cookie_header FLASH_COOKIE))
+      (ret (call open_flash_token secret tok now_sec))))
+
+  (fn flash_read
+    (params (ref secret bytes) (ref req_headers bytes) (val now_sec i64))
+    (eff alloc)
+    (ret FlashMsg)
+    (body
+      (let tok (call sess::cookie_get req_headers FLASH_COOKIE))
+      (ret (call open_flash_token secret tok now_sec))))
 
   (fn flash_attach
     (params (ref resp bytes) (ref secret bytes) (ref level bytes) (ref message bytes) (val now_sec i64) (val secure bool))

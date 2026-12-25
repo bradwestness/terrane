@@ -24724,6 +24724,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
         # Loopback RFC 7517 OIDC Identity Provider verifying PKCE S256, client credentials, and nonce
         idp_state: dict[str, str] = {}
+        idp_counts = {"jwks": 0, "token": 0}
         expected_client_id = "test-google-client-id.apps.googleusercontent.com"
         expected_client_secret = "GOCSPX-test-secret-value"
         expected_issuer = "https://accounts.google.com"
@@ -24734,6 +24735,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
             def do_GET(self) -> None:
                 if self.path == "/jwks":
+                    idp_counts["jwks"] += 1
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(jwks_payload)))
@@ -24748,6 +24750,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     self.send_response(404)
                     self.end_headers()
                     return
+                idp_counts["token"] += 1
                 cl = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(cl).decode("utf-8")
                 form = urllib.parse.parse_qs(raw)
@@ -24958,6 +24961,20 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     # 10. Session is now logged out -> /auth/me returns 401
                     st_after, _, _ = req_notes("GET", "/auth/me", headers={"Accept": "application/json"})
                     assert st_after == 401, f"expected 401 after logout, got {st_after}"
+
+                    # 11. Second full login verifies RS256 ID token from arena-safe JwksCache (0 extra /jwks hits!)
+                    st2, rh2, _ = req_notes("GET", "/auth/google")
+                    assert st2 == 302
+                    qs2 = urllib.parse.parse_qs(urllib.parse.urlparse(dict((k.lower(), v) for k, v in rh2)["location"]).query)
+                    idp_state["state"] = qs2["state"][0]
+                    idp_state["nonce"] = qs2["nonce"][0]
+                    idp_state["code_challenge"] = qs2["code_challenge"][0]
+                    idp_state["code"] = "auth-code-second-login"
+                    cb2 = urllib.parse.urlencode({"code": idp_state["code"], "state": idp_state["state"]})
+                    st2_cb, rh2_cb, _ = req_notes("GET", f"/auth/google/callback?{cb2}")
+                    assert st2_cb == 303 and dict((k.lower(), v) for k, v in rh2_cb).get("location") == "/"
+                    assert "__notes_sid" in cookies
+                    assert idp_counts["token"] == 2 and idp_counts["jwks"] == 1, f"expected cached JWKS (1 hit), got {idp_counts}"
                 finally:
                     proc.terminate()
                     proc.wait(timeout=5)

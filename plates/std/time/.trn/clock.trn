@@ -7,6 +7,16 @@
     (ret i64)
     (body (ret (host clock.now))))
 
+  ; Reads the current Unix / virtual timestamp in whole seconds (`>= 0`).
+  (fn now_sec
+    (params)
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let ms (host clock.now))
+      (ret (select (ge ms 0) (div ms 1000) 0))))
+
   ; Returns elapsed milliseconds since `start_ms`, clamped to `>= 0`.
   (fn elapsed_ms
     (params (val start_ms i64))

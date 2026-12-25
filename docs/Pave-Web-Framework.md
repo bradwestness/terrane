@@ -85,6 +85,7 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 | `ext/pave/forms` | `alloc` | Structured `FormErrors` (`422` HTML & RFC 9457 JSON) and zero-copy streaming RFC 7578 `multipart/form-data` parser |
 | `ext/pave/flash` | `alloc, rng` | One-shot ChaCha20-Poly1305 AEAD flash cookies (`__pave_flash`) with consume-on-read and XSS-safe HTML rendering |
 | `ext/pave/guard` | `alloc, rng, net` | Encrypted sessions, key rotation, CSRF tags & guard, strict CSP nonces, `require_session`, `require_cel_policy`, and Argon2id/PBKDF2 KDF |
+| `ext/pave/oidc` | `alloc, clock, fs, net, rng` | Reusable Google / custom OIDC login controllers (`oidc_google`, `oidc_start_login`, `oidc_handle_callback` with TTL-cached JWKS, `oidc_logout`, `oidc_check_session`, `oidc_handle_me`) |
 | `ext/pave/pubsub` | `alloc, clock, fs, net, rng` | Bounded in-process topic `PubSubHub` for SSE & WebSocket fan-out, dead-socket reaping, and 1-line `res_upgrade_ws_app` |
 | `ext/pave/ops` | `alloc, net` | Built-in `GET /healthz`, `GET /readyz`, and Prometheus `GET /metrics` mounts (`OpsMetrics`, `handle_ops_routes`) |
 | `ext/pave/testing` | `alloc, clock, fs, io, net, rng` | Zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) |

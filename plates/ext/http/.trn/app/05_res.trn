@@ -108,15 +108,14 @@
     (eff alloc net)
     (ret unit)
     (body
-      (if (get res keep_alive)
+      (if (and (eq (get res hdr_len) 0) (get res keep_alive))
         (then
           (if (eq status 200) (then (do (call res_write_static res TPL_EMPTY_200_KA)) (ret unit)))
           (if (eq status 204) (then (do (call res_write_static res TPL_EMPTY_204_KA)) (ret unit)))
           (if (eq status 400) (then (do (call res_write_static res TPL_EMPTY_400_KA)) (ret unit)))
           (if (eq status 404) (then (do (call res_write_static res TPL_EMPTY_404_KA)) (ret unit)))
           (if (eq status 415) (then (do (call res_write_static res TPL_EMPTY_415_KA)) (ret unit)))))
-      (let wire (call hw::format_http_response (call hs::response status "text/plain" "") (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status "text/plain" "" 0 0))
       (ret unit)))
 
   (fn res_hijack
@@ -145,14 +144,13 @@
     (eff alloc net)
     (ret unit)
     (body
-      (if (eq status 200)
+      (if (and (eq status 200) (eq (get res hdr_len) 0))
         (then
           (if (get res keep_alive)
             (then (do (call res_write_prefixed_slice res TPL_PLAIN_KA body 0 (len body))))
             (else (do (call res_write_prefixed_slice res TPL_PLAIN_CL body 0 (len body)))))
           (ret unit)))
-      (let wire (call hw::format_http_response (call hs::response status "text/plain" body) (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status "text/plain" body 0 (len body)))
       (ret unit)))
 
   (fn res_i64
@@ -160,7 +158,7 @@
     (eff alloc net)
     (ret unit)
     (body
-      (if (and (eq status 200) (ge (len (get res num_buf)) 32))
+      (if (and (eq status 200) (eq (get res hdr_len) 0) (ge (len (get res num_buf)) 32))
         (then
           (let nl (call cfmt::write_i64 (get res num_buf) 0 value))
           (if (and (ge nl 0) (le nl (len (get res num_buf))))
@@ -175,8 +173,7 @@
               (ret unit)))))
       (let tb (alloc_bytes 32))
       (let tl (call cfmt::write_i64 tb 0 value))
-      (let wire (call hw::format_http_response (call hs::response status "text/plain" (subslice_bytes tb 0 tl)) (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status "text/plain" tb 0 tl))
       (ret unit)))
 
   (fn res_json_slice
@@ -185,14 +182,13 @@
     (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
     (ret unit)
     (body
-      (if (eq status 200)
+      (if (and (eq status 200) (eq (get res hdr_len) 0))
         (then
           (if (get res keep_alive)
             (then (do (call res_write_prefixed_slice res TPL_JSON_KA body off length)))
             (else (do (call res_write_prefixed_slice res TPL_JSON_CL body off length))))
           (ret unit)))
-      (let wire (call hw::format_http_response (call hs::response status "application/json" (subslice_bytes body off length)) (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status "application/json" body off length))
       (ret unit)))
 
   (fn res_json
@@ -254,14 +250,13 @@
     (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
     (ret unit)
     (body
-      (if (eq status 200)
+      (if (and (eq status 200) (eq (get res hdr_len) 0))
         (then
           (if (get res keep_alive)
             (then (do (call res_write_prefixed_slice res TPL_HTML_KA body off length)))
             (else (do (call res_write_prefixed_slice res TPL_HTML_CL body off length))))
           (ret unit)))
-      (let wire (call hw::format_http_response (call hs::response status "text/html; charset=utf-8" (subslice_bytes body off length)) (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status "text/html; charset=utf-8" body off length))
       (ret unit)))
 
   (fn res_html
@@ -276,7 +271,7 @@
     (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
     (ret unit)
     (body
-      (if (eq status 200)
+      (if (and (eq status 200) (eq (get res hdr_len) 0))
         (then
           (if (call cur::bytes_eq content_type "application/octet-stream")
             (then
@@ -292,8 +287,7 @@
               (let pfx2 (select (get res keep_alive) TPL_PLAIN_KA TPL_PLAIN_CL))
               (do (call res_write_prefixed_slice res pfx2 body off length))
               (ret unit)))))
-      (let wire (call hw::format_http_response (call hs::response status content_type (subslice_bytes body off length)) (get res keep_alive)))
-      (do (call res_write_static res wire))
+      (do (call emit_custom_slice res status content_type body off length))
       (ret unit)))
 
   (fn res_jb

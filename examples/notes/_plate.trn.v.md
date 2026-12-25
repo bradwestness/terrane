@@ -12,7 +12,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 
 ## Dependencies
 - `std` (allow: `alloc, async, io, fs, clock, net, rng`)
-- `ext/pave` (allow: `alloc, rng, net`)
+- `ext/pave` (allow: `alloc, clock, rng, fs, net`)
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
