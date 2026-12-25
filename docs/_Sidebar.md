@@ -5,8 +5,18 @@
 
 ### Guides
 - [[Building Apps & Extensions|Building-Apps]]
-- [[Pave Web Framework|Pave-Web-Framework]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
+
+### Pave Web Framework
+- [[Overview & Quick Start|Pave-Web-Framework]]
+- [[Routing & Controllers|Pave-Routing-and-Requests]]
+- [[Views, Layouts & Templates|Pave-Views-and-Templates]]
+- [[Static Assets & Streaming|Pave-Assets-and-Static-Files]]
+- [[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]]
+- [[Forms, Data Binding & Flash|Pave-Forms-Data-Binding-and-Flash]]
+- [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]]
+- [[Real-Time SSE, WS & PubSub|Pave-Realtime-SSE-and-WebSockets]]
+- [[Persistence, Ops & Testing|Pave-Data-Persistence-Observability-and-Testing]]
 
 ### Reference
 - [[CLI Reference|CLI-Reference]]

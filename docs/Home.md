@@ -26,7 +26,7 @@
 ## Guides
 
 - **[[Building Apps & Extensions|Building-Apps]]** — Using `plates/ext/` (`ext/http`, `ext/sqlite`, `ext/storage`, `ext/config`, `ext/host`, `ext/log`, `ext/otel`, `ext/resilience`), `## Config`/`## Services`/`## Routes`, Polyglot `.wasm` imports, and cross-compilation.
-- **[[Pave Web Framework|Pave-Web-Framework]]** — The paved path for 100% Terrane HATEOAS web apps: `views/*.{html,xml,svg}` templates, BLAKE3-fingerprinted `## Assets`, zero-CDN Terrane WebAssembly HATEOAS client, and `terrane dev` hot reload.
+- **[[Pave Web Framework|Pave-Web-Framework]]** — Full multi-page guide for 100% Terrane HATEOAS web apps: [[Routing & Controllers|Pave-Routing-and-Requests]], [[Views & Layouts|Pave-Views-and-Templates]], [[Static Assets|Pave-Assets-and-Static-Files]], [[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]], [[Forms & Flash|Pave-Forms-Data-Binding-and-Flash]], [[Auth, CSRF & Policies|Pave-Auth-Security-and-Policies]], [[Real-Time SSE/WS & PubSub|Pave-Realtime-SSE-and-WebSockets]], and [[Persistence, Ops & Testing|Pave-Data-Persistence-Observability-and-Testing]].
 - **[[MCP Compiler Oracle|MCP-Oracle]]** — Wire Claude Code, Cursor, VS Code, or custom agents to `terrane mcp` (9 structured compiler & Z3 tools).
 
 ## Reference
