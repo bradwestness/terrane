@@ -171,7 +171,7 @@
               (then (store op_idx wi oi)))))
         (set wi (add wi 1)))
       (if (gt (call ur::batch_len batch) 0)
-        (then (let _c (call ur::ring_submit_batch ring batch slab))))
+        (then (let _c (call ur::ring_submit_kernel ring batch slab))))
       (let_mut ci 0)
       (while (inv (and (ge ci 0) (le ci wn))) (decreases (sub wn ci)) (lt ci wn)
         (let fd (load fds ci))

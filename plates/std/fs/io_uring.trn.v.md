@@ -129,6 +129,15 @@ Returns the number of registered buffers (`0..=2`).
 
 - Returns `0 <= result <= 2`
 
+### `ring_submit_kernel(r: IoRing, b: IoBatch, data_buf: bytes) -> int`
+
+Submits all queued operations in `b` directly to a live Linux kernel `io_uring` instance in a
+single `io_uring_enter` syscall without pulling in the portable `std/fs/direct` fallback path.
+Returns `0` if `b` is empty, the number of completed operations (`>= 0`) on success, or `-1` if
+`r` is not backed by a kernel `io_uring` or submission fails.
+
+- Returns `result >= -1 and (b.count == 0 implies result == 0) and ((b.count > 0 and not r.using_uring) implies result == -1)`
+
 ### `ring_submit_batch(r: IoRing, b: IoBatch, data_buf: bytes) -> int`
 
 Submits all queued operations in `b` and waits for all completions, writing each CQE result into
