@@ -22653,7 +22653,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             ):
                 assert forbidden not in ha_by_fn, f"httparena leaked per-req alloc in {forbidden}: {ha_by_fn}"
 
-            # 2. web_frameworks zero-alloc hot routes (GET /, POST /user, GET /user/12345678, GET /serialization?seed=abcdefgh)
+            # 2. web_frameworks on ext/http/app::serve_app (800 reqs: zero buffer growth, only tiny reclaimed arena_scope struct headers)
             wf_bin = work / "web_frameworks_prof"
             run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-verify", "-o", str(wf_bin)], cwd=self.repo_root / "benchmarks" / "web_frameworks")
             wf_port = free_port()
@@ -22675,8 +22675,15 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 wf_proc.terminate()
                 _, wf_err = wf_proc.communicate(timeout=10)
             wf_total, wf_by_fn = parse_profile_allocs(wf_err)
-            assert wf_total < 150, f"web_frameworks hot-path allocation regression (800 reqs -> {wf_total} allocs): {wf_by_fn}"
-            for forbidden in ("dispatch_fast_into", "write_serialization_100", "handle_large_request_on_fd", "process_slot"):
+            assert wf_total < 2600, f"web_frameworks hot-path allocation regression (800 reqs -> {wf_total} allocs): {wf_by_fn}"
+            for forbidden in (
+                "std/json/builder::ensure_cap",
+                "std/alloc/str_buf::ensure_cap",
+                "std/http/wire::format_http_response",
+                "ext/http/app::handle_large_request_on_fd",
+                "ext/http/app::res_json_slice",
+                "ext/http/app::res_empty",
+            ):
                 assert forbidden not in wf_by_fn, f"web_frameworks leaked per-req alloc in {forbidden}: {wf_by_fn}"
 
             # 3. tfb_bench zero-alloc hot routes (/plaintext, /json, /db, /queries?queries=20, /fortunes)
@@ -22706,6 +22713,318 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert tfb_total < 250, f"tfb_bench hot-path allocation regression (450 reqs -> {tfb_total} allocs): {tfb_by_fn}"
             for forbidden in ("write_route_to_buf", "tfb_bench/db::render_fortunes_html_into", "std/alloc/str_buf::ensure_cap"):
                 assert forbidden not in tfb_by_fn, f"tfb_bench regression in {forbidden}: {tfb_by_fn}"
+
+    def test_ext_http_app_zero_alloc_runtime(self) -> None:
+        """Suite #105: ext/http/app multi-core zero-alloc runtime E2E, auto-gzip, static files, large body, --profile gate & 4-target build."""
+        import gzip as py_gzip
+        import signal
+        import urllib.error
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="terrane_ext_http_app_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "fs", "http", "io", "json", "net", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            shutil.copytree(self.repo_root / "plates" / "ext" / "http", plates / "ext" / "http")
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            static_dir = ws / "public"
+            static_dir.mkdir()
+            (static_dir / "hello.txt").write_text("hello static plain", encoding="utf-8")
+            (static_dir / "hello.txt.gz").write_bytes(py_gzip.compress(b"hello static gzipped"))
+
+            app_dir = plates / "demo_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            app_deps = (
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `std/json` (allow: `alloc`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+            )
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# demo_app\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                + app_deps
+                + "## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 2 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# demo_app/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                + app_deps
+                + "## Behavior\n\n### `main(args: string) -> int`\n- Unchecked: `integration test fixture`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                """(module demo_app/main
+  (use std/alloc/str_buf as sb)
+  (use std/cli/args as cli)
+  (use std/io/console as con)
+  (use std/http/server as hs)
+  (use std/http/serve as http)
+  (use std/json/builder as jb)
+  (use ext/http/server as xsrv)
+  (use ext/http/app as app)
+
+  (fn handle
+    (params (ref static_dir bytes) (ref req app::Request) (mut res app::Response))
+    (eff alloc clock fs io net rng)
+    (ret unit)
+    (body
+      (if (call app::req_is req "GET" "/ping")
+        (then (do (call app::res_text res 200 "pong")) (ret unit)))
+      (if (call app::req_is req "GET" "/sum")
+        (then
+          (let a (call app::req_query_i64 req "a" 0))
+          (let b (call app::req_query_i64 req "b" 0))
+          (if (or (lt a -1000000000) (gt a 1000000000) (lt b -1000000000) (gt b 1000000000))
+            (then (do (call app::res_empty res 400)) (ret unit)))
+          (do (call app::res_i64 res 200 (add a b)))
+          (ret unit)))
+      (if (and (call app::req_method_is req "GET") (call app::req_path_starts_with req "/user/"))
+        (then
+          (let uid (call app::req_path_suffix req "/user/"))
+          (if (gt (len uid) 4096) (then (do (call app::res_empty res 400)) (ret unit)))
+          (let out (call app::res_jb res))
+          (do (call jb::json_begin_object out))
+          (do (call jb::json_field_str out "user" uid))
+          (do (call jb::json_end_object out))
+          (do (call app::res_send_jb res 200 out))
+          (ret unit)))
+      (if (call app::req_is req "GET" "/items")
+        (then
+          (let out (call app::res_jb res))
+          (do (call jb::json_begin_array out))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i 20))) (decreases (sub 20 i)) (lt i 20)
+            (do (call jb::json_begin_object out))
+            (do (call jb::json_field_i64 out "id" i))
+            (do (call jb::json_field_str out "name" "widget-item-payload"))
+            (do (call jb::json_end_object out))
+            (set i (add i 1)))
+          (do (call jb::json_end_array out))
+          (do (call app::res_send_jb_auto_gzip res req 200 out))
+          (ret unit)))
+      (if (call app::req_is req "GET" "/page")
+        (then
+          (let out (call app::res_sb res))
+          (do (call sb::str_buf_push_bytes out "<h1>Terrane App</h1>"))
+          (do (call app::res_send_sb res 200 "text/html; charset=utf-8" out))
+          (ret unit)))
+      (if (call app::req_is req "GET" "/header")
+        (then
+          (let v (call app::req_header_bytes req "x-custom"))
+          (do (call app::res_text res 200 v))
+          (ret unit)))
+      (if (call app::req_is req "GET" "/env")
+        (then
+          (let env (call hs::with_header (call hs::ok_json "{\\"ok\\":true}") "X-Powered-By" "terrane-app"))
+          (do (call app::res_send_envelope res env))
+          (ret unit)))
+      (if (and (call app::req_method_is req "GET") (call app::req_path_starts_with req "/static/"))
+        (then
+          (let rel (call app::req_path_suffix req "/static/"))
+          (do (call app::res_static_file res req static_dir rel))
+          (ret unit)))
+      (if (call app::req_is req "POST" "/echo")
+        (then
+          (let body (call app::req_body_decoded req))
+          (do (call app::res_bytes_slice res 200 "application/octet-stream" body 0 (len body)))
+          (ret unit)))
+      (ret unit)))
+
+  (fn main
+    (params (ref _args bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let raw (host io.args))
+      (let workers (call cli::option_i64 raw "--workers" "" 2))
+      (let static_dir (call cli::option_str raw "--static" "" "."))
+      (let lst (call xsrv::bind_reuseport "127.0.0.1" 0))
+      (if (not (get lst ok)) (then (ret 1)))
+      (do (call con::print "APP_READY "))
+      (do (host io.write_i64 (get lst port)))
+      (do (call con::println ""))
+      (let h (closure app::AppHandler handle static_dir))
+      (let rc (call app::serve_app_listener "127.0.0.1" (get lst fd) (get lst port) workers false h))
+      (do (call http::close (get lst fd)))
+      (ret rc)))
+)
+""",
+                encoding="utf-8",
+            )
+
+            # 1. Verify Z3 proofs + cross-compile across all 4 native targets
+            run_cmd([self.terrane, "verify", "plates/demo_app/main.trn.v.md", "--no-cache"], cwd=ws)
+            for tgt, fname, magic in [
+                ("linux-x86_64", "app_lin64", b"\x7fELF"),
+                ("linux-arm64", "app_arm64", b"\x7fELF"),
+                ("macos-arm64", "app_mac64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", "app_win64.exe", b"MZ"),
+            ]:
+                out_p = ws / fname
+                run_cmd([self.terrane, "build", "demo_app", "--target", tgt, "--no-cache", "-o", str(out_p)], cwd=ws)
+                assert out_p.read_bytes()[:4].startswith(magic), f"bad magic for {tgt}"
+
+            # 2. Live multi-core (workers=2) functional E2E across all routes
+            bin_path = ws / exe("demo_app_bin")
+            run_cmd([self.terrane, "build", "demo_app", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws)
+            proc = subprocess.Popen(
+                [str(bin_path), "--workers", "2", "--static", str(static_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=ws,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                assert banner.startswith("APP_READY "), f"unexpected banner: {banner!r} stderr={proc.stderr.read() if proc.stderr else ''!r}"
+                port = int(banner.split()[1])
+
+                def fetch(path: str, headers: dict[str, str] | None = None, data: bytes | None = None) -> tuple[int, dict[str, str], bytes]:
+                    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {}, data=data)
+                    try:
+                        with urllib.request.urlopen(req, timeout=5) as resp:
+                            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+                    except urllib.error.HTTPError as e:
+                        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+                st, hdrs, body = fetch("/ping")
+                assert st == 200 and body == b"pong"
+                st, _, body = fetch("/sum?a=19&b=23")
+                assert st == 200 and body == b"42"
+                st, hdrs, body = fetch("/user/alice")
+                assert st == 200 and "application/json" in hdrs.get("content-type", "") and json.loads(body) == {"user": "alice"}
+                st, hdrs, body = fetch("/items")
+                assert st == 200 and len(json.loads(body)) == 20
+                st, hdrs, body = fetch("/items", headers={"Accept-Encoding": "gzip"})
+                assert st == 200 and hdrs.get("content-encoding") == "gzip"
+                assert len(json.loads(py_gzip.decompress(body))) == 20
+                st, hdrs, body = fetch("/page")
+                assert st == 200 and "text/html" in hdrs.get("content-type", "") and body == b"<h1>Terrane App</h1>"
+                st, _, body = fetch("/header", headers={"X-Custom": "alpha-99"})
+                assert st == 200 and body == b"alpha-99"
+                st, hdrs, body = fetch("/env")
+                assert st == 200 and hdrs.get("x-powered-by") == "terrane-app" and json.loads(body) == {"ok": True}
+                st, _, body = fetch("/static/hello.txt")
+                assert st == 200 and body == b"hello static plain"
+                st, hdrs, body = fetch("/static/hello.txt", headers={"Accept-Encoding": "gzip"})
+                assert st == 200 and hdrs.get("content-encoding") == "gzip" and py_gzip.decompress(body) == b"hello static gzipped"
+                st, _, _ = fetch("/static/no-such-file.txt")
+                assert st == 404
+                st, _, _ = fetch("/static/..%2Fsecret")
+                assert st == 400
+                st, _, _ = fetch("/static/../secret")
+                assert st == 400
+                st, _, _ = fetch("/missing-route")
+                assert st == 404
+
+                # Small, large (24 KiB), and chunked POST /echo
+                st, _, body = fetch("/echo", data=b"hello-app")
+                assert st == 200 and body == b"hello-app"
+                big_payload = b"A" * 24000
+                st, _, body = fetch("/echo", data=big_payload)
+                assert st == 200 and body == big_payload
+                s = socket.create_connection(("127.0.0.1", port), timeout=5)
+                try:
+                    s.sendall(b"POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+                    raw_resp = b""
+                    while True:
+                        ch = s.recv(4096)
+                        if not ch:
+                            break
+                        raw_resp += ch
+                    assert raw_resp.endswith(b"\r\n\r\nhello world"), f"bad chunked echo: {raw_resp!r}"
+                finally:
+                    s.close()
+            finally:
+                if sys.platform != "win32":
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=5)
+                    assert rc == 0, f"expected clean SIGTERM exit 0, got {rc}"
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
+            # 3. Profiled memory-hygiene gate (Linux & macOS): reusable buffers + zero large per-req leaks across 820 reqs
+            if platform.system() in ("Linux", "Darwin"):
+                prof_bin = ws / "demo_app_prof"
+                run_cmd([self.terrane, "build", "demo_app", "--native", "--profile", "--no-verify", "-o", str(prof_bin)], cwd=ws)
+                p_proc = subprocess.Popen(
+                    [str(prof_bin), "--workers", "1", "--static", str(static_dir)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    cwd=ws,
+                )
+                try:
+                    assert p_proc.stdout is not None
+                    p_banner = p_proc.stdout.readline().strip()
+                    p_port = int(p_banner.split()[1])
+                    sock = socket.create_connection(("127.0.0.1", p_port), timeout=5)
+                    try:
+                        buf = b""
+                        big_echo = b"B" * 24000
+                        batches = [
+                            (f"GET /ping HTTP/1.1\r\nHost: 127.0.0.1:{p_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                            (f"GET /sum?a=19&b=23 HTTP/1.1\r\nHost: 127.0.0.1:{p_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                            (f"GET /user/alice HTTP/1.1\r\nHost: 127.0.0.1:{p_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                            (f"GET /items HTTP/1.1\r\nHost: 127.0.0.1:{p_port}\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                            (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{p_port}\r\nContent-Length: {len(big_echo)}\r\nConnection: keep-alive\r\n\r\n".encode() + big_echo, 20),
+                        ]
+                        for req_b, count in batches:
+                            for _ in range(count):
+                                sock.sendall(req_b)
+                                while b"\r\n\r\n" not in buf:
+                                    ch = sock.recv(65536)
+                                    assert ch, "unexpected EOF"
+                                    buf += ch
+                                head, rest = buf.split(b"\r\n\r\n", 1)
+                                assert head.startswith(b"HTTP/1.1 200 "), f"bad status: {head[:80]!r}"
+                                cl = 0
+                                for ln in head.split(b"\r\n")[1:]:
+                                    if ln.lower().startswith(b"content-length:"):
+                                        cl = int(ln.split(b":", 1)[1].strip())
+                                while len(rest) < cl:
+                                    ch = sock.recv(65536)
+                                    assert ch, "unexpected EOF in body"
+                                    rest += ch
+                                buf = rest[cl:]
+                    finally:
+                        sock.close()
+                finally:
+                    p_proc.send_signal(signal.SIGTERM)
+                    _, p_err = p_proc.communicate(timeout=10)
+                m = re.search(r"=== Terrane Native Profile \([^,]+, [^,]+, \d+ samples, (\d+) allocs, (\d+) B\) ===", p_err)
+                assert m, f"missing profile header:\n{p_err[:1000]}"
+                by_fn: dict[str, int] = {}
+                in_alloc = False
+                for ln in p_err.splitlines():
+                    if ln.startswith("Top Arena Allocators"):
+                        in_alloc = True
+                        continue
+                    if in_alloc:
+                        parts = ln.strip().split("\t")
+                        if len(parts) == 4 and parts[2].isdigit():
+                            by_fn[parts[3]] = int(parts[2])
+                for forbidden in (
+                    "std/compress/gzip::gzip_compress_slice_into",
+                    "std/compress/deflate::deflate_compress_slice_into",
+                    "std/alloc/str_buf::ensure_cap",
+                    "std/json/builder::ensure_cap",
+                    "ext/http/app::handle_large_request_on_fd",
+                    "ext/http/app::res_i64",
+                    "ext/http/app::res_json_slice",
+                ):
+                    assert forbidden not in by_fn, f"unexpected per-req allocation in {forbidden}: {by_fn}"
 
     def all_tests(self) -> list:
         return [
@@ -22813,6 +23132,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_external_benchmark_suites,
             self.test_native_symbols_and_profiler,
             self.test_zero_alloc_hotpath_regression_gates,
+            self.test_ext_http_app_zero_alloc_runtime,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

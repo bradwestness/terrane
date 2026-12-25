@@ -106,9 +106,33 @@ Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3
 
 ### HTTP Server & Client (`ext/http` + `ext/resilience`)
 
+- **Default zero-allocation multi-core HTTP/1.1 app runtime (`ext/http/app`):** Start new web services, REST APIs, and Pave SSR apps with `ext/http/app::serve_app` (or `serve_app_listener` for `--port 0` / custom startup banners, or `app_worker_run` for per-worker mutable state like SQLite/Postgres connections). You get multi-core `SO_REUSEPORT` + `epoll`/`kqueue`/`io_uring`, pipelined batching, zero-copy `Request` slices (`req_is`, `req_path_suffix`, `req_query_i64`, `req_header_bytes`, `req_accepts_encoding`, `req_body_decoded`), reusable per-worker `JsonBuilder`/`StrBuf`/`DeflateScratch` writers (`res_text`, `res_i64`, `res_json`, `res_jb`/`res_send_jb`/`res_send_jb_auto_gzip`, `res_sb`/`res_send_sb`, `res_static_file`, `res_send_envelope`), lazy `4 MiB` large-request handling, and automatic per-request `(arena_scope ...)` reclamation with ~30 lines of handler code:
+
+```lisp
+(fn handle
+  (params (ref req app::Request) (mut res app::Response))
+  (eff alloc clock fs io net rng)
+  (ret unit)
+  (body
+    (if (call app::req_is req "GET" "/ping")
+      (then (do (call app::res_text res 200 "pong")) (ret unit)))
+    (if (and (call app::req_method_is req "GET") (call app::req_path_starts_with req "/user/"))
+      (then
+        (let out (call app::res_jb res))
+        (do (call jb::json_begin_object out))
+        (do (call jb::json_field_str out "user" (call app::req_path_suffix req "/user/")))
+        (do (call jb::json_end_object out))
+        (do (call app::res_send_jb_auto_gzip res req 200 out))
+        (ret unit)))
+    (ret unit))) ; unmatched routes automatically return 404
+
+; In main: 0 workers auto-detects CPU cores; set use_uring=true for opt-in Linux io_uring
+(ret (call app::serve_app "0.0.0.0" 8080 0 false (fn_ref app::AppHandler handle)))
+```
+
 - Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting). `https://` requests automatically negotiate HTTP/2 via TLS 1.3 ALPN `"h2,http/1.1"` with zero-reconnect HTTP/1.1 fallback (or direct multiplexed HTTP/2 + trailers via `ext/http/h2_client` and `ext/http/h2_server`).
 - Compose inbound middleware cleanly with `ext/http/middleware`: negotiated `zstd > gzip > deflate` compression (with decompression bomb caps), CORS + preflight, security headers, and constant-time Bearer token checks.
-- On Linux, `ext/http/server` supports an opt-in multi-worker `io_uring` socket ring (demonstrated in [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench)).
+- On Linux, `ext/http/app` and `ext/http/server` support opt-in multi-worker `io_uring` socket rings (demonstrated in [`benchmarks/web_frameworks/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/web_frameworks) and [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench)).
 
 ### Logging & OpenTelemetry (`ext/log` + `ext/otel`)
 

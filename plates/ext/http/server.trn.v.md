@@ -1,8 +1,14 @@
 # ext/http/server
 
-Ergonomic HTTP/1.1 server helpers over `std/http/serve` and `ext/http/middleware`: validated
-listener binding (`bind_server`), middleware-wrapped response writing (`send_with_middleware`),
-and elapsed-time access logging (`log_request`).
+Low-level HTTP/1.1 server primitives (`ConnPool` over `epoll`/`kqueue`/`io_uring`, `bind_server` /
+`bind_reuseport`, middleware-wrapped response writing `send_with_middleware`, single-connection
+helpers, and elapsed-time access logging `log_request`).
+
+> **Recommended default for new apps:** Use [`ext/http/app`](app.trn.v.md) (`serve_app` /
+> `serve_app_listener` / `app_worker_run`) to get multi-core `SO_REUSEPORT` + `epoll`/`kqueue`/
+> `io_uring`, zero-copy `Request` slices, reusable per-worker `JsonBuilder`/`StrBuf`/`DeflateScratch`
+> response writers, lazy `4 MiB` large-request handling, and automatic per-request `arena_scope`
+> reclamation out of the box without hand-writing a `ConnPool` loop.
 
 ## Permissions
 - Only: `alloc, io, clock, fs, net`

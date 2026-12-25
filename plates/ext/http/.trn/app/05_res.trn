@@ -1,0 +1,393 @@
+; Streaming zero-envelope `Response` writers (`ext/http/app`).
+(module ext/http/app
+  (use std/core/cursor as cur)
+  (use std/core/fmt as cfmt)
+  (use std/alloc/str_buf as sb)
+  (use std/compress/deflate as def)
+  (use std/compress/gzip as gz)
+  (use std/fs/file as fsf)
+  (use std/http/wire as hw)
+  (use std/http/server as hs)
+  (use std/http/serve as http)
+  (use std/json/builder as jb)
+
+  (const TPL_PLAIN_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_JSON_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_JSON_GZ_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_JSON_GZ_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_HTML_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_OCTET_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_PLAIN_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_JSON_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_HTML_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_OCTET_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_EMPTY_200_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n")
+  (const TPL_EMPTY_204_KA bytes "HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n")
+  (const TPL_EMPTY_400_KA bytes "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n")
+  (const TPL_EMPTY_404_KA bytes "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n")
+  (const TPL_EMPTY_415_KA bytes "HTTP/1.1 415 Unsupported Media Type\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n")
+
+  (fn emit_or_write_raw
+    (params (val cfd i64) (ref resp bytes) (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
+    (eff alloc net)
+    (req (and (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))))
+    (ret i64)
+    (body
+      (let rlen (len resp))
+      (if (le rlen (sub dst_lim dst_pos))
+        (then
+          (if (gt rlen 0) (then (copy_bytes dst dst_pos resp 0 rlen)))
+          (ret (add dst_pos rlen))))
+      (if (gt dst_pos dst_start) (then (ret -1)))
+      (if (not (call http::write_all cfd resp)) (then (ret -2)))
+      (ret dst_pos)))
+
+  (fn emit_templated_or_write
+    (params (val cfd i64) (ref prefix bytes) (ref body bytes) (val boff i64) (val blen i64)
+            (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
+    (eff alloc net)
+    (req (and (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))
+              (ge boff 0) (ge blen 0) (le boff (len body)) (le blen (sub (len body) boff))))
+    (ret i64)
+    (body
+      (let wn (call hw::write_templated_response dst dst_pos prefix body boff blen))
+      (if (and (ge wn dst_pos) (le wn dst_lim)) (then (ret wn)))
+      (if (gt dst_pos dst_start) (then (ret -1)))
+      (if (and (le blen 65536) (le (len prefix) 256))
+        (then
+          (let combined (alloc_bytes (add (len prefix) (add blen 24))))
+          (let cw (call hw::write_templated_response combined 0 prefix body boff blen))
+          (if (and (gt cw 0) (le cw (len combined)))
+            (then
+              (if (not (call http::write_all cfd (subslice_bytes combined 0 cw))) (then (ret -2)))
+              (ret dst_pos)))))
+      (let hb (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes hb prefix))
+      (do (call sb::str_buf_push_i64 hb blen))
+      (do (call sb::str_buf_push_bytes hb "\r\n\r\n"))
+      (if (not (call http::write_all cfd (call sb::str_buf_as_bytes hb))) (then (ret -2)))
+      (if (gt blen 0)
+        (then
+          (if (and (eq boff 0) (eq blen (len body)))
+            (then (if (not (call http::write_all cfd body)) (then (ret -2))))
+            (else (if (not (call http::write_all cfd (subslice_bytes body boff blen))) (then (ret -2)))))))
+      (ret dst_pos)))
+
+  (fn record_write_result
+    (params (mut res Response) (val wr i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (ge wr 0)
+        (then (set_field res dst_pos wr) (set_field res state 1))
+        (else (set_field res state wr)))
+      (ret unit)))
+
+  (fn res_write_static
+    (params (mut res Response) (ref wire bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let ds (get res dst_start))
+      (let dp (get res dst_pos))
+      (let dl (get res dst_lim))
+      (if (or (lt ds 0) (lt dp ds) (gt dp dl) (gt dl (len (get res dst)))) (then (set_field res state -2) (ret unit)))
+      (let wr (call emit_or_write_raw (get res cfd) wire (get res dst) ds dp dl))
+      (do (call record_write_result res wr))
+      (ret unit)))
+
+  (fn res_write_prefixed_slice
+    (params (mut res Response) (ref prefix bytes) (ref body bytes) (val boff i64) (val blen i64))
+    (eff alloc net)
+    (req (and (ge boff 0) (ge blen 0) (le boff (len body)) (le blen (sub (len body) boff))))
+    (ret unit)
+    (body
+      (let ds (get res dst_start))
+      (let dp (get res dst_pos))
+      (let dl (get res dst_lim))
+      (if (or (lt ds 0) (lt dp ds) (gt dp dl) (gt dl (len (get res dst)))) (then (set_field res state -2) (ret unit)))
+      (let wr (call emit_templated_or_write (get res cfd) prefix body boff blen (get res dst) ds dp dl))
+      (do (call record_write_result res wr))
+      (ret unit)))
+
+  (fn res_empty
+    (params (mut res Response) (val status i64))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (get res keep_alive)
+        (then
+          (if (eq status 200) (then (do (call res_write_static res TPL_EMPTY_200_KA)) (ret unit)))
+          (if (eq status 204) (then (do (call res_write_static res TPL_EMPTY_204_KA)) (ret unit)))
+          (if (eq status 400) (then (do (call res_write_static res TPL_EMPTY_400_KA)) (ret unit)))
+          (if (eq status 404) (then (do (call res_write_static res TPL_EMPTY_404_KA)) (ret unit)))
+          (if (eq status 415) (then (do (call res_write_static res TPL_EMPTY_415_KA)) (ret unit)))))
+      (let wire (call hw::format_http_response (call hs::response status "text/plain" "") (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_text
+    (params (mut res Response) (val status i64) (ref body bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (eq status 200)
+        (then
+          (if (get res keep_alive)
+            (then (do (call res_write_prefixed_slice res TPL_PLAIN_KA body 0 (len body))))
+            (else (do (call res_write_prefixed_slice res TPL_PLAIN_CL body 0 (len body)))))
+          (ret unit)))
+      (let wire (call hw::format_http_response (call hs::response status "text/plain" body) (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_i64
+    (params (mut res Response) (val status i64) (val value i64))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (and (eq status 200) (ge (len (get res num_buf)) 32))
+        (then
+          (let nl (call cfmt::write_i64 (get res num_buf) 0 value))
+          (if (and (ge nl 0) (le nl (len (get res num_buf))))
+            (then
+              (let ds (get res dst_start))
+              (let dp (get res dst_pos))
+              (let dl (get res dst_lim))
+              (if (or (lt ds 0) (lt dp ds) (gt dp dl) (gt dl (len (get res dst)))) (then (set_field res state -2) (ret unit)))
+              (let pfx (select (get res keep_alive) TPL_PLAIN_KA TPL_PLAIN_CL))
+              (let wr (call emit_templated_or_write (get res cfd) pfx (get res num_buf) 0 nl (get res dst) ds dp dl))
+              (do (call record_write_result res wr))
+              (ret unit)))))
+      (let tb (alloc_bytes 32))
+      (let tl (call cfmt::write_i64 tb 0 value))
+      (let wire (call hw::format_http_response (call hs::response status "text/plain" (subslice_bytes tb 0 tl)) (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_json_slice
+    (params (mut res Response) (val status i64) (ref body bytes) (val off i64) (val length i64))
+    (eff alloc net)
+    (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
+    (ret unit)
+    (body
+      (if (eq status 200)
+        (then
+          (if (get res keep_alive)
+            (then (do (call res_write_prefixed_slice res TPL_JSON_KA body off length)))
+            (else (do (call res_write_prefixed_slice res TPL_JSON_CL body off length))))
+          (ret unit)))
+      (let wire (call hw::format_http_response (call hs::response status "application/json" (subslice_bytes body off length)) (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_json
+    (params (mut res Response) (val status i64) (ref body bytes))
+    (eff alloc net)
+    (ret unit)
+    (body (do (call res_json_slice res status body 0 (len body))) (ret unit)))
+
+  (fn res_json_auto_gzip_slice
+    (params (mut res Response) (ref req Request) (val status i64) (ref body bytes) (val off i64) (val length i64))
+    (eff alloc net)
+    (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
+    (ret unit)
+    (body
+      (if (and (eq status 200) (call req_accepts_encoding req "gzip"))
+        (then
+          (let dh (get res def_head))
+          (let dp (get res def_prev))
+          (let dout (get res def_out))
+          (let dsc (new def::DeflateScratch dh dp dout (new def::BitWriter dout 0 0 0)))
+          (let gn (call gz::gzip_compress_slice_into body off length dsc))
+          (if (and (gt gn 0) (le gn (len (get dsc out))))
+            (then
+              (let ds (get res dst_start))
+              (let dp0 (get res dst_pos))
+              (let dl (get res dst_lim))
+              (if (or (lt ds 0) (lt dp0 ds) (gt dp0 dl) (gt dl (len (get res dst)))) (then (set_field res state -2) (ret unit)))
+              (let pfx (select (get res keep_alive) TPL_JSON_GZ_KA TPL_JSON_GZ_CL))
+              (let wr (call emit_templated_or_write (get res cfd) pfx (get dsc out) 0 gn (get res dst) ds dp0 dl))
+              (do (call record_write_result res wr))
+              (ret unit)))))
+      (do (call res_json_slice res status body off length))
+      (ret unit)))
+
+  (fn res_html_slice
+    (params (mut res Response) (val status i64) (ref body bytes) (val off i64) (val length i64))
+    (eff alloc net)
+    (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
+    (ret unit)
+    (body
+      (if (eq status 200)
+        (then
+          (if (get res keep_alive)
+            (then (do (call res_write_prefixed_slice res TPL_HTML_KA body off length)))
+            (else (do (call res_write_prefixed_slice res TPL_HTML_CL body off length))))
+          (ret unit)))
+      (let wire (call hw::format_http_response (call hs::response status "text/html; charset=utf-8" (subslice_bytes body off length)) (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_html
+    (params (mut res Response) (val status i64) (ref body bytes))
+    (eff alloc net)
+    (ret unit)
+    (body (do (call res_html_slice res status body 0 (len body))) (ret unit)))
+
+  (fn res_bytes_slice
+    (params (mut res Response) (val status i64) (ref content_type bytes) (ref body bytes) (val off i64) (val length i64))
+    (eff alloc net)
+    (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
+    (ret unit)
+    (body
+      (if (eq status 200)
+        (then
+          (if (call cur::bytes_eq content_type "application/octet-stream")
+            (then
+              (let pfx (select (get res keep_alive) TPL_OCTET_KA TPL_OCTET_CL))
+              (do (call res_write_prefixed_slice res pfx body off length))
+              (ret unit)))
+          (if (call cur::bytes_eq content_type "application/json")
+            (then (do (call res_json_slice res 200 body off length)) (ret unit)))
+          (if (call cur::bytes_eq content_type "text/html; charset=utf-8")
+            (then (do (call res_html_slice res 200 body off length)) (ret unit)))
+          (if (call cur::bytes_eq content_type "text/plain")
+            (then
+              (let pfx2 (select (get res keep_alive) TPL_PLAIN_KA TPL_PLAIN_CL))
+              (do (call res_write_prefixed_slice res pfx2 body off length))
+              (ret unit)))))
+      (let wire (call hw::format_http_response (call hs::response status content_type (subslice_bytes body off length)) (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn res_jb
+    (params (ref res Response))
+    (eff alloc)
+    (ens (and (eq (get result count) 0) (eq (get result need_comma) 0) (eq (get result depth) 0)
+              (ge (get result count) 0) (le (get result count) (len (get result data)))))
+    (ret jb::JsonBuilder)
+    (body
+      (let b (new jb::JsonBuilder (get res jb_buf) 0 0 0))
+      (do (call jb::json_reset b))
+      (ret b)))
+
+  (fn res_sb
+    (params (ref res Response))
+    (eff alloc)
+    (ens (and (eq (get result count) 0) (ge (get result count) 0) (le (get result count) (len (get result data)))))
+    (ret sb::StrBuf)
+    (body
+      (let b (new sb::StrBuf (get res sb_buf) 0))
+      (do (call sb::str_buf_reset b))
+      (ret b)))
+
+  (fn res_send_jb
+    (params (mut res Response) (val status i64) (ref b jb::JsonBuilder))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (gt cnt (len (get b data)))) (then (set_field res state -2) (ret unit)))
+      (do (call res_json_slice res status (get b data) 0 cnt))
+      (ret unit)))
+
+  (fn res_send_jb_auto_gzip
+    (params (mut res Response) (ref req Request) (val status i64) (ref b jb::JsonBuilder))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (gt cnt (len (get b data)))) (then (set_field res state -2) (ret unit)))
+      (do (call res_json_auto_gzip_slice res req status (get b data) 0 cnt))
+      (ret unit)))
+
+  (fn res_send_sb
+    (params (mut res Response) (val status i64) (ref content_type bytes) (ref b sb::StrBuf))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let cnt (get b count))
+      (if (or (lt cnt 0) (gt cnt (len (get b data)))) (then (set_field res state -2) (ret unit)))
+      (do (call res_bytes_slice res status content_type (get b data) 0 cnt))
+      (ret unit)))
+
+  (fn res_send_envelope
+    (params (mut res Response) (ref env bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (let wire (call hw::format_http_response env (get res keep_alive)))
+      (do (call res_write_static res wire))
+      (ret unit)))
+
+  (fn is_safe_rel_path
+    (params (ref rel bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len rel))
+      (if (or (eq n 0) (gt n 512) (eq (load_u8 rel 0) 47)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 rel i))
+        (if (or (eq c 0) (eq c 92)) (then (ret false)))
+        (if (and (eq c 46) (lt (add i 1) n) (eq (load_u8 rel (add i 1)) 46)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn guess_mime
+    (params (ref rel bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len rel))
+      (if (and (ge n 5) (call cur::slices_eq rel (sub n 5) 5 ".html" 0 5)) (then (ret "text/html; charset=utf-8")))
+      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".css" 0 4)) (then (ret "text/css; charset=utf-8")))
+      (if (and (ge n 3) (call cur::slices_eq rel (sub n 3) 3 ".js" 0 3)) (then (ret "application/javascript; charset=utf-8")))
+      (if (and (ge n 5) (call cur::slices_eq rel (sub n 5) 5 ".json" 0 5)) (then (ret "application/json")))
+      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".svg" 0 4)) (then (ret "image/svg+xml")))
+      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".png" 0 4)) (then (ret "image/png")))
+      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".txt" 0 4)) (then (ret "text/plain; charset=utf-8")))
+      (ret "application/octet-stream")))
+
+  (fn res_static_file
+    (params (mut res Response) (ref req Request) (ref static_dir bytes) (ref rel_path bytes))
+    (eff alloc fs net)
+    (ret unit)
+    (body
+      (if (not (call is_safe_rel_path rel_path))
+        (then (do (call res_empty res 400)) (ret unit)))
+      (let pb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes pb static_dir))
+      (do (call sb::str_buf_push_u8 pb 47))
+      (do (call sb::str_buf_push_bytes pb rel_path))
+      (let full (call sb::str_buf_finish pb))
+      (let_mut chosen (alloc_bytes 0))
+      (let_mut enc "")
+      (let_mut found false)
+      (if (call req_accepts_encoding req "gzip")
+        (then
+          (let pgz (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes pgz full))
+          (do (call sb::str_buf_push_bytes pgz ".gz"))
+          (let gzp (call sb::str_buf_finish pgz))
+          (if (call fsf::exists gzp) (then (set chosen gzp) (set enc "gzip") (set found true)))))
+      (if (not found)
+        (then
+          (if (not (call fsf::exists full)) (then (do (call res_empty res 404)) (ret unit)))
+          (set chosen full)))
+      (let data (call fsf::read_bytes chosen))
+      (let hp (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes hp "HTTP/1.1 200 OK\r\nContent-Type: "))
+      (do (call sb::str_buf_push_bytes hp (call guess_mime rel_path)))
+      (if (gt (len enc) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hp "\r\nContent-Encoding: "))
+          (do (call sb::str_buf_push_bytes hp enc))))
+      (if (get res keep_alive)
+        (then (do (call sb::str_buf_push_bytes hp "\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")))
+        (else (do (call sb::str_buf_push_bytes hp "\r\nVary: Accept-Encoding\r\nConnection: close\r\nContent-Length: "))))
+      (do (call res_write_prefixed_slice res (call sb::str_buf_as_bytes hp) data 0 (len data)))
+      (ret unit)))
+)
