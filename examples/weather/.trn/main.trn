@@ -23,14 +23,6 @@
   (const DEFAULT_API_BASE bytes "https://api.open-meteo.com")
   (const USAGE_TEXT bytes "Usage: weather [command] [options]\n\nCommands:\n  serve [options]      Start live Pave Weather Dashboard (default)\n  now <city>           Fetch and print current weather + 3-day outlook\n\nOptions:\n  -H, --host <ip>      Bind address (default: 127.0.0.1)\n  -p, --port <n>       TCP port, 0 for ephemeral (default: 8080)\n  -d, --db <path>      Local cache & favorites store (default: weather.tkv)\n  -u, --unit <f|c>     Temperature unit for 'now' (default: f)\n      --cache-ttl <s>  Forecast cache TTL in seconds (default: 600)\n      --geo-base <url> Geocoding API base URL\n      --api-base <url> Forecast API base URL\n      --dev            Enable /__dev/boot live-reload hook for 'terrane dev'\n  -h, --help           Show this help message\n  -V, --version        Show version")
 
-  (fn eq_lit
-    (params (ref a bytes) (ref b bytes))
-    (eff)
-    (ret bool)
-    (body
-      (if (ne (len a) (len b)) (then (ret false)))
-      (ret (call cur::slices_eq a 0 (len a) b 0 (len b)))))
-
   (fn cmd_now
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref tunit bytes) (ref args bytes))
@@ -87,7 +79,7 @@
       (let hum_s (call jp::get_raw_at json cs ce "relative_humidity_2m" "--"))
       (let wind_s (call jp::get_raw_at json cs ce "wind_speed_10m" "--"))
       (let wcode (call jp::get_i64_at json cs ce "weather_code" 0))
-      (let is_c (call eq_lit tunit "c"))
+      (let is_c (call cur::bytes_eq tunit "c"))
       (let t_unit (select is_c " C" " F"))
       (let w_unit (select is_c " km/h" " mph"))
       (let hdr (call sb::str_buf_new 128))
@@ -246,9 +238,9 @@
       (let db_path (call cli::option_str args "-d" "" (get cfg db_path)))
       (let tunit (call cli::option_str args "-u" "" (get cfg unit)))
       (let cmd (call cli::positional_at args 0 VALUE_FLAGS))
-      (if (or (eq (len cmd) 0) (call eq_lit cmd "serve"))
+      (if (or (eq (len cmd) 0) (call cur::bytes_eq cmd "serve"))
         (then (ret (call cmd_serve host_s port (get cfg dev) (get cfg geo_base) (get cfg api_base) db_path (get cfg cache_ttl)))))
-      (if (call eq_lit cmd "now")
+      (if (call cur::bytes_eq cmd "now")
         (then (ret (call cmd_now (get cfg geo_base) (get cfg api_base) db_path (get cfg cache_ttl) tunit args))))
       (ret (call app::die_unknown_cmd cmd))))
 )

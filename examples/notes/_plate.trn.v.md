@@ -6,12 +6,12 @@ SVGs, `ext/pave/{page,hyper,dev}` native Terrane Wasm hypermedia helpers, and em
 (`ext/sqlite/db`) compiled into a single self-contained native binary.
 
 ## Permissions
-- Only: `alloc, io, fs, clock, net`
+- Only: `alloc, async, io, fs, clock, net, rng`
 
 ## Dependencies
-- `std` (allow: `alloc, io, fs, clock, net`)
-- `ext/pave` (allow: `alloc`)
-- `ext/http` (allow: `alloc, io, clock, net`)
+- `std` (allow: `alloc, async, io, fs, clock, net, rng`)
+- `ext/pave` (allow: `alloc, net`)
+- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)

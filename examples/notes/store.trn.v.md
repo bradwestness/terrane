@@ -9,6 +9,7 @@ filtered Pave HTML list rendering (`render_notes_list`), and JSON API export (`n
 
 ## Dependencies
 - `std` (allow: `alloc, io, fs`)
+- `ext/pave` (allow: `alloc`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
 
 ## Limits

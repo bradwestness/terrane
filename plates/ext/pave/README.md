@@ -8,6 +8,8 @@ It pairs Terrane's compile-time verified multi-format templates (`views/*.{html,
 | Module | Purpose |
 | :--- | :--- |
 | [`page.trn.v.md`](page.trn.v.md) | `html_ok`, `partial_ok`, `xml_ok`, `rss_ok`, `page_or_partial`, `redirect_see_other`, `redirect_smart`, `route_path`, `query_or`, `form_or` |
+| [`router.trn.v.md`](router.trn.v.md) | Zero-allocation typed multi-param URL routing (`:param`, `:id:int`, `*wildcard`), route groups, reverse URL formatting (`url_for_*`), `Accept` negotiation, `405 Allow`, and RFC 9457 `application/problem+json` |
+| [`app.trn.v.md`](app.trn.v.md) | Zero-allocation bridge composing Pave views (`res_html_sb`), typed routing, HATEOAS headers, smart redirects, RFC 9457 errors, and `/__dev/boot` + `/favicon.ico` directly onto `ext/http/app` |
 | [`hyper.trn.v.md`](hyper.trn.v.md) | Pave HATEOAS request/response headers (`is_pave_request`, `pave_redirect`, `pave_with_push_url`, etc.) and embedded zero-CDN Terrane Wasm client (`pave_client_script_tag`) |
 | [`client.trn.v.md`](client.trn.v.md) | Z3-verified `Only: alloc, dom` Terrane WebAssembly HATEOAS browser driver (`3.6 KB`) handling declarative `pave-*` clicks, forms, debounced triggers, `fetch`, and DOM/OOB swaps |
 | [`attrs.trn.v.md`](attrs.trn.v.md) | Z3-verified `pave-*` HATEOAS & SSE attribute builders over `std/html/builder::HtmlBuilder` with cross-plate `## Invariants` |
