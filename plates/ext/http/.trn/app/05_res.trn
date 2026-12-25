@@ -229,7 +229,7 @@
           (let dh (get res def_head))
           (let dp (get res def_prev))
           (let dout (get res def_out))
-          (let dsc (new def::DeflateScratch dh dp dout (new def::BitWriter dout 0 0 0)))
+          (let dsc (new def::DeflateScratch dh dp dout (new def::BitWriter dout 0 0 0) 0))
           (let gn (call gz::gzip_compress_slice_into body off length dsc))
           (if (and (gt gn 0) (le gn (len (get dsc out))))
             (then
