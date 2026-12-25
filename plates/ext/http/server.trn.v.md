@@ -76,10 +76,42 @@ formatted access log line to stdout.
 Validates `0 <= port <= 65535`, binds a `SO_REUSEPORT` TCP listener via
 `std/http/serve::listen_reuseport` (backlog `4096`), and returns `ServerListener { ok, fd, port }`.
 
+### `parse_cpus_allowed_list(status_raw: bytes) -> int`
+
+Parses the `Cpus_allowed_list:` entry from Linux `/proc/self/status` (e.g. `0-7` or `0,2,4-7`,
+reflecting Docker `--cpuset-cpus` and `taskset` affinity) and returns the count of allowed logical
+CPUs (`0..=1024`), or `0` if absent.
+
+- Returns `0 <= result <= 1024`
+
+| status_raw | returns |
+| --- | --- |
+| "Name:\tserver\nCpus_allowed_list:\t0-3\n" | 4 |
+| "Cpus_allowed_list:\t0,2,4-7\n" | 6 |
+| "Name:\tserver\n" | 0 |
+
+### `parse_cgroup_cpu_max(raw: bytes) -> int`
+
+Parses a Linux cgroup v2 `/sys/fs/cgroup/cpu.max` line (`"<quota> <period>"` or `"max <period>"`)
+and returns `ceil(quota / period)` clamped to `1..=1024`, or `0` when unlimited (`"max"`) or
+malformed.
+
+- Returns `0 <= result <= 1024`
+
+| raw | returns |
+| --- | --- |
+| "400000 100000\n" | 4 |
+| "150000 100000\n" | 2 |
+| "max 100000\n" | 0 |
+| "" | 0 |
+
 ### `default_worker_count() -> int`
 
-Detects online CPU count from `/sys/devices/system/cpu/online` on Linux (falling back to `4` on
-macOS/Windows or restricted environments) and clamps the result to `1..=64`.
+Detects the container-aware available CPU count on Linux by reading `/proc/self/status`
+(`Cpus_allowed_list:`, honoring Docker `--cpuset-cpus` and `taskset`), falling back to
+`/sys/devices/system/cpu/online`, and capping by any finite cgroup v2 quota in
+`/sys/fs/cgroup/cpu.max` (falling back to `4` on macOS/Windows or restricted environments),
+clamped to `1..=64`.
 
 - Returns `1 <= result <= 64`
 

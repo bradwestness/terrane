@@ -164,26 +164,24 @@
       (do (call con::println (call mw::format_access_log method target status elapsed)))
       (ret unit)))
 
-  ; Parses Linux `/sys/devices/system/cpu/online` (e.g. "0-23\n") or falls back to 4, clamped to 1..=64.
-  (fn default_worker_count
-    (params)
-    (eff alloc fs)
-    (ens (and (ge result 1) (le result 64)))
+  ; Parses a Linux CPU range list slice (e.g. "0-7" or "0,2,4-7") into a CPU count (0..=1024).
+  (fn parse_cpu_list_slice
+    (params (ref raw bytes) (val start i64) (val end_pos i64))
+    (eff)
+    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
+    (ens (and (ge result 0) (le result 1024)))
     (ret i64)
     (body
-      (let raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
-      (let n (len raw))
-      (if (eq n 0) (then (ret 4)))
       (let_mut tot 0)
       (let_mut cur 0)
       (let_mut rstart 0)
       (let_mut in_num false)
       (let_mut has_range false)
-      (let_mut i 0)
+      (let_mut i start)
       (while
-        (inv (and (ge i 0) (le i n) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
-        (decreases (sub n i))
-        (lt i n)
+        (inv (and (ge i start) (le i end_pos) (ge tot 0) (le tot 1024) (ge cur 0) (le cur 1024) (ge rstart 0) (le rstart 1024)))
+        (decreases (sub end_pos i))
+        (lt i end_pos)
         (let c (load_u8 raw i))
         (if (and (ge c 48) (le c 57))
           (then
@@ -212,7 +210,76 @@
           (let span (select (and has_range (ge cur rstart)) (add (sub cur rstart) 1) 1))
           (let nt (add tot span))
           (set tot (select (le nt 1024) nt 1024))))
-      (if (le tot 0) (then (ret 4)))
+      (ret tot)))
+
+  ; Parses `Cpus_allowed_list:` from Linux `/proc/self/status` (honors Docker `--cpuset-cpus` & `taskset`).
+  (fn parse_cpus_allowed_list
+    (params (ref status_raw bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 1024)))
+    (ret i64)
+    (body
+      (let n (len status_raw))
+      (let idx (call cur::index_of_slice status_raw 0 "Cpus_allowed_list:"))
+      (if (or (lt idx 0) (gt idx (sub n 18))) (then (ret 0)))
+      (let vs (add idx 18))
+      (let nl (call cur::index_of_byte status_raw vs n 10))
+      (let ve (select (and (ge nl vs) (le nl n)) nl n))
+      (ret (call parse_cpu_list_slice status_raw vs ve))))
+
+  ; Parses Linux cgroup v2 `/sys/fs/cgroup/cpu.max` ("<quota> <period>" or "max <period>"), returning ceil(quota/period) or 0.
+  (fn parse_cgroup_cpu_max
+    (params (ref raw bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 1024)))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (if (lt n 3) (then (ret 0)))
+      (if (eq (load_u8 raw 0) 109) (then (ret 0)))
+      (let_mut i 0)
+      (let_mut quota 0)
+      (while (inv (and (ge i 0) (le i n) (ge quota 0) (le quota 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (lt quota 100000000000) (then (set quota (add (mul quota 10) (sub c 48))))))
+          (else (break)))
+        (set i (add i 1)))
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (or (eq (load_u8 raw i) 32) (eq (load_u8 raw i) 9)))
+        (set i (add i 1)))
+      (let_mut period 0)
+      (while (inv (and (ge i 0) (le i n) (ge period 0) (le period 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c2 (load_u8 raw i))
+        (if (and (ge c2 48) (le c2 57))
+          (then
+            (if (lt period 100000000000) (then (set period (add (mul period 10) (sub c2 48))))))
+          (else (break)))
+        (set i (add i 1)))
+      (if (or (le quota 0) (le period 0)) (then (ret 0)))
+      (let cpus (div (add quota (sub period 1)) period))
+      (if (lt cpus 1) (then (ret 1)))
+      (if (gt cpus 1024) (then (ret 1024)))
+      (ret cpus)))
+
+  ; Container-aware Linux CPU count (`/proc/self/status` cpuset capped by cgroup v2 `cpu.max`, fallback `cpu/online` or 4), clamped to 1..=64.
+  (fn default_worker_count
+    (params)
+    (eff alloc fs)
+    (ens (and (ge result 1) (le result 64)))
+    (ret i64)
+    (body
+      (let st_raw (host fs.read_bytes "/proc/self/status"))
+      (let_mut tot (call parse_cpus_allowed_list st_raw))
+      (if (le tot 0)
+        (then
+          (let on_raw (host fs.read_bytes "/sys/devices/system/cpu/online"))
+          (set tot (call parse_cpu_list_slice on_raw 0 (len on_raw)))))
+      (if (le tot 0) (then (set tot 4)))
+      (let cg_raw (host fs.read_bytes "/sys/fs/cgroup/cpu.max"))
+      (let cg_cap (call parse_cgroup_cpu_max cg_raw))
+      (if (and (gt cg_cap 0) (lt cg_cap tot)) (then (set tot cg_cap)))
+      (if (lt tot 1) (then (ret 1)))
       (if (gt tot 64) (then (ret 64)))
       (ret tot)))
 

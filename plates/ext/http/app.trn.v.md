@@ -3,10 +3,10 @@
 High-level, zero-allocation multi-core HTTP/1.1 application runtime for Terrane web services,
 REST APIs, Pave SSR apps, and benchmarks. Combines `SO_REUSEPORT` worker sharding,
 `epoll`/`kqueue`/`io_uring` connection pooling (`ext/http/server`), pipelined `tx_buf`/`out_slab`
-batching, zero-copy `Request` slices, streaming templated `Response` writers backed by reusable
-per-worker `StrBuf`, `JsonBuilder`, and `DeflateScratch` buffers, lazy `4 MiB` large-request
-handling, and automatic per-request `arena_scope` reclamation so handlers cannot leak the worker
-arena.
+batching, zero-copy `Request` slices, streaming templated `Response` writers with per-worker
+1-second cached RFC 9110 `Date` headers and reusable `StrBuf`, `JsonBuilder`, and `DeflateScratch`
+buffers, lazy `4 MiB` large-request handling, and automatic per-request `arena_scope` reclamation
+so handlers cannot leak the worker arena.
 
 ## Permissions
 - Only: `alloc, async, clock, fs, io, net, rng`

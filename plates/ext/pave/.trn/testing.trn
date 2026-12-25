@@ -113,7 +113,7 @@
       (let hend (select (and (gt hlen0 0) (le hlen0 used)) hlen0 (call find_crlf2 wire)))
       (let req (new app::Request wire 0 used hend mo ml po pl qo ql flags))
       (let dst (alloc_bytes 262144))
-      (let res (new app::Response -1 false dst 0 0 262144 0 (alloc_bytes 32) (alloc_bytes 16384) (alloc_bytes 16384) (alloc 32768) (alloc 32768) (alloc_bytes 32768) (alloc_bytes 4096) 0))
+      (let res (new app::Response -1 false dst 0 0 262144 0 (alloc_bytes 32) (alloc_bytes 16384) (alloc_bytes 16384) (alloc 32768) (alloc 32768) (alloc_bytes 32768) (alloc_bytes 4096) 0 (alloc_bytes 0) (alloc_bytes 0) (alloc 0)))
       (do (call_fn handler req res))
       (if (eq (get res state) 0) (then (do (call app::res_empty res 404))))
       (let dp (get res dst_pos))

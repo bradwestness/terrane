@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
 ### Added
+- **RFC 9110 Cached `Date` Headers & Container-Aware CPU Sizing (`ext/http/app`, `ext/http/server`, `ext/host/worker`, `tools/common/os`):**
+  - **`ext/http/app` (`609/609` proofs):** Packed all 11 keep-alive response templates into a single per-worker flat slab with in-place 1-second RFC 9110 IMF-fixdate `Date` patching (`refresh_dated_templates`), emitting a compliant `Date` header on every HTTP response (including custom headers, static files, compressed JSON, and envelopes) with zero per-request formatting cost.
+  - **Container-Aware CPU Detection (`ext/http/server` `660/660` proofs, `ext/host/worker` `140/140` proofs, `tools/common/os` `160/160` proofs):** Updated `default_worker_count()`, `cpu_count()`, and `host_cpu_count()` to honor Linux `/proc/self/status` `Cpus_allowed_list:` (Docker `--cpuset-cpus` / `taskset`) and cgroup v2 `/sys/fs/cgroup/cpu.max` quotas before falling back to `/sys/devices/system/cpu/online`, preventing worker oversubscription inside pinned containers.
+  - **Upstream Benchmark Packaging (`benchmarks/web_frameworks`, `benchmarks/httparena`, `Containerfile`):** Added upstream Mustache language templates (`benchmarks/web_frameworks/upstream/{config.yaml,Dockerfile}`), `HEALTHCHECK` support, `DATABASE_MAX_CONN` worker capping and `uneven-con` subscription for HttpArena (dropping TLS-only `8gbit` from plaintext `meta.json`), pinned GHCR toolchain images to `0.13.0`, and upgraded `benchmarks/run-benchmarks.sh` to enforce RFC 9110 `Date` headers, `--cpuset-cpus=0-3`, 64 KiB chunked `/spec`, and 201-row HttpArena `/fortunes` sizing.
 - **Self-Cleaning Bounded `.terrane/cache/`, Sharded Proof Index & `terrane clean` (`tools/common/cache`, `cli/argv/router`, `tools/terrane_verify`, `tools/terrane_build`):**
   - **256-Shard Compact Proof Cache (`tools/common/cache` `166/166` proofs, `7,199 B` Wasm):** Replaced per-obligation 1-byte `.terrane/cache/proofs/<hash>.ok` files (which incurred 4 KB filesystem block overhead per obligation) with 256 fixed `.terrane/cache/proofs/s<xx>.idx` shard files capped at `1,024` entries (`64 KiB`) each (`16 MiB` hard ceiling for up to `262,144` cached proofs, with backward-compatible read support for legacy `.ok` files).
   - **Automatic Bounded Cache Eviction:** Added FIFO index-tracked eviction (`cache_touch_and_prune` / `cache_prune_dir_if_over`) across `.terrane/cache/artifacts` (`<= 128` entries), `.terrane/cache/trno` (`<= 512` entries), and `.terrane/cache/aot` (`<= 64` entries) so workspace caches stay compact automatically without manual maintenance.

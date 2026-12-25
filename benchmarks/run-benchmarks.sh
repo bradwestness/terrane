@@ -44,6 +44,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+CPU_LIMIT_ARGS=()
+if [ "$CTR" = "docker" ]; then
+  CPU_LIMIT_ARGS=(--cpuset-cpus=0-3)
+elif grep -qw cpuset /sys/fs/cgroup/user.slice/user-"$(id -u)".slice/cgroup.controllers 2>/dev/null; then
+  CPU_LIMIT_ARGS=(--cpuset-cpus=0-3)
+fi
+
 build_local_toolchain_image() {
   echo "==> Staging local release archive (${TRIPLE}) and building Containerfile -> terrane-local:dev"
   mkdir -p "${TMP_STAGE}/pkg/plates" "${TMP_STAGE}/ctx/dist"
@@ -68,13 +75,20 @@ run_web_frameworks() {
 
   echo "==> Starting web_frameworks container on 127.0.0.1:13000"
   "$CTR" run -d --name "$WF_CTR" --label terrane.testcontainer=1 \
+    "${CPU_LIMIT_ARGS[@]}" \
     -p 127.0.0.1:13000:3000 \
     localhost/terrane-bench-web-frameworks:dev >/dev/null
 
   python3 - <<'PY'
-import hashlib, http.client, json, socket, time, urllib.error, urllib.request
+import email.utils, hashlib, http.client, json, re, socket, time, urllib.error, urllib.request
 
 BASE = "http://127.0.0.1:13000"
+IMF_FIXDATE = re.compile(
+    r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} "
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"\d{4} \d{2}:\d{2}:\d{2} GMT$"
+)
+
 for _ in range(60):
     try:
         with urllib.request.urlopen(BASE + "/", timeout=1) as r:
@@ -85,10 +99,21 @@ for _ in range(60):
 else:
     raise RuntimeError("web_frameworks container failed to start")
 
+def check_date_header(headers):
+    vals = headers.get_all("Date") or []
+    assert len(vals) == 1, f"expected 1 Date header, got {vals!r}"
+    assert IMF_FIXDATE.match(vals[0]), f"Date not IMF-fixdate: {vals[0]!r}"
+    ts = email.utils.parsedate_to_datetime(vals[0]).timestamp()
+    drift = abs(time.time() - ts)
+    assert drift <= 60, f"Date header drift {drift:.1f}s > 60s ({vals[0]!r})"
+    assert not headers.get_all("Content-Encoding"), "unexpected Content-Encoding"
+
 def req(method, path, body=None, headers=None):
     r = urllib.request.Request(BASE + path, data=body, headers=headers or {}, method=method)
     try:
         with urllib.request.urlopen(r, timeout=10) as resp:
+            if 200 <= resp.status < 300:
+                check_date_header(resp.headers)
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -223,15 +248,37 @@ CREATE TABLE fortune (
 );
 INSERT INTO fortune VALUES
   (1, 'fortune: No such file or directory'),
-  (2, '<script>alert("This should not be displayed in a browser alert box.");</script>'),
-  (3, 'A computer scientist is someone who fixes things that aren''t broken.');
+  (2, 'A computer scientist is someone who fixes things that aren''t broken.'),
+  (3, 'After enough decimal places, nobody gives a damn.'),
+  (4, 'A bad random number generator: 1, 1, 1, 1, 1, 4.33e+67, 1, 1, 1'),
+  (5, 'A computer program does what you tell it to do, not what you want it to do.'),
+  (6, 'Emacs is a nice operating system, but I prefer UNIX. — Tom Christaensen'),
+  (7, 'Any program that runs right is obsolete.'),
+  (8, 'A list is only as strong as its weakest link. — Donald Knuth'),
+  (9, 'Feature: A bug with seniority.'),
+  (10, 'Computers make very fast, very accurate mistakes.'),
+  (11, '<script>alert("This should not be displayed in a browser alert box.");</script>'),
+  (12, 'フレームワークのベンチマーク');
+INSERT INTO fortune (id, message)
+SELECT g, CASE g % 7
+    WHEN 0 THEN 'Adage #' || g || ': "Premature optimization is the root of all evil." — D. Knuth'
+    WHEN 1 THEN 'Adage #' || g || ': There are 10 kinds of people: those who understand binary & those who don''t.'
+    WHEN 2 THEN 'Adage #' || g || ': Walking on water & developing from a spec are easy if both are frozen — E. Berard'
+    WHEN 3 THEN 'Adage #' || g || ': In theory there is no difference between theory & practice. In practice there is.'
+    WHEN 4 THEN 'Adage #' || g || ': "It''s not a bug, it''s an undocumented feature." — anonymous'
+    WHEN 5 THEN 'Adage #' || g || ': The cheapest, fastest & most reliable components are those that aren''t there.'
+    ELSE       'Adage #' || g || ': Programs must be written for people to read & only incidentally for machines to execute.'
+END
+FROM generate_series(13, 200) AS g;
 SQL
 
   echo "==> Starting httparena container on 127.0.0.1:18080 wired to Postgres + /data"
   "$CTR" run -d --name "$HA_CTR" --network "$NET_NAME" --label terrane.testcontainer=1 \
+    "${CPU_LIMIT_ARGS[@]}" \
     -p 127.0.0.1:18080:8080 \
     -v "${TMP_STAGE}/data:/data:ro,Z" \
     -e "DATABASE_URL=postgres://bench:benchpass@${PG_CTR}:5432/arena" \
+    -e "DATABASE_MAX_CONN=256" \
     localhost/terrane-bench-httparena:dev >/dev/null
 
   python3 - <<'PY'
@@ -307,7 +354,7 @@ assert st == 200 and h.get("Content-Encoding") == "gzip" and gzip.decompress(b).
 st, h, b = req("GET", "/static/%2e%2e/dataset.json")
 assert st in (400, 404), st
 
-# 5. /spec (GET, HEAD, OPTIONS, POST) and /spec/headers
+# 5. /spec (GET, HEAD, OPTIONS, POST CL + chunked 64 KiB) and /spec/headers (GET + POST)
 assert req("GET", "/spec")[2] == b"spec ok"
 st, h, b = req("HEAD", "/spec")
 assert st == 200 and h.get("Content-Length") == "7" and b == b""
@@ -315,8 +362,28 @@ st, h, b = req("OPTIONS", "/spec")
 assert st == 200 and "POST" in h.get("Allow", "")
 st, h, b = req("GET", "/spec/headers", headers={"X-Terrane-Probe": "alpha"})
 assert st == 200 and b"X-Terrane-Probe: alpha" in b
+st, h, b = req("POST", "/spec/headers", b"read and discarded", headers={"X-Terrane-Probe": "beta"})
+assert st == 200 and b"X-Terrane-Probe: beta" in b
+spec_payload = bytes((i * 73 + 19) & 0xFF for i in range(65536))
+st, h, b = req("POST", "/spec", spec_payload, headers={"Content-Type": ""})
+assert st == 200 and b == spec_payload, (st, len(b))
+with socket.create_connection(("127.0.0.1", 18080), timeout=10) as s:
+    hdr = b"POST /spec HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    s.sendall(hdr)
+    for off in range(0, len(spec_payload), 8192):
+        ch = spec_payload[off:off+8192]
+        s.sendall(f"{len(ch):x}\r\n".encode() + ch + b"\r\n")
+    s.sendall(b"0\r\n\r\n")
+    raw = b""
+    while True:
+        c = s.recv(16384)
+        if not c:
+            break
+        raw += c
+    head_s, _, body_s = raw.partition(b"\r\n\r\n")
+    assert head_s.startswith(b"HTTP/1.1 200 OK") and body_s == spec_payload, (head_s[:80], len(body_s))
 
-# 6. Live PostgreSQL /async-db and /fortunes
+# 6. Live PostgreSQL /async-db and 201-row /fortunes (matching HttpArena validate.sh)
 st, h, b = req("GET", "/async-db?min=10&max=50&limit=50")
 assert st == 200, (st, b)
 dbj = json.loads(b)
@@ -326,7 +393,12 @@ assert dbj["items"][0]["tags"] == ["a", "b"] and dbj["items"][0]["rating"] == {"
 st, h, b = req("GET", "/fortunes")
 assert st == 200 and "text/html" in h.get("Content-Type", "")
 html = b.decode("utf-8")
+assert "<!doctype html>" in html.lower()
+tr_count = html.lower().count("<tr")
+assert 201 <= tr_count <= 210, f"expected 201..210 <tr> tags, got {tr_count}"
+assert 18432 <= len(b) <= 65536, f"expected 18432..65536 bytes, got {len(b)}"
 assert "&lt;script&gt;alert(&quot;This should not be displayed in a browser alert box.&quot;);&lt;/script&gt;" in html, html
+assert "<script>alert" not in html
 assert "Additional fortune added at request time." in html
 assert "aren&#39;t broken." in html
 # Verify sorted order: '<script>...' < 'A computer...' < 'Additional...' < 'fortune:...'

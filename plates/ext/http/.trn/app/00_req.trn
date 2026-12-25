@@ -40,7 +40,10 @@
     (field def_prev buf)
     (field def_out bytes)
     (field hdr_buf bytes)
-    (field hdr_len i64))
+    (field hdr_len i64)
+    (field date_hdr bytes)
+    (field tpl_slab bytes)
+    (field tpl_offs buf))
 
   (fn_type AppHandler
     (params Request Response)

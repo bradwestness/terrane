@@ -272,10 +272,12 @@
       (let tx_buf (alloc_bytes 32768))
       (let ls (new LargeScratch (alloc_bytes 0) (alloc_bytes 0) (alloc 0)))
       (let wb (call make_worker_buffers))
+      (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) (host clock.now)))
       (while (inv true) true
         (if (ne (call at::atomic_load stop_flag) 0) (then (break)))
         (let pr (call xsrv::pool_wait pool 100))
         (if (le pr 0) (then (continue)))
+        (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) (host clock.now)))
         (let n_ev (select (gt pr 128) 128 pr))
         (let_mut pi 0)
         (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128))) (decreases (sub n_ev pi)) (lt pi n_ev)
