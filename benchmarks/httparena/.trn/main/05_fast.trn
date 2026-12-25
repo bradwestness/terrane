@@ -77,7 +77,7 @@
             (else (if (not (call http::write_all cfd (subslice_bytes body boff blen))) (then (ret -2)))))))
       (ret dst_pos)))
 
-  ; Zero-allocation compressed JSON writer reading `sc.json_buf[0..jn)` and reusing worker `def_sc` / `br_sc` scratch!
+  ; Zero-allocation compressed JSON writer reading `sc.json_jb.data[0..jn)` and reusing worker `def_sc` / `br_sc` scratch!
   (fn emit_json_compressed_slice_into
     (params (val cfd i64) (val jn i64) (val want_gz bool) (val want_br bool)
             (mut sc WorkerScratch) (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
@@ -85,7 +85,8 @@
     (req (and (ge jn 0) (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))))
     (ret i64)
     (body
-      (let body (get sc json_buf))
+      (let jjb (get sc json_jb))
+      (let body (get jjb data))
       (if (gt jn (len body)) (then (ret -2)))
       (if want_gz
         (then
@@ -294,8 +295,9 @@
         (then (set mult0 (call core::parse_query_i64_slice raw qo ql "m" 1))))
       (let cc (select (lt cnt0 0) 0 (select (gt cnt0 10000) 10000 cnt0)))
       (let cm (select (lt mult0 -1000000) -1000000 (select (gt mult0 1000000) 1000000 mult0)))
-      (let jbuf (get sc json_buf))
-      (let jn (call core::render_indexed_dataset_into ds_idx cc cm jbuf))
+      (let jjb (get sc json_jb))
+      (let jn (call core::render_indexed_dataset_jb ds_idx cc cm jjb))
+      (let jbuf (get jjb data))
       (let_mut want_gz false)
       (let_mut want_br false)
       (if (and has_ae (ge hend_f req_s) (le hend_f req_e))

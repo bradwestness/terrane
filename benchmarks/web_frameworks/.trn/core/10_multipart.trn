@@ -4,6 +4,16 @@
   (use std/alloc/sha256 as sha)
   (use std/json/builder as jb)
 
+  ; RFC 2046 section 5.1.1 `bcharsnospace`: DIGIT / ALPHA / ' ( ) + _ , - . / : = ?
+  (fn is_bchar_nospace
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (then (ret true)))
+      (ret (or (eq c 39) (eq c 40) (eq c 41) (eq c 43) (eq c 44) (eq c 45) (eq c 46) (eq c 47)
+               (eq c 58) (eq c 61) (eq c 63) (eq c 95)))))
+
   (fn extract_multipart_boundary
     (params (ref ct bytes))
     (eff alloc)
@@ -41,9 +51,11 @@
             (while (inv (and (ge vs (add eqp 1)) (le vs ve) (le ve pe))) (decreases (sub ve vs))
               (and (gt ve vs) (or (eq (load_u8 ct (sub ve 1)) 32) (eq (load_u8 ct (sub ve 1)) 9)))
               (set ve (sub ve 1)))
+            (let_mut quoted false)
             (if (and (ge (sub ve vs) 2) (eq (load_u8 ct vs) 34))
               (then
                 (if (ne (load_u8 ct (sub ve 1)) 34) (then (ret (alloc_bytes 0))))
+                (set quoted true)
                 (set vs (add vs 1))
                 (set ve (sub ve 1)))
               (else
@@ -53,7 +65,8 @@
             (let_mut bi vs)
             (while (inv (and (ge bi vs) (le bi ve))) (decreases (sub ve bi)) (lt bi ve)
               (let bc (load_u8 ct bi))
-              (if (or (le bc 32) (ge bc 127)) (then (ret (alloc_bytes 0))))
+              (let ok_sp (and quoted (eq bc 32) (lt (add bi 1) ve)))
+              (if (and (not ok_sp) (not (call is_bchar_nospace bc))) (then (ret (alloc_bytes 0))))
               (set bi (add bi 1)))
             (let out (alloc_bytes (add 1 blen)))
             (store_u8 out 0 0)
@@ -114,8 +127,25 @@
         (set g (add g 1)))
       (ret unit)))
 
+  ; Checks whether `body[after..end)` validly terminates a multipart delimiter (`--`, `\r\n`, `\n`, or LWSP + CRLF/LF).
+  (fn is_delim_tail
+    (params (ref body bytes) (val after i64) (val end i64))
+    (eff)
+    (req (and (ge after 0) (le after end) (le end (len body))))
+    (ret bool)
+    (body
+      (if (and (le (add after 2) end) (eq (load_u8 body after) 45) (eq (load_u8 body (add after 1)) 45))
+        (then (ret true)))
+      (let_mut p after)
+      (while (inv (and (ge p after) (le p end))) (decreases (sub end p))
+        (and (lt p end) (or (eq (load_u8 body p) 32) (eq (load_u8 body p) 9)))
+        (set p (add p 1)))
+      (if (and (le (add p 2) end) (eq (load_u8 body p) 13) (eq (load_u8 body (add p 1)) 10)) (then (ret true)))
+      (if (and (lt p end) (eq (load_u8 body p) 10)) (then (ret true)))
+      (ret false)))
+
   (fn find_delim
-    (params (ref body bytes) (val start i64) (val end i64) (ref delim bytes))
+    (params (ref body bytes) (val start i64) (val end i64) (ref delim bytes) (val require_nl bool))
     (eff)
     (req (and (ge start 0) (le start end) (le end (len body)) (gt (len delim) 0)))
     (ens (or (eq result -1) (and (ge result start) (le (add result (len delim)) end))))
@@ -128,7 +158,10 @@
       (let_mut i start)
       (while (inv (and (ge i start) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
         (if (and (eq (load_u8 body i) d0) (call cur::slices_eq body i dn delim 0 dn))
-          (then (ret i)))
+          (then
+            (let nl_ok (or (not require_nl) (and (gt i start) (eq (load_u8 body (sub i 1)) 10))))
+            (if (and nl_ok (call is_delim_tail body (add i dn) end))
+              (then (ret i)))))
         (set i (add i 1)))
       (ret -1)))
 
@@ -147,8 +180,9 @@
       (store_u8 delim 1 45)
       (copy_bytes delim 2 boundary 0 bn)
       (let dlen (add bn 2))
-      (let p0 (call find_delim body start n delim))
+      (let p0 (call find_delim body start n delim false))
       (if (lt p0 start) (then (ret (alloc_bytes 0))))
+      (if (and (gt p0 start) (ne (load_u8 body (sub p0 1)) 10)) (then (ret (alloc_bytes 0))))
       (let disp (alloc 2))
       (let_mut pos (add p0 dlen))
       (let_mut closed false)
@@ -181,8 +215,8 @@
             (then (set h_end scan) (set b_start (add scan 2)) (break)))
           (set scan (add scan 1)))
         (if (or (lt h_end pos) (gt h_end n) (lt b_start pos) (gt b_start n)) (then (ret (alloc_bytes 0))))
-        ; Find next boundary delimiter
-        (let nxt (call find_delim body b_start n delim))
+        ; Find next boundary delimiter (must start on a new line and end with CRLF/LF/`--`)
+        (let nxt (call find_delim body b_start n delim true))
         (if (lt nxt b_start) (then (ret (alloc_bytes 0))))
         ; Trim preceding CRLF or LF before delimiter
         (let_mut b_end nxt)
@@ -192,12 +226,16 @@
             (set b_end (sub b_end 1)))
           (else (ret (alloc_bytes 0))))
         (do (call parse_part_disposition body pos h_end disp))
-        (if (and (eq (load disp 0) 1) (eq (load disp 1) 2))
+        (if (eq (load disp 0) 1)
           (then
-            (if (ge file_cnt 1) (then (ret (alloc_bytes 0))))
-            (set file_cnt 1)
-            (set file_s b_start)
-            (set file_len (sub b_end b_start))))
+            (let fn_kind (load disp 1))
+            (if (eq fn_kind 0) (then (ret (alloc_bytes 0))))
+            (if (eq fn_kind 2)
+              (then
+                (if (ge file_cnt 1) (then (ret (alloc_bytes 0))))
+                (set file_cnt 1)
+                (set file_s b_start)
+                (set file_len (sub b_end b_start))))))
         (set pos (add nxt dlen))
         (set g (add g 1)))
       (if (or (not closed) (ne file_cnt 1)) (then (ret (alloc_bytes 0))))
