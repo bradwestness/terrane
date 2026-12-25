@@ -623,7 +623,7 @@ class NativeCliSuite:
                 lv = tdir / "terrane-verify"
                 shutil.copy2(self.verify_bin, lv)
                 run_cmd([str(lv), "verify", "plates/math/calc.trn.v.md"], cwd=ws)
-                assert list((ws / ".terrane/cache/proofs").glob("*.ok"))
+                assert list((ws / ".terrane/cache/proofs").glob("s*.idx"))
                 fake_z3 = tdir / "z3"
                 fake_z3.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
                 fake_z3.chmod(0o755)
