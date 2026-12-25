@@ -132,7 +132,7 @@ Add `- ext/sqlite (allow: alloc, io, fs)` to `## Dependencies`. Because `sqlite3
 
 - Wrap outbound REST calls with `ext/http/client` + `ext/resilience/backoff` (jittered retries honoring `Retry-After`) and `ext/resilience/breaker` (circuit breaking + token-bucket rate limiting). `https://` requests automatically negotiate HTTP/2 via TLS 1.3 ALPN `"h2,http/1.1"` with zero-reconnect HTTP/1.1 fallback (or direct multiplexed HTTP/2 + trailers via `ext/http/h2_client` and `ext/http/h2_server`).
 - Compose inbound middleware cleanly with `ext/http/middleware`: negotiated `zstd > gzip > deflate` compression (with decompression bomb caps), CORS + preflight, security headers, and constant-time Bearer token checks.
-- On Linux, `ext/http/app` and `ext/http/server` support opt-in multi-worker `io_uring` socket rings (demonstrated in [`benchmarks/web_frameworks/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/web_frameworks) and [`examples/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/examples/tfb_bench)).
+- On Linux, `ext/http/app` and `ext/http/server` support opt-in multi-worker `io_uring` socket rings (demonstrated in [`benchmarks/web_frameworks/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/web_frameworks) and [`benchmarks/tfb_bench/`](https://github.com/bradwestness/terrane/tree/main/benchmarks/tfb_bench)).
 
 ### Logging & OpenTelemetry (`ext/log` + `ext/otel`)
 

@@ -89,6 +89,11 @@
             (then (set plan plan_ex)))))
       (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
         (then
+          (let plan_bm (call cli/plate/resolver::resolve_plate_at "benchmarks" plate_name))
+          (if (and (gt (len plan_bm) 0) (eq (load_u8 plan_bm 0) 0))
+            (then (set plan plan_bm)))))
+      (if (or (eq (len plan) 0) (ne (load_u8 plan 0) 0))
+        (then
           (let bundled (call os::bundled_plates_root))
           (if (gt (len bundled) 0)
             (then

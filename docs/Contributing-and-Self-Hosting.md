@@ -17,7 +17,8 @@ Terrane is **100% self-hosted in verified Terrane Plates** (enforced by `scripts
 | `plates/runtime/` | Pure-Terrane Wasm 1.0 / WASI Preview 1 / Component interpreter + Streaming Near-Native Wasm-to-Native AOT engine |
 | `plates/cli/` | Reusable CLI/MCP library Plates + `plates/cli/.trn/bootstrap/cli.wasm` seed |
 | `plates/tools/` | Five capability-scoped native binaries: `terrane`, `terrane-verify`, `terrane-build`, `terrane-net`, `terrane-mcp` |
-| `examples/` | Six curated end-to-end applications (`greeter`, `notes`, `weather`, `polyglot`, `tfb_bench`, `snippets`) |
+| `examples/` | End-to-end applications (`greeter`, `notes`, `weather`, `skypulse`, `peercall`, `host_telemetry`, `polyglot`, `snippets`) |
+| `benchmarks/` | Web & systems benchmark suites (`web_frameworks`, `httparena`, `tfb_bench`) |
 | `scripts/` | Stage-0 bootstrap (`bootstrap-stage0.sh` / `.ps1` + `stage0-toolchain.lock`), cross-platform CLI/MCP E2E test suite (`test-native-cli.py`), hygiene gate (`check-file-sizes.sh`), Plate-DAG CI planner (`affected-plates.py`), and playground builder (`build-site.sh`) |
 
 Human-authored `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at each Plate's top level; agent-authored `.trn` implementations live in `<plate>/.trn/` and are marked `linguist-generated=true` in `.gitattributes`.

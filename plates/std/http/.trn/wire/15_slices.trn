@@ -2,6 +2,7 @@
 (module std/http/wire
   (use std/core/cursor as cur)
   (use std/core/parse as cp)
+  (use std/alloc/str_buf as sb)
 
   ; Scans `raw[head_s..head_e)` (after request line) for header `name` (case-insensitive),
   ; returning the OWS-trimmed value start offset (`>= head_s`) or `-1` if absent.
@@ -173,4 +174,59 @@
         (set pos (select (ge comma 0) (add comma 1) end))
         (set g (add g 1)))
       (ret false)))
+
+  (fn hex_upper_digit
+    (params (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (let d (band n 15))
+      (if (lt d 10) (then (ret (add 48 d))))
+      (ret (add 55 d))))
+
+  (fn is_unreserved_url_byte
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (and (ge c 97) (le c 122)) (then (ret true)))
+      (if (and (ge c 65) (le c 90)) (then (ret true)))
+      (if (and (ge c 48) (le c 57)) (then (ret true)))
+      (ret (or (eq c 45) (or (eq c 95) (or (eq c 46) (eq c 126)))))))
+
+  (fn url_encode_into
+    (params (mut dst sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get dst count) 0) (le (get dst count) (len (get dst data)))))
+    (ens (and (ge (get dst count) 0) (le (get dst count) (len (get dst data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge (get dst count) 0) (le (get dst count) (len (get dst data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 s i))
+        (if (call is_unreserved_url_byte c)
+          (then (do (call sb::str_buf_push_u8 dst c)))
+          (else
+            (do (call sb::str_buf_push_u8 dst 37))
+            (do (call sb::str_buf_push_u8 dst (call hex_upper_digit (shr_u c 4))))
+            (do (call sb::str_buf_push_u8 dst (call hex_upper_digit c)))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn url_push_query_param
+    (params (mut dst sb::StrBuf) (ref key bytes) (ref val_b bytes) (val first bool))
+    (eff alloc)
+    (req (and (ge (get dst count) 0) (le (get dst count) (len (get dst data)))))
+    (ens (and (ge (get dst count) 0) (le (get dst count) (len (get dst data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 dst (select first 63 38)))
+      (do (call url_encode_into dst key))
+      (do (call sb::str_buf_push_u8 dst 61))
+      (do (call url_encode_into dst val_b))
+      (ret unit)))
 )

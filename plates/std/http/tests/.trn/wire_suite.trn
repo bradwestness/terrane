@@ -112,6 +112,12 @@
       (if (ne (call hw::find_content_length_i64 "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 123\r\n\r\n" 0 50) 123) (then (ret false)))
       (if (not (call hw::find_query_slice "seed=abcdefgh&m=2" 0 17 "seed" hsp)) (then (ret false)))
       (if (or (ne (load hsp 0) 5) (ne (load hsp 1) 8)) (then (ret false)))
+      (let ub (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes ub "/search"))
+      (do (call hw::url_push_query_param ub "q" "hello world+100%" true))
+      (do (call hw::url_push_query_param ub "tag" "a&b=c" false))
+      (if (not (call cur::bytes_eq (call sb::str_buf_finish ub) "/search?q=hello%20world%2B100%25&tag=a%26b%3Dc"))
+        (then (ret false)))
       (ret (eq (call hw::parse_query_i64_slice "seed=abcdefgh&m=-7" 0 18 "m" 1) -7))))
 
   (fn test_parse_request_span_and_slice_response

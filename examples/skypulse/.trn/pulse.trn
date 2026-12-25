@@ -69,28 +69,6 @@
       (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
       (ret c)))
 
-  (fn contains_ci
-    (params (ref hay bytes) (ref needle bytes))
-    (eff)
-    (ret bool)
-    (body
-      (let hn (len hay))
-      (let nn (len needle))
-      (if (eq nn 0) (then (ret true)))
-      (if (lt hn nn) (then (ret false)))
-      (let lim (sub hn nn))
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
-        (let_mut ok true)
-        (let_mut j 0)
-        (while (inv (and (ge j 0) (le j nn))) (decreases (sub nn j)) (lt j nn)
-          (if (ne (call lower_ascii (load_u8 hay (add i j))) (call lower_ascii (load_u8 needle j)))
-            (then (set ok false) (break)))
-          (set j (add j 1)))
-        (if ok (then (ret true)))
-        (set i (add i 1)))
-      (ret false)))
-
   (fn json_str_field
     (params (ref raw bytes) (val start_off i64) (ref key_pat bytes))
     (eff alloc)
@@ -304,9 +282,9 @@
           (if (and (ge (len tc) MAX_TAGS) (ge (len tl) MAX_TAGS) (ge (len tm) (mul MAX_TAGS TAG_STRIDE)))
             (then (do (call bump_table tc tl tm MAX_TAGS TAG_STRIDE ftag))))))
       (do (call extract_and_bump_domain st raw))
-      (if (and (gt (len duel_a) 0) (call contains_ci text duel_a) (lt (get st duel_a_cnt) 100000000))
+      (if (and (gt (len duel_a) 0) (call cur::contains_ci text duel_a) (lt (get st duel_a_cnt) 100000000))
         (then (set_field st duel_a_cnt (add (get st duel_a_cnt) 1))))
-      (if (and (gt (len duel_b) 0) (call contains_ci text duel_b) (lt (get st duel_b_cnt) 100000000))
+      (if (and (gt (len duel_b) 0) (call cur::contains_ci text duel_b) (lt (get st duel_b_cnt) 100000000))
         (then (set_field st duel_b_cnt (add (get st duel_b_cnt) 1))))
       (ret (new ParsedPost true 1 did rkey lang text))))
 
@@ -398,9 +376,9 @@
       (if (eq (len (get post text)) 0) (then (ret false)))
       (if (and (gt (len lang) 0) (not (call cur::bytes_eq lang "all")))
         (then
-          (if (not (call contains_ci (get post lang) lang)) (then (ret false)))))
+          (if (not (call cur::contains_ci (get post lang) lang)) (then (ret false)))))
       (if (gt (len q) 0)
-        (then (ret (call contains_ci (get post text) q))))
+        (then (ret (call cur::contains_ci (get post text) q))))
       (ret true)))
 
   (fn push_kpi

@@ -311,3 +311,22 @@ Ideal for checking `Accept-Encoding` (`"gzip"`, `"br"`) or `Connection` tokens w
 | "GZip;q=0.8, br" | 0 | 14 | "gzip" | true |
 | "gzip;q=0, br" | 0 | 12 | "gzip" | false |
 | "deflate" | 0 | 7 | "gzip" | false |
+
+### `url_encode_into(dst: std/alloc/str_buf::StrBuf, s: bytes) -> unit`
+
+Appends RFC 3986 percent-encoded bytes of `s` directly into `dst` (preserving unreserved
+`A-Z a-z 0-9 - _ . ~` and encoding all other bytes as uppercase `%XX`) with zero intermediate
+allocations.
+
+- Given `0 <= dst.count and dst.count <= len(dst.data)`
+- Returns `0 <= dst.count and dst.count <= len(dst.data)`
+- Unchecked: `appends RFC 3986 percent-encoded bytes into StrBuf`
+
+### `url_push_query_param(dst: std/alloc/str_buf::StrBuf, key: bytes, val: bytes, first: bool) -> unit`
+
+Appends `'?'` (when `first` is `true`) or `'&'` (otherwise) followed by RFC 3986 percent-encoded
+`key=val` directly into `dst`.
+
+- Given `0 <= dst.count and dst.count <= len(dst.data)`
+- Returns `0 <= dst.count and dst.count <= len(dst.data)`
+- Unchecked: `appends percent-encoded query parameter pair into StrBuf`

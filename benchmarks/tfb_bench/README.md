@@ -1,4 +1,4 @@
-# `examples/tfb_bench` — Multi-Core TFB-Inspired HTTP/1.1 & Embedded-SQLite Loopback Benchmark
+# `benchmarks/tfb_bench` — Multi-Core TFB-Inspired HTTP/1.1 & Embedded-SQLite Loopback Benchmark
 
 Multi-core **TFB-inspired HTTP/1.1 & embedded-SQLite loopback benchmark** server and built-in
 microsecond-latency load generator (`ext/bench/http`), 100% self-hosted in Terrane with zero libc
@@ -62,8 +62,8 @@ python3 scripts/bench-techempower.py --driver wrk --server-threads 8 --client-th
 python3 scripts/bench-techempower.py --uring --server-threads 8 --client-threads 8
 
 # Or verify, build, and run server + load generator manually:
-terrane verify examples/tfb_bench
-terrane build examples/tfb_bench --native -o tfb_bench
+terrane verify benchmarks/tfb_bench
+terrane build benchmarks/tfb_bench --native -o tfb_bench
 
 # Default epoll/kqueue server:
 ./tfb_bench --host 127.0.0.1 --port 8080 --threads 8 --max-conns 256
