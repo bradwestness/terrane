@@ -13,37 +13,22 @@
   (use ext/postgres/client as pg)
   (use httparena/core as core)
 
-  ; Lazily initializes the per-worker 4 MiB reusable large-request buffer (zero cost if unused, zero churn after first large req).
-  (fn ensure_worker_large_buf
-    (params (mut ls LargeScratch))
-    (eff alloc)
-    (ret unit)
-    (body
-      (if (lt (len (get ls big)) MAX_LARGE_REQ)
-        (then (set_field ls big (alloc_bytes MAX_LARGE_REQ))))
-      (if (lt (len (get ls chunk)) 65536)
-        (then (set_field ls chunk (alloc_bytes 65536))))
-      (ret unit)))
-
+  ; Reads and handles a large (>16 KiB) request already seeded with `init_len` bytes in `ls.big[0..init_len)`.
   (fn handle_large_request_on_fd
-    (params (val fd i64) (ref init_bytes bytes) (val init_len i64) (mut leftover_dst bytes)
+    (params (val fd i64) (val init_len i64) (mut leftover_dst bytes)
             (ref sh ServerShared) (mut db pg::PgConn) (mut sc WorkerScratch) (mut tx_buf bytes) (mut ls LargeScratch))
     (eff alloc clock fs net)
-    (req (and (ge init_len 0) (le init_len (len init_bytes)) (ge (len leftover_dst) 16384)))
+    (req (and (ge init_len 0) (le init_len MAX_LARGE_REQ) (ge (len leftover_dst) 16384)))
     (ret i64)
     (body
       (do (call ensure_worker_large_buf ls))
       (let big (get ls big))
       (let chunk (get ls chunk))
+      (let pf (get ls pf))
       (let sp (get sc sp))
-      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len sp) 8)) (then (ret -1)))
+      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len sp) 8)) (then (ret -1)))
       (let_mut out_left -1)
-      (let_mut total 0)
-      (if (and (gt init_len 0) (le init_len MAX_LARGE_REQ))
-        (then
-          (copy_bytes big 0 init_bytes 0 init_len)
-          (set total init_len)))
-      (let pf (alloc 1))
+      (let_mut total init_len)
       (let_mut used 0)
       (let_mut need_total 0)
       (let_mut iters 0)
@@ -59,12 +44,9 @@
                 (let he0 (call find_head_end big 0 total))
                 (if (and (gt he0 0) (le he0 total))
                   (then
-                    (let cl_hdr (call find_raw_header big 0 he0 "content-length"))
-                    (if (gt (len cl_hdr) 0)
-                      (then
-                        (let clv (call cp::parse_i64_at cl_hdr 0 -1))
-                        (if (and (gt clv 0) (le clv 4194304) (le (add he0 clv) MAX_LARGE_REQ))
-                          (then (set need_total (add he0 clv))))))))))))
+                    (let clv (call find_content_length_i64 big 0 he0))
+                    (if (and (gt clv 0) (le clv 4194304) (le (add he0 clv) MAX_LARGE_REQ))
+                      (then (set need_total (add he0 clv))))))))))
         (if (ge total MAX_LARGE_REQ) (then (set used -413) (break)))
         (let nread (call http::recv_into fd chunk))
         (if (gt nread 0)
@@ -85,7 +67,7 @@
           (let wr (call dispatch_fast_into fd big 0 used ka sh db sc tx_buf 0 0 dlim))
           (let_mut ok_w (ge wr 0))
           (if (and ok_w (gt wr 0) (le wr dlim))
-            (then (set ok_w (call http::write_all fd (subslice_bytes tx_buf 0 wr)))))
+            (then (set ok_w (call write_all_slice fd tx_buf 0 wr pf))))
           (if (and ok_w ka)
             (then
               (let rem (sub total used))
@@ -94,9 +76,10 @@
                   (if (gt rem 0) (then (copy_bytes leftover_dst 0 big used rem)))
                   (set out_left rem))))))
         (elif (lt used -1)
-          (let_mut code 400)
-          (if (and (le used -400) (ge used -599)) (then (set code (sub 0 used))))
-          (let _ew (call http::write_all fd (call hw::format_http_response (call hs::response code "text/plain" "") false)))))
+          (arena_scope
+            (let_mut code 400)
+            (if (and (le used -400) (ge used -599)) (then (set code (sub 0 used))))
+            (let _ew (call http::write_all fd (call hw::format_http_response (call hs::response code "text/plain" "") false))))))
       (ret out_left)))
 
   (fn acquire_slot_input
@@ -152,19 +135,13 @@
     (body (ret (mul slot icap))))
 
   (fn finish_slot_io
-    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (ref sc WorkerScratch) (ref rx_tmp bytes) (ref tx_buf bytes))
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64)
+            (val src_mode i64) (val src_base i64) (val pos i64) (val cur_len i64) (val out_written i64) (val flags i64)
+            (ref rx_tmp bytes) (ref tx_buf bytes))
     (eff net)
     (req (and (ge slot 0) (le slot 16384)))
     (ret unit)
     (body
-      (let st (get sc tx_st))
-      (if (lt (len st) 6) (then (ret unit)))
-      (let src_mode (load st 0))
-      (let src_base (load st 1))
-      (let pos (load st 2))
-      (let cur_len (load st 3))
-      (let out_written (load st 4))
-      (let flags (load st 5))
       (let out_pending (ne (band flags 1) 0))
       (let close_after (ne (band flags 2) 0))
       (if (or (lt src_base 0) (gt src_base 67108864) (lt pos 0) (lt cur_len pos) (gt cur_len 65536) (lt out_written 0)) (then (ret unit)))
@@ -235,10 +212,12 @@
       (let slab0 (get pool in_slab))
       (if (or (lt in_off0 0) (gt in_off0 (len slab0)) (lt in_len0 0) (gt in_len0 (sub (len slab0) in_off0)) (gt in_len0 16384))
         (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
-      (let comb (alloc_bytes (add in_len0 rd)))
-      (if (gt in_len0 0) (then (copy_bytes comb 0 slab0 in_off0 in_len0)))
-      (copy_bytes comb in_len0 rx_tmp 0 rd)
-      (let rem0 (call handle_large_request_on_fd cfd comb (add in_len0 rd) rx_tmp sh db sc tx_buf ls))
+      (do (call ensure_worker_large_buf ls))
+      (let big0 (get ls big))
+      (if (lt (len big0) (add in_len0 rd)) (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
+      (if (gt in_len0 0) (then (copy_bytes big0 0 slab0 in_off0 in_len0)))
+      (copy_bytes big0 in_len0 rx_tmp 0 rd)
+      (let rem0 (call handle_large_request_on_fd cfd (add in_len0 rd) rx_tmp sh db sc tx_buf ls))
       (if (lt rem0 0)
         (then (do (call xsrv::pool_close_slot pool slot)))
         (else
@@ -275,6 +254,24 @@
       (if (and (eq nxt -1) is_u (gt out_pos out_start)) (then (ret -1)))
       (if (or (lt nxt out_pos) (gt nxt out_lim)) (then (ret -2)))
       (ret nxt)))
+
+  ; Seeds `ls.big` from the active slot buffer and runs `handle_large_request_on_fd` + compaction.
+  (fn handle_slot_large_req
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val src_mode i64) (val src_base i64) (val cur_len i64)
+            (ref sh ServerShared) (mut db pg::PgConn) (mut sc WorkerScratch)
+            (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
+    (eff alloc clock fs net)
+    (req (and (ge slot 0) (le slot 16384) (ge cur_len 0) (le cur_len MAX_LARGE_REQ) (ge (len rx_tmp) 16384)))
+    (ret bool)
+    (body
+      (let src_buf (select (eq src_mode 2) (get pool pbuf_slab) (select (eq src_mode 1) rx_tmp (get pool in_slab))))
+      (if (or (lt src_base 0) (gt src_base (len src_buf)) (gt cur_len (sub (len src_buf) src_base))) (then (ret false)))
+      (if (not (call seed_large_buf ls src_buf src_base cur_len)) (then (ret false)))
+      (let rem (call handle_large_request_on_fd cfd cur_len rx_tmp sh db sc tx_buf ls))
+      (if (lt rem 0) (then (ret false)))
+      (if (eq src_mode 0) (then (do (call xsrv::pool_compact_in pool slot cur_len))))
+      (if (gt rem 0) (then (let _ap2 (call xsrv::pool_append_in pool slot rx_tmp rem))))
+      (ret true)))
 
   (fn process_slot
     (params (mut pool xsrv::ConnPool) (val slot i64) (ref sh ServerShared)
@@ -358,25 +355,13 @@
                 (set close_after (or close_after (not ka)))))))
         (set g (add g 1)))
       (if (and (eq pos 0) (ge cur_len icap) (not is_u) (not close_after)
-               (le src_base (len src_buf)) (le cur_len (sub (len src_buf) src_base)) (ge (len rx_tmp) 16384))
+               (le cur_len MAX_LARGE_REQ) (ge (len rx_tmp) 16384))
         (then
-          (let rem (call handle_large_request_on_fd cfd (subslice_bytes src_buf src_base cur_len) cur_len rx_tmp sh db sc tx_buf ls))
-          (if (lt rem 0)
-            (then (set close_after true))
-            (else
-              (if (eq src_mode 0) (then (do (call xsrv::pool_compact_in pool slot cur_len))))
-              (if (gt rem 0) (then (let _ap2 (call xsrv::pool_append_in pool slot rx_tmp rem))))))
+          (if (not (call handle_slot_large_req pool slot cfd src_mode src_base cur_len sh db sc rx_tmp tx_buf ls))
+            (then (set close_after true)))
           (set pos cur_len)))
-      (let st_f (get sc tx_st))
-      (if (ge (len st_f) 6)
-        (then
-          (store st_f 0 src_mode)
-          (store st_f 1 src_base)
-          (store st_f 2 pos)
-          (store st_f 3 cur_len)
-          (store st_f 4 (sub out_pos out_start))
-          (store st_f 5 (bor (select out_pending 1 0) (select close_after 2 0)))
-          (do (call finish_slot_io pool slot cfd sc rx_tmp tx_buf))))
+      (let fflags (bor (select out_pending 1 0) (select close_after 2 0)))
+      (do (call finish_slot_io pool slot cfd src_mode src_base pos cur_len (sub out_pos out_start) fflags rx_tmp tx_buf))
       (ret unit)))
 
   (fn make_worker_pool
@@ -387,6 +372,24 @@
       (if (get sh use_uring)
         (then (ret (call xsrv::pool_new_uring lfd (get sh sig_fd) 1024))))
       (ret (call xsrv::pool_new_sized lfd (get sh sig_fd) 1024 16384 32768))))
+
+  (fn make_worker_scratch
+    (params)
+    (eff alloc)
+    (ret WorkerScratch)
+    (body
+      (let ob (alloc 1))
+      (let tpl_pipe (call hw::build_static_response 200 "text/plain" "ok" true "" "" ob))
+      (let tpl_plain (call hw::build_response_prefix 200 "text/plain" true "" "" ob))
+      (let tpl_json (call hw::build_response_prefix 200 "application/json" true "" "" ob))
+      (let tpl_json_gz "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")
+      (let tpl_json_br "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")
+      (let tpl_octet (call hw::build_response_prefix 200 "application/octet-stream" true "" "" ob))
+      (let tpl_html (call hw::build_response_prefix 200 "text/html; charset=utf-8" true "" "" ob))
+      (let tpl_404 (call hw::build_static_response 404 "text/plain" "not found" true "" "" ob))
+      (ret (new WorkerScratch (alloc_bytes 32) (alloc_bytes 65536)
+                (alloc 8) (alloc 3) (alloc 6)
+                tpl_pipe tpl_plain tpl_json tpl_json_gz tpl_json_br tpl_octet tpl_html tpl_404))))
 
   (fn server_worker
     (params (ref arg WorkerArg))
@@ -403,19 +406,10 @@
           (if (get lst ok) (then (set lfd (get lst fd)) (set own_lfd true)))))
       (let db (call open_worker_pg (get sh db_url)))
       (let pool (call make_worker_pool lfd sh))
-      (let ob (alloc 1))
-      (let tpl_pipe (call hw::build_static_response 200 "text/plain" "ok" true "" "" ob))
-      (let tpl_plain (call hw::build_response_prefix 200 "text/plain" true "" "" ob))
-      (let tpl_json (call hw::build_response_prefix 200 "application/json" true "" "" ob))
-      (let tpl_octet (call hw::build_response_prefix 200 "application/octet-stream" true "" "" ob))
-      (let tpl_html (call hw::build_response_prefix 200 "text/html; charset=utf-8" true "" "" ob))
-      (let tpl_404 (call hw::build_static_response 404 "text/plain" "not found" true "" "" ob))
       (let rx_tmp (alloc_bytes 16384))
       (let tx_buf (alloc_bytes 32768))
-      (let ls (new LargeScratch (alloc_bytes 0) (alloc_bytes 0)))
-      (let sc (new WorkerScratch (alloc_bytes 32) (alloc_bytes 65536)
-                (alloc 8) (alloc 3) (alloc 6)
-                tpl_pipe tpl_plain tpl_json tpl_octet tpl_html tpl_404))
+      (let ls (new LargeScratch (alloc_bytes 0) (alloc_bytes 0) (alloc 0)))
+      (let sc (call make_worker_scratch))
       (while (inv true) true
         (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
         (let pr (call xsrv::pool_wait pool 100))
