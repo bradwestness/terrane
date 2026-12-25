@@ -95,4 +95,16 @@
       ; `query_param_decoded` decodes `+` and `%XX`
       (let qd (call std/http/server::query_param_decoded "/search?city=New+York%2C+NY&u=f" "city"))
       (if (not (call std/core/cursor::bytes_eq qd "New York, NY")) (then (ret false)))
+
+      ; Batch `with_headers` and single-pass `response_with_headers`
+      (let b0 (call std/http/server::response_with_headers 200 "application/json" "X-A: 1\nX-B: two\nContent-Length: 999\n" "{\"k\":1}"))
+      (if (ne (call std/http/server::response_status b0) 200) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body b0) "{\"k\":1}")) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header b0 "x-a") "1")) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header b0 "x-b") "two")) (then (ret false)))
+      (if (ne (len (call std/http/server::response_header b0 "Content-Length")) 0) (then (ret false)))
+      (let b1 (call std/http/server::with_headers b0 "Vary: Accept-Encoding\nX-C: three\n"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header b1 "x-a") "1")) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header b1 "vary") "Accept-Encoding")) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header b1 "x-c") "three")) (then (ret false)))
       (ret true))))

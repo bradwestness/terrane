@@ -184,6 +184,15 @@ Emits an `application/json` response with `body` directly into the connection ou
 
 - Unchecked: `delegates to res_json_slice over full body`
 
+### `res_json_precompressed_slice(res: Response, status: int, encoding: bytes, body: bytes, off: int, length: int) -> unit`
+
+Zero-copy writer emitting an already-compressed JSON slice `body[off..off + length)` with
+`Content-Encoding: br` or `Content-Encoding: gzip` and `Vary: Accept-Encoding` directly via
+compile-time `.rodata` templates (used by opt-in `ext/http/brotli` and pre-compressed caches).
+
+- Given `0 <= off and 0 <= length and off <= len(body) and length <= len(body) - off`
+- Unchecked: `writes templated pre-compressed application/json response slice into Response.dst or socket`
+
 ### `res_json_auto_gzip_slice(res: Response, req: Request, status: int, body: bytes, off: int, length: int) -> unit`
 
 Emits `body[off..off + length)` as `application/json`, transparently compressing with the worker's
@@ -261,8 +270,9 @@ keep-alive state.
 
 ### `res_static_file(res: Response, req: Request, static_dir: bytes, rel_path: bytes) -> unit`
 
-Serves a traversal-safe file from `static_dir/rel_path` fresh from disk with single-copy
-zero-envelope streaming and automatic `.gz` content negotiation when `req` accepts `gzip`.
+Serves a traversal-safe file from `static_dir/rel_path` fresh from disk with zero-copy kernel
+`fs.sendfile` streaming (coalescing small `<= 16 KiB` assets into `tx_buf`) and automatic `.br`
+then `.gz` content negotiation based on `Accept-Encoding`.
 
 - Unchecked: `filesystem-backed traversal-safe static file streaming response`
 

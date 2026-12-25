@@ -97,6 +97,23 @@ Appends a custom HTTP response header `(name, value)` to the optional headers tr
 
 - Returns `len(result) >= len(resp)`
 
+### `with_headers(resp: bytes, hdr_lines: bytes) -> bytes`
+
+Batch-appends newline-delimited `"Name: Value\n"` custom HTTP headers from `hdr_lines` to `resp`'s
+optional headers trailer in a single allocation and copy (eliminating repeated full-body copies
+when middleware attaches multiple headers). Applies the same RFC 9110 name/value validation and
+32-header cap as `with_header`, skipping any invalid line and returning `resp` unchanged if zero
+valid headers apply.
+
+- Returns `len(result) >= len(resp)`
+
+### `response_with_headers(status: int, content_type: bytes, hdr_lines: bytes, body: bytes) -> bytes`
+
+Encodes an HTTP response envelope with newline-delimited `"Name: Value\n"` custom headers in a
+single allocation and single body copy (zero intermediate envelope copies).
+
+- Returns `len(result) >= 8`
+
 ### `with_body(resp: bytes, new_body: bytes) -> bytes`
 
 Replaces the body payload of a valid response envelope `resp` with `new_body` (clamped to `4 MiB`), preserving `status`, `Content-Type`, and all trailing custom headers verbatim (ideal for response compression middleware). Returns `resp` unchanged if `resp` is malformed.
