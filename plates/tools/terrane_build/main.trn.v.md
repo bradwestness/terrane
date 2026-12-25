@@ -4,10 +4,10 @@ Entrypoint for `terrane-build` (`emit`, `build`, `run`, `profile`, `plate compos
 `__emit_native` / `__emit_component` sibling helpers).
 
 ## Permissions
-- Only: `alloc, io, clock, fs, proc`
+- Only: `alloc, async, io, clock, fs, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, clock, fs, proc`)
+- `std` (allow: `alloc, async, clock, fs, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/component` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)

@@ -31,6 +31,9 @@ positional writes plus a linked `fdatasync` in a single kernel transition.
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Prefer `std/fs/batch` (`read_files_batch`, `read_ranges_batch`, `write_ranges_batch`) for multi-file or multi-range batched I/O; drop down to `std/fs/io_uring` only when registering persistent 4 KB-aligned `std/fs/log_arena` DMA slabs across many batches.
+
 ## Invariants
 - `IoRing`: `1 <= entries <= 256 and 0 <= reg_count <= 2`
 - `IoBatch`: `1 <= cap <= 256 and 0 <= count <= cap and len(ops) == cap * 8`
@@ -125,6 +128,15 @@ with the kernel via `IORING_REGISTER_BUFFERS` (or retains them for fallback `WRI
 Returns the number of registered buffers (`0..=2`).
 
 - Returns `0 <= result <= 2`
+
+### `ring_submit_kernel(r: IoRing, b: IoBatch, data_buf: bytes) -> int`
+
+Submits all queued operations in `b` directly to a live Linux kernel `io_uring` instance in a
+single `io_uring_enter` syscall without pulling in the portable `std/fs/direct` fallback path.
+Returns `0` if `b` is empty, the number of completed operations (`>= 0`) on success, or `-1` if
+`r` is not backed by a kernel `io_uring` or submission fails.
+
+- Returns `result >= -1 and (b.count == 0 implies result == 0) and ((b.count > 0 and not r.using_uring) implies result == -1)`
 
 ### `ring_submit_batch(r: IoRing, b: IoBatch, data_buf: bytes) -> int`
 

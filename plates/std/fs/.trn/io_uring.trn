@@ -327,6 +327,42 @@
                 (set i (add i 1)))))))
       (ret cnt)))
 
+  (fn ring_submit_kernel
+    (params (mut r IoRing) (mut b IoBatch) (mut data_buf bytes))
+    (eff alloc fs)
+    (ens (and (ge result -1) (implies (eq (get b count) 0) (eq result 0)) (implies (and (gt (get b count) 0) (not (get r using_uring))) (eq result -1))))
+    (ret i64)
+    (body
+      (let cnt (get b count))
+      (if (eq cnt 0) (then (ret 0)))
+      (if (or (not (get r using_uring)) (le (get r handle) 0)) (then (ret -1)))
+      (let ops (get b ops))
+      (if (eq cnt (get b cap))
+        (then
+          (let c0 (host fs.uring_submit_batch (get r handle) ops data_buf))
+          (if (lt c0 0) (then (ret -1)))
+          (ret c0)))
+      (let nwords (mul cnt DESC_WORDS))
+      (let sub_ops (alloc nwords))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k nwords)))
+        (decreases (sub nwords k))
+        (lt k nwords)
+        (store sub_ops k (load ops k))
+        (set k (add k 1)))
+      (let c1 (host fs.uring_submit_batch (get r handle) sub_ops data_buf))
+      (if (lt c1 0) (then (ret -1)))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri cnt)))
+        (decreases (sub cnt ri))
+        (lt ri cnt)
+        (let idx (add (mul ri DESC_WORDS) 7))
+        (store ops idx (load sub_ops idx))
+        (set ri (add ri 1)))
+      (ret c1)))
+
   (fn ring_submit_batch
     (params (mut r IoRing) (mut b IoBatch) (mut data_buf bytes))
     (eff alloc fs)
@@ -336,33 +372,7 @@
       (let cnt (get b count))
       (if (eq cnt 0) (then (ret 0)))
       (if (and (get r using_uring) (gt (get r handle) 0))
-        (then
-          (let ops (get b ops))
-          (if (eq cnt (get b cap))
-            (then
-              (let c0 (host fs.uring_submit_batch (get r handle) ops data_buf))
-              (if (lt c0 0) (then (ret -1)))
-              (ret c0)))
-          (let nwords (mul cnt DESC_WORDS))
-          (let sub_ops (alloc nwords))
-          (let_mut k 0)
-          (while
-            (inv (and (ge k 0) (le k nwords)))
-            (decreases (sub nwords k))
-            (lt k nwords)
-            (store sub_ops k (load ops k))
-            (set k (add k 1)))
-          (let c1 (host fs.uring_submit_batch (get r handle) sub_ops data_buf))
-          (if (lt c1 0) (then (ret -1)))
-          (let_mut ri 0)
-          (while
-            (inv (and (ge ri 0) (le ri cnt)))
-            (decreases (sub cnt ri))
-            (lt ri cnt)
-            (let idx (add (mul ri DESC_WORDS) 7))
-            (store ops idx (load sub_ops idx))
-            (set ri (add ri 1)))
-          (ret c1)))
+        (then (ret (call ring_submit_kernel r b data_buf))))
       (ret (call submit_fallback_batch r b data_buf))))
 
   (fn ring_close

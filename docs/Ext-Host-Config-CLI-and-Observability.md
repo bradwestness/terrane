@@ -78,17 +78,26 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 
 </details>
 
-### Supervised Workers, Concurrency Limits & Cron (`ext/host/worker`, `ext/host/cron`)
+### Supervised Workers, Parallel Pools, Concurrency Limits & Cron (`ext/host/worker`, `ext/host/cron`)
+
+For CPU-bound multi-core loops (`alloc, async`), use `std/async/parallel::{parallel_for, parallel_map_i64, parallel_reduce_i64}`. For concurrent I/O, filesystem, network, or HTTP work, use `ext/host/worker::{cpu_count, parallel_for_io_auto, parallel_for_io}` (lock-free atomic work-stealing OS threads with per-item `arena_scope` reclamation) and `supervisor_spawn_worker` to run supervised background workers on dedicated OS threads.
 
 <details>
 <summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
+(use std/async/atomic as atom)
 (use ext/host/worker as wk)
 (use ext/host/cron as cron)
 
+; Work-stealing parallel I/O across auto-detected host CPU cores (`cpu_count`)
+(let failed (call wk::parallel_for_io_auto item_count io_task_closure))
+
 ; Supervisor with 5s drain timeout, up to 5 restarts on error, 250ms initial backoff, and SIGINT/SIGTERM handling
 (let sup (call wk::supervisor_new 5000 5 250))
+
+; Spawn a supervised worker on a dedicated OS thread and join cleanly after drain
+(let tid (call wk::supervisor_spawn_worker sup worker_closure))
 
 ; Run a cancelable interval job every 30s (0 = until SIGTERM / cancel_trigger)
 (let _ticks (call wk::supervisor_run_interval sup 30000 0 job_closure))
@@ -103,6 +112,7 @@ You can declare settings declaratively via `## Config` in `_plate.trn.v.md`, or 
 (let rc (call wk::with_concurrency_limit lim (call wk::supervisor_token sup) worker_closure))
 
 (do (call wk::supervisor_drain sup))
+(let _rc (call atom::thread_join tid))
 ```
 
 </details>

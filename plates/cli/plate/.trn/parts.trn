@@ -569,6 +569,9 @@
         (store pspans (mul sj 2) ks)
         (store pspans (add (mul sj 2) 1) kl)
         (set si (add si 1)))
+      (if (eq pcnt 0)
+        (then (ret (call err_part "missing module implementation '" mod_path "'"))))
+
       (let parts_sb (call sb::str_buf_new 4096))
       (let_mut pi 0)
       (while
@@ -581,9 +584,6 @@
         (do (call sb::str_buf_push_u32_bytes parts_sb ppath))
         (do (call sb::str_buf_push_u32_bytes parts_sb psrc))
         (set pi (add pi 1)))
-
-      (if (eq pcnt 0)
-        (then (ret (call err_part "missing module implementation '" mod_path "'"))))
 
       (let body_bytes (call sb::str_buf_finish parts_sb))
       (let req_sb (call sb::str_buf_new 4096))

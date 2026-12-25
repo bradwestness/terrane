@@ -17,6 +17,14 @@ Thin native OS capability helpers (`host_is_windows`, `host_tmp_path`, `default_
 
 Detects whether the current host OS is Windows by checking for `C:\Windows\System32\kernel32.dll`.
 
+### `host_cpu_count() -> int`
+
+Detects available host CPU cores (`/sys/devices/system/cpu/online` on Linux, falling back to `4`
+on other platforms) clamped to `1..=16` as the default parallel worker count for `terrane verify`,
+`terrane test`, `terrane build --all`, and `terrane bootstrap`.
+
+- Returns `1 <= result <= 16`
+
 ### `host_target_triple() -> bytes`
 
 Detects the current host target triple (`"x86_64-pc-windows-msvc"`, `"aarch64-apple-darwin"`, `"aarch64-unknown-linux-gnu"`, or `"x86_64-unknown-linux-gnu"`).

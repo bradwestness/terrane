@@ -417,6 +417,14 @@
           (if (eq (load ok 0) 0) (then (ret 2)))
           (store out_res 0 (select (host fs.mkdir p) 1 0))
           (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "fs.uring_setup" 0 14)
+        (then (store out_res 0 -1) (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "fs.uring_close" 0 14)
+        (then (store out_res 0 1) (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "fs.open_direct" 0 14)
+        (then (store out_res 0 -1) (ret 0)))
+      (if (call cur::slices_eq wasm fn_off fn_len "fs.close_fd" 0 11)
+        (then (store out_res 0 0) (ret 0)))
       (ret (call dispatch_async_env wasm fn_off fn_len args hctx out_res))))
 
   (fn dispatch_async_env

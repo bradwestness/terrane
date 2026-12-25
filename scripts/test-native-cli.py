@@ -25021,6 +25021,151 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             idp_srv.shutdown()
             idp_srv.server_close()
 
+    def test_parallel_work_stealing_and_batched_uring_io(self) -> None:
+        """Suite #108: `std/fs/batch`, `std/async/parallel`, `ext/host/worker` parallel pools & work-stealing toolchain."""
+        # 1. Verify & run native Plate test suites for std/fs/batch and std/async/parallel
+        for spec in (
+            "plates/std/fs/batch.trn.v.md",
+            "plates/std/async/parallel.trn.v.md",
+            "plates/ext/host/worker.trn.v.md",
+        ):
+            vr = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
+            assert b"verify ok:" in vr.stdout, f"verify failed for {spec}:\n{vr.stdout}\n{vr.stderr}"
+
+        for suite_dir, flt in (
+            ("plates/std/fs", "batch_suite"),
+            ("plates/std/async", "parallel_suite"),
+        ):
+            tr = run_cmd([self.terrane, "test", suite_dir, "--filter", flt], cwd=self.repo_root)
+            assert b"test ok:" in tr.stdout, f"test failed for {suite_dir}/{flt}:\n{tr.stdout}\n{tr.stderr}"
+
+        # 2. Build & run a native binary exercising batched large-file io_uring reads (> 64 KiB),
+        #    work-stealing parallel_for/map/reduce, cpu_count, parallel_for_io_auto, and supervisor_spawn_worker
+        exe_ext = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="terrane-par-batch-") as td:
+            root = Path(td)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            paths: list[str] = []
+            for i in range(10):
+                p = data_dir / f"f{i}.txt"
+                p.write_text(f"payload-{i}-ok", encoding="utf-8")
+                paths.append(p.as_posix())
+            big_p = data_dir / "big_80k.bin"
+            big_bytes = (b"0123456789abcdef" * 5120)  # 81920 B (> 65536 B slot cap)
+            big_p.write_bytes(big_bytes)
+            paths.append(big_p.as_posix())
+            miss_p = (data_dir / "does_not_exist.txt").as_posix()
+            paths.append(miss_p)
+            paths_nl_lit = "\\n".join(paths) + "\\n"
+            range_file = (data_dir / "ranges.bin").as_posix()
+
+            app_dir = root / "par_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# par_demo\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, clock, fs, io`)\n"
+                "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Entrypoint\n"
+                "- `par_demo/main::main`\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 256 KB\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# par_demo/main\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, async, clock, fs, io`)\n"
+                "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Limits\n"
+                "- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n\n"
+                "Exercises batched file/range I/O, work-stealing CPU/IO pools, and threaded worker supervision.\n\n"
+                "- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module par_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as con)\n"
+                "  (use std/time/clock as clk)\n"
+                "  (use std/fs/direct as df)\n"
+                "  (use std/fs/batch as fsb)\n"
+                "  (use std/async/atomic as atom)\n"
+                "  (use std/async/parallel as par)\n"
+                "  (use ext/host/worker as wk)\n"
+                "  (fn main (params) (eff alloc async clock fs http io net rng) (ens (ge result 0)) (ret i64)\n"
+                "    (body\n"
+                f"      (let fb (call fsb::read_files_batch \"{paths_nl_lit}\"))\n"
+                "      (if (ne (call fsb::batch_file_count fb) 12) (then (ret 10)))\n"
+                "      (if (not (call cur::bytes_eq (call fsb::batch_file_slice fb 0) \"payload-0-ok\")) (then (ret 11)))\n"
+                "      (if (not (call cur::bytes_eq (call fsb::batch_file_slice fb 9) \"payload-9-ok\")) (then (ret 12)))\n"
+                "      (let big_s (call fsb::batch_file_slice fb 10))\n"
+                "      (if (or (ne (len big_s) 81920) (ne (load_u8 big_s 0) 48) (ne (load_u8 big_s 81919) 102)) (then (ret 13)))\n"
+                "      (if (call fsb::batch_file_ok fb 11) (then (ret 14)))\n"
+                f"      (let fd (call df::open_direct \"{range_file}\" (call df::open_flags true true false false)))\n"
+                "      (if (lt fd 0) (then (ret 15)))\n"
+                "      (let wo (alloc 3)) (store wo 0 0) (store wo 1 100) (store wo 2 200)\n"
+                "      (let do (alloc 3)) (store do 0 0) (store do 1 4) (store do 2 9)\n"
+                "      (let ln (alloc 3)) (store ln 0 4) (store ln 1 5) (store ln 2 3)\n"
+                "      (let nw (call fsb::write_ranges_batch fd wo \"AAAAbbbbbCCC\" do ln 3 true))\n"
+                "      (if (ne nw 12) (then (let _c0 (call df::close_fd fd)) (ret 16)))\n"
+                "      (let rb (call fsb::read_ranges_batch fd wo ln 3))\n"
+                "      (let _c1 (call df::close_fd fd))\n"
+                "      (if (not (and (call cur::bytes_eq (call fsb::batch_file_slice rb 0) \"AAAA\")\n"
+                "                    (call cur::bytes_eq (call fsb::batch_file_slice rb 1) \"bbbbb\")\n"
+                "                    (call cur::bytes_eq (call fsb::batch_file_slice rb 2) \"CCC\"))) (then (ret 17)))\n"
+                "      (let tot (call par::parallel_reduce_i64 64 4 0\n"
+                "        (lambda par::ParallelFn (cap) (params (val i i64)) (if (or (lt i 0) (gt i 1000)) (then (ret 0))) (ret (add i 1)))\n"
+                "        (lambda par::ReduceFn (cap) (params (val a i64) (val b i64)) (if (or (lt a 0) (gt a 1000000) (lt b 0) (gt b 1000000)) (then (ret 0))) (ret (add a b)))))\n"
+                "      (if (ne tot 2080) (then (ret 18)))\n"
+                "      (let cpus (call wk::cpu_count))\n"
+                "      (if (or (lt cpus 1) (gt cpus 64)) (then (ret 19)))\n"
+                "      (let io_acc (call atom::atomic_new 0))\n"
+                "      (let io_fail (call wk::parallel_for_io_auto 24\n"
+                "        (lambda wk::IoTaskFn (cap (io_acc atom::AtomicI64)) (params (val i i64))\n"
+                "          (if (or (lt i 0) (gt i 1000)) (then (ret 0)))\n"
+                "          (let _x (call atom::atomic_fetch_add io_acc (add i 1)))\n"
+                "          (ret 0))))\n"
+                "      (if (or (ne io_fail 0) (ne (call atom::atomic_load io_acc) 300)) (then (ret 20)))\n"
+                "      (let sup (call wk::supervisor_new 2000 1 10))\n"
+                "      (let ticks (call atom::atomic_new 0))\n"
+                "      (let tid (call wk::supervisor_spawn_worker sup\n"
+                "        (lambda wk::WorkerFn (cap (ticks atom::AtomicI64)) (params (val tok wk::CancelToken))\n"
+                "          (let_mut g 0)\n"
+                "          (while (inv (and (ge g 0) (le g 200))) (decreases (sub 200 g)) (lt g 200)\n"
+                "            (let _t (call atom::atomic_fetch_add ticks 1))\n"
+                "            (if (call wk::cancel_is_requested tok) (then (ret 0)))\n"
+                "            (do (call clk::sleep_ms 5))\n"
+                "            (set g (add g 1)))\n"
+                "          (ret 0))))\n"
+                "      (if (le tid 0) (then (ret 21)))\n"
+                "      (let_mut wg 0)\n"
+                "      (while (inv (and (ge wg 0) (le wg 200))) (decreases (sub 200 wg)) (lt wg 200)\n"
+                "        (if (ge (call atom::atomic_load ticks) 1) (then (break)))\n"
+                "        (do (call clk::sleep_ms 5))\n"
+                "        (set wg (add wg 1)))\n"
+                "      (let drained (call wk::supervisor_drain sup))\n"
+                "      (let jrc (call atom::thread_join tid))\n"
+                "      (if (or (not drained) (ne jrc 0) (lt (call atom::atomic_load ticks) 1)) (then (ret 22)))\n"
+                "      (do (call con::println (select (call fsb::batch_used_uring fb) \"PAR_BATCH_OK:uring\" \"PAR_BATCH_OK:fallback\")))\n"
+                "      (ret 0))))\n",
+                encoding="utf-8",
+            )
+            out_bin = root / f"par_demo_bin{exe_ext}"
+            br = run_cmd([self.terrane, "build", str(app_dir), "--native", "-o", str(out_bin)], cwd=self.repo_root)
+            assert br.returncode == 0 and out_bin.exists(), f"build par_demo failed:\n{br.stdout}\n{br.stderr}"
+            rr = run_cmd([str(out_bin)], cwd=root)
+            out_s = rr.stdout.decode("utf-8", errors="replace").strip()
+            assert out_s.startswith("PAR_BATCH_OK:"), f"unexpected output: {out_s!r} stderr={rr.stderr!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25135,6 +25280,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_pave_phase3_core_batteries_and_scaffolds,
             self.test_pave_phase4_layouts_realtime_ops_and_testing,
             self.test_examples_notes_google_oauth_oidc_auth,
+            self.test_parallel_work_stealing_and_batched_uring_io,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

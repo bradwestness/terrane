@@ -186,7 +186,7 @@
   ; `terrane-native test [dir] [--filter <sub_str>] [--json] [-j <N>]`
   (fn run_test_native
     (params (ref target bytes) (ref filter bytes) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes))
-    (eff alloc io fs smt proc)
+    (eff alloc async io fs smt proc)
     (ens (ge result 0))
     (ret i64)
     (body
