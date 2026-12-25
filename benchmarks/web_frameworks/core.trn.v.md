@@ -152,3 +152,14 @@ or empty bytes on malformed/missing/repeated file input.
 | "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\nabcd\r\n--B--\r\n" | "B" | "{\"first_byte\":97,\"last_byte\":100,\"checksum\":\"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589\"}" |
 | "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"empty.bin\"\r\n\r\n\r\n--B--\r\n" | "B" | "{\"first_byte\":null,\"last_byte\":null,\"checksum\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}" |
 | "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\"\r\n\r\nabc\r\n--B--\r\n" | "B" | "" |
+
+### `eval_multipart_upload_slice(raw: bytes, start: int, length: int, boundary: bytes) -> bytes`
+Zero-copy variant of `eval_multipart_upload` parsing and SHA-256 hashing `raw[start..start + length)`
+in place without copying the uploaded file bytes.
+
+- Given `0 <= start and 0 <= length and start <= len(raw) and length <= len(raw) - start`
+- Returns `len(result) == 0 or len(result) >= 90`
+
+| raw | start | length | boundary | returns |
+| --- | --- | --- | --- | --- |
+| "HDR\r\n\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\nabcd\r\n--B--\r\n" | 7 | 85 | "B" | "{\"first_byte\":97,\"last_byte\":100,\"checksum\":\"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589\"}" |

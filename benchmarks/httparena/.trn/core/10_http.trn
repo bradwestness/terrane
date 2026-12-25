@@ -135,15 +135,22 @@
     (body
       (let end (add off ln))
       (let_mut i off)
-      (while (inv (and (ge i off) (le i end))) (decreases (sub end i)) (lt i end)
+      (let_mut run off)
+      (while (inv (and (ge i off) (le i end) (ge run off) (le run i))) (decreases (sub end i)) (lt i end)
         (let c (load_u8 s i))
-        (if (eq c 60) (then (do (call sb::str_buf_push_bytes out "&lt;")))
-          (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
-          (elif (eq c 38) (do (call sb::str_buf_push_bytes out "&amp;")))
-          (elif (eq c 34) (do (call sb::str_buf_push_bytes out "&quot;")))
-          (elif (eq c 39) (do (call sb::str_buf_push_bytes out "&#39;")))
-          (else (do (call sb::str_buf_push_u8 out c))))
+        (if (and (le c 62) (ge c 34))
+          (then
+            (if (or (eq c 60) (eq c 62) (eq c 38) (eq c 34) (eq c 39))
+              (then
+                (if (gt i run) (then (do (call sb::str_buf_push_slice out s run (sub i run)))))
+                (if (eq c 60) (then (do (call sb::str_buf_push_bytes out "&lt;")))
+                  (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
+                  (elif (eq c 38) (do (call sb::str_buf_push_bytes out "&amp;")))
+                  (elif (eq c 34) (do (call sb::str_buf_push_bytes out "&quot;")))
+                  (else (do (call sb::str_buf_push_bytes out "&#39;"))))
+                (set run (add i 1))))))
         (set i (add i 1)))
+      (if (gt end run) (then (do (call sb::str_buf_push_slice out s run (sub end run)))))
       (ret unit)))
 
   (fn slice_cmp_bytes

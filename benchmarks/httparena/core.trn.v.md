@@ -36,6 +36,17 @@ Extracts signed decimal integer parameter `key` from HTTP query string `query`, 
 | "min=10&max=50&limit=50" | "max" | 100 | 50 |
 | "a=abc" | "a" | 7 | 7 |
 
+### `parse_query_i64_slice(src: bytes, q_off: int, q_len: int, key: bytes, fallback: int) -> int`
+Zero-allocation variant of `parse_query_i64` parsing `src[q_off..q_off + q_len)` in place.
+
+- Given `0 <= q_off and 0 <= q_len and q_off <= len(src) and q_len <= len(src) - q_off`
+
+| src | q_off | q_len | key | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "GET /b?a=13&b=42 HTTP/1.1" | 7 | 9 | "a" | 0 | 13 |
+| "GET /b?a=13&b=42 HTTP/1.1" | 7 | 9 | "b" | 0 | 42 |
+| "GET /b?a=13&b=42 HTTP/1.1" | 7 | 9 | "m" | 1 | 1 |
+
 ### `parse_body_i64(body: bytes) -> int`
 Trims ASCII whitespace from `body` and parses a signed decimal integer (returning `0` on empty or
 non-numeric input).
@@ -46,6 +57,17 @@ non-numeric input).
 | "  -15\r\n" | -15 |
 | "" | 0 |
 | "abc" | 0 |
+
+### `parse_body_i64_slice(src: bytes, b_off: int, b_len: int) -> int`
+Zero-allocation variant of `parse_body_i64` parsing `src[b_off..b_off + b_len)` in place.
+
+- Given `0 <= b_off and 0 <= b_len and b_off <= len(src) and b_len <= len(src) - b_off`
+
+| src | b_off | b_len | returns |
+| --- | --- | --- | --- |
+| "hdr\r\n\r\n  -15\r\n" | 7 | 7 | -15 |
+| "hdr\r\n\r\n20" | 7 | 2 | 20 |
+| "hdr\r\n\r\nabc" | 7 | 3 | 0 |
 
 ### `index_dataset_json(dataset_raw: bytes) -> DatasetIndex`
 Parses the JSON array `dataset_raw` once at startup into a flat `DatasetIndex` storing each item's

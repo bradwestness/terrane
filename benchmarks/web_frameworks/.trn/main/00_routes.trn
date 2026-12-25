@@ -272,16 +272,22 @@
               (ge dst_pos 0) (le dst_pos dst_lim) (le dst_lim (len dst))))
     (ret i64)
     (body
-      (let hend (call find_head_end raw req_s req_e))
-      (if (lt hend req_s) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
+      (let sp (get sc sp))
+      (let_mut hlen0 0)
+      (if (ge (len sp) 2) (then (set hlen0 (band (shr_u (load sp 1) 16) 65535))))
+      (let_mut hend -1)
+      (if (and (gt hlen0 0) (le hlen0 (sub req_e req_s)))
+        (then (set hend (add req_s hlen0)))
+        (else (set hend (call find_head_end raw req_s req_e))))
+      (if (or (lt hend req_s) (gt hend req_e)) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
       (let ct (call find_raw_header raw req_s hend "content-type"))
-      (let raw_body (subslice_bytes raw hend (sub req_e hend)))
       (if is_deser
         (then
           (if (not (call core::is_json_content_type ct))
             (then (ret (call emit_static_or_full (get sc tpl_415_ka) dst dst_pos dst_lim))))
           (if (gt ql 0)
             (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
+          (let raw_body (subslice_bytes raw hend (sub req_e hend)))
           (let_mut bdec raw_body)
           (if is_ch
             (then
@@ -300,14 +306,16 @@
       (if (or (lt (len bres) 2) (ne (load_u8 bres 0) 0))
         (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
       (let boundary (subslice_bytes bres 1 (sub (len bres) 1)))
-      (let_mut ubody raw_body)
+      (let_mut uans (alloc_bytes 0))
       (if is_ch
         (then
+          (let raw_body2 (subslice_bytes raw hend (sub req_e hend)))
           (let chc2 (alloc 1))
-          (let ch2 (call hw::decode_chunked_body raw_body chc2))
+          (let ch2 (call hw::decode_chunked_body raw_body2 chc2))
           (if (le (load chc2 0) 0) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
-          (set ubody ch2)))
-      (let uans (call core::eval_multipart_upload ubody boundary))
+          (set uans (call core::eval_multipart_upload ch2 boundary)))
+        (else
+          (set uans (call core::eval_multipart_upload_slice raw hend (sub req_e hend) boundary))))
       (if (eq (len uans) 0) (then (ret (call emit_static_or_full (get sc tpl_400_ka) dst dst_pos dst_lim))))
       (let wn2 (call hw::write_templated_response dst dst_pos (get sc tpl_json_ka) uans 0 (len uans)))
       (if (and (ge wn2 dst_pos) (le wn2 dst_lim)) (then (ret wn2)))

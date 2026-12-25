@@ -22542,6 +22542,155 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 walloc = {e["fn"] for e in wp["alloc"]}
                 assert any("search_engine::" in fn for fn in walloc), f"expected search_engine allocs in {wp['alloc']}"
 
+    def test_zero_alloc_hotpath_regression_gates(self) -> None:
+        """Suite #104: Deterministic zero-per-request-allocation regression gates via --profile."""
+        if platform.system() not in ("Linux", "Darwin"):
+            return
+
+        def send_keepalive_batch(port: int, raw_reqs: list[tuple[bytes, int]]) -> None:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            try:
+                buf = b""
+                for req_bytes, count in raw_reqs:
+                    for _ in range(count):
+                        sock.sendall(req_bytes)
+                        while b"\r\n\r\n" not in buf:
+                            chunk = sock.recv(65536)
+                            assert chunk, "unexpected EOF from server"
+                            buf += chunk
+                        head, rest = buf.split(b"\r\n\r\n", 1)
+                        assert head.startswith(b"HTTP/1.1 200 "), f"non-200 status: {head[:80]!r}"
+                        cl = 0
+                        for ln in head.split(b"\r\n")[1:]:
+                            if ln.lower().startswith(b"content-length:"):
+                                cl = int(ln.split(b":", 1)[1].strip())
+                        while len(rest) < cl:
+                            chunk = sock.recv(65536)
+                            assert chunk, "unexpected EOF reading body"
+                            rest += chunk
+                        buf = rest[cl:]
+            finally:
+                sock.close()
+
+        def parse_profile_allocs(stderr_txt: str) -> tuple[int, dict[str, int]]:
+            m = re.search(r"=== Terrane Native Profile \([^,]+, [^,]+, \d+ samples, (\d+) allocs, \d+ B\) ===", stderr_txt)
+            assert m, f"missing native profile header in stderr:\n{stderr_txt[:1000]}"
+            total = int(m.group(1))
+            by_fn: dict[str, int] = {}
+            in_alloc = False
+            for ln in stderr_txt.splitlines():
+                if ln.startswith("Top Arena Allocators"):
+                    in_alloc = True
+                    continue
+                if in_alloc:
+                    parts = ln.strip().split("\t")
+                    if len(parts) == 4 and parts[2].isdigit():
+                        by_fn[parts[3]] = int(parts[2])
+            return total, by_fn
+
+        def free_port() -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        def wait_port(port: int) -> None:
+            for _ in range(100):
+                try:
+                    s = socket.create_connection(("127.0.0.1", port), timeout=0.2)
+                    s.close()
+                    return
+                except OSError:
+                    time.sleep(0.03)
+            raise AssertionError(f"server did not listen on 127.0.0.1:{port}")
+
+        with tempfile.TemporaryDirectory(prefix="terrane_alloc_gate_") as td:
+            work = Path(td)
+
+            # 1. HttpArena zero-alloc hot routes (/pipeline, GET/POST /baseline11, POST /echo, GET /json/50?m=2)
+            ha_bin = work / "httparena_prof"
+            run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-verify", "-o", str(ha_bin)], cwd=self.repo_root / "benchmarks" / "httparena")
+            ds_path = work / "dataset.json"
+            ds_items = [
+                {"id": i, "name": f"I{i}", "category": "c", "price": 10 + i, "quantity": 2, "active": True, "tags": ["t"], "rating": {"score": 5, "count": i}}
+                for i in range(1, 51)
+            ]
+            ds_path.write_text(json.dumps(ds_items), encoding="utf-8")
+            ha_port = free_port()
+            ha_proc = subprocess.Popen(
+                [str(ha_bin), "--host", "127.0.0.1", "--port", str(ha_port), "--workers", "1", "--dataset", str(ds_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                wait_port(ha_port)
+                echo_body = b"x" * 128
+                send_keepalive_batch(ha_port, [
+                    (f"GET /pipeline HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"GET /baseline11?a=13&b=42 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"POST /baseline11?a=13&b=42 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n20".encode(), 200),
+                    (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: {len(echo_body)}\r\nConnection: keep-alive\r\n\r\n".encode() + echo_body, 200),
+                    (f"GET /json/50?m=2 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                ])
+            finally:
+                ha_proc.terminate()
+                _, ha_err = ha_proc.communicate(timeout=10)
+            ha_total, ha_by_fn = parse_profile_allocs(ha_err)
+            assert ha_total < 200, f"httparena hot-path allocation regression (1000 reqs -> {ha_total} allocs): {ha_by_fn}"
+            assert "dispatch_fast_into" not in ha_by_fn, f"httparena leaked per-req alloc in dispatch_fast_into: {ha_by_fn}"
+
+            # 2. web_frameworks zero-alloc hot routes (GET /, POST /user, GET /user/12345678)
+            wf_bin = work / "web_frameworks_prof"
+            run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-verify", "-o", str(wf_bin)], cwd=self.repo_root / "benchmarks" / "web_frameworks")
+            wf_port = free_port()
+            wf_proc = subprocess.Popen(
+                [str(wf_bin), "--host", "127.0.0.1", "--port", str(wf_port), "--workers", "1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                wait_port(wf_port)
+                send_keepalive_batch(wf_port, [
+                    (f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"POST /user HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"GET /user/12345678 HTTP/1.1\r\nHost: 127.0.0.1:{wf_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                ])
+            finally:
+                wf_proc.terminate()
+                _, wf_err = wf_proc.communicate(timeout=10)
+            wf_total, wf_by_fn = parse_profile_allocs(wf_err)
+            assert wf_total < 150, f"web_frameworks hot-path allocation regression (600 reqs -> {wf_total} allocs): {wf_by_fn}"
+            assert "dispatch_fast_into" not in wf_by_fn, f"web_frameworks leaked per-req alloc in dispatch_fast_into: {wf_by_fn}"
+
+            # 3. tfb_bench zero-alloc hot routes (/plaintext, /json, /db, /queries?queries=20, /fortunes)
+            tfb_bin = work / "tfb_bench_prof"
+            run_cmd([self.terrane, "build", "examples/tfb_bench", "--native", "--profile", "--no-verify", "-o", str(tfb_bin)], cwd=self.repo_root)
+            tfb_port = free_port()
+            tfb_proc = subprocess.Popen(
+                [str(tfb_bin), "--host", "127.0.0.1", "--port", str(tfb_port), "--threads", "1"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                ready_line = tfb_proc.stdout.readline().strip()
+                assert "TFB_READY" in ready_line, f"tfb_bench did not emit TFB_READY: {ready_line!r}"
+                send_keepalive_batch(tfb_port, [
+                    (f"GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1:{tfb_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
+                    (f"GET /json HTTP/1.1\r\nHost: 127.0.0.1:{tfb_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
+                    (f"GET /db HTTP/1.1\r\nHost: 127.0.0.1:{tfb_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
+                    (f"GET /queries?queries=20 HTTP/1.1\r\nHost: 127.0.0.1:{tfb_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 50),
+                    (f"GET /fortunes HTTP/1.1\r\nHost: 127.0.0.1:{tfb_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
+                ])
+            finally:
+                tfb_proc.terminate()
+                _, tfb_err = tfb_proc.communicate(timeout=10)
+            tfb_total, tfb_by_fn = parse_profile_allocs(tfb_err)
+            assert tfb_total < 250, f"tfb_bench hot-path allocation regression (450 reqs -> {tfb_total} allocs): {tfb_by_fn}"
+            for forbidden in ("write_route_to_buf", "tfb_bench/db::render_fortunes_html_into", "std/alloc/str_buf::ensure_cap"):
+                assert forbidden not in tfb_by_fn, f"tfb_bench regression in {forbidden}: {tfb_by_fn}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -22647,6 +22796,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ffi_desktop_and_host_telemetry,
             self.test_external_benchmark_suites,
             self.test_native_symbols_and_profiler,
+            self.test_zero_alloc_hotpath_regression_gates,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

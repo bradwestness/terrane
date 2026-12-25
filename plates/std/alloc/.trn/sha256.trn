@@ -133,34 +133,35 @@
       (store state 7 (band (add (load state 7) h) MASK32))
       (ret unit)))
 
-  ; Computes the 32-byte FIPS 180-4 SHA-256 digest of `data`.
-  (fn sha256_digest
-    (params (ref data bytes))
+  ; Computes the 32-byte FIPS 180-4 SHA-256 digest of `data[start..start + length)`.
+  (fn sha256_digest_slice
+    (params (ref data bytes) (val start i64) (val length i64))
     (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le start (len data)) (le length (sub (len data) start))))
     (ens (eq (len result) 32))
     (ret bytes)
     (body
-      (let n (len data))
+      (let end_pos (add start length))
       (let state (alloc 8))
       (do (call load_iv state))
       (let k (alloc 64))
       (do (call load_k k))
       (let w (alloc 64))
-      (let_mut off 0)
+      (let_mut off start)
       (while
-        (inv (and (ge off 0) (le off n)))
-        (decreases (sub n off))
-        (le 64 (sub n off))
+        (inv (and (ge off start) (le off end_pos)))
+        (decreases (sub end_pos off))
+        (le 64 (sub end_pos off))
         (do (call compress_block state k w data off))
         (set off (add off 64)))
-      (let rem (sub n off))
+      (let rem (sub end_pos off))
       (let_mut tail_len 128)
       (if (lt rem 56) (then (set tail_len 64)))
       (let tail (alloc_bytes tail_len))
       (if (gt rem 0)
         (then (copy_bytes tail 0 data off rem)))
       (store_u8 tail rem 0x80)
-      (let bit_len (shl n 3))
+      (let bit_len (shl length 3))
       (let len_off (sub tail_len 8))
       (store_u8 tail len_off (band (shr_u bit_len 56) 0xFF))
       (store_u8 tail (add len_off 1) (band (shr_u bit_len 48) 0xFF))
@@ -188,14 +189,23 @@
         (set o (add o 1)))
       (ret out)))
 
-  ; Computes the 64-byte lowercase hexadecimal SHA-256 digest of `data`.
-  (fn sha256_hex
+  ; Computes the 32-byte FIPS 180-4 SHA-256 digest of `data`.
+  (fn sha256_digest
     (params (ref data bytes))
     (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body (ret (call sha256_digest_slice data 0 (len data)))))
+
+  ; Computes the 64-byte lowercase hexadecimal SHA-256 digest of `data[start..start + length)`.
+  (fn sha256_hex_slice
+    (params (ref data bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le start (len data)) (le length (sub (len data) start))))
     (ens (eq (len result) 64))
     (ret bytes)
     (body
-      (let dig (call sha256_digest data))
+      (let dig (call sha256_digest_slice data start length))
       (let out (alloc_bytes 64))
       (let_mut i 0)
       (while
@@ -209,4 +219,12 @@
         (store_u8 out (add (mul i 2) 1) (load_u8 HEX_DIGITS lo))
         (set i (add i 1)))
       (ret out)))
+
+  ; Computes the 64-byte lowercase hexadecimal SHA-256 digest of `data`.
+  (fn sha256_hex
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body (ret (call sha256_hex_slice data 0 (len data)))))
 )
