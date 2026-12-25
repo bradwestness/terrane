@@ -4328,19 +4328,23 @@ class NativeCliSuite:
                             s.sendall(raw)
                             return recv_http(s, bytearray())
 
-                    # 3a. /health + security headers + browser-safe parallel socket check (keep-alive doesn't block socket 2)
+                    # 3a. /health + security headers + concurrent keep-alive check (keep-alive doesn't block socket 2)
                     with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s1:
                         s1.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
                         h0, b0 = recv_http(s1, bytearray())
                         assert b"200 OK" in h0 and json.loads(b0) == {"service": "weather", "status": "ok"}
-                        assert b"Connection: close" in h0
+                        assert b"Connection: keep-alive" in h0
                         assert b"X-Content-Type-Options: nosniff" in h0
                         assert b"Referrer-Policy: no-referrer" in h0
                         assert b"X-Frame-Options: DENY" in h0
                         assert b"Vary: Accept-Encoding" in h0
-                        # While s1 is still open on the client side, a parallel socket (/favicon.ico) must respond immediately
+                        # While s1 is still open on keep-alive, a parallel socket (/favicon.ico) must respond immediately
                         hfav, _ = w_req(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
                         assert b"204 No Content" in hfav
+                        # And s1 itself stays reusable for another keep-alive request
+                        s1.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        h0b, b0b = recv_http(s1, bytearray())
+                        assert b"200 OK" in h0b and b"Connection: close" in h0b and json.loads(b0b) == {"service": "weather", "status": "ok"}
 
                     # 3a2. 0-byte speculative preconnect socket must time out via SO_RCVTIMEO (~2s) without wedging server
                     with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s_idle:

@@ -7,12 +7,12 @@ BM25 inverted index) via `## Wasm` and compiling it ahead-of-time into a single 
 native CLI + Pave web search executable.
 
 ## Permissions
-- Only: `alloc, io, fs, clock, net`
+- Only: `alloc, async, io, fs, clock, net, rng`
 
 ## Dependencies
-- `std` (allow: `alloc, io, fs, clock, net`)
-- `ext/pave` (allow: `alloc`)
-- `ext/http` (allow: `alloc, io, clock, net`)
+- `std` (allow: `alloc, async, io, fs, clock, net, rng`)
+- `ext/pave` (allow: `alloc, net`)
+- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 
 ## Wasm
 - `search_engine` <- `wasm/search_engine.wasm` (blake3: `0098613c2fa2be79e71f2ff9ee334fac936d0f26f97f5098f392d29ef6caa9d7`)

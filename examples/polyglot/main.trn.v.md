@@ -6,12 +6,12 @@ Porter2 + Okapi BM25) with Terrane's filesystem walker, CLI argument parser, and
 server.
 
 ## Permissions
-- Only: `alloc, io, fs, clock, net`
+- Only: `alloc, async, io, fs, clock, net, rng`
 
 ## Dependencies
-- `std` (allow: `alloc, io, fs, clock, net`)
-- `ext/pave` (allow: `alloc`)
-- `ext/http` (allow: `alloc, io, clock, net`)
+- `std` (allow: `alloc, async, io, fs, clock, net, rng`)
+- `ext/pave` (allow: `alloc, net`)
+- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 
 ## Limits
 - Wasm size: <= 512 KB
