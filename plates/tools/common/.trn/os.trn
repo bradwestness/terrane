@@ -93,6 +93,12 @@
       (if (gt (len c2) 0) (then (ret c2)))
       (let c3 (call probe_plates_dir parent1 "share/terrane/plates"))
       (if (gt (len c3) 0) (then (ret c3)))
+      (let parent2 (call inst::parent_dir parent1))
+      (let c2b (call probe_plates_dir parent2 "plates"))
+      (if (gt (len c2b) 0) (then (ret c2b)))
+      (let parent3 (call inst::parent_dir parent2))
+      (let c3b (call probe_plates_dir parent3 "plates"))
+      (if (gt (len c3b) 0) (then (ret c3b)))
       (let root (call inst::toolchain_root_from_exe self_exe))
       (if (gt (len root) 0)
         (then
@@ -109,6 +115,25 @@
               (let c5 (call probe_plates_dir vpar "plates"))
               (if (gt (len c5) 0) (then (ret c5)))))))
       (ret (alloc_bytes 0))))
+
+  (fn link_roots_for_spec
+    (params (ref spec_path bytes))
+    (eff alloc fs)
+    (ens (le (len result) 1024))
+    (ret bytes)
+    (body
+      (let b (call bundled_plates_root))
+      (let sdir0 (call inst::parent_dir spec_path))
+      (let sdir (call normalize_slashes sdir0))
+      (if (eq (len sdir) 0) (then (ret b)))
+      (if (gt (add (len b) (add (len sdir) 1)) 1024) (then (ret b)))
+      (let out (call sb::str_buf_new (add (len b) (add (len sdir) 2))))
+      (do (call sb::str_buf_push_bytes out b))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_bytes out sdir))
+      (let res (call sb::str_buf_finish out))
+      (if (gt (len res) 1024) (then (ret b)))
+      (ret res)))
 
   (fn mkdir_p
     (params (ref path bytes))

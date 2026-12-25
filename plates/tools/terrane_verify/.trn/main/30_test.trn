@@ -154,7 +154,7 @@
         (then
           (let lreq (call pl::build_link_request_for_spec spec_path raw_spec raw_mod))
           (if (gt (len lreq) 4194304) (then (ret -1)))
-          (let lres (call cli/plate/linker::link_module_with_root lreq (call os::bundled_plates_root)))
+          (let lres (call cli/plate/linker::link_module_with_root lreq (call os::link_roots_for_spec spec_path)))
           (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret -1)))
           (let llen (call tlv::read_u32_le lres 1))
           (if (or (le llen 0) (gt llen (sub (len lres) 5))) (then (ret -1)))

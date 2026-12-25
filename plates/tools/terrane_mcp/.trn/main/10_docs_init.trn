@@ -187,7 +187,11 @@
           (let ps (call u::path_join2 (call u::path_join2 root "plates") slug))
           (do (call os::mkdir_p (call u::path_join2 ps ".trn"))))
         (else
-          (do (call os::mkdir_p (call u::path_join2 root ".trn")))))
+          (do (call os::mkdir_p (call u::path_join2 root ".trn")))
+          (if (eq mode 3)
+            (then
+              (do (call os::mkdir_p (call u::path_join2 root "views")))
+              (do (call os::mkdir_p (call u::path_join2 root "assets")))))))
       (let res (call cli/init/scaffold::init_project_at root slug mode force))
       (if (or (lt (len res) 5) (ne (load_u8 res 0) 0))
         (then
@@ -198,7 +202,7 @@
       (let fcnt (call tlv::read_u32_le res 1))
       (if json_out
         (then
-          (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" "app")))
+          (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" (select (eq mode 3) "web" (select (eq mode 4) "api" "app")))))
           (let jb (call sb::str_buf_new 512))
           (do (call sb::str_buf_push_bytes jb "{\"project\":"))
           (do (call u::push_json_str jb slug 0 (len slug)))

@@ -105,7 +105,8 @@ Performs an asynchronous browser `fetch` and delivers `(status_code, response_bo
 ### `fetch_pave(method: bytes, url: bytes, body: bytes, target: bytes, req_id: bytes, flags: bytes, trigger_id: bytes, cb: PaveFetchHandler) -> unit`
 
 Performs an asynchronous Pave HATEOAS `fetch` forwarding `Pave-Request`, `Pave-Boosted`,
-`Pave-History-Restore-Request`, `Pave-Target`, `Pave-Trigger`, and `Pave-Current-Url` headers plus
+`Pave-History-Restore-Request`, `Pave-Target`, `Pave-Trigger`, and `Pave-Current-Url` headers
+(plus automatic `X-CSRF-Token` injection from `<meta name="csrf-token">` on mutating methods) and
 native `FormData` multipart uploads when flagged, clearing in-flight `pave-indicator` / disabled
 controls and `pave-reset` forms on settlement, and delivering `(status_code, response_body,
 response_headers_packet)` to closure `cb`.

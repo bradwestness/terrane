@@ -620,6 +620,12 @@
       (let is_get (or (call cur::bytes_eq_ci m "GET") (call cur::bytes_eq_ci m "HEAD")))
       (if (not is_get)
         (then
+          (let csrf_m (call query "meta[name=\"csrf-token\"]"))
+          (if (gt csrf_m 0)
+            (then
+              (let ctok (call el_attr csrf_m "content"))
+              (do (call js::drop csrf_m))
+              (if (gt (len ctok) 0) (then (do (call js::set_str hdrs "X-CSRF-Token" ctok))))))
           (let_mut fd_h 0)
           (if (and (gt (len req_id) 0) (ge (call cur::index_of_byte flags 0 (len flags) 77) 0))
             (then

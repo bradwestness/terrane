@@ -38,6 +38,15 @@ returning a forward-slash-normalized path (`len <= 1024`) or `""` when not prese
 
 - Returns `len(result) <= 1024`
 
+### `link_roots_for_spec(spec_path: bytes) -> bytes`
+
+Returns the combined fallback search root string (`<bundled_plates_root>\0<spec_dir>`) for
+`cli/plate/linker::link_module_with_root` so standalone Plates anywhere on disk resolve their own
+sibling modules (`views/*`, `assets`) alongside bundled `std/` and `ext/`.
+
+- Returns `len(result) <= 1024`
+- Unchecked: `combines bundled_plates_root with normalized parent directory of spec_path`
+
 ### `mkdir_p(path: bytes) -> unit`
 
 Recursively creates directory components for `path` (supporting `'/'` and `'\\'`) via `(host fs.mkdir ...)`.

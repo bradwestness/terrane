@@ -41,6 +41,8 @@
           (let_mut imode 0)
           (if (call tlv::has_tlv_tag res 22) (then (set imode 1)))
           (if (call tlv::has_tlv_tag res 23) (then (set imode 2)))
+          (if (call tlv::has_tlv_tag res 57) (then (set imode 3)))
+          (if (call tlv::has_tlv_tag res 58) (then (set imode 4)))
           (ret (call run_init file imode (call tlv::has_tlv_tag res 24) is_json))))
       (if (eq cmd 17) (then (ret (call run_std_list file (call tlv::find_tlv_bytes res 19) is_json))))
       (if (eq cmd 21) (then (ret (call run_openapi file (call tlv::find_tlv_bytes res 14)))))
