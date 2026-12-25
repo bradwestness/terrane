@@ -3,16 +3,24 @@
   (use native/common/state as cs)
   (use native/common/enc as enc)
 
+  ; Load address of static 16-byte .rodata descriptor `lea reg, [rip + disp32]` (7 bytes, 0 allocs).
+  (fn x64_emit_ro_bytes_hdr_hw
+    (params (mut ctx cs::EmitState) (val dst_hw i64) (val desc_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (lt dst_hw 0) (gt dst_hw 15)) (then (ret unit)))
+      (let rex (bor 72 (shl (shr_u dst_hw 3) 2)))
+      (do (call x64_emit3 ctx rex 141 (bor 5 (shl (band dst_hw 7) 3))))
+      (do (call cs::add_ro_reloc ctx (load (get ctx st) 0) desc_off))
+      (do (call cs::emit_u32_le ctx 0))))
+
   ; Load address of static 16-byte .rodata descriptor `lea rax, [rip + disp32]` (7 bytes, 0 allocs).
   (fn x64_emit_ro_bytes_hdr
     (params (mut ctx cs::EmitState) (val desc_off i64) (val _desc_idx i64))
     (eff)
     (ret unit)
-    (body
-      ; lea rax, [rip + disp32] (48 8d 05 <i32>)
-      (do (call x64_emit3 ctx 72 141 5))
-      (do (call cs::add_ro_reloc ctx (load (get ctx st) 0) desc_off))
-      (do (call cs::emit_u32_le ctx 0))))
+    (body (do (call x64_emit_ro_bytes_hdr_hw ctx 0 desc_off))))
 
   ; (new StructName f0 f1 ...)
   (fn x64_emit_new
@@ -70,9 +78,13 @@
       (let fidx (call cs::resolve_field_idx ctx src sidx (call cs::ast_a ast a2) (call cs::ast_b ast a2)))
       (if (or (lt fidx 0) (ge fidx 64)) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
       (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
-      ; mov rax, [rax + disp32] (48 8b 80 <i32>)
-      (do (call x64_emit3 ctx 72 139 128))
-      (do (call cs::emit_u32_le ctx (mul fidx 8)))))
+      (let disp (mul fidx 8))
+      (if (le disp 127)
+        (then (do (call x64_emit4 ctx 72 139 64 disp)))
+        (else
+          ; mov rax, [rax + disp32] (48 8b 80 <i32>)
+          (do (call x64_emit3 ctx 72 139 128))
+          (do (call cs::emit_u32_le ctx disp))))))
 
   ; (set_field target field_name val)
   (fn x64_emit_set_field
@@ -88,13 +100,22 @@
       (let sidx (call cs::infer_expr_struct ctx src ast a1))
       (let fidx (call cs::resolve_field_idx ctx src sidx (call cs::ast_a ast a2) (call cs::ast_b ast a2)))
       (if (or (lt fidx 0) (ge fidx 64)) (then (do (call cs::fail_emit ctx 5)) (ret unit)))
-      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
-      (do (call cs::emit_u8 ctx 80))
-      (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
-      ; pop rcx (59); mov [rcx + disp32], rax (48 89 81 <i32>)
-      (do (call cs::emit_u8 ctx 89))
-      (do (call x64_emit3 ctx 72 137 129))
-      (do (call cs::emit_u32_le ctx (mul fidx 8)))))
+      (let disp (mul fidx 8))
+      (if (call x64_is_pure_atom ctx src ast a1 false)
+        (then
+          (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+          (do (call x64_try_load_atom_rcx ctx src ast a1)))
+        (else
+          (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+          (do (call cs::emit_u8 ctx 89))))
+      (if (le disp 127)
+        (then (do (call x64_emit4 ctx 72 137 65 disp)))
+        (else
+          ; mov [rcx + disp32], rax (48 89 81 <i32>)
+          (do (call x64_emit3 ctx 72 137 129))
+          (do (call cs::emit_u32_le ctx disp))))))
 
   ; (make EnumName VariantName p0 p1 ...)
   (fn x64_emit_make
