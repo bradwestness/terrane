@@ -9,6 +9,8 @@ Any template placed in `<plate>/views/` (`.html`, `.xml`, `.rss`, `.atom`, `.svg
 
 Because templates compile down to verified `.trn` code, **HTML tag balance, attribute quoting, URL scheme safety, `@include` path confinement, `@asset` existence, and `@svg` script rejection are all verified at compile time**—before your server ever runs.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## 1. Typed Parameters (`@params`) & Auto-Escaping
@@ -88,12 +90,17 @@ Share a base HTML document across all pages without duplicating `<head>`, naviga
 ```
 
 Calling `views/notes` from `.trn`:
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use my_app/views/notes as v_notes)
 
 (let html (call v_notes::render "Inbox" "Buy milk\nShip Pave" false))
 (do (call app::res_html res 200 html))
 ```
+
+</details>
 
 Notice what happened automatically:
 1. `@extends('layout.html')` expanded `layout.html`, injecting `@slot('title')` and `@slot('body')` into `@yield(...)` and using `'Built with Pave'` for the unprovided `@yield('footer', ...)`.
@@ -131,6 +138,9 @@ Notice what happened automatically:
 
 When building dynamic fragments in `.trn` (e.g. inside helper libraries or custom form components), use `std/html/builder::HtmlBuilder` paired with `ext/pave/attrs`. Z3 enforces `h.in_open_tag == 1` across Plates so it is **statically impossible** to emit an attribute after closing a tag:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use std/html/builder as hb)
 (use ext/pave/attrs as pa)
@@ -149,6 +159,8 @@ When building dynamic fragments in `.trn` (e.g. inside helper libraries or custo
 (do (call hb::html_close h "form"))
 (let html (call hb::html_finish h))
 ```
+
+</details>
 
 ---
 

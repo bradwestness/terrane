@@ -2,6 +2,8 @@
 
 `plates/ext/browser/` compiles Terrane modules directly to compact browser **WebAssembly** with zero npm, bundler, or third-party JS dependencies. Every browser module declares `Only: alloc, dom` (or pure `Only: alloc` for stateless compute), compiles automatically when placed under `client/*.trn.v.md`, and boots via a tiny JS handle microkernel (`ext/browser/bridge`) that maps Wasm calls directly onto Web Platform APIs.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -41,6 +43,9 @@ Place browser modules in `client/<name>.trn.v.md` with `Only: alloc, dom`, expor
 - Returns `result == 0`
 ```
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (module my_app/client/live_canvas
   (use ext/browser/dom as dom)
@@ -72,6 +77,8 @@ Place browser modules in `client/<name>.trn.v.md` with `Only: alloc, dom`, expor
 )
 ```
 
+</details>
+
 In your HTML template (`views/index.html`), mount it with one directive:
 
 ```html
@@ -87,6 +94,9 @@ In your HTML template (`views/index.html`), mount it with one directive:
 
 All Web Platform modules (`net`, `storage`, `graphics`, `media`, `sec`, `ux`) sit on top of `ext/browser/js`'s integer handle table. Whenever you allocate a raw JS handle directly (`obj`, `arr`, `get`, `call*`, `new*`), release it with `js::drop(h)` (or use the `*_drop` helpers like `to_str_drop`, `then_ok_drop`) so the browser handle table stays bounded:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/browser/js as js)
 
@@ -98,6 +108,8 @@ All Web Platform modules (`net`, `storage`, `graphics`, `media`, `sec`, `ux`) si
     ...))
 ```
 
+</details>
+
 For clean integration with third-party JS libraries (like Three.js or Chart.js) without granting arbitrary `eval`, pass an explicit allowlisted callback map via `opts.js` in `TerraneWasm.load` and invoke it through `dom::js_call` / `dom::js_call_i64` / `dom::js_call_cb`.
 
 ---
@@ -106,6 +118,9 @@ For clean integration with third-party JS libraries (like Three.js or Chart.js) 
 
 Serve a manifest and offline Service Worker directly from your Terrane server with `ext/browser/pwa`:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/browser/pwa as pwa)
 
@@ -113,6 +128,8 @@ Serve a manifest and offline Service Worker directly from your Terrane server wi
 ; GET /manifest.webmanifest -> pwa::pwa_manifest_response("PeerCall", "PeerCall", "/", "#0f172a", "#0f172a", "/icon.svg")
 ; GET /sw.js                -> pwa::pwa_service_worker_response("peercall-v1", "/,/manifest.webmanifest,/icon.svg")
 ```
+
+</details>
 
 See two complete flagship examples in the repository:
 - **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Isomorphic browser Wasm (`client/radar.trn.v.md`) + bidirectional Three.js 3D word cloud (`client/cloud.trn.v.md`) over live SSE.

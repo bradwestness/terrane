@@ -4,6 +4,8 @@
 
 Every extension is **100% self-hosted in Terrane** with zero ambient authority: you only grant (and only link) the exact capabilities your Plate declares in `_plate.trn.v.md`.
 
+> **Spec-first workflow — you never have to hand-write `.trn`:** As a human author, you declare `## Permissions`, `## Dependencies`, and declarative sections (`## Config`, `## Services`, `## Routes`, `## Assets`, `## Grpc`, `## Behavior`) in `.trn.v.md`. Your AI agent queries these libraries and their embedded `## Guidance` steering directly through [[MCP Compiler Oracle|MCP-Oracle]] (`terrane_std_catalog` with `scope: "all"` / `"ext"` / `"ffi"`) and synthesizes `.trn/` behind the scenes. Any `.trn` snippets in the guides below are tucked inside collapsible **Under the hood** blocks so you can focus on capabilities and contracts first.
+
 ---
 
 ## Topic Guides

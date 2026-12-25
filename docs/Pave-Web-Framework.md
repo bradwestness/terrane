@@ -2,6 +2,8 @@
 
 **Pave** (`plates/ext/pave/`) is Terrane's batteries-included, compile-time verified **HATEOAS** web framework—100% Terrane on both server and browser with zero third-party JS. It pairs human-readable templates (`views/`), BLAKE3-fingerprinted static assets (`## Assets`), a zero-allocation multi-core HTTP/1.1 runtime (`ext/http/app`), a Z3-verified WebAssembly HATEOAS browser driver (`ext/pave/client`), structured forms/auth/PubSub/ops/testing batteries, and single-binary native AOT deployment—with no Node.js, npm, CDN scripts, or bundlers.
 
+> **Spec-first workflow — you never have to hand-write `.trn`:** Humans author `views/*.html`, `assets/*`, and `.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Assets`, `## Config`, `## Routes`, `## Behavior`). Your AI agent discovers Pave modules and their embedded `## Guidance` steering via [[MCP Compiler Oracle|MCP-Oracle]] (`terrane_std_catalog` with `scope: "ext", filter: "pave"`) and synthesizes `.trn/` automatically. In the topic guides below, `.trn` implementation snippets are collapsed inside **Under the hood** blocks.
+
 ---
 
 ## Topic Guides

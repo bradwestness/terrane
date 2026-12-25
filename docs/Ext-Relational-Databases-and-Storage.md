@@ -2,6 +2,8 @@
 
 Terrane includes pure-Terrane wire-protocol SQL drivers for **PostgreSQL**, **MySQL / MariaDB**, **Microsoft SQL Server (TDS 8.0)**, and **libSQL / Turso**, an embedded zero-dependency **SQLite 3.55.0** engine (`sqlite3.wasm` AOT-compiled into your binary), a dialect-neutral SQL parameter/placeholder codec (`ext/sql/driver`), and crash-safe local storage (`ext/storage`).
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -24,6 +26,9 @@ Terrane includes pure-Terrane wire-protocol SQL drivers for **PostgreSQL**, **My
 
 All SQL drivers accept the compact typed TLV parameter buffer built by `ext/sql/driver` (and emitted automatically by `ext/cel/sql::compile_where` and `terrane gen --from sql`):
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/sql/driver as sqld)
 
@@ -33,11 +38,16 @@ All SQL drivers accept the compact typed TLV parameter buffer built by `ext/sql/
 ; Pass `p2` directly to pg_query_tlv, mysql_query_params, mssql_query_params, sqlite::query_json_tlv, or libsql_query_params
 ```
 
+</details>
+
 ---
 
 ## 2. PostgreSQL (`ext/postgres`)
 
 Native v3.0 wire protocol over TCP or pure-Terrane TLS 1.3 (`SSLRequest` STARTTLS) with `SCRAM-SHA-256` authentication, automatic prepared-statement caching, pipelining, connection pooling, and checksummed schema migrations.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/postgres/client as pg)
@@ -69,6 +79,8 @@ Native v3.0 wire protocol over TCP or pure-Terrane TLS 1.3 (`SSLRequest` STARTTL
 (do (call pgp::pg_pool_close pool))
 ```
 
+</details>
+
 ### Pipelining for High Throughput
 
 Batch multiple statements into a single network round trip with `pg_pipeline_begin` -> `pg_pipeline_add_prepared` (N times) -> `pg_pipeline_flush` -> `pg_pipeline_next` (N times), or drive non-blocking pipelines via `pg_set_nonblock`, `pg_pipeline_send_nb`, `pg_poll_read_nb`, and `pg_try_next_result`.
@@ -78,6 +90,9 @@ Batch multiple statements into a single network round trip with `pg_pipeline_beg
 ## 3. MySQL & MariaDB (`ext/mysql`)
 
 Native MySQL 8+ / MariaDB client with TLS 1.3, `caching_sha2_password` + `mysql_native_password`, binary-protocol prepared statements (`COM_STMT_PREPARE` / `COM_STMT_EXECUTE`), and closure-scoped transactions.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/mysql/client as my)
@@ -93,11 +108,16 @@ Native MySQL 8+ / MariaDB client with TLS 1.3, `caching_sha2_password` + `mysql_
 (do (call my::mysql_close conn))
 ```
 
+</details>
+
 ---
 
 ## 4. Microsoft SQL Server & Azure SQL (`ext/mssql`)
 
 Speaks **TDS 8.0** (strict TLS 1.3 before `PRELOGIN`) or standard TDS 7.4, supports passwordless **Azure Entra `FEDAUTH`** (paired with `ext/auth/entra`), and executes parameterized queries via `sp_executesql` RPC frames.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/mssql/client as ms)
@@ -117,11 +137,16 @@ Speaks **TDS 8.0** (strict TLS 1.3 before `PRELOGIN`) or standard TDS 7.4, suppo
 (do (call ms::mssql_close conn))
 ```
 
+</details>
+
 ---
 
 ## 5. Embedded SQLite 3.55.0 (`ext/sqlite`)
 
 `ext/sqlite` AOT-compiles `sqlite3.wasm` directly into your native binary (zero system `libsqlite3.so` required) and stays strictly confined to `Only: alloc, io, fs`.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/sqlite/db as db)
@@ -146,6 +171,8 @@ Speaks **TDS 8.0** (strict TLS 1.3 before `PRELOGIN`) or standard TDS 7.4, suppo
 (do (call sp::pool_close pool))
 ```
 
+</details>
+
 *(Because `runtime/wasm_aot` allocates linear memory and fd slabs on the OS heap, `ext/sqlite` calls are 100% safe inside `ext/http/app`'s per-request `(arena_scope ...)`.)*
 
 ---
@@ -153,6 +180,9 @@ Speaks **TDS 8.0** (strict TLS 1.3 before `PRELOGIN`) or standard TDS 7.4, suppo
 ## 6. libSQL / Turso (`ext/libsql`)
 
 Connect to Turso Cloud or self-hosted `sqld` over Hrana HTTP/TLS with parameterized pipelines and schema-checked CEL queries:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/libsql/client as lsql)
@@ -162,6 +192,8 @@ Connect to Turso Cloud or self-hosted `sqld` over Hrana HTTP/TLS with parameteri
            "kind == 'signup' && score >= 80" "id DESC" 25))
 ```
 
+</details>
+
 ---
 
 ## 7. Durable Local Cache & Crash-Safe WAL KV (`ext/storage`)
@@ -169,17 +201,27 @@ Connect to Turso Cloud or self-hosted `sqld` over Hrana HTTP/TLS with parameteri
 When you want local persistence without SQL overhead:
 
 - **`ext/storage/cache`** — TTL-bounded key-value cache with stale-on-error fallback (used in [`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather) so dashboards still render if upstream APIs time out):
+  <details>
+  <summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
   ```lisp
   (use ext/storage/cache as cache)
   (let hit (call cache::cache_get "weather.tkv" "forecast:msp" 600))
   ; Inspect (get hit found), (get hit stale), (get hit value); refresh via cache_put
   ```
+
+  </details>
 - **`ext/storage/wal_kv`** — 4 KB-aligned append-only WAL with Castagnoli CRC-32C checksums and automatic torn-tail recovery:
+  <details>
+  <summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
   ```lisp
   (use ext/storage/wal_kv as wal)
   (do (call wal::wal_kv_put "state.wal" "cursor" "4201"))
   (let v (call wal::wal_kv_get "state.wal" "cursor"))
   ```
+
+  </details>
 
 ---
 

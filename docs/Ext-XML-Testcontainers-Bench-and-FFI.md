@@ -2,6 +2,8 @@
 
 This guide covers Terrane's specialized extension libraries for **XPath/XQuery/XSLT** (`ext/xml`), **ephemeral container integration testing** (`ext/testcontainers`), **latency histograms & HTTP load testing** (`ext/bench`), and **capability-gated native C-ABI / OS / enterprise FFI bindings** (`plates/ffi/*`).
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -19,6 +21,9 @@ This guide covers Terrane's specialized extension libraries for **XPath/XQuery/X
 
 Built strictly on `Only: alloc` over `std/xml` — safe to run inside untrusted-input parsers or browser Wasm:
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/xml/xquery as xq)
 (use ext/xml/xslt as xslt)
@@ -35,6 +40,8 @@ Built strictly on `Only: alloc` over `std/xml` — safe to run inside untrusted-
     (let html_out (call xslt::xslt_transform xml_doc stylesheet_xml))
     ...))
 ```
+
+</details>
 
 ---
 
@@ -64,6 +71,9 @@ Built strictly on `Only: alloc` over `std/xml` — safe to run inside untrusted-
 
 ### Usage Example
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/testcontainers/presets as tcp)
 (use ext/testcontainers/runtime as tcr)
@@ -85,11 +95,16 @@ Built strictly on `Only: alloc` over `std/xml` — safe to run inside untrusted-
 (let rc (call tcr::tc_with_container spec (closure tcr::ContainerTestFn run_pg_test)))
 ```
 
+</details>
+
 Customize any image with `tc_spec_new`, `tc_spec_with_env`, `tc_spec_with_arg`, `tc_spec_with_wait_tcp`, `tc_spec_with_wait_log`, `tc_spec_with_wait_exec`, and `tc_spec_with_label`.
 
 ---
 
 ## 3. Microbenchmarks & HTTP Load Generator (`ext/bench`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/bench/runner as br)
@@ -108,6 +123,8 @@ Customize any image with `tc_spec_new`, `tc_spec_with_env`, `tc_spec_with_arg`, 
 (let summary (call bh::run_http_bench cfg))
 (let json_out (call bs::format_http_summary_json "/json" 4 64 8 summary))
 ```
+
+</details>
 
 ---
 
@@ -142,6 +159,9 @@ When you need to call into an existing C shared library, an enterprise database 
 - `ffi` (allow: `alloc, ffi`)
 ```
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ffi/duckdb as duck)
 
@@ -155,6 +175,8 @@ When you need to call into an existing C shared library, an enterprise database 
     (do (call duck::duckdb_destroy_result db res))
     (do (call duck::duckdb_close db))))
 ```
+
+</details>
 
 Every `ffi/*` module also provides an explicit `*_open_lib(lib_path, ...)` constructor alongside auto-discovery `*_open(...)`, making custom library paths and hermetic testing straightforward.
 

@@ -2,6 +2,8 @@
 
 Terrane provides pure-Terrane, Z3-verified authentication, session encryption, OAuth 2.0 / OIDC, Azure Entra Workload Identity Federation (`ext/auth`), and **Common Expression Language (CEL)** evaluation and pushdown (`ext/cel`) — all without external crypto libraries or dynamic runtimes.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -25,6 +27,9 @@ Terrane provides pure-Terrane, Z3-verified authentication, session encryption, O
 
 `ext/auth/jwt` is strictly `Only: alloc` — you can verify tokens inside pure business-logic terranes with zero network or filesystem authority.
 
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+
 ```lisp
 (use ext/auth/jwt as jwt)
 (use std/time/clock as clk)
@@ -44,6 +49,8 @@ Terrane provides pure-Terrane, Z3-verified authentication, session encryption, O
     ...))
 ```
 
+</details>
+
 Available verifiers: `jwt_verify_hs256`, `jwt_verify_eddsa`, `jwt_verify_es256`, `jwt_verify_rs256`, and `jwt_verify_jwks`.
 
 ---
@@ -51,6 +58,9 @@ Available verifiers: `jwt_verify_hs256`, `jwt_verify_eddsa`, `jwt_verify_es256`,
 ## 2. Encrypted Stateless Sessions (`ext/auth/session`) & CSRF (`ext/auth/csrf`)
 
 `ext/auth/session` derives a per-cookie encryption key via HKDF and seals payloads using **ChaCha20-Poly1305 AEAD** with the cookie name bound as AAD (preventing cookie-swapping across names).
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/auth/session as sess)
@@ -71,11 +81,16 @@ Available verifiers: `jwt_verify_hs256`, `jwt_verify_eddsa`, `jwt_verify_es256`,
 (let valid (call csrf::csrf_verify primary_key raw_tok submitted_tok now_s 7200))
 ```
 
+</details>
+
 ---
 
 ## 3. OAuth 2.0 PKCE & OIDC with TTL JWKS Caching (`ext/auth/oauth2`)
 
 `ext/auth/oauth2` uses `ext/http/client` (pure `net` — no `http` capability needed) and includes an **`arena_scope`-safe `JwksCache`** backed by OS-heap memory so a long-lived worker can cache provider JWKS keys across requests and automatically refresh on key rotation (`JWT_ERR_KEY`).
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/auth/oauth2 as oa)
@@ -105,6 +120,8 @@ Available verifiers: `jwt_verify_hs256`, `jwt_verify_eddsa`, `jwt_verify_es256`,
         ...))))
 ```
 
+</details>
+
 Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outside `(arena_scope ...)`). For a turnkey Pave controller wired to Google or any custom OIDC provider, see `ext/pave/oidc` in [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]] and [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes).
 
 ---
@@ -116,6 +133,9 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 - **Workload Identity Federation** (`AZURE_FEDERATED_TOKEN_FILE` + `AZURE_CLIENT_ID` + `AZURE_TENANT_ID` — AKS, GitHub Actions OIDC).
 - **Managed Identity** (`IDENTITY_ENDPOINT` / `IDENTITY_HEADER` on App Service & Container Apps, or Azure VM IMDS `169.254.169.254`).
 - **Client Secret** fallback for local/CI testing.
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/auth/entra as entra)
@@ -136,6 +156,8 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 (let conn (call mssql::mssql_connect mcfg1))
 ```
 
+</details>
+
 ---
 
 ## 5. Common Expression Language (`ext/cel`)
@@ -143,6 +165,9 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 `ext/cel` gives Terrane a unified, safe, non-Turing-complete expression language (`Only: alloc`) shared across **JSON evaluation**, **HTTP authorization**, **SQL `WHERE` pushdown**, and **NoSQL/Vector/Search/Messaging filters** (`ext/mongo/cel`, `ext/qdrant/cel`, `ext/search/cel`, `ext/clickhouse`, `ext/cassandra`, `ext/dynamodb`, `ext/nats`, `ext/amqp`).
 
 ### JSON Expression Evaluation (`ext/cel/eval`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/cel/eval as cel)
@@ -152,7 +177,12 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 (let tier (call cel::eval_json_i64 "user.tier * 10" doc 0))                     ; 30
 ```
 
+</details>
+
 ### Declarative HTTP Policies (`ext/cel/http`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/cel/http as cel_http)
@@ -163,9 +193,14 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
                method path req_headers auth_sub auth_role))
 ```
 
+</details>
+
 ### Injection-Proof SQL `WHERE` Compilation (`ext/cel/sql`)
 
 `compile_where` validates every referenced identifier against a caller-supplied column allowlist (`"id:int,status:str,amount:int"`) and emits dialect-native placeholders (`$1` for Postgres, `?` for SQLite/MySQL, `@p1` for MSSQL) paired with a typed TLV parameter buffer (`ext/sql/driver`) — never interpolating user values into SQL strings:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/cel/sql as csql)
@@ -183,6 +218,8 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
     (let res (call pg::pg_query_tlv conn (concat "SELECT id, amount FROM orders WHERE " sql_where) params))
     ...))
 ```
+
+</details>
 
 ---
 

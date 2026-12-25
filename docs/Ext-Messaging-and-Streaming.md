@@ -2,6 +2,8 @@
 
 Terrane provides native, pure-Terrane binary/protocol clients for **Apache Kafka / Redpanda / Confluent Cloud** (`ext/kafka`), **NATS & JetStream** (`ext/nats`), and **AMQP 0-9-1 / RabbitMQ** (`ext/amqp`) — all over pure-Terrane TLS 1.3 (`ext/tls`) with zero `librdkafka` or C client dependencies.
 
+> **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
+
 ---
 
 ## Module & Capability Overview
@@ -19,6 +21,9 @@ Terrane provides native, pure-Terrane binary/protocol clients for **Apache Kafka
 ### Multi-Broker Cluster Client (`ext/kafka/cluster`)
 
 Prefer `ext/kafka/cluster` for production workloads — it discovers partition leaders and group coordinators from your bootstrap broker and routes `produce`, `fetch`, and consumer-group RPCs to the right broker automatically:
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/kafka/client as kf)
@@ -45,6 +50,8 @@ Prefer `ext/kafka/cluster` for production workloads — it discovers partition l
 (do (call kcl::kafka_cluster_close cl))
 ```
 
+</details>
+
 ### Transactional Producer & `read_committed` Consumption
 
 Use `kafka_init_producer_id` -> `kafka_begin_txn` -> `kafka_add_partition_to_txn` -> `kafka_produce_tx_one` -> `kafka_end_txn(conn, st, true)` for atomic multi-partition writes, and `kafka_fetch_isolated(..., true)` on consumers to skip aborted transaction batches.
@@ -56,6 +63,9 @@ Use `kafka_init_producer_id` -> `kafka_begin_txn` -> `kafka_add_partition_to_txn
 ---
 
 ## 2. NATS & JetStream (`ext/nats`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/nats/client as nats)
@@ -81,9 +91,14 @@ Use `kafka_init_producer_id` -> `kafka_begin_txn` -> `kafka_add_partition_to_txn
 (do (call nats::nats_close conn))
 ```
 
+</details>
+
 ---
 
 ## 3. AMQP 0-9-1 / RabbitMQ (`ext/amqp`)
+
+<details>
+<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
 
 ```lisp
 (use ext/amqp/client as amqp)
@@ -107,6 +122,8 @@ Use `kafka_init_producer_id` -> `kafka_begin_txn` -> `kafka_add_partition_to_txn
 
 (do (call amqp::amqp_close conn))
 ```
+
+</details>
 
 ---
 
