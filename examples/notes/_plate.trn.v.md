@@ -1,17 +1,20 @@
 # notes
 
-Flagship **Pave + SQLite** web application demonstrating Terrane's full paved-path web stack:
-compile-time verified `views/*.html` templates, `## Assets` content-fingerprinted CSS & Lucide
-SVGs, `ext/pave/{page,hyper,dev}` native Terrane Wasm hypermedia helpers, and embedded file-backed SQLite 3.55.0
-(`ext/sqlite/db`) compiled into a single self-contained native binary.
+Flagship **Pave + SQLite + Google OAuth 2.0 / OIDC** web application demonstrating Terrane's full
+paved-path web stack: compile-time verified `views/*.html` templates, `## Assets`
+content-fingerprinted CSS & Lucide SVGs, `ext/pave/{app,router,hyper,guard,flash,dev}` native
+Terrane Wasm hypermedia + session/CSRF/CSP/flash helpers, `ext/auth/oauth2` Google OAuth 2.0 / OIDC
+(Authorization Code + PKCE S256 + JWKS RS256/ES256/EdDSA ID-token verification), and embedded
+file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-contained native binary.
 
 ## Permissions
 - Only: `alloc, async, io, fs, clock, net, rng`
 
 ## Dependencies
 - `std` (allow: `alloc, async, io, fs, clock, net, rng`)
-- `ext/pave` (allow: `alloc, net`)
+- `ext/pave` (allow: `alloc, rng, net`)
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
+- `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)
@@ -23,12 +26,25 @@ SVGs, `ext/pave/{page,hyper,dev}` native Terrane Wasm hypermedia helpers, and em
 | `port` | `int` | `8080` | `NOTES_PORT` | `--port` | `0..=65535` |
 | `db_dir` | `bytes` | `".terrane/notes_data"` | `NOTES_DB_DIR` | `--db-dir` | non-empty |
 | `selftest_dir` | `bytes` | `""` | `NOTES_SELFTEST` | `--selftest` | |
+| `google_client_id` | `bytes` | `""` | `GOOGLE_CLIENT_ID` | `--google-client-id` | |
+| `google_client_secret` | `bytes` | `""` | `GOOGLE_CLIENT_SECRET` | `--google-client-secret` | |
+| `session_secret` | `bytes` | `""` | `NOTES_SESSION_SECRET` | `--session-secret` | |
+| `public_url` | `bytes` | `""` | `NOTES_PUBLIC_URL` | `--public-url` | |
+| `oidc_auth_url` | `bytes` | `"https://accounts.google.com/o/oauth2/v2/auth"` | `NOTES_OIDC_AUTH_URL` | `--oidc-auth-url` | non-empty |
+| `oidc_token_url` | `bytes` | `"https://oauth2.googleapis.com/token"` | `NOTES_OIDC_TOKEN_URL` | `--oidc-token-url` | non-empty |
+| `oidc_jwks_url` | `bytes` | `"https://www.googleapis.com/oauth2/v3/certs"` | `NOTES_OIDC_JWKS_URL` | `--oidc-jwks-url` | non-empty |
+| `oidc_issuer` | `bytes` | `"https://accounts.google.com"` | `NOTES_OIDC_ISSUER` | `--oidc-issuer` | non-empty |
 
 ## Services
 - `db`: `ext/sqlite/db::SqliteDb` (init: `notes/store::open_notes_db(cfg.db_dir)`, ready: `ext/sqlite/db::is_open`, stop: `ext/sqlite/db::close`)
 
 ## Routes
 - `GET /health` -> `handle_request`
+- `GET /login` -> `handle_request`
+- `GET /auth/google` -> `handle_request`
+- `GET /auth/google/callback` -> `handle_request`
+- `POST /auth/logout` -> `handle_request`
+- `GET /auth/me` -> `handle_request`
 - `GET /api/notes` -> `handle_request`
 - `POST /api/notes` -> `handle_request`
 - `DELETE /api/notes/:id` -> `handle_request`
@@ -45,7 +61,7 @@ SVGs, `ext/pave/{page,hyper,dev}` native Terrane Wasm hypermedia helpers, and em
 - `main`
 
 ## Limits
-- Wasm size: <= 512 KB
+- Wasm size: <= 768 KB
 - Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked

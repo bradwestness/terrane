@@ -1,9 +1,10 @@
-<!-- @params query: bytes, list_html: bytes, pave_client: raw, has_dev: bool, dev_script: raw -->
+<!-- @params query: bytes, list_html: bytes, pave_client: raw, has_dev: bool, dev_script: raw, csrf_meta: raw, csrf_input: raw, flash_html: raw, has_user: bool, user_label: bytes -->
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  @raw(csrf_meta)
   <title>Terrane Notes — Pave + SQLite</title>
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
@@ -11,10 +12,22 @@
   <main class="shell">
     <header class="topbar">
       <div class="brand">@svg('icons/notebook.svg')<span>Terrane Notes</span></div>
-      <span class="pill">Pave Wasm + SQLite 3.55</span>
+      <div class="user-bar">
+        @if (has_user)
+        <span class="pill">{{ user_label }}</span>
+        <form class="inline-form" method="post" action="/auth/logout">
+          @raw(csrf_input)
+          <button type="submit" class="btn btn-sm">@svg('icons/log-out.svg')<span>Sign out</span></button>
+        </form>
+        @else
+        <span class="pill">Pave Wasm + SQLite 3.55</span>
+        @endif
+      </div>
     </header>
+    @raw(flash_html)
     <section class="card">
       <form class="compose" method="post" action="/notes" pave-post="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-reset="true" pave-indicator="#save-indicator" pave-transition="true">
+        @raw(csrf_input)
         <div id="notes-error" class="form-error" role="alert"></div>
         <div class="compose-row">
           <input type="text" name="title" placeholder="Note title" required maxlength="120">

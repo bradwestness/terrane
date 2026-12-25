@@ -20,8 +20,14 @@ zero-dependency native executable.
   `close`), and built-in Kubernetes-style `/healthz` and `/readyz` probes.
 - **Dual-Mode CLI + Web + JSON API:** Use the exact same binary from your terminal (`notes add`,
   `notes list`, `notes delete`) or as an HTTP/1.1 web & REST server sharing the same SQLite file.
-- **Strict Least Privilege (`Only: alloc, io, fs, clock, net`, NO `http`):** Even if compromised, the
-  binary has no outbound HTTP capability; `notes/store` is further attenuated to `Only: alloc, io, fs`.
+- **Optional Google OAuth 2.0 / OIDC Authentication (`notes/auth` + `ext/auth/oauth2` + `ext/pave/{guard,flash}`):**
+  Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to enable real Google Sign-In (Authorization
+  Code + RFC 7636 PKCE `S256` + live RS256 JWKS ID-token verification over pure-Terrane TLS 1.3),
+  encrypted ChaCha20-Poly1305 AEAD session cookies (`__notes_sid`), automatic `<meta name="csrf-token">`
+  CSRF protection, strict per-request CSP nonces, and one-shot AEAD flash banners (`__pave_flash`).
+- **Strict Least Privilege (`Only: alloc, async, io, fs, clock, net, rng`, NO `http`):** All
+  outbound OAuth2/OIDC HTTPS calls run over pure-Terrane TLS 1.3 (`ext/tls/conn` + OS root CAs);
+  `notes/store` is further attenuated to `Only: alloc, io, fs`.
 
 ## Project Layout
 
@@ -43,11 +49,24 @@ examples/notes/
 | `port` | `--port` | `NOTES_PORT` | `8080` | `0..=65535` |
 | `db_dir` | `--db-dir` | `NOTES_DB_DIR` | `.terrane/notes_data` | non-empty |
 | `selftest_dir` | `--selftest` | `NOTES_SELFTEST` | `""` | optional |
+| `google_client_id` | `--google-client-id` | `GOOGLE_CLIENT_ID` | `""` | enables OAuth when set with secret |
+| `google_client_secret` | `--google-client-secret` | `GOOGLE_CLIENT_SECRET` | `""` | enables OAuth when set with client id |
+| `session_secret` | `--session-secret` | `NOTES_SESSION_SECRET` | `""` | `>= 16` bytes (random CSPRNG key if unset) |
+| `public_url` | `--public-url` | `NOTES_PUBLIC_URL` | `""` | defaults to `http://<host>:<port>` |
+| `oidc_auth_url` | `--oidc-auth-url` | `NOTES_OIDC_AUTH_URL` | Google OAuth2 URL | override for custom OIDC IdP |
+| `oidc_token_url` | `--oidc-token-url` | `NOTES_OIDC_TOKEN_URL` | Google token URL | override for custom OIDC IdP |
+| `oidc_jwks_url` | `--oidc-jwks-url` | `NOTES_OIDC_JWKS_URL` | Google JWKS URL | override for custom OIDC IdP |
+| `oidc_issuer` | `--oidc-issuer` | `NOTES_OIDC_ISSUER` | `https://accounts.google.com` | override for custom OIDC IdP |
 
 ## HTTP Endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
+| `GET` | `/login` | Branded "Continue with Google" sign-in page (when OAuth is enabled) |
+| `GET` | `/auth/google` | Starts OAuth 2.0 Authorization Code + PKCE S256 flow (sets encrypted `__notes_oauth` cookie) |
+| `GET` | `/auth/google/callback` | Validates state, exchanges PKCE code, verifies RS256 JWKS ID token & nonce, sets `__notes_sid` + flash |
+| `POST` | `/auth/logout` | CSRF-protected logout clearing `__notes_sid` and flashing `"Signed out."` |
+| `GET` | `/auth/me` | Returns verified OIDC claims (`sub`, `email`, `name`) as JSON (or `401` RFC 9457 JSON) |
 | `GET` | `/` or `/notes?q=...` | Full Pave HTML page (or `#notes-list` partial when `Pave-Request: true`) |
 | `POST` | `/notes` | Create a note from form fields (`title`, `body`, `tag`) and return updated HTML |
 | `POST` | `/notes/:id/pin` | Toggle pin state on note `:id` |
@@ -76,6 +95,14 @@ mkdir -p ./notes_data
 ./notes --port 8080 --db-dir ./notes_data
 # Open http://127.0.0.1:8080
 # curl http://127.0.0.1:8080/api/notes
+
+# 4b. Enable Sign in with Google (OAuth 2.0 + OIDC + PKCE S256 + Sessions + CSRF + CSP nonces)
+# In Google Cloud Console -> APIs & Services -> Credentials -> Create OAuth client ID (Web application):
+# Add Authorized redirect URI: http://127.0.0.1:8080/auth/google/callback
+GOOGLE_CLIENT_ID="your-id.apps.googleusercontent.com" \
+GOOGLE_CLIENT_SECRET="GOCSPX-your-secret" \
+./notes --port 8080 --db-dir ./notes_data
+# Open http://127.0.0.1:8080 -> redirects to /login -> Continue with Google!
 
 # 5. Live development with automatic rebuild + browser reload on save
 terrane dev examples/notes -- --port 8080 --db-dir ./notes_data

@@ -10,14 +10,14 @@ OAuth 2.0 & OpenID Connect (OIDC) client helpers built on `std/crypto`, `std/tex
   `exp`, `nbf`, and constant-time `nonce` binding
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, net`
+- Only: `alloc, clock, rng, fs, net`
 
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/crypto` (allow: `alloc, rng`)
-- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
+- `ext/http` (allow: `alloc, clock, rng, fs, net`)
 
 ## Limits
 - Wasm size: <= 320 KB

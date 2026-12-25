@@ -7,7 +7,7 @@ response decompression under Z3-proved bomb ceilings, `Retry-After`-aware full-j
 and optional Circuit Breaker fail-fast protection.
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, net`
+- Only: `alloc, clock, rng, fs, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -15,7 +15,7 @@ and optional Circuit Breaker fail-fast protection.
 - `std/json` (allow: `alloc`)
 - `std/time` (allow: `clock`)
 - `std/net` (allow: `alloc, fs, net`)
-- `std/http` (allow: `alloc, clock, fs, http, net`)
+- `std/http` (allow: `alloc, clock, fs, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 

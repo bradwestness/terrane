@@ -1,8 +1,10 @@
 # notes/main
 
-Standalone native **Pave + SQLite** HTTP/1.1 web application (`examples/notes`), serving
-compile-time verified Pave pages/partials (`notes/views/*`), fingerprinted static CSS/Lucide
-assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 3.55.0 persistence
+Standalone native **Pave + SQLite + Google OAuth 2.0 / OIDC** HTTP/1.1 web application
+(`examples/notes`), serving compile-time verified Pave pages/partials (`notes/views/*`),
+fingerprinted static CSS/Lucide assets (`notes/assets`), optional Google OAuth 2.0 / OIDC
+authentication with encrypted AEAD sessions, automatic CSRF, strict CSP nonces, and flash cookies
+(`notes/auth`), a JSON REST API (`/api/notes`), and file-backed SQLite 3.55.0 persistence
 (`notes/store`).
 
 ## Permissions
@@ -10,14 +12,15 @@ assets (`notes/assets`), a JSON REST API (`/api/notes`), and file-backed SQLite 
 
 ## Dependencies
 - `std` (allow: `alloc, async, io, fs, clock, net, rng`)
-- `ext/pave` (allow: `alloc, net`)
+- `ext/pave` (allow: `alloc, rng, net`)
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
+- `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 512 KB
+- Wasm size: <= 768 KB
 - Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked

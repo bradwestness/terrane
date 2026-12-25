@@ -35,7 +35,7 @@ Always hash passwords with a fresh 16-byte OS CSPRNG salt in standard PHC string
 (use ext/pave/guard as guard)
 
 ; 1. On successful POST /login — seal JSON/text payload (<= 3072 bytes) into Set-Cookie:
-(let now (call clk::unix_seconds))
+(let now (div (call clk::now_ms) 1000))
 (let sc  (call guard::session_cookie_header session_key "__Host-sid" "user:42:admin" now 86400 true))
 (let env (call srv::with_header (call page::redirect_smart hdrs "/dashboard") "Set-Cookie" sc))
 (do (call app::res_send_envelope res env))
@@ -115,11 +115,27 @@ Eliminate `'unsafe-inline'` completely by generating a fresh 128-bit Base64URL C
 
 ---
 
-## 6. Enterprise Auth & TLS Extensions
+## 6. Live Reference Implementation: Google OAuth 2.0 / OIDC in `examples/notes`
+
+[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) (`notes/auth`) ships a complete, verified **Sign in with Google** integration built on `ext/auth/oauth2` + `ext/pave/{guard,flash,hyper}` over pure-Terrane TLS 1.3 (zero OpenSSL, zero `http` host capability):
+
+- **`GET /auth/google`:** Generates CSPRNG `state`, OIDC `nonce`, and RFC 7636 PKCE `S256` (`pkce_generate`), seals them in an encrypted `HttpOnly` `__notes_oauth` cookie (10-minute TTL), and redirects to Google's authorization endpoint.
+- **`GET /auth/google/callback`:** Validates `state` in constant time, exchanges the code with `code_verifier` at `https://oauth2.googleapis.com/token`, fetches `https://www.googleapis.com/oauth2/v3/certs` over pure-Terrane TLS 1.3, verifies the RS256 ID-token signature + `iss`/`aud`/`exp`/`nonce`, seals `{"sub","email","name"}` into `__notes_sid`, attaches a one-shot flash banner, and redirects to `/`.
+- **Protected UI:** Every page embeds `<meta name="csrf-token">` + a fresh CSP nonce (`csp_nonce` + `pave_client_script_tag_nonce`), enforces `require_session` + `require_csrf`, and exposes `GET /auth/me` and `POST /auth/logout`.
+
+Run it locally with your Google Cloud OAuth Web Client (Authorized redirect URI `http://127.0.0.1:8080/auth/google/callback`):
+
+```bash
+GOOGLE_CLIENT_ID="your-id.apps.googleusercontent.com" \
+GOOGLE_CLIENT_SECRET="GOCSPX-your-secret" \
+terrane run examples/notes/main.trn.v.md -- --port 8080
+```
+
+## 7. Enterprise Auth & TLS Extensions
 
 When you need federated identity or direct TLS termination alongside Pave, compose `plates/ext/auth/` and `plates/ext/tls/`:
 - **JWT / JWKS (`ext/auth/jwt`):** RS256, ES256, and EdDSA verification with automatic `kid` lookup.
-- **OAuth2 / OIDC (`ext/auth/oauth`):** Authorization Code + PKCE (`S256`), discovery, token exchange, and refresh.
+- **OAuth2 / OIDC (`ext/auth/oauth2`):** Authorization Code + PKCE (`S256`), token exchange, JWKS fetching, and OIDC ID-token verification.
 - **Azure Entra Workload Identity & Managed Identity (`ext/auth/entra`):** Token acquisition for Azure SQL, PostgreSQL, Cosmos DB, and Storage without static secrets.
 - **TLS 1.3 (`ext/tls/conn`):** Pure-Terrane TLS 1.3 server/client transport with ALPN, SNI, and mTLS.
 
