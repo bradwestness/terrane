@@ -192,7 +192,8 @@ and malformed chunked framing/trailers; consumes complete `Content-Length` or `T
 chunked` bodies in full. Returns total consumed bytes (`> 0`) on a complete request, `0` when more
 bytes are needed, or `-status` (`-400`, `-413`, `-414`, `-431`, `-505`) on malformed input. On
 success, populates `out_span[0..8)` with `[consumed, flags, method_off, method_len, path_off,
-path_len, query_off, query_len]` where `flags` bit 0 is `keep_alive` and bit 1 is `is_chunked`.
+path_len, query_off, query_len]` where `flags` bit 0 is `keep_alive`, bit 1 is `is_chunked`, bit 2
+is `has_accept_encoding`, and bits `16..31` store `head_len` (bytes from `start` to end of headers).
 
 - Given `0 <= start and start <= end_pos and end_pos <= len(raw) and len(out_span) >= 8`
 - Returns `result >= -599 and result <= end_pos - start`
