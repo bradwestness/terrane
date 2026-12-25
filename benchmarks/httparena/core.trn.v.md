@@ -70,22 +70,23 @@ Zero-allocation variant of `parse_body_i64` parsing `src[b_off..b_off + b_len)` 
 | "hdr\r\n\r\nabc" | 7 | 3 | 0 |
 
 ### `index_dataset_json(dataset_raw: bytes) -> DatasetIndex`
-Parses the JSON array `dataset_raw` once at startup into a flat `DatasetIndex` storing each item's
-pre-closing-brace byte slice (`item_offs`, `item_lens`) and clamped `price * quantity` product
-(`base_totals`), up to 10,000 items.
+Parses the JSON array `dataset_raw` once at startup into typed in-memory values (`id`, decoded
+`name`, decoded `category`, `price`, `quantity`, `active`, decoded `tags`, `rating.score`,
+`rating.count`) up to 10,000 items, storing no pre-serialized JSON text.
 
 - Returns `0 <= result.count <= 10000`
 
 ### `render_indexed_dataset(idx: DatasetIndex, count: int, mult: int) -> bytes`
-Dynamically computes `total = base_total * mult` and serializes `{"items":[...],"count":N}` for up
-to `count` items from pre-indexed `idx` fresh on every call without re-parsing JSON.
+Dynamically computes `total = price * quantity * mult` and serializes `{"items":[...],"count":N}`
+fresh on every call via `std/json/builder` from the parsed values in `idx`.
 
 - Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
 - Returns `len(result) >= 21`
 
 ### `render_indexed_dataset_into(idx: DatasetIndex, count: int, mult: int, dst: bytes) -> int`
-Zero-allocation variant of `render_indexed_dataset` writing `{"items":[...],"count":N}` directly
-into reusable caller buffer `dst`, returning bytes written (`>= 21`) or `-1` if `dst` lacks capacity.
+Reusable-buffer variant of `render_indexed_dataset` serializing `{"items":[...],"count":N}` via
+`std/json/builder` directly into caller buffer `dst` (zero heap allocation when `dst` fits),
+returning bytes written (`>= 21`) or `-1` if `dst` lacks capacity.
 
 - Given `0 <= count <= 10000 and -1000000 <= mult <= 1000000`
 - Returns `result == -1 or (21 <= result and result <= len(dst))`
