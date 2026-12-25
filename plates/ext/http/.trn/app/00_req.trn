@@ -231,6 +231,21 @@
       (if (or (lt vo 0) (lt vl 0) (gt vo (len raw)) (gt vl (sub (len raw) vo))) (then (ret "")))
       (ret (subslice_bytes raw vo vl))))
 
+  (fn req_headers_bytes
+    (params (ref req Request))
+    (eff)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let hs0 (get req req_s))
+      (let he0 (get req head_e))
+      (let rlen (len raw))
+      (if (or (lt hs0 0) (le he0 hs0) (gt he0 rlen)) (then (ret "")))
+      (let nl (call cur::index_of_byte raw hs0 he0 10))
+      (if (or (lt nl 0) (ge (add nl 1) he0)) (then (ret "")))
+      (let hdr_s (add nl 1))
+      (ret (subslice_bytes raw hdr_s (sub he0 hdr_s)))))
+
   (fn req_accepts_encoding
     (params (ref req Request) (ref token bytes))
     (eff alloc)

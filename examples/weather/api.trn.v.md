@@ -4,7 +4,7 @@ Open-Meteo HTTPS client (`ext/http/client`), persistent TTL forecast cache (`ext
 and favorite cities store (`std/db/file_store`).
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, net`
+- Only: `alloc, clock, rng, fs, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -12,7 +12,7 @@ and favorite cities store (`std/db/file_store`).
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/db` (allow: `alloc, fs`)
-- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
+- `ext/http` (allow: `alloc, clock, rng, fs, net`)
 - `ext/storage` (allow: `alloc, clock, fs`)
 
 ## Limits

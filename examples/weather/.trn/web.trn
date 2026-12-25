@@ -207,7 +207,7 @@
 
   (fn render_search_results
     (params (ref geo_base bytes) (ref query bytes) (ref tunit bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret bytes)
     (body
       (let q (call str::trim query))
@@ -324,7 +324,7 @@
   (fn route_request
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref boot_id bytes) (ref method bytes) (ref target bytes) (ref accept_hdr bytes) (val is_hx bool) (ref body bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ens (ge (len result) 8))
     (ret bytes)
     (body
@@ -406,7 +406,7 @@
   (fn handle_http_request
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref boot_id bytes) (ref method bytes) (ref target bytes) (ref headers bytes) (ref body bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ens (ge (len result) 8))
     (ret bytes)
     (body

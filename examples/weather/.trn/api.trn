@@ -58,7 +58,7 @@
 
   (fn search_cities_json
     (params (ref geo_base bytes) (ref query bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ApiFetch)
     (body
       (let q (call str::trim query))
@@ -106,7 +106,7 @@
   (fn get_forecast_cached
     (params (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref lat bytes) (ref lon bytes) (ref tunit bytes) (val force_refresh bool))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ForecastResult)
     (body
       (let is_c (and (eq (len tunit) 1) (or (eq (load_u8 tunit 0) 99) (eq (load_u8 tunit 0) 67))))

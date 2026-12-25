@@ -4,15 +4,15 @@ XSS-safe **Pave** (`ext/pave/{page,hyper,dev}` + compile-time verified `views/*.
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, net`
+- Only: `alloc, clock, rng, fs, net`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
-- `std/http` (allow: `alloc, clock, fs, http, net`)
-- `ext/http` (allow: `alloc, clock, rng, fs, http, net`)
+- `std/http` (allow: `alloc, clock, fs, net`)
+- `ext/http` (allow: `alloc, clock, rng, fs, net`)
 - `ext/pave` (allow: `alloc`)
 
 ## Limits

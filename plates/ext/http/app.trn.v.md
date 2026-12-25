@@ -130,6 +130,15 @@ Returns a zero-copy `bytes` view of the trimmed header value for `name` (or `""`
 
 - Unchecked: `returns trimmed header value subslice from Request.raw via req_header_span`
 
+### `req_headers_bytes(req: Request) -> bytes`
+
+Returns a zero-copy `bytes` subslice of the raw HTTP/1.1 header block (`Header: value\r\n...`)
+after the request line directly from `req.raw` (or `""` if empty), suitable for zero-allocation
+bridging into `std/http/server::header_value`, `ext/http/middleware::apply_server_middleware`,
+or embedded static asset routers.
+
+- Unchecked: `returns raw header lines subslice after first LF up to Request.head_e`
+
 ### `req_accepts_encoding(req: Request, token: bytes) -> bool`
 
 Zero-allocation RFC 9110 `Accept-Encoding` check for `token` (e.g. `"gzip"`, `"br"`), skipping

@@ -8,14 +8,21 @@
   (use std/io/console as con)
   (use std/io/term as term)
   (use std/time/clock as clk)
-  (use std/http/serve as http)
   (use ext/cli/app as app)
+  (use ext/http/app as happ)
   (use ext/http/server as xsrv)
-  (use ext/pave/page as pave)
   (use ext/host/lifecycle as life)
   (use weather/app as wapp)
   (use weather/api as api)
   (use weather/web as web)
+
+  (struct WeatherCtx
+    (field host_st life::HostState)
+    (field geo_base bytes)
+    (field api_base bytes)
+    (field db_path bytes)
+    (field cache_ttl_s i64)
+    (field boot_id bytes))
 
   (const VALUE_FLAGS bytes "--host\x00-H\x00--port\x00-p\x00--db\x00-d\x00--cache-ttl\x00--geo-base\x00--api-base\x00--unit\x00-u")
   (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--dev\x00--host\x00-H\x00--port\x00-p\x00--db\x00-d\x00--cache-ttl\x00--geo-base\x00--api-base\x00--unit\x00-u")
@@ -26,7 +33,7 @@
   (fn cmd_now
     (params (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64)
             (ref tunit bytes) (ref args bytes))
-    (eff alloc clock rng fs http io net)
+    (eff alloc clock rng fs io net)
     (ens (or (eq result 0) (eq result 1) (eq result 2)))
     (ret i64)
     (body
@@ -162,35 +169,38 @@
         (set i (add i 1)))
       (ret unit)))
 
-  (fn handle_conn_scoped
-    (params (val cfd i64) (ref host_st life::HostState) (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64) (ref boot_id bytes))
-    (eff alloc clock rng fs http net)
+  (fn weather_handle
+    (params (mut ctx WeatherCtx) (ref req happ::Request) (mut res happ::Response))
+    (eff alloc clock fs io net rng)
     (ret unit)
     (body
-      (let req (call xsrv::read_single_request cfd))
-      (if (get req eof) (then (ret unit)))
-      (if (not (get req ok))
+      (let meth (call happ::req_method_bytes req))
+      (let pth (call happ::req_path_bytes req))
+      (let prb (call wapp::probe_response (get ctx host_st) meth pth))
+      (if (gt (len prb) 0)
         (then
-          (let _e (call http::write_error cfd (get req status) false "bad request"))
+          (do (call happ::res_send_envelope res prb))
           (ret unit)))
-      (let pth (call pave::route_path (get req target)))
-      (let prb (call wapp::probe_response host_st (get req method) pth))
-      (let env (select (gt (len prb) 0) prb
-                 (call web::handle_http_request geo_base api_base db_path cache_ttl_s boot_id
-                       (get req method) (get req target) (get req headers) (get req body))))
-      (let _w (call xsrv::send_single_response cfd env))
+      (let tgt (call happ::req_target_bytes req))
+      (let hdrs (call happ::req_headers_bytes req))
+      (let body (call happ::req_body_decoded req))
+      (let env (call web::handle_http_request
+                 (get ctx geo_base) (get ctx api_base) (get ctx db_path)
+                 (get ctx cache_ttl_s) (get ctx boot_id)
+                 meth tgt hdrs body))
+      (do (call happ::res_send_envelope res env))
       (ret unit)))
 
   (fn cmd_serve
     (params (ref host_s bytes) (val port i64) (val dev_mode bool) (ref geo_base bytes) (ref api_base bytes) (ref db_path bytes) (val cache_ttl_s i64))
-    (eff alloc clock rng fs http io net)
+    (eff alloc async clock rng fs io net)
     (ens (or (eq result 0) (eq result 1) (eq result 2)))
     (ret i64)
     (body
       (let host_st (call wapp::create_host_state 2000))
       (do (call life::host_begin_start host_st))
       (let boot_id (select dev_mode (call str::format_i64 (call clk::now_ms)) ""))
-      (let lst (call xsrv::bind_server host_s port))
+      (let lst (call xsrv::bind_reuseport host_s port))
       (if (not (get lst ok))
         (then
           (do (call life::host_mark_failed host_st))
@@ -207,20 +217,17 @@
       (if dev_mode (then (do (call sb::str_buf_push_bytes ban ", dev-reload=on"))))
       (do (call sb::str_buf_push_bytes ban ")"))
       (do (call term::println_info (call sb::str_buf_finish ban)))
-      (while (inv true) true
-        (let cfd (call http::accept (get lst fd)))
-        (if (lt cfd 0) (then (break)))
-        (arena_scope
-          (do (call handle_conn_scoped cfd host_st geo_base api_base db_path cache_ttl_s boot_id)))
-        (do (call http::close cfd)))
+      (let ctx (new WeatherCtx host_st geo_base api_base db_path cache_ttl_s boot_id))
+      (let handler (closure happ::AppHandler weather_handle ctx))
+      (let rc (call happ::serve_app_listener host_s (get lst fd) (get lst port) 1 false handler))
       (do (call life::host_begin_stop host_st (call clk::now_ms)))
       (do (call xsrv::close_server lst))
       (do (call life::host_mark_stopped host_st))
-      (ret 0)))
+      (ret (select (eq rc 0) 0 1))))
 
   (fn main
     (params (ref args bytes))
-    (eff alloc clock rng fs http io net)
+    (eff alloc async clock rng fs io net)
     (ens (or (eq result 0) (eq result 1) (eq result 2)))
     (ret i64)
     (body

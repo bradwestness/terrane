@@ -13,7 +13,7 @@ Demonstrates end-to-end Terrane web application architecture using **Pave** (`pl
 - Ergonomic CLI flag/command handling (`ext/cli/app`)
 
 ## Permissions
-- Only: `alloc, clock, rng, fs, http, io, net`
+- Only: `alloc, async, clock, rng, fs, io, net`
 
 ## Assets
 - `/static/` <- `assets/`
@@ -39,16 +39,16 @@ Demonstrates end-to-end Terrane web application architecture using **Pave** (`pl
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
 - `std/db` (allow: `alloc, fs`)
-- `std/http` (allow: `alloc, clock, fs, http, net`)
-- `ext/http` (allow: `alloc, io, clock, rng, fs, http, net`)
-- `ext/pave` (allow: `alloc`)
+- `std/http` (allow: `alloc, clock, fs, net`)
+- `ext/http` (allow: `alloc, async, io, clock, rng, fs, net`)
+- `ext/pave` (allow: `alloc, net`)
 - `ext/storage` (allow: `alloc, clock, fs`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 464 KB
+- Wasm size: <= 512 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10
