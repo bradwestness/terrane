@@ -131,7 +131,7 @@
   (fn oauth2_exchange_code
     (params (ref token_endpoint bytes) (ref client_id bytes) (ref client_secret bytes)
             (ref code bytes) (ref redirect_uri bytes) (ref code_verifier bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret OAuth2TokenResult)
     (body
       (let body (call oauth2_token_form_body client_id client_secret code redirect_uri code_verifier))
@@ -153,7 +153,7 @@
 
   (fn oidc_fetch_jwks
     (params (ref jwks_uri bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret bytes)
     (body
       (let c (call hc::client_new ""))

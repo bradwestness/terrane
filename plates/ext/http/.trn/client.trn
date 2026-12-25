@@ -292,9 +292,49 @@
         (set hop (add hop 1)))
       (ret (new https::HttpsResponse false 0 e e false "too many redirects"))))
 
+  ; Executes cleartext HTTP/1.1 with redirect following (seamlessly upgrading http->https via ext/tls/https).
+  (fn http_plain_fetch
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)
+            (val connect_ms i64) (val io_ms i64) (ref tcfg tls::TlsConfig))
+    (eff alloc clock rng fs net)
+    (ret hf::HttpResponse)
+    (body
+      (let_mut cur_m method)
+      (let_mut cur_u url)
+      (let_mut cur_h extra_headers)
+      (let_mut cur_b body)
+      (let_mut hops 0)
+      (while (inv (and (ge hops 0) (le hops 6))) (decreases (sub 6 hops)) (le hops 5)
+        (let pu (call cw::parse_url cur_u))
+        (if (not (get pu ok)) (then (ret (new hf::HttpResponse false 0 "" ""))))
+        (if (get pu is_https)
+          (then
+            (let hr (call https::https_fetch cur_m cur_u cur_h cur_b tcfg))
+            (ret (new hf::HttpResponse (get hr ok) (get hr status) (get hr headers) (get hr body)))))
+        (let conn (call hf::connect_http_timeout (get pu host) (get pu port) connect_ms io_ms))
+        (if (not (call hf::conn_is_open conn)) (then (ret (new hf::HttpResponse false 0 "" ""))))
+        (let resp (call hf::conn_request conn cur_m (get pu target) cur_h cur_b false))
+        (do (call hf::conn_close conn))
+        (if (or (not (get resp ok)) (not (call cw::is_redirect_status (get resp status))) (eq hops 5))
+          (then (ret resp)))
+        (let loc (call srv::header_value (get resp headers) "location"))
+        (let next_u (call cw::resolve_redirect_url cur_u loc))
+        (if (eq (len next_u) 0) (then (ret resp)))
+        (let p_new (call cw::parse_url next_u))
+        (if (not (get p_new ok)) (then (ret resp)))
+        (if (or (ne (get pu is_https) (get p_new is_https)) (ne (get pu port) (get p_new port))
+                (not (call cur::bytes_eq (get pu host) (get p_new host))))
+          (then (set cur_h "")))
+        (let st (get resp status))
+        (if (and (or (eq st 301) (eq st 302) (eq st 303)) (not (call cur::bytes_eq cur_m "HEAD")))
+          (then (set cur_m "GET") (set cur_b "")))
+        (set cur_u next_u)
+        (set hops (add hops 1)))
+      (ret (new hf::HttpResponse false 0 "" ""))))
+
   (fn client_send
     (params (ref c HttpClient) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ClientResult)
     (body
       (let url (call client_resolve_url (get c base_url) path_or_url))
@@ -322,11 +362,11 @@
       (let_mut last_body (alloc_bytes 0))
       (let is_https (and (ge (len url) 8) (call cur::slices_eq url 0 8 "https://" 0 8)))
       (while (inv (and (ge attempt 0) (le attempt ma))) (decreases (sub ma attempt)) (lt attempt ma)
+        (let t0 (call tls::tls_config_with_timeouts (call tls::tls_config_default) (get c connect_timeout_ms) (get c io_timeout_ms)))
+        (let t1 (call tls::tls_config_with_ca_pem t0 (get c ca_pem)))
+        (let t2 (call tls::tls_config_with_identity t1 (get c client_cert_pem) (get c client_key_pem)))
         (if is_https
           (then
-            (let t0 (call tls::tls_config_with_timeouts (call tls::tls_config_default) (get c connect_timeout_ms) (get c io_timeout_ms)))
-            (let t1 (call tls::tls_config_with_ca_pem t0 (get c ca_pem)))
-            (let t2 (call tls::tls_config_with_identity t1 (get c client_cert_pem) (get c client_key_pem)))
             (let_mut hresp (new https::HttpsResponse false 0 "" "" false ""))
             (if (get c enable_http2)
               (then (set hresp (call https_fetch_alpn method url hdrs send_body t2)))
@@ -336,7 +376,7 @@
             (set last_hdrs (get hresp headers))
             (set last_body (get hresp body)))
           (else
-            (let resp (call hf::request_timeout method url hdrs send_body (get c connect_timeout_ms) (get c io_timeout_ms)))
+            (let resp (call http_plain_fetch method url hdrs send_body (get c connect_timeout_ms) (get c io_timeout_ms) t2))
             (set last_ok (get resp ok))
             (set last_status (get resp status))
             (set last_hdrs (get resp headers))
@@ -362,7 +402,7 @@
 
   (fn client_send_with_breaker
     (params (ref c HttpClient) (mut cb br::CircuitBreaker) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (req (and (ge (get cb state) 0) (le (get cb state) 2)
               (ge (get cb threshold) 1) (le (get cb threshold) 1000)
               (ge (get cb failures) 0) (le (get cb failures) (get cb threshold))
@@ -387,13 +427,13 @@
 
   (fn client_get
     (params (ref c HttpClient) (ref path_or_url bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ClientResult)
     (body (ret (call client_send c "GET" path_or_url "" ""))))
 
   (fn client_get_json
     (params (ref c HttpClient) (ref path_or_url bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ClientResult)
     (body
       (let res (call client_send c "GET" path_or_url "Accept: application/json" ""))
@@ -406,7 +446,7 @@
 
   (fn client_post_json
     (params (ref c HttpClient) (ref path_or_url bytes) (ref json_body bytes))
-    (eff alloc clock rng fs http net)
+    (eff alloc clock rng fs net)
     (ret ClientResult)
     (body
       (ret (call client_send c "POST" path_or_url "Content-Type: application/json\r\nAccept: application/json" json_body))))

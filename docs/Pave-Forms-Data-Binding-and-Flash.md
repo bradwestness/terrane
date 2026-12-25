@@ -157,7 +157,7 @@ Display a confirmation banner ("Note saved!") across a `303 See Other` or `Pave-
 (use ext/pave/page as page)
 
 ; 1. On POST /notes — attach sealed flash cookie to smart redirect:
-(let now (call clk::unix_seconds))
+(let now (div (call clk::now_ms) 1000))
 (let r0  (call page::redirect_smart req_headers "/notes"))
 (let r1  (call flash::flash_attach r0 secret "success" "Note created!" now is_https))
 (do (call app::res_send_envelope res r1))

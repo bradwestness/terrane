@@ -24647,6 +24647,324 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             r_each = run_cmd([self.terrane, "verify", str(bad_each / "main.trn.v.md")], cwd=self.repo_root, expect_ok=False)
             assert r_each.returncode != 0, "expected unbalanced HTML tag inside @each to be rejected at compile time"
 
+    def test_examples_notes_google_oauth_oidc_auth(self) -> None:
+        """Suite #112: Full end-to-end Google OAuth 2.0 / OIDC (Authorization Code + PKCE S256 +
+        RS256 JWKS ID-token verification) + encrypted AEAD session cookies + one-shot AEAD flash +
+        strict CSP nonces + automatic CSRF protection on examples/notes."""
+        import base64
+        import hashlib
+        import http.client
+        import http.server
+        import random
+        import threading
+        import urllib.parse
+
+        def b64u(b: bytes) -> str:
+            return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+        # Pure-stdlib deterministic 2048-bit RSA test keypair (matches Google's RS256 JWKS format)
+        rng = random.Random(20261225)
+
+        def is_prob_prime(n: int) -> bool:
+            if n < 2 or n % 2 == 0:
+                return n == 2
+            d, s = n - 1, 0
+            while d % 2 == 0:
+                d //= 2
+                s += 1
+            for a in (2, 3, 5, 7, 11, 13, 17, 19, 23):
+                x = pow(a, d, n)
+                if x == 1 or x == n - 1:
+                    continue
+                for _ in range(s - 1):
+                    x = pow(x, 2, n)
+                    if x == n - 1:
+                        break
+                else:
+                    return False
+            return True
+
+        def next_prime(bits: int) -> int:
+            cand = rng.getrandbits(bits) | (1 << (bits - 1)) | 1
+            while not is_prob_prime(cand):
+                cand += 2
+            return cand
+
+        rsa_e = 65537
+        p = next_prime(1024)
+        q = next_prime(1024)
+        rsa_n = p * q
+        phi = (p - 1) * (q - 1)
+        rsa_d = pow(rsa_e, -1, phi)
+        n_bytes = rsa_n.to_bytes((rsa_n.bit_length() + 7) // 8, "big")
+        e_bytes = rsa_e.to_bytes((rsa_e.bit_length() + 7) // 8, "big")
+        k_len = len(n_bytes)
+        kid = "google-test-rs256-1"
+        jwks_payload = json.dumps({
+            "keys": [{
+                "kty": "RSA",
+                "alg": "RS256",
+                "use": "sig",
+                "kid": kid,
+                "n": b64u(n_bytes),
+                "e": b64u(e_bytes),
+            }]
+        }).encode("utf-8")
+
+        def sign_rs256_jwt(claims: dict) -> str:
+            hdr = b64u(json.dumps({"alg": "RS256", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode("utf-8"))
+            pay = b64u(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+            signing_input = f"{hdr}.{pay}".encode("ascii")
+            digest = hashlib.sha256(signing_input).digest()
+            digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + digest
+            ps = b"\xff" * (k_len - len(digest_info) - 3)
+            em = b"\x00\x01" + ps + b"\x00" + digest_info
+            sig = pow(int.from_bytes(em, "big"), rsa_d, rsa_n).to_bytes(k_len, "big")
+            return f"{hdr}.{pay}.{b64u(sig)}"
+
+        # Loopback RFC 7517 OIDC Identity Provider verifying PKCE S256, client credentials, and nonce
+        idp_state: dict[str, str] = {}
+        expected_client_id = "test-google-client-id.apps.googleusercontent.com"
+        expected_client_secret = "GOCSPX-test-secret-value"
+        expected_issuer = "https://accounts.google.com"
+
+        class OidcHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path == "/jwks":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(jwks_payload)))
+                    self.end_headers()
+                    self.wfile.write(jwks_payload)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                if self.path != "/token":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                cl = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(cl).decode("utf-8")
+                form = urllib.parse.parse_qs(raw)
+                code = form.get("code", [""])[0]
+                cid = form.get("client_id", [""])[0]
+                csec = form.get("client_secret", [""])[0]
+                verifier = form.get("code_verifier", [""])[0]
+                got_challenge = b64u(hashlib.sha256(verifier.encode("ascii")).digest())
+                if (
+                    code != idp_state.get("code")
+                    or cid != expected_client_id
+                    or csec != expected_client_secret
+                    or got_challenge != idp_state.get("code_challenge")
+                ):
+                    err = b'{"error":"invalid_grant"}'
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+                now = int(time.time())
+                id_tok = sign_rs256_jwt({
+                    "iss": expected_issuer,
+                    "aud": expected_client_id,
+                    "sub": "google-sub-42",
+                    "email": "ada@example.com",
+                    "name": "Ada Lovelace",
+                    "nonce": idp_state["nonce"],
+                    "iat": now - 5,
+                    "exp": now + 3600,
+                })
+                body = json.dumps({
+                    "access_token": "ya29.test-access-token",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "id_token": id_tok,
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        idp_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OidcHandler)
+        idp_port = idp_srv.server_address[1]
+        idp_thread = threading.Thread(target=idp_srv.serve_forever, daemon=True)
+        idp_thread.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="terrane_notes_oauth_") as td:
+                root = Path(td)
+                db_dir = root / "db"
+                db_dir.mkdir()
+                notes_bin = root / exe("notes_oauth")
+                run_cmd([self.terrane, "verify", "examples/notes"], cwd=self.repo_root)
+                run_cmd([self.terrane, "build", "examples/notes", "--native", "-o", str(notes_bin)], cwd=self.repo_root)
+
+                env = os.environ.copy()
+                env["GOOGLE_CLIENT_ID"] = expected_client_id
+                env["GOOGLE_CLIENT_SECRET"] = expected_client_secret
+                env["NOTES_OIDC_AUTH_URL"] = f"http://127.0.0.1:{idp_port}/authorize"
+                env["NOTES_OIDC_TOKEN_URL"] = f"http://127.0.0.1:{idp_port}/token"
+                env["NOTES_OIDC_JWKS_URL"] = f"http://127.0.0.1:{idp_port}/jwks"
+                env["NOTES_OIDC_ISSUER"] = expected_issuer
+
+                proc = subprocess.Popen(
+                    [str(notes_bin), "--db-dir", str(db_dir), "--host", "127.0.0.1", "--port", "0"],
+                    cwd=root,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    assert proc.stdout is not None
+                    banner = proc.stdout.readline()
+                    m = re.search(r"http://127\.0\.0\.1:(\d+)", banner)
+                    assert m, f"missing notes port in banner: {banner!r}"
+                    port = int(m.group(1))
+
+                    cookies: dict[str, str] = {}
+
+                    def update_cookies(hdrs: list[tuple[str, str]]) -> None:
+                        for k, v in hdrs:
+                            if k.lower() == "set-cookie":
+                                kv = v.split(";", 1)[0]
+                                if "=" in kv:
+                                    cn, cv = kv.split("=", 1)
+                                    if "max-age=0" in v.lower():
+                                        cookies.pop(cn.strip(), None)
+                                    else:
+                                        cookies[cn.strip()] = cv.strip()
+
+                    def cookie_hdr() -> str:
+                        return "; ".join(f"{k}={v}" for k, v in cookies.items())
+
+                    def req_notes(method: str, path: str, headers: dict[str, str] | None = None, body: bytes = b"") -> tuple[int, list[tuple[str, str]], bytes]:
+                        hdrs = dict(headers or {})
+                        ck = cookie_hdr()
+                        if ck:
+                            hdrs["Cookie"] = ck
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                        try:
+                            c.request(method, path, body=body, headers=hdrs)
+                            r = c.getresponse()
+                            rb = r.read()
+                            rh = r.getheaders()
+                            update_cookies(rh)
+                            return r.status, rh, rb
+                        finally:
+                            c.close()
+
+                    # 1. Unauthenticated GET / redirects to /login; JSON /auth/me returns 401 problem+json
+                    st, rh, _ = req_notes("GET", "/")
+                    loc = dict((k.lower(), v) for k, v in rh).get("location", "")
+                    assert st == 303 and loc == "/login", f"expected 303 /login, got {st} {loc}"
+
+                    st, rh, rb = req_notes("GET", "/auth/me", headers={"Accept": "application/json"})
+                    assert st == 401 and "application/problem+json" in dict((k.lower(), v) for k, v in rh).get("content-type", ""), (st, rb)
+
+                    # 2. Login page renders branded Google sign-in + CSP header
+                    st, rh, rb = req_notes("GET", "/login")
+                    hmap = dict((k.lower(), v) for k, v in rh)
+                    assert st == 200 and b"Continue with Google" in rb and b"/auth/google" in rb
+                    assert "'nonce-" in hmap.get("content-security-policy", ""), hmap
+
+                    # 3. GET /auth/google sets encrypted __notes_oauth cookie and redirects with PKCE S256 + state + nonce
+                    st, rh, _ = req_notes("GET", "/auth/google")
+                    assert st == 302 and "__notes_oauth" in cookies, (st, cookies)
+                    auth_loc = dict((k.lower(), v) for k, v in rh)["location"]
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(auth_loc).query)
+                    assert qs["response_type"] == ["code"]
+                    assert qs["client_id"] == [expected_client_id]
+                    assert qs["code_challenge_method"] == ["S256"]
+                    assert qs["redirect_uri"] == [f"http://127.0.0.1:{port}/auth/google/callback"]
+                    idp_state["state"] = qs["state"][0]
+                    idp_state["nonce"] = qs["nonce"][0]
+                    idp_state["code_challenge"] = qs["code_challenge"][0]
+                    idp_state["code"] = "auth-code-xyz-987"
+
+                    # 4. Tampered OAuth state is rejected cleanly (redirects back to /login with flash error)
+                    saved_oauth = cookies["__notes_oauth"]
+                    st_bad, rh_bad, _ = req_notes("GET", f"/auth/google/callback?code={idp_state['code']}&state=wrong-state-value")
+                    assert st_bad == 303 and dict((k.lower(), v) for k, v in rh_bad).get("location") == "/login"
+                    assert "__notes_sid" not in cookies and "__pave_flash" in cookies
+                    # Restore __notes_oauth cookie to continue happy-path callback
+                    cookies["__notes_oauth"] = saved_oauth
+                    cookies.pop("__pave_flash", None)
+
+                    # 5. Valid callback exchanges PKCE code at /token, fetches RS256 JWKS, verifies ID token & nonce
+                    cb_q = urllib.parse.urlencode({"code": idp_state["code"], "state": idp_state["state"]})
+                    st, rh, _ = req_notes("GET", f"/auth/google/callback?{cb_q}")
+                    assert st == 303 and dict((k.lower(), v) for k, v in rh).get("location") == "/", (st, rh)
+                    assert "__notes_sid" in cookies and "__notes_oauth" not in cookies and "__pave_flash" in cookies, cookies
+
+                    # 6. Authenticated GET / renders user badge, consumes one-shot flash, embeds CSRF meta + CSP nonce
+                    st, rh, rb = req_notes("GET", "/")
+                    hmap = dict((k.lower(), v) for k, v in rh)
+                    assert st == 200, st
+                    assert b"Ada Lovelace (ada@example.com)" in rb, rb[:600]
+                    assert b"Signed in as ada@example.com" in rb, rb[:600]
+                    assert "__pave_flash" not in cookies, "expected one-shot flash cookie to be consumed"
+                    assert "'nonce-" in hmap.get("content-security-policy", "") and "'wasm-unsafe-eval'" in hmap.get("content-security-policy", "")
+                    cm = re.search(rb'<meta name="csrf-token" content="([^"]+)"', rb)
+                    assert cm, "missing <meta name='csrf-token'>"
+                    csrf_tok = cm.group(1).decode("ascii")
+
+                    # 7. GET /auth/me returns verified OIDC claims
+                    st, _, rb = req_notes("GET", "/auth/me", headers={"Accept": "application/json"})
+                    assert st == 200 and json.loads(rb) == {
+                        "sub": "google-sub-42",
+                        "email": "ada@example.com",
+                        "name": "Ada Lovelace",
+                    }, (st, rb)
+
+                    # 8. POST /notes without CSRF fails 403; with X-CSRF-Token succeeds 200
+                    st_nocsrf, _, _ = req_notes(
+                        "POST",
+                        "/notes",
+                        headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"},
+                        body=b"title=Blocked+Note",
+                    )
+                    assert st_nocsrf == 403, f"expected 403 without CSRF, got {st_nocsrf}"
+
+                    st_ok, _, rb_ok = req_notes(
+                        "POST",
+                        "/notes",
+                        headers={
+                            "Pave-Request": "true",
+                            "X-CSRF-Token": csrf_tok,
+                            "Content-Type": "application/x-www-form-urlencoded",
+                        },
+                        body=b"title=OAuth+Verified+Note&tag=auth",
+                    )
+                    assert st_ok == 200 and b"OAuth Verified Note" in rb_ok, (st_ok, rb_ok)
+
+                    # 9. POST /auth/logout with _csrf clears __notes_sid and sets Signed out flash
+                    st_lo, rh_lo, _ = req_notes(
+                        "POST",
+                        "/auth/logout",
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                        body=urllib.parse.urlencode({"_csrf": csrf_tok}).encode("ascii"),
+                    )
+                    assert st_lo == 303 and dict((k.lower(), v) for k, v in rh_lo).get("location") == "/login"
+                    assert "__notes_sid" not in cookies and "__pave_flash" in cookies
+
+                    # 10. Session is now logged out -> /auth/me returns 401
+                    st_after, _, _ = req_notes("GET", "/auth/me", headers={"Accept": "application/json"})
+                    assert st_after == 401, f"expected 401 after logout, got {st_after}"
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+        finally:
+            idp_srv.shutdown()
+            idp_srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -24760,6 +25078,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_pave_phase2_client_hateoas_parity,
             self.test_pave_phase3_core_batteries_and_scaffolds,
             self.test_pave_phase4_layouts_realtime_ops_and_testing,
+            self.test_examples_notes_google_oauth_oidc_auth,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

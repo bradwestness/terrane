@@ -1,0 +1,24 @@
+<!-- @params flash_html: raw, provider_label: bytes -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — Terrane Notes</title>
+  <link rel="stylesheet" href="@asset('app.css')">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">@svg('icons/notebook.svg')<span>Terrane Notes</span></div>
+      <span class="pill">OAuth 2.0 + OIDC</span>
+    </header>
+    @raw(flash_html)
+    <section class="card login-card">
+      <h1>Sign in to Terrane Notes</h1>
+      <p class="meta">Authenticate via Authorization Code + PKCE S256 with JWKS ID-token verification and encrypted ChaCha20-Poly1305 session cookies.</p>
+      <a class="btn btn-primary btn-google" href="/auth/google">@svg('icons/log-in.svg')<span>Continue with {{ provider_label }}</span></a>
+    </section>
+  </main>
+</body>
+</html>

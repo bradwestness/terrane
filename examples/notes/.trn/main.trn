@@ -1,10 +1,11 @@
-; Standalone native Pave + SQLite web app (`notes/main`) running on `ext/http/app` + `ext/pave/{app,router}`.
+; Standalone native Pave + SQLite + Google OAuth 2.0 / OIDC web app (`notes/main`).
 (module notes/main
   (use std/core/cursor as cur)
   (use std/core/parse as prs)
   (use std/alloc/str_buf as sb)
   (use std/cli/args as cli)
   (use std/io/console as con)
+  (use std/time/clock as clk)
   (use std/http/server as hs)
   (use ext/http/server as ehs)
   (use ext/http/app as app)
@@ -14,17 +15,21 @@
   (use ext/pave/dev as pdev)
   (use ext/pave/router as rt)
   (use ext/pave/app as papp)
+  (use ext/pave/flash as flash)
+  (use ext/pave/guard as guard)
   (use ext/sqlite/db as sq)
   (use notes/assets as assets)
   (use notes/app as napp)
+  (use notes/auth as auth)
   (use notes/views/layout as v_layout)
   (use notes/store as store)
 
-  (const CLI_VAL_FLAGS bytes "--host\0--port\0--db-dir\0--selftest\0--body\0--tag")
+  (const CLI_VAL_FLAGS bytes "--host\0--port\0--db-dir\0--selftest\0--body\0--tag\0--google-client-id\0--google-client-secret\0--session-secret\0--public-url\0--oidc-auth-url\0--oidc-token-url\0--oidc-jwks-url\0--oidc-issuer")
 
   (struct NotesCtx
     (field db sq::SqliteDb)
     (field host life::HostState)
+    (field auth auth::AuthCfg)
     (field boot_token bytes))
 
   (fn run_cli_cmd
@@ -118,7 +123,7 @@
             (then
               (let q (call pave::query_or target "q" ""))
               (let list_html (call store::render_notes_list db q))
-              (let full_html (call v_layout::render q list_html pave_js has_dev dev_js))
+              (let full_html (call v_layout::render q list_html pave_js has_dev dev_js "" "" "" false ""))
               (ret (call pave::page_or_partial headers full_html list_html))))
           (if (and (call cur::bytes_eq method "POST") (call cur::bytes_eq path "/notes"))
             (then
@@ -133,7 +138,7 @@
                   (let err_r2 (call hyper::pave_with_reswap err_r1 "innerHTML"))
                   (ret (call hyper::pave_with_trigger err_r2 "noteValidationError"))))
               (let list_html (call store::render_notes_list db ""))
-              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
+              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js "" "" "" false ""))
               (let base_resp (call pave::page_or_partial headers full_html list_html))
               (if (and (gt nid 0) (call hyper::is_pave_request headers))
                 (then (ret (call hyper::pave_with_trigger base_resp "noteCreated"))))
@@ -146,7 +151,7 @@
             (then
               (let _ok (call store::toggle_pin db pin_id))
               (let list_html (call store::render_notes_list db ""))
-              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
+              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js "" "" "" false ""))
               (ret (call pave::page_or_partial headers full_html list_html))))
           (ret (call rt::method_not_allowed accept "POST"))))
       (let del_id (call rt::route_param_i64 "/notes/:id:int/delete" path 0 plen "id" -1))
@@ -156,7 +161,7 @@
             (then
               (let _ok (call store::delete_note db del_id))
               (let list_html (call store::render_notes_list db ""))
-              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js))
+              (let full_html (call v_layout::render "" list_html pave_js has_dev dev_js "" "" "" false ""))
               (ret (call pave::page_or_partial headers full_html list_html))))
           (ret (call rt::method_not_allowed accept "POST"))))
       (ret (call rt::problem_or_html accept 404 "Not Found" "The requested route was not found."))))
@@ -183,7 +188,7 @@
     (eff alloc)
     (ret bytes)
     (body
-      (let b (call sb::str_buf_new 192))
+      (let b (call sb::str_buf_new 256))
       (let pr (call app::req_header_bytes req "pave-request"))
       (if (gt (len pr) 0) (then (do (call sb::str_buf_push_bytes b "pave-request: ")) (do (call sb::str_buf_push_bytes b pr)) (do (call sb::str_buf_push_u8 b 10))))
       (let pb (call app::req_header_bytes req "pave-boosted"))
@@ -192,7 +197,46 @@
       (if (gt (len inm) 0) (then (do (call sb::str_buf_push_bytes b "if-none-match: ")) (do (call sb::str_buf_push_bytes b inm)) (do (call sb::str_buf_push_u8 b 10))))
       (let acc (call app::req_header_bytes req "accept"))
       (if (gt (len acc) 0) (then (do (call sb::str_buf_push_bytes b "accept: ")) (do (call sb::str_buf_push_bytes b acc)) (do (call sb::str_buf_push_u8 b 10))))
+      (let ck (call app::req_header_bytes req "cookie"))
+      (if (gt (len ck) 0) (then (do (call sb::str_buf_push_bytes b "cookie: ")) (do (call sb::str_buf_push_bytes b ck)) (do (call sb::str_buf_push_u8 b 10))))
       (ret (call sb::str_buf_finish b))))
+
+  (fn render_authed_page
+    (params (mut ctx NotesCtx) (ref req app::Request) (mut res app::Response)
+            (ref hdrs bytes) (ref user auth::AuthUser) (ref q bytes))
+    (eff alloc clock io fs rng net)
+    (ret unit)
+    (body
+      (let list_html (call store::render_notes_list (get ctx db) q))
+      (if (call papp::req_wants_partial req)
+        (then
+          (do (call app::res_send_envelope res (call pave::partial_ok list_html)))
+          (ret unit)))
+      (let acfg (get ctx auth))
+      (let ms (call clk::now_ms))
+      (let now (select (ge ms 0) (div ms 1000) 0))
+      (let sec (get acfg session_secret))
+      (let_mut csrf_meta "")
+      (let_mut csrf_in "")
+      (if (and (get user signed_in) (ge (len sec) 16))
+        (then
+          (let tok (call guard::csrf_mint_for_session sec (get user payload) now))
+          (set csrf_meta (call guard::csrf_meta_tag tok))
+          (set csrf_in (call guard::csrf_hidden_input tok))))
+      (let fmsg (call flash::flash_read sec hdrs now))
+      (let fhtml (call flash::flash_render_html fmsg))
+      (let nonce (call guard::csp_nonce))
+      (let csp (call guard::csp_header_with_nonce nonce ""))
+      (let pave_js (call hyper::pave_client_script_tag_nonce nonce))
+      (let bt (get ctx boot_token))
+      (let has_dev (gt (len bt) 0))
+      (let dev_js (select has_dev (call pdev::dev_reload_script) ""))
+      (let full_html (call v_layout::render q list_html pave_js has_dev dev_js
+                           csrf_meta csrf_in fhtml (get user signed_in) (get user label)))
+      (let e0 (call hs::with_header (call pave::page_or_partial hdrs full_html list_html) "Content-Security-Policy" csp))
+      (let e1 (select (get fmsg ok) (call flash::flash_consume_resp e0 (get acfg secure_cookies)) e0))
+      (do (call app::res_send_envelope res e1))
+      (ret unit)))
 
   (fn app_handle
     (params (mut ctx NotesCtx) (ref req app::Request) (mut res app::Response))
@@ -207,6 +251,22 @@
         (then (do (call app::res_send_envelope res prb)) (ret unit)))
       (let target (call build_target_bytes req))
       (let hdrs (call build_norm_headers req))
+      (if (call cur::bytes_eq method "GET")
+        (then
+          (let st (call assets::serve target hdrs))
+          (if (gt (len st) 0) (then (do (call app::res_send_envelope res st)) (ret unit)))))
+      (if (call auth::auth_handle_routes (get ctx auth) req res hdrs) (then (ret unit)))
+      (let is_web (or (call cur::bytes_eq path "/") (call cur::bytes_eq path "/notes")
+                      (call app::req_path_starts_with req "/notes/")))
+      (if (and is_web (get (get ctx auth) enabled))
+        (then
+          (let user (call auth::auth_check_web (get ctx auth) req res))
+          (if (not (get user ok)) (then (ret unit)))
+          (if (and (call cur::bytes_eq method "GET") (or (call cur::bytes_eq path "/") (call cur::bytes_eq path "/notes")))
+            (then
+              (let q (call papp::req_query_decoded req "q" ""))
+              (do (call render_authed_page ctx req res hdrs user q))
+              (ret unit)))))
       (let body (call app::req_body_decoded req))
       (let env (call handle_request (get ctx db) method target hdrs body (get ctx boot_token)))
       (do (call app::res_send_envelope res env))
@@ -282,6 +342,10 @@
           (do (call napp::stop_services host svcs cfg))
           (ret 1)))
       (let boot_tok (host io.env_get "TERRANE_DEV_BOOT"))
+      (let acfg0 (call auth::auth_cfg_new (get cfg google_client_id) (get cfg google_client_secret)
+                       (get cfg session_secret) (get cfg public_url) (get cfg host) (get lis port)))
+      (let acfg (call auth::auth_cfg_with_oidc acfg0 (get cfg oidc_auth_url) (get cfg oidc_token_url)
+                      (get cfg oidc_jwks_url) (get cfg oidc_issuer)))
       (do (call con::print "Terrane Notes (Pave + SQLite) listening on http://"))
       (do (call con::print (get cfg host)))
       (do (call con::print ":"))
@@ -289,7 +353,12 @@
       (do (call con::print " (db: "))
       (do (call con::print (get cfg db_dir)))
       (do (call con::println "/notes.db)"))
-      (let ctx (new NotesCtx db host boot_tok))
+      (if (get acfg enabled)
+        (then
+          (do (call con::print "Google OAuth 2.0 / OIDC enabled (callback: "))
+          (do (call con::print (get acfg redirect_uri)))
+          (do (call con::println ")"))))
+      (let ctx (new NotesCtx db host acfg boot_tok))
       (let handler (closure app::AppHandler app_handle ctx))
       (let rc (call app::serve_app_listener (get cfg host) (get lis fd) (get lis port) 1 false handler))
       (do (call ehs::close_server lis))
