@@ -5,6 +5,7 @@
   (use std/alloc/str_buf as sb)
   (use tools/common/util as u)
   (use tools/common/os as os)
+  (use tools/common/cache as cache)
   (use runtime/wasm/decode as wd)
   (use runtime/wasm/interp as wi)
   (use runtime/wasm/component as wc)
@@ -263,7 +264,14 @@
           (let payload (subslice_bytes res 1 (sub (len res) 1)))
           (if (not (host fs.write_bytes bin_path payload))
             (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
-          (let _cm (host fs.chmod_exec bin_path))))
+          (let _cm (host fs.chmod_exec bin_path))
+          (if use_cache
+            (then
+              (let abn (call sb::str_buf_new 32))
+              (do (call sb::str_buf_push_bytes abn "s1_"))
+              (do (call sb::str_buf_push_bytes abn h16))
+              (if (call os::host_is_windows) (then (do (call sb::str_buf_push_bytes abn ".exe"))))
+              (let _ev (call cache::cache_touch_and_prune "aot" (call sb::str_buf_finish abn) 64))))))
       (let ab (call sb::str_buf_new 256))
       (if (gt (len fn_name) 0)
         (then (do (call push_nul_arg ab "--__aot_fn")) (do (call push_nul_arg ab fn_name))))

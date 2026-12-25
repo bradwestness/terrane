@@ -1,6 +1,7 @@
 # tools/common
 
-Shared pure utilities (`util`), content-addressed `.trno` cache helpers (`trno`), and thin native
+Shared pure utilities (`util`), content-addressed `.trno` cache helpers (`trno`), automatic
+bounded `.terrane/cache` eviction & compact sharded proof index (`cache`), and thin native
 OS sibling-dispatch helpers (`os`) for all five capability-scoped `terrane` tool binaries, with zero
 compiler, SMT, network, or native-codegen dependencies.
 

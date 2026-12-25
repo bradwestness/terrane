@@ -8,6 +8,7 @@
   (use tools/common/util as u)
   (use tools/common/os as os)
   (use tools/common/trno as trno)
+  (use tools/common/cache as cache)
 
   (const SMT_BATCH_MAX_COUNT i64 32)
   (const SMT_BATCH_MAX_BYTES i64 131072)
@@ -21,9 +22,7 @@
     (ret unit)
     (body
       (if (not use_cache) (then (ret unit)))
-      (let pfile (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok"))
-      (if (and (gt (len pfile) 0) (not (host fs.exists pfile)))
-        (then (let _pw (host fs.write_bytes pfile "1"))))
+      (do (call cache::proof_cache_put (call trno::trno_proof_key script)))
       (ret unit)))
 
   (fn build_get_value_suffix
@@ -415,7 +414,7 @@
         (set pos (add scr_s scr_l))
         (set total (add total 1))
         (let_mut cache_hit false)
-        (if use_cache (then (arena_scope (let pf (call trno::trno_cache_path "proofs" (call trno::trno_proof_key script) ".ok")) (if (and (gt (len pf) 0) (host fs.exists pf)) (then (set cache_hit true))))))
+        (if use_cache (then (arena_scope (if (call cache::proof_cache_has (call trno::trno_proof_key script)) (then (set cache_hit true))))))
         (if cache_hit
           (then (set proved (add proved 1)))
           (else

@@ -623,7 +623,7 @@ class NativeCliSuite:
                 lv = tdir / "terrane-verify"
                 shutil.copy2(self.verify_bin, lv)
                 run_cmd([str(lv), "verify", "plates/math/calc.trn.v.md"], cwd=ws)
-                assert list((ws / ".terrane/cache/proofs").glob("*.ok"))
+                assert list((ws / ".terrane/cache/proofs").glob("s*.idx"))
                 fake_z3 = tdir / "z3"
                 fake_z3.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
                 fake_z3.chmod(0o755)
@@ -25166,6 +25166,60 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             out_s = rr.stdout.decode("utf-8", errors="replace").strip()
             assert out_s.startswith("PAR_BATCH_OK:"), f"unexpected output: {out_s!r} stderr={rr.stderr!r}"
 
+    def test_terrane_clean_and_bounded_cache_gc(self) -> None:
+        """Suite #109: compact sharded proof cache, automatic bounded eviction, and `terrane clean [--all] [--json]`."""
+        with tempfile.TemporaryDirectory(prefix="terrane-clean-gc-") as td:
+            root = Path(td)
+            shutil.copytree(self.repo_root / "examples" / "snippets", root / "snippets")
+
+            # 1. Verify populates compact s<xx>.idx proof shards (no per-obligation .ok files)
+            vr1 = run_cmd([self.terrane, "verify", "snippets/ring_math.trn.v.md"], cwd=root)
+            assert b"verify ok:" in vr1.stdout, f"verify #1 failed:\n{vr1.stdout}\n{vr1.stderr}"
+            proofs_dir = root / ".terrane" / "cache" / "proofs"
+            assert proofs_dir.exists(), "proofs cache dir was not created"
+            shards = list(proofs_dir.glob("s*.idx"))
+            legacy_ok = list(proofs_dir.glob("*.ok"))
+            assert len(shards) > 0, f"expected compact s*.idx proof shards, found: {list(proofs_dir.iterdir())}"
+            assert len(legacy_ok) == 0, f"expected zero legacy .ok files, found: {len(legacy_ok)}"
+
+            # 2. Second verify hits compact shard cache cleanly
+            vr2 = run_cmd([self.terrane, "verify", "snippets/ring_math.trn.v.md"], cwd=root)
+            assert b"verify ok:" in vr2.stdout, f"verify #2 failed:\n{vr2.stdout}\n{vr2.stderr}"
+
+            # 3. Automatic bounded eviction on .terrane/cache/artifacts (> 128 files -> pruned on next build)
+            art_dir = root / ".terrane" / "cache" / "artifacts"
+            art_dir.mkdir(parents=True, exist_ok=True)
+            for i in range(140):
+                (art_dir / f"{i:064x}.trno").write_bytes(b"stale")
+            out_w = root / ".terrane" / "out" / "ring_math.wasm"
+            out_w.parent.mkdir(parents=True, exist_ok=True)
+            er = run_cmd([self.terrane, "emit", "snippets/ring_math.trn.v.md", "-o", str(out_w)], cwd=root)
+            assert er.returncode == 0 and out_w.exists(), f"emit failed:\n{er.stdout}\n{er.stderr}"
+            art_remaining = [p for p in art_dir.iterdir() if p.name != ".index"]
+            assert len(art_remaining) <= 96, f"expected automatic artifact cache pruning, still have {len(art_remaining)} files"
+
+            # 4. `terrane clean --json` removes .terrane/cache and .terrane/out while preserving .terrane/bootstrap/bin
+            keep_bin = root / ".terrane" / "bootstrap" / "bin" / "keep.txt"
+            keep_bin.parent.mkdir(parents=True, exist_ok=True)
+            keep_bin.write_text("keep", encoding="utf-8")
+            stage1 = root / ".terrane" / "bootstrap" / "stage1" / "stale.bin"
+            stage1.parent.mkdir(parents=True, exist_ok=True)
+            stage1.write_text("stage1", encoding="utf-8")
+
+            cr1 = run_cmd([self.terrane, "clean", "--json"], cwd=root)
+            c1 = json.loads(cr1.stdout.decode("utf-8"))
+            assert c1["ok"] is True and c1["all"] is False and c1["removed_files"] > 0, f"unexpected clean output: {c1}"
+            assert not out_w.exists(), "expected .terrane/out file to be removed"
+            assert keep_bin.exists(), "terrane clean must preserve .terrane/bootstrap/bin"
+            assert stage1.exists(), "terrane clean without --all must preserve stage1"
+
+            # 5. `terrane clean --all --json` also removes stage dirs while still preserving bootstrap/bin
+            cr2 = run_cmd([self.terrane, "clean", "--all", "--json"], cwd=root)
+            c2 = json.loads(cr2.stdout.decode("utf-8"))
+            assert c2["ok"] is True and c2["all"] is True and c2["removed_files"] >= 1, f"unexpected clean --all output: {c2}"
+            assert not stage1.exists(), "terrane clean --all should remove stage1 artifacts"
+            assert keep_bin.exists(), "terrane clean --all must preserve .terrane/bootstrap/bin"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25281,6 +25335,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_pave_phase4_layouts_realtime_ops_and_testing,
             self.test_examples_notes_google_oauth_oidc_auth,
             self.test_parallel_work_stealing_and_batched_uring_io,
+            self.test_terrane_clean_and_bounded_cache_gc,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

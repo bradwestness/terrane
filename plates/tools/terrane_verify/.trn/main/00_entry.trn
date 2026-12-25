@@ -7,6 +7,7 @@
   (use tools/common/util as u)
   (use tools/common/os as os)
   (use tools/common/trno as trno)
+  (use tools/common/cache as cache)
   (use tools/plate_link/build as pl)
   (use tools/overlay/spec as ov)
 
@@ -150,8 +151,9 @@
           (then
             (let query (subslice_bytes smt qstart qlen))
             (set total (add total 1))
-            (let pfile (select use_cache (call trno::trno_cache_path "proofs" (call trno::trno_proof_key query) ".ok") (alloc_bytes 0)))
-            (if (and use_cache (gt (len pfile) 0) (host fs.exists pfile))
+            (let_mut hit_p false)
+            (if use_cache (then (set hit_p (call cache::proof_cache_has (call trno::trno_proof_key query)))))
+            (if hit_p
               (then (set proved (add proved 1)))
               (else
                 (if (lt ucnt SMT_MAX_OBLIGATIONS)
