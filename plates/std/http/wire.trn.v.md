@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 28 KB
 - Memory: <= 512 KB
 - Fuel: <= 200,000
 - Overflow: checked
@@ -245,3 +245,69 @@ Returns the updated write cursor (`>= dst_pos`), or `-1` if `dst` lacks capacity
 | dst | dst_pos | prefix | body_buf | body_off | body_len | returns |
 | --- | --- | --- | --- | --- | --- | --- |
 | "0123" | 0 | "P:" | "hello" | 0 | 5 | -1 |
+
+### `find_header_slice(raw: bytes, head_s: int, head_e: int, name: bytes, out_span: buf) -> bool`
+
+Zero-allocation case-insensitive HTTP/1.1 header scanner over `raw[head_s..head_e)` (skipping the
+request line). On match, trims surrounding OWS (` ` / `\t`), writes `[val_off, val_len]` into
+`out_span[0..2)`, and returns `true`; otherwise writes `[0, 0]` and returns `false`.
+
+- Given `0 <= head_s and head_s <= head_e and head_e <= len(raw) and len(out_span) >= 2`
+
+| raw | head_s | head_e | name | out_span | returns |
+| --- | --- | --- | --- | --- | --- |
+| "GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip, br\r\n\r\n" | 0 | 54 | "accept-encoding" | [0, 0] | true |
+| "GET / HTTP/1.1\r\nHost: a\r\n\r\n" | 0 | 27 | "accept-encoding" | [0, 0] | false |
+
+### `find_content_length_i64(raw: bytes, head_s: int, head_e: int) -> int`
+
+Zero-allocation `Content-Length` parser scanning `raw[head_s..head_e)`, returning the parsed
+non-negative integer or `-1` if absent or malformed.
+
+- Given `0 <= head_s and head_s <= head_e and head_e <= len(raw)`
+
+| raw | head_s | head_e | returns |
+| --- | --- | --- | --- |
+| "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 42\r\n\r\n" | 0 | 49 | 42 |
+| "GET /x HTTP/1.1\r\nHost: a\r\n\r\n" | 0 | 28 | -1 |
+
+### `find_query_slice(raw: bytes, q_off: int, q_len: int, key: bytes, out_span: buf) -> bool`
+
+Zero-allocation URL query parameter lookup scanning `raw[q_off..q_off + q_len)` for exact key
+`key`. On match, writes `[val_off, val_len]` into `out_span[0..2)` and returns `true`; otherwise
+writes `[0, 0]` and returns `false`.
+
+- Given `0 <= q_off and 0 <= q_len and q_off <= len(raw) and q_len <= len(raw) - q_off and len(out_span) >= 2`
+
+| raw | q_off | q_len | key | out_span | returns |
+| --- | --- | --- | --- | --- | --- |
+| "seed=abcdefgh&n=2" | 0 | 17 | "seed" | [0, 0] | true |
+| "seed=abcdefgh&n=2" | 0 | 17 | "missing" | [0, 0] | false |
+
+### `parse_query_i64_slice(raw: bytes, q_off: int, q_len: int, key: bytes, def: int) -> int`
+
+Zero-allocation signed 64-bit integer query parameter parser scanning `raw[q_off..q_off + q_len)`
+for `key`, returning `def` if missing or not a valid decimal integer.
+
+- Given `0 <= q_off and 0 <= q_len and q_off <= len(raw) and q_len <= len(raw) - q_off`
+
+| raw | q_off | q_len | key | def | returns |
+| --- | --- | --- | --- | --- | --- |
+| "a=13&b=-42" | 0 | 10 | "a" | 0 | 13 |
+| "a=13&b=-42" | 0 | 10 | "b" | 0 | -42 |
+| "a=13&b=-42" | 0 | 10 | "c" | 7 | 7 |
+
+### `header_has_token_ci_slice(raw: bytes, off: int, length: int, token: bytes) -> bool`
+
+Zero-allocation case-insensitive RFC 9110 comma-separated token matcher over
+`raw[off..off + length)` (ignoring OWS and `;q=...` parameters, and rejecting explicit `q=0`).
+Ideal for checking `Accept-Encoding` (`"gzip"`, `"br"`) or `Connection` tokens without allocating.
+
+- Given `0 <= off and 0 <= length and off <= len(raw) and length <= len(raw) - off`
+
+| raw | off | length | token | returns |
+| --- | --- | --- | --- | --- |
+| "gzip, deflate, br" | 0 | 17 | "br" | true |
+| "GZip;q=0.8, br" | 0 | 14 | "gzip" | true |
+| "gzip;q=0, br" | 0 | 12 | "gzip" | false |
+| "deflate" | 0 | 7 | "gzip" | false |

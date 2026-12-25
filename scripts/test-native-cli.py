@@ -22633,13 +22633,24 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: {len(echo_body)}\r\nConnection: keep-alive\r\n\r\n".encode() + echo_body, 200),
                     (f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nContent-Length: {len(large_echo)}\r\nConnection: keep-alive\r\n\r\n".encode() + large_echo, 20),
                     (f"GET /json/50?m=2 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nConnection: keep-alive\r\n\r\n".encode(), 200),
+                    (f"GET /json/50?m=2 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
+                    (f"GET /json/50?m=2 HTTP/1.1\r\nHost: 127.0.0.1:{ha_port}\r\nAccept-Encoding: br\r\nConnection: keep-alive\r\n\r\n".encode(), 100),
                 ])
             finally:
                 ha_proc.terminate()
                 _, ha_err = ha_proc.communicate(timeout=10)
             ha_total, ha_by_fn = parse_profile_allocs(ha_err)
-            assert ha_total < 200, f"httparena hot-path allocation regression (1020 reqs -> {ha_total} allocs): {ha_by_fn}"
-            for forbidden in ("dispatch_fast_into", "handle_large_request_on_fd", "process_slot"):
+            assert ha_total < 200, f"httparena hot-path allocation regression (1220 reqs -> {ha_total} allocs): {ha_by_fn}"
+            for forbidden in (
+                "dispatch_fast_into",
+                "dispatch_json_route_into",
+                "emit_json_compressed_slice_into",
+                "handle_large_request_on_fd",
+                "process_slot",
+                "std/compress/gzip::gzip_compress_slice_into",
+                "std/compress/deflate::deflate_compress_slice_into",
+                "ext/brotli/codec::brotli_compress_slice_into",
+            ):
                 assert forbidden not in ha_by_fn, f"httparena leaked per-req alloc in {forbidden}: {ha_by_fn}"
 
             # 2. web_frameworks zero-alloc hot routes (GET /, POST /user, GET /user/12345678, GET /serialization?seed=abcdefgh)

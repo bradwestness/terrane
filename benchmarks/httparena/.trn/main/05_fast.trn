@@ -77,22 +77,44 @@
             (else (if (not (call http::write_all cfd (subslice_bytes body boff blen))) (then (ret -2)))))))
       (ret dst_pos)))
 
-  ; Zero-envelope compressed JSON writer using pre-rendered `tpl_json_{gzip,br}_ka` (eliminates 3 extra body copies).
+  ; Zero-allocation compressed JSON writer reading `sc.json_buf[0..jn)` and reusing worker `def_sc` / `br_sc` scratch!
+  (fn emit_json_compressed_slice_into
+    (params (val cfd i64) (val jn i64) (val want_gz bool) (val want_br bool)
+            (mut sc WorkerScratch) (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
+    (eff alloc net)
+    (req (and (ge jn 0) (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))))
+    (ret i64)
+    (body
+      (let body (get sc json_buf))
+      (if (gt jn (len body)) (then (ret -2)))
+      (if want_gz
+        (then
+          (let gn (call gz::gzip_compress_slice_into body 0 jn (get sc def_sc)))
+          (if (and (gt gn 0) (le gn (len (get (get sc def_sc) out))))
+            (then (ret (call emit_templated_or_write cfd (get sc tpl_json_gzip_ka) (get (get sc def_sc) out) 0 gn dst dst_start dst_pos dst_lim))))))
+      (if want_br
+        (then
+          (let bn (call br::brotli_compress_slice_into body 0 jn (get sc br_sc)))
+          (if (and (gt bn 0) (le bn (len (get (get sc br_sc) out))))
+            (then (ret (call emit_templated_or_write cfd (get sc tpl_json_br_ka) (get (get sc br_sc) out) 0 bn dst dst_start dst_pos dst_lim))))))
+      (ret (call emit_templated_or_write cfd (get sc tpl_json_ka) body 0 jn dst dst_start dst_pos dst_lim))))
+
+  ; Zero-envelope compressed JSON writer for oversized (>64 KiB) payloads inside `arena_scope`.
   (fn emit_json_compressed_into
-    (params (val cfd i64) (ref body bytes) (ref ae bytes) (ref sc WorkerScratch)
+    (params (val cfd i64) (ref body bytes) (val want_gz bool) (val want_br bool) (ref sc WorkerScratch)
             (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
     (eff alloc net)
     (req (and (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))))
     (ret i64)
     (body
-      (if (call core::accepts_encoding ae "gzip")
+      (if want_gz
         (then
           (let gr (call gz::gzip_compress body))
           (if (get gr ok)
             (then
               (let gd (get gr data))
               (ret (call emit_templated_or_write cfd (get sc tpl_json_gzip_ka) gd 0 (len gd) dst dst_start dst_pos dst_lim))))))
-      (if (call core::accepts_encoding ae "br")
+      (if want_br
         (then
           (let brr (call br::brotli_compress body))
           (if (get brr ok)
@@ -274,23 +296,32 @@
       (let cm (select (lt mult0 -1000000) -1000000 (select (gt mult0 1000000) 1000000 mult0)))
       (let jbuf (get sc json_buf))
       (let jn (call core::render_indexed_dataset_into ds_idx cc cm jbuf))
-      (if (and (not has_ae) (ge jn 21) (le jn (len jbuf)))
-        (then (ret (call emit_templated_or_write cfd (get sc tpl_json_ka) jbuf 0 jn dst dst_start dst_pos dst_lim))))
+      (let_mut want_gz false)
+      (let_mut want_br false)
+      (if (and has_ae (ge hend_f req_s) (le hend_f req_e))
+        (then
+          (let hsp (get sc hsp))
+          (if (ge (len hsp) 2)
+            (then
+              (if (call hw::find_header_slice raw req_s hend_f "accept-encoding" hsp)
+                (then
+                  (let aeo (load hsp 0))
+                  (let ael (load hsp 1))
+                  (if (and (ge aeo 0) (ge ael 0) (le aeo (len raw)) (le ael (sub (len raw) aeo)))
+                    (then
+                      (set want_gz (call hw::header_has_token_ci_slice raw aeo ael "gzip"))
+                      (set want_br (call hw::header_has_token_ci_slice raw aeo ael "br"))))))))))
+      (if (and (ge jn 21) (le jn (len jbuf)))
+        (then
+          (if (or want_gz want_br)
+            (then (ret (call emit_json_compressed_slice_into cfd jn want_gz want_br sc dst dst_start dst_pos dst_lim))))
+          (ret (call emit_templated_or_write cfd (get sc tpl_json_ka) jbuf 0 jn dst dst_start dst_pos dst_lim))))
       (let_mut out_j -2)
       (arena_scope
-        (let_mut ae (alloc_bytes 0))
-        (if (and has_ae (ge hend_f req_s) (le hend_f req_e)) (then (set ae (call find_raw_header raw req_s hend_f "accept-encoding"))))
-        (let need_comp (or (call core::accepts_encoding ae "gzip") (call core::accepts_encoding ae "br")))
-        (if (and (ge jn 21) (le jn (len jbuf)))
-          (then
-            (if (not need_comp)
-              (then (set out_j (call emit_templated_or_write cfd (get sc tpl_json_ka) jbuf 0 jn dst dst_start dst_pos dst_lim)))
-              (else (set out_j (call emit_json_compressed_into cfd (subslice_bytes jbuf 0 jn) ae sc dst dst_start dst_pos dst_lim)))))
-          (else
-            (let jbody (call core::render_indexed_dataset ds_idx cc cm))
-            (if (not need_comp)
-              (then (set out_j (call emit_templated_or_write cfd (get sc tpl_json_ka) jbody 0 (len jbody) dst dst_start dst_pos dst_lim)))
-              (else (set out_j (call emit_json_compressed_into cfd jbody ae sc dst dst_start dst_pos dst_lim)))))))
+        (let jbody (call core::render_indexed_dataset ds_idx cc cm))
+        (if (or want_gz want_br)
+          (then (set out_j (call emit_json_compressed_into cfd jbody want_gz want_br sc dst dst_start dst_pos dst_lim)))
+          (else (set out_j (call emit_templated_or_write cfd (get sc tpl_json_ka) jbody 0 (len jbody) dst dst_start dst_pos dst_lim)))))
       (ret out_j)))
 
   ; Templated zero-envelope fast dispatcher writing directly into `dst[dst_pos..dst_lim)`.

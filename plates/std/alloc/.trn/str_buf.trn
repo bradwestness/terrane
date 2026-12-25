@@ -19,6 +19,17 @@
       (let data (alloc_bytes cap))
       (ret (new StrBuf data 0))))
 
+  ; Resets `b` to length 0 while preserving its allocated backing capacity for zero-alloc reuse.
+  (fn str_buf_reset
+    (params (mut b StrBuf))
+    (eff)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (eq (get b count) 0) (eq (len (get b data)) (old (len (get b data)))) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (set_field b count 0)
+      (ret unit)))
+
 
   ; Ensures `b.data` has capacity at least `need`, doubling amortised capacity via `copy_bytes`.
   (fn ensure_cap
@@ -260,54 +271,54 @@
       (set_field b count end_pos)
       (ret end_pos)))
 
-  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (no-op if cap exceeded).
+  ; Appends `src[start..start+length)` wrapped in double quotes with full RFC 8259 JSON escaping.
   ; Fast-paths escape-free spans via single `copy_bytes` without 6x worst-case over-allocation.
-  (fn str_buf_push_json_str
-    (params (mut b StrBuf) (ref src bytes))
+  (fn str_buf_push_json_str_slice
+    (params (mut b StrBuf) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
-      (let slen (len src))
       (let used (get b count))
-      (if (gt slen 1048576) (then (ret used)))
+      (if (or (lt start 0) (lt length 0) (gt start (len src)) (gt length (sub (len src) start)) (gt length 1048576))
+        (then (ret used)))
       (let_mut first_esc 0)
-      (while (inv (and (ge first_esc 0) (le first_esc slen)))
-        (decreases (sub slen first_esc))
-        (lt first_esc slen)
-        (let c0 (load_u8 src first_esc))
+      (while (inv (and (ge first_esc 0) (le first_esc length)))
+        (decreases (sub length first_esc))
+        (lt first_esc length)
+        (let c0 (load_u8 src (add start first_esc)))
         (if (or (lt c0 32) (eq c0 34) (eq c0 92)) (then (break)))
         (set first_esc (add first_esc 1)))
-      (if (eq first_esc slen)
+      (if (eq first_esc length)
         (then
-          (let exact (add slen 2))
+          (let exact (add length 2))
           (if (gt used (sub MAX_BYTES exact)) (then (ret used)))
           (let need_exact (add used exact))
           (if (lt (len (get b data)) need_exact) (then (do (call ensure_cap b need_exact))))
           (let dst0 (get b data))
           (store_u8 dst0 used 34)
-          (if (gt slen 0) (then (copy_bytes dst0 (add used 1) src 0 slen)))
-          (store_u8 dst0 (add (add used 1) slen) 34)
+          (if (gt length 0) (then (copy_bytes dst0 (add used 1) src start length)))
+          (store_u8 dst0 (add (add used 1) length) 34)
           (set_field b count need_exact)
           (ret need_exact)))
-      (let tail_len (sub slen first_esc))
+      (let tail_len (sub length first_esc))
       (let worst (add (add first_esc (mul tail_len 6)) 2))
       (if (gt used (sub MAX_BYTES worst)) (then (ret used)))
       (let max_need (add used worst))
       (if (lt (len (get b data)) max_need) (then (do (call ensure_cap b max_need))))
       (let dst (get b data))
       (store_u8 dst used 34)
-      (if (gt first_esc 0) (then (copy_bytes dst (add used 1) src 0 first_esc)))
+      (if (gt first_esc 0) (then (copy_bytes dst (add used 1) src start first_esc)))
       (let_mut pos (add (add used 1) first_esc))
       (let_mut i first_esc)
       (while
-        (inv (and (ge i first_esc) (le i slen)
+        (inv (and (ge i first_esc) (le i length)
                   (ge pos (add (add used 1) i))
                   (le pos (add (add (add used 1) first_esc) (mul (sub i first_esc) 6)))))
-        (decreases (sub slen i))
-        (lt i slen)
-        (let c (load_u8 src i))
+        (decreases (sub length i))
+        (lt i length)
+        (let c (load_u8 src (add start i)))
         (if (and (ge c 32) (ne c 34) (ne c 92))
           (then
             (store_u8 dst pos c)
@@ -353,6 +364,16 @@
       (set pos (add pos 1))
       (set_field b count pos)
       (ret pos)))
+
+  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (no-op if cap exceeded).
+  (fn str_buf_push_json_str
+    (params (mut b StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret i64)
+    (body
+      (ret (call str_buf_push_json_str_slice b src 0 (len src)))))
 
   ; Returns a tightly sized copy of the bytes accumulated in `b`.
   (fn str_buf_finish

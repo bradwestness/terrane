@@ -23,6 +23,12 @@ Allocates an empty `JsonBuilder` with initial byte capacity `cap`.
 - Given `0 <= cap <= 65536`
 - Returns `result.count == 0 and result.need_comma == 0 and result.depth == 0`
 
+### `json_reset(b: JsonBuilder) -> unit`
+
+Resets `b` (`count = 0`, `need_comma = 0`, `depth = 0`) while keeping its allocated backing buffer for zero-allocation reuse across requests.
+
+- Returns `b.count == 0 and b.need_comma == 0 and b.depth == 0 and len(b.data) == old(len(b.data))`
+
 ### `json_begin_object(b: JsonBuilder) -> unit`
 
 Starts a JSON object (`{`), automatically emitting a leading comma if required by an enclosing array.
@@ -77,15 +83,33 @@ Emits an RFC 8259 escaped JSON string literal (with automatic comma handling).
 
 - Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
+### `json_str_slice(b: JsonBuilder, s: bytes, start: int, length: int) -> unit`
+
+Zero-copy slice variant of `json_str` emitting `s[start..start+length)` as an RFC 8259 escaped JSON string literal without allocating an intermediate `bytes` slice.
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_raw(b: JsonBuilder, raw: bytes) -> unit`
 
 Emits a pre-serialized raw JSON value slice (with automatic comma handling).
 
 - Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
+### `json_raw_slice(b: JsonBuilder, raw: bytes, start: int, length: int) -> unit`
+
+Zero-copy slice variant of `json_raw` emitting `raw[start..start+length)` directly (with automatic comma handling).
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_field_str(b: JsonBuilder, key: bytes, val: bytes) -> unit`
 
 Emits `"key":"<escaped val>"` in an object.
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
+### `json_field_str_slice(b: JsonBuilder, key: bytes, val: bytes, start: int, length: int) -> unit`
+
+Zero-copy slice variant of `json_field_str` emitting `"key":"<escaped val[start..start+length)>"` in an object without copying the value slice.
 
 - Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
@@ -110,5 +134,11 @@ Emits `"key":null` in an object.
 ### `json_finish(b: JsonBuilder) -> bytes`
 
 Returns the tightly sized serialized JSON byte slice accumulated in `b`.
+
+- Returns `len(result) == b.count`
+
+### `json_as_bytes(b: JsonBuilder) -> bytes`
+
+Returns a zero-copy `bytes` view over the written JSON prefix `b.data[0..b.count]`.
 
 - Returns `len(result) == b.count`

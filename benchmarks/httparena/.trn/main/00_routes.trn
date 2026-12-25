@@ -9,6 +9,7 @@
   (use std/http/wire as hw)
   (use std/http/server as hs)
   (use std/http/serve as http)
+  (use std/compress/deflate as def)
   (use std/compress/gzip as gz)
   (use std/json/builder as jb)
   (use ext/http/server as xsrv)
@@ -47,6 +48,9 @@
     (field sp buf)
     (field meta buf)
     (field tx_st buf)
+    (field hsp buf)
+    (field def_sc def::DeflateScratch)
+    (field br_sc br::BrotliScratch)
     (field tpl_pipeline_ka bytes)
     (field tpl_plain_ka bytes)
     (field tpl_json_ka bytes)
@@ -103,35 +107,6 @@
         (if (and (eq c 10) (le (add i 2) end_pos) (eq (load_u8 raw (add i 1)) 10))
           (then (ret (add i 2))))
         (set i (add i 1)))
-      (ret -1)))
-
-  ; Zero-allocation `Content-Length` parser scanning `raw[start..end_pos)`, returning `>= 0` or `-1`.
-  (fn find_content_length_i64
-    (params (ref raw bytes) (val start i64) (val end_pos i64))
-    (eff)
-    (req (and (ge start 0) (le start end_pos) (le end_pos (len raw))))
-    (ret i64)
-    (body
-      (let nl0 (call cur::index_of_byte raw start end_pos 10))
-      (if (lt nl0 0) (then (ret -1)))
-      (let_mut pos (add nl0 1))
-      (let_mut g 0)
-      (while (inv (and (ge pos start) (le pos end_pos) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos end_pos) (lt g 64))
-        (let nl (call cur::index_of_byte raw pos end_pos 10))
-        (let le0 (select (ge nl 0) nl end_pos))
-        (let le (select (and (gt le0 pos) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
-        (if (eq le pos) (then (break)))
-        (let col (call cur::index_of_byte raw pos le 58))
-        (if (and (gt col pos) (call eq_ci raw pos (sub col pos) "content-length" 0 14))
-          (then
-            (let_mut vs (add col 1))
-            (while (inv (and (ge vs (add col 1)) (le vs le))) (decreases (sub le vs))
-              (and (lt vs le) (or (eq (load_u8 raw vs) 32) (eq (load_u8 raw vs) 9)))
-              (set vs (add vs 1)))
-            (if (lt vs le) (then (ret (call cp::parse_i64_at raw vs -1))))
-            (ret -1)))
-        (set pos (select (ge nl 0) (add nl 1) end_pos))
-        (set g (add g 1)))
       (ret -1)))
 
   ; Zero-allocation blocking slice write loop for large responses using reusable `pf[0]`.

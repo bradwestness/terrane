@@ -1,0 +1,176 @@
+; Zero-allocation HTTP/1.1 header and query-string slice helpers (`std/http/wire`).
+(module std/http/wire
+  (use std/core/cursor as cur)
+  (use std/core/parse as cp)
+
+  ; Scans `raw[head_s..head_e)` (after request line) for header `name` (case-insensitive),
+  ; returning the OWS-trimmed value start offset (`>= head_s`) or `-1` if absent.
+  (fn find_header_val_start
+    (params (ref raw bytes) (val head_s i64) (val head_e i64) (ref name bytes))
+    (eff)
+    (req (and (ge head_s 0) (le head_s head_e) (le head_e (len raw))))
+    (ens (or (eq result -1) (and (ge result head_s) (le result head_e))))
+    (ret i64)
+    (body
+      (let nlen (len name))
+      (if (eq nlen 0) (then (ret -1)))
+      (let nl0 (call cur::index_of_byte raw head_s head_e 10))
+      (if (lt nl0 0) (then (ret -1)))
+      (let_mut pos (add nl0 1))
+      (let_mut g 0)
+      (while (inv (and (ge pos head_s) (le pos head_e) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos head_e) (lt g 64))
+        (let nl (call cur::index_of_byte raw pos head_e 10))
+        (let le0 (select (ge nl 0) nl head_e))
+        (let le (select (and (gt le0 pos) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
+        (if (eq le pos) (then (break)))
+        (let col (call cur::index_of_byte raw pos le 58))
+        (if (and (gt col pos) (eq (sub col pos) nlen) (call slices_eq_ci raw pos nlen name 0 nlen))
+          (then
+            (let_mut vs (add col 1))
+            (while (inv (and (ge vs (add col 1)) (le vs le))) (decreases (sub le vs))
+              (and (lt vs le) (or (eq (load_u8 raw vs) 32) (eq (load_u8 raw vs) 9)))
+              (set vs (add vs 1)))
+            (ret vs)))
+        (set pos (select (ge nl 0) (add nl 1) head_e))
+        (set g (add g 1)))
+      (ret -1)))
+
+  ; Zero-allocation case-insensitive HTTP/1.1 header lookup in `raw[head_s..head_e)` (skipping request line).
+  ; On match, writes `[val_off, val_len]` (OWS-trimmed) into `out_span[0..2)` and returns `true`.
+  (fn find_header_slice
+    (params (ref raw bytes) (val head_s i64) (val head_e i64) (ref name bytes) (mut out_span buf))
+    (eff)
+    (req (and (ge head_s 0) (le head_s head_e) (le head_e (len raw)) (ge (len out_span) 2)))
+    (ret bool)
+    (body
+      (store out_span 0 0)
+      (store out_span 1 0)
+      (let vs (call find_header_val_start raw head_s head_e name))
+      (if (lt vs 0) (then (ret false)))
+      (let nl (call cur::index_of_byte raw vs head_e 10))
+      (let le0 (select (ge nl 0) nl head_e))
+      (let_mut ve (select (and (gt le0 vs) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
+      (while (inv (and (ge ve vs) (le ve head_e))) (decreases (sub ve vs))
+        (and (gt ve vs) (or (eq (load_u8 raw (sub ve 1)) 32) (eq (load_u8 raw (sub ve 1)) 9)))
+        (set ve (sub ve 1)))
+      (store out_span 0 vs)
+      (store out_span 1 (sub ve vs))
+      (ret true)))
+
+  ; Zero-allocation `Content-Length` parser scanning `raw[head_s..head_e)`, returning `>= 0` or `-1`.
+  (fn find_content_length_i64
+    (params (ref raw bytes) (val head_s i64) (val head_e i64))
+    (eff)
+    (req (and (ge head_s 0) (le head_s head_e) (le head_e (len raw))))
+    (ret i64)
+    (body
+      (let vs (call find_header_val_start raw head_s head_e "content-length"))
+      (if (or (lt vs 0) (ge vs head_e)) (then (ret -1)))
+      (let v (call cp::parse_i64_at raw vs -1))
+      (ret (select (ge v 0) v -1))))
+
+  ; Scans `raw[q_off..q_off+q_len)` for exact key `key`, returning value start offset or `-1`.
+  (fn find_query_val_start
+    (params (ref raw bytes) (val q_off i64) (val q_len i64) (ref key bytes))
+    (eff)
+    (req (and (ge q_off 0) (ge q_len 0) (le q_off (len raw)) (le q_len (sub (len raw) q_off))))
+    (ens (or (eq result -1) (and (ge result q_off) (le result (add q_off q_len)))))
+    (ret i64)
+    (body
+      (let klen (len key))
+      (if (or (eq klen 0) (eq q_len 0)) (then (ret -1)))
+      (let end (add q_off q_len))
+      (let_mut pos q_off)
+      (let_mut g 0)
+      (while (inv (and (ge pos q_off) (le pos end) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos end) (lt g 64))
+        (let amp (call cur::index_of_byte raw pos end 38))
+        (let pe (select (ge amp 0) amp end))
+        (let eqp (call cur::index_of_byte raw pos pe 61))
+        (if (and (gt eqp pos) (eq (sub eqp pos) klen) (call cur::slices_eq raw pos klen key 0 klen))
+          (then (ret (add eqp 1))))
+        (set pos (select (ge amp 0) (add amp 1) end))
+        (set g (add g 1)))
+      (ret -1)))
+
+  ; Zero-allocation query parameter lookup scanning `raw[q_off..q_off+q_len)` for exact `key`.
+  (fn find_query_slice
+    (params (ref raw bytes) (val q_off i64) (val q_len i64) (ref key bytes) (mut out_span buf))
+    (eff)
+    (req (and (ge q_off 0) (ge q_len 0) (le q_off (len raw)) (le q_len (sub (len raw) q_off)) (ge (len out_span) 2)))
+    (ret bool)
+    (body
+      (store out_span 0 0)
+      (store out_span 1 0)
+      (let vs (call find_query_val_start raw q_off q_len key))
+      (if (lt vs 0) (then (ret false)))
+      (let end (add q_off q_len))
+      (let amp (call cur::index_of_byte raw vs end 38))
+      (let pe (select (ge amp 0) amp end))
+      (store out_span 0 vs)
+      (store out_span 1 (sub pe vs))
+      (ret true)))
+
+  ; Zero-allocation signed 64-bit integer query parameter parser scanning `raw[q_off..q_off+q_len)`.
+  (fn parse_query_i64_slice
+    (params (ref raw bytes) (val q_off i64) (val q_len i64) (ref key bytes) (val def i64))
+    (eff)
+    (req (and (ge q_off 0) (ge q_len 0) (le q_off (len raw)) (le q_len (sub (len raw) q_off))))
+    (ret i64)
+    (body
+      (let vs (call find_query_val_start raw q_off q_len key))
+      (let end (add q_off q_len))
+      (if (or (lt vs 0) (ge vs end)) (then (ret def)))
+      (ret (call cp::parse_i64_at raw vs def))))
+
+  ; Zero-allocation case-insensitive comma-separated token matcher (handles `;q=...`, rejects `q=0`).
+  (fn header_has_token_ci_slice
+    (params (ref raw bytes) (val off i64) (val length i64) (ref token bytes))
+    (eff)
+    (req (and (ge off 0) (ge length 0) (le off (len raw)) (le length (sub (len raw) off))))
+    (ret bool)
+    (body
+      (let tlen (len token))
+      (if (or (eq tlen 0) (eq length 0)) (then (ret false)))
+      (let end (add off length))
+      (let_mut pos off)
+      (let_mut g 0)
+      (while (inv (and (ge pos off) (le pos end) (ge g 0) (le g 32))) (decreases (sub 32 g)) (and (lt pos end) (lt g 32))
+        (let comma (call cur::index_of_byte raw pos end 44))
+        (let ie (select (ge comma 0) comma end))
+        (let semi (call cur::index_of_byte raw pos ie 59))
+        (let te0 (select (ge semi 0) semi ie))
+        (let_mut ts pos)
+        (while (inv (and (ge ts pos) (le ts te0))) (decreases (sub te0 ts))
+          (and (lt ts te0) (or (eq (load_u8 raw ts) 32) (eq (load_u8 raw ts) 9)))
+          (set ts (add ts 1)))
+        (let_mut te te0)
+        (while (inv (and (ge te ts) (le te te0))) (decreases (sub te ts))
+          (and (gt te ts) (or (eq (load_u8 raw (sub te 1)) 32) (eq (load_u8 raw (sub te 1)) 9)))
+          (set te (sub te 1)))
+        (if (and (eq (sub te ts) tlen) (call slices_eq_ci raw ts tlen token 0 tlen))
+          (then
+            (let_mut rejected false)
+            (if (and (ge semi 0) (lt (add semi 1) ie))
+              (then
+                (let_mut qp (add semi 1))
+                (while (inv (and (ge qp (add semi 1)) (le qp ie))) (decreases (sub ie qp))
+                  (and (lt qp ie) (or (eq (load_u8 raw qp) 32) (eq (load_u8 raw qp) 9)))
+                  (set qp (add qp 1)))
+                (if (and (le (add qp 2) ie)
+                         (or (eq (load_u8 raw qp) 113) (eq (load_u8 raw qp) 81))
+                         (eq (load_u8 raw (add qp 1)) 61))
+                  (then
+                    (let_mut vp (add qp 2))
+                    (let_mut has_nz false)
+                    (let_mut has_z false)
+                    (while (inv (and (ge vp (add qp 2)) (le vp ie))) (decreases (sub ie vp)) (lt vp ie)
+                      (let vc (load_u8 raw vp))
+                      (if (eq vc 48) (then (set has_z true))
+                        (elif (and (ge vc 49) (le vc 57)) (set has_nz true)))
+                      (set vp (add vp 1)))
+                    (if (and has_z (not has_nz)) (then (set rejected true)))))))
+            (if (not rejected) (then (ret true)))))
+        (set pos (select (ge comma 0) (add comma 1) end))
+        (set g (add g 1)))
+      (ret false)))
+)

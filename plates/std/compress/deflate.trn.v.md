@@ -51,6 +51,32 @@ Decompresses an RFC 1951 raw DEFLATE buffer with strict output ceiling `max_out`
 Compresses `src` into a valid RFC 1951 raw DEFLATE stream using LZ77 + fixed Huffman coding,
 automatically falling back to stored blocks when `src` is incompressible.
 
+### `deflate_scratch_new() -> DeflateScratch`
+
+Allocates a reusable `DeflateScratch` (hash table, chain table, and 64 KiB output buffer) so
+servers and streaming loops can compress repeated payloads via `deflate_compress_slice_into` /
+`deflate_compress_slice_with` / `std/compress/gzip::gzip_compress_slice_with` with zero per-call
+table allocations.
+
+- Returns `len(result.head) == 4096 and len(result.prev) == 32768 and len(result.out) == 65536`
+
+### `deflate_compress_slice_into(src: bytes, start: int, length: int, sc: DeflateScratch, dst_off: int) -> int`
+
+Compresses `src[start..start + length)` into `sc.out[dst_off..]` using reusable scratch tables `sc`
+(growing `sc.out` only when needed), returning the end byte offset (`>= dst_off`) on success or
+`-1` on error.
+
+- Given `0 <= start and 0 <= length and start <= len(src) and length <= len(src) - start and 0 <= dst_off and dst_off <= len(sc.out)`
+- Returns `result == -1 or (dst_off <= result and result <= len(sc.out))`
+
+### `deflate_compress_slice_with(src: bytes, start: int, length: int, sc: DeflateScratch) -> CompressResult`
+
+Compresses `src[start..start + length)` using reusable scratch `sc` and returns a zero-copy
+`CompressResult` view into `sc.out` (valid until the next call reusing `sc`).
+
+- Given `0 <= start and 0 <= length and start <= len(src) and length <= len(src) - start`
+- Returns `result.ok or result.err != 0`
+
 ### `zlib_compress(src: bytes) -> CompressResult`
 
 Compresses `src` into a valid RFC 1950 zlib stream (`CMF=0x78, FLG=0x9C`, raw DEFLATE payload,

@@ -32,6 +32,31 @@
     (field err i64)
     (field data bytes))
 
+  (struct BitWriter
+    (field data bytes)
+    (field pos i64)
+    (field buf i64)
+    (field cnt i64))
+
+  (struct BrotliScratch
+    (field head buf)
+    (field c_ins_off buf)
+    (field c_ins_len buf)
+    (field c_cpy_len buf)
+    (field c_dist buf)
+    (field lit_used buf)
+    (field cmd_used buf)
+    (field dist_used buf)
+    (field lit_codes buf)
+    (field lit_lens buf)
+    (field cmd_codes buf)
+    (field cmd_lens buf)
+    (field dist_codes buf)
+    (field dist_lens buf)
+    (field syms buf)
+    (field out bytes)
+    (field bw BitWriter))
+
   (struct BitReader
     (field src bytes)
     (field pos i64)
@@ -47,7 +72,7 @@
   (fn mk_err
     (params (val code i64))
     (eff alloc)
-    (ens (and (not (get result ok)) (eq (len (get result data)) 0)))
+    (ens (and (not (get result ok)) (eq (get result err) code) (eq (len (get result data)) 0)))
     (ret BrotliResult)
     (body (ret (new BrotliResult false code ""))))
 

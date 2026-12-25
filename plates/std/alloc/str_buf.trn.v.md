@@ -24,6 +24,12 @@ Allocates an empty growable `StrBuf` with initial byte capacity `cap`.
 - Given `0 <= cap <= 65536`
 - Returns `result.count == 0 and len(result.data) == cap`
 
+### `str_buf_reset(b: StrBuf) -> unit`
+
+Resets `b` to length `0` while keeping its allocated backing buffer for zero-allocation reuse across requests or iterations.
+
+- Returns `b.count == 0 and len(b.data) == old(len(b.data))`
+
 
 ### `str_buf_push_u8(b: StrBuf, byte: int) -> int`
 
@@ -100,6 +106,12 @@ Formats unsigned 64-bit bit-pattern `value` in base 10 via `std/core/fmt::write_
 ### `str_buf_push_json_str(b: StrBuf, src: bytes) -> int`
 
 Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00XX` for control bytes `< 0x20`; no-op if `len(src) > 1 MiB` or the 64 MiB buffer cap would be exceeded).
+
+- Returns `result == b.count and b.count >= old(b.count)`
+
+### `str_buf_push_json_str_slice(b: StrBuf, src: bytes, start: int, length: int) -> int`
+
+Zero-copy slice variant of `str_buf_push_json_str` that escapes and appends `src[start..start+length)` wrapped in double quotes without allocating an intermediate `bytes` slice (no-op if slice bounds are invalid, `length > 1 MiB`, or the 64 MiB buffer cap would be exceeded).
 
 - Returns `result == b.count and b.count >= old(b.count)`
 
