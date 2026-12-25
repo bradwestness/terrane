@@ -430,7 +430,7 @@
         (then
           (let lst (call xsrv::bind_reuseport (get sh host) (get sh port)))
           (if (get lst ok) (then (set lfd (get lst fd)) (set own_lfd true)))))
-      (let db (call open_worker_pg (get sh db_url)))
+      (let_mut db (call open_worker_pg (get sh db_url)))
       (let pool (call make_worker_pool lfd sh))
       (let rx_tmp (alloc_bytes 16384))
       (let tx_buf (alloc_bytes 32768))
@@ -438,6 +438,8 @@
       (let sc (call make_worker_scratch))
       (while (inv true) true
         (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
+        (if (and (gt (len (get sh db_url)) 0) (not (call pg::pg_is_open db)))
+          (then (set db (call open_worker_pg (get sh db_url)))))
         (let pr (call xsrv::pool_wait pool 100))
         (if (le pr 0) (then (continue)))
         (let n_ev (select (gt pr 128) 128 pr))
