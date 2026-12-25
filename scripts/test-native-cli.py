@@ -23261,6 +23261,203 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     proc.terminate()
                     proc.wait(timeout=5)
 
+    def test_zero_copy_headers_optin_brotli_and_gen_codecs(self) -> None:
+        """Suite #107: Zero-copy std/http/server batch headers, opt-in ext/http/brotli
+        (br > gzip > identity + static .br), and terrane gen slice-native + reusable
+        JsonBuilder codecs verified end-to-end."""
+        import gzip as py_gzip
+        import signal
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="trn_zc_br_gen_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "fs", "http", "io", "json", "net", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("brotli", "http", "resilience", "tls"):
+                if (self.repo_root / "plates" / "ext" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            # 1. Generate a REST Plate via `terrane gen` and verify slice-native + reusable JsonBuilder codecs
+            openapi = ws / "pet.json"
+            openapi.write_text(
+                '{"openapi":"3.1.0","info":{"title":"Pets","version":"1.0"},"components":{"schemas":{"Pet":{'
+                '"type":"object","required":["id","name","active"],"properties":{'
+                '"id":{"type":"integer","minimum":1,"maximum":100000},'
+                '"name":{"type":"string","minLength":1,"maxLength":64},'
+                '"active":{"type":"boolean"}}}}},"paths":{"/pets/{id}":{"get":{"operationId":"get_pet",'
+                '"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],'
+                '"responses":{"200":{"description":"ok"}}}}}}',
+                encoding="utf-8",
+            )
+            gen_dir = plates / "pets_api"
+            gr = run_cmd([self.terrane, "gen", "client", "--openapi", str(openapi), "--name", "pets_api", "-o", str(gen_dir)], cwd=ws)
+            assert b"gen ok:" in gr.stdout, f"gen rest failed: {gr.stdout!r}\n{gr.stderr!r}"
+            types_spec = (gen_dir / "types.trn.v.md").read_text(encoding="utf-8")
+            assert "encode_Pet_json_into(" in types_spec, "missing encode_Pet_json_into in generated spec"
+            assert "decode_Pet_json_slice(" in types_spec, "missing decode_Pet_json_slice in generated spec"
+            vr_gen = run_cmd([self.terrane, "verify", "plates/pets_api/types.trn.v.md"], cwd=ws)
+            assert b"verify ok:" in vr_gen.stdout, f"generated types verify failed: {vr_gen.stdout!r}\n{vr_gen.stderr!r}"
+
+            # 2. Build a live HTTP server combining generated codecs + opt-in ext/http/brotli + static .br
+            static_dir = ws / "static"
+            static_dir.mkdir()
+            (static_dir / "asset.txt").write_bytes(b"plain-asset-body")
+            (static_dir / "asset.txt.br").write_bytes(b"\x8b\x07\x80br-precomp-bytes\x03")
+
+            app_dir = plates / "br_gen_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# br_gen_app\n\nTests ext/http/brotli + generated slice-native codecs.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# br_gen_app/main\n\nLive server exercising ext/http/brotli and generated codecs.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/fs` (allow: `alloc, fs`)\n"
+                "- `std/json` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/brotli` (allow: `alloc`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `pets_api` (allow: `alloc`)\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\nRuns test server.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module br_gen_app/main\n"
+                "  (use std/cli/args as ca)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use ext/brotli/codec as br)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/http/brotli as hbr)\n"
+                "  (use pets_api/types as pets)\n\n"
+                "  (struct Cfg (field static_dir bytes) (field br_sc br::BrotliScratch))\n\n"
+                "  (fn handle\n"
+                "    (params (mut cfg Cfg) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (if (call app::req_is req \"POST\" \"/pet\")\n"
+                "        (then\n"
+                "          (let bo (call app::req_body_off req))\n"
+                "          (let bl (call app::req_body_len req))\n"
+                "          (let raw (get req raw))\n"
+                "          (if (or (lt bo 0) (lt bl 0) (gt bo (len raw)) (gt bl (sub (len raw) bo)))\n"
+                "            (then (do (call app::res_empty res 400)) (ret unit)))\n"
+                "          (let p (call pets::decode_Pet_json_slice raw bo (add bo bl)))\n"
+                "          (if (not (call pets::validate_Pet p)) (then (do (call app::res_empty res 400)) (ret unit)))\n"
+                "          (let jb (call app::res_jb res))\n"
+                "          (do (call pets::encode_Pet_json_into p jb))\n"
+                "          (do (call hbr::res_send_jb_auto_compress res req 200 jb (get cfg br_sc)))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_path_starts_with req \"/static/\")\n"
+                "        (then\n"
+                "          (let rel (call app::req_path_suffix req \"/static/\"))\n"
+                "          (do (call app::res_static_file res req (get cfg static_dir) rel))\n"
+                "          (ret unit)))\n"
+                "      (do (call app::res_empty res 404))\n"
+                "      (ret unit)))\n\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let argv (host io.args))\n"
+                "      (let fdir (call ca::option_str argv \"--static\" \"\" \"\"))\n"
+                "      (let cfg (new Cfg fdir (call hbr::brotli_scratch_new)))\n"
+                "      (let handler (closure app::AppHandler handle cfg))\n"
+                "      (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (let msg (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes msg \"READY \"))\n"
+                "      (do (call sb::str_buf_push_i64 msg (get lis port)))\n"
+                "      (do (call sb::str_buf_push_u8 msg 10))\n"
+                "      (let _p (host io.write_bytes (call sb::str_buf_finish msg)))\n"
+                "      (ret (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false handler))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            vr_app = run_cmd([self.terrane, "verify", "plates/br_gen_app/main.trn.v.md"], cwd=ws)
+            assert b"verify ok:" in vr_app.stdout, f"br_gen_app verify failed: {vr_app.stdout!r}\n{vr_app.stderr!r}"
+
+            bin_name = "br_gen_host.exe" if platform.system() == "Windows" else "br_gen_host"
+            host_bin = ws / bin_name
+            run_cmd([self.terrane, "build", "br_gen_app", "--native", "--no-verify", "-o", str(host_bin)], cwd=ws)
+
+            proc = subprocess.Popen(
+                [str(host_bin), "--static", str(static_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=ws,
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                assert banner.startswith("READY "), f"unexpected banner: {banner!r}"
+                port = int(banner.split()[1])
+
+                pet_in = b'{"id":42,"name":"Biscuit","active":true}'
+
+                # Plain identity JSON roundtrip
+                req1 = urllib.request.Request(f"http://127.0.0.1:{port}/pet", data=pet_in, method="POST")
+                with urllib.request.urlopen(req1, timeout=5) as r:
+                    assert r.status == 200
+                    assert r.headers.get("Content-Encoding") is None
+                    assert r.read() == pet_in
+
+                # Negotiated gzip
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/pet", data=pet_in, method="POST",
+                    headers={"Accept-Encoding": "gzip"},
+                )
+                with urllib.request.urlopen(req2, timeout=5) as r:
+                    assert r.status == 200
+                    assert r.headers.get("Content-Encoding") == "gzip"
+                    assert py_gzip.decompress(r.read()) == pet_in
+
+                # Negotiated Brotli (br > gzip)
+                req3 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/pet", data=pet_in, method="POST",
+                    headers={"Accept-Encoding": "gzip, br"},
+                )
+                with urllib.request.urlopen(req3, timeout=5) as r:
+                    assert r.status == 200
+                    assert r.headers.get("Content-Encoding") == "br"
+                    br_bytes = r.read()
+                    assert len(br_bytes) >= 2
+
+                # Static .br negotiation
+                req4 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/static/asset.txt",
+                    headers={"Accept-Encoding": "br, gzip"},
+                )
+                with urllib.request.urlopen(req4, timeout=5) as r:
+                    assert r.status == 200
+                    assert r.headers.get("Content-Encoding") == "br"
+                    assert r.read() == b"\x8b\x07\x80br-precomp-bytes\x03"
+            finally:
+                if platform.system() != "Windows":
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=5)
+                    assert rc == 0, f"expected clean SIGTERM exit 0, got {rc}"
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -23369,6 +23566,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_zero_alloc_hotpath_regression_gates,
             self.test_ext_http_app_zero_alloc_runtime,
             self.test_phase3_compiler_writev_sendfile_and_fs_list,
+            self.test_zero_copy_headers_optin_brotli_and_gen_codecs,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

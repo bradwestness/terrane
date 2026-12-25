@@ -17,6 +17,8 @@
   (const TPL_JSON_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: ")
   (const TPL_JSON_GZ_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")
   (const TPL_JSON_GZ_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\nConnection: close\r\nContent-Length: ")
+  (const TPL_JSON_BR_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")
+  (const TPL_JSON_BR_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nVary: Accept-Encoding\r\nConnection: close\r\nContent-Length: ")
   (const TPL_HTML_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: keep-alive\r\nContent-Length: ")
   (const TPL_OCTET_KA bytes "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: keep-alive\r\nContent-Length: ")
   (const TPL_PLAIN_CL bytes "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: ")
@@ -177,6 +179,27 @@
     (eff alloc net)
     (ret unit)
     (body (do (call res_json_slice res status body 0 (len body))) (ret unit)))
+
+  (fn res_json_precompressed_slice
+    (params (mut res Response) (val status i64) (ref encoding bytes) (ref body bytes) (val off i64) (val length i64))
+    (eff alloc net)
+    (req (and (ge off 0) (ge length 0) (le off (len body)) (le length (sub (len body) off))))
+    (ret unit)
+    (body
+      (if (eq status 200)
+        (then
+          (if (call cur::bytes_eq encoding "br")
+            (then
+              (let pfx_br (select (get res keep_alive) TPL_JSON_BR_KA TPL_JSON_BR_CL))
+              (do (call res_write_prefixed_slice res pfx_br body off length))
+              (ret unit)))
+          (if (call cur::bytes_eq encoding "gzip")
+            (then
+              (let pfx_gz (select (get res keep_alive) TPL_JSON_GZ_KA TPL_JSON_GZ_CL))
+              (do (call res_write_prefixed_slice res pfx_gz body off length))
+              (ret unit)))))
+      (do (call res_json_slice res status body off length))
+      (ret unit)))
 
   (fn res_json_auto_gzip_slice
     (params (mut res Response) (ref req Request) (val status i64) (ref body bytes) (val off i64) (val length i64))
@@ -357,7 +380,14 @@
       (let_mut chosen (alloc_bytes 0))
       (let_mut enc "")
       (let_mut found false)
-      (if (call req_accepts_encoding req "gzip")
+      (if (call req_accepts_encoding req "br")
+        (then
+          (let pbr (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes pbr full))
+          (do (call sb::str_buf_push_bytes pbr ".br"))
+          (let brp (call sb::str_buf_finish pbr))
+          (if (call fsf::exists brp) (then (set chosen brp) (set enc "br") (set found true)))))
+      (if (and (not found) (call req_accepts_encoding req "gzip"))
         (then
           (let pgz (call sb::str_buf_new 256))
           (do (call sb::str_buf_push_bytes pgz full))

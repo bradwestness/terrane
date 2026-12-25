@@ -105,11 +105,11 @@
     (ret bytes)
     (body
       (let origin (select (gt (len (get mw cors_origin)) 0) (get mw cors_origin) "*"))
-      (let r0 (call srv::no_content))
-      (let r1 (call srv::with_header r0 "Access-Control-Allow-Origin" origin))
-      (let r2 (call srv::with_header r1 "Access-Control-Allow-Methods" "GET, POST, PUT, PATCH, DELETE, OPTIONS"))
-      (let r3 (call srv::with_header r2 "Access-Control-Allow-Headers" "Authorization, Content-Type, Accept, HX-Request"))
-      (ret (call srv::with_header r3 "Access-Control-Max-Age" "86400"))))
+      (let hb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes hb "Access-Control-Allow-Origin: "))
+      (do (call sb::str_buf_push_bytes hb origin))
+      (do (call sb::str_buf_push_bytes hb "\nAccess-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, HX-Request\nAccess-Control-Max-Age: 86400\n"))
+      (ret (call srv::response_with_headers srv::STATUS_NO_CONTENT "" (call sb::str_buf_as_bytes hb) ""))))
 
   (fn compress_http_body
     (params (ref raw bytes) (val enc_code i64))
@@ -175,6 +175,7 @@
     (body
       (let flags (get mw flags))
       (let_mut cur_env resp_env)
+      (let hb (call sb::str_buf_new 256))
       (if (ne (band flags MW_COMPRESS_STD) 0)
         (then
           (let st (call srv::response_status cur_env))
@@ -192,19 +193,25 @@
                   (let comp (call compress_http_body body chosen))
                   (if (gt (len comp) 0)
                     (then
-                      (let reb (call srv::with_body cur_env comp))
-                      (set cur_env (call srv::with_header reb "Content-Encoding" (call enc::encoding_name chosen)))))))))
+                      (set cur_env (call srv::with_body cur_env comp))
+                      (do (call sb::str_buf_push_bytes hb "Content-Encoding: "))
+                      (do (call sb::str_buf_push_bytes hb (call enc::encoding_name chosen)))
+                      (do (call sb::str_buf_push_u8 hb 10))))))))
           (let old_vary (call srv::response_header cur_env "Vary"))
-          (set cur_env (call srv::with_header cur_env "Vary" (call enc::vary_accept_encoding old_vary)))))
+          (do (call sb::str_buf_push_bytes hb "Vary: "))
+          (do (call sb::str_buf_push_bytes hb (call enc::vary_accept_encoding old_vary)))
+          (do (call sb::str_buf_push_u8 hb 10))))
       (if (ne (band flags MW_SECURITY_HEADERS) 0)
         (then
-          (set cur_env (call srv::with_header cur_env "X-Content-Type-Options" "nosniff"))
-          (set cur_env (call srv::with_header cur_env "Referrer-Policy" "no-referrer"))
-          (set cur_env (call srv::with_header cur_env "X-Frame-Options" "DENY"))))
+          (do (call sb::str_buf_push_bytes hb "X-Content-Type-Options: nosniff\nReferrer-Policy: no-referrer\nX-Frame-Options: DENY\n"))))
       (if (ne (band flags MW_CORS) 0)
         (then
           (let origin (select (gt (len (get mw cors_origin)) 0) (get mw cors_origin) "*"))
-          (set cur_env (call srv::with_header cur_env "Access-Control-Allow-Origin" origin))))
+          (do (call sb::str_buf_push_bytes hb "Access-Control-Allow-Origin: "))
+          (do (call sb::str_buf_push_bytes hb origin))
+          (do (call sb::str_buf_push_u8 hb 10))))
+      (if (gt (get hb count) 0)
+        (then (set cur_env (call srv::with_headers cur_env (call sb::str_buf_as_bytes hb)))))
       (if (lt (len cur_env) 8) (then (ret (call srv::response 500 "text/plain" "internal error"))))
       (ret cur_env)))
 

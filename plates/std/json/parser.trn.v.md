@@ -237,6 +237,16 @@ Looks up integer member `key` within JSON object slice `src[start..end)`, return
 | "{\"code\":71}" | 0 | 11 | "code" | -1 | 71 |
 | "{\"code\":3.5}" | 0 | 12 | "code" | -1 | -1 |
 
+### `get_bool_at(src: bytes, start: int, end: int, key: bytes, fallback: bool) -> bool`
+
+Looks up boolean member `key` within JSON object slice `src[start..end)`, returning `fallback` if absent or not a boolean.
+
+| src | start | end | key | fallback | returns |
+| --- | --- | --- | --- | --- | --- |
+| "{\"ok\":true}" | 0 | 11 | "ok" | false | true |
+| "{\"ok\":false}" | 0 | 12 | "ok" | true | false |
+| "{\"ok\":1}" | 0 | 8 | "ok" | true | true |
+
 ### `array_raw_at(src: bytes, start: int, end: int, index: int, fallback: bytes) -> bytes`
 
 Returns the trimmed raw JSON value slice at element `index` of JSON array `src[start..end)`, or `fallback` if out of range or invalid.

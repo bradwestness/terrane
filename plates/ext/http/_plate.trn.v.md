@@ -17,6 +17,9 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
   streaming templated `Response` with auto-reset `StrBuf`/`JsonBuilder`/`DeflateScratch`,
   `SO_REUSEPORT` + `epoll`/`kqueue`/`io_uring`, lazy `4 MiB` `LargeScratch`, and automatic
   per-request `arena_scope` reclamation)
+- `ext/http/brotli` (`Only: alloc, net`) — strictly opt-in zero-allocation Brotli (`br > gzip >
+  identity`) response compression bridge for `ext/http/app` using reusable per-worker
+  `ext/brotli/codec::BrotliScratch` (zero dictionary overhead for apps that do not import it)
 - `ext/http/h2_client` (`Only: alloc, clock, fs, net, rng`) — RFC 9113 HTTP/2 client over cleartext
   `h2c` (prior knowledge) and TLS 1.3 ALPN `"h2"` with concurrent multiplexed streams, automatic
   `WINDOW_UPDATE` flow control, trailers, `PING`/`RST_STREAM`/`GOAWAY`, and zero-reconnect HTTP/1.1
@@ -47,6 +50,7 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `std/http` (allow: `alloc, clock, fs, http, net`)
 - `ext/resilience` (allow: `alloc, clock, rng`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
+- `ext/brotli` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 320 KB
