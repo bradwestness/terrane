@@ -8,8 +8,8 @@ Once you have the basics from [[Getting Started|Getting-Started]], Terrane gives
 
 Terrane keeps a strict, CI-enforced boundary between its standard library and its opinionated application libraries:
 
-- **`plates/std/`** (82 terranes across 20 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `proto`, `compress`, `html`, `crypto`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
-- **`plates/ext/`** (16 first-party sub-plates): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes.
+- **`plates/std/`** (88 terranes across 21 sub-plates, tight `<= 32 KB` Wasm ceiling): unopinionated primitives, codecs (`json`, `toml`, `proto`, `compress`, `html`, `crypto`, `xml`, `cel`), OS/DST capability wrappers (`io`, `fs`, `net`, `http`, `time`, `rand`, `proc`, `async`, `sim`). Never depends on `ext/`.
+- **`plates/ext/`** (36 first-party sub-plates, 129 terranes) & **`plates/ffi/`** (14 capability-gated C-ABI/OS bindings): ergonomic "90% case" application building blocks built strictly on `std/` — never adding ambient authority or hidden runtimes. See the complete [[Extensions (`plates/ext/` & `ffi/`)|Extensions]] topic guide series for runnable consumer usage examples across every library.
 
 | Extension Plate | Capabilities | What It Gives You |
 | :--- | :--- | :--- |
@@ -204,6 +204,7 @@ terrane build examples/notes --target windows-x86_64 --release -o dist/notes-win
 
 ## Related Guides
 
+- [[Extensions (`plates/ext/` & `ffi/`)|Extensions]] — Complete consumer usage guides for all 36 `ext/` sub-plates (HTTP/TLS/gRPC, Auth & CEL, SQL & Storage, NoSQL/Analytics/Search/S3, Kafka/NATS/AMQP, Browser Wasm, Host/Config/CLI/OTel/Resilience, XML/Testcontainers/Bench) and 14 `ffi/` native bindings
 - [[Pave Web Framework|Pave-Web-Framework]] — Compile-time verified HTML/XML/SVG templates, fingerprinted assets, zero-CDN Terrane WebAssembly HATEOAS, and `terrane dev` hot reload
 - [[Standard Library & Async|Standard-Library-and-Async]] — Complete `std/` tier breakdown, structured `scope`/`join`/`race`, and deterministic simulation
 - [[CLI Reference|CLI-Reference]] — Every `terrane` command and flag

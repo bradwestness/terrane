@@ -1,0 +1,189 @@
+# Auth, Identity & CEL Policies
+
+Terrane provides pure-Terrane, Z3-verified authentication, session encryption, OAuth 2.0 / OIDC, Azure Entra Workload Identity Federation (`ext/auth`), and **Common Expression Language (CEL)** evaluation and pushdown (`ext/cel`) — all without external crypto libraries or dynamic runtimes.
+
+---
+
+## Module & Capability Overview
+
+| Module | Permissions | Purpose |
+| :--- | :--- | :--- |
+| `ext/auth/jwt` | `alloc` | Pure JWT signing (`HS256`, `EdDSA`) and verification (`HS256`, `EdDSA`, `ES256`, `RS256`, `JWKS`) with `iss`/`aud`/`exp`/`nbf` checks |
+| `ext/auth/session` | `alloc, rng` | HKDF + ChaCha20-Poly1305 AEAD stateless cookie sessions with key rotation (`session_open_rotated`) and zero-copy `cookie_value` |
+| `ext/auth/csrf` | `alloc, rng` | HMAC-SHA256 session-bound and double-submit CSRF tokens with constant-time verification |
+| `ext/auth/oauth2` | `alloc, clock, rng, fs, net` | Authorization Code + RFC 7636 PKCE (`S256`), token exchange, OIDC ID-token verification, and `arena_scope`-safe TTL `JwksCache` |
+| `ext/auth/entra` | `alloc, io, clock, rng, fs, http, net` | Azure Entra ID Workload Identity Federation (AKS/GitHub OIDC), Managed Identity (IMDS / App Service), and Client Secret token acquisition + auto-refresh |
+| `ext/cel/eval` | `alloc` | Bounded-step CEL evaluator over JSON documents (`eval_json`, `eval_json_bool`, `eval_json_i64`, `eval_json_str`) |
+| `ext/cel/http` | `alloc` | Declarative HTTP request authorization policies (`eval_http_policy`) |
+| `ext/cel/sql` | `alloc` | Schema-whitelisted CEL-to-parameterized SQL `WHERE` compiler (Postgres `$1`, MySQL/SQLite `?`, MSSQL `@p1`) — zero SQL injection |
+
+*(Building a Pave web app? See also [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]] for `ext/pave/guard` and `ext/pave/oidc`, which wrap these primitives directly onto `ext/http/app`.)*
+
+---
+
+## 1. JWT & JWKS Verification (`ext/auth/jwt`)
+
+`ext/auth/jwt` is strictly `Only: alloc` — you can verify tokens inside pure business-logic terranes with zero network or filesystem authority.
+
+```lisp
+(use ext/auth/jwt as jwt)
+(use std/time/clock as clk)
+
+; Sign an HS256 or Ed25519 JWT
+(let tok (call jwt::jwt_sign_hs256
+           "{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
+           "{\"sub\":\"user_42\",\"iss\":\"my-api\",\"aud\":\"web\",\"exp\":1893456000}"
+           signing_secret))
+
+; Verify against a JWKS JSON document (supports RS256, ES256, EdDSA by kid)
+(let now_s (call clk::now_sec))
+(let res (call jwt::jwt_verify_jwks tok jwks_json "https://accounts.google.com" client_id now_s 60))
+(if (get res ok)
+  (then
+    ; (get res payload) holds the verified JSON claims
+    ...))
+```
+
+Available verifiers: `jwt_verify_hs256`, `jwt_verify_eddsa`, `jwt_verify_es256`, `jwt_verify_rs256`, and `jwt_verify_jwks`.
+
+---
+
+## 2. Encrypted Stateless Sessions (`ext/auth/session`) & CSRF (`ext/auth/csrf`)
+
+`ext/auth/session` derives a per-cookie encryption key via HKDF and seals payloads using **ChaCha20-Poly1305 AEAD** with the cookie name bound as AAD (preventing cookie-swapping across names).
+
+```lisp
+(use ext/auth/session as sess)
+(use ext/auth/csrf as csrf)
+(use std/time/clock as clk)
+
+; Seal a 7-day session cookie and build its Set-Cookie header
+(let now_s (call clk::now_sec))
+(let sealed (call sess::session_seal primary_key "__app_sid" "{\"sub\":\"u1\",\"role\":\"admin\"}" now_s 604800))
+(let set_hdr (call sess::session_set_cookie_header "__app_sid" sealed "/" 604800 true "Lax"))
+
+; Zero-copy extraction from a raw Cookie header + seamless key rotation
+(let raw_tok (call sess::cookie_value cookie_hdr "__app_sid"))
+(let opened (call sess::session_open_rotated primary_key fallback_key "__app_sid" raw_tok now_s))
+
+; Mint and verify a session-bound CSRF token (max age 2 hours)
+(let csrf_tok (call csrf::csrf_mint primary_key raw_tok now_s))
+(let valid (call csrf::csrf_verify primary_key raw_tok submitted_tok now_s 7200))
+```
+
+---
+
+## 3. OAuth 2.0 PKCE & OIDC with TTL JWKS Caching (`ext/auth/oauth2`)
+
+`ext/auth/oauth2` uses `ext/http/client` (pure `net` — no `http` capability needed) and includes an **`arena_scope`-safe `JwksCache`** backed by OS-heap memory so a long-lived worker can cache provider JWKS keys across requests and automatically refresh on key rotation (`JWT_ERR_KEY`).
+
+```lisp
+(use ext/auth/oauth2 as oa)
+(use std/time/clock as clk)
+
+; 1. Start login: generate PKCE S256 verifier/challenge + CSPRNG state & nonce
+(let pkce (call oa::pkce_generate))
+(let state (call oa::oauth2_generate_state))
+(let nonce (call oa::oauth2_generate_state))
+(let auth_url (call oa::oauth2_authorize_url
+                "https://accounts.google.com/o/oauth2/v2/auth"
+                client_id redirect_uri "openid email profile"
+                state nonce (get pkce challenge)))
+
+; 2. Callback: validate state, exchange code, verify ID token via cached JWKS
+(if (call oa::oauth2_validate_state expected_state got_state)
+  (then
+    (let tok (call oa::oauth2_exchange_code
+               "https://oauth2.googleapis.com/token"
+               client_id client_secret code redirect_uri (get pkce verifier)))
+    (if (get tok ok)
+      (then
+        (let verified (call oa::oidc_verify_id_token_cached
+                        jwks_cache "https://www.googleapis.com/oauth2/v3/certs"
+                        (get tok id_token) "https://accounts.google.com"
+                        client_id expected_nonce (call clk::now_sec) 60))
+        ...))))
+```
+
+Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outside `(arena_scope ...)`). For a turnkey Pave controller wired to Google or any custom OIDC provider, see `ext/pave/oidc` in [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]] and [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes).
+
+---
+
+## 4. Azure Entra Workload Identity & Managed Identity (`ext/auth/entra`)
+
+`ext/auth/entra` acquires short-lived OAuth 2.0 bearer tokens for Azure services without static database passwords:
+
+- **Workload Identity Federation** (`AZURE_FEDERATED_TOKEN_FILE` + `AZURE_CLIENT_ID` + `AZURE_TENANT_ID` — AKS, GitHub Actions OIDC).
+- **Managed Identity** (`IDENTITY_ENDPOINT` / `IDENTITY_HEADER` on App Service & Container Apps, or Azure VM IMDS `169.254.169.254`).
+- **Client Secret** fallback for local/CI testing.
+
+```lisp
+(use ext/auth/entra as entra)
+(use ext/mssql/client as mssql)
+(use ext/tls/conn as tls)
+
+; Auto-detect WLI -> Managed Identity -> Client Secret from standard AZURE_* env vars
+(let ecfg (call entra::entra_config_from_env))
+(let scope (call entra::entra_scope_sql)) ; also: _ossrdbms, _redis, _storage, _eventhubs, _cosmos
+(let tok (call entra::entra_acquire_token ecfg scope))
+
+; Refresh automatically when within 300 seconds of expiry
+(let fresh (call entra::entra_get_or_refresh ecfg scope tok 300))
+
+; Pass directly into Azure SQL TDS 8.0 FEDAUTH (or Postgres/Redis/Cosmos/Event Hubs)
+(let mcfg0 (call mssql::mssql_config_tls8 host 1433 db "" "" (call tls::tls_config_default)))
+(let mcfg1 (call mssql::mssql_config_with_fedauth mcfg0 (get fresh access_token)))
+(let conn (call mssql::mssql_connect mcfg1))
+```
+
+---
+
+## 5. Common Expression Language (`ext/cel`)
+
+`ext/cel` gives Terrane a unified, safe, non-Turing-complete expression language (`Only: alloc`) shared across **JSON evaluation**, **HTTP authorization**, **SQL `WHERE` pushdown**, and **NoSQL/Vector/Search/Messaging filters** (`ext/mongo/cel`, `ext/qdrant/cel`, `ext/search/cel`, `ext/clickhouse`, `ext/cassandra`, `ext/dynamodb`, `ext/nats`, `ext/amqp`).
+
+### JSON Expression Evaluation (`ext/cel/eval`)
+
+```lisp
+(use ext/cel/eval as cel)
+
+(let doc "{\"user\":{\"role\":\"admin\",\"tier\":3},\"amount\":250}")
+(let ok (call cel::eval_json_bool "user.role == 'admin' && amount <= 1000" doc)) ; 1 = true, 0 = false, -1 = error
+(let tier (call cel::eval_json_i64 "user.tier * 10" doc 0))                     ; 30
+```
+
+### Declarative HTTP Policies (`ext/cel/http`)
+
+```lisp
+(use ext/cel/http as cel_http)
+
+; Evaluates policy against method, path, headers, auth.sub, and auth.role (fail-closed on syntax/type error)
+(let allowed (call cel_http::eval_http_policy
+               "auth.role == 'admin' || (request.method == 'GET' && request.path.startsWith('/public/'))"
+               method path req_headers auth_sub auth_role))
+```
+
+### Injection-Proof SQL `WHERE` Compilation (`ext/cel/sql`)
+
+`compile_where` validates every referenced identifier against a caller-supplied column allowlist (`"id:int,status:str,amount:int"`) and emits dialect-native placeholders (`$1` for Postgres, `?` for SQLite/MySQL, `@p1` for MSSQL) paired with a typed TLV parameter buffer (`ext/sql/driver`) — never interpolating user values into SQL strings:
+
+```lisp
+(use ext/cel/sql as csql)
+(use ext/sql/driver as sqld)
+(use ext/postgres/client as pg)
+
+(let compiled (call csql::compile_where
+                "status == 'paid' && amount >= 100"
+                "id:int,status:str,amount:int"
+                (call sqld::dialect_from_name "postgres")))
+(if (call csql::where_is_ok compiled)
+  (then
+    (let sql_where (call csql::where_sql compiled))   ; "status = $1 AND amount >= $2"
+    (let params    (call csql::where_params compiled)) ; TLV ["paid", 100]
+    (let res (call pg::pg_query_tlv conn (concat "SELECT id, amount FROM orders WHERE " sql_where) params))
+    ...))
+```
+
+---
+
+**Prev:** [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] · **Hub:** [[Extensions (`plates/ext/`)|Extensions]] · **Next:** [[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]]
