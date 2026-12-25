@@ -100,6 +100,8 @@
   (const TAG_TOP i64 54)
   (const TAG_FOLDED i64 55)
   (const TAG_SVG i64 56)
+  (const TAG_WEB i64 57)
+  (const TAG_API i64 58)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 7714864366)
@@ -145,7 +147,7 @@
   (const M_BUILD_ONLY i64 32)
   (const M_GEN_ONLY i64 2147483648)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  gen <db|client> ...    Generate VerifiedMark boundary Plates from SQL schemas or OpenAPI (--dialect, --openapi, --check)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  profile <target>       Profile a native Plate with SIGPROF CPU sampling & arena alloc tracking (--hz, --top, --svg, --folded, --json, -- ...)\n  build [target]         Build Plate(s) to .wasm, Component, or native (--all, -j <N>, --native, --target, --profile, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --profile, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --web, --api, --force)\n  gen <db|client> ...    Generate VerifiedMark boundary Plates from SQL schemas or OpenAPI (--dialect, --openapi, --check)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  dev [target]           Watch a Plate and hot-reload on save (--interval, --verify, -- ...)\n  fetch [target]         Fetch & lock BLAKE3-pinned external Plates and Wasm Components (--frozen, --check, --json)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release, --no-verify)\n  profile <target>       Profile a native Plate with SIGPROF CPU sampling & arena alloc tracking (--hz, --top, --svg, --folded, --json, -- ...)\n  build [target]         Build Plate(s) to .wasm, Component, or native (--all, -j <N>, --native, --target, --profile, --no-verify)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or native (--native, --target, --profile, --no-verify)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  upgrade                Check or manage the installed Terrane toolchain (--check, --version, --rollback)\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  oracle <grammar|eval>  Export GBNF/EBNF grammars or run JSONL batch RL verification oracle (-j <N>)\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n  lsp                    Start the Language Server Protocol (LSP) stdio server for .trn.v.md, .trn, and Pave views\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -358,6 +360,8 @@
       (let _21 (call std/alloc/str_map::str_map_insert m "--fs-read-only" (call pack_flag 0 TAG_FS_RO M_FS_RO)))
       (let _22 (call std/alloc/str_map::str_map_insert m "--lib" (call pack_flag 0 TAG_LIB M_INIT_ONLY)))
       (let _23 (call std/alloc/str_map::str_map_insert m "--workspace" (call pack_flag 0 TAG_WORKSPACE M_INIT_ONLY)))
+      (let _23w (call std/alloc/str_map::str_map_insert m "--web" (call pack_flag 0 TAG_WEB M_INIT_ONLY)))
+      (let _23a (call std/alloc/str_map::str_map_insert m "--api" (call pack_flag 0 TAG_API M_INIT_ONLY)))
       (let _24 (call std/alloc/str_map::str_map_insert m "--force" (call pack_flag 0 TAG_FORCE M_FORCE)))
       (let _25 (call std/alloc/str_map::str_map_insert m "--filter" (call pack_flag 1 TAG_FILTER M_TEST_ONLY)))
       (let _26 (call std/alloc/str_map::str_map_insert m "--host" (call pack_flag 1 TAG_HOST M_SERVE_ONLY)))
@@ -461,15 +465,17 @@
 
   ; Validates required positional arguments and mutually exclusive options for `cmd_id`.
   (fn validate_required
-    (params (val cmd_id i64) (val pos_count i64) (val has_out i64) (val has_overflow i64) (val has_smt_mode i64) (val has_lib i64) (val has_workspace i64))
+    (params (val cmd_id i64) (val pos_count i64) (val has_out i64) (val has_overflow i64) (val has_smt_mode i64) (val init_mask i64))
     (eff alloc)
     (ens (ge (len result) 0))
     (ret bytes)
     (body
       (if (and (eq has_overflow 1) (eq has_smt_mode 1))
         (then (ret (call make_err "error: '--overflow' cannot be combined with '--smt-mode'\n"))))
-      (if (and (eq has_lib 1) (eq has_workspace 1))
+      (if (eq init_mask 3)
         (then (ret (call make_err "error: '--lib' cannot be combined with '--workspace'\n"))))
+      (if (and (gt init_mask 0) (ne (band init_mask (sub init_mask 1)) 0))
+        (then (ret (call make_err "error: init template flags (--lib, --workspace, --web, --api) are mutually exclusive\n"))))
       (if (and (eq cmd_id CMD_CHECK) (lt pos_count 1))
         (then (ret (call make_err "error: missing required argument <file> for 'check'\n"))))
       (if (and (eq cmd_id CMD_PROVE) (lt pos_count 1))
@@ -611,8 +617,7 @@
       (let_mut has_out 0)
       (let_mut has_overflow 0)
       (let_mut has_smt_mode 0)
-      (let_mut has_lib 0)
-      (let_mut has_workspace 0)
+      (let_mut init_mask 0)
       (let_mut after_dashdash 0)
       (while
         (inv (and (ge idx 0) (le idx ntoks) (ge pos_count 0) (le pos_count 512) (ge (get out count) 1) (le (get out count) (len (get out data)))))
@@ -658,8 +663,10 @@
                         (if (ge eq_pos 0)
                           (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' does not take a value\n"))))
                         (if (eq tag TAG_OVERFLOW) (then (set has_overflow 1)))
-                        (if (eq tag TAG_LIB) (then (set has_lib 1)))
-                        (if (eq tag TAG_WORKSPACE) (then (set has_workspace 1)))
+                        (if (eq tag TAG_LIB) (then (set init_mask (bor init_mask 1))))
+                        (if (eq tag TAG_WORKSPACE) (then (set init_mask (bor init_mask 2))))
+                        (if (eq tag TAG_WEB) (then (set init_mask (bor init_mask 4))))
+                        (if (eq tag TAG_API) (then (set init_mask (bor init_mask 8))))
                         (do (call emit_tlv out tag argv_nul ts 0))
                         (set idx (add idx 1)))
                       (else
@@ -708,7 +715,7 @@
                     (if (lt pos_count 512) (then (set pos_count (add pos_count 1))))
                     (set idx (add idx 1)))))))))
 
-      (let req_err (call validate_required cmd_id pos_count has_out has_overflow has_smt_mode has_lib has_workspace))
+      (let req_err (call validate_required cmd_id pos_count has_out has_overflow has_smt_mode init_mask))
       (if (gt (len req_err) 0)
         (then (ret req_err)))
       (ret (call std/alloc/str_buf::str_buf_finish out))))

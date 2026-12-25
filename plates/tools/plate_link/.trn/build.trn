@@ -157,7 +157,7 @@
       (let link_req (call reqs::build_link_request_for_spec spec_rel spec_src mod_src))
       (if (gt (len link_req) 4194304)
         (then (do (host io.write_err "build failed: link request exceeds 4 MiB\n")) (ret (alloc_bytes 0))))
-      (let link_res (call cli/plate/linker::link_module_with_root link_req (call os::bundled_plates_root)))
+      (let link_res (call cli/plate/linker::link_module_with_root link_req (call os::link_roots_for_spec spec_rel)))
       (if (or (lt (len link_res) 5) (ne (load_u8 link_res 0) 0))
         (then
           (do (host io.write_err "build failed: "))

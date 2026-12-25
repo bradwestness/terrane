@@ -3,6 +3,12 @@
   (const MODE_APP i64 0)
   (const MODE_LIB i64 1)
   (const MODE_WORKSPACE i64 2)
+  (const MODE_WEB i64 3)
+  (const MODE_API i64 4)
+
+  (const WEB_CSS_BODY bytes ":root { color-scheme: light dark; font-family: system-ui, sans-serif; }\nbody { max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }\nform { display: flex; gap: 0.5rem; margin: 1rem 0; }\ninput { flex: 1; padding: 0.5rem 0.75rem; }\nbutton { padding: 0.5rem 1rem; cursor: pointer; }\n.pave-indicator { opacity: 0; transition: opacity 150ms ease; }\n.pave-indicator.pave-request, .pave-request .pave-indicator { opacity: 1; }\n.pave-errors { color: #dc2626; padding-left: 1.25rem; }\n")
+
+  (const WEB_INDEX_HTML bytes "<!-- @params app_name: bytes, pave_client: raw -->\n<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>{{ app_name }} - Pave</title>\n  <link rel=\"stylesheet\" href=\"@asset('app.css')\">\n</head>\n<body>\n  <main>\n    <h1>{{ app_name }}</h1>\n    <form method=\"post\" action=\"/greet\" pave-post=\"/greet\" pave-target=\"#greeting\" pave-swap=\"innerHTML\" pave-indicator=\"#spin\" pave-transition=\"true\">\n      <input type=\"text\" name=\"name\" placeholder=\"Enter your name\" maxlength=\"80\">\n      <button type=\"submit\">Greet</button>\n      <span id=\"spin\" class=\"pave-indicator\">Sending...</span>\n    </form>\n    <div id=\"form-errors\" role=\"alert\"></div>\n    <div id=\"greeting\"><p>Ready to greet via Pave HATEOAS.</p></div>\n  </main>\n  @raw(pave_client)\n</body>\n</html>\n")
 
   (const GITATTRIBUTES_BODY bytes "# Collapse generated agent-authored implementations and Wasm seeds in PR diffs\n**/.trn/**/*.trn linguist-generated=true\n**/.trn/**/*.wasm linguist-generated=true\n")
 
@@ -208,6 +214,90 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "/lib\n  (fn clamp\n    (params (val value i64) (val lo i64) (val hi i64))\n    (eff)\n    (req (le lo hi))\n    (ens (and (ge result lo) (le result hi)))\n    (ret i64)\n    (body\n      (if (lt value lo) (then (ret lo)))\n      (if (gt value hi) (then (ret hi)))\n      (ret value))))\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
+  (fn build_web_plate_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nPave HATEOAS web application (`ext/http/app` + `ext/pave/{app,forms,hyper}` + compile-time views & fingerprinted assets).\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/pave` (allow: `alloc, net`)\n\n## Assets\n- `/static/` <- `assets/`\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_web_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nPave HATEOAS HTTP server entrypoint for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/pave` (allow: `alloc, net`)\n\n## Behavior\n\n### `main() -> int`\n\nStarts the Pave web server (`--host 127.0.0.1 --port 8080`, supports `--port 0`) serving `/`, `POST /greet` (with `422` validation swaps), `/static/*`, and `GET /health`.\n\n- Returns `result >= 0`\n- Unchecked: `starts live HTTP listener via ext/http/app`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_web_main_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 2048))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "; Pave HATEOAS web application entrypoint for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use std/core/cursor as cur)\n  (use std/core/parse as prs)\n  (use std/alloc/str_buf as sb)\n  (use std/html/builder as hb)\n  (use std/io/console as con)\n  (use ext/http/server as ehs)\n  (use ext/http/app as app)\n  (use ext/pave/app as papp)\n  (use ext/pave/forms as forms)\n  (use ext/pave/hyper as hy)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/assets as assets)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/index as v_index)\n\n  (fn parse_port\n    (params (ref argv bytes))\n    (eff)\n    (ret i64)\n    (body\n      (let n (len argv))\n      (let_mut i 0)\n      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n        (let z (call cur::index_of_byte argv i n 0))\n        (let e (select (ge z 0) z n))\n        (if (and (call cur::slices_eq argv i (sub e i) \"--port\" 0 6) (ge z 0) (lt (add z 1) n))\n          (then\n            (let ns (add z 1))\n            (let nz (call cur::index_of_byte argv ns n 0))\n            (let ne (select (ge nz 0) nz n))\n            (let p (call prs::parse_i64_at argv ns 8080))\n            (if (and (ge p 0) (le p 65535)) (then (ret p)))))\n        (if (lt z 0) (then (break)))\n        (set i (add z 1)))\n      (ret 8080)))\n\n  (fn handle_http\n    (params (ref req app::Request) (mut res app::Response))\n    (eff alloc clock fs io net rng)\n    (ret unit)\n    (body\n      (if (call papp::handle_dev_and_favicon res req \"\") (then (ret unit)))\n      (let path (call app::req_path_bytes req))\n      (if (call app::req_is req \"GET\" \"/health\")\n        (then (do (call app::res_json res 200 \"{\\\"ok\\\":true}\")) (ret unit)))\n      (if (call cur::bytes_eq (call app::req_method_bytes req) \"GET\")\n        (then\n          (let st (call assets::serve path \"\"))\n          (if (gt (len st) 0) (then (do (call app::res_send_envelope res st)) (ret unit)))))\n      (if (call cur::bytes_eq path \"/\")\n        (then\n          (if (call cur::bytes_eq (call app::req_method_bytes req) \"GET\")\n            (then\n              (let html (call v_index::render \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" (call hy::pave_client_script_tag)))\n              (do (call app::res_html res 200 html))\n              (ret unit)))\n          (do (call papp::res_method_not_allowed res req \"GET\"))\n          (ret unit)))\n      (if (call cur::bytes_eq path \"/greet\")\n        (then\n          (if (call cur::bytes_eq (call app::req_method_bytes req) \"POST\")\n            (then\n              (let name (call papp::req_form_or req \"name\" \"\"))\n              (let errs (call forms::errors_new))\n              (let _ok (call forms::validate_required errs \"name\" name \"Please enter your name.\"))\n              (if (call forms::errors_has_any errs)\n                (then\n                  (do (call papp::res_pave_headers res 422 (call forms::errors_render_html errs) \"#form-errors\" \"innerHTML\" \"greetInvalid\" \"\"))\n                  (ret unit)))\n              (let h (call hb::html_new 128))\n              (do (call hb::html_open h \"p\"))\n              (do (call hb::html_text h \"Hello, \"))\n              (do (call hb::html_text h name))\n              (do (call hb::html_text h \"!\"))\n              (do (call hb::html_close h \"p\"))\n              (do (call papp::res_pave_headers res 200 (call hb::html_finish h) \"\" \"\" \"greeted\" \"\"))\n              (ret unit)))\n          (do (call papp::res_method_not_allowed res req \"POST\"))\n          (ret unit)))\n      (do (call papp::res_negotiate_error res req 404 \"Not Found\" \"Route not found.\"))\n      (ret unit)))\n\n  (fn main\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let port (call parse_port (host io.args)))\n      (let lis (call ehs::bind_reuseport \"127.0.0.1\" port))\n      (if (not (get lis ok)) (then (do (call con::eprintln \"failed to bind listener\")) (ret 1)))\n      (let b (call sb::str_buf_new 64))\n      (do (call sb::str_buf_push_bytes b \"http://127.0.0.1:\"))\n      (do (call sb::str_buf_push_i64 b (get lis port)))\n      (do (call con::println (call sb::str_buf_finish b)))\n      (let rc (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false (fn_ref app::AppHandler handle_http)))\n      (do (call ehs::close_server lis))\n      (ret (select (ge rc 0) rc 1))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_api_plate_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nHigh-performance JSON REST API (`ext/http/app` + `ext/pave/{app,router}` + RFC 9457 `application/problem+json`).\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/pave` (allow: `alloc, net`)\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 128 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_api_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nJSON REST API server entrypoint for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n- `ext/pave` (allow: `alloc, net`)\n\n## Behavior\n\n### `main() -> int`\n\nStarts the HTTP JSON API server (`--port 8080`, supports `--port 0`) serving `GET /health` and `GET /api/items/:id:int` with `405 Allow` and RFC 9457 `application/problem+json` errors.\n\n- Returns `result >= 0`\n- Unchecked: `starts live HTTP listener via ext/http/app`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_api_main_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 2048))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "; JSON REST API entrypoint for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use std/core/cursor as cur)\n  (use std/core/parse as prs)\n  (use std/alloc/str_buf as sb)\n  (use std/json/builder as jb)\n  (use std/io/console as con)\n  (use ext/http/server as ehs)\n  (use ext/http/app as app)\n  (use ext/pave/app as papp)\n\n  (fn parse_port\n    (params (ref argv bytes))\n    (eff)\n    (ret i64)\n    (body\n      (let n (len argv))\n      (let_mut i 0)\n      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n        (let z (call cur::index_of_byte argv i n 0))\n        (let e (select (ge z 0) z n))\n        (if (and (call cur::slices_eq argv i (sub e i) \"--port\" 0 6) (ge z 0) (lt (add z 1) n))\n          (then\n            (let ns (add z 1))\n            (let nz (call cur::index_of_byte argv ns n 0))\n            (let ne (select (ge nz 0) nz n))\n            (let p (call prs::parse_i64_at argv ns 8080))\n            (if (and (ge p 0) (le p 65535)) (then (ret p)))))\n        (if (lt z 0) (then (break)))\n        (set i (add z 1)))\n      (ret 8080)))\n\n  (fn handle_http\n    (params (ref req app::Request) (mut res app::Response))\n    (eff alloc clock fs io net rng)\n    (ret unit)\n    (body\n      (let path (call app::req_path_bytes req))\n      (if (call cur::bytes_eq path \"/health\")\n        (then\n          (if (call cur::bytes_eq (call app::req_method_bytes req) \"GET\")\n            (then\n              (let b (call app::res_jb res))\n              (do (call jb::json_begin_object b))\n              (do (call jb::json_field_bool b \"ok\" true))\n              (do (call jb::json_field_str b \"service\" \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\"))\n              (do (call jb::json_end_object b))\n              (do (call app::res_send_jb res 200 b))\n              (ret unit)))\n          (do (call papp::res_method_not_allowed res req \"GET\"))\n          (ret unit)))\n      (let item_id (call papp::req_param_i64 req \"/api/items/:id:int\" \"id\" -1))\n      (if (ge item_id 0)\n        (then\n          (if (call cur::bytes_eq (call app::req_method_bytes req) \"GET\")\n            (then\n              (let b (call app::res_jb res))\n              (do (call jb::json_begin_object b))\n              (do (call jb::json_field_i64 b \"id\" item_id))\n              (do (call jb::json_field_str b \"service\" \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\"))\n              (do (call jb::json_end_object b))\n              (do (call app::res_send_jb res 200 b))\n              (ret unit)))\n          (do (call papp::res_method_not_allowed res req \"GET\"))\n          (ret unit)))\n      (do (call papp::res_problem res 404 \"Not Found\" \"Endpoint not found.\"))\n      (ret unit)))\n\n  (fn main\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let port (call parse_port (host io.args)))\n      (let lis (call ehs::bind_reuseport \"127.0.0.1\" port))\n      (if (not (get lis ok)) (then (do (call con::eprintln \"failed to bind listener\")) (ret 1)))\n      (let b (call sb::str_buf_new 64))\n      (do (call sb::str_buf_push_bytes b \"http://127.0.0.1:\"))\n      (do (call sb::str_buf_push_i64 b (get lis port)))\n      (do (call con::println (call sb::str_buf_finish b)))\n      (let rc (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false (fn_ref app::AppHandler handle_http)))\n      (do (call ehs::close_server lis))\n      (ret (select (ge rc 0) rc 1))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
   (fn init_project_at
     (params (ref root bytes) (ref name bytes) (val mode i64) (val force bool))
     (eff alloc fs)
@@ -217,8 +307,8 @@
     (body
       (if (not (call validate_project_name name))
         (then (ret (call err_wrap "invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)"))))
-      (if (or (lt mode MODE_APP) (gt mode MODE_WORKSPACE))
-        (then (ret (call err_wrap "invalid init mode (expected 0=app, 1=lib, 2=workspace)"))))
+      (if (or (lt mode MODE_APP) (gt mode MODE_API))
+        (then (ret (call err_wrap "invalid init mode (expected 0=app, 1=lib, 2=workspace, 3=web, 4=api)"))))
 
       (let ident (call slug_to_ident name))
       (let rec_sb (call std/alloc/str_buf::str_buf_new 256))
@@ -240,7 +330,7 @@
       (let e6 (call write_scaffold_file root "AGENTS.md" AGENTS_MD_BODY force rec_sb rec_cnt))
       (if (gt (len e6) 0) (then (ret e6)))
 
-      ; 2. Plate files according to mode (0=app, 1=lib, 2=workspace)
+      ; 2. Plate files according to mode (0=app, 1=lib, 2=workspace, 3=web, 4=api)
       (if (eq mode MODE_LIB)
         (then
           (let pmd (call build_lib_plate_md ident))
@@ -251,6 +341,24 @@
           (let e8 (call write_scaffold_file root "lib.trn.v.md" lmd force rec_sb rec_cnt))
           (if (gt (len e8) 0) (then (ret e8)))
           (let e9 (call write_scaffold_file root ".trn/lib.trn" ltrn force rec_sb rec_cnt))
+          (if (gt (len e9) 0) (then (ret e9))))
+        (elif (eq mode MODE_WEB)
+          (let e7 (call write_scaffold_file root "_plate.trn.v.md" (call build_web_plate_md ident) force rec_sb rec_cnt))
+          (if (gt (len e7) 0) (then (ret e7)))
+          (let e8 (call write_scaffold_file root "main.trn.v.md" (call build_web_main_md ident) force rec_sb rec_cnt))
+          (if (gt (len e8) 0) (then (ret e8)))
+          (let e9 (call write_scaffold_file root ".trn/main.trn" (call build_web_main_trn ident) force rec_sb rec_cnt))
+          (if (gt (len e9) 0) (then (ret e9)))
+          (let e10 (call write_scaffold_file root "views/index.html" WEB_INDEX_HTML force rec_sb rec_cnt))
+          (if (gt (len e10) 0) (then (ret e10)))
+          (let e11 (call write_scaffold_file root "assets/app.css" WEB_CSS_BODY force rec_sb rec_cnt))
+          (if (gt (len e11) 0) (then (ret e11))))
+        (elif (eq mode MODE_API)
+          (let e7 (call write_scaffold_file root "_plate.trn.v.md" (call build_api_plate_md ident) force rec_sb rec_cnt))
+          (if (gt (len e7) 0) (then (ret e7)))
+          (let e8 (call write_scaffold_file root "main.trn.v.md" (call build_api_main_md ident) force rec_sb rec_cnt))
+          (if (gt (len e8) 0) (then (ret e8)))
+          (let e9 (call write_scaffold_file root ".trn/main.trn" (call build_api_main_trn ident) force rec_sb rec_cnt))
           (if (gt (len e9) 0) (then (ret e9))))
         (else
           (let_mut pfx (alloc_bytes 0))

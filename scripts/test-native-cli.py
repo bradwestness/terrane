@@ -23981,6 +23981,304 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 proc.terminate()
                 proc.wait(timeout=5.0)
 
+    def test_pave_phase3_core_batteries_and_scaffolds(self) -> None:
+        """Suite #110: Verify Pave Phase 3 core web-app batteries end-to-end:
+        1. Auto-injected X-CSRF-Token header from <meta name='csrf-token'> in live V8 ext/pave/client
+        2. Live native ext/pave/guard + flash + forms server (require_session, require_csrf,
+           require_cel_policy, one-shot flash cookie, streaming multipart/form-data upload,
+           FormErrors 422 HTML & JSON, PBKDF2 + Argon2id password KDF)
+        3. `terrane init demo-web --web` -> verify -> build --native -> live Pave server test
+        4. `terrane init demo-api --api` -> verify -> build --native -> live JSON API server test."""
+        import http.client
+
+        run_cmd([self.terrane, "verify", "plates/ext/pave"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/pave"], cwd=self.repo_root)
+
+        js_rt = shutil.which("node") or shutil.which("deno")
+        assert js_rt, "node or deno required for V8 auto-CSRF test"
+
+        with tempfile.TemporaryDirectory(prefix="trn_pave_p3_") as td:
+            root = Path(td)
+
+            # 1. Live V8 check: ext/pave/client auto-injects X-CSRF-Token on POST, NOT on GET
+            pave_wasm = root / "pave_client.wasm"
+            run_cmd(
+                [self.terrane, "emit", "plates/ext/pave/client.trn.v.md", "-o", str(pave_wasm)],
+                cwd=self.repo_root,
+            )
+            cb_trn = (self.repo_root / "plates" / "tools" / "plate_link" / ".trn" / "client_build.trn").read_text(encoding="utf-8")
+            m_br = re.search(r'\(const TERRANE_BOOT_MJS bytes "((?:[^"\\]|\\.)*)"\)', cb_trn)
+            assert m_br
+            bridge_js = json.loads('"' + m_br.group(1) + '"')
+
+            csrf_js = root / "test_csrf_v8.mjs"
+            csrf_js.write_text(
+                "import fs from 'node:fs';\n"
+                "const docLs = {}, calls = [];\n"
+                "const metaEl = { getAttribute(k) { return k === 'content' ? 'tok_csrf_123' : null; } };\n"
+                "const outEl = { innerHTML: '' };\n"
+                "const postBtn = { tagName: 'BUTTON', attrs: { 'pave-post': '/save', 'pave-target': '#out' }, getAttribute(k) { return this.attrs[k] ?? null; }, closest(s) { return s.includes('pave-post') ? this : null; } };\n"
+                "const getBtn = { tagName: 'BUTTON', attrs: { 'pave-get': '/load', 'pave-target': '#out' }, getAttribute(k) { return this.attrs[k] ?? null; }, closest(s) { return s.includes('pave-get') ? this : null; } };\n"
+                "globalThis.window = globalThis; globalThis.history = { pushState() {} };\n"
+                "globalThis.document = {\n"
+                "  querySelector(s) { if (s.includes('csrf-token')) return metaEl; if (s === '#out') return outEl; return null; },\n"
+                "  addEventListener(ev, fn) { (docLs[ev] = docLs[ev] || []).push(fn); },\n"
+                "};\n"
+                "globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { status: 200, headers: { get() { return null; } }, async text() { return '<p>OK</p>'; } }; };\n"
+                f"{bridge_js}\n"
+                f"const wb = new Uint8Array(fs.readFileSync({json.dumps(str(pave_wasm))}));\n"
+                "await window.TerraneWasm.load(wb);\n"
+                "for (const fn of (docLs['click'] || [])) fn({ target: postBtn, preventDefault() {} });\n"
+                "for (const fn of (docLs['click'] || [])) fn({ target: getBtn, preventDefault() {} });\n"
+                "await new Promise((r) => setTimeout(r, 20));\n"
+                "if (calls.length !== 2) { console.error('FAIL len', calls.length); process.exit(1); }\n"
+                "if (calls[0].init.headers['X-CSRF-Token'] !== 'tok_csrf_123') { console.error('FAIL post csrf', calls[0].init.headers); process.exit(1); }\n"
+                "if (calls[1].init.headers['X-CSRF-Token'] !== undefined) { console.error('FAIL get csrf', calls[1].init.headers); process.exit(1); }\n"
+                "console.log('CSRF_AUTO_V8_OK');\n",
+                encoding="utf-8",
+            )
+            cmd = [js_rt, str(csrf_js)] if Path(js_rt).stem.lower() == "node" else [js_rt, "run", "--allow-read", str(csrf_js)]
+            cres = run_cmd(cmd, cwd=root)
+            assert cres.stdout.strip() == b"CSRF_AUTO_V8_OK", f"V8 auto-CSRF failed: {cres.stdout!r} {cres.stderr!r}"
+
+            # 2. Live native server testing ext/pave/guard (session + CSRF + CEL policy + multipart + flash)
+            gdir = root / "guard_demo"
+            (gdir / ".trn").mkdir(parents=True)
+            (gdir / "_plate.trn.v.md").write_text(
+                "# guard_demo\n\n## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (gdir / "main.trn.v.md").write_text(
+                "# guard_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, async, io, clock, fs, net, rng`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, async, io, clock, fs, net, rng`)\n"
+                "- `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, net, rng`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n\n"
+                "Starts a live guard/flash/multipart test server.\n\n"
+                "- Returns `result >= 0`\n- Unchecked: `live HTTP test server`\n",
+                encoding="utf-8",
+            )
+            (gdir / ".trn" / "main.trn").write_text(
+                "(module guard_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/http/server as srv)\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/http/server as ehs)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/pave/app as papp)\n"
+                "  (use ext/pave/forms as forms)\n"
+                "  (use ext/pave/flash as flash)\n"
+                "  (use ext/pave/guard as guard)\n"
+                "  (const KEY bytes \"0123456789abcdef0123456789abcdef\")\n"
+                "  (fn handle\n"
+                "    (params (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (let path (call app::req_path_bytes req))\n"
+                "      (if (call app::req_is req \"POST\" \"/login\")\n"
+                "        (then\n"
+                "          (let sc (call guard::session_cookie_header KEY \"sid\" \"u1:admin\" 1000 3600 false))\n"
+                "          (let ctok (call guard::csrf_mint_for_session KEY \"u1:admin\" 1000))\n"
+                "          (let r0 (call srv::with_header (call srv::ok_html ctok) \"Set-Cookie\" sc))\n"
+                "          (let r1 (call flash::flash_attach r0 KEY \"success\" \"Welcome!\" 1000 false))\n"
+                "          (do (call app::res_send_envelope res r1))\n"
+                "          (ret unit)))\n"
+                "      (if (call cur::bytes_eq path \"/admin\")\n"
+                "        (then\n"
+                "          (let sr (call guard::require_session res req KEY \"sid\" 1050 \"/login\"))\n"
+                "          (if (not (get sr ok)) (then (ret unit)))\n"
+                "          (if (not (call guard::require_csrf res req KEY (get sr payload) 1050 3600)) (then (ret unit)))\n"
+                "          (if (not (call guard::require_cel_policy res req \"auth.role == 'admin' && headers['x-tenant'] == 'acme'\" \"u1\" \"admin\")) (then (ret unit)))\n"
+                "          (do (call app::res_text res 200 \"ADMIN_OK\"))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"POST\" \"/upload\")\n"
+                "        (then\n"
+                "          (let bnd (call forms::form_multipart_boundary (call app::req_header_bytes req \"content-type\")))\n"
+                "          (let body (call app::req_body_decoded req))\n"
+                "          (let album (call forms::multipart_field body bnd \"album\"))\n"
+                "          (let fp (call forms::multipart_file body bnd \"file\"))\n"
+                "          (let b (call sb::str_buf_new 128))\n"
+                "          (do (call sb::str_buf_push_bytes b album)) (do (call sb::str_buf_push_u8 b 124))\n"
+                "          (do (call sb::str_buf_push_bytes b (get fp filename))) (do (call sb::str_buf_push_u8 b 124))\n"
+                "          (do (call sb::str_buf_push_bytes b (call forms::multipart_part_bytes body fp)))\n"
+                "          (do (call app::res_text res 200 (call sb::str_buf_finish b)))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/flash\")\n"
+                "        (then\n"
+                "          (let cv (call app::req_header_bytes req \"cookie\"))\n"
+                "          (let hb (call sb::str_buf_new 256))\n"
+                "          (do (call sb::str_buf_push_bytes hb \"cookie: \")) (do (call sb::str_buf_push_bytes hb cv)) (do (call sb::str_buf_push_u8 hb 10))\n"
+                "          (let fm (call flash::flash_read KEY (call sb::str_buf_finish hb) 1050))\n"
+                "          (let r0 (call srv::ok_html (call flash::flash_render_html fm)))\n"
+                "          (do (call app::res_send_envelope res (call flash::flash_consume_resp r0 false)))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/kdf\")\n"
+                "        (then\n"
+                "          (let h1 (call guard::hash_password_pbkdf2 \"hunter2\" 10))\n"
+                "          (let h2 (call guard::hash_password_argon2id \"correct-horse\" 1 32 1))\n"
+                "          (let ok (and (call guard::verify_password \"hunter2\" h1) (not (call guard::verify_password \"bad\" h1)) (call guard::verify_password \"correct-horse\" h2) (not (call guard::verify_password \"bad\" h2))))\n"
+                "          (do (call app::res_text res (select ok 200 500) (select ok \"KDF_OK\" \"KDF_FAIL\")))\n"
+                "          (ret unit)))\n"
+                "      (do (call papp::res_problem res 404 \"Not Found\" \"missing\"))\n"
+                "      (ret unit)))\n"
+                "  (fn main\n"
+                "    (params)\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ens (ge result 0))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let lis (call ehs::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (let b (call sb::str_buf_new 32))\n"
+                "      (do (call sb::str_buf_push_bytes b \"READY \"))\n"
+                "      (do (call sb::str_buf_push_i64 b (get lis port)))\n"
+                "      (do (call con::println (call sb::str_buf_finish b)))\n"
+                "      (let rc (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false (fn_ref app::AppHandler handle)))\n"
+                "      (do (call ehs::close_server lis))\n"
+                "      (ret (select (ge rc 0) rc 1))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            gbin = root / exe("guard_demo_bin")
+            run_cmd([self.terrane, "build", str(gdir), "--native", "-o", str(gbin)], cwd=self.repo_root)
+            gproc = subprocess.Popen([str(gbin)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                assert gproc.stdout is not None
+                gport = int(gproc.stdout.readline().strip().split()[1])
+
+                def greq(m: str, p: str, body: bytes = b"", headers: dict[str, str] | None = None):
+                    c = http.client.HTTPConnection("127.0.0.1", gport, timeout=5)
+                    try:
+                        c.request(m, p, body=body, headers=headers or {})
+                        r = c.getresponse()
+                        return r.status, r.getheaders(), r.read()
+                    finally:
+                        c.close()
+
+                # Unauthenticated /admin -> 303 redirect for HTML, 401 problem+json for JSON
+                st, hdrs, _ = greq("GET", "/admin", headers={"Accept": "text/html"})
+                assert st == 303 and dict((k.lower(), v) for k, v in hdrs).get("location") == "/login"
+                st, hdrs, _ = greq("GET", "/admin", headers={"Accept": "application/json"})
+                assert st == 401 and "application/problem+json" in dict((k.lower(), v) for k, v in hdrs).get("content-type", "")
+
+                # Login -> mints session cookie + flash cookie + CSRF token
+                st, hdrs, csrf_tok_b = greq("POST", "/login")
+                assert st == 200 and len(csrf_tok_b) > 20
+                set_cookies = [v for k, v in hdrs if k.lower() == "set-cookie"]
+                sid_kv = [sc.split(";")[0] for sc in set_cookies if sc.startswith("sid=")][0]
+                assert any(sc.startswith("__pave_flash=") for sc in set_cookies)
+                flash_kv = [sc.split(";")[0] for sc in set_cookies if sc.startswith("__pave_flash=")][0]
+                csrf_tok = csrf_tok_b.decode("ascii")
+
+                # One-shot flash cookie read + clear-on-consume + live PBKDF2/Argon2id KDF check
+                st, fhdrs, fbody = greq("GET", "/flash", headers={"Cookie": flash_kv})
+                assert st == 200 and b"pave-flash-success" in fbody and b"Welcome!" in fbody
+                assert any(k.lower() == "set-cookie" and "Max-Age=0" in v for k, v in fhdrs)
+                st, _, kbody = greq("GET", "/kdf")
+                assert st == 200 and kbody == b"KDF_OK"
+
+                # POST /admin without CSRF -> 403
+                st, _, _ = greq("POST", "/admin", headers={"Cookie": sid_kv, "X-Tenant": "acme"})
+                assert st == 403
+                # POST /admin with CSRF but wrong tenant -> CEL policy 403
+                st, _, _ = greq("POST", "/admin", headers={"Cookie": sid_kv, "X-CSRF-Token": csrf_tok, "X-Tenant": "evil"})
+                assert st == 403
+                # POST /admin with valid session + CSRF + CEL policy -> 200 ADMIN_OK
+                st, _, body = greq("POST", "/admin", headers={"Cookie": sid_kv, "X-CSRF-Token": csrf_tok, "X-Tenant": "acme"})
+                assert st == 200 and body == b"ADMIN_OK"
+
+                # Streaming multipart/form-data upload
+                mp = (
+                    b"--B42\r\nContent-Disposition: form-data; name=\"album\"\r\n\r\nsummer\r\n"
+                    b"--B42\r\nContent-Disposition: form-data; name=\"file\"; filename=\"hi.txt\"\r\n"
+                    b"Content-Type: text/plain\r\n\r\nHELLO_UPLOAD\r\n--B42--\r\n"
+                )
+                st, _, body = greq("POST", "/upload", body=mp, headers={"Content-Type": "multipart/form-data; boundary=B42"})
+                assert st == 200 and body == b"summer|hi.txt|HELLO_UPLOAD", f"multipart mismatch: {st} {body!r}"
+            finally:
+                gproc.terminate()
+                gproc.wait(timeout=5)
+
+            # 3. `terrane init demo-web --web` -> verify -> build --native -> live server check
+            web_dir = root / "demo-web"
+            run_cmd([self.terrane, "init", str(web_dir), "--web"], cwd=self.repo_root)
+            run_cmd([self.terrane, "verify", str(web_dir)], cwd=self.repo_root)
+            web_bin = root / exe("demo_web_bin")
+            run_cmd([self.terrane, "build", str(web_dir), "--native", "-o", str(web_bin)], cwd=self.repo_root)
+            wproc = subprocess.Popen([str(web_bin), "--port", "0"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                assert wproc.stdout is not None
+                wm = re.search(r"http://127\.0\.0\.1:(\d+)", wproc.stdout.readline())
+                assert wm
+                wport = int(wm.group(1))
+                c = http.client.HTTPConnection("127.0.0.1", wport, timeout=5)
+                try:
+                    c.request("GET", "/")
+                    r = c.getresponse()
+                    html = r.read()
+                    assert r.status == 200 and b"demo_web" in html and b"window.TerraneWasm=" in html
+                    m_css = re.search(rb'href="(/static/app\.[0-9a-f]{8}\.css)"', html)
+                    assert m_css
+                    c.request("GET", m_css.group(1).decode("ascii"))
+                    rcss = c.getresponse()
+                    assert rcss.status == 200 and b"pave-indicator" in rcss.read()
+
+                    c.request("POST", "/greet", body=b"name=", headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"})
+                    r422 = c.getresponse()
+                    b422 = r422.read()
+                    assert r422.status == 422 and r422.getheader("Pave-Retarget") == "#form-errors" and b"Please enter your name." in b422
+
+                    c.request("POST", "/greet", body=b"name=Brad", headers={"Pave-Request": "true", "Content-Type": "application/x-www-form-urlencoded"})
+                    r200 = c.getresponse()
+                    b200 = r200.read()
+                    assert r200.status == 200 and r200.getheader("Pave-Trigger") == "greeted" and b"Hello, Brad!" in b200
+                finally:
+                    c.close()
+            finally:
+                wproc.terminate()
+                wproc.wait(timeout=5)
+
+            # 4. `terrane init demo-api --api` -> verify -> build --native -> live server check
+            api_dir = root / "demo-api"
+            run_cmd([self.terrane, "init", str(api_dir), "--api"], cwd=self.repo_root)
+            run_cmd([self.terrane, "verify", str(api_dir)], cwd=self.repo_root)
+            api_bin = root / exe("demo_api_bin")
+            run_cmd([self.terrane, "build", str(api_dir), "--native", "-o", str(api_bin)], cwd=self.repo_root)
+            aproc = subprocess.Popen([str(api_bin), "--port", "0"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                assert aproc.stdout is not None
+                am = re.search(r"http://127\.0\.0\.1:(\d+)", aproc.stdout.readline())
+                assert am
+                aport = int(am.group(1))
+                c = http.client.HTTPConnection("127.0.0.1", aport, timeout=5)
+                try:
+                    c.request("GET", "/health")
+                    rh = c.getresponse()
+                    assert rh.status == 200 and json.loads(rh.read()) == {"ok": True, "service": "demo_api"}
+                    c.request("GET", "/api/items/42")
+                    ri = c.getresponse()
+                    assert ri.status == 200 and json.loads(ri.read()) == {"id": 42, "service": "demo_api"}
+                    c.request("POST", "/api/items/42", headers={"Accept": "application/json"})
+                    r405 = c.getresponse()
+                    r405.read()
+                    assert r405.status == 405 and r405.getheader("Allow") == "GET"
+                    c.request("GET", "/nope")
+                    r404 = c.getresponse()
+                    assert r404.status == 404 and "application/problem+json" in (r404.getheader("Content-Type") or "") and json.loads(r404.read())["status"] == 404
+                finally:
+                    c.close()
+            finally:
+                aproc.terminate()
+                aproc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -24092,6 +24390,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_zero_copy_headers_optin_brotli_and_gen_codecs,
             self.test_pave_phase1_app_router_negotiation_and_notes,
             self.test_pave_phase2_client_hateoas_parity,
+            self.test_pave_phase3_core_batteries_and_scaffolds,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

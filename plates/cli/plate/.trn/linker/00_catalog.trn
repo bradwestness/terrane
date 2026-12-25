@@ -767,6 +767,17 @@
     (body
       (if (eq root_count 0)
         (then
+          (let fb_n (len fallback_root))
+          (let fb_nul (call std/core/cursor::index_of_byte fallback_root 0 fb_n 0))
+          (let_mut fb_a fallback_root)
+          (let_mut fb_b (alloc_bytes 0))
+          (if (and (ge fb_nul 0) (le fb_nul fb_n))
+            (then
+              (set fb_a (subslice_bytes fallback_root 0 fb_nul))
+              (if (lt (add fb_nul 1) fb_n)
+                (then (set fb_b (subslice_bytes fallback_root (add fb_nul 1) (sub fb_n (add fb_nul 1))))))))
+          (if (and (gt (len fb_b) 0) (le (len fb_b) 1024) (call root_has_plate fb_b plate_name))
+            (then (ret (call cli/plate/resolver::resolve_plate_at fb_b plate_name))))
           (if (call root_has_plate "plates" plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at "plates" plate_name))))
           (if (call root_has_plate "../plates" plate_name)
@@ -785,8 +796,8 @@
             (then (ret (call cli/plate/resolver::resolve_plate_at "benchmarks" plate_name))))
           (if (call root_has_plate ".." plate_name)
             (then (ret (call cli/plate/resolver::resolve_plate_at ".." plate_name))))
-          (if (and (gt (len fallback_root) 0) (call root_has_plate fallback_root plate_name))
-            (then (ret (call cli/plate/resolver::resolve_plate_at fallback_root plate_name))))
+          (if (and (gt (len fb_a) 0) (le (len fb_a) 1024) (call root_has_plate fb_a plate_name))
+            (then (ret (call cli/plate/resolver::resolve_plate_at fb_a plate_name))))
           (ret (call cli/plate/resolver::resolve_plate_at "" plate_name))))
       (let_mut r 0)
       (while

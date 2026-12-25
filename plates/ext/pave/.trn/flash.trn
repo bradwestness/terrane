@@ -1,0 +1,112 @@
+; One-shot authenticated-encrypted flash cookies (`ext/pave/flash`) built on `ext/auth/session`.
+(module ext/pave/flash
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/html/builder as hb)
+  (use std/http/server as srv)
+  (use ext/auth/session as sess)
+
+  (const FLASH_COOKIE bytes "__pave_flash")
+  (const FLASH_TTL_SEC i64 300)
+
+  (struct FlashMsg
+    (field ok bool)
+    (field level bytes)
+    (field message bytes))
+
+  (fn safe_level
+    (params (ref level bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (if (call cur::bytes_eq level "success") (then (ret "success")))
+      (if (call cur::bytes_eq level "warning") (then (ret "warning")))
+      (if (call cur::bytes_eq level "error") (then (ret "error")))
+      (ret "info")))
+
+  (fn flash_set_cookie
+    (params (ref secret bytes) (ref level bytes) (ref message bytes) (val now_sec i64) (val secure bool))
+    (eff alloc rng)
+    (req (ge (len secret) 16))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (let lv (call safe_level level))
+      (let ml (select (le (len message) 2048) (len message) 2048))
+      (let b (call sb::str_buf_new (add ml 16)))
+      (do (call sb::str_buf_push_bytes b lv))
+      (do (call sb::str_buf_push_u8 b 10))
+      (do (call sb::str_buf_push_slice b message 0 ml))
+      (let payload (call sb::str_buf_finish b))
+      (let pl (select (le (len payload) 3072) (len payload) 3072))
+      (let tok (call sess::session_seal secret FLASH_COOKIE (subslice_bytes payload 0 pl) now_sec FLASH_TTL_SEC))
+      (let hdr (call sess::session_set_cookie_header FLASH_COOKIE tok "/" FLASH_TTL_SEC secure "Lax"))
+      (if (lt (len hdr) 16) (then (ret "__pave_flash=; Path=/; Max-Age=0")))
+      (ret hdr)))
+
+  (fn flash_clear_cookie
+    (params (val secure bool))
+    (eff alloc)
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (let hdr (call sess::session_clear_cookie_header FLASH_COOKIE "/" secure))
+      (if (lt (len hdr) 16) (then (ret "__pave_flash=; Path=/; Max-Age=0")))
+      (ret hdr)))
+
+  (fn flash_read
+    (params (ref secret bytes) (ref req_headers bytes) (val now_sec i64))
+    (eff alloc)
+    (ret FlashMsg)
+    (body
+      (let tok (call sess::cookie_get req_headers FLASH_COOKIE))
+      (if (eq (len tok) 0) (then (ret (new FlashMsg false "" ""))))
+      (let sr (call sess::session_open secret FLASH_COOKIE tok now_sec))
+      (if (not (get sr ok)) (then (ret (new FlashMsg false "" ""))))
+      (let pay (get sr payload))
+      (let nl (call cur::index_of_byte pay 0 (len pay) 10))
+      (if (or (lt nl 0) (ge nl (len pay))) (then (ret (new FlashMsg true "info" pay))))
+      (let lv (call safe_level (subslice_bytes pay 0 nl)))
+      (let msg (subslice_bytes pay (add nl 1) (sub (len pay) (add nl 1))))
+      (ret (new FlashMsg true lv msg))))
+
+  (fn flash_attach
+    (params (ref resp bytes) (ref secret bytes) (ref level bytes) (ref message bytes) (val now_sec i64) (val secure bool))
+    (eff alloc rng)
+    (req (ge (len secret) 16))
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body
+      (let sc (call flash_set_cookie secret level message now_sec secure))
+      (ret (call srv::with_header resp "Set-Cookie" sc))))
+
+  (fn flash_consume_resp
+    (params (ref resp bytes) (val secure bool))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body
+      (let sc (call flash_clear_cookie secure))
+      (ret (call srv::with_header resp "Set-Cookie" sc))))
+
+  (fn flash_render_html
+    (params (ref f FlashMsg))
+    (eff alloc)
+    (ens (or (and (eq (get f ok) true) (gt (len result) 0)) (and (eq (get f ok) false) (eq (len result) 0))))
+    (ret bytes)
+    (body
+      (if (not (get f ok)) (then (ret "")))
+      (let lv (call safe_level (get f level)))
+      (let cls_b (call sb::str_buf_new 40))
+      (do (call sb::str_buf_push_bytes cls_b "pave-flash pave-flash-"))
+      (do (call sb::str_buf_push_bytes cls_b lv))
+      (let h (call hb::html_new 192))
+      (do (call hb::html_open h "div"))
+      (do (call hb::html_attr h "class" (call sb::str_buf_finish cls_b)))
+      (do (call hb::html_attr h "role" "status"))
+      (do (call hb::html_text h (get f message)))
+      (do (call hb::html_close h "div"))
+      (let out (call hb::html_finish h))
+      (if (eq (len out) 0) (then (ret "<div class=\"pave-flash\" role=\"status\"></div>")))
+      (ret out)))
+)

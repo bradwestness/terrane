@@ -17,7 +17,7 @@
       (while
         (inv (and (ge n 0) (le n (len p))))
         (decreases n)
-        (and (gt n 1) (eq (load_u8 p (sub n 1)) 47))
+        (and (gt n 1) (or (eq (load_u8 p (sub n 1)) 47) (eq (load_u8 p (sub n 1)) 92)))
         (set n (sub n 1)))
       (let_mut slash -1)
       (let_mut i 0)
@@ -25,7 +25,7 @@
         (inv (and (ge i 0) (le i n) (ge slash -1) (lt slash n)))
         (decreases (sub n i))
         (lt i n)
-        (if (eq (load_u8 p i) 47) (then (set slash i)))
+        (if (or (eq (load_u8 p i) 47) (eq (load_u8 p i) 92)) (then (set slash i)))
         (set i (add i 1)))
       (let start (add slash 1))
       (if (ge start n) (then (ret (alloc_bytes 0))))
@@ -187,7 +187,11 @@
           (let ps (call u::path_join2 (call u::path_join2 root "plates") slug))
           (do (call os::mkdir_p (call u::path_join2 ps ".trn"))))
         (else
-          (do (call os::mkdir_p (call u::path_join2 root ".trn")))))
+          (do (call os::mkdir_p (call u::path_join2 root ".trn")))
+          (if (eq mode 3)
+            (then
+              (do (call os::mkdir_p (call u::path_join2 root "views")))
+              (do (call os::mkdir_p (call u::path_join2 root "assets")))))))
       (let res (call cli/init/scaffold::init_project_at root slug mode force))
       (if (or (lt (len res) 5) (ne (load_u8 res 0) 0))
         (then
@@ -198,7 +202,7 @@
       (let fcnt (call tlv::read_u32_le res 1))
       (if json_out
         (then
-          (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" "app")))
+          (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" (select (eq mode 3) "web" (select (eq mode 4) "api" "app")))))
           (let jb (call sb::str_buf_new 512))
           (do (call sb::str_buf_push_bytes jb "{\"project\":"))
           (do (call u::push_json_str jb slug 0 (len slug)))

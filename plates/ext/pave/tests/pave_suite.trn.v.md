@@ -35,3 +35,7 @@ Verifies `page_or_partial`, `redirect_see_other`, `redirect_smart`, `rss_ok`, `x
 ### `test_pave_router_reverse_url_and_problem_json() -> bool`
 
 Verifies `ext/pave/router` typed multi-param matching (`:param`, `:id:int`, `*wildcard`), `route_group_path`, `url_for_1`/`url_for_1_i64`/`url_for_2`, `accepts_json`/`negotiate_format`, RFC 9457 `problem_response`/`problem_or_html`, and `405` `method_not_allowed` with `Allow`.
+
+### `test_form_errors_and_multipart_streaming() -> bool`
+
+Verifies `ext/pave/forms` `FormErrors` validators, XSS-safe `errors_render_html`, RFC 9457 `422` `errors_render_problem_json`, and zero-copy streaming `multipart/form-data` text and binary file parts.

@@ -1,0 +1,193 @@
+; Zero-boilerplate Pave session, CSRF, CEL policy route guards, and CSPRNG-salted password KDF (`ext/pave/guard`).
+(module ext/pave/guard
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/html/builder as hb)
+  (use std/crypto/rand as crand)
+  (use std/crypto/kdf as kdf)
+  (use ext/http/app as app)
+  (use ext/auth/session as sess)
+  (use ext/auth/csrf as csrf)
+  (use ext/cel/http as celh)
+  (use ext/pave/app as papp)
+  (use ext/pave/page as pg)
+
+  (fn cookie_hdr_envelope
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let cv (call app::req_header_bytes req "cookie"))
+      (if (eq (len cv) 0) (then (ret "")))
+      (let b (call sb::str_buf_new (add (select (le (len cv) 4096) (len cv) 4096) 12)))
+      (do (call sb::str_buf_push_bytes b "cookie: "))
+      (do (call sb::str_buf_push_bytes b cv))
+      (do (call sb::str_buf_push_u8 b 10))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn req_session
+    (params (ref req app::Request) (ref key bytes) (ref cookie_name bytes) (val now_sec i64))
+    (eff alloc)
+    (ret sess::SessionResult)
+    (body
+      (let tok (call sess::cookie_get (call cookie_hdr_envelope req) cookie_name))
+      (ret (call sess::session_open key cookie_name tok now_sec))))
+
+  (fn req_session_rotated
+    (params (ref req app::Request) (ref primary_key bytes) (ref fallback_key bytes) (ref cookie_name bytes) (val now_sec i64))
+    (eff alloc)
+    (ret sess::SessionResult)
+    (body
+      (let tok (call sess::cookie_get (call cookie_hdr_envelope req) cookie_name))
+      (ret (call sess::session_open_rotated primary_key fallback_key cookie_name tok now_sec))))
+
+  (fn session_cookie_header
+    (params (ref key bytes) (ref cookie_name bytes) (ref payload bytes) (val now_sec i64) (val ttl_sec i64) (val secure bool))
+    (eff alloc rng)
+    (req (and (ge (len key) 16) (gt ttl_sec 0) (le (len payload) 3072)))
+    (ret bytes)
+    (body
+      (let tok (call sess::session_seal key cookie_name payload now_sec ttl_sec))
+      (ret (call sess::session_set_cookie_header cookie_name tok "/" ttl_sec secure "Lax"))))
+
+  (fn session_clear_header
+    (params (ref cookie_name bytes) (val secure bool))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call sess::session_clear_cookie_header cookie_name "/" secure))))
+
+  (fn csrf_mint_for_session
+    (params (ref secret bytes) (ref session_id bytes) (val now_sec i64))
+    (eff alloc rng)
+    (req (ge (len secret) 16))
+    (ret bytes)
+    (body (ret (call csrf::csrf_mint secret session_id now_sec))))
+
+  (fn csrf_meta_tag
+    (params (ref token bytes))
+    (eff alloc)
+    (ens (ge (len result) 34))
+    (ret bytes)
+    (body
+      (let h (call hb::html_new 128))
+      (do (call hb::html_void h "meta"))
+      (do (call hb::html_attr h "name" "csrf-token"))
+      (do (call hb::html_attr h "content" token))
+      (let out (call hb::html_finish h))
+      (if (lt (len out) 34) (then (ret "<meta name=\"csrf-token\" content=\"\">")))
+      (ret out)))
+
+  (fn csrf_hidden_input
+    (params (ref token bytes))
+    (eff alloc)
+    (ens (ge (len result) 42))
+    (ret bytes)
+    (body
+      (let h (call hb::html_new 128))
+      (do (call hb::html_void h "input"))
+      (do (call hb::html_attr h "type" "hidden"))
+      (do (call hb::html_attr h "name" "_csrf"))
+      (do (call hb::html_attr h "value" token))
+      (let out (call hb::html_finish h))
+      (if (lt (len out) 42) (then (ret "<input type=\"hidden\" name=\"_csrf\" value=\"\">")))
+      (ret out)))
+
+  (fn req_csrf_token
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let htok (call app::req_header_bytes req "x-csrf-token"))
+      (if (gt (len htok) 0) (then (ret htok)))
+      (ret (call pg::form_or (call app::req_body_decoded req) "_csrf" ""))))
+
+  (fn require_csrf
+    (params (mut res app::Response) (ref req app::Request) (ref secret bytes) (ref session_id bytes) (val now_sec i64) (val max_age_sec i64))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let m (call app::req_method_bytes req))
+      (if (or (call cur::bytes_eq m "GET") (call cur::bytes_eq m "HEAD") (call cur::bytes_eq m "OPTIONS"))
+        (then (ret true)))
+      (let tok (call req_csrf_token req))
+      (if (call csrf::csrf_verify secret session_id tok now_sec max_age_sec)
+        (then (ret true)))
+      (do (call papp::res_negotiate_error res req 403 "Forbidden" "Invalid or missing CSRF token."))
+      (ret false)))
+
+  (fn require_session
+    (params (mut res app::Response) (ref req app::Request) (ref key bytes) (ref cookie_name bytes) (val now_sec i64) (ref login_url bytes))
+    (eff alloc net)
+    (ret sess::SessionResult)
+    (body
+      (let sr (call req_session req key cookie_name now_sec))
+      (if (get sr ok) (then (ret sr)))
+      (if (or (call papp::req_accepts_json req) (eq (len login_url) 0))
+        (then (do (call papp::res_negotiate_error res req 401 "Unauthorized" "Authentication required.")))
+        (else (do (call papp::res_redirect res req login_url))))
+      (ret sr)))
+
+  ; Extracts raw HTTP headers from `req.raw[req_s..head_e]` into LF-delimited lines for CEL policy evaluation.
+  (fn req_headers_lf
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (get req raw))
+      (let rs (get req req_s))
+      (let he (get req head_e))
+      (if (or (lt rs 0) (lt he rs) (gt he (len raw))) (then (ret "")))
+      (let first_nl (call cur::index_of_byte raw rs he 10))
+      (if (or (lt first_nl 0) (ge (add first_nl 1) he)) (then (ret "")))
+      (let b (call sb::str_buf_new 256))
+      (let_mut pos (add first_nl 1))
+      (while (inv (and (ge pos rs) (le pos he))) (decreases (sub he pos)) (lt pos he)
+        (let nl (call cur::index_of_byte raw pos he 10))
+        (let end_p (select (ge nl 0) nl he))
+        (let_mut le_p end_p)
+        (if (and (gt le_p pos) (eq (load_u8 raw (sub le_p 1)) 13)) (then (set le_p (sub le_p 1))))
+        (if (gt le_p pos)
+          (then
+            (do (call sb::str_buf_push_slice b raw pos (sub le_p pos)))
+            (do (call sb::str_buf_push_u8 b 10))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn require_cel_policy
+    (params (mut res app::Response) (ref req app::Request) (ref policy_cel bytes) (ref auth_sub bytes) (ref auth_role bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let m (call app::req_method_bytes req))
+      (let p (call app::req_path_bytes req))
+      (let hdrs (call req_headers_lf req))
+      (if (call celh::eval_http_policy policy_cel m p hdrs auth_sub auth_role)
+        (then (ret true)))
+      (do (call papp::res_negotiate_error res req 403 "Forbidden" "Policy denied access to this resource."))
+      (ret false)))
+
+  (fn hash_password_pbkdf2
+    (params (ref password bytes) (val iterations i64))
+    (eff alloc rng)
+    (req (and (ge iterations 1) (le iterations 10000000)))
+    (ret bytes)
+    (body
+      (let salt (call crand::random_bytes 16))
+      (ret (call kdf::password_hash_pbkdf2 password salt iterations))))
+
+  (fn hash_password_argon2id
+    (params (ref password bytes) (val t_cost i64) (val m_cost_kib i64) (val lanes i64))
+    (eff alloc rng)
+    (req (and (ge t_cost 1) (le t_cost 64) (ge lanes 1) (le lanes 8) (ge m_cost_kib (mul 8 lanes)) (le m_cost_kib 65536)))
+    (ret bytes)
+    (body
+      (let salt (call crand::random_bytes 16))
+      (ret (call kdf::password_hash_argon2id password salt t_cost m_cost_kib lanes))))
+
+  (fn verify_password
+    (params (ref password bytes) (ref phc_hash bytes))
+    (eff alloc)
+    (ret bool)
+    (body (ret (call kdf::password_verify password phc_hash))))
+)

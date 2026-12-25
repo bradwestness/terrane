@@ -232,7 +232,7 @@
           (let lreq (call pl::build_link_request_for_spec spec_path spec_src raw_src))
           (if (gt (len lreq) 4194304)
             (then (do (call sb::str_buf_push_bytes err_sb "link request exceeds 4 MiB")) (ret false)))
-          (set lres (call cli/plate/linker::link_module_with_root lreq (call os::bundled_plates_root)))
+          (set lres (call cli/plate/linker::link_module_with_root lreq (call os::link_roots_for_spec spec_path)))
           (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0))
             (then
               (do (call sb::str_buf_push_bytes err_sb "link error: "))

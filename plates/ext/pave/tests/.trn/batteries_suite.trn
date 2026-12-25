@@ -1,0 +1,96 @@
+; Native unit tests for `ext/pave/{forms,flash,guard}` core web batteries.
+(module ext/pave/tests/batteries_suite
+  (use std/core/cursor as cur)
+  (use std/http/server as srv)
+  (use ext/pave/forms as forms)
+  (use ext/pave/flash as flash)
+  (use ext/pave/guard as guard)
+
+  (fn test_form_errors_and_multipart_streaming
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let e (call forms::errors_new))
+      (if (call forms::errors_has_any e) (then (ret false)))
+      (if (call forms::validate_required e "title" "   " "Title required") (then (ret false)))
+      (if (call forms::validate_len e "title" "a" 3 80 "Too short") (then (ret false)))
+      (if (call forms::validate_email e "email" "not-an-email" "Invalid email") (then (ret false)))
+      (if (not (call forms::validate_email e "email" "brad@example.com" "Invalid email")) (then (ret false)))
+      (if (call forms::validate_int_range e "age" "200" 1 120 "Out of range") (then (ret false)))
+      (if (not (call forms::validate_int_range e "age" "42" 1 120 "Out of range")) (then (ret false)))
+      (if (ne (call forms::errors_count e) 4) (then (ret false)))
+      (if (not (call forms::errors_has_field e "email")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call forms::errors_first e "title") "Title required")) (then (ret false)))
+      (do (call forms::errors_add e "bio" "<script>xss</script>"))
+      (let html (call forms::errors_render_html e))
+      (if (lt (call cur::index_of_slice html 0 "&lt;script&gt;xss&lt;/script&gt;") 0) (then (ret false)))
+      (if (ge (call cur::index_of_slice html 0 "<script>") 0) (then (ret false)))
+      (let pjson (call forms::errors_render_problem_json e "Validation Failed"))
+      (if (lt (call cur::index_of_slice pjson 0 "\"status\":422") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice pjson 0 "\"email\":\"Invalid email\"") 0) (then (ret false)))
+
+      ; Streaming zero-copy multipart/form-data test
+      (let ct "multipart/form-data; boundary=\"----trn99\"")
+      (let bnd (call forms::form_multipart_boundary ct))
+      (if (not (call cur::bytes_eq bnd "----trn99")) (then (ret false)))
+      (let mp_body "------trn99\r\nContent-Disposition: form-data; name=\"album\"\r\n\r\nsummer\r\n------trn99\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"cat.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA123\r\n------trn99--\r\n")
+      (if (not (call cur::bytes_eq (call forms::multipart_field mp_body bnd "album") "summer")) (then (ret false)))
+      (let fp (call forms::multipart_file mp_body bnd "photo"))
+      (if (not (get fp ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get fp filename) "cat.png")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get fp content_type) "image/png")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call forms::multipart_part_bytes mp_body fp) "PNGDATA123")) (then (ret false)))
+      (ret true)))
+
+  (fn test_flash_cookies_csrf_tags_and_password_kdf
+    (params)
+    (eff alloc rng)
+    (ret bool)
+    (body
+      (let secret "0123456789abcdef0123456789abcdef")
+      (let sc (call flash::flash_set_cookie secret "success" "Saved <b>ok</b>" 1000 true))
+      (let semi (call cur::index_of_byte sc 0 (len sc) 59))
+      (if (le semi 13) (then (ret false)))
+      (let kv (subslice_bytes sc 0 semi))
+      (let req_h (call srv::with_header (call srv::response 200 "" "") "Cookie" kv))
+      (let hdr_raw (call srv::response_header req_h "Cookie"))
+      (let norm (call std/alloc/str_buf::str_buf_new 256))
+      (do (call std/alloc/str_buf::str_buf_push_bytes norm "cookie: "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes norm hdr_raw))
+      (do (call std/alloc/str_buf::str_buf_push_u8 norm 10))
+      (let nh (call std/alloc/str_buf::str_buf_finish norm))
+      (let f_ok (call flash::flash_read secret nh 1050))
+      (if (not (get f_ok ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get f_ok level) "success")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get f_ok message) "Saved <b>ok</b>")) (then (ret false)))
+      ; Expired after 300s TTL
+      (let f_exp (call flash::flash_read secret nh 1500))
+      (if (get f_exp ok) (then (ret false)))
+      ; Wrong key rejected
+      (let f_bad (call flash::flash_read "ffffffffffffffffffffffffffffffff" nh 1050))
+      (if (get f_bad ok) (then (ret false)))
+      ; XSS-safe banner render
+      (let fh (call flash::flash_render_html f_ok))
+      (if (lt (call cur::index_of_slice fh 0 "pave-flash-success") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice fh 0 "&lt;b&gt;ok&lt;/b&gt;") 0) (then (ret false)))
+      ; Consume clears cookie with Max-Age=0
+      (let clr (call flash::flash_consume_resp (call srv::ok_html "<p>hi</p>") true))
+      (if (lt (call cur::index_of_slice (call srv::response_header clr "Set-Cookie") 0 "Max-Age=0") 0) (then (ret false)))
+
+      ; CSRF HTML tags escape quotes safely
+      (let mtag (call guard::csrf_meta_tag "tok\"1"))
+      (if (lt (call cur::index_of_slice mtag 0 "name=\"csrf-token\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice mtag 0 "tok&quot;1") 0) (then (ret false)))
+      (let itag (call guard::csrf_hidden_input "tok_abc"))
+      (if (lt (call cur::index_of_slice itag 0 "name=\"_csrf\"") 0) (then (ret false)))
+
+      ; PBKDF2-SHA256 & Argon2id CSPRNG-salted password hashing + verification
+      (let h_pb (call guard::hash_password_pbkdf2 "hunter2" 10))
+      (if (not (call guard::verify_password "hunter2" h_pb)) (then (ret false)))
+      (if (call guard::verify_password "wrongpw" h_pb) (then (ret false)))
+      (let h_ag (call guard::hash_password_argon2id "correct-horse" 1 32 1))
+      (if (not (call guard::verify_password "correct-horse" h_ag)) (then (ret false)))
+      (if (call guard::verify_password "wrong-horse" h_ag) (then (ret false)))
+      (ret true)))
+)
