@@ -18,6 +18,17 @@
 - [[Real-Time SSE, WS & PubSub|Pave-Realtime-SSE-and-WebSockets]]
 - [[Persistence, Ops & Testing|Pave-Data-Persistence-Observability-and-Testing]]
 
+### Extensions (`plates/ext/` & `ffi/`)
+- [[Overview & Directory|Extensions]]
+- [[HTTP, TLS 1.3 & gRPC|Ext-HTTP-TLS-and-gRPC]]
+- [[Auth, Identity & CEL|Ext-Auth-and-CEL]]
+- [[SQL Databases & Storage|Ext-Relational-Databases-and-Storage]]
+- [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
+- [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
+- [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]
+- [[Host, Config, CLI & OTel|Ext-Host-Config-CLI-and-Observability]]
+- [[XML, Testcontainers, Bench & FFI|Ext-XML-Testcontainers-Bench-and-FFI]]
+
 ### Reference
 - [[CLI Reference|CLI-Reference]]
 - [[Human Spec Format (.trn.v.md)|Spec-Format]]

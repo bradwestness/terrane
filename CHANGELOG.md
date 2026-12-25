@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Documentation
+- **Comprehensive Extensions & FFI Consumer Usage Guides (`docs/Extensions.md` + `docs/Ext-*.md`):** Added a 9-page consumer-facing guide series (hub + 8 topic guides) covering all **36** `plates/ext/*` sub-plates (129 modules) and **14** `plates/ffi/*` capability-gated native bindings (`Ext-HTTP-TLS-and-gRPC`, `Ext-Auth-and-CEL`, `Ext-Relational-Databases-and-Storage`, `Ext-NoSQL-Analytics-Search-and-S3`, `Ext-Messaging-and-Streaming`, `Ext-Browser-Wasm`, `Ext-Host-Config-CLI-and-Observability`, and `Ext-XML-Testcontainers-Bench-and-FFI`), wired into `docs/_Sidebar.md`, `docs/Home.md`, and `docs/Building-Apps.md`.
 - **Expanded Pave Web Framework Multi-Page Wiki Guide (`docs/Pave-*.md`):** Reorganized `docs/Pave-Web-Framework.md` into a structured hub with 8 dedicated topic guides (`Pave-Routing-and-Requests`, `Pave-Views-and-Templates`, `Pave-Assets-and-Static-Files`, `Pave-HATEOAS-and-Browser-Wasm`, `Pave-Forms-Data-Binding-and-Flash`, `Pave-Auth-Security-and-Policies`, `Pave-Realtime-SSE-and-WebSockets`, and `Pave-Data-Persistence-Observability-and-Testing`), wired into `docs/_Sidebar.md`, `docs/Home.md`, and `plates/ext/pave/README.md`.
 
 ### Added
