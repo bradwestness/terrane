@@ -28,6 +28,9 @@ bounded UTF-8 numeric character references are expanded.
 - Max fn branches: <= 35
 - Max file lines: <= 500
 
+## Guidance
+- Pure `Only: alloc` XML 1.0 parser/serializer (rejects XXE/DTD entity expansion); pair with `std/xml/xpath` and `ext/xml/{xquery,xslt}` for querying and transforms.
+
 ## Behavior
 
 ### `parse_xml(src: bytes) -> bytes`

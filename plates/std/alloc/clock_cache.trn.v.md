@@ -12,6 +12,9 @@ capacity and bounds safety.
 ## Invariants
 - `ClockCache`: `1 <= cap <= 4096 and 0 <= count <= cap and 0 <= hand < cap and 4 <= hash_cap <= 16384 and len(keys) >= cap and len(vals) >= cap and len(used) >= cap and len(refs) >= cap and len(h_slots) >= hash_cap`
 
+## Guidance
+- Bounded CLOCK-eviction cache safe to hold at worker scope outside `(arena_scope ...)` without unbounded memory growth.
+
 ## Behavior
 
 ### `clock_cache_new(cap: int) -> ClockCache`

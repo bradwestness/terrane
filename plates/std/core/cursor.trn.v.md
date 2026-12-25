@@ -9,6 +9,9 @@ trimming (`trim_start`, `trim_end`), and bounded byte/substring search (`index_o
 - Fuel: <= 20,000
 - Overflow: checked
 
+## Guidance
+- Zero-allocation byte slice comparison and scanning (`bytes_eq`, `bytes_eq_ci`, `slices_eq`, `index_of_byte`, `index_of_slice`, `index_of_slice_ci`, `contains_ci`, `trim_start`, `trim_end`). Always import `std/core/cursor` instead of hand-writing byte-equality or case-insensitive scan loops.
+
 ## Behavior
 
 ### `read_u16_le(src: bytes, pos: int) -> int`

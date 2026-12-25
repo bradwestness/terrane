@@ -30,6 +30,9 @@ exact `parse_f64` and `format_f64` string conversions.
 ## Invariants
 - `Decimal`: `scale >= 0 and scale <= 18`
 
+## Guidance
+- Exact base-10 fixed/decimal arithmetic (`Only: alloc`); always prefer over binary `f64` for currency, ledger, tax, and financial calculations.
+
 ## Behavior
 
 ### `dec_invalid() -> Decimal`

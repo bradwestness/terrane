@@ -10,6 +10,9 @@ Growable `ByteBuf` struct and bulk `memory.copy` byte-buffer helpers.
 ## Invariants
 - `ByteBuf`: `0 <= count <= len(data)`
 
+## Guidance
+- Binary wire-protocol builder with big-endian/little-endian integer encoders (`u16`/`u32`/`u64`); prefer for binary framing (Postgres, Kafka, BSON, Protobuf, TLS) over manual byte shifting.
+
 ## Behavior
 
 ### `with_capacity(cap: int) -> ByteBuf`

@@ -25,6 +25,9 @@ flowchart LR
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Low-level TCP socket and HTTP/1.1 framing primitives (`writev_slices`, `writev_all`). Do NOT build application servers with manual `accept` loops here — prefer `ext/http/app::serve_app` or `ext/http/server::bind_reuseport` + `ext/http/app::serve_app_listener` for multi-core `epoll`/`kqueue`/`io_uring`, keep-alive pipelining, and automatic per-request `(arena_scope ...)`.
+
 ## Behavior
 
 ### `listen(host: bytes, port: int) -> int`

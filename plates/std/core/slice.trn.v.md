@@ -7,6 +7,9 @@ Pure zero-allocation byte slice equality, prefix matching, and linear byte searc
 - Fuel: <= 10,000
 - Overflow: checked
 
+## Guidance
+- Pure `i64` `buf` search, min/max, sum, reverse, and prefix utilities; import instead of writing ad-hoc buffer loops.
+
 ## Behavior
 
 ### `bytes_eq(a: bytes, b: bytes) -> bool`

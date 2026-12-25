@@ -12,6 +12,9 @@ tag verification and Z3-proved memory safety.
 - Fuel: <= 500,000
 - Overflow: bv
 
+## Guidance
+- RFC 8439 ChaCha20-Poly1305 AEAD; for encrypted web cookies prefer `ext/auth/session` (HKDF + key rotation + cookie-name AAD binding) instead of calling raw AEAD directly.
+
 ## Behavior
 
 ### `chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes`

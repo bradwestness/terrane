@@ -19,6 +19,9 @@ Predefined-FSE / Raw block selection, and 4-byte XXH64 `Content_Checksum` traile
 - Max file lines: <= 1,200
 - Overflow: checked
 
+## Guidance
+- Pure-Terrane RFC 8878 Zstd compressor; used automatically by `ext/http/middleware`, `ext/kafka`, `ext/mongo`, `ext/clickhouse`, and `ext/grpc`.
+
 ## Behavior
 
 ### `zstd_compress(src: bytes) -> ZstdEncResult`

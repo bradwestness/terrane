@@ -28,6 +28,9 @@ flowchart LR
 - Fuel: <= 100,000
 - Overflow: checked
 
+## Guidance
+- Simple flat-file KV store; for production TTL caching prefer `ext/storage/cache`, for crash-safe WAL KV prefer `ext/storage/wal_kv`, and for relational queries prefer `ext/sqlite` or `ext/postgres`.
+
 ## Behavior
 
 ### `buf_has(raw: bytes, key: bytes) -> bool`

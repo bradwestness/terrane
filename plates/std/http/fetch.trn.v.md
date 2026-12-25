@@ -31,6 +31,9 @@ flowchart LR
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Low-level cleartext TCP HTTP/1.1 transport (`connect_http_timeout`); for general outbound requests with TLS 1.3, redirects, retries, and HTTP/2 ALPN, prefer `ext/http/client`.
+
 ## Behavior
 
 ### `connect_http(host: bytes, port: int) -> HttpConn`

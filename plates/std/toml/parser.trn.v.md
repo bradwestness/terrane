@@ -19,6 +19,9 @@ via `std/alloc/str_map::StrMapI64` for strings, integers, booleans, and inline a
 - Fuel: <= 750,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` TOML parser; for 12-factor app configuration with `.env`, env vars, `*_FILE`, CLI overrides, and opaque `Secret` handling, prefer `ext/config/loader` or `## Config` in `_plate.trn.v.md`.
+
 ## Behavior
 
 ### `toml_parse(src: bytes) -> TomlDoc`

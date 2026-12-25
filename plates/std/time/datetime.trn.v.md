@@ -20,6 +20,9 @@ UTC/fixed-offset + major IANA timezone (with US/EU/AU/NZ DST rules) offset resol
 - Fuel: <= 500,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` RFC 3339 / ISO-8601 and RFC 9110 HTTP-date formatting & parsing; never hand-roll calendar/leap-year math.
+
 ## Behavior
 
 ### `is_leap_year(year: int) -> bool`

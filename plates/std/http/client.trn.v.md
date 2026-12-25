@@ -5,6 +5,9 @@ Capability-confined virtual HTTP client primitives (`get`, `post`, `last_status`
 ## Permissions
 - Only: `alloc, async, http`
 
+## Guidance
+- Legacy `Only: http` host-bridge client used for deterministic `SimHttp` tests. For real outbound HTTP/HTTPS/HTTP2/TLS 1.3 requests in native apps, prefer `ext/http/client` (pure `net` capability, zero `http` cap needed, built-in retries and mTLS).
+
 ## Behavior
 
 ### `get(url: bytes) -> bytes`

@@ -35,6 +35,9 @@ optionally followed by `[hdr_count: u16_le]([name_len: u16_le][name][val_len: u1
 - Fuel: <= 200,000
 - Overflow: checked
 
+## Guidance
+- Pure `Only: alloc` HTTP response envelope & header/query helpers (`ok_json`, `ok_html`, `response_with_headers`, `with_headers`). When attaching multiple headers, call `with_headers` or `response_with_headers` once instead of chaining `with_header` (which copies the body each time); on `ext/http/app` handlers, prefer zero-alloc `ext/http/app::res_header` / `res_set_cookie`.
+
 ## Behavior
 
 ### `response(status: int, content_type: bytes, body: bytes) -> bytes`

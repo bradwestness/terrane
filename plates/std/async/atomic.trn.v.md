@@ -19,6 +19,9 @@ sharing across cores.
 - Fuel: <= 100,000
 - Overflow: checked
 
+## Guidance
+- Lock-free 64-bit atomics (`AtomicI64`) safe across OS threads; allocate shared atomic counters/stop flags once outside `(arena_scope ...)`.
+
 ## Behavior
 
 ### `atomic_new(init: int) -> AtomicI64`

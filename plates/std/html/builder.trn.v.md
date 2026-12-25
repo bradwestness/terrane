@@ -15,6 +15,9 @@ nesting (`depth`), open-tag attribute framing (`in_open_tag`), HTML entity escap
 ## Invariants
 - `HtmlBuilder`: `0 <= count <= len(data) and 0 <= in_open_tag <= 1 and 0 <= depth <= 64`
 
+## Guidance
+- Context-aware XSS-escaping HTML builder with Z3-proved `in_open_tag` state machine. For full pages and partials in web apps, prefer compile-time verified Pave `views/*.html` templates (`@extends`/`@slot`/`@include`/`@each`) over assembling pages manually.
+
 ## Behavior
 
 ### `html_new(cap: int) -> HtmlBuilder`

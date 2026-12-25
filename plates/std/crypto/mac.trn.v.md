@@ -17,6 +17,9 @@ verification.
 - Fuel: <= 500,000
 - Overflow: bv
 
+## Guidance
+- Pure `Only: alloc` HMAC-SHA256 and constant-time equality (`ct_eq`); ALWAYS use `ct_eq` (never `bytes_eq`) when comparing secrets, HMACs, Bearer tokens, or CSRF tokens.
+
 ## Behavior
 
 ### `hmac_sha256(key: bytes, data: bytes) -> bytes`

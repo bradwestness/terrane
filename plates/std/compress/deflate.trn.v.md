@@ -28,6 +28,9 @@ framing (`Content-Encoding: deflate`) with strict decompression-bomb ceilings.
 - Max file lines: <= 1,200
 - Overflow: checked
 
+## Guidance
+- On hot paths (such as HTTP workers), allocate `deflate_scratch_new()` ONCE outside `(arena_scope ...)` and call `deflate_compress_slice_into` / `deflate_compress_slice_with` for zero per-request heap allocations.
+
 ## Behavior
 
 ### `deflate_decompress_prefix(src: bytes, start: int, length: int, max_out: int) -> InflateResult`

@@ -22,6 +22,9 @@ unpolluted output when piped or redirected.
 ## Limits
 - Wasm size: <= 6 KB
 
+## Guidance
+- Styled ANSI terminal output (`println_bold`, `println_info`, `println_dim`, `eprintln_err`); prefer `eprintln_err` over raw `io.write_err` for user-facing CLI errors.
+
 ## Behavior
 
 ### `use_color(fd: int) -> bool`

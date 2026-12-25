@@ -41,6 +41,9 @@ flowchart LR
 ## Invariants
 - `LogArena`: `len(data) == cap and 4096 <= cap <= 1048576 and cap % 4096 == 0 and 0 <= used <= cap and used % 8 == 0 and frames >= 0`
 
+## Guidance
+- Append-only crash-safe log arena; for key-value persistence prefer `ext/storage/wal_kv` (CRC-32C + torn-tail recovery) or `ext/sqlite`.
+
 ## Behavior
 
 ### `align_up_8(n: int) -> int`

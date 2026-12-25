@@ -8,6 +8,9 @@ multi-chunk Merkle tree inputs with Z3-verified bounds safety.
 - Fuel: <= 250,000
 - Overflow: bv
 
+## Guidance
+- Fast cryptographic content hashing (`blake3_hash`, `blake3_hex`); use for content addressing, cache keys, and asset fingerprinting.
+
 ## Behavior
 
 ### `blake3_digest(data: bytes) -> bytes`

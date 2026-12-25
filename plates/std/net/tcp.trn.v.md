@@ -17,6 +17,9 @@ built on `net.tcp_*` and `std/net/dns`.
 - Fuel: <= 250,000
 - Overflow: checked
 
+## Guidance
+- Low-level dual-stack TCP & deadline socket wrappers; for HTTP/HTTPS/TLS/DB/messaging prefer `ext/http`, `ext/tls`, and the native `ext/*` clients rather than rolling custom framing.
+
 ## Behavior
 
 ### `connect_ip(ip_u32: int, port: int) -> int`

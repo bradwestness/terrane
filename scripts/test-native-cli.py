@@ -721,6 +721,10 @@ class NativeCliSuite:
             assert expected in tools, f"missing MCP tool {expected}: {tools}"
         for rid in (3, 4, 5, 6, 7, 8, 9, 10):
             assert not by_id[rid]["result"].get("isError", False), by_id[rid]
+        std_cat = json.loads(by_id[3]["result"]["content"][0]["text"])
+        std_mods = {m["module"]: m for m in std_cat["modules"]}
+        assert "ext/http/app::serve_app" in std_mods["std/http/serve"].get("guidance", ""), std_mods.get("std/http/serve")
+        assert "now_sec()" in std_mods["std/time/clock"].get("guidance", ""), std_mods.get("std/time/clock")
         ext_oauth = json.loads(by_id[8]["result"]["content"][0]["text"])
         oauth_mods = {m["module"]: m for m in ext_oauth["modules"]}
         assert "ext/auth/oauth2" in oauth_mods and "ext/pave/oidc" in oauth_mods, oauth_mods.keys()
