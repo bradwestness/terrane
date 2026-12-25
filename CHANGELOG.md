@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
 ### Documentation
 - **Spec-First Reframing of Consumer Wiki Guides (`docs/Extensions.md`, `docs/Ext-*.md`, `docs/Pave-*.md`, `docs/Building-Apps.md`):** Added clear human-vs-agent spec-first callouts pointing agents to MCP `terrane_std_catalog` (`## Guidance`) and tucked all 81 `.trn` implementation snippets inside collapsible `<details>` blocks ("Under the hood: agent-synthesized `.trn`") so human readers focus cleanly on `.trn.v.md` boundaries, capabilities, and contracts.
 - **Comprehensive Extensions & FFI Consumer Usage Guides (`docs/Extensions.md` + `docs/Ext-*.md`):** Added a 9-page consumer-facing guide series (hub + 8 topic guides) covering all **36** `plates/ext/*` sub-plates (129 modules) and **14** `plates/ffi/*` capability-gated native bindings (`Ext-HTTP-TLS-and-gRPC`, `Ext-Auth-and-CEL`, `Ext-Relational-Databases-and-Storage`, `Ext-NoSQL-Analytics-Search-and-S3`, `Ext-Messaging-and-Streaming`, `Ext-Browser-Wasm`, `Ext-Host-Config-CLI-and-Observability`, and `Ext-XML-Testcontainers-Bench-and-FFI`), wired into `docs/_Sidebar.md`, `docs/Home.md`, and `docs/Building-Apps.md`.
