@@ -1,21 +1,31 @@
-# Pave Web Framework
+# Pave — The Application Framework Family for Terrane
 
-**Pave** (`plates/ext/pave/`) is Terrane's batteries-included, compile-time verified **HATEOAS** web framework—100% Terrane on both server and browser with zero third-party JS. It pairs human-readable templates (`views/`), BLAKE3-fingerprinted static assets (`## Assets`), a zero-allocation multi-core HTTP/1.1 runtime (`ext/http/app`), a Z3-verified WebAssembly HATEOAS browser driver (`ext/pave/client`), structured forms/auth/PubSub/ops/testing batteries, and single-binary native AOT deployment—with no Node.js, npm, CDN scripts, or bundlers.
+**Pave** is Terrane's three-pronged, formally verified application framework family—sharing one Z3-proved `Only: alloc` domain core and compile-time verified HTML/SVG views across **Web**, **Desktop**, and **Mobile** with zero Node.js, zero npm, and zero Electron (see also the [Pave Family Monograph](https://terrane.westness.cc/pave.html) and the [Pave Demo Video](https://youtu.be/yeB1y1o6AcQ)).
 
-> **Spec-first workflow — you never have to hand-write `.trn`:** Humans author `views/*.html`, `assets/*`, and `.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Assets`, `## Config`, `## Routes`, `## Behavior`). Your AI agent discovers Pave modules and their embedded `## Guidance` steering via [[MCP Compiler Oracle|MCP-Oracle]] (`terrane_std_catalog` with `scope: "ext", filter: "pave"`) and synthesizes `.trn/` automatically. In the topic guides below, `.trn` implementation snippets are collapsed inside **Under the hood** blocks.
+| Prong | Platforms | Stack & Capabilities | Status | Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **Pave (Web)** | Browser + Linux / macOS / Windows servers | 15 `ext/pave/*` modules (100% `ffi`-free), compile-time `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS client, OIDC, SSE/WS, SQLite, OTel | **Shipped** | This page + 8 topic guides below |
+| **Pave Native (Desktop)** | Linux · macOS · Windows desktop | OS WebViews (`WebKitGTK`/`WKWebView`/`WebView2`), zero-dep Linux D-Bus SNI tray, live OS light/dark theme sync, Keychain, dialogs (`plates/ffi/*`) | **Phase 1 Shipped** | [[Pave Native & Mobile\|Pave-Native]] |
+| **Pave Mobile** | iOS · Android | Shared `Only: alloc` core compiled to `ios-arm64` `.a` & `android-arm64` `.so` inside thin Swift `WKWebView` / Kotlin hosts | **Roadmap** | [[Pave Native & Mobile\|Pave-Native]] |
+
+> **Spec-first workflow — you never have to hand-write `.trn`:** Humans author `views/*.html`, `assets/*`, and `.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Assets`, `## Config`, `## Routes`, `## Behavior`). Projects scaffolded with `terrane init <name> --pave` (or `--web` / `--api`) bundle `.agents/skills/pave-architect/SKILL.md` and `.mcp.json` so your AI agent interviews you about persistence, caching, auth, realtime, and OTel, calls `terrane_pave_plan` / `terrane_pave_audit` / `terrane_std_catalog` via [[MCP Compiler Oracle|MCP-Oracle]], and synthesizes `.trn/` automatically. In the topic guides below, `.trn` implementation snippets are collapsed inside **Under the hood** blocks.
 
 ---
 
 ## Topic Guides
 
+### Pave (Web)
 - **[[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]]** — Multi-core `ext/http/app`, typed `:param` / `:id:int` / `*wildcard` routing, route groups, reverse URLs, `Accept` negotiation, RFC 9457 `problem+json`, `405 Allow`, and full-vs-partial rendering.
 - **[[Views, Layouts & Templates|Pave-Views-and-Templates]]** — Compile-time verified `views/*.{html,xml,rss,svg,json}`, `@extends`/`@slot`/`@yield`, `@include`, `@each`, `@if`, context-aware XSS escaping, `@asset`/`@svg`/`@wasm`, and `HtmlBuilder` + `ext/pave/attrs`.
 - **[[Static Assets & Streaming|Pave-Assets-and-Static-Files]]** — Declarative `## Assets` (`embed`, `disk`, `external`), BLAKE3 fingerprinting, `ETag`/`304`, `ext/pave/static` `206` byte-range `sendfile` streaming, and `.br`/`.gz` compression.
 - **[[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]]** — Zero-CDN `ext/pave/client` Wasm driver, all `pave-*` attributes, keyed DOM `morph`, View Transitions, OOB swaps, `pave-boost`, `Pave-*` headers, custom `client/*.trn.v.md`, and `ext/browser/*` APIs.
 - **[[Forms, Data Binding & Flash|Pave-Forms-Data-Binding-and-Flash]]** — Query/form/JSON/`terrane gen` data binding, `FormErrors` validation, `422` HTML & RFC 9457 swaps, streaming `multipart/form-data` uploads, and one-shot AEAD flash cookies.
-- **[[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]]** — Encrypted stateless sessions & key rotation, Argon2id/PBKDF2 passwords, auto-injected CSRF protection, strict CSP nonces, `require_session`, and declarative CEL authorization (`require_cel_policy`).
+- **[[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]]** — Google/OIDC OAuth 2.0 (`ext/pave/oidc`), encrypted stateless sessions & key rotation, Argon2id/PBKDF2 passwords, auto-injected CSRF protection, strict CSP nonces, `require_session`, and declarative CEL authorization (`require_cel_policy`).
 - **[[Real-Time SSE, WebSockets & PubSub|Pave-Realtime-SSE-and-WebSockets]]** — Socket hijacking (`res_hijack`, `res_upgrade_sse`, `res_upgrade_ws_app`), in-process `PubSubHub` topic fan-out, dead-socket reaping, `pave-sse`, and multi-worker scaling.
-- **[[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]]** — Embedded SQLite (`ext/sqlite`) & SQL/NoSQL drivers, `/healthz`/`/readyz`/Prometheus `/metrics` (`ext/pave/ops`), `ext/log` & `ext/otel`, zero-socket in-process controller testing (`ext/pave/testing`), `terrane dev`, and native deployment.
+- **[[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]]** — Embedded SQLite (`ext/sqlite`) & SQL/NoSQL drivers, `/healthz`/`/readyz`/Prometheus `/metrics` RED histograms (`ext/pave/ops` + `ext/otel/http`), `ext/log` & `ext/otel`, zero-socket in-process controller testing (`ext/pave/testing`), `terrane dev`, and native deployment.
+
+### Pave Native & Mobile
+- **[[Pave Native (Desktop) & Pave Mobile|Pave-Native]]** — Zero-Electron Linux/macOS/Windows desktop apps over OS WebViews (`WebKitGTK`, `WKWebView`, `WebView2`), pure Z3-verified D-Bus `StatusNotifierItem` + `DBusMenu` tray, live OS light/dark theme sync, `examples/host_telemetry`, declarative `## App` roadmap, and Pave Mobile (iOS/Android).
 
 ---
 
@@ -94,7 +104,7 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 | `ext/pave/oidc` | `alloc, clock, fs, net, rng` | Reusable Google / custom OIDC login controllers (`oidc_google`, `oidc_start_login`, `oidc_handle_callback` with TTL-cached JWKS, `oidc_logout`, `oidc_check_session`, `oidc_handle_me`) |
 | `ext/pave/pubsub` | `alloc, clock, fs, net, rng` | Bounded in-process topic `PubSubHub` for SSE & WebSocket fan-out, dead-socket reaping, and 1-line `res_upgrade_ws_app` |
 | `ext/pave/ops` | `alloc, net` | Built-in `GET /healthz`, `GET /readyz`, and Prometheus `GET /metrics` mounts (`OpsMetrics`, `handle_ops_routes`) |
-| `ext/pave/testing` | `alloc, clock, fs, io, net, rng` | Zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) |
+| `ext/pave/testing` | `alloc, async, clock, fs, io, net, rng` | Zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) |
 | `ext/pave/hyper` | `alloc` | `Pave-*` header helpers and embedded zero-CDN Wasm client (`pave_client_script_tag`, `pave_client_script_tag_nonce`) |
 | `ext/pave/client` | `alloc, dom` | Z3-verified browser WebAssembly HATEOAS runtime (`morph`, View Transitions, OOB, `FormData`, auto-CSRF, `pave-boost`, `popstate`) |
 | `ext/pave/attrs` | `alloc` | Z3-verified `pave-*` attribute builders over `std/html/builder::HtmlBuilder` with cross-plate `in_open_tag == 1` invariants |
@@ -105,7 +115,8 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 
 ## Flagship Reference Applications
 
-- **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Full-stack **Pave + SQLite + CLI + JSON API** app pairing `ext/http/app`, `ext/pave/{app,router,hyper}`, `views/*.html`, fingerprinted `assets/`, `422` validation swaps, `pave-indicator`, `pave-transition`, and embedded SQLite 3.55.0 in one native binary.
+- **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Full-stack **Pave + SQLite + Google OAuth 2.0 / OIDC + CLI + JSON API** app pairing `ext/http/app`, `ext/pave/{app,router,hyper,oidc}`, `views/*.html`, fingerprinted `assets/`, `422` validation swaps, `pave-indicator`, `pave-transition`, and embedded SQLite 3.55.0 in one native binary.
+- **[`examples/host_telemetry/`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry)** — **Pave Native** cross-platform desktop hardware monitor (~134 KB) pairing a Z3-proved `Only: alloc` hysteresis alert core + adaptive SVG sparklines + flicker-free WebView updates with a zero-dependency Linux D-Bus SNI tray, live OS light/dark theme sync, Keychain, and SQLite export.
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — 7-day Open-Meteo dashboard using HTML + strict XML RSS 2.0 views, `ext/pave/router`, `ext/http/{client,middleware,server}`, and `ext/storage/cache`.
 - **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text search UI pairing a BLAKE3-pinned Rust `## Wasm` search engine (`fst` + Snowball + BM25) with live Pave HATEOAS search-as-you-type.
 - **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Real-time Bluesky Jetstream firehose (`wss://` TLS 1.3 + SSE) with isomorphic `client/radar.trn.v.md` and bidirectional `client/cloud.trn.v.md` ↔ Three.js 3D word cloud.
@@ -113,4 +124,4 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 
 ---
 
-**Next:** [[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]]
+**Next:** [[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]] · [[Pave Native & Mobile|Pave-Native]]

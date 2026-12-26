@@ -334,11 +334,11 @@
               </div>
               <div>
                 <dt>Real-Time &amp; Ops</dt>
-                <dd><code>PubSubHub</code> for SSE and RFC 6455 WebSockets, built-in <code>/healthz</code>, <code>/readyz</code>, OpenTelemetry spans, and Prometheus <code>/metrics</code>.</dd>
+                <dd><code>PubSubHub</code> for SSE and RFC 6455 WebSockets, pre-wired <code>/healthz</code>, <code>/readyz</code>, Prometheus <code>/metrics</code> RED latency histograms (<code>ext/pave/ops</code> + <code>ext/otel/http</code>), and batched OTLP JSON export.</dd>
               </div>
               <div>
-                <dt>Zero-Socket Testing</dt>
-                <dd><code>ext/pave/testing</code> runs full controller request/response suites directly in memory without opening ports.</dd>
+                <dt>Agent-Assisted &amp; Zero-Socket Tests</dt>
+                <dd><code>terrane init --pave</code> / <code>--api</code> bundles <code>.agents/skills/pave-architect/SKILL.md</code>, MCP oracle tools (<code>terrane_pave_plan</code> &amp; <code>terrane_pave_audit</code>), and a starter in-memory <code>ext/pave/testing</code> suite.</dd>
               </div>
             </dl>
           </div>
@@ -346,17 +346,19 @@
 
         <div class="exhibit">
           <div class="exhibit-caption exhibit-caption-row">
-            <span><span class="exhibit-label">Listing 1</span> Scaffold &amp; Run a Pave Web App</span>
+            <span><span class="exhibit-label">Listing 1</span> Scaffold, Verify, Test &amp; Run a Pave Web App</span>
             <a class="inline-ref" href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Web Guide</a>
           </div>
-          <pre class="code-plate"><code># Scaffold a verified Pave web application (views, assets, routes, tests)
-terrane init my_app --web
+          <pre class="code-plate"><code># Scaffold a verified Pave app (views, assets, ops /metrics, tests, pave-architect skill)
+terrane init my-app --pave    # or --web / --api
+cd my-app
 
-# Run with live browser hot-reload on save
-terrane dev my_app
+# Prove contracts with Z3 &amp; run zero-socket ext/pave/testing suite
+terrane verify . &amp;&amp; terrane test .
 
-# Build a single standalone native binary (zero Node, zero npm)
-terrane build my_app --native -o ./my_app</code></pre>
+# Iterate with live hot-reload, or build one standalone native binary
+terrane dev . -- --port 8080
+terrane build . --native -o ./my-app</code></pre>
         </div>
       </section>
 
@@ -485,7 +487,9 @@ terrane build my_app --native -o ./my_app</code></pre>
         <h2 class="sec-heading"><span class="sec-num">§ 6</span> Guides, Examples &amp; Further Reading</h2>
         <ul class="doc-ref-list">
           <li><a href="videos.html">Terrane Video Walkthroughs &amp; Playlist</a> — Watch the Pave web demo alongside the Terrane overview and upcoming Pave Native episodes.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Web Framework Guide (Wiki)</a> — Full topic series covering routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, and testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Framework Hub &amp; Web Guide (Wiki)</a> — Full topic series covering agent-assisted <code>--pave</code> setup, routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, OTel RED metrics, and testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Native">Pave Native (Desktop) &amp; Mobile Guide (Wiki)</a> — Capability-seam architecture, pure Z3-verified D-Bus SNI tray, live OS theme sync, <code>ffi/*</code> reference, and Phases 2–3 / Mobile roadmap.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (Wiki)</a> — Wire coding agents to <code>terrane mcp</code> including <code>terrane_pave_plan</code> and <code>terrane_pave_audit</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/notes"><code>examples/notes</code></a> — Full-stack Pave + SQLite + Google OAuth/OIDC + CLI flagship app.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Native desktop hardware monitor with GNOME/KDE D-Bus SNI top-bar tray, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/skypulse"><code>examples/skypulse</code></a> &amp; <a href="https://github.com/bradwestness/terrane/tree/main/examples/peercall"><code>examples/peercall</code></a> — Live Bluesky Jetstream SSE/Wasm radar and zero-JS WebRTC PWA built on Pave.</li>

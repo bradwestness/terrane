@@ -7,11 +7,9 @@
 - [[Building Apps & Extensions|Building-Apps]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
-### Frameworks (`Pave` & `Weir`)
-- **[[Weir Stocks & Flows Framework|Weir]]** (`ext/weir` + `terrane gen weir`)
-
-### Pave Web Framework
-- [[Overview & Quick Start|Pave-Web-Framework]]
+### Pave Framework Family
+- [[Overview & Quick Start|Pave-Web-Framework]] (Web · Native · Mobile)
+- [[Pave Native (Desktop) & Mobile|Pave-Native]]
 - [[Routing & Controllers|Pave-Routing-and-Requests]]
 - [[Views, Layouts & Templates|Pave-Views-and-Templates]]
 - [[Static Assets & Streaming|Pave-Assets-and-Static-Files]]
@@ -20,6 +18,9 @@
 - [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]]
 - [[Real-Time SSE, WS & PubSub|Pave-Realtime-SSE-and-WebSockets]]
 - [[Persistence, Ops & Testing|Pave-Data-Persistence-Observability-and-Testing]]
+
+### Weir Framework (`ext/weir`)
+- **[[Weir Stocks & Flows Framework|Weir]]** (`--weir`, `gen weir`, `/simulate` UI)
 
 ### Extensions (`plates/ext/` & `ffi/`)
 - [[Overview & Directory|Extensions]]
