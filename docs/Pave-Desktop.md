@@ -33,9 +33,9 @@ Because `plates/ext/pave/` remains 100% `ffi`-free, web apps never inherit FFI r
 
 ---
 
-## Phases 1–2 (Shipped): Desktop Runtime, Event Ring, Tray & WebViews
+## Phases 1–3 (Shipped): Desktop Runtime, Event Ring, Tray, `## App` Manifest & Packaging CLI
 
-All Phase 1 and Phase 2 desktop primitives are shipped under `plates/pave_desktop/` and `plates/ffi/` and verified across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plates/ffi/`, `cli/plate/app_manifest`, and `terrane bundle` / `terrane install` / `terrane init --desktop` across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
@@ -88,11 +88,47 @@ terrane build examples/host_telemetry --native -o /tmp/host_telemetry
 
 ---
 
-## Roadmap: Pave Desktop Phase 3 & Pave Mobile
+## Declarative `## App` Manifest, Default Icons & Packaging CLI (Phase 3)
+
+Declare desktop application metadata directly inside `_plate.trn.v.md` under `## App`:
+
+```markdown
+## App
+- Id: `terrane-host-telemetry`
+- Name: `Terrane Host Telemetry`
+- Mode: `tray`
+- Theme: `system`
+- Window: `680x340`
+- Categories: `System;Monitor;`
+- SingleInstance: `true`
+- Args: `--desktop`
+```
+
+Optional keys `Icon: assets/icon.svg` and `TrayIcon: assets/tray-symbolic.svg` override the built-in default Pave SVG/ICO icons (rounded dark slate tile with cyan/emerald/indigo strata bars, monochrome Adwaita/Freedesktop `#bebebe` symbolic tray SVG, and synthesized `16x16` 32-bit BGRA Windows `.ico`).
+
+```bash
+# Scaffold a new Pave Desktop app (pure core + pave_desktop/app shell + ## App + unit tests)
+terrane init my-desktop-app --desktop
+
+# Package cross-platform desktop bundles from ## App
+terrane bundle examples/host_telemetry --target linux-x86_64 -o dist/linux
+terrane bundle examples/host_telemetry --target macos-arm64  -o dist/macos
+terrane bundle examples/host_telemetry --target windows-x86_64 -o dist/windows
+
+# Build and install natively on the current OS (atomic binary swap + icons + desktop entry)
+terrane install examples/host_telemetry
+```
+
+- **Linux:** `bin/<id>`, `share/applications/<id>.desktop` (`StartupWMClass=<id>`, `Icon=<id>`), `share/icons/hicolor/scalable/apps/<id>.svg`, and `share/icons/hicolor/symbolic/apps/<id>-symbolic.svg` (`terrane install` installs into `~/.local` / `$XDG_DATA_HOME` with atomic `.new` rename and icon cache refresh).
+- **macOS:** `<Name>.app/Contents/{MacOS/<id>,Info.plist,Resources/<id>.svg,<id>-symbolic.svg}` (`NSRequiresAquaSystemAppearance=false` for live dark/light mode, `LSUIElement=true` when `Mode: tray`, installed into `~/Applications`).
+- **Windows:** `<id>.exe`, side-by-side `<id>.exe.manifest` (`PerMonitorV2` DPI awareness, Win10/11 compatibility, `asInvoker`), `<id>.ico`, and `<id>.svg` (installed into `%LOCALAPPDATA%\Programs\<id>`).
+
+---
+
+## Roadmap: Pave Mobile
 
 Tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md):
 
-- **Pave Desktop Phase 3 — Declarative `## App` Manifest & Packaging CLI:** `## App` section in `_plate.trn.v.md` (`Id`, `Name`, `Icon`, `TrayIcon`, `Mode: tray|window`, `Theme: system|dark|light`, `Window`, `Categories`, `SingleInstance`), `terrane bundle` / `terrane install` (Linux `.desktop` + hicolor SVG/symbolic icons, macOS `.app` + `Info.plist`/`.icns`, Windows PE `.rsrc` `.ico`/manifest), and `terrane init --desktop`.
 - **Pave Mobile (iOS & Android):** Compiles the exact same Z3-verified `Only: alloc` core and Pave HTML/SVG views into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
 
 ---

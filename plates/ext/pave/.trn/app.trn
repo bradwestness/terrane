@@ -251,7 +251,11 @@
           (do (call app::res_header res "Cache-Control" "no-store"))
           (do (call app::res_text res 200 boot_token))
           (ret true)))
-      (if (call app::req_is req "GET" "/favicon.ico")
-        (then (do (call app::res_empty res 204)) (ret true)))
+      (if (or (call app::req_is req "GET" "/favicon.svg") (call app::req_is req "GET" "/favicon.ico"))
+        (then
+          (let svg (call pg::default_pave_icon_svg))
+          (do (call app::res_header res "Cache-Control" "public, max-age=86400"))
+          (do (call app::res_bytes_slice res 200 "image/svg+xml; charset=utf-8" svg 0 (len svg)))
+          (ret true)))
       (ret false)))
 )

@@ -104,7 +104,7 @@
         <div class="article-meta">
           <span>Pave (Web · Shipped)</span>
           <span aria-hidden="true">·</span>
-          <span>Pave Desktop (Phases 1–2 Shipped)</span>
+          <span>Pave Desktop (Shipped)</span>
           <span aria-hidden="true">·</span>
           <span>Pave Mobile (iOS &amp; Android · Roadmap)</span>
         </div>
@@ -147,7 +147,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave Desktop</th>
-                <td>Linux, macOS, Windows · <code>pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + Event Ring (<strong>Phases 1–2</strong>)</td>
+                <td>Linux, macOS, Windows · <code>pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + <code>## App</code> / <code>bundle</code> / <code>install</code> (<strong>Shipped</strong>)</td>
               </tr>
               <tr>
                 <th scope="row">Pave Mobile</th>
@@ -395,21 +395,21 @@ terrane build . --native -o ./my-app</code></pre>
 
           <div class="arch-card">
             <div class="video-card-head">
-              <span class="status-pill status-progress">Phase 3 Next</span>
+              <span class="status-pill status-shipped">Phase 3 Shipped</span>
             </div>
-            <h3>Declarative <code>## App</code> Manifests &amp; One-Command Install</h3>
+            <h3>Declarative <code>## App</code> Manifests, Default Icons &amp; Packaging CLI</h3>
             <dl class="def-list">
               <div>
-                <dt><code>## App</code> Manifest</dt>
-                <dd>Declare <code>Id</code>, <code>Name</code>, single-source SVG <code>Icon</code>/<code>TrayIcon</code>, <code>Mode: tray|window</code>, <code>Theme: system</code>, and <code>SingleInstance</code> right in <code>_plate.trn.v.md</code>.</dd>
+                <dt><code>## App</code> Manifest &amp; Default Pave Icon</dt>
+                <dd>Declare <code>Id</code>, <code>Name</code>, optional SVG <code>Icon</code>/<code>TrayIcon</code>, <code>Mode: tray|window</code>, <code>Theme: system</code>, and <code>Window</code> in <code>_plate.trn.v.md</code>—falling back automatically to the built-in Pave SVG/ICO icon (also served on <code>/favicon.svg</code> in Pave web apps).</dd>
               </div>
               <div>
                 <dt><code>terrane bundle</code> &amp; <code>install</code></dt>
-                <dd>Emit and locally install Linux <code>.desktop</code> + hicolor icons, macOS <code>.app</code> bundles (<code>Info.plist</code> + <code>.icns</code>), and Windows PE icon/DPI manifests in one command.</dd>
+                <dd>Emit and atomically install Linux <code>.desktop</code> + hicolor/symbolic SVG icons, macOS <code>.app</code> bundles (<code>Info.plist</code> + dark-mode support), and Windows <code>PerMonitorV2</code> <code>.exe.manifest</code> + <code>.ico</code> in one command.</dd>
               </div>
               <div>
                 <dt><code>terrane init --desktop</code></dt>
-                <dd>Scaffold a ready-to-run Pave Desktop plate with Z3-verified pure core, declarative manifest, and packaging scripts.</dd>
+                <dd>Scaffold a ready-to-run Pave Desktop plate with a Z3-verified <code>Only: alloc</code> core, <code>pave_desktop/app</code> shell, <code>## App</code> manifest, and pure unit test suite.</dd>
               </div>
             </dl>
           </div>

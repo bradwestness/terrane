@@ -10,6 +10,7 @@ Cross-platform Host Telemetry desktop app built on `pave_desktop/app`, wiring Z3
 ## Dependencies
 - `host_telemetry/core` (allow: `alloc`)
 - `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
 - `pave_desktop/app` (allow: `alloc, clock, ffi`)

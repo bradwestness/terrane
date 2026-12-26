@@ -23785,11 +23785,13 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 st, hdrs, _ = do_req("GET", "/go", {"Pave-Request": "true"})
                 assert st == 200 and hdrs.get("pave-redirect") == "/orgs/a%20b/notes/7"
 
-                # Built-in dev boot & favicon
+                # Built-in dev boot & default Pave SVG favicon
                 st, _, body = do_req("GET", "/__dev/boot")
                 assert st == 200 and body == b"boot-42"
-                st, _, _ = do_req("GET", "/favicon.ico")
-                assert st == 204
+                st, hdrs, body = do_req("GET", "/favicon.ico")
+                assert st == 200 and "image/svg+xml" in hdrs.get("content-type", "") and b"<svg " in body
+                st, hdrs, body = do_req("GET", "/favicon.svg")
+                assert st == 200 and "image/svg+xml" in hdrs.get("content-type", "") and b"#38bdf8" in body
             finally:
                 if platform.system() != "Windows":
                     proc.send_signal(signal.SIGTERM)
@@ -27362,6 +27364,108 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             codes = {f["code"] for f in aud_bad["findings"]}
             assert aud_bad["ok"] is False and "MISSING_CSRF_GUARD" in codes and "PLAINTEXT_SECRET" in codes, aud_bad
 
+    def test_pave_desktop_phase3_manifest_bundle_install_and_favicon(self) -> None:
+        """Suite #106: Pave Desktop Phase 3 (## App manifest, default Pave SVG/ICO icons, terrane init --desktop, terrane bundle across Linux/macOS/Windows, terrane install, and ext/pave SVG favicon)."""
+        # 1. Verify pure ## App manifest & icon encoder + ext/pave default SVG favicon
+        r_am = run_cmd([self.terrane, "verify", "plates/cli/plate/app_manifest.trn.v.md"], cwd=self.repo_root)
+        assert b"verify ok:" in r_am.stdout, r_am.stderr.decode("utf-8", "replace")
+        r_pg = run_cmd([self.terrane, "verify", "plates/ext/pave/page.trn.v.md"], cwd=self.repo_root)
+        assert b"verify ok:" in r_pg.stdout, r_pg.stderr.decode("utf-8", "replace")
+        r_ht = run_cmd([self.terrane, "lint", "examples/host_telemetry", "--profile", "wasm"], cwd=self.repo_root)
+        assert b"lint ok:" in r_ht.stdout, r_ht.stderr.decode("utf-8", "replace")
+
+        with tempfile.TemporaryDirectory(prefix="terrane-pave-p3-") as td:
+            ws = Path(td)
+            for sub in ("std", "ext", "ffi", "pave_desktop"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = ws / "plates" / sub
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(src_p, dst_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+
+            # 2. terrane init --pave emits default /favicon.svg head tag
+            r_web = run_cmd([self.terrane, "init", "fav-web", "--pave", "--json"], cwd=ws)
+            assert json.loads(r_web.stdout.decode("utf-8"))["mode"] == "web"
+            idx_html = (ws / "fav-web" / "views" / "index.html").read_text(encoding="utf-8")
+            assert 'href="/favicon.svg"' in idx_html, idx_html
+
+            # 3. terrane init --desktop scaffolds verifiable pure core + pave_desktop/app shell + tests
+            r_d = run_cmd([self.terrane, "init", "desk-demo", "--desktop", "--json"], cwd=ws)
+            meta_d = json.loads(r_d.stdout.decode("utf-8"))
+            assert meta_d["mode"] == "desktop", meta_d
+            dproj = ws / "desk-demo"
+            assert "## App" in (dproj / "_plate.trn.v.md").read_text(encoding="utf-8")
+            r_dv = run_cmd([self.terrane, "verify", "."], cwd=dproj)
+            assert b"verify dir ok: 2/2" in r_dv.stdout, r_dv.stderr.decode("utf-8", "replace")
+            r_dt = run_cmd([self.terrane, "test", "."], cwd=dproj)
+            assert b"1/1 test suite(s) passed" in r_dt.stdout, r_dt.stderr.decode("utf-8", "replace")
+            exe_name = "desk_demo.exe" if os.name == "nt" else "desk_demo"
+            bin_out = dproj / exe_name
+            run_cmd([self.terrane, "build", ".", "--native", "-o", str(bin_out)], cwd=dproj)
+            r_run = run_cmd([str(bin_out), "--headless"], cwd=dproj)
+            assert b"pave desktop ok" in r_run.stdout, r_run.stdout
+
+            # 4. terrane bundle examples/host_telemetry across Linux, macOS, and Windows targets
+            b_lin = ws / "bundle-linux"
+            b_mac = ws / "bundle-macos"
+            b_win = ws / "bundle-windows"
+            j_lin = json.loads(
+                run_cmd(
+                    [self.terrane, "bundle", "examples/host_telemetry", "-o", str(b_lin), "--target", "linux-x86_64", "--no-verify", "--json"],
+                    cwd=self.repo_root,
+                ).stdout.decode("utf-8")
+            )
+            assert j_lin["ok"] is True and j_lin["id"] == "terrane-host-telemetry" and j_lin["bytes"] > 10000, j_lin
+            desk = (b_lin / "share" / "applications" / "terrane-host-telemetry.desktop").read_text(encoding="utf-8")
+            assert "StartupWMClass=terrane-host-telemetry" in desk and "Exec=terrane-host-telemetry --desktop" in desk, desk
+            svg_app = (b_lin / "share" / "icons" / "hicolor" / "scalable" / "apps" / "terrane-host-telemetry.svg").read_text(encoding="utf-8")
+            svg_sym = (b_lin / "share" / "icons" / "hicolor" / "symbolic" / "apps" / "terrane-host-telemetry-symbolic.svg").read_text(encoding="utf-8")
+            assert "<svg " in svg_app and "#38bdf8" in svg_app and "<svg " in svg_sym and "#bebebe" in svg_sym
+
+            j_mac = json.loads(
+                run_cmd(
+                    [self.terrane, "bundle", "examples/host_telemetry", "-o", str(b_mac), "--target", "macos-arm64", "--no-verify", "--json"],
+                    cwd=self.repo_root,
+                ).stdout.decode("utf-8")
+            )
+            assert j_mac["ok"] is True and j_mac["bytes"] > 10000, j_mac
+            app_root = b_mac / "Terrane Host Telemetry.app" / "Contents"
+            plist = (app_root / "Info.plist").read_text(encoding="utf-8")
+            assert "cc.terrane.terrane-host-telemetry" in plist and "<key>LSUIElement</key>" in plist and "<key>NSRequiresAquaSystemAppearance</key>" in plist, plist
+            assert (app_root / "MacOS" / "terrane-host-telemetry").exists()
+            assert (app_root / "Resources" / "terrane-host-telemetry.svg").exists()
+
+            j_win = json.loads(
+                run_cmd(
+                    [self.terrane, "bundle", "examples/host_telemetry", "-o", str(b_win), "--target", "windows-x86_64", "--no-verify", "--json"],
+                    cwd=self.repo_root,
+                ).stdout.decode("utf-8")
+            )
+            assert j_win["ok"] is True and j_win["bytes"] > 10000, j_win
+            wmf = (b_win / "terrane-host-telemetry.exe.manifest").read_text(encoding="utf-8")
+            assert "PerMonitorV2" in wmf and 'name="terrane-host-telemetry"' in wmf, wmf
+            ico_raw = (b_win / "terrane-host-telemetry.ico").read_bytes()
+            assert len(ico_raw) == 1150 and ico_raw[:6] == b"\x00\x00\x01\x00\x01\x00", (len(ico_raw), ico_raw[:6])
+
+            # 5. terrane install examples/host_telemetry into isolated -o prefix
+            inst_dir = ws / "install-prefix"
+            j_inst = json.loads(
+                run_cmd(
+                    [self.terrane, "install", "examples/host_telemetry", "-o", str(inst_dir), "--no-verify", "--json"],
+                    cwd=self.repo_root,
+                ).stdout.decode("utf-8")
+            )
+            assert j_inst["ok"] is True and j_inst["action"] == "install" and Path(j_inst["binary"]).exists(), j_inst
+            if sys.platform.startswith("linux"):
+                assert (inst_dir / "share" / "applications" / "terrane-host-telemetry.desktop").exists()
+                assert (inst_dir / "share" / "icons" / "hicolor" / "scalable" / "apps" / "terrane-host-telemetry.svg").exists()
+            elif sys.platform == "darwin":
+                assert (inst_dir / "Terrane Host Telemetry.app" / "Contents" / "Info.plist").exists()
+            elif os.name == "nt":
+                assert (inst_dir / "terrane-host-telemetry.exe.manifest").exists()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27493,6 +27597,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_weir_init_template_and_mcp_oracle,
             self.test_weir_dev_hotreload_and_ui_simulator,
             self.test_pave_architect_init_skill_and_mcp_oracle,
+            self.test_pave_desktop_phase3_manifest_bundle_install_and_favicon,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
