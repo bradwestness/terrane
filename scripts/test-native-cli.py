@@ -23785,11 +23785,13 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 st, hdrs, _ = do_req("GET", "/go", {"Pave-Request": "true"})
                 assert st == 200 and hdrs.get("pave-redirect") == "/orgs/a%20b/notes/7"
 
-                # Built-in dev boot & favicon
+                # Built-in dev boot & default Pave SVG favicon
                 st, _, body = do_req("GET", "/__dev/boot")
                 assert st == 200 and body == b"boot-42"
-                st, _, _ = do_req("GET", "/favicon.ico")
-                assert st == 204
+                st, hdrs, body = do_req("GET", "/favicon.ico")
+                assert st == 200 and "image/svg+xml" in hdrs.get("content-type", "") and b"<svg " in body
+                st, hdrs, body = do_req("GET", "/favicon.svg")
+                assert st == 200 and "image/svg+xml" in hdrs.get("content-type", "") and b"#38bdf8" in body
             finally:
                 if platform.system() != "Windows":
                     proc.send_signal(signal.SIGTERM)
