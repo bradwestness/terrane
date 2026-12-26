@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Verified-Only Unchecked Native Codegen Gate (`native/common/{state,x64_isa,a64_isa}`, `native/{x86_64_elf,arm64_elf,arm64_macho,x86_64_pe}/emit`, `tools/terrane_build`):**
+  - Gated zero-check native memory accesses (`load`, `load_u8`, `store`, `store_u8`, `subslice_bytes`, `subslice_buf`, `copy_bytes`) strictly on Z3 verification (`st[155] == 0` -> zero extra instructions; `st[155] == 1` whenever `--no-verify` is passed -> inline unsigned bounds checks trapping via `ud2`/`udf #0` into Terrane's symbolized crash handler across Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64).
+  - Added `emit_native_*_opts` and `prepare_harness_*_opts` flags across all 4 native targets, isolated `.terrane/cache/artifacts` cache keys (`native` vs `native-checked` / `native-prof` vs `native-prof-checked`), updated `benchmarks/{httparena,web_frameworks}/Dockerfile` to build fully Z3-verified without `--no-verify`, and added E2E regression suite `test_verified_only_unchecked_codegen_gate`.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added

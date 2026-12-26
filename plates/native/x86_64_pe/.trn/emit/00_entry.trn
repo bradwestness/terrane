@@ -33,7 +33,7 @@
       (ret true)))
 
   (fn prepare_inner_x64_pe
-    (params (ref source bytes) (val prune_fns bool))
+    (params (ref source bytes) (val prune_fns bool) (val flags i64))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
@@ -46,6 +46,7 @@
       (if (or (le nc 0) (gt nc 1000000) (lt first_n 0))
         (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
       (let ctx (call cs::new_emit_state nc))
+      (if (ne (band flags 2) 0) (then (store (get ctx st) 155 1)))
       (do (call cs::collect_module_items ctx source ast first_n))
       (if (ne (load (get ctx st) 1) 1) (then (ret ctx)))
       (let main_idx (load (get ctx st) 11))
@@ -89,7 +90,14 @@
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
-    (body (ret (call prepare_inner_x64_pe source false))))
+    (body (ret (call prepare_inner_x64_pe source false 0))))
+
+  (fn prepare_harness_x64_pe_opts
+    (params (ref source bytes) (val flags i64))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_x64_pe source false flags))))
 
   (fn finalize_harness_x64_pe
     (params (ref ctx cs::EmitState) (mut final_code bytes))
@@ -119,14 +127,14 @@
       (let bin (call pe::pack_pe64_x86_64_opts final_code ro_patched need_ws2 need_bcrypt))
       (ret (call cs::finish_emit_binary bin))))
 
-  (fn emit_native_pe64_x86_64
-    (params (ref source bytes))
+  (fn emit_native_pe64_x86_64_opts
+    (params (ref source bytes) (val flags i64))
     (eff alloc)
     (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let ctx (call prepare_inner_x64_pe source true))
+      (let ctx (call prepare_inner_x64_pe source true flags))
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
@@ -135,4 +143,12 @@
       (let fc (alloc_bytes clen))
       (copy_bytes fc 0 code_buf 0 clen)
       (ret (call finalize_harness_x64_pe ctx fc))))
+
+  (fn emit_native_pe64_x86_64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body (ret (call emit_native_pe64_x86_64_opts source 0))))
 )

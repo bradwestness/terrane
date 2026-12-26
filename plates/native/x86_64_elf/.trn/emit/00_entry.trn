@@ -5,11 +5,13 @@
   (use native/common/elf64 as elf)
 
   (fn prepare_inner_x64_elf
-    (params (ref source bytes) (val prune_fns bool) (val prof_mode bool))
+    (params (ref source bytes) (val prune_fns bool) (val flags i64))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
     (body
+      (let prof_mode (ne (band flags 1) 0))
+      (let chk_bounds (ne (band flags 2) 0))
       (let ast (call cs::parse_source_ast source))
       (if (lt (len ast) 4)
         (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
@@ -19,6 +21,7 @@
         (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
       (let ctx (call cs::new_emit_state nc))
       (if prof_mode (then (store (get ctx st) 144 1)))
+      (if chk_bounds (then (store (get ctx st) 155 1)))
       (do (call cs::collect_module_items ctx source ast first_n))
       (if (ne (load (get ctx st) 1) 1) (then (ret ctx)))
       (let main_idx (load (get ctx st) 11))
@@ -90,14 +93,21 @@
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
-    (body (ret (call prepare_inner_x64_elf source false false))))
+    (body (ret (call prepare_inner_x64_elf source false 0))))
 
   (fn prepare_harness_x64_elf_prof
     (params (ref source bytes))
     (eff alloc)
     (req (le (len source) 4194303))
     (ret cs::EmitState)
-    (body (ret (call prepare_inner_x64_elf source false true))))
+    (body (ret (call prepare_inner_x64_elf source false 1))))
+
+  (fn prepare_harness_x64_elf_opts
+    (params (ref source bytes) (val flags i64))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ret cs::EmitState)
+    (body (ret (call prepare_inner_x64_elf source false flags))))
 
   (fn patch_elf_got_relocs_buf
     (params (mut code bytes) (ref ctx cs::EmitState) (val got_rel_to_code i64))
@@ -160,13 +170,13 @@
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_elf64_x86_64_inner
-    (params (ref source bytes) (val prof_mode bool))
+    (params (ref source bytes) (val flags i64))
     (eff alloc)
     (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let ctx (call prepare_inner_x64_elf source true prof_mode))
+      (let ctx (call prepare_inner_x64_elf source true flags))
       (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
@@ -183,7 +193,7 @@
     (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
-    (body (ret (call emit_native_elf64_x86_64_inner source false))))
+    (body (ret (call emit_native_elf64_x86_64_inner source 0))))
 
   (fn emit_native_elf64_x86_64_prof
     (params (ref source bytes))
@@ -191,5 +201,13 @@
     (req (le (len source) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
-    (body (ret (call emit_native_elf64_x86_64_inner source true))))
+    (body (ret (call emit_native_elf64_x86_64_inner source 1))))
+
+  (fn emit_native_elf64_x86_64_opts
+    (params (ref source bytes) (val flags i64))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body (ret (call emit_native_elf64_x86_64_inner source flags))))
 )

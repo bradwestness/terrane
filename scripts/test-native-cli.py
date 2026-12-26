@@ -25405,6 +25405,132 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 pass
             t_srv.join(timeout=2.0)
 
+    def test_verified_only_unchecked_codegen_gate(self) -> None:
+        """Verify zero-check native codegen is gated on Z3 verification while --no-verify
+        emits hardware-enforced bounds checks (ud2/udf #0) across load, store, subslice,
+        and copy_bytes on all 4 native targets."""
+        with tempfile.TemporaryDirectory(prefix="trn_vgate_") as td:
+            ws = Path(td)
+            # 1. Valid Z3-verified module with load_u8, store_u8, subslice_bytes, copy_bytes
+            valid_trn = ws / "valid.trn"
+            valid_trn.write_text(
+                """(module valid_bounds
+  (fn work
+    (params (val idx i64))
+    (eff alloc)
+    (req (and (ge idx 0) (lt idx 8)))
+    (ret i64)
+    (body
+      (let a (alloc_bytes 8))
+      (store_u8 a idx 42)
+      (let b (alloc_bytes 8))
+      (copy_bytes b 0 a 0 8)
+      (let s (subslice_bytes b idx 1))
+      (ret (load_u8 s 0))))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc io)
+    (ret i64)
+    (body
+      (let v (call work 3))
+      (do (host io.write_i64 v) (host io.write_bytes "\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            # Verified binary MUST be strictly smaller than --no-verify binary on all 4 targets
+            for tgt, magic in (
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ):
+                b_ver = ws / f"valid_ver_{tgt}"
+                b_chk = ws / f"valid_chk_{tgt}"
+                run_cmd([self.terrane, "emit", str(valid_trn), "--target", tgt, "-o", str(b_ver)], cwd=ws)
+                run_cmd([self.terrane, "emit", str(valid_trn), "--target", tgt, "--no-verify", "-o", str(b_chk)], cwd=ws)
+                ver_bytes = b_ver.read_bytes()
+                chk_bytes = b_chk.read_bytes()
+                assert ver_bytes.startswith(magic), f"bad verified magic for {tgt}"
+                assert chk_bytes.startswith(magic), f"bad checked magic for {tgt}"
+                assert chk_bytes != ver_bytes, f"expected --no-verify binary to differ from verified binary for {tgt}"
+                if tgt in ("linux-x86_64", "linux-arm64"):
+                    assert len(chk_bytes) > len(ver_bytes), (
+                        f"expected --no-verify binary to be larger for {tgt}: "
+                        f"checked={len(chk_bytes)} vs verified={len(ver_bytes)}"
+                    )
+                elif tgt == "windows-x86_64":
+                    assert chk_bytes.count(b"\x0f\x0b") > ver_bytes.count(b"\x0f\x0b"), (
+                        f"expected extra ud2 traps in --no-verify PE64 binary"
+                    )
+                else:
+                    assert chk_bytes.count(b"\x43\x00\x00\x54\x00\x00\x00\x00") > ver_bytes.count(b"\x43\x00\x00\x54\x00\x00\x00\x00"), (
+                        f"expected extra b.lo +8; udf #0 traps in --no-verify Mach-O ARM64 binary"
+                    )
+            # Cache isolation: re-emitting verified after --no-verify MUST still return the smaller verified binary
+            b_ver_cached = ws / exe("valid_ver_cached")
+            b_chk_cached = ws / exe("valid_chk_cached")
+            run_cmd([self.terrane, "emit", str(valid_trn), "--native", "--no-verify", "-o", str(b_chk_cached)], cwd=ws)
+            run_cmd([self.terrane, "emit", str(valid_trn), "--native", "-o", str(b_ver_cached)], cwd=ws)
+            assert b_chk_cached.read_bytes() != b_ver_cached.read_bytes(), (
+                "artifact cache failed to isolate verified unchecked vs --no-verify checked builds"
+            )
+            assert run_cmd([str(b_ver_cached)], cwd=ws).stdout.strip() == b"42"
+            assert run_cmd([str(b_chk_cached)], cwd=ws).stdout.strip() == b"42"
+
+            # 2. Deliberately out-of-bounds cases: Z3 MUST reject verified builds, and --no-verify
+            #    MUST cleanly trap (SIGILL / ILLEGAL_INSTRUCTION with symbolized backtrace) instead of OOB R/W.
+            oob_cases = [
+                ("load_oob_hi", "(let b (alloc_bytes 4)) (ret (load_u8 b 4))"),
+                ("load_oob_neg", "(let b (alloc_bytes 4)) (let i (sub 0 1)) (ret (load_u8 b i))"),
+                ("store_oob_hi", "(let b (alloc_bytes 4)) (store_u8 b 4 99) (ret 0)"),
+                ("subslice_oob", "(let b (alloc_bytes 4)) (let s (subslice_bytes b 2 3)) (ret (len s))"),
+                ("subslice_neg", "(let b (alloc_bytes 4)) (let o (sub 0 1)) (let s (subslice_bytes b o 1)) (ret (len s))"),
+                ("copy_oob_dst", "(let a (alloc_bytes 4)) (let b (alloc_bytes 2)) (copy_bytes b 0 a 0 4) (ret 0)"),
+                ("copy_oob_src", "(let a (alloc_bytes 2)) (let b (alloc_bytes 4)) (copy_bytes b 0 a 1 2) (ret 0)"),
+            ]
+            for cname, body in oob_cases:
+                bad_trn = ws / f"{cname}.trn"
+                bad_trn.write_text(
+                    f"""(module {cname}
+  (fn trigger_oob
+    (params)
+    (eff alloc)
+    (ret i64)
+    (body
+      {body}))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc)
+    (ret i64)
+    (body (ret (call trigger_oob))))
+)
+""",
+                    encoding="utf-8",
+                )
+                bad_bin = ws / exe(cname)
+                # Verified emit MUST fail Z3 verification
+                ver_res = run_cmd([self.terrane, "emit", str(bad_trn), "--native", "-o", str(bad_bin)], cwd=ws, expect_ok=False)
+                assert ver_res.returncode != 0, f"expected Z3 to reject {cname}, got rc=0"
+                # --no-verify emit succeeds with runtime checks, and execution traps cleanly
+                run_cmd([self.terrane, "emit", str(bad_trn), "--native", "--no-verify", "-o", str(bad_bin)], cwd=ws)
+                tr = run_cmd([str(bad_bin)], cwd=ws, expect_ok=False)
+                assert tr.returncode != 0, f"expected --no-verify {cname} to trap, got rc=0"
+                err_txt = tr.stderr.decode("utf-8", errors="replace")
+                assert ("SIGILL" in err_txt) or ("ILLEGAL_INSTRUCTION" in err_txt), (
+                    f"expected SIGILL/ILLEGAL_INSTRUCTION crash diagnostic for {cname}, got rc={tr.returncode} stderr={err_txt!r}"
+                )
+                assert ("trigger_oob" in err_txt) or ("main" in err_txt) or cname.startswith("copy_"), (
+                    f"expected symbolized trigger_oob/main frame in backtrace for {cname}: {err_txt!r}"
+                )
+
+            # 3. `terrane run --no-verify` also enforces runtime bounds checks
+            run_oob = run_cmd([self.terrane, "run", str(ws / "load_oob_hi.trn"), "--no-verify"], cwd=ws, expect_ok=False)
+            assert run_oob.returncode != 0, "expected `terrane run --no-verify` to trap on OOB load"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25522,6 +25648,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_parallel_work_stealing_and_batched_uring_io,
             self.test_terrane_clean_and_bounded_cache_gc,
             self.test_examples_ruleflow_kafka_rules_engine,
+            self.test_verified_only_unchecked_codegen_gate,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

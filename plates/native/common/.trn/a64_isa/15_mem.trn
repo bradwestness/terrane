@@ -24,6 +24,7 @@
         (then (store (get ctx st) 123 (add base (select prof 116 104)))))))
 
   ; Emit memmove-safe wide (16B ldp/stp + 8B + 1B tail) __rt_copy_bytes(x0=dst, x1=doff, x2=src, x3=soff, x4=cnt) -> x0=0.
+  ; When st[155] == 1 (--no-verify), prepends unsigned dst/src bounds checks trapping via udf #0.
   (fn a64_emit_rt_copy_bytes
     (params (mut ctx cs::EmitState))
     (eff)
@@ -31,6 +32,9 @@
     (body
       (let st (get ctx st))
       (store st 16 (load st 0))
+      (if (eq (load st 155) 1)
+        (then
+          (do (call cs::emit_raw_bytes ctx "\x09\x00\x40\xf9\x3f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00\x29\x01\x01\xcb\x9f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00\x49\x00\x40\xf9\x7f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00\x29\x01\x03\xcb\x9f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00"))))
       (do (call cs::emit_raw_bytes ctx "\x9f\x00\x00\xf1\x4d\x05\x00\x54\x09\x04\x40\xf9\x29\x01\x01\x8b\x4a\x04\x40\xf9\x4a\x01\x03\x8b\x3f\x01\x0a\xeb\x48\x02\x00\x54\x9f\x40\x00\xf1\xa3\x00\x00\x54\x4b\x31\xc1\xa8\x2b\x31\x81\xa8\x84\x40\x00\xd1\xfb\xff\xff\x17\x9f\x20\x00\xf1\x83\x00\x00\x54"))
       (do (call cs::emit_raw_bytes ctx "\x4b\x85\x40\xf8\x2b\x85\x00\xf8\x84\x20\x00\xd1\x04\x03\x00\xb4\x4b\x15\x40\x38\x2b\x15\x00\x38\x84\x04\x00\xf1\xa1\xff\xff\x54\x13\x00\x00\x14\x29\x01\x04\x8b\x4a\x01\x04\x8b\x9f\x40\x00\xf1\xa3\x00\x00\x54\x4b\x31\xff\xa9\x2b\x31\xbf\xa9\x84\x40\x00\xd1"))
       (do (call cs::emit_raw_bytes ctx "\xfb\xff\xff\x17\x9f\x20\x00\xf1\x83\x00\x00\x54\x4b\x8d\x5f\xf8\x2b\x8d\x1f\xf8\x84\x20\x00\xd1\xa4\x00\x00\xb4\x4b\xfd\x5f\x38\x2b\xfd\x1f\x38\x84\x04\x00\xf1\xa1\xff\xff\x54\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))))
@@ -99,10 +103,13 @@
     (ret unit)
     (body
       (let a2 (call cs::ast_next ast a1))
+      (let chk (eq (load (get ctx st) 155) 1))
       (if (call a64_is_pure_atom ctx src ast a2 false)
         (then
           (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
           (do (call a64_try_load_atom_reg ctx src ast a2 1))
+          ; Optional --no-verify bounds check: ldr x9, [x0]; cmp x1, x9; b.lo +8; udf #0
+          (if chk (then (do (call cs::emit_raw_bytes ctx "\x09\x00\x40\xf9\x3f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
           ; ldr x0, [x0, #8] (0xf9400400 = 4181722112)
           (do (call a64_insn ctx 4181722112))
           (if is_u8
@@ -115,6 +122,7 @@
         (then
           (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
           (do (call a64_try_load_atom_reg ctx src ast a1 1))
+          (if chk (then (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x1f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
           (do (call a64_insn ctx 4181722145))
           (if is_u8
             (then (do (call a64_insn ctx 945842208)))
@@ -124,6 +132,7 @@
       (do (call a64_push_x0 ctx))
       (do (call a64_emit_expr ctx src ast a2 (add depth 1)))
       (do (call a64_pop_reg ctx 1))
+      (if chk (then (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x1f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
       ; ldr x1, [x1, #8] (data_ptr = 0xf9400421)
       (do (call a64_insn ctx 4181722145))
       (if is_u8
@@ -142,11 +151,13 @@
     (body
       (let a2 (call cs::ast_next ast a1))
       (let a3 (call cs::ast_next ast a2))
+      (let chk (eq (load (get ctx st) 155) 1))
       (if (and (call a64_is_pure_atom ctx src ast a1 false) (call a64_is_pure_atom ctx src ast a2 false))
         (then
           (do (call a64_emit_expr ctx src ast a3 (add depth 1)))
           (do (call a64_try_load_atom_reg ctx src ast a1 1))
           (do (call a64_try_load_atom_reg ctx src ast a2 2))
+          (if chk (then (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x5f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
           (do (call a64_insn ctx 4181722145))
           (if is_u8
             (then (do (call a64_insn ctx 941778976)))
@@ -158,6 +169,7 @@
           (do (call a64_mov_reg ctx 2 0))
           (do (call a64_try_load_atom_reg ctx src ast a1 1))
           (do (call a64_try_load_atom_reg ctx src ast a3 0))
+          (if chk (then (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x5f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
           (do (call a64_insn ctx 4181722145))
           (if is_u8
             (then (do (call a64_insn ctx 941778976)))
@@ -171,6 +183,7 @@
       ; x0 = val; pop x2 = idx; pop x1 = b
       (do (call a64_pop_reg ctx 2))
       (do (call a64_pop_reg ctx 1))
+      (if chk (then (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x5f\x00\x09\xeb\x43\x00\x00\x54\x00\x00\x00\x00"))))
       ; ldr x1, [x1, #8] (0xf9400421)
       (do (call a64_insn ctx 4181722145))
       (if is_u8
@@ -202,6 +215,10 @@
       (do (call a64_pop_reg ctx 3))
       (do (call a64_pop_reg ctx 2))
       (do (call a64_pop_reg ctx 1))
+      ; Optional --no-verify bounds check: off <= [x1] && cnt <= [x1] - off
+      (if (eq (load (get ctx st) 155) 1)
+        (then
+          (do (call cs::emit_raw_bytes ctx "\x29\x00\x40\xf9\x5f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00\x29\x01\x02\xcb\x7f\x00\x09\xeb\x49\x00\x00\x54\x00\x00\x00\x00"))))
       ; str x3, [x0, #0]; ldr x9, [x1, #8]
       (do (call a64_insn ctx 4177526787))
       (do (call a64_insn ctx 4181722153))
