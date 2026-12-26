@@ -7,6 +7,9 @@
 - [[Building Apps & Extensions|Building-Apps]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
+### Frameworks (`Pave` & `Weir`)
+- **[[Weir Stocks & Flows Framework|Weir]]** (`ext/weir` + `terrane gen weir`)
+
 ### Pave Web Framework
 - [[Overview & Quick Start|Pave-Web-Framework]]
 - [[Routing & Controllers|Pave-Routing-and-Requests]]

@@ -26150,16 +26150,16 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
-        """Verifies Weir Phase 1 (`ext/weir/{stock,graph,sim}`): Z3 proofs, native unit tests, and what-if CLI run."""
-        # 1. Verify all 3 core Weir Phase 1 specs
+        """Verifies Weir (`ext/weir/{stock,graph,sim,runtime,ui}`): Z3 proofs and native unit test suites."""
+        # 1. Verify all 5 Weir specs
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "3/3 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "5/5 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Stock, DampingGate, WeirGraph, SimResult)
+        # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "1/1 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "2/2 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -26247,6 +26247,101 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             )
             r_bp = run_cmd([self.terrane, "gen", "weir", str(bad_cap), "-o", "plates/bad_cap"], cwd=ws, expect_ok=False)
             assert r_bp.returncode != 0 and "Permissions" in r_bp.stderr.decode("utf-8")
+
+    def test_weir_phase3_runtime_ui_and_ruleflow(self) -> None:
+        """Verifies Weir Phase 3: RuleFlow topology.md codegen, native build, simulate (JSON/CSV), and live Pave control-plane HTTP/SSE dashboard."""
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="terrane_weir_p3_") as td:
+            ws = Path(td)
+            (ws / "plates").mkdir()
+            os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+
+            # 1. RuleFlow's human-authored topology.md generates a Z3-verifiable Weir Plate cleanly
+            r_gen = run_cmd(
+                [
+                    self.terrane, "gen", "weir",
+                    str(self.repo_root / "examples" / "ruleflow" / "topology.md"),
+                    "--name", "rf_weir_gen",
+                    "-o", "plates/rf_weir_gen",
+                    "--json",
+                ],
+                cwd=ws,
+            )
+            j_gen = json.loads(r_gen.stdout.decode("utf-8"))
+            assert j_gen["ok"] is True and j_gen["files"] == 6, j_gen
+            r_gv = run_cmd([self.terrane, "verify", "plates/rf_weir_gen"], cwd=ws)
+            assert "2/2 spec(s) passed" in r_gv.stdout.decode("utf-8")
+
+            # 2. Build examples/ruleflow natively and test demo, simulate (text/json/csv), monitor --once, and live HTTP/SSE
+            rf_bin = ws / exe("ruleflow_weir")
+            run_cmd(
+                [self.terrane, "build", "examples/ruleflow", "--native", "-o", str(rf_bin)],
+                cwd=self.repo_root,
+            )
+            r_demo = run_cmd([str(rf_bin), "demo"], cwd=ws)
+            demo_out = r_demo.stdout.decode("utf-8")
+            assert "Conservation check:" in demo_out and "Weir stocks: injected=6 dlq=1 conserved=true" in demo_out, demo_out
+
+            r_sim_j = run_cmd([str(rf_bin), "simulate", "--ticks", "20", "--inflow", "120", "--format", "json"], cwd=ws)
+            sim_j = json.loads(r_sim_j.stdout.decode("utf-8"))
+            assert sim_j["ok"] is True and sim_j["conserved"] is True and sim_j["total_injected"] == 2400, sim_j
+            assert sim_j["gate_flips"] >= 1 and sim_j["total_dlq"] > 0, sim_j
+
+            r_sim_csv = run_cmd([str(rf_bin), "simulate", "--ticks", "5", "--inflow", "20", "--format", "csv"], cwd=ws)
+            assert r_sim_csv.stdout.decode("utf-8").startswith("tick,payments_in,fraud_valve,"), r_sim_csv.stdout
+
+            r_mon_once = run_cmd([str(rf_bin), "monitor", "--once"], cwd=ws)
+            snap_once = json.loads(r_mon_once.stdout.decode("utf-8"))
+            assert snap_once["ok"] is True and snap_once["conserved"] is True and snap_once["total_injected"] == 6, snap_once
+
+            # 3. Live loopback HTTP/SSE check on `ruleflow monitor --port <free> --max-reqs 4`
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+
+            proc = subprocess.Popen(
+                [str(rf_bin), "monitor", "--port", str(port), "--max-reqs", "4"],
+                cwd=ws,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # Poll until server accepts TCP connections (no blind sleep-then-assert!)
+                deadline = time.monotonic() + 5.0
+                html_body = ""
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(base + "/", timeout=2.0) as resp:
+                            html_body = resp.read().decode("utf-8")
+                            break
+                    except Exception:
+                        time.sleep(0.02)
+                assert "<!doctype html>" in html_body and "<svg " in html_body and "CONSERVED" in html_body, html_body[:300]
+                assert "EventSource('/events')" in html_body
+
+                with urllib.request.urlopen(base + "/api/snapshot", timeout=2.0) as resp:
+                    sj = json.loads(resp.read().decode("utf-8"))
+                    assert sj["ok"] is True and sj["conserved"] is True and sj["total_injected"] == 6
+
+                with urllib.request.urlopen(base + "/api/mermaid", timeout=2.0) as resp:
+                    mmd = resp.read().decode("utf-8")
+                    assert mmd.startswith("flowchart LR\n") and "-.->" in mmd and "==>" in mmd
+
+                with urllib.request.urlopen(base + "/events", timeout=2.0) as resp:
+                    ct = resp.headers.get("Content-Type", "")
+                    sse = resp.read().decode("utf-8")
+                    assert "text/event-stream" in ct and sse.startswith("event: weir\ndata: ")
+
+                rc = proc.wait(timeout=5.0)
+                assert rc == 0, f"monitor exited with {rc}: {proc.stderr.read().decode('utf-8', 'replace')}"
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
 
     def all_tests(self) -> list:
         return [
@@ -26372,6 +26467,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_per_function_incremental_verification_cache,
             self.test_weir_phase1_stocks_graph_and_sim,
             self.test_weir_phase2_mermaid_gen_and_drift_lock,
+            self.test_weir_phase3_runtime_ui_and_ruleflow,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
