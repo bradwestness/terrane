@@ -26,7 +26,7 @@ external web-framework benchmarks, backed by the multi-arch GHCR toolchain image
 ./benchmarks/run-benchmarks.sh httparena
 ```
 
-Every `Dockerfile` defaults to `ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:0.13.0` and runs
+Every `Dockerfile` defaults to `ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:0.14.0` and runs
 `terrane verify core.trn.v.md` inside the Docker build stage before emitting the native static Linux
 binary.
 
