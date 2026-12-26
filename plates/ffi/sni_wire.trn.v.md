@@ -34,11 +34,17 @@ Marshals a single D-Bus variant (`v`) for `org.freedesktop.DBus.Properties.Get` 
 | prop | id | title | icon_name | tooltip | returns |
 | --- | --- | --- | --- | --- | --- |
 | "UnknownProp" | "app" | "App" | "icon" | "tip" | "" |
-| "WindowId" | "app" | "App" | "icon" | "tip" | b"\x01u\x00\x00\x00\x00\x00\x00" |
+| "WindowId" | "app" | "App" | "icon" | "tip" | b"\x01i\x00\x00\x00\x00\x00\x00" |
 
 ### `sni_menu_get_layout_body() -> bytes`
 Marshals the `u(ia{sv}av)` response for `com.canonical.dbusmenu.GetLayout` with native tray items
 (`1`: Show / Hide Dashboard, `2`: Export CSV..., `3`: separator, `4`: Quit).
+- Returns `len(result) >= 32`
+
+### `sni_menu_get_group_props_body() -> bytes`
+Marshals the 8-byte-aligned `a(ia{sv})` response for `com.canonical.dbusmenu.GetGroupProperties`
+returning properties for menu items `1..=4` (`Show / Hide Dashboard`, `Export CSV...`, separator,
+`Quit`).
 - Returns `len(result) >= 32`
 
 ### `sni_menu_get_all_body() -> bytes`

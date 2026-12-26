@@ -264,7 +264,7 @@
           (ret TRAY_EVENT_NONE)))
       (if (call dw::dbus_eq_bytes m "GetGroupProperties")
         (then
-          (do (call sni_reply t rser dst "a(ia{sv})" (alloc_bytes 4)))
+          (do (call sni_reply t rser dst "a(ia{sv})" (call sw::sni_menu_get_group_props_body)))
           (ret TRAY_EVENT_NONE)))
       (if (call dw::dbus_eq_bytes m "AboutToShow")
         (then

@@ -69,8 +69,10 @@ Subscribes to `org.freedesktop.portal.Settings.SettingChanged` and queries
 - Unchecked: `dynamic C FFI D-Bus XDG Portal theme query`
 
 ### `dbus_register_sni(c: DbusConn, obj_path: bytes) -> bool`
-Calls `org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem(obj_path)` and returns `true` iff
-an active desktop tray host (`GNOME AppIndicator`, `KDE`, `Waybar`, etc.) accepted registration.
+Checks that `org.kde.StatusNotifierWatcher` has an active owner on the session bus via
+`org.freedesktop.DBus.NameHasOwner`, then sends `RegisterStatusNotifierItem(obj_path)` without
+draining subsequent messages so immediate `Properties.GetAll` / `Introspect` callbacks from the
+watcher are preserved for `tray_poll_event`.
 - Given `len(obj_path) <= 255`
 - Unchecked: `dynamic C FFI D-Bus StatusNotifierWatcher registration`
 
