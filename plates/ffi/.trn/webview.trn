@@ -424,7 +424,8 @@
     (eff alloc ffi)
     (ret unit)
     (body
-      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne (get w win_ptr) 0) (ne (load (get w syms) 10) 0))
+      (let is_glib (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK))
+      (if (and is_glib (ne (get w win_ptr) 0) (ne (load (get w syms) 10) 0))
         (then
           (do (call c::ffi_call1 (load (get w syms) 10) (get w win_ptr)))
           (set_field w win_ptr 0)
@@ -432,12 +433,12 @@
       (let aux (get w aux_lib))
       (if (ne aux 0)
         (then
-          (do (call c::ffi_close aux))
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
           (set_field w aux_lib 0)))
       (let lib (get w lib))
       (if (ne lib 0)
         (then
-          (do (call c::ffi_close lib))
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
           (set_field w lib 0)))
       (ret unit)))
 )

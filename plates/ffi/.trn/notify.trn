@@ -198,19 +198,20 @@
     (eff alloc ffi)
     (ret unit)
     (body
-      (if (and (eq (get n backend) NOTIFY_BACKEND_LIBNOTIFY) (get n initialized) (ne (load (get n syms) 1) 0))
+      (let is_glib (eq (get n backend) NOTIFY_BACKEND_LIBNOTIFY))
+      (if (and is_glib (get n initialized) (ne (load (get n syms) 1) 0))
         (then
           (do (call c::ffi_call0 (load (get n syms) 1)))
           (set_field n initialized false)))
       (let aux (get n aux_lib))
       (if (ne aux 0)
         (then
-          (do (call c::ffi_close aux))
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
           (set_field n aux_lib 0)))
       (let lib (get n lib))
       (if (ne lib 0)
         (then
-          (do (call c::ffi_close lib))
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
           (set_field n lib 0)))
       (ret unit)))
 )

@@ -357,15 +357,16 @@
     (eff alloc ffi)
     (ret unit)
     (body
+      (let is_glib (eq (get k backend) KEYCHAIN_BACKEND_LIBSECRET))
       (let aux (get k aux_lib))
       (if (ne aux 0)
         (then
-          (do (call c::ffi_close aux))
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
           (set_field k aux_lib 0)))
       (let lib (get k lib))
       (if (ne lib 0)
         (then
-          (do (call c::ffi_close lib))
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
           (set_field k lib 0)))
       (ret unit)))
 )

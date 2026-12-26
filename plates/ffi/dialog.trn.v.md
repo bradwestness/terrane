@@ -80,5 +80,7 @@ Displays a native OS informational alert dialog, returning `true` when dismissed
 - Unchecked: `dynamic C FFI OS alert dialog boundary`
 
 ### `dialog_close(d: DialogHost) -> unit`
-Unloads the OS dialog shared library handles.
+Clears the OS dialog handles and unloads non-GLib shared libraries (retaining GTK3 resident on
+Linux because GLib/GObject libraries register process-global static GTypes/GQuarks and cannot be
+safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS dialog close boundary`

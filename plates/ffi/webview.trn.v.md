@@ -104,5 +104,7 @@ on Linux, `[NSWindow isVisible]` on macOS).
 - Unchecked: `dynamic C FFI OS WebView visibility query`
 
 ### `webview_close(w: WebViewWindow) -> unit`
-Destroys the native window and unloads WebView shared libraries.
+Destroys the native window, clears handles, and unloads non-GLib shared libraries (retaining
+WebKitGTK/GTK3 resident on Linux because GLib/GObject libraries register process-global static
+GTypes/GQuarks and cannot be safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS WebView teardown boundary`

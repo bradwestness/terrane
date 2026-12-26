@@ -266,15 +266,16 @@
     (eff alloc ffi)
     (ret unit)
     (body
+      (let is_glib (eq (get d backend) DIALOG_BACKEND_GTK3))
       (let aux (get d aux_lib))
       (if (ne aux 0)
         (then
-          (do (call c::ffi_close aux))
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
           (set_field d aux_lib 0)))
       (let lib (get d lib))
       (if (ne lib 0)
         (then
-          (do (call c::ffi_close lib))
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
           (set_field d lib 0)))
       (ret unit)))
 )

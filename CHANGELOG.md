@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **GLib/GObject `dlclose()` Safety on Linux Desktop FFI (`ffi/{keychain,notify,dialog,tray,webview}`):** Stopped calling `dlclose()` on Linux GLib/GObject shared libraries (`libsecret-1`, `libnotify`, `libgtk-3`, `libayatana-appindicator3`, `libwebkit2gtk`) during `*_close`. Unloading `libsecret-1` (which is not built with `DF_1_NODELETE` on Fedora/Bazzite) after `secret_password_lookup_sync` left stale static `GQuark`/`GType` pointers in GLib's process-global registry, causing `GDBusConnection` property lookup failures and deadlocking `examples/host_telemetry --desktop` inside WebKitGTK on GVfs-enabled desktops.
 - **Inductive Closure-Captured Struct Invariant Proofs (`compiler/smt_vcgen`):** Upgraded `check_closure_preconditions` to verify captured mutable/struct preconditions via two-part induction (base case on the actual captured `env_h` at closure creation + inductive step proving `req(old) && ens(old, next) => req(next)` across repeated calls for arbitrary next-call arguments). Unblocks capturing `## Invariants`-bearing structs (such as `StrBuf`, `AtomicHist`, `HttpOtelMetrics`, `SpanBatch`, `CacheOtelMetrics`, `HybridCache`, and `WeirEngine`) in `ext/http/app::AppHandler` and other closures while still failing closed on base-case violations or non-inductive `(req ...)`/`(ens ...)` pairs.
 
 ### Added
