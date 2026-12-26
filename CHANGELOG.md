@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Independent Z3 Proof Certificates (`cli/argv/router`, `tools/terrane_verify`):**
+  - Added `--emit-proof <path>` to `terrane prove` and `terrane verify` to emit deterministic, self-contained `terrane-proof-cert/0.1` JSON certificates capturing `source_blake3`, `spec_blake3`, `cert_digest`, and every obligation's SMT-LIB2 script, `script_blake3`, `proof_blake3`, and full Z3 `(proof ...)` refutation tree via `(set-option :produce-proofs true)` + `(get-proof)`.
+  - Added fail-closed `terrane verify [spec] --check-proof <path> [--json]` verifying JSON schema, BLAKE3 digests, optional on-disk spec/module digest binding, balanced `(proof ... false ...)` refutation syntax, manifest `cert_digest`, and independent Z3 replay with proof generation across every obligation (covered end-to-end with determinism and tamper-detection tests in `test_proof_certificates_emit_and_check`).
 - **Zero-Cost Ghost / Spec-Only Lemmas (`compiler/{tokens,ir_checker,smt_vcgen,ir_opt,wasm_emit,plate_linker}`, `cli/plate/{parts,resolver,linker}`, `native/common/{x64_isa,a64_isa,regalloc}`):**
   - Added top-level `(ghost_fn name (params ...) (eff) [(req ...)] [(ens ...)] [(decreases ...)] (ret T) (body ...))` pure spec-only proof helpers and `(lemma <call-expr>)` proof-only invocation statements.
   - Enforced static purity and ghost isolation in `ir_checker` (rejects effectful or `mut`/`mv` `ghost_fn`s, runtime calls to `ghost_fn`, and `fn_ref`/`closure`/`thread.spawn` of `ghost_fn`), full Z3 verification in `smt_vcgen` (including recursive induction via `(decreases ...)` and strict `(req ...)` checking on `(lemma ...)`), multi-file and cross-plate linking in `plate_linker` / `cli/plate`, and complete 0-byte erasure in `ir_opt`, `wasm_emit`, and native backends (verified bit-exact in `test_zero_cost_ghost_spec_lemmas`).

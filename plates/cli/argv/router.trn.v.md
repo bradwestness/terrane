@@ -153,6 +153,12 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | "clean" | "0.1.0" | 0 |
 | b"clean\x00--all\x00--json" | "0.1.0" | 0 |
 | b"clean\x00--bogus" | "0.1.0" | 2 |
+| b"prove\x00a.trn\x00--emit-proof\x00cert.json" | "0.1.0" | 0 |
+| b"verify\x00a.trn.v.md\x00--emit-proof\x00cert.json" | "0.1.0" | 0 |
+| b"verify\x00--check-proof\x00cert.json" | "0.1.0" | 0 |
+| b"verify\x00a.trn.v.md\x00--check-proof\x00cert.json" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--emit-proof\x00cert.json" | "0.1.0" | 2 |
+| b"prove\x00a.trn\x00--check-proof\x00cert.json" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 

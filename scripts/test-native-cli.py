@@ -25764,6 +25764,151 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 rp = run_cmd([self.terrane, "prove", str(p)], cwd=ws, expect_ok=False)
                 assert rp.returncode != 0, f"expected `terrane prove` to reject {fname}"
 
+    def test_proof_certificates_emit_and_check(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_proof_cert_") as td:
+            ws = Path(td)
+            pdir = ws / "plates" / "cert_demo"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "_plate.trn.v.md").write_text(
+                "# cert_demo\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            spec_p = pdir / "math.trn.v.md"
+            spec_p.write_text(
+                "# cert_demo/math\n\n"
+                "Pure arithmetic module for proof certificate tests.\n\n"
+                "## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `clamp_nonneg(x: int) -> int`\n\n"
+                "Clamps negative values to zero.\n\n"
+                "- Given `-1000 <= x <= 1000`\n"
+                "- Returns `result >= 0 and result <= 1000`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| -5 | 0 |\n"
+                "| 42 | 42 |\n\n"
+                "### `inc_pos(x: int) -> int`\n\n"
+                "Adds one to a non-negative integer.\n\n"
+                "- Given `0 <= x <= 1000`\n"
+                "- Returns `result == x + 1 and result >= 1`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 0 | 1 |\n"
+                "| 9 | 10 |\n",
+                encoding="utf-8",
+            )
+            mod_p = pdir / ".trn" / "math.trn"
+            mod_p.write_text(
+                "(module cert_demo/math\n"
+                "  (fn clamp_nonneg\n"
+                "    (params (val x i64))\n"
+                "    (eff)\n"
+                "    (req (and (ge x -1000) (le x 1000)))\n"
+                "    (ens (and (ge result 0) (le result 1000)))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (if (lt x 0) (then (ret 0)))\n"
+                "      (ret x)))\n"
+                "  (fn inc_pos\n"
+                "    (params (val x i64))\n"
+                "    (eff)\n"
+                "    (req (and (ge x 0) (le x 1000)))\n"
+                "    (ens (and (eq result (add x 1)) (ge result 1)))\n"
+                "    (ret i64)\n"
+                "    (body (ret (add x 1))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            # 1. `terrane prove --emit-proof` + byte-for-byte determinism + `--fn` filter
+            prove_c1 = ws / "certs" / "prove1.proof.json"
+            prove_c2 = ws / "certs" / "prove2.proof.json"
+            run_cmd([self.terrane, "prove", str(mod_p), "--overflow", "--emit-proof", str(prove_c1)], cwd=ws)
+            run_cmd([self.terrane, "prove", str(mod_p), "--overflow", "--emit-proof", str(prove_c2)], cwd=ws)
+            b1 = prove_c1.read_bytes()
+            b2 = prove_c2.read_bytes()
+            assert b1 == b2, "proof certificates from identical `prove` runs must be byte-for-byte deterministic"
+            d1 = json.loads(b1.decode("utf-8"))
+            assert d1["schema"] == "terrane-proof-cert/0.1"
+            assert d1["smt_mode"] == "checked"
+            assert d1["obligations_total"] >= 2
+            assert d1["obligations_proved"] == d1["obligations_total"]
+            assert len(d1["obligations"]) == d1["obligations_total"]
+            assert all("(proof" in ob["proof"] and "false" in ob["proof"] for ob in d1["obligations"])
+
+            # Standalone + file-bound `--check-proof` on `prove` cert
+            chk_p = run_cmd([self.terrane, "verify", "--check-proof", str(prove_c1), "--json"], cwd=ws)
+            chk_pj = json.loads(chk_p.stdout.decode("utf-8"))
+            assert chk_pj["ok"] is True and chk_pj["proved"] == d1["obligations_total"]
+            run_cmd([self.terrane, "verify", str(mod_p), "--check-proof", str(prove_c1)], cwd=ws)
+
+            # `--fn` filtered proof cert
+            fn_cert = ws / "certs" / "inc_only.proof.json"
+            run_cmd([self.terrane, "prove", str(mod_p), "--fn", "inc_pos", "--emit-proof", str(fn_cert)], cwd=ws)
+            df = json.loads(fn_cert.read_text(encoding="utf-8"))
+            assert df["obligations_total"] >= 1 and df["obligations_total"] < d1["obligations_total"]
+            assert all(ob["header"].startswith("inc_pos|") for ob in df["obligations"])
+            run_cmd([self.terrane, "verify", "--check-proof", str(fn_cert)], cwd=ws)
+
+            # 2. `terrane verify <spec> --emit-proof` + determinism + spec digest binding
+            spec_c1 = ws / "certs" / "spec1.proof.json"
+            spec_c2 = ws / "certs" / "spec2.proof.json"
+            run_cmd([self.terrane, "verify", "plates/cert_demo/math.trn.v.md", "--emit-proof", str(spec_c1)], cwd=ws)
+            run_cmd([self.terrane, "verify", "plates/cert_demo/math.trn.v.md", "--emit-proof", str(spec_c2), "--json"], cwd=ws)
+            assert spec_c1.read_bytes() == spec_c2.read_bytes(), "verify --emit-proof must be deterministic"
+            ds = json.loads(spec_c1.read_text(encoding="utf-8"))
+            assert len(ds["spec_blake3"]) == 64 and len(ds["source_blake3"]) == 64
+            run_cmd([self.terrane, "verify", "plates/cert_demo/math.trn.v.md", "--check-proof", str(spec_c1)], cwd=ws)
+
+            # 3. Fail-closed tamper detection
+            # 3a. Tampered script bytes
+            t_scr = json.loads(spec_c1.read_text(encoding="utf-8"))
+            t_scr["obligations"][0]["script"] += "\n; tampered\n"
+            t_scr_p = ws / "certs" / "tamper_script.json"
+            t_scr_p.write_text(json.dumps(t_scr), encoding="utf-8")
+            r_ts = run_cmd([self.terrane, "verify", "--check-proof", str(t_scr_p), "--json"], cwd=ws, expect_ok=False)
+            assert r_ts.returncode == 1 and "script_blake3" in r_ts.stdout.decode("utf-8")
+
+            # 3b. Tampered proof bytes
+            t_prf = json.loads(spec_c1.read_text(encoding="utf-8"))
+            t_prf["obligations"][0]["proof"] += " "
+            t_prf_p = ws / "certs" / "tamper_proof.json"
+            t_prf_p.write_text(json.dumps(t_prf), encoding="utf-8")
+            r_tp = run_cmd([self.terrane, "verify", "--check-proof", str(t_prf_p), "--json"], cwd=ws, expect_ok=False)
+            assert r_tp.returncode == 1 and "proof_blake3" in r_tp.stdout.decode("utf-8")
+
+            # 3c. Truncated obligations array (manifest cert_digest mismatch)
+            t_man = json.loads(spec_c1.read_text(encoding="utf-8"))
+            t_man["obligations"] = t_man["obligations"][:1]
+            t_man["obligations_total"] = 1
+            t_man["obligations_proved"] = 1
+            t_man_p = ws / "certs" / "tamper_manifest.json"
+            t_man_p.write_text(json.dumps(t_man), encoding="utf-8")
+            r_tm = run_cmd([self.terrane, "verify", "--check-proof", str(t_man_p), "--json"], cwd=ws, expect_ok=False)
+            assert r_tm.returncode == 1 and "cert_digest" in r_tm.stdout.decode("utf-8")
+
+            # 3d. Modified spec on disk breaks bound `--check-proof`
+            orig_spec = spec_p.read_text(encoding="utf-8")
+            spec_p.write_text(orig_spec + "\n<!-- modified -->\n", encoding="utf-8")
+            r_tb = run_cmd([self.terrane, "verify", "plates/cert_demo/math.trn.v.md", "--check-proof", str(spec_c1)], cwd=ws, expect_ok=False)
+            assert r_tb.returncode == 1
+            spec_p.write_text(orig_spec, encoding="utf-8")
+
+            # 3e. Failing proof must NOT emit a certificate
+            bad_trn = ws / "bad.trn"
+            bad_trn.write_text("(module bad (fn f (params (val x i64)) (eff) (ens (gt result 0)) (ret i64) (body (ret x))))\n", encoding="utf-8")
+            bad_cert = ws / "certs" / "should_not_exist.json"
+            r_bf = run_cmd([self.terrane, "prove", str(bad_trn), "--emit-proof", str(bad_cert)], cwd=ws, expect_ok=False)
+            assert r_bf.returncode != 0 and not bad_cert.exists()
+
+            # 3f. Mutually exclusive `--emit-proof` + `--check-proof` rejected with exit code 2
+            r_mx = run_cmd(
+                [self.terrane, "verify", "plates/cert_demo/math.trn.v.md", "--emit-proof", str(spec_c1), "--check-proof", str(spec_c1)],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert r_mx.returncode == 2
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25883,6 +26028,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_examples_ruleflow_kafka_rules_engine,
             self.test_verified_only_unchecked_codegen_gate,
             self.test_zero_cost_ghost_spec_lemmas,
+            self.test_proof_certificates_emit_and_check,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

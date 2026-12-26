@@ -94,6 +94,8 @@ Run the full VerifiedMark Core `0.5` boundary pipeline: static check, capability
 | `--seed <N>` | Override the deterministic fuzz/simulation seed |
 | `-j, --jobs <N>` | Parallel verification worker count using atomic work-stealing OS threads (default: auto-detected host CPU cores, clamped `1..=16`) |
 | `--attestations <path>` | Write signed/hashed verification attestation output |
+| `--emit-proof <path>` | Emit a deterministic, self-contained JSON Z3 proof certificate (`terrane-proof-cert/0.1`) containing every obligation's SMT-LIB2 script, BLAKE3 hashes, manifest digest, and Z3 `(proof ...)` derivation tree |
+| `--check-proof <path>` | Independently verify a proof certificate (validates schema, BLAKE3 digests, `(proof ...)` refutation syntax, optional on-disk `[spec]` binding, and replays every obligation through Z3 with `:produce-proofs true`) |
 | `--self-hosted` | Force execution via the self-hosted `.wasm` compiler passes |
 | `--json` | Emit VerifiedMark Report `0.5` JSON evidence (with `summary.stub_checks` and `summary.unchecked_exports`) |
 
@@ -140,6 +142,7 @@ Run Z3 SMT verification directly on a `.trn` file (preconditions, postconditions
 | `--smt-mode <mode>` | SMT integer model: `unbounded`, `checked`, or `bv` |
 | `--overflow` | Require overflow-freedom proof obligations |
 | `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
+| `--emit-proof <path>` | Emit a deterministic JSON Z3 proof certificate (`terrane-proof-cert/0.1`) for all proved obligations (respects `--fn`) |
 | `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 cache |
 | `-j, --jobs <N>` | Parallel prover worker count |
 | `--self-hosted` | Force self-hosted `.wasm` VC generator |
