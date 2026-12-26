@@ -3,6 +3,7 @@
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use tools/common/util as u)
+  (use tools/common/cache as cache)
   (use tools/overlay/spec as ov)
   (use tools/terrane_verify/scenarios as sc)
 
@@ -118,6 +119,87 @@
         (set b (sub b 1)))
       (let ln (len lit))
       (ret (and (eq (sub b a) ln) (call cur::slices_eq s a ln lit 0 ln)))))
+
+  ; Returns `true` iff a passing concrete example row (`rk==7`) or bullet (`rk==22`) for `exp_idx`
+  ; mathematically contradicts trivial stub `stub_kind` (1=`true`, 2=`false`, 3=`0`, 4=`""`).
+  (fn tok_refutes_stub
+    (params (ref src bytes) (val a0 i64) (val b0 i64) (val stub_kind i64))
+    (eff)
+    (req (and (ge a0 0) (le a0 b0) (le b0 (len src))))
+    (ret bool)
+    (body
+      (let_mut a a0)
+      (let_mut b b0)
+      (while (inv (and (ge a a0) (le a b))) (decreases (sub b a))
+        (and (lt a b) (or (eq (load_u8 src a) 32) (eq (load_u8 src a) 9) (eq (load_u8 src a) 96)))
+        (set a (add a 1)))
+      (while (inv (and (ge b a) (le b b0))) (decreases (sub b a))
+        (and (gt b a) (or (eq (load_u8 src (sub b 1)) 32) (eq (load_u8 src (sub b 1)) 9) (eq (load_u8 src (sub b 1)) 96)))
+        (set b (sub b 1)))
+      (let ln (sub b a))
+      (if (eq ln 0) (then (ret false)))
+      (if (eq stub_kind 1) (then (ret (call cur::slices_eq src a ln "false" 0 5))))
+      (if (eq stub_kind 2) (then (ret (call cur::slices_eq src a ln "true" 0 4))))
+      (if (eq stub_kind 3)
+        (then
+          (let_mut i a)
+          (if (eq (load_u8 src i) 45) (then (set i (add i 1))))
+          (if (ge i b) (then (ret false)))
+          (let_mut nonzero false)
+          (while (inv (and (ge i a) (le i b))) (decreases (sub b i)) (lt i b)
+            (let ch (load_u8 src i))
+            (if (or (lt ch 48) (gt ch 57)) (then (ret false)))
+            (if (ne ch 48) (then (set nonzero true)))
+            (set i (add i 1)))
+          (ret nonzero)))
+      (if (eq stub_kind 4)
+        (then
+          (if (and (gt ln 2) (eq (load_u8 src a) 34) (eq (load_u8 src (sub b 1)) 34)) (then (ret true)))
+          (if (and (gt ln 3) (eq (load_u8 src a) 98) (eq (load_u8 src (add a 1)) 34) (eq (load_u8 src (sub b 1)) 34)) (then (ret true)))))
+      (ret false)))
+
+  (fn example_refutes_stub
+    (params (ref src bytes) (ref parsed buf) (val exp_idx i64) (val stub_kind i64))
+    (eff)
+    (req (ge (len parsed) 16))
+    (ret bool)
+    (body
+      (let sn (len src))
+      (let slen (len parsed))
+      (let rc (load parsed 8))
+      (let_mut ri 0)
+      (while (inv (and (ge ri 0) (le ri 4096))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (let rk (load parsed rb))
+        (if (and (eq rk 7) (eq (load parsed (add rb 1)) exp_idx))
+          (then
+            (let rs (load parsed (add rb 2)))
+            (let re (load parsed (add rb 3)))
+            (if (and (ge rs 0) (le rs re) (le re sn))
+              (then
+                (let_mut p2 re)
+                (while (inv (and (ge p2 rs) (le p2 re))) (decreases (sub p2 rs))
+                  (and (gt p2 rs) (ne (load_u8 src (sub p2 1)) 124))
+                  (set p2 (sub p2 1)))
+                (let ce (select (gt p2 rs) (sub p2 1) re))
+                (let_mut p1 ce)
+                (while (inv (and (ge p1 rs) (le p1 ce))) (decreases (sub p1 rs))
+                  (and (gt p1 rs) (ne (load_u8 src (sub p1 1)) 124))
+                  (set p1 (sub p1 1)))
+                (if (call tok_refutes_stub src p1 ce stub_kind) (then (ret true)))))))
+        (if (and (eq rk 22) (eq (load parsed (add rb 1)) exp_idx))
+          (then
+            (let bs (load parsed (add rb 2)))
+            (let be (load parsed (add rb 3)))
+            (if (and (ge bs 0) (le bs be) (le be sn))
+              (then
+                (let col (call cur::index_of_byte src bs be 58))
+                (if (and (ge col bs) (lt col be) (call trim_tok_eq src bs col "returns"))
+                  (then
+                    (if (call tok_refutes_stub src (add col 1) be stub_kind) (then (ret true)))))))))
+        (set ri (add ri 1)))
+      (ret false)))
 
   (fn bool_examples_mask
     (params (ref src bytes) (ref parsed buf) (val exp_idx i64))
@@ -327,11 +409,42 @@
 
   ; Returns `true` iff replacing `fn_name`'s body with `stub_body` is REFUTED by concrete checks, checker, or Z3.
   (fn is_stub_refuted
-    (params (ref spec_src bytes) (ref lres bytes) (ref src bytes) (ref fn_name bytes) (ref stub_body bytes) (val has_conc bool) (ref cfg buf) (ref z3_wasm bytes))
+    (params (ref spec_src bytes) (ref lres bytes) (ref src bytes) (ref iface_h bytes) (ref fn_name bytes) (ref stub_body bytes) (val has_conc bool) (ref cfg buf) (ref z3_wasm bytes))
     (eff alloc io fs smt proc)
     (req (ge (len cfg) 5))
     (ret bool)
     (body
+      (let use_vc (and (ge (len cfg) 6) (ne (load cfg 5) 0)))
+      (let vkey (alloc_bytes 64))
+      (let_mut has_vkey false)
+      (if use_vc
+        (then
+          (let_mut vc_hit false)
+          (arena_scope
+            (let kb (call sb::str_buf_new 256))
+            (do (call sb::str_buf_push_bytes kb (select has_conc "vac_c_v2\n" "vac_z_v2\n")))
+            (do (call sb::str_buf_push_bytes kb (call std/alloc/blake3::blake3_hex spec_src)))
+            (do (call sb::str_buf_push_u8 kb 10))
+            (do (call sb::str_buf_push_bytes kb iface_h))
+            (do (call sb::str_buf_push_u8 kb 10))
+            (do (call sb::str_buf_push_bytes kb fn_name))
+            (do (call sb::str_buf_push_u8 kb 10))
+            (do (call sb::str_buf_push_bytes kb stub_body))
+            (do (call sb::str_buf_push_u8 kb 10))
+            (do (call sb::str_buf_push_i64 kb (load cfg 3)))
+            (if has_conc
+              (then
+                (do (call sb::str_buf_push_u8 kb 10))
+                (do (call sb::str_buf_push_i64 kb (load cfg 1)))
+                (do (call sb::str_buf_push_u8 kb 58))
+                (do (call sb::str_buf_push_i64 kb (load cfg 2)))
+                (do (call sb::str_buf_push_u8 kb 10))
+                (do (call sb::str_buf_push_bytes kb (call std/alloc/blake3::blake3_hex src)))))
+            (let kh (call std/alloc/blake3::blake3_hex (call sb::str_buf_finish kb)))
+            (copy_bytes vkey 0 kh 0 64)
+            (set has_vkey true)
+            (if (eq (call cache::fn_proof_cache_get kh) 1) (then (set vc_hit true))))
+          (if vc_hit (then (ret true)))))
       (let_mut refuted false)
       (arena_scope
         (let stub_src (call replace_fn_body_stub src fn_name stub_body))
@@ -364,12 +477,17 @@
                           (else
                             (let m0 (load cfg 3))
                             (let m (select (and (ge m0 0) (le m0 2)) m0 0))
-                            (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast m))
+                            (let vskip (alloc FN_CACHE_MAX_FNS))
+                            (let_mut smt (alloc_bytes 0))
+                            (if (call build_single_fn_skip_mask contracted ast fn_name vskip)
+                              (then (set smt (call compiler/smt_vcgen::generate_vcs_mode_skip contracted ast m vskip)))
+                              (else (set smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast m))))
                             (if (gt (len smt) 134217728)
                               (then (set refuted true))
                               (else
                                 (if (not (call verify_smt_bundle_native smt true (load cfg 4) z3_wasm tmp_out tmp_wit tmp_err))
                                   (then (set refuted true))))))))))))))))
+      (if (and refuted has_vkey) (then (do (call cache::fn_proof_cache_put vkey 1))))
       (ret refuted)))
 
   (fn record_vacuity_fail
@@ -409,6 +527,9 @@
       (let slen (len parsed))
       (let rc (load parsed 8))
       (let has_diag (or (call spec_has_record_kind parsed 11) (call spec_has_record_kind parsed 16)))
+      (let use_vc (and (ge (len cfg) 6) (ne (load cfg 5) 0)))
+      (let_mut iface_h (alloc_bytes 0))
+      (if use_vc (then (set iface_h (call compute_src_iface_hash src (load cfg 3)))))
       (let_mut stub_passed 0)
       (let_mut stub_total 0)
       (let_mut exp_idx 0)
@@ -442,17 +563,21 @@
                         (set stub_total (add stub_total 1))
                         (if is_bool
                           (then
-                            (if (not (call is_stub_refuted spec_src lres src fn_name "(body (ret true))" has_conc cfg z3_wasm))
+                            (if (and (not (call example_refutes_stub spec_src parsed exp_idx 1))
+                                     (not (call is_stub_refuted spec_src lres src iface_h fn_name "(body (ret true))" has_conc cfg z3_wasm)))
                               (then (ret (call record_vacuity_fail fn_name "true" stub_passed stub_total out wit_sb err_sb))))
-                            (if (not (call is_stub_refuted spec_src lres src fn_name "(body (ret false))" has_conc cfg z3_wasm))
+                            (if (and (not (call example_refutes_stub spec_src parsed exp_idx 2))
+                                     (not (call is_stub_refuted spec_src lres src iface_h fn_name "(body (ret false))" has_conc cfg z3_wasm)))
                               (then (ret (call record_vacuity_fail fn_name "false" stub_passed stub_total out wit_sb err_sb))))))
                         (if is_int
                           (then
-                            (if (not (call is_stub_refuted spec_src lres src fn_name "(body (ret 0))" has_conc cfg z3_wasm))
+                            (if (and (not (call example_refutes_stub spec_src parsed exp_idx 3))
+                                     (not (call is_stub_refuted spec_src lres src iface_h fn_name "(body (ret 0))" has_conc cfg z3_wasm)))
                               (then (ret (call record_vacuity_fail fn_name "0" stub_passed stub_total out wit_sb err_sb))))))
                         (if is_bytes
                           (then
-                            (if (not (call is_stub_refuted spec_src lres src fn_name "(body (ret \"\"))" has_conc cfg z3_wasm))
+                            (if (and (not (call example_refutes_stub spec_src parsed exp_idx 4))
+                                     (not (call is_stub_refuted spec_src lres src iface_h fn_name "(body (ret \"\"))" has_conc cfg z3_wasm)))
                               (then (ret (call record_vacuity_fail fn_name "\"\"" stub_passed stub_total out wit_sb err_sb))))))
                         (set stub_passed (add stub_passed 1))))))))
             (set exp_idx (add exp_idx 1))))

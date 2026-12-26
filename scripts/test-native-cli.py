@@ -26030,6 +26030,125 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             pj_bad = json.loads(r_pair_bad.stdout.decode("utf-8"))
             assert pj_bad["ok"] is False and "half" in pj_bad["error"] and "sat" in pj_bad["error"]
 
+    def test_per_function_incremental_verification_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_inc_fn_") as td:
+            ws = Path(td)
+            pdir = ws / "plates" / "inc_demo"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "_plate.trn.v.md").write_text(
+                "# inc_demo\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            spec_p = pdir / "math.trn.v.md"
+            spec_p.write_text(
+                "# inc_demo/math\n\n"
+                "Multi-function module testing per-function incremental proof caching and soundness.\n\n"
+                "## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `leaf_pos(x: int) -> int`\n\n"
+                "Returns a strictly positive value.\n\n"
+                "- Given `0 <= x <= 1000`\n"
+                "- Returns `result >= 10`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 0 | 10 |\n"
+                "| 5 | 15 |\n\n"
+                "### `caller_uses_leaf(x: int) -> int`\n\n"
+                "Calls `leaf_pos` and subtracts 5, relying on `leaf_pos`'s `result >= 10` postcondition.\n\n"
+                "- Given `0 <= x <= 1000`\n"
+                "- Returns `result >= 5`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 0 | 5 |\n"
+                "| 5 | 10 |\n\n"
+                "### `compute_band(x: int) -> int`\n\n"
+                "Computes a bounded piecewise value.\n\n"
+                "- Given `0 <= x <= 1000`\n"
+                "- Returns `result >= 0 and result <= 2000`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 0 | 1 |\n"
+                "| 10 | 20 |\n",
+                encoding="utf-8",
+            )
+            helpers = "\n".join(
+                f"  (fn h_{i} (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000))) (ens (ge result {i})) (ret i64) (body (ret (add x {i}))))"
+                for i in range(1, 13)
+            )
+
+            def write_mod(
+                leaf_ens: str = "(ge result 10)",
+                leaf_body: str = "(ret (add x 10))",
+                band_body: str = "(if (eq x 0) (then (ret 1))) (ret (mul x 2))",
+                mutual_b_body: str = "(ret (add x 1))",
+            ) -> None:
+                (pdir / ".trn" / "math.trn").write_text(
+                    "(module inc_demo/math\n"
+                    + helpers
+                    + "\n"
+                    f"  (fn leaf_pos (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000))) (ens {leaf_ens}) (ret i64) (body {leaf_body}))\n"
+                    "  (fn caller_uses_leaf (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000))) (ens (ge result 5)) (ret i64)\n"
+                    "    (body (let v (call leaf_pos x)) (ret (sub v 5))))\n"
+                    "  (fn compute_band (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000))) (ens (and (ge result 0) (le result 2000))) (ret i64)\n"
+                    f"    (body {band_body}))\n"
+                    "  (fn rec_a (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 0)) (ret i64)\n"
+                    "    (body (ret (call rec_b x))))\n"
+                    "  (fn rec_b (params (val x i64)) (eff) (req (and (ge x 0) (le x 100))) (ens (ge result 0)) (ret i64)\n"
+                    f"    (body {mutual_b_body}))\n"
+                    ")\n",
+                    encoding="utf-8",
+                )
+
+            write_mod()
+            mod_p = pdir / ".trn" / "math.trn"
+
+            # 1. Cold verify populates per-function f*.idx cache shards
+            r_cold = run_cmd([self.terrane, "verify", "plates/inc_demo/math.trn.v.md", "--json"], cwd=ws)
+            j_cold = json.loads(r_cold.stdout.decode("utf-8"))
+            assert j_cold["passed"] is True
+            cold_proofs = j_cold["summary"]["proofs_proved"]
+            assert cold_proofs >= 15
+            f_shards = list((ws / ".terrane" / "cache" / "proofs").glob("f*.idx"))
+            assert len(f_shards) > 0, "expected per-function f*.idx cache shards to be populated"
+
+            # 2. Warm verify & warm prove preserve exact proof count
+            r_warm = run_cmd([self.terrane, "verify", "plates/inc_demo/math.trn.v.md", "--json"], cwd=ws)
+            j_warm = json.loads(r_warm.stdout.decode("utf-8"))
+            assert j_warm["passed"] is True and j_warm["summary"]["proofs_proved"] == cold_proofs
+
+            r_p1 = run_cmd([self.terrane, "prove", str(mod_p), "--overflow", "--json"], cwd=ws)
+            j_p1 = json.loads(r_p1.stdout.decode("utf-8"))
+            r_p2 = run_cmd([self.terrane, "prove", str(mod_p), "--overflow", "--json"], cwd=ws)
+            j_p2 = json.loads(r_p2.stdout.decode("utf-8"))
+            assert j_p1["passed"] is True and j_p2["passed"] is True and j_p1["proved"] == j_p2["proved"]
+
+            # 3. 1-function body edit preserves cache hits for unchanged functions and re-verifies edited function
+            write_mod(band_body="(if (eq x 0) (then (ret 1))) (let d (add x x)) (ret d)")
+            r_edit = run_cmd([self.terrane, "verify", "plates/inc_demo/math.trn.v.md", "--json"], cwd=ws)
+            j_edit = json.loads(r_edit.stdout.decode("utf-8"))
+            assert j_edit["passed"] is True and j_edit["summary"]["proofs_proved"] >= 15
+
+            # 4. Soundness: introducing a bug in 1 function fails immediately even with warm cache
+            write_mod(band_body="(ret (sub x 50))")
+            r_bug = run_cmd([self.terrane, "prove", str(mod_p), "--overflow"], cwd=ws, expect_ok=False)
+            assert r_bug.returncode != 0, "buggy edited function must fail immediately with warm cache"
+
+            # 5. Soundness: weakening a callee contract invalidates callers (via iface_hash)
+            write_mod(leaf_ens="(ge result 1)", leaf_body="(ret (add x 1))")
+            r_weak = run_cmd([self.terrane, "prove", str(mod_p), "--overflow"], cwd=ws, expect_ok=False)
+            assert r_weak.returncode != 0, "weakening callee postcondition must invalidate and fail caller"
+
+            # 6. Soundness: adding a mutual recursion edge without (decreases ...) invalidates call-graph iface_hash
+            write_mod(mutual_b_body="(if (gt x 0) (then (ret (call rec_a (sub x 1))))) (ret 0)")
+            r_rec = run_cmd([self.terrane, "prove", str(mod_p), "--overflow"], cwd=ws, expect_ok=False)
+            assert r_rec.returncode != 0, "introducing mutual recursion without (decreases) must invalidate cache and fail"
+
+            # 7. `--no-cache` bypasses per-function cache cleanly and matches exact proof count
+            write_mod()
+            r_nc = run_cmd([self.terrane, "verify", "plates/inc_demo/math.trn.v.md", "--no-cache", "--json"], cwd=ws)
+            j_nc = json.loads(r_nc.stdout.decode("utf-8"))
+            assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -26151,6 +26270,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_zero_cost_ghost_spec_lemmas,
             self.test_proof_certificates_emit_and_check,
             self.test_ir_opt_translation_validation,
+            self.test_per_function_incremental_verification_cache,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

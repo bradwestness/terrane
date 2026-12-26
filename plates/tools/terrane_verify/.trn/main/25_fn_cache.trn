@@ -1,0 +1,538 @@
+; Per-function incremental SMT verification cache planner & recorder (sound under contract/type/const/call-graph edits).
+(module tools/terrane_verify/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use tools/common/util as u)
+  (use tools/common/cache as cache)
+
+  (const FN_CACHE_MAX_FNS i64 2048)
+
+  ; Walks backwards from head atom offset `hs` to its enclosing list's `'('`.
+  (fn fn_cache_find_lparen_before
+    (params (ref src bytes) (val hs i64))
+    (eff)
+    (req (and (ge hs 0) (le hs (len src)) (le (len src) 8388608)))
+    (ens (and (ge result -1) (lt result (len src))))
+    (ret i64)
+    (body
+      (let_mut i hs)
+      (while (inv (and (ge i 0) (le i hs))) (decreases i) (gt i 0)
+        (set i (sub i 1))
+        (let ch (load_u8 src i))
+        (if (eq ch 40) (then (ret i)))
+        (if (and (ne ch 32) (ne ch 9) (ne ch 10) (ne ch 13)) (then (ret -1))))
+      (ret -1)))
+
+  (fn fn_cache_match_sexpr_end
+    (params (ref src bytes) (val start i64))
+    (eff)
+    (req (and (ge start 0) (le start (len src)) (le (len src) 8388608)))
+    (ens (and (ge result -1) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge start n) (ne (load_u8 src start) 40)) (then (ret -1)))
+      (let_mut i (add start 1))
+      (let_mut depth 1)
+      (while (inv (and (ge i start) (le i n) (ge depth 0) (le depth (add (sub i start) 1))))
+        (decreases (sub n i))
+        (and (lt i n) (gt depth 0))
+        (let ch (load_u8 src i))
+        (if (or (eq ch 34) (eq ch 59))
+          (then
+            (let ni (call skip_sexpr_str_or_cmt src i))
+            (set i (select (gt ni i) ni (add i 1))))
+          (else
+            (if (eq ch 40) (then (set depth (add depth 1))))
+            (if (eq ch 41) (then (set depth (sub depth 1))))
+            (set i (add i 1)))))
+      (if (eq depth 0) (then (ret i)))
+      (ret -1)))
+
+  ; Finds direct child `(body ...)` span `[body_s, body_e]` inside top-level `(fn ...)` slice `src[fn_s..fn_e)`.
+  (fn fn_cache_find_body_span
+    (params (ref src bytes) (val fn_s i64) (val fn_e i64) (mut out_sp buf))
+    (eff)
+    (req (and (ge fn_s 0) (le fn_s fn_e) (le fn_e (len src)) (le (len src) 8388608) (ge (len out_sp) 2)))
+    (ret bool)
+    (body
+      (if (ge fn_s fn_e) (then (ret false)))
+      (let_mut i (add fn_s 1))
+      (let_mut depth 1)
+      (while (inv (and (ge i fn_s) (le i fn_e) (ge depth 0) (le depth (add (sub i fn_s) 1))))
+        (decreases (sub fn_e i))
+        (and (lt i fn_e) (gt depth 0))
+        (let ch (load_u8 src i))
+        (if (or (eq ch 34) (eq ch 59))
+          (then
+            (let ni (call skip_sexpr_str_or_cmt src i))
+            (set i (select (and (gt ni i) (le ni fn_e)) ni (select (lt i fn_e) (add i 1) fn_e))))
+          (else
+            (if (eq ch 40)
+              (then
+                (if (and (eq depth 1) (le (add i 6) fn_e) (call cur::slices_eq src i 5 "(body" 0 5)
+                         (or (eq (load_u8 src (add i 5)) 32) (eq (load_u8 src (add i 5)) 9)
+                             (eq (load_u8 src (add i 5)) 10) (eq (load_u8 src (add i 5)) 13)
+                             (eq (load_u8 src (add i 5)) 40)))
+                  (then
+                    (let be (call fn_cache_match_sexpr_end src i))
+                    (if (and (gt be i) (le be fn_e))
+                      (then (store out_sp 0 i) (store out_sp 1 be) (ret true)))))
+                (set depth (add depth 1)))
+              (elif (eq ch 41) (set depth (sub depth 1))))
+            (set i (add i 1)))))
+      (ret false)))
+
+  (fn is_ident_ws_or_paren
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq c 32) (eq c 9) (eq c 10) (eq c 13) (eq c 40) (eq c 41)))))
+
+  ; Appends all `(call <t>)`, `(fn_ref <t>)`, `(closure <t>)` target names in `src[bs..be)` to `iface_sb`
+  ; so any call-graph edge change (including new mutual recursion cycles) invalidates `iface_hash`.
+  (fn fn_cache_scan_calls
+    (params (ref src bytes) (val bs i64) (val be i64) (mut iface_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge bs 0) (le bs be) (le be (len src)) (le (len src) 8388608)
+              (ge (get iface_sb count) 0) (le (get iface_sb count) (len (get iface_sb data)))))
+    (ens (and (ge (get iface_sb count) 0) (le (get iface_sb count) (len (get iface_sb data)))))
+    (ret unit)
+    (body
+      (let_mut i bs)
+      (while (inv (and (ge i bs) (le i be)
+                       (ge (get iface_sb count) 0) (le (get iface_sb count) (len (get iface_sb data)))))
+        (decreases (sub be i)) (lt i be)
+        (let ch (load_u8 src i))
+        (if (or (eq ch 34) (eq ch 59))
+          (then
+            (let ni (call skip_sexpr_str_or_cmt src i))
+            (set i (select (and (gt ni i) (le ni be)) ni (add i 1))))
+          (else
+            (if (eq ch 40)
+              (then
+                (let_mut kw_end -1)
+                (if (and (le (add i 6) be) (call cur::slices_eq src i 5 "(call" 0 5) (call is_ident_ws_or_paren (load_u8 src (add i 5))))
+                  (then (set kw_end (add i 5)))
+                  (elif (and (le (add i 8) be) (call cur::slices_eq src i 7 "(fn_ref" 0 7) (call is_ident_ws_or_paren (load_u8 src (add i 7))))
+                    (set kw_end (add i 7)))
+                  (elif (and (le (add i 9) be) (call cur::slices_eq src i 8 "(closure" 0 8) (call is_ident_ws_or_paren (load_u8 src (add i 8))))
+                    (set kw_end (add i 8))))
+                (if (gt kw_end 0)
+                  (then
+                    (let_mut j kw_end)
+                    (while (inv (and (ge j kw_end) (le j be))) (decreases (sub be j))
+                      (and (lt j be) (or (eq (load_u8 src j) 32) (eq (load_u8 src j) 9) (eq (load_u8 src j) 10) (eq (load_u8 src j) 13)))
+                      (set j (add j 1)))
+                    (let ts j)
+                    (while (inv (and (ge j ts) (le j be))) (decreases (sub be j))
+                      (and (lt j be) (not (call is_ident_ws_or_paren (load_u8 src j))))
+                      (set j (add j 1)))
+                    (if (gt j ts)
+                      (then
+                        (do (call sb::str_buf_push_slice iface_sb src ts (sub j ts)))
+                        (do (call sb::str_buf_push_u8 iface_sb 59))))))))
+            (set i (add i 1)))))
+      (ret unit)))
+
+  (fn fn_name_has_colon
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (req (and (ge off 0) (ge ln 0) (le off (len src)) (le ln (sub (len src) off))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i ln))) (decreases (sub ln i)) (lt i ln)
+        (if (eq (load_u8 src (add off i)) 58) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Builds `skip_mask` keeping ONLY `want_fn` unskipped (`skip_mask[i] = 1` for all other functions).
+  ; Used by Stage 10 `vacuity` so stubbing one export checks only that export instead of the whole module.
+  (fn build_single_fn_skip_mask
+    (params (ref src bytes) (ref ast buf) (ref want_fn bytes) (mut skip_mask buf))
+    (eff)
+    (req (ge (len skip_mask) FN_CACHE_MAX_FNS))
+    (ret bool)
+    (body
+      (let n (len src))
+      (if (or (gt n 8388607) (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret false)))
+      (let nc (load ast 1))
+      (let top (load ast 2))
+      (if (or (le nc 0) (gt nc 10000000) (lt top 0) (ge top nc) (lt (len ast) (add 4 (mul nc 4)))) (then (ret false)))
+      (let fc (load ast (add 6 (mul top 4))))
+      (if (or (lt fc 0) (ge fc nc)) (then (ret false)))
+      (let ns_n (load ast (add 7 (mul fc 4))))
+      (if (or (lt ns_n 0) (ge ns_n nc)) (then (ret false)))
+      (let_mut fi 0)
+      (let_mut found false)
+      (let_mut cur (load ast (add 7 (mul ns_n 4))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g nc) (ge fi 0) (le fi FN_CACHE_MAX_FNS))) (decreases (sub nc g))
+        (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (let hs (shr_u hsp 32))
+                (let hl (band hsp 4294967295))
+                (let is_fn (or (and (eq hl 2) (call cur::slices_eq src hs hl "fn" 0 2))
+                               (and (eq hl 8) (call cur::slices_eq src hs hl "ghost_fn" 0 8))))
+                (if is_fn
+                  (then
+                    (if (ge fi FN_CACHE_MAX_FNS) (then (ret false)))
+                    (let nm (load ast (add 7 (mul hd 4))))
+                    (let_mut is_want false)
+                    (if (and (ge nm 0) (lt nm nc))
+                      (then
+                        (let nsp (load ast (add 5 (mul nm 4))))
+                        (let noff (shr_u nsp 32))
+                        (let nlen (band nsp 4294967295))
+                        (if (call cur::slices_eq src noff nlen want_fn 0 (len want_fn))
+                          (then (set is_want true) (set found true)))))
+                    (store skip_mask fi (select is_want 0 1))
+                    (set fi (add fi 1))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret found)))
+
+  ; Plans per-function incremental proof skipping for `(vc_src, vc_ast, eff_mode)`.
+  ; All transient buffers live inside `arena_scope` so zero extra arena RAM stays allocated.
+  ; Writes `summary[0..4] = [fn_count, uncached_local_cnt, cached_proved_sum, cached_total_sum]`.
+  (fn fn_cache_plan
+    (params (ref vc_src bytes) (ref vc_ast buf) (val eff_mode i64)
+            (mut skip_mask buf) (mut fn_keys bytes) (mut fn_name_offs buf) (mut fn_name_lens buf) (mut summary buf))
+    (eff alloc fs)
+    (req (and (ge (len skip_mask) FN_CACHE_MAX_FNS) (ge (len fn_keys) (mul FN_CACHE_MAX_FNS 64))
+              (ge (len fn_name_offs) FN_CACHE_MAX_FNS) (ge (len fn_name_lens) FN_CACHE_MAX_FNS) (ge (len summary) 4)))
+    (ret bool)
+    (body
+      (store summary 0 0) (store summary 1 0) (store summary 2 0) (store summary 3 0)
+      (let n (len vc_src))
+      (if (or (gt n 8388607) (lt (len vc_ast) 4) (ne (load vc_ast 0) 0)) (then (ret false)))
+      (let nc (load vc_ast 1))
+      (let top (load vc_ast 2))
+      (if (or (le nc 0) (gt nc 10000000) (lt top 0) (ge top nc) (lt (len vc_ast) (add 4 (mul nc 4)))) (then (ret false)))
+      (let fc (load vc_ast (add 6 (mul top 4))))
+      (if (or (lt fc 0) (ge fc nc)) (then (ret false)))
+      (let ns_n (load vc_ast (add 7 (mul fc 4))))
+      (if (or (lt ns_n 0) (ge ns_n nc)) (then (ret false)))
+      (let fn_starts (alloc FN_CACHE_MAX_FNS))
+      (let fn_ends (alloc FN_CACHE_MAX_FNS))
+      (let iface_hash (alloc_bytes 64))
+      (let_mut fi 0)
+      (let_mut plan_ok true)
+      (arena_scope
+        (let iface_sb (call sb::str_buf_new 2048))
+        (do (call sb::str_buf_push_bytes iface_sb "fn_iface_v1:"))
+        (do (call sb::str_buf_push_i64 iface_sb eff_mode))
+        (do (call sb::str_buf_push_u8 iface_sb 10))
+        (let bsp (alloc 2))
+        (let_mut cur (load vc_ast (add 7 (mul ns_n 4))))
+        (let_mut g 0)
+        (while (inv (and (ge g 0) (le g nc) (ge fi 0) (le fi FN_CACHE_MAX_FNS)
+                         (ge (get iface_sb count) 0) (le (get iface_sb count) (len (get iface_sb data)))))
+          (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+          (let cb (add 4 (mul cur 4)))
+          (if (eq (shr_u (load vc_ast cb) 56) 1)
+            (then
+              (let hd (load vc_ast (add cb 2)))
+              (if (and (ge hd 0) (lt hd nc))
+                (then
+                  (let hsp (load vc_ast (add 5 (mul hd 4))))
+                  (let hs (shr_u hsp 32))
+                  (let hl (band hsp 4294967295))
+                  (let is_fn (or (and (eq hl 2) (call cur::slices_eq vc_src hs hl "fn" 0 2))
+                                 (and (eq hl 8) (call cur::slices_eq vc_src hs hl "ghost_fn" 0 8))))
+                  (let is_decl (or (and (eq hl 6) (call cur::slices_eq vc_src hs hl "struct" 0 6))
+                                   (and (eq hl 4) (call cur::slices_eq vc_src hs hl "enum" 0 4))
+                                   (and (eq hl 5) (call cur::slices_eq vc_src hs hl "const" 0 5))))
+                  (if (or is_fn is_decl)
+                    (then
+                      (if (or (lt hs 0) (gt hs n)) (then (set plan_ok false) (break)))
+                      (let is0 (call fn_cache_find_lparen_before vc_src hs))
+                      (if (lt is0 0) (then (set plan_ok false) (break)))
+                      (let ie0 (call fn_cache_match_sexpr_end vc_src is0))
+                      (if (le ie0 is0) (then (set plan_ok false) (break)))
+                      (if is_decl
+                        (then
+                          (do (call sb::str_buf_push_slice iface_sb vc_src is0 (sub ie0 is0)))
+                          (do (call sb::str_buf_push_u8 iface_sb 10)))
+                        (else
+                          (if (ge fi FN_CACHE_MAX_FNS) (then (set plan_ok false) (break)))
+                          (let nm (load vc_ast (add 7 (mul hd 4))))
+                          (if (or (lt nm 0) (ge nm nc)) (then (set plan_ok false) (break)))
+                          (let nsp (load vc_ast (add 5 (mul nm 4))))
+                          (let noff (shr_u nsp 32))
+                          (let nlen (band nsp 4294967295))
+                          (if (or (lt noff 0) (lt nlen 0) (gt noff n) (gt nlen (sub n noff))) (then (set plan_ok false) (break)))
+                          (store fn_starts fi is0)
+                          (store fn_ends fi ie0)
+                          (store fn_name_offs fi noff)
+                          (store fn_name_lens fi nlen)
+                          (if (call fn_cache_find_body_span vc_src is0 ie0 bsp)
+                            (then
+                              (let bs (load bsp 0))
+                              (let be (load bsp 1))
+                              (if (and (ge bs is0) (le bs be) (le be ie0))
+                                (then
+                                  (do (call sb::str_buf_push_slice iface_sb vc_src is0 (sub bs is0)))
+                                  (do (call sb::str_buf_push_slice iface_sb vc_src be (sub ie0 be)))
+                                  (do (call sb::str_buf_push_bytes iface_sb "\nCG:"))
+                                  (do (call fn_cache_scan_calls vc_src bs be iface_sb))
+                                  (do (call sb::str_buf_push_u8 iface_sb 10)))
+                                (else (do (call sb::str_buf_push_slice iface_sb vc_src is0 (sub ie0 is0))))))
+                            (else (do (call sb::str_buf_push_slice iface_sb vc_src is0 (sub ie0 is0)))))
+                          (set fi (add fi 1))))))))))
+          (set cur (load vc_ast (add cb 3)))
+          (set g (add g 1)))
+        (if plan_ok
+          (then
+            (let ih (call b3::blake3_hex (call sb::str_buf_finish iface_sb)))
+            (copy_bytes iface_hash 0 ih 0 64))))
+      (if (not plan_ok) (then (ret false)))
+      (let_mut uncached 0)
+      (let_mut c_proved 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i fi) (ge uncached 0) (le uncached i) (ge c_proved 0) (le c_proved (mul i 1000000))))
+        (decreases (sub fi i)) (lt i fi)
+        (store skip_mask i 0)
+        (let noff (load fn_name_offs i))
+        (let nlen (load fn_name_lens i))
+        (if (and (ge noff 0) (ge nlen 0) (le noff n) (le nlen (sub n noff))
+                 (not (call fn_name_has_colon vc_src noff nlen)))
+          (then
+            (let fs0 (load fn_starts i))
+            (let fe0 (load fn_ends i))
+            (if (and (ge fs0 0) (le fs0 fe0) (le fe0 n))
+              (then
+                (let_mut hit_cnt -1)
+                (arena_scope
+                  (let ksb (call sb::str_buf_new 256))
+                  (do (call sb::str_buf_push_bytes ksb "fn_v1\n"))
+                  (do (call sb::str_buf_push_bytes ksb iface_hash))
+                  (do (call sb::str_buf_push_u8 ksb 10))
+                  (do (call sb::str_buf_push_slice ksb vc_src fs0 (sub fe0 fs0)))
+                  (let kh (call b3::blake3_hex (call sb::str_buf_finish ksb)))
+                  (copy_bytes fn_keys (mul i 64) kh 0 64)
+                  (set hit_cnt (call cache::fn_proof_cache_get kh)))
+                (if (and (ge hit_cnt 0) (le hit_cnt 1000000))
+                  (then
+                    (store skip_mask i 1)
+                    (set c_proved (add c_proved hit_cnt)))
+                  (else (set uncached (add uncached 1)))))
+              (else (set uncached (add uncached 1))))))
+        (set i (add i 1)))
+      (store summary 0 fi)
+      (store summary 1 uncached)
+      (store summary 2 c_proved)
+      (store summary 3 c_proved)
+      (ret true)))
+
+  ; Records per-function proved obligation counts into `.terrane/cache/proofs/f<xx>.idx` after 100% proof success.
+  (fn fn_cache_record_proved
+    (params (ref vc_src bytes) (ref smt bytes) (val fn_count i64) (ref skip_mask buf) (ref fn_keys bytes)
+            (ref fn_name_offs buf) (ref fn_name_lens buf))
+    (eff alloc fs)
+    (req (and (ge fn_count 0) (le fn_count FN_CACHE_MAX_FNS) (ge (len skip_mask) FN_CACHE_MAX_FNS)
+              (ge (len fn_keys) (mul FN_CACHE_MAX_FNS 64)) (ge (len fn_name_offs) FN_CACHE_MAX_FNS) (ge (len fn_name_lens) FN_CACHE_MAX_FNS)))
+    (ret unit)
+    (body
+      (let vn (len vc_src))
+      (let sn (len smt))
+      (if (gt sn 134217728) (then (ret unit)))
+      (arena_scope
+        (let ob_cnts (alloc FN_CACHE_MAX_FNS))
+        (let_mut ci 0)
+        (while (inv (and (ge ci 0) (le ci fn_count))) (decreases (sub fn_count ci)) (lt ci fn_count)
+          (store ob_cnts ci 0)
+          (set ci (add ci 1)))
+        (let_mut qstart (call u::find_next_query smt 0))
+        (let_mut g 0)
+        (while (inv (and (ge g 0) (le g SMT_MAX_OBLIGATIONS))) (decreases (sub SMT_MAX_OBLIGATIONS g))
+          (and (ge qstart 0) (lt qstart sn) (lt g SMT_MAX_OBLIGATIONS))
+          (let nxt (call u::find_next_query smt (add qstart 8)))
+          (let qend (select (and (ge nxt qstart) (le nxt sn)) nxt sn))
+          (let ns (add qstart 9))
+          (if (lt ns qend)
+            (then
+              (let bar (call cur::index_of_byte smt ns qend 124))
+              (if (and (ge bar ns) (le bar qend))
+                (then
+                  (let nlen (sub bar ns))
+                  (let_mut fi 0)
+                  (while (inv (and (ge fi 0) (le fi fn_count))) (decreases (sub fn_count fi)) (lt fi fn_count)
+                    (if (eq (load skip_mask fi) 0)
+                      (then
+                        (let fo (load fn_name_offs fi))
+                        (let fl (load fn_name_lens fi))
+                        (if (and (eq fl nlen) (ge fo 0) (le fo vn) (le fl (sub vn fo))
+                                 (call cur::slices_eq vc_src fo fl smt ns nlen))
+                          (then
+                            (let cur_c (load ob_cnts fi))
+                            (if (and (ge cur_c 0) (lt cur_c 1000000)) (then (store ob_cnts fi (add cur_c 1))))
+                            (break)))))
+                    (set fi (add fi 1)))))))
+          (set qstart nxt)
+          (set g (add g 1)))
+        (let_mut i 0)
+        (while (inv (and (ge i 0) (le i fn_count))) (decreases (sub fn_count i)) (lt i fn_count)
+          (if (eq (load skip_mask i) 0)
+            (then
+              (let fo (load fn_name_offs i))
+              (let fl (load fn_name_lens i))
+              (if (and (ge fo 0) (ge fl 0) (le fo vn) (le fl (sub vn fo))
+                       (not (call fn_name_has_colon vc_src fo fl)))
+                (then
+                  (let kh (subslice_bytes fn_keys (mul i 64) 64))
+                  (do (call cache::fn_proof_cache_put kh (load ob_cnts i)))))))
+          (set i (add i 1))))
+      (ret unit)))
+
+  (fn run_smt_verify_incremental
+    (params (ref vc_src bytes) (ref vc_ast buf) (val eff_mode i64) (val use_cache bool) (val smt_jobs i64)
+            (ref z3_wasm bytes) (mut out buf) (mut p1_wit sb::StrBuf) (mut p1_err sb::StrBuf))
+    (eff alloc io fs smt proc)
+    (req (and (ge (len out) 5) (ge eff_mode 0) (le eff_mode 2)
+              (ge (get p1_wit count) 0) (le (get p1_wit count) (len (get p1_wit data)))
+              (ge (get p1_err count) 0) (le (get p1_err count) (len (get p1_err data)))))
+    (ens (and (ge (get p1_wit count) 0) (le (get p1_wit count) (len (get p1_wit data)))
+              (ge (get p1_err count) 0) (le (get p1_err count) (len (get p1_err data)))))
+    (ret bool)
+    (body
+      (if use_cache
+        (then
+          (let skip_m (alloc FN_CACHE_MAX_FNS))
+          (let fn_keys (alloc_bytes (mul FN_CACHE_MAX_FNS 64)))
+          (let fn_no (alloc FN_CACHE_MAX_FNS))
+          (let fn_nl (alloc FN_CACHE_MAX_FNS))
+          (let fsum (alloc 4))
+          (if (call fn_cache_plan vc_src vc_ast eff_mode skip_m fn_keys fn_no fn_nl fsum)
+            (then
+              (let c_cnt (load fsum 2))
+              (if (eq (load fsum 1) 0)
+                (then
+                  (store out 1 c_cnt)
+                  (store out 2 c_cnt)
+                  (ret true)))
+              (let smt_i (call compiler/smt_vcgen::generate_vcs_mode_skip vc_src vc_ast eff_mode skip_m))
+              (if (gt (len smt_i) 134217728)
+                (then (do (call sb::str_buf_push_bytes p1_err "SMT VC bundle exceeds 128 MiB")) (ret false)))
+              (let ok_i (call verify_smt_bundle_native smt_i true smt_jobs z3_wasm out p1_wit p1_err))
+              (let fc_n (load fsum 0))
+              (if (and ok_i (ge fc_n 0) (le fc_n FN_CACHE_MAX_FNS))
+                (then (do (call fn_cache_record_proved vc_src smt_i fc_n skip_m fn_keys fn_no fn_nl))))
+              (let p0 (load out 1))
+              (let t0 (load out 2))
+              (if (and (ge p0 0) (le p0 1000000000) (ge c_cnt 0) (le c_cnt 1000000000))
+                (then (store out 1 (add p0 c_cnt))))
+              (if (and (ge t0 0) (le t0 1000000000) (ge c_cnt 0) (le c_cnt 1000000000))
+                (then (store out 2 (add t0 c_cnt))))
+              (ret ok_i)))))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode vc_src vc_ast eff_mode))
+      (if (gt (len smt) 134217728)
+        (then (do (call sb::str_buf_push_bytes p1_err "SMT VC bundle exceeds 128 MiB")) (ret false)))
+      (ret (call verify_smt_bundle_native smt use_cache smt_jobs z3_wasm out p1_wit p1_err))))
+
+  ; Per-function incremental prove path (when `use_cache && fn_filter == "" && emit_proof == ""`).
+  ; Writes `[proved, total]` into `counts_out[0..2]` and returns `true` iff all obligations proved.
+  (fn run_prove_smt_incremental
+    (params (ref p_src bytes) (ref p_ast buf) (val smt_m i64) (val jobs i64) (ref z3_wasm bytes)
+            (mut counts_out buf) (mut fail_loc_sb sb::StrBuf))
+    (eff alloc io fs smt proc)
+    (req (and (ge smt_m 0) (le smt_m 2) (ge (len counts_out) 2)
+              (ge (get fail_loc_sb count) 0) (le (get fail_loc_sb count) (len (get fail_loc_sb data)))))
+    (ens (and (ge (get fail_loc_sb count) 0) (le (get fail_loc_sb count) (len (get fail_loc_sb data)))))
+    (ret bool)
+    (body
+      (store counts_out 0 0) (store counts_out 1 0)
+      (let out_v (alloc 9))
+      (let dummy_wit (call sb::str_buf_new 32))
+      (let ok (call run_smt_verify_incremental p_src p_ast smt_m true jobs z3_wasm out_v dummy_wit fail_loc_sb))
+      (store counts_out 0 (load out_v 1))
+      (store counts_out 1 (load out_v 2))
+      (ret ok)))
+
+  ; Computes module interface hash (all structs, enums, consts, and fn headers excluding bodies) for sound vacuity caching.
+  (fn compute_src_iface_hash
+    (params (ref src bytes) (val eff_mode i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out_h (alloc_bytes 64))
+      (let_mut ok false)
+      (if (le (len src) 8388607)
+        (then
+          (arena_scope
+            (let ast (call compiler/sexpr_parser::parse_tokens (call compiler/sexpr_lexer::tokenize src)))
+            (if (and (ge (len ast) 4) (eq (load ast 0) 0))
+              (then
+                (let nc (load ast 1))
+                (let top (load ast 2))
+                (if (and (gt nc 0) (le nc 10000000) (ge top 0) (lt top nc) (ge (len ast) (add 4 (mul nc 4))))
+                  (then
+                    (let fc (load ast (add 6 (mul top 4))))
+                    (let_mut ns_n -1)
+                    (if (and (ge fc 0) (lt fc nc)) (then (set ns_n (load ast (add 7 (mul fc 4))))))
+                    (if (and (ge ns_n 0) (lt ns_n nc))
+                      (then
+                        (let isb (call sb::str_buf_new 1024))
+                        (do (call sb::str_buf_push_i64 isb eff_mode))
+                        (do (call sb::str_buf_push_u8 isb 10))
+                        (let bsp (alloc 2))
+                        (let_mut cur (load ast (add 7 (mul ns_n 4))))
+                        (let_mut g 0)
+                        (let_mut all_ok true)
+                        (while (inv (and (ge g 0) (le g nc) (ge (get isb count) 0) (le (get isb count) (len (get isb data)))))
+                          (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+                          (let cb (add 4 (mul cur 4)))
+                          (if (eq (shr_u (load ast cb) 56) 1)
+                            (then
+                              (let hd (load ast (add cb 2)))
+                              (if (and (ge hd 0) (lt hd nc))
+                                (then
+                                  (let hsp (load ast (add 5 (mul hd 4))))
+                                  (let hs (shr_u hsp 32))
+                                  (let hl (band hsp 4294967295))
+                                  (let is_fn (or (and (eq hl 2) (call cur::slices_eq src hs hl "fn" 0 2))
+                                                 (and (eq hl 8) (call cur::slices_eq src hs hl "ghost_fn" 0 8))))
+                                  (let is_d (or (and (eq hl 6) (call cur::slices_eq src hs hl "struct" 0 6))
+                                                (and (eq hl 4) (call cur::slices_eq src hs hl "enum" 0 4))
+                                                (and (eq hl 5) (call cur::slices_eq src hs hl "const" 0 5))))
+                                  (if (or is_fn is_d)
+                                    (then
+                                      (let_mut is0 -1)
+                                      (if (and (ge hs 0) (le hs (len src))) (then (set is0 (call fn_cache_find_lparen_before src hs))))
+                                      (let_mut ie0 -1)
+                                      (if (ge is0 0) (then (set ie0 (call fn_cache_match_sexpr_end src is0))))
+                                      (if (or (lt is0 0) (le ie0 is0))
+                                        (then (set all_ok false) (break)))
+                                      (let_mut has_b false)
+                                      (if is_fn (then (set has_b (call fn_cache_find_body_span src is0 ie0 bsp))))
+                                      (if has_b
+                                        (then
+                                          (let bs (load bsp 0))
+                                          (let be (load bsp 1))
+                                          (if (and (ge bs is0) (le bs be) (le be ie0))
+                                            (then
+                                              (do (call sb::str_buf_push_slice isb src is0 (sub bs is0)))
+                                              (do (call sb::str_buf_push_slice isb src be (sub ie0 be)))
+                                              (do (call sb::str_buf_push_u8 isb 10)))
+                                            (else (do (call sb::str_buf_push_slice isb src is0 (sub ie0 is0))))))
+                                        (else
+                                          (do (call sb::str_buf_push_slice isb src is0 (sub ie0 is0)))
+                                          (do (call sb::str_buf_push_u8 isb 10))))))))))
+                          (set cur (load ast (add cb 3)))
+                          (set g (add g 1)))
+                        (if all_ok
+                          (then
+                            (let hh (call b3::blake3_hex (call sb::str_buf_finish isb)))
+                            (copy_bytes out_h 0 hh 0 64)
+                            (set ok true))))))))))))
+      (if ok (then (ret out_h)))
+      (ret (call b3::blake3_hex src))))
+)

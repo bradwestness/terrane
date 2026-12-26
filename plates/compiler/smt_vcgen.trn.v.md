@@ -18,6 +18,14 @@ Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requ
 - Given `0 <= mode <= 2`
 - Returns `len(result) >= 0`
 
+### `generate_vcs_mode_skip(src: bytes, ast: buf, mode: int, skip_mask: buf) -> bytes`
+
+Same as `generate_vcs_mode`, except top-level function `fi` (`0 <= fi < len(skip_mask)`) is skipped during VC body emission whenever `skip_mask[fi] != 0`, while its signature, `(req)`/`(ens)`/`(decreases)` contracts, and call-graph edges remain active for modular verification of all unskipped functions.
+
+- Given `0 <= mode <= 2`
+- Returns `len(result) >= 0`
+- Unchecked: `takes parsed AST buffer from compiler/sexpr_parser; covered by native CLI per-function incremental verification tests`
+
 ### `sort_of_type(h: int, length: int) -> int`
 
 Maps a hashed Terrane IR type name (`bool`, `buf`, `i64`, etc.) to its internal SMT sort tag.
