@@ -315,9 +315,10 @@
     (ret bool)
     (body
       (if (not (call dbus_is_connected conn)) (then (ret false)))
-      (let rs (call dbus_next_serial conn))
-      (let rcall (call dw::dbus_build_call_s rs "org.kde.StatusNotifierWatcher" "/StatusNotifierWatcher" "org.kde.StatusNotifierWatcher" "RegisterStatusNotifierItem" obj_path))
-      (if (or (gt (len rcall) 131072) (not (call dbus_send conn rcall))) (then (ret false)))
+      (let os (call dbus_next_serial conn))
+      (let ocall (call dw::dbus_build_call_s os "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" "org.kde.StatusNotifierWatcher"))
+      (if (or (gt (len ocall) 131072) (not (call dbus_send conn ocall))) (then (ret false)))
+      (let_mut has_watcher false)
       (let_mut tries 0)
       (while (inv (and (ge tries 0) (le tries 12))) (decreases (sub 12 tries)) (lt tries 12)
         (set tries (add tries 1))
@@ -325,9 +326,20 @@
         (if (gt (len m) 0)
           (then
             (let h (call dw::dbus_parse_header m))
-            (if (and (get h valid) (eq (get h reply_serial) rs))
-              (then (ret (eq (get h msg_type) dw::DBUS_TYPE_METHOD_RETURN)))))))
-      (ret false)))
+            (if (and (get h valid) (eq (get h reply_serial) os))
+              (then
+                (if (eq (get h msg_type) dw::DBUS_TYPE_METHOD_RETURN)
+                  (then
+                    (let bo (get h body_off))
+                    (let bl (get h body_len))
+                    (if (and (ge bo 0) (ge bl 4) (le bo (len m)) (le 4 (sub (len m) bo)))
+                      (then (set has_watcher (ne (call dw::dbus_rd_u32 m bo) 0))))))
+                (break))))))
+      (if (not has_watcher) (then (ret false)))
+      (let rs (call dbus_next_serial conn))
+      (let rcall (call dw::dbus_build_call_s rs "org.kde.StatusNotifierWatcher" "/StatusNotifierWatcher" "org.kde.StatusNotifierWatcher" "RegisterStatusNotifierItem" obj_path))
+      (if (gt (len rcall) 131072) (then (ret false)))
+      (ret (call dbus_send conn rcall))))
 
   (fn dbus_close
     (params (mut conn DbusConn))

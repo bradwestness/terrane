@@ -37,6 +37,17 @@
       (do (call dw::dbus_w_var_str b v))
       (ret unit)))
 
+  (fn w_var_i32
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b 1))
+      (do (call sb::str_buf_push_u8 b 105))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call dw::dbus_w_u32 b v))
+      (ret unit)))
+
   (fn w_dict_b
     (params (mut b sb::StrBuf) (ref k bytes) (val v bool))
     (eff alloc)
@@ -61,7 +72,7 @@
       (do (call w_dict_s arr "Status" "Active"))
       (do (call dw::dbus_w_pad arr 8))
       (do (call dw::dbus_w_str arr "WindowId"))
-      (do (call dw::dbus_w_var_u32 arr 0))
+      (do (call w_var_i32 arr 0))
       (do (call w_dict_s arr "IconName" icon_name))
       (do (call dw::dbus_w_pad arr 8))
       (do (call dw::dbus_w_str arr "IconPixmap"))
@@ -99,7 +110,7 @@
       (if (call dw::dbus_eq_bytes prop "Id") (then (do (call dw::dbus_w_var_str b id)) (ret (call sb::str_buf_finish b))))
       (if (call dw::dbus_eq_bytes prop "Title") (then (do (call dw::dbus_w_var_str b title)) (ret (call sb::str_buf_finish b))))
       (if (call dw::dbus_eq_bytes prop "Status") (then (do (call dw::dbus_w_var_str b "Active")) (ret (call sb::str_buf_finish b))))
-      (if (call dw::dbus_eq_bytes prop "WindowId") (then (do (call dw::dbus_w_var_u32 b 0)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "WindowId") (then (do (call w_var_i32 b 0)) (ret (call sb::str_buf_finish b))))
       (if (call dw::dbus_eq_bytes prop "IconName") (then (do (call dw::dbus_w_var_str b icon_name)) (ret (call sb::str_buf_finish b))))
       (if (call dw::dbus_eq_bytes prop "IconThemePath") (then (do (call dw::dbus_w_var_str b "")) (ret (call sb::str_buf_finish b))))
       (if (call dw::dbus_eq_bytes prop "OverlayIconName") (then (do (call dw::dbus_w_var_str b "")) (ret (call sb::str_buf_finish b))))
@@ -165,6 +176,42 @@
           (store_u8 out (add len_off 3) (band (shr ch_len 24) 255))))
       (ret out)))
 
+  (fn w_group_item
+    (params (mut arr sb::StrBuf) (val id i64) (ref label bytes) (val is_sep bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_u32 arr id))
+      (let p (call sb::str_buf_new 128))
+      (if is_sep
+        (then
+          (do (call w_dict_s p "type" "separator"))
+          (do (call w_dict_b p "visible" true)))
+        (else
+          (do (call w_dict_s p "label" label))
+          (do (call w_dict_b p "enabled" true))
+          (do (call w_dict_b p "visible" true))))
+      (do (call dw::dbus_w_array8 arr (call sb::str_buf_finish p)))
+      (ret unit)))
+
+  (fn sni_menu_get_group_props_body
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let arr (call sb::str_buf_new 512))
+      (do (call w_group_item arr 1 "Show / Hide Dashboard" false))
+      (do (call w_group_item arr 2 "Export CSV..." false))
+      (do (call w_group_item arr 3 "" true))
+      (do (call w_group_item arr 4 "Quit" false))
+      (let out_b (call sb::str_buf_new 640))
+      (do (call dw::dbus_w_array8 out_b (call sb::str_buf_finish arr)))
+      (let out (call sb::str_buf_finish out_b))
+      (if (lt (len out) 32) (then (ret (alloc_bytes 32))))
+      (ret out)))
+
   (fn sni_menu_get_all_body
     (params)
     (eff alloc)
@@ -218,7 +265,7 @@
     (ens (ge (len result) 64))
     (ret bytes)
     (body
-      (ret "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\"><node><interface name=\"org.kde.StatusNotifierItem\"><property name=\"Category\" type=\"s\" access=\"read\"/><property name=\"Id\" type=\"s\" access=\"read\"/><property name=\"Title\" type=\"s\" access=\"read\"/><property name=\"Status\" type=\"s\" access=\"read\"/><property name=\"WindowId\" type=\"u\" access=\"read\"/><property name=\"IconName\" type=\"s\" access=\"read\"/><property name=\"IconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"OverlayIconName\" type=\"s\" access=\"read\"/><property name=\"OverlayIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"AttentionIconName\" type=\"s\" access=\"read\"/><property name=\"AttentionIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"IconThemePath\" type=\"s\" access=\"read\"/><property name=\"ToolTip\" type=\"(sa(iiay)ss)\" access=\"read\"/><property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/><property name=\"Menu\" type=\"o\" access=\"read\"/><method name=\"Activate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"SecondaryActivate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"ContextMenu\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"Scroll\"><arg name=\"delta\" type=\"i\" direction=\"in\"/><arg name=\"orientation\" type=\"s\" direction=\"in\"/></method><signal name=\"NewTitle\"/><signal name=\"NewIcon\"/><signal name=\"NewToolTip\"/><signal name=\"NewStatus\"><arg name=\"status\" type=\"s\"/></signal></interface></node>")))
+      (ret "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\"><node><interface name=\"org.kde.StatusNotifierItem\"><property name=\"Category\" type=\"s\" access=\"read\"/><property name=\"Id\" type=\"s\" access=\"read\"/><property name=\"Title\" type=\"s\" access=\"read\"/><property name=\"Status\" type=\"s\" access=\"read\"/><property name=\"WindowId\" type=\"i\" access=\"read\"/><property name=\"IconName\" type=\"s\" access=\"read\"/><property name=\"IconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"OverlayIconName\" type=\"s\" access=\"read\"/><property name=\"OverlayIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"AttentionIconName\" type=\"s\" access=\"read\"/><property name=\"AttentionIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"IconThemePath\" type=\"s\" access=\"read\"/><property name=\"ToolTip\" type=\"(sa(iiay)ss)\" access=\"read\"/><property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/><property name=\"Menu\" type=\"o\" access=\"read\"/><method name=\"Activate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"SecondaryActivate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"ContextMenu\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"Scroll\"><arg name=\"delta\" type=\"i\" direction=\"in\"/><arg name=\"orientation\" type=\"s\" direction=\"in\"/></method><signal name=\"NewTitle\"/><signal name=\"NewIcon\"/><signal name=\"NewToolTip\"/><signal name=\"NewStatus\"><arg name=\"status\" type=\"s\"/></signal></interface></node>")))
 
   (fn sni_menu_introspect_xml
     (params)
