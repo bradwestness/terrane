@@ -1,0 +1,277 @@
+; Z3-verifiable NRules-style FactMemory, RuleActivation, Agenda Dominance, Conflict Detection & Audit Traces.
+(module ext/rules/core
+  (use std/json/builder as jb)
+
+  (const KIND_HARD_GUARD i64 0)
+  (const KIND_ESCALATE i64 1)
+  (const KIND_ALLOW i64 2)
+  (const KIND_DEFAULT i64 3)
+  (const KIND_INVALID i64 4)
+  (const FACT_SLOTS i64 8)
+
+  (struct FactMemory
+    (field f0 bool)
+    (field f1 bool)
+    (field f2 bool)
+    (field f3 bool)
+    (field f4 bool)
+    (field f5 bool)
+    (field f6 bool)
+    (field f7 bool))
+
+  (struct RuleActivation
+    (field fired bool)
+    (field kind i64)
+    (field priority i64)
+    (field action i64)
+    (field rule_id bytes)
+    (field target bytes)
+    (field reason bytes))
+
+  (struct RuleAudit
+    (field jb_out jb::JsonBuilder)
+    (field facts_derived i64)
+    (field rules_fired i64))
+
+  (fn wm_empty
+    (params)
+    (eff alloc)
+    (ens (and (not (get result f0)) (not (get result f1)) (not (get result f2)) (not (get result f3))
+              (not (get result f4)) (not (get result f5)) (not (get result f6)) (not (get result f7))))
+    (ret FactMemory)
+    (body (ret (new FactMemory false false false false false false false false))))
+
+  (fn wm_has
+    (params (ref wm FactMemory) (val slot i64))
+    (eff alloc)
+    (ens (and
+      (implies (eq slot 0) (eq result (get wm f0)))
+      (implies (eq slot 1) (eq result (get wm f1)))
+      (implies (eq slot 2) (eq result (get wm f2)))
+      (implies (eq slot 3) (eq result (get wm f3)))
+      (implies (eq slot 4) (eq result (get wm f4)))
+      (implies (eq slot 5) (eq result (get wm f5)))
+      (implies (eq slot 6) (eq result (get wm f6)))
+      (implies (eq slot 7) (eq result (get wm f7)))
+      (implies (or (lt slot 0) (gt slot 7)) (not result))))
+    (ret bool)
+    (body
+      (if (eq slot 0) (then (ret (get wm f0))))
+      (if (eq slot 1) (then (ret (get wm f1))))
+      (if (eq slot 2) (then (ret (get wm f2))))
+      (if (eq slot 3) (then (ret (get wm f3))))
+      (if (eq slot 4) (then (ret (get wm f4))))
+      (if (eq slot 5) (then (ret (get wm f5))))
+      (if (eq slot 6) (then (ret (get wm f6))))
+      (if (eq slot 7) (then (ret (get wm f7))))
+      (ret false)))
+
+  (fn wm_assert
+    (params (ref wm FactMemory) (val slot i64) (val cond bool))
+    (eff alloc)
+    (ens (and
+      (eq (get result f0) (or (get wm f0) (and (eq slot 0) cond)))
+      (eq (get result f1) (or (get wm f1) (and (eq slot 1) cond)))
+      (eq (get result f2) (or (get wm f2) (and (eq slot 2) cond)))
+      (eq (get result f3) (or (get wm f3) (and (eq slot 3) cond)))
+      (eq (get result f4) (or (get wm f4) (and (eq slot 4) cond)))
+      (eq (get result f5) (or (get wm f5) (and (eq slot 5) cond)))
+      (eq (get result f6) (or (get wm f6) (and (eq slot 6) cond)))
+      (eq (get result f7) (or (get wm f7) (and (eq slot 7) cond)))))
+    (ret FactMemory)
+    (body
+      (ret (new FactMemory
+        (or (get wm f0) (and (eq slot 0) cond))
+        (or (get wm f1) (and (eq slot 1) cond))
+        (or (get wm f2) (and (eq slot 2) cond))
+        (or (get wm f3) (and (eq slot 3) cond))
+        (or (get wm f4) (and (eq slot 4) cond))
+        (or (get wm f5) (and (eq slot 5) cond))
+        (or (get wm f6) (and (eq slot 6) cond))
+        (or (get wm f7) (and (eq slot 7) cond))))))
+
+  (fn wm_retract
+    (params (ref wm FactMemory) (val slot i64) (val cond bool))
+    (eff alloc)
+    (ens (and
+      (eq (get result f0) (and (get wm f0) (not (and (eq slot 0) cond))))
+      (eq (get result f1) (and (get wm f1) (not (and (eq slot 1) cond))))
+      (eq (get result f2) (and (get wm f2) (not (and (eq slot 2) cond))))
+      (eq (get result f3) (and (get wm f3) (not (and (eq slot 3) cond))))
+      (eq (get result f4) (and (get wm f4) (not (and (eq slot 4) cond))))
+      (eq (get result f5) (and (get wm f5) (not (and (eq slot 5) cond))))
+      (eq (get result f6) (and (get wm f6) (not (and (eq slot 6) cond))))
+      (eq (get result f7) (and (get wm f7) (not (and (eq slot 7) cond))))))
+    (ret FactMemory)
+    (body
+      (ret (new FactMemory
+        (and (get wm f0) (not (and (eq slot 0) cond)))
+        (and (get wm f1) (not (and (eq slot 1) cond)))
+        (and (get wm f2) (not (and (eq slot 2) cond)))
+        (and (get wm f3) (not (and (eq slot 3) cond)))
+        (and (get wm f4) (not (and (eq slot 4) cond)))
+        (and (get wm f5) (not (and (eq slot 5) cond)))
+        (and (get wm f6) (not (and (eq slot 6) cond)))
+        (and (get wm f7) (not (and (eq slot 7) cond)))))))
+
+  (fn clamp_prio
+    (params (val p i64))
+    (eff alloc)
+    (ens (and (ge result 0) (le result 1000)))
+    (ret i64)
+    (body (ret (select (lt p 0) 0 (select (gt p 1000) 1000 p)))))
+
+  (fn rule_guard
+    (params (ref rule_id bytes) (val priority i64) (val cond bool) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (eq (get result fired) cond) (eq (get result kind) 0) (eq (get result action) action) (ge (get result priority) 0) (le (get result priority) 1000)))
+    (ret RuleActivation)
+    (body
+      (let p (call clamp_prio priority))
+      (ret (new RuleActivation cond KIND_HARD_GUARD p action rule_id target reason))))
+
+  (fn rule_escalate
+    (params (ref rule_id bytes) (val priority i64) (val cond bool) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (eq (get result fired) cond) (eq (get result kind) 1) (eq (get result action) action) (ge (get result priority) 0) (le (get result priority) 1000)))
+    (ret RuleActivation)
+    (body
+      (let p (call clamp_prio priority))
+      (ret (new RuleActivation cond KIND_ESCALATE p action rule_id target reason))))
+
+  (fn rule_allow
+    (params (ref rule_id bytes) (val priority i64) (val cond bool) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (eq (get result fired) cond) (eq (get result kind) 2) (eq (get result action) action) (ge (get result priority) 0) (le (get result priority) 1000)))
+    (ret RuleActivation)
+    (body
+      (let p (call clamp_prio priority))
+      (ret (new RuleActivation cond KIND_ALLOW p action rule_id target reason))))
+
+  (fn agenda_merge
+    (params (ref a RuleActivation) (ref b RuleActivation))
+    (eff alloc)
+    (ens (and
+      (eq (get result fired) (or (get a fired) (get b fired)))
+      (implies (and (get a fired) (not (get b fired)))
+        (and (eq (get result kind) (get a kind)) (eq (get result priority) (get a priority)) (eq (get result action) (get a action))))
+      (implies (and (not (get a fired)) (get b fired))
+        (and (eq (get result kind) (get b kind)) (eq (get result priority) (get b priority)) (eq (get result action) (get b action))))
+      (implies (and (get a fired) (get b fired) (or (lt (get a kind) (get b kind)) (and (eq (get a kind) (get b kind)) (ge (get a priority) (get b priority)))))
+        (and (eq (get result kind) (get a kind)) (eq (get result priority) (get a priority)) (eq (get result action) (get a action))))
+      (implies (and (get a fired) (get b fired) (or (lt (get b kind) (get a kind)) (and (eq (get b kind) (get a kind)) (gt (get b priority) (get a priority)))))
+        (and (eq (get result kind) (get b kind)) (eq (get result priority) (get b priority)) (eq (get result action) (get b action))))))
+    (ret RuleActivation)
+    (body
+      (if (not (get a fired)) (then (ret b)))
+      (if (not (get b fired)) (then (ret a)))
+      (if (or (lt (get a kind) (get b kind))
+              (and (eq (get a kind) (get b kind)) (ge (get a priority) (get b priority))))
+        (then (ret a)))
+      (ret b)))
+
+  (fn agenda_has_conflict
+    (params (ref a RuleActivation) (ref b RuleActivation))
+    (eff alloc)
+    (ens (eq result (and (get a fired) (get b fired) (eq (get a kind) (get b kind)) (eq (get a priority) (get b priority)) (ne (get a action) (get b action)))))
+    (ret bool)
+    (body
+      (ret (and (get a fired) (get b fired)
+                (eq (get a kind) (get b kind))
+                (eq (get a priority) (get b priority))
+                (ne (get a action) (get b action))))))
+
+  (fn agenda_resolve
+    (params (ref winner RuleActivation) (val valid_input bool) (val default_action i64) (val invalid_action i64))
+    (eff alloc)
+    (ens (and
+      (implies (not valid_input) (eq result invalid_action))
+      (implies (and valid_input (get winner fired)) (eq result (get winner action)))
+      (implies (and valid_input (not (get winner fired))) (eq result default_action))))
+    (ret i64)
+    (body
+      (if (not valid_input) (then (ret invalid_action)))
+      (if (get winner fired) (then (ret (get winner action))))
+      (ret default_action)))
+
+  (fn audit_new
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result facts_derived) 0) (eq (get result rules_fired) 0)))
+    (ret RuleAudit)
+    (body
+      (let_mut b (call jb::json_new 512))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_key b "steps"))
+      (do (call jb::json_begin_array b))
+      (ret (new RuleAudit b 0 0))))
+
+  (fn audit_record_fact
+    (params (mut aud RuleAudit) (ref rule_id bytes) (ref fact_name bytes) (val asserted bool))
+    (eff alloc)
+    (ens (and (ge (get aud facts_derived) (old (get aud facts_derived))) (eq (get aud rules_fired) (old (get aud rules_fired)))))
+    (ret unit)
+    (body
+      (if (not asserted) (then (ret unit)))
+      (let_mut b (get aud jb_out))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_str b "phase" "derive"))
+      (do (call jb::json_field_str b "rule_id" rule_id))
+      (do (call jb::json_field_str b "fact" fact_name))
+      (do (call jb::json_end_object b))
+      (set_field aud jb_out b)
+      (let fd (get aud facts_derived))
+      (if (lt fd 1000000) (then (set_field aud facts_derived (add fd 1))))
+      (ret unit)))
+
+  (fn audit_record_rule
+    (params (mut aud RuleAudit) (ref act RuleActivation))
+    (eff alloc)
+    (ens (and (ge (get aud rules_fired) (old (get aud rules_fired))) (eq (get aud facts_derived) (old (get aud facts_derived)))))
+    (ret unit)
+    (body
+      (if (not (get act fired)) (then (ret unit)))
+      (let_mut b (get aud jb_out))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_str b "phase" "decide"))
+      (do (call jb::json_field_str b "rule_id" (get act rule_id)))
+      (do (call jb::json_field_i64 b "kind" (get act kind)))
+      (do (call jb::json_field_i64 b "priority" (get act priority)))
+      (do (call jb::json_field_str b "target" (get act target)))
+      (do (call jb::json_field_str b "reason" (get act reason)))
+      (do (call jb::json_end_object b))
+      (set_field aud jb_out b)
+      (let rf (get aud rules_fired))
+      (if (lt rf 1000000) (then (set_field aud rules_fired (add rf 1))))
+      (ret unit)))
+
+  (fn audit_finish
+    (params (mut aud RuleAudit) (ref winner RuleActivation) (val valid_input bool) (ref default_target bytes) (ref invalid_target bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (get aud jb_out))
+      (do (call jb::json_end_array b))
+      (do (call jb::json_key b "valid_input"))
+      (do (call jb::json_bool b valid_input))
+      (do (call jb::json_field_i64 b "facts_derived" (get aud facts_derived)))
+      (do (call jb::json_field_i64 b "rules_fired" (get aud rules_fired)))
+      (if (not valid_input)
+        (then
+          (do (call jb::json_field_str b "winning_rule" "invalid_input"))
+          (do (call jb::json_field_str b "winning_target" invalid_target)))
+        (else
+          (if (get winner fired)
+            (then
+              (do (call jb::json_field_str b "winning_rule" (get winner rule_id)))
+              (do (call jb::json_field_str b "winning_target" (get winner target)))
+              (do (call jb::json_field_str b "winning_reason" (get winner reason))))
+            (else
+              (do (call jb::json_field_str b "winning_rule" "default"))
+              (do (call jb::json_field_str b "winning_target" default_target))))))
+      (do (call jb::json_end_object b))
+      (let out (call jb::json_as_bytes b))
+      (set_field aud jb_out b)
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out))))

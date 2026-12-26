@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Z3-Verifiable NRules-Style Production Rules Engine (`plates/ext/rules`) & Kafka Event Router (`examples/ruleflow`, `integration/containers/ruleflow`):**
+  - **`ext/rules/core` (`Only: alloc`, `149/149` Z3 proofs, `7.1 KB` Wasm):** Compile-time Z3-verifiable forward-chaining `FactMemory` (`wm_empty`, `wm_assert`, `wm_retract`, `wm_has`), Z3-transparent typed `RuleActivation` combinators (`rule_guard`, `rule_escalate`, `rule_allow`), exact priority-dominant agenda merge/resolution (`agenda_merge`, `agenda_resolve`), compile-time conflict detection (`agenda_has_conflict`), and RFC 8259 JSON firing audit traces (`RuleAudit`).
+  - **`ext/rules/ruleset` (`212/212` proofs, `17.8 KB` Wasm) & `ext/rules/session` (`283/283` proofs, `38.4 KB` Wasm):** Dynamic runtime CEL forward-chaining rules engine pre-compiling predicates once into a `CEL1` AST slab, with typed JSON working memory, `_tags` and derived-fact chaining (`RULE_HARD_GUARD > RULE_DERIVE > RULE_ESCALATE > RULE_ALLOW`), retraction, strict `no_loop` tracking, and Z3-proved termination & guard dominance (`4` native unit tests, `29/29` proofs).
+  - **`examples/ruleflow` (`engine` `101/101` proofs, `main` `125/125` proofs, `integration/containers/ruleflow` `44/44` proofs):** Payment & order event rules engine built on `ext/rules/core` + `ext/cel` + `ext/kafka/cluster` (`CODEC_ZSTD`), proving total routing exhaustiveness, sanctions & fraud-score dominance over VIP, high-value protection, dynamic CEL escalation monotonicity, rule conflict-freedom, and money conservation (`fee_cents + net_cents == amount_cents`), with offline `demo`/`eval --trace`, mock-broker E2E coverage, and a real-image `apache/kafka:3.9.0` Testcontainers suite wired into `.github/workflows/container-integration.yml`.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added

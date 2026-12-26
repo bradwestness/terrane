@@ -16,6 +16,7 @@ on:
           - mssql
           - mongo
           - kafka
+          - ruleflow
           - clickhouse
           - cassandra
           - nats
@@ -47,7 +48,7 @@ jobs:
         id: plan
         run: |
           if [ "${{ inputs.suite }}" = "all" ]; then
-            echo 'suites=["redis","postgres","mysql","mssql","mongo","kafka","clickhouse","cassandra","nats","rabbitmq","s3","dynamodb","qdrant","influxdb","libsql"]' >> "$GITHUB_OUTPUT"
+            echo 'suites=["redis","postgres","mysql","mssql","mongo","kafka","ruleflow","clickhouse","cassandra","nats","rabbitmq","s3","dynamodb","qdrant","influxdb","libsql"]' >> "$GITHUB_OUTPUT"
           else
             echo "suites=[\"${{ inputs.suite }}\"]" >> "$GITHUB_OUTPUT"
           fi

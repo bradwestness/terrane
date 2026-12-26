@@ -25220,6 +25220,196 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert not stage1.exists(), "terrane clean --all should remove stage1 artifacts"
             assert keep_bin.exists(), "terrane clean --all must preserve .terrane/bootstrap/bin"
 
+    def test_examples_ruleflow_kafka_rules_engine(self) -> None:
+        """Suite #114: Z3-Verifiable NRules-Style `ext/rules` + Payment Rules Engine & Kafka Router (`examples/ruleflow`)."""
+        run_cmd([self.terrane, "verify", "plates/ext/rules"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/rules"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "examples/ruleflow"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "examples/ruleflow"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "integration/containers/ruleflow/main.trn.v.md"], cwd=self.repo_root)
+
+        def kstr(s: str | None) -> bytes:
+            if s is None:
+                return struct.pack(">h", -1)
+            b = s.encode("utf-8")
+            return struct.pack(">h", len(b)) + b
+
+        def kbytes(b: bytes) -> bytes:
+            return struct.pack(">i", len(b)) + b
+
+        def rd_kstr(buf: bytes, pos: int) -> tuple[str, int]:
+            n = struct.unpack_from(">h", buf, pos)[0]
+            pos += 2
+            if n < 0:
+                return "", pos
+            return buf[pos : pos + n].decode("utf-8"), pos + n
+
+        def rd_kbytes(buf: bytes, pos: int) -> tuple[bytes, int]:
+            n = struct.unpack_from(">i", buf, pos)[0]
+            pos += 4
+            if n < 0:
+                return b"", pos
+            return buf[pos : pos + n], pos + n
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            chunks = bytearray()
+            while len(chunks) < n:
+                chunk = sock.recv(n - len(chunks))
+                if not chunk:
+                    return None
+                chunks.extend(chunk)
+            return bytes(chunks)
+
+        stop_ev = threading.Event()
+        lock = threading.Lock()
+        logs: dict[tuple[str, int], list[tuple[int, int, bytes]]] = {}
+        next_offsets: dict[tuple[str, int], int] = {}
+        port_box = [0]
+
+        def handle_client(conn: socket.socket) -> None:
+            try:
+                conn.settimeout(10.0)
+                while not stop_ev.is_set():
+                    hdr4 = recv_exact(conn, 4)
+                    if hdr4 is None:
+                        return
+                    flen = struct.unpack(">I", hdr4)[0]
+                    req = recv_exact(conn, flen)
+                    if req is None:
+                        return
+                    api_key, _api_ver, corr_id = struct.unpack_from(">hhi", req, 0)
+                    _cid, pos = rd_kstr(req, 8)
+                    resp_body = b""
+                    if api_key == 18:  # ApiVersions v0
+                        apis = [(0, 0, 7), (1, 0, 10), (2, 0, 2), (3, 0, 1), (18, 0, 3)]
+                        resp_body = struct.pack(">hi", 0, len(apis)) + b"".join(struct.pack(">hhh", *a) for a in apis)
+                    elif api_key == 3:  # Metadata v1 -> route partition 0 to loopback mock broker
+                        tcnt = struct.unpack_from(">i", req, pos)[0]
+                        pos += 4
+                        topic = "payments.inbound"
+                        if tcnt > 0:
+                            topic, pos = rd_kstr(req, pos)
+                        resp_body = (
+                            struct.pack(">ii", 1, 1) + kstr("127.0.0.1") + struct.pack(">i", port_box[0]) + kstr(None)
+                            + struct.pack(">ii", 1, 1)
+                            + struct.pack(">h", 0) + kstr(topic) + struct.pack(">Bi", 0, 1)
+                            + struct.pack(">hiiii", 0, 0, 1, 0, 0)
+                        )
+                    elif api_key == 0:  # Produce v7
+                        _tid, pos = rd_kstr(req, pos)
+                        _acks, _tmo, _tcnt = struct.unpack_from(">hii", req, pos)
+                        pos += 10
+                        topic, pos = rd_kstr(req, pos)
+                        _pcnt, part = struct.unpack_from(">ii", req, pos)
+                        pos += 8
+                        raw_batch, pos = rd_kbytes(req, pos)
+                        assert len(raw_batch) >= 61 and raw_batch[16] == 2, f"invalid RecordBatch v2 len={len(raw_batch)}"
+                        rcnt = struct.unpack_from(">i", raw_batch, 57)[0]
+                        with lock:
+                            boff = next_offsets.get((topic, part), 0)
+                            patched = struct.pack(">q", boff) + raw_batch[8:]
+                            logs.setdefault((topic, part), []).append((boff, rcnt, patched))
+                            next_offsets[(topic, part)] = boff + rcnt
+                        resp_body = struct.pack(">i", 1) + kstr(topic) + struct.pack(">iihqqq", 1, part, 0, boff, -1, 0) + struct.pack(">i", 0)
+                    elif api_key == 1:  # Fetch v10
+                        pos += 29
+                        topic, pos = rd_kstr(req, pos)
+                        _pcnt, part, _cle, foff, _lso, _pmax = struct.unpack_from(">iiiqqi", req, pos)
+                        with lock:
+                            hw = next_offsets.get((topic, part), 0)
+                            recs = b""
+                            for boff, _rcnt, raw_b in logs.get((topic, part), []):
+                                if boff >= foff:
+                                    recs = raw_b
+                                    break
+                        resp_body = (
+                            struct.pack(">ihii", 0, 0, 0, 1) + kstr(topic)
+                            + struct.pack(">iihqqqi", 1, part, 0, hw, hw, 0, 0)
+                            + kbytes(recs)
+                        )
+                    frame = struct.pack(">i", corr_id) + resp_body
+                    conn.sendall(struct.pack(">I", len(frame)) + frame)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(16)
+        srv.settimeout(0.2)
+        port_box[0] = srv.getsockname()[1]
+
+        def accept_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = srv.accept()
+                    threading.Thread(target=handle_client, args=(c,), daemon=True).start()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+        t_srv = threading.Thread(target=accept_loop, daemon=True)
+        t_srv.start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="terrane-ruleflow-") as td:
+                bin_path = Path(td) / ("ruleflow.exe" if sys.platform == "win32" else "ruleflow")
+                run_cmd([self.terrane, "build", "examples/ruleflow", "--native", "-o", str(bin_path)], cwd=self.repo_root)
+                assert bin_path.exists(), "ruleflow native binary was not produced"
+
+                # 1. Offline demo + conservation output
+                r_demo = run_cmd([str(bin_path), "demo"], cwd=self.repo_root)
+                out_demo = r_demo.stdout.decode("utf-8")
+                assert "payments.approved [AUTO_APPROVE]" in out_demo, out_demo
+                assert "payments.quarantine [QUARANTINE]" in out_demo, out_demo
+                assert "payments.dlq [DLQ]" in out_demo, out_demo
+                assert "Conservation check: gross=705000 == fee(14475) + net(690525)" in out_demo, out_demo
+
+                # 2. Single-event JSON eval + forward-chaining --trace audit output
+                ev = '{"event_id":"e99","account_id":"acct-vip","amount_cents":5000,"currency":"USD","country":"US","risk_score":2,"tier":"vip","sanctioned":true}'
+                r_eval = run_cmd([str(bin_path), "eval", "--event", ev], cwd=self.repo_root)
+                dec = json.loads(r_eval.stdout.decode("utf-8"))
+                assert dec["route"] == "QUARANTINE" and dec["dest_topic"] == "payments.quarantine" and dec["winning_rule"] == "guard-sanctions" and dec["reason"] == "sanctions_match", dec
+                assert dec["fee_cents"] + dec["net_cents"] == 5000, dec
+
+                ev_xb = '{"event_id":"e100","account_id":"acct-eu","amount_cents":75000,"currency":"EUR","country":"DE","risk_score":18,"tier":"standard","sanctioned":false}'
+                r_trace = run_cmd([str(bin_path), "eval", "--trace", "--event", ev_xb], cwd=self.repo_root)
+                tr = json.loads(r_trace.stdout.decode("utf-8"))
+                assert tr["winning_rule"] == "escalate-cel-policy" and tr["winning_target"] == "payments.review" and tr["facts_derived"] >= 3 and tr["rules_fired"] >= 2, tr
+
+                # 3. Live Kafka seed (ZSTD) + multi-broker cluster router run -> all 5 destination topics
+                broker = f"127.0.0.1:{port_box[0]}"
+                r_seed = run_cmd([str(bin_path), "seed", "--broker", broker, "--codec", "zstd"], cwd=self.repo_root)
+                assert b"Seeded 6 payment events" in r_seed.stdout, r_seed.stdout
+
+                r_run = run_cmd([str(bin_path), "run", "--broker", broker, "--max-events", "6", "--codec", "zstd", "--direct"], cwd=self.repo_root)
+                assert b"Routed 6 event(s) via Kafka." in r_run.stdout, r_run.stdout
+
+                with lock:
+                    counts = {topic: sum(rc for _, rc, _ in batches) for (topic, _p), batches in logs.items()}
+                expected = {
+                    "payments.inbound": 6,
+                    "payments.approved": 2,
+                    "payments.settlement": 1,
+                    "payments.review": 1,
+                    "payments.quarantine": 1,
+                    "payments.dlq": 1,
+                }
+                assert counts == expected, f"unexpected routed Kafka topic counts: got {counts}, expected {expected}"
+        finally:
+            stop_ev.set()
+            try:
+                srv.close()
+            except OSError:
+                pass
+            t_srv.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25336,6 +25526,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_examples_notes_google_oauth_oidc_auth,
             self.test_parallel_work_stealing_and_batched_uring_io,
             self.test_terrane_clean_and_bounded_cache_gc,
+            self.test_examples_ruleflow_kafka_rules_engine,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
