@@ -1,0 +1,210 @@
+; FusionCache-style pure L1/L2 + Backplane + L2 Circuit-Breaker Orchestrator (`ext/cache/hybrid`).
+(module ext/cache/hybrid
+  (use std/json/builder as jb)
+  (use ext/cache/l1 as l1)
+  (use ext/cache/backplane as bp)
+
+  (const PLAN_RETURN_L1_FRESH i64 0)
+  (const PLAN_PROBE_L2 i64 1)
+  (const PLAN_FACTORY_WITH_FAILSAFE i64 2)
+  (const PLAN_FACTORY_COLD i64 3)
+
+  ; `hstats`: [0]=l2_hits, [1]=l2_misses, [2]=l2_errors, [3]=l2_breaker_skips, [4]=bp_emitted, [5]=bp_applied
+  (struct HybridCache
+    (field instance_id bytes)
+    (field l1 l1::L1Cache)
+    (field l2_fail_threshold i64)
+    (field l2_cooldown_ms i64)
+    (field l2_consec_failures i64)
+    (field l2_open_until_ms i64)
+    (field hstats buf))
+
+  (struct HybridPlan
+    (field action i64)
+    (field has_stale bool)
+    (field updated_ms i64)
+    (field value bytes))
+
+  (fn inc_hstat
+    (params (mut hc HybridCache) (val idx i64))
+    (eff)
+    (req (and (ge idx 0) (lt idx 6)))
+    (ens (and (eq (get hc l2_consec_failures) (old (get hc l2_consec_failures)))
+              (eq (get hc l2_open_until_ms) (old (get hc l2_open_until_ms)))))
+    (ret unit)
+    (body
+      (let v (load (get hc hstats) idx))
+      (if (and (ge v 0) (lt v 1000000000000))
+        (then (store (get hc hstats) idx (add v 1))))
+      (ret unit)))
+
+  (fn hybrid_new
+    (params (ref instance_id bytes) (val max_entries i64) (val l2_fail_threshold i64) (val l2_cooldown_ms i64))
+    (eff alloc)
+    (ens (and (eq (get result l2_consec_failures) 0) (eq (get result l2_open_until_ms) 0)))
+    (ret HybridCache)
+    (body
+      (let id (select (gt (len instance_id) 0) instance_id "weir-node"))
+      (let thr (select (lt l2_fail_threshold 1) 1 (select (gt l2_fail_threshold 1000) 1000 l2_fail_threshold)))
+      (let cd (select (lt l2_cooldown_ms 1) 1 (select (gt l2_cooldown_ms 3600000) 3600000 l2_cooldown_ms)))
+      (let hs (alloc 6))
+      (store hs 0 0) (store hs 1 0) (store hs 2 0) (store hs 3 0) (store hs 4 0) (store hs 5 0)
+      (ret (new HybridCache id (call l1::l1_new max_entries) thr cd 0 0 hs))))
+
+  (fn hybrid_l2_is_open
+    (params (ref hc HybridCache) (val now_ms i64))
+    (eff)
+    (ens (eq result (lt now_ms (get hc l2_open_until_ms))))
+    (ret bool)
+    (body (ret (lt now_ms (get hc l2_open_until_ms)))))
+
+  (fn hybrid_plan_get
+    (params (mut hc HybridCache) (ref key bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result action) 0) (le (get result action) 3)))
+    (ret HybridPlan)
+    (body
+      (let lk (call l1::l1_get (get hc l1) key now_ms))
+      (if (eq (get lk status) l1::CACHE_HIT_FRESH)
+        (then (ret (new HybridPlan PLAN_RETURN_L1_FRESH false (get lk updated_ms) (get lk value)))))
+      (let has_stale (eq (get lk status) l1::CACHE_HIT_STALE))
+      (if (call hybrid_l2_is_open hc now_ms)
+        (then
+          (do (call inc_hstat hc 3))
+          (ret (new HybridPlan (select has_stale PLAN_FACTORY_WITH_FAILSAFE PLAN_FACTORY_COLD)
+                    has_stale (get lk updated_ms) (get lk value)))))
+      (ret (new HybridPlan PLAN_PROBE_L2 has_stale (get lk updated_ms) (get lk value)))))
+
+  (fn hybrid_on_l2_hit
+    (params (mut hc HybridCache) (ref key bytes) (ref value bytes) (ref tag bytes) (val ttl_ms i64) (val failsafe_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (eq (get hc l2_consec_failures) 0))
+    (ret bool)
+    (body
+      (set_field hc l2_consec_failures 0)
+      (set_field hc l2_open_until_ms 0)
+      (do (call inc_hstat hc 0))
+      (ret (call l1::l1_put (get hc l1) key value tag ttl_ms failsafe_ms now_ms))))
+
+  (fn hybrid_on_l2_miss
+    (params (mut hc HybridCache))
+    (eff)
+    (ens (eq (get hc l2_consec_failures) 0))
+    (ret unit)
+    (body
+      (set_field hc l2_consec_failures 0)
+      (set_field hc l2_open_until_ms 0)
+      (do (call inc_hstat hc 1))
+      (ret unit)))
+
+  (fn hybrid_on_l2_error
+    (params (mut hc HybridCache) (val now_ms i64))
+    (eff)
+    (ens (ge (get hc l2_consec_failures) 1))
+    (ret bool)
+    (body
+      (do (call inc_hstat hc 2))
+      (let_mut nf 1000000)
+      (if (lt (get hc l2_consec_failures) 1000000)
+        (then (set nf (add (get hc l2_consec_failures) 1))))
+      (set_field hc l2_consec_failures nf)
+      (if (and (ge nf (get hc l2_fail_threshold)) (ge now_ms 0) (le now_ms 9000000000000000))
+        (then
+          (set_field hc l2_open_until_ms (add now_ms (get hc l2_cooldown_ms)))
+          (ret true)))
+      (ret (call hybrid_l2_is_open hc now_ms))))
+
+  (fn hybrid_use_failsafe
+    (params (mut hc HybridCache) (ref plan HybridPlan))
+    (eff)
+    (ens (eq result (get plan has_stale)))
+    (ret bool)
+    (body
+      (if (not (get plan has_stale)) (then (ret false)))
+      (do (call l1::l1_record_failsafe_use (get hc l1)))
+      (ret true)))
+
+  (fn hybrid_on_set
+    (params (mut hc HybridCache) (ref key bytes) (ref value bytes) (ref tag bytes) (val ttl_ms i64) (val failsafe_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret "")))
+      (let _p (call l1::l1_put (get hc l1) key value tag ttl_ms failsafe_ms now_ms))
+      (do (call inc_hstat hc 4))
+      (ret (call bp::bp_encode (get hc instance_id) bp::BP_OP_SET key tag now_ms))))
+
+  (fn hybrid_on_remove
+    (params (mut hc HybridCache) (ref key bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret "")))
+      (let _r (call l1::l1_remove (get hc l1) key))
+      (do (call inc_hstat hc 4))
+      (ret (call bp::bp_encode (get hc instance_id) bp::BP_OP_REMOVE key "" now_ms))))
+
+  (fn hybrid_on_expire
+    (params (mut hc HybridCache) (ref key bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret "")))
+      (let _e (call l1::l1_expire_soft (get hc l1) key now_ms))
+      (do (call inc_hstat hc 4))
+      (ret (call bp::bp_encode (get hc instance_id) bp::BP_OP_EXPIRE key "" now_ms))))
+
+  (fn hybrid_on_clear_tag
+    (params (mut hc HybridCache) (ref tag bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len tag) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len tag) 0) (then (ret "")))
+      (let _t (call l1::l1_invalidate_tag (get hc l1) tag now_ms false))
+      (do (call inc_hstat hc 4))
+      (ret (call bp::bp_encode (get hc instance_id) bp::BP_OP_CLEAR_TAG "" tag now_ms))))
+
+  (fn hybrid_on_backplane_msg
+    (params (mut hc HybridCache) (ref raw_msg bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (lt (len raw_msg) 2) (not result)))
+    (ret bool)
+    (body
+      (if (lt (len raw_msg) 2) (then (ret false)))
+      (let applied (call bp::bp_apply_to_l1 (get hc l1) (get hc instance_id) raw_msg now_ms))
+      (if applied (then (do (call inc_hstat hc 5))))
+      (ret applied)))
+
+  (fn hybrid_stats_json
+    (params (ref hc HybridCache) (val now_ms i64))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 384))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "instance_id" (get hc instance_id)))
+      (do (call jb::json_field_bool j "l2_breaker_open" (call hybrid_l2_is_open hc now_ms)))
+      (do (call jb::json_field_i64 j "l2_consec_failures" (get hc l2_consec_failures)))
+      (do (call jb::json_field_i64 j "l1_count" (get (get hc l1) count)))
+      (do (call jb::json_field_i64 j "l1_hits_fresh" (call l1::l1_stat (get hc l1) 0)))
+      (do (call jb::json_field_i64 j "l1_hits_stale" (call l1::l1_stat (get hc l1) 1)))
+      (do (call jb::json_field_i64 j "l1_misses" (call l1::l1_stat (get hc l1) 2)))
+      (do (call jb::json_field_i64 j "l1_evictions" (call l1::l1_stat (get hc l1) 3)))
+      (do (call jb::json_field_i64 j "failsafe_activations" (call l1::l1_stat (get hc l1) 4)))
+      (do (call jb::json_field_i64 j "backplane_invalidations" (call l1::l1_stat (get hc l1) 5)))
+      (do (call jb::json_field_i64 j "l2_hits" (load (get hc hstats) 0)))
+      (do (call jb::json_field_i64 j "l2_misses" (load (get hc hstats) 1)))
+      (do (call jb::json_field_i64 j "l2_errors" (load (get hc hstats) 2)))
+      (do (call jb::json_field_i64 j "l2_breaker_skips" (load (get hc hstats) 3)))
+      (do (call jb::json_field_i64 j "bp_emitted" (load (get hc hstats) 4)))
+      (do (call jb::json_field_i64 j "bp_applied" (load (get hc hstats) 5)))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+)

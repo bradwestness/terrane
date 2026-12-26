@@ -18,6 +18,7 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `std/net` (allow: `alloc, net`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/rules` (allow: `alloc`)
+- `ext/cache` (allow: `alloc`)
 - `ext/weir` (allow: `alloc`)
 - `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)

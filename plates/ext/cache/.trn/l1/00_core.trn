@@ -1,0 +1,155 @@
+; Deterministic L1 LRU + TTL + Fail-Safe Cache (`ext/cache/l1`, part 0: core storage & lookup).
+(module ext/cache/l1
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+
+  (const L1_MAX_CAPACITY i64 256)
+  (const CACHE_MISS i64 0)
+  (const CACHE_HIT_FRESH i64 1)
+  (const CACHE_HIT_STALE i64 2)
+
+  ; `slot_meta` stride = 12 ints per slot (max 256 slots = 3072 ints):
+  ; [0]=occupied, [1]=k_off, [2]=k_len, [3]=v_off, [4]=v_len, [5]=t_off, [6]=t_len,
+  ; [7]=logical_exp_ms, [8]=failsafe_exp_ms, [9]=updated_ms, [10]=access_seq, [11]=lease_exp_ms
+  (struct L1Cache
+    (field max_entries i64)
+    (field count i64)
+    (field access_seq i64)
+    (field slot_meta buf)
+    (field stats buf)
+    (field arena sb::StrBuf))
+
+  (struct L1Lookup
+    (field status i64)
+    (field updated_ms i64)
+    (field logical_exp_ms i64)
+    (field failsafe_exp_ms i64)
+    (field value bytes))
+
+  (fn cache_effective_ttl_ms
+    (params (val base_ttl_ms i64) (val jitter_max_ms i64) (val seed i64))
+    (eff)
+    (req (and (ge base_ttl_ms 0) (le base_ttl_ms 86400000)
+              (ge jitter_max_ms 0) (le jitter_max_ms 3600000) (ge seed 0)))
+    (ens (and (ge result base_ttl_ms) (le result (add base_ttl_ms jitter_max_ms))))
+    (ret i64)
+    (body
+      (if (eq jitter_max_ms 0) (then (ret base_ttl_ms)))
+      (let span (add jitter_max_ms 1))
+      (let j (rem seed span))
+      (if (or (lt j 0) (gt j jitter_max_ms)) (then (ret base_ttl_ms)))
+      (ret (add base_ttl_ms j))))
+
+  (fn l1_new
+    (params (val max_entries i64))
+    (eff alloc)
+    (ens (and (ge (get result max_entries) 1) (le (get result max_entries) L1_MAX_CAPACITY)
+              (eq (get result count) 0)))
+    (ret L1Cache)
+    (body
+      (let cap (select (lt max_entries 1) 1 (select (gt max_entries L1_MAX_CAPACITY) L1_MAX_CAPACITY max_entries)))
+      (let sm (alloc 3072))
+      (let st (alloc 8))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 8))) (decreases (sub 8 i)) (lt i 8)
+        (store st i 0)
+        (set i (add i 1)))
+      (let lim (mul cap 12))
+      (set i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (store sm i 0)
+        (set i (add i 1)))
+      (ret (new L1Cache cap 0 0 sm st (call sb::str_buf_new 1024)))))
+
+  (fn l1_slice
+    (params (ref c L1Cache) (val off i64) (val slen i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let a (get c arena))
+      (let d (get a data))
+      (let cnt (get a count))
+      (if (or (lt off 0) (le slen 0) (gt off cnt) (gt slen (sub cnt off)) (gt (add off slen) (len d)))
+        (then (ret "")))
+      (ret (subslice_bytes d off slen))))
+
+  (fn l1_intern
+    (params (mut c L1Cache) (ref s bytes))
+    (eff alloc)
+    (ens (and (ge result 0) (eq (get c max_entries) (old (get c max_entries)))
+              (eq (get c count) (old (get c count)))))
+    (ret i64)
+    (body
+      (let off (get (get c arena) count))
+      (let _1 (call sb::str_buf_push_bytes (get c arena) s))
+      (if (lt off 0) (then (ret 0)))
+      (ret off)))
+
+  (fn l1_find_slot
+    (params (ref c L1Cache) (ref key bytes))
+    (eff)
+    (ens (and (ge result -1) (lt result (get c max_entries))))
+    (ret i64)
+    (body
+      (let kl (len key))
+      (if (eq kl 0) (then (ret -1)))
+      (let cap (get c max_entries))
+      (let sm (get c slot_meta))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cap))) (decreases (sub cap i)) (lt i cap)
+        (let b (mul i 12))
+        (if (ne (load sm b) 0)
+          (then
+            (let k (call l1_slice c (load sm (add b 1)) (load sm (add b 2))))
+            (if (and (eq (len k) kl) (call cur::slices_eq k 0 kl key 0 kl)) (then (ret i)))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn l1_inc_stat
+    (params (mut c L1Cache) (val idx i64))
+    (eff)
+    (req (and (ge idx 0) (lt idx 8)))
+    (ens (and (eq (get c max_entries) (old (get c max_entries)))
+              (eq (get c count) (old (get c count)))))
+    (ret unit)
+    (body
+      (let v (load (get c stats) idx))
+      (if (and (ge v 0) (lt v 1000000000000))
+        (then (store (get c stats) idx (add v 1))))
+      (ret unit)))
+
+  (fn l1_get
+    (params (mut c L1Cache) (ref key bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result status) 0) (le (get result status) 2)
+              (eq (get c max_entries) (old (get c max_entries)))))
+    (ret L1Lookup)
+    (body
+      (let slot (call l1_find_slot c key))
+      (if (lt slot 0)
+        (then
+          (do (call l1_inc_stat c 2))
+          (ret (new L1Lookup CACHE_MISS 0 0 0 ""))))
+      (let b (mul slot 12))
+      (let lexp (load (get c slot_meta) (add b 7)))
+      (let fexp (load (get c slot_meta) (add b 8)))
+      (let upd (load (get c slot_meta) (add b 9)))
+      ; Expired past Fail-Safe window -> hard miss
+      (if (ge now_ms fexp)
+        (then
+          (store (get c slot_meta) b 0)
+          (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))
+          (do (call l1_inc_stat c 2))
+          (ret (new L1Lookup CACHE_MISS 0 0 0 ""))))
+      (if (lt (get c access_seq) 1000000000000)
+        (then (set_field c access_seq (add (get c access_seq) 1))))
+      (store (get c slot_meta) (add b 10) (get c access_seq))
+      (let val_b (call l1_slice c (load (get c slot_meta) (add b 3)) (load (get c slot_meta) (add b 4))))
+      (if (lt now_ms lexp)
+        (then
+          (do (call l1_inc_stat c 0))
+          (ret (new L1Lookup CACHE_HIT_FRESH upd lexp fexp val_b))))
+      (do (call l1_inc_stat c 1))
+      (ret (new L1Lookup CACHE_HIT_STALE upd lexp fexp val_b))))
+)

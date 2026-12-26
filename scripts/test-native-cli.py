@@ -26150,16 +26150,16 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
-        """Verifies Weir (`ext/weir/{stock,graph,sim,runtime,ui}`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 5 Weir specs
+        """Verifies Weir (`ext/weir/{stock,graph,sim,runtime,ui,cache}`): Z3 proofs and native unit test suites."""
+        # 1. Verify all 6 Weir specs
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "5/5 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "6/6 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI)
+        # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI + Weir Valve Cache)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "2/2 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "3/3 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -26283,6 +26283,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             r_demo = run_cmd([str(rf_bin), "demo"], cwd=ws)
             demo_out = r_demo.stdout.decode("utf-8")
             assert "Conservation check:" in demo_out and "Weir stocks: injected=6 dlq=1 conserved=true" in demo_out, demo_out
+            assert "Weir valve cache:" in demo_out and '"l1_hits_fresh":1' in demo_out and '"bp_emitted":1' in demo_out, demo_out
 
             r_sim_j = run_cmd([str(rf_bin), "simulate", "--ticks", "20", "--inflow", "120", "--format", "json"], cwd=ws)
             sim_j = json.loads(r_sim_j.stdout.decode("utf-8"))
@@ -26342,6 +26343,224 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=2.0)
+
+    def test_ext_cache_l1_l2_backplane_and_weir(self) -> None:
+        """Verifies FusionCache-style ext/cache (L1/L2 + Redis Pub/Sub cross-pod backplane + Fail-Safe circuit breaker)."""
+        # 1. Verify all 4 ext/cache specs and run native unit suite
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/cache"], cwd=self.repo_root)
+        assert "4/4 spec(s) passed" in r_ver.stdout.decode("utf-8")
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/cache"], cwd=self.repo_root)
+        out_tst = r_tst.stdout.decode("utf-8")
+        assert "native_tests=3" in out_tst and "1/1 test suite(s) passed" in out_tst, out_tst
+
+        # 2. Live 2-pod loopback RESP2/RESP3 Redis L2 + Pub/Sub backplane E2E test
+        kv_store: dict[bytes, bytes] = {}
+        subs: dict[bytes, list[socket.socket]] = {}
+        srv_lock = threading.Lock()
+        fail_l2 = [False]
+        stop_ev = threading.Event()
+
+        def read_resp_cmd(sock: socket.socket, buf: bytearray) -> list[bytes] | None:
+            def read_line() -> bytes | None:
+                while b"\r\n" not in buf:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        return None
+                    buf.extend(chunk)
+                idx = buf.index(b"\r\n")
+                ln = bytes(buf[:idx])
+                del buf[: idx + 2]
+                return ln
+
+            hdr = read_line()
+            if hdr is None:
+                return None
+            if not hdr.startswith(b"*"):
+                return [hdr]
+            cnt = int(hdr[1:])
+            out: list[bytes] = []
+            for _ in range(cnt):
+                bln = read_line()
+                if bln is None or not bln.startswith(b"$"):
+                    return None
+                n = int(bln[1:])
+                while len(buf) < n + 2:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        return None
+                    buf.extend(chunk)
+                out.append(bytes(buf[:n]))
+                del buf[: n + 2]
+            return out
+
+        def enc_bulk(b: bytes) -> bytes:
+            return f"${len(b)}\r\n".encode() + b + b"\r\n"
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(16)
+        srv.settimeout(10.0)
+        port = srv.getsockname()[1]
+
+        def handle_redis_conn(conn: socket.socket) -> None:
+            buf = bytearray()
+            my_chans: list[bytes] = []
+            try:
+                conn.settimeout(5.0)
+                while not stop_ev.is_set():
+                    cmd = read_resp_cmd(conn, buf)
+                    if not cmd:
+                        return
+                    op = cmd[0].upper()
+                    if op == b"HELLO":
+                        conn.sendall(b"%1\r\n+proto\r\n:3\r\n")
+                    elif op == b"PING":
+                        conn.sendall(b"+PONG\r\n")
+                    elif op == b"GET" and len(cmd) >= 2:
+                        with srv_lock:
+                            if fail_l2[0]:
+                                conn.sendall(b"-ERR simulated L2 outage\r\n")
+                                continue
+                            val = kv_store.get(cmd[1])
+                        if val is None:
+                            conn.sendall(b"_\r\n")
+                        else:
+                            conn.sendall(enc_bulk(val))
+                    elif op == b"SET" and len(cmd) >= 3:
+                        with srv_lock:
+                            if cmd[1] == b"__toggle_fail__":
+                                fail_l2[0] = cmd[2] == b"1"
+                                conn.sendall(b"+OK\r\n")
+                                continue
+                            kv_store[cmd[1]] = cmd[2]
+                        conn.sendall(b"+OK\r\n")
+                    elif op == b"DEL" and len(cmd) >= 2:
+                        with srv_lock:
+                            n = 1 if kv_store.pop(cmd[1], None) is not None else 0
+                        conn.sendall(f":{n}\r\n".encode())
+                    elif op == b"SUBSCRIBE" and len(cmd) >= 2:
+                        ch = cmd[1]
+                        with srv_lock:
+                            subs.setdefault(ch, []).append(conn)
+                            my_chans.append(ch)
+                        conn.sendall(b"*3\r\n$9\r\nsubscribe\r\n" + enc_bulk(ch) + b":1\r\n")
+                    elif op == b"PUBLISH" and len(cmd) >= 3:
+                        ch, msg = cmd[1], cmd[2]
+                        frame = b"*3\r\n$7\r\nmessage\r\n" + enc_bulk(ch) + enc_bulk(msg)
+                        with srv_lock:
+                            targets = list(subs.get(ch, []))
+                        sent = 0
+                        for tc in targets:
+                            try:
+                                tc.sendall(frame)
+                                sent += 1
+                            except OSError:
+                                pass
+                        conn.sendall(f":{sent}\r\n".encode())
+                    else:
+                        conn.sendall(b"+OK\r\n")
+            except OSError:
+                pass
+            finally:
+                with srv_lock:
+                    for ch in my_chans:
+                        if ch in subs and conn in subs[ch]:
+                            subs[ch].remove(conn)
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def accept_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                threading.Thread(target=handle_redis_conn, args=(c,), daemon=True).start()
+
+        t_srv = threading.Thread(target=accept_loop, daemon=True)
+        t_srv.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="terrane_cache_bp_") as td:
+                ws = Path(td)
+                (ws / "plates").mkdir()
+                os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+                os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+                pdir = ws / "plates" / "bp_probe"
+                (pdir / ".trn").mkdir(parents=True)
+                (pdir / "_plate.trn.v.md").write_text(
+                    "# bp_probe\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `ext/redis` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/cache` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Limits\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (pdir / "main.trn.v.md").write_text(
+                    "# bp_probe/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `ext/redis` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/cache` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `network E2E probe`\n",
+                    encoding="utf-8",
+                )
+                (pdir / ".trn" / "main.trn").write_text(
+                    "(module bp_probe/main\n"
+                    "  (use std/core/slice as sl)\n"
+                    "  (use ext/redis/client as rc)\n"
+                    "  (use ext/cache/hybrid as hyb)\n"
+                    "  (use ext/cache/redis_l2 as rl2)\n"
+                    "  (fn main (params) (eff alloc clock fs io net rng) (ens (ge result 0)) (ret i64) (body\n"
+                    f"    (let rcfg (call rc::redis_config_default \"127.0.0.1\" {port}))\n"
+                    "    (let_mut ca (call rc::redis_connect rcfg))\n"
+                    "    (let_mut sa (call rc::redis_connect rcfg))\n"
+                    "    (let_mut cb (call rc::redis_connect rcfg))\n"
+                    "    (let_mut sb (call rc::redis_connect rcfg))\n"
+                    "    (let cfg (call rl2::redis_cache_config_new \"weir:\" \"weir:bp\" 30000 120 300000))\n"
+                    "    (if (not (call rl2::redis_hybrid_subscribe_backplane sa cfg)) (then (ret 1)))\n"
+                    "    (if (not (call rl2::redis_hybrid_subscribe_backplane sb cfg)) (then (ret 2)))\n"
+                    "    (let_mut pod_a (call hyb::hybrid_new \"pod-a\" 32 1 15000))\n"
+                    "    (let_mut pod_b (call hyb::hybrid_new \"pod-b\" 32 1 15000))\n"
+                    "    ; 1. pod-a sets acct:42 -> Redis L2 + publishes BP_OP_SET\n"
+                    "    (if (not (call rl2::redis_hybrid_set pod_a ca cfg \"acct:42:risk\" \"low\" \"acct:42\" 1000)) (then (ret 3)))\n"
+                    "    ; Drain initial BP_OP_SET on both pods: pod-a MUST suppress self-echo!\n"
+                    "    (if (call rl2::redis_hybrid_poll_backplane pod_a sa 1005) (then (ret 4)))\n"
+                    "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 1005)) (then (ret 5)))\n"
+                    "    ; 2. pod-b cold get -> L2 HIT (from_l2=true), then second get -> L1 HIT (from_l1=true)\n"
+                    "    (let g1 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 1010))\n"
+                    "    (if (or (not (get g1 found)) (not (get g1 from_l2)) (not (call sl::bytes_eq (get g1 value) \"low\"))) (then (ret 6)))\n"
+                    "    (let g2 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 1020))\n"
+                    "    (if (or (not (get g2 found)) (not (get g2 from_l1))) (then (ret 7)))\n"
+                    "    ; 3. pod-a busts tag acct:42 -> Redis Pub/Sub -> pod-a suppresses echo, pod-b invalidates L1 (keeping Fail-Safe!)\n"
+                    "    (if (not (call rl2::redis_hybrid_clear_tag pod_a ca cfg \"acct:42\" 2000)) (then (ret 8)))\n"
+                    "    (if (call rl2::redis_hybrid_poll_backplane pod_a sa 2005) (then (ret 9)))\n"
+                    "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 2005)) (then (ret 10)))\n"
+                    "    ; 4. Simulate Redis L2 outage -> pod-b trips L2 breaker and serves Fail-Safe stale \"low\"!\n"
+                    "    (let _f (call rc::redis_set ca \"__toggle_fail__\" \"1\"))\n"
+                    "    (let g3 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 2010))\n"
+                    "    (if (or (not (get g3 found)) (not (get g3 is_failsafe)) (not (call sl::bytes_eq (get g3 value) \"low\"))) (then (ret 11)))\n"
+                    "    (if (not (call hyb::hybrid_l2_is_open pod_b 2015)) (then (ret 12)))\n"
+                    "    (let _f0 (call rc::redis_set ca \"__toggle_fail__\" \"0\"))\n"
+                    "    ; 5. pod-a hard-removes acct:42:risk -> pod-b drops Fail-Safe copy too!\n"
+                    "    (if (not (call rl2::redis_hybrid_remove pod_a ca cfg \"acct:42:risk\" 20000)) (then (ret 13)))\n"
+                    "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 20005)) (then (ret 14)))\n"
+                    "    (let g4 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 20010))\n"
+                    "    (if (get g4 found) (then (ret 15)))\n"
+                    "    (do (call rc::redis_close ca) (call rc::redis_close sa) (call rc::redis_close cb) (call rc::redis_close sb))\n"
+                    "    (do (host io.write_bytes \"OK_MULTIPOD_BP\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                bin_p = ws / exe("bp_probe_bin")
+                run_cmd([self.terrane, "build", "plates/bp_probe", "--native", "-o", str(bin_p)], cwd=ws)
+                res = run_cmd([str(bin_p)], cwd=ws)
+                assert res.stdout == b"OK_MULTIPOD_BP", f"unexpected probe output: {res.stdout!r}"
+        finally:
+            stop_ev.set()
+            srv.close()
+            t_srv.join(timeout=2.0)
 
     def all_tests(self) -> list:
         return [
@@ -26468,6 +26687,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_weir_phase1_stocks_graph_and_sim,
             self.test_weir_phase2_mermaid_gen_and_drift_lock,
             self.test_weir_phase3_runtime_ui_and_ruleflow,
+            self.test_ext_cache_l1_l2_backplane_and_weir,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

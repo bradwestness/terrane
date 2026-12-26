@@ -4,6 +4,7 @@
   (use examples/ruleflow/weir as wr)
   (use ext/weir/sim as wsim)
   (use ext/weir/runtime as wrt)
+  (use ext/weir/cache as wc)
   (use std/core/slice as sl)
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
@@ -127,6 +128,7 @@
       (do (call sb::str_buf_push_bytes b_hdr cel_rule))
       (do (call con::println (call sb::str_buf_finish b_hdr)))
       (let_mut we (call wr::new_ruleflow_engine))
+      (let_mut vc (call wr::new_ruleflow_valve_cache "ruleflow-pod-1"))
       (let_mut tot_amt 0)
       (let_mut tot_fee 0)
       (let_mut tot_net 0)
@@ -139,6 +141,10 @@
         (let ev (call sample_event i))
         (let dec (call eng::evaluate_event_json ev cel_rule))
         (let _wn (call wr::apply_route_to_weir we (get dec route)))
+        (let now_t (add 1000 (mul i 100)))
+        (if (eq (get dec route) eng::ROUTE_FRAUD_QUARANTINE)
+          (then (let _bp (call wc::weir_cache_bust_tag vc (get dec event_key) now_t)))
+          (else (let _cp (call wc::weir_cache_populate vc (get dec event_key) (get dec dest_topic) (get dec event_key) now_t))))
         (do (call con::println (call format_decision_line dec)))
         (if (get dec valid)
           (then
@@ -146,6 +152,8 @@
             (set tot_fee (add tot_fee (get dec fee_cents)))
             (set tot_net (add tot_net (get dec net_cents)))))
         (set i (add i 1)))
+      ; Demonstrate warm L1 lookup hit on acct-us-1 after batch
+      (let _hit (call wc::weir_cache_lookup vc "acct-us-1" 2000))
       (let sum_b (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes sum_b "Conservation check: gross="))
       (do (call sb::str_buf_push_bytes sum_b (call tstr::format_i64 tot_amt)))
@@ -163,6 +171,10 @@
       (do (call sb::str_buf_push_bytes wb " conserved="))
       (do (call sb::str_buf_push_bytes wb (select (call wrt::engine_is_conserved we) "true" "false")))
       (do (call con::println (call sb::str_buf_finish wb)))
+      (let cb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes cb "Weir valve cache: "))
+      (do (call sb::str_buf_push_bytes cb (call wc::weir_cache_stats_json vc 2000)))
+      (do (call con::println (call sb::str_buf_finish cb)))
       (ret 0)))
 
   (fn cmd_simulate

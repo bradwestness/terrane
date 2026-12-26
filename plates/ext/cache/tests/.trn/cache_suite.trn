@@ -1,0 +1,111 @@
+; Unit and multi-pod backplane coherence tests for `ext/cache/{l1,backplane,hybrid}`.
+(module ext/cache/tests/cache_suite
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use ext/cache/l1 as l1)
+  (use ext/cache/backplane as bp)
+  (use ext/cache/hybrid as hyb)
+
+  (fn test_l1_lru_ttl_failsafe_tags_leases_and_jitter
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Deterministic jitter stays in [base, base + max]
+      (let j0 (call l1::cache_effective_ttl_ms 5000 500 123))
+      (if (or (lt j0 5000) (gt j0 5500)) (then (ret false)))
+      ; Bounded L1 capacity=2 with LRU eviction
+      (let_mut c (call l1::l1_new 2))
+      (if (not (call l1::l1_put c "k1" "v1" "acct:1" 1000 5000 100)) (then (ret false)))
+      (if (not (call l1::l1_put c "k2" "v2" "acct:2" 1000 5000 100)) (then (ret false)))
+      ; Touch k1 so k2 becomes LRU, then insert k3 -> evicts k2!
+      (let g1 (call l1::l1_get c "k1" 200))
+      (if (or (ne (get g1 status) l1::CACHE_HIT_FRESH) (not (call sl::bytes_eq (get g1 value) "v1"))) (then (ret false)))
+      (if (not (call l1::l1_put c "k3" "v3" "acct:1" 1000 5000 200)) (then (ret false)))
+      (if (ne (get (call l1::l1_get c "k2" 250) status) l1::CACHE_MISS) (then (ret false)))
+      (if (ne (call l1::l1_stat c 3) 1) (then (ret false)))
+      ; Logical expiry vs Fail-Safe window: at t=1500, k1 (exp=1100, fs=5100) is HIT_STALE with value preserved!
+      (let gs (call l1::l1_get c "k1" 1500))
+      (if (or (ne (get gs status) l1::CACHE_HIT_STALE) (not (call sl::bytes_eq (get gs value) "v1"))) (then (ret false)))
+      ; Past Fail-Safe window (t=6000) -> CACHE_MISS
+      (if (ne (get (call l1::l1_get c "k1" 6000) status) l1::CACHE_MISS) (then (ret false)))
+      ; Single-flight stampede lease on k3
+      (if (not (call l1::l1_try_acquire_lease c "k3" 300 500)) (then (ret false)))
+      (if (call l1::l1_try_acquire_lease c "k3" 400 500) (then (ret false)))
+      (do (call l1::l1_release_lease c "k3"))
+      (if (not (call l1::l1_try_acquire_lease c "k3" 450 500)) (then (ret false)))
+      ; Tag soft-invalidation on "acct:1" marks k3 stale while preserving value
+      (let ninv (call l1::l1_invalidate_tag c "acct:1" 500 false))
+      (if (ne ninv 1) (then (ret false)))
+      (let g3s (call l1::l1_get c "k3" 500))
+      (if (or (ne (get g3s status) l1::CACHE_HIT_STALE) (not (call sl::bytes_eq (get g3s value) "v3"))) (then (ret false)))
+      (let sj (call l1::l1_stats_json c))
+      (if (not (call jp::validate sj)) (then (ret false)))
+      (ret true)))
+
+  (fn test_multipod_backplane_cache_bust_and_loop_suppression
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut pod_a (call hyb::hybrid_new "pod-a" 16 3 10000))
+      (let_mut pod_b (call hyb::hybrid_new "pod-b" 16 3 10000))
+      (let_mut pod_c (call hyb::hybrid_new "pod-c" 16 3 10000))
+      ; All 3 pods warm L1 for acct:42 profile & limits
+      (let _a1 (call hyb::hybrid_on_l2_hit pod_a "acct:42:profile" "{\"tier\":\"vip\"}" "acct:42" 60000 300000 1000))
+      (let _b1 (call hyb::hybrid_on_l2_hit pod_b "acct:42:profile" "{\"tier\":\"vip\"}" "acct:42" 60000 300000 1000))
+      (let _b2 (call hyb::hybrid_on_l2_hit pod_b "acct:42:limit" "500000" "acct:42" 60000 300000 1000))
+      (let _c1 (call hyb::hybrid_on_l2_hit pod_c "acct:42:profile" "{\"tier\":\"vip\"}" "acct:42" 60000 300000 1000))
+      ; 1. pod-a receives a Kafka change event updating acct:42:profile -> broadcasts BP_OP_SET
+      (let msg_set (call hyb::hybrid_on_set pod_a "acct:42:profile" "{\"tier\":\"sanctioned\"}" "acct:42" 60000 300000 2000))
+      ; Self-origin loop suppression: pod-a MUST ignore its own backplane echo!
+      (if (call hyb::hybrid_on_backplane_msg pod_a msg_set 2000) (then (ret false)))
+      (let pa_chk (call hyb::hybrid_plan_get pod_a "acct:42:profile" 2005))
+      (if (or (ne (get pa_chk action) hyb::PLAN_RETURN_L1_FRESH)
+              (not (call sl::bytes_eq (get pa_chk value) "{\"tier\":\"sanctioned\"}"))) (then (ret false)))
+      ; pod-b and pod-c apply peer broadcast -> L1 becomes stale (probes L2, preserves Fail-Safe value!)
+      (if (not (call hyb::hybrid_on_backplane_msg pod_b msg_set 2005)) (then (ret false)))
+      (if (not (call hyb::hybrid_on_backplane_msg pod_c msg_set 2005)) (then (ret false)))
+      (let pb_chk (call hyb::hybrid_plan_get pod_b "acct:42:profile" 2010))
+      (if (or (ne (get pb_chk action) hyb::PLAN_PROBE_L2) (not (get pb_chk has_stale))) (then (ret false)))
+      ; 2. pod-a issues tag-based cluster-wide cache bust for "acct:42" -> busts pod-b's acct:42:limit too!
+      (let msg_tag (call hyb::hybrid_on_clear_tag pod_a "acct:42" 2100))
+      (if (call hyb::hybrid_on_backplane_msg pod_a msg_tag 2100) (then (ret false)))
+      (if (not (call hyb::hybrid_on_backplane_msg pod_b msg_tag 2105)) (then (ret false)))
+      (let pb_lim (call hyb::hybrid_plan_get pod_b "acct:42:limit" 2110))
+      (if (or (ne (get pb_lim action) hyb::PLAN_PROBE_L2) (not (get pb_lim has_stale))) (then (ret false)))
+      ; 3. pod-a hard-removes acct:42:profile -> pod-c drops it completely (no stale fallback)
+      (let msg_rm (call hyb::hybrid_on_remove pod_a "acct:42:profile" 2200))
+      (if (not (call hyb::hybrid_on_backplane_msg pod_c msg_rm 2205)) (then (ret false)))
+      (let pc_rm (call hyb::hybrid_plan_get pod_c "acct:42:profile" 2210))
+      (if (or (ne (get pc_rm action) hyb::PLAN_PROBE_L2) (get pc_rm has_stale)) (then (ret false)))
+      (ret true)))
+
+  (fn test_hybrid_l2_circuit_breaker_and_failsafe_fallback
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; L2 circuit breaker trips after 2 consecutive failures for 10,000 ms
+      (let_mut hc (call hyb::hybrid_new "pod-fs" 16 2 10000))
+      (let _w (call hyb::hybrid_on_l2_hit hc "policy:risk" "{\"max\":80}" "policy" 1000 60000 1000))
+      ; At t=3000, logical TTL expired (2000) but Fail-Safe (61000) is active
+      (if (call hyb::hybrid_l2_is_open hc 3000) (then (ret false)))
+      ; Simulate 2 consecutive Redis L2 failures -> breaker opens until 13000
+      (if (call hyb::hybrid_on_l2_error hc 3000) (then (ret false)))
+      (if (not (call hyb::hybrid_on_l2_error hc 3000)) (then (ret false)))
+      (if (not (call hyb::hybrid_l2_is_open hc 5000)) (then (ret false)))
+      ; While breaker is open, hybrid_plan_get skips L2 and immediately offers Fail-Safe!
+      (let pl (call hyb::hybrid_plan_get hc "policy:risk" 5000))
+      (if (or (ne (get pl action) hyb::PLAN_FACTORY_WITH_FAILSAFE) (not (get pl has_stale))) (then (ret false)))
+      (if (not (call hyb::hybrid_use_failsafe hc pl)) (then (ret false)))
+      ; After cooldown (t=14000), breaker closes and L2 is probed again
+      (if (call hyb::hybrid_l2_is_open hc 14000) (then (ret false)))
+      (let pl2 (call hyb::hybrid_plan_get hc "policy:risk" 14000))
+      (if (ne (get pl2 action) hyb::PLAN_PROBE_L2) (then (ret false)))
+      (let sj (call hyb::hybrid_stats_json hc 14000))
+      (if (or (not (call jp::validate sj))
+              (ne (call jp::get_i64_or sj "failsafe_activations" -1) 1)
+              (ne (call jp::get_i64_or sj "l2_breaker_skips" -1) 1)) (then (ret false)))
+      (ret true)))
+)

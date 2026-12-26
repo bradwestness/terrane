@@ -4,6 +4,7 @@
   (use ext/weir/sim as sim)
   (use ext/weir/runtime as rt)
   (use ext/weir/ui as ui)
+  (use ext/weir/cache as wc)
 
   (const NODE_PAYMENTS_IN i64 0)
   (const NODE_FRAUD_VALVE i64 1)
@@ -93,4 +94,15 @@
     (ret bytes)
     (body
       (ret (call ui::ui_http_response path "RuleFlow Weir Control Plane" we))))
+
+  (fn new_ruleflow_valve_cache
+    (params (ref pod_id bytes))
+    (eff alloc)
+    (ens (eq (get result valve_node) NODE_FRAUD_VALVE))
+    (ret wc::WeirValveCache)
+    (body
+      (let vc (call wc::weir_cache_new pod_id NODE_FRAUD_VALVE 64 30000 300000 3 15000))
+      (if (ne (get vc valve_node) NODE_FRAUD_VALVE)
+        (then (ret (new wc::WeirValveCache NODE_FRAUD_VALVE (get vc l1_ttl_ms) (get vc failsafe_ms) (get vc cache)))))
+      (ret vc)))
 )

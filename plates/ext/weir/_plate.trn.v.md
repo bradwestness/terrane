@@ -24,6 +24,9 @@ Provides:
 - **`ext/weir/ui` (`Only: alloc`):** Zero-Node **Pave** Control-Plane Dashboard & SSE renderer
   with inline Lucide SVG icons, live stock utilization bars, damping gate badges, conservation
   status, Mermaid topology view, and ready-to-serve HTTP/1.1 + `text/event-stream` responses.
+- **`ext/weir/cache` (`Only: alloc`):** FusionCache-style L1/L2 + Backplane Valve Cache built over
+  `ext/cache/{l1,backplane,hybrid}` for horizontally scaled multi-pod Weir consumers (avoiding
+  redundant DB lookups per event while supporting instant cross-pod key and tag cache busting).
 
 ## Permissions
 - Only: `alloc`
@@ -33,6 +36,7 @@ Provides:
 - `std/alloc` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `ext/cache` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 128 KB
