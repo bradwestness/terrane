@@ -106,7 +106,7 @@
             (then
               (let cs (call db::dbus_query_portal_color_scheme conn))
               (if (eq cs dw::DBUS_COLOR_DARK) (then (set dark 1))
-                (elif (eq cs dw::DBUS_COLOR_LIGHT) (set dark 0)))
+                (elif (or (eq cs dw::DBUS_COLOR_DEFAULT) (eq cs dw::DBUS_COLOR_LIGHT)) (set dark 0)))
               (if (call db::dbus_register_sni conn "/StatusNotifierItem")
                 (then
                   (let zsyms (alloc 16))
@@ -354,7 +354,7 @@
               (then
                 (set_field t dark_theme 1)
                 (if (eq ev TRAY_EVENT_NONE) (then (set ev TRAY_EVENT_THEME_DARK))))
-              (elif (eq cs dw::DBUS_COLOR_LIGHT)
+              (elif (or (eq cs dw::DBUS_COLOR_DEFAULT) (eq cs dw::DBUS_COLOR_LIGHT))
                 (set_field t dark_theme 0)
                 (if (eq ev TRAY_EVENT_NONE) (then (set ev TRAY_EVENT_THEME_LIGHT))))))))
       (ret ev)))
