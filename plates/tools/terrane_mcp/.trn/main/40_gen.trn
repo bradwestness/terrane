@@ -11,6 +11,7 @@
   (use cli/gen/proto as gproto)
   (use cli/gen/graphql as ggql)
   (use cli/gen/schema as gsch)
+  (use cli/gen/weir as gweir)
   (use cli/gen/emit as gemit)
   (use tools/common/util as u)
   (use tools/common/os as os)
@@ -191,22 +192,13 @@
         (set i (add i 1)))
       (ret i)))
 
-  ; Emits `ir_res` (`[0x00][BDY1...]` or `[0x01][err]`) into `out_dir` and reports status.
-  (fn finish_gen_emit
-    (params (ref ir_res bytes) (ref plate_name bytes) (ref out_dir bytes) (val is_json bool))
+  ; Writes a File Bundle TLV (`[0x00][u32 cnt]...` or `[0x01][err]`) into `out_dir` and reports status.
+  (fn finish_gen_bundle
+    (params (ref bun bytes) (ref plate_name bytes) (ref out_dir bytes) (val is_json bool))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
     (body
-      (if (or (eq (len ir_res) 0) (ne (load_u8 ir_res 0) 0))
-        (then
-          (let_mut em "schema parse failed")
-          (if (gt (len ir_res) 1)
-            (then (set em (subslice_bytes ir_res 1 (sub (len ir_res) 1)))))
-          (do (host io.write_err "error: ") (host io.write_err em) (host io.write_err "\n"))
-          (ret 1)))
-      (let ir_b (subslice_bytes ir_res 1 (sub (len ir_res) 1)))
-      (let bun (call gemit::emit_plate_bundle ir_b))
       (if (or (eq (len bun) 0) (ne (load_u8 bun 0) 0))
         (then
           (let_mut em2 "codegen emit failed")
@@ -238,6 +230,24 @@
             (host io.write_bytes "\n"))))
       (ret 0)))
 
+  ; Emits `ir_res` (`[0x00][BDY1...]` or `[0x01][err]`) into `out_dir` and reports status.
+  (fn finish_gen_emit
+    (params (ref ir_res bytes) (ref plate_name bytes) (ref out_dir bytes) (val is_json bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (or (eq (len ir_res) 0) (ne (load_u8 ir_res 0) 0))
+        (then
+          (let_mut em "schema parse failed")
+          (if (gt (len ir_res) 1)
+            (then (set em (subslice_bytes ir_res 1 (sub (len ir_res) 1)))))
+          (do (host io.write_err "error: ") (host io.write_err em) (host io.write_err "\n"))
+          (ret 1)))
+      (let ir_b (subslice_bytes ir_res 1 (sub (len ir_res) 1)))
+      (let bun (call gemit::emit_plate_bundle ir_b))
+      (ret (call finish_gen_bundle bun plate_name out_dir is_json))))
+
   ; `terrane gen <db|client|--check> ...`
   (fn run_gen
     (params (ref res bytes))
@@ -259,9 +269,10 @@
       (let is_db (and (eq (len pos0) 2) (call cur::slices_eq pos0 0 2 "db" 0 2)))
       (let is_client (and (eq (len pos0) 6) (call cur::slices_eq pos0 0 6 "client" 0 6)))
       (let is_schema (and (eq (len pos0) 6) (call cur::slices_eq pos0 0 6 "schema" 0 6)))
+      (let is_weir (and (eq (len pos0) 4) (call cur::slices_eq pos0 0 4 "weir" 0 4)))
 
       ; Standalone `terrane gen --check <dir> [schema_file]`
-      (if (and is_check (not is_db) (not is_client) (not is_schema))
+      (if (and is_check (not is_db) (not is_client) (not is_schema) (not is_weir))
         (then
           (let chk_dir (select (gt (len pos0) 0) pos0 out_opt))
           (ret (call run_gen_drift_check chk_dir pos1 is_json))))
@@ -312,6 +323,19 @@
           (let ir_res (call gsch::parse_schema_to_ir src pname))
           (ret (call finish_gen_emit ir_res pname out_dir is_json))))
 
-      (do (host io.write_err "error: usage: terrane gen <db|client|--check> [OPTIONS]\n"))
+      (if is_weir
+        (then
+          (if (eq (len pos1) 0)
+            (then (do (host io.write_err "error: usage: terrane gen weir <topology.md> [-o <dir>] [--name <plate>] [--check]\n")) (ret 1)))
+          (let pname (select (gt (len name_opt) 0) name_opt (call gen_default_name pos1 "gen_weir")))
+          (let out_dir (select (gt (len out_opt) 0) out_opt (call u::path_join2 "plates" pname)))
+          (if is_check (then (ret (call run_gen_drift_check out_dir pos1 is_json))))
+          (if (not (host fs.exists pos1))
+            (then (do (host io.write_err "error: Weir topology file not found: ") (host io.write_err pos1) (host io.write_err "\n")) (ret 1)))
+          (let src (host fs.read_bytes pos1))
+          (let bun (call gweir::generate_weir_plate_bundle src pname))
+          (ret (call finish_gen_bundle bun pname out_dir is_json))))
+
+      (do (host io.write_err "error: usage: terrane gen <db|client|schema|weir|--check> [OPTIONS]\n"))
       (ret 1)))
 )

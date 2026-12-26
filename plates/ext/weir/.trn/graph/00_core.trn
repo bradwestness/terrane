@@ -121,6 +121,7 @@
     (params (mut g WeirGraph) (ref id bytes) (ref label bytes) (val kind i64) (val cap_mask i64) (val damped bool))
     (eff alloc)
     (ens (and (ge result -1) (lt result 64)
+              (eq (get g edge_count) (old (get g edge_count)))
               (implies (ge result 0) (eq (get g node_count) (add (old (get g node_count)) 1)))
               (implies (lt result 0) (eq (get g node_count) (old (get g node_count))))))
     (ret i64)
@@ -165,7 +166,9 @@
   (fn graph_set_stock_bounds
     (params (mut g WeirGraph) (val node_idx i64) (val initial i64) (val min_level i64) (val max_level i64) (val drain_rate i64))
     (eff)
-    (ens (implies (or (lt node_idx 0) (ge node_idx (get g node_count))) (not result)))
+    (ens (and (eq (get g node_count) (old (get g node_count)))
+              (eq (get g edge_count) (old (get g edge_count)))
+              (implies (or (lt node_idx 0) (ge node_idx (get g node_count))) (not result))))
     (ret bool)
     (body
       (if (or (lt node_idx 0) (ge node_idx (get g node_count))) (then (ret false)))
@@ -182,7 +185,9 @@
   (fn graph_set_gate_config
     (params (mut g WeirGraph) (val node_idx i64) (val low_wm i64) (val high_wm i64) (val cooldown_ticks i64))
     (eff)
-    (ens (implies (or (lt node_idx 0) (ge node_idx (get g node_count)) (ge low_wm high_wm) (lt cooldown_ticks 1)) (not result)))
+    (ens (and (eq (get g node_count) (old (get g node_count)))
+              (eq (get g edge_count) (old (get g edge_count)))
+              (implies (or (lt node_idx 0) (ge node_idx (get g node_count)) (ge low_wm high_wm) (lt cooldown_ticks 1)) (not result))))
     (ret bool)
     (body
       (if (or (lt node_idx 0) (ge node_idx (get g node_count)) (ge low_wm high_wm) (lt cooldown_ticks 1))
@@ -202,6 +207,7 @@
     (params (mut g WeirGraph) (val from_idx i64) (val to_idx i64) (val edge_kind i64) (ref label bytes) (val weight i64))
     (eff alloc)
     (ens (and (ge result -1) (lt result 128)
+              (eq (get g node_count) (old (get g node_count)))
               (implies (ge result 0) (eq (get g edge_count) (add (old (get g edge_count)) 1)))
               (implies (lt result 0) (eq (get g edge_count) (old (get g edge_count))))))
     (ret i64)

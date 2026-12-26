@@ -69,21 +69,21 @@ Looks up a node index `0..g.node_count-1` by its identifier `id`, returning `-1`
 Registers a typed node (`NODE_SIGNAL..NODE_DLQ`) in `g`, returning its assigned index `0..63` or
 `-1` if `id` is empty/duplicate, `kind` is out of range, or `g` is full.
 
-- Returns `-1 <= result and result < 64 and (result >= 0 implies g.node_count == old(g.node_count) + 1) and (result < 0 implies g.node_count == old(g.node_count))`
+- Returns `-1 <= result and result < 64 and g.edge_count == old(g.edge_count) and (result >= 0 implies g.node_count == old(g.node_count) + 1) and (result < 0 implies g.node_count == old(g.node_count))`
 
 ### `graph_set_stock_bounds(g: WeirGraph, node_idx: int, initial: int, min_level: int, max_level: int, drain_rate: int) -> bool`
 
 Configures initial level, `[min_level, max_level]` bounds, and per-tick outflow `drain_rate` for a
 `NODE_STOCK` node. Returns `false` if `node_idx` is not a valid `NODE_STOCK` node.
 
-- Returns `(node_idx < 0 or node_idx >= g.node_count) implies not result`
+- Returns `g.node_count == old(g.node_count) and g.edge_count == old(g.edge_count) and ((node_idx < 0 or node_idx >= g.node_count) implies not result)`
 - Unchecked: `mutates node_stock descriptor slot; covered by ext/weir unit tests`
 
 ### `graph_set_gate_config(g: WeirGraph, node_idx: int, low_wm: int, high_wm: int, cooldown_ticks: int) -> bool`
 
 Configures Schmitt-trigger hysteresis watermarks and cooldown ticks for a damped `NODE_VALVE`.
 
-- Returns `(node_idx < 0 or node_idx >= g.node_count or low_wm >= high_wm or cooldown_ticks < 1) implies not result`
+- Returns `g.node_count == old(g.node_count) and g.edge_count == old(g.edge_count) and ((node_idx < 0 or node_idx >= g.node_count or low_wm >= high_wm or cooldown_ticks < 1) implies not result)`
 - Unchecked: `mutates node_gate descriptor slot; covered by ext/weir unit tests`
 
 ### `graph_add_edge(g: WeirGraph, from_idx: int, to_idx: int, edge_kind: int, label: bytes, weight: int) -> int`
@@ -91,7 +91,7 @@ Configures Schmitt-trigger hysteresis watermarks and cooldown ticks for a damped
 Adds a directed typed edge (`EDGE_FLOW`, `EDGE_FEEDBACK`, or `EDGE_DLQ`) with positive routing
 `weight` (`1..=10000`), returning its assigned index `0..127` or `-1` on invalid arguments/full graph.
 
-- Returns `-1 <= result and result < 128 and (result >= 0 implies g.edge_count == old(g.edge_count) + 1) and (result < 0 implies g.edge_count == old(g.edge_count))`
+- Returns `-1 <= result and result < 128 and g.node_count == old(g.node_count) and (result >= 0 implies g.edge_count == old(g.edge_count) + 1) and (result < 0 implies g.edge_count == old(g.edge_count))`
 
 ### `graph_node_id(g: WeirGraph, node_idx: int) -> bytes`
 
