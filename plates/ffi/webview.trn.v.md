@@ -16,6 +16,9 @@ tiny native Pave desktop application shells with zero bundled browser engine:
 - `WEBVIEW_BACKEND_WEBKITGTK = 1`
 - `WEBVIEW_BACKEND_WKWEBVIEW = 2`
 - `WEBVIEW_BACKEND_WIN32 = 3`
+- `WEBVIEW_SLOT_CLOSE = 0`
+- `WEBVIEW_SLOT_JS_ACTION = 1`
+- `WEBVIEW_SLOT_WIN32_WNDPROC = 15`
 
 ## Permissions
 - Only: `alloc, ffi`
@@ -25,14 +28,14 @@ tiny native Pave desktop application shells with zero bundled browser engine:
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 64 KB
 - Memory: <= 2 MB
 - Fuel: <= 1,500,000
 - Max fn params: <= 10
 - Overflow: checked
 
 ## Invariants
-- `WebViewWindow`: `len(syms) == 26`
+- `WebViewWindow`: `len(syms) == 48`
 
 ## Behavior
 
@@ -130,6 +133,50 @@ Evaluates JavaScript directly inside the live WebView (`webkit_web_view_evaluate
 Linux, `evaluateJavaScript:completionHandler:` on macOS) for flicker-free incremental DOM updates.
 - Given `len(script) <= 65535`
 - Unchecked: `dynamic C FFI OS WebView JavaScript eval boundary`
+
+### `webview_extract_pave_action(uri: bytes) -> bytes`
+Extracts the action token from a `#pave:<action>` or `#pave:<action>:<nonce>` fragment in `uri`,
+capped at 64 bytes (or returns `""` if no `#pave:` marker is present).
+- Given `len(uri) <= 4096`
+- Returns `len(result) <= 64`
+
+| uri | returns |
+| --- | --- |
+| "http://127.0.0.1/#pave:export-csv:1735" | "export-csv" |
+| "http://127.0.0.1/#pave:refresh" | "refresh" |
+| "http://127.0.0.1/" | "" |
+
+#### Fuzz (10 runs, `uri`: bytes(0..=64))
+- `len(webview_extract_pave_action(uri)) <= 64`
+
+### `webview_hwnd(w: WebViewWindow) -> int`
+Returns the underlying native window handle (`GtkWidget*` on Linux, `NSWindow*` on macOS, `HWND`
+on Windows), or `0` if no window has been created.
+- Unchecked: `inspects native window pointer on WebViewWindow`
+
+### `webview_detect_os_dark(w: WebViewWindow) -> int`
+Detects the host OS dark/light preference on Windows (`RegGetValueA` `AppsUseLightTheme`) and
+macOS (`NSUserDefaults` `AppleInterfaceStyle`), returning `1` (dark), `0` (light), or `-1`
+(unknown; on Linux prefer `ffi/tray`'s XDG Portal color-scheme detection).
+- Returns `result >= -1 and result <= 1`
+- Unchecked: `dynamic C FFI OS theme query boundary`
+
+### `webview_enable_hide_on_close(w: WebViewWindow) -> bool`
+Connects the window close callback to bounded event-ring slot `WEBVIEW_SLOT_CLOSE` (`0`) so
+clicking the window close button queues a close event instead of destroying the window (GTK3
+`delete-event` returning `TRUE`, macOS `NSWindowDelegate` `windowShouldClose:` returning `NO`,
+Win32 `WM_CLOSE` via slot `15`).
+- Unchecked: `dynamic C FFI native event-ring signal registration boundary`
+
+### `webview_enable_action_bridge(w: WebViewWindow) -> bool`
+Registers the `pave` WebView-to-Terrane script message handler (`window.webkit.messageHandlers.pave`
+on WebKitGTK and macOS `WKWebView`) wired to bounded event-ring slot `WEBVIEW_SLOT_JS_ACTION` (`1`).
+- Unchecked: `dynamic C FFI native WebView script-message bridge boundary`
+
+### `webview_read_action(w: WebViewWindow) -> bytes`
+Reads the latest `#pave:<action>` token from the live WebView URI (`webkit_web_view_get_uri` on
+Linux, `[WKWebView URL].absoluteString` on macOS) without dereferencing transient callback objects.
+- Unchecked: `dynamic C FFI WebView URI read boundary`
 
 ### `webview_close(w: WebViewWindow) -> unit`
 Destroys the native window, clears handles, and unloads non-GLib shared libraries (retaining

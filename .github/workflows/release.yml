@@ -103,7 +103,7 @@ jobs:
              /tmp/terrane-rel/bin/terrane-net \
              /tmp/terrane-rel/bin/terrane-mcp \
              /tmp/terrane-rel/pkg/
-          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi \
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi plates/pave_desktop \
             | tar -xf - -C /tmp/terrane-rel/pkg
           tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
             terrane terrane-verify terrane-build terrane-net terrane-mcp plates
@@ -129,7 +129,7 @@ jobs:
             cmp -s "/tmp/terrane-rel/pkg/$name" "/tmp/terrane-rel/cross-check/$name"
             chmod +x "/tmp/terrane-rel/pkg/$name"
           done
-          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi \
+          tar --exclude='*/tests' --exclude='*/.trn/build' -cf - plates/std plates/ext plates/ffi plates/pave_desktop \
             | tar -xf - -C /tmp/terrane-rel/pkg
           tar -C /tmp/terrane-rel/pkg -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" \
             terrane terrane-verify terrane-build terrane-net terrane-mcp plates

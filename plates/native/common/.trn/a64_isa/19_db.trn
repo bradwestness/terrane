@@ -709,6 +709,8 @@
       (if (call cs::node_eq_lit src ast op_n "ffi.write_bytes") (then (set slot 137) (set arity 2)))
       (if (call cs::node_eq_lit src ast op_n "ffi.read_i64") (then (set slot 138) (set arity 2)))
       (if (call cs::node_eq_lit src ast op_n "ffi.write_i64") (then (set slot 139) (set arity 3)))
+      (if (call cs::node_eq_lit src ast op_n "ffi.trampoline") (then (set slot 151) (set arity 2)))
+      (if (call cs::node_eq_lit src ast op_n "ffi.poll_event") (then (set slot 152) (set arity 1)))
       (if (or (lt slot 0) (ge slot 160)) (then (ret false)))
       (if (eq arity 1)
         (then

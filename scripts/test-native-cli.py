@@ -22026,14 +22026,16 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
         3. Compiled C ABI mock shared library exercising libsecret/libnotify/GTK3/AppIndicator3/WebKitGTK end-to-end.
         4. Live execution of examples/host_telemetry exporting SVG sparkline, CSV snapshot, and SQLite DB row,
            plus 4-target cross-compilation (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64)."""
-        # 1. Verify all 6 desktop/telemetry FFI specs + examples/host_telemetry/{core,main}
+        # 1. Verify all 6 desktop/telemetry FFI specs + pave_desktop/app + examples/host_telemetry/{core,main}
         for spec in (
+            "plates/ffi/cabi.trn.v.md",
             "plates/ffi/keychain.trn.v.md",
             "plates/ffi/notify.trn.v.md",
             "plates/ffi/dialog.trn.v.md",
             "plates/ffi/tray.trn.v.md",
             "plates/ffi/webview.trn.v.md",
             "plates/ffi/telemetry.trn.v.md",
+            "plates/pave_desktop/app.trn.v.md",
             "examples/host_telemetry/main.trn.v.md",
         ):
             rv = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
@@ -22052,7 +22054,76 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             plates_root.mkdir()
             shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
             shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
+            shutil.copytree(self.repo_root / "plates" / "pave_desktop", plates_root / "pave_desktop")
             shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
+
+            # 1b. Live native event-ring trampoline test (ffi_trampoline + ffi_poll_event + real C callback + 64-entry cap)
+            tr_plate = plates_root / "tramp_probe"
+            (tr_plate / ".trn").mkdir(parents=True)
+            (tr_plate / "_plate.trn.v.md").write_text(
+                "# tramp_probe\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc, ffi`)\n",
+                encoding="utf-8",
+            )
+            (tr_plate / "main.trn.v.md").write_text(
+                "# tramp_probe/main\n\n## Permissions\n- Only: `alloc, io, ffi`\n\n## Dependencies\n- `ffi/cabi` (allow: `alloc, ffi`)\n\n"
+                "## Behavior\n\n### `main() -> int`\nTests bounded FFI event-ring trampoline.\n- Unchecked: `native FFI trampoline test`\n",
+                encoding="utf-8",
+            )
+            (tr_plate / ".trn" / "main.trn").write_text(
+                """(module tramp_probe/main
+  (use ffi/cabi as c)
+  (fn main
+    (params)
+    (eff alloc io ffi)
+    (ret i64)
+    (body
+      (let fp3 (call c::ffi_trampoline 3 42))
+      (if (eq fp3 0) (then (ret 10)))
+      (let rv (call c::ffi_call4 fp3 111 222 333 444))
+      (if (ne rv 42) (then (ret 11)))
+      (let ev (alloc 5))
+      (if (not (call c::ffi_poll_event ev)) (then (ret 12)))
+      (if (or (ne (load ev 0) 3) (ne (load ev 1) 111) (ne (load ev 2) 222) (ne (load ev 3) 333) (ne (load ev 4) 444))
+        (then (ret 13)))
+      (if (call c::ffi_poll_event ev) (then (ret 14)))
+      (let libc (call c::ffi_open_any "libc.so.6" "/usr/lib/libSystem.B.dylib" "ucrtbase.dll"))
+      (let qs (call c::ffi_sym libc "qsort"))
+      (if (ne qs 0)
+        (then
+          (let fp7 (call c::ffi_trampoline 7 0))
+          (let arr (alloc 4))
+          (store arr 0 10)
+          (store arr 1 20)
+          (store arr 2 30)
+          (store arr 3 40)
+          (do (call c::ffi_call4 qs (call c::ffi_buf_ptr arr) 4 8 fp7))
+          (let_mut qcnt 0)
+          (while (inv (and (ge qcnt 0) (le qcnt 64))) (decreases (sub 64 qcnt)) (lt qcnt 64)
+            (if (not (call c::ffi_poll_event ev)) (then (break)))
+            (if (ne (load ev 0) 7) (then (ret 16)))
+            (set qcnt (add qcnt 1)))
+          (if (lt qcnt 3) (then (ret 17)))))
+      (let fp14 (call c::ffi_trampoline 14 99))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 70))) (decreases (sub 70 i)) (lt i 70)
+        (if (ne (call c::ffi_call1 fp14 i) 99) (then (ret 18)))
+        (set i (add i 1)))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j 64))) (decreases (sub 64 j)) (lt j 64)
+        (if (not (call c::ffi_poll_event ev)) (then (ret 19)))
+        (if (or (ne (load ev 0) 14) (ne (load ev 1) j)) (then (ret 20)))
+        (set j (add j 1)))
+      (if (call c::ffi_poll_event ev) (then (ret 21)))
+      (do (host io.write_bytes "TRAMPOLINE_OK\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            tr_bin = work / ("tramp_probe.exe" if sys.platform == "win32" else "tramp_probe")
+            run_cmd([self.terrane, "build", "--native", "--no-verify", "plates/tramp_probe", "-o", str(tr_bin)], cwd=work)
+            r_tr = run_cmd([str(tr_bin)], cwd=work)
+            assert "TRAMPOLINE_OK" in r_tr.stdout.decode("utf-8", "replace"), f"tramp_probe failed: {r_tr.stdout!r} {r_tr.stderr!r}"
 
             # 2. Optional compiled C ABI mock shared library on POSIX (Linux/macOS)
             mock_lib_path = ""

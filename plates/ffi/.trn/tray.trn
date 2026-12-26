@@ -16,22 +16,26 @@
   (const TRAY_EVENT_MENU_QUIT i64 4)
   (const TRAY_EVENT_THEME_DARK i64 5)
   (const TRAY_EVENT_THEME_LIGHT i64 6)
+  (const TRAY_SLOT_ACTIVATE i64 2)
 
-  ; Symbol table inside TrayIcon.syms (len == 12):
+  ; Symbol table inside TrayIcon.syms (len == 16):
   ;  Linux: 0=gtk_init_check 1=app_indicator_new 2=app_indicator_set_status
   ;         3=app_indicator_set_label 4=gtk_status_icon_new_from_icon_name
   ;         5=gtk_status_icon_set_tooltip_text 6=gtk_status_icon_set_visible
   ;  macOS: 7=objc_getClass 8=sel_registerName 9=objc_msgSend
-  ;  Win32: 10=Shell_NotifyIconA 11=reserved
+  ;         11=objc_allocateClassPair 12=class_addMethod 13=objc_registerClassPair
+  ;  Win32: 10=Shell_NotifyIconA 14..15=reserved
   (struct TrayIcon
     (field lib i64)
     (field aux_lib i64)
     (field backend i64)
     (field handle i64)
+    (field hwnd i64)
     (field is_indicator bool)
     (field is_sni bool)
     (field dark_theme i64)
     (field icon_id bytes)
+    (field app_id bytes)
     (field app_title bytes)
     (field cur_tip bytes)
     (field dbus db::DbusConn)
@@ -52,10 +56,10 @@
   (fn load_tray_syms
     (params (val lib i64) (val aux i64))
     (eff alloc ffi)
-    (ens (eq (len result) 12))
+    (ens (eq (len result) 16))
     (ret buf)
     (body
-      (let s (alloc 12))
+      (let s (alloc 16))
       (let_mut ginit (call c::ffi_sym lib "gtk_init_check"))
       (if (and (eq ginit 0) (ne aux 0)) (then (set ginit (call c::ffi_sym aux "gtk_init_check"))))
       (store s 0 ginit)
@@ -75,7 +79,11 @@
       (store s 8 (call c::ffi_sym lib "sel_registerName"))
       (store s 9 (call c::ffi_sym lib "objc_msgSend"))
       (store s 10 (call c::ffi_sym lib "Shell_NotifyIconA"))
-      (store s 11 0)
+      (store s 11 (call c::ffi_sym lib "objc_allocateClassPair"))
+      (store s 12 (call c::ffi_sym lib "class_addMethod"))
+      (store s 13 (call c::ffi_sym lib "objc_registerClassPair"))
+      (store s 14 0)
+      (store s 15 0)
       (ret s)))
 
   (fn empty_dbus
@@ -98,11 +106,11 @@
             (then
               (let cs (call db::dbus_query_portal_color_scheme conn))
               (if (eq cs dw::DBUS_COLOR_DARK) (then (set dark 1))
-                (elif (eq cs dw::DBUS_COLOR_LIGHT) (set dark 0)))
+                (elif (or (eq cs dw::DBUS_COLOR_DEFAULT) (eq cs dw::DBUS_COLOR_LIGHT)) (set dark 0)))
               (if (call db::dbus_register_sni conn "/StatusNotifierItem")
                 (then
-                  (let zsyms (alloc 12))
-                  (let t (new TrayIcon 1 0 TRAY_BACKEND_LINUX 1 false true dark icon_id "Terrane Host Telemetry" tooltip conn zsyms))
+                  (let zsyms (alloc 16))
+                  (let t (new TrayIcon 1 0 TRAY_BACKEND_LINUX 1 0 false true dark icon_id "cc.westness.terrane.app" "Terrane App" tooltip conn zsyms))
                   (ret t))))
             (else (do (call db::dbus_close conn))))
           (do (call db::dbus_close conn))))
@@ -129,7 +137,7 @@
           (set backend TRAY_BACKEND_MACOS))
         (elif (and (ne lib 0) (ne (load syms 10) 0))
           (set backend TRAY_BACKEND_WIN32)))
-      (ret (new TrayIcon lib aux backend 0 is_ind false dark icon_id "Terrane Host Telemetry" tooltip (call empty_dbus) syms))))
+      (ret (new TrayIcon lib aux backend 0 0 is_ind false dark icon_id "cc.westness.terrane.app" "Terrane App" tooltip (call empty_dbus) syms))))
 
   (fn tray_open
     (params (ref icon_id bytes) (ref tooltip bytes))
@@ -166,19 +174,41 @@
       (if (or (eq d 0) (eq d 1)) (then (ret d)))
       (ret -1)))
 
+  (fn tray_set_app_info
+    (params (mut t TrayIcon) (ref app_id bytes) (ref title bytes))
+    (eff)
+    (req (and (le (len app_id) 128) (le (len title) 128)))
+    (ret unit)
+    (body
+      (if (gt (len app_id) 0) (then (set_field t app_id app_id)))
+      (if (gt (len title) 0) (then (set_field t app_title title)))
+      (ret unit)))
+
+  (fn tray_attach_window
+    (params (mut t TrayIcon) (val hwnd i64))
+    (eff)
+    (ret unit)
+    (body
+      (set_field t hwnd hwnd)
+      (ret unit)))
+
   (fn win32_tray_call
     (params (ref t TrayIcon) (val msg i64) (ref tooltip bytes))
     (eff alloc ffi)
     (req (le (len tooltip) 127))
     (ret bool)
     (body
-      ; NOTIFYICONDATAA (64-bit Win32, cbSize=952): 0:cbSize, 16:uID=1, 20:uFlags=NIF_TIP(4), 40:szTip[128]
+      ; NOTIFYICONDATAA (64-bit Win32, cbSize=952): 0:cbSize, 8:hWnd, 16:uID=1, 20:uFlags, 24:uCallbackMessage, 40:szTip[128]
       (let nid (alloc_bytes 960))
       (let np (call c::ffi_bytes_ptr nid))
       (if (or (le np 0) (gt np 9223372036837998591)) (then (ret false)))
       (do (call c::ffi_write_u32 np 0 952))
+      (let hw (get t hwnd))
+      (if (ne hw 0) (then (do (call c::ffi_write_i64 np 8 hw))))
       (do (call c::ffi_write_u32 np 16 1))
-      (do (call c::ffi_write_u32 np 20 4))
+      (let flags (select (ne hw 0) 5 4))
+      (do (call c::ffi_write_u32 np 20 flags))
+      (if (ne hw 0) (then (do (call c::ffi_write_u32 np 24 32769))))
       (let tip (call tray_truncate_tooltip tooltip 127))
       (if (gt (len tip) 0) (then (do (call c::ffi_write_bytes (add np 40) tip))))
       (let ok (call c::ffi_i32_sext (call c::ffi_call2 (load (get t syms) 10) msg np)))
@@ -207,11 +237,12 @@
       (if (call dw::dbus_eq_bytes (get h path) "/MenuBar")
         (then (set vbody (call sw::sni_menu_get_prop_body prop)))
         (else
+          (let aid (get t app_id))
           (let iid (get t icon_id))
           (let ttl (get t app_title))
           (let tip (get t cur_tip))
-          (if (and (le (len iid) 128) (le (len ttl) 255) (le (len tip) 255))
-            (then (set vbody (call sw::sni_get_prop_body prop "cc.westness.terrane.host-telemetry" ttl iid tip))))))
+          (if (and (le (len aid) 128) (le (len iid) 128) (le (len ttl) 255) (le (len tip) 255))
+            (then (set vbody (call sw::sni_get_prop_body prop aid ttl iid tip))))))
       (if (gt (len vbody) 0)
         (then (do (call sni_reply t (get h serial) (get h sender) "v" vbody)))
         (else
@@ -240,12 +271,13 @@
           (if (call dw::dbus_eq_bytes (get h path) "/MenuBar")
             (then (do (call sni_reply t rser dst "a{sv}" (call sw::sni_menu_get_all_body))))
             (else
+              (let aid (get t app_id))
               (let iid (get t icon_id))
               (let ttl (get t app_title))
               (let tip (get t cur_tip))
-              (if (and (le (len iid) 128) (le (len ttl) 255) (le (len tip) 255))
+              (if (and (le (len aid) 128) (le (len iid) 128) (le (len ttl) 255) (le (len tip) 255))
                 (then
-                  (let allb (call sw::sni_get_all_body "cc.westness.terrane.host-telemetry" ttl iid tip))
+                  (let allb (call sw::sni_get_all_body aid ttl iid tip))
                   (do (call sni_reply t rser dst "a{sv}" allb))))))
           (ret TRAY_EVENT_NONE)))
       (if (call dw::dbus_eq_bytes m "Introspect")
@@ -278,10 +310,15 @@
           (if (eq cid 2) (then (ret TRAY_EVENT_MENU_EXPORT)))
           (if (eq cid 4) (then (ret TRAY_EVENT_MENU_QUIT)))
           (ret TRAY_EVENT_NONE)))
-      (if (or (call dw::dbus_eq_bytes m "ContextMenu") (call dw::dbus_eq_bytes m "Scroll") (call dw::dbus_eq_bytes m "Ping"))
+      (if (or (call dw::dbus_eq_bytes m "ContextMenu") (call dw::dbus_eq_bytes m "Scroll") (call dw::dbus_eq_bytes m "Ping") (call dw::dbus_eq_bytes m "ProvideXdgActivationToken"))
         (then
           (do (call sni_reply t rser dst "" (alloc_bytes 0)))
           (ret TRAY_EVENT_NONE)))
+      (if (and (ge rser 1) (le rser 2147483647) (le (len dst) 255))
+        (then
+          (let ser (call db::dbus_next_serial (get t dbus)))
+          (let err (call dw::dbus_build_error ser rser dst "org.freedesktop.DBus.Error.UnknownMethod" "unknown method"))
+          (if (le (len err) 131072) (then (do (call db::dbus_send (get t dbus) err))))))
       (ret TRAY_EVENT_NONE)))
 
   (fn tray_poll_event
@@ -317,7 +354,7 @@
               (then
                 (set_field t dark_theme 1)
                 (if (eq ev TRAY_EVENT_NONE) (then (set ev TRAY_EVENT_THEME_DARK))))
-              (elif (eq cs dw::DBUS_COLOR_LIGHT)
+              (elif (or (eq cs dw::DBUS_COLOR_DEFAULT) (eq cs dw::DBUS_COLOR_LIGHT))
                 (set_field t dark_theme 0)
                 (if (eq ev TRAY_EVENT_NONE) (then (set ev TRAY_EVENT_THEME_LIGHT))))))))
       (ret ev)))
@@ -412,7 +449,31 @@
             (then
               (let tz (call c::ffi_cstr tooltip))
               (let ns_t (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr tz)))
-              (do (call c::ffi_call3 f_msg btn s_title ns_t))))
+              (do (call c::ffi_call3 f_msg btn s_title ns_t))
+              ; Wire NSStatusBarButton click -> event-ring slot TRAY_SLOT_ACTIVATE (2)
+              (let f_alloc (load (get t syms) 11))
+              (let f_addm (load (get t syms) 12))
+              (let f_reg (load (get t syms) 13))
+              (let cls_nso (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSObject\0")))
+              (if (and (ne f_alloc 0) (ne f_addm 0) (ne f_reg 0) (ne cls_nso 0))
+                (then
+                  (let s_act (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "onPaveTrayClick:\0")))
+                  (let_mut tcls (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "PaveTrayTarget\0")))
+                  (if (eq tcls 0)
+                    (then
+                      (set tcls (call c::ffi_call3 f_alloc cls_nso (call c::ffi_bytes_ptr "PaveTrayTarget\0") 0))
+                      (if (ne tcls 0)
+                        (then
+                          (let imp (call c::ffi_trampoline TRAY_SLOT_ACTIVATE 0))
+                          (do (call c::ffi_call4 f_addm tcls s_act imp (call c::ffi_bytes_ptr "v@:@\0")))
+                          (do (call c::ffi_call1 f_reg tcls))))))
+                  (if (ne tcls 0)
+                    (then
+                      (let tgt (call c::ffi_call2 f_msg tcls (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0"))))
+                      (if (ne tgt 0)
+                        (then
+                          (do (call c::ffi_call3 f_msg btn (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setTarget:\0")) tgt))
+                          (do (call c::ffi_call3 f_msg btn (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setAction:\0")) s_act))))))))))
           (ret true)))
       (if (eq bk TRAY_BACKEND_WIN32)
         (then

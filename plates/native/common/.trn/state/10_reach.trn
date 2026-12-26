@@ -125,6 +125,8 @@
       (if (call span_eq_lit src off ln "ffi.write_bytes") (then (ret 123)))
       (if (call span_eq_lit src off ln "ffi.read_i64") (then (ret 123)))
       (if (call span_eq_lit src off ln "ffi.write_i64") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.trampoline") (then (ret 123)))
+      (if (call span_eq_lit src off ln "ffi.poll_event") (then (ret 123)))
       (ret -1)))
 
   (fn host_op_rt_slot

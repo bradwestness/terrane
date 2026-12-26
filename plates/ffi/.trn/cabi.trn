@@ -355,4 +355,18 @@
       (store_u8 b 0 (band v 255))
       (store_u8 b 1 (band (shr_u v 8) 255))
       (ret (host ffi.write_bytes (add ptr byte_off) b))))
+
+  (fn ffi_trampoline
+    (params (val slot i64) (val ret_val i64))
+    (eff ffi)
+    (req (and (ge slot 0) (lt slot 16)))
+    (ret i64)
+    (body (ret (host ffi.trampoline slot ret_val))))
+
+  (fn ffi_poll_event
+    (params (mut out buf))
+    (eff ffi)
+    (req (ge (len out) 5))
+    (ret bool)
+    (body (ret (ne (host ffi.poll_event out) 0))))
 )

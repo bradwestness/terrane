@@ -5,8 +5,8 @@
 | Prong | Platforms | Stack & Capabilities | Status | Guide |
 | :--- | :--- | :--- | :--- | :--- |
 | **Pave (Web)** | Browser + Linux / macOS / Windows servers | 15 `ext/pave/*` modules (100% `ffi`-free), compile-time `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS client, OIDC, SSE/WS, SQLite, OTel | **Shipped** | This page + 8 topic guides below |
-| **Pave Native (Desktop)** | Linux · macOS · Windows desktop | OS WebViews (`WebKitGTK`/`WKWebView`/`WebView2`), zero-dep Linux D-Bus SNI tray, live OS light/dark theme sync, Keychain, dialogs (`plates/ffi/*`) | **Phase 1 Shipped** | [[Pave Native & Mobile\|Pave-Native]] |
-| **Pave Mobile** | iOS · Android | Shared `Only: alloc` core compiled to `ios-arm64` `.a` & `android-arm64` `.so` inside thin Swift `WKWebView` / Kotlin hosts | **Roadmap** | [[Pave Native & Mobile\|Pave-Native]] |
+| **Pave Desktop** | Linux · macOS · Windows desktop | `pave_desktop/app` runtime, OS WebViews (`WebKitGTK`/`WKWebView`/`WebView2`), bounded event ring, zero-dep Linux D-Bus SNI tray, live OS theme sync, Keychain, dialogs | **Phases 1–2 Shipped** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
+| **Pave Mobile** | iOS · Android | Shared `Only: alloc` core compiled to `ios-arm64` `.a` & `android-arm64` `.so` inside thin Swift `WKWebView` / Kotlin hosts | **Roadmap** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
 
 > **Spec-first workflow — you never have to hand-write `.trn`:** Humans author `views/*.html`, `assets/*`, and `.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Assets`, `## Config`, `## Routes`, `## Behavior`). Projects scaffolded with `terrane init <name> --pave` (or `--web` / `--api`) bundle `.agents/skills/pave-architect/SKILL.md` and `.mcp.json` so your AI agent interviews you about persistence, caching, auth, realtime, and OTel, calls `terrane_pave_plan` / `terrane_pave_audit` / `terrane_std_catalog` via [[MCP Compiler Oracle|MCP-Oracle]], and synthesizes `.trn/` automatically. In the topic guides below, `.trn` implementation snippets are collapsed inside **Under the hood** blocks.
 
@@ -24,8 +24,8 @@
 - **[[Real-Time SSE, WebSockets & PubSub|Pave-Realtime-SSE-and-WebSockets]]** — Socket hijacking (`res_hijack`, `res_upgrade_sse`, `res_upgrade_ws_app`), in-process `PubSubHub` topic fan-out, dead-socket reaping, `pave-sse`, and multi-worker scaling.
 - **[[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]]** — Embedded SQLite (`ext/sqlite`) & SQL/NoSQL drivers, `/healthz`/`/readyz`/Prometheus `/metrics` RED histograms (`ext/pave/ops` + `ext/otel/http`), `ext/log` & `ext/otel`, zero-socket in-process controller testing (`ext/pave/testing`), `terrane dev`, and native deployment.
 
-### Pave Native & Mobile
-- **[[Pave Native (Desktop) & Pave Mobile|Pave-Native]]** — Zero-Electron Linux/macOS/Windows desktop apps over OS WebViews (`WebKitGTK`, `WKWebView`, `WebView2`), pure Z3-verified D-Bus `StatusNotifierItem` + `DBusMenu` tray, live OS light/dark theme sync, `examples/host_telemetry`, declarative `## App` roadmap, and Pave Mobile (iOS/Android).
+### Pave Desktop & Mobile
+- **[[Pave Desktop & Mobile|Pave-Desktop]]** — Zero-Electron Linux/macOS/Windows desktop apps over `pave_desktop/app`, OS WebViews (`WebKitGTK`, `WKWebView`, `WebView2`), bounded native event ring, pure Z3-verified D-Bus `StatusNotifierItem` + `DBusMenu` tray, live OS theme sync, `examples/host_telemetry`, declarative `## App` roadmap, and Pave Mobile (iOS/Android).
 
 ---
 
@@ -116,7 +116,7 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 ## Flagship Reference Applications
 
 - **[`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes)** — Full-stack **Pave + SQLite + Google OAuth 2.0 / OIDC + CLI + JSON API** app pairing `ext/http/app`, `ext/pave/{app,router,hyper,oidc}`, `views/*.html`, fingerprinted `assets/`, `422` validation swaps, `pave-indicator`, `pave-transition`, and embedded SQLite 3.55.0 in one native binary.
-- **[`examples/host_telemetry/`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry)** — **Pave Native** cross-platform desktop hardware monitor (~134 KB) pairing a Z3-proved `Only: alloc` hysteresis alert core + adaptive SVG sparklines + flicker-free WebView updates with a zero-dependency Linux D-Bus SNI tray, live OS light/dark theme sync, Keychain, and SQLite export.
+- **[`examples/host_telemetry/`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry)** — **Pave Desktop** cross-platform hardware monitor (~159 KB) built on `pave_desktop/app`, pairing a Z3-proved `Only: alloc` hysteresis alert core + adaptive SVG sparklines + flicker-free WebView updates + JS CSV export action with a zero-dependency Linux D-Bus SNI tray, hide-to-tray on close, live OS theme sync, Keychain, and SQLite export.
 - **[`examples/weather/`](https://github.com/bradwestness/terrane/tree/main/examples/weather)** — 7-day Open-Meteo dashboard using HTML + strict XML RSS 2.0 views, `ext/pave/router`, `ext/http/{client,middleware,server}`, and `ext/storage/cache`.
 - **[`examples/polyglot/`](https://github.com/bradwestness/terrane/tree/main/examples/polyglot)** — Polyglot full-text search UI pairing a BLAKE3-pinned Rust `## Wasm` search engine (`fst` + Snowball + BM25) with live Pave HATEOAS search-as-you-type.
 - **[`examples/skypulse/`](https://github.com/bradwestness/terrane/tree/main/examples/skypulse)** — Real-time Bluesky Jetstream firehose (`wss://` TLS 1.3 + SSE) with isomorphic `client/radar.trn.v.md` and bidirectional `client/cloud.trn.v.md` ↔ Three.js 3D word cloud.
@@ -124,4 +124,4 @@ Every `ext/pave/*` module declares the tightest possible `## Permissions` ceilin
 
 ---
 
-**Next:** [[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]] · [[Pave Native & Mobile|Pave-Native]]
+**Next:** [[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]] · [[Pave Desktop & Mobile|Pave-Desktop]]

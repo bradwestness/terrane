@@ -9,7 +9,7 @@
 
 ### Pave Framework Family
 - [[Overview & Quick Start|Pave-Web-Framework]] (Web · Native · Mobile)
-- [[Pave Native (Desktop) & Mobile|Pave-Native]]
+- [[Pave Desktop & Mobile|Pave-Desktop]]
 - [[Routing & Controllers|Pave-Routing-and-Requests]]
 - [[Views, Layouts & Templates|Pave-Views-and-Templates]]
 - [[Static Assets & Streaming|Pave-Assets-and-Static-Files]]

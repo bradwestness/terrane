@@ -265,3 +265,26 @@ Sign-extends the low 32 bits of `v` into a signed 64-bit integer.
 | 100 | 100 |
 | 4294967295 | -1 |
 | 4294967294 | -2 |
+
+### `ffi_trampoline(slot: int, ret_val: int) -> int`
+
+Configures fixed-slot C-ABI callback trampoline `slot` (`0 <= slot < 16`) with static return value
+`ret_val` and returns a non-zero executable C function pointer (in `.text`, zero RWX). When C code
+invokes the trampoline with `(a0, a1, a2, a3)`, it appends `[slot, a0, a1, a2, a3]` into the
+bounded 64-entry native event ring (dropping newest entries when full) and immediately returns
+`ret_val` without re-entering Terrane code. On Windows x86-64, passing `DefWindowProcA`/`W` as
+`ret_val` on slot `15` enables a native `WndProc` fast path that intercepts `WM_CLOSE`,
+`WM_DESTROY`, `WM_COMMAND`, `WM_APP+1`, `WM_SETTINGCHANGE`, and `WM_SIZE` and tail-calls
+`DefWindowProc` for all other messages.
+
+- Given `slot >= 0 and slot < 16`
+- Unchecked: `dynamic C FFI event-ring trampoline boundary`
+
+### `ffi_poll_event(out: buf) -> bool`
+
+Dequeues the oldest pending native callback event from the bounded 64-entry event ring into
+`out[0..5]` (`[slot, a0, a1, a2, a3]`). Returns `true` if an event was dequeued, or `false` if the
+ring is empty.
+
+- Given `len(out) >= 5`
+- Unchecked: `dynamic C FFI event-ring dequeue boundary`
