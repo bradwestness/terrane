@@ -82,9 +82,13 @@
     (eff alloc clock fs net rng)
     (ret WorkerPgMux)
     (body
-      (let_mut n 0)
-      (if (gt (len db_url) 0)
-        (then (set n (select (lt count 1) 1 (select (gt count PG_MUX_MAX) PG_MUX_MAX count)))))
+      (if (eq (len db_url) 0)
+        (then
+          (let ec (call pg::pg_conn_empty))
+          (let eq0 (call xsrv::pending_queue_new 1))
+          (let eb (alloc 0))
+          (ret (new WorkerPgMux 0 ec ec ec ec eq0 eq0 eq0 eq0 eb (call pgw::pg_params_new) eb eb (alloc_bytes 0)))))
+      (let n (select (lt count 1) 1 (select (gt count PG_MUX_MAX) PG_MUX_MAX count)))
       (let e0 (select (gt n 0) (call open_one_nb_pg pool db_url 0) (call pg::pg_conn_empty)))
       (let e1 (select (gt n 1) (call open_one_nb_pg pool db_url 1) (call pg::pg_conn_empty)))
       (let e2 (select (gt n 2) (call open_one_nb_pg pool db_url 2) (call pg::pg_conn_empty)))

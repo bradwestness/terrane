@@ -90,7 +90,14 @@
     (params)
     (eff alloc)
     (ret PgConn)
-    (body (ret (call mk_pg_conn false false -1 (call dummy_tls)))))
+    (body
+      (let e (alloc_bytes 0))
+      (let eb (alloc 0))
+      (ret (new PgConn false false -1 (call dummy_tls) e 0 0 73 ""
+        false e 0 0
+        e 0 0 0
+        e e
+        eb eb eb e 0 0))))
 
   (fn pg_config_default
     (params (ref host bytes) (val port i64) (ref user bytes) (ref password bytes) (ref database bytes))
