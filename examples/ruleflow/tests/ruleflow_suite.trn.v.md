@@ -13,6 +13,7 @@ transformation.
 - `std/core` (allow: `pure`)
 - `std/json` (allow: `alloc`)
 - `ext/cel` (allow: `alloc`)
+- `ext/rules` (allow: `alloc`)
 - `examples/ruleflow` (allow: `alloc`)
 
 ## Limits

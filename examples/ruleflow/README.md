@@ -1,9 +1,10 @@
 # RuleFlow — Verified Payment Event Rules Engine & Kafka Router
 
-**RuleFlow** (`examples/ruleflow`) demonstrates how **Terrane** combines **high-level
-VerifiedMark + Z3 domain proofs**, **compile-time least-privilege capability ceilings**,
-**dynamic CEL policy rules** (`ext/cel`), and **pure-Terrane multi-broker Apache Kafka streaming**
-(`ext/kafka/cluster` with RecordBatch v2 CRC32C and `zstd` compression).
+**RuleFlow** (`examples/ruleflow`) demonstrates how **Terrane** combines the generic Z3-verifiable
+NRules-style production rules library (**`ext/rules/core`**), **high-level VerifiedMark + Z3 domain
+proofs**, **compile-time least-privilege capability ceilings**, **dynamic CEL policy rules**
+(`ext/cel`), and **pure-Terrane multi-broker Apache Kafka streaming** (`ext/kafka/cluster` with
+RecordBatch v2 CRC32C and `zstd` compression).
 
 ## Architecture & Capability Separation
 
@@ -27,22 +28,27 @@ Every proof below is verified mathematically across **all** 64-bit integer input
    `country != 'US' && amount_cents >= 50000`) can escalate clean transactions to
    `payments.review`, fail closed on expression errors, and are **proved unable to downgrade**
    quarantined or invalid events.
-5. **Conservation of Money:** Ceiling-rounded tiered fee calculation (`150..=390` bps) is proved
+5. **Rule Conflict Freedom:** `rules_are_conflict_free` uses `ext/rules/core::agenda_has_conflict`
+   to prove across all 64-bit inputs that no two rules can ever fire at the same dominance tier
+   and priority with conflicting actions.
+6. **Conservation of Money:** Ceiling-rounded tiered fee calculation (`150..=390` bps) is proved
    overflow-free up to `$10,000,000` and satisfies `fee_cents + net_cents == amount_cents` for
    every valid event.
 
 ## Quick Start
 
 ```bash
-# 1. Formally verify every Z3 contract and run unit tests
+# 1. Formally verify ext/rules and RuleFlow Z3 contracts + run unit tests
+terrane verify plates/ext/rules
+terrane test plates/ext/rules
 terrane verify examples/ruleflow
 terrane test examples/ruleflow
 
 # 2. Run the offline showcase (no broker required)
 terrane run examples/ruleflow -- demo
 
-# 3. Evaluate a single JSON event with a custom CEL rule
-terrane run examples/ruleflow -- eval \
+# 3. Evaluate a single JSON event (or add --trace for the full forward-chaining audit log)
+terrane run examples/ruleflow -- eval --trace \
   --cel "country != 'US' && amount_cents >= 50000" \
   --event '{"event_id":"e1","account_id":"a1","amount_cents":75000,"currency":"EUR","country":"DE","risk_score":15,"tier":"standard","sanctioned":false}'
 

@@ -18,6 +18,9 @@ Terrane provides pure-Terrane, Z3-verified authentication, session encryption, O
 | `ext/cel/eval` | `alloc` | Bounded-step CEL evaluator over JSON documents (`eval_json`, `eval_json_bool`, `eval_json_i64`, `eval_json_str`) |
 | `ext/cel/http` | `alloc` | Declarative HTTP request authorization policies (`eval_http_policy`) |
 | `ext/cel/sql` | `alloc` | Schema-whitelisted CEL-to-parameterized SQL `WHERE` compiler (Postgres `$1`, MySQL/SQLite `?`, MSSQL `@p1`) — zero SQL injection |
+| `ext/rules/core` | `alloc` | **Z3-verifiable NRules-style production rules core** — typed 8-slot forward-chaining `FactMemory`, Z3-transparent `RuleActivation` (`rule_guard`, `rule_escalate`, `rule_allow`), priority-dominant `agenda_merge`/`agenda_resolve`, compile-time conflict detection (`agenda_has_conflict`), and RFC 8259 `RuleAudit` traces |
+| `ext/rules/ruleset` | `alloc` | Pre-compiled dynamic `CEL1` rule repository (`RuleSet`, up to 64 rules) and Z3-proved precedence lattice (`resolve_precedence`) |
+| `ext/rules/session` | `alloc` | Dynamic runtime Working Memory & Forward-Chaining Agenda engine (`RuleSession`) for hot-swappable CEL rules over JSON facts with `_tags`, derived facts, retraction, `no_loop`, and Z3 termination proofs |
 
 *(Building a Pave web app? See also [[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]] for `ext/pave/guard` and `ext/pave/oidc`, which wrap these primitives directly onto `ext/http/app`.)*
 
@@ -220,6 +223,17 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 ```
 
 </details>
+
+---
+
+## 6. Z3-Verifiable Production Rules Engine (`ext/rules`)
+
+`ext/rules` (`Only: alloc`) brings **NRules-style forward-chaining production rules** to Terrane in two complementary layers:
+
+1. **`ext/rules/core` (Compile-Time Z3-Verifiable Rules):** Unlike opaque string rule engines where an SMT solver cannot inspect your rules, `FactMemory` (`wm_empty`, `wm_assert`, `wm_retract`, `wm_has`), `RuleActivation` (`rule_guard`, `rule_escalate`, `rule_allow`), `agenda_merge`, `agenda_has_conflict`, and `agenda_resolve` expose **exact algebraic Z3 contracts**. That means `terrane verify` mathematically proves your actual business rules are conflict-free, exhaustive, and immune to compliance bypasses across all 64-bit inputs, while `RuleAudit` emits an RFC 8259 JSON firing trace (`steps`, `facts_derived`, `rules_fired`, `winning_rule`).
+2. **`ext/rules/ruleset` + `ext/rules/session` (Dynamic Runtime CEL Rules):** For hot-swappable ops/tenant rules supplied at runtime, `RuleSet` pre-compiles CEL predicates once into a `CEL1` AST slab and `RuleSession` runs a bounded, `no_loop` forward-chaining agenda loop (`RULE_HARD_GUARD > RULE_DERIVE > RULE_ESCALATE > RULE_ALLOW`) with Z3-proved termination and hard-guard dominance.
+
+See [`examples/ruleflow/`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for a complete Kafka-streaming payment rules engine combining Z3-verified `ext/rules/core` business rules with optional runtime `ext/cel` policy escalations.
 
 ---
 

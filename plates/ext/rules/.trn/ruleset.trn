@@ -1,0 +1,326 @@
+; Pre-compiled NRules-style CEL1 rule repository and Z3-verified precedence lattice.
+(module ext/rules/ruleset
+  (use std/alloc/byte_buf as bb)
+  (use std/cel/ast as cast)
+
+  (const RULE_HARD_GUARD i64 0)
+  (const RULE_DERIVE i64 1)
+  (const RULE_ESCALATE i64 2)
+  (const RULE_ALLOW i64 3)
+  (const RULE_DEFAULT i64 4)
+  (const RULE_INVALID i64 5)
+
+  (const RHS_DECIDE i64 0)
+  (const RHS_ASSERT_TAG i64 1)
+  (const RHS_INSERT_FACT i64 2)
+  (const RHS_RETRACT_FACT i64 3)
+  (const RHS_DECIDE_HALT i64 4)
+
+  (const MAX_RULES i64 64)
+  (const MAX_BLOB i64 2097152)
+
+  (struct RuleSet
+    (field count i64)
+    (field kinds buf)
+    (field priorities buf)
+    (field actions buf)
+    (field rhs_ops buf)
+    (field flags buf)
+    (field spans buf)
+    (field blob bytes)
+    (field blob_len i64))
+
+  (fn resolve_precedence
+    (params (val valid_input bool) (val guard_hit bool) (val guard_action i64)
+            (val escalate_hit bool) (val escalate_action i64)
+            (val allow_hit bool) (val allow_action i64)
+            (val default_action i64) (val invalid_action i64))
+    (eff alloc)
+    (ens (and
+      (implies (not valid_input) (eq result invalid_action))
+      (implies (and valid_input guard_hit) (eq result guard_action))
+      (implies (and valid_input (not guard_hit) escalate_hit) (eq result escalate_action))
+      (implies (and valid_input (not guard_hit) (not escalate_hit) allow_hit) (eq result allow_action))
+      (implies (and valid_input (not guard_hit) (not escalate_hit) (not allow_hit)) (eq result default_action))))
+    (ret i64)
+    (body
+      (if (not valid_input) (then (ret invalid_action)))
+      (if guard_hit (then (ret guard_action)))
+      (if escalate_hit (then (ret escalate_action)))
+      (if allow_hit (then (ret allow_action)))
+      (ret default_action)))
+
+  (fn ruleset_new
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result count) 0)
+              (eq (len (get result kinds)) 64)
+              (eq (len (get result priorities)) 64)
+              (eq (len (get result actions)) 64)
+              (eq (len (get result rhs_ops)) 64)
+              (eq (len (get result flags)) 64)
+              (eq (len (get result spans)) 640)
+              (eq (get result blob_len) 0)))
+    (ret RuleSet)
+    (body
+      (ret (new RuleSet
+        0
+        (alloc 64)
+        (alloc 64)
+        (alloc 64)
+        (alloc 64)
+        (alloc 64)
+        (alloc 640)
+        (alloc_bytes 1024)
+        0))))
+
+  (fn ruleset_count
+    (params (ref rs RuleSet))
+    (eff alloc)
+    (ens (and (ge result 0) (le result 64) (eq result (get rs count))))
+    (ret i64)
+    (body (ret (get rs count))))
+
+  (fn append_blob_raw
+    (params (mut rs RuleSet) (ref src bytes) (val off i64) (val n i64))
+    (eff alloc)
+    (req (and (ge off 0) (ge n 0) (le (add off n) (len src))))
+    (ens (and (ge result -1) (le (get rs blob_len) (len (get rs blob))) (eq (get rs count) (old (get rs count)))))
+    (ret i64)
+    (body
+      (let used (get rs blob_len))
+      (if (or (gt n MAX_BLOB) (gt used (sub MAX_BLOB n))) (then (ret -1)))
+      (let need (add used n))
+      (let cur (get rs blob))
+      (if (gt need (len cur))
+        (then
+          (let doubled (select (gt (len cur) 1048576) MAX_BLOB (mul (len cur) 2)))
+          (let next_cap (select (lt doubled need) need doubled))
+          (let next (alloc_bytes next_cap))
+          (copy_bytes next 0 cur 0 used)
+          (copy_bytes next used src off n)
+          (set_field rs blob next)
+          (set_field rs blob_len need)
+          (ret used)))
+      (copy_bytes cur used src off n)
+      (set_field rs blob_len need)
+      (ret used)))
+
+  (fn store_span
+    (params (mut rs RuleSet) (val idx i64) (val slot i64) (val off i64) (val n i64))
+    (eff alloc)
+    (req (and (ge idx 0) (lt idx 64) (ge slot 0) (le slot 4)))
+    (ens (eq (get rs count) (old (get rs count))))
+    (ret unit)
+    (body
+      (let base (add (mul idx 10) (mul slot 2)))
+      (store (get rs spans) base off)
+      (store (get rs spans) (add base 1) n)
+      (ret unit)))
+
+  (fn add_rule_core
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val kind i64) (val priority i64)
+            (ref when_cel bytes) (val rhs_op i64) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (req (and (ge kind 0) (le kind 3) (ge rhs_op 0) (le rhs_op 4)))
+    (ens (and (ge result -1) (lt result 64)
+              (ge (get rs count) 0) (le (get rs count) 64)
+              (eq (len (get rs kinds)) 64) (eq (len (get rs priorities)) 64)
+              (eq (len (get rs actions)) 64) (eq (len (get rs rhs_ops)) 64)
+              (eq (len (get rs flags)) 64) (eq (len (get rs spans)) 640)
+              (ge (get rs blob_len) 0) (le (get rs blob_len) (len (get rs blob)))))
+    (ret i64)
+    (body
+      (let idx (get rs count))
+      (if (ge idx MAX_RULES) (then (ret -1)))
+      (let clamped_p (select (lt priority 0) 0 (select (gt priority 1000) 1000 priority)))
+      ; Compile CEL once into CEL1 AST slab.
+      (let parsed (call cast::parse_cel when_cel))
+      (let cel_ok (and (gt (len parsed) 1) (eq (load_u8 parsed 0) 0)))
+      (let o_id (call append_blob_raw rs id 0 (len id)))
+      (if (lt o_id 0) (then (ret -1)))
+      (let o_mt (call append_blob_raw rs match_type 0 (len match_type)))
+      (if (lt o_mt 0) (then (ret -1)))
+      (let o_tg (call append_blob_raw rs target 0 (len target)))
+      (if (lt o_tg 0) (then (ret -1)))
+      (let o_rn (call append_blob_raw rs reason 0 (len reason)))
+      (if (lt o_rn 0) (then (ret -1)))
+      (let_mut o_ast 0)
+      (let_mut ast_len 0)
+      (if cel_ok
+        (then
+          (set ast_len (sub (len parsed) 1))
+          (set o_ast (call append_blob_raw rs parsed 1 ast_len))
+          (if (lt o_ast 0) (then (ret -1)))))
+      (store (get rs kinds) idx kind)
+      (store (get rs priorities) idx clamped_p)
+      (store (get rs actions) idx action)
+      (store (get rs rhs_ops) idx rhs_op)
+      (store (get rs flags) idx (select cel_ok 2 0))
+      (do (call store_span rs idx 0 o_id (len id)))
+      (do (call store_span rs idx 1 o_mt (len match_type)))
+      (do (call store_span rs idx 2 o_tg (len target)))
+      (do (call store_span rs idx 3 o_rn (len reason)))
+      (do (call store_span rs idx 4 o_ast ast_len))
+      (set_field rs count (add idx 1))
+      (ret idx)))
+
+  (fn set_fail_closed
+    (params (mut rs RuleSet) (val idx i64) (val fc bool))
+    (eff alloc)
+    (req (and (ge idx 0) (lt idx 64)))
+    (ens (and (eq (get rs count) (old (get rs count)))
+              (ge (get rs count) 0) (le (get rs count) 64)
+              (eq (len (get rs kinds)) 64) (eq (len (get rs priorities)) 64)
+              (eq (len (get rs actions)) 64) (eq (len (get rs rhs_ops)) 64)
+              (eq (len (get rs flags)) 64) (eq (len (get rs spans)) 640)
+              (ge (get rs blob_len) 0) (le (get rs blob_len) (len (get rs blob)))))
+    (ret unit)
+    (body
+      (if fc
+        (then
+          (let cur (load (get rs flags) idx))
+          (store (get rs flags) idx (bor cur 1))))
+      (ret unit)))
+
+  (fn ruleset_add_guard
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64)
+            (ref when_cel bytes) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (let idx (call add_rule_core rs id match_type RULE_HARD_GUARD priority when_cel RHS_DECIDE_HALT action target reason))
+      (if (lt idx 0) (then (ret -1)))
+      (do (call set_fail_closed rs idx true))
+      (ret idx)))
+
+  (fn ruleset_add_derive_tag
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64)
+            (ref when_cel bytes) (ref tag bytes) (val fail_closed bool))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (let idx (call add_rule_core rs id match_type RULE_DERIVE priority when_cel RHS_ASSERT_TAG 0 tag "assert_tag"))
+      (if (lt idx 0) (then (ret -1)))
+      (do (call set_fail_closed rs idx fail_closed))
+      (ret idx)))
+
+  (fn ruleset_add_derive_fact
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64)
+            (ref when_cel bytes) (ref derived_type bytes) (ref derived_json bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (ret (call add_rule_core rs id match_type RULE_DERIVE priority when_cel RHS_INSERT_FACT 0 derived_type derived_json))))
+
+  (fn ruleset_add_retract
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64) (ref when_cel bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (ret (call add_rule_core rs id match_type RULE_DERIVE priority when_cel RHS_RETRACT_FACT 0 "" "retract_fact"))))
+
+  (fn ruleset_add_escalate
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64)
+            (ref when_cel bytes) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (let idx (call add_rule_core rs id match_type RULE_ESCALATE priority when_cel RHS_DECIDE action target reason))
+      (if (lt idx 0) (then (ret -1)))
+      (do (call set_fail_closed rs idx true))
+      (ret idx)))
+
+  (fn ruleset_add_allow
+    (params (mut rs RuleSet) (ref id bytes) (ref match_type bytes) (val priority i64)
+            (ref when_cel bytes) (val action i64) (ref target bytes) (ref reason bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 63) (le (get rs count) 64) (implies (eq (old (get rs count)) 64) (eq result -1))))
+    (ret i64)
+    (body
+      (if (ge (get rs count) MAX_RULES) (then (ret -1)))
+      (ret (call add_rule_core rs id match_type RULE_ALLOW priority when_cel RHS_DECIDE action target reason))))
+
+  (fn ruleset_rule_cel_valid
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ens (implies (or (lt idx 0) (ge idx (get rs count))) (not result)))
+    (ret bool)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret false)))
+      (ret (ne (band (load (get rs flags) idx) 2) 0))))
+
+  (fn ruleset_rule_kind
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 3) (implies (or (lt idx 0) (ge idx (get rs count))) (eq result -1))))
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret -1)))
+      (let k (load (get rs kinds) idx))
+      (if (or (lt k 0) (gt k 3)) (then (ret -1)))
+      (ret k)))
+
+  (fn ruleset_rule_priority
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ens (and (ge result 0) (le result 1000)))
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret 0)))
+      (let p (load (get rs priorities) idx))
+      (if (or (lt p 0) (gt p 1000)) (then (ret 0)))
+      (ret p)))
+
+  (fn ruleset_rule_action
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret 0)))
+      (ret (load (get rs actions) idx))))
+
+  (fn ruleset_rule_rhs_op
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ens (and (ge result 0) (le result 4)))
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret 0)))
+      (let op (load (get rs rhs_ops) idx))
+      (if (or (lt op 0) (gt op 4)) (then (ret 0)))
+      (ret op)))
+
+  (fn ruleset_rule_fail_closed
+    (params (ref rs RuleSet) (val idx i64))
+    (eff alloc)
+    (ens (implies (or (lt idx 0) (ge idx (get rs count))) (not result)))
+    (ret bool)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count))) (then (ret false)))
+      (ret (ne (band (load (get rs flags) idx) 1) 0))))
+
+  (fn ruleset_rule_str
+    (params (ref rs RuleSet) (val idx i64) (val slot i64))
+    (eff alloc)
+    (ens (implies (or (lt idx 0) (ge idx (get rs count)) (lt slot 0) (gt slot 4)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get rs count)) (lt slot 0) (gt slot 4)) (then (ret "")))
+      (let base (add (mul idx 10) (mul slot 2)))
+      (let off (load (get rs spans) base))
+      (let n (load (get rs spans) (add base 1)))
+      (let bl (get rs blob))
+      (if (or (lt off 0) (lt n 0) (gt n 67108864) (gt off (len bl)) (gt n (sub (len bl) off)))
+        (then (ret "")))
+      (ret (call bb::slice_copy bl off n)))))

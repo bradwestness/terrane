@@ -1,9 +1,10 @@
-; Pure Z3-verified payment & order event rules engine, tiered fee math, and JSON/CEL transformer.
+; Pure Z3-verified payment & order event rules engine built on `ext/rules/core` (NRules-style FactMemory + Agenda).
 (module examples/ruleflow/engine
   (use std/core/slice as sl)
   (use std/json/parser as jp)
   (use std/json/builder as jb)
   (use ext/cel/eval as cel)
+  (use ext/rules/core as rc)
 
   (const ROUTE_AUTO_APPROVE i64 0)
   (const ROUTE_STANDARD_SETTLE i64 1)
@@ -22,6 +23,16 @@
   (const FRAUD_HARD_BLOCK_SCORE i64 80)
   (const REVIEW_RISK_SCORE i64 50)
 
+  ; Working-memory derived fact slots in `ext/rules/core::FactMemory`.
+  (const FACT_SANCTIONED i64 0)
+  (const FACT_CRITICAL_FRAUD i64 1)
+  (const FACT_COMPLIANCE_BLOCK i64 2)
+  (const FACT_HIGH_VALUE i64 3)
+  (const FACT_ELEVATED_RISK i64 4)
+  (const FACT_CEL_ESCALATED i64 5)
+  (const FACT_NEEDS_REVIEW i64 6)
+  (const FACT_CROSS_BORDER i64 7)
+
   (struct RuleDecision
     (field valid bool)
     (field route i64)
@@ -32,8 +43,16 @@
     (field cel_escalated bool)
     (field event_key bytes)
     (field dest_topic bytes)
+    (field winning_rule bytes)
     (field reason bytes)
-    (field out_json bytes))
+    (field out_json bytes)
+    (field audit_json bytes))
+
+  (struct EventMeta
+    (field event_id bytes)
+    (field account_id bytes)
+    (field currency bytes)
+    (field country bytes))
 
   (fn parse_tier
     (params (ref tier_str bytes))
@@ -104,8 +123,65 @@
     (req (and (ge fee_cents 0) (le fee_cents amount_cents) (le amount_cents MAX_AMOUNT_CENTS)))
     (ens (and (ge result 0) (le result amount_cents) (eq (add result fee_cents) amount_cents)))
     (ret i64)
+    (body (ret (sub amount_cents fee_cents))))
+
+  ; Cycle 1 & Cycle 2 forward-chaining inference into `ext/rules/core::FactMemory`.
+  (fn derive_facts
+    (params (val amount_cents i64) (val risk_score i64) (val sanctioned bool) (val cel_escalate bool) (val cross_border bool))
+    (eff alloc)
+    (ens (and
+      (eq (get result f0) sanctioned)
+      (eq (get result f1) (ge risk_score FRAUD_HARD_BLOCK_SCORE))
+      (eq (get result f2) (or sanctioned (ge risk_score FRAUD_HARD_BLOCK_SCORE)))
+      (eq (get result f3) (ge amount_cents HIGH_VALUE_THRESHOLD))
+      (eq (get result f4) (ge risk_score REVIEW_RISK_SCORE))
+      (eq (get result f5) cel_escalate)
+      (eq (get result f6) (or (ge amount_cents HIGH_VALUE_THRESHOLD) (ge risk_score REVIEW_RISK_SCORE) cel_escalate))
+      (eq (get result f7) cross_border)))
+    (ret rc::FactMemory)
     (body
-      (ret (sub amount_cents fee_cents))))
+      ; Cycle 1: primary fact extraction
+      (let w0 (call rc::wm_empty))
+      (let w1 (call rc::wm_assert w0 FACT_SANCTIONED sanctioned))
+      (let w2 (call rc::wm_assert w1 FACT_CRITICAL_FRAUD (ge risk_score FRAUD_HARD_BLOCK_SCORE)))
+      (let w3 (call rc::wm_assert w2 FACT_HIGH_VALUE (ge amount_cents HIGH_VALUE_THRESHOLD)))
+      (let w4 (call rc::wm_assert w3 FACT_ELEVATED_RISK (ge risk_score REVIEW_RISK_SCORE)))
+      (let w5 (call rc::wm_assert w4 FACT_CEL_ESCALATED cel_escalate))
+      (let w6 (call rc::wm_assert w5 FACT_CROSS_BORDER cross_border))
+      ; Cycle 2: forward-chained composite facts derived from Cycle 1 working memory
+      (let w7 (call rc::wm_assert w6 FACT_COMPLIANCE_BLOCK
+        (or (call rc::wm_has w6 FACT_SANCTIONED) (call rc::wm_has w6 FACT_CRITICAL_FRAUD))))
+      (let w8 (call rc::wm_assert w7 FACT_NEEDS_REVIEW
+        (or (call rc::wm_has w7 FACT_HIGH_VALUE) (call rc::wm_has w7 FACT_ELEVATED_RISK) (call rc::wm_has w7 FACT_CEL_ESCALATED))))
+      (ret w8)))
+
+  ; Evaluates all 7 typed production rules and merges via `ext/rules/core::agenda_merge`.
+  (fn evaluate_agenda
+    (params (ref wm rc::FactMemory) (val amount_cents i64) (val tier i64) (val cel_err bool))
+    (eff alloc)
+    (ens (and
+      (implies (or (get wm f0) (get wm f1)) (and (get result fired) (eq (get result kind) 0) (eq (get result action) 3)))
+      (implies (and (not (get wm f0)) (not (get wm f1)) (or (get wm f3) (get wm f4) (get wm f5)))
+        (and (get result fired) (eq (get result kind) 1) (eq (get result action) 2)))
+      (implies (and (not (get wm f0)) (not (get wm f1)) (not (get wm f3)) (not (get wm f4)) (not (get wm f5)) (le amount_cents AUTO_APPROVE_MAX_STANDARD))
+        (and (get result fired) (eq (get result kind) 2) (eq (get result action) 0)))
+      (implies (get result fired) (and (ge (get result action) 0) (le (get result action) 3)))))
+    (ret rc::RuleActivation)
+    (body
+      (let cel_rsn (select cel_err "cel_policy_error_fail_closed" "cel_policy_escalation"))
+      (let r0 (call rc::rule_guard "guard-sanctions" 1000 (call rc::wm_has wm FACT_SANCTIONED) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "sanctions_match"))
+      (let r1 (call rc::rule_guard "guard-fraud-score" 900 (call rc::wm_has wm FACT_CRITICAL_FRAUD) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "fraud_score_critical"))
+      (let r2 (call rc::rule_escalate "escalate-high-value" 500 (call rc::wm_has wm FACT_HIGH_VALUE) ROUTE_MANUAL_REVIEW "payments.review" "high_value_threshold"))
+      (let r3 (call rc::rule_escalate "escalate-elevated-risk" 450 (call rc::wm_has wm FACT_ELEVATED_RISK) ROUTE_MANUAL_REVIEW "payments.review" "elevated_risk_score"))
+      (let r4 (call rc::rule_escalate "escalate-cel-policy" 400 (call rc::wm_has wm FACT_CEL_ESCALATED) ROUTE_MANUAL_REVIEW "payments.review" cel_rsn))
+      (let r5 (call rc::rule_allow "allow-standard-small" 200 (le amount_cents AUTO_APPROVE_MAX_STANDARD) ROUTE_AUTO_APPROVE "payments.approved" "auto_approved"))
+      (let r6 (call rc::rule_allow "allow-vip-fasttrack" 150 (and (eq tier TIER_VIP) (le amount_cents AUTO_APPROVE_MAX_VIP)) ROUTE_AUTO_APPROVE "payments.approved" "vip_auto_approved"))
+      (let m1 (call rc::agenda_merge r0 r1))
+      (let m2 (call rc::agenda_merge m1 r2))
+      (let m3 (call rc::agenda_merge m2 r3))
+      (let m4 (call rc::agenda_merge m3 r4))
+      (let m5 (call rc::agenda_merge m4 r5))
+      (ret (call rc::agenda_merge m5 r6))))
 
   (fn evaluate_route
     (params (val amount_cents i64) (val risk_score i64) (val tier i64) (val sanctioned bool) (val cel_escalate bool))
@@ -121,42 +197,56 @@
       (implies (and (ge amount_cents 1) (le amount_cents AUTO_APPROVE_MAX_STANDARD) (ge risk_score 0) (lt risk_score REVIEW_RISK_SCORE) (not sanctioned) (not cel_escalate)) (eq result 0))))
     (ret i64)
     (body
-      ; 1. Validation gate: out-of-range inputs always go to DLQ.
-      (if (or (le amount_cents 0) (gt amount_cents MAX_AMOUNT_CENTS) (lt risk_score 0) (gt risk_score 100))
-        (then (ret ROUTE_DLQ)))
-      ; 2. Hard compliance & fraud gate: sanctions and risk >= 80 dominate all tiers and CEL flags.
-      (if (or sanctioned (ge risk_score FRAUD_HARD_BLOCK_SCORE))
-        (then (ret ROUTE_FRAUD_QUARANTINE)))
-      ; 3. Escalation gate: high-value (>= $10k), elevated risk (>= 50), or dynamic CEL escalation.
-      (if (or (ge amount_cents HIGH_VALUE_THRESHOLD) (ge risk_score REVIEW_RISK_SCORE) cel_escalate)
-        (then (ret ROUTE_MANUAL_REVIEW)))
-      ; 4. Fast-track auto-approve gate: standard <= $1k, VIP <= $5k.
-      (if (le amount_cents AUTO_APPROVE_MAX_STANDARD)
-        (then (ret ROUTE_AUTO_APPROVE)))
-      (if (and (eq tier TIER_VIP) (le amount_cents AUTO_APPROVE_MAX_VIP))
-        (then (ret ROUTE_AUTO_APPROVE)))
-      ; 5. Everything else goes to standard settlement.
-      (ret ROUTE_STANDARD_SETTLE)))
+      (let valid (and (ge amount_cents 1) (le amount_cents MAX_AMOUNT_CENTS) (ge risk_score 0) (le risk_score 100)))
+      (let wm (call derive_facts amount_cents risk_score sanctioned cel_escalate false))
+      (let win (call evaluate_agenda wm amount_cents tier false))
+      (ret (call rc::agenda_resolve win valid ROUTE_STANDARD_SETTLE ROUTE_DLQ))))
 
-  (fn decision_reason
-    (params (val route i64) (val amount_cents i64) (val risk_score i64) (val sanctioned bool) (val cel_escalate bool) (val cel_err bool))
+  (fn rules_are_conflict_free
+    (params (val amount_cents i64) (val risk_score i64) (val tier i64) (val sanctioned bool) (val cel_escalate bool))
     (eff alloc)
+    (ens (eq result true))
+    (ret bool)
+    (body
+      (let wm (call derive_facts amount_cents risk_score sanctioned cel_escalate false))
+      (let r0 (call rc::rule_guard "guard-sanctions" 1000 (call rc::wm_has wm FACT_SANCTIONED) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "sanctions_match"))
+      (let r1 (call rc::rule_guard "guard-fraud-score" 900 (call rc::wm_has wm FACT_CRITICAL_FRAUD) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "fraud_score_critical"))
+      (let r2 (call rc::rule_escalate "escalate-high-value" 500 (call rc::wm_has wm FACT_HIGH_VALUE) ROUTE_MANUAL_REVIEW "payments.review" "high_value_threshold"))
+      (let r3 (call rc::rule_escalate "escalate-elevated-risk" 450 (call rc::wm_has wm FACT_ELEVATED_RISK) ROUTE_MANUAL_REVIEW "payments.review" "elevated_risk_score"))
+      (let r4 (call rc::rule_escalate "escalate-cel-policy" 400 (call rc::wm_has wm FACT_CEL_ESCALATED) ROUTE_MANUAL_REVIEW "payments.review" "cel_policy_escalation"))
+      (let r5 (call rc::rule_allow "allow-standard-small" 200 (le amount_cents AUTO_APPROVE_MAX_STANDARD) ROUTE_AUTO_APPROVE "payments.approved" "auto_approved"))
+      (let r6 (call rc::rule_allow "allow-vip-fasttrack" 150 (and (eq tier TIER_VIP) (le amount_cents AUTO_APPROVE_MAX_VIP)) ROUTE_AUTO_APPROVE "payments.approved" "vip_auto_approved"))
+      (let c01 (call rc::agenda_has_conflict r0 r1))
+      (let c23 (call rc::agenda_has_conflict r2 r3))
+      (let c24 (call rc::agenda_has_conflict r2 r4))
+      (let c34 (call rc::agenda_has_conflict r3 r4))
+      (let c56 (call rc::agenda_has_conflict r5 r6))
+      (ret (not (or c01 c23 c24 c34 c56)))))
+
+  (fn build_audit_trace
+    (params (ref wm rc::FactMemory) (ref win rc::RuleActivation) (val valid bool) (val amount_cents i64) (val tier i64) (val cel_err bool))
+    (eff alloc)
+    (ens (ge (len result) 2))
     (ret bytes)
     (body
-      (if (eq route ROUTE_DLQ) (then (ret "invalid_amount_or_risk")))
-      (if (eq route ROUTE_FRAUD_QUARANTINE)
-        (then
-          (if sanctioned (then (ret "sanctions_match")))
-          (ret "fraud_score_critical")))
-      (if (eq route ROUTE_MANUAL_REVIEW)
-        (then
-          (if (ge amount_cents HIGH_VALUE_THRESHOLD) (then (ret "high_value_threshold")))
-          (if (ge risk_score REVIEW_RISK_SCORE) (then (ret "elevated_risk_score")))
-          (if cel_err (then (ret "cel_policy_error_fail_closed")))
-          (if cel_escalate (then (ret "cel_policy_escalation")))
-          (ret "manual_review")))
-      (if (eq route ROUTE_AUTO_APPROVE) (then (ret "auto_approved")))
-      (ret "standard_settlement")))
+      (let_mut aud (call rc::audit_new))
+      (do (call rc::audit_record_fact aud "derive-cross-border" "cross_border" (call rc::wm_has wm FACT_CROSS_BORDER)))
+      (do (call rc::audit_record_fact aud "derive-sanctions" "sanctioned" (call rc::wm_has wm FACT_SANCTIONED)))
+      (do (call rc::audit_record_fact aud "derive-fraud" "critical_fraud" (call rc::wm_has wm FACT_CRITICAL_FRAUD)))
+      (do (call rc::audit_record_fact aud "derive-compliance-block" "compliance_block" (call rc::wm_has wm FACT_COMPLIANCE_BLOCK)))
+      (do (call rc::audit_record_fact aud "derive-high-value" "high_value" (call rc::wm_has wm FACT_HIGH_VALUE)))
+      (do (call rc::audit_record_fact aud "derive-elevated-risk" "elevated_risk" (call rc::wm_has wm FACT_ELEVATED_RISK)))
+      (do (call rc::audit_record_fact aud "derive-cel-policy" "cel_escalated" (call rc::wm_has wm FACT_CEL_ESCALATED)))
+      (do (call rc::audit_record_fact aud "derive-needs-review" "needs_review" (call rc::wm_has wm FACT_NEEDS_REVIEW)))
+      (let cel_rsn (select cel_err "cel_policy_error_fail_closed" "cel_policy_escalation"))
+      (do (call rc::audit_record_rule aud (call rc::rule_guard "guard-sanctions" 1000 (call rc::wm_has wm FACT_SANCTIONED) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "sanctions_match")))
+      (do (call rc::audit_record_rule aud (call rc::rule_guard "guard-fraud-score" 900 (call rc::wm_has wm FACT_CRITICAL_FRAUD) ROUTE_FRAUD_QUARANTINE "payments.quarantine" "fraud_score_critical")))
+      (do (call rc::audit_record_rule aud (call rc::rule_escalate "escalate-high-value" 500 (call rc::wm_has wm FACT_HIGH_VALUE) ROUTE_MANUAL_REVIEW "payments.review" "high_value_threshold")))
+      (do (call rc::audit_record_rule aud (call rc::rule_escalate "escalate-elevated-risk" 450 (call rc::wm_has wm FACT_ELEVATED_RISK) ROUTE_MANUAL_REVIEW "payments.review" "elevated_risk_score")))
+      (do (call rc::audit_record_rule aud (call rc::rule_escalate "escalate-cel-policy" 400 (call rc::wm_has wm FACT_CEL_ESCALATED) ROUTE_MANUAL_REVIEW "payments.review" cel_rsn)))
+      (do (call rc::audit_record_rule aud (call rc::rule_allow "allow-standard-small" 200 (le amount_cents AUTO_APPROVE_MAX_STANDARD) ROUTE_AUTO_APPROVE "payments.approved" "auto_approved")))
+      (do (call rc::audit_record_rule aud (call rc::rule_allow "allow-vip-fasttrack" 150 (and (eq tier TIER_VIP) (le amount_cents AUTO_APPROVE_MAX_VIP)) ROUTE_AUTO_APPROVE "payments.approved" "vip_auto_approved")))
+      (ret (call rc::audit_finish aud win valid "payments.settlement" "payments.dlq"))))
 
   (fn build_dlq_json
     (params (ref event_id bytes) (ref reason bytes))
@@ -169,6 +259,7 @@
       (do (call jb::json_field_str b "event_id" event_id))
       (do (call jb::json_field_str b "route" "DLQ"))
       (do (call jb::json_field_str b "dest_topic" "payments.dlq"))
+      (do (call jb::json_field_str b "winning_rule" "invalid_input"))
       (do (call jb::json_field_str b "reason" reason))
       (do (call jb::json_key b "valid"))
       (do (call jb::json_bool b false))
@@ -177,15 +268,10 @@
       (if (lt (len out) 2) (then (ret "{}")))
       (ret out)))
 
-  (struct EventMeta
-    (field event_id bytes)
-    (field account_id bytes)
-    (field currency bytes)
-    (field country bytes))
-
   (fn build_enriched_json
     (params (ref meta EventMeta) (val route i64) (val amount_cents i64) (val fee_bps i64)
-            (val fee_cents i64) (val net_cents i64) (val cel_escalated bool) (ref reason bytes))
+            (val fee_cents i64) (val net_cents i64) (val cel_escalated bool)
+            (ref winning_rule bytes) (ref reason bytes))
     (eff alloc)
     (ens (ge (len result) 2))
     (ret bytes)
@@ -198,6 +284,7 @@
       (do (call jb::json_field_str b "country" (get meta country)))
       (do (call jb::json_field_str b "route" (call route_name route)))
       (do (call jb::json_field_str b "dest_topic" (call route_topic route)))
+      (do (call jb::json_field_str b "winning_rule" winning_rule))
       (do (call jb::json_field_str b "reason" reason))
       (do (call jb::json_field_i64 b "amount_cents" amount_cents))
       (do (call jb::json_field_i64 b "fee_bps" fee_bps))
@@ -227,7 +314,7 @@
       (if (not (call jp::validate raw_json))
         (then
           (let dlq_j (call build_dlq_json "unknown" "malformed_json"))
-          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 false "unknown" "payments.dlq" "malformed_json" dlq_j))))
+          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 false "unknown" "payments.dlq" "invalid_input" "malformed_json" dlq_j "{\"steps\":[],\"valid_input\":false}"))))
       (let event_id (call jp::get_string_or raw_json "event_id" "unknown"))
       (let account_id (call jp::get_string_or raw_json "account_id" event_id))
       (let currency (call jp::get_string_or raw_json "currency" "USD"))
@@ -237,7 +324,8 @@
       (let risk_score (call jp::get_i64_or raw_json "risk_score" -1))
       (let sanctioned (call jp::get_bool_or raw_json "sanctioned" false))
       (let tier (call parse_tier tier_str))
-      ; Evaluate optional dynamic CEL policy (fail-closed: error escalates to manual review).
+      (let cross_border (not (call sl::bytes_eq country "US")))
+      ; Optional dynamic CEL escalation (fail-closed: syntax/eval error asserts FACT_CEL_ESCALATED).
       (let_mut cel_esc false)
       (let_mut cel_err false)
       (if (gt (len cel_rule) 0)
@@ -245,17 +333,21 @@
           (let cr (call cel::eval_json_bool cel_rule raw_json))
           (if (eq cr 1) (then (set cel_esc true)))
           (if (lt cr 0) (then (set cel_esc true) (set cel_err true)))))
-      (let route (call evaluate_route amount_cents risk_score tier sanctioned cel_esc))
-      (if (eq route ROUTE_DLQ)
+      (let valid (and (ge amount_cents 1) (le amount_cents MAX_AMOUNT_CENTS) (ge risk_score 0) (le risk_score 100)))
+      (let wm (call derive_facts amount_cents risk_score sanctioned cel_esc cross_border))
+      (let win (call evaluate_agenda wm amount_cents tier cel_err))
+      (let route (call rc::agenda_resolve win valid ROUTE_STANDARD_SETTLE ROUTE_DLQ))
+      (let aud_j (call build_audit_trace wm win valid amount_cents tier cel_err))
+      (if (not valid)
         (then
           (let dlq_j (call build_dlq_json event_id "invalid_amount_or_risk"))
-          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 cel_esc account_id "payments.dlq" "invalid_amount_or_risk" dlq_j))))
-      (let cross_border (not (call sl::bytes_eq country "US")))
+          (ret (new RuleDecision false ROUTE_DLQ 0 0 0 0 cel_esc account_id "payments.dlq" "invalid_input" "invalid_amount_or_risk" dlq_j aud_j))))
       (let fee_bps (call compute_fee_bps tier cross_border))
       (let fee_cents (call compute_fee_cents amount_cents fee_bps))
       (let net_cents (call compute_net_cents amount_cents fee_cents))
       (let topic (call route_topic route))
-      (let reason (call decision_reason route amount_cents risk_score sanctioned cel_esc cel_err))
+      (let w_rule (select (get win fired) (get win rule_id) "default-settlement"))
+      (let reason (select (get win fired) (get win reason) "standard_settlement"))
       (let meta (new EventMeta event_id account_id currency country))
-      (let out_j (call build_enriched_json meta route amount_cents fee_bps fee_cents net_cents cel_esc reason))
-      (ret (new RuleDecision true route amount_cents fee_bps fee_cents net_cents cel_esc account_id topic reason out_j)))))
+      (let out_j (call build_enriched_json meta route amount_cents fee_bps fee_cents net_cents cel_esc w_rule reason))
+      (ret (new RuleDecision true route amount_cents fee_bps fee_cents net_cents cel_esc account_id topic w_rule reason out_j aud_j)))))

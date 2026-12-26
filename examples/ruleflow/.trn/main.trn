@@ -13,7 +13,7 @@
   (use ext/kafka/cluster as kcl)
 
   (const DEFAULT_CEL bytes "country != 'US' && amount_cents >= 50000")
-  (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--broker\x00-b\x00--in-topic\x00--group\x00--cel\x00--event\x00--max-events\x00--codec\x00--direct")
+  (const KNOWN_FLAGS bytes "--help\x00-h\x00--version\x00-V\x00--broker\x00-b\x00--in-topic\x00--group\x00--cel\x00--event\x00--max-events\x00--codec\x00--direct\x00--trace")
   (const VALUE_FLAGS bytes "--broker\x00-b\x00--in-topic\x00--group\x00--cel\x00--event\x00--max-events\x00--codec")
 
   (fn usage_text
@@ -21,7 +21,7 @@
     (eff alloc)
     (ret bytes)
     (body
-      (ret "RuleFlow - Z3-Verified Event Rules Engine & Kafka Router\n\nUsage:\n  ruleflow demo [--cel '<expr>']\n  ruleflow eval --event '<json>' [--cel '<expr>']\n  ruleflow seed --broker host:port [--in-topic payments.inbound] [--codec zstd|none]\n  ruleflow run  --broker host:port [--in-topic payments.inbound] [--group ruleflow-v1]\n                [--cel '<expr>'] [--max-events N] [--codec zstd|none] [--direct]\n\nExamples:\n  ruleflow demo\n  ruleflow eval --event '{\"event_id\":\"e1\",\"account_id\":\"a1\",\"amount_cents\":25000,\"country\":\"US\",\"risk_score\":10,\"tier\":\"standard\",\"sanctioned\":false}'\n  ruleflow seed --broker 127.0.0.1:9092\n  ruleflow run  --broker 127.0.0.1:9092 --max-events 6\n")))
+      (ret "RuleFlow - Z3-Verified Event Rules Engine & Kafka Router (built on ext/rules)\n\nUsage:\n  ruleflow demo [--cel '<expr>']\n  ruleflow eval --event '<json>' [--cel '<expr>'] [--trace]\n  ruleflow seed --broker host:port [--in-topic payments.inbound] [--codec zstd|none]\n  ruleflow run  --broker host:port [--in-topic payments.inbound] [--group ruleflow-v1]\n                [--cel '<expr>'] [--max-events N] [--codec zstd|none] [--direct]\n\nExamples:\n  ruleflow demo\n  ruleflow eval --trace --event '{\"event_id\":\"e1\",\"account_id\":\"a1\",\"amount_cents\":75000,\"country\":\"DE\",\"risk_score\":15,\"tier\":\"standard\",\"sanctioned\":false}'\n  ruleflow seed --broker 127.0.0.1:9092\n  ruleflow run  --broker 127.0.0.1:9092 --max-events 6\n")))
 
   (fn parse_broker_host
     (params (ref broker bytes))
@@ -103,6 +103,8 @@
       (do (call sb::str_buf_push_bytes b (call tstr::format_i64 (get d fee_cents))))
       (do (call sb::str_buf_push_bytes b " net="))
       (do (call sb::str_buf_push_bytes b (call tstr::format_i64 (get d net_cents))))
+      (do (call sb::str_buf_push_bytes b " rule="))
+      (do (call sb::str_buf_push_bytes b (get d winning_rule)))
       (do (call sb::str_buf_push_bytes b " ("))
       (do (call sb::str_buf_push_bytes b (get d reason)))
       (do (call sb::str_buf_push_bytes b ")"))
@@ -149,7 +151,7 @@
       (ret 0)))
 
   (fn cmd_eval
-    (params (ref raw_ev bytes) (ref cel_rule bytes))
+    (params (ref raw_ev bytes) (ref cel_rule bytes) (val trace bool))
     (eff alloc io)
     (ens (ge result 0))
     (ret i64)
@@ -159,7 +161,9 @@
           (do (call con::eprintln "error: eval requires --event '<json>'"))
           (ret 2)))
       (let dec (call eng::evaluate_event_json raw_ev cel_rule))
-      (do (call con::println (get dec out_json)))
+      (if trace
+        (then (do (call con::println (get dec audit_json))))
+        (else (do (call con::println (get dec out_json)))))
       (ret 0)))
 
   (fn parse_codec
@@ -325,10 +329,11 @@
       (let codec (call parse_codec (call args::option_str argv "--codec" "" "zstd")))
       (let max_ev (call args::option_i64 argv "--max-events" "" 6))
       (let direct (call args::has_flag argv "--direct" ""))
+      (let trace (call args::has_flag argv "--trace" ""))
       (if (or (eq (len cmd) 0) (call sl::bytes_eq cmd "demo"))
         (then (ret (call cmd_demo cel_rule))))
       (if (call sl::bytes_eq cmd "eval")
-        (then (ret (call cmd_eval (call args::option_str argv "--event" "" "") cel_rule))))
+        (then (ret (call cmd_eval (call args::option_str argv "--event" "" "") cel_rule trace))))
       (if (call sl::bytes_eq cmd "seed")
         (then (ret (call cmd_seed broker in_topic codec))))
       (if (call sl::bytes_eq cmd "run")

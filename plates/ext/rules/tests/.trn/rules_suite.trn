@@ -1,0 +1,107 @@
+; Unit & forward-chaining invariant tests for ext/rules/{ruleset,session}.
+(module ext/rules/tests/rules_suite
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use ext/rules/core as rcore)
+  (use ext/rules/ruleset as rs)
+  (use ext/rules/session as sess)
+
+  (fn test_ruleset_precompile_and_precedence_dominance
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut r (call rs::ruleset_new))
+      (if (ne (call rs::ruleset_count r) 0) (then (ret false)))
+      (if (lt (call rs::ruleset_add_guard r "g1" "payment" 1000 "sanctioned == true" 3 "payments.quarantine" "sanctions") 0) (then (ret false)))
+      (if (lt (call rs::ruleset_add_escalate r "e1" "payment" 500 "broken +++ cel" 2 "payments.review" "bad_cel") 0) (then (ret false)))
+      (if (ne (call rs::ruleset_count r) 2) (then (ret false)))
+      (if (not (call rs::ruleset_rule_cel_valid r 0)) (then (ret false)))
+      (if (call rs::ruleset_rule_cel_valid r 1) (then (ret false)))
+      (if (not (call rs::ruleset_rule_fail_closed r 1)) (then (ret false)))
+      ; Z3-proved precedence lattice checks
+      (if (ne (call rs::resolve_precedence false true 3 true 2 true 0 1 4) 4) (then (ret false)))
+      (if (ne (call rs::resolve_precedence true true 3 true 2 true 0 1 4) 3) (then (ret false)))
+      (if (ne (call rs::resolve_precedence true false 3 true 2 true 0 1 4) 2) (then (ret false)))
+      (if (ne (call rs::resolve_precedence true false 3 false 2 true 0 1 4) 0) (then (ret false)))
+      (if (ne (call rs::resolve_precedence true false 3 false 2 false 0 1 4) 1) (then (ret false)))
+      (ret true)))
+
+  (fn test_forward_chaining_tags_derived_facts_and_retract
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut r (call rs::ruleset_new))
+      ; Cycle 1 (RULE_DERIVE): assert tag `cross_border` AND insert a derived `compliance_alert` fact
+      (let _1 (call rs::ruleset_add_derive_tag r "tag-xb" "payment" 800 "country != 'US'" "cross_border" false))
+      (let _2 (call rs::ruleset_add_derive_fact r "derive-alert" "payment" 700 "has(_tags.cross_border) && amount_cents >= 50000" "compliance_alert" "{\"severity\":\"high\"}"))
+      ; Cycle 2 (RULE_DERIVE): retract temporary `scratch` fact
+      (let _3 (call rs::ruleset_add_retract r "retract-scratch" "scratch" 600 "ephemeral == true"))
+      ; Cycle 3 (RULE_ESCALATE): matches the DERIVED `compliance_alert` fact!
+      (let _4 (call rs::ruleset_add_escalate r "esc-alert" "compliance_alert" 500 "severity == 'high'" 2 "payments.review" "derived_alert_escalation"))
+      ; Cycle 4 (RULE_ALLOW): matches payment, but MUST lose to RULE_ESCALATE!
+      (let _5 (call rs::ruleset_add_allow r "allow-small" "payment" 200 "amount_cents <= 100000" 0 "payments.approved" "auto"))
+      (let_mut s (call sess::session_new))
+      (let f0 (call sess::session_insert s "payment" "{\"amount_cents\":75000,\"country\":\"DE\"}"))
+      (let f1 (call sess::session_insert s "scratch" "{\"ephemeral\":true}"))
+      (if (or (lt f0 0) (lt f1 0) (ne (call sess::session_active_facts s) 2)) (then (ret false)))
+      (let res (call sess::session_fire s r 32 1 "payments.settlement" "default"))
+      (if (not (get res valid_json)) (then (ret false)))
+      ; Tag `cross_border` asserted, `scratch` retracted, derived `compliance_alert` inserted (active = 2: payment + alert)
+      (if (not (call sess::session_has_tag s "cross_border")) (then (ret false)))
+      (if (ne (call sess::session_active_facts s) 2) (then (ret false)))
+      ; 3 derives + 1 escalate + 1 allow = 5 total fires, winning decision = ESCALATE (action 2) from derived fact!
+      (if (or (ne (get res derive_hits) 3) (ne (get res escalate_hits) 1) (ne (get res winning_kind) rs::RULE_ESCALATE) (ne (get res winning_action) 2)) (then (ret false)))
+      (if (not (call sl::bytes_eq (get res winning_rule_id) "esc-alert")) (then (ret false)))
+      (if (not (call jp::validate (get res audit_json))) (then (ret false)))
+      (ret true)))
+
+  (fn test_guard_dominance_fail_closed_cel_and_audit_json
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut r (call rs::ruleset_new))
+      (let _1 (call rs::ruleset_add_guard r "guard-sanctions" "payment" 1000 "sanctioned == true" 3 "payments.quarantine" "sanctions_match"))
+      (let _2 (call rs::ruleset_add_escalate r "esc-bad-cel" "payment" 500 "invalid +++ syntax" 2 "payments.review" "cel_fail_closed"))
+      (let _3 (call rs::ruleset_add_allow r "allow-vip" "payment" 200 "tier == 'vip'" 0 "payments.approved" "vip"))
+      ; 1. Sanctioned VIP -> guard fires FIRST and halts (action=3, guard_hits=1)
+      (let r1 (call sess::eval_single_fact r "payment" "{\"tier\":\"vip\",\"sanctioned\":true}" 1 "payments.settlement" "default" 4 "payments.dlq"))
+      (if (or (not (get r1 valid_json)) (ne (get r1 winning_kind) rs::RULE_HARD_GUARD) (ne (get r1 winning_action) 3) (ne (get r1 guard_hits) 1)) (then (ret false)))
+      ; 2. Clean VIP with broken fail-closed escalation CEL -> escalates safely (action=2, cel_errors=1)
+      (let r2 (call sess::eval_single_fact r "payment" "{\"tier\":\"vip\",\"sanctioned\":false}" 1 "payments.settlement" "default" 4 "payments.dlq"))
+      (if (or (not (get r2 valid_json)) (ne (get r2 winning_kind) rs::RULE_ESCALATE) (ne (get r2 winning_action) 2) (ne (get r2 cel_errors) 1)) (then (ret false)))
+      (if (not (call jp::validate (get r2 audit_json))) (then (ret false)))
+      ; 3. Malformed JSON -> RULE_INVALID (action=4, fired=0)
+      (let r3 (call sess::eval_single_fact r "payment" "{bad" 1 "payments.settlement" "default" 4 "payments.dlq"))
+      (if (or (get r3 valid_json) (ne (get r3 winning_kind) rs::RULE_INVALID) (ne (get r3 winning_action) 4) (ne (get r3 fired_count) 0)) (then (ret false)))
+      (ret true)))
+
+  (fn test_z3_verifiable_core_fact_memory_agenda_and_conflict
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let wm0 (call rcore::wm_empty))
+      (let wm1 (call rcore::wm_assert wm0 0 true))
+      (let wm2 (call rcore::wm_assert wm1 1 (call rcore::wm_has wm1 0)))
+      (let wm3 (call rcore::wm_retract wm2 0 true))
+      (if (or (call rcore::wm_has wm3 0) (not (call rcore::wm_has wm3 1))) (then (ret false)))
+      (let g (call rcore::rule_guard "g-block" 1000 (call rcore::wm_has wm3 1) 3 "payments.quarantine" "blocked"))
+      (let a (call rcore::rule_allow "a-vip" 200 true 0 "payments.approved" "vip"))
+      (let w (call rcore::agenda_merge a g))
+      (if (or (not (get w fired)) (ne (call rcore::agenda_resolve w true 1 4) 3)) (then (ret false)))
+      ; Conflict detection: two allow rules at same priority with different actions conflict!
+      (let c1 (call rcore::rule_allow "c1" 100 true 0 "t1" "r1"))
+      (let c2 (call rcore::rule_allow "c2" 100 true 1 "t2" "r2"))
+      (if (not (call rcore::agenda_has_conflict c1 c2)) (then (ret false)))
+      (if (call rcore::agenda_has_conflict g a) (then (ret false)))
+      ; Explainable RuleAudit JSON trace
+      (let_mut aud (call rcore::audit_new))
+      (do (call rcore::audit_record_fact aud "derive-1" "compliance_block" true))
+      (do (call rcore::audit_record_rule aud g))
+      (let aj (call rcore::audit_finish aud w true "payments.settlement" "payments.dlq"))
+      (if (not (call jp::validate aj)) (then (ret false)))
+      (if (not (call sl::bytes_eq (call jp::get_string_or aj "winning_rule" "") "g-block")) (then (ret false)))
+      (ret true))))

@@ -40,6 +40,7 @@ transformer with Z3-verified domain invariants:
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `ext/cel` (allow: `alloc`)
+- `ext/rules` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB
@@ -137,10 +138,12 @@ money (`result + fee_cents == amount_cents`).
 | 0 | 0 | 0 |
 
 ### `evaluate_route(amount_cents: int, risk_score: int, tier: int, sanctioned: bool, cel_escalate: bool) -> int`
-Evaluates payment routing priority rules and optional dynamic CEL escalation (`cel_escalate`),
-returning a canonical route `0..=4`. Proves total routing, DLQ rejection of invalid amounts/scores,
-absolute dominance of sanctions and high fraud risk (`>= 80`), high-value (`>= 1,000,000`) and
-medium-risk (`>= 50`) protection against auto-approval, and CEL escalation monotonicity.
+Runs the multi-cycle NRules-style `ext/rules/core` forward-chaining working memory (`FactMemory`)
+and priority-dominant agenda (`rule_guard`, `rule_escalate`, `rule_allow`, `agenda_merge`,
+`agenda_resolve`) over payment attributes and optional dynamic CEL escalation (`cel_escalate`),
+returning a canonical route `0..=4`. Z3 mathematically proves total routing, DLQ rejection of
+invalid inputs, sanctions & fraud-score (`>= 80`) dominance, high-value (`>= 1,000,000`) and
+medium-risk (`>= 50`) protection, and CEL escalation monotonicity directly through `ext/rules/core`.
 - Returns `0 <= result <= 4`
 - When `amount_cents <= 0 or amount_cents > 1000000000 or risk_score < 0 or risk_score > 100`, returns `result == 4`
 - When `1 <= amount_cents <= 1000000000 and 0 <= risk_score <= 100 and sanctioned`, returns `result == 3`

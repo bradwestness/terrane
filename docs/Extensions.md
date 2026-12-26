@@ -1,6 +1,6 @@
 # Extensions (`plates/ext/` & `plates/ffi/`)
 
-**`plates/ext/`** is Terrane's first-party, Z3-verified extensions library (**36 sub-plates, 129 terranes**) covering networking, authentication, CEL policies, relational & NoSQL databases, messaging, browser WebAssembly, host lifecycle, observability, resilience, XML processing, Testcontainers, benchmarking, and the Pave web framework — complemented by **`plates/ffi/`** (**14 modules**) for capability-gated native C-ABI / OS / enterprise library bindings.
+**`plates/ext/`** is Terrane's first-party, Z3-verified extensions library (**37 sub-plates, 132 terranes**) covering networking, authentication, CEL policies, Z3-verifiable production rules (`ext/rules`), relational & NoSQL databases, messaging, browser WebAssembly, host lifecycle, observability, resilience, XML processing, Testcontainers, benchmarking, and the Pave web framework — complemented by **`plates/ffi/`** (**14 modules**) for capability-gated native C-ABI / OS / enterprise library bindings.
 
 Every extension is **100% self-hosted in Terrane** with zero ambient authority: you only grant (and only link) the exact capabilities your Plate declares in `_plate.trn.v.md`.
 
@@ -12,7 +12,7 @@ Every extension is **100% self-hosted in Terrane** with zero ambient authority: 
 
 - **[[Pave Web Framework|Pave-Web-Framework]]** (`ext/pave`) — Full 9-page guide for 100% Terrane HATEOAS web apps: routing, compile-time views/layouts, fingerprinted assets, browser Wasm client, forms/flash, auth/CSRF/CSP/OIDC, SSE/WS PubSub, ops & testing.
 - **[[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]]** (`ext/http`, `ext/tls`, `ext/grpc`, `ext/brotli`) — Zero-alloc multi-core `ext/http/app`, HTTP/1.1 + HTTP/2 client & server, SSE/multipart, WebSockets, pure-Terrane TLS 1.3 & mTLS, gRPC + `## Grpc`, and opt-in Brotli.
-- **[[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]** (`ext/auth`, `ext/cel`) — JWT/JWS/JWKS (`HS256`/`EdDSA`/`ES256`/`RS256`), AEAD cookie sessions & key rotation, CSRF, OAuth 2.0 PKCE + cached-JWKS OIDC, Azure Entra WLI/Managed Identity, and CEL evaluation/HTTP/SQL pushdown.
+- **[[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]** (`ext/auth`, `ext/cel`, `ext/rules`) — JWT/JWS/JWKS (`HS256`/`EdDSA`/`ES256`/`RS256`), AEAD cookie sessions & key rotation, CSRF, OAuth 2.0 PKCE + cached-JWKS OIDC, Azure Entra WLI/Managed Identity, CEL evaluation/HTTP/SQL pushdown, and Z3-verifiable NRules-style production rules (`ext/rules/{core,ruleset,session}`).
 - **[[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]]** (`ext/sql`, `ext/postgres`, `ext/mysql`, `ext/mssql`, `ext/sqlite`, `ext/libsql`, `ext/storage`) — Unified TLV parameters, PostgreSQL v3, MySQL 8, SQL Server TDS 8.0 / `FEDAUTH`, embedded AOT SQLite 3.55.0, libSQL/Turso, TTL cache, and CRC-32C WAL KV.
 - **[[NoSQL, Analytics, Search & Object Storage|Ext-NoSQL-Analytics-Search-and-S3]]** (`ext/redis`, `ext/mongo`, `ext/cassandra`, `ext/clickhouse`, `ext/dynamodb`, `ext/influxdb`, `ext/qdrant`, `ext/search`, `ext/s3`) — RESP3, MongoDB `OP_MSG`/BSON, Cassandra CQL, ClickHouse, DynamoDB, InfluxDB, Qdrant vectors, Elasticsearch/OpenSearch, and S3/R2/MinIO — with unified CEL filtering.
 - **[[Messaging & Event Streaming|Ext-Messaging-and-Streaming]]** (`ext/kafka`, `ext/nats`, `ext/amqp`) — Multi-broker Kafka (SASL, gzip/snappy/lz4/zstd, consumer groups, transactions), NATS & JetStream, and AMQP 0-9-1 / RabbitMQ with publisher confirms & CEL filtering.
@@ -29,7 +29,7 @@ Terrane mechanically enforces unidirectional layering in CI (`./scripts/check-fi
 ```text
   your_plate/ (.trn.v.md + .trn)
         │
-        ├──► plates/ext/*     Opinionated application batteries (36 sub-plates; never imported by std/)
+        ├──► plates/ext/*     Opinionated application batteries (37 sub-plates; never imported by std/)
         ├──► plates/ffi/*     Capability-gated native C-ABI / OS bindings (14 modules; requires Only: ffi)
         └──► plates/std/*     Unopinionated primitives & codecs (88 terranes; <= 32 KB Wasm ceiling)
 ```
@@ -53,7 +53,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 
 ---
 
-## Complete Directory (`36` Extension Sub-Plates + `ffi/`)
+## Complete Directory (`37` Extension Sub-Plates + `ffi/`)
 
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
@@ -64,6 +64,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | `ext/brotli` | `codec`, `dict` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/auth` | `csrf`, `entra`, `jwt`, `oauth2`, `session` | [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]] |
 | `ext/cel` | `eval`, `http`, `sql` | [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]] |
+| `ext/rules` | `core`, `ruleset`, `session` | [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]] |
 | `ext/sql` | `driver` | [[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]] |
 | `ext/postgres` | `client`, `migrate`, `pool`, `scram`, `wire` | [[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]] |
 | `ext/mysql` | `auth`, `client`, `wire` | [[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]] |

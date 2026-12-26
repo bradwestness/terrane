@@ -16,6 +16,7 @@ each destination topic to assert payload integrity and conservation of money.
 - `ext/testcontainers` (allow: `alloc, clock, fs, io, net, proc, rng`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 - `ext/cel` (allow: `alloc`)
+- `ext/rules` (allow: `alloc`)
 - `examples/ruleflow` (allow: `alloc`)
 
 ## Limits

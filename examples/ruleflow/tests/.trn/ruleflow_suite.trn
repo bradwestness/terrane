@@ -70,6 +70,8 @@
       (if (or (not (get d2 valid)) (not (get d2 cel_escalated)) (ne (get d2 route) eng::ROUTE_MANUAL_REVIEW)) (then (ret false)))
       (if (not (call sl::bytes_eq (get d2 dest_topic) "payments.review")) (then (ret false)))
       (if (not (call sl::bytes_eq (call jp::get_string_or (get d2 out_json) "reason" "") "cel_policy_escalation")) (then (ret false)))
+      (if (not (call sl::bytes_eq (get d2 winning_rule) "escalate-cel-policy")) (then (ret false)))
+      (if (not (call jp::validate (get d2 audit_json))) (then (ret false)))
       ; 3. Sanctioned VIP -> still quarantined even when CEL evaluates false
       (let d3 (call eng::evaluate_event_json
         "{\"event_id\":\"e3\",\"account_id\":\"a3\",\"amount_cents\":5000,\"currency\":\"USD\",\"country\":\"US\",\"risk_score\":2,\"tier\":\"vip\",\"sanctioned\":true}"
@@ -77,6 +79,8 @@
       (if (or (not (get d3 valid)) (ne (get d3 route) eng::ROUTE_FRAUD_QUARANTINE)) (then (ret false)))
       (if (not (call sl::bytes_eq (get d3 dest_topic) "payments.quarantine")) (then (ret false)))
       (if (not (call sl::bytes_eq (call jp::get_string_or (get d3 out_json) "reason" "") "sanctions_match")) (then (ret false)))
+      (if (not (call sl::bytes_eq (get d3 winning_rule) "guard-sanctions")) (then (ret false)))
+      (if (not (call jp::validate (get d3 audit_json))) (then (ret false)))
       ; 4. Invalid CEL expression fails closed -> escalates to MANUAL_REVIEW
       (let d4 (call eng::evaluate_event_json
         "{\"event_id\":\"e4\",\"account_id\":\"a4\",\"amount_cents\":10000,\"currency\":\"USD\",\"country\":\"US\",\"risk_score\":5,\"tier\":\"standard\",\"sanctioned\":false}"

@@ -25221,7 +25221,9 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert keep_bin.exists(), "terrane clean --all must preserve .terrane/bootstrap/bin"
 
     def test_examples_ruleflow_kafka_rules_engine(self) -> None:
-        """Suite #114: Verified Payment Event Rules Engine & Kafka Router (`examples/ruleflow` + mock Kafka broker)."""
+        """Suite #114: Z3-Verifiable NRules-Style `ext/rules` + Payment Rules Engine & Kafka Router (`examples/ruleflow`)."""
+        run_cmd([self.terrane, "verify", "plates/ext/rules"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/rules"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "examples/ruleflow"], cwd=self.repo_root)
         run_cmd([self.terrane, "test", "examples/ruleflow"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "integration/containers/ruleflow/main.trn.v.md"], cwd=self.repo_root)
@@ -25369,12 +25371,17 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 assert "payments.dlq [DLQ]" in out_demo, out_demo
                 assert "Conservation check: gross=705000 == fee(14475) + net(690525)" in out_demo, out_demo
 
-                # 2. Single-event JSON eval
+                # 2. Single-event JSON eval + forward-chaining --trace audit output
                 ev = '{"event_id":"e99","account_id":"acct-vip","amount_cents":5000,"currency":"USD","country":"US","risk_score":2,"tier":"vip","sanctioned":true}'
                 r_eval = run_cmd([str(bin_path), "eval", "--event", ev], cwd=self.repo_root)
                 dec = json.loads(r_eval.stdout.decode("utf-8"))
-                assert dec["route"] == "QUARANTINE" and dec["dest_topic"] == "payments.quarantine" and dec["reason"] == "sanctions_match", dec
+                assert dec["route"] == "QUARANTINE" and dec["dest_topic"] == "payments.quarantine" and dec["winning_rule"] == "guard-sanctions" and dec["reason"] == "sanctions_match", dec
                 assert dec["fee_cents"] + dec["net_cents"] == 5000, dec
+
+                ev_xb = '{"event_id":"e100","account_id":"acct-eu","amount_cents":75000,"currency":"EUR","country":"DE","risk_score":18,"tier":"standard","sanctioned":false}'
+                r_trace = run_cmd([str(bin_path), "eval", "--trace", "--event", ev_xb], cwd=self.repo_root)
+                tr = json.loads(r_trace.stdout.decode("utf-8"))
+                assert tr["winning_rule"] == "escalate-cel-policy" and tr["winning_target"] == "payments.review" and tr["facts_derived"] >= 3 and tr["rules_fired"] >= 2, tr
 
                 # 3. Live Kafka seed (ZSTD) + multi-broker cluster router run -> all 5 destination topics
                 broker = f"127.0.0.1:{port_box[0]}"
