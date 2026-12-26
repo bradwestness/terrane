@@ -310,10 +310,15 @@
           (if (eq cid 2) (then (ret TRAY_EVENT_MENU_EXPORT)))
           (if (eq cid 4) (then (ret TRAY_EVENT_MENU_QUIT)))
           (ret TRAY_EVENT_NONE)))
-      (if (or (call dw::dbus_eq_bytes m "ContextMenu") (call dw::dbus_eq_bytes m "Scroll") (call dw::dbus_eq_bytes m "Ping"))
+      (if (or (call dw::dbus_eq_bytes m "ContextMenu") (call dw::dbus_eq_bytes m "Scroll") (call dw::dbus_eq_bytes m "Ping") (call dw::dbus_eq_bytes m "ProvideXdgActivationToken"))
         (then
           (do (call sni_reply t rser dst "" (alloc_bytes 0)))
           (ret TRAY_EVENT_NONE)))
+      (if (and (ge rser 1) (le rser 2147483647) (le (len dst) 255))
+        (then
+          (let ser (call db::dbus_next_serial (get t dbus)))
+          (let err (call dw::dbus_build_error ser rser dst "org.freedesktop.DBus.Error.UnknownMethod" "unknown method"))
+          (if (le (len err) 131072) (then (do (call db::dbus_send (get t dbus) err))))))
       (ret TRAY_EVENT_NONE)))
 
   (fn tray_poll_event
