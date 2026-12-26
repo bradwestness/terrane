@@ -90,7 +90,7 @@
     (eff alloc fs)
     (ret bytes)
     (body
-      (if (gt (len src) 4194303) (then (ret "\x01native_emit: source exceeds 4 MiB limit")))
+      (if (gt (len src) 8388607) (then (ret "\x01native_emit: source exceeds 8 MiB limit")))
       (let prof_mode (ne (band nat_flags 1) 0))
       (let n (len triple))
       (let is_llvm (call cur::slices_eq triple 0 n "llvm" 0 4))
@@ -250,8 +250,8 @@
             (then
               (do (call emit_build_summary out_path hit_len is_native is_comp is_llvm json_out true))
               (ret 0)))))
-      (if (gt (len src) 4194303)
-        (then (do (host io.write_err "error: source exceeds 4 MiB limit\n")) (ret 1)))
+      (if (gt (len src) 8388607)
+        (then (do (host io.write_err "error: source exceeds 8 MiB limit\n")) (ret 1)))
       (let_mut payload (alloc_bytes 0))
       (if is_native
         (then
@@ -281,7 +281,7 @@
           (let lifted (call compiler/ir_opt::lift_closures src ast))
           (let_mut work_src src)
           (let_mut work_ast ast)
-          (if (and (ne (len lifted) (len src)) (le (len lifted) 4194303))
+          (if (and (ne (len lifted) (len src)) (le (len lifted) 8388607))
             (then
               (let last_ (call compiler/sexpr_parser::parse_tokens (call compiler/sexpr_lexer::tokenize lifted)))
               (if (and (ge (len last_) 4) (eq (load last_ 0) 0)) (then (set work_src lifted) (set work_ast last_)))))
@@ -365,7 +365,7 @@
           (if (not (call cb::ensure_plate_clients (call cb::resolve_plate_dir_for_target tgt) true))
             (then (ret 1)))
           (set src (call pl::load_linked_plate_src tgt))))
-      (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret 1)))
+      (if (or (eq (len src) 0) (gt (len src) 8388607)) (then (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))
@@ -491,7 +491,7 @@
         (then
           (if (not (host fs.exists a1)) (then (ret 1)))
           (let raw_src (host fs.read_bytes a1))
-          (if (gt (len raw_src) 4194303) (then (ret 1)))
+          (if (gt (len raw_src) 8388607) (then (ret 1)))
           (let ntoks (call compiler/sexpr_lexer::tokenize raw_src))
           (let nast (call compiler/sexpr_parser::parse_tokens ntoks))
           (let src (call prepare_native_src raw_src nast))
@@ -502,7 +502,7 @@
           (let _cm (host fs.chmod_exec a2))
           (ret 0)))
       (let linked_src (call pl::load_linked_plate_src a1))
-      (if (or (eq (len linked_src) 0) (gt (len linked_src) 4194303)) (then (ret 1)))
+      (if (or (eq (len linked_src) 0) (gt (len linked_src) 8388607)) (then (ret 1)))
       (let toks (call compiler/sexpr_lexer::tokenize linked_src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module linked_src ast))

@@ -378,7 +378,7 @@
         (then
           (arena_scope
             (let opt_src (call compiler/ir_opt::optimize_ir base_src base_ast))
-            (if (le (len opt_src) 4194303)
+            (if (le (len opt_src) 8388607)
               (then
                 (let opt_toks (call compiler/sexpr_lexer::tokenize opt_src))
                 (let opt_ast (call compiler/sexpr_parser::parse_tokens opt_toks))
@@ -388,7 +388,7 @@
           (if (and has_wkey (gt wlen 0) (le wlen 99999999))
             (then (do (call cache::fn_proof_cache_put wkey wlen))))))
       (if (lt wlen 0)
-        (then (do (call sb::str_buf_push_bytes err_sb "optimized module exceeds 4 MiB")) (ret false)))
+        (then (do (call sb::str_buf_push_bytes err_sb "optimized module exceeds 8 MiB")) (ret false)))
       (store out 3 wlen)
       (if (eq wlen 0)
         (then (do (call sb::str_buf_push_bytes err_sb "wasm emission produced empty module")) (ret false)))

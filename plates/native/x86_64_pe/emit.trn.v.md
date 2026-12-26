@@ -25,7 +25,7 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone Wind
 PE32+ executable importing `kernel32.dll` and `ws2_32.dll` via IAT. Returns `[0][pe64_bytes]`
 on success or `[1][utf8_error]` on parse/compile failure.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -36,7 +36,7 @@ on success or `[1][utf8_error]` on parse/compile failure.
 
 Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) for streaming code appending.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 
 ### `finalize_harness_x64_pe(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
 
@@ -49,7 +49,7 @@ Re-patches rodata and PE64 IAT relocations in `final_code` and packs the final W
 
 Compiles a Terrane `.trn` module for Windows x86-64 PE32+ with option flags (`flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds).
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | flags | returns |
@@ -60,5 +60,5 @@ Compiles a Terrane `.trn` module for Windows x86-64 PE32+ with option flags (`fl
 
 Compiles a Terrane harness module for Windows x86-64 PE32+ with option flags (`flags & 2` enables fallback runtime bounds checks) for streaming Wasm library appending.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result.st) >= 0`

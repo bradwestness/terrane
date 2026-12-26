@@ -31,7 +31,7 @@ Self-hosted Terrane-to-LLVM-IR (`.ll`) compiler emitting portable, self-containe
 Compiles a Terrane `.trn` module with a `main` entrypoint into self-contained LLVM textual IR
 (`.ll`). Returns `[0][llvm_ir_bytes]` on success or `[1][utf8_error]` on parse/compile failure.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | returns |

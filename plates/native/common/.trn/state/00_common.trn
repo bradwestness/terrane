@@ -727,7 +727,7 @@
   (fn parse_source_ast
     (params (ref src bytes))
     (eff alloc)
-    (req (le (len src) 4194303))
+    (req (le (len src) 8388607))
     (ret buf)
     (body
       (let toks (call lex::tokenize src))

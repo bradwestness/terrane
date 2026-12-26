@@ -87,7 +87,7 @@
           (set parsed (call compiler/spec_parser::parse_spec_md spec_src))
           (if (call pl::spec_has_deps parsed)
             (then
-              (let linked_buf (alloc_bytes 4194304))
+              (let linked_buf (alloc_bytes 8388608))
               (let_mut linked_len 0)
               (arena_scope
                 (let lreq (call pl::build_link_request spec_src raw_src))
@@ -97,13 +97,13 @@
                     (if (and (ge (len lres) 5) (eq (load_u8 lres 0) 0))
                       (then
                         (let llen (call tlv::read_u32_le lres 1))
-                        (if (and (gt llen 0) (le llen (sub (len lres) 5)) (le llen 4194303))
+                        (if (and (gt llen 0) (le llen (sub (len lres) 5)) (le llen 8388607))
                           (then
                             (copy_bytes linked_buf 0 lres 5 llen)
                             (set linked_len llen))))))))
-              (if (or (le linked_len 0) (gt linked_len 4194303)) (then (ret (alloc_bytes 0))))
+              (if (or (le linked_len 0) (gt linked_len 8388607)) (then (ret (alloc_bytes 0))))
               (set src (subslice_bytes linked_buf 0 linked_len))))))
-      (if (gt (len src) 4194303) (then (ret (alloc_bytes 0))))
+      (if (gt (len src) 8388607) (then (ret (alloc_bytes 0))))
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module src ast))

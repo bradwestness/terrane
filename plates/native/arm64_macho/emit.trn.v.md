@@ -25,7 +25,7 @@ Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone self
 Apple Silicon ARM64 Mach-O executable. Returns `[0][macho_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -36,13 +36,13 @@ on parse/compile failure.
 
 Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) for streaming code appending.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 
 ### `prepare_harness_a64_macho_prof(source: bytes) -> native/common/state::EmitState`
 
 Compiles a Terrane harness module with `SIGPROF` and arena allocation profiling enabled (`--profile`) for streaming Wasm library appending.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result.st) >= 0`
 
 ### `finalize_harness_a64_macho(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
@@ -57,7 +57,7 @@ Re-patches `ADRP+ADD` rodata relocations in `final_code` and packs the final sel
 Compiles a Terrane `.trn` module for macOS ARM64 with built-in `SIGPROF` sampling (via
 `libSystem.B.dylib` `_sigaction`) and exact arena allocation profiling enabled (`--profile`).
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -68,7 +68,7 @@ Compiles a Terrane `.trn` module for macOS ARM64 with built-in `SIGPROF` samplin
 
 Compiles a Terrane `.trn` module for macOS ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds).
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
 
 | source | flags | returns |
@@ -79,5 +79,5 @@ Compiles a Terrane `.trn` module for macOS ARM64 with option flags (`flags & 1` 
 
 Compiles a Terrane harness module for macOS ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks) for streaming Wasm library appending.
 
-- Given `len(source) <= 4194303`
+- Given `len(source) <= 8388607`
 - Returns `len(result.st) >= 0`
