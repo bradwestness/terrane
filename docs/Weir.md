@@ -37,6 +37,7 @@ All five modules in `ext/weir` are strictly **`Only: alloc`** (zero ambient `net
 | **`ext/weir/sim`** | Deterministic "what-if" system-dynamics simulator | `sim_run_schedule`, `sim_run_constant`, `sim_level_at`, `sim_result_to_json`, `sim_result_to_csv` |
 | **`ext/weir/runtime`** | Live `WeirEngine`, unified connector envelopes & SQL snapshots | `engine_new`, `engine_apply_signal_route`, `engine_drain_stock`, `engine_step_gates`, `engine_is_conserved`, `engine_snapshot_json`, `engine_envelope_json`, `engine_sql_snapshot_ddl`, `engine_sql_snapshot_insert` |
 | **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard & SSE renderer | `ui_dashboard_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_http_response` |
+| **`ext/weir/cache`** | FusionCache-style L1/L2 + Cross-Pod Backplane Valve Cache (over [[`ext/cache`|Ext-Cache]]) | `weir_cache_new`, `weir_cache_lookup`, `weir_cache_populate`, `weir_cache_write_through`, `weir_cache_bust_key`, `weir_cache_bust_tag`, `weir_cache_receive_backplane`, `weir_cache_stats_json` |
 
 ---
 

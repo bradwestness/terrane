@@ -15,6 +15,7 @@ Every extension is **100% self-hosted in Terrane** with zero ambient authority: 
 - **[[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]]** (`ext/http`, `ext/tls`, `ext/grpc`, `ext/brotli`) — Zero-alloc multi-core `ext/http/app`, HTTP/1.1 + HTTP/2 client & server, SSE/multipart, WebSockets, pure-Terrane TLS 1.3 & mTLS, gRPC + `## Grpc`, and opt-in Brotli.
 - **[[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]** (`ext/auth`, `ext/cel`, `ext/rules`) — JWT/JWS/JWKS (`HS256`/`EdDSA`/`ES256`/`RS256`), AEAD cookie sessions & key rotation, CSRF, OAuth 2.0 PKCE + cached-JWKS OIDC, Azure Entra WLI/Managed Identity, CEL evaluation/HTTP/SQL pushdown, and Z3-verifiable NRules-style production rules (`ext/rules/{core,ruleset,session}`).
 - **[[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]]** (`ext/sql`, `ext/postgres`, `ext/mysql`, `ext/mssql`, `ext/sqlite`, `ext/libsql`, `ext/storage`) — Unified TLV parameters, PostgreSQL v3, MySQL 8, SQL Server TDS 8.0 / `FEDAUTH`, embedded AOT SQLite 3.55.0, libSQL/Turso, TTL cache, and CRC-32C WAL KV.
+- **[[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]** (`ext/cache`) — FusionCache-style Z3-verified L1 LRU + Fail-Safe cache, cross-pod backplane (`SET`/`REMOVE`/`EXPIRE`/`CLEAR_TAG`) with self-origin loop suppression, L2 circuit breaker, and Redis L2 + Pub/Sub adapter (integrated with `ext/weir/cache`).
 - **[[NoSQL, Analytics, Search & Object Storage|Ext-NoSQL-Analytics-Search-and-S3]]** (`ext/redis`, `ext/mongo`, `ext/cassandra`, `ext/clickhouse`, `ext/dynamodb`, `ext/influxdb`, `ext/qdrant`, `ext/search`, `ext/s3`) — RESP3, MongoDB `OP_MSG`/BSON, Cassandra CQL, ClickHouse, DynamoDB, InfluxDB, Qdrant vectors, Elasticsearch/OpenSearch, and S3/R2/MinIO — with unified CEL filtering.
 - **[[Messaging & Event Streaming|Ext-Messaging-and-Streaming]]** (`ext/kafka`, `ext/nats`, `ext/amqp`) — Multi-broker Kafka (SASL, gzip/snappy/lz4/zstd, consumer groups, transactions), NATS & JetStream, and AMQP 0-9-1 / RabbitMQ with publisher confirms & CEL filtering.
 - **[[Browser Wasm & Web Platform APIs|Ext-Browser-Wasm]]** (`ext/browser`) — Zero-CDN browser Wasm microkernel (`bridge`, `js`, `dom`, `net`, `storage`, `graphics`, `media`, `device`, `pwa`, `sec`, `ux`) and `@wasm(...)` embedding.
@@ -59,7 +60,8 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `router`, `static`, `testing` | [[Pave Web Framework|Pave-Web-Framework]] |
-| `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui` | [[Weir Stocks & Flows Framework|Weir]] |
+| `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui`, `cache` | [[Weir Stocks & Flows Framework|Weir]] |
+| `ext/cache` | `l1`, `backplane`, `hybrid`, `otel`, `redis_l2` | [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/grpc` | `client`, `frame`, `server` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |

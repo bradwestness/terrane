@@ -45,6 +45,7 @@ Wasm ceiling.
 - `ext/influxdb`
 - `ext/libsql`
 - `ext/rules`
+- `ext/cache`
 - `ext/weir`
 
 ## Limits

@@ -19,6 +19,7 @@ zero-Node Pave control-plane dashboard integration (`Only: alloc`) for `examples
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `ext/cache` (allow: `alloc`)
 - `ext/weir` (allow: `alloc`)
 
 ## Limits
@@ -72,3 +73,10 @@ Renders the zero-Node Pave control-plane HTTP/1.1 response (HTML dashboard, `/pa
 `/api/snapshot`, `/api/topology`, `/api/mermaid`, `/events` SSE) for `we`.
 - Returns `len(result) >= 32`
 - Unchecked: `delegates to ext/weir/ui::ui_http_response`
+
+### `new_ruleflow_valve_cache(pod_id: bytes) -> ext/weir/cache::WeirValveCache`
+Creates a pod-scoped L1/L2 + Backplane `WeirValveCache` bound to `NODE_FRAUD_VALVE` (64 entries,
+30s L1 TTL, 5m Fail-Safe, L2 circuit breaker threshold=3 / 15s cooldown) for cross-pod account
+lookup caching and sanctions cache busting.
+- Returns `result.valve_node == 1`
+- Unchecked: `delegates to ext/weir/cache::weir_cache_new`

@@ -1,0 +1,162 @@
+; OpenTelemetry instrumentation for `ext/cache` (`ext/cache/otel`).
+(module ext/cache/otel
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as octx)
+  (use ext/otel/span as ospan)
+  (use ext/otel/metrics as omet)
+  (use ext/otel/otlp as otlp)
+  (use ext/cache/hybrid as hyb)
+
+  (struct CacheOtelMetrics
+    (field l1_hits omet::AtomicCounter)
+    (field l2_hits omet::AtomicCounter)
+    (field neg_hits omet::AtomicCounter)
+    (field misses omet::AtomicCounter)
+    (field failsafe omet::AtomicCounter)
+    (field coalesced omet::AtomicCounter)
+    (field retry_shed omet::AtomicCounter)
+    (field bp_emitted omet::AtomicCounter)
+    (field bp_applied omet::AtomicCounter)
+    (field l2_errors omet::AtomicCounter)
+    (field l1_entries omet::AtomicGauge)
+    (field l2_breaker_open omet::AtomicGauge)
+    (field op_duration_ms omet::AtomicHist))
+
+  (fn cache_otel_new
+    (params)
+    (eff alloc async io)
+    (ret CacheOtelMetrics)
+    (body
+      (ret (new CacheOtelMetrics
+        (call omet::counter_new "cache_l1_hits_total" "Total fresh L1 cache hits")
+        (call omet::counter_new "cache_l2_hits_total" "Total L2 cache hits")
+        (call omet::counter_new "cache_negative_hits_total" "Total cached negative-miss hits preventing DB penetration")
+        (call omet::counter_new "cache_misses_total" "Total cache misses")
+        (call omet::counter_new "cache_failsafe_activations_total" "Total Fail-Safe stale fallback activations")
+        (call omet::counter_new "cache_stampede_coalesced_total" "Total concurrent requests coalesced by single-flight stampede leases")
+        (call omet::counter_new "cache_retry_storm_shed_total" "Total retries shed by retry budget or open L2 circuit breaker")
+        (call omet::counter_new "cache_backplane_emitted_total" "Total backplane invalidation messages published")
+        (call omet::counter_new "cache_backplane_applied_total" "Total peer backplane invalidation messages applied")
+        (call omet::counter_new "cache_l2_errors_total" "Total L2 cache backend errors")
+        (call omet::gauge_new "cache_l1_entries" "Current number of live entries in local L1 cache")
+        (call omet::gauge_new "cache_l2_breaker_open" "Whether the L2 Fail-Safe circuit breaker is currently open (1=open, 0=closed)")
+        (call omet::hist_default_ms "cache_operation_duration_ms" "Cache lookup and backplane operation latency in milliseconds")))))
+
+  (fn cache_span_start
+    (params (ref parent octx::TraceCtx) (ref op_name bytes) (ref instance_id bytes) (ref key bytes) (val start_ns i64))
+    (eff alloc)
+    (ret ospan::Span)
+    (body
+      (let_mut s (call ospan::span_start_at parent op_name ospan::SPAN_KIND_INTERNAL start_ns))
+      (do (call ospan::span_attr_str s "cache.system" "terrane.hybrid"))
+      (do (call ospan::span_attr_str s "cache.operation" op_name))
+      (do (call ospan::span_attr_str s "cache.instance_id" instance_id))
+      (if (gt (len key) 0) (then (do (call ospan::span_attr_str s "cache.key" key))))
+      (ret s)))
+
+  (fn cache_span_finish_lookup
+    (params (mut s ospan::Span) (mut batch ospan::SpanBatch) (mut m CacheOtelMetrics)
+            (ref tier bytes) (val hit bool) (val failsafe bool) (val coalesced bool) (val end_ns i64))
+    (eff alloc async io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (do (call ospan::span_attr_str s "cache.tier" tier))
+      (do (call ospan::span_attr_bool s "cache.hit" hit))
+      (do (call ospan::span_attr_bool s "cache.failsafe" failsafe))
+      (do (call ospan::span_attr_bool s "cache.stampede_coalesced" coalesced))
+      (do (call ospan::span_set_ok s))
+      (let dur_ns (call ospan::span_end_at s end_ns))
+      (let dur_ms (div dur_ns 1000000))
+      (do (call omet::hist_observe (get m op_duration_ms) dur_ms))
+      (if (and (eq (len tier) 2) (call cur::slices_eq tier 0 2 "l1" 0 2))
+        (then (let _c (call omet::counter_add (get m l1_hits) 1))))
+      (if (and (eq (len tier) 2) (call cur::slices_eq tier 0 2 "l2" 0 2))
+        (then (let _c2 (call omet::counter_add (get m l2_hits) 1))))
+      (if (and (eq (len tier) 8) (call cur::slices_eq tier 0 8 "negative" 0 8))
+        (then (let _c3 (call omet::counter_add (get m neg_hits) 1))))
+      (if (not hit) (then (let _c4 (call omet::counter_add (get m misses) 1))))
+      (if failsafe (then (let _c5 (call omet::counter_add (get m failsafe) 1))))
+      (if coalesced (then (let _c6 (call omet::counter_add (get m coalesced) 1))))
+      (let _p (call ospan::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn cache_span_finish_backplane
+    (params (mut s ospan::Span) (mut batch ospan::SpanBatch) (mut m CacheOtelMetrics)
+            (val is_publish bool) (val bp_op i64) (val applied bool) (val end_ns i64))
+    (eff alloc async io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (do (call ospan::span_attr_str s "cache.backplane.direction" (select is_publish "publish" "receive")))
+      (do (call ospan::span_attr_i64 s "cache.backplane.op" bp_op))
+      (do (call ospan::span_attr_bool s "cache.backplane.applied" applied))
+      (do (call ospan::span_set_ok s))
+      (let dur_ns (call ospan::span_end_at s end_ns))
+      (do (call omet::hist_observe (get m op_duration_ms) (div dur_ns 1000000)))
+      (if is_publish
+        (then (let _p1 (call omet::counter_add (get m bp_emitted) 1)))
+        (else (if applied (then (let _p2 (call omet::counter_add (get m bp_applied) 1))))))
+      (let _bp (call ospan::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn cache_otel_record_retry_shed
+    (params (mut m CacheOtelMetrics))
+    (eff async)
+    (ret unit)
+    (body (let _1 (call omet::counter_add (get m retry_shed) 1)) (ret unit)))
+
+  (fn cache_otel_record_l2_error
+    (params (mut m CacheOtelMetrics))
+    (eff async)
+    (ret unit)
+    (body (let _1 (call omet::counter_add (get m l2_errors) 1)) (ret unit)))
+
+  (fn cache_otel_sync_from_hybrid
+    (params (mut m CacheOtelMetrics) (ref hc hyb::HybridCache) (val now_ms i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call omet::gauge_set (get m l1_entries) (get (get hc l1) count)))
+      (do (call omet::gauge_set (get m l2_breaker_open) (select (call hyb::hybrid_l2_is_open hc now_ms) 1 0)))
+      (ret unit)))
+
+  (fn cache_otel_prometheus_text
+    (params (ref m CacheOtelMetrics))
+    (eff alloc async io)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 2048))
+      (do (call omet::prom_push_counter o (get m l1_hits)))
+      (do (call omet::prom_push_counter o (get m l2_hits)))
+      (do (call omet::prom_push_counter o (get m neg_hits)))
+      (do (call omet::prom_push_counter o (get m misses)))
+      (do (call omet::prom_push_counter o (get m failsafe)))
+      (do (call omet::prom_push_counter o (get m coalesced)))
+      (do (call omet::prom_push_counter o (get m retry_shed)))
+      (do (call omet::prom_push_counter o (get m bp_emitted)))
+      (do (call omet::prom_push_counter o (get m bp_applied)))
+      (do (call omet::prom_push_counter o (get m l2_errors)))
+      (do (call omet::prom_push_gauge o (get m l1_entries)))
+      (do (call omet::prom_push_gauge o (get m l2_breaker_open)))
+      (do (call omet::prom_push_hist o (get m op_duration_ms)))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE cache_l1_hits_total counter\ncache_l1_hits_total 0\n")))
+      (ret out)))
+
+  (fn cache_otel_export_traces_json
+    (params (ref batch ospan::SpanBatch))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call otlp::encode_traces_json batch))))
+
+  (fn cache_otel_export_hist_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m CacheOtelMetrics))
+    (eff alloc async io)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call otlp::encode_hist_metric_json service_name ts_ns (get m op_duration_ms)))))
+)

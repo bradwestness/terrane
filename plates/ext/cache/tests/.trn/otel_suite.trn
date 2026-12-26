@@ -1,0 +1,60 @@
+; OpenTelemetry instrumentation unit tests for `ext/cache/otel`.
+(module ext/cache/tests/otel_suite
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use ext/otel/span as ospan)
+  (use ext/cache/hybrid as hyb)
+  (use ext/cache/otel as cotel)
+
+  (fn test_cache_otel_spans_prometheus_and_otlp_exports
+    (params)
+    (eff alloc async clock io rng)
+    (ret bool)
+    (body
+      (let_mut m (call cotel::cache_otel_new))
+      (let_mut batch (call ospan::span_batch_new "weir-pod-a" 16))
+      (let ctx (call ospan::mint_trace_ctx true))
+      ; 1. Record L1 hit span
+      (let_mut s1 (call cotel::cache_span_start ctx "cache.get" "weir-pod-a" "acct:42:risk" 10000000))
+      (let d1 (call cotel::cache_span_finish_lookup s1 batch m "l1" true false false 11500000))
+      (if (ne d1 1500000) (then (ret false)))
+      ; 2. Record Fail-Safe + stampede coalesced lookup span
+      (let_mut s2 (call cotel::cache_span_start ctx "cache.get" "weir-pod-a" "acct:99:risk" 20000000))
+      (let _d2 (call cotel::cache_span_finish_lookup s2 batch m "failsafe" true true true 24000000))
+      ; 3. Record cross-pod backplane publish & receive spans + retry-storm shed
+      (let_mut s3 (call cotel::cache_span_start ctx "cache.backplane" "weir-pod-a" "acct:42" 30000000))
+      (let _d3 (call cotel::cache_span_finish_backplane s3 batch m true 4 true 32000000))
+      (let_mut s4 (call cotel::cache_span_start ctx "cache.backplane" "weir-pod-b" "acct:42" 33000000))
+      (let _d4 (call cotel::cache_span_finish_backplane s4 batch m false 4 true 34000000))
+      (do (call cotel::cache_otel_record_retry_shed m))
+      (do (call cotel::cache_otel_record_l2_error m))
+      ; 4. Sync live gauges from HybridCache
+      (let_mut hc (call hyb::hybrid_new "weir-pod-a" 16 1 10000))
+      (let _p (call hyb::hybrid_on_l2_hit hc "k1" "v1" "t1" 5000 30000 1000))
+      (let _e (call hyb::hybrid_on_l2_error hc 1000))
+      (do (call cotel::cache_otel_sync_from_hybrid m hc 2000))
+      ; 5. Prometheus exposition contains counters, gauges, and latency histogram
+      (let prom (call cotel::cache_otel_prometheus_text m))
+      (if (or (lt (call cur::index_of_slice prom 0 "cache_l1_hits_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_failsafe_activations_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_stampede_coalesced_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_retry_storm_shed_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_backplane_emitted_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_backplane_applied_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_l1_entries 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_l2_breaker_open 1") 0)
+              (lt (call cur::index_of_slice prom 0 "cache_operation_duration_ms_count 4") 0))
+        (then (ret false)))
+      ; 6. OTLP/HTTP JSON trace & histogram exports are valid RFC 8259 JSON with semantic attributes
+      (let traces (call cotel::cache_otel_export_traces_json batch))
+      (if (or (not (call jp::validate traces))
+              (lt (call cur::index_of_slice traces 0 "terrane.hybrid") 0)
+              (lt (call cur::index_of_slice traces 0 "cache.stampede_coalesced") 0)
+              (lt (call cur::index_of_slice traces 0 "cache.backplane.direction") 0))
+        (then (ret false)))
+      (let hjson (call cotel::cache_otel_export_hist_otlp_json "weir-pod-a" 40000000 m))
+      (if (or (not (call jp::validate hjson))
+              (lt (call cur::index_of_slice hjson 0 "cache_operation_duration_ms") 0))
+        (then (ret false)))
+      (ret true)))
+)

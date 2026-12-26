@@ -1,0 +1,179 @@
+; Concrete Redis L2 + Redis Pub/Sub Cross-Pod Backplane adapter (`ext/cache/redis_l2`).
+(module ext/cache/redis_l2
+  (use std/alloc/str_buf as sb)
+  (use ext/redis/resp as resp)
+  (use ext/redis/client as rc)
+  (use ext/cache/hybrid as hyb)
+
+  (struct RedisCacheConfig
+    (field key_prefix bytes)
+    (field bp_channel bytes)
+    (field l1_ttl_ms i64)
+    (field l2_ttl_s i64)
+    (field failsafe_ms i64))
+
+  (struct RedisCacheGetResult
+    (field found bool)
+    (field from_l1 bool)
+    (field from_l2 bool)
+    (field is_failsafe bool)
+    (field value bytes))
+
+  (fn make_prefixed_key
+    (params (ref prefix bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len prefix) 0) (then (ret key)))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b prefix))
+      (do (call sb::str_buf_push_bytes b key))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn redis_cache_config_new
+    (params (ref key_prefix bytes) (ref bp_channel bytes) (val l1_ttl_ms i64) (val l2_ttl_s i64) (val failsafe_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result l2_ttl_s) 1) (le (get result l2_ttl_s) 604800) (ge (len (get result bp_channel)) 1)))
+    (ret RedisCacheConfig)
+    (body
+      (let_mut ch "weir:cache:bp")
+      (if (gt (len bp_channel) 0) (then (set ch bp_channel)))
+      (let t1 (select (lt l1_ttl_ms 0) 0 (select (gt l1_ttl_ms 86400000) 86400000 l1_ttl_ms)))
+      (let t2 (select (lt l2_ttl_s 1) 1 (select (gt l2_ttl_s 604800) 604800 l2_ttl_s)))
+      (let fs0 (select (lt failsafe_ms t1) t1 failsafe_ms))
+      (let fs (select (gt fs0 604800000) 604800000 fs0))
+      (ret (new RedisCacheConfig key_prefix ch t1 t2 fs))))
+
+  (fn redis_hybrid_get
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref cfg RedisCacheConfig) (ref key bytes) (ref tag bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (not (get result found))
+                  (and (not (get result from_l1)) (not (get result from_l2)) (not (get result is_failsafe)))))
+    (ret RedisCacheGetResult)
+    (body
+      (if (eq (len key) 0) (then (ret (new RedisCacheGetResult false false false false ""))))
+      (let plan (call hyb::hybrid_plan_get hc key now_ms))
+      (let act (get plan action))
+      (if (eq act hyb::PLAN_RETURN_L1_FRESH)
+        (then (ret (new RedisCacheGetResult true true false false (get plan value)))))
+      (if (or (eq act hyb::PLAN_RETURN_NEGATIVE) (eq act hyb::PLAN_COALESCED_WAIT))
+        (then (ret (new RedisCacheGetResult false false false false ""))))
+      (if (eq act hyb::PLAN_FACTORY_WITH_FAILSAFE)
+        (then
+          (let _u (call hyb::hybrid_use_failsafe hc plan))
+          (ret (new RedisCacheGetResult true false false true (get plan value)))))
+      (if (eq act hyb::PLAN_FACTORY_COLD)
+        (then (ret (new RedisCacheGetResult false false false false ""))))
+      ; PLAN_PROBE_L2: query Redis L2
+      (if (not (call rc::redis_is_open conn))
+        (then
+          (let _er0 (call hyb::hybrid_on_l2_error hc now_ms))
+          (if (call hyb::hybrid_use_failsafe hc plan)
+            (then (ret (new RedisCacheGetResult true false false true (get plan value)))))
+          (ret (new RedisCacheGetResult false false false false ""))))
+      (let rkey (call make_prefixed_key (get cfg key_prefix) key))
+      (let rv (call rc::redis_get conn rkey))
+      (if (and (get rv ok) (or (eq (get rv kind) resp::RESP_BULK) (eq (get rv kind) resp::RESP_SIMPLE)))
+        (then
+          (let v (get rv str_val))
+          (let _p (call hyb::hybrid_on_l2_hit hc key v tag (get cfg l1_ttl_ms) (get cfg failsafe_ms) now_ms))
+          (ret (new RedisCacheGetResult true false true false v))))
+      (if (and (get rv ok) (eq (get rv kind) resp::RESP_NULL))
+        (then
+          (do (call hyb::hybrid_on_l2_miss hc))
+          (ret (new RedisCacheGetResult false false false false ""))))
+      ; Redis L2 error -> advance circuit breaker & serve Fail-Safe stale value if available!
+      (let _er1 (call hyb::hybrid_on_l2_error hc now_ms))
+      (if (call hyb::hybrid_use_failsafe hc plan)
+        (then (ret (new RedisCacheGetResult true false false true (get plan value)))))
+      (ret (new RedisCacheGetResult false false false false ""))))
+
+  (fn publish_bp_if_open
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref ch bytes) (ref msg bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ret bool)
+    (body
+      (if (or (eq (len msg) 0) (eq (len ch) 0) (not (call rc::redis_is_open conn)) (call hyb::hybrid_l2_is_open hc now_ms))
+        (then (ret false)))
+      (let nsub (call rc::redis_publish conn ch msg))
+      (if (lt nsub 0)
+        (then (let _e (call hyb::hybrid_on_l2_error hc now_ms)) (ret false)))
+      (ret true)))
+
+  (fn redis_hybrid_set
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref cfg RedisCacheConfig) (ref key bytes) (ref val bytes) (ref tag bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (eq (len key) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len key) 0) (then (ret false)))
+      (let bp_msg (call hyb::hybrid_on_set hc key val tag (get cfg l1_ttl_ms) (get cfg failsafe_ms) now_ms))
+      (if (and (call rc::redis_is_open conn) (not (call hyb::hybrid_l2_is_open hc now_ms)))
+        (then
+          (let rkey (call make_prefixed_key (get cfg key_prefix) key))
+          (let ok (call rc::redis_set_ex conn rkey val (get cfg l2_ttl_s)))
+          (if ok
+            (then (let _p (call publish_bp_if_open hc conn (get cfg bp_channel) bp_msg now_ms)))
+            (else (let _e (call hyb::hybrid_on_l2_error hc now_ms))))))
+      (ret true)))
+
+  (fn redis_hybrid_remove
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref cfg RedisCacheConfig) (ref key bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (eq (len key) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len key) 0) (then (ret false)))
+      (let bp_msg (call hyb::hybrid_on_remove hc key now_ms))
+      (if (and (call rc::redis_is_open conn) (not (call hyb::hybrid_l2_is_open hc now_ms)))
+        (then
+          (let rkey (call make_prefixed_key (get cfg key_prefix) key))
+          (let d (call rc::redis_del conn rkey))
+          (if (ge d 0)
+            (then (let _p (call publish_bp_if_open hc conn (get cfg bp_channel) bp_msg now_ms)))
+            (else (let _e (call hyb::hybrid_on_l2_error hc now_ms))))))
+      (ret true)))
+
+  (fn redis_hybrid_expire
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref cfg RedisCacheConfig) (ref key bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (eq (len key) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len key) 0) (then (ret false)))
+      (let bp_msg (call hyb::hybrid_on_expire hc key now_ms))
+      (let _p (call publish_bp_if_open hc conn (get cfg bp_channel) bp_msg now_ms))
+      (ret true)))
+
+  (fn redis_hybrid_clear_tag
+    (params (mut hc hyb::HybridCache) (mut conn rc::RedisConn) (ref cfg RedisCacheConfig) (ref tag bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ens (implies (eq (len tag) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len tag) 0) (then (ret false)))
+      (let bp_msg (call hyb::hybrid_on_clear_tag hc tag now_ms))
+      (let _p (call publish_bp_if_open hc conn (get cfg bp_channel) bp_msg now_ms))
+      (ret true)))
+
+  (fn redis_hybrid_subscribe_backplane
+    (params (mut sub_conn rc::RedisConn) (ref cfg RedisCacheConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (eq (len (get cfg bp_channel)) 0) (not result)))
+    (ret bool)
+    (body
+      (if (or (eq (len (get cfg bp_channel)) 0) (not (call rc::redis_is_open sub_conn))) (then (ret false)))
+      (ret (call rc::redis_subscribe sub_conn (get cfg bp_channel)))))
+
+  (fn redis_hybrid_poll_backplane
+    (params (mut hc hyb::HybridCache) (mut sub_conn rc::RedisConn) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ret bool)
+    (body
+      (if (not (call rc::redis_is_open sub_conn)) (then (ret false)))
+      (let frame (call rc::redis_next_message sub_conn))
+      (if (or (not (get frame ok)) (lt (get frame count) 3)) (then (ret false)))
+      (let payload (call resp::array_item (get frame raw_body) 2))
+      (if (not (get payload ok)) (then (ret false)))
+      (ret (call hyb::hybrid_on_backplane_msg hc (get payload str_val) now_ms))))
+)

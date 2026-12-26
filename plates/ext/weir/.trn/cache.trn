@@ -1,0 +1,129 @@
+; Weir L1/L2 + Cross-Pod Backplane Valve Cache (`ext/weir/cache`).
+(module ext/weir/cache
+  (use ext/cache/hybrid as hyb)
+
+  (struct WeirValveCache
+    (field valve_node i64)
+    (field l1_ttl_ms i64)
+    (field failsafe_ms i64)
+    (field cache hyb::HybridCache))
+
+  (fn weir_cache_new
+    (params (ref pod_id bytes) (val valve_node i64) (val max_entries i64) (val l1_ttl_ms i64) (val failsafe_ms i64) (val l2_fail_threshold i64) (val l2_cooldown_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result valve_node) 0) (ge (get result failsafe_ms) (get result l1_ttl_ms))))
+    (ret WeirValveCache)
+    (body
+      (let vn (select (ge valve_node 0) valve_node 0))
+      (let t1 (select (lt l1_ttl_ms 0) 0 (select (gt l1_ttl_ms 86400000) 86400000 l1_ttl_ms)))
+      (let fs0 (select (lt failsafe_ms t1) t1 failsafe_ms))
+      (let fs (select (gt fs0 604800000) 604800000 fs0))
+      (let hc (call hyb::hybrid_new pod_id max_entries l2_fail_threshold l2_cooldown_ms))
+      (ret (new WeirValveCache vn t1 fs hc))))
+
+  (fn weir_cache_lookup
+    (params (mut vc WeirValveCache) (ref key bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result action) 0) (le (get result action) 5)))
+    (ret hyb::HybridPlan)
+    (body (ret (call hyb::hybrid_plan_get (get vc cache) key now_ms))))
+
+  (fn weir_cache_populate
+    (params (mut vc WeirValveCache) (ref key bytes) (ref value bytes) (ref tag bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (not result)))
+    (ret bool)
+    (body
+      (if (eq (len key) 0) (then (ret false)))
+      (ret (call hyb::hybrid_on_l2_hit (get vc cache) key value tag (get vc l1_ttl_ms) (get vc failsafe_ms) now_ms))))
+
+  (fn weir_cache_populate_negative
+    (params (mut vc WeirValveCache) (ref key bytes) (ref tag bytes) (val neg_ttl_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (or (eq (len key) 0) (lt neg_ttl_ms 1)) (not result)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_on_negative_miss (get vc cache) key tag neg_ttl_ms now_ms))))
+
+  (fn weir_cache_begin_load
+    (params (mut vc WeirValveCache) (ref key bytes) (val lease_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (or (eq (len key) 0) (lt lease_ms 1)) (not result)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_begin_load (get vc cache) key lease_ms now_ms))))
+
+  (fn weir_cache_end_load
+    (params (mut vc WeirValveCache) (ref key bytes))
+    (eff)
+    (ret unit)
+    (body (do (call hyb::hybrid_end_load (get vc cache) key)) (ret unit)))
+
+  (fn weir_cache_configure_retry_budget
+    (params (mut vc WeirValveCache) (val window_ms i64) (val max_ratio_bps i64) (val min_retries i64))
+    (eff)
+    (ret unit)
+    (body (do (call hyb::hybrid_configure_retry_budget (get vc cache) window_ms max_ratio_bps min_retries)) (ret unit)))
+
+  (fn weir_cache_allow_retry
+    (params (mut vc WeirValveCache) (val attempt i64) (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val seed i64) (val now_ms i64))
+    (eff alloc)
+    (req (and (ge base_ms 1) (le base_ms 300000) (ge max_ms base_ms) (le max_ms 300000) (ge seed 0)))
+    (ens (and (ge (get result reason) 0) (le (get result reason) 3) (ge (get result delay_ms) 0) (le (get result delay_ms) max_ms)))
+    (ret hyb::RetryDecision)
+    (body (ret (call hyb::hybrid_allow_retry (get vc cache) attempt max_attempts base_ms max_ms seed now_ms))))
+
+  (fn weir_cache_write_through
+    (params (mut vc WeirValveCache) (ref key bytes) (ref value bytes) (ref tag bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret "")))
+      (ret (call hyb::hybrid_on_set (get vc cache) key value tag (get vc l1_ttl_ms) (get vc failsafe_ms) now_ms))))
+
+  (fn weir_cache_bust_key
+    (params (mut vc WeirValveCache) (ref key bytes) (val hard_remove bool) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len key) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret "")))
+      (if hard_remove
+        (then (ret (call hyb::hybrid_on_remove (get vc cache) key now_ms))))
+      (ret (call hyb::hybrid_on_expire (get vc cache) key now_ms))))
+
+  (fn weir_cache_bust_tag
+    (params (mut vc WeirValveCache) (ref tag bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (eq (len tag) 0) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (eq (len tag) 0) (then (ret "")))
+      (ret (call hyb::hybrid_on_clear_tag (get vc cache) tag now_ms))))
+
+  (fn weir_cache_receive_backplane
+    (params (mut vc WeirValveCache) (ref raw_msg bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (lt (len raw_msg) 2) (not result)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_on_backplane_msg (get vc cache) raw_msg now_ms))))
+
+  (fn weir_cache_record_l2_error
+    (params (mut vc WeirValveCache) (val now_ms i64))
+    (eff)
+    (ret bool)
+    (body (ret (call hyb::hybrid_on_l2_error (get vc cache) now_ms))))
+
+  (fn weir_cache_use_failsafe
+    (params (mut vc WeirValveCache) (ref plan hyb::HybridPlan))
+    (eff)
+    (ens (eq result (get plan has_stale)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_use_failsafe (get vc cache) plan))))
+
+  (fn weir_cache_stats_json
+    (params (ref vc WeirValveCache) (val now_ms i64))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call hyb::hybrid_stats_json (get vc cache) now_ms))))
+)

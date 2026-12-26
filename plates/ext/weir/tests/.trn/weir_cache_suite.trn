@@ -1,0 +1,40 @@
+; Multi-pod Weir Valve Cache unit tests (`ext/weir/cache`).
+(module ext/weir/tests/weir_cache_suite
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use ext/cache/hybrid as hyb)
+  (use ext/weir/cache as wc)
+
+  (fn test_weir_multipod_valve_cache_bust_and_failsafe
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut pod1 (call wc::weir_cache_new "weir-pod-1" 1 32 30000 300000 2 15000))
+      (let_mut pod2 (call wc::weir_cache_new "weir-pod-2" 1 32 30000 300000 2 15000))
+      ; Both pods cache acct-vip-9 risk profile from DB/L2 -> avoid repeat DB lookups per Kafka message
+      (let _p1 (call wc::weir_cache_populate pod1 "acct:vip-9:risk" "low" "acct:vip-9" 1000))
+      (let _p2 (call wc::weir_cache_populate pod2 "acct:vip-9:risk" "low" "acct:vip-9" 1000))
+      (let h2 (call wc::weir_cache_lookup pod2 "acct:vip-9:risk" 2000))
+      (if (or (ne (get h2 action) hyb::PLAN_RETURN_L1_FRESH)
+              (not (call sl::bytes_eq (get h2 value) "low"))) (then (ret false)))
+      ; pod-1 consumes a Kafka change-feed event sanctioning acct-vip-9 -> busts tag across all pods!
+      (let bp_msg (call wc::weir_cache_bust_tag pod1 "acct:vip-9" 3000))
+      ; pod-1 suppresses its own echo; pod-2 applies the cross-pod bust!
+      (if (call wc::weir_cache_receive_backplane pod1 bp_msg 3005) (then (ret false)))
+      (if (not (call wc::weir_cache_receive_backplane pod2 bp_msg 3005)) (then (ret false)))
+      ; Now pod-2 sees stale L1 -> plans L2 probe (with Fail-Safe stale value preserved!)
+      (let p2_after (call wc::weir_cache_lookup pod2 "acct:vip-9:risk" 3010))
+      (if (or (ne (get p2_after action) hyb::PLAN_PROBE_L2) (not (get p2_after has_stale))) (then (ret false)))
+      ; If L2/DB hiccups (2 consecutive errors), pod-2 trips L2 breaker & serves Fail-Safe stale fallback!
+      (let _e1 (call wc::weir_cache_record_l2_error pod2 3015))
+      (if (not (call wc::weir_cache_record_l2_error pod2 3020)) (then (ret false)))
+      (let p2_fs (call wc::weir_cache_lookup pod2 "acct:vip-9:risk" 3030))
+      (let fs_ok (call wc::weir_cache_use_failsafe pod2 p2_fs))
+      (if (or (ne (get p2_fs action) hyb::PLAN_FACTORY_WITH_FAILSAFE) (not fs_ok)) (then (ret false)))
+      (let sj (call wc::weir_cache_stats_json pod2 3035))
+      (if (or (not (call jp::validate sj))
+              (ne (call jp::get_i64_or sj "backplane_invalidations" -1) 1)
+              (ne (call jp::get_i64_or sj "failsafe_activations" -1) 1)) (then (ret false)))
+      (ret true)))
+)

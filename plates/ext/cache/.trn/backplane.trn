@@ -1,0 +1,105 @@
+; FusionCache-style transport-agnostic Backplane codec & loop suppressor (`ext/cache/backplane`).
+(module ext/cache/backplane
+  (use std/core/cursor as cur)
+  (use std/json/builder as jb)
+  (use std/json/parser as jp)
+  (use ext/cache/l1 as l1)
+
+  (const BP_OP_INVALID i64 0)
+  (const BP_OP_SET i64 1)
+  (const BP_OP_REMOVE i64 2)
+  (const BP_OP_EXPIRE i64 3)
+  (const BP_OP_CLEAR_TAG i64 4)
+
+  (struct BackplaneMessage
+    (field ok bool)
+    (field op i64)
+    (field ts_ms i64)
+    (field origin_id bytes)
+    (field key bytes)
+    (field tag bytes))
+
+  (fn bp_encode
+    (params (ref origin_id bytes) (val op i64) (ref key bytes) (ref tag bytes) (val ts_ms i64))
+    (eff alloc)
+    (ens (implies (or (lt op 1) (gt op 4) (eq (len origin_id) 0)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (lt op 1) (gt op 4) (eq (len origin_id) 0)) (then (ret "")))
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_i64 j "v" 1))
+      (do (call jb::json_field_i64 j "op" op))
+      (do (call jb::json_field_str j "origin" origin_id))
+      (do (call jb::json_field_str j "key" key))
+      (do (call jb::json_field_str j "tag" tag))
+      (do (call jb::json_field_i64 j "ts" ts_ms))
+      (do (call jb::json_end_object j))
+      (ret (call jb::json_finish j))))
+
+  (fn bp_decode
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (and (ge (get result op) 0) (le (get result op) 4)
+              (implies (lt (len raw) 2) (not (get result ok)))))
+    (ret BackplaneMessage)
+    (body
+      (if (or (lt (len raw) 2) (not (call jp::validate raw)))
+        (then (ret (new BackplaneMessage false BP_OP_INVALID 0 "" "" ""))))
+      (let v (call jp::get_i64_or raw "v" 0))
+      (let op (call jp::get_i64_or raw "op" 0))
+      (let ts (call jp::get_i64_or raw "ts" 0))
+      (let orig (call jp::get_string_or raw "origin" ""))
+      (let key (call jp::get_string_or raw "key" ""))
+      (let tag (call jp::get_string_or raw "tag" ""))
+      (if (or (ne v 1) (lt op 1) (gt op 4) (eq (len orig) 0))
+        (then (ret (new BackplaneMessage false BP_OP_INVALID 0 "" "" ""))))
+      (if (and (ne op BP_OP_CLEAR_TAG) (eq (len key) 0))
+        (then (ret (new BackplaneMessage false BP_OP_INVALID 0 "" "" ""))))
+      (if (and (eq op BP_OP_CLEAR_TAG) (eq (len tag) 0))
+        (then (ret (new BackplaneMessage false BP_OP_INVALID 0 "" "" ""))))
+      (ret (new BackplaneMessage true op ts orig key tag))))
+
+  (fn bp_should_apply
+    (params (ref local_origin_id bytes) (ref msg BackplaneMessage))
+    (eff)
+    (ens (implies (or (not (get msg ok)) (lt (get msg op) 1) (gt (get msg op) 4) (eq (len local_origin_id) 0))
+                  (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get msg ok)) (lt (get msg op) 1) (gt (get msg op) 4) (eq (len local_origin_id) 0))
+        (then (ret false)))
+      (let orig (get msg origin_id))
+      (if (and (eq (len orig) (len local_origin_id))
+               (call cur::slices_eq orig 0 (len orig) local_origin_id 0 (len local_origin_id)))
+        (then (ret false)))
+      (ret true)))
+
+  (fn bp_apply_to_l1
+    (params (mut c l1::L1Cache) (ref local_origin_id bytes) (ref raw bytes) (val now_ms i64))
+    (eff alloc)
+    (ens (and (eq (get c max_entries) (old (get c max_entries)))
+              (implies (lt (len raw) 2) (not result))))
+    (ret bool)
+    (body
+      (if (lt (len raw) 2) (then (ret false)))
+      (let msg (call bp_decode raw))
+      (if (not (call bp_should_apply local_origin_id msg)) (then (ret false)))
+      (let op (get msg op))
+      (if (eq op BP_OP_REMOVE)
+        (then
+          (let _r (call l1::l1_remove c (get msg key)))
+          (do (call l1::l1_record_backplane_invalidation c))
+          (ret true)))
+      (if (or (eq op BP_OP_SET) (eq op BP_OP_EXPIRE))
+        (then
+          (let _e (call l1::l1_expire_soft c (get msg key) now_ms))
+          (do (call l1::l1_record_backplane_invalidation c))
+          (ret true)))
+      (if (eq op BP_OP_CLEAR_TAG)
+        (then
+          (let _t (call l1::l1_invalidate_tag c (get msg tag) now_ms false))
+          (do (call l1::l1_record_backplane_invalidation c))
+          (ret true)))
+      (ret false)))
+)

@@ -28,6 +28,7 @@ Apache Kafka streaming (`ext/kafka/cluster`, RecordBatch v2 + `zstd`) and dynami
 - `std/net` (allow: `alloc, net`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
+- `ext/cache` (allow: `alloc`)
 - `ext/weir` (allow: `alloc`)
 - `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/cli` (allow: `alloc, io`)
