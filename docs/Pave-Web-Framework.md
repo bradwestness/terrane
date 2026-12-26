@@ -19,23 +19,27 @@
 
 ---
 
-## Quick Start: Scaffold a Pave App in 10 Seconds
+## Quick Start & Agent-Assisted Setup (`terrane init --pave` / `--api`)
 
-Terrane ships two Pave project generators out of the box:
+Terrane ships two Pave project generators out of the box (`--pave` is an alias for `--web`), both bundling `.mcp.json`, a Pave-aware `AGENTS.md`, **`.agents/skills/pave-architect/SKILL.md`**, pre-wired `/healthz` + `/readyz` + Prometheus `/metrics` (`ext/pave/ops`), and a zero-socket `tests/app_suite.trn.v.md` (`ext/pave/testing`):
 
 ```bash
-# Full-stack HATEOAS web app (views/index.html, fingerprinted assets/app.css, 422 FormErrors, Pave client)
-terrane init my-web-app --web
+# Full-stack HATEOAS web app (views/, assets/, 422 FormErrors, ops endpoints, tests/, pave-architect skill)
+terrane init my-web-app --pave
 cd my-web-app
 terrane verify .
-terrane dev . --open
+terrane test .
+terrane dev . -- --port 8080
 
-# High-performance JSON REST API (:id:int routing, 405 Allow, RFC 9457 application/problem+json)
+# High-performance JSON REST API (:id:int routing, 405 Allow, RFC 9457 problem+json, ops endpoints, tests/, pave-architect skill)
 terrane init my-api --api
 cd my-api
 terrane verify .
-terrane run main.trn.v.md -- --port 8080
+terrane test .
+terrane run . -- --port 8080
 ```
+
+When you open the scaffolded project in your coding agent, the bundled **`pave-architect`** skill interviews you about persistence (SQLite/Postgres/MySQL/MSSQL/Mongo/Redis), caching (`ext/cache`), auth (Sessions+CSRF, JWT, Google/OIDC, Entra, CEL RBAC), realtime SSE/WS, and OpenTelemetry, then calls MCP oracle tools **`terrane_pave_plan`** (generating the least-privilege permissions, dependencies, middleware stack, and secret-file conventions) and **`terrane_pave_audit`** (verifying permission hygiene, CSRF coverage, ops routes, secret safety, and tests before shipping).
 
 ### Standard Pave Plate Layout
 

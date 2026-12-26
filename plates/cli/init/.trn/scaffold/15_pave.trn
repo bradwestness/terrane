@@ -1,0 +1,40 @@
+; Pave Architect skill, AGENTS.md addendum, and starter ext/pave/testing suite (`cli/init/scaffold`, part 1b).
+(module cli/init/scaffold
+  (const PAVE_AGENTS_SUFFIX bytes "\n## Pave Architect Workflow\n- This repository is a **Pave** web/API project (`ext/http/app` + `ext/pave`).\n- Before adding persistence, auth, caching, realtime, or routes, read `.agents/skills/pave-architect/SKILL.md`.\n- Call MCP tools `terrane_pave_plan` (before wiring modules) and `terrane_pave_audit` (before shipping) via `.mcp.json`.\n- Run `terrane verify .`, `terrane test .` (zero-socket `ext/pave/testing`), and `terrane dev . -- --port 8080`.\n")
+
+  (const PAVE_SKILL_MD bytes "---\nname: pave-architect\ndescription: Interactive systems & web architecture skill for designing, hardening, and evolving Z3-verified Terrane Pave web apps and JSON APIs (--web/--pave/--api).\n---\n\n# Pave Architect — Interactive Setup & Evolution Loop\n\nFollow this spec-first workflow whenever the user wants to configure or expand a Pave web app or REST API.\n\n## Step 1: Interview the User (Keep It Crisp)\nAsk concise questions covering:\n1. **App Shape & UX:** Server-rendered hypermedia HTML + partials (`ext/pave/{app,forms,hyper}`, `views/`, `assets/`) vs pure JSON REST API (`--api`, RFC 9457 `problem+json` + OpenAPI) vs optional real-time SSE/WebSockets (`ext/pave/realtime`).\n2. **Persistence & Caching:** None, SQLite (`ext/sqlite` + `terrane gen db schema.sql`), Postgres (`ext/postgres`), MySQL/MSSQL/Mongo/Redis, and optional L1/L2 hybrid caching (`ext/cache`).\n3. **Auth & Authorization:** None, Cookie Sessions + CSRF (`ext/auth/session` + `ext/pave/guard::require_csrf`), JWT Bearer (`ext/auth/jwt`), Google/OIDC OAuth2 (`ext/pave/oidc`), Entra WLI (`ext/auth/entra`), and optional CEL RBAC/ABAC policies (`ext/cel` + `require_cel_policy`).\n4. **Observability, Config & Background Jobs:** `/healthz` + `/readyz` + Prometheus `/metrics` (`ext/pave/ops` + `ext/otel/http` RED histograms + OTLP push), layered `ext/config` secret hygiene (`*_FILE` / `$CREDENTIALS_DIRECTORY`), and background workers/cron (`ext/host`).\n5. **Client Interactivity:** Zero-JS Pave hypermedia (`pave-get`/`pave-post`) vs `client/` `@wasm` islands.\n\n## Step 2: Plan via MCP Oracle Before Editing Code\n1. Call `terrane_pave_plan` with the chosen options (`mode`, `db`, `auth`, `cache`, `realtime`, `otel`, `cel_authz`, `browser_wasm`).\n2. Review the returned least-privilege `permissions`, `dependencies`, `middleware_order`, `routes`, `env_secrets`, and `gen_commands` with the user.\n3. Use `terrane_std_catalog` (`scope: \"ext\"`, `filter: \"pave\"` / `\"auth\"` / `\"sqlite\"` / `\"otel\"`) to verify exact exported signatures.\n\n## Step 3: Author Specs First, Wire Modules, Audit & Verify\n1. Update `_plate.trn.v.md` (`## Permissions` & `## Dependencies`) and `main.trn.v.md` first.\n2. Run `terrane gen db schema.sql` when using SQL persistence; author `views/*.html` and `assets/*` (use inline Lucide SVG icons, never raw Unicode glyphs/emoji).\n3. Keep secrets out of source/specs (`ext/config/loader::config_get_secret`), enforce `require_csrf` on mutating cookie-auth routes, and mount `ext/pave/ops::handle_ops_routes`.\n4. Add zero-socket route tests in `tests/app_suite.trn.v.md` using `ext/pave/testing` (`test_get`, `test_post_form`, `test_pave_post`).\n5. Call `terrane_pave_audit` (`path: \".\"`) and resolve every error/warning.\n6. Run `terrane verify . && terrane test .` and iterate live with `terrane dev . -- --port 8080`.\n")
+
+  (fn build_pave_test_md
+    (params (ref ident bytes) (val is_api bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 640))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n\nZero-socket in-process Pave controller tests (`ext/pave/testing`) verifying ops endpoints and core routes.\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n## Tests\n\n### `test_ops_health_ready_and_metrics() -> bool`\nVerifies `GET /healthz`, `GET /readyz`, and Prometheus `GET /metrics` return `200 OK`.\n\n### `test_primary_routes() -> bool`\n"))
+      (if is_api
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb "Verifies `GET /api/items/42` returns JSON `200 OK` and unknown routes return `404` RFC 9457 Problem JSON.\n")))
+        (else (do (call std/alloc/str_buf::str_buf_push_bytes sb "Verifies `GET /` returns HTML `200 OK`, `POST /greet` validates empty input (`422`), and valid input returns `200 OK`.\n"))))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_pave_test_trn
+    (params (ref ident bytes) (val is_api bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1024))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n  (use ext/pave/ops as ops)\n  (use ext/pave/testing as t)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main as app_main)\n\n  (fn test_ops_health_ready_and_metrics\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ret bool)\n    (body\n      (let m (call ops::ops_new))\n      (let h (call app_main::make_handler m))\n      (let r_hz (call t::test_get h \"/healthz\"))\n      (let r_rz (call t::test_get h \"/readyz\"))\n      (let r_mt (call t::test_get h \"/metrics\"))\n      (ret (and (eq (get r_hz status) 200)\n                (call t::test_resp_contains r_hz \"\\\"status\\\":\\\"ok\\\"\")\n                (eq (get r_rz status) 200)\n                (eq (get r_mt status) 200)\n                (call t::test_resp_contains r_mt \"pave_http_requests_total\")))))\n\n  (fn test_primary_routes\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ret bool)\n    (body\n      (let m (call ops::ops_new))\n      (let h (call app_main::make_handler m))\n"))
+      (if is_api
+        (then
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb "      (let r_ok (call t::test_get h \"/api/items/42\"))\n      (let r_404 (call t::test_get h \"/api/missing\"))\n      (ret (and (eq (get r_ok status) 200)\n                (call t::test_resp_contains r_ok \"\\\"id\\\":42\")\n                (eq (get r_404 status) 404)\n                (call t::test_resp_contains r_404 \"Not Found\")))))\n)\n")))
+        (else
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb "      (let r_idx (call t::test_get h \"/\"))\n      (let r_bad (call t::test_pave_post h \"/greet\" \"name=\"))\n      (let r_ok (call t::test_pave_post h \"/greet\" \"name=Terrane\"))\n      (ret (and (eq (get r_idx status) 200)\n                (call t::test_resp_contains r_idx \"<form\")\n                (eq (get r_bad status) 422)\n                (eq (get r_ok status) 200)\n                (call t::test_resp_contains r_ok \"Hello, Terrane!\")))))\n)\n"))))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+)

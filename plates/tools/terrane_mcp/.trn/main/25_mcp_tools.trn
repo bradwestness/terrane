@@ -260,6 +260,30 @@
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "weir simulate output too large" true))))
       (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw sjson false))))
 
+  ; Tool 12 (`terrane_pave_plan`) & Tool 13 (`terrane_pave_audit`): Pave Architect oracle.
+  (fn mcp_tool_pave
+    (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes))
+    (eff alloc fs)
+    (req (le (len id_raw) 256))
+    (ret bytes)
+    (body
+      (if (eq tool_id 12)
+        (then
+          (if (gt (len args_raw) 65536)
+            (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "pave plan arguments too large" true))))
+          (let pjson (call cli/init/pave_oracle::pave_plan_json args_raw))
+          (if (gt (len pjson) 1048576)
+            (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "pave plan output too large" true))))
+          (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw pjson false))))
+      (let p_arg (call std/json/parser::get_string_or args_raw "path" "."))
+      (let root (select (gt (len p_arg) 0) p_arg "."))
+      (if (gt (len root) 512)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "pave audit path too long" true))))
+      (let ajson (call cli/init/pave_oracle::pave_audit_project_json root))
+      (if (gt (len ajson) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "pave audit output too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw ajson false))))
+
   (fn mcp_dispatch_tool_stateful
     (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
     (eff alloc io fs smt proc)
@@ -278,6 +302,8 @@
         (then (ret (call mcp_std_catalog id_raw args_raw))))
       (if (or (eq tool_id 10) (eq tool_id 11))
         (then (ret (call mcp_tool_weir tool_id id_raw args_raw))))
+      (if (or (eq tool_id 12) (eq tool_id 13))
+        (then (ret (call mcp_tool_pave tool_id id_raw args_raw))))
       (let src_arg (call std/json/parser::get_string_or args_raw "source" ""))
       (let path_arg (call std/json/parser::get_string_or args_raw "path" ""))
       (let has_src (gt (len src_arg) 0))

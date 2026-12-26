@@ -1,0 +1,320 @@
+; Pure MCP oracle helpers for Pave Architect (`terrane_pave_plan` & `terrane_pave_audit`).
+(module cli/init/pave_oracle
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+
+  (fn has_sub
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body (ret (ge (call cur::index_of_slice hay 0 needle) 0))))
+
+  (fn join_path
+    (params (ref root bytes) (ref rel bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let rl (len root))
+      (if (or (eq rl 0) (and (eq rl 1) (eq (load_u8 root 0) 46))) (then (ret rel)))
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b root))
+      (let last (load_u8 root (sub rl 1)))
+      (if (and (ne last 47) (ne last 92)) (then (do (call sb::str_buf_push_u8 b 47))))
+      (do (call sb::str_buf_push_bytes b rel))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn push_jstr_item
+    (params (mut b sb::StrBuf) (mut cnt buf) (ref val_s bytes))
+    (eff alloc)
+    (req (ge (len cnt) 1))
+    (ret unit)
+    (body
+      (let c (load cnt 0))
+      (if (gt c 0) (then (do (call sb::str_buf_push_u8 b 44))))
+      (do (call sb::str_buf_push_json_str b val_s))
+      (if (lt c 10000) (then (store cnt 0 (add c 1))))
+      (ret unit)))
+
+  (fn push_finding
+    (params (mut b sb::StrBuf) (mut cnt buf) (mut err_cnt buf) (val is_err bool)
+            (ref code bytes) (ref msg bytes) (ref hint bytes))
+    (eff alloc)
+    (req (and (ge (len cnt) 1) (ge (len err_cnt) 1)))
+    (ret unit)
+    (body
+      (let c (load cnt 0))
+      (if (gt c 0) (then (do (call sb::str_buf_push_u8 b 44))))
+      (do (call sb::str_buf_push_bytes b "{\"severity\":\""))
+      (do (call sb::str_buf_push_bytes b (select is_err "error" "warn")))
+      (do (call sb::str_buf_push_bytes b "\",\"code\":"))
+      (do (call sb::str_buf_push_json_str b code))
+      (do (call sb::str_buf_push_bytes b ",\"message\":"))
+      (do (call sb::str_buf_push_json_str b msg))
+      (do (call sb::str_buf_push_bytes b ",\"fix_hint\":"))
+      (do (call sb::str_buf_push_json_str b hint))
+      (do (call sb::str_buf_push_u8 b 125))
+      (if (lt c 10000) (then (store cnt 0 (add c 1))))
+      (if is_err
+        (then
+          (let ec (load err_cnt 0))
+          (if (lt ec 10000) (then (store err_cnt 0 (add ec 1))))))
+      (ret unit)))
+
+  (fn pave_plan_json
+    (params (ref args_json bytes))
+    (eff alloc)
+    (req (le (len args_json) 65536))
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let mode_raw (call jp::get_string_or args_json "mode" "web"))
+      (let is_api (call cur::bytes_eq mode_raw "api"))
+      (let mode (select is_api "api" "web"))
+      (let db (call jp::get_string_or args_json "db" "none"))
+      (let auth (call jp::get_string_or args_json "auth" "none"))
+      (let cache (call jp::get_string_or args_json "cache" "none"))
+      (let realtime (call jp::get_bool_or args_json "realtime" false))
+      (let otel (call jp::get_bool_or args_json "otel" true))
+      (let cel_authz (call jp::get_bool_or args_json "cel_authz" false))
+      (let browser_wasm (call jp::get_bool_or args_json "browser_wasm" false))
+
+      (let has_db (not (call cur::bytes_eq db "none")))
+      (let is_sqlite (call cur::bytes_eq db "sqlite"))
+      (let is_pg (call cur::bytes_eq db "postgres"))
+      (let is_mysql (call cur::bytes_eq db "mysql"))
+      (let is_mssql (call cur::bytes_eq db "mssql"))
+      (let is_mongo (call cur::bytes_eq db "mongo"))
+      (let is_redis_db (call cur::bytes_eq db "redis"))
+      (let has_auth (not (call cur::bytes_eq auth "none")))
+      (let is_sess (call cur::bytes_eq auth "session"))
+      (let is_jwt (call cur::bytes_eq auth "jwt"))
+      (let is_oidc (call cur::bytes_eq auth "oidc"))
+      (let is_entra (call cur::bytes_eq auth "entra"))
+      (let has_cache (not (call cur::bytes_eq cache "none")))
+      (let is_redis_cache (call cur::bytes_eq cache "redis_hybrid"))
+      (let needs_csrf (or is_sess is_oidc))
+
+      (let b (call sb::str_buf_new 2048))
+      (let cnt (alloc 1))
+      (do (call sb::str_buf_push_bytes b "{\"ok\":true,\"mode\":"))
+      (do (call sb::str_buf_push_json_str b mode))
+      (do (call sb::str_buf_push_bytes b ",\"init_command\":"))
+      (do (call sb::str_buf_push_json_str b (select is_api "terrane init <name> --api" "terrane init <name> --pave")))
+
+      ; 1. Least-privilege ## Permissions
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b ",\"permissions\":["))
+      (do (call push_jstr_item b cnt "alloc"))
+      (if (or otel realtime) (then (do (call push_jstr_item b cnt "async"))))
+      (do (call push_jstr_item b cnt "clock"))
+      (if (or (not is_api) is_sqlite has_auth has_db) (then (do (call push_jstr_item b cnt "fs"))))
+      (do (call push_jstr_item b cnt "io"))
+      (do (call push_jstr_item b cnt "net"))
+      (if (or has_auth otel is_pg is_mysql is_mssql is_mongo is_redis_db is_redis_cache)
+        (then (do (call push_jstr_item b cnt "rng"))))
+
+      ; 2. Exact ## Dependencies
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b "],\"dependencies\":["))
+      (do (call push_jstr_item b cnt "std"))
+      (do (call push_jstr_item b cnt "ext/http"))
+      (do (call push_jstr_item b cnt "ext/pave"))
+      (do (call push_jstr_item b cnt "ext/config"))
+      (if is_sqlite (then (do (call push_jstr_item b cnt "ext/sqlite"))))
+      (if is_pg (then (do (call push_jstr_item b cnt "ext/postgres"))))
+      (if is_mysql (then (do (call push_jstr_item b cnt "ext/mysql"))))
+      (if is_mssql (then (do (call push_jstr_item b cnt "ext/mssql"))))
+      (if is_mongo (then (do (call push_jstr_item b cnt "ext/mongo"))))
+      (if (or is_redis_db is_redis_cache) (then (do (call push_jstr_item b cnt "ext/redis"))))
+      (if has_auth (then (do (call push_jstr_item b cnt "ext/auth"))))
+      (if has_cache (then (do (call push_jstr_item b cnt "ext/cache"))))
+      (if otel (then (do (call push_jstr_item b cnt "ext/otel"))))
+      (if cel_authz (then (do (call push_jstr_item b cnt "ext/cel"))))
+
+      ; 3. Middleware order
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b "],\"middleware_order\":["))
+      (do (call push_jstr_item b cnt "ext/pave/ops::handle_ops_routes (/healthz, /readyz, /metrics)"))
+      (if (not is_api) (then (do (call push_jstr_item b cnt "ext/pave/app::handle_dev_and_favicon"))))
+      (do (call push_jstr_item b cnt "ext/pave/guard::security_headers_and_csp"))
+      (if otel (then (do (call push_jstr_item b cnt "ext/otel/http::app_begin_span + app_finish_span (W3C traceparent + Server-Timing)"))))
+      (if needs_csrf (then (do (call push_jstr_item b cnt "ext/pave/guard::require_csrf (mutating routes)"))))
+      (if is_sess (then (do (call push_jstr_item b cnt "ext/pave/guard::require_session"))))
+      (if is_oidc (then (do (call push_jstr_item b cnt "ext/pave/oidc::oidc_session_middleware"))))
+      (if is_jwt (then (do (call push_jstr_item b cnt "ext/auth/jwt::verify_bearer_hs256_or_rs256"))))
+      (if is_entra (then (do (call push_jstr_item b cnt "ext/auth/entra::verify_managed_identity_or_wli"))))
+      (if cel_authz (then (do (call push_jstr_item b cnt "ext/pave/guard::require_cel_policy"))))
+      (do (call push_jstr_item b cnt "route_handlers"))
+
+      ; 4. Recommended routes
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b "],\"routes\":["))
+      (do (call push_jstr_item b cnt "GET /healthz"))
+      (do (call push_jstr_item b cnt "GET /readyz"))
+      (do (call push_jstr_item b cnt "GET /metrics"))
+      (if (not is_api)
+        (then
+          (do (call push_jstr_item b cnt "GET /"))
+          (do (call push_jstr_item b cnt "GET /static/*")))
+        (else
+          (do (call push_jstr_item b cnt "GET /api/items/:id:int"))))
+      (if (or is_sess is_oidc)
+        (then
+          (do (call push_jstr_item b cnt "GET /auth/login"))
+          (do (call push_jstr_item b cnt "POST /auth/logout"))))
+      (if is_oidc (then (do (call push_jstr_item b cnt "GET /auth/callback"))))
+      (if realtime (then (do (call push_jstr_item b cnt "GET /events (SSE via ext/pave/realtime)"))))
+
+      ; 5. Env & Secret-file conventions
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b "],\"env_secrets\":["))
+      (if is_sqlite (then (do (call push_jstr_item b cnt "APP_DB_PATH (default ./data/app.db)"))))
+      (if (or is_pg is_mysql is_mssql is_mongo) (then (do (call push_jstr_item b cnt "DATABASE_URL_FILE (loaded via ext/config/secret)"))))
+      (if (or is_redis_db is_redis_cache) (then (do (call push_jstr_item b cnt "REDIS_URL_FILE (loaded via ext/config/secret)"))))
+      (if (or is_sess is_oidc) (then (do (call push_jstr_item b cnt "SESSION_SECRET_FILE (32-byte key via ext/config/secret)"))))
+      (if is_oidc
+        (then
+          (do (call push_jstr_item b cnt "OIDC_CLIENT_ID"))
+          (do (call push_jstr_item b cnt "OIDC_CLIENT_SECRET_FILE"))
+          (do (call push_jstr_item b cnt "OIDC_REDIRECT_URI"))))
+      (if is_jwt (then (do (call push_jstr_item b cnt "JWT_SECRET_FILE or OIDC_JWKS_URL"))))
+      (if is_entra (then (do (call push_jstr_item b cnt "AZURE_TENANT_ID + AZURE_CLIENT_ID + AZURE_FEDERATED_TOKEN_FILE"))))
+      (if otel (then (do (call push_jstr_item b cnt "OTEL_EXPORTER_OTLP_ENDPOINT (optional OTLP push)"))))
+
+      ; 6. Codegen & verification commands
+      (store cnt 0 0)
+      (do (call sb::str_buf_push_bytes b "],\"gen_commands\":["))
+      (if (or is_sqlite is_pg is_mysql)
+        (then (do (call push_jstr_item b cnt "terrane gen db schema.sql --name db -o plates/db"))))
+      (if is_api
+        (then (do (call push_jstr_item b cnt "terrane openapi . -o openapi.json"))))
+      (if browser_wasm
+        (then (do (call push_jstr_item b cnt "Place @wasm modules in client/ for zero-Node browser bundling"))))
+      (do (call push_jstr_item b cnt "terrane verify . && terrane test ."))
+      (do (call push_jstr_item b cnt "terrane dev . -- --port 8080"))
+      (do (call sb::str_buf_push_bytes b "]}"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn pave_audit_project_json
+    (params (ref root bytes))
+    (eff alloc fs)
+    (req (le (len root) 512))
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let p_plate (call join_path root "_plate.trn.v.md"))
+      (let p_main_md (call join_path root "main.trn.v.md"))
+      (let p_main_trn (call join_path root ".trn/main.trn"))
+      (let p_view (call join_path root "views/index.html"))
+      (let p_test (call join_path root "tests/app_suite.trn.v.md"))
+
+      (let has_plate (host fs.exists p_plate))
+      (let has_main_md (host fs.exists p_main_md))
+      (let has_main_trn (host fs.exists p_main_trn))
+      (let plate_s (select has_plate (host fs.read_bytes p_plate) ""))
+      (let main_md_s (select has_main_md (host fs.read_bytes p_main_md) ""))
+      (let main_trn_s (select has_main_trn (host fs.read_bytes p_main_trn) ""))
+
+      (let is_web (or (host fs.exists p_view) (call has_sub plate_s "## Assets") (call has_sub main_trn_s "views/")))
+      (let mode (select is_web "web" (select (call has_sub main_trn_s "ext/http/app") "api" "unknown")))
+
+      (let f_sb (call sb::str_buf_new 1024))
+      (let f_cnt (alloc 1))
+      (let e_cnt (alloc 1))
+      (store f_cnt 0 0)
+      (store e_cnt 0 0)
+      (let_mut passed 0)
+
+      ; Check 1: Required manifest & main spec
+      (if (and has_plate has_main_md has_main_trn)
+        (then (set passed (add passed 1)))
+        (else
+          (do (call push_finding f_sb f_cnt e_cnt true "MISSING_MANIFEST"
+                "Pave project is missing _plate.trn.v.md, main.trn.v.md, or .trn/main.trn."
+                "Scaffold with `terrane init <name> --pave` or `terrane init <name> --api`."))))
+
+      ; Check 2: Over-broad permissions (proc/smt/wasm in web/API plate)
+      (if (or (call has_sub plate_s "proc") (call has_sub plate_s "smt") (call has_sub plate_s "wasm"))
+        (then
+          (do (call push_finding f_sb f_cnt e_cnt false "OVERBROAD_PERMISSIONS"
+                "Web/API Plate ## Permissions includes high-privilege capabilities (proc, smt, or wasm)."
+                "Restrict ## Permissions to least privilege (e.g. `Only: alloc, async, clock, fs, io, net, rng`).")))
+        (else (set passed (add passed 1))))
+
+      ; Check 3: DB/Auth dependency permissions alignment
+      (let needs_fs (call has_sub plate_s "ext/sqlite"))
+      (let needs_net (or (call has_sub plate_s "ext/postgres") (call has_sub plate_s "ext/pave/oidc") (call has_sub main_trn_s "ext/pave/oidc")))
+      (let has_fs_p (call has_sub plate_s "fs"))
+      (let has_net_p (call has_sub plate_s "net"))
+      (if (and needs_fs (not has_fs_p))
+        (then
+          (do (call push_finding f_sb f_cnt e_cnt true "MISSING_DB_PERM"
+                "Plate depends on ext/sqlite but ## Permissions does not grant `fs`."
+                "Add `fs` to `## Permissions` in _plate.trn.v.md and main.trn.v.md.")))
+        (elif (and needs_net (not has_net_p))
+          (do (call push_finding f_sb f_cnt e_cnt true "MISSING_NET_PERM"
+                "Plate uses Postgres or OIDC but ## Permissions does not grant `net`."
+                "Add `net` (and `clock, rng` for TLS/OAuth) to `## Permissions`.")))
+        (else (set passed (add passed 1))))
+
+      ; Check 4: Ops routes (/healthz, /readyz, /metrics)
+      (if (or (call has_sub main_trn_s "handle_ops_routes")
+              (and (call has_sub main_trn_s "/healthz") (call has_sub main_trn_s "/metrics")))
+        (then (set passed (add passed 1)))
+        (else
+          (do (call push_finding f_sb f_cnt e_cnt false "MISSING_OPS_ROUTES"
+                "App handler does not mount /healthz, /readyz, and Prometheus /metrics."
+                "Call `ext/pave/ops::handle_ops_routes` (or `ext/otel/http::app_handle_otel_metrics`) at the top of your handler."))))
+
+      ; Check 5: CSRF protection when cookie sessions/OIDC + mutating routes exist
+      (let uses_cookie_auth (or (call has_sub main_trn_s "ext/auth/session") (call has_sub main_trn_s "ext/pave/oidc") (call has_sub main_trn_s "require_session")))
+      (let has_mut_route (or (call has_sub main_trn_s "\"POST\"") (call has_sub main_trn_s "\"PUT\"") (call has_sub main_trn_s "\"DELETE\"")))
+      (let has_csrf (or (call has_sub main_trn_s "require_csrf") (call has_sub main_trn_s "ext/auth/csrf") (call has_sub main_trn_s "csrf_verify")))
+      (if (and uses_cookie_auth has_mut_route (not has_csrf))
+        (then
+          (do (call push_finding f_sb f_cnt e_cnt true "MISSING_CSRF_GUARD"
+                "Cookie session/OIDC auth is combined with mutating HTTP routes without CSRF verification."
+                "Call `ext/pave/guard::require_csrf` on POST/PUT/DELETE handlers and emit `<meta name=\"csrf-token\">` for ext/pave/client.")))
+        (else (set passed (add passed 1))))
+
+      ; Check 6: Plaintext hardcoded secret detection
+      (let bad_sec (or (call has_sub main_trn_s "CLIENT_SECRET=")
+                       (call has_sub main_trn_s "SESSION_SECRET=")
+                       (call has_sub main_trn_s "DB_PASSWORD=")
+                       (call has_sub main_md_s "CLIENT_SECRET=")
+                       (call has_sub main_md_s "SESSION_SECRET=")))
+      (if bad_sec
+        (then
+          (do (call push_finding f_sb f_cnt e_cnt true "PLAINTEXT_SECRET"
+                "Detected hardcoded secret literal in spec or module source."
+                "Load secrets via `ext/config/loader::config_get_secret` (`*_FILE` or `$CREDENTIALS_DIRECTORY`).")))
+        (else (set passed (add passed 1))))
+
+      ; Check 7: In-process Pave test suite
+      (if (host fs.exists p_test)
+        (then (set passed (add passed 1)))
+        (else
+          (do (call push_finding f_sb f_cnt e_cnt false "MISSING_PAVE_TESTS"
+                "No in-process `tests/app_suite.trn.v.md` found."
+                "Add zero-socket controller tests using `ext/pave/testing` (`test_get`, `test_post_form`, `test_pave_post`) and run `terrane test .`."))))
+
+      (let ok (eq (load e_cnt 0) 0))
+      (let out (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_bytes out "{\"ok\":"))
+      (do (call sb::str_buf_push_bytes out (select ok "true" "false")))
+      (do (call sb::str_buf_push_bytes out ",\"project_dir\":"))
+      (do (call sb::str_buf_push_json_str out root))
+      (do (call sb::str_buf_push_bytes out ",\"mode\":"))
+      (do (call sb::str_buf_push_json_str out mode))
+      (do (call sb::str_buf_push_bytes out ",\"checks_passed\":"))
+      (do (call sb::str_buf_push_i64 out passed))
+      (do (call sb::str_buf_push_bytes out ",\"checks_total\":7,\"findings\":["))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish f_sb)))
+      (do (call sb::str_buf_push_bytes out "]}"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+)
