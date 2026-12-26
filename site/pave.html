@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Pave — The App Framework Family for Terrane</title>
+  <meta name="description" content="Pave is the three-pronged paved path for building verified apps in Terrane: Pave for Web, Pave Native for Linux/macOS/Windows desktop, and Pave Mobile for iOS and Android—sharing one Z3-verified core." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://terrane.westness.cc/pave.html" />
+  <meta name="theme-color" content="#f9f6ee" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1b1814" media="(prefers-color-scheme: dark)" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Terrane" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Pave — The App Framework Family for Terrane" />
+  <meta property="og:description" content="One Z3-verified pure core. Three paved paths: Pave (Web), Pave Native (Linux, macOS, Windows), and Pave Mobile (iOS, Android)—zero Node, zero npm, zero Electron." />
+  <meta property="og:url" content="https://terrane.westness.cc/pave.html" />
+  <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
+
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Terrane" width="24" height="24" />
+        <span class="brand-wordmark">Terrane</span>
+        <span class="brand-edition">Reference Monograph</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="./">Overview</a>
+        <a href="pave.html" aria-current="page">Pave</a>
+        <a href="videos.html">Videos</a>
+        <a href="./#playground">Workbench</a>
+        <a href="api/index.html">API Docs</a>
+        <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/terrane">GitHub</a>
+      </nav>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch reading lamp theme" title="Switch reading lamp theme">
+        <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="ency-shell">
+    <aside class="ency-toc" aria-label="Table of contents">
+      <div class="toc-sticky">
+        <div class="toc-heading">Contents</div>
+        <ol class="toc-list">
+          <li><a href="#family"><span class="toc-num">1</span> The Pave Family</a></li>
+          <li><a href="#pave-web"><span class="toc-num">2</span> Pave (Web)</a></li>
+          <li><a href="#pave-native"><span class="toc-num">3</span> Pave Native (Desktop)</a></li>
+          <li><a href="#pave-mobile"><span class="toc-num">4</span> Pave Mobile (iOS &amp; Android)</a></li>
+          <li><a href="#comparison"><span class="toc-num">5</span> Platform Comparison</a></li>
+          <li><a href="#pave-refs"><span class="toc-num">6</span> Guides &amp; Examples</a></li>
+        </ol>
+        <div class="toc-links">
+          <div class="toc-subheading">Site &amp; Indexes</div>
+          <a href="./">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Terrane Monograph</span>
+          </a>
+          <a href="videos.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+            <span>Videos &amp; Playlist</span>
+          </a>
+          <a href="api/index.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Generated API Reference</span>
+          </a>
+          <a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+            <span>Pave Wiki Guide</span>
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="ency-article">
+      <header class="article-header">
+        <p class="article-kicker">Application Frameworks · Web · Desktop · Mobile</p>
+        <h1>Pave</h1>
+        <p class="article-deck">
+          The paved path for building formally verified applications on every platform in Terrane—sharing one Z3-proved core across Web, Desktop, and Mobile with zero Node.js, zero npm, and zero Electron.
+        </p>
+        <div class="article-meta">
+          <span>Pave (Web · Shipped)</span>
+          <span aria-hidden="true">·</span>
+          <span>Pave Native (Desktop · Phase 1 Shipped)</span>
+          <span aria-hidden="true">·</span>
+          <span>Pave Mobile (iOS &amp; Android · Roadmap)</span>
+        </div>
+      </header>
+
+      <details class="ency-toc-mobile">
+        <summary>
+          <svg class="toc-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          <span>Contents</span>
+        </summary>
+        <ol class="toc-list">
+          <li><a href="#family"><span class="toc-num">1</span> The Pave Family</a></li>
+          <li><a href="#pave-web"><span class="toc-num">2</span> Pave (Web)</a></li>
+          <li><a href="#pave-native"><span class="toc-num">3</span> Pave Native (Desktop)</a></li>
+          <li><a href="#pave-mobile"><span class="toc-num">4</span> Pave Mobile (iOS &amp; Android)</a></li>
+          <li><a href="#comparison"><span class="toc-num">5</span> Platform Comparison</a></li>
+          <li><a href="#pave-refs"><span class="toc-num">6</span> Guides &amp; Examples</a></li>
+        </ol>
+      </details>
+
+      <!-- Section 1: Family Overview -->
+      <section id="family" class="article-section lead-section">
+        <aside class="infobox" aria-label="Pave framework family summary">
+          <div class="infobox-head">
+            <img src="assets/logo.png" alt="Terrane emblem" width="56" height="56" />
+            <div>
+              <div class="infobox-title">Pave Family</div>
+              <div class="infobox-sub">Verified app frameworks for Terrane</div>
+            </div>
+          </div>
+          <table class="infobox-table">
+            <tbody>
+              <tr>
+                <th scope="row">Shared Core</th>
+                <td>Z3-verified <code>Only: alloc</code> logic + compile-time HTML/SVG views</td>
+              </tr>
+              <tr>
+                <th scope="row">Pave (Web)</th>
+                <td>15 <code>ext/pave/*</code> modules · HATEOAS Wasm · OIDC · SQLite (<strong>Shipped</strong>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Pave Native</th>
+                <td>Linux, macOS, Windows · OS WebViews + D-Bus SNI Tray + Theme Sync (<strong>Phase 1</strong>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Pave Mobile</th>
+                <td>Android NDK <code>.so</code> &amp; iOS static <code>.a</code> hosts (<strong>Roadmap</strong>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Footprint</th>
+                <td>Zero Node.js · Zero npm · Zero bundled Chromium</td>
+              </tr>
+              <tr>
+                <th scope="row">License</th>
+                <td>MIT</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="infobox-actions">
+            <a class="btn btn-primary btn-sm" href="#pave-web-demo">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+              <span>Watch Pave Demo</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+              <span>Pave Wiki</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/tree/main/examples/notes">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Notes App</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+              <span>Host Telemetry</span>
+            </a>
+          </div>
+        </aside>
+
+        <div class="prose-flow">
+          <p class="lead-para">
+            <strong>Pave</strong> is Terrane's three-pronged application framework family: one opinionated, formally verified paved path per platform—<strong>Pave</strong> for the web, <strong>Pave Native</strong> for desktop operating systems, and <strong>Pave Mobile</strong> for phones and tablets—all built atop the same <strong>Verified Pure Core</strong>.
+          </p>
+          <p>
+            Instead of maintaining separate JavaScript, Electron, Swift, and Kotlin stacks that duplicate domain logic and balloon into hundreds of megabytes of dependencies, Terrane separates every application along a compile-time capability seam. State machines, validation, formatting, HTML/SVG rendering, and alert logic live inside an <code>Only: alloc</code> Terrane core proved with Z3. Thin platform shells then bind that verified core to native HTTP servers and browser Wasm (<strong>Pave</strong>), OS WebViews and system trays (<strong>Pave Native</strong>), or native iOS and Android shells (<strong>Pave Mobile</strong>).
+          </p>
+          <p>
+            Because capability ceilings in <code>_plate.trn.v.md</code> are enforced mechanically by the compiler, the web framework (<code>plates/ext/pave/</code>) stays 100% free of C FFI, while desktop and mobile platform bindings stay strictly quarantined at the outer edge.
+          </p>
+        </div>
+
+        <!-- Engraved Monograph Diagram: Fig. 1 -->
+        <figure id="fig-pave-family" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 318" role="img" aria-label="Fig. 1: Architectural cross-section of the Pave family showing a shared Z3-verified pure core feeding Pave Web, Pave Native Desktop, and Pave Mobile">
+              <defs>
+                <pattern id="pave-pat-sandstone" width="12" height="12" patternUnits="userSpaceOnUse">
+                  <circle cx="3" cy="3" r="0.8" fill="var(--ink-muted)" opacity="0.35" />
+                  <circle cx="9" cy="8" r="0.7" fill="var(--ink-muted)" opacity="0.28" />
+                </pattern>
+                <pattern id="pave-pat-granite" width="18" height="18" patternUnits="userSpaceOnUse">
+                  <path d="M4 5h4M6 3v4M12 13h4M14 11v4" stroke="var(--slate)" stroke-width="0.85" opacity="0.32" fill="none" />
+                </pattern>
+                <marker id="pave-arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <rect class="geo-frame" x="6" y="6" width="808" height="306" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="296" rx="1" />
+
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">The Pave Application Family — Three Paved Paths Over One Verified Core</text>
+
+              <!-- Top Three Platform Prongs -->
+              <!-- Prong 1: Pave Web -->
+              <rect class="geo-stratum-crust" x="38" y="54" width="232" height="114" rx="2" />
+              <rect fill="url(#pave-pat-sandstone)" x="38" y="54" width="232" height="114" rx="2" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" x="38" y="54" width="232" height="114" rx="2" />
+              <text class="geo-label-caps" x="54" y="74" fill="var(--accent)">SHIPPED · EXT/PAVE</text>
+              <text class="geo-label-serif" x="54" y="96" font-size="16" font-weight="600">Pave (Web)</text>
+              <text class="geo-label-mono-muted" x="54" y="117">Compile-time HTML/XML/SVG</text>
+              <text class="geo-label-mono-muted" x="54" y="133">27 KB Wasm HATEOAS · PWA</text>
+              <text class="geo-label-mono-muted" x="54" y="149">OIDC · SSE/WS · SQLite · 0 Node</text>
+
+              <!-- Prong 2: Pave Native -->
+              <rect class="geo-stratum-crust" x="294" y="54" width="232" height="114" rx="2" />
+              <rect fill="url(#pave-pat-sandstone)" x="294" y="54" width="232" height="114" rx="2" />
+              <rect fill="none" stroke="var(--accent)" stroke-width="1.4" x="294" y="54" width="232" height="114" rx="2" />
+              <text class="geo-label-caps" x="310" y="74" fill="var(--accent)">PHASE 1 SHIPPED · DESKTOP</text>
+              <text class="geo-label-serif" x="310" y="96" font-size="16" font-weight="600">Pave Native</text>
+              <text class="geo-label-mono-muted" x="310" y="117">Linux · macOS · Windows</text>
+              <text class="geo-label-mono-muted" x="310" y="133">OS WebViews · D-Bus SNI Tray</text>
+              <text class="geo-label-mono-muted" x="310" y="149">Theme Sync · ## App · 0 Electron</text>
+
+              <!-- Prong 3: Pave Mobile -->
+              <rect class="geo-stratum-crust" x="550" y="54" width="232" height="114" rx="2" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="5 3" x="550" y="54" width="232" height="114" rx="2" />
+              <text class="geo-label-caps" x="566" y="74">ROADMAP · MOBILE</text>
+              <text class="geo-label-serif" x="566" y="96" font-size="16" font-weight="600">Pave Mobile</text>
+              <text class="geo-label-mono-muted" x="566" y="117">iOS (arm64 .a) · Android (.so)</text>
+              <text class="geo-label-mono-muted" x="566" y="133">Swift WKWebView · Kotlin Host</text>
+              <text class="geo-label-mono-muted" x="566" y="149">Safe Areas · Haptics · Biometrics</text>
+
+              <!-- Vertical Connectors from Shared Core -->
+              <line x1="154" y1="210" x2="154" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#pave-arrow-accent)" />
+              <line x1="410" y1="210" x2="410" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#pave-arrow-accent)" />
+              <line x1="666" y1="210" x2="666" y2="173" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#pave-arrow-accent)" />
+
+              <!-- Capability Seam Label (pill masks center connector cleanly) -->
+              <rect fill="var(--paper-elevated)" stroke="var(--rule)" stroke-width="0.9" x="196" y="182" width="428" height="20" rx="2" />
+              <text class="geo-label-mono-muted" x="410" y="196" text-anchor="middle">Capability Seam — Platform shells quarantined; core stays Only: alloc</text>
+
+              <!-- Shared Bedrock: Verified Pure Core -->
+              <rect class="geo-stratum-bedrock" x="38" y="210" width="744" height="78" rx="2" />
+              <rect fill="url(#pave-pat-granite)" x="38" y="210" width="744" height="78" rx="2" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.4" x="38" y="210" width="744" height="78" rx="2" />
+              <text class="geo-label-serif" x="58" y="236" font-size="15.5" font-weight="600">Shared Bedrock: Verified Pure Core (Only: alloc)</text>
+              <text class="geo-label-mono-muted" x="58" y="256">Z3-proved FSMs · Validation · Pave views/*.html &amp; SVG sparklines · Adaptive CSS Tokens</text>
+              <text class="geo-label-mono-muted" x="58" y="274">Deterministic replay (std/sim) · Zero-GC arena memory · VerifiedMark .trn.v.md contracts</text>
+            </svg>
+          </div>
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 1</span>
+            All three Pave prongs share the same <code>Only: alloc</code> verified domain core and Pave HTML/SVG views, while platform-specific runtime shells stay strictly separated by capability ceilings.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Section 2: Pave (Web) -->
+      <section id="pave-web" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 2</span> Pave (Web) — Full-Stack, Zero Node, Single Binary</h2>
+        <div class="prose">
+          <p>
+            <strong>Pave</strong> (<code>plates/ext/pave/</code>) is the shipped paved path for full-stack web applications and PWAs in Terrane. Declarative Markdown specs (<code>## Config</code>, <code>## Services</code>, <code>## Routes</code>, <code>## Assets</code>), compile-time verified <code>views/*.html</code> templates, a tiny Z3-proved WebAssembly HATEOAS browser driver (<code>~27 KB</code>), and embedded SQLite compile down to a single ~4.8 MB native executable—with zero Node.js, zero npm, and zero bundler toolchain.
+          </p>
+        </div>
+
+        <figure id="pave-web-demo" class="video-exhibit">
+          <div class="video-frame-wrap">
+            <iframe
+              src="https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0"
+              title="Zero Node, Zero npm, One 4.8 MB Web Binary | Pave on Terrane"
+              loading="lazy"
+              credentialless
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <figcaption class="video-figcaption">
+            <div class="video-caption-text">
+              <span class="geo-fig-num">Pave Demo</span>
+              <em>Zero Node, Zero npm, One 4.8 MB Web Binary</em> — 15 Z3-verified <code>ext/pave</code> modules, compile-time views, OIDC auth, SSE/WS PubSub, and the live Notes app.
+            </div>
+            <div class="video-caption-links">
+              <a href="https://youtu.be/yeB1y1o6AcQ" target="_blank" rel="noopener">Watch on YouTube</a>
+              <span aria-hidden="true">·</span>
+              <a href="videos.html">All Terrane Videos</a>
+            </div>
+          </figcaption>
+        </figure>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <h3>Compile-Time Views &amp; Wasm HATEOAS</h3>
+            <dl class="def-list">
+              <div>
+                <dt>Templates</dt>
+                <dd>Multi-format <code>views/*.{html,xml,rss,svg,json}</code> with <code>@extends</code>, <code>@slot</code>, <code>@each</code>, automatic XSS escaping, and tag-balance proofs.</dd>
+              </div>
+              <div>
+                <dt>Browser Client</dt>
+                <dd><code>ext/pave/client</code> (<code>Only: alloc, dom</code>, ~27 KB Wasm) handles <code>pave-get</code>/<code>pave-post</code>, keyed DOM morphing, view transitions, and 422 validation swaps.</dd>
+              </div>
+              <div>
+                <dt>Assets</dt>
+                <dd><code>## Assets</code> embeds BLAKE3-fingerprinted CSS and Lucide SVGs with immutable caching and zero CDN dependencies.</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="arch-card">
+            <h3>Production Batteries Included</h3>
+            <dl class="def-list">
+              <div>
+                <dt>Auth &amp; Security</dt>
+                <dd>Google OAuth 2.0 / OIDC (PKCE S256 + cached JWKS), ChaCha20-Poly1305 AEAD sessions, auto-CSRF, strict CSP nonces, and CEL route policies.</dd>
+              </div>
+              <div>
+                <dt>Real-Time &amp; Ops</dt>
+                <dd><code>PubSubHub</code> for SSE and RFC 6455 WebSockets, built-in <code>/healthz</code>, <code>/readyz</code>, OpenTelemetry spans, and Prometheus <code>/metrics</code>.</dd>
+              </div>
+              <div>
+                <dt>Zero-Socket Testing</dt>
+                <dd><code>ext/pave/testing</code> runs full controller request/response suites directly in memory without opening ports.</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="exhibit">
+          <div class="exhibit-caption exhibit-caption-row">
+            <span><span class="exhibit-label">Listing 1</span> Scaffold &amp; Run a Pave Web App</span>
+            <a class="inline-ref" href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Web Guide</a>
+          </div>
+          <pre class="code-plate"><code># Scaffold a verified Pave web application (views, assets, routes, tests)
+terrane init my_app --web
+
+# Run with live browser hot-reload on save
+terrane dev my_app
+
+# Build a single standalone native binary (zero Node, zero npm)
+terrane build my_app --native -o ./my_app</code></pre>
+        </div>
+      </section>
+
+      <!-- Section 3: Pave Native (Desktop) -->
+      <section id="pave-native" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 3</span> Pave Native (Desktop) — Linux, macOS &amp; Windows Without Electron</h2>
+        <div class="prose">
+          <p>
+            <strong>Pave Native</strong> extends the exact same Pave workflow to native desktop apps across Linux, macOS, and Windows. Instead of bundling a 150 MB Chromium runtime per app, Pave Native renders your Pave HTML/SVG views inside the operating system's own WebView (<code>WebKitGTK</code> on Linux, <code>WKWebView</code> on macOS, <code>WebView2</code> on Windows) and wires native system trays, light/dark window chrome, OS notifications, native file dialogs, and OS keychains—yielding standalone executables around <strong>~100–140 KB</strong>.
+          </p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <div class="video-card-head">
+              <span class="status-pill status-shipped">Phase 1 Shipped</span>
+            </div>
+            <h3>Live Native Tray, Theme Sync &amp; WebViews</h3>
+            <dl class="def-list">
+              <div>
+                <dt>Zero-Dep Linux Tray</dt>
+                <dd>Pure Z3-verified D-Bus 1.0 codec (<code>ffi/dbus_wire</code> + <code>ffi/sni_wire</code>) over <code>AF_UNIX</code> registers native <code>org.kde.StatusNotifierItem</code> + <code>com.canonical.dbusmenu</code> icons on GNOME, KDE, and Waybar with zero <code>libayatana-appindicator3</code> dependency.</dd>
+              </div>
+              <div>
+                <dt>Live OS Theme Sync</dt>
+                <dd>Subscribes to <code>org.freedesktop.portal.Settings</code> (<code>color-scheme</code>) on Linux and <code>NSAppearance</code> on macOS—flipping both native window chrome and Pave CSS/SVG themes live.</dd>
+              </div>
+              <div>
+                <dt>Reference App</dt>
+                <dd><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> pairs a Z3-proved <code>Only: alloc</code> hysteresis alert core with live 1 Hz flicker-free sparklines, tray toggle/menu, Keychain, and SQLite export.</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="arch-card">
+            <div class="video-card-head">
+              <span class="status-pill status-progress">Phases 2–3 Next</span>
+            </div>
+            <h3>Declarative <code>## App</code> Manifests &amp; One-Command Install</h3>
+            <dl class="def-list">
+              <div>
+                <dt>Bounded FFI Event Ring</dt>
+                <dd>Non-re-entrant fixed-slot C trampoline across all 4 native targets unlocking hide-to-tray on window close, WebView-to-Terrane actions, macOS <code>NSMenu</code>, and Win32 <code>WndProc</code>.</dd>
+              </div>
+              <div>
+                <dt><code>## App</code> Manifest</dt>
+                <dd>Declare <code>Id</code>, <code>Name</code>, single-source SVG <code>Icon</code>/<code>TrayIcon</code>, <code>Mode: tray|window</code>, <code>Theme: system</code>, and <code>SingleInstance</code> right in <code>_plate.trn.v.md</code>.</dd>
+              </div>
+              <div>
+                <dt><code>terrane bundle</code> &amp; <code>install</code></dt>
+                <dd>Emit and locally install Linux <code>.desktop</code> + hicolor icons, macOS <code>.app</code> bundles (<code>Info.plist</code> + <code>.icns</code>), and Windows PE icon/DPI manifests in one command.</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Pave Mobile -->
+      <section id="pave-mobile" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (iOS &amp; Android) — Future Roadmap</h2>
+        <div class="prose">
+          <p>
+            <strong>Pave Mobile</strong> is the planned third prong of the Pave family, intentionally separated from Pave Native so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores to clean native machine code, Pave Mobile compiles the exact same Z3-verified <code>Only: alloc</code> core and Pave HTML/SVG views into mobile-native libraries hosted by thin OS shells:
+          </p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <h3>Android Host</h3>
+            <p class="arch-note">
+              Targets <code>android-arm64</code> shared library (<code>libapp.so</code>) bridged cleanly into a thin Kotlin <code>WebView</code> / Jetpack Compose shell, integrating Android lifecycle, edge-to-edge safe areas, haptics, biometrics, share sheets, and notification channels.
+            </p>
+          </div>
+          <div class="arch-card">
+            <h3>iOS Host</h3>
+            <p class="arch-note">
+              Targets <code>ios-arm64</code> static archive (<code>libapp.a</code>) hosted inside a thin Swift <code>WKWebView</code> shell with SwiftUI lifecycle hooks, Keychain, Face ID / Touch ID, haptics, and native share/push integration.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5: Comparison Matrix -->
+      <section id="comparison" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 5</span> Pave Family at a Glance</h2>
+        <div class="table-scroll">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th scope="col">Prong</th>
+                <th scope="col">Platforms</th>
+                <th scope="col">Rendering &amp; Shell</th>
+                <th scope="col">Capabilities</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Pave</strong></td>
+                <td>Browser · Linux · macOS · Windows servers</td>
+                <td>Compile-time HTML/SVG/XML + ~27 KB Wasm HATEOAS client + PWA</td>
+                <td><code>ext/pave</code> (100% <code>ffi</code>-free)</td>
+                <td><span class="status-pill status-shipped">Shipped</span></td>
+              </tr>
+              <tr>
+                <td><strong>Pave Native</strong></td>
+                <td>Linux · macOS · Windows desktop</td>
+                <td>OS WebViews (<code>WebKitGTK</code> / <code>WKWebView</code> / <code>WebView2</code>) + D-Bus SNI / <code>NSStatusBar</code> / Win32 tray</td>
+                <td>Pure core + quarantined <code>ffi/*</code></td>
+                <td><span class="status-pill status-progress">Phase 1 Shipped</span></td>
+              </tr>
+              <tr>
+                <td><strong>Pave Mobile</strong></td>
+                <td>iOS · Android</td>
+                <td>Thin Swift <code>WKWebView</code> &amp; Kotlin <code>WebView</code> hosts over native <code>.a</code> / <code>.so</code></td>
+                <td>Pure core + mobile host bridge</td>
+                <td><span class="status-pill status-planned">Roadmap</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Section 6: Guides & Examples -->
+      <section id="pave-refs" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 6</span> Guides, Examples &amp; Further Reading</h2>
+        <ul class="doc-ref-list">
+          <li><a href="videos.html">Terrane Video Walkthroughs &amp; Playlist</a> — Watch the Pave web demo alongside the Terrane overview and upcoming Pave Native episodes.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Web Framework Guide (Wiki)</a> — Full topic series covering routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, and testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/notes"><code>examples/notes</code></a> — Full-stack Pave + SQLite + Google OAuth/OIDC + CLI flagship app.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Native desktop hardware monitor with GNOME/KDE D-Bus SNI top-bar tray, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/skypulse"><code>examples/skypulse</code></a> &amp; <a href="https://github.com/bradwestness/terrane/tree/main/examples/peercall"><code>examples/peercall</code></a> — Live Bluesky Jetstream SSE/Wasm radar and zero-JS WebRTC PWA built on Pave.</li>
+          <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Terrane Roadmap</a> — Detailed tracking for Pave Native Phases 2–3 and Pave Mobile.</li>
+        </ul>
+      </section>
+
+      <footer class="footer">
+        <div class="footer-links">
+          <a href="./">Overview</a>
+          <a href="pave.html">Pave</a>
+          <a href="videos.html">Videos</a>
+          <a href="api/index.html">API Docs</a>
+          <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
+          <a href="https://github.com/bradwestness/terrane">GitHub</a>
+          <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+          <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>
+          <a href="https://westness.cc">westness.cc</a>
+        </div>
+        <p class="colophon">
+          Terrane is open-source software licensed under the MIT License. Created by Brad Westness.
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="site-theme.js"></script>
+</body>
+</html>

@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Videos &amp; Walkthroughs — Terrane</title>
+  <meta name="description" content="Watch Terrane feature demos and architecture walkthroughs: VerifiedMark specs, Z3 formal verification, the Pave web framework, native cross-platform apps, and self-hosted bare-metal compilation." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://terrane.westness.cc/videos.html" />
+  <meta name="theme-color" content="#f9f6ee" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1b1814" media="(prefers-color-scheme: dark)" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Terrane" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Videos &amp; Walkthroughs — Terrane" />
+  <meta property="og:description" content="Feature demos and walkthroughs covering Terrane, VerifiedMark + Z3 formal proofs, and the Pave application framework family." />
+  <meta property="og:url" content="https://terrane.westness.cc/videos.html" />
+  <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
+
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Terrane" width="24" height="24" />
+        <span class="brand-wordmark">Terrane</span>
+        <span class="brand-edition">Reference Monograph</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="./">Overview</a>
+        <a href="pave.html">Pave</a>
+        <a href="videos.html" aria-current="page">Videos</a>
+        <a href="./#playground">Workbench</a>
+        <a href="api/index.html">API Docs</a>
+        <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/terrane">GitHub</a>
+      </nav>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch reading lamp theme" title="Switch reading lamp theme">
+        <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="ency-shell">
+    <aside class="ency-toc" aria-label="Table of contents">
+      <div class="toc-sticky">
+        <div class="toc-heading">Contents</div>
+        <ol class="toc-list">
+          <li><a href="#playlist"><span class="toc-num">1</span> Official Video Playlist</a></li>
+          <li><a href="#episodes"><span class="toc-num">2</span> Featured Walkthroughs</a></li>
+          <li><a href="#upcoming"><span class="toc-num">3</span> Upcoming Series Topics</a></li>
+        </ol>
+        <div class="toc-links">
+          <div class="toc-subheading">Site &amp; Indexes</div>
+          <a href="./">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Terrane Monograph</span>
+          </a>
+          <a href="pave.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>Pave App Family</span>
+          </a>
+          <a href="api/index.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Generated API Reference</span>
+          </a>
+          <a href="https://www.youtube.com/playlist?list=PLJkexMJ6f3j4" target="_blank" rel="noopener">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+            <span>YouTube Playlist</span>
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="ency-article">
+      <header class="article-header">
+        <p class="article-kicker">Feature Demos · Architecture Walkthroughs · Live CLI Outputs</p>
+        <h1>Terrane Videos</h1>
+        <p class="article-deck">
+          Short, technical walkthroughs filmed from real CLI runs, live Z3 proofs, and native binaries—starting with the Terrane overview and expanding across the Pave family and systems tooling.
+        </p>
+        <div class="article-meta">
+          <span>Privacy-enhanced YouTube embeds</span>
+          <span aria-hidden="true">·</span>
+          <span>Live playlist (auto-updates)</span>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.youtube.com/playlist?list=PLJkexMJ6f3j4" target="_blank" rel="noopener">Open full playlist on YouTube</a>
+        </div>
+      </header>
+
+      <details class="ency-toc-mobile">
+        <summary>
+          <svg class="toc-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          <span>Contents</span>
+        </summary>
+        <ol class="toc-list">
+          <li><a href="#playlist"><span class="toc-num">1</span> Official Video Playlist</a></li>
+          <li><a href="#episodes"><span class="toc-num">2</span> Featured Walkthroughs</a></li>
+          <li><a href="#upcoming"><span class="toc-num">3</span> Upcoming Series Topics</a></li>
+        </ol>
+      </details>
+
+      <!-- Section 1: Playlist Embed -->
+      <section id="playlist" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 1</span> Official Feature Demo Playlist</h2>
+        <div class="prose">
+          <p>
+            Every Terrane overview and deep-dive demo lives in one continuously updated YouTube playlist. Use the playlist selector in the upper-right corner of the player to jump between episodes, or watch sequentially from start to finish.
+          </p>
+        </div>
+
+        <figure id="terrane-playlist-embed" class="video-exhibit">
+          <div class="video-frame-wrap">
+            <iframe
+              src="https://www.youtube-nocookie.com/embed/videoseries?list=PLJkexMJ6f3j4&rel=0"
+              title="Terrane Programming Language: Feature Demos &amp; Walkthroughs"
+              loading="lazy"
+              credentialless
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <figcaption class="video-figcaption">
+            <div class="video-caption-text">
+              <span class="geo-fig-num">Series Playlist</span>
+              <em>Terrane Programming Language: Feature Demos &amp; Walkthroughs</em> — automatically reflects every new release walkthrough added to the series.
+            </div>
+            <div class="video-caption-links">
+              <a href="https://www.youtube.com/playlist?list=PLJkexMJ6f3j4" target="_blank" rel="noopener">Open on YouTube</a>
+              <span aria-hidden="true">·</span>
+              <a href="https://www.youtube.com/watch?v=CkLXpu-cHnE" target="_blank" rel="noopener">VerifiedMark Overview</a>
+            </div>
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Section 2: Individual Episodes -->
+      <section id="episodes" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 2</span> Featured Walkthroughs</h2>
+        <div class="prose">
+          <p>
+            Jump directly to individual episodes with chapter notes, links to the verified examples shown on screen, and companion documentation.
+          </p>
+        </div>
+
+        <div class="video-episode-grid">
+          <article class="arch-card video-card">
+            <div class="video-card-head">
+              <span class="status-pill status-shipped">Overview</span>
+              <span class="video-card-meta">1:39 · Hub Episode</span>
+            </div>
+            <h3>Terrane: A Self-Hosted Systems Language Proved with VerifiedMark &amp; Z3</h3>
+            <p class="arch-note">
+              99-second tour of Terrane's spec-first workflow: authoring <code>.trn.v.md</code> contracts, running Z3 formal verification, iterating through the deterministic MCP agent loop, and compiling to zero-GC WebAssembly or bare-metal native executables.
+            </p>
+            <div class="video-frame-wrap video-card-frame">
+              <iframe
+                src="https://www.youtube-nocookie.com/embed/9NziWucmIro?rel=0"
+                title="Terrane: A Self-Hosted Systems Language Proved with VerifiedMark &amp; Z3"
+                loading="lazy"
+                credentialless
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+              ></iframe>
+            </div>
+            <div class="video-card-links">
+              <a class="btn btn-secondary btn-sm" href="https://youtu.be/9NziWucmIro" target="_blank" rel="noopener">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                <span>Watch on YouTube</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" href="./#playground">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                <span>Try Live Workbench</span>
+              </a>
+            </div>
+          </article>
+
+          <article class="arch-card video-card">
+            <div class="video-card-head">
+              <span class="status-pill status-shipped">Pave Web</span>
+              <span class="video-card-meta">Feature Demo</span>
+            </div>
+            <h3>Zero Node, Zero npm, One 4.8 MB Web Binary | Pave on Terrane</h3>
+            <p class="arch-note">
+              Walkthrough of Pave's full-stack web framework: 15 Z3-verified <code>ext/pave</code> modules (<code>1,356/1,356</code> proofs), compile-time HTML views with XSS and tag-balance proofs, a zero-CDN WebAssembly hypermedia client, Google OAuth/OIDC, embedded SQLite, and the live Notes app.
+            </p>
+            <div class="video-frame-wrap video-card-frame">
+              <iframe
+                src="https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0"
+                title="Zero Node, Zero npm, One 4.8 MB Web Binary | Pave on Terrane"
+                loading="lazy"
+                credentialless
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+              ></iframe>
+            </div>
+            <div class="video-card-links">
+              <a class="btn btn-secondary btn-sm" href="https://youtu.be/yeB1y1o6AcQ" target="_blank" rel="noopener">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                <span>Watch on YouTube</span>
+              </a>
+              <a class="btn btn-primary btn-sm" href="pave.html">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                <span>Explore Pave Family</span>
+              </a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Section 3: Upcoming Series Topics -->
+      <section id="upcoming" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 3</span> Planned Episodes in the Series</h2>
+        <div class="prose">
+          <p>
+            As each new demo is published to the playlist above, it will appear automatically in the embedded playlist player. Planned deep dives include:
+          </p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th scope="col">Episode</th>
+                <th scope="col">Focus</th>
+                <th scope="col">Featured Code</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Pave Native Desktop Apps Without Electron</strong></td>
+                <td>~134 KB native binaries with OS WebViews, pure-Terrane D-Bus <code>StatusNotifierItem</code> top-bar tray, live OS dark/light theme sync, Keychain, and Z3-verified core analytics.</td>
+                <td><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a></td>
+              </tr>
+              <tr>
+                <td><strong>Verified-to-Bare-Metal Performance &amp; Profiler</strong></td>
+                <td>Multi-core <code>io_uring</code> / <code>epoll</code> HTTP throughput, pure-Terrane gzip, and <code>terrane profile --flamegraph/--allocs/--diff</code> regression gates.</td>
+                <td><a href="https://github.com/bradwestness/terrane/tree/main/benchmarks/tfb_bench"><code>benchmarks/tfb_bench</code></a></td>
+              </tr>
+              <tr>
+                <td><strong>Weir &amp; Verified Rules Engine on Kafka</strong></td>
+                <td><code>terrane init --weir</code>, <code>weir-architect</code> MCP loop, live <code>terrane dev</code> hot-reload, interactive <code>/simulate</code> What-If UI, and per-rule Z3 proofs.</td>
+                <td><a href="https://github.com/bradwestness/terrane/tree/main/examples/ruleflow"><code>examples/ruleflow</code></a></td>
+              </tr>
+              <tr>
+                <td><strong>Zero-Trust Capability Ceilings &amp; CEL Policies</strong></td>
+                <td>Compile-time <code>## Permissions</code> enforcement paired with <code>ext/cel</code> runtime authorization and structured JSON diagnostics.</td>
+                <td><a href="https://github.com/bradwestness/terrane/tree/main/plates/ext/cel"><code>plates/ext/cel</code></a></td>
+              </tr>
+              <tr>
+                <td><strong>100% Self-Hosted, Zero-LLVM Bootstrap</strong></td>
+                <td>Bit-exact <code>Stage 1 == Stage 2</code> fixed-point convergence across 4 OS/arch targets and 5 capability-scoped native toolchain binaries.</td>
+                <td><a href="https://github.com/bradwestness/terrane/blob/main/scripts/bootstrap-stage0.sh"><code>scripts/bootstrap-stage0.sh</code></a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div class="footer-links">
+          <a href="./">Overview</a>
+          <a href="pave.html">Pave</a>
+          <a href="videos.html">Videos</a>
+          <a href="api/index.html">API Docs</a>
+          <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
+          <a href="https://github.com/bradwestness/terrane">GitHub</a>
+          <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+          <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>
+          <a href="https://westness.cc">westness.cc</a>
+        </div>
+        <p class="colophon">
+          Terrane is open-source software licensed under the MIT License. Created by Brad Westness.
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="site-theme.js"></script>
+</body>
+</html>

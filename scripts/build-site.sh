@@ -11,6 +11,9 @@ mkdir -p "$OUT/wasm" "$OUT/assets"
 
 # Copy static site assets (excluding tests and deno config)
 cp "$ROOT/site/index.html" "$OUT/"
+cp "$ROOT/site/pave.html" "$OUT/"
+cp "$ROOT/site/videos.html" "$OUT/"
+cp "$ROOT/site/site-theme.js" "$OUT/"
 cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
