@@ -16,7 +16,7 @@ hypermedia web framework:
 - `ext/pave/oidc` (`Only: alloc, clock, fs, net, rng`) — reusable OAuth 2.0 / OIDC login controllers (`oidc_google`, `oidc_with_endpoints`, `oidc_start_login`, `oidc_handle_callback` with TTL-cached JWKS + key-rotation refresh, `oidc_logout`, `oidc_check_session`, `oidc_handle_me`)
 - `ext/pave/pubsub` (`Only: alloc, clock, fs, net, rng`) — bounded in-process topic PubSub hub (`PubSubHub`) fanning out Server-Sent Events and RFC 6455 WebSocket text frames with dead-socket reaping plus 1-line `res_upgrade_ws_app` over `ext/http/app`
 - `ext/pave/ops` (`Only: alloc, net`) — built-in `/healthz`, `/readyz`, and Prometheus `/metrics` route mounts (`handle_ops_routes`, `OpsMetrics`)
-- `ext/pave/testing` (`Only: alloc, clock, fs, io, net, rng`) — zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) exercising `ext/http/app::AppHandler` directly in memory
+- `ext/pave/testing` (`Only: alloc, async, clock, fs, io, net, rng`) — zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) exercising `ext/http/app::AppHandler` directly in memory
 - `ext/pave/hyper` — Pave HATEOAS request/response headers (`Pave-Request`, `Pave-Redirect`, `Pave-Push-Url`, etc.) plus the embedded verified Terrane Wasm HATEOAS client (`pave_client_script_tag`, `pave_client_script_tag_nonce`)
 - `ext/pave/client` (`Only: alloc, dom`) — Z3-verified Terrane WebAssembly HATEOAS browser driver handling declarative `pave-*` clicks, forms, auto-injected `X-CSRF-Token`, debounced triggers, `fetch`, DOM/morph/OOB swaps, and history updates
 - `ext/pave/attrs` — Z3-verified `pave-*` HATEOAS & SSE attribute builders extending `std/html/builder::HtmlBuilder` with cross-plate `## Invariants`
@@ -24,7 +24,7 @@ hypermedia web framework:
 - `ext/pave/static` (`Only: alloc, fs, net`) — capability-confined runtime disk static asset server with Z3-proved path-traversal rejection, weak BLAKE3 `ETag`/`304`, and `206 Partial Content` byte-range streaming
 
 ## Permissions
-- Only: `alloc, io, clock, fs, net, dom, rng`
+- Only: `alloc, async, io, clock, fs, net, dom, rng`
 
 ## Limits
 - Wasm size: <= 352 KB

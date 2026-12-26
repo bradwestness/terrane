@@ -10,7 +10,7 @@
   (fn handle_overflow_read
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val rd i64)
             (val handler AppHandler) (mut wb WorkerBuffers) (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (req (and (ge slot 0) (le slot 16384) (ge rd 1) (le rd 16384)))
     (ret unit)
     (body
@@ -38,7 +38,7 @@
   (fn dispatch_with_retry
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val is_u bool)
             (ref src_buf bytes) (val handler AppHandler) (mut wb WorkerBuffers) (mut dst_buf bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (req (and (ge slot 0) (le slot 16384)))
     (ret i64)
     (body
@@ -67,7 +67,7 @@
   (fn handle_slot_large_req
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val handler AppHandler)
             (mut wb WorkerBuffers) (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (req (and (ge slot 0) (le slot 16384) (ge (len rx_tmp) 16384)))
     (ret bool)
     (body
@@ -107,7 +107,7 @@
   (fn drain_slot_requests
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val is_u bool)
             (ref src_buf bytes) (val handler AppHandler) (mut wb WorkerBuffers) (mut dst_buf bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (req (and (ge slot 0) (le slot 16384)))
     (ret i64)
     (body
@@ -175,7 +175,7 @@
   (fn process_slot
     (params (mut pool xsrv::ConnPool) (val slot i64) (val handler AppHandler) (mut wb WorkerBuffers)
             (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret unit)
     (body
       (if (or (lt slot 0) (gt slot 16384) (ge slot (len (get pool fds))) (ge slot (len (get pool in_len)))

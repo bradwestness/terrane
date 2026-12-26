@@ -49,7 +49,7 @@
 
   (fn_type AppHandler
     (params Request Response)
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret unit))
 
   (fn_type AppExtFdHandler

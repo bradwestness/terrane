@@ -11,7 +11,7 @@ operations, Prometheus `/metrics` endpoints, and CLI commands (`TRACEPARENT` env
 - `std/alloc` (allow: `alloc`)
 - `std/io` (allow: `alloc, io`)
 - `std/http` (allow: `alloc`)
-- `ext/http` (allow: `alloc, clock, rng, fs, http, io, net`)
+- `ext/http` (allow: `alloc, async, clock, rng, fs, http, io, net`)
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
@@ -19,6 +19,9 @@ operations, Prometheus `/metrics` endpoints, and CLI commands (`TRACEPARENT` env
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Overflow: checked
+
+## Invariants
+- `HttpOtelMetrics`: `len(request_duration_ms.bounds) == 10 and len(request_duration_ms.buckets) == 11`
 
 ## Behavior
 
@@ -75,3 +78,60 @@ child context (or mints a root context), and starts an `INTERNAL` CLI span tagge
 
 Records `process.exit.code`, marks span status OK/Error, ends and pushes `s` into `batch`, and
 returns `exit_code`.
+
+### `http_otel_new() -> HttpOtelMetrics`
+
+Allocates lock-free multi-core `ext/otel/metrics` RED and `ConnPool` transport instruments for
+`ext/http/app` and Pave services (`http_server_requests_total`, `http_server_responses_{2,3,4,5}xx_total`,
+`http_server_active_requests`, `http_conn_pool_active_connections`, `http_conn_pool_deferred_requests`,
+and `http_server_request_duration_ms`).
+
+- Returns `len(result.request_duration_ms.bounds) == 10 and len(result.request_duration_ms.buckets) == 11`
+
+### `http_otel_sync_pool(m: HttpOtelMetrics, active_conns: int, deferred_conns: int) -> unit`
+
+Updates the `ConnPool` active-connection and deferred-request gauges on `m`.
+
+- Unchecked: `updates atomic ConnPool gauges; covered by ext/otel E2E tests`
+
+### `app_begin_span(req: ext/http/app::Request, m: HttpOtelMetrics) -> ext/otel/span::Span`
+
+Zero-copy `ext/http/app` server span starter: extracts W3C `traceparent` from `req`, stamps
+`http.request.method`, `url.path`, and Pave hypermedia attributes (`pave.request`, `pave.target`,
+`pave.trigger`), and atomically increments `http_server_active_requests`.
+
+- Unchecked: `starts ext/http/app server span and increments active_requests gauge; covered by ext/otel E2E tests`
+
+### `app_finish_span(s: ext/otel/span::Span, res: ext/http/app::Response, status: int, batch: ext/otel/span::SpanBatch, m: HttpOtelMetrics, extra_timing: bytes) -> int`
+
+Ends `ext/http/app` server span `s`, atomically decrements `http_server_active_requests`, records
+`http.response.status_code`, status-class counters, and `http_server_request_duration_ms`, attaches
+`Server-Timing` and W3C `traceparent` headers directly onto `res`, pushes `s` into `batch`, and
+returns non-negative duration in nanoseconds.
+
+- Returns `result >= 0`
+- Unchecked: `ends server span, updates atomic RED metrics, and emits response headers; covered by ext/otel E2E tests`
+
+### `http_otel_prometheus_text(m: HttpOtelMetrics, extra_prom: bytes) -> bytes`
+
+Renders all `HttpOtelMetrics` counters, gauges, and explicit-bucket latency histogram plus live
+process runtime metrics (`prom_push_runtime_metrics`) and optional `extra_prom` (e.g.
+`ext/cache/otel` or `ext/weir/ui`) in Prometheus / OpenMetrics text format.
+
+- Returns `len(result) >= 32`
+- Unchecked: `formats Prometheus exposition text; covered by ext/otel E2E tests`
+
+### `http_otel_export_otlp_json(service_name: bytes, ts_ns: int, m: HttpOtelMetrics) -> bytes`
+
+Bundles all `HttpOtelMetrics` counters, gauges, and latency histogram into a single batched
+OTLP/HTTP JSON `ExportMetricsServiceRequest` via `ext/otel/otlp::MetricBatch`.
+
+- Returns `len(result) >= 2`
+- Unchecked: `encodes batched OTLP JSON metrics; covered by ext/otel E2E tests`
+
+### `app_handle_otel_metrics(res: ext/http/app::Response, req: ext/http/app::Request, m: HttpOtelMetrics, extra_prom: bytes) -> bool`
+
+Handles `GET /metrics` directly on `ext/http/app::Response` with `http_otel_prometheus_text`,
+returning `true` if matched.
+
+- Unchecked: `mounts GET /metrics on ext/http/app::Response; covered by ext/otel E2E tests`
