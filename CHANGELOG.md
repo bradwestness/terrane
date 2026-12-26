@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Inductive Closure-Captured Struct Invariant Proofs (`compiler/smt_vcgen`):** Upgraded `check_closure_preconditions` to verify captured mutable/struct preconditions via two-part induction (base case on the actual captured `env_h` at closure creation + inductive step proving `req(old) && ens(old, next) => req(next)` across repeated calls for arbitrary next-call arguments). Unblocks capturing `## Invariants`-bearing structs (such as `StrBuf`, `AtomicHist`, `HttpOtelMetrics`, `SpanBatch`, `CacheOtelMetrics`, `HybridCache`, and `WeirEngine`) in `ext/http/app::AppHandler` and other closures while still failing closed on base-case violations or non-inductive `(req ...)`/`(ens ...)` pairs.
+
 ### Added
 - **FusionCache-Style Hybrid L1/L2 Cache, Stampede/Retry-Storm Protection, OTel & Cross-Pod Backplane (`plates/ext/cache`, `plates/ext/weir/{cache,ui}`, `examples/ruleflow`, `docs/Ext-Cache.md`):**
   - **`ext/cache/l1` (`Only: alloc`, `432/432` Z3 proofs, `11,476 B` Wasm):** Bounded deterministic L1 LRU cache (`1..=256` entries) with dual logical + Fail-Safe TTLs (`CACHE_HIT_FRESH`/`CACHE_HIT_STALE`/`CACHE_HIT_NEGATIVE`/`CACHE_MISS`), negative-miss penetration protection (`l1_put_negative`), tag-based bulk invalidation, cold-miss + refresh single-flight stampede leases (`l1_try_acquire_lease`), deterministic jitter (`cache_effective_ttl_ms`), and JSON stats.
