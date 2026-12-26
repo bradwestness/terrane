@@ -2,7 +2,33 @@
 
 **Weir** (`plates/ext/weir` + `terrane gen weir`) is Terrane's sibling framework to **[[Pave Web Framework|Pave-Web-Framework]]** for building Z3-verified event-flow, backpressure, and systems-thinking applications. Instead of scattering queues, circuit breakers, DLQs, and ledger accounting across ad-hoc imperative handlers, you author a human-readable **Mermaid `flowchart`** topology and **VerifiedMark** contracts (`.trn.v.md`), simulate bursts offline before deploying, and run a single bare-metal binary with live conservation checks and a zero-Node Pave control-plane dashboard.
 
-> **Spec-first workflow:** Humans author the Mermaid topology (`.md` / `.trn.v.md`), `## Permissions` ceilings, and business rule specs (`ext/rules`). `terrane gen weir` mechanically validates the topology and generates Z3-verified wiring (`topology` + `stocks` + BLAKE3 `gen.lock`) without expanding the core compiler TCB.
+> **Spec-first workflow:** Humans author the Mermaid topology (`topology.md`), `## Permissions` ceilings, and business rule specs (`rules/*.trn.v.md`). `terrane init <name> --weir` installs a bundled **Weir Architect** agent skill + MCP oracle (`terrane_weir_validate`, `terrane_weir_simulate`) so your coding agent interviews you, stress-tests bursts before generating code, and wires everything to Z3 verification.
+
+---
+
+## Quick Start & Agent-Assisted Setup (`terrane init --weir`)
+
+Scaffold a complete, Z3-verifiable Weir project in one command:
+
+```bash
+terrane init order-flow --weir
+cd order-flow
+terrane verify .
+terrane test .
+terrane run . -- demo
+terrane run . -- simulate --ticks 20 --inflow 25
+terrane run . -- monitor --port 8090
+```
+
+`terrane init <name> --weir` generates:
+- **`topology.md`** — starter Mermaid flowchart (`Signal -> [damped] Valve -> Stock -> Sink` + `==>` `DLQ` + `-.->` feedback)
+- **`rules/high_priority.trn.v.md`** — starter 1-file-per-rule VerifiedMark spec (`ext/rules`)
+- **`weir.trn.v.md` & `main.trn.v.md`** — pre-wired `demo`, `simulate`, and `monitor` (Pave Control-Plane UI + unified Weir/Cache/Runtime `/metrics` + OTLP `/api/traces`)
+- **`tests/weir_suite.trn.v.md`** — native tests proving topology validity and simulation mass conservation
+- **`.mcp.json`, Weir-aware `AGENTS.md`, and `.agents/skills/weir-architect/SKILL.md`** — teaches any coding agent to guide you through an interactive systems-thinking design loop:
+  1. **Interview:** Clarifies Signals (Kafka/NATS/AMQP/webhook/cron), Valve rules & invariants, Stock capacities/damping thresholds, multi-pod L1/L2 caching (`ext/weir/cache`), and Sinks/OTel.
+  2. **Validate & stress-test via MCP before coding:** Calls `terrane_weir_validate` (structural + capability ceiling check with actionable `fix_hint`s) and `terrane_weir_simulate` (normal + burst inflow reports with `peak_util_bps`, `dlq_shed_bps`, `total_gate_flips`, and `conserved`).
+  3. **Generate, prove & launch:** Runs `terrane gen weir`, authors per-rule specs, iterates until `terrane verify` + `terrane test` pass 100%, and starts `monitor`.
 
 ---
 

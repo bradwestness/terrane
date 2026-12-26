@@ -255,7 +255,7 @@ Looks up a compiled module function named `name` and returns its code offset, or
 
 Tokenizes and parses Terrane S-expression source into a flat AST buffer.
 
-- Given `len(src) <= 4194303`
+- Given `len(src) <= 8388607`
 
 ### `find_struct(ctx: EmitState, src: bytes, off: int, ln: int) -> int`
 

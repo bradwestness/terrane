@@ -208,8 +208,8 @@
           (let hit_len (call try_load_cached_artifact art_key triple out_path is_native))
           (if (gt hit_len 0)
             (then (ret (call write_build_worker_res res_path true hit_len true t0 ""))))))
-      (if (gt (len linked_src) 4194303)
-        (then (ret (call write_build_worker_res res_path false 0 false t0 "source exceeds 4 MiB limit"))))
+      (if (gt (len linked_src) 8388607)
+        (then (ret (call write_build_worker_res res_path false 0 false t0 "source exceeds 8 MiB limit"))))
       (let_mut payload (alloc_bytes 0))
       (if is_native
         (then
@@ -227,7 +227,7 @@
           (let lifted (call compiler/ir_opt::lift_closures linked_src ast))
           (let_mut work_src linked_src)
           (let_mut work_ast ast)
-          (if (and (ne (len lifted) orig_len) (le (len lifted) 4194303))
+          (if (and (ne (len lifted) orig_len) (le (len lifted) 8388607))
             (then
               (let last_ (call compiler/sexpr_parser::parse_tokens (call compiler/sexpr_lexer::tokenize lifted)))
               (if (and (ge (len last_) 4) (eq (load last_ 0) 0)) (then (set work_src lifted) (set work_ast last_)))))

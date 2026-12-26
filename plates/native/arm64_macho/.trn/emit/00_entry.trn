@@ -7,7 +7,7 @@
   (fn prepare_inner_a64_macho
     (params (ref source bytes) (val prune_fns bool) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body
       (let prof_mode (ne (band flags 1) 0))
@@ -112,21 +112,21 @@
   (fn prepare_harness_a64_macho
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body (ret (call prepare_inner_a64_macho source false 0))))
 
   (fn prepare_harness_a64_macho_prof
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body (ret (call prepare_inner_a64_macho source false 1))))
 
   (fn prepare_harness_a64_macho_opts
     (params (ref source bytes) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body (ret (call prepare_inner_a64_macho source false flags))))
 
@@ -179,7 +179,7 @@
   (fn emit_native_macho_arm64_inner
     (params (ref source bytes) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -197,7 +197,7 @@
   (fn emit_native_macho_arm64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body (ret (call emit_native_macho_arm64_inner source 0))))
@@ -205,7 +205,7 @@
   (fn emit_native_macho_arm64_prof
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body (ret (call emit_native_macho_arm64_inner source 1))))
@@ -213,7 +213,7 @@
   (fn emit_native_macho_arm64_opts
     (params (ref source bytes) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body (ret (call emit_native_macho_arm64_inner source flags))))

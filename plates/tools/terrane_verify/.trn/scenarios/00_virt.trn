@@ -421,7 +421,7 @@
       (do (call sb::str_buf_push_bytes fw_sb fuel_body))
       (do (call sb::str_buf_push_bytes fw_sb "    (ret 0)))\n)\n"))
       (let fsrc (call sb::str_buf_finish fw_sb))
-      (if (gt (len fsrc) 4194303) (then (ret true)))
+      (if (gt (len fsrc) 8388607) (then (ret true)))
       (let ftoks (call compiler/sexpr_lexer::tokenize fsrc))
       (let fast (call compiler/sexpr_parser::parse_tokens ftoks))
       (let fchk (call compiler/ir_checker::check_module fsrc fast))
@@ -429,7 +429,7 @@
       (let flift (call compiler/ir_opt::lift_closures fsrc fast))
       (let_mut wsrc fsrc)
       (let_mut wast fast)
-      (if (and (ne (len flift) (len wsrc)) (le (len flift) 4194303))
+      (if (and (ne (len flift) (len wsrc)) (le (len flift) 8388607))
         (then
           (let ltoks (call compiler/sexpr_lexer::tokenize flift))
           (let last (call compiler/sexpr_parser::parse_tokens ltoks))

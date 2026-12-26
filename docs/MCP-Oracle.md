@@ -38,7 +38,7 @@ Projects created with `terrane init` automatically include a ready-to-use `.mcp.
 
 ---
 
-## Available Tools (9 Tools)
+## Available Tools (11 Tools)
 
 | Tool | Purpose |
 | :--- | :--- |
@@ -51,6 +51,8 @@ Projects created with `terrane init` automatically include a ready-to-use `.mcp.
 | `terrane_verify_file` | Verify a `.trn.v.md` spec file on disk (auto-resolving `.trn/<stem>.trn` and Plate dependencies via sibling `terrane-verify`) and return structured JSON verification evidence. |
 | `terrane_run` | Compile the active graph natively via sibling `terrane-build` and execute an exported function deterministically. |
 | `terrane_std_catalog` | Query verified `plates/std/`, `plates/ext/`, and `plates/ffi/` modules (`scope`: `"std"` \| `"ext"` \| `"ffi"` \| `"all"`), exported signatures, required capabilities, and `## Guidance` agent steering using a case-insensitive topic `filter` across namespaces, summaries, and guidance. |
+| `terrane_weir_validate` | Parse and structurally validate a Mermaid Weir topology (`topology_md` or `path`) against Signal/Valve/Stock/Sink/DLQ, mandatory `==>` DLQ, damping cycle, and `## Permissions` rules, returning actionable `fix_hint`s. |
+| `terrane_weir_simulate` | Run a deterministic offline burst simulation over a Mermaid Weir topology (`topology_md` or `path`, optional `ticks`, `inflow`) and report per-stock `peak_util_bps`, `dlq_shed_bps`, `total_gate_flips`, and `conserved` before generating code. |
 
 ---
 

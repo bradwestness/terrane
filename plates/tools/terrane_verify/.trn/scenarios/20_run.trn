@@ -271,8 +271,8 @@
     (req (ge (len out) 5))
     (ret bool)
     (body
-      (if (gt (len sc_src) 4194303)
-        (then (do (call sb::str_buf_push_bytes err_sb "scenario harness exceeds 4 MiB")) (store out 0 6) (ret false)))
+      (if (gt (len sc_src) 8388607)
+        (then (do (call sb::str_buf_push_bytes err_sb "scenario harness exceeds 8 MiB")) (store out 0 6) (ret false)))
       (let toks (call compiler/sexpr_lexer::tokenize sc_src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let fwasm (call compiler/wasm_emit::emit_module sc_src ast))
@@ -326,8 +326,8 @@
     (req (ge (len out) 5))
     (ret bool)
     (body
-      (if (gt (len full_src) 4194303)
-        (then (do (call sb::str_buf_push_bytes err_sb "scenario harness exceeds 4 MiB")) (store out 0 6) (ret false)))
+      (if (gt (len full_src) 8388607)
+        (then (do (call sb::str_buf_push_bytes err_sb "scenario harness exceeds 8 MiB")) (store out 0 6) (ret false)))
       (let toks (call compiler/sexpr_lexer::tokenize full_src))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (let chk (call compiler/ir_checker::check_module full_src ast))

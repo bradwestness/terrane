@@ -138,14 +138,14 @@
       (let lifted (call compiler/ir_opt::lift_closures src ast))
       (let_mut cur_src src)
       (let_mut cur_ast ast)
-      (if (and (ne (len lifted) (len src)) (le (len lifted) 4194303))
+      (if (and (ne (len lifted) (len src)) (le (len lifted) 8388607))
         (then
           (let ltoks (call compiler/sexpr_lexer::tokenize lifted))
           (let last_ (call compiler/sexpr_parser::parse_tokens ltoks))
           (if (and (ge (len last_) 4) (eq (load last_ 0) 0))
             (then (set cur_src lifted) (set cur_ast last_)))))
       (let opt (call compiler/ir_opt::optimize_ir cur_src cur_ast))
-      (if (and (gt (len opt) 0) (le (len opt) 4194303))
+      (if (and (gt (len opt) 0) (le (len opt) 8388607))
         (then (ret opt)))
       (ret cur_src)))
 
@@ -156,7 +156,7 @@
     (eff alloc io fs)
     (ret bytes)
     (body
-      (let out (alloc_bytes 4194304))
+      (let out (alloc_bytes 8388608))
       (let_mut out_len 0)
       (arena_scope
         (let_mut linked_src (alloc_bytes 0))
@@ -174,7 +174,7 @@
         (if (eq (len linked_src) 0)
           (then (set linked_src (call pl::load_linked_plate_src target))))
         (let n (len linked_src))
-        (if (and (gt n 0) (le n 4194303))
+        (if (and (gt n 0) (le n 8388607))
           (then
             (copy_bytes out 0 linked_src 0 n)
             (set out_len n))))
@@ -186,12 +186,12 @@
     (eff alloc io fs)
     (ret bytes)
     (body
-      (let out (alloc_bytes 4194304))
+      (let out (alloc_bytes 8388608))
       (let_mut out_len 0)
       (arena_scope
         (let linked (call pl::link_spec_path path))
         (let n (len linked))
-        (if (and (gt n 0) (le n 4194303))
+        (if (and (gt n 0) (le n 8388607))
           (then
             (copy_bytes out 0 linked 0 n)
             (set out_len n))))
@@ -205,8 +205,8 @@
     (eff alloc io)
     (ret bytes)
     (body
-      (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret (alloc_bytes 0))))
-      (let out (alloc_bytes 4194304))
+      (if (or (eq (len src) 0) (gt (len src) 8388607)) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 8388608))
       (let_mut out_len 0)
       (arena_scope
         (let toks (call compiler/sexpr_lexer::tokenize src))
@@ -232,7 +232,7 @@
           (else
             (let prep (call prepare_native_src src ast))
             (let n (len prep))
-            (if (and (gt n 0) (le n 4194303))
+            (if (and (gt n 0) (le n 8388607))
               (then
                 (copy_bytes out 0 prep 0 n)
                 (set out_len n))))))

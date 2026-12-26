@@ -278,7 +278,7 @@
           (let tgt (select (gt (len target) 0) target "."))
           (if (not (call cb::ensure_plate_clients (call cb::resolve_plate_dir_for_target tgt) use_cache)) (then (ret 1)))
           (set src (call pl::load_linked_plate_src tgt))))
-      (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret 1)))
+      (if (or (eq (len src) 0) (gt (len src) 8388607)) (then (ret 1)))
       (let tmp_bin (call os::host_tmp_path "terrane_prof_bin" true))
       (let raw_path (call os::host_tmp_path "terrane_prof_raw.tsv" false))
       (let nat_flags (bor 1 (select no_verify 2 0)))
@@ -346,7 +346,7 @@
   (fn emit_stream_native_for_target
     (params (ref src bytes) (ref triple bytes) (val nat_flags i64))
     (eff alloc fs)
-    (req (le (len src) 4194303))
+    (req (le (len src) 8388607))
     (ret bytes)
     (body
       (let prof_mode (ne (band nat_flags 1) 0))

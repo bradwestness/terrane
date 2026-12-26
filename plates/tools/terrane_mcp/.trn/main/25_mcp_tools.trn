@@ -233,6 +233,33 @@
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "run output too large" true))))
       (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw jb_s (ne rc 0)))))
 
+  ; Tool 10 (`terrane_weir_validate`) & Tool 11 (`terrane_weir_simulate`): Mermaid topology oracle.
+  (fn mcp_tool_weir
+    (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes))
+    (eff alloc fs)
+    (req (le (len id_raw) 256))
+    (ret bytes)
+    (body
+      (let inline_md (call std/json/parser::get_string_or args_raw "topology_md" ""))
+      (let p_arg (call std/json/parser::get_string_or args_raw "path" ""))
+      (let has_in (gt (len inline_md) 0))
+      (let has_p (and (gt (len p_arg) 0) (host fs.exists p_arg)))
+      (let src (select has_in inline_md (select has_p (host fs.read_bytes p_arg) "")))
+      (if (or (eq (len src) 0) (gt (len src) 1048576))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing 'topology_md' or readable 'path'" true))))
+      (if (eq tool_id 10)
+        (then
+          (let vjson (call cli/gen/weir::validate_weir_topology_json src))
+          (if (gt (len vjson) 1048576)
+            (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "weir validate output too large" true))))
+          (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw vjson false))))
+      (let ticks (call std/json/parser::get_i64_or args_raw "ticks" 20))
+      (let inflow (call std/json/parser::get_i64_or args_raw "inflow" 50))
+      (let sjson (call cli/gen/weir::simulate_weir_topology_json src ticks inflow))
+      (if (gt (len sjson) 1048576)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "weir simulate output too large" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw sjson false))))
+
   (fn mcp_dispatch_tool_stateful
     (params (val tool_id i64) (ref id_raw bytes) (ref args_raw bytes) (ref cur_mod_src bytes))
     (eff alloc io fs smt proc)
@@ -249,6 +276,8 @@
         (then (ret (call mcp_tool_run id_raw args_raw cur_mod_src))))
       (if (eq tool_id 9)
         (then (ret (call mcp_std_catalog id_raw args_raw))))
+      (if (or (eq tool_id 10) (eq tool_id 11))
+        (then (ret (call mcp_tool_weir tool_id id_raw args_raw))))
       (let src_arg (call std/json/parser::get_string_or args_raw "source" ""))
       (let path_arg (call std/json/parser::get_string_or args_raw "path" ""))
       (let has_src (gt (len src_arg) 0))

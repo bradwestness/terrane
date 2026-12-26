@@ -706,7 +706,7 @@ class NativeCliSuite:
         lines = [ln for ln in res.stdout.decode("utf-8").splitlines() if ln.strip()]
         by_id = {json.loads(ln)["id"]: json.loads(ln) for ln in lines}
         tools = [t["name"] for t in by_id[2]["result"]["tools"]]
-        assert len(tools) == 9, tools
+        assert len(tools) == 11, tools
         for expected in (
             "terrane_graph_put",
             "terrane_graph_snapshot",
@@ -717,6 +717,8 @@ class NativeCliSuite:
             "terrane_verify_file",
             "terrane_run",
             "terrane_std_catalog",
+            "terrane_weir_validate",
+            "terrane_weir_simulate",
         ):
             assert expected in tools, f"missing MCP tool {expected}: {tools}"
         for rid in (3, 4, 5, 6, 7, 8, 9, 10):
@@ -27003,6 +27005,98 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 proc.kill()
                 proc.wait(timeout=2.0)
 
+    def test_weir_init_template_and_mcp_oracle(self) -> None:
+        """Verifies `terrane init <name> --weir` (complete runnable Weir app + bundled weir-architect skill) and MCP terrane_weir_validate / terrane_weir_simulate."""
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="terrane_weir_init_") as td:
+            ws = Path(td)
+            (ws / "plates").mkdir()
+            os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            proj = ws / "order-flow"
+
+            # 1. Scaffold via `terrane init <dir> --weir --json`
+            r_init = run_cmd([self.terrane, "init", str(proj), "--weir", "--json"], cwd=ws)
+            info = json.loads(r_init.stdout.decode("utf-8"))
+            assert info["mode"] == "weir" and info["project"] == "order-flow", info
+            assert (proj / ".agents" / "skills" / "weir-architect" / "SKILL.md").is_file()
+            assert (proj / "topology.md").is_file()
+            assert (proj / "rules" / "high_priority.trn.v.md").is_file()
+            assert (proj / "weir.trn.v.md").is_file()
+            assert (proj / "main.trn.v.md").is_file()
+            assert (proj / "tests" / "weir_suite.trn.v.md").is_file()
+            assert "weir-architect" in (proj / "AGENTS.md").read_text(encoding="utf-8")
+
+            # 2. Verify Z3 proofs + native Plate tests on the freshly initialized Weir project
+            run_cmd([self.terrane, "verify", "."], cwd=proj)
+            run_cmd([self.terrane, "test", "."], cwd=proj)
+
+            # 3. Build native binary and exercise demo, simulate, and monitor (/ + /metrics + /api/traces)
+            bin_p = ws / exe("order_flow")
+            run_cmd([self.terrane, "build", str(proj), "--native", "-o", str(bin_p)], cwd=ws)
+            r_demo = run_cmd([str(bin_p), "demo"], cwd=ws)
+            assert b"conserved=true" in r_demo.stdout, r_demo.stdout
+            r_sim = run_cmd([str(bin_p), "simulate", "--ticks", "15", "--inflow", "25", "--format", "json"], cwd=ws)
+            sim_j = json.loads(r_sim.stdout.decode("utf-8"))
+            assert sim_j["conserved"] is True and sim_j["total_injected"] == 375, sim_j
+
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            proc = subprocess.Popen(
+                [str(bin_p), "monitor", "--port", str(port), "--max-reqs", "3"],
+                cwd=ws,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                deadline = time.monotonic() + 5.0
+                dash = None
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(base + "/", timeout=2.0) as resp:
+                            dash = resp.read().decode("utf-8")
+                            break
+                    except Exception:
+                        time.sleep(0.02)
+                assert dash is not None and "order_flow Weir Control Plane" in dash
+                with urllib.request.urlopen(base + "/metrics", timeout=2.0) as resp:
+                    prom = resp.read().decode("utf-8")
+                    assert "weir_otel_events_total 4" in prom and "cache_l1_entries" in prom and "process_heap_live_bytes" in prom, prom
+                with urllib.request.urlopen(base + "/api/traces", timeout=2.0) as resp:
+                    tr = json.loads(resp.read().decode("utf-8"))
+                    assert len(tr["resourceSpans"][0]["scopeSpans"][0]["spans"]) == 4
+            finally:
+                proc.kill()
+                proc.wait(timeout=2.0)
+
+            # 4. Exercise MCP terrane_weir_validate (valid + missing-DLQ error w/ fix_hint) & terrane_weir_simulate
+            bad_md = "# bad\n```mermaid\nflowchart LR\n  a([\"In\"]) --> v{\"V\"}\n  v --> s[\"Out\"]\n  d[[\"DLQ\"]]\n```\n"
+            reqs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"path": str(proj / "topology.md")}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"topology_md": bad_md}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "terrane_weir_simulate", "arguments": {"path": str(proj / "topology.md"), "ticks": 20, "inflow": 40}}},
+            ]
+            payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
+            mres = run_cmd([self.terrane, "mcp"], cwd=ws, input_data=payload)
+            by_id = {json.loads(ln)["id"]: json.loads(ln) for ln in mres.stdout.decode("utf-8").splitlines() if ln.strip()}
+            assert not by_id[1]["result"]["isError"], by_id[1]
+            v_ok = json.loads(by_id[1]["result"]["content"][0]["text"])
+            assert v_ok["ok"] is True and v_ok["node_count"] == 5 and v_ok["damped_valves"] == 1, v_ok
+
+            assert not by_id[2]["result"]["isError"], by_id[2]
+            v_bad = json.loads(by_id[2]["result"]["content"][0]["text"])
+            assert v_bad["ok"] is False and "DLQ" in v_bad["error"] and "==>" in v_bad["fix_hint"], v_bad
+
+            assert not by_id[3]["result"]["isError"], by_id[3]
+            sim_m = json.loads(by_id[3]["result"]["content"][0]["text"])
+            assert sim_m["ok"] is True and sim_m["conserved"] is True and sim_m["total_injected"] == 800, sim_m
+            assert sim_m["total_dlq"] > 0 and sim_m["total_gate_flips"] >= 1, sim_m
+            assert len(sim_m["stocks"]) == 1 and sim_m["stocks"][0]["id"] == "work_queue" and sim_m["stocks"][0]["peak_util_bps"] >= 8000, sim_m
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27131,6 +27225,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ext_cache_l1_l2_backplane_and_weir,
             self.test_otel_http_app_pave_and_metric_batch,
             self.test_otel_weir_messaging_and_db,
+            self.test_weir_init_template_and_mcp_oracle,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

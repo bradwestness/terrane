@@ -35,7 +35,7 @@
   (fn prepare_inner_x64_pe
     (params (ref source bytes) (val prune_fns bool) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body
       (let ast (call cs::parse_source_ast source))
@@ -88,14 +88,14 @@
   (fn prepare_harness_x64_pe
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body (ret (call prepare_inner_x64_pe source false 0))))
 
   (fn prepare_harness_x64_pe_opts
     (params (ref source bytes) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body (ret (call prepare_inner_x64_pe source false flags))))
 
@@ -130,7 +130,7 @@
   (fn emit_native_pe64_x86_64_opts
     (params (ref source bytes) (val flags i64))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -147,7 +147,7 @@
   (fn emit_native_pe64_x86_64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 4194303))
+    (req (le (len source) 8388607))
     (ens (ge (len result) 1))
     (ret bytes)
     (body (ret (call emit_native_pe64_x86_64_opts source 0))))
