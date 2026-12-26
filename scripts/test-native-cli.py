@@ -26219,7 +26219,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         # 1. Verify all 6 Weir specs
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "6/6 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "7/7 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
         # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI + Weir Valve Cache)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
@@ -26826,6 +26826,183 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 proc.kill()
                 proc.wait(timeout=2.0)
 
+    def test_otel_weir_messaging_and_db(self) -> None:
+        """Verifies end-to-end distributed traces & batched OTLP/Prometheus metrics across ext/otel/messaging, ext/otel/db, ext/weir/otel, and examples/ruleflow."""
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="terrane_otel_weir_") as td:
+            ws = Path(td)
+            (ws / "plates").mkdir()
+            os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            pdir = ws / "plates" / "weir_otel_probe"
+            (pdir / ".trn").mkdir(parents=True)
+            deps = (
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, io, rng`)\n\n"
+            )
+            (pdir / "_plate.trn.v.md").write_text(
+                "# weir_otel_probe\n\n## Permissions\n- Only: `alloc, async, clock, io, rng`\n\n"
+                + deps
+                + "## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# weir_otel_probe/main\n\n## Permissions\n- Only: `alloc, async, clock, io, rng`\n\n"
+                + deps
+                + "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `Weir + messaging + DB OTel E2E probe`\n",
+                encoding="utf-8",
+            )
+            (pdir / ".trn" / "main.trn").write_text(
+                "(module weir_otel_probe/main\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/otel/context as octx)\n"
+                "  (use ext/otel/span as osp)\n"
+                "  (use ext/otel/otlp as otlp)\n"
+                "  (use ext/otel/messaging as omsg)\n"
+                "  (use ext/otel/db as odb)\n"
+                "  (use ext/weir/graph as wgr)\n"
+                "  (use ext/weir/runtime as wrt)\n"
+                "  (use ext/weir/otel as wotel)\n"
+                "  (fn main (params) (eff alloc async clock io rng) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let_mut g (call wgr::graph_new))\n"
+                "    (let n_sig (call wgr::graph_add_node g \"sig\" \"Kafka Inbound\" wgr::NODE_SIGNAL 0 false))\n"
+                "    (let n_val (call wgr::graph_add_node g \"val\" \"Risk Valve\" wgr::NODE_VALVE 0 true))\n"
+                "    (let _vg (call wgr::graph_set_gate_config g n_val 50 80 2))\n"
+                "    (let n_stk (call wgr::graph_add_node g \"stk\" \"Review Queue\" wgr::NODE_STOCK 0 false))\n"
+                "    (let _sb (call wgr::graph_set_stock_bounds g n_stk 10 0 100 5))\n"
+                "    (let n_snk (call wgr::graph_add_node g \"snk\" \"Approved\" wgr::NODE_SINK 0 false))\n"
+                "    (let n_dlq (call wgr::graph_add_node g \"dlq\" \"Dead Letter\" wgr::NODE_DLQ 0 false))\n"
+                "    (let _e1 (call wgr::graph_add_edge g n_sig n_val wgr::EDGE_FLOW \"in\" 100))\n"
+                "    (let _e2 (call wgr::graph_add_edge g n_val n_stk wgr::EDGE_FLOW \"review\" 100))\n"
+                "    (let _e3 (call wgr::graph_add_edge g n_stk n_snk wgr::EDGE_FLOW \"ok\" 100))\n"
+                "    (let _e4 (call wgr::graph_add_edge g n_stk n_val wgr::EDGE_FEEDBACK \"backpressure\" 100))\n"
+                "    (let _e5 (call wgr::graph_add_edge g n_val n_dlq wgr::EDGE_DLQ \"shed\" 100))\n"
+                "    (let_mut eng (call wrt::engine_new g))\n"
+                "    (let_mut sbatch (call osp::span_batch_new \"weir-e2e\" 32))\n"
+                "    (let_mut mm (call omsg::messaging_otel_new))\n"
+                "    (let_mut dm (call odb::db_otel_new))\n"
+                "    (let_mut wm (call wotel::weir_otel_new))\n"
+                "    ; 1. Upstream producer starts root trace & injects W3C traceparent into Kafka headers\n"
+                "    (let root (call octx::parse_traceparent \"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\"))\n"
+                "    (let_mut sp_prod (call omsg::msg_begin_produce_span root \"kafka\" \"payments.inbound\" 1000000))\n"
+                "    (let hdrs (call omsg::msg_inject_traceparent_kv \"content-type=application/json\\n\" (get sp_prod ctx)))\n"
+                "    (let _dp (call omsg::msg_finish_produce_span sp_prod sbatch mm true \"\" 2000000))\n"
+                "    ; 2. Consumer extracts traceparent -> Weir Signal -> Valve -> Postgres DB -> Sink + DLQ\n"
+                "    (let_mut sp_cons (call omsg::msg_begin_consume_span hdrs \"kafka\" \"payments.inbound\" \"ruleflow-v1\" 42 3000000))\n"
+                "    (let_mut sp_sig (call wotel::weir_span_start_signal hdrs \"sig\" \"kafka\" 3100000))\n"
+                "    (let_mut sp_val (call wotel::weir_span_start_valve (get sp_sig ctx) \"val\" 3200000))\n"
+                "    (do (call odb::db_otel_sync_pool dm 4 6))\n"
+                "    (let_mut sp_db (call odb::db_otel_begin_span (get sp_val ctx) \"postgresql\" \"SELECT\" \"accounts\" 3300000))\n"
+                "    (let st_db (call odb::db_otel_finish_span sp_db sbatch dm true \"\" 5300000))\n"
+                "    (let _r1 (call wrt::engine_apply_signal_route eng 20 n_val n_stk n_dlq))\n"
+                "    (let_mut sp_snk (call wotel::weir_span_start_sink (get sp_val ctx) \"stk\" false 5400000))\n"
+                "    (let _d_snk (call wotel::weir_span_finish_flow sp_snk sbatch wm false (call wrt::engine_is_conserved eng) 6400000))\n"
+                "    (let _d_val (call wotel::weir_span_finish_flow sp_val sbatch wm true (call wrt::engine_is_conserved eng) 7400000))\n"
+                "    (let _d_sig (call osp::span_end_at sp_sig 7500000))\n"
+                "    (let _p_sig (call osp::span_batch_push sbatch sp_sig))\n"
+                "    (let _dc (call omsg::msg_finish_consume_span sp_cons sbatch mm true \"\" 3 8000000))\n"
+                "    (do (call wotel::weir_otel_record_gate_flips wm 2))\n"
+                "    (do (call wotel::weir_otel_sync_engine wm eng))\n"
+                "    ; Print delimited outputs for Python assertions\n"
+                "    (do (call con::println \"===ST===\"))\n"
+                "    (do (call con::println st_db))\n"
+                "    (do (call con::println \"===PROM===\"))\n"
+                "    (do (call con::println (call wotel::weir_otel_prometheus_text wm eng (call omsg::msg_otel_prometheus_text mm))))\n"
+                "    (do (call con::println (call odb::db_otel_prometheus_text dm)))\n"
+                "    (do (call con::println \"===OTLP_MSG===\"))\n"
+                "    (do (call con::println (call omsg::msg_otel_export_otlp_json \"weir-e2e\" 9000000 mm)))\n"
+                "    (do (call con::println \"===OTLP_DB===\"))\n"
+                "    (do (call con::println (call odb::db_otel_export_otlp_json \"weir-e2e\" 9000000 dm)))\n"
+                "    (do (call con::println \"===OTLP_WEIR===\"))\n"
+                "    (do (call con::println (call wotel::weir_otel_export_otlp_json \"weir-e2e\" 9000000 wm)))\n"
+                "    (do (call con::println \"===TRACES===\"))\n"
+                "    (do (call con::println (call otlp::encode_traces_json sbatch)))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            bin_p = ws / exe("weir_otel_probe")
+            run_cmd([self.terrane, "build", "plates/weir_otel_probe", "--native", "-o", str(bin_p)], cwd=ws)
+            out = run_cmd([str(bin_p)], cwd=ws).stdout.decode("utf-8")
+
+            def section(tag: str, nxt: str | None) -> str:
+                s = out.split(f"==={tag}===\n", 1)[1]
+                return s.split(f"==={nxt}===\n", 1)[0].strip() if nxt else s.strip()
+
+            assert section("ST", "PROM").startswith("db;dur=2.0"), out
+            prom = section("PROM", "OTLP_MSG")
+            for needle in [
+                "weir_otel_events_total 2",
+                "weir_otel_dlq_shed_total 1",
+                "weir_otel_gate_flips_total 2",
+                "weir_otel_conserved 1",
+                "weir_otel_max_stock_util_bps 3000",
+                "weir_event_duration_ms_count 2",
+                "weir_stock_level",
+                "process_heap_live_bytes",
+                "messaging_messages_produced_total 1",
+                "messaging_messages_consumed_total 1",
+                "messaging_consumer_lag 3",
+                "db_client_queries_total 1",
+                "db_client_connections_active 4",
+                "db_client_connections_idle 6",
+            ]:
+                assert needle in prom, f"missing {needle!r} in:\n{prom}"
+
+            mj_msg = json.loads(section("OTLP_MSG", "OTLP_DB"))
+            assert len(mj_msg["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]) == 6
+            mj_db = json.loads(section("OTLP_DB", "OTLP_WEIR"))
+            assert len(mj_db["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]) == 5
+            mj_weir = json.loads(section("OTLP_WEIR", "TRACES"))
+            assert len(mj_weir["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]) == 6
+
+            traces = json.loads(section("TRACES", None))
+            spans = traces["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            assert len(spans) == 6, f"expected 6 correlated spans, got {len(spans)}"
+            for sp_obj in spans:
+                assert sp_obj["traceId"] == "4bf92f3577b34da6a3ce929d0e0e4736", sp_obj
+
+            # Also verify live examples/ruleflow monitor serves unified /metrics + /api/traces!
+            rf_bin = ws / exe("ruleflow_otel")
+            run_cmd([self.terrane, "build", "examples/ruleflow", "--native", "-o", str(rf_bin)], cwd=self.repo_root)
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            proc = subprocess.Popen(
+                [str(rf_bin), "monitor", "--port", str(port), "--max-reqs", "2"],
+                cwd=self.repo_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                deadline = time.monotonic() + 5.0
+                rf_prom = None
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(base + "/metrics", timeout=2.0) as resp:
+                            rf_prom = resp.read().decode("utf-8")
+                            break
+                    except Exception:
+                        time.sleep(0.02)
+                assert rf_prom is not None, "ruleflow monitor did not start"
+                assert "weir_otel_events_total 6" in rf_prom, rf_prom
+                assert "weir_otel_conserved 1" in rf_prom, rf_prom
+                assert "cache_l1_entries" in rf_prom, rf_prom
+                assert "process_heap_live_bytes" in rf_prom, rf_prom
+                with urllib.request.urlopen(base + "/api/traces", timeout=2.0) as resp:
+                    rf_tr = json.loads(resp.read().decode("utf-8"))
+                    rf_spans = rf_tr["resourceSpans"][0]["scopeSpans"][0]["spans"]
+                    assert len(rf_spans) == 6, f"expected 6 ruleflow traces, got {len(rf_spans)}"
+            finally:
+                proc.kill()
+                proc.wait(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -26953,6 +27130,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_weir_phase3_runtime_ui_and_ruleflow,
             self.test_ext_cache_l1_l2_backplane_and_weir,
             self.test_otel_http_app_pave_and_metric_batch,
+            self.test_otel_weir_messaging_and_db,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

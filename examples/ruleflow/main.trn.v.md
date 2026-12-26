@@ -6,7 +6,7 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 (multi-broker leader/coordinator routing + `CODEC_ZSTD`).
 
 ## Permissions
-- Only: `alloc, clock, fs, io, net, rng`
+- Only: `alloc, async, clock, fs, io, net, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -18,8 +18,9 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `std/net` (allow: `alloc, net`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/rules` (allow: `alloc`)
-- `ext/cache` (allow: `alloc`)
-- `ext/weir` (allow: `alloc`)
+- `ext/otel` (allow: `alloc, async, clock, io, rng`)
+- `ext/cache` (allow: `alloc, async, clock, io, rng`)
+- `ext/weir` (allow: `alloc, async, clock, io, rng`)
 - `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 

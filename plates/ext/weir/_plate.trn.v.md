@@ -27,9 +27,14 @@ Provides:
 - **`ext/weir/cache` (`Only: alloc`):** FusionCache-style L1/L2 + Backplane Valve Cache built over
   `ext/cache/{l1,backplane,hybrid}` for horizontally scaled multi-pod Weir consumers (avoiding
   redundant DB lookups per event while supporting instant cross-pod key and tag cache busting).
+- **`ext/weir/otel` (`Only: alloc, async, clock, io, rng`):** End-to-end distributed OpenTelemetry
+  tracing (`Signal` `CONSUMER` -> `Valve` `INTERNAL` -> `Stock`/`Sink`/`DLQ` `PRODUCER` linked by
+  W3C `traceparent`), lock-free Weir latency histograms, per-stock utilization gauges, unified
+  Prometheus `/metrics` (merging Weir + per-stock + process runtime + optional `ext/cache/otel`),
+  and batched OTLP/HTTP JSON export via `ext/otel/otlp::MetricBatch`.
 
 ## Permissions
-- Only: `alloc`
+- Only: `alloc, async, clock, io, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -37,6 +42,7 @@ Provides:
 - `std/html` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `ext/cache` (allow: `alloc`)
+- `ext/otel` (allow: `alloc, async, clock, io, rng`)
 
 ## Limits
 - Wasm size: <= 128 KB

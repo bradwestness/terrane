@@ -60,7 +60,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `router`, `static`, `testing` | [[Pave Web Framework|Pave-Web-Framework]] |
-| `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui`, `cache` | [[Weir Stocks & Flows Framework|Weir]] |
+| `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui`, `cache`, `otel` | [[Weir Stocks & Flows Framework|Weir]] |
 | `ext/cache` | `l1`, `backplane`, `hybrid`, `otel`, `redis_l2` | [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
@@ -93,7 +93,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | `ext/host` | `cron`, `lifecycle`, `scope`, `worker` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
 | `ext/cli` | `app` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
 | `ext/log` | `logger`, `record` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
-| `ext/otel` | `context`, `export`, `http`, `log`, `metrics`, `otlp`, `span` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
+| `ext/otel` | `context`, `db`, `export`, `http`, `log`, `messaging`, `metrics`, `otlp`, `span` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
 | `ext/resilience` | `backoff`, `breaker` | [[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]] |
 | `ext/xml` | `xquery`, `xslt` | [[XML, Testcontainers, Benchmarking & Native FFI|Ext-XML-Testcontainers-Bench-and-FFI]] |
 | `ext/testcontainers` | `presets`, `runtime`, `spec` | [[XML, Testcontainers, Benchmarking & Native FFI|Ext-XML-Testcontainers-Bench-and-FFI]] |

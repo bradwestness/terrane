@@ -16,6 +16,12 @@ on `std/` and sibling `ext/` plates with zero ambient global state and zero cost
   OTLP/HTTP JSON exporter, and local stdout JSONL exporter
 - `ext/otel/http` (`Only: alloc, async, clock, fs, http, io, net, rng`) — HTTP server/client and
   Pave request/view/SQLite/CLI instrumentation adapters
+- `ext/otel/messaging` (`Only: alloc, async, clock, io, rng`) — W3C `traceparent` header
+  injection/extraction and `PRODUCER`/`CONSUMER` spans, consumer lag, and latency histograms for
+  Kafka, NATS, AMQP, and custom event buses
+- `ext/otel/db` (`Only: alloc, async, clock, io, rng`) — database `CLIENT` spans, connection-pool
+  active/idle gauges, query error counters, latency histograms, and `Server-Timing` composition for
+  PostgreSQL, MySQL, MSSQL, MongoDB, Redis, Cassandra, ClickHouse, and SQLite
 
 ## Permissions
 - Only: `alloc, async, clock, fs, http, io, net, rng`
