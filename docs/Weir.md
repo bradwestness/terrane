@@ -62,7 +62,7 @@ All five modules in `ext/weir` are strictly **`Only: alloc`** (zero ambient `net
 | **`ext/weir/graph`** | Typed `WeirGraph` builder, static structural verifier & exporters | `graph_new`, `graph_add_node`, `graph_set_stock_bounds`, `graph_set_gate_config`, `graph_add_edge`, `graph_validate`, `graph_to_mermaid`, `graph_to_json` |
 | **`ext/weir/sim`** | Deterministic "what-if" system-dynamics simulator | `sim_run_schedule`, `sim_run_constant`, `sim_level_at`, `sim_result_to_json`, `sim_result_to_csv` |
 | **`ext/weir/runtime`** | Live `WeirEngine`, unified connector envelopes & SQL snapshots | `engine_new`, `engine_apply_signal_route`, `engine_drain_stock`, `engine_step_gates`, `engine_is_conserved`, `engine_snapshot_json`, `engine_envelope_json`, `engine_sql_snapshot_ddl`, `engine_sql_snapshot_insert` |
-| **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard & SSE renderer | `ui_dashboard_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_http_response` |
+| **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard, What-If Simulator & SSE renderer | `ui_dashboard_html`, `ui_simulate_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_prometheus_metrics`, `ui_http_response` |
 | **`ext/weir/cache`** | FusionCache-style L1/L2 + Cross-Pod Backplane Valve Cache (over [[`ext/cache`|Ext-Cache]]) | `weir_cache_new`, `weir_cache_lookup`, `weir_cache_populate`, `weir_cache_write_through`, `weir_cache_bust_key`, `weir_cache_bust_tag`, `weir_cache_receive_backplane`, `weir_cache_stats_json` |
 
 ---
@@ -123,11 +123,15 @@ terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format csv
 
 - **Live engine (`ext/weir/runtime`):** Feed incoming events from `ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app` webhooks, or `ext/host/cron` through `engine_apply_signal_route`. Persist durable checkpoints to `ext/sqlite` or `ext/postgres` with `engine_sql_snapshot_ddl` + `engine_sql_snapshot_insert`.
 - **End-to-End Distributed OTel (`ext/weir/otel`):** Propagate W3C `traceparent` across Kafka/NATS/AMQP/webhook signals (`weir_span_start_signal` -> `weir_span_start_valve` -> `ext/cache/otel` / `ext/otel/db` -> `weir_span_start_sink` -> `weir_span_finish_flow`), track `weir_event_duration_ms` histograms and `weir_otel_max_stock_util_bps` gauges, merge Weir + per-stock + process runtime + cache metrics on a unified `/metrics` endpoint (`weir_otel_prometheus_text`), and export batched OTLP JSON via `weir_otel_export_otlp_json`.
-- **Zero-Node Control Plane (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for live HTML (`/`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), live SSE (`/events`), Prometheus (`/metrics`), and OTLP JSON traces (`/api/traces` in `examples/ruleflow`):
+- **Zero-Node Control Plane & Interactive What-If Simulator (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for the live dashboard (`/`), interactive zero-Node **"What-If" burst simulator** (`/simulate?ticks=20&inflow=120` with presets, peak stock utilization meters, DLQ shed %, and CLI copy command), JSON simulation trajectory API (`/api/simulate?ticks=20&inflow=120`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), live SSE (`/events`), Prometheus (`/metrics`), and OTLP JSON traces (`/api/traces` in `examples/ruleflow`).
+- **Live Topology Hot-Reload (`terrane dev`):** Run `terrane dev . -- monitor --port 8090` while iterating with your coding agent. `terrane dev` watches `topology.md`, `rules/`, `.trn.v.md`, and `.trn`, mechanically validates `topology.md` (and auto-regenerates `terrane gen weir`-managed plates when `gen.lock` is present) before every rebuild, and keeps the previous server running if an edit breaks a DLQ, damping cycle, or permission ceiling:
 
 ```bash
-# Run RuleFlow's built-in Weir control-plane dashboard locally
+# Run RuleFlow's built-in Weir control-plane dashboard & /simulate UI locally
 terrane run examples/ruleflow -- monitor --port 8090
+
+# Or iterate live with automatic topology validation & hot-reload
+terrane dev . -- monitor --port 8090
 ```
 
 See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference application.

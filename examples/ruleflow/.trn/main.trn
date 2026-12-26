@@ -222,9 +222,7 @@
       (let s (add sp1 1))
       (let sp2 (call cur::index_of_byte req s n 32))
       (if (or (lt sp2 s) (gt sp2 n)) (then (ret "/")))
-      (let q (call cur::index_of_byte req s sp2 63))
-      (let end (select (and (ge q s) (lt q sp2)) q sp2))
-      (ret (subslice_bytes req s (sub end s)))))
+      (ret (subslice_bytes req s (sub sp2 s)))))
 
   (fn http_ok_wire
     (params (ref ctype bytes) (ref body bytes))

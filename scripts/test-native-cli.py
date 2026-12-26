@@ -27097,6 +27097,101 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert sim_m["total_dlq"] > 0 and sim_m["total_gate_flips"] >= 1, sim_m
             assert len(sim_m["stocks"]) == 1 and sim_m["stocks"][0]["id"] == "work_queue" and sim_m["stocks"][0]["peak_util_bps"] >= 8000, sim_m
 
+    def test_weir_dev_hotreload_and_ui_simulator(self) -> None:
+        """Suite #104: Interactive /simulate & /api/simulate What-If UI and terrane dev Weir topology hot-reload."""
+        import socket
+        import urllib.request
+        # 1. Verify ext/weir/ui (with /simulate + /api/simulate) and run weir_phase3 native tests
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
+        assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+        assert b"3/3 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+
+        with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
+            ws = Path(td)
+            for sub in ("std", "ext"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = ws / "plates" / sub
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(src_p, dst_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+
+            # 2. Scaffold a Weir project via `terrane init live-flow --weir`
+            run_cmd([self.terrane, "init", "live-flow", "--weir"], cwd=ws)
+            proj = ws / "live-flow"
+            topo_path = proj / "topology.md"
+            orig_topo = topo_path.read_text(encoding="utf-8")
+
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+
+            # 3. Launch `terrane dev live-flow --interval 100 --max-reloads 1 -- monitor --port <port>`
+            log_path = ws / "dev.log"
+            log_fh = open(log_path, "wb")
+            dev_proc = subprocess.Popen(
+                [self.terrane, "dev", "live-flow", "--interval", "100", "--max-reloads", "1", "--", "monitor", "--port", str(port)],
+                cwd=ws,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # Wait for initial build + live HTTP server
+                deadline = time.monotonic() + 25.0
+                dash = None
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(base + "/", timeout=2.0) as resp:
+                            dash = resp.read().decode("utf-8")
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                assert dash is not None, f"dev monitor never became reachable; log:\n{log_path.read_text('utf-8', 'replace')}"
+                assert "What-If Simulator" in dash and 'href="/simulate"' in dash and "<svg " in dash and "CONSERVED" in dash, dash
+
+                # 4. Exercise interactive `/simulate?ticks=25&inflow=150` HTML & `/api/simulate?ticks=15&inflow=100` JSON
+                with urllib.request.urlopen(base + "/simulate?ticks=25&inflow=150", timeout=2.0) as resp:
+                    sim_html = resp.read().decode("utf-8")
+                assert "What-If Simulator" in sim_html and 'name="ticks"' in sim_html and 'value="25"' in sim_html and 'value="150"' in sim_html, sim_html
+                assert "CONSERVED" in sim_html and "Stock Peak vs Final Utilization" in sim_html and "--ticks 25 --inflow 150" in sim_html, sim_html
+
+                with urllib.request.urlopen(base + "/api/simulate?ticks=15&inflow=100", timeout=2.0) as resp:
+                    sim_json = json.loads(resp.read().decode("utf-8"))
+                assert sim_json["ok"] is True and sim_json["conserved"] is True and sim_json["ticks"] == 15 and sim_json["total_injected"] == 1500, sim_json
+
+                # 5. Break topology.md (remove DLQ edge) -> dev must fail closed & keep previous monitor alive!
+                bad_topo = "# bad\n```mermaid\nflowchart LR\n  events_in([\"Events In\"]) --> router_valve{\"Router\"}\n  router_valve --> completed_sink[\"Done\"]\n  events_dlq[[\"DLQ\"]]\n```\n"
+                topo_path.write_text(bad_topo, encoding="utf-8")
+                deadline = time.monotonic() + 10.0
+                failed_seen = False
+                while time.monotonic() < deadline:
+                    txt = log_path.read_text("utf-8", "replace")
+                    if "Weir topology validation/generation failed" in txt and "keeping previous process running" in txt:
+                        failed_seen = True
+                        break
+                    time.sleep(0.05)
+                assert failed_seen, f"dev did not reject invalid topology.md cleanly; log:\n{log_path.read_text('utf-8', 'replace')}"
+                # Previous monitor server must still respond 200 OK
+                with urllib.request.urlopen(base + "/api/snapshot", timeout=2.0) as resp:
+                    snap_still = json.loads(resp.read().decode("utf-8"))
+                    assert snap_still["conserved"] is True
+
+                # 6. Restore a valid edited topology.md -> dev must validate, rebuild (build #2), reload, and stop at --max-reloads 1
+                topo_path.write_text(orig_topo + "\n<!-- live reload check -->\n", encoding="utf-8")
+                rc = dev_proc.wait(timeout=25.0)
+                full_log = log_path.read_text("utf-8", "replace")
+                assert rc == 0, f"terrane dev exited {rc}; log:\n{full_log}"
+                assert "validating Weir topology" in full_log and "build #3" in full_log and "reached --max-reloads limit" in full_log, full_log
+            finally:
+                if dev_proc.poll() is None:
+                    dev_proc.kill()
+                    dev_proc.wait(timeout=2.0)
+                log_fh.close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27226,6 +27321,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_otel_http_app_pave_and_metric_batch,
             self.test_otel_weir_messaging_and_db,
             self.test_weir_init_template_and_mcp_oracle,
+            self.test_weir_dev_hotreload_and_ui_simulator,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

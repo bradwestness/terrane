@@ -3,8 +3,9 @@
 Zero-Node **Pave Control-Plane Dashboard & SSE Renderer** (`ext/weir/ui`, `Only: alloc`) for live
 `ext/weir/runtime::WeirEngine` instances. Renders semantic HTML5 dashboards with inline Lucide SVG
 icons, live stock utilization meters, damping valve gate badges, global conservation status,
-Mermaid topology views, `text/event-stream` SSE frames, and ready-to-write HTTP/1.1 responses for
-`/`, `/partials/stocks`, `/api/snapshot`, `/api/topology`, `/api/mermaid`, and `/events`.
+Mermaid topology views, an interactive `/simulate` "What-If" burst simulator, `text/event-stream`
+SSE frames, and ready-to-write HTTP/1.1 responses for `/`, `/simulate`, `/api/simulate`,
+`/partials/stocks`, `/api/snapshot`, `/api/topology`, `/api/mermaid`, `/events`, and `/metrics`.
 
 ## Permissions
 - Only: `alloc`
@@ -15,10 +16,11 @@ Mermaid topology views, `text/event-stream` SSE frames, and ready-to-write HTTP/
 - `std/html` (allow: `alloc`)
 - `ext/weir/stock` (allow: `alloc`)
 - `ext/weir/graph` (allow: `alloc`)
+- `ext/weir/sim` (allow: `alloc`)
 - `ext/weir/runtime` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 64 KB
 - Memory: <= 4 MB
 - Fuel: <= 10,000,000
 - Max fn params: <= 8
@@ -56,9 +58,18 @@ OpenMetrics text exposition format (suitable for scraping at `/metrics`).
 - Returns `len(result) >= 32`
 - Unchecked: `Prometheus text formatter; covered by ext/weir unit tests`
 
+### `ui_simulate_html(title: bytes, eng: ext/weir/runtime::WeirEngine, ticks: int, inflow: int) -> bytes`
+Renders the zero-Node interactive **"What-If" Simulator** HTML5 panel (`/simulate`), executing
+`ext/weir/sim::sim_run_constant` in-process for `ticks` (`1..=1000`, default `20`) and `inflow`
+(`0..=1000000`, default `120`) and displaying conservation status, DLQ shed percentage, gate
+flips, per-stock peak utilization meters, burst presets, and a copyable CLI command.
+- Returns `len(result) >= 64`
+- Unchecked: `HTML5 simulator panel builder; covered by ext/weir unit tests`
+
 ### `ui_http_response(path: bytes, title: bytes, eng: ext/weir/runtime::WeirEngine) -> bytes`
-Dispatches a control-plane HTTP GET `path` (`/`, `/partials/stocks`, `/api/snapshot`,
-`/api/topology`, `/api/mermaid`, `/events`, `/metrics`) and returns a complete wire-ready HTTP/1.1
-response buffer (`HTTP/1.1 200 OK ...` or `404 Not Found`).
+Dispatches a control-plane HTTP GET `path` (preserving optional `?ticks=N&inflow=M` query params)
+across `/`, `/simulate`, `/api/simulate`, `/partials/stocks`, `/api/snapshot`, `/api/topology`,
+`/api/mermaid`, `/events`, and `/metrics`, returning a complete wire-ready HTTP/1.1 response buffer
+(`HTTP/1.1 200 OK ...` or `404 Not Found`).
 - Returns `len(result) >= 32`
 - Unchecked: `HTTP/1.1 control-plane dispatcher; covered by ext/weir unit tests`
