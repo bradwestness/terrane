@@ -26219,7 +26219,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         # 1. Verify all 6 Weir specs
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "6/6 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "7/7 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
         # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI + Weir Valve Cache)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
