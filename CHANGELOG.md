@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
 ### Added
 - **RFC 9110/9112 Full HTTP/1.1 Compliance & Protocol-Agnostic `ConnPool` Backend Multiplexing (`std/http/wire`, `ext/http/server`, `ext/http/app`, `ext/postgres/{wire,client}`, `benchmarks/httparena`):**
   - **`std/http/wire` (`1,194/1,194` proofs, `39` scenarios, `27,149 B` Wasm):** Added RFC 9112 §3.2.2 absolute-form target normalization (`http(s)://authority[/path][?query]` -> origin-form slices with exact parity across `parse_request_head` and `parse_request_span_at`), raised target length cap to `8,192` octets (RFC 9112 §3), added RFC 9110 §10.1.1 `Expect: 100-continue` (`-100` immediate prompt without waiting for body) and `417 Expectation Failed` on unrecognized `Expect` tokens, and added case-sensitive `is_standard_http_method` (`GET`/`HEAD`/`POST`/`PUT`/`DELETE`/`CONNECT`/`OPTIONS`/`TRACE`/`PATCH`) + standard reason phrases (`100`, `417`, `501`, `503`).

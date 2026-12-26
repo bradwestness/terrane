@@ -2,7 +2,7 @@
 # Reproducible Docker entry for `the-benchmarker/web-frameworks` (v2 contract).
 # Default builder uses the published multi-arch GHCR Terrane toolchain image;
 # override `--build-arg TERRANE_IMAGE=terrane-local:dev` for local container tests.
-ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:0.13.0
+ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:0.14.0
 FROM ${TERRANE_IMAGE} AS build
 
 WORKDIR /app
