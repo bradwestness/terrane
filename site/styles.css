@@ -247,6 +247,13 @@ pre code {
   text-decoration: underline;
 }
 
+.nav a[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -2265,6 +2272,87 @@ pre code {
 
 .video-caption-links a:hover {
   text-decoration: underline;
+}
+
+/* ==========================================================================
+   Pave Family & Video Series Monograph Extensions
+   ========================================================================== */
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: 2px;
+  font-family: var(--font-sans);
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+}
+
+.status-shipped {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.status-progress {
+  border-color: var(--ochre);
+  color: var(--ochre);
+}
+
+.status-planned {
+  border-style: dashed;
+  color: var(--ink-muted);
+}
+
+.video-episode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.35rem;
+  margin-top: 1.25rem;
+}
+
+.video-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.video-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.video-card-meta {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.video-card-frame {
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: auto;
+}
+
+.video-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+@media (max-width: 860px) {
+  .video-episode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ==========================================================================
