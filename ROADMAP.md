@@ -17,8 +17,14 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
   - *Weir & Verified Rules Engine on Kafka* (`ext/weir` + `ext/rules` + `examples/ruleflow` — Mermaid stocks-and-flows, per-rule `.trn.v.md` Z3 proofs, `ext/kafka`, `ext/cel`, and live Kafka Testcontainers).
   - *Follow-up demos:* Browser Wasm & zero-JS PWAs/WebRTC (`examples/peercall`, `examples/skypulse`), Deterministic Simulation Testing (`std/sim`) + enterprise Testcontainers, and the agent-first MCP Oracle (`terrane-mcp`). *(Pave Full-Stack Web Framework video rendered and ready for YouTube upload/embed.)*
 
-## Next — Upstream Web Benchmark Merge & Leaderboard Tracking
-- **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2176` and `the-benchmarker/web-frameworks#11071`, pinned to `ghcr.io/bradwestness/terrane:0.13.0`), address any maintainer feedback, and record published official leaderboard results.
+## Next — Verification Depth, TCB Hardening & Upstream Benchmark Tracking
+- **Verification Depth & TCB Shrinkage (Alive2-Style Translation Validation, Ghost Lemmas, Proof Certificates & Sub-100ms Incremental Loop):**
+  - *Verified-Only Unchecked Codegen Gate (`native/common/{x64_isa,a64_isa}`, `tools/terrane_build`):* Terrane's native backends already elide runtime bounds/overflow traps because Z3 proves them before codegen; emit automatic fallback runtime bounds guards whenever `--no-verify` is passed so zero-check fast codegen is strictly gated on a valid VerifiedMark proof certificate.
+  - *Z3 Translation Validation on `ir_opt` & Native Lowering Templates:* Prove each `ir_opt` optimization pass and `x64_isa`/`a64_isa` branch-fusion/peephole lowering preserves pre-optimization semantics.
+  - *Zero-Cost Ghost / Spec-Only Lemmas:* Support erased `ghost` pure helpers visible only to Z3 (stripped from Wasm/native binaries) so specs can prove deep functional correctness (codec round-trips, sortedness/permutation, parser/printer inverses) without bloating binary size or fuel.
+  - *Independent Proof Certificates (`--emit-proof`):* Optionally emit machine-checkable Z3 Alethe proof certificates alongside VerifiedMark `0.5` reports for TCB/high-assurance plates.
+  - *Per-Function Incremental Verification & `.trno` Caching:* Re-prove and re-emit only modified functions in a module for sub-100ms edit-verify-build turnaround in tight agent loops.
+- **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2176` and `the-benchmarker/web-frameworks#11071`), publish `v0.14.0` GHCR image for full HTTP/1.1 compliance (`170/170`) and non-blocking pipelined Postgres multiplexing, address any maintainer feedback, and record published official leaderboard results.
 
 ## Later — 1.0 Launch & Ecosystem
 - **Public 1.0 Language Launch & Ecosystem Readiness:** Ship a `tree-sitter` grammar, VS Code highlighting/LSP extension, and `github-linguist` PR for `.trn`/`.trn.v.md`; add live Z3 counterexample examples to the browser playground alongside a clear 1.0 stability/non-goals doc; prepare a technical launch post, short demo video, and community home (GitHub Discussions) for Show HN / Lobste.rs / `r/ProgrammingLanguages`.

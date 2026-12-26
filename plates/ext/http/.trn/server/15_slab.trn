@@ -106,13 +106,13 @@
         (then (ret (call uring_arm_send pool slot))))
       (let mux_fd (get pool mux_fd))
       (let wout (get pool watched_out))
-      (if (and (ge mux_fd 0) (eq (load wout slot) 0))
+      (if (and (ge mux_fd 0) (eq (band (load wout slot) 1) 0))
         (then
           (let cfd (load (get pool fds) slot))
           (if (ge cfd 0)
             (then
               (if (call http::mux_ctl mux_fd MUX_MOD cfd (bor POLL_IN POLL_OUT) slot)
-                (then (store wout slot 1)))))))
+                (then (store wout slot (bor (load wout slot) 1))))))))
       (ret true)))
 
   (fn pool_queue_out_slice
@@ -176,12 +176,14 @@
       (if (le w 0) (then (ret -1)))
       (if (ge w rem)
         (then
+          (let close_done (ne (band (load wout slot) 2) 0))
           (store out_off slot 0)
           (store out_len slot 0)
-          (if (and (ge mux_fd 0) (ne (load wout slot) 0))
+          (if (and (ge mux_fd 0) (ne (band (load wout slot) 1) 0))
             (then
-              (let _m1 (call http::mux_ctl mux_fd MUX_MOD cfd POLL_IN slot))
-              (store wout slot 0)))
+              (let _m1 (call http::mux_ctl mux_fd MUX_MOD cfd POLL_IN slot))))
+          (store wout slot 0)
+          (if close_done (then (ret -1)))
           (ret 0)))
       (store out_off slot (add off w))
       (ret 1)))

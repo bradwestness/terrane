@@ -62,6 +62,16 @@
     (ret PgParams)
     (body (ret (new PgParams 0 (call sb::str_buf_new 128)))))
 
+  (fn pg_params_reset
+    (params (mut p PgParams))
+    (eff)
+    (ens (eq (get p count) 0))
+    (ret unit)
+    (body
+      (set_field p count 0)
+      (do (call sb::str_buf_reset (get p encoded)))
+      (ret unit)))
+
   (fn pg_param_text
     (params (mut p PgParams) (ref val bytes))
     (eff alloc)
@@ -78,9 +88,21 @@
     (eff alloc)
     (ret unit)
     (body
-      (let tmp (call sb::str_buf_new 24))
-      (do (call sb::str_buf_push_i64 tmp v))
-      (do (call pg_param_text p (call sb::str_buf_finish tmp)))
+      (if (ge (get p count) 256) (then (ret unit)))
+      (let enc (get p encoded))
+      (let loff (get enc count))
+      (do (call push_i32_be enc 0))
+      (do (call sb::str_buf_push_i64 enc v))
+      (let end_c (get enc count))
+      (let d (get enc data))
+      (if (and (ge loff 0) (ge end_c (add loff 4)) (le (add loff 4) (len d)))
+        (then
+          (let vlen (sub end_c (add loff 4)))
+          (store_u8 d loff (band (shr_u vlen 24) 255))
+          (store_u8 d (add loff 1) (band (shr_u vlen 16) 255))
+          (store_u8 d (add loff 2) (band (shr_u vlen 8) 255))
+          (store_u8 d (add loff 3) (band vlen 255))))
+      (set_field p count (add (get p count) 1))
       (ret unit)))
 
   (fn pg_param_null
@@ -278,14 +300,13 @@
       (store_u8 out 0 88) (store_u8 out 1 0) (store_u8 out 2 0) (store_u8 out 3 0) (store_u8 out 4 4)
       (ret out)))
 
-  (fn decode_msg
-    (params (ref buf bytes) (val off i64))
+  (fn decode_msg_bounded
+    (params (ref buf bytes) (val off i64) (val end_pos i64))
     (eff alloc)
+    (req (and (ge off 0) (le off end_pos) (le end_pos (len buf))))
     (ret PgMsg)
     (body
-      (let n (len buf))
-      (if (or (lt off 0) (gt off n)) (then (ret (new PgMsg false false 0 "" 0))))
-      (let rem (sub n off))
+      (let rem (sub end_pos off))
       (if (lt rem 5) (then (ret (new PgMsg false true 0 "" 0))))
       (let tag (load_u8 buf off))
       (let mlen (call read_i32_be buf (add off 1)))
@@ -294,6 +315,15 @@
       (if (lt rem total) (then (ret (new PgMsg false true 0 "" 0))))
       (let body (subslice_bytes buf (add off 5) (sub mlen 4)))
       (ret (new PgMsg true false tag body total))))
+
+  (fn decode_msg
+    (params (ref buf bytes) (val off i64))
+    (eff alloc)
+    (ret PgMsg)
+    (body
+      (let n (len buf))
+      (if (or (lt off 0) (gt off n)) (then (ret (new PgMsg false false 0 "" 0))))
+      (ret (call decode_msg_bounded buf off n))))
 
   (fn parse_error_message
     (params (ref body bytes))

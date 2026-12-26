@@ -2,6 +2,7 @@
 (module ext/http/tests/app_suite
   (use std/core/cursor as cur)
   (use std/http/wire as hw)
+  (use ext/http/server as xsrv)
   (use ext/http/app as app)
 
   (fn make_req
@@ -66,4 +67,33 @@
       (if (not (call app::req_is_chunked r2)) (then (ret false)))
       (if (not (call cur::bytes_eq (call app::req_body_decoded r2) "hello world")) (then (ret false)))
       (ret true)))
+
+  (fn test_pending_queue_wrap_and_clear
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let q (call xsrv::pending_queue_new 3))
+      (let out (alloc 4))
+      (if (ne (call xsrv::pending_queue_len q) 0) (then (ret false)))
+      (if (call xsrv::pending_queue_pop q out) (then (ret false)))
+      (if (not (call xsrv::pending_queue_push q 10 100 1 1)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_push q 20 200 2 0)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_push q 30 300 1 1)) (then (ret false)))
+      (if (call xsrv::pending_queue_push q 40 400 1 1) (then (ret false)))
+      (if (ne (call xsrv::pending_queue_len q) 3) (then (ret false)))
+      (if (not (call xsrv::pending_queue_pop q out)) (then (ret false)))
+      (if (or (ne (load out 0) 10) (ne (load out 1) 100) (ne (load out 2) 1) (ne (load out 3) 1)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_push q 40 400 2 0)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_pop q out)) (then (ret false)))
+      (if (or (ne (load out 0) 20) (ne (load out 1) 200) (ne (load out 2) 2) (ne (load out 3) 0)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_pop q out)) (then (ret false)))
+      (if (or (ne (load out 0) 30) (ne (load out 1) 300)) (then (ret false)))
+      (if (not (call xsrv::pending_queue_pop q out)) (then (ret false)))
+      (if (or (ne (load out 0) 40) (ne (load out 1) 400) (ne (load out 2) 2)) (then (ret false)))
+      (if (ne (call xsrv::pending_queue_len q) 0) (then (ret false)))
+      (let _p (call xsrv::pending_queue_push q 7 77 1 1))
+      (do (call xsrv::pending_queue_clear q))
+      (if (ne (call xsrv::pending_queue_len q) 0) (then (ret false)))
+      (ret (not (call xsrv::pending_queue_pop q out)))))
 )

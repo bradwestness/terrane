@@ -68,4 +68,67 @@
         (if (or (le c 32) (ge c 127) (eq c 64) (eq c 47) (eq c 92)) (then (ret false)))
         (set i (add i 1)))
       (ret true)))
+
+  ; RFC 9112 §3.2.2 absolute-form target normalizer for `raw[tstart..sp2)`.
+  ; Returns: `>= tstart` = origin-form start offset (`tstart` if not absolute-form, or `/` offset inside absolute URL);
+  ; `-2` = absolute-form with no path (`http://host` or `http://host?q`, caller synthesizes `"/"` at `tstart + scheme_len - 1`);
+  ; `-1` = malformed absolute-form (empty authority such as `http://` or `http:///x`).
+  (fn find_abs_target_path
+    (params (ref raw bytes) (val tstart i64) (val sp2 i64))
+    (eff)
+    (req (and (ge tstart 0) (lt tstart sp2) (le sp2 (len raw))))
+    (ens (or (eq result -1) (eq result -2) (and (ge result tstart) (lt result sp2))))
+    (ret i64)
+    (body
+      (let c0 (load_u8 raw tstart))
+      (if (and (ne c0 104) (ne c0 72)) (then (ret tstart)))
+      (let tlen (sub sp2 tstart))
+      (let_mut slen 0)
+      (if (and (ge tlen 7) (call slices_eq_ci raw tstart 7 "http://" 0 7))
+        (then (set slen 7))
+        (elif (and (ge tlen 8) (call slices_eq_ci raw tstart 8 "https://" 0 8))
+          (set slen 8))
+        (else (ret tstart)))
+      (let auth_s (add tstart slen))
+      (if (ge auth_s sp2) (then (ret -1)))
+      (let_mut i auth_s)
+      (while (inv (and (ge i auth_s) (le i sp2))) (decreases (sub sp2 i)) (lt i sp2)
+        (let ch (load_u8 raw i))
+        (if (eq ch 47)
+          (then
+            (if (eq i auth_s) (then (ret -1)))
+            (ret i)))
+        (if (eq ch 63)
+          (then
+            (if (eq i auth_s) (then (ret -1)))
+            (ret -2)))
+        (set i (add i 1)))
+      (ret -2)))
+
+  ; Case-sensitive RFC 9110 §9.1 standard HTTP method check.
+  (fn is_standard_http_method
+    (params (ref raw bytes) (val off i64) (val length i64))
+    (eff)
+    (req (and (ge off 0) (ge length 0) (le off (len raw)) (le length (sub (len raw) off))))
+    (ret bool)
+    (body
+      (if (eq length 3)
+        (then
+          (if (call cur::slices_eq raw off 3 "GET" 0 3) (then (ret true)))
+          (ret (call cur::slices_eq raw off 3 "PUT" 0 3))))
+      (if (eq length 4)
+        (then
+          (if (call cur::slices_eq raw off 4 "POST" 0 4) (then (ret true)))
+          (ret (call cur::slices_eq raw off 4 "HEAD" 0 4))))
+      (if (eq length 5)
+        (then
+          (if (call cur::slices_eq raw off 5 "PATCH" 0 5) (then (ret true)))
+          (ret (call cur::slices_eq raw off 5 "TRACE" 0 5))))
+      (if (eq length 6)
+        (then (ret (call cur::slices_eq raw off 6 "DELETE" 0 6))))
+      (if (eq length 7)
+        (then
+          (if (call cur::slices_eq raw off 7 "OPTIONS" 0 7) (then (ret true)))
+          (ret (call cur::slices_eq raw off 7 "CONNECT" 0 7))))
+      (ret false)))
 )

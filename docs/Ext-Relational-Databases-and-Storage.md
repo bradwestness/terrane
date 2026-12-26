@@ -81,9 +81,9 @@ Native v3.0 wire protocol over TCP or pure-Terrane TLS 1.3 (`SSLRequest` STARTTL
 
 </details>
 
-### Pipelining for High Throughput
+### Pipelining & Zero-Allocation Multiplexing for High Throughput
 
-Batch multiple statements into a single network round trip with `pg_pipeline_begin` -> `pg_pipeline_add_prepared` (N times) -> `pg_pipeline_flush` -> `pg_pipeline_next` (N times), or drive non-blocking pipelines via `pg_set_nonblock`, `pg_pipeline_send_nb`, `pg_poll_read_nb`, and `pg_try_next_result`.
+Batch multiple statements into a single network round trip with `pg_pipeline_begin` -> `pg_pipeline_add_prepared` (N times) -> `pg_pipeline_flush` -> `pg_pipeline_next` (N times), or multiplex non-blocking pipelines directly onto `ext/http/server::ConnPool` (`pool_watch_fd` + `PendingQueue` + `pool_write_slot_response`) via `pg_set_nonblock`, `pg_fd`, `pg_pipeline_send_nb`, `pg_poll_read_nb`, and zero-allocation `pg_try_next_rows` / `pg_conn_rows_buf` (with `pg_params_reset` + `pg_param_int` for flat RSS under continuous load).
 
 ---
 

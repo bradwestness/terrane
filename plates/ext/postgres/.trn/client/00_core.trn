@@ -33,16 +33,19 @@
     (field tconn tls::TlsConn)
     (field rx_buf bytes)
     (field rx_off i64)
+    (field rx_len i64)
     (field tx_status i64)
     (field last_err bytes)
     (field nonblock bool)
     (field tx_buf bytes)
     (field tx_off i64)
+    (field tx_len i64)
     (field pipe_data bytes)
     (field pipe_len i64)
     (field pipe_queued i64)
     (field pipe_inflight i64)
     (field rx_tmp bytes)
+    (field res_rows_buf bytes)
     (field stmt_hashes buf)
     (field stmt_offs buf)
     (field stmt_lens buf)
@@ -75,10 +78,11 @@
     (eff alloc)
     (ret PgConn)
     (body
-      (ret (new PgConn ok use_tls fd tconn "" 0 73 ""
-        false "" 0
-        (alloc_bytes 512) 0 0 0
+      (ret (new PgConn ok use_tls fd tconn (alloc_bytes 65536) 0 0 73 ""
+        false (alloc_bytes 65536) 0 0
+        (alloc_bytes 65536) 0 0 0
         (alloc_bytes 16384)
+        (alloc_bytes 131072)
         (alloc STMT_CACHE_CAP) (alloc STMT_CACHE_CAP) (alloc STMT_CACHE_CAP)
         (alloc_bytes 512) 0 0))))
 
@@ -86,7 +90,14 @@
     (params)
     (eff alloc)
     (ret PgConn)
-    (body (ret (call mk_pg_conn false false -1 (call dummy_tls)))))
+    (body
+      (let e (alloc_bytes 0))
+      (let eb (alloc 0))
+      (ret (new PgConn false false -1 (call dummy_tls) e 0 0 73 ""
+        false e 0 0
+        e 0 0 0
+        e e
+        eb eb eb e 0 0))))
 
   (fn pg_config_default
     (params (ref host bytes) (val port i64) (ref user bytes) (ref password bytes) (ref database bytes))
@@ -121,37 +132,110 @@
       (if (get conn use_tls) (then (ret (call tls::tls_read (get conn tconn) max_bytes))))
       (ret (call tcp::read (get conn fd) max_bytes))))
 
+  (fn rx_compact_inplace
+    (params (mut buf bytes) (val off i64) (val rem i64))
+    (eff)
+    (req (and (ge off 0) (ge rem 0) (le off (len buf)) (le rem (sub (len buf) off))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i rem))) (decreases (sub rem i)) (lt i rem)
+        (store_u8 buf i (load_u8 buf (add off i)))
+        (set i (add i 1)))
+      (ret unit)))
+
   (fn rx_append_bytes
     (params (mut conn PgConn) (ref chunk bytes) (val clen i64))
     (eff alloc)
     (req (and (ge clen 0) (le clen (len chunk))))
     (ret unit)
     (body
+      (if (eq clen 0) (then (ret unit)))
       (let buf (get conn rx_buf))
+      (let cap (len buf))
+      (let blen0 (get conn rx_len))
+      (let blen (select (and (ge blen0 0) (le blen0 cap)) blen0 0))
       (let off0 (get conn rx_off))
-      (let blen (len buf))
       (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
       (let rem (sub blen off))
-      (let init_cap (select (le rem 32768) (add rem 4096) 32768))
-      (let nb (call sb::str_buf_new init_cap))
-      (if (gt rem 0) (then (do (call sb::str_buf_push_slice nb buf off rem))))
-      (if (gt clen 0) (then (do (call sb::str_buf_push_slice nb chunk 0 clen))))
-      (set_field conn rx_buf (call sb::str_buf_finish nb))
+      (if (gt clen (sub 33554432 rem)) (then (ret unit)))
+      (if (le clen (sub cap blen))
+        (then
+          (copy_bytes buf blen chunk 0 clen)
+          (set_field conn rx_len (add blen clen))
+          (ret unit)))
+      (let need (add rem clen))
+      (if (le need cap)
+        (then
+          (if (and (gt off 0) (gt rem 0)) (then (do (call rx_compact_inplace buf off rem))))
+          (copy_bytes buf rem chunk 0 clen)
+          (set_field conn rx_off 0)
+          (set_field conn rx_len need)
+          (ret unit)))
+      (let doubled (select (le cap 16777216) (mul cap 2) 33554432))
+      (let ncap0 (select (gt doubled need) doubled need))
+      (let ncap (select (lt ncap0 65536) 65536 ncap0))
+      (let nb (alloc_bytes ncap))
+      (if (gt rem 0) (then (copy_bytes nb 0 buf off rem)))
+      (copy_bytes nb rem chunk 0 clen)
+      (set_field conn rx_buf nb)
       (set_field conn rx_off 0)
+      (set_field conn rx_len need)
       (ret unit)))
 
-  ; Pops one already-buffered message from `conn.rx_buf` without any network I/O.
+  (fn rx_append_from_tmp
+    (params (mut conn PgConn) (val clen i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let tmp (get conn rx_tmp))
+      (if (or (le clen 0) (gt clen (len tmp))) (then (ret unit)))
+      (let buf (get conn rx_buf))
+      (let cap (len buf))
+      (let blen0 (get conn rx_len))
+      (let blen (select (and (ge blen0 0) (le blen0 cap)) blen0 0))
+      (let off0 (get conn rx_off))
+      (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
+      (let rem (sub blen off))
+      (if (gt clen (sub 33554432 rem)) (then (ret unit)))
+      (if (le clen (sub cap blen))
+        (then
+          (copy_bytes buf blen tmp 0 clen)
+          (set_field conn rx_len (add blen clen))
+          (ret unit)))
+      (let need (add rem clen))
+      (if (le need cap)
+        (then
+          (if (and (gt off 0) (gt rem 0)) (then (do (call rx_compact_inplace buf off rem))))
+          (copy_bytes buf rem tmp 0 clen)
+          (set_field conn rx_off 0)
+          (set_field conn rx_len need)
+          (ret unit)))
+      (let doubled (select (le cap 16777216) (mul cap 2) 33554432))
+      (let ncap0 (select (gt doubled need) doubled need))
+      (let ncap (select (lt ncap0 65536) 65536 ncap0))
+      (let nb (alloc_bytes ncap))
+      (if (gt rem 0) (then (copy_bytes nb 0 buf off rem)))
+      (copy_bytes nb rem tmp 0 clen)
+      (set_field conn rx_buf nb)
+      (set_field conn rx_off 0)
+      (set_field conn rx_len need)
+      (ret unit)))
+
+  ; Pops one already-buffered message from `conn.rx_buf[rx_off..rx_len)` without any network I/O or permanent allocation.
   (fn pop_buffered_msg
     (params (mut conn PgConn))
     (eff alloc)
     (ret wire::PgMsg)
     (body
       (let buf (get conn rx_buf))
+      (let cap (len buf))
+      (let blen0 (get conn rx_len))
+      (let blen (select (and (ge blen0 0) (le blen0 cap)) blen0 0))
       (let off0 (get conn rx_off))
-      (let blen (len buf))
       (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
       (if (ge off blen) (then (ret (new wire::PgMsg false true 0 "" 0))))
-      (let m (call wire::decode_msg buf off))
+      (let m (call wire::decode_msg_bounded buf off blen))
       (if (get m ok)
         (then
           (let c0 (get m consumed))
@@ -159,10 +243,14 @@
           (let c (select (and (gt c0 0) (le c0 max_c)) c0 max_c))
           (let n_off (add off c))
           (if (ge n_off blen)
-            (then (set_field conn rx_buf "") (set_field conn rx_off 0))
+            (then (set_field conn rx_off 0) (set_field conn rx_len 0))
             (else
               (if (gt n_off 4096)
-                (then (set_field conn rx_buf (subslice_bytes buf n_off (sub blen n_off))) (set_field conn rx_off 0))
+                (then
+                  (let rem (sub blen n_off))
+                  (do (call rx_compact_inplace buf n_off rem))
+                  (set_field conn rx_off 0)
+                  (set_field conn rx_len rem))
                 (else (set_field conn rx_off n_off)))))
           (ret m)))
       (if (not (get m need_more))

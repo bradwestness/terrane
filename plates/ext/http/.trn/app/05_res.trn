@@ -108,6 +108,29 @@
       (set_field res state 2)
       (ret (get res cfd))))
 
+  (fn res_slot
+    (params (ref res Response))
+    (eff)
+    (ens (eq result (get res slot)))
+    (ret i64)
+    (body (ret (get res slot))))
+
+  (fn res_slot_token
+    (params (ref res Response))
+    (eff)
+    (ens (eq result (get res slot_token)))
+    (ret i64)
+    (body (ret (get res slot_token))))
+
+  (fn res_defer
+    (params (mut res Response))
+    (eff)
+    (ens (eq (get res state) 3))
+    (ret unit)
+    (body
+      (set_field res state 3)
+      (ret unit)))
+
   (fn res_upgrade_sse
     (params (mut res Response))
     (eff alloc net)

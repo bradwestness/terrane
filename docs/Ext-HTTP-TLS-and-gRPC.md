@@ -105,6 +105,7 @@ Start all new HTTP APIs, webhooks, and Pave apps with `ext/http/app`. It runs `S
   - `serve_app(host, port, workers, use_uring, handler)` — one-call multi-core server (`workers <= 0` auto-detects cores).
   - `serve_app_listener(host, lfd0, port, workers, use_uring, handler)` — bring your own `ext/http/server::bind_reuseport(host, 0)` listener so you can log the ephemeral port before serving.
   - `app_worker_run(...)` — run inside a custom OS thread when each worker owns a dedicated mutable resource (such as a per-worker PostgreSQL or SQLite connection).
+  - `app_worker_run_with_io(pool, own_lfd, stop_flag, handler, on_ext_fd, on_tick)` — run `ext/http/app` over a caller-configured `ConnPool` with protocol-agnostic external backend FD multiplexing (`ext/http/server::pool_watch_fd`/`pool_mod_fd`/`pool_unwatch_fd` using tags `<= -100`, FIFO `PendingQueue`, ABA-safe `pool_slot_token`/`pool_write_slot_response`, and `res_slot`/`res_slot_token`/`res_defer`) for non-blocking PostgreSQL, Redis, Kafka, NATS, or upstream HTTP proxy pipelining.
 - **Socket hijack:** `res_hijack(res)` and `res_upgrade_sse(res)` detach the live TCP `fd` from the keep-alive loop for SSE or WebSockets.
 
 ---

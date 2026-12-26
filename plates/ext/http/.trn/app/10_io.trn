@@ -26,12 +26,12 @@
     (eff alloc)
     (ret WorkerBuffers)
     (body
-      ; tx_st layout: [0]=out_start, [1]=out_pos, [2]=out_lim, [3]=queued_flag, [4]=req_s, [5]=req_e, [6]=ka
+      ; tx_st layout: [0]=out_start, [1]=out_pos, [2]=out_lim, [3]=queued_flag, [4]=req_s, [5]=req_e, [6]=ka, [7]=slot, [8]=slot_token
       (let req0 (new Request "" 0 0 0 0 0 0 0 0 0 0))
       (let dh0 (alloc_bytes 29))
       (let toffs (alloc 34))
       (let tslab (call init_dated_tpl_slab dh0 toffs))
-      (ret (new WorkerBuffers (alloc 8) (alloc 6) (alloc 8) (alloc_bytes 32)
+      (ret (new WorkerBuffers (alloc 8) (alloc 6) (alloc 10) (alloc_bytes 32)
                 (alloc_bytes 65536) (alloc_bytes 65536)
                 (alloc 4096) (alloc 32768) (alloc_bytes 65536) (alloc_bytes 4096) req0 dh0 tslab toffs))))
 
@@ -108,13 +108,15 @@
     (body
       (let sp (get wb sp))
       (let st (get wb tx_st))
-      (if (or (lt (len sp) 8) (lt (len st) 7)) (then (ret -2)))
+      (if (or (lt (len sp) 8) (lt (len st) 9)) (then (ret -2)))
       (let dst_start (load st 0))
       (let dst_pos (load st 1))
       (let dst_lim (load st 2))
       (let req_s (load st 4))
       (let req_e (load st 5))
       (let ka (ne (load st 6) 0))
+      (let cslot (load st 7))
+      (let ctok (load st 8))
       (if (or (lt req_s 0) (lt req_e req_s) (gt req_e (len raw))
               (lt dst_start 0) (lt dst_pos dst_start) (gt dst_pos dst_lim) (gt dst_lim (len dst)))
         (then (ret -2)))
@@ -151,14 +153,20 @@
       (set_field req flags flags)
       (let_mut out_pos dst_pos)
       (let_mut out_st 0)
+      (let std_meth (and (ge mo 0) (ge ml 0) (le mo (len raw)) (le ml (sub (len raw) mo))
+                         (call hw::is_standard_http_method raw mo ml)))
       (arena_scope
-        (let res (new Response cfd ka dst dst_start dst_pos dst_lim 0 nb sbb jbb dh dp dout hbuf 0 dhdr tslab toffs))
-        (do (call_fn handler req res))
-        (if (eq (get res state) 0) (then (do (call res_empty res 404))))
+        (let res (new Response cfd ka dst dst_start dst_pos dst_lim 0 nb sbb jbb dh dp dout hbuf 0 dhdr tslab toffs cslot ctok))
+        (if std_meth
+          (then
+            (do (call_fn handler req res))
+            (if (eq (get res state) 0) (then (do (call res_empty res 404)))))
+          (else (do (call res_empty res 501))))
         (set out_pos (get res dst_pos))
         (set out_st (get res state)))
       (set_field req raw "")
       (if (eq out_st 2) (then (ret -3)))
+      (if (eq out_st 3) (then (ret -4)))
       (if (lt out_st 0) (then (ret out_st)))
       (if (or (lt out_pos dst_pos) (gt out_pos dst_lim)) (then (ret -2)))
       (ret out_pos)))
@@ -176,17 +184,25 @@
       (let pf (get ls pf))
       (let sp (get wb sp))
       (let st (get wb tx_st))
-      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len sp) 8) (lt (len st) 7)) (then (ret -1)))
+      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len sp) 8) (lt (len st) 9)) (then (ret -1)))
       (let_mut out_left -1)
       (let_mut total init_len)
       (let_mut used 0)
       (let_mut need_total 0)
+      (let_mut sent_100 false)
       (let_mut iters 0)
       (while (inv (and (ge total 0) (le total MAX_LARGE_REQ) (le total (len big)) (ge iters 0) (le iters 2048)))
              (decreases (sub 2048 iters)) (and (lt iters 2048) (eq used 0))
         (if (or (eq need_total 0) (ge total need_total))
           (then
             (set used (call hw::parse_request_span_at big 0 total sp))
+            (if (eq used -100)
+              (then
+                (if (not sent_100)
+                  (then
+                    (let _w100 (call write_all_slice fd "HTTP/1.1 100 Continue\r\n\r\n" 0 25 pf))
+                    (set sent_100 true)))
+                (set used 0)))
             (if (ne used 0) (then (break)))
             (if (eq need_total 0)
               (then
@@ -219,6 +235,8 @@
           (store st 4 0)
           (store st 5 used)
           (store st 6 (select ka 1 0))
+          (store st 7 -1)
+          (store st 8 -1)
           (let wr (call dispatch_scoped_request fd big handler wb tx_buf))
           (let_mut ok_w (ge wr 0))
           (if (and ok_w (gt wr 0) (le wr dlim))
@@ -234,7 +252,7 @@
           (arena_scope
             (let_mut code 400)
             (if (and (le used -400) (ge used -599)) (then (set code (sub 0 used))))
-            (let _ew (call http::write_all fd (call hw::format_http_response (call hs::response code "text/plain" "") false))))))
+            (let _ew (call http::write_all fd (call hw::format_http_response_dated (call hs::response code "text/plain" "") false "" (get wb date_hdr)))))))
       (ret out_left)))
 
   (fn acquire_slot_input

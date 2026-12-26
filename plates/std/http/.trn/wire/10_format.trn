@@ -173,6 +173,7 @@
     (ret bytes)
     (body
       (switch status
+        (case 100 (ret "Continue"))
         (case 200 (ret "OK"))
         (case 201 (ret "Created"))
         (case 204 (ret "No Content"))
@@ -187,8 +188,11 @@
         (case 409 (ret "Conflict"))
         (case 413 (ret "Payload Too Large"))
         (case 414 (ret "URI Too Long"))
+        (case 417 (ret "Expectation Failed"))
         (case 431 (ret "Request Header Fields Too Large"))
         (case 500 (ret "Internal Server Error"))
+        (case 501 (ret "Not Implemented"))
+        (case 503 (ret "Service Unavailable"))
         (case 505 (ret "HTTP Version Not Supported"))
         (default (ret "OK")))))
 

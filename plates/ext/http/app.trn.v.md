@@ -339,6 +339,40 @@ failure) ready for `ext/http/stream::sse_send` or `ext/pave/pubsub::pubsub_subsc
 
 - Unchecked: `writes SSE HTTP headers and hijacks live TCP socket`
 
+### `res_slot(res: Response) -> int`
+
+Returns the active `ext/http/server::ConnPool` slot index (`>= 0`) for the current HTTP client
+connection, or `-1` when handling a detached/large-body request. Pair with `res_slot_token` and
+`res_defer` to complete the response asynchronously from an external backend fd callback.
+
+- Returns `result == res.slot`
+
+### `res_slot_token(res: Response) -> int`
+
+Returns the ABA-safe generation token (`>= 0`) for `res_slot(res)`, or `-1` when unavailable.
+
+- Returns `result == res.slot_token`
+
+### `res_defer(res: Response) -> unit`
+
+Defers sending an HTTP response for the current request (`res.state = 3`), keeping the client
+connection open and registered in `ConnPool` without emitting a `404` or closing the socket. The
+caller is responsible for completing the response asynchronously via
+`ext/http/server::pool_write_slot_response(pool, slot, token, ...)` once a watched backend fd
+(PostgreSQL, Redis, Kafka, NATS, or upstream HTTP socket) becomes ready.
+
+- Returns `res.state == 3`
+
+### `app_worker_run_with_io(pool: ext/http/server::ConnPool, own_lfd: bool, stop_flag: std/async/atomic::AtomicI64, handler: AppHandler, on_ext_fd: AppExtFdHandler, on_tick: AppTickHandler) -> int`
+
+Runs the full `ext/http/app` HTTP/1.1 event loop over a caller-configured `ConnPool` (including
+RFC 9110 `Date` caching, `Expect: 100-continue`, `501` on unknown methods, pipelining, large-body
+handling, and automatic per-request `arena_scope`), dispatching any watched external backend fd
+event (`tag <= -100` registered via `ext/http/server::pool_watch_fd`) to `on_ext_fd(tag, revents)`
+and invoking `on_tick()` after each ready-event batch to flush pipelined backend writes.
+
+- Unchecked: `long-running HTTP/1.1 + external-fd multiplexed event loop`
+
 ### `app_worker_run(host: bytes, port: int, lfd0: int, sig_fd: int, worker_id: int, use_uring: bool, stop_flag: std/async/atomic::AtomicI64, handler: AppHandler) -> int`
 
 Runs a single high-concurrency `ConnPool` (`epoll`/`kqueue`/`io_uring`) worker loop invoking

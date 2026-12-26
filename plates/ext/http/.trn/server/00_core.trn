@@ -15,6 +15,7 @@
   (const POOL_COMPACT_OUT_CAP i64 4096)
   (const POOL_MAX_SLOTS i64 16384)
   (const POOL_MAX_EVENTS i64 128)
+  (const POOL_MAX_EXT_FDS i64 64)
   (const POLL_IN i64 1)
   (const POLL_OUT i64 4)
   (const POLL_ERR i64 8)
@@ -81,7 +82,20 @@
     (field uring_flags buf)
     (field pbuf_slab bytes)
     (field pbuf_slot_bid buf)
-    (field pbuf_slot_len buf))
+    (field pbuf_slot_len buf)
+    (field slot_gen buf)
+    (field ext_fds buf)
+    (field ext_tags buf)
+    (field ext_events buf))
+
+  (struct PendingQueue
+    (field cap i64)
+    (field head i64)
+    (field count i64)
+    (field slots buf)
+    (field tokens buf)
+    (field tags buf)
+    (field flags buf))
 
   (fn bind_server
     (params (ref host bytes) (val port i64))
