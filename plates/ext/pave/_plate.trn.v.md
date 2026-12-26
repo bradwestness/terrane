@@ -18,7 +18,8 @@ hypermedia web framework:
 - `ext/pave/ops` (`Only: alloc, net`) — built-in `/healthz`, `/readyz`, and Prometheus `/metrics` route mounts (`handle_ops_routes`, `OpsMetrics`)
 - `ext/pave/testing` (`Only: alloc, async, clock, fs, io, net, rng`) — zero-socket in-process controller test harness (`test_request`, `test_get`, `test_post_form`, `test_pave_get`, `test_pave_post`) exercising `ext/http/app::AppHandler` directly in memory
 - `ext/pave/hyper` — Pave HATEOAS request/response headers (`Pave-Request`, `Pave-Redirect`, `Pave-Push-Url`, etc.) plus the embedded verified Terrane Wasm HATEOAS client (`pave_client_script_tag`, `pave_client_script_tag_nonce`)
-- `ext/pave/client` (`Only: alloc, dom`) — Z3-verified Terrane WebAssembly HATEOAS browser driver handling declarative `pave-*` clicks, forms, auto-injected `X-CSRF-Token`, debounced triggers, `fetch`, DOM/morph/OOB swaps, and history updates
+- `ext/pave/client` (`Only: alloc, dom`) — Z3-verified Terrane WebAssembly HATEOAS browser driver handling declarative `pave-*` clicks, forms, auto-injected `X-CSRF-Token`, debounced triggers, `fetch`, DOM/morph/OOB swaps (`pave-preserve` / `pave-preserve="children"`), and history updates
+- `ext/pave/components` (`Only: alloc`) — zero-dependency Light-DOM ("HTML") Web Components starter kit (`<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>`) — the idiomatic Pave escape hatch for the 5% of instant local client interactions that do not belong in HATEOAS round-trips (works identically across Pave Web and Pave Desktop)
 - `ext/pave/attrs` — Z3-verified `pave-*` HATEOAS & SSE attribute builders extending `std/html/builder::HtmlBuilder` with cross-plate `## Invariants`
 - `ext/pave/dev` — `terrane dev` browser live-reload endpoint and script helpers (`/__dev/boot`)
 - `ext/pave/static` (`Only: alloc, fs, net`) — capability-confined runtime disk static asset server with Z3-proved path-traversal rejection, weak BLAKE3 `ETag`/`304`, and `206 Partial Content` byte-range streaming
@@ -32,6 +33,6 @@ hypermedia web framework:
 - Fuel: <= 10,000,000
 
 ## Guidance
-- Batteries-included HATEOAS web framework built on `ext/http/app`. Use `views/*.{html,xml,svg}` (`@extends`/`@slot`/`@yield`/`@include`/`@each`) + `## Assets` (BLAKE3 fingerprinting) + `ext/pave/{app,router,forms,flash,guard,oidc,pubsub,ops,testing}` instead of hand-rolling HTML strings, route parsers, or cookie parsers.
-- Keep `ext/pave/client` embedded zero-CDN via `ext/pave/hyper::pave_client_script_tag_nonce` (paired with `ext/pave/guard::csp_nonce`).
+- **The 95% / 5% Pave Way:** Use compile-time verified SSR `views/*.{html,xml,svg}` (`@extends`/`@slot`/`@yield`/`@include`/`@each`) + `## Assets` (BLAKE3 fingerprinting) + Pave HATEOAS (`pave-get`/`pave-post`/`pave-swap="morph"`/`pave-sse`) + `ext/pave/{app,router,forms,flash,guard,oidc,pubsub,ops,testing}` for **95% of UI**, and **Light-DOM ("HTML") Web Components** (`ext/pave/components` — `<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>` — or custom Light-DOM elements optionally backed by `client/*.trn` `@wasm`) for the **5%** requiring instant local client state or browser APIs (never React/npm/ad-hoc global scripts).
+- Keep `ext/pave/client` and `ext/pave/components` embedded zero-CDN via `pave_client_script_tag_nonce` + `pave_components_script_tag_nonce` (paired with `ext/pave/guard::csp_nonce`), and use `pave-preserve` / `pave-preserve="children"` to preserve stateful custom elements across parent fragment morphs.
 - Write fast, deterministic controller tests with `ext/pave/testing` (`test_get`, `test_post_form`, `test_pave_post`) — zero sockets needed.

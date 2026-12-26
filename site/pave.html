@@ -143,7 +143,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave (Web)</th>
-                <td>15 <code>ext/pave/*</code> modules · HATEOAS Wasm · OIDC · SQLite (<strong>Shipped</strong>)</td>
+                <td>16 <code>ext/pave/*</code> modules · HATEOAS Wasm · Light-DOM <code>&lt;pave-*&gt;</code> Web Components · OIDC · SQLite (<strong>Shipped</strong>)</td>
               </tr>
               <tr>
                 <th scope="row">Pave Desktop</th>
@@ -315,8 +315,8 @@
                 <dd>Multi-format <code>views/*.{html,xml,rss,svg,json}</code> with <code>@extends</code>, <code>@slot</code>, <code>@each</code>, automatic XSS escaping, and tag-balance proofs.</dd>
               </div>
               <div>
-                <dt>Browser Client</dt>
-                <dd><code>ext/pave/client</code> (<code>Only: alloc, dom</code>, ~27 KB Wasm) handles <code>pave-get</code>/<code>pave-post</code>, keyed DOM morphing, view transitions, and 422 validation swaps.</dd>
+                <dt>Browser Client &amp; Light-DOM Web Components (95% / 5%)</dt>
+                <dd><code>ext/pave/client</code> (<code>Only: alloc, dom</code>, ~27 KB Wasm) handles 95% of UI via HATEOAS, keyed DOM morphing (<code>pave-preserve</code>), view transitions, and 422 swaps; <code>ext/pave/components</code> provides zero-dependency Light-DOM <code>&lt;pave-copy&gt;</code>, <code>&lt;pave-dialog&gt;</code>, <code>&lt;pave-toast&gt;</code>, <code>&lt;pave-tabs&gt;</code>, and <code>&lt;pave-hotkey&gt;</code> primitives for the remaining 5% across both Web and Desktop.</dd>
               </div>
               <div>
                 <dt>Assets</dt>

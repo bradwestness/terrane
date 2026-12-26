@@ -1,0 +1,142 @@
+; Light-DOM ("HTML") Web Components kit (`<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>`).
+(module ext/pave/components
+  (use std/alloc/str_buf as sb)
+
+  (const PAVE_COMPONENTS_JS bytes "(()=>{if(typeof customElements==='undefined')return;const D=(n,c)=>{if(!customElements.get(n))customElements.define(n,c);};const E=(el,n,d)=>el.dispatchEvent(new CustomEvent(n,{bubbles:true,detail:d}));const I=(v,d,lo,hi)=>{const n=parseInt(v||'',10);return Number.isFinite(n)?Math.min(hi,Math.max(lo,n)):d;};class PaveCopy extends HTMLElement{connectedCallback(){this._on=()=>this._go();this.addEventListener('click',this._on);}disconnectedCallback(){this.removeEventListener('click',this._on);clearTimeout(this._t);}async _go(){let v=this.getAttribute('value');if(v==null){const s=this.getAttribute('target');const t=s?document.querySelector(s):null;v=t?String(t.value??t.textContent??''):'';}try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(v);}else{const a=document.createElement('textarea');a.value=v;a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();if(document.execCommand)document.execCommand('copy');a.remove();}}catch(_){}this.setAttribute('data-copied','true');E(this,'pave:copied',{value:v});clearTimeout(this._t);this._t=setTimeout(()=>this.removeAttribute('data-copied'),I(this.getAttribute('timeout'),1500,100,30000));}}class PaveDialog extends HTMLElement{connectedCallback(){this._onC=e=>{const t=e.target;if(!t||!t.closest)return;if(t.closest('[data-pave-open]')){e.preventDefault();this.open();return;}if(t.closest('[data-pave-close]')){e.preventDefault();this.close();return;}const d=this._d();if(d&&t===d&&!this.hasAttribute('no-backdrop-close')&&d.getBoundingClientRect){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)this.close();}};this.addEventListener('click',this._onC);const id=this.getAttribute('id');if(id){this._onD=e=>{const t=e.target;if(!t||!t.closest)return;const o=t.closest('[data-pave-dialog-open]');if(o&&o.getAttribute('data-pave-dialog-open')===id){e.preventDefault();this.open();}const c=t.closest('[data-pave-dialog-close]');if(c&&c.getAttribute('data-pave-dialog-close')===id){e.preventDefault();this.close();}};this._onO=()=>this.open();this._onX=()=>this.close();document.addEventListener('click',this._onD);document.addEventListener('pave:dialog:open:'+id,this._onO);document.addEventListener('pave:dialog:close:'+id,this._onX);}}disconnectedCallback(){this.removeEventListener('click',this._onC);const id=this.getAttribute('id');if(this._onD)document.removeEventListener('click',this._onD);if(id&&this._onO)document.removeEventListener('pave:dialog:open:'+id,this._onO);if(id&&this._onX)document.removeEventListener('pave:dialog:close:'+id,this._onX);}_d(){return this.querySelector('dialog');}open(){const d=this._d();if(!d)return;if(typeof d.showModal==='function'){if(!d.open)d.showModal();}else d.setAttribute('open','');this.setAttribute('data-open','true');E(this,'pave:open',{id:this.getAttribute('id')||''});}close(v){const d=this._d();if(!d)return;if(typeof d.close==='function'){if(d.open)d.close(v);}else d.removeAttribute('open');this.removeAttribute('data-open');E(this,'pave:close',{id:this.getAttribute('id')||'',returnValue:v});}}class PaveToast extends HTMLElement{connectedCallback(){if(!this.hasAttribute('role'))this.setAttribute('role','status');if(!this.hasAttribute('aria-live'))this.setAttribute('aria-live','polite');this._onC=e=>{if(e.target&&e.target.closest&&e.target.closest('[data-pave-dismiss]'))this.dismiss();};this._p=()=>clearTimeout(this._t);this._r=()=>this._arm();this.addEventListener('click',this._onC);this.addEventListener('mouseenter',this._p);this.addEventListener('focusin',this._p);this.addEventListener('mouseleave',this._r);this.addEventListener('focusout',this._r);this._arm();}disconnectedCallback(){clearTimeout(this._t);this.removeEventListener('click',this._onC);this.removeEventListener('mouseenter',this._p);this.removeEventListener('focusin',this._p);this.removeEventListener('mouseleave',this._r);this.removeEventListener('focusout',this._r);}_arm(){clearTimeout(this._t);const ms=I(this.getAttribute('timeout'),4000,0,60000);if(ms>0)this._t=setTimeout(()=>this.dismiss(),ms);}dismiss(){clearTimeout(this._t);E(this,'pave:dismissed',{});this.remove();}}class PaveTabs extends HTMLElement{connectedCallback(){this._onC=e=>{const t=e.target&&e.target.closest?e.target.closest('[role=\"tab\"],[data-pave-tab]'):null;if(!t||!this.contains(t))return;const idx=this._tabs().indexOf(t);if(idx>=0)this.select(idx,false);};this._onK=e=>{const t=e.target&&e.target.closest?e.target.closest('[role=\"tab\"],[data-pave-tab]'):null;if(!t||!this.contains(t))return;const ts=this._tabs();const i=ts.indexOf(t);if(i<0||ts.length===0)return;let n=-1;if(e.key==='ArrowRight')n=(i+1)%ts.length;else if(e.key==='ArrowLeft')n=(i-1+ts.length)%ts.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=ts.length-1;if(n>=0){e.preventDefault();this.select(n,true);}};this.addEventListener('click',this._onC);this.addEventListener('keydown',this._onK);const ts=this._tabs();const ps=this._panels();let init=ts.findIndex(x=>x.getAttribute('aria-selected')==='true');if(this.hasAttribute('sync-hash')&&typeof location!=='undefined'&&location.hash){const h=location.hash.slice(1);const hi=ps.findIndex(p=>p.id===h);if(hi>=0)init=hi;}this.select(init>=0?init:0,false);}disconnectedCallback(){this.removeEventListener('click',this._onC);this.removeEventListener('keydown',this._onK);}_tabs(){return Array.from(this.querySelectorAll('[role=\"tab\"],[data-pave-tab]'));}_panels(){return Array.from(this.querySelectorAll('[role=\"tabpanel\"],[data-pave-panel]'));}select(idx,focus){const ts=this._tabs();const ps=this._panels();if(ts.length===0)return;const i=Math.max(0,Math.min(idx,ts.length-1));ts.forEach((t,k)=>{const a=k===i;t.setAttribute('role','tab');t.setAttribute('aria-selected',a?'true':'false');t.setAttribute('tabindex',a?'0':'-1');if(a&&focus&&typeof t.focus==='function')t.focus();});ps.forEach((p,k)=>{p.setAttribute('role','tabpanel');if(k===i)p.removeAttribute('hidden');else p.setAttribute('hidden','');});if(this.hasAttribute('sync-hash')&&ps[i]&&ps[i].id&&typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'','#'+ps[i].id);E(this,'pave:tab-change',{index:i,tab:ts[i],panel:ps[i]||null});}}class PaveHotkey extends HTMLElement{connectedCallback(){this._onK=e=>{const raw=(this.getAttribute('key')||'').toLowerCase().trim();if(!raw)return;const parts=raw.split('+').map(x=>x.trim()).filter(Boolean);const wantKey=parts.pop();if(!wantKey)return;const reqMod=parts.includes('mod'),reqCtrl=parts.includes('ctrl'),reqMeta=parts.includes('meta'),reqAlt=parts.includes('alt'),reqShift=parts.includes('shift');const hasMod=reqMod||reqCtrl||reqMeta||reqAlt;const ae=document.activeElement;const inEd=ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.tagName==='SELECT'||ae.isContentEditable);if(inEd&&!this.hasAttribute('allow-in-input')&&wantKey!=='escape'&&!hasMod)return;if((e.key||'').toLowerCase()!==wantKey)return;if(reqMod&&!(e.metaKey||e.ctrlKey))return;if(reqCtrl&&!e.ctrlKey)return;if(reqMeta&&!e.metaKey)return;if(reqAlt&&!e.altKey)return;if(reqShift&&!e.shiftKey)return;if(!reqMod&&!reqCtrl&&e.ctrlKey)return;if(!reqMod&&!reqMeta&&e.metaKey)return;if(!reqAlt&&e.altKey)return;e.preventDefault();const pa=this.getAttribute('pave-action')||'';const act=(this.getAttribute('action')||(pa?'pave':'focus')).toLowerCase();const sel=this.getAttribute('target')||'';const el=sel?document.querySelector(sel):null;if(act==='pave'){if(typeof window!=='undefined'&&typeof window.paveSend==='function'&&pa)window.paveSend(pa);}else if(act==='open'&&el){if(typeof el.open==='function')el.open();else if(typeof el.showModal==='function')el.showModal();}else if(act==='click'&&el){if(typeof el.click==='function')el.click();}else if(el&&typeof el.focus==='function'){el.focus();if(typeof el.select==='function')el.select();}E(this,'pave:hotkey',{key:raw,action:act});};window.addEventListener('keydown',this._onK);}disconnectedCallback(){window.removeEventListener('keydown',this._onK);}}D('pave-copy',PaveCopy);D('pave-dialog',PaveDialog);D('pave-toast',PaveToast);D('pave-tabs',PaveTabs);D('pave-hotkey',PaveHotkey);})();")
+
+  (fn pave_components_js
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body (ret PAVE_COMPONENTS_JS)))
+
+  (fn push_attr_esc
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 34) (then (do (call sb::str_buf_push_bytes out "&quot;")))
+          (elif (eq c 38) (do (call sb::str_buf_push_bytes out "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes out "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
+          (elif (and (ge c 32) (ne c 127)) (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn push_safe_slug
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (let_mut wrote 0)
+      (while (inv (and (ge i 0) (le i n) (ge wrote 0) (le wrote i) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57)) (eq c 45) (eq c 95))
+          (then (do (call sb::str_buf_push_u8 out c)) (set wrote (add wrote 1))))
+        (set i (add i 1)))
+      (if (eq wrote 0) (then (do (call sb::str_buf_push_bytes out "info"))))
+      (ret unit)))
+
+  (fn pave_components_script_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 8192))
+      (do (call sb::str_buf_push_bytes out "<script>"))
+      (do (call sb::str_buf_push_bytes out PAVE_COMPONENTS_JS))
+      (do (call sb::str_buf_push_bytes out "</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 256) (then (ret PAVE_COMPONENTS_JS)))
+      (ret res)))
+
+  (fn pave_components_script_tag_nonce
+    (params (ref nonce bytes))
+    (eff alloc)
+    (req (le (len nonce) 256))
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 8192))
+      (if (gt (len nonce) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "<script nonce=\""))
+          (do (call push_attr_esc out nonce))
+          (do (call sb::str_buf_push_bytes out "\">")))
+        (else (do (call sb::str_buf_push_bytes out "<script>"))))
+      (do (call sb::str_buf_push_bytes out PAVE_COMPONENTS_JS))
+      (do (call sb::str_buf_push_bytes out "</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 256) (then (ret PAVE_COMPONENTS_JS)))
+      (ret res)))
+
+  (fn pave_copy_html
+    (params (ref value bytes) (ref label bytes))
+    (eff alloc)
+    (req (and (le (len value) 4096) (le (len label) 256)))
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "<pave-copy value=\""))
+      (do (call push_attr_esc out value))
+      (do (call sb::str_buf_push_bytes out "\"><button type=\"button\">"))
+      (do (call push_attr_esc out label))
+      (do (call sb::str_buf_push_bytes out "</button></pave-copy>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 32)
+        (then (ret "<pave-copy value=\"\"><button type=\"button\">Copy</button></pave-copy>")))
+      (ret res)))
+
+  (fn pave_toast_html
+    (params (ref message bytes) (ref kind bytes) (val timeout_ms i64))
+    (eff alloc)
+    (req (and (le (len message) 2048) (le (len kind) 32)))
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let ms (select (lt timeout_ms 0) 0 (select (gt timeout_ms 60000) 60000 timeout_ms)))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "<pave-toast class=\"pave-toast pave-toast-"))
+      (do (call push_safe_slug out kind))
+      (do (call sb::str_buf_push_bytes out "\" timeout=\""))
+      (do (call sb::str_buf_push_i64 out ms))
+      (do (call sb::str_buf_push_bytes out "\" role=\"status\" aria-live=\"polite\"><span>"))
+      (do (call push_attr_esc out message))
+      (do (call sb::str_buf_push_bytes out "</span><button type=\"button\" data-pave-dismiss aria-label=\"Dismiss\">Dismiss</button></pave-toast>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 32)
+        (then (ret "<pave-toast role=\"status\" aria-live=\"polite\"></pave-toast>")))
+      (ret res)))
+
+  (fn pave_hotkey_html
+    (params (ref key_combo bytes) (ref target_sel bytes) (ref action bytes))
+    (eff alloc)
+    (req (and (le (len key_combo) 64) (le (len target_sel) 256) (le (len action) 32)))
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes out "<pave-hotkey key=\""))
+      (do (call push_attr_esc out key_combo))
+      (do (call sb::str_buf_push_bytes out "\" target=\""))
+      (do (call push_attr_esc out target_sel))
+      (do (call sb::str_buf_push_bytes out "\" action=\""))
+      (do (call push_attr_esc out action))
+      (do (call sb::str_buf_push_bytes out "\"></pave-hotkey>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 24) (then (ret "<pave-hotkey></pave-hotkey>")))
+      (ret res)))
+)

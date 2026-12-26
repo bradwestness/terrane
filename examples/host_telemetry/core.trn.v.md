@@ -13,6 +13,7 @@
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
+- `ext/pave` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 48 KB

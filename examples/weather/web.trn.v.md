@@ -1,6 +1,6 @@
 # weather/web
 
-XSS-safe **Pave** (`ext/pave/{page,hyper,dev}` + compile-time verified `views/*.{html,xml}` templates + `## Assets` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
+XSS-safe **Pave** (`ext/pave/{page,hyper,components,dev}` + compile-time verified `views/*.{html,xml}` templates + `## Assets` + Pico CSS + inline Lucide SVG icons) Weather & 7-Day Forecast UI,
 HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response compression.
 
 ## Permissions
@@ -16,7 +16,7 @@ HTTP router, security headers, and negotiated `zstd`/`gzip`/`deflate` response c
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 416 KB
+- Wasm size: <= 448 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

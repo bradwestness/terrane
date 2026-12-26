@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   @raw(csrf_meta)
   <title>Terrane Notes — Pave + SQLite</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
 <body>
@@ -40,9 +41,11 @@
         </div>
       </form>
     </section>
+    <pave-hotkey key="mod+k" target="#note-search" action="focus"></pave-hotkey>
+    <pave-hotkey key="/" target="#note-search" action="focus"></pave-hotkey>
     <form class="search-bar" method="get" action="/notes" pave-get="/notes" pave-target="#notes-list" pave-swap="outerHTML">
       @svg('icons/search.svg')
-      <input type="search" name="q" value="{{ query }}" placeholder="Search notes by title, body, or tag..." pave-get="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-trigger="input delay:200ms">
+      <input id="note-search" type="search" name="q" value="{{ query }}" placeholder="Search notes by title, body, or tag... (/ or Ctrl+K)" pave-get="/notes" pave-target="#notes-list" pave-swap="outerHTML" pave-trigger="input delay:200ms">
     </form>
     @raw(list_html)
   </main>

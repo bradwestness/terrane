@@ -98,6 +98,18 @@
         (set j (add j 1)))
       (ret 0)))
 
+  (fn should_preserve_mode
+    (params (val el i64))
+    (eff dom)
+    (ret i64)
+    (body
+      (if (le el 0) (then (ret 0)))
+      (if (not (call js::to_bool_drop (call js::call1_str el "hasAttribute" "pave-preserve")))
+        (then (ret 0)))
+      (let v (call el_attr el "pave-preserve"))
+      (if (call cur::bytes_eq v "children") (then (ret 2)))
+      (ret 1)))
+
   (fn morph_children
     (params (val old_p i64) (val new_p i64) (val depth i64))
     (eff dom)
@@ -138,8 +150,11 @@
                                   (call cur::bytes_eq (call el_id_of oc) nid)))
                 (if same_el
                   (then
-                    (do (call morph_attrs oc nc))
-                    (do (call morph_children oc nc (add depth 1))))
+                    (let pm (call should_preserve_mode oc))
+                    (if (ne pm 1)
+                      (then
+                        (do (call morph_attrs oc nc))
+                        (if (ne pm 2) (then (do (call morph_children oc nc (add depth 1))))))))
                   (else
                     (let_mut matched 0)
                     (if (gt (len nid) 0)
@@ -149,8 +164,11 @@
                     (if (gt matched 0)
                       (then
                         (do (call js::drop (call js::call2 old_p "insertBefore" matched oc)))
-                        (do (call morph_attrs matched nc))
-                        (do (call morph_children matched nc (add depth 1)))
+                        (let pm2 (call should_preserve_mode matched))
+                        (if (ne pm2 1)
+                          (then
+                            (do (call morph_attrs matched nc))
+                            (if (ne pm2 2) (then (do (call morph_children matched nc (add depth 1)))))))
                         (do (call js::drop matched)))
                       (else
                         (let cl (call js::call1 nc "cloneNode" js::JS_TRUE))
@@ -197,7 +215,12 @@
           (let first (call js::get content "firstElementChild"))
           (if (and (gt first 0)
                    (call cur::bytes_eq (call js::get_str first "tagName") (call js::get_str el "tagName")))
-            (then (do (call morph_attrs el first)) (do (call morph_children el first 0)))
+            (then
+              (let pm3 (call should_preserve_mode el))
+              (if (ne pm3 1)
+                (then
+                  (do (call morph_attrs el first))
+                  (if (ne pm3 2) (then (do (call morph_children el first 0)))))))
             (else (do (call js::set_str el "outerHTML" html))))
           (do (call js::drop first)))
         (else (do (call morph_children el content 0))))
