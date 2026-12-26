@@ -27,6 +27,7 @@ feedback stock high watermark, burst shedding to DLQ, `engine_drain_stock` recov
 conservation (`engine_is_conserved`), JSON snapshot/envelope, and SQL snapshot DDL/INSERT.
 
 ### `test_ui_dashboard_partial_sse_and_http_routes() -> bool`
-Verifies `ui_dashboard_html` (with inline Lucide SVG icons and `EventSource('/events')`),
-`ui_metrics_partial_html`, `ui_sse_snapshot_frame`, and `ui_http_response` across `/`,
+Verifies `ui_dashboard_html` (with inline Lucide SVG icons, `/simulate` tab link, and
+`EventSource('/events')`), `ui_simulate_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`,
+and `ui_http_response` across `/`, `/simulate?ticks=20&inflow=80`, `/api/simulate?ticks=10&inflow=40`,
 `/partials/stocks`, `/api/snapshot`, `/api/topology`, `/api/mermaid`, `/events`, and `404`.

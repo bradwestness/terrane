@@ -38,7 +38,8 @@
           (if (or (call cur::slices_eq p 0 7 "assets/" 0 7) (call cur::slices_eq p 0 7 "assets\\" 0 7)) (then (ret true)))))
       (if (ge n 6)
         (then
-          (if (or (call cur::slices_eq p 0 6 "views/" 0 6) (call cur::slices_eq p 0 6 "views\\" 0 6)) (then (ret true)))))
+          (if (or (call cur::slices_eq p 0 6 "views/" 0 6) (call cur::slices_eq p 0 6 "views\\" 0 6)
+                  (call cur::slices_eq p 0 6 "rules/" 0 6) (call cur::slices_eq p 0 6 "rules\\" 0 6)) (then (ret true)))))
       (if (ge n 5)
         (then
           (if (or (call cur::slices_eq p 0 5 "wasm/" 0 5) (call cur::slices_eq p 0 5 "wasm\\" 0 5)) (then (ret true)))))
@@ -49,7 +50,8 @@
             (if (or (call cur::slices_eq p i 8 "/assets/" 0 8) (call cur::slices_eq p i 8 "\\assets\\" 0 8)) (then (ret true)))))
         (if (le 7 (sub n i))
           (then
-            (if (or (call cur::slices_eq p i 7 "/views/" 0 7) (call cur::slices_eq p i 7 "\\views\\" 0 7)) (then (ret true)))))
+            (if (or (call cur::slices_eq p i 7 "/views/" 0 7) (call cur::slices_eq p i 7 "\\views\\" 0 7)
+                    (call cur::slices_eq p i 7 "/rules/" 0 7) (call cur::slices_eq p i 7 "\\rules\\" 0 7)) (then (ret true)))))
         (if (le 6 (sub n i))
           (then
             (if (or (call cur::slices_eq p i 6 "/wasm/" 0 6) (call cur::slices_eq p i 6 "\\wasm\\" 0 6)) (then (ret true)))))
@@ -64,6 +66,9 @@
       (if (call dev_is_ignored_path p) (then (ret false)))
       (if (call u::has_suffix p ".trn") (then (ret true)))
       (if (call u::has_suffix p ".trn.v.md") (then (ret true)))
+      (if (or (and (eq (len p) 11) (call cur::slices_eq p 0 11 "topology.md" 0 11))
+              (call u::has_suffix p "/topology.md")
+              (call u::has_suffix p "\\topology.md")) (then (ret true)))
       (ret (call dev_in_watched_dir p))))
 
   ; Computes an order-independent 256-bit BLAKE3 XOR fingerprint + file count into `out_fp[0..5]`.
@@ -140,11 +145,61 @@
       (store dst 4 (load src 4))
       (ret unit)))
 
+  (fn dev_join_target
+    (params (ref target bytes) (ref sub bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (and (eq (len target) 1) (eq (load_u8 target 0) 46)) (then (ret sub)))
+      (ret (call u::path_join2 target sub))))
+
+  ; Validates `topology.md` (and auto-regenerates generated Weir plates when `gen.lock` is present)
+  ; via sibling `terrane-mcp gen weir` before rebuilding in `terrane dev`.
+  (fn dev_weir_sync
+    (params (ref target bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let topo_path (call dev_join_target target "topology.md"))
+      (if (not (host fs.exists topo_path)) (then (ret true)))
+      (let lock_here (call dev_join_target target "gen.lock"))
+      (let topo_spec_here (call dev_join_target target "topology.trn.v.md"))
+      (let gen_sub (call dev_join_target target "generated"))
+      (let lock_gen (call u::path_join2 gen_sub "gen.lock"))
+      (let_mut out_dir ".terrane/dev/weir_check")
+      (let_mut is_regen false)
+      (if (and (host fs.exists lock_here) (host fs.exists topo_spec_here))
+        (then (set out_dir target) (set is_regen true))
+        (elif (host fs.exists lock_gen)
+          (set out_dir gen_sub)
+          (set is_regen true)))
+      (if is_regen
+        (then (do (host io.write_bytes "dev: regenerating Weir topology from ") (host io.write_bytes topo_path) (host io.write_bytes "...\n")))
+        (else (do (host io.write_bytes "dev: validating Weir topology ") (host io.write_bytes topo_path) (host io.write_bytes "...\n"))))
+      (let a (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes a "gen"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a "weir"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a topo_path))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a "-o"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_dir))
+      (let ec (call os::exec_sibling_tool "terrane-mcp" (call sb::str_buf_finish a)))
+      (if (ne ec 0)
+        (then
+          (do (host io.write_err "dev: Weir topology validation/generation failed\n"))
+          (ret false)))
+      (ret true)))
+
   (fn dev_build_staged
     (params (ref target bytes) (ref staged_bin bytes) (val verify_flag bool) (val no_cache_flag bool))
     (eff alloc io fs)
     (ret bool)
     (body
+      (if (not (call dev_weir_sync target))
+        (then (ret false)))
       (if verify_flag
         (then
           (if (ne (call os::verify_via_sibling target) 0)
@@ -254,6 +309,8 @@
       (do (host io.write_bytes "ms)\n"))
       (let_mut gen 1)
       (let_mut child_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul -1 gen))
+      (arena_scope
+        (do (call dev_hash_tree target last_fp)))
       (let_mut reloads 0)
       (while (inv (and (ge gen 1) (le gen 1000000000) (ge reloads 0) (le reloads 1000000000))) true
         (if (and (gt max_reloads 0) (ge reloads max_reloads))
@@ -272,6 +329,8 @@
             (do (host io.write_bytes ", rebuilding...\n"))
             (if (lt gen 1000000000) (then (set gen (add gen 1))))
             (let next_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul child_pid gen))
+            (arena_scope
+              (do (call dev_hash_tree target last_fp)))
             (if (ne next_pid child_pid)
               (then
                 (set child_pid next_pid)

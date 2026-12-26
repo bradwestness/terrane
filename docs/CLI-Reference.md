@@ -178,7 +178,7 @@ Run an executable Plate directory, a `.trn` file export, or any Core Wasm 1.0, W
 
 ### `terrane dev [target] [-- <args...>]`
 
-Watch a Plate's `.trn.v.md`, `.trn`, `views/`, and `assets/` files, rebuild natively on save, and restart the process automatically. Integrates with `ext/pave/dev` (`/__dev/boot`) for browser live reload.
+Watch a Plate's `.trn.v.md`, `.trn`, `topology.md`, `rules/`, `views/`, `assets/`, and `wasm/` files, rebuild natively on save, and restart the process automatically. When `topology.md` is present, `terrane dev` validates the Weir Mermaid topology via `terrane gen weir` (and auto-regenerates `gen.lock`-managed Weir plates in-place) before rebuilding, keeping the previous live server running on validation or build errors. Integrates with `ext/pave/dev` (`/__dev/boot`) for browser live reload.
 
 | Flag | Description |
 | :--- | :--- |
