@@ -1,0 +1,12 @@
+; Dynamic CEL policy escalation rule (fail-closed monotonic escalation).
+(module examples/ruleflow/rules/cel_policy_escalate
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val cel_escalate bool) (val cel_err bool))
+    (eff alloc)
+    (ens (and (eq (get result fired) cel_escalate) (eq (get result kind) 1) (eq (get result priority) 400) (eq (get result action) 2)))
+    (ret rc::RuleActivation)
+    (body
+      (let rsn (select cel_err "cel_policy_error_fail_closed" "cel_policy_escalation"))
+      (ret (call rc::rule_escalate "escalate-cel-policy" 400 cel_escalate 2 "payments.review" rsn)))))

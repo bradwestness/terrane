@@ -41,6 +41,7 @@ transformer with Z3-verified domain invariants:
 - `std/json` (allow: `alloc`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
+- `examples/ruleflow/rules` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB

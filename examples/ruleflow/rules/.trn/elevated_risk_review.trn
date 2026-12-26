@@ -1,0 +1,11 @@
+; Escalation rule: elevated fraud risk (>= 50) manual review.
+(module examples/ruleflow/rules/elevated_risk_review
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val risk_score i64))
+    (eff alloc)
+    (ens (and (eq (get result fired) (ge risk_score 50)) (eq (get result kind) 1) (eq (get result priority) 450) (eq (get result action) 2)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_escalate "escalate-elevated-risk" 450 (ge risk_score 50) 2 "payments.review" "elevated_risk_score")))))

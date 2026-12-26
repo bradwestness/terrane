@@ -1,0 +1,11 @@
+; Hard compliance guard: sanctions block rule.
+(module examples/ruleflow/rules/sanctions_block
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val sanctioned bool))
+    (eff alloc)
+    (ens (and (eq (get result fired) sanctioned) (eq (get result kind) 0) (eq (get result priority) 1000) (eq (get result action) 3)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_guard "guard-sanctions" 1000 sanctioned 3 "payments.quarantine" "sanctions_match")))))

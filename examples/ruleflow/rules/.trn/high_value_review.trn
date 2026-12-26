@@ -1,0 +1,11 @@
+; Escalation rule: high-value payment (>= $10,000) manual review.
+(module examples/ruleflow/rules/high_value_review
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val amount_cents i64))
+    (eff alloc)
+    (ens (and (eq (get result fired) (ge amount_cents 1000000)) (eq (get result kind) 1) (eq (get result priority) 500) (eq (get result action) 2)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_escalate "escalate-high-value" 500 (ge amount_cents 1000000) 2 "payments.review" "high_value_threshold")))))

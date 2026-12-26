@@ -6,12 +6,19 @@ proofs**, **compile-time least-privilege capability ceilings**, **dynamic CEL po
 (`ext/cel`), and **pure-Terrane multi-broker Apache Kafka streaming** (`ext/kafka/cluster` with
 RecordBatch v2 CRC32C and `zstd` compression).
 
-## Architecture & Capability Separation
+## Architecture & Per-Rule VerifiedMark Specs
+
+Each business rule lives in its own ~20-line VerifiedMark spec under `rules/` (NRules-style
+1-file-per-rule ownership), quarantined under `Only: alloc` (zero `net`, `fs`, `io`, `clock`, or
+`rng`). `engine.trn.v.md` composes all 7 rule specs through `ext/rules/core::agenda_merge`, so Z3
+proves **cross-file** system invariants (sanctions dominance, threshold protection, conflict
+freedom, and money conservation) automatically:
 
 | Module | Permissions Ceiling | Role |
 | --- | --- | --- |
-| [`engine.trn.v.md`](engine.trn.v.md) | `Only: alloc` *(zero `net`, `fs`, `io`, `clock`, `rng`)* | Pure Z3-verified routing rules, tiered fee/net math, optional `ext/cel` escalation, and RFC 8259 JSON enrichment |
-| [`main.trn.v.md`](main.trn.v.md) | `Only: alloc, clock, fs, io, net, rng` | Thin CLI & Kafka cluster consumer/producer (`demo`, `eval`, `seed`, `run`) |
+| [`rules/_plate.trn.v.md`](rules/_plate.trn.v.md) | `Only: alloc` | 7 individual per-rule specs (`sanctions_block`, `fraud_score_block`, `high_value_review`, `elevated_risk_review`, `cel_policy_escalate`, `standard_auto_approve`, `vip_fast_track`) |
+| [`engine.trn.v.md`](engine.trn.v.md) | `Only: alloc` | Composes all 7 rule specs via `ext/rules/core` (`FactMemory`, `agenda_merge`, `agenda_has_conflict`, `RuleAudit`), computes tiered fees, and emits enriched RFC 8259 JSON |
+| [`main.trn.v.md`](main.trn.v.md) | `Only: alloc, clock, fs, io, net, rng` | Thin CLI & Kafka cluster consumer/producer (`demo`, `eval --trace`, `seed`, `run`) |
 
 ## What Z3 Proves About the Business Logic
 

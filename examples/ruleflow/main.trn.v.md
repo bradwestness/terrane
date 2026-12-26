@@ -17,6 +17,7 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `std/time` (allow: `clock`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/rules` (allow: `alloc`)
+- `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
