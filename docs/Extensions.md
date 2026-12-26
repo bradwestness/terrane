@@ -61,7 +61,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `router`, `static`, `testing` | [[Pave Web Framework|Pave-Web-Framework]] |
 | `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui`, `cache` | [[Weir Stocks & Flows Framework|Weir]] |
-| `ext/cache` | `l1`, `backplane`, `hybrid`, `redis_l2` | [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]] |
+| `ext/cache` | `l1`, `backplane`, `hybrid`, `otel`, `redis_l2` | [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/grpc` | `client`, `frame`, `server` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |

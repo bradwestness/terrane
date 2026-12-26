@@ -24,7 +24,7 @@
   (fn weir_cache_lookup
     (params (mut vc WeirValveCache) (ref key bytes) (val now_ms i64))
     (eff alloc)
-    (ens (and (ge (get result action) 0) (le (get result action) 3)))
+    (ens (and (ge (get result action) 0) (le (get result action) 5)))
     (ret hyb::HybridPlan)
     (body (ret (call hyb::hybrid_plan_get (get vc cache) key now_ms))))
 
@@ -36,6 +36,40 @@
     (body
       (if (eq (len key) 0) (then (ret false)))
       (ret (call hyb::hybrid_on_l2_hit (get vc cache) key value tag (get vc l1_ttl_ms) (get vc failsafe_ms) now_ms))))
+
+  (fn weir_cache_populate_negative
+    (params (mut vc WeirValveCache) (ref key bytes) (ref tag bytes) (val neg_ttl_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (or (eq (len key) 0) (lt neg_ttl_ms 1)) (not result)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_on_negative_miss (get vc cache) key tag neg_ttl_ms now_ms))))
+
+  (fn weir_cache_begin_load
+    (params (mut vc WeirValveCache) (ref key bytes) (val lease_ms i64) (val now_ms i64))
+    (eff alloc)
+    (ens (implies (or (eq (len key) 0) (lt lease_ms 1)) (not result)))
+    (ret bool)
+    (body (ret (call hyb::hybrid_begin_load (get vc cache) key lease_ms now_ms))))
+
+  (fn weir_cache_end_load
+    (params (mut vc WeirValveCache) (ref key bytes))
+    (eff)
+    (ret unit)
+    (body (do (call hyb::hybrid_end_load (get vc cache) key)) (ret unit)))
+
+  (fn weir_cache_configure_retry_budget
+    (params (mut vc WeirValveCache) (val window_ms i64) (val max_ratio_bps i64) (val min_retries i64))
+    (eff)
+    (ret unit)
+    (body (do (call hyb::hybrid_configure_retry_budget (get vc cache) window_ms max_ratio_bps min_retries)) (ret unit)))
+
+  (fn weir_cache_allow_retry
+    (params (mut vc WeirValveCache) (val attempt i64) (val max_attempts i64) (val base_ms i64) (val max_ms i64) (val seed i64) (val now_ms i64))
+    (eff alloc)
+    (req (and (ge base_ms 1) (le base_ms 300000) (ge max_ms base_ms) (le max_ms 300000) (ge seed 0)))
+    (ens (and (ge (get result reason) 0) (le (get result reason) 3) (ge (get result delay_ms) 0) (le (get result delay_ms) max_ms)))
+    (ret hyb::RetryDecision)
+    (body (ret (call hyb::hybrid_allow_retry (get vc cache) attempt max_attempts base_ms max_ms seed now_ms))))
 
   (fn weir_cache_write_through
     (params (mut vc WeirValveCache) (ref key bytes) (ref value bytes) (ref tag bytes) (val now_ms i64))

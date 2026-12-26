@@ -108,4 +108,44 @@
               (ne (call jp::get_i64_or sj "failsafe_activations" -1) 1)
               (ne (call jp::get_i64_or sj "l2_breaker_skips" -1) 1)) (then (ret false)))
       (ret true)))
+
+  (fn test_stampede_coalescing_negative_cache_and_retry_storm_budget
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut hc (call hyb::hybrid_new "pod-guard" 16 2 10000))
+      ; 1. Cold-miss single-flight stampede protection: Caller 1 acquires lease, Caller 2 coalesces!
+      (if (not (call hyb::hybrid_begin_load hc "hot:key" 2000 1000)) (then (ret false)))
+      (if (call hyb::hybrid_begin_load hc "hot:key" 2000 1100) (then (ret false)))
+      (let p_wait (call hyb::hybrid_plan_get hc "hot:key" 1100))
+      (if (ne (get p_wait action) hyb::PLAN_COALESCED_WAIT) (then (ret false)))
+      ; Leader finishes load & populates L1 -> subsequent lookup is instant fresh L1 hit!
+      (let _ok (call hyb::hybrid_on_l2_hit hc "hot:key" "payload" "hot" 5000 60000 1200))
+      (let p_hit (call hyb::hybrid_plan_get hc "hot:key" 1300))
+      (if (ne (get p_hit action) hyb::PLAN_RETURN_L1_FRESH) (then (ret false)))
+      ; 2. Stale-while-revalidate stampede: entry expires at 6200, Caller 1 holds refresh lease -> Caller 2 gets Fail-Safe!
+      (if (not (call hyb::hybrid_begin_load hc "hot:key" 2000 7000)) (then (ret false)))
+      (let p_swr (call hyb::hybrid_plan_get hc "hot:key" 7100))
+      (if (or (ne (get p_swr action) hyb::PLAN_FACTORY_WITH_FAILSAFE) (not (get p_swr has_stale))) (then (ret false)))
+      (do (call hyb::hybrid_end_load hc "hot:key"))
+      ; 3. Negative-miss caching stops DB penetration for missing keys
+      (if (not (call hyb::hybrid_on_negative_miss hc "acct:missing-999" "acct:missing" 5000 8000)) (then (ret false)))
+      (let p_neg (call hyb::hybrid_plan_get hc "acct:missing-999" 8500))
+      (if (ne (get p_neg action) hyb::PLAN_RETURN_NEGATIVE) (then (ret false)))
+      ; 4. Sliding-window retry-storm budget (max 20% ratio, min 2 retries per 10s window)
+      (do (call hyb::hybrid_configure_retry_budget hc 10000 2000 2))
+      (let r0 (call hyb::hybrid_allow_retry hc 0 4 50 5000 13 9000))
+      (let r1 (call hyb::hybrid_allow_retry hc 1 4 50 5000 29 9010))
+      (let r2 (call hyb::hybrid_allow_retry hc 2 4 50 5000 41 9020))
+      (if (or (not (get r0 allowed)) (not (get r1 allowed)) (get r2 allowed)
+              (ne (get r2 reason) hyb::RETRY_DENY_BUDGET)) (then (ret false)))
+      ; 5. Retry denied immediately when L2 circuit breaker is open
+      (let _e1 (call hyb::hybrid_on_l2_error hc 9100))
+      (let _e2 (call hyb::hybrid_on_l2_error hc 9110))
+      (let r_brk (call hyb::hybrid_allow_retry hc 0 4 50 5000 7 9200))
+      (if (or (get r_brk allowed) (ne (get r_brk reason) hyb::RETRY_DENY_BREAKER)) (then (ret false)))
+      ; Verify telemetry counters
+      (if (or (lt (call hyb::hybrid_hstat hc 6) 2) (lt (call hyb::hybrid_hstat hc 7) 2)) (then (ret false)))
+      (ret true)))
 )

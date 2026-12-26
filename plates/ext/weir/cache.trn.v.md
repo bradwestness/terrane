@@ -38,9 +38,10 @@ Fail-Safe TTLs, and an L2 Fail-Safe circuit breaker.
 - Returns `result.valve_node >= 0 and result.failsafe_ms >= result.l1_ttl_ms`
 
 ### `weir_cache_lookup(vc: WeirValveCache, key: bytes, now_ms: int) -> ext/cache/hybrid::HybridPlan`
-Checks pod-local L1 and the L2 circuit breaker for `key`, returning a `HybridPlan`
-(`PLAN_RETURN_L1_FRESH`, `PLAN_PROBE_L2`, `PLAN_FACTORY_WITH_FAILSAFE`, or `PLAN_FACTORY_COLD`).
-- Returns `0 <= result.action <= 3`
+Checks pod-local L1, negative tombstones, single-flight stampede leases, and the L2 circuit
+breaker for `key`, returning a `HybridPlan` (`PLAN_RETURN_L1_FRESH`, `PLAN_PROBE_L2`,
+`PLAN_FACTORY_WITH_FAILSAFE`, `PLAN_FACTORY_COLD`, `PLAN_COALESCED_WAIT`, or `PLAN_RETURN_NEGATIVE`).
+- Returns `0 <= result.action <= 5`
 - Unchecked: `delegates to ext/cache/hybrid::hybrid_plan_get; covered by ext/weir unit tests`
 
 ### `weir_cache_populate(vc: WeirValveCache, key: bytes, value: bytes, tag: bytes, now_ms: int) -> bool`
@@ -48,6 +49,32 @@ Populates pod-local L1 after an L2 or DB lookup (resetting L2 consecutive failur
 configured `l1_ttl_ms` and `failsafe_ms`.
 - Returns `len(key) == 0 implies not result`
 - Unchecked: `delegates to ext/cache/hybrid::hybrid_on_l2_hit; covered by ext/weir unit tests`
+
+### `weir_cache_populate_negative(vc: WeirValveCache, key: bytes, tag: bytes, neg_ttl_ms: int, now_ms: int) -> bool`
+Caches a short-TTL negative miss tombstone in L1 to prevent missing-key cache penetration stampedes.
+- Returns `(len(key) == 0 or neg_ttl_ms < 1) implies not result`
+- Unchecked: `delegates to ext/cache/hybrid::hybrid_on_negative_miss; covered by ext/weir unit tests`
+
+### `weir_cache_begin_load(vc: WeirValveCache, key: bytes, lease_ms: int, now_ms: int) -> bool`
+Acquires a single-flight stampede lease for `key` so concurrent messages coalesce instead of
+issuing duplicate DB/L2 lookups.
+- Returns `(len(key) == 0 or lease_ms < 1) implies not result`
+- Unchecked: `delegates to ext/cache/hybrid::hybrid_begin_load; covered by ext/weir unit tests`
+
+### `weir_cache_end_load(vc: WeirValveCache, key: bytes) -> unit`
+Releases any active single-flight stampede lease held on `key`.
+- Unchecked: `delegates to ext/cache/hybrid::hybrid_end_load; covered by ext/weir unit tests`
+
+### `weir_cache_configure_retry_budget(vc: WeirValveCache, window_ms: int, max_ratio_bps: int, min_retries: int) -> unit`
+Configures the sliding-window retry-storm budget on `vc`.
+- Unchecked: `delegates to ext/cache/hybrid::hybrid_configure_retry_budget; covered by ext/weir unit tests`
+
+### `weir_cache_allow_retry(vc: WeirValveCache, attempt: int, max_attempts: int, base_ms: int, max_ms: int, seed: int, now_ms: int) -> ext/cache/hybrid::RetryDecision`
+Evaluates retry-storm defenses (attempt cap, open L2 breaker, sliding-window retry budget) and
+computes exponential full-jitter backoff before retrying a failed lookup.
+- Given `1 <= base_ms <= 300000 and base_ms <= max_ms <= 300000 and seed >= 0`
+- Returns `0 <= result.reason <= 3 and 0 <= result.delay_ms <= max_ms`
+- Unchecked: `delegates to ext/cache/hybrid::hybrid_allow_retry; covered by ext/weir unit tests`
 
 ### `weir_cache_write_through(vc: WeirValveCache, key: bytes, value: bytes, tag: bytes, now_ms: int) -> bytes`
 Writes `(key, value)` to local L1 and returns an encoded `BP_OP_SET` backplane broadcast message

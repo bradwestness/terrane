@@ -8,10 +8,15 @@
   (const CACHE_MISS i64 0)
   (const CACHE_HIT_FRESH i64 1)
   (const CACHE_HIT_STALE i64 2)
+  (const CACHE_HIT_NEGATIVE i64 3)
+  (const SLOT_EMPTY i64 0)
+  (const SLOT_POSITIVE i64 1)
+  (const SLOT_NEGATIVE i64 2)
+  (const SLOT_LEASE_ONLY i64 3)
 
   ; `slot_meta` stride = 12 ints per slot (max 256 slots = 3072 ints):
-  ; [0]=occupied, [1]=k_off, [2]=k_len, [3]=v_off, [4]=v_len, [5]=t_off, [6]=t_len,
-  ; [7]=logical_exp_ms, [8]=failsafe_exp_ms, [9]=updated_ms, [10]=access_seq, [11]=lease_exp_ms
+  ; [0]=slot_kind (0=empty,1=pos,2=neg,3=lease_only), [1]=k_off, [2]=k_len, [3]=v_off, [4]=v_len,
+  ; [5]=t_off, [6]=t_len, [7]=logical_exp_ms, [8]=failsafe_exp_ms, [9]=updated_ms, [10]=access_seq, [11]=lease_exp_ms
   (struct L1Cache
     (field max_entries i64)
     (field count i64)
@@ -22,6 +27,7 @@
 
   (struct L1Lookup
     (field status i64)
+    (field lease_active bool)
     (field updated_ms i64)
     (field logical_exp_ms i64)
     (field failsafe_exp_ms i64)
@@ -50,9 +56,9 @@
     (body
       (let cap (select (lt max_entries 1) 1 (select (gt max_entries L1_MAX_CAPACITY) L1_MAX_CAPACITY max_entries)))
       (let sm (alloc 3072))
-      (let st (alloc 8))
+      (let st (alloc 10))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i 8))) (decreases (sub 8 i)) (lt i 8)
+      (while (inv (and (ge i 0) (le i 10))) (decreases (sub 10 i)) (lt i 10)
         (store st i 0)
         (set i (add i 1)))
       (let lim (mul cap 12))
@@ -109,7 +115,7 @@
   (fn l1_inc_stat
     (params (mut c L1Cache) (val idx i64))
     (eff)
-    (req (and (ge idx 0) (lt idx 8)))
+    (req (and (ge idx 0) (lt idx 10)))
     (ens (and (eq (get c max_entries) (old (get c max_entries)))
               (eq (get c count) (old (get c count)))))
     (ret unit)
@@ -122,7 +128,7 @@
   (fn l1_get
     (params (mut c L1Cache) (ref key bytes) (val now_ms i64))
     (eff alloc)
-    (ens (and (ge (get result status) 0) (le (get result status) 2)
+    (ens (and (ge (get result status) 0) (le (get result status) 3)
               (eq (get c max_entries) (old (get c max_entries)))))
     (ret L1Lookup)
     (body
@@ -130,18 +136,44 @@
       (if (lt slot 0)
         (then
           (do (call l1_inc_stat c 2))
-          (ret (new L1Lookup CACHE_MISS 0 0 0 ""))))
+          (ret (new L1Lookup CACHE_MISS false 0 0 0 ""))))
       (let b (mul slot 12))
+      (let sk (load (get c slot_meta) b))
       (let lexp (load (get c slot_meta) (add b 7)))
       (let fexp (load (get c slot_meta) (add b 8)))
       (let upd (load (get c slot_meta) (add b 9)))
-      ; Expired past Fail-Safe window -> hard miss
+      (let l_act (gt (load (get c slot_meta) (add b 11)) now_ms))
+      ; Cold-miss lease-only slot: report miss + whether single-flight lease is active
+      (if (eq sk SLOT_LEASE_ONLY)
+        (then
+          (if (not l_act)
+            (then
+              (store (get c slot_meta) b SLOT_EMPTY)
+              (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))))
+          (do (call l1_inc_stat c 2))
+          (ret (new L1Lookup CACHE_MISS l_act 0 0 0 ""))))
+      ; Negative-miss tombstone: active until lexp
+      (if (eq sk SLOT_NEGATIVE)
+        (then
+          (if (lt now_ms lexp)
+            (then
+              (do (call l1_inc_stat c 8))
+              (ret (new L1Lookup CACHE_HIT_NEGATIVE l_act upd lexp fexp ""))))
+          (if (not l_act)
+            (then
+              (store (get c slot_meta) b SLOT_EMPTY)
+              (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))))
+          (do (call l1_inc_stat c 2))
+          (ret (new L1Lookup CACHE_MISS l_act 0 0 0 ""))))
+      ; Positive entry expired past Fail-Safe window -> hard miss
       (if (ge now_ms fexp)
         (then
-          (store (get c slot_meta) b 0)
-          (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))
+          (if (not l_act)
+            (then
+              (store (get c slot_meta) b SLOT_EMPTY)
+              (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))))
           (do (call l1_inc_stat c 2))
-          (ret (new L1Lookup CACHE_MISS 0 0 0 ""))))
+          (ret (new L1Lookup CACHE_MISS l_act 0 0 0 ""))))
       (if (lt (get c access_seq) 1000000000000)
         (then (set_field c access_seq (add (get c access_seq) 1))))
       (store (get c slot_meta) (add b 10) (get c access_seq))
@@ -149,7 +181,7 @@
       (if (lt now_ms lexp)
         (then
           (do (call l1_inc_stat c 0))
-          (ret (new L1Lookup CACHE_HIT_FRESH upd lexp fexp val_b))))
+          (ret (new L1Lookup CACHE_HIT_FRESH l_act upd lexp fexp val_b))))
       (do (call l1_inc_stat c 1))
-      (ret (new L1Lookup CACHE_HIT_STALE upd lexp fexp val_b))))
+      (ret (new L1Lookup CACHE_HIT_STALE l_act upd lexp fexp val_b))))
 )

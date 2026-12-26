@@ -26304,7 +26304,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             probe.close()
 
             proc = subprocess.Popen(
-                [str(rf_bin), "monitor", "--port", str(port), "--max-reqs", "4"],
+                [str(rf_bin), "monitor", "--port", str(port), "--max-reqs", "5"],
                 cwd=ws,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -26337,6 +26337,10 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     sse = resp.read().decode("utf-8")
                     assert "text/event-stream" in ct and sse.startswith("event: weir\ndata: ")
 
+                with urllib.request.urlopen(base + "/metrics", timeout=2.0) as resp:
+                    prom = resp.read().decode("utf-8")
+                    assert "weir_conserved 1" in prom and "weir_injected_total 6" in prom and "weir_stock_level{" in prom
+
                 rc = proc.wait(timeout=5.0)
                 assert rc == 0, f"monitor exited with {rc}: {proc.stderr.read().decode('utf-8', 'replace')}"
             finally:
@@ -26345,13 +26349,13 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     proc.wait(timeout=2.0)
 
     def test_ext_cache_l1_l2_backplane_and_weir(self) -> None:
-        """Verifies FusionCache-style ext/cache (L1/L2 + Redis Pub/Sub cross-pod backplane + Fail-Safe circuit breaker)."""
-        # 1. Verify all 4 ext/cache specs and run native unit suite
+        """Verifies FusionCache-style ext/cache (L1/L2 + Redis Pub/Sub cross-pod backplane + stampede/retry-storm + OTel)."""
+        # 1. Verify all 5 ext/cache specs and run both native unit suites (cache_suite + otel_suite)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/cache"], cwd=self.repo_root)
-        assert "4/4 spec(s) passed" in r_ver.stdout.decode("utf-8")
+        assert "5/5 spec(s) passed" in r_ver.stdout.decode("utf-8")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/cache"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=3" in out_tst and "1/1 test suite(s) passed" in out_tst, out_tst
+        assert "native_tests=4" in out_tst and "2/2 test suite(s) passed" in out_tst, out_tst
 
         # 2. Live 2-pod loopback RESP2/RESP3 Redis L2 + Pub/Sub backplane E2E test
         kv_store: dict[bytes, bytes] = {}
@@ -26491,28 +26495,36 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 pdir = ws / "plates" / "bp_probe"
                 (pdir / ".trn").mkdir(parents=True)
                 (pdir / "_plate.trn.v.md").write_text(
-                    "# bp_probe\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "# bp_probe\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/json` (allow: `alloc`)\n"
+                    "- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n"
                     "- `ext/redis` (allow: `alloc, clock, fs, net, rng`)\n"
-                    "- `ext/cache` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "- `ext/cache` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
                     "## Limits\n- Overflow: checked\n",
                     encoding="utf-8",
                 )
                 (pdir / "main.trn.v.md").write_text(
-                    "# bp_probe/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "# bp_probe/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
                     "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/json` (allow: `alloc`)\n"
+                    "- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n"
                     "- `ext/redis` (allow: `alloc, clock, fs, net, rng`)\n"
-                    "- `ext/cache` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "- `ext/cache` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
                     "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `network E2E probe`\n",
                     encoding="utf-8",
                 )
                 (pdir / ".trn" / "main.trn").write_text(
                     "(module bp_probe/main\n"
                     "  (use std/core/slice as sl)\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use std/json/parser as jp)\n"
+                    "  (use ext/otel/span as ospan)\n"
                     "  (use ext/redis/client as rc)\n"
                     "  (use ext/cache/hybrid as hyb)\n"
                     "  (use ext/cache/redis_l2 as rl2)\n"
-                    "  (fn main (params) (eff alloc clock fs io net rng) (ens (ge result 0)) (ret i64) (body\n"
+                    "  (use ext/cache/otel as cotel)\n"
+                    "  (fn main (params) (eff alloc async clock fs io net rng) (ens (ge result 0)) (ret i64) (body\n"
                     f"    (let rcfg (call rc::redis_config_default \"127.0.0.1\" {port}))\n"
                     "    (let_mut ca (call rc::redis_connect rcfg))\n"
                     "    (let_mut sa (call rc::redis_connect rcfg))\n"
@@ -26523,40 +26535,68 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     "    (if (not (call rl2::redis_hybrid_subscribe_backplane sb cfg)) (then (ret 2)))\n"
                     "    (let_mut pod_a (call hyb::hybrid_new \"pod-a\" 32 1 15000))\n"
                     "    (let_mut pod_b (call hyb::hybrid_new \"pod-b\" 32 1 15000))\n"
+                    "    (let_mut om (call cotel::cache_otel_new))\n"
+                    "    (let_mut sbatch (call ospan::span_batch_new \"weir-pod-b\" 16))\n"
+                    "    (let tctx (call ospan::mint_trace_ctx true))\n"
                     "    ; 1. pod-a sets acct:42 -> Redis L2 + publishes BP_OP_SET\n"
                     "    (if (not (call rl2::redis_hybrid_set pod_a ca cfg \"acct:42:risk\" \"low\" \"acct:42\" 1000)) (then (ret 3)))\n"
-                    "    ; Drain initial BP_OP_SET on both pods: pod-a MUST suppress self-echo!\n"
                     "    (if (call rl2::redis_hybrid_poll_backplane pod_a sa 1005) (then (ret 4)))\n"
                     "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 1005)) (then (ret 5)))\n"
-                    "    ; 2. pod-b cold get -> L2 HIT (from_l2=true), then second get -> L1 HIT (from_l1=true)\n"
+                    "    ; 2. pod-b cold get -> L2 HIT, then second get -> L1 HIT (with OTel spans!)\n"
+                    "    (let_mut sp1 (call cotel::cache_span_start tctx \"cache.get\" \"pod-b\" \"acct:42:risk\" 1000000))\n"
                     "    (let g1 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 1010))\n"
                     "    (if (or (not (get g1 found)) (not (get g1 from_l2)) (not (call sl::bytes_eq (get g1 value) \"low\"))) (then (ret 6)))\n"
+                    "    (let _d1 (call cotel::cache_span_finish_lookup sp1 sbatch om \"l2\" true false false 2500000))\n"
+                    "    (let_mut sp2 (call cotel::cache_span_start tctx \"cache.get\" \"pod-b\" \"acct:42:risk\" 3000000))\n"
                     "    (let g2 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 1020))\n"
                     "    (if (or (not (get g2 found)) (not (get g2 from_l1))) (then (ret 7)))\n"
+                    "    (let _d2 (call cotel::cache_span_finish_lookup sp2 sbatch om \"l1\" true false false 3200000))\n"
                     "    ; 3. pod-a busts tag acct:42 -> Redis Pub/Sub -> pod-a suppresses echo, pod-b invalidates L1 (keeping Fail-Safe!)\n"
                     "    (if (not (call rl2::redis_hybrid_clear_tag pod_a ca cfg \"acct:42\" 2000)) (then (ret 8)))\n"
                     "    (if (call rl2::redis_hybrid_poll_backplane pod_a sa 2005) (then (ret 9)))\n"
+                    "    (let_mut sp_bp (call cotel::cache_span_start tctx \"cache.backplane\" \"pod-b\" \"acct:42\" 4000000))\n"
                     "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 2005)) (then (ret 10)))\n"
-                    "    ; 4. Simulate Redis L2 outage -> pod-b trips L2 breaker and serves Fail-Safe stale \"low\"!\n"
+                    "    (let _dbp (call cotel::cache_span_finish_backplane sp_bp sbatch om false 4 true 4500000))\n"
+                    "    ; 4. Simulate Redis L2 outage -> pod-b trips L2 breaker, serves Fail-Safe stale \"low\", and sheds retry storm!\n"
                     "    (let _f (call rc::redis_set ca \"__toggle_fail__\" \"1\"))\n"
+                    "    (let_mut sp3 (call cotel::cache_span_start tctx \"cache.get\" \"pod-b\" \"acct:42:risk\" 5000000))\n"
                     "    (let g3 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 2010))\n"
                     "    (if (or (not (get g3 found)) (not (get g3 is_failsafe)) (not (call sl::bytes_eq (get g3 value) \"low\"))) (then (ret 11)))\n"
+                    "    (let _d3 (call cotel::cache_span_finish_lookup sp3 sbatch om \"failsafe\" true true false 6000000))\n"
                     "    (if (not (call hyb::hybrid_l2_is_open pod_b 2015)) (then (ret 12)))\n"
+                    "    (let r_shed (call hyb::hybrid_allow_retry pod_b 0 4 50 5000 7 2015))\n"
+                    "    (if (or (get r_shed allowed) (ne (get r_shed reason) hyb::RETRY_DENY_BREAKER)) (then (ret 16)))\n"
+                    "    (do (call cotel::cache_otel_record_retry_shed om))\n"
+                    "    (do (call cotel::cache_otel_sync_from_hybrid om pod_b 2015))\n"
+                    "    ; 5. Verify live Prometheus & OTLP JSON trace/metric exports!\n"
+                    "    (let prom (call cotel::cache_otel_prometheus_text om))\n"
+                    "    (if (or (lt (call cur::index_of_slice prom 0 \"cache_l1_hits_total 1\") 0)\n"
+                    "            (lt (call cur::index_of_slice prom 0 \"cache_l2_hits_total 1\") 0)\n"
+                    "            (lt (call cur::index_of_slice prom 0 \"cache_failsafe_activations_total 1\") 0)\n"
+                    "            (lt (call cur::index_of_slice prom 0 \"cache_retry_storm_shed_total 1\") 0)\n"
+                    "            (lt (call cur::index_of_slice prom 0 \"cache_backplane_applied_total 1\") 0)\n"
+                    "            (lt (call cur::index_of_slice prom 0 \"cache_l2_breaker_open 1\") 0))\n"
+                    "      (then (ret 17)))\n"
+                    "    (let otlp_t (call cotel::cache_otel_export_traces_json sbatch))\n"
+                    "    (let otlp_h (call cotel::cache_otel_export_hist_otlp_json \"weir-pod-b\" 7000000 om))\n"
+                    "    (if (or (not (call jp::validate otlp_t)) (not (call jp::validate otlp_h))\n"
+                    "            (lt (call cur::index_of_slice otlp_t 0 \"terrane.hybrid\") 0))\n"
+                    "      (then (ret 18)))\n"
                     "    (let _f0 (call rc::redis_set ca \"__toggle_fail__\" \"0\"))\n"
-                    "    ; 5. pod-a hard-removes acct:42:risk -> pod-b drops Fail-Safe copy too!\n"
+                    "    ; 6. pod-a hard-removes acct:42:risk -> pod-b drops Fail-Safe copy too!\n"
                     "    (if (not (call rl2::redis_hybrid_remove pod_a ca cfg \"acct:42:risk\" 20000)) (then (ret 13)))\n"
                     "    (if (not (call rl2::redis_hybrid_poll_backplane pod_b sb 20005)) (then (ret 14)))\n"
                     "    (let g4 (call rl2::redis_hybrid_get pod_b cb cfg \"acct:42:risk\" \"acct:42\" 20010))\n"
                     "    (if (get g4 found) (then (ret 15)))\n"
                     "    (do (call rc::redis_close ca) (call rc::redis_close sa) (call rc::redis_close cb) (call rc::redis_close sb))\n"
-                    "    (do (host io.write_bytes \"OK_MULTIPOD_BP\"))\n"
+                    "    (do (host io.write_bytes \"OK_MULTIPOD_BP_OTEL\"))\n"
                     "    (ret 0))))\n",
                     encoding="utf-8",
                 )
                 bin_p = ws / exe("bp_probe_bin")
                 run_cmd([self.terrane, "build", "plates/bp_probe", "--native", "-o", str(bin_p)], cwd=ws)
                 res = run_cmd([str(bin_p)], cwd=ws)
-                assert res.stdout == b"OK_MULTIPOD_BP", f"unexpected probe output: {res.stdout!r}"
+                assert res.stdout == b"OK_MULTIPOD_BP_OTEL", f"unexpected probe output: {res.stdout!r}"
         finally:
             stop_ev.set()
             srv.close()

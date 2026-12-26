@@ -56,6 +56,8 @@
       (let act (get plan action))
       (if (eq act hyb::PLAN_RETURN_L1_FRESH)
         (then (ret (new RedisCacheGetResult true true false false (get plan value)))))
+      (if (or (eq act hyb::PLAN_RETURN_NEGATIVE) (eq act hyb::PLAN_COALESCED_WAIT))
+        (then (ret (new RedisCacheGetResult false false false false ""))))
       (if (eq act hyb::PLAN_FACTORY_WITH_FAILSAFE)
         (then
           (let _u (call hyb::hybrid_use_failsafe hc plan))

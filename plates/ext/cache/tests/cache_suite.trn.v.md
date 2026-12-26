@@ -36,3 +36,9 @@ and cross-pod hard removal (`BP_OP_REMOVE`).
 Verifies L2 circuit breaker tripping open after `l2_fail_threshold` errors, automatic bypass into
 `PLAN_FACTORY_WITH_FAILSAFE` serving stale data during L2 outages, cooldown recovery, and
 `hybrid_stats_json`.
+
+### `test_stampede_coalescing_negative_cache_and_retry_storm_budget() -> bool`
+Verifies cold-miss single-flight coalescing (`PLAN_COALESCED_WAIT`), stale-while-revalidate on
+active lease, negative-miss penetration protection (`PLAN_RETURN_NEGATIVE`), sliding-window
+retry-storm budget shedding (`RETRY_DENY_BUDGET`), open-breaker retry denial (`RETRY_DENY_BREAKER`),
+and overflow-safe exponential full-jitter backoff.
