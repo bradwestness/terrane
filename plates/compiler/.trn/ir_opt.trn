@@ -1364,7 +1364,8 @@
                     ; Skip `inv`, `decreases`, `assert` (proof-only clauses do not cause runtime escape!)
                     (if (or (and (eq flen 3) (eq fh tok::H_INV))
                             (or (and (eq flen 9) (eq fh tok::H_DECREASES))
-                                (and (eq flen 6) (eq fh tok::H_ASSERT))))
+                                (or (and (eq flen 6) (eq fh tok::H_ASSERT))
+                                    (and (eq flen 5) (eq fh tok::H_LEMMA)))))
                       (then (set start_ch -1)))
                     ; Push remaining children
                     (let_mut ch start_ch)
@@ -1948,10 +1949,11 @@
       (let a1 (load ast (add 7 (mul fc 4))))
       (let cur_uid (load st 11))
 
-      ; Proof-only `(assert ...)` / `(inv ...)` / `(decreases ...)` -> omit (wasm_emit ignores them)
+      ; Proof-only `(assert ...)` / `(lemma ...)` / `(inv ...)` / `(decreases ...)` -> omit (wasm_emit ignores them)
       (if (or (and (eq klen 6) (eq kh tok::H_ASSERT))
-              (or (and (eq klen 3) (eq kh tok::H_INV))
-                  (and (eq klen 9) (eq kh tok::H_DECREASES))))
+              (or (and (eq klen 5) (eq kh tok::H_LEMMA))
+                  (or (and (eq klen 3) (eq kh tok::H_INV))
+                      (and (eq klen 9) (eq kh tok::H_DECREASES)))))
         (then (ret unit)))
 
       ; (let x val) / (let_mut x val)
@@ -2646,17 +2648,23 @@
         (let cb (add 4 (mul cur 4)))
         (let cfc (load ast (add cb 2)))
         (let_mut is_fn 0)
+        (let_mut is_ghost 0)
         (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
           (then
             (let ksp (load ast (add 5 (mul cfc 4))))
             (let kl (band ksp tok::MASK_U32))
-            (if (and (eq kl 2) (eq (call tok::hash_slice src (shr_u ksp 32) kl) tok::H_FN))
-              (then (set is_fn 1)))))
+            (let kh0 (call tok::hash_slice src (shr_u ksp 32) kl))
+            (if (and (eq kl 2) (eq kh0 tok::H_FN))
+              (then (set is_fn 1)))
+            (if (and (eq kl 8) (eq kh0 tok::H_GHOST_FN))
+              (then (set is_ghost 1)))))
         (if (eq is_fn 1)
           (then (do (call emit_opt_fn src ast node_count st cur out wr)))
           (else
-            (do (call w_lit out wr "\n  "))
-            (do (call w_node_raw src ast node_count cur out wr))))
+            (if (eq is_ghost 0)
+              (then
+                (do (call w_lit out wr "\n  "))
+                (do (call w_node_raw src ast node_count cur out wr))))))
         (set cur (load ast (add cb 3)))
         (set g (add g 1)))
 

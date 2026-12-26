@@ -1674,7 +1674,10 @@
       (let name_id (load ast (add 7 (mul fn_fc 4))))
       (if (or (lt name_id 0) (ge name_id node_count)) (then (ret unit)))
       (let nspan (load ast (add 5 (mul name_id 4))))
-      (do (call rw_lit out st "  (fn "))
+      (let fhspan (load ast (add 5 (mul fn_fc 4))))
+      (do (call rw_lit out st "  ("))
+      (do (call rw_slice out st src (shr_u fhspan 32) (band fhspan 0xFFFF_FFFF)))
+      (do (call rw_byte out st 32))
       (do (call rw_slice out st src (shr_u nspan 32) (band nspan 0xFFFF_FFFF)))
 
       ; Pass 1: collect parameter names into `shad[0..param_shad*2]`
@@ -1827,7 +1830,8 @@
         (if (and (eq (shr_u (load ast ib) 56) 1) (ge ifc 0) (lt ifc node_count))
           (then
             (let hspan (load ast (add 5 (mul ifc 4))))
-            (if (call slice_eq_lit src (shr_u hspan 32) (band hspan 0xFFFF_FFFF) "fn")
+            (if (or (call slice_eq_lit src (shr_u hspan 32) (band hspan 0xFFFF_FFFF) "fn")
+                    (call slice_eq_lit src (shr_u hspan 32) (band hspan 0xFFFF_FFFF) "ghost_fn"))
               (then
                 (let name_id (load ast (add 7 (mul ifc 4))))
                 (if (and (ge name_id 0) (lt name_id node_count))
@@ -2330,7 +2334,7 @@
                   (set cl (load ast (add 7 (mul cl 4))))
                   (set cg (add cg 1)))
                 (do (call rw_lit out st ")\n"))))
-            (if (call slice_eq_lit src hs hl "fn")
+            (if (or (call slice_eq_lit src hs hl "fn") (call slice_eq_lit src hs hl "ghost_fn"))
               (then
                 (do (call rw_fn_item src ast node_count ifc ns types_tbl types_cnt consts_tbl consts_cnt shad out st))))))
         (set item inext)

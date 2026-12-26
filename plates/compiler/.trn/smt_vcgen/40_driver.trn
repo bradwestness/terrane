@@ -39,7 +39,8 @@
               (then (ret 1)))
             (if (or (and (eq flen 3) (or (eq fh 12098947369) (eq fh 12098725457) (eq fh 12098794104)))
                     (or (and (eq flen 6) (eq fh 177285203418923))
-                        (and (eq flen 9) (eq fh 1357405092102696))))
+                        (or (and (eq flen 5) (eq fh 207628268745615))
+                            (and (eq flen 9) (eq fh 1357405092102696)))))
               (then (set next_ic 1)))
             (if (eq (call ast_has_array_contract src ast node_count cfc next_ic (add depth 1)) 1)
               (then (ret 1)))))
@@ -522,7 +523,7 @@
             (let ikspan (load ast (add 5 (mul ifc 4))))
             (let iklen (band ikspan MASK_U32))
             (let ikh (call hash_slice src (shr_u ikspan 32) iklen))
-            (if (and (eq iklen 2) (eq ikh 92356813))
+            (if (or (and (eq iklen 2) (eq ikh 92356813)) (and (eq iklen 8) (eq ikh 1874660265689645)))
               (then (set fn_count (add fn_count 1))))
             (if (and (eq iklen 6) (eq ikh 177979926757082) (lt sc MAX_STRUCTS))
               (then
@@ -736,7 +737,7 @@
             (let fkspan (load ast (add 5 (mul ffc 4))))
             (let fklen (band fkspan MASK_U32))
             (let fkh (call hash_slice src (shr_u fkspan 32) fklen))
-            (if (and (eq fklen 2) (eq fkh 92356813))
+            (if (or (and (eq fklen 2) (eq fkh 92356813)) (and (eq fklen 8) (eq fkh 1874660265689645)))
               (then
                 (store fn_spans fi 0)
                 (store fn_metas fi fmeta)

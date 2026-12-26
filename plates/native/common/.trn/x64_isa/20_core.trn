@@ -630,7 +630,7 @@
       (if (call cs::span_eq_lit src ho hl "set_field") (then (do (call x64_emit_set_field ctx src ast a1 depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "match") (then (do (call x64_emit_match ctx src ast hd depth)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "switch") (then (do (call x64_emit_switch ctx src ast hd depth)) (ret unit)))
-      (if (call cs::span_eq_lit src ho hl "assert") (then (ret unit)))
+      (if (or (call cs::span_eq_lit src ho hl "assert") (call cs::span_eq_lit src ho hl "lemma")) (then (ret unit)))
       (if (call cs::span_eq_lit src ho hl "ret")
         (then
           (if (ge a1 0)

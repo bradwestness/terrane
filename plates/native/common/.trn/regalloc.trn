@@ -41,6 +41,7 @@
                 (if (or (call cs::span_eq_lit src ho hl "inv")
                         (call cs::span_eq_lit src ho hl "decreases")
                         (call cs::span_eq_lit src ho hl "assert")
+                        (call cs::span_eq_lit src ho hl "lemma")
                         (call cs::span_eq_lit src ho hl "req")
                         (call cs::span_eq_lit src ho hl "ens"))
                   (then (set steps (add steps 1)) (continue)))))
@@ -194,7 +195,7 @@
                           (set bn (call cs::ast_next ast bn))
                           (set bg (add bg 1)))))
                     (set hd pat))
-                  (elif (or (call cs::span_eq_lit src ho hl "inv") (call cs::span_eq_lit src ho hl "decreases") (call cs::span_eq_lit src ho hl "assert") (call cs::span_eq_lit src ho hl "req") (call cs::span_eq_lit src ho hl "ens"))
+                  (elif (or (call cs::span_eq_lit src ho hl "inv") (call cs::span_eq_lit src ho hl "decreases") (call cs::span_eq_lit src ho hl "assert") (call cs::span_eq_lit src ho hl "lemma") (call cs::span_eq_lit src ho hl "req") (call cs::span_eq_lit src ho hl "ens"))
                     (set hd -1)))))
             (if (ge hd 0)
               (then

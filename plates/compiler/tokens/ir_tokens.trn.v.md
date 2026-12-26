@@ -7,6 +7,7 @@ Pure zero-allocation Terrane IR keyword hash constants (53-bit polynomial rollin
 - `HASH_MASK = 9007199254740991`
 - `H_MODULE = 177746945847461`
 - `H_FN = 92356813`
+- `H_GHOST_FN = 1874660265689645`
 - `H_CONST = 207625640745202`
 - `H_STRUCT = 177979926757082`
 - `H_ENUM = 1584933035238`
@@ -28,6 +29,7 @@ Pure zero-allocation Terrane IR keyword hash constants (53-bit polynomial rollin
 - `H_SET_FIELD = 5358948269888168`
 - `H_DO = 92356552`
 - `H_ASSERT = 177285203418923`
+- `H_LEMMA = 207628268745615`
 - `H_BREAK = 207625352832738`
 - `H_CONTINUE = 8268948115378000`
 - `H_IF = 92357198`

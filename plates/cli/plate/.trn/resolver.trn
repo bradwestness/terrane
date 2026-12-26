@@ -307,6 +307,7 @@
       (do (call emit_items_of_kind src ast node_count first_item "const" sb))
       (do (call emit_items_of_kind src ast node_count first_item "struct" sb))
       (do (call emit_items_of_kind src ast node_count first_item "enum" sb))
+      (do (call emit_items_of_kind src ast node_count first_item "ghost_fn" sb))
       (do (call emit_items_of_kind src ast node_count first_item "fn" sb))
       (do (call std/alloc/str_buf::str_buf_push_u8 sb 41))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))

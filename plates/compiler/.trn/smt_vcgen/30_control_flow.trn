@@ -1608,6 +1608,12 @@
           (let _a (call asm_push st p_h))
           (ret 0)))
 
+      ; (lemma expr) — proves callee (req)/(decreases) via emit_checks=1 and assumes callee (ens)
+      (if (and (eq klen 5) (eq kh 207628268745615))
+        (then
+          (let _lh (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1 0))
+          (ret 0)))
+
       ; (do expr1 expr2 ...)
       (if (and (eq klen 2) (eq kh 92356552))
         (then
