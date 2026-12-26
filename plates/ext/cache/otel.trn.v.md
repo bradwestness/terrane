@@ -25,6 +25,9 @@ and OTLP/HTTP JSON trace & metric payloads.
 - Max file lines: <= 500
 - Overflow: checked
 
+## Invariants
+- `CacheOtelMetrics`: `len(op_duration_ms.bounds) == 10 and len(op_duration_ms.buckets) == 11`
+
 ## Guidance
 - Allocate `CacheOtelMetrics` once at service startup via `cache_otel_new()`, wrap cache lookups and backplane broadcasts with `cache_span_start` + `cache_span_finish_lookup` / `cache_span_finish_backplane`, call `cache_otel_sync_from_hybrid` before scraping, and expose `cache_otel_prometheus_text` on `/metrics` (or ship OTLP JSON via `cache_otel_export_traces_json`).
 
@@ -37,7 +40,7 @@ Allocates lock-free OpenTelemetry counters (`cache_l1_hits_total`, `cache_l2_hit
 `cache_backplane_emitted_total`, `cache_backplane_applied_total`, `cache_l2_errors_total`),
 gauges (`cache_l1_entries`, `cache_l2_breaker_open`), and an explicit-bucket millisecond latency
 histogram (`cache_operation_duration_ms`).
-- Unchecked: `allocates lock-free ext/otel/metrics instruments; covered by ext/cache unit tests`
+- Returns `len(result.op_duration_ms.bounds) == 10 and len(result.op_duration_ms.buckets) == 11`
 
 ### `cache_span_start(parent: ext/otel/context::TraceCtx, op_name: bytes, instance_id: bytes, key: bytes, start_ns: int) -> ext/otel/span::Span`
 Starts a semantic cache `Span` tagged with `cache.system = "terrane.hybrid"`,
@@ -85,3 +88,9 @@ Encodes buffered cache spans in `batch` as an OTLP/HTTP JSON `ExportTraceService
 Encodes `cache_operation_duration_ms` as an OTLP/HTTP JSON `ExportMetricsServiceRequest`.
 - Returns `len(result) >= 2`
 - Unchecked: `delegates to ext/otel/otlp::encode_hist_metric_json; covered by ext/cache unit tests`
+
+### `cache_otel_export_all_otlp_json(service_name: bytes, ts_ns: int, m: CacheOtelMetrics) -> bytes`
+Bundles all 13 `CacheOtelMetrics` counters, gauges, and latency histogram into a single batched
+OTLP/HTTP JSON `ExportMetricsServiceRequest` via `ext/otel/otlp::MetricBatch`.
+- Returns `len(result) >= 2`
+- Unchecked: `delegates to ext/otel/otlp::MetricBatch; covered by ext/cache unit tests`

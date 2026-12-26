@@ -3,11 +3,24 @@
   (use std/alloc/str_buf as sb)
   (use std/io/console as con)
   (use std/http/server as hs)
+  (use ext/http/app as app)
   (use ext/http/client as hc)
   (use ext/pave/hyper as hy)
   (use ext/otel/context as tc)
   (use ext/otel/span as sp)
   (use ext/otel/metrics as met)
+  (use ext/otel/otlp as otlp)
+
+  (struct HttpOtelMetrics
+    (field requests_total met::AtomicCounter)
+    (field status_2xx met::AtomicCounter)
+    (field status_3xx met::AtomicCounter)
+    (field status_4xx met::AtomicCounter)
+    (field status_5xx met::AtomicCounter)
+    (field active_requests met::AtomicGauge)
+    (field pool_active_conns met::AtomicGauge)
+    (field pool_deferred_conns met::AtomicGauge)
+    (field request_duration_ms met::AtomicHist))
 
   (fn inject_traceparent_header
     (params (ref req_headers bytes) (ref ctx tc::TraceCtx))
@@ -167,4 +180,128 @@
       (let _d (call sp::span_end s))
       (let _p (call sp::span_batch_push batch s))
       (ret exit_code)))
+
+  (fn http_otel_new
+    (params)
+    (eff alloc async io)
+    (ret HttpOtelMetrics)
+    (body
+      (ret (new HttpOtelMetrics
+        (call met::counter_new "http_server_requests_total" "Total HTTP server requests handled")
+        (call met::counter_new "http_server_responses_2xx_total" "Total HTTP 2xx responses")
+        (call met::counter_new "http_server_responses_3xx_total" "Total HTTP 3xx responses")
+        (call met::counter_new "http_server_responses_4xx_total" "Total HTTP 4xx responses")
+        (call met::counter_new "http_server_responses_5xx_total" "Total HTTP 5xx responses")
+        (call met::gauge_new "http_server_active_requests" "Current in-flight HTTP server requests")
+        (call met::gauge_new "http_conn_pool_active_connections" "Current active sockets in HTTP ConnPool")
+        (call met::gauge_new "http_conn_pool_deferred_requests" "Current deferred async backend requests in HTTP ConnPool")
+        (call met::hist_default_ms "http_server_request_duration_ms" "HTTP server request latency in milliseconds")))))
+
+  (fn http_otel_sync_pool
+    (params (mut m HttpOtelMetrics) (val active_conns i64) (val deferred_conns i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call met::gauge_set (get m pool_active_conns) (select (ge active_conns 0) active_conns 0)))
+      (do (call met::gauge_set (get m pool_deferred_conns) (select (ge deferred_conns 0) deferred_conns 0)))
+      (ret unit)))
+
+  (fn app_begin_span
+    (params (ref req app::Request) (mut m HttpOtelMetrics))
+    (eff alloc async clock rng)
+    (ret sp::Span)
+    (body
+      (let _g (call met::gauge_add (get m active_requests) 1))
+      (let hdrs (call app::req_headers_bytes req))
+      (let method (call app::req_method_bytes req))
+      (let path (call app::req_path_bytes req))
+      (ret (call begin_http_request hdrs method path))))
+
+  (fn app_finish_span
+    (params (mut s sp::Span) (mut res app::Response) (val status i64) (mut batch sp::SpanBatch)
+            (mut m HttpOtelMetrics) (ref extra_timing bytes))
+    (eff alloc async clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let dur_ns (call sp::span_end s))
+      (let _gd (call met::gauge_add (get m active_requests) -1))
+      (do (call sp::span_attr_i64 s "http.response.status_code" status))
+      (if (ge status 500)
+        (then (do (call sp::span_set_error s "http 5xx")))
+        (else (do (call sp::span_set_ok s))))
+      (let _p (call sp::span_batch_push batch s))
+      (let _c (call met::counter_add (get m requests_total) 1))
+      (if (and (ge status 200) (lt status 300))
+        (then (let _c2 (call met::counter_add (get m status_2xx) 1)))
+        (elif (and (ge status 300) (lt status 400)) (let _c3 (call met::counter_add (get m status_3xx) 1)))
+        (elif (and (ge status 400) (lt status 500)) (let _c4 (call met::counter_add (get m status_4xx) 1)))
+        (elif (ge status 500) (let _c5 (call met::counter_add (get m status_5xx) 1))))
+      (do (call met::hist_observe (get m request_duration_ms) (div dur_ns 1000000)))
+      (let app_t (call tc::format_server_timing "app" dur_ns))
+      (let_mut st_val app_t)
+      (if (gt (len extra_timing) 0)
+        (then
+          (let tb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes tb st_val))
+          (do (call sb::str_buf_push_bytes tb ", "))
+          (do (call sb::str_buf_push_bytes tb extra_timing))
+          (set st_val (call sb::str_buf_finish tb))))
+      (do (call app::res_header res "Server-Timing" st_val))
+      (let tp (call tc::format_traceparent (get s ctx)))
+      (if (gt (len tp) 0)
+        (then (do (call app::res_header res "traceparent" tp))))
+      (ret dur_ns)))
+
+  (fn http_otel_prometheus_text
+    (params (ref m HttpOtelMetrics) (ref extra_prom bytes))
+    (eff alloc async io)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 2048))
+      (do (call met::prom_push_counter o (get m requests_total)))
+      (do (call met::prom_push_counter o (get m status_2xx)))
+      (do (call met::prom_push_counter o (get m status_3xx)))
+      (do (call met::prom_push_counter o (get m status_4xx)))
+      (do (call met::prom_push_counter o (get m status_5xx)))
+      (do (call met::prom_push_gauge o (get m active_requests)))
+      (do (call met::prom_push_gauge o (get m pool_active_conns)))
+      (do (call met::prom_push_gauge o (get m pool_deferred_conns)))
+      (do (call met::prom_push_hist o (get m request_duration_ms)))
+      (do (call met::prom_push_runtime_metrics o))
+      (if (gt (len extra_prom) 0) (then (do (call sb::str_buf_push_bytes o extra_prom))))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE http_server_requests_total counter\nhttp_server_requests_total 0\n")))
+      (ret out)))
+
+  (fn http_otel_export_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m HttpOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (call otlp::metric_batch_new service_name))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m requests_total)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m status_2xx)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m status_3xx)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m status_4xx)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m status_5xx)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m active_requests)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m pool_active_conns)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m pool_deferred_conns)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m request_duration_ms)))
+      (ret (call otlp::metric_batch_finish_json b))))
+
+  (fn app_handle_otel_metrics
+    (params (mut res app::Response) (ref req app::Request) (ref m HttpOtelMetrics) (ref extra_prom bytes))
+    (eff alloc async io net)
+    (ret bool)
+    (body
+      (if (call app::req_is req "GET" "/metrics")
+        (then
+          (let txt (call http_otel_prometheus_text m extra_prom))
+          (do (call app::res_bytes_slice res 200 "text/plain; version=0.0.4; charset=utf-8" txt 0 (len txt)))
+          (ret true)))
+      (ret false)))
 )

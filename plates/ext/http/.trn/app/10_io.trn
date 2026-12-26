@@ -103,7 +103,7 @@
   ; Dispatches one request inside an automatic `arena_scope` reading span bounds from `wb.tx_st[0..7)`.
   (fn dispatch_scoped_request
     (params (val cfd i64) (ref raw bytes) (val handler AppHandler) (mut wb WorkerBuffers) (mut dst bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret i64)
     (body
       (let sp (get wb sp))
@@ -174,7 +174,7 @@
   (fn handle_large_request_on_fd
     (params (val fd i64) (val init_len i64) (mut leftover_dst bytes)
             (val handler AppHandler) (mut wb WorkerBuffers) (mut tx_buf bytes) (mut ls LargeScratch))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (req (and (ge init_len 0) (le init_len MAX_LARGE_REQ) (ge (len leftover_dst) 16384)))
     (ret i64)
     (body

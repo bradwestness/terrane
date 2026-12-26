@@ -29,7 +29,7 @@ on `std/` and sibling `ext/` plates with zero ambient global state and zero cost
 - `std/rand` (allow: `rng`)
 - `std/async` (allow: `alloc, async`)
 - `std/http` (allow: `alloc, net`)
-- `ext/http` (allow: `alloc, clock, rng, fs, http, io, net`)
+- `ext/http` (allow: `alloc, async, clock, rng, fs, http, io, net`)
 - `ext/pave` (allow: `alloc`)
 
 ## Limits

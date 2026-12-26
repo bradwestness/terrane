@@ -27,6 +27,10 @@ and bounded `SpanBatch` collection (`ext/otel/span`).
 - Fuel: <= 1,000,000
 - Overflow: checked
 
+## Invariants
+- `Span`: `0 <= attrs_sb.count and attrs_sb.count <= len(attrs_sb.data)`
+- `SpanBatch`: `0 <= spans_sb.count and spans_sb.count <= len(spans_sb.data)`
+
 ## Behavior
 
 ### `should_sample_ratio(trace_lo: int, basis_pts: int) -> bool`
@@ -98,12 +102,17 @@ Serializes `s` to a single OTLP/HTTP JSON `Span` object.
 
 ### `span_batch_new(service_name: bytes, max_spans: int) -> SpanBatch`
 
-Allocates a bounded `SpanBatch` for `service_name` holding up to `clamp(max_spans, 1, 4096)` spans.
+Allocates a bounded, arena-safe `SpanBatch` for `service_name` holding up to `clamp(max_spans, 1, 4096)`
+spans in a fixed pre-allocated buffer (`8 KiB..=64 KiB`) so `span_batch_push` never reallocates
+inside `ext/http/app`'s per-request `arena_scope`.
+
+- Returns `0 <= result.spans_sb.count and result.spans_sb.count <= len(result.spans_sb.data)`
 
 ### `span_batch_push(b: SpanBatch, s: Span) -> bool`
 
-Serializes and appends sampled span `s` into `b`. Returns `false` (without incrementing `dropped`)
-if `s.ctx` is unsampled, or increments `b.dropped` and returns `false` if `b` is full.
+Serializes and appends sampled span `s` into `b`'s pre-allocated buffer (never reallocating
+`b.spans_sb.data`). Returns `false` (without incrementing `dropped`) if `s.ctx` is unsampled, or
+increments `b.dropped` and returns `false` if `b` has reached `max_spans` or its fixed byte budget.
 
 ### `span_batch_clear(b: SpanBatch) -> unit`
 

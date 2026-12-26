@@ -24404,7 +24404,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "## Dependencies\n"
                 "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
                 "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
-                "- `ext/pave` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
                 "## Entrypoint\n"
                 "- `main`\n\n"
                 "## Limits\n"
@@ -24440,7 +24440,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "## Dependencies\n"
                 "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
                 "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
-                "- `ext/pave` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
                 "## Behavior\n\n"
                 "### `main() -> int`\n\n"
                 "Runs in-process controller tests (`--test`) or live SSE/WS PubSub server (`--serve`).\n\n"
@@ -24543,7 +24543,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "\n"
                 "  (fn run_in_process_tests\n"
                 "    (params)\n"
-                "    (eff alloc clock fs io net rng)\n"
+                "    (eff alloc async clock fs io net rng)\n"
                 "    (ret i64)\n"
                 "    (body\n"
                 "      (let m (call ops::ops_new))\n"
@@ -26644,8 +26644,11 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     "      (then (ret 17)))\n"
                     "    (let otlp_t (call cotel::cache_otel_export_traces_json sbatch))\n"
                     "    (let otlp_h (call cotel::cache_otel_export_hist_otlp_json \"weir-pod-b\" 7000000 om))\n"
-                    "    (if (or (not (call jp::validate otlp_t)) (not (call jp::validate otlp_h))\n"
-                    "            (lt (call cur::index_of_slice otlp_t 0 \"terrane.hybrid\") 0))\n"
+                    "    (let otlp_all (call cotel::cache_otel_export_all_otlp_json \"weir-pod-b\" 7000000 om))\n"
+                    "    (if (or (not (call jp::validate otlp_t)) (not (call jp::validate otlp_h)) (not (call jp::validate otlp_all))\n"
+                    "            (lt (call cur::index_of_slice otlp_t 0 \"terrane.hybrid\") 0)\n"
+                    "            (lt (call cur::index_of_slice otlp_all 0 \"cache_l1_hits_total\") 0)\n"
+                    "            (lt (call cur::index_of_slice otlp_all 0 \"cache_operation_duration_ms\") 0))\n"
                     "      (then (ret 18)))\n"
                     "    (let _f0 (call rc::redis_set ca \"__toggle_fail__\" \"0\"))\n"
                     "    ; 6. pod-a hard-removes acct:42:risk -> pod-b drops Fail-Safe copy too!\n"
@@ -26666,6 +26669,162 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             stop_ev.set()
             srv.close()
             t_srv.join(timeout=2.0)
+
+    def test_otel_http_app_pave_and_metric_batch(self) -> None:
+        """Verifies ext/otel/http over modern ext/http/app, batched OTLP MetricBatch, and upgraded ext/pave/ops RED+histogram metrics."""
+        import urllib.error
+        import urllib.request
+
+        with tempfile.TemporaryDirectory(prefix="terrane_otel_http_") as td:
+            ws = Path(td)
+            (ws / "plates").mkdir()
+            os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            pdir = ws / "plates" / "otel_http_probe"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "_plate.trn.v.md").write_text(
+                "# otel_http_probe\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n- `ext/http` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, net`)\n- `ext/otel` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# otel_http_probe/main\n\n## Permissions\n- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n- `ext/http` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, net`)\n- `ext/otel` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live HTTP OTel E2E probe`\n",
+                encoding="utf-8",
+            )
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            (pdir / ".trn" / "main.trn").write_text(
+                "(module otel_http_probe/main\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/pave/ops as ops)\n"
+                "  (use ext/otel/span as sp)\n"
+                "  (use ext/otel/otlp as otlp)\n"
+                "  (use ext/otel/http as ohttp)\n"
+                "  (struct Ctx\n"
+                "    (field om ohttp::HttpOtelMetrics)\n"
+                "    (field sbatch sp::SpanBatch)\n"
+                "    (field pops ops::OpsMetrics))\n"
+                "  (fn handle\n"
+                "    (params (mut ctx Ctx) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (let om (get ctx om))\n"
+                "      (let sbatch (get ctx sbatch))\n"
+                "      (let pops (get ctx pops))\n"
+                "      (if (call ohttp::app_handle_otel_metrics res req om \"custom_probe 1\\n\") (then (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/pave-metrics\")\n"
+                "        (then\n"
+                "          (let pt (call ops::ops_prometheus_text_with_extra pops \"pave-demo\" \"extra_pave 9\\n\"))\n"
+                "          (do (call app::res_text res 200 pt))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/otlp-metrics\")\n"
+                "        (then\n"
+                "          (let mj (call ohttp::http_otel_export_otlp_json \"pave-demo\" 1700000000000000000 om))\n"
+                "          (do (call app::res_json res 200 mj))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/otlp-traces\")\n"
+                "        (then\n"
+                "          (let tj (call otlp::encode_traces_json sbatch))\n"
+                "          (do (call app::res_json res 200 tj))\n"
+                "          (ret unit)))\n"
+                "      (let_mut s (call ohttp::app_begin_span req om))\n"
+                "      (do (call ops::ops_inc_active pops))\n"
+                "      (let_mut st 200)\n"
+                "      (if (call app::req_is req \"GET\" \"/missing\") (then (set st 404)))\n"
+                "      (if (call app::req_is req \"GET\" \"/boom\") (then (set st 500)))\n"
+                "      (let dur (call ohttp::app_finish_span s res st sbatch om \"db;dur=1.0\"))\n"
+                "      (do (call ops::ops_record_req_timed pops st (div dur 1000000)))\n"
+                "      (do (call ops::ops_dec_active pops))\n"
+                "      (do (call app::res_text res st \"ok\"))\n"
+                "      (ret unit)))\n"
+                "  (fn main (params) (eff alloc async clock fs http io net rng) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let om (call ohttp::http_otel_new))\n"
+                "    (let sbatch (call sp::span_batch_new \"pave-demo\" 32))\n"
+                "    (let pops (call ops::ops_new))\n"
+                "    (do (call ops::ops_set_sse_subscribers pops 3))\n"
+                "    (do (call ohttp::http_otel_sync_pool om 2 1))\n"
+                "    (let ctx (new Ctx om sbatch pops))\n"
+                "    (let handler (closure app::AppHandler handle ctx))\n"
+                f"    (let rc (call app::serve_app \"127.0.0.1\" {port} 1 false handler))\n"
+                "    (ret (select (ge rc 0) rc 1)))))\n",
+                encoding="utf-8",
+            )
+            bin_p = ws / exe("otel_http_probe")
+            run_cmd([self.terrane, "build", "plates/otel_http_probe", "--native", "-o", str(bin_p)], cwd=ws)
+            proc = subprocess.Popen([str(bin_p)], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                base = f"http://127.0.0.1:{port}"
+                tp_in = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                deadline = time.monotonic() + 5.0
+                r_ok_hdrs = None
+                while time.monotonic() < deadline:
+                    try:
+                        req = urllib.request.Request(
+                            base + "/ok",
+                            headers={
+                                "traceparent": tp_in,
+                                "Pave-Request": "true",
+                                "Pave-Target": "#panel",
+                            },
+                        )
+                        with urllib.request.urlopen(req, timeout=2.0) as resp:
+                            r_ok_hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                            break
+                    except Exception:
+                        time.sleep(0.02)
+                assert r_ok_hdrs is not None, "server did not start"
+                assert "4bf92f3577b34da6a3ce929d0e0e4736" in r_ok_hdrs.get("traceparent", ""), r_ok_hdrs
+                assert "app;dur=" in r_ok_hdrs.get("server-timing", "") and "db;dur=1.0" in r_ok_hdrs.get("server-timing", ""), r_ok_hdrs
+
+                for path, code in [("/missing", 404), ("/boom", 500)]:
+                    try:
+                        urllib.request.urlopen(base + path, timeout=2.0)
+                        raise AssertionError(f"expected HTTP {code} for {path}")
+                    except urllib.error.HTTPError as e:
+                        assert e.code == code
+
+                with urllib.request.urlopen(base + "/metrics", timeout=2.0) as resp:
+                    prom = resp.read().decode("utf-8")
+                    assert "http_server_requests_total 3" in prom, prom
+                    assert "http_server_responses_2xx_total 1" in prom, prom
+                    assert "http_server_responses_4xx_total 1" in prom, prom
+                    assert "http_server_responses_5xx_total 1" in prom, prom
+                    assert "http_conn_pool_active_connections 2" in prom, prom
+                    assert "http_conn_pool_deferred_requests 1" in prom, prom
+                    assert "http_server_request_duration_ms_count 3" in prom, prom
+                    assert "process_heap_live_bytes" in prom and "custom_probe 1" in prom, prom
+
+                with urllib.request.urlopen(base + "/pave-metrics", timeout=2.0) as resp:
+                    pprom = resp.read().decode("utf-8")
+                    assert 'pave_http_requests_total{service="pave-demo"} 3' in pprom, pprom
+                    assert 'pave_http_errors_4xx_total{service="pave-demo"} 1' in pprom, pprom
+                    assert 'pave_http_errors_5xx_total{service="pave-demo"} 1' in pprom, pprom
+                    assert 'pave_pubsub_subscribers{service="pave-demo"} 3' in pprom, pprom
+                    assert 'pave_http_request_duration_ms_count{service="pave-demo"} 3' in pprom, pprom
+                    assert "extra_pave 9" in pprom, pprom
+
+                with urllib.request.urlopen(base + "/otlp-metrics", timeout=2.0) as resp:
+                    mj = json.loads(resp.read().decode("utf-8"))
+                    metrics_list = mj["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+                    assert len(metrics_list) == 9, f"expected 9 batched metrics, got {len(metrics_list)}"
+
+                with urllib.request.urlopen(base + "/otlp-traces", timeout=2.0) as resp:
+                    tj = json.loads(resp.read().decode("utf-8"))
+                    t_txt = json.dumps(tj)
+                    assert "4bf92f3577b34da6a3ce929d0e0e4736" in t_txt and "pave.request" in t_txt and "#panel" in t_txt
+            finally:
+                proc.kill()
+                proc.wait(timeout=2.0)
 
     def all_tests(self) -> list:
         return [
@@ -26793,6 +26952,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_weir_phase2_mermaid_gen_and_drift_lock,
             self.test_weir_phase3_runtime_ui_and_ruleflow,
             self.test_ext_cache_l1_l2_backplane_and_weir,
+            self.test_otel_http_app_pave_and_metric_batch,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

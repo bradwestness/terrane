@@ -234,7 +234,9 @@
     (ret SpanBatch)
     (body
       (let cap (select (lt max_spans 1) 1 (select (gt max_spans 4096) 4096 max_spans)))
-      (ret (new SpanBatch service_name (call sb::str_buf_new 1024) 0 0 cap))))
+      (let want (mul cap 512))
+      (let bcap (select (lt want 8192) 8192 (select (gt want 65536) 65536 want)))
+      (ret (new SpanBatch service_name (call sb::str_buf_new bcap) 0 0 cap))))
 
   (fn span_batch_push
     (params (mut b SpanBatch) (ref s Span))
@@ -250,9 +252,26 @@
           (if (and (ge dr 0) (lt dr 1000000000)) (then (set_field b dropped (add dr 1))))
           (ret false)))
       (let sb0 (get b spans_sb))
-      (if (or (lt (get sb0 count) 0) (gt (get sb0 count) (len (get sb0 data)))) (then (ret false)))
-      (if (gt cnt 0) (then (do (call sb::str_buf_push_u8 sb0 44))))
-      (do (call sb::str_buf_push_bytes sb0 (call span_to_otlp_json s)))
+      (let used (get sb0 count))
+      (let dat (get sb0 data))
+      (let dlen (len dat))
+      (if (or (lt used 0) (gt used dlen)) (then (ret false)))
+      (let sj (call span_to_otlp_json s))
+      (let slen (len sj))
+      (let comma (select (gt cnt 0) 1 0))
+      (let avail (sub dlen used))
+      (if (or (gt comma avail) (gt slen (sub avail comma)))
+        (then
+          (let dr2 (get b dropped))
+          (if (and (ge dr2 0) (lt dr2 1000000000)) (then (set_field b dropped (add dr2 1))))
+          (ret false)))
+      (let_mut pos used)
+      (if (eq comma 1)
+        (then
+          (store_u8 dat pos 44)
+          (set pos (add pos 1))))
+      (copy_bytes dat pos sj 0 slen)
+      (set_field sb0 count (add pos slen))
       (set_field b count (add cnt 1))
       (ret true)))
 

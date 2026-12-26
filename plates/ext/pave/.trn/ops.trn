@@ -7,7 +7,14 @@
 
   (struct OpsMetrics
     (field requests_total i64)
+    (field errors_4xx i64)
     (field errors_5xx i64)
+    (field active_requests i64)
+    (field sse_subscribers i64)
+    (field lat_count i64)
+    (field lat_sum_ms i64)
+    (field lat_bounds buf)
+    (field lat_buckets buf)
     (field ready bool))
 
   (fn ops_new
@@ -15,7 +22,15 @@
     (eff alloc)
     (ens (and (eq (get result requests_total) 0) (eq (get result errors_5xx) 0) (eq (get result ready) true)))
     (ret OpsMetrics)
-    (body (ret (new OpsMetrics 0 0 true))))
+    (body
+      (let bnds (alloc 10))
+      (store bnds 0 1) (store bnds 1 5) (store bnds 2 10) (store bnds 3 25) (store bnds 4 50)
+      (store bnds 5 100) (store bnds 6 250) (store bnds 7 500) (store bnds 8 1000) (store bnds 9 5000)
+      (let bkts (alloc 11))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 11))) (decreases (sub 11 i)) (lt i 11)
+        (store bkts i 0) (set i (add i 1)))
+      (ret (new OpsMetrics 0 0 0 0 0 0 0 bnds bkts true))))
 
   (fn ops_set_ready
     (params (mut m OpsMetrics) (val ready bool))
@@ -32,11 +47,70 @@
       (let r0 (get m requests_total))
       (if (and (ge r0 0) (lt r0 9000000000000000000))
         (then (set_field m requests_total (add r0 1))))
+      (if (and (ge status 400) (lt status 500))
+        (then
+          (let e4 (get m errors_4xx))
+          (if (and (ge e4 0) (lt e4 9000000000000000000))
+            (then (set_field m errors_4xx (add e4 1))))))
       (if (ge status 500)
         (then
           (let e0 (get m errors_5xx))
           (if (and (ge e0 0) (lt e0 9000000000000000000))
             (then (set_field m errors_5xx (add e0 1))))))
+      (ret unit)))
+
+  (fn ops_record_req_timed
+    (params (mut m OpsMetrics) (val status i64) (val dur_ms i64))
+    (eff)
+    (ret unit)
+    (body
+      (do (call ops_record_req m status))
+      (let d (select (ge dur_ms 0) (select (le dur_ms 3600000) dur_ms 3600000) 0))
+      (let lc (get m lat_count))
+      (if (and (ge lc 0) (lt lc 9000000000000000000))
+        (then (set_field m lat_count (add lc 1))))
+      (let ls (get m lat_sum_ms))
+      (if (and (ge ls 0) (le ls 8000000000000000000))
+        (then (set_field m lat_sum_ms (add ls d))))
+      (let bnds (get m lat_bounds))
+      (let bkts (get m lat_buckets))
+      (if (and (ge (len bnds) 10) (ge (len bkts) 11))
+        (then
+          (let_mut bidx 10)
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i 10) (ge bidx 0) (le bidx 10))) (decreases (sub 10 i)) (lt i 10)
+            (if (le d (load bnds i)) (then (set bidx i) (break)))
+            (set i (add i 1)))
+          (let bv (load bkts bidx))
+          (if (and (ge bv 0) (lt bv 9000000000000000000))
+            (then (store bkts bidx (add bv 1))))))
+      (ret unit)))
+
+  (fn ops_inc_active
+    (params (mut m OpsMetrics))
+    (eff)
+    (ret unit)
+    (body
+      (let a (get m active_requests))
+      (if (and (ge a 0) (lt a 1000000000)) (then (set_field m active_requests (add a 1))))
+      (ret unit)))
+
+  (fn ops_dec_active
+    (params (mut m OpsMetrics))
+    (eff)
+    (ret unit)
+    (body
+      (let a (get m active_requests))
+      (if (gt a 0) (then (set_field m active_requests (sub a 1))))
+      (ret unit)))
+
+  (fn ops_set_sse_subscribers
+    (params (mut m OpsMetrics) (val count i64))
+    (eff)
+    (ens (ge (get m sse_subscribers) 0))
+    (ret unit)
+    (body
+      (set_field m sse_subscribers (select (ge count 0) count 0))
       (ret unit)))
 
   (fn push_prom_label
@@ -57,33 +131,87 @@
         (set i (add i 1)))
       (ret unit)))
 
-  (fn ops_prometheus_text
-    (params (ref m OpsMetrics) (ref service_name bytes))
+  (fn ops_prometheus_text_with_extra
+    (params (ref m OpsMetrics) (ref service_name bytes) (ref extra_prom bytes))
     (eff alloc)
     (ens (ge (len result) 32))
     (ret bytes)
     (body
       (let svc (select (gt (len service_name) 0) service_name "app"))
-      (let b (call sb::str_buf_new 384))
+      (let b (call sb::str_buf_new 1024))
       (do (call sb::str_buf_push_bytes b "# TYPE pave_http_requests_total counter\npave_http_requests_total{service=\""))
       (do (call push_prom_label b svc))
       (do (call sb::str_buf_push_bytes b "\"} "))
       (do (call sb::str_buf_push_i64 b (get m requests_total)))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_http_errors_4xx_total counter\npave_http_errors_4xx_total{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (get m errors_4xx)))
       (do (call sb::str_buf_push_bytes b "\n# TYPE pave_http_errors_5xx_total counter\npave_http_errors_5xx_total{service=\""))
       (do (call push_prom_label b svc))
       (do (call sb::str_buf_push_bytes b "\"} "))
       (do (call sb::str_buf_push_i64 b (get m errors_5xx)))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_http_active_requests gauge\npave_http_active_requests{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (get m active_requests)))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_pubsub_subscribers gauge\npave_pubsub_subscribers{service=\""))
+      (do (call push_prom_label b svc))
+      (do (call sb::str_buf_push_bytes b "\"} "))
+      (do (call sb::str_buf_push_i64 b (get m sse_subscribers)))
       (do (call sb::str_buf_push_bytes b "\n# TYPE pave_app_ready gauge\npave_app_ready{service=\""))
       (do (call push_prom_label b svc))
       (do (call sb::str_buf_push_bytes b "\"} "))
       (do (call sb::str_buf_push_i64 b (select (get m ready) 1 0)))
-      (do (call sb::str_buf_push_u8 b 10))
+      (do (call sb::str_buf_push_bytes b "\n# TYPE pave_http_request_duration_ms histogram\n"))
+      (let bnds (get m lat_bounds))
+      (let bkts (get m lat_buckets))
+      (if (and (ge (len bnds) 10) (ge (len bkts) 11))
+        (then
+          (let_mut cum 0)
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i 10) (ge cum 0) (le cum 1000000000000)
+                           (ge (get b count) 0) (le (get b count) (len (get b data)))))
+            (decreases (sub 10 i)) (lt i 10)
+            (let bv (load bkts i))
+            (if (and (ge bv 0) (le bv (sub 1000000000000 cum))) (then (set cum (add cum bv))))
+            (do (call sb::str_buf_push_bytes b "pave_http_request_duration_ms_bucket{service=\""))
+            (do (call push_prom_label b svc))
+            (do (call sb::str_buf_push_bytes b "\",le=\""))
+            (do (call sb::str_buf_push_i64 b (load bnds i)))
+            (do (call sb::str_buf_push_bytes b "\"} "))
+            (do (call sb::str_buf_push_i64 b cum))
+            (do (call sb::str_buf_push_u8 b 10))
+            (set i (add i 1)))
+          (let ovf (load bkts 10))
+          (if (and (ge ovf 0) (le ovf (sub 1000000000000 cum))) (then (set cum (add cum ovf))))
+          (do (call sb::str_buf_push_bytes b "pave_http_request_duration_ms_bucket{service=\""))
+          (do (call push_prom_label b svc))
+          (do (call sb::str_buf_push_bytes b "\",le=\"+Inf\"} "))
+          (do (call sb::str_buf_push_i64 b cum))
+          (do (call sb::str_buf_push_bytes b "\npave_http_request_duration_ms_sum{service=\""))
+          (do (call push_prom_label b svc))
+          (do (call sb::str_buf_push_bytes b "\"} "))
+          (do (call sb::str_buf_push_i64 b (get m lat_sum_ms)))
+          (do (call sb::str_buf_push_bytes b "\npave_http_request_duration_ms_count{service=\""))
+          (do (call push_prom_label b svc))
+          (do (call sb::str_buf_push_bytes b "\"} "))
+          (do (call sb::str_buf_push_i64 b (get m lat_count)))
+          (do (call sb::str_buf_push_u8 b 10))))
+      (if (gt (len extra_prom) 0) (then (do (call sb::str_buf_push_bytes b extra_prom))))
       (let out (call sb::str_buf_finish b))
       (if (lt (len out) 32) (then (ret "# TYPE pave_app_ready gauge\npave_app_ready 1\n")))
       (ret out)))
 
-  (fn handle_ops_routes
-    (params (mut res app::Response) (ref req app::Request) (ref m OpsMetrics) (ref service_name bytes))
+  (fn ops_prometheus_text
+    (params (ref m OpsMetrics) (ref service_name bytes))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body (ret (call ops_prometheus_text_with_extra m service_name ""))))
+
+  (fn handle_ops_routes_with_extra
+    (params (mut res app::Response) (ref req app::Request) (ref m OpsMetrics) (ref service_name bytes) (ref extra_prom bytes))
     (eff alloc net)
     (ret bool)
     (body
@@ -109,8 +237,14 @@
           (ret true)))
       (if (call app::req_is req "GET" "/metrics")
         (then
-          (let txt (call ops_prometheus_text m svc))
+          (let txt (call ops_prometheus_text_with_extra m svc extra_prom))
           (do (call app::res_bytes_slice res 200 "text/plain; version=0.0.4; charset=utf-8" txt 0 (len txt)))
           (ret true)))
       (ret false)))
+
+  (fn handle_ops_routes
+    (params (mut res app::Response) (ref req app::Request) (ref m OpsMetrics) (ref service_name bytes))
+    (eff alloc net)
+    (ret bool)
+    (body (ret (call handle_ops_routes_with_extra res req m service_name ""))))
 )

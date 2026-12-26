@@ -96,7 +96,7 @@
 
   (fn test_request
     (params (val handler app::AppHandler) (ref method bytes) (ref target bytes) (ref headers bytes) (ref body bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret TestResponse)
     (body
       (let wire (call build_http1_req method target headers body))
@@ -123,25 +123,25 @@
 
   (fn test_get
     (params (val handler app::AppHandler) (ref target bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret TestResponse)
     (body (ret (call test_request handler "GET" target "" ""))))
 
   (fn test_post_form
     (params (val handler app::AppHandler) (ref target bytes) (ref form_body bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret TestResponse)
     (body (ret (call test_request handler "POST" target "Content-Type: application/x-www-form-urlencoded\n" form_body))))
 
   (fn test_pave_get
     (params (val handler app::AppHandler) (ref target bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret TestResponse)
     (body (ret (call test_request handler "GET" target "Pave-Request: true\n" ""))))
 
   (fn test_pave_post
     (params (val handler app::AppHandler) (ref target bytes) (ref form_body bytes))
-    (eff alloc clock fs io net rng)
+    (eff alloc async clock fs io net rng)
     (ret TestResponse)
     (body (ret (call test_request handler "POST" target "Pave-Request: true\nContent-Type: application/x-www-form-urlencoded\n" form_body))))
 

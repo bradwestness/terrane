@@ -44,7 +44,7 @@ Terrane ships first-party pure-Terrane wire-protocol drivers across `plates/ext/
 ## 2. Observability: `/healthz`, `/readyz`, Prometheus `/metrics`, Logs & OTel
 
 ### Built-In Ops Mounts (`ext/pave/ops`)
-Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpoints in one line using **`ext/pave/ops`** (`Only: alloc, net`):
+Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpoints (including full RED counters, `4xx`/`5xx` splits, active in-flight gauge, SSE subscriber gauge, 11-bucket millisecond latency histogram, and composite extra metrics) in one line using **`ext/pave/ops`** (`Only: alloc, net`):
 
 <details>
 <summary>Under the hood: agent-synthesized <code>.trn</code></summary>
@@ -61,21 +61,34 @@ Mount Kubernetes-ready liveness, readiness, and Prometheus text-exposition endpo
 ;   GET /readyz  -> 200 {"ready":true,...} or 503 {"ready":false,...}
 ;   GET /metrics -> 200 Prometheus text exposition:
 ;                   pave_http_requests_total{service="billing"}
+;                   pave_http_errors_4xx_total{service="billing"}
 ;                   pave_http_errors_5xx_total{service="billing"}
+;                   pave_http_active_requests{service="billing"}
+;                   pave_pubsub_subscribers{service="billing"}
+;                   pave_http_request_duration_ms_{bucket,sum,count}{service="billing"}
 ;                   pave_app_ready{service="billing"}
-(if (call ops::handle_ops_routes res req metrics "billing") (then (ret unit)))
+; Use handle_ops_routes_with_extra to merge cache/Weir/runtime metrics on the same /metrics endpoint:
+(if (call ops::handle_ops_routes_with_extra res req metrics "billing" extra_prom) (then (ret unit)))
 
-; Record responses & toggle readiness during graceful drain/migrations:
-(do (call ops::ops_record_req metrics status_code))
+; Record timed responses, track active requests / SSE subscribers, & toggle readiness:
+(do (call ops::ops_inc_active metrics))
+(do (call ops::ops_record_req_timed metrics status_code elapsed_ms))
+(do (call ops::ops_dec_active metrics))
+(do (call ops::ops_set_sse_subscribers metrics sse_count))
 (do (call ops::ops_set_ready metrics false))
 ```
 
 </details>
 
-### Structured Logging, Config & OpenTelemetry
+### Full OpenTelemetry Tracing & Lock-Free Multi-Core Metrics (`ext/otel/http`)
+For distributed W3C `traceparent` tracing, browser `Server-Timing`, `ConnPool` gauges, process runtime metrics, and batched OTLP/HTTP JSON export directly on `ext/http/app` and Pave apps, pair `ext/pave/ops` with **`ext/otel/http`**:
+- **`http_otel_new()` + `app_begin_span(req, m)` + `app_finish_span(s, res, status, batch, m, extra_timing)`**: Zero-copy server spans with automatic `pave.request`/`pave.target`/`pave.trigger` attributes, `Server-Timing` + `traceparent` headers on `app::Response`, and lock-free multi-core RED + latency histogram updates.
+- **`http_otel_sync_pool(m, active_conns, deferred_conns)`**: Syncs `ext/http/server::ConnPool` active and deferred-request gauges.
+- **`app_handle_otel_metrics(res, req, m, extra_prom)` / `http_otel_export_otlp_json(service, ts_ns, m)`**: Serves Prometheus `/metrics` (merged with `prom_push_runtime_metrics` and optional `ext/cache/otel` or Weir metrics) and exports all 9 HTTP instruments in a single batched OTLP JSON payload via `ext/otel/otlp::MetricBatch`.
+
+### Structured Logging & Config
 - **`ext/log`:** Structured JSON/key-value logging with level filtering.
 - **`ext/config`:** Typed environment/CLI/file configuration loading.
-- **`ext/otel`:** W3C `traceparent` propagation, spans, histograms, and OTLP/HTTP export.
 - **`ext/http/server::format_access_log`:** Elapsed-time access log formatting.
 
 ---

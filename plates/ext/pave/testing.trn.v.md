@@ -1,18 +1,18 @@
 # ext/pave/testing
 
 Zero-socket, pure-memory in-process HTTP controller test harness for `ext/http/app::AppHandler`
-(`Only: alloc, clock, fs, io, net, rng`). Invokes handlers directly against synthetic HTTP/1.1
+(`Only: alloc, async, clock, fs, io, net, rng`). Invokes handlers directly against synthetic HTTP/1.1
 request buffers and parses response status, headers, and body without binding TCP ports or spawning
 subprocesses.
 
 ## Permissions
-- Only: `alloc, clock, fs, io, net, rng`
+- Only: `alloc, async, clock, fs, io, net, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/http` (allow: `alloc, net`)
-- `ext/http` (allow: `alloc, clock, fs, io, net, rng`)
+- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)
 
 ## Limits
 - Wasm size: <= 64 KB

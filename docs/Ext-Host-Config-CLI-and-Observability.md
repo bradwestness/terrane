@@ -171,7 +171,7 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 (do (call ospan::span_set_ok sp))
 (let dur_ns (call ospan::span_end sp))
 
-; Atomic Prometheus metrics
+; Atomic Prometheus metrics & batched OTLP export (MetricBatch bundles N counters/gauges/histograms into one payload)
 (let reqs (call omet::counter_new "http_requests_total" "Total HTTP requests"))
 (let hist (call omet::hist_default_ms "http_duration_ms" "Request latency in ms"))
 (do (call omet::counter_add reqs 1))
@@ -181,11 +181,20 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 (do (call omet::prom_push_counter out reqs))
 (do (call omet::prom_push_hist out hist))
 (do (call omet::prom_push_runtime_metrics out))
+
+(let_mut mb (call otlp::metric_batch_new "orders" ts_ns))
+(do (call otlp::metric_batch_add_counter mb reqs))
+(do (call otlp::metric_batch_add_hist mb hist))
+(let otlp_json (call otlp::metric_batch_finish_json mb))
+
+; Or use the turnkey ext/http/app + Pave bridge in ext/otel/http:
+;   http_otel_new / http_otel_sync_pool / app_begin_span / app_finish_span /
+;   app_handle_otel_metrics / http_otel_export_otlp_json
 ```
 
 </details>
 
-*(For turnkey Pave `/healthz` + `/readyz` + `/metrics` mounting on `ext/http/app`, see `ext/pave/ops` in [[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]].)*
+*(For turnkey Pave `/healthz` + `/readyz` + `/metrics` mounting and `ext/otel/http` on `ext/http/app`, see [[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]].)*
 
 ---
 
