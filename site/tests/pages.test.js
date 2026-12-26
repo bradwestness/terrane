@@ -25,6 +25,14 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing Pave demo video embed",
   );
   assert(
+    html.includes("https://www.youtube-nocookie.com/embed/OT2-riJs_sw?rel=0"),
+    "videos.html missing Wasm by Design & HttpArena Episode 3 embed",
+  );
+  assert(
+    html.includes("https://youtu.be/OT2-riJs_sw"),
+    "videos.html missing direct Episode 3 YouTube link",
+  );
+  assert(
     html.includes('href="videos.html" aria-current="page"'),
     "videos.html missing active nav indicator",
   );
@@ -87,6 +95,10 @@ Deno.test("index.html, sitemap.xml, and build-site.sh wire pave.html and videos.
   assert(
     indexHtml.includes('href="videos.html"'),
     "index.html missing videos.html link",
+  );
+  assert(
+    indexHtml.includes('href="videos.html#wasm-httparena"'),
+    "index.html missing Episode 3 architecture walkthrough link",
   );
   assert(
     sitemap.includes("https://terrane.westness.cc/pave.html"),

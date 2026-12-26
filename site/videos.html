@@ -227,6 +227,44 @@
               </a>
             </div>
           </article>
+
+          <article id="wasm-httparena" class="arch-card video-card-featured">
+            <div class="video-card-featured-copy">
+              <div class="video-card-head">
+                <span class="status-pill status-shipped">Wasm &amp; Benchmarks</span>
+                <span class="video-card-meta">3:00 · Episode 3</span>
+              </div>
+              <h3>Wasm by Design: How Terrane Hits 3.83M RPS on HttpArena With Z3 Proofs &amp; Polyglot AOT</h3>
+              <p class="arch-note">
+                How designing around WebAssembly linear-memory semantics unlocks fast Z3 proofs (580 KB browser compiler seeds), BLAKE3-pinned polyglot Rust/C modules lifted directly to native AOT, a 29 KB Z3-verified browser Wasm client, and bare-metal HttpArena performance (<code>3.83M req/s</code> Baseline, <code>#1</code> Engine Gold on Async DB &amp; Latency-10K, <code>158 µs</code> p99 at 1M RPS, and <code>170/170</code> HTTP/1.1 spec compliance backed by <code>1,626/1,626</code> Z3 proofs).
+              </p>
+              <div class="video-card-links">
+                <a class="btn btn-secondary btn-sm" href="https://youtu.be/OT2-riJs_sw" target="_blank" rel="noopener">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                  <span>Watch on YouTube</span>
+                </a>
+                <a class="btn btn-secondary btn-sm" href="https://http-arena.com/" target="_blank" rel="noopener">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                  <span>HttpArena Leaderboards</span>
+                </a>
+                <a class="btn btn-primary btn-sm" href="./#architecture">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                  <span>Wasm &amp; AOT Architecture</span>
+                </a>
+              </div>
+            </div>
+            <div class="video-frame-wrap video-card-frame">
+              <iframe
+                src="https://www.youtube-nocookie.com/embed/OT2-riJs_sw?rel=0"
+                title="Wasm by Design: How Terrane Hits 3.83M RPS on HttpArena With Z3 Proofs and Polyglot AOT"
+                loading="lazy"
+                credentialless
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+              ></iframe>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -255,8 +293,8 @@
                 <td><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a></td>
               </tr>
               <tr>
-                <td><strong>Verified-to-Bare-Metal Performance &amp; Profiler</strong></td>
-                <td>Multi-core <code>io_uring</code> / <code>epoll</code> HTTP throughput, pure-Terrane gzip, and <code>terrane profile --flamegraph/--allocs/--diff</code> regression gates.</td>
+                <td><strong>Built-In Profiler &amp; Zero-Alloc Regression Gates</strong></td>
+                <td>Flamegraph profiling, allocation budgets, and <code>terrane profile --flamegraph/--allocs/--diff</code> CI performance regression checks.</td>
                 <td><a href="https://github.com/bradwestness/terrane/tree/main/benchmarks/tfb_bench"><code>benchmarks/tfb_bench</code></a></td>
               </tr>
               <tr>
