@@ -1,0 +1,41 @@
+; Native unit tests for `cli/gen/weir` (`terrane gen weir`).
+(module cli/gen/tests/weir_gen_suite
+  (use std/core/cursor as cur)
+  (use cli/gen/weir as gweir)
+
+  (fn test_weir_mermaid_parse_and_emit
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let doc "# Payments Weir\n\n## Permissions\n- Only: `alloc, net`\n\n```mermaid\nflowchart LR\n  in_sig([\"Payments [net]\"]) -->|ingest| v{\"Fraud Valve [damped 20..60 cd=2]\"}\n  v -->|review| review_queue[(\"Review Queue [0..100] init=0 drain=10\")]\n  review_queue -->|done| snk[\"Reviewed\"]\n  review_queue -.->|backpressure| v\n  v ==>|shed| dlq[[\"DLQ\"]]\n```\n")
+      (let bun (call gweir::generate_weir_plate_bundle doc "pay_weir"))
+      (if (or (lt (len bun) 5) (ne (load_u8 bun 0) 0)) (then (ret false)))
+      (let cnt (call cur::read_u32_le bun 1))
+      (if (ne cnt 6) (then (ret false)))
+      (if (lt (call cur::index_of_slice bun 0 "topology.trn.v.md") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice bun 0 "stocks.trn.v.md") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice bun 0 "gen.lock") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice bun 0 "new_review_queue") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice bun 0 "terrane-gen-lock/1") 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_weir_rejects_undamped_missing_dlq_and_cap_escalation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Undamped cycle rejected
+      (let cyc "```mermaid\nflowchart LR\n  s([\"In\"]) --> v{\"Valve\"}\n  v --> q[(\"Q [0..100]\")]\n  q -.-> v\n  v ==> d[[\"DLQ\"]]\n```\n")
+      (let r1 (call gweir::generate_weir_plate_bundle cyc "bad_cyc"))
+      (if (or (eq (len r1) 0) (ne (load_u8 r1 0) 1) (lt (call cur::index_of_slice r1 0 "undamped") 0)) (then (ret false)))
+      ; 2. Valve missing ==> DLQ edge rejected
+      (let nodlq "```mermaid\nflowchart LR\n  s([\"In\"]) --> v{\"Valve\"}\n  v --> snk[\"Out\"]\n  d[[\"DLQ\"]]\n```\n")
+      (let r2 (call gweir::generate_weir_plate_bundle nodlq "bad_dlq"))
+      (if (or (eq (len r2) 0) (ne (load_u8 r2 0) 1) (lt (call cur::index_of_slice r2 0 "DLQ") 0)) (then (ret false)))
+      ; 3. Capability escalation beyond ## Permissions ceiling rejected
+      (let cap "### Spec\n\n## Permissions\n- Only: `alloc`\n\n```mermaid\nflowchart LR\n  s([\"In [net]\"]) --> snk[\"Out\"]\n  s ==> d[[\"DLQ\"]]\n```\n")
+      (let r3 (call gweir::generate_weir_plate_bundle cap "bad_cap"))
+      (if (or (eq (len r3) 0) (ne (load_u8 r3 0) 1) (lt (call cur::index_of_slice r3 0 "Permissions") 0)) (then (ret false)))
+      (ret true)))
+)

@@ -1,0 +1,356 @@
+; Weir Mermaid flowchart parser (`cli/gen/weir`, part 0).
+(module cli/gen/weir
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+
+  (const KIND_UNDEF i64 -1)
+  (const KIND_SIGNAL i64 0)
+  (const KIND_VALVE i64 1)
+  (const KIND_STOCK i64 2)
+  (const KIND_SINK i64 3)
+  (const KIND_DLQ i64 4)
+  (const EDGE_FLOW i64 0)
+  (const EDGE_FEEDBACK i64 1)
+  (const EDGE_DLQ i64 2)
+  (const MAX_NODES i64 64)
+  (const MAX_EDGES i64 128)
+
+  ; Capability bits: 1=net, 2=fs, 4=io, 8=clock, 16=rng, 32=proc, 64=http, 128=db.
+  (struct WeirSpecGraph
+    (field node_count i64)
+    (field edge_count i64)
+    (field perm_ceiling i64)
+    (field cap_union i64)
+    (field node_meta buf)
+    (field node_stock buf)
+    (field node_gate buf)
+    (field edge_meta buf)
+    (field str_arena sb::StrBuf))
+
+  (fn is_ident_byte
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122)) (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57)) (eq c 95) (eq c 45)))))
+
+  (fn is_valid_plate_name
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 48)) (then (ret false)))
+      (let c0 (load_u8 s 0))
+      (if (not (and (ge c0 97) (le c0 122))) (then (ret false)))
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (not (or (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57)) (eq c 95)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn wg_new
+    (params (val ceiling i64))
+    (eff alloc)
+    (ens (and (eq (get result node_count) 0) (eq (get result edge_count) 0)
+              (ge (len (get result node_meta)) 512) (ge (len (get result node_stock)) 256)
+              (ge (len (get result node_gate)) 192) (ge (len (get result edge_meta)) 768)))
+    (ret WeirSpecGraph)
+    (body
+      (ret (new WeirSpecGraph 0 0 ceiling 0 (alloc 512) (alloc 256) (alloc 192) (alloc 768) (call sb::str_buf_new 512)))))
+
+  (fn wg_slice
+    (params (ref g WeirSpecGraph) (val off i64) (val slen i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let arena (get g str_arena))
+      (let d (get arena data))
+      (let cnt (get arena count))
+      (if (or (lt off 0) (le slen 0) (gt off cnt) (gt slen (sub cnt off)) (gt (add off slen) (len d)))
+        (then (ret "")))
+      (ret (subslice_bytes d off slen))))
+
+  (fn wg_intern
+    (params (mut g WeirSpecGraph) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get g node_count) 0) (le (get g node_count) MAX_NODES)
+              (ge (get g edge_count) 0) (le (get g edge_count) MAX_EDGES)
+              (ge (len (get g node_meta)) 512) (ge (len (get g node_stock)) 256)
+              (ge (len (get g node_gate)) 192) (ge (len (get g edge_meta)) 768)))
+    (ens (and (ge result 0)
+              (ge (get g node_count) 0) (le (get g node_count) MAX_NODES)
+              (ge (get g edge_count) 0) (le (get g edge_count) MAX_EDGES)
+              (ge (len (get g node_meta)) 512) (ge (len (get g node_stock)) 256)
+              (ge (len (get g node_gate)) 192) (ge (len (get g edge_meta)) 768)))
+    (ret i64)
+    (body
+      (let off (get (get g str_arena) count))
+      (let arena (get g str_arena))
+      (do (call sb::str_buf_push_bytes arena s))
+      (if (lt off 0) (then (ret 0)))
+      (ret off)))
+
+  (fn wg_node_id
+    (params (ref g WeirSpecGraph) (val idx i64))
+    (eff)
+    (req (and (ge (get g node_count) 0) (le (get g node_count) MAX_NODES) (ge (len (get g node_meta)) 512)))
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get g node_count))) (then (ret "")))
+      (let nb (mul idx 8))
+      (ret (call wg_slice g (load (get g node_meta) (add nb 3)) (load (get g node_meta) (add nb 4))))))
+
+  (fn wg_node_label
+    (params (ref g WeirSpecGraph) (val idx i64))
+    (eff)
+    (req (and (ge (get g node_count) 0) (le (get g node_count) MAX_NODES) (ge (len (get g node_meta)) 512)))
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get g node_count))) (then (ret "")))
+      (let nb (mul idx 8))
+      (ret (call wg_slice g (load (get g node_meta) (add nb 5)) (load (get g node_meta) (add nb 6))))))
+
+  (fn wg_find_node
+    (params (ref g WeirSpecGraph) (ref id bytes))
+    (eff)
+    (req (and (ge (get g node_count) 0) (le (get g node_count) MAX_NODES) (ge (len (get g node_meta)) 512)))
+    (ens (and (ge result -1) (lt result (get g node_count))))
+    (ret i64)
+    (body
+      (let n (get g node_count))
+      (let il (len id))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let nid (call wg_node_id g i))
+        (if (and (eq (len nid) il) (call cur::slices_eq nid 0 il id 0 il)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Parses signed i64 at `src[p..end]`, returning default `defv` if no digits found.
+  (fn parse_i64_at
+    (params (ref src bytes) (val p i64) (val end i64) (val defv i64))
+    (eff)
+    (req (and (ge p 0) (le p end) (le end (len src))))
+    (ret i64)
+    (body
+      (let_mut i p)
+      (let_mut neg false)
+      (if (and (lt i end) (eq (load_u8 src i) 45)) (then (set neg true) (set i (add i 1))))
+      (let start i)
+      (let_mut acc 0)
+      (while (inv (and (ge i start) (le i end) (ge acc 0) (le acc 1000000000000)))
+        (decreases (sub end i)) (lt i end)
+        (let c (load_u8 src i))
+        (if (or (lt c 48) (gt c 57)) (then (break)))
+        (if (le acc 99999999999)
+          (then (set acc (add (mul acc 10) (sub c 48)))))
+        (set i (add i 1)))
+      (if (eq i start) (then (ret defv)))
+      (if neg (then (ret (sub 0 acc))))
+      (ret acc)))
+
+  (fn is_lower_alpha
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (and (ge c 97) (le c 122)) (and (ge c 65) (le c 90))))))
+
+  ; Parses exact token-bounded capability names from a `## Permissions` section.
+  (fn parse_perm_tokens
+    (params (ref sec bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len sec))
+      (let_mut m 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (call is_lower_alpha (load_u8 sec i))
+          (then
+            (let s i)
+            (set i (add i 1))
+            (while (inv (and (gt i s) (le i n))) (decreases (sub n i)) (and (lt i n) (call is_lower_alpha (load_u8 sec i)))
+              (set i (add i 1)))
+            (let tlen (sub i s))
+            (if (and (eq tlen 3) (call cur::slices_eq sec s 3 "net" 0 3)) (then (set m (bor m 1))))
+            (if (and (eq tlen 2) (call cur::slices_eq sec s 2 "fs" 0 2)) (then (set m (bor m 2))))
+            (if (and (eq tlen 2) (call cur::slices_eq sec s 2 "io" 0 2)) (then (set m (bor m 4))))
+            (if (and (eq tlen 5) (call cur::slices_eq sec s 5 "clock" 0 5)) (then (set m (bor m 8))))
+            (if (and (eq tlen 3) (call cur::slices_eq sec s 3 "rng" 0 3)) (then (set m (bor m 16))))
+            (if (and (eq tlen 4) (call cur::slices_eq sec s 4 "proc" 0 4)) (then (set m (bor m 32))))
+            (if (and (eq tlen 4) (call cur::slices_eq sec s 4 "http" 0 4)) (then (set m (bor m 64))))
+            (if (and (eq tlen 2) (call cur::slices_eq sec s 2 "db" 0 2)) (then (set m (bor m 128)))))
+          (else (set i (add i 1)))))
+      (ret m)))
+
+  ; Parses capability bitmask from bracketed tags `[net]`, `[fs]`, etc.
+  (fn parse_caps_mask
+    (params (ref s bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let_mut m 0)
+      (if (call cur::contains_ci s "[net]") (then (set m (bor m 1))))
+      (if (call cur::contains_ci s "[fs]") (then (set m (bor m 2))))
+      (if (call cur::contains_ci s "[io]") (then (set m (bor m 4))))
+      (if (call cur::contains_ci s "[clock]") (then (set m (bor m 8))))
+      (if (call cur::contains_ci s "[rng]") (then (set m (bor m 16))))
+      (if (call cur::contains_ci s "[proc]") (then (set m (bor m 32))))
+      (if (call cur::contains_ci s "[http]") (then (set m (bor m 64))))
+      (if (call cur::contains_ci s "[db]") (then (set m (bor m 128))))
+      (ret m)))
+
+  ; Extracts `## Permissions` ceiling mask from Markdown, or `-1` if no `## Permissions` section exists.
+  (fn extract_permissions_ceiling
+    (params (ref src bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let hp (call cur::index_of_slice src 0 "## Permissions"))
+      (if (lt hp 0) (then (ret -1)))
+      (let n (len src))
+      (let nl (call cur::index_of_byte src hp n 10))
+      (if (or (lt nl 0) (ge (add nl 1) n)) (then (ret 0)))
+      (let start (add nl 1))
+      (let next_h (call cur::index_of_slice src start "\n## "))
+      (let next_f (call cur::index_of_slice src start "\n```"))
+      (let_mut end n)
+      (if (and (ge next_h start) (lt next_h end)) (then (set end next_h)))
+      (if (and (ge next_f start) (lt next_f end)) (then (set end next_f)))
+      (if (le end start) (then (ret 0)))
+      (let sec (subslice_bytes src start (sub end start)))
+      (ret (call parse_perm_tokens sec))))
+
+  ; Parses `a..b` range inside `lbl`, storing into `out2[0..1]`; returns true if found.
+  (fn parse_range_pair
+    (params (ref lbl bytes) (mut out2 buf))
+    (eff)
+    (req (ge (len out2) 2))
+    (ret bool)
+    (body
+      (let n (len lbl))
+      (let dp (call cur::index_of_slice lbl 0 ".."))
+      (if (or (le dp 0) (ge (add dp 2) n)) (then (ret false)))
+      (let_mut ls dp)
+      (while (inv (and (ge ls 0) (le ls dp))) (decreases ls) (gt ls 0)
+        (let c (load_u8 lbl (sub ls 1)))
+        (if (or (and (ge c 48) (le c 57)) (eq c 45))
+          (then (set ls (sub ls 1)))
+          (else (break))))
+      (if (eq ls dp) (then (ret false)))
+      (let lo (call parse_i64_at lbl ls dp 0))
+      (let hi (call parse_i64_at lbl (add dp 2) n 1000))
+      (store out2 0 lo)
+      (store out2 1 hi)
+      (ret true)))
+
+  ; Parses `key=INT` inside `lbl`, returning `defv` if absent.
+  (fn parse_kv_int
+    (params (ref lbl bytes) (ref key bytes) (val defv i64))
+    (eff)
+    (ret i64)
+    (body
+      (let p (call cur::index_of_slice_ci lbl 0 key))
+      (if (lt p 0) (then (ret defv)))
+      (let s (add p (len key)))
+      (if (ge s (len lbl)) (then (ret defv)))
+      (ret (call parse_i64_at lbl s (len lbl) defv))))
+
+  ; Registers or updates node `id` in `g`, applying shape kind, label, bounds, gate config, and caps.
+  (fn wg_upsert_node
+    (params (mut g WeirSpecGraph) (ref id bytes) (ref lbl bytes) (val kind i64))
+    (eff alloc)
+    (req (and (ge (get g node_count) 0) (le (get g node_count) MAX_NODES)
+              (ge (get g edge_count) 0) (le (get g edge_count) MAX_EDGES)
+              (ge (len (get g node_meta)) 512) (ge (len (get g node_stock)) 256)
+              (ge (len (get g node_gate)) 192) (ge (len (get g edge_meta)) 768)))
+    (ens (and (ge result -1) (lt result MAX_NODES)
+              (ge (get g node_count) 0) (le (get g node_count) MAX_NODES)
+              (ge (get g edge_count) 0) (le (get g edge_count) MAX_EDGES)
+              (ge (len (get g node_meta)) 512) (ge (len (get g node_stock)) 256)
+              (ge (len (get g node_gate)) 192) (ge (len (get g edge_meta)) 768)))
+    (ret i64)
+    (body
+      (if (eq (len id) 0) (then (ret -1)))
+      (let_mut idx (call wg_find_node g id))
+      (if (lt idx 0)
+        (then
+          (let n (get g node_count))
+          (if (ge n MAX_NODES) (then (ret -1)))
+          (set idx n)
+          (let ioff (call wg_intern g id))
+          (let nb (mul idx 8))
+          (store (get g node_meta) nb KIND_UNDEF)
+          (store (get g node_meta) (add nb 1) 0)
+          (store (get g node_meta) (add nb 2) 0)
+          (store (get g node_meta) (add nb 3) ioff)
+          (store (get g node_meta) (add nb 4) (len id))
+          (store (get g node_meta) (add nb 5) ioff)
+          (store (get g node_meta) (add nb 6) (len id))
+          (store (get g node_meta) (add nb 7) 0)
+          (let sb_i (mul idx 4))
+          (store (get g node_stock) sb_i 0)
+          (store (get g node_stock) (add sb_i 1) 0)
+          (store (get g node_stock) (add sb_i 2) 1000)
+          (store (get g node_stock) (add sb_i 3) 0)
+          (let gb (mul idx 3))
+          (store (get g node_gate) gb 20)
+          (store (get g node_gate) (add gb 1) 80)
+          (store (get g node_gate) (add gb 2) 2)
+          (set_field g node_count (add n 1))))
+      (if (ge kind 0)
+        (then
+          (let nb (mul idx 8))
+          (store (get g node_meta) nb kind)
+          (let caps (call parse_caps_mask lbl))
+          (store (get g node_meta) (add nb 1) (bor (load (get g node_meta) (add nb 1)) caps))
+          (set_field g cap_union (bor (get g cap_union) caps))
+          (if (gt (len lbl) 0)
+            (then
+              (let loff (call wg_intern g lbl))
+              (store (get g node_meta) (add nb 5) loff)
+              (store (get g node_meta) (add nb 6) (len lbl))))
+          (let rng2 (alloc 2))
+          (store rng2 0 0) (store rng2 1 1000)
+          (let has_rng (call parse_range_pair lbl rng2))
+          (if (eq kind KIND_VALVE)
+            (then
+              (if (call cur::contains_ci lbl "damped")
+                (then
+                  (store (get g node_meta) (add nb 2) 1)
+                  (let gb (mul idx 3))
+                  (if has_rng
+                    (then (store (get g node_gate) gb (load rng2 0)) (store (get g node_gate) (add gb 1) (load rng2 1))))
+                  (let cd (call parse_kv_int lbl "cd=" 2))
+                  (store (get g node_gate) (add gb 2) (select (ge cd 1) cd 2))))))
+          (if (eq kind KIND_STOCK)
+            (then
+              (let sb_i (mul idx 4))
+              (let mn (select has_rng (load rng2 0) 0))
+              (let mx (select has_rng (load rng2 1) 1000))
+              (let ini (call parse_kv_int lbl "init=" mn))
+              (let dr (call parse_kv_int lbl "drain=" 0))
+              (store (get g node_stock) sb_i ini)
+              (store (get g node_stock) (add sb_i 1) mn)
+              (store (get g node_stock) (add sb_i 2) mx)
+              (store (get g node_stock) (add sb_i 3) dr)))))
+      (ret idx)))
+
+  ; Strips matching outer double-quotes from `src[s..e]` if present.
+  (fn strip_quotes
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bytes)
+    (body
+      (let ts (call cur::trim_start src s e))
+      (let te (call cur::trim_end src ts e))
+      (if (and (ge (sub te ts) 2) (eq (load_u8 src ts) 34) (eq (load_u8 src (sub te 1)) 34))
+        (then (ret (subslice_bytes src (add ts 1) (sub te (add ts 2))))))
+      (ret (subslice_bytes src ts (sub te ts)))))
+)

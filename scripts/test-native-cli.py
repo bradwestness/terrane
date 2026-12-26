@@ -26163,6 +26163,91 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             f"unexpected test output: {out_tst}"
         )
 
+    def test_weir_phase2_mermaid_gen_and_drift_lock(self) -> None:
+        """Verifies Weir Phase 2 (`terrane gen weir`): Mermaid parsing, Z3 verification of generated Plate, drift lock, and fail-closed rejections."""
+        with tempfile.TemporaryDirectory(prefix="terrane_weir_gen_") as td:
+            ws = Path(td)
+            # Symlink workspace plates/std and plates/ext so generated Weir Plate resolves `ext/weir` cleanly
+            (ws / "plates").mkdir()
+            os.symlink(self.repo_root / "plates" / "std", ws / "plates" / "std")
+            os.symlink(self.repo_root / "plates" / "ext", ws / "plates" / "ext")
+            topo_md = ws / "payments_weir.trn.v.md"
+            topo_text = (
+                "# Payments Weir Topology\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, net`\n\n"
+                "```mermaid\n"
+                "flowchart LR\n"
+                "  payments_in([\"Payments In [net]\"]) -->|ingest| fraud_valve{\"Fraud Valve [damped 20..60 cd=2]\"}\n"
+                "  fraud_valve -->|review @1| review_queue[(\"Review Queue [0..100] init=0 drain=10\")]\n"
+                "  fraud_valve -->|approve @3| approved_ledger[(\"Approved Ledger [0..10000] init=0 drain=0\")]\n"
+                "  review_queue -->|settled| settled_sink[\"Settled Sink\"]\n"
+                "  review_queue -.->|backpressure| fraud_valve\n"
+                "  fraud_valve ==>|shed| payments_dlq[[\"Payments DLQ\"]]\n"
+                "```\n"
+            )
+            topo_md.write_text(topo_text, encoding="utf-8")
+
+            # 1. Generate Weir Plate from Mermaid topology
+            r_gen = run_cmd(
+                [self.terrane, "gen", "weir", str(topo_md), "--name", "payments_weir", "-o", "plates/payments_weir", "--json"],
+                cwd=ws,
+            )
+            j_gen = json.loads(r_gen.stdout.decode("utf-8"))
+            assert j_gen["ok"] is True and j_gen["plate"] == "payments_weir" and j_gen["files"] == 6, j_gen
+
+            # 2. Verify the GENERATED Weir Plate end-to-end with Z3 (topology + stocks!)
+            r_ver = run_cmd([self.terrane, "verify", "plates/payments_weir"], cwd=ws)
+            out_ver = r_ver.stdout.decode("utf-8")
+            assert "2/2 spec(s) passed" in out_ver, f"generated Weir plate verify failed: {out_ver}"
+
+            # 3. Verify BLAKE3 drift lock passes cleanly
+            r_chk = run_cmd(
+                [self.terrane, "gen", "--check", "plates/payments_weir", str(topo_md), "--json"],
+                cwd=ws,
+            )
+            assert json.loads(r_chk.stdout.decode("utf-8"))["ok"] is True
+
+            # 4. Mutating generated file triggers fail-closed drift detection
+            stocks_trn = ws / "plates" / "payments_weir" / ".trn" / "stocks.trn"
+            orig_stocks = stocks_trn.read_text(encoding="utf-8")
+            stocks_trn.write_text(orig_stocks + "; drifted\n", encoding="utf-8")
+            r_drift = run_cmd(
+                [self.terrane, "gen", "--check", "plates/payments_weir", str(topo_md), "--json"],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert r_drift.returncode != 0
+            assert "generated file drifted" in r_drift.stdout.decode("utf-8")
+            stocks_trn.write_text(orig_stocks, encoding="utf-8")
+
+            # 5. Mutating Mermaid diagram triggers schema_blake3 drift detection
+            topo_md.write_text(topo_text + "\n", encoding="utf-8")
+            r_sdrift = run_cmd(
+                [self.terrane, "gen", "weir", str(topo_md), "-o", "plates/payments_weir", "--check", "--json"],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert r_sdrift.returncode != 0
+            assert "schema_blake3 drifted" in r_sdrift.stdout.decode("utf-8")
+
+            # 6. Fail-closed rejections: undamped cycle, missing valve DLQ, capability escalation
+            bad_cyc = ws / "bad_cyc.md"
+            bad_cyc.write_text(
+                "```mermaid\nflowchart LR\n  s([\"In\"]) --> v{\"Valve\"}\n  v --> q[(\"Q [0..100]\")]\n  q -.-> v\n  v ==> d[[\"DLQ\"]]\n```\n",
+                encoding="utf-8",
+            )
+            r_bc = run_cmd([self.terrane, "gen", "weir", str(bad_cyc), "-o", "plates/bad_cyc"], cwd=ws, expect_ok=False)
+            assert r_bc.returncode != 0 and "undamped" in r_bc.stderr.decode("utf-8")
+
+            bad_cap = ws / "bad_cap.md"
+            bad_cap.write_text(
+                "# Cap Test\n\n## Permissions\n- Only: `alloc, net`\n\n```mermaid\nflowchart LR\n  s([\"In [fs]\"]) --> snk[\"Out\"]\n  s ==> d[[\"DLQ\"]]\n```\n",
+                encoding="utf-8",
+            )
+            r_bp = run_cmd([self.terrane, "gen", "weir", str(bad_cap), "-o", "plates/bad_cap"], cwd=ws, expect_ok=False)
+            assert r_bp.returncode != 0 and "Permissions" in r_bp.stderr.decode("utf-8")
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -26286,6 +26371,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_ir_opt_translation_validation,
             self.test_per_function_incremental_verification_cache,
             self.test_weir_phase1_stocks_graph_and_sim,
+            self.test_weir_phase2_mermaid_gen_and_drift_lock,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -44,9 +44,9 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | `--force` | Overwrite existing files in the target directory |
 | `--json` | Emit machine-readable JSON output |
 
-### `terrane gen <db|client|schema|--check> ...`
+### `terrane gen <db|client|schema|weir|--check> ...`
 
-Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, and BLAKE3 drift lockfile `gen.lock`) from external schemas via the `cli/gen` hub-and-spoke codegen substrate, or fail closed on drift in CI.
+Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, Weir `topology`/`stocks`, and BLAKE3 drift lockfile `gen.lock`) from external schemas or Mermaid Weir topologies via the `cli/gen` hub-and-spoke codegen substrate, or fail closed on drift in CI.
 
 ```text
 terrane gen db <schema.md> [--dialect sqlite|postgres|mysql|mssql] [--name <plate>] [-o <dir>] [--json]
@@ -54,6 +54,7 @@ terrane gen client --openapi <spec.json> [--name <plate>] [-o <dir>] [--json]
 terrane gen client --proto <file.proto> [--name <plate>] [-o <dir>] [--json]
 terrane gen client --graphql <file.graphql> [--name <plate>] [-o <dir>] [--json]
 terrane gen schema <file.json|.avsc|.xsd|.wsdl> [--name <plate>] [-o <dir>] [--json]
+terrane gen weir <topology.md> [--name <plate>] [-o <dir>] [--check] [--json]
 terrane gen --check <dir> [schema_file] [--json]
 ```
 
