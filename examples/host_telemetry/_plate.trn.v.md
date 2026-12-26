@@ -6,8 +6,8 @@ and Windows:
 - **`host_telemetry/core` (`Only: alloc`, ZERO `ffi`):** 100% Z3-verified threshold alert FSM with
   hysteresis & cooldown (mathematically proved flap-free), XSS-safe SVG area sparkline renderer,
   Pave HTML desktop dashboard renderer, compact tray tooltip formatter, and CSV snapshot exporter.
-- **`host_telemetry/main` (`Only: alloc, io, clock, fs, ffi`):** Thin Pave Native desktop shell
-  built on `pave_native/app` (unified event loop, hide-to-tray on close, live OS theme chrome,
+- **`host_telemetry/main` (`Only: alloc, io, clock, fs, ffi`):** Thin Pave Desktop shell
+  built on `pave_desktop/app` (unified event loop, hide-to-tray on close, live OS theme chrome,
   zero-HTTP WebView -> Terrane action bridge, desktop notifications, native Save dialogs) plus
   live `ffi/telemetry`, `ffi/keychain`, and `ffi/sqlite` snapshots.
 
@@ -20,7 +20,7 @@ and Windows:
 - `std/text` (allow: `alloc`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
-- `pave_native/app` (allow: `alloc, clock, ffi`)
+- `pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)
 - `ffi/keychain` (allow: `alloc, ffi`)

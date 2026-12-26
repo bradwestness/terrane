@@ -22026,7 +22026,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
         3. Compiled C ABI mock shared library exercising libsecret/libnotify/GTK3/AppIndicator3/WebKitGTK end-to-end.
         4. Live execution of examples/host_telemetry exporting SVG sparkline, CSV snapshot, and SQLite DB row,
            plus 4-target cross-compilation (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64)."""
-        # 1. Verify all 6 desktop/telemetry FFI specs + pave_native/app + examples/host_telemetry/{core,main}
+        # 1. Verify all 6 desktop/telemetry FFI specs + pave_desktop/app + examples/host_telemetry/{core,main}
         for spec in (
             "plates/ffi/cabi.trn.v.md",
             "plates/ffi/keychain.trn.v.md",
@@ -22035,7 +22035,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             "plates/ffi/tray.trn.v.md",
             "plates/ffi/webview.trn.v.md",
             "plates/ffi/telemetry.trn.v.md",
-            "plates/pave_native/app.trn.v.md",
+            "plates/pave_desktop/app.trn.v.md",
             "examples/host_telemetry/main.trn.v.md",
         ):
             rv = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
@@ -22054,7 +22054,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             plates_root.mkdir()
             shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
             shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
-            shutil.copytree(self.repo_root / "plates" / "pave_native", plates_root / "pave_native")
+            shutil.copytree(self.repo_root / "plates" / "pave_desktop", plates_root / "pave_desktop")
             shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
 
             # 1b. Live native event-ring trampoline test (ffi_trampoline + ffi_poll_event + real C callback + 64-entry cap)

@@ -1,6 +1,6 @@
 # host_telemetry/main
 
-Cross-platform Host Telemetry desktop app built on `pave_native/app`, wiring Z3-verified
+Cross-platform Host Telemetry desktop app built on `pave_desktop/app`, wiring Z3-verified
 `host_telemetry/core` analytics, SVG sparklines, and hysteresis/cooldown alerts to live
 `ffi/{telemetry,dialog,keychain,sqlite}` OS bindings.
 
@@ -12,7 +12,7 @@ Cross-platform Host Telemetry desktop app built on `pave_native/app`, wiring Z3-
 - `std/core` (allow: `pure`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
-- `pave_native/app` (allow: `alloc, clock, ffi`)
+- `pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)
 - `ffi/keychain` (allow: `alloc, ffi`)

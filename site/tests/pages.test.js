@@ -49,13 +49,13 @@ Deno.test("pave.html covers the three-pronged Pave family with unique SVG defs a
   for (
     const needle of [
       "Pave (Web)",
-      "Pave Native",
+      "Pave Desktop",
       "Pave Mobile",
       'id="fig-pave-family"',
       "terrane init my-app --pave",
       "pave-architect",
       "terrane_pave_plan",
-      "https://github.com/bradwestness/terrane/wiki/Pave-Native",
+      "https://github.com/bradwestness/terrane/wiki/Pave-Desktop",
       "https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0",
       'href="pave.html" aria-current="page"',
       '<script src="site-theme.js"></script>',

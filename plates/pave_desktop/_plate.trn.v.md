@@ -1,12 +1,12 @@
-# pave_native
+# pave_desktop
 
-**Pave Native** — the paved path for native desktop applications in Terrane across Linux, macOS,
+**Pave Desktop** — the paved path for native desktop applications in Terrane across Linux, macOS,
 and Windows. Builds directly on Pave HTML/SVG UIs and quarantined `plates/ffi/*` OS bindings
 (`ffi/webview`, `ffi/tray`, `ffi/notify`, `ffi/dialog`, `ffi/cabi`) with zero bundled browser
 engines, zero localhost HTTP servers, and a bounded non-re-entrant native event ring:
 
-- `pave_native/app` — ergonomic cross-platform desktop application shell (`NativeAppConfig`,
-  `NativeApp`, hide-to-tray on close, live OS light/dark chrome sync, zero-HTTP WebView -> Terrane
+- `pave_desktop/app` — ergonomic cross-platform desktop application shell (`DesktopAppConfig`,
+  `DesktopApp`, hide-to-tray on close, live OS light/dark chrome sync, zero-HTTP WebView -> Terrane
   action bridge, native tray/menu bar, desktop notifications, and Save dialogs).
 
 Quarantined outside `plates/ext/` so `plates/std/` and `plates/ext/` remain 100% `ffi`-free.

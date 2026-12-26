@@ -1,0 +1,100 @@
+# Pave Desktop & Pave Mobile
+
+*Part of the [[Pave Application Framework Family|Pave-Web-Framework]] (see also the [Pave Family Overview](https://terrane.westness.cc/pave.html)).*
+
+**Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/pave_desktop/` and a strictly quarantined `plates/ffi/*` boundary.
+
+**Pave Mobile** is the planned third prong for **iOS and Android**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions while reusing the same verified `Only: alloc` core.
+
+---
+
+## Architecture: The Capability Seam
+
+Terrane's compile-time `## Permissions` ceilings split every Pave Desktop application cleanly into two layers:
+
+```text
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │  Pave Desktop Shell (main.trn.v.md · Only: alloc, io, clock, fs, ffi)│
+  │  plates/pave_desktop/app over quarantined plates/ffi/* bindings      │
+  │  · WebKitGTK / WKWebView / Win32      · Bounded 16-slot Event Ring   │
+  │  · D-Bus SNI / NSStatusBar / Win32    · OS Light/Dark Chrome Sync    │
+  │  · Zero-HTTP WebView -> Terrane JS    · Notifications, Dialogs, Auth │
+  └────────────────────────────────┬─────────────────────────────────────┘
+                                   │  Capability Seam
+  ┌────────────────────────────────▼─────────────────────────────────────┐
+  │  Shared Verified Pure Core (core.trn.v.md · Only: alloc, zero ffi)   │
+  │  · Z3-proved FSMs, validation & alerting (e.g. flap-free hysteresis) │
+  │  · Pave HTML/SVG views, adaptive CSS tokens & flicker-free DOM diffs │
+  │  · Deterministic simulation (std/sim) & RFC 4180 CSV / JSON codecs   │
+  └──────────────────────────────────────────────────────────────────────┘
+```
+
+Because `plates/ext/pave/` remains 100% `ffi`-free, web apps never inherit FFI risk, while desktop shells are cleanly quarantined under `plates/pave_desktop/` and `plates/ffi/`.
+
+---
+
+## Phases 1–2 (Shipped): Desktop Runtime, Event Ring, Tray & WebViews
+
+All Phase 1 and Phase 2 desktop primitives are shipped under `plates/pave_desktop/` and `plates/ffi/` and verified across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+
+| Module | Permissions | Capabilities |
+| :--- | :--- | :--- |
+| **`pave_desktop/app`** | `alloc, clock, ffi` | High-level desktop application shell (`DesktopAppConfig`, `DesktopApp`, unified `desktop_app_poll_event` loop, hide-to-tray on close, live OS theme chrome sync, zero-HTTP WebView JS actions, notifications, Save dialogs, `323/323` proofs). |
+| **`ffi/cabi`** | `alloc, ffi` | Dynamic loader, 0..16-arg C calls, and zero-RWX bounded 16-slot / 64-entry native event ring (`ffi_trampoline`, `ffi_poll_event`, including Windows slot-15 `WndProc` fast path, `111/111` proofs). |
+| **`ffi/dbus_wire`** | `Only: alloc` | Pure Z3-verified D-Bus 1.0 little-endian wire codec (`457/457` proofs) and XDG Portal `color-scheme` / `SettingChanged` parser. |
+| **`ffi/sni_wire`** | `Only: alloc` | Pure Z3-verified `org.kde.StatusNotifierItem` property/introspection marshaler and `com.canonical.dbusmenu` native tray menu codec (`233/233` proofs). |
+| **`ffi/dbus`** | `alloc, fs, ffi` | Direct `AF_UNIX` session D-Bus client over `libc` (`276/276` proofs) with zero `libayatana-appindicator3` dependency. |
+| **`ffi/tray`** | `alloc, fs, ffi` | Cross-platform system tray / menu-bar icon & menu (`StatusNotifierItem` + `DBusMenu` on GNOME/KDE/Waybar with AppIndicator/GTK3 fallback; `NSStatusBar` + click target on macOS; `Shell_NotifyIconA` + `WM_APP+1` on Windows) plus live XDG Portal theme subscription (`312/312` proofs). |
+| **`ffi/webview`** | `alloc, ffi` | Native OS WebView window (`WebKitGTK` / `WKWebView` / Win32 `WndProc` + `DWMWA_USE_IMMERSIVE_DARK_MODE`) with hide-to-tray on close (`delete-event` / `windowShouldClose:` / `WM_CLOSE`), zero-HTTP `#pave:` JS action bridge, live dark/light chrome, and incremental `webview_eval_js` (`397/397` proofs). |
+| **`ffi/notify`** | `alloc, ffi` | Native OS desktop notifications (`libnotify` / `NSUserNotification` / Win32 balloon/toast). |
+| **`ffi/dialog`** | `alloc, ffi` | Native OS Open/Save file picker dialogs (GTK3 / `NSSavePanel` / Win32 `IFileDialog`). |
+| **`ffi/keychain`** | `alloc, ffi` | OS credential storage (`libsecret` / macOS Keychain / Windows Credential Manager). |
+| **`ffi/telemetry`** | `alloc, fs, ffi` | Cross-platform host CPU, RAM, GPU, and thermal telemetry sampling. |
+| **`ffi/sqlite`** | `alloc, fs, ffi` | Optional native SQLite FFI binding (alongside zero-FFI embedded `ext/sqlite` Wasm AOT). |
+
+> **Linux GLib/GObject hygiene:** `ffi/{keychain,notify,dialog,tray,webview}` intentionally keep Linux GLib/GObject shared libraries resident on `*_close` (while still destroying windows/notifications and clearing handle state) so `GQuark`/`GType` registrations remain intact across mixed `libsecret` + WebKitGTK sessions.
+
+---
+
+## Reference App: `examples/host_telemetry` (~159 KB Native Binary)
+
+[`examples/host_telemetry`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry) demonstrates the full Pave Desktop architecture:
+
+- **`core.trn.v.md` (`Only: alloc`, zero `ffi`):**
+  - Z3-proved hysteresis + cooldown threshold alerting FSM (`alert_eval`, mathematically flap-free).
+  - Adaptive light/dark SVG area sparklines (`render_area_svg`) for CPU, RAM, GPU, and thermals.
+  - Self-contained Pave HTML desktop WebView dashboard (`render_dashboard_html`) with an inline Lucide SVG **Export CSV** button (`paveSend('export-csv')`) plus flicker-free 1 Hz incremental DOM/SVG patching (`render_dashboard_patch_js`).
+  - Tray tooltip formatter (`format_tray_tooltip`) and RFC 4180 CSV exporter (`export_csv_snapshot`).
+- **`main.trn.v.md` (`Only: alloc, io, clock, fs, ffi`):**
+  - Built on `pave_desktop/app` (`desktop_app_config`, `desktop_app_open`, `desktop_app_poll_event`) with hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, WebView CSV export dialog, Keychain, and SQLite snapshots in a single ~159 KB executable.
+
+```bash
+# Verify pure core (zero ffi) and Pave Desktop shell separately
+terrane verify examples/host_telemetry/core.trn.v.md
+terrane verify examples/host_telemetry/main.trn.v.md
+
+# Build a single zero-Electron native binary
+terrane build examples/host_telemetry --native -o /tmp/host_telemetry
+
+# Headless snapshot + SVG / CSV / SQLite export
+/tmp/host_telemetry \
+  --export-svg /tmp/cpu.svg \
+  --export-csv /tmp/telemetry.csv \
+  --export-db  /tmp/telemetry.db
+
+# Launch the desktop system tray + WebView window (requires desktop session)
+/tmp/host_telemetry --desktop
+```
+
+---
+
+## Roadmap: Pave Desktop Phase 3 & Pave Mobile
+
+Tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md):
+
+- **Pave Desktop Phase 3 — Declarative `## App` Manifest & Packaging CLI:** `## App` section in `_plate.trn.v.md` (`Id`, `Name`, `Icon`, `TrayIcon`, `Mode: tray|window`, `Theme: system|dark|light`, `Window`, `Categories`, `SingleInstance`), `terrane bundle` / `terrane install` (Linux `.desktop` + hicolor SVG/symbolic icons, macOS `.app` + `Info.plist`/`.icns`, Windows PE `.rsrc` `.ico`/manifest), and `terrane init --desktop`.
+- **Pave Mobile (iOS & Android):** Compiles the exact same Z3-verified `Only: alloc` core and Pave HTML/SVG views into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
+
+---
+
+**See also:** [[Pave Framework Overview & Web Guide|Pave-Web-Framework]] · [[XML, Testcontainers, Bench & FFI|Ext-XML-Testcontainers-Bench-and-FFI]] · [Pave Family Monograph](https://terrane.westness.cc/pave.html)

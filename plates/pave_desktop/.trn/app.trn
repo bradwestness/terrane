@@ -1,5 +1,5 @@
-; Pave Native desktop application shell unifying ffi/{webview,tray,notify,dialog,cabi}.
-(module pave_native/app
+; Pave Desktop application shell unifying ffi/{webview,tray,notify,dialog,cabi}.
+(module pave_desktop/app
   (use std/time/clock as clk)
   (use ffi/cabi as c)
   (use ffi/webview as wv)
@@ -18,7 +18,7 @@
   (const TRAY_MODE_OPTIONAL i64 1)
   (const TRAY_MODE_REQUIRED i64 2)
 
-  (struct NativeAppConfig
+  (struct DesktopAppConfig
     (field app_id bytes)
     (field title bytes)
     (field icon_name bytes)
@@ -28,7 +28,7 @@
     (field hide_on_close bool)
     (field initial_tooltip bytes))
 
-  (struct NativeApp
+  (struct DesktopApp
     (field win wv::WebViewWindow)
     (field tray tr::TrayIcon)
     (field ntf nf::Notifier)
@@ -39,16 +39,16 @@
     (field running bool)
     (field last_action bytes)
     (field ev_buf buf)
-    (field cfg NativeAppConfig))
+    (field cfg DesktopAppConfig))
 
-  (fn native_app_config
+  (fn desktop_app_config
     (params (ref app_id bytes) (ref title bytes) (ref icon_name bytes) (val width i64) (val height i64))
     (eff alloc)
     (req (and (le (len app_id) 128) (le (len title) 127) (le (len icon_name) 128)))
-    (ret NativeAppConfig)
-    (body (ret (new NativeAppConfig app_id title icon_name width height TRAY_MODE_OPTIONAL true title))))
+    (ret DesktopAppConfig)
+    (body (ret (new DesktopAppConfig app_id title icon_name width height TRAY_MODE_OPTIONAL true title))))
 
-  (fn native_app_bridge_script
+  (fn desktop_app_bridge_script
     (params)
     (eff alloc)
     (ens (gt (len result) 0))
@@ -56,21 +56,21 @@
     (body
       (ret "window.paveSend=function(a){location.hash='#pave:'+a+':'+Date.now();if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.pave){window.webkit.messageHandlers.pave.postMessage(a);}};")))
 
-  (fn native_app_open
-    (params (ref cfg NativeAppConfig))
+  (fn desktop_app_open
+    (params (ref cfg DesktopAppConfig))
     (eff alloc ffi)
-    (ret NativeApp)
+    (ret DesktopApp)
     (body
       (let_mut safe_icon "application-x-executable")
       (if (and (gt (len (get cfg icon_name)) 0) (le (len (get cfg icon_name)) 128))
         (then (set safe_icon (get cfg icon_name))))
-      (let_mut safe_tip "Pave Native")
+      (let_mut safe_tip "Pave Desktop")
       (if (and (gt (len (get cfg initial_tooltip)) 0) (le (len (get cfg initial_tooltip)) 127))
         (then (set safe_tip (get cfg initial_tooltip))))
       (let_mut safe_id "cc.westness.terrane.app")
       (if (and (gt (len (get cfg app_id)) 0) (le (len (get cfg app_id)) 128))
         (then (set safe_id (get cfg app_id))))
-      (let_mut safe_title "Pave Native")
+      (let_mut safe_title "Pave Desktop")
       (if (and (gt (len (get cfg title)) 0) (le (len (get cfg title)) 128))
         (then (set safe_title (get cfg title))))
       (let tray (call tr::tray_open safe_icon safe_tip))
@@ -82,10 +82,10 @@
       (let ntf (call nf::notify_open safe_title))
       (let ev_buf (alloc 5))
       (if (or (not (call wv::webview_is_ready win)) (and (eq (get cfg tray_mode) TRAY_MODE_REQUIRED) (not has_tray)))
-        (then (ret (new NativeApp win tray ntf has_tray false false true false "" ev_buf cfg))))
+        (then (ret (new DesktopApp win tray ntf has_tray false false true false "" ev_buf cfg))))
       (do (call wv::webview_set_app_id win safe_id))
       (if (not (call wv::webview_create_window win safe_title (get cfg width) (get cfg height)))
-        (then (ret (new NativeApp win tray ntf has_tray false false true false "" ev_buf cfg))))
+        (then (ret (new DesktopApp win tray ntf has_tray false false true false "" ev_buf cfg))))
       (do (call wv::webview_set_icon_name win safe_icon))
       (do (call tr::tray_attach_window tray (call wv::webview_hwnd win)))
       (let_mut dark_i (call tr::tray_detected_dark_theme tray))
@@ -96,10 +96,10 @@
       (if (and (get cfg hide_on_close) has_tray)
         (then (set hoc (call wv::webview_enable_hide_on_close win))))
       (do (call wv::webview_enable_action_bridge win))
-      (ret (new NativeApp win tray ntf has_tray hoc true is_dark true "" ev_buf cfg))))
+      (ret (new DesktopApp win tray ntf has_tray hoc true is_dark true "" ev_buf cfg))))
 
-  (fn native_app_is_running
-    (params (ref app NativeApp))
+  (fn desktop_app_is_running
+    (params (ref app DesktopApp))
     (eff alloc ffi)
     (ret bool)
     (body
@@ -108,34 +108,34 @@
         (then (ret true)))
       (ret (call wv::webview_is_open (get app win)))))
 
-  (fn native_app_is_dark
-    (params (ref app NativeApp))
+  (fn desktop_app_is_dark
+    (params (ref app DesktopApp))
     (eff)
     (ret bool)
     (body (ret (get app is_dark))))
 
-  (fn native_app_last_action
-    (params (ref app NativeApp))
+  (fn desktop_app_last_action
+    (params (ref app DesktopApp))
     (eff)
     (ret bytes)
     (body (ret (get app last_action))))
 
-  (fn native_app_load_html
-    (params (ref app NativeApp) (ref html bytes))
+  (fn desktop_app_load_html
+    (params (ref app DesktopApp) (ref html bytes))
     (eff alloc ffi)
     (req (le (len html) 65535))
     (ret bool)
     (body (ret (call wv::webview_load_html (get app win) html "http://127.0.0.1/"))))
 
-  (fn native_app_eval_js
-    (params (ref app NativeApp) (ref script bytes))
+  (fn desktop_app_eval_js
+    (params (ref app DesktopApp) (ref script bytes))
     (eff alloc ffi)
     (req (le (len script) 65535))
     (ret bool)
     (body (ret (call wv::webview_eval_js (get app win) script))))
 
-  (fn native_app_set_tooltip
-    (params (mut app NativeApp) (ref tip bytes))
+  (fn desktop_app_set_tooltip
+    (params (mut app DesktopApp) (ref tip bytes))
     (eff alloc ffi)
     (req (le (len tip) 127))
     (ret bool)
@@ -143,8 +143,8 @@
       (if (not (get app has_tray)) (then (ret false)))
       (ret (call tr::tray_set_tooltip (get app tray) tip))))
 
-  (fn native_app_set_visible
-    (params (mut app NativeApp) (val visible bool))
+  (fn desktop_app_set_visible
+    (params (mut app DesktopApp) (val visible bool))
     (eff alloc ffi)
     (ret unit)
     (body
@@ -152,8 +152,8 @@
       (do (call wv::webview_set_visible (get app win) visible))
       (ret unit)))
 
-  (fn native_app_notify
-    (params (ref app NativeApp) (ref title bytes) (ref body bytes) (val critical bool))
+  (fn desktop_app_notify
+    (params (ref app DesktopApp) (ref title bytes) (ref body bytes) (val critical bool))
     (eff alloc ffi)
     (req (and (le (len title) 255) (le (len body) 1024)))
     (ret bool)
@@ -162,8 +162,8 @@
       (let urg (select critical nf::NOTIFY_URGENCY_CRITICAL nf::NOTIFY_URGENCY_NORMAL))
       (ret (call nf::notify_send (get app ntf) title body urg 5000))))
 
-  (fn native_app_save_file
-    (params (ref app NativeApp) (ref title bytes) (ref default_name bytes))
+  (fn desktop_app_save_file
+    (params (ref app DesktopApp) (ref title bytes) (ref default_name bytes))
     (eff alloc ffi)
     (req (and (le (len title) 256) (le (len default_name) 256)))
     (ret bytes)
@@ -177,7 +177,7 @@
       (ret chosen)))
 
   (fn apply_theme
-    (params (mut app NativeApp) (val dark bool))
+    (params (mut app DesktopApp) (val dark bool))
     (eff alloc ffi)
     (ens (and (ge result 3) (le result 4)))
     (ret i64)
@@ -190,7 +190,7 @@
       (ret (select dark APP_EVENT_THEME_DARK APP_EVENT_THEME_LIGHT))))
 
   (fn handle_win32_msg
-    (params (mut app NativeApp) (val msg i64) (val lparam i64))
+    (params (mut app DesktopApp) (val msg i64) (val lparam i64))
     (eff alloc ffi)
     (ens (and (ge result 0) (le result 6)))
     (ret i64)
@@ -200,7 +200,7 @@
         (then
           (if (and (get app hide_on_close) (get app has_tray))
             (then
-              (do (call native_app_set_visible app false))
+              (do (call desktop_app_set_visible app false))
               (ret APP_EVENT_TOGGLE_WINDOW)))
           (set_field app running false)
           (ret APP_EVENT_CLOSE)))
@@ -212,7 +212,7 @@
       ; WM_APP+1 (0x8001) tray callback: WM_LBUTTONUP (0x0202) or WM_LBUTTONDBLCLK (0x0203)
       (if (and (eq msg 32769) (or (eq lparam 514) (eq lparam 515)))
         (then
-          (do (call native_app_set_visible app (not (get app visible))))
+          (do (call desktop_app_set_visible app (not (get app visible))))
           (ret APP_EVENT_TOGGLE_WINDOW)))
       ; WM_SETTINGCHANGE (0x001A) -> re-sync Win32 light/dark theme
       (if (eq msg 26)
@@ -222,7 +222,7 @@
       (ret APP_EVENT_NONE)))
 
   (fn poll_ring_event
-    (params (mut app NativeApp))
+    (params (mut app DesktopApp))
     (eff alloc ffi)
     (ens (and (ge result 0) (le result 6)))
     (ret i64)
@@ -236,7 +236,7 @@
         (then
           (if (and (get app hide_on_close) (get app has_tray))
             (then
-              (do (call native_app_set_visible app false))
+              (do (call desktop_app_set_visible app false))
               (ret APP_EVENT_TOGGLE_WINDOW)))
           (set_field app running false)
           (ret APP_EVENT_CLOSE)))
@@ -251,14 +251,14 @@
           (ret APP_EVENT_NONE)))
       (if (eq slot tr::TRAY_SLOT_ACTIVATE)
         (then
-          (do (call native_app_set_visible app (not (get app visible))))
+          (do (call desktop_app_set_visible app (not (get app visible))))
           (ret APP_EVENT_TOGGLE_WINDOW)))
       (if (eq slot wv::WEBVIEW_SLOT_WIN32_WNDPROC)
         (then (ret (call handle_win32_msg app a1 a3))))
       (ret APP_EVENT_NONE)))
 
-  (fn native_app_poll_event
-    (params (mut app NativeApp))
+  (fn desktop_app_poll_event
+    (params (mut app DesktopApp))
     (eff alloc ffi)
     (ens (and (ge result 0) (le result 6)))
     (ret i64)
@@ -270,7 +270,7 @@
       (let tev (call tr::tray_poll_event (get app tray)))
       (if (or (eq tev tr::TRAY_EVENT_ACTIVATE) (eq tev tr::TRAY_EVENT_MENU_TOGGLE))
         (then
-          (do (call native_app_set_visible app (not (get app visible))))
+          (do (call desktop_app_set_visible app (not (get app visible))))
           (ret APP_EVENT_TOGGLE_WINDOW)))
       (if (eq tev tr::TRAY_EVENT_MENU_EXPORT)
         (then
@@ -284,8 +284,8 @@
       (if (eq tev tr::TRAY_EVENT_THEME_LIGHT) (then (ret (call apply_theme app false))))
       (ret (call poll_ring_event app))))
 
-  (fn native_app_pump_sleep_ms
-    (params (mut app NativeApp) (val total_ms i64))
+  (fn desktop_app_pump_sleep_ms
+    (params (mut app DesktopApp) (val total_ms i64))
     (eff alloc clock ffi)
     (req (and (ge total_ms 0) (le total_ms 60000)))
     (ens (and (ge result 0) (le result 6)))
@@ -294,15 +294,15 @@
       (let slices (div (add total_ms 49) 50))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i slices))) (decreases (sub slices i))
-             (and (lt i slices) (call native_app_is_running app))
-        (let ev (call native_app_poll_event app))
+             (and (lt i slices) (call desktop_app_is_running app))
+        (let ev (call desktop_app_poll_event app))
         (if (ne ev APP_EVENT_NONE) (then (ret ev)))
         (do (call clk::sleep_ms 50))
         (set i (add i 1)))
       (ret APP_EVENT_NONE)))
 
-  (fn native_app_close
-    (params (mut app NativeApp))
+  (fn desktop_app_close
+    (params (mut app DesktopApp))
     (eff alloc ffi)
     (ret unit)
     (body
