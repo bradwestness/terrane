@@ -474,6 +474,18 @@
     (ens (ge (len result) 0))
     (ret bytes)
     (body
+      (let no_skip (alloc 1))
+      (store no_skip 0 0)
+      (ret (call generate_vcs_mode_skip src ast mode no_skip))))
+
+  ; Mode-parameterized VC generator skipping functions with `skip_mask[fi] != 0` while preserving contracts & call graph.
+  (fn generate_vcs_mode_skip
+    (params (ref src bytes) (ref ast buf) (val mode i64) (ref skip_mask buf))
+    (eff alloc)
+    (req (and (ge mode 0) (le mode 2)))
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
       (let ast_len (len ast))
       (if (lt ast_len 4) (then (ret (alloc_bytes 0))))
       (let parse_status (load ast 0))
@@ -848,7 +860,8 @@
               (if (eq (load_u8 src (add fs_off ci)) 58)
                 (then (set is_dep_fn 1) (break)))
               (set ci (add ci 1)))))
-        (if (and (ge first_cl 0) (eq is_dep_fn 0))
+        (let skip_fn (and (lt fi (len skip_mask)) (ne (load skip_mask fi) 0)))
+        (if (and (ge first_cl 0) (eq is_dep_fn 0) (not skip_fn))
           (then
             (let _pr (call cg_prepare_fn_rec st fn_dec adj_head edge_to edge_next edge_clos fn_count fi cg_vis cg_stamp cg_stk))
             (arena_scope

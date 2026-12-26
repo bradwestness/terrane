@@ -43,6 +43,34 @@ permanently bounded under `16 MiB`.
 
 - Unchecked: `writes live filesystem proof shard index with bounded rollover; covered by native CLI cache integration tests`
 
+### `fn_proof_shard_path(key_hex: bytes) -> bytes`
+
+Maps a 64-character lowercase hex per-function proof digest to its compact 256-bucket shard path
+`.terrane/cache/proofs/f<b0><b1>.idx`, or `""` if `key_hex` is not valid 64-hex.
+
+- Returns `len(result) == 0 or len(result) == 29`
+
+| key_hex | returns |
+| --- | --- |
+| "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" | ".terrane/cache/proofs/faf.idx" |
+| "001349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" | ".terrane/cache/proofs/f00.idx" |
+| "badkey" | "" |
+
+### `fn_proof_cache_get(key_hex: bytes) -> int`
+
+Looks up per-function proof digest `key_hex` in `.terrane/cache/proofs/f<xx>.idx`, returning the
+cached proved obligation count (`>= 0`) on hit or `-1` on miss.
+
+- Returns `result >= -1`
+- Unchecked: `reads live filesystem per-function proof shard index; covered by native CLI incremental cache tests`
+
+### `fn_proof_cache_put(key_hex: bytes, count: int) -> unit`
+
+Records `(key_hex, count)` (`0 <= count <= 99999999`) in `.terrane/cache/proofs/f<xx>.idx` with
+bounded `1,024 -> 512` rollover so per-function incremental proof caches stay permanently bounded.
+
+- Unchecked: `writes live filesystem per-function proof shard index; covered by native CLI incremental cache tests`
+
 ### `cache_touch_and_prune(subdir: bytes, fname: bytes, max_entries: int) -> int`
 
 Appends `fname` to `.terrane/cache/<subdir>/.index` and, whenever entry count exceeds

@@ -17,9 +17,7 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
   - *Weir & Verified Rules Engine on Kafka* (`ext/weir` + `ext/rules` + `examples/ruleflow` — Mermaid stocks-and-flows, per-rule `.trn.v.md` Z3 proofs, `ext/kafka`, `ext/cel`, and live Kafka Testcontainers).
   - *Follow-up demos:* Browser Wasm & zero-JS PWAs/WebRTC (`examples/peercall`, `examples/skypulse`), Deterministic Simulation Testing (`std/sim`) + enterprise Testcontainers, and the agent-first MCP Oracle (`terrane-mcp`). *(Pave Full-Stack Web Framework video rendered and ready for YouTube upload/embed.)*
 
-## Next — Verification Depth, TCB Hardening & Upstream Benchmark Tracking
-- **Verification Depth & TCB Shrinkage (Sub-100ms Incremental Loop):**
-  - *Per-Function Incremental Verification & `.trno` Caching:* Re-prove and re-emit only modified functions in a module for sub-100ms edit-verify-build turnaround in tight agent loops.
+## Next — Upstream Benchmark Tracking
 - **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2176` and `the-benchmarker/web-frameworks#11071`), publish `v0.14.0` GHCR image for full HTTP/1.1 compliance (`170/170`) and non-blocking pipelined Postgres multiplexing, address any maintainer feedback, and record published official leaderboard results.
 
 ## Later — 1.0 Launch & Ecosystem
