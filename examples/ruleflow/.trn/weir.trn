@@ -1,0 +1,96 @@
+; Weir stocks-and-flows bridge for `examples/ruleflow` (`Only: alloc`).
+(module examples/ruleflow/weir
+  (use ext/weir/graph as gr)
+  (use ext/weir/sim as sim)
+  (use ext/weir/runtime as rt)
+  (use ext/weir/ui as ui)
+
+  (const NODE_PAYMENTS_IN i64 0)
+  (const NODE_FRAUD_VALVE i64 1)
+  (const NODE_APPROVED_LEDGER i64 2)
+  (const NODE_SETTLEMENT_LEDGER i64 3)
+  (const NODE_REVIEW_QUEUE i64 4)
+  (const NODE_QUARANTINE_VAULT i64 5)
+  (const NODE_SETTLED_SINK i64 6)
+  (const NODE_PAYMENTS_DLQ i64 7)
+
+  (fn route_to_weir_node
+    (params (val route i64))
+    (eff)
+    (ens (and (ge result 2) (le result 7) (ne result 6)))
+    (ret i64)
+    (body
+      (if (eq route 0) (then (ret NODE_APPROVED_LEDGER)))
+      (if (eq route 1) (then (ret NODE_SETTLEMENT_LEDGER)))
+      (if (eq route 2) (then (ret NODE_REVIEW_QUEUE)))
+      (if (eq route 3) (then (ret NODE_QUARANTINE_VAULT)))
+      (ret NODE_PAYMENTS_DLQ)))
+
+  (fn build_ruleflow_topology
+    (params)
+    (eff alloc)
+    (ens (and (ge (get result node_count) 0) (le (get result node_count) 8)
+              (ge (get result edge_count) 0) (le (get result edge_count) 10)))
+    (ret gr::WeirGraph)
+    (body
+      (let_mut g (call gr::graph_new))
+      (let n0 (call gr::graph_add_node g "payments_in" "Payments Inbound [net]" gr::NODE_SIGNAL 1 false))
+      (let n1 (call gr::graph_add_node g "fraud_valve" "RuleFlow Fraud Valve [damped 20..60 cd=2]" gr::NODE_VALVE 0 true))
+      (let n2 (call gr::graph_add_node g "approved_ledger" "Approved Ledger [0..1000000]" gr::NODE_STOCK 0 false))
+      (let n3 (call gr::graph_add_node g "settlement_ledger" "Settlement Ledger [0..1000000]" gr::NODE_STOCK 0 false))
+      (let n4 (call gr::graph_add_node g "review_queue" "Manual Review Queue [0..100]" gr::NODE_STOCK 0 false))
+      (let n5 (call gr::graph_add_node g "quarantine_vault" "Fraud Quarantine [0..100000]" gr::NODE_STOCK 0 false))
+      (let n6 (call gr::graph_add_node g "settled_sink" "Settled Sink [net]" gr::NODE_SINK 1 false))
+      (let n7 (call gr::graph_add_node g "payments_dlq" "Payments DLQ [net]" gr::NODE_DLQ 1 false))
+      (let _b2 (call gr::graph_set_stock_bounds g n2 0 0 1000000 50))
+      (let _b3 (call gr::graph_set_stock_bounds g n3 0 0 1000000 50))
+      (let _b4 (call gr::graph_set_stock_bounds g n4 0 0 100 10))
+      (let _b5 (call gr::graph_set_stock_bounds g n5 0 0 100000 0))
+      (let _g1 (call gr::graph_set_gate_config g n1 20 60 2))
+      (let _e0 (call gr::graph_add_edge g n0 n1 gr::EDGE_FLOW "ingest" 1))
+      (let _e1 (call gr::graph_add_edge g n1 n2 gr::EDGE_FLOW "approve" 5))
+      (let _e2 (call gr::graph_add_edge g n1 n3 gr::EDGE_FLOW "settle" 3))
+      (let _e3 (call gr::graph_add_edge g n1 n4 gr::EDGE_FLOW "review" 2))
+      (let _e4 (call gr::graph_add_edge g n1 n5 gr::EDGE_FLOW "block" 1))
+      (let _e5 (call gr::graph_add_edge g n2 n6 gr::EDGE_FLOW "settled" 1))
+      (let _e6 (call gr::graph_add_edge g n3 n6 gr::EDGE_FLOW "settled" 1))
+      (let _e7 (call gr::graph_add_edge g n4 n6 gr::EDGE_FLOW "cleared" 1))
+      (let _e8 (call gr::graph_add_edge g n4 n1 gr::EDGE_FEEDBACK "backpressure" 1))
+      (let _e9 (call gr::graph_add_edge g n1 n7 gr::EDGE_DLQ "shed_or_invalid" 1))
+      (ret g)))
+
+  (fn new_ruleflow_engine
+    (params)
+    (eff alloc)
+    (ens (and (ge (get result node_count) 0) (le (get result node_count) 64) (eq (get result ticks) 0)))
+    (ret rt::WeirEngine)
+    (body
+      (let g (call build_ruleflow_topology))
+      (ret (call rt::engine_new g))))
+
+  (fn apply_route_to_weir
+    (params (mut we rt::WeirEngine) (val route i64))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let dest (call route_to_weir_node route))
+      (ret (call rt::engine_apply_signal_route we 1 NODE_FRAUD_VALVE dest NODE_PAYMENTS_DLQ))))
+
+  (fn run_ruleflow_sim
+    (params (val ticks i64) (val inflow i64))
+    (eff alloc)
+    (ens (implies (or (lt ticks 1) (gt ticks 1000) (lt inflow 0) (gt inflow 1000000)) (not (get result ok))))
+    (ret sim::SimResult)
+    (body
+      (let g (call build_ruleflow_topology))
+      (ret (call sim::sim_run_constant g ticks inflow))))
+
+  (fn render_ruleflow_ui
+    (params (ref path bytes) (ref we rt::WeirEngine))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (ret (call ui::ui_http_response path "RuleFlow Weir Control Plane" we))))
+)

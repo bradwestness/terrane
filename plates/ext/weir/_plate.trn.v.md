@@ -17,6 +17,13 @@ Provides:
 - **`ext/weir/sim` (`Only: alloc`):** Deterministic in-memory "what-if" system-dynamics simulator
   stepping stocks, feedback damping gates, and weighted flow edges over discrete ticks with exact
   conservation accounting and JSON / CSV trajectory exporters.
+- **`ext/weir/runtime` (`Only: alloc`):** Live `WeirEngine` state machine coupling a validated
+  `WeirGraph` with live bounded stocks, hysteresis/cooldown valve gates, conserved event routing,
+  unified connector JSON envelopes (Kafka/NATS/AMQP/webhooks/cron), SQL snapshot DDL/INSERT
+  emitters, and live RFC 8259 telemetry snapshots.
+- **`ext/weir/ui` (`Only: alloc`):** Zero-Node **Pave** Control-Plane Dashboard & SSE renderer
+  with inline Lucide SVG icons, live stock utilization bars, damping gate badges, conservation
+  status, Mermaid topology view, and ready-to-serve HTTP/1.1 + `text/event-stream` responses.
 
 ## Permissions
 - Only: `alloc`
@@ -24,6 +31,7 @@ Provides:
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/html` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 
 ## Limits

@@ -11,6 +11,7 @@ Every extension is **100% self-hosted in Terrane** with zero ambient authority: 
 ## Topic Guides
 
 - **[[Pave Web Framework|Pave-Web-Framework]]** (`ext/pave`) — Full 9-page guide for 100% Terrane HATEOAS web apps: routing, compile-time views/layouts, fingerprinted assets, browser Wasm client, forms/flash, auth/CSRF/CSP/OIDC, SSE/WS PubSub, ops & testing.
+- **[[Weir Stocks & Flows Framework|Weir]]** (`ext/weir` + `terrane gen weir`) — Z3-verified bounded stocks, flap-free damping valves, Mermaid flowchart topology generator, deterministic what-if simulator, live runtime engine, and zero-Node Pave control-plane UI.
 - **[[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]]** (`ext/http`, `ext/tls`, `ext/grpc`, `ext/brotli`) — Zero-alloc multi-core `ext/http/app`, HTTP/1.1 + HTTP/2 client & server, SSE/multipart, WebSockets, pure-Terrane TLS 1.3 & mTLS, gRPC + `## Grpc`, and opt-in Brotli.
 - **[[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]** (`ext/auth`, `ext/cel`, `ext/rules`) — JWT/JWS/JWKS (`HS256`/`EdDSA`/`ES256`/`RS256`), AEAD cookie sessions & key rotation, CSRF, OAuth 2.0 PKCE + cached-JWKS OIDC, Azure Entra WLI/Managed Identity, CEL evaluation/HTTP/SQL pushdown, and Z3-verifiable NRules-style production rules (`ext/rules/{core,ruleset,session}`).
 - **[[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]]** (`ext/sql`, `ext/postgres`, `ext/mysql`, `ext/mssql`, `ext/sqlite`, `ext/libsql`, `ext/storage`) — Unified TLV parameters, PostgreSQL v3, MySQL 8, SQL Server TDS 8.0 / `FEDAUTH`, embedded AOT SQLite 3.55.0, libSQL/Turso, TTL cache, and CRC-32C WAL KV.
@@ -58,6 +59,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `router`, `static`, `testing` | [[Pave Web Framework|Pave-Web-Framework]] |
+| `ext/weir` | `stock`, `graph`, `sim`, `runtime`, `ui` | [[Weir Stocks & Flows Framework|Weir]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/grpc` | `client`, `frame`, `server` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |

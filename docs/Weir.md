@@ -1,0 +1,105 @@
+# Weir — Verified Stocks, Flows & Systems-Thinking Framework
+
+**Weir** (`plates/ext/weir` + `terrane gen weir`) is Terrane's sibling framework to **[[Pave Web Framework|Pave-Web-Framework]]** for building Z3-verified event-flow, backpressure, and systems-thinking applications. Instead of scattering queues, circuit breakers, DLQs, and ledger accounting across ad-hoc imperative handlers, you author a human-readable **Mermaid `flowchart`** topology and **VerifiedMark** contracts (`.trn.v.md`), simulate bursts offline before deploying, and run a single bare-metal binary with live conservation checks and a zero-Node Pave control-plane dashboard.
+
+> **Spec-first workflow:** Humans author the Mermaid topology (`.md` / `.trn.v.md`), `## Permissions` ceilings, and business rule specs (`ext/rules`). `terrane gen weir` mechanically validates the topology and generates Z3-verified wiring (`topology` + `stocks` + BLAKE3 `gen.lock`) without expanding the core compiler TCB.
+
+---
+
+## Core Mental Model (Stocks & Flows)
+
+Weir maps classic systems-thinking primitives directly onto typed Mermaid flowchart shapes and edge arrows:
+
+| Primitive | Mermaid Syntax | Meaning & Mechanical Guarantee |
+| :--- | :--- | :--- |
+| **Signal** | `id(["Label [net]"])` | Entry event stream (Kafka topic, NATS subject, AMQP queue, HTTP webhook, or cron tick). Every topology requires `>= 1` Signal and every Signal must route to an outgoing flow. |
+| **Valve** | `id{"Label [damped 20..60 cd=2]"}` | Decision / routing node (`ext/rules` or `ext/cel`). **Every Valve MUST declare a `==>` DLQ fallback edge.** Marking `[damped lo..hi cd=N]` attaches a Schmitt-trigger hysteresis + cooldown `DampingGate` that breaks feedback cycles. |
+| **Stock** | `id[("Label [0..100] init=0 drain=10")]` | Bounded accumulator, queue, vault, or ledger. Z3 proves `min_level <= level <= max_level` and exact accounting `level == initial + total_in - total_out` at compile time. |
+| **Sink** | `id["Label [net]"]` | Terminal downstream output (external topic, database write, webhook). Proved to have **zero outgoing edges**. |
+| **DLQ** | `id[["Label [net]"]]` | Mandatory dead-letter / backpressure shedding sink. Terminal, reachable, and required for every Valve. |
+
+### Edge Kinds
+
+- **`-->` / `-->|label @weight|`** (`EDGE_FLOW`): Normal weighted flow routing (default weight `1`).
+- **`-.->` / `-.->|label|`** (`EDGE_FEEDBACK`): Feedback observation edge from a `Stock` back to a `[damped]` `Valve`. Any directed cycle that does **not** pass through a `[damped]` Valve is rejected at build time (`ERR_UNDAMPED_CYCLE`).
+- **`==>` / `==>|label|`** (`EDGE_DLQ`): Mandatory failure / overflow / backpressure shedding edge targeting a `[[DLQ]]` node.
+
+---
+
+## Modules in `plates/ext/weir` (`Only: alloc`)
+
+All five modules in `ext/weir` are strictly **`Only: alloc`** (zero ambient `net`, `fs`, `io`, `clock`, or `rng`), so your topology logic, stock math, what-if simulator, live state engine, and Pave UI HTML/SSE renderers remain 100% pure, deterministic, and offline-testable while your application wires capability-scoped connectors (`ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app`, `ext/sqlite`, `ext/postgres`, `ext/resilience`) at the outer boundary.
+
+| Module | Role | Key Exports |
+| :--- | :--- | :--- |
+| **`ext/weir/stock`** | Bounded stocks, atomic transfers & flap-free damping valves | `stock_new`, `stock_inflow`, `stock_outflow`, `stock_inflow_clamped`, `stock_outflow_clamped`, `stock_transfer`, `stock_utilization_bps`, `damping_gate_new`, `damping_gate_step`, `damping_gate_allow_amount`, `stock_to_json` |
+| **`ext/weir/graph`** | Typed `WeirGraph` builder, static structural verifier & exporters | `graph_new`, `graph_add_node`, `graph_set_stock_bounds`, `graph_set_gate_config`, `graph_add_edge`, `graph_validate`, `graph_to_mermaid`, `graph_to_json` |
+| **`ext/weir/sim`** | Deterministic "what-if" system-dynamics simulator | `sim_run_schedule`, `sim_run_constant`, `sim_level_at`, `sim_result_to_json`, `sim_result_to_csv` |
+| **`ext/weir/runtime`** | Live `WeirEngine`, unified connector envelopes & SQL snapshots | `engine_new`, `engine_apply_signal_route`, `engine_drain_stock`, `engine_step_gates`, `engine_is_conserved`, `engine_snapshot_json`, `engine_envelope_json`, `engine_sql_snapshot_ddl`, `engine_sql_snapshot_insert` |
+| **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard & SSE renderer | `ui_dashboard_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_http_response` |
+
+---
+
+## Workflow: From Mermaid Spec to Verified Binary
+
+### 1. Author a Human-Readable Weir Topology (`topology.md`)
+
+```markdown
+# Payments Weir Topology
+
+## Permissions
+- Only: `alloc, net`
+
+```mermaid
+flowchart LR
+  payments_in(["Payments In [net]"]) -->|ingest| fraud_valve{"Fraud Valve [damped 20..60 cd=2]"}
+  fraud_valve -->|review @1| review_queue[("Review Queue [0..100] init=0 drain=10")]
+  fraud_valve -->|approve @3| approved_ledger[("Approved Ledger [0..10000] init=0 drain=50")]
+  review_queue -->|cleared| settled_sink["Settled Sink [net]"]
+  approved_ledger -->|settled| settled_sink
+  review_queue -.->|backpressure| fraud_valve
+  fraud_valve ==>|shed| payments_dlq[["Payments DLQ [net]"]]
+```
+```
+
+### 2. Generate & Z3-Verify the Weir Plate (`terrane gen weir`)
+
+```bash
+# Parse Mermaid, validate topology & ## Permissions ceiling, emit verified Plate + gen.lock
+terrane gen weir topology.md --name payments_weir -o plates/payments_weir
+
+# Prove every generated stock bound, conservation transfer, and topology invariant with Z3
+terrane verify plates/payments_weir
+
+# Fail closed in CI if topology.md or any generated file drifts
+terrane gen --check plates/payments_weir topology.md
+```
+
+`terrane gen weir` fails closed before writing files if:
+- Any `Valve` is missing a `==>` DLQ fallback edge,
+- Any feedback cycle lacks a `[damped]` Valve (`undamped feedback cycle`),
+- Any node is unreachable from a `Signal` or any `Sink`/`DLQ` has outgoing edges,
+- Any `Stock` violates `min <= init <= max`, or
+- Any node capability tag (`[net]`, `[fs]`, `[io]`, `[clock]`, `[rng]`, `[proc]`, `[http]`, `[db]`) exceeds the Markdown's `## Permissions` ceiling.
+
+### 3. Simulate Spike / Backpressure Scenarios Offline
+
+Use `ext/weir/sim` (`sim_run_constant` or `sim_run_schedule`) to verify burst handling, damping gate stability, and exact mass conservation (`total_injected == sum(stock_deltas) + total_sunk + total_dlq`) before touching live brokers:
+
+```bash
+# Flagship example: RuleFlow on Weir + per-rule ext/rules specs
+terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format json
+terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format csv
+```
+
+### 4. Wire Live Connectors & Pave Control-Plane Dashboard
+
+- **Live engine (`ext/weir/runtime`):** Feed incoming events from `ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app` webhooks, or `ext/host/cron` through `engine_apply_signal_route`. Persist durable checkpoints to `ext/sqlite` or `ext/postgres` with `engine_sql_snapshot_ddl` + `engine_sql_snapshot_insert`.
+- **Zero-Node Control Plane (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for live HTML (`/`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), and live SSE (`/events`):
+
+```bash
+# Run RuleFlow's built-in Weir control-plane dashboard locally
+terrane run examples/ruleflow -- monitor --port 8090
+```
+
+See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + Apache Kafka reference application.

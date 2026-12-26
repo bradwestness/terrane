@@ -15,8 +15,10 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `std/cli` (allow: `alloc`)
 - `std/io` (allow: `alloc, io`)
 - `std/time` (allow: `clock`)
+- `std/net` (allow: `alloc, net`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/rules` (allow: `alloc`)
+- `ext/weir` (allow: `alloc`)
 - `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 
@@ -55,6 +57,6 @@ outside `1..=65535`).
 | "127.0.0.1:99999" | 9092 |
 
 ### `main(args: bytes) -> int`
-Runs the `ruleflow` CLI (`demo`, `eval`, `seed`, `run`, `--help`, `--version`).
+Runs the `ruleflow` CLI (`demo`, `eval`, `simulate`, `monitor`, `seed`, `run`, `--help`, `--version`).
 - Returns `result >= 0`
-- Unchecked: `CLI entrypoint performing console I/O and optional Kafka network streaming; verified by unit suite, mock-broker E2E, and real-Kafka Testcontainers integration test`
+- Unchecked: `CLI entrypoint performing console I/O, optional Pave Weir control-plane HTTP server, and optional Kafka network streaming; verified by unit suite, mock-broker E2E, and real-Kafka Testcontainers integration test`
