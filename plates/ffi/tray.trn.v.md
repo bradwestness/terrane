@@ -23,6 +23,7 @@ Capability-gated dynamic C FFI binding to native OS system tray / menu bar icons
 - `TRAY_EVENT_MENU_QUIT = 4`
 - `TRAY_EVENT_THEME_DARK = 5`
 - `TRAY_EVENT_THEME_LIGHT = 6`
+- `TRAY_SLOT_ACTIVATE = 2`
 
 ## Permissions
 - Only: `alloc, ffi`
@@ -41,7 +42,7 @@ Capability-gated dynamic C FFI binding to native OS system tray / menu bar icons
 - Overflow: checked
 
 ## Invariants
-- `TrayIcon`: `len(syms) == 12`
+- `TrayIcon`: `len(syms) == 16`
 
 ## Behavior
 
@@ -84,6 +85,17 @@ or `TRAY_BACKEND_NONE` (`0`).
 Returns the OS theme detected on startup or via live portal updates: `1` (dark), `0` (light), or
 `-1` (unknown / default).
 - Unchecked: `inspects live OS theme state detected via D-Bus portal`
+
+### `tray_set_app_info(t: TrayIcon, app_id: bytes, title: bytes) -> unit`
+Configures the application identifier and human-readable title reported over D-Bus SNI (`Id` and
+`Title` properties).
+- Given `len(app_id) <= 128 and len(title) <= 128`
+- Unchecked: `mutates app metadata on TrayIcon`
+
+### `tray_attach_window(t: TrayIcon, hwnd: int) -> unit`
+Attaches a native window handle (`HWND` on Windows) to `t` so `Shell_NotifyIconA` routes tray click
+callbacks to `WM_APP+1` (`0x8001`).
+- Unchecked: `stores native window handle on TrayIcon`
 
 ### `tray_show(t: TrayIcon, tooltip: bytes) -> bool`
 Creates and registers the native tray / menu bar item with initial `tooltip` / title text.

@@ -287,6 +287,7 @@
       (if (and (eq length 13) (eq h 616889820674505)) (then (ret 7)))
       (if (and (eq length 15) (eq h 8349870999522113)) (then (ret 2)))
       (if (and (eq length 12) (eq h 4130143855859292)) (then (ret 2)))
+      (if (and (eq length 14) (or (eq h 8543444480697495) (eq h 2525011769314548))) (then (ret 2)))
       (ret 0)))
 
   ; Maps browser `js.*` handle micro-kernel host ops to return type ID (2=i64, 4=bool, 5=unit, 7=bytes), or 0.

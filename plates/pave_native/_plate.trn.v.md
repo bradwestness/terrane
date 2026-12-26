@@ -1,0 +1,30 @@
+# pave_native
+
+**Pave Native** — the paved path for native desktop applications in Terrane across Linux, macOS,
+and Windows. Builds directly on Pave HTML/SVG UIs and quarantined `plates/ffi/*` OS bindings
+(`ffi/webview`, `ffi/tray`, `ffi/notify`, `ffi/dialog`, `ffi/cabi`) with zero bundled browser
+engines, zero localhost HTTP servers, and a bounded non-re-entrant native event ring:
+
+- `pave_native/app` — ergonomic cross-platform desktop application shell (`NativeAppConfig`,
+  `NativeApp`, hide-to-tray on close, live OS light/dark chrome sync, zero-HTTP WebView -> Terrane
+  action bridge, native tray/menu bar, desktop notifications, and Save dialogs).
+
+Quarantined outside `plates/ext/` so `plates/std/` and `plates/ext/` remain 100% `ffi`-free.
+
+## Permissions
+- Only: `alloc, io, clock, fs, ffi`
+
+## Dependencies
+- `std/time` (allow: `clock`)
+- `ffi/cabi` (allow: `alloc, ffi`)
+- `ffi/webview` (allow: `alloc, ffi`)
+- `ffi/tray` (allow: `alloc, ffi`)
+- `ffi/notify` (allow: `alloc, ffi`)
+- `ffi/dialog` (allow: `alloc, ffi`)
+
+## Limits
+- Wasm size: <= 128 KB
+- Memory: <= 4 MB
+- Fuel: <= 5,000,000
+- Max fn params: <= 10
+- Overflow: checked

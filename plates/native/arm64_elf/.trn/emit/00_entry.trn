@@ -138,6 +138,8 @@
           (do (call a64l_patch_got_adrp_x9 final_code (load st 140) data_rel))
           (do (call a64l_patch_got_adrp_x9 final_code (load st 141) data_rel))
           (do (call a64l_patch_got_adrp_x9 final_code (load st 142) data_rel))
+          (do (call a64l_patch_got_adrp_x9 final_code (load st 153) data_rel))
+          (do (call a64l_patch_got_adrp_x9 final_code (load st 154) data_rel))
           (let bin (call elf::pack_elf64_arm64_dyn_syms final_code ro_patched (load st 143)))
           (ret (call cs::finish_emit_binary bin))))
       (let bin (call elf::pack_elf64_arm64_syms final_code ro_patched (load st 143)))

@@ -374,35 +374,31 @@ terrane build . --native -o ./my-app</code></pre>
         <div class="arch-grid">
           <div class="arch-card">
             <div class="video-card-head">
-              <span class="status-pill status-shipped">Phase 1 Shipped</span>
+              <span class="status-pill status-shipped">Phases 1–2 Shipped</span>
             </div>
-            <h3>Live Native Tray, Theme Sync &amp; WebViews</h3>
+            <h3>Live Native Tray, Event Ring &amp; <code>pave_native/app</code></h3>
             <dl class="def-list">
               <div>
-                <dt>Zero-Dep Linux Tray</dt>
-                <dd>Pure Z3-verified D-Bus 1.0 codec (<code>ffi/dbus_wire</code> + <code>ffi/sni_wire</code>) over <code>AF_UNIX</code> registers native <code>org.kde.StatusNotifierItem</code> + <code>com.canonical.dbusmenu</code> icons on GNOME, KDE, and Waybar with zero <code>libayatana-appindicator3</code> dependency.</dd>
+                <dt>Zero-Dep Linux Tray &amp; Theme Sync</dt>
+                <dd>Pure Z3-verified D-Bus 1.0 codec (<code>ffi/dbus_wire</code> + <code>ffi/sni_wire</code>) registers native <code>StatusNotifierItem</code> + <code>DBusMenu</code> icons and subscribes to XDG Portal <code>color-scheme</code> (plus macOS <code>NSAppearance</code> and Windows <code>DWMWA_USE_IMMERSIVE_DARK_MODE</code>).</dd>
               </div>
               <div>
-                <dt>Live OS Theme Sync</dt>
-                <dd>Subscribes to <code>org.freedesktop.portal.Settings</code> (<code>color-scheme</code>) on Linux and <code>NSAppearance</code> on macOS—flipping both native window chrome and Pave CSS/SVG themes live.</dd>
+                <dt>Bounded Native Event Ring</dt>
+                <dd>Zero-RWX 16-slot / 64-entry non-re-entrant C trampoline across all 4 native targets powers hide-to-tray on close, zero-HTTP WebView-to-Terrane actions, macOS <code>NSStatusItem</code> clicks, and native Win32 <code>WndProc</code>.</dd>
               </div>
               <div>
-                <dt>Reference App</dt>
-                <dd><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> pairs a Z3-proved <code>Only: alloc</code> hysteresis alert core with live 1 Hz flicker-free sparklines, tray toggle/menu, Keychain, and SQLite export.</dd>
+                <dt><code>pave_native/app</code> &amp; Reference App</dt>
+                <dd>High-level desktop shell runtime powering <a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> (159 KB native binary with 1 Hz flicker-free sparklines, tray toggle/menu, hide-to-tray, WebView CSV export button, Keychain, and SQLite).</dd>
               </div>
             </dl>
           </div>
 
           <div class="arch-card">
             <div class="video-card-head">
-              <span class="status-pill status-progress">Phases 2–3 Next</span>
+              <span class="status-pill status-progress">Phase 3 Next</span>
             </div>
             <h3>Declarative <code>## App</code> Manifests &amp; One-Command Install</h3>
             <dl class="def-list">
-              <div>
-                <dt>Bounded FFI Event Ring</dt>
-                <dd>Non-re-entrant fixed-slot C trampoline across all 4 native targets unlocking hide-to-tray on window close, WebView-to-Terrane actions, macOS <code>NSMenu</code>, and Win32 <code>WndProc</code>.</dd>
-              </div>
               <div>
                 <dt><code>## App</code> Manifest</dt>
                 <dd>Declare <code>Id</code>, <code>Name</code>, single-source SVG <code>Icon</code>/<code>TrayIcon</code>, <code>Mode: tray|window</code>, <code>Theme: system</code>, and <code>SingleInstance</code> right in <code>_plate.trn.v.md</code>.</dd>
@@ -410,6 +406,10 @@ terrane build . --native -o ./my-app</code></pre>
               <div>
                 <dt><code>terrane bundle</code> &amp; <code>install</code></dt>
                 <dd>Emit and locally install Linux <code>.desktop</code> + hicolor icons, macOS <code>.app</code> bundles (<code>Info.plist</code> + <code>.icns</code>), and Windows PE icon/DPI manifests in one command.</dd>
+              </div>
+              <div>
+                <dt><code>terrane init --native</code></dt>
+                <dd>Scaffold a ready-to-run Pave Native desktop plate with Z3-verified pure core, declarative manifest, and native packaging scripts.</dd>
               </div>
             </dl>
           </div>

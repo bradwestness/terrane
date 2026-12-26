@@ -1,8 +1,8 @@
 # host_telemetry/main
 
-Cross-platform Host Telemetry Tray & WebView application shell wiring Z3-verified
-`host_telemetry/core` analytics, SVG sparklines, and hysteresis/cooldown alerts to quarantined
-`ffi/{telemetry,tray,webview,notify,dialog,keychain,sqlite}` OS bindings.
+Cross-platform Host Telemetry desktop app built on `pave_native/app`, wiring Z3-verified
+`host_telemetry/core` analytics, SVG sparklines, and hysteresis/cooldown alerts to live
+`ffi/{telemetry,dialog,keychain,sqlite}` OS bindings.
 
 ## Permissions
 - Only: `alloc, io, clock, fs, ffi`
@@ -12,10 +12,8 @@ Cross-platform Host Telemetry Tray & WebView application shell wiring Z3-verifie
 - `std/core` (allow: `pure`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
+- `pave_native/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
-- `ffi/tray` (allow: `alloc, ffi`)
-- `ffi/webview` (allow: `alloc, ffi`)
-- `ffi/notify` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)
 - `ffi/keychain` (allow: `alloc, ffi`)
 - `ffi/sqlite` (allow: `alloc, ffi`)

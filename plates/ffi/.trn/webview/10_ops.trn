@@ -1,0 +1,484 @@
+; WebView runtime operations: HTML/JS loading, event pump, dark chrome, hide-to-tray & JS action bridge.
+(module ffi/webview
+  (use ffi/cabi as c)
+
+  (fn webview_load_url
+    (params (ref w WebViewWindow) (ref url bytes))
+    (eff alloc ffi)
+    (req (le (len url) 2048))
+    (ret bool)
+    (body
+      (if (not (call is_http_url url)) (then (ret false)))
+      (let bk (get w backend))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let wv (get w view_ptr))
+          (let fp (load (get w syms) 5))
+          (if (or (eq wv 0) (eq fp 0)) (then (ret false)))
+          (let uz (call c::ffi_cstr url))
+          (do (call c::ffi_call2 fp wv (call c::ffi_bytes_ptr uz)))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WIN32)
+        (then
+          (let fp (load (get w syms) 14))
+          (if (eq fp 0) (then (ret false)))
+          (let args (call webview_edge_app_args url))
+          (if (or (eq (len args) 0) (gt (len args) 4096)) (then (ret false)))
+          (let az (call c::ffi_cstr args))
+          (let rc (call c::ffi_call6 fp 0 (call c::ffi_bytes_ptr "open\0") (call c::ffi_bytes_ptr "msedge.exe\0") (call c::ffi_bytes_ptr az) 0 1))
+          (ret (gt rc 32))))
+      (ret false)))
+
+  (fn webview_load_html
+    (params (ref w WebViewWindow) (ref html bytes) (ref base_url bytes))
+    (eff alloc ffi)
+    (req (and (le (len html) 65535) (le (len base_url) 1024)))
+    (ret bool)
+    (body
+      (let bk (get w backend))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let wv (get w view_ptr))
+          (let fp (load (get w syms) 6))
+          (if (or (eq wv 0) (eq fp 0)) (then (ret false)))
+          (let hz (call c::ffi_cstr html))
+          (let_mut bz "http://127.0.0.1/\0")
+          (if (gt (len base_url) 0) (then (set bz (call c::ffi_cstr base_url))))
+          (do (call c::ffi_call3 fp wv (call c::ffi_bytes_ptr hz) (call c::ffi_bytes_ptr bz)))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let wv (get w view_ptr))
+          (if (eq wv 0) (then (ret false)))
+          (let f_cls (load (get w syms) 11))
+          (let f_sel (load (get w syms) 12))
+          (let f_msg (load (get w syms) 13))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let s_load (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "loadHTMLString:baseURL:\0")))
+          (let hz (call c::ffi_cstr html))
+          (let ns_h (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr hz)))
+          (do (call c::ffi_call4 f_msg wv s_load ns_h 0))
+          (ret true)))
+      (ret false)))
+
+  (fn webview_pump_once
+    (params (ref w WebViewWindow) (val blocking bool))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (and (eq bk WEBVIEW_BACKEND_WEBKITGTK) (ne (load syms 9) 0))
+        (then
+          (let rc (call c::ffi_i32_sext (call c::ffi_call1 (load syms 9) (select blocking 1 0))))
+          (ret (ne rc 0))))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let f_push (load syms 16))
+          (let f_pop (load syms 17))
+          (let_mut pool 0)
+          (if (ne f_push 0) (then (set pool (call c::ffi_call0 f_push))))
+          (let cls_app (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSApplication\0")))
+          (let cls_date (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSDate\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let_mut got false)
+          (if (and (ne cls_app 0) (ne cls_date 0) (ne cls_str 0))
+            (then
+              (let app (call c::ffi_call2 f_msg cls_app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "sharedApplication\0"))))
+              (let dsel (select blocking "distantFuture\0" "distantPast\0"))
+              (let dt (call c::ffi_call2 f_msg cls_date (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr dsel))))
+              (let mode (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr "kCFRunLoopDefaultMode\0")))
+              (let s_next (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "nextEventMatchingMask:untilDate:inMode:dequeue:\0")))
+              (let ev (call c::ffi_call6 f_msg app s_next -1 dt mode 1))
+              (if (ne ev 0)
+                (then
+                  (do (call c::ffi_call3 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "sendEvent:\0")) ev))
+                  (do (call c::ffi_call2 f_msg app (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "updateWindows\0"))))
+                  (set got true)))))
+          (if (and (ne pool 0) (ne f_pop 0)) (then (do (call c::ffi_call1 f_pop pool))))
+          (ret got)))
+      (if (eq bk WEBVIEW_BACKEND_WIN32)
+        (then
+          (let f_peek (load syms 39))
+          (let f_tr (load syms 40))
+          (let f_dp (load syms 41))
+          (if (eq f_peek 0) (then (ret false)))
+          (let msg (alloc_bytes 48))
+          (let mp (call c::ffi_bytes_ptr msg))
+          (let ok (call c::ffi_i32_sext (call c::ffi_call5 f_peek mp 0 0 0 1)))
+          (if (eq ok 0) (then (ret false)))
+          (if (ne f_tr 0) (then (do (call c::ffi_call1 f_tr mp))))
+          (if (ne f_dp 0) (then (do (call c::ffi_call1 f_dp mp))))
+          (ret true)))
+      (ret false)))
+
+  (fn webview_is_open
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let win (get w win_ptr))
+      (if (eq win 0) (then (ret false)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (if (ne (load syms 15) 0)
+            (then (ret (ne (call c::ffi_i32_sext (call c::ffi_call1 (load syms 15) win)) 0))))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let s_vis (call c::ffi_call1 (load syms 12) (call c::ffi_bytes_ptr "isVisible\0")))
+          (ret (ne (band (call c::ffi_call2 (load syms 13) win s_vis) 255) 0))))
+      (if (and (eq bk WEBVIEW_BACKEND_WIN32) (ne (load syms 42) 0) (gt win 1))
+        (then (ret (ne (call c::ffi_i32_sext (call c::ffi_call1 (load syms 42) win)) 0))))
+      (ret true)))
+
+  (fn webview_set_app_id
+    (params (ref w WebViewWindow) (ref app_id bytes))
+    (eff alloc ffi)
+    (req (le (len app_id) 128))
+    (ret unit)
+    (body
+      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne (load (get w syms) 23) 0) (gt (len app_id) 0))
+        (then
+          (let az (call c::ffi_cstr app_id))
+          (do (call c::ffi_call1 (load (get w syms) 23) (call c::ffi_bytes_ptr az)))))
+      (ret unit)))
+
+  (fn webview_set_icon_name
+    (params (ref w WebViewWindow) (ref icon_name bytes))
+    (eff alloc ffi)
+    (req (le (len icon_name) 128))
+    (ret unit)
+    (body
+      (let win (get w win_ptr))
+      (if (and (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK) (ne win 0) (ne (load (get w syms) 22) 0) (gt (len icon_name) 0))
+        (then
+          (let iz (call c::ffi_cstr icon_name))
+          (do (call c::ffi_call2 (load (get w syms) 22) win (call c::ffi_bytes_ptr iz)))))
+      (ret unit)))
+
+  (fn webview_detect_os_dark
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (and (eq bk WEBVIEW_BACKEND_WIN32) (ne (load syms 44) 0))
+        (then
+          (let out_v (alloc_bytes 8))
+          (let out_sz (alloc_bytes 8))
+          (let vp (call c::ffi_bytes_ptr out_v))
+          (let sp (call c::ffi_bytes_ptr out_sz))
+          (if (and (gt vp 0) (le vp 9223372036837998591) (gt sp 0) (le sp 9223372036837998591))
+            (then
+              (do (call c::ffi_write_u32 sp 0 4))
+              ; RegGetValueA(HKEY_CURRENT_USER=0x80000001, subkey, "AppsUseLightTheme", RRF_RT_REG_DWORD=16, 0, &val, &sz)
+              (let rc (call c::ffi_call7 (load syms 44) 2147483649
+                        (call c::ffi_bytes_ptr "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0")
+                        (call c::ffi_bytes_ptr "AppsUseLightTheme\0") 16 0 vp sp))
+              (if (eq (call c::ffi_i32_sext rc) 0)
+                (then
+                  (let light (call c::ffi_read_u32 vp 0))
+                  (ret (select (eq light 0) 1 0))))))))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let cls_ud (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSUserDefaults\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (if (and (ne cls_ud 0) (ne cls_str 0))
+            (then
+              (let ud (call c::ffi_call2 f_msg cls_ud (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "standardUserDefaults\0"))))
+              (let k (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr "AppleInterfaceStyle\0")))
+              (let val_s (call c::ffi_call3 f_msg ud (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringForKey:\0")) k))
+              (if (ne val_s 0) (then (ret 1)))
+              (ret 0)))))
+      (ret -1)))
+
+  (fn webview_set_dark_theme
+    (params (ref w WebViewWindow) (val is_dark bool))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let f_def (load syms 18))
+          (let f_set (load syms 19))
+          (if (and (ne f_def 0) (ne f_set 0))
+            (then
+              (let settings (call c::ffi_call0 f_def))
+              (if (ne settings 0)
+                (then (do (call c::ffi_call4 f_set settings (call c::ffi_bytes_ptr "gtk-application-prefer-dark-theme\0") (select is_dark 1 0) 0))))))
+          (let wv (get w view_ptr))
+          (let f_bg (load syms 25))
+          (if (and (ne wv 0) (ne f_bg 0))
+            (then
+              (let rgba (alloc 4))
+              (if is_dark
+                (then
+                  (store rgba 0 (f64_to_bits (fdiv (i64_to_f64 2) (i64_to_f64 255))))
+                  (store rgba 1 (f64_to_bits (fdiv (i64_to_f64 6) (i64_to_f64 255))))
+                  (store rgba 2 (f64_to_bits (fdiv (i64_to_f64 23) (i64_to_f64 255)))))
+                (else
+                  (store rgba 0 (f64_to_bits (fdiv (i64_to_f64 248) (i64_to_f64 255))))
+                  (store rgba 1 (f64_to_bits (fdiv (i64_to_f64 250) (i64_to_f64 255))))
+                  (store rgba 2 (f64_to_bits (fdiv (i64_to_f64 252) (i64_to_f64 255))))))
+              (store rgba 3 (f64_to_bits (i64_to_f64 1)))
+              (do (call c::ffi_call2 f_bg wv (call c::ffi_buf_ptr rgba)))))))
+      (if (and (eq bk WEBVIEW_BACKEND_WKWEBVIEW) (ne (get w win_ptr) 0))
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let cls_ap (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSAppearance\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (if (and (ne cls_ap 0) (ne cls_str 0))
+            (then
+              (let aname (select is_dark "NSAppearanceNameDarkAqua\0" "NSAppearanceNameAqua\0"))
+              (let ns_n (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr aname)))
+              (let ap (call c::ffi_call3 f_msg cls_ap (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "appearanceNamed:\0")) ns_n))
+              (if (ne ap 0)
+                (then (do (call c::ffi_call3 f_msg (get w win_ptr) (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setAppearance:\0")) ap))))))))
+      (if (and (eq bk WEBVIEW_BACKEND_WIN32) (gt (get w win_ptr) 1) (ne (load syms 43) 0))
+        (then
+          ; DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE=20, &val, 4)
+          (let dv (alloc_bytes 8))
+          (let dvp (call c::ffi_bytes_ptr dv))
+          (if (and (gt dvp 0) (le dvp 9223372036837998591))
+            (then
+              (do (call c::ffi_write_u32 dvp 0 (select is_dark 1 0)))
+              (do (call c::ffi_call4 (load syms 43) (get w win_ptr) 20 dvp 4))))))
+      (ret unit)))
+
+  (fn webview_set_visible
+    (params (ref w WebViewWindow) (val visible bool))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let win (get w win_ptr))
+      (if (eq win 0) (then (ret unit)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (if visible
+            (then
+              (if (ne (load syms 8) 0) (then (do (call c::ffi_call1 (load syms 8) win))))
+              (if (ne (load syms 20) 0) (then (do (call c::ffi_call1 (load syms 20) win)))))
+            (else
+              (if (ne (load syms 21) 0) (then (do (call c::ffi_call1 (load syms 21) win))))))))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (if visible
+            (then (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "makeKeyAndOrderFront:\0")) 0)))
+            (else (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "orderOut:\0")) 0))))))
+      (if (and (eq bk WEBVIEW_BACKEND_WIN32) (gt win 1))
+        (then
+          (if (ne (load syms 36) 0) (then (do (call c::ffi_call2 (load syms 36) win (select visible 5 0)))))
+          (if (and visible (ne (load syms 37) 0)) (then (do (call c::ffi_call1 (load syms 37) win))))))
+      (ret unit)))
+
+  (fn webview_eval_js
+    (params (ref w WebViewWindow) (ref script bytes))
+    (eff alloc ffi)
+    (req (le (len script) 65535))
+    (ret bool)
+    (body
+      (let wv (get w view_ptr))
+      (if (or (eq wv 0) (eq (len script) 0)) (then (ret false)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let fp (load syms 24))
+          (if (eq fp 0) (then (ret false)))
+          (let sz (call c::ffi_cstr script))
+          (do (call c::ffi_call8 fp wv (call c::ffi_bytes_ptr sz) (len script) 0 0 0 0 0))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (let s_utf8 (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")))
+          (let s_eval (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "evaluateJavaScript:completionHandler:\0")))
+          (let sz (call c::ffi_cstr script))
+          (let ns_s (call c::ffi_call3 f_msg cls_str s_utf8 (call c::ffi_bytes_ptr sz)))
+          (do (call c::ffi_call4 f_msg wv s_eval ns_s 0))
+          (ret true)))
+      (ret false)))
+
+  (fn webview_enable_hide_on_close
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let win (get w win_ptr))
+      (if (eq win 0) (then (ret false)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let f_sig (load syms 26))
+          (if (eq f_sig 0) (then (ret false)))
+          ; Returning TRUE (1) from GTK delete-event suppresses destroy so caller hides to tray.
+          (let cb (call c::ffi_trampoline WEBVIEW_SLOT_CLOSE 1))
+          (if (eq cb 0) (then (ret false)))
+          (do (call c::ffi_call6 f_sig win (call c::ffi_bytes_ptr "delete-event\0") cb 0 0 0))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let f_alloc (load syms 30))
+          (let f_addm (load syms 31))
+          (let f_reg (load syms 32))
+          (let cls_nso (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSObject\0")))
+          (if (or (eq f_alloc 0) (eq f_addm 0) (eq f_reg 0) (eq cls_nso 0)) (then (ret false)))
+          (let_mut dcls (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "PaveWinDelegate\0")))
+          (if (eq dcls 0)
+            (then
+              (set dcls (call c::ffi_call3 f_alloc cls_nso (call c::ffi_bytes_ptr "PaveWinDelegate\0") 0))
+              (if (ne dcls 0)
+                (then
+                  (let s_close (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "windowShouldClose:\0")))
+                  (let imp (call c::ffi_trampoline WEBVIEW_SLOT_CLOSE 0))
+                  (do (call c::ffi_call4 f_addm dcls s_close imp (call c::ffi_bytes_ptr "B@:@\0")))
+                  (do (call c::ffi_call1 f_reg dcls))))))
+          (if (eq dcls 0) (then (ret false)))
+          (let del (call c::ffi_call2 f_msg dcls (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0"))))
+          (if (eq del 0) (then (ret false)))
+          (do (call c::ffi_call3 f_msg win (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "setDelegate:\0")) del))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WIN32) (then (ret true)))
+      (ret false)))
+
+  (fn webview_enable_action_bridge
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let wv (get w view_ptr))
+      (if (eq wv 0) (then (ret false)))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (eq bk WEBVIEW_BACKEND_WEBKITGTK)
+        (then
+          (let f_sig (load syms 26))
+          (let f_ucm (load syms 27))
+          (let f_reg (load syms 28))
+          (if (or (eq f_sig 0) (eq f_ucm 0) (eq f_reg 0)) (then (ret false)))
+          (let ucm (call c::ffi_call1 f_ucm wv))
+          (if (eq ucm 0) (then (ret false)))
+          (let cb (call c::ffi_trampoline WEBVIEW_SLOT_JS_ACTION 0))
+          (if (eq cb 0) (then (ret false)))
+          (do (call c::ffi_call2 f_reg ucm (call c::ffi_bytes_ptr "pave\0")))
+          (do (call c::ffi_call6 f_sig ucm (call c::ffi_bytes_ptr "script-message-received::pave\0") cb 0 0 0))
+          (ret true)))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_cls (load syms 11))
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let f_alloc (load syms 30))
+          (let f_addm (load syms 31))
+          (let f_reg (load syms 32))
+          (let cls_nso (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSObject\0")))
+          (let cls_str (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "NSString\0")))
+          (if (or (eq f_alloc 0) (eq f_addm 0) (eq f_reg 0) (eq cls_nso 0) (eq cls_str 0)) (then (ret false)))
+          (let cfg (call c::ffi_call2 f_msg wv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "configuration\0"))))
+          (if (eq cfg 0) (then (ret false)))
+          (let ucc (call c::ffi_call2 f_msg cfg (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "userContentController\0"))))
+          (if (eq ucc 0) (then (ret false)))
+          (let_mut hcls (call c::ffi_call1 f_cls (call c::ffi_bytes_ptr "PaveScriptHandler\0")))
+          (if (eq hcls 0)
+            (then
+              (set hcls (call c::ffi_call3 f_alloc cls_nso (call c::ffi_bytes_ptr "PaveScriptHandler\0") 0))
+              (if (ne hcls 0)
+                (then
+                  (let s_recv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "userContentController:didReceiveScriptMessage:\0")))
+                  (let imp (call c::ffi_trampoline WEBVIEW_SLOT_JS_ACTION 0))
+                  (do (call c::ffi_call4 f_addm hcls s_recv imp (call c::ffi_bytes_ptr "v@:@@\0")))
+                  (do (call c::ffi_call1 f_reg hcls))))))
+          (if (eq hcls 0) (then (ret false)))
+          (let hdl (call c::ffi_call2 f_msg hcls (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "new\0"))))
+          (if (eq hdl 0) (then (ret false)))
+          (let ns_pave (call c::ffi_call3 f_msg cls_str (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "stringWithUTF8String:\0")) (call c::ffi_bytes_ptr "pave\0")))
+          (do (call c::ffi_call4 f_msg ucc (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "addScriptMessageHandler:name:\0")) hdl ns_pave))
+          (ret true)))
+      (ret false)))
+
+  (fn webview_read_action
+    (params (ref w WebViewWindow))
+    (eff alloc ffi)
+    (ret bytes)
+    (body
+      (let wv (get w view_ptr))
+      (if (eq wv 0) (then (ret (alloc_bytes 0))))
+      (let bk (get w backend))
+      (let syms (get w syms))
+      (if (and (eq bk WEBVIEW_BACKEND_WEBKITGTK) (ne (load syms 29) 0))
+        (then
+          (let p (call c::ffi_call1 (load syms 29) wv))
+          (if (eq p 0) (then (ret (alloc_bytes 0))))
+          (let uri (call c::ffi_read_cstr p 4096))
+          (if (le (len uri) 4096) (then (ret (call webview_extract_pave_action uri))))))
+      (if (eq bk WEBVIEW_BACKEND_WKWEBVIEW)
+        (then
+          (let f_sel (load syms 12))
+          (let f_msg (load syms 13))
+          (let uobj (call c::ffi_call2 f_msg wv (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "URL\0"))))
+          (if (ne uobj 0)
+            (then
+              (let astr (call c::ffi_call2 f_msg uobj (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "absoluteString\0"))))
+              (if (ne astr 0)
+                (then
+                  (let cstr (call c::ffi_call2 f_msg astr (call c::ffi_call1 f_sel (call c::ffi_bytes_ptr "UTF8String\0"))))
+                  (if (ne cstr 0)
+                    (then
+                      (let uri (call c::ffi_read_cstr cstr 4096))
+                      (if (le (len uri) 4096) (then (ret (call webview_extract_pave_action uri))))))))))))
+      (ret (alloc_bytes 0))))
+
+  (fn webview_close
+    (params (mut w WebViewWindow))
+    (eff alloc ffi)
+    (ret unit)
+    (body
+      (let is_glib (eq (get w backend) WEBVIEW_BACKEND_WEBKITGTK))
+      (if (and is_glib (ne (get w win_ptr) 0) (ne (load (get w syms) 10) 0))
+        (then
+          (do (call c::ffi_call1 (load (get w syms) 10) (get w win_ptr)))
+          (set_field w win_ptr 0)
+          (set_field w view_ptr 0)))
+      (if (and (eq (get w backend) WEBVIEW_BACKEND_WIN32) (gt (get w win_ptr) 1) (ne (load (get w syms) 38) 0))
+        (then
+          (do (call c::ffi_call1 (load (get w syms) 38) (get w win_ptr)))
+          (set_field w win_ptr 0)))
+      (let aux (get w aux_lib))
+      (if (ne aux 0)
+        (then
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
+          (set_field w aux_lib 0)))
+      (let lib (get w lib))
+      (if (ne lib 0)
+        (then
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
+          (set_field w lib 0)))
+      (ret unit)))
+)
