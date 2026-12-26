@@ -15,7 +15,7 @@ Apache Kafka streaming (`ext/kafka/cluster`, RecordBatch v2 + `zstd`) and dynami
   `ext/kafka/cluster` (`CODEC_ZSTD` + multi-broker leader/coordinator routing).
 
 ## Permissions
-- Only: `alloc, clock, fs, io, net, rng`
+- Only: `alloc, async, clock, fs, io, net, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -28,8 +28,9 @@ Apache Kafka streaming (`ext/kafka/cluster`, RecordBatch v2 + `zstd`) and dynami
 - `std/net` (allow: `alloc, net`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
-- `ext/cache` (allow: `alloc`)
-- `ext/weir` (allow: `alloc`)
+- `ext/otel` (allow: `alloc, async, clock, io, rng`)
+- `ext/cache` (allow: `alloc, async, clock, io, rng`)
+- `ext/weir` (allow: `alloc, async, clock, io, rng`)
 - `examples/ruleflow/rules` (allow: `alloc`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)

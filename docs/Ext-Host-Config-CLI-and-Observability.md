@@ -14,7 +14,7 @@ These six extension plates provide the operational backbone for production Terra
 | `ext/host/{lifecycle,scope,worker,cron}` | `alloc, async, clock, fs, http, io, net, rng` (`lifecycle`/`cron`: `alloc`) | Z3-verified monotonic `HostState` (`INIT -> STARTING -> STARTED -> STOPPING -> STOPPED`), `/healthz`/`/readyz`, per-request `RequestScope`, cancelable supervised workers, `ConcurrencyLimit`, and 5-field UTC cron scheduler |
 | `ext/cli/app` | `alloc, io` | Standard `--help`/`-h`/`--version`/`-V`/unknown-flag dispatch (`handle_common_flags`), positional joining, validated port parsing (`require_port`), and styled `die_unknown_cmd` |
 | `ext/log/{logger,record}` | `alloc, async, clock, fs, http, io, net, rng` (`record`: `alloc`) | Structured JSON and pretty colored logging, `LogBuf` pure buffering, trace/request ID correlation, and OTLP log export |
-| `ext/otel/{context,span,metrics,log,otlp,export,http}` | Tiered (`alloc` up to `alloc, async, clock, rng, fs, http, io, net`) | W3C `traceparent` & `Server-Timing`, nanosecond spans, atomic Prometheus counters/gauges/histograms + runtime metrics, OTLP/HTTP JSON (`v1/traces`, `v1/metrics`, `v1/logs`), and HTTP/DB/CLI tracing helpers |
+| `ext/otel/{context,span,metrics,log,otlp,export,http,messaging,db}` | Tiered (`alloc` up to `alloc, async, clock, rng, fs, http, io, net`) | W3C `traceparent` & `Server-Timing`, nanosecond spans, atomic Prometheus counters/gauges/histograms + runtime metrics, batched OTLP/HTTP JSON (`MetricBatch`), HTTP/Pave/CLI, messaging (Kafka/NATS/AMQP), and DB pool/query instrumentation |
 | `ext/resilience/{backoff,breaker}` | `alloc, clock, rng` (`breaker`: `alloc`) | Full-jitter exponential backoff, RFC 9110 `Retry-After` parsing, `retry_with`, Z3-proved 3-state `CircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`), and millitoken `TokenBucket` rate limiter |
 
 ---
@@ -187,9 +187,11 @@ Eliminate repetitive `--help`, `--version`, unknown-flag, and port-validation bo
 (do (call otlp::metric_batch_add_hist mb hist))
 (let otlp_json (call otlp::metric_batch_finish_json mb))
 
-; Or use the turnkey ext/http/app + Pave bridge in ext/otel/http:
-;   http_otel_new / http_otel_sync_pool / app_begin_span / app_finish_span /
-;   app_handle_otel_metrics / http_otel_export_otlp_json
+; Or use the turnkey adapters across the stack:
+;   - ext/otel/http:      http_otel_new / http_otel_sync_pool / app_begin_span / app_finish_span / app_handle_otel_metrics / http_otel_export_otlp_json
+;   - ext/otel/messaging: messaging_otel_new / msg_inject_traceparent_kv / msg_extract_traceparent_kv / msg_begin_{produce,consume}_span / msg_otel_{prometheus_text,export_otlp_json}
+;   - ext/otel/db:        db_otel_new / db_otel_sync_pool / db_otel_begin_span / db_otel_finish_span / db_otel_{prometheus_text,export_otlp_json}
+;   - ext/weir/otel:      weir_otel_new / weir_span_start_{signal,valve,sink} / weir_span_finish_flow / weir_otel_sync_engine / weir_otel_{prometheus_text,export_otlp_json}
 ```
 
 </details>

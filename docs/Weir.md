@@ -93,14 +93,15 @@ terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format json
 terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format csv
 ```
 
-### 4. Wire Live Connectors & Pave Control-Plane Dashboard
+### 4. Wire Live Connectors, Pave Control-Plane Dashboard & End-to-End OpenTelemetry
 
 - **Live engine (`ext/weir/runtime`):** Feed incoming events from `ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app` webhooks, or `ext/host/cron` through `engine_apply_signal_route`. Persist durable checkpoints to `ext/sqlite` or `ext/postgres` with `engine_sql_snapshot_ddl` + `engine_sql_snapshot_insert`.
-- **Zero-Node Control Plane (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for live HTML (`/`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), and live SSE (`/events`):
+- **End-to-End Distributed OTel (`ext/weir/otel`):** Propagate W3C `traceparent` across Kafka/NATS/AMQP/webhook signals (`weir_span_start_signal` -> `weir_span_start_valve` -> `ext/cache/otel` / `ext/otel/db` -> `weir_span_start_sink` -> `weir_span_finish_flow`), track `weir_event_duration_ms` histograms and `weir_otel_max_stock_util_bps` gauges, merge Weir + per-stock + process runtime + cache metrics on a unified `/metrics` endpoint (`weir_otel_prometheus_text`), and export batched OTLP JSON via `weir_otel_export_otlp_json`.
+- **Zero-Node Control Plane (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for live HTML (`/`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), live SSE (`/events`), Prometheus (`/metrics`), and OTLP JSON traces (`/api/traces` in `examples/ruleflow`):
 
 ```bash
 # Run RuleFlow's built-in Weir control-plane dashboard locally
 terrane run examples/ruleflow -- monitor --port 8090
 ```
 
-See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + Apache Kafka reference application.
+See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference application.

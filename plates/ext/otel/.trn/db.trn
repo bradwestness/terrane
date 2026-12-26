@@ -1,0 +1,109 @@
+; Driver-agnostic OpenTelemetry database & connection-pool instrumentation (`ext/otel/db`).
+(module ext/otel/db
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as tc)
+  (use ext/otel/span as sp)
+  (use ext/otel/metrics as met)
+  (use ext/otel/otlp as otlp)
+
+  (struct DbOtelMetrics
+    (field queries_total met::AtomicCounter)
+    (field errors_total met::AtomicCounter)
+    (field pool_active_conns met::AtomicGauge)
+    (field pool_idle_conns met::AtomicGauge)
+    (field query_duration_ms met::AtomicHist))
+
+  (fn db_otel_new
+    (params)
+    (eff alloc async io)
+    (ens (and (eq (len (get (get result query_duration_ms) bounds)) 10)
+              (eq (len (get (get result query_duration_ms) buckets)) 11)))
+    (ret DbOtelMetrics)
+    (body
+      (ret (new DbOtelMetrics
+        (call met::counter_new "db_client_queries_total" "Total database queries executed")
+        (call met::counter_new "db_client_errors_total" "Total failed database queries")
+        (call met::gauge_new "db_client_connections_active" "Current active database pool connections")
+        (call met::gauge_new "db_client_connections_idle" "Current idle database pool connections")
+        (call met::hist_default_ms "db_client_query_duration_ms" "Database query duration in milliseconds")))))
+
+  (fn db_otel_sync_pool
+    (params (mut m DbOtelMetrics) (val active_conns i64) (val idle_conns i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call met::gauge_set (get m pool_active_conns) (select (ge active_conns 0) active_conns 0)))
+      (do (call met::gauge_set (get m pool_idle_conns) (select (ge idle_conns 0) idle_conns 0)))
+      (ret unit)))
+
+  (fn db_otel_begin_span
+    (params (ref parent tc::TraceCtx) (ref db_system bytes) (ref operation bytes)
+            (ref target bytes) (val start_ns i64))
+    (eff alloc rng)
+    (ret sp::Span)
+    (body
+      (let child (call sp::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb db_system))
+      (do (call sb::str_buf_push_u8 nb 32))
+      (do (call sb::str_buf_push_bytes nb operation))
+      (if (gt (len target) 0)
+        (then
+          (do (call sb::str_buf_push_u8 nb 32))
+          (do (call sb::str_buf_push_bytes nb target))))
+      (let_mut s (call sp::span_start_at child (call sb::str_buf_finish nb) sp::SPAN_KIND_CLIENT start_ns))
+      (do (call sp::span_attr_str s "db.system" db_system))
+      (do (call sp::span_attr_str s "db.operation.name" operation))
+      (if (gt (len target) 0) (then (do (call sp::span_attr_str s "db.collection.name" target))))
+      (ret s)))
+
+  (fn db_otel_finish_span
+    (params (mut s sp::Span) (mut batch sp::SpanBatch) (mut m DbOtelMetrics)
+            (val ok bool) (ref err_msg bytes) (val end_ns i64))
+    (eff alloc async)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let dur_ns (call sp::span_end_at s end_ns))
+      (let _q (call met::counter_add (get m queries_total) 1))
+      (if ok
+        (then (do (call sp::span_set_ok s)))
+        (else
+          (do (call sp::span_set_error s err_msg))
+          (let _e (call met::counter_add (get m errors_total) 1))))
+      (do (call met::hist_observe (get m query_duration_ms) (div dur_ns 1000000)))
+      (let _bp (call sp::span_batch_push batch s))
+      (let st (call tc::format_server_timing "db" dur_ns))
+      (if (lt (len st) 6) (then (ret "db;dur=0.0")))
+      (ret st)))
+
+  (fn db_otel_prometheus_text
+    (params (ref m DbOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 1536))
+      (do (call met::prom_push_counter o (get m queries_total)))
+      (do (call met::prom_push_counter o (get m errors_total)))
+      (do (call met::prom_push_gauge o (get m pool_active_conns)))
+      (do (call met::prom_push_gauge o (get m pool_idle_conns)))
+      (do (call met::prom_push_hist o (get m query_duration_ms)))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE db_client_queries_total counter\ndb_client_queries_total 0\n")))
+      (ret out)))
+
+  (fn db_otel_export_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m DbOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (call otlp::metric_batch_new service_name))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m queries_total)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m errors_total)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m pool_active_conns)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m pool_idle_conns)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m query_duration_ms)))
+      (ret (call otlp::metric_batch_finish_json b))))
+)

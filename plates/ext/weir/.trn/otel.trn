@@ -1,0 +1,184 @@
+; End-to-end OpenTelemetry tracing & unified metrics for Weir topologies (`ext/weir/otel`).
+(module ext/weir/otel
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as octx)
+  (use ext/otel/span as ospan)
+  (use ext/otel/metrics as omet)
+  (use ext/otel/otlp as otlp)
+  (use ext/otel/messaging as omsg)
+  (use ext/weir/graph as gr)
+  (use ext/weir/runtime as rt)
+  (use ext/weir/ui as ui)
+
+  (struct WeirOtelMetrics
+    (field events_total omet::AtomicCounter)
+    (field dlq_shed_total omet::AtomicCounter)
+    (field gate_flips_total omet::AtomicCounter)
+    (field conserved omet::AtomicGauge)
+    (field max_stock_util_bps omet::AtomicGauge)
+    (field event_duration_ms omet::AtomicHist))
+
+  (fn calc_util_bps
+    (params (val cur_v i64) (val mn i64) (val mx i64))
+    (eff)
+    (ens (and (ge result 0) (le result 10000)))
+    (ret i64)
+    (body
+      (if (or (lt mn -1000000000000) (gt mx 1000000000000) (le mx mn) (le cur_v mn)) (then (ret 0)))
+      (if (ge cur_v mx) (then (ret 10000)))
+      (let span (sub mx mn))
+      (let fill (sub cur_v mn))
+      (if (or (le span 0) (lt fill 0) (gt fill span)) (then (ret 0)))
+      (let bps (div (mul fill 10000) span))
+      (if (lt bps 0) (then (ret 0)))
+      (if (gt bps 10000) (then (ret 10000)))
+      (ret bps)))
+
+  (fn weir_otel_new
+    (params)
+    (eff alloc async io)
+    (ens (and (eq (len (get (get result event_duration_ms) bounds)) 10)
+              (eq (len (get (get result event_duration_ms) buckets)) 11)))
+    (ret WeirOtelMetrics)
+    (body
+      (ret (new WeirOtelMetrics
+        (call omet::counter_new "weir_otel_events_total" "Total Weir flow events traced end-to-end")
+        (call omet::counter_new "weir_otel_dlq_shed_total" "Total Weir flow events shed to DLQ")
+        (call omet::counter_new "weir_otel_gate_flips_total" "Total Weir damping valve gate state transitions")
+        (call omet::gauge_new "weir_otel_conserved" "Live Weir mass-conservation invariant (1=conserved, 0=drift)")
+        (call omet::gauge_new "weir_otel_max_stock_util_bps" "Peak live Weir stock utilization in basis points (0..=10000)")
+        (call omet::hist_default_ms "weir_event_duration_ms" "End-to-end Weir event flow latency in milliseconds")))))
+
+  (fn weir_span_start_signal
+    (params (ref headers_kv bytes) (ref signal_node bytes) (ref source_kind bytes) (val start_ns i64))
+    (eff alloc rng)
+    (ret ospan::Span)
+    (body
+      (let parent (call omsg::msg_extract_traceparent_kv headers_kv))
+      (let child (call ospan::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb "weir.signal "))
+      (do (call sb::str_buf_push_bytes nb signal_node))
+      (let_mut s (call ospan::span_start_at child (call sb::str_buf_finish nb) ospan::SPAN_KIND_CONSUMER start_ns))
+      (do (call ospan::span_attr_str s "weir.stage" "signal"))
+      (do (call ospan::span_attr_str s "weir.node" signal_node))
+      (do (call ospan::span_attr_str s "weir.source" source_kind))
+      (ret s)))
+
+  (fn weir_span_start_valve
+    (params (ref parent octx::TraceCtx) (ref valve_node bytes) (val start_ns i64))
+    (eff alloc rng)
+    (ret ospan::Span)
+    (body
+      (let child (call ospan::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb "weir.valve "))
+      (do (call sb::str_buf_push_bytes nb valve_node))
+      (let_mut s (call ospan::span_start_at child (call sb::str_buf_finish nb) ospan::SPAN_KIND_INTERNAL start_ns))
+      (do (call ospan::span_attr_str s "weir.stage" "valve"))
+      (do (call ospan::span_attr_str s "weir.node" valve_node))
+      (ret s)))
+
+  (fn weir_span_start_sink
+    (params (ref parent octx::TraceCtx) (ref sink_node bytes) (val is_dlq bool) (val start_ns i64))
+    (eff alloc rng)
+    (ret ospan::Span)
+    (body
+      (let child (call ospan::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb (select is_dlq "weir.dlq " "weir.sink ")))
+      (do (call sb::str_buf_push_bytes nb sink_node))
+      (let_mut s (call ospan::span_start_at child (call sb::str_buf_finish nb) ospan::SPAN_KIND_PRODUCER start_ns))
+      (do (call ospan::span_attr_str s "weir.stage" (select is_dlq "dlq" "sink")))
+      (do (call ospan::span_attr_str s "weir.node" sink_node))
+      (do (call ospan::span_attr_bool s "weir.dlq" is_dlq))
+      (ret s)))
+
+  (fn weir_span_finish_flow
+    (params (mut s ospan::Span) (mut batch ospan::SpanBatch) (mut m WeirOtelMetrics)
+            (val routed_to_dlq bool) (val conserved bool) (val end_ns i64))
+    (eff alloc async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let dur_ns (call ospan::span_end_at s end_ns))
+      (do (call ospan::span_attr_bool s "weir.routed_to_dlq" routed_to_dlq))
+      (do (call ospan::span_attr_bool s "weir.conserved" conserved))
+      (if (and conserved (not routed_to_dlq))
+        (then (do (call ospan::span_set_ok s)))
+        (else (do (call ospan::span_set_error s (select conserved "routed to DLQ" "conservation drift")))))
+      (let _ev (call omet::counter_add (get m events_total) 1))
+      (if routed_to_dlq (then (let _dlq (call omet::counter_add (get m dlq_shed_total) 1))))
+      (do (call omet::hist_observe (get m event_duration_ms) (div dur_ns 1000000)))
+      (let _bp (call ospan::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn weir_otel_record_gate_flips
+    (params (mut m WeirOtelMetrics) (val flips i64))
+    (eff async)
+    (ret unit)
+    (body
+      (if (gt flips 0) (then (let _gf (call omet::counter_add (get m gate_flips_total) flips))))
+      (ret unit)))
+
+  (fn weir_otel_sync_engine
+    (params (mut m WeirOtelMetrics) (ref eng rt::WeirEngine))
+    (eff async)
+    (ret unit)
+    (body
+      (let cons (call rt::engine_is_conserved eng))
+      (do (call omet::gauge_set (get m conserved) (select cons 1 0)))
+      (let g (get eng graph))
+      (let n (get eng node_count))
+      (let lim (select (le n (get g node_count)) n (get g node_count)))
+      (let nm (get g node_meta))
+      (let ns (get g node_stock))
+      (let lvs (get eng levels))
+      (let_mut peak_bps 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim) (ge peak_bps 0) (le peak_bps 10000)))
+        (decreases (sub lim i)) (lt i lim)
+        (if (eq (load nm (mul i 8)) gr::NODE_STOCK)
+          (then
+            (let sb_i (mul i 4))
+            (let bps (call calc_util_bps (load lvs i) (load ns (add sb_i 1)) (load ns (add sb_i 2))))
+            (if (gt bps peak_bps) (then (set peak_bps bps)))))
+        (set i (add i 1)))
+      (do (call omet::gauge_set (get m max_stock_util_bps) peak_bps))
+      (ret unit)))
+
+  (fn weir_otel_prometheus_text
+    (params (ref m WeirOtelMetrics) (ref eng rt::WeirEngine) (ref extra_prom bytes))
+    (eff alloc async io)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 3072))
+      (do (call omet::prom_push_counter o (get m events_total)))
+      (do (call omet::prom_push_counter o (get m dlq_shed_total)))
+      (do (call omet::prom_push_counter o (get m gate_flips_total)))
+      (do (call omet::prom_push_gauge o (get m conserved)))
+      (do (call omet::prom_push_gauge o (get m max_stock_util_bps)))
+      (do (call omet::prom_push_hist o (get m event_duration_ms)))
+      (do (call sb::str_buf_push_bytes o (call ui::ui_prometheus_metrics eng)))
+      (do (call omet::prom_push_runtime_metrics o))
+      (if (gt (len extra_prom) 0) (then (do (call sb::str_buf_push_bytes o extra_prom))))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE weir_otel_events_total counter\nweir_otel_events_total 0\n")))
+      (ret out)))
+
+  (fn weir_otel_export_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m WeirOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (call otlp::metric_batch_new service_name))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m events_total)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m dlq_shed_total)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m gate_flips_total)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m conserved)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m max_stock_util_bps)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m event_duration_ms)))
+      (ret (call otlp::metric_batch_finish_json b))))
+)

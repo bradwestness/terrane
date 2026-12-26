@@ -1,0 +1,200 @@
+; Transport-agnostic OpenTelemetry messaging instrumentation (`ext/otel/messaging`).
+(module ext/otel/messaging
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as tc)
+  (use ext/otel/span as sp)
+  (use ext/otel/metrics as met)
+  (use ext/otel/otlp as otlp)
+
+  (struct MessagingOtelMetrics
+    (field produced met::AtomicCounter)
+    (field consumed met::AtomicCounter)
+    (field failed met::AtomicCounter)
+    (field consumer_lag met::AtomicGauge)
+    (field produce_duration_ms met::AtomicHist)
+    (field consume_duration_ms met::AtomicHist))
+
+  (fn messaging_otel_new
+    (params)
+    (eff alloc async io)
+    (ens (and (eq (len (get (get result produce_duration_ms) bounds)) 10)
+              (eq (len (get (get result produce_duration_ms) buckets)) 11)
+              (eq (len (get (get result consume_duration_ms) bounds)) 10)
+              (eq (len (get (get result consume_duration_ms) buckets)) 11)))
+    (ret MessagingOtelMetrics)
+    (body
+      (ret (new MessagingOtelMetrics
+        (call met::counter_new "messaging_messages_produced_total" "Total messages published to messaging brokers")
+        (call met::counter_new "messaging_messages_consumed_total" "Total messages consumed from messaging brokers")
+        (call met::counter_new "messaging_messages_failed_total" "Total failed messaging publish or consume operations")
+        (call met::gauge_new "messaging_consumer_lag" "Current consumer lag (messages behind head)")
+        (call met::hist_default_ms "messaging_produce_duration_ms" "Messaging publish latency in milliseconds")
+        (call met::hist_default_ms "messaging_consume_duration_ms" "Messaging consume handler latency in milliseconds")))))
+
+  (fn msg_inject_traceparent_kv
+    (params (ref headers_kv bytes) (ref ctx tc::TraceCtx))
+    (eff alloc)
+    (ens (ge (len result) (len headers_kv)))
+    (ret bytes)
+    (body
+      (let hl (len headers_kv))
+      (let tp (call tc::format_traceparent ctx))
+      (if (eq (len tp) 0)
+        (then
+          (let cp (alloc_bytes hl))
+          (copy_bytes cp 0 headers_kv 0 hl)
+          (ret cp)))
+      (let b (call sb::str_buf_new (select (le hl 60000) (add hl 96) 256)))
+      (if (gt hl 0)
+        (then
+          (do (call sb::str_buf_push_bytes b headers_kv))
+          (if (ne (load_u8 headers_kv (sub hl 1)) 10)
+            (then (do (call sb::str_buf_push_u8 b 10))))))
+      (do (call sb::str_buf_push_bytes b "traceparent="))
+      (do (call sb::str_buf_push_bytes b tp))
+      (do (call sb::str_buf_push_u8 b 10))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) hl)
+        (then
+          (let cp2 (alloc_bytes hl))
+          (copy_bytes cp2 0 headers_kv 0 hl)
+          (ret cp2)))
+      (ret out)))
+
+  (fn msg_extract_traceparent_kv
+    (params (ref headers_kv bytes))
+    (eff alloc)
+    (ret tc::TraceCtx)
+    (body
+      ; First try standard `traceparent: ...` header syntax, then `traceparent=...` kv syntax.
+      (let c0 (call tc::extract_traceparent_from_headers headers_kv))
+      (if (get c0 valid) (then (ret c0)))
+      (let n (len headers_kv))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte headers_kv pos n 10))
+        (let ep (select (ge nl 0) nl n))
+        (let_mut lp ep)
+        (if (and (gt lp pos) (eq (load_u8 headers_kv (sub lp 1)) 13))
+          (then (set lp (sub lp 1))))
+        (if (ge (sub lp pos) 12)
+          (then
+            (if (and (call cur::bytes_eq_ci (subslice_bytes headers_kv pos 11) "traceparent")
+                     (eq (load_u8 headers_kv (add pos 11)) 61))
+              (then
+                (let_mut vs (add pos 12))
+                (while (inv (and (ge vs (add pos 12)) (le vs lp))) (decreases (sub lp vs)) (lt vs lp)
+                  (let ch (load_u8 headers_kv vs))
+                  (if (or (eq ch 32) (eq ch 9)) (then (set vs (add vs 1))) (else (break))))
+                (let parsed (call tc::parse_traceparent (subslice_bytes headers_kv vs (sub lp vs))))
+                (if (get parsed valid) (then (ret parsed)))))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret c0)))
+
+  (fn msg_begin_produce_span
+    (params (ref parent tc::TraceCtx) (ref system bytes) (ref destination bytes) (val start_ns i64))
+    (eff alloc rng)
+    (ret sp::Span)
+    (body
+      (let child (call sp::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb destination))
+      (do (call sb::str_buf_push_bytes nb " publish"))
+      (let_mut s (call sp::span_start_at child (call sb::str_buf_finish nb) sp::SPAN_KIND_PRODUCER start_ns))
+      (do (call sp::span_attr_str s "messaging.system" system))
+      (do (call sp::span_attr_str s "messaging.destination.name" destination))
+      (do (call sp::span_attr_str s "messaging.operation.name" "publish"))
+      (ret s)))
+
+  (fn msg_finish_produce_span
+    (params (mut s sp::Span) (mut batch sp::SpanBatch) (mut m MessagingOtelMetrics)
+            (val ok bool) (ref err_msg bytes) (val end_ns i64))
+    (eff alloc async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let dur_ns (call sp::span_end_at s end_ns))
+      (if ok
+        (then
+          (do (call sp::span_set_ok s))
+          (let _p (call met::counter_add (get m produced) 1)))
+        (else
+          (do (call sp::span_set_error s err_msg))
+          (let _f (call met::counter_add (get m failed) 1))))
+      (do (call met::hist_observe (get m produce_duration_ms) (div dur_ns 1000000)))
+      (let _bp (call sp::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn msg_begin_consume_span
+    (params (ref headers_kv bytes) (ref system bytes) (ref destination bytes) (ref group bytes)
+            (val offset i64) (val start_ns i64))
+    (eff alloc rng)
+    (ret sp::Span)
+    (body
+      (let parent (call msg_extract_traceparent_kv headers_kv))
+      (let child (call sp::mint_child_ctx parent))
+      (let nb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes nb destination))
+      (do (call sb::str_buf_push_bytes nb " receive"))
+      (let_mut s (call sp::span_start_at child (call sb::str_buf_finish nb) sp::SPAN_KIND_CONSUMER start_ns))
+      (do (call sp::span_attr_str s "messaging.system" system))
+      (do (call sp::span_attr_str s "messaging.destination.name" destination))
+      (do (call sp::span_attr_str s "messaging.operation.name" "receive"))
+      (if (gt (len group) 0) (then (do (call sp::span_attr_str s "messaging.consumer.group.name" group))))
+      (if (ge offset 0) (then (do (call sp::span_attr_i64 s "messaging.kafka.offset" offset))))
+      (ret s)))
+
+  (fn msg_finish_consume_span
+    (params (mut s sp::Span) (mut batch sp::SpanBatch) (mut m MessagingOtelMetrics)
+            (val ok bool) (ref err_msg bytes) (val lag i64) (val end_ns i64))
+    (eff alloc async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let dur_ns (call sp::span_end_at s end_ns))
+      (if ok
+        (then
+          (do (call sp::span_set_ok s))
+          (let _c (call met::counter_add (get m consumed) 1)))
+        (else
+          (do (call sp::span_set_error s err_msg))
+          (let _f (call met::counter_add (get m failed) 1))))
+      (do (call met::gauge_set (get m consumer_lag) (select (ge lag 0) lag 0)))
+      (do (call met::hist_observe (get m consume_duration_ms) (div dur_ns 1000000)))
+      (let _bp (call sp::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn msg_otel_prometheus_text
+    (params (ref m MessagingOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 2048))
+      (do (call met::prom_push_counter o (get m produced)))
+      (do (call met::prom_push_counter o (get m consumed)))
+      (do (call met::prom_push_counter o (get m failed)))
+      (do (call met::prom_push_gauge o (get m consumer_lag)))
+      (do (call met::prom_push_hist o (get m produce_duration_ms)))
+      (do (call met::prom_push_hist o (get m consume_duration_ms)))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE messaging_messages_consumed_total counter\nmessaging_messages_consumed_total 0\n")))
+      (ret out)))
+
+  (fn msg_otel_export_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m MessagingOtelMetrics))
+    (eff alloc async)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (call otlp::metric_batch_new service_name))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m produced)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m consumed)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m failed)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m consumer_lag)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m produce_duration_ms)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m consume_duration_ms)))
+      (ret (call otlp::metric_batch_finish_json b))))
+)
