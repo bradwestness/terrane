@@ -1,8 +1,9 @@
 # cli/init/scaffold
 
-Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace | --web | --api] [--force]`.
+Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace | --web | --api | --weir] [--force]`.
 Writes convention-over-configuration Terrane project skeletons (`_plate.trn.v.md`, `.trn.v.md` specs,
-`.trn/*.trn` implementations, Pave `views/` + `assets/` for `--web`, `.gitattributes`, `.gitignore`,
+`.trn/*.trn` implementations, Pave `views/` + `assets/` for `--web`, Weir `topology.md` + `rules/` +
+`.agents/skills/weir-architect/SKILL.md` for `--weir`, `.gitattributes`, `.gitignore`,
 `.editorconfig`, `.mcp.json`, `.vscode/settings.json`, `.github/workflows/ci.yml`, and a
 Terrane-idiomatic `AGENTS.md`) via capability-confined `std/fs/file`.
 
@@ -33,7 +34,7 @@ Returns `true` iff `name` is a valid Terrane project/plate slug (`1..=64` bytes,
 
 ### `init_project(name: bytes, mode: int, force: bool) -> bytes`
 
-Scaffolds a complete Terrane project in the mounted target root (`mode`: `0` = single-Plate executable app, `1` = single-Plate library, `2` = multi-Plate `plates/` workspace, `3` = Pave HATEOAS web app (`--web`), `4` = JSON REST API (`--api`)). Refuses to overwrite existing files unless `force` is `true`. Returns `[0][u32_le file_count][file_count * [u32_le len][rel_path]]` on success or `[1][utf8 error]` on failure.
+Scaffolds a complete Terrane project in the mounted target root (`mode`: `0` = single-Plate executable app, `1` = single-Plate library, `2` = multi-Plate `plates/` workspace, `3` = Pave HATEOAS web app (`--web`), `4` = JSON REST API (`--api`), `5` = Weir stocks-and-flows service (`--weir`)). Refuses to overwrite existing files unless `force` is `true`. Returns `[0][u32_le file_count][file_count * [u32_le len][rel_path]]` on success or `[1][utf8 error]` on failure.
 
 - Given `len(name) <= 256`
 - Returns `len(result) >= 1`
@@ -42,7 +43,7 @@ Scaffolds a complete Terrane project in the mounted target root (`mode`: `0` = s
 | --- | --- | --- | --- |
 | "" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
 | "../bad" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
-| "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace, 3=web, 4=api)" |
+| "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace, 3=web, 4=api, 5=weir)" |
 
 ### `init_project_at(root: bytes, name: bytes, mode: int, force: bool) -> bytes`
 
@@ -54,4 +55,4 @@ Same as `init_project`, prefixing written file paths under `root/` when `len(roo
 | root | name | mode | force | returns |
 | --- | --- | --- | --- | --- |
 | "" | "" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
-| "/tmp/x" | "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace, 3=web, 4=api)" |
+| "/tmp/x" | "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace, 3=web, 4=api, 5=weir)" |

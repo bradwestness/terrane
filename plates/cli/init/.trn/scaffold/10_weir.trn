@@ -1,0 +1,151 @@
+; Weir stocks-and-flows starter template & bundled `weir-architect` skill (`cli/init/scaffold`, part 1).
+(module cli/init/scaffold
+  (const WEIR_SKILL_MD bytes "---\nname: weir-architect\ndescription: Interactive systems-thinking architect for designing, simulating, and evolving Terrane Weir apps (Mermaid topologies, per-rule VerifiedMark specs, backpressure damping, L1/L2 caching, and OTel observability).\n---\n\n# Weir Architect — Agent-Assisted Setup & Evolution\n\nGuide the user from a high-level systems-thinking description to a Z3-verified, single-binary **Weir** application without making them hand-write `.trn`.\n\n## Workflow\n\n### 1. Short Structured Interview\nAsk only the questions needed to shape `topology.md` and `rules/`:\n1. **Signals (inputs):** Kafka topic (`ext/kafka`), NATS (`ext/nats`), AMQP (`ext/amqp`), HTTP webhook (`ext/http/app`), or cron (`ext/host/cron`)?\n2. **Valves & Rules (decisions):** What routing rules and hard invariants must never be violated (e.g., sanctions dominance, money conservation, priority fast-track)?\n3. **Stocks & Backpressure:** What bounded queues/ledgers/rate limits exist (`[min..max]`, `drain` rate), and at what thresholds should `[damped lo..hi cd=N]` valves shed bursts to `[[DLQ]]`?\n4. **Shared State / Multi-Pod Cache:** Does the service run across multiple pods needing L1/L2 caching + cross-pod cache busting (`ext/weir/cache` + `ext/cache/redis_l2`)?\n5. **Sinks & Observability:** Downstream DB/topic sinks (`ext/postgres`, `ext/sqlite`, `ext/kafka`) and OTLP / Prometheus scraping (`ext/weir/otel`)?\n\n### 2. Draft Mermaid Topology & Plain-English Invariants\n- Update `topology.md` using Weir Mermaid shapes: `([\"Signal\"])`, `{\"Valve [damped lo..hi cd=N]\"}`, `[(\"Stock [min..max] init=N drain=N\")]`, `[\"Sink\"]`, `[[\"DLQ\"]]`, and edges `-->` (flow `@weight`), `-.->` (feedback), `==>` (mandatory DLQ fallback on every Valve).\n- Present the Mermaid diagram and plain-English invariants to the user for quick sign-off — keep `.trn/` hidden behind the scenes.\n\n### 3. Validate & Stress-Test via MCP Before Writing App Code\n- Call MCP **`terrane_weir_validate`** with `topology.md` until `ok == true` (fix any missing `==>` DLQ, undamped cycle, or `## Permissions` ceiling issue).\n- Call MCP **`terrane_weir_simulate`** across normal load and 3x-5x burst inflow (`ticks`, `inflow`). Report `peak_util_bps`, `dlq_shed_bps`, `total_gate_flips`, and `conserved`; propose tuning stock bounds or damping thresholds if bursts saturate too early.\n\n### 4. Generate, Wire, Verify & Launch\n- Author 1-file-per-rule VerifiedMark specs under `rules/*.trn.v.md` (`ext/rules`) and query `terrane_std_catalog` (`scope: \"ext\"`) for connectors (`kafka`, `nats`, `postgres`, `cache`, `otel`).\n- Run `terrane gen weir topology.md --check` (or regenerate your generated topology Plate), then run `terrane verify .` and `terrane test .` until 100% green.\n- Launch `terrane run . -- monitor --port 8090` so the user can inspect the live Pave Control-Plane dashboard (`/`), `/metrics` (unified Weir + Cache + Runtime Prometheus), and `/api/traces` (OTLP JSON).\n")
+
+  (const WEIR_AGENTS_SUFFIX bytes "\n## Weir Architecture & Agent-Assisted Workflow\nThis project is a **Weir** stocks-and-flows application (`ext/weir` + `ext/rules` + `ext/cache` + `ext/otel`).\n- Follow `.agents/skills/weir-architect/SKILL.md` whenever the user asks to design, extend, or tune the flow.\n- Keep `topology.md` (Mermaid) and `rules/*.trn.v.md` as the human-facing source of truth; validate and stress-test changes with MCP `terrane_weir_validate` and `terrane_weir_simulate` before modifying `.trn/`.\n- Run `terrane verify .`, `terrane test .`, `terrane run . -- simulate`, and `terrane run . -- monitor --port 8090`.\n")
+
+  (fn build_weir_topology_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " Weir Topology\n\nHuman-authored Mermaid stocks-and-flows specification. Validate with MCP `terrane_weir_validate`,\nstress-test bursts with MCP `terrane_weir_simulate`, or generate a standalone Plate with\n`terrane gen weir topology.md --name "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "_flow`.\n\n## Permissions\n- Only: `alloc, net`\n\n```mermaid\nflowchart LR\n  events_in([\"Events In [net]\"]) -->|ingest| router_valve{\"Router Valve [damped 50..80 cd=2]\"}\n  router_valve -->|standard @3| work_queue[(\"Work Queue [0..100] init=0 drain=10\")]\n  router_valve -->|fast_track @1| completed_sink[\"Completed Sink [net]\"]\n  work_queue -->|done| completed_sink\n  work_queue -.->|backpressure| router_valve\n  router_valve ==>|shed| events_dlq[[\"Events DLQ [net]\"]]\n```\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_plate_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nZ3-verified **Weir** stocks-and-flows service (`ext/weir` + `ext/rules` + `ext/cache` + `ext/otel`).\n\n## Permissions\n- Only: `alloc, async, clock, io, net, rng`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/io` (allow: `alloc, io`)\n- `std/time` (allow: `clock`)\n- `std/net` (allow: `alloc, net`)\n- `ext/cli` (allow: `alloc, io`)\n- `ext/rules` (allow: `alloc`)\n- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n- `ext/cache` (allow: `alloc, async, clock, io, rng`)\n- `ext/weir` (allow: `alloc, async, clock, io, rng`)\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 384 KB\n- Memory: <= 8 MB\n- Fuel: <= 40,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_rules_plate_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/rules\n\nPer-rule VerifiedMark specifications (`Only: alloc`) for the Weir Router Valve.\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 32 KB\n- Memory: <= 1 MB\n- Fuel: <= 2,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_rule_spec_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/rules/high_priority\n\nFast-track rule: routes urgent or high-value events directly to `completed_sink` unless backpressure sheds.\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `matches(priority: int, amount: int) -> bool`\nReturns `true` iff `priority >= 8` or `amount >= 10000`.\n- Returns `result == (priority >= 8 or amount >= 10000)`\n\n| priority | amount | returns |\n| --- | --- | --- |\n| 9 | 100 | true |\n| 2 | 15000 | true |\n| 3 | 500 | false |\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_rule_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/rules/high_priority\n  (fn matches\n    (params (val priority i64) (val amount i64))\n    (eff)\n    (ens (eq result (or (ge priority 8) (ge amount 10000))))\n    (ret bool)\n    (body (ret (or (ge priority 8) (ge amount 10000))))))\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_mod_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/weir\n\nPure `Only: alloc` Weir topology, live `WeirEngine` wiring, valve cache, and Pave UI renderer.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `ext/cache` (allow: `alloc`)\n- `ext/weir` (allow: `alloc`)\n\n## Behavior\n\n### `build_topology() -> ext/weir/graph::WeirGraph`\nConstructs the validated `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` topology graph matching `topology.md`.\n- Returns `0 <= result.node_count <= 64 and 0 <= result.edge_count <= 128`\n- Unchecked: `constructs static starter WeirGraph`\n\n### `new_engine() -> ext/weir/runtime::WeirEngine`\nInitializes a live `WeirEngine` over `build_topology()`.\n- Returns `0 <= result.node_count <= 64`\n- Unchecked: `wraps ext/weir/runtime::engine_new`\n\n### `route_event(eng: ext/weir/runtime::WeirEngine, fast_track: bool, amount: int) -> int`\nRoutes one event through `router_valve` to `completed_sink` (fast-track) or `work_queue`, shedding to `events_dlq` under backpressure.\n- Returns `result >= -1`\n- Unchecked: `delegates to ext/weir/runtime::engine_apply_signal_route`\n\n### `new_valve_cache(pod_id: bytes) -> ext/weir/cache::WeirValveCache`\nCreates a pod-scoped L1/L2 + backplane valve cache for `router_valve`.\n- Returns `result.valve_node >= 0`\n- Unchecked: `wraps ext/weir/cache::weir_cache_new`\n\n### `render_ui(path: bytes, eng: ext/weir/runtime::WeirEngine) -> bytes`\nRenders the zero-Node Pave control-plane response for `path`.\n- Returns `len(result) >= 32`\n- Unchecked: `delegates to ext/weir/ui::ui_http_response`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_mod_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 2048))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/weir\n  (use ext/weir/graph as gr)\n  (use ext/weir/runtime as rt)\n  (use ext/weir/ui as ui)\n  (use ext/weir/cache as wc)\n\n  (fn build_topology\n    (params)\n    (eff alloc)\n    (ens (and (ge (get result node_count) 0) (le (get result node_count) 64) (ge (get result edge_count) 0) (le (get result edge_count) 128)))\n    (ret gr::WeirGraph)\n    (body\n      (let_mut g (call gr::graph_new))\n      (let n0 (call gr::graph_add_node g \"events_in\" \"Events In\" gr::NODE_SIGNAL 1 false))\n      (let n1 (call gr::graph_add_node g \"router_valve\" \"Router Valve\" gr::NODE_VALVE 0 true))\n      (let _g1 (call gr::graph_set_gate_config g n1 50 80 2))\n      (let n2 (call gr::graph_add_node g \"work_queue\" \"Work Queue\" gr::NODE_STOCK 0 false))\n      (let _s2 (call gr::graph_set_stock_bounds g n2 0 0 100 10))\n      (let n3 (call gr::graph_add_node g \"completed_sink\" \"Completed Sink\" gr::NODE_SINK 1 false))\n      (let n4 (call gr::graph_add_node g \"events_dlq\" \"Events DLQ\" gr::NODE_DLQ 1 false))\n      (let _e0 (call gr::graph_add_edge g n0 n1 gr::EDGE_FLOW \"ingest\" 1))\n      (let _e1 (call gr::graph_add_edge g n1 n2 gr::EDGE_FLOW \"standard\" 3))\n      (let _e2 (call gr::graph_add_edge g n1 n3 gr::EDGE_FLOW \"fast_track\" 1))\n      (let _e3 (call gr::graph_add_edge g n2 n3 gr::EDGE_FLOW \"done\" 1))\n      (let _e4 (call gr::graph_add_edge g n2 n1 gr::EDGE_FEEDBACK \"backpressure\" 1))\n      (let _e5 (call gr::graph_add_edge g n1 n4 gr::EDGE_DLQ \"shed\" 1))\n      (ret g)))\n\n  (fn new_engine\n    (params)\n    (eff alloc)\n    (ens (and (ge (get result node_count) 0) (le (get result node_count) 64)))\n    (ret rt::WeirEngine)\n    (body\n      (let g (call build_topology))\n      (ret (call rt::engine_new g))))\n\n  (fn route_event\n    (params (mut eng rt::WeirEngine) (val fast_track bool) (val amount i64))\n    (eff alloc)\n    (ens (ge result -1))\n    (ret i64)\n    (body\n      (let dst (select fast_track 3 2))\n      (ret (call rt::engine_apply_signal_route eng amount 1 dst 4))))\n\n  (fn new_valve_cache\n    (params (ref pod_id bytes))\n    (eff alloc)\n    (ens (ge (get result valve_node) 0))\n    (ret wc::WeirValveCache)\n    (body (ret (call wc::weir_cache_new pod_id 1 64 30000 300000 3 15000))))\n\n  (fn render_ui\n    (params (ref path bytes) (ref eng rt::WeirEngine))\n    (eff alloc)\n    (ens (ge (len result) 32))\n    (ret bytes)\n    (body (ret (call ui::ui_http_response path \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " Weir Control Plane\" eng))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nCLI and live control-plane entrypoint for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (`demo`, `simulate`, `monitor` with unified Weir + Cache + Runtime Prometheus `/metrics` and OTLP `/api/traces`).\n\n## Permissions\n- Only: `alloc, async, clock, io, net, rng`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/io` (allow: `alloc, io`)\n- `std/time` (allow: `clock`)\n- `std/net` (allow: `alloc, net`)\n- `ext/cli` (allow: `alloc, io`)\n- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n- `ext/cache` (allow: `alloc, async, clock, io, rng`)\n- `ext/weir` (allow: `alloc, async, clock, io, rng`)\n\n## Behavior\n\n### `main(argv: bytes) -> int`\nRuns `demo`, `simulate [--ticks N] [--inflow N] [--format text|json|csv]`, or `monitor [--port P] [--once] [--max-reqs N]`.\n- Returns `result >= 0`\n- Unchecked: `CLI & HTTP control-plane entrypoint`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_main_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 4096))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/weir as wr)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/rules/high_priority as r_hi)\n  (use std/core/cursor as cur)\n  (use std/core/slice as sl)\n  (use std/alloc/str_buf as sb)\n  (use std/cli/args as args)\n  (use std/io/console as con)\n  (use std/time/clock as clk)\n  (use std/net/tcp as tcp)\n  (use ext/cli/app as cli)\n  (use ext/weir/sim as wsim)\n  (use ext/weir/runtime as wrt)\n  (use ext/weir/cache as wc)\n  (use ext/weir/otel as wotel)\n  (use ext/cache/otel as cotel)\n  (use ext/otel/span as osp)\n  (use ext/otel/otlp as otlp)\n\n  (const KNOWN_FLAGS bytes \"--help\\x00-h\\x00--version\\x00-V\\x00--ticks\\x00--inflow\\x00--format\\x00--port\\x00--once\\x00--max-reqs\")\n  (const VALUE_FLAGS bytes \"--ticks\\x00--inflow\\x00--format\\x00--port\\x00--max-reqs\")\n\n  (fn parse_http_path\n    (params (ref req bytes))\n    (eff)\n    (ret bytes)\n    (body\n      (let n (len req))\n      (let s1 (call cur::index_of_byte req 0 n 32))\n      (if (or (lt s1 0) (ge (add s1 1) n)) (then (ret \"/\")))\n      (let s (add s1 1))\n      (let s2 (call cur::index_of_byte req s n 32))\n      (if (or (lt s2 s) (gt s2 n)) (then (ret \"/\")))\n      (let q (call cur::index_of_byte req s s2 63))\n      (let e (select (and (ge q s) (lt q s2)) q s2))\n      (ret (subslice_bytes req s (sub e s)))))\n\n  (fn http_ok_wire\n    (params (ref ctype bytes) (ref body bytes))\n    (eff alloc)\n    (ret bytes)\n    (body\n      (let b (call sb::str_buf_new (select (le (len body) 60000) (add (len body) 160) 4096)))\n      (do (call sb::str_buf_push_bytes b \"HTTP/1.1 200 OK\\r\\nContent-Type: \"))\n      (do (call sb::str_buf_push_bytes b ctype))\n      (do (call sb::str_buf_push_bytes b \"\\r\\nContent-Length: \"))\n      (do (call sb::str_buf_push_i64 b (len body)))\n      (do (call sb::str_buf_push_bytes b \"\\r\\nConnection: close\\r\\n\\r\\n\"))\n      (do (call sb::str_buf_push_bytes b body))\n      (ret (call sb::str_buf_finish b))))\n\n  (fn cmd_demo\n    (params)\n    (eff alloc io)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let_mut we (call wr::new_engine))\n      (let_mut vc (call wr::new_valve_cache \"pod-1\"))\n      (let _r1 (call wr::route_event we (call r_hi::matches 9 500) 10))\n      (let _r2 (call wr::route_event we (call r_hi::matches 3 25000) 15))\n      (let _r3 (call wr::route_event we (call r_hi::matches 2 500) 20))\n      (let _c1 (call wc::weir_cache_populate vc \"acct-1\" \"standard\" \"acct-1\" 1000))\n      (let _h1 (call wc::weir_cache_lookup vc \"acct-1\" 1100))\n      (let b (call sb::str_buf_new 192))\n      (do (call sb::str_buf_push_bytes b \"Weir demo: injected=\"))\n      (do (call sb::str_buf_push_i64 b (get we total_injected)))\n      (do (call sb::str_buf_push_bytes b \" sunk=\"))\n      (do (call sb::str_buf_push_i64 b (get we total_sunk)))\n      (do (call sb::str_buf_push_bytes b \" dlq=\"))\n      (do (call sb::str_buf_push_i64 b (get we total_dlq)))\n      (do (call sb::str_buf_push_bytes b \" conserved=\"))\n      (do (call sb::str_buf_push_bytes b (select (call wrt::engine_is_conserved we) \"true\" \"false\")))\n      (do (call con::println (call sb::str_buf_finish b)))\n      (ret 0)))\n\n  (fn cmd_simulate\n    (params (val ticks i64) (val inflow i64) (ref fmt bytes))\n    (eff alloc io)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let g (call wr::build_topology))\n      (let res (call wsim::sim_run_constant g ticks inflow))\n      (if (not (get res ok)) (then (do (call con::eprintln \"error: invalid simulate parameters\")) (ret 2)))\n      (if (call sl::bytes_eq fmt \"json\") (then (do (call con::println (call wsim::sim_result_to_json g res))) (ret 0)))\n      (if (call sl::bytes_eq fmt \"csv\") (then (do (host io.write_bytes (call wsim::sim_result_to_csv g res))) (ret 0)))\n      (let b (call sb::str_buf_new 192))\n      (do (call sb::str_buf_push_bytes b \"Weir simulate: ticks=\"))\n      (do (call sb::str_buf_push_i64 b (get res ticks)))\n      (do (call sb::str_buf_push_bytes b \" injected=\"))\n      (do (call sb::str_buf_push_i64 b (get res total_injected)))\n      (do (call sb::str_buf_push_bytes b \" sunk=\"))\n      (do (call sb::str_buf_push_i64 b (get res total_sunk)))\n      (do (call sb::str_buf_push_bytes b \" dlq=\"))\n      (do (call sb::str_buf_push_i64 b (get res total_dlq)))\n      (do (call sb::str_buf_push_bytes b \" conserved=\"))\n      (do (call sb::str_buf_push_bytes b (select (get res conserved) \"true\" \"false\")))\n      (do (call con::println (call sb::str_buf_finish b)))\n      (ret 0)))\n\n  (fn cmd_monitor\n    (params (val port i64) (val once bool) (val max_reqs i64))\n    (eff alloc async clock io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let_mut we (call wr::new_engine))\n      (let_mut vc (call wr::new_valve_cache \"monitor\"))\n      (let_mut wom (call wotel::weir_otel_new))\n      (let_mut com (call cotel::cache_otel_new))\n      (let_mut sbatch (call osp::span_batch_new \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" 32))\n      (let_mut i 0)\n      (while (inv (and (ge i 0) (le i 4))) (decreases (sub 4 i)) (lt i 4)\n        (let t0 (call clk::now_ns))\n        (let_mut sp_s (call wotel::weir_span_start_signal \"\" \"events_in\" \"demo\" t0))\n        (let dest (call wr::route_event we (call r_hi::matches (mul i 3) (mul i 4000)) 10))\n        (let _cp (call wc::weir_cache_populate vc \"k\" \"v\" \"t\" (add 1000 i)))\n        (let _d (call wotel::weir_span_finish_flow sp_s sbatch wom (eq dest 4) (call wrt::engine_is_conserved we) (call clk::now_ns)))\n        (set i (add i 1)))\n      (do (call wotel::weir_otel_sync_engine wom we))\n      (do (call cotel::cache_otel_sync_from_hybrid com (get vc cache) 2000))\n      (if once (then (do (call con::println (call wrt::engine_snapshot_json we))) (ret 0)))\n      (let ep (select (and (ge port 1) (le port 65535)) port 8090))\n      (let lfd (call tcp::listen_dual_stack ep))\n      (if (lt lfd 0) (then (do (call con::eprintln \"error: bind failed\")) (ret 1)))\n      (let lim (select (and (gt max_reqs 0) (le max_reqs 100000)) max_reqs 100000))\n      (let_mut served 0)\n      (while (inv (and (ge served 0) (le served lim))) (decreases (sub lim served)) (lt served lim)\n        (let cfd (call tcp::accept lfd))\n        (if (lt cfd 0) (then (break)))\n        (let raw (call tcp::read_timeout cfd 4096 2000))\n        (let path (call parse_http_path raw))\n        (let_mut resp (call wr::render_ui path we))\n        (if (call sl::bytes_eq path \"/metrics\")\n          (then (set resp (call http_ok_wire \"text/plain; version=0.0.4; charset=utf-8\" (call wotel::weir_otel_prometheus_text wom we (call cotel::cache_otel_prometheus_text com))))))\n        (if (call sl::bytes_eq path \"/api/traces\")\n          (then (set resp (call http_ok_wire \"application/json\" (call otlp::encode_traces_json sbatch)))))\n        (let _w (call tcp::write_all cfd resp))\n        (do (call tcp::close cfd))\n        (set served (add served 1)))\n      (do (call tcp::close lfd))\n      (ret 0)))\n\n  (fn main\n    (params (ref argv bytes))\n    (eff alloc async clock io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let pre (call cli::handle_common_flags argv KNOWN_FLAGS VALUE_FLAGS \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " 0.1.0\" \"Usage: "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " <demo|simulate|monitor> [options]\\n\"))\n      (if (ge pre 0) (then (ret pre)))\n      (let cmd (call args::positional_at argv 0 VALUE_FLAGS))\n      (if (or (eq (len cmd) 0) (call sl::bytes_eq cmd \"demo\")) (then (ret (call cmd_demo))))\n      (if (call sl::bytes_eq cmd \"simulate\")\n        (then (ret (call cmd_simulate (call args::option_i64 argv \"--ticks\" \"\" 20) (call args::option_i64 argv \"--inflow\" \"\" 12) (call args::option_str argv \"--format\" \"\" \"text\")))))\n      (if (call sl::bytes_eq cmd \"monitor\")\n        (then (ret (call cmd_monitor (call args::option_i64 argv \"--port\" \"\" 8090) (call args::has_flag argv \"--once\" \"\") (call args::option_i64 argv \"--max-reqs\" \"\" 0)))))\n      (ret (call cli::die_unknown_cmd cmd))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_test_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/weir_suite\n\nNative Plate tests verifying Weir topology validity, simulation mass conservation, and per-rule logic.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `ext/weir` (allow: `alloc`)\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc`)\n\n## Tests\n\n### `test_topology_and_conservation() -> bool`\nVerifies `build_topology()` passes `graph_validate` and `sim_run_constant` preserves exact mass conservation.\n\n### `test_high_priority_rule() -> bool`\nVerifies the starter fast-track priority/amount threshold rule.\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_weir_test_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/weir_suite\n  (use ext/weir/graph as gr)\n  (use ext/weir/sim as wsim)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/weir as wr)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/rules/high_priority as r_hi)\n\n  (fn test_topology_and_conservation\n    (params)\n    (eff alloc)\n    (ret bool)\n    (body\n      (let g (call wr::build_topology))\n      (let rep (call gr::graph_validate g))\n      (if (ne (get rep code) 0) (then (ret false)))\n      (let sim (call wsim::sim_run_constant g 25 20))\n      (ret (and (get sim ok) (get sim conserved)))))\n\n  (fn test_high_priority_rule\n    (params)\n    (eff)\n    (ret bool)\n    (body (ret (and (call r_hi::matches 9 100) (call r_hi::matches 1 12000) (not (call r_hi::matches 2 500))))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+)

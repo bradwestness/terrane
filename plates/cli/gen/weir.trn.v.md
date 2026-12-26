@@ -40,3 +40,22 @@ or structured error (`[0x01]<reason>`).
 | --- | --- | --- |
 | "" | "demo" | "\x01missing mermaid flowchart block" |
 | "flowchart LR\n" | "" | "\x01invalid plate name" |
+
+### `validate_weir_topology_json(src: bytes) -> bytes`
+
+Parses and structurally validates a Mermaid Weir topology from `src` (returning JSON
+`{"ok":true,"node_count":...,"edge_count":...,"signals":...,"valves":...,"stocks":...,"sinks":...,"dlqs":...,"damped_valves":...,"nodes":[...]}`
+or `{"ok":false,"error":...,"fix_hint":...}` for agent/MCP design loops before generating code).
+
+- Returns `len(result) >= 2`
+- Unchecked: `JSON validator report for MCP terrane_weir_validate; covered by Weir E2E tests`
+
+### `simulate_weir_topology_json(src: bytes, ticks: int, inflow: int) -> bytes`
+
+Parses, validates, and runs a deterministic system-dynamics burst simulation over `src` for
+`clamp(ticks, 1, 1000)` ticks at `clamp(inflow, 0, 1000000)` units/tick, returning JSON
+`{"ok":true,"ticks":...,"inflow_per_tick":...,"total_injected":...,"total_sunk":...,"total_dlq":...,"dlq_shed_bps":...,"total_gate_flips":...,"conserved":true,"stocks":[...]}`
+(or `{"ok":false,"error":...}` if `src` is invalid).
+
+- Returns `len(result) >= 2`
+- Unchecked: `deterministic Weir topology simulator for MCP terrane_weir_simulate; covered by Weir E2E tests`
