@@ -14,6 +14,16 @@ and Windows:
 ## Permissions
 - Only: `alloc, io, clock, fs, ffi`
 
+## App
+- Id: `terrane-host-telemetry`
+- Name: `Terrane Host Telemetry`
+- Mode: `tray`
+- Theme: `system`
+- Window: `680x340`
+- Categories: `System;Monitor;`
+- SingleInstance: `true`
+- Args: `--desktop`
+
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)

@@ -97,3 +97,18 @@ or a standard `303 See Other` `Location` redirect for full-page browser form sub
 (neutralizing unsafe URLs to `/`).
 
 - Returns `len(result) >= 8`
+
+### `default_pave_icon_svg() -> bytes`
+
+Returns the built-in default geometric Pave SVG app icon / web favicon (layered strata tile),
+used automatically by `ext/pave/app::handle_dev_and_favicon` and Pave Desktop bundles when no
+custom icon is supplied.
+
+- Returns `len(result) >= 64`
+
+### `default_pave_favicon_tag() -> bytes`
+
+Returns the canonical `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` HTML head tag
+pointing to the built-in Pave SVG favicon route.
+
+- Returns `len(result) >= 16`

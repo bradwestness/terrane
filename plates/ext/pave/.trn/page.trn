@@ -95,4 +95,20 @@
       (if (call hy::is_pave_request req_headers)
         (then (ret (call hy::pave_redirect url))))
       (ret (call redirect_see_other url))))
+
+  (fn default_pave_icon_svg
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\"><rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"14\" fill=\"#0f172a\" stroke=\"#334155\" stroke-width=\"2\"/><rect x=\"14\" y=\"14\" width=\"36\" height=\"10\" rx=\"4\" fill=\"#38bdf8\"/><rect x=\"14\" y=\"27\" width=\"28\" height=\"10\" rx=\"4\" fill=\"#10b981\"/><rect x=\"14\" y=\"40\" width=\"20\" height=\"10\" rx=\"4\" fill=\"#6366f1\"/></svg>")))
+
+  (fn default_pave_favicon_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (ret "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">")))
 )

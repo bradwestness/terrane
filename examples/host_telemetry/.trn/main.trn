@@ -78,11 +78,20 @@
 
   (fn run_desktop_shell
     (params (mut th tel::TelemetryHost) (mut h_cpu buf) (mut h_mem buf) (mut h_gpu buf) (mut h_tmp buf) (val init_cnt i64) (val has_wh bool) (val max_ticks i64))
-    (eff alloc clock fs ffi)
+    (eff alloc io clock fs ffi)
     (req (and (ge init_cnt 1) (le init_cnt 30) (ge (len h_cpu) 30) (ge (len h_mem) 30) (ge (len h_gpu) 30) (ge (len h_tmp) 30)))
     (ret unit)
     (body
-      (let cfg (call pd::desktop_app_config "terrane-host-telemetry" "Terrane Host Telemetry" "utilities-system-monitor" 680 340))
+      (let home (host io.env_get "HOME"))
+      (let_mut icon_name "utilities-system-monitor")
+      (if (gt (len home) 0)
+        (then
+          (let sym_p (call std/alloc/str_buf::str_buf_new 128))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sym_p home))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sym_p "/.local/share/icons/hicolor/symbolic/apps/terrane-host-telemetry-symbolic.svg"))
+          (if (host fs.exists (call std/alloc/str_buf::str_buf_finish sym_p))
+            (then (set icon_name "terrane-host-telemetry-symbolic")))))
+      (let cfg (call pd::desktop_app_config "terrane-host-telemetry" "Terrane Host Telemetry" icon_name 680 340))
       (let app (call pd::desktop_app_open cfg))
       (if (not (call pd::desktop_app_is_running app))
         (then

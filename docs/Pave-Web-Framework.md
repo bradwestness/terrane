@@ -5,7 +5,7 @@
 | Prong | Platforms | Stack & Capabilities | Status | Guide |
 | :--- | :--- | :--- | :--- | :--- |
 | **Pave (Web)** | Browser + Linux / macOS / Windows servers | 15 `ext/pave/*` modules (100% `ffi`-free), compile-time `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS client, OIDC, SSE/WS, SQLite, OTel | **Shipped** | This page + 8 topic guides below |
-| **Pave Desktop** | Linux · macOS · Windows desktop | `pave_desktop/app` runtime, OS WebViews (`WebKitGTK`/`WKWebView`/`WebView2`), bounded event ring, zero-dep Linux D-Bus SNI tray, live OS theme sync, Keychain, dialogs | **Phases 1–2 Shipped** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
+| **Pave Desktop** | Linux · macOS · Windows desktop | `pave_desktop/app`, OS WebViews, bounded event ring, zero-dep D-Bus SNI tray, live OS theme sync, `## App` manifest, default SVG/ICO icons, `terrane init --desktop`, `terrane bundle`/`install` | **Shipped** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
 | **Pave Mobile** | iOS · Android | Shared `Only: alloc` core compiled to `ios-arm64` `.a` & `android-arm64` `.so` inside thin Swift `WKWebView` / Kotlin hosts | **Roadmap** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
 
 > **Spec-first workflow — you never have to hand-write `.trn`:** Humans author `views/*.html`, `assets/*`, and `.trn.v.md` boundaries (`## Permissions`, `## Dependencies`, `## Assets`, `## Config`, `## Routes`, `## Behavior`). Projects scaffolded with `terrane init <name> --pave` (or `--web` / `--api`) bundle `.agents/skills/pave-architect/SKILL.md` and `.mcp.json` so your AI agent interviews you about persistence, caching, auth, realtime, and OTel, calls `terrane_pave_plan` / `terrane_pave_audit` / `terrane_std_catalog` via [[MCP Compiler Oracle|MCP-Oracle]], and synthesizes `.trn/` automatically. In the topic guides below, `.trn` implementation snippets are collapsed inside **Under the hood** blocks.
@@ -25,7 +25,7 @@
 - **[[Persistence, Observability & Testing|Pave-Data-Persistence-Observability-and-Testing]]** — Embedded SQLite (`ext/sqlite`) & SQL/NoSQL drivers, `/healthz`/`/readyz`/Prometheus `/metrics` RED histograms (`ext/pave/ops` + `ext/otel/http`), `ext/log` & `ext/otel`, zero-socket in-process controller testing (`ext/pave/testing`), `terrane dev`, and native deployment.
 
 ### Pave Desktop & Mobile
-- **[[Pave Desktop & Mobile|Pave-Desktop]]** — Zero-Electron Linux/macOS/Windows desktop apps over `pave_desktop/app`, OS WebViews (`WebKitGTK`, `WKWebView`, `WebView2`), bounded native event ring, pure Z3-verified D-Bus `StatusNotifierItem` + `DBusMenu` tray, live OS theme sync, `examples/host_telemetry`, declarative `## App` roadmap, and Pave Mobile (iOS/Android).
+- **[[Pave Desktop & Mobile|Pave-Desktop]]** — Zero-Electron Linux/macOS/Windows desktop apps over `pave_desktop/app`, OS WebViews (`WebKitGTK`, `WKWebView`, `WebView2`), bounded native event ring, pure Z3-verified D-Bus `StatusNotifierItem` + `DBusMenu` tray, live OS theme sync, declarative `## App` manifests, built-in default Pave SVG/ICO icons, `terrane init --desktop`, `terrane bundle` / `terrane install`, `examples/host_telemetry`, and Pave Mobile (iOS/Android).
 
 ---
 

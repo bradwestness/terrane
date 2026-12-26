@@ -1,0 +1,101 @@
+; Pave Desktop project scaffold (`terrane init [name] --desktop`, `cli/init/scaffold`, part 1c).
+(module cli/init/scaffold
+  (const DESKTOP_AGENTS_SUFFIX bytes "\n## Pave Desktop Workflow\n- This repository is a **Pave Desktop** app (`pave_desktop/app` + Verified Pure Core `core.trn.v.md`).\n- Keep business logic, state machines, and HTML/SVG rendering in `core.trn.v.md` (`Only: alloc`, zero `ffi`) so Z3 proves it cleanly.\n- Keep OS WebView, tray, theme, and dialog wiring quarantined in `main.trn.v.md`.\n- Configure app identity, window size, mode, and custom SVG icons under `## App` in `_plate.trn.v.md`.\n- Verify & test: `terrane verify . && terrane test .`\n- Package & install: `terrane bundle .` / `terrane install .`\n")
+
+  (fn build_desktop_plate_md
+    (params (ref slug bytes) (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nCross-platform Pave Desktop application with a Z3-verified pure core (`core`) and quarantined\nnative desktop shell (`main`) built on `pave_desktop/app`.\n\n## App\n- Id: `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`\n- Name: `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`\n- Mode: `tray`\n- Theme: `system`\n- Window: `640x400`\n- Categories: `Utility;`\n- SingleInstance: `true`\n\n## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/time` (allow: `clock`)\n- `pave_desktop/app` (allow: `alloc, clock, ffi`)\n\n## Entrypoint\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main::main`\n\n## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_core_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core\n\nVerified pure desktop application state and HTML view renderer (zero `ffi`).\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n## Limits\n- Wasm size: <= 32 KB\n- Memory: <= 512 KB\n- Fuel: <= 1,000,000\n- Overflow: checked\n\n## Behavior\n\n### `next_count(cur: int, delta: int) -> int`\n\nUpdates the counter clamped to `0..=1000000`.\n\n- Given `0 <= cur <= 1000000 and -1000 <= delta <= 1000`\n- Returns `0 <= result <= 1000000`\n\n| cur | delta | returns |\n| --- | --- | --- |\n| 0 | 1 | 1 |\n| 5 | -10 | 0 |\n| 1000000 | 1 | 1000000 |\n\n### `render_view_html(title: bytes, count: int, is_dark: bool, bridge_js: bytes) -> bytes`\n\nRenders the theme-aware Pave Desktop HTML view with `window.paveSend` action buttons.\n\n- Given `len(title) <= 128 and 0 <= count <= 1000000 and len(bridge_js) <= 2048`\n- Returns `len(result) >= 32`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_core_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1536))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core\n  (use std/alloc/str_buf as sb)\n\n  (fn next_count\n    (params (val cur i64) (val delta i64))\n    (eff)\n    (req (and (ge cur 0) (le cur 1000000) (ge delta -1000) (le delta 1000)))\n    (ens (and (ge result 0) (le result 1000000)))\n    (ret i64)\n    (body\n      (let n (add cur delta))\n      (if (lt n 0) (then (ret 0)))\n      (if (gt n 1000000) (then (ret 1000000)))\n      (ret n)))\n\n  (fn render_view_html\n    (params (ref title bytes) (val count i64) (val is_dark bool) (ref bridge_js bytes))\n    (eff alloc)\n    (req (and (le (len title) 128) (ge count 0) (le count 1000000) (le (len bridge_js) 2048)))\n    (ens (ge (len result) 32))\n    (ret bytes)\n    (body\n      (let bg (select is_dark \"#0b1120\" \"#f8fafc\"))\n      (let fg (select is_dark \"#e2e8f0\" \"#0f172a\"))\n      (let card (select is_dark \"#111827\" \"#ffffff\"))\n      (let bdr (select is_dark \"#1e293b\" \"#e2e8f0\"))\n      (let out (call sb::str_buf_new 1024))\n      (do (call sb::str_buf_push_bytes out \"<!doctype html><html><head><meta charset=\\\"utf-8\\\"><style>body{margin:0;padding:24px;font-family:system-ui,sans-serif;background:\"))\n      (do (call sb::str_buf_push_bytes out bg))\n      (do (call sb::str_buf_push_bytes out \";color:\"))\n      (do (call sb::str_buf_push_bytes out fg))\n      (do (call sb::str_buf_push_bytes out \"}.card{background:\"))\n      (do (call sb::str_buf_push_bytes out card))\n      (do (call sb::str_buf_push_bytes out \";border:1px solid \"))\n      (do (call sb::str_buf_push_bytes out bdr))\n      (do (call sb::str_buf_push_bytes out \";border-radius:12px;padding:20px}button{padding:8px 14px;border-radius:8px;border:1px solid #38bdf8;background:#0284c7;color:#fff;cursor:pointer;margin-right:8px}</style><script>\"))\n      (do (call sb::str_buf_push_bytes out bridge_js))\n      (do (call sb::str_buf_push_bytes out \"</script></head><body><div class=\\\"card\\\"><h2>\"))\n      (do (call sb::str_buf_push_bytes out title))\n      (do (call sb::str_buf_push_bytes out \"</h2><p>Verified clicks: <strong>\"))\n      (do (call sb::str_buf_push_i64 out count))\n      (do (call sb::str_buf_push_bytes out \"</strong></p><button onclick=\\\"paveSend('inc')\\\">Increment</button><button onclick=\\\"paveSend('reset')\\\">Reset</button></div></body></html>\"))\n      (ret (call sb::str_buf_finish out))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nQuarantined Pave Desktop application shell built on `pave_desktop/app`.\n\n## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/time` (allow: `clock`)\n- `pave_desktop/app` (allow: `alloc, clock, ffi`)\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n\nRuns the Pave Desktop tray + WebView shell (or exits `0` immediately when `--headless` is passed).\n\n- Returns `result >= 0`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_main_trn
+    (params (ref slug bytes) (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1536))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core as core)\n  (use std/core/cursor as cur)\n  (use std/cli/args as cli)\n  (use std/time/clock as clk)\n  (use pave_desktop/app as pd)\n\n  (fn main\n    (params)\n    (eff alloc io clock fs ffi)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let argv (host io.args))\n      (if (call cli::has_flag argv \"--headless\" \"\")\n        (then (do (host io.write_bytes \"pave desktop ok\\n\")) (ret 0)))\n      (let cfg (call pd::desktop_app_config \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "-symbolic\" 640 400))\n      (let app (call pd::desktop_app_open cfg))\n      (if (not (call pd::desktop_app_is_running app))\n        (then (do (call pd::desktop_app_close app)) (ret 0)))\n      (let bridge (call pd::desktop_app_bridge_script))\n      (let_mut count 0)\n      (let_mut dirty true)\n      (let_mut step 0)\n      (while (inv (and (ge step 0) (le step 1000000) (ge count 0) (le count 1000000)))\n             (decreases (sub 1000000 step))\n             (and (lt step 1000000) (call pd::desktop_app_is_running app))\n        (if (and dirty (le (len bridge) 2048))\n          (then\n            (let html (call core::render_view_html \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" count (call pd::desktop_app_is_dark app) bridge))\n            (if (le (len html) 65535) (then (do (call pd::desktop_app_load_html app html))))\n            (set dirty false)))\n        (let ev (call pd::desktop_app_poll_event app))\n        (if (eq ev pd::APP_EVENT_ACTION)\n          (then\n            (let act (call pd::desktop_app_last_action app))\n            (if (call cur::bytes_eq act \"inc\")\n              (then (set count (call core::next_count count 1)) (set dirty true))\n              (elif (call cur::bytes_eq act \"reset\") (set count 0) (set dirty true)))))\n        (if (or (eq ev pd::APP_EVENT_THEME_DARK) (eq ev pd::APP_EVENT_THEME_LIGHT))\n          (then (set dirty true)))\n        (do (call clk::sleep_ms 30))\n        (set step (add step 1)))\n      (do (call pd::desktop_app_close app))\n      (ret 0)))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_test_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n\nPure unit tests for the verified Pave Desktop core (`core`).\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc`)\n\n## Tests\n\n### `test_counter_and_view() -> bool`\nVerifies counter clamping and dark/light HTML view rendering.\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_desktop_test_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 768))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n  (use std/core/cursor as cur)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core as core)\n\n  (fn test_counter_and_view\n    (params)\n    (eff alloc)\n    (ret bool)\n    (body\n      (let c1 (call core::next_count 0 1))\n      (let c2 (call core::next_count 5 -10))\n      (let dark_h (call core::render_view_html \"Demo\" c1 true \"\"))\n      (let light_h (call core::render_view_html \"Demo\" c2 false \"\"))\n      (ret (and (eq c1 1) (eq c2 0) (ge (call cur::index_of_slice dark_h 0 \"#0b1120\") 0) (ge (call cur::index_of_slice light_h 0 \"#f8fafc\") 0)))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+)

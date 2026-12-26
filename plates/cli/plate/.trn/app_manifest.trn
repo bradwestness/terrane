@@ -1,0 +1,483 @@
+; Pure `## App` desktop manifest parser, default Pave SVG/ICO icons, and cross-platform bundle emitters.
+(module cli/plate/app_manifest
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (struct AppManifest
+    (field present bool)
+    (field id bytes)
+    (field name bytes)
+    (field icon bytes)
+    (field tray_icon bytes)
+    (field mode bytes)
+    (field theme bytes)
+    (field width i64)
+    (field height i64)
+    (field categories bytes)
+    (field single_instance bool)
+    (field args bytes))
+
+  (fn default_pave_icon_svg
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\"><rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"14\" fill=\"#0f172a\" stroke=\"#334155\" stroke-width=\"2\"/><rect x=\"14\" y=\"14\" width=\"36\" height=\"10\" rx=\"4\" fill=\"#38bdf8\"/><rect x=\"14\" y=\"27\" width=\"28\" height=\"10\" rx=\"4\" fill=\"#10b981\"/><rect x=\"14\" y=\"40\" width=\"20\" height=\"10\" rx=\"4\" fill=\"#6366f1\"/></svg>")))
+
+  (fn default_pave_tray_symbolic_svg
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/><rect x=\"2\" y=\"6.5\" width=\"9.5\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/><rect x=\"2\" y=\"11\" width=\"6.5\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/></svg>")))
+
+  (fn put_u16_le
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 2) (len b))))
+    (ret unit)
+    (body
+      (store_u8 b off (band v 255))
+      (store_u8 b (add off 1) (band (shr_u v 8) 255))
+      (ret unit)))
+
+  (fn put_u32_le
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret unit)
+    (body
+      (store_u8 b off (band v 255))
+      (store_u8 b (add off 1) (band (shr_u v 8) 255))
+      (store_u8 b (add off 2) (band (shr_u v 16) 255))
+      (store_u8 b (add off 3) (band (shr_u v 24) 255))
+      (ret unit)))
+
+  (fn ico_pixel_bgra
+    (params (val x i64) (val y i64))
+    (eff)
+    (ret i64)
+    (body
+      ; Transparent 1px outer corners for rounded-tile look
+      (let corner (and (or (eq x 0) (eq x 15)) (or (eq y 0) (eq y 15))))
+      (if corner (then (ret 0)))
+      ; 1px slate border (#334155 -> B=85, G=65, R=51, A=255)
+      (if (or (eq x 0) (eq x 15) (eq y 0) (eq y 15))
+        (then (ret (bor (bor 85 (shl 65 8)) (bor (shl 51 16) (shl 255 24))))))
+      ; Top cyan bar (#38bdf8 -> B=248, G=189, R=56, A=255)
+      (if (and (ge y 3) (le y 4) (ge x 3) (le x 12))
+        (then (ret (bor (bor 248 (shl 189 8)) (bor (shl 56 16) (shl 255 24))))))
+      ; Mid emerald bar (#10b981 -> B=129, G=185, R=16, A=255)
+      (if (and (ge y 7) (le y 8) (ge x 3) (le x 10))
+        (then (ret (bor (bor 129 (shl 185 8)) (bor (shl 16 16) (shl 255 24))))))
+      ; Base indigo bar (#6366f1 -> B=241, G=102, R=99, A=255)
+      (if (and (ge y 11) (le y 12) (ge x 3) (le x 8))
+        (then (ret (bor (bor 241 (shl 102 8)) (bor (shl 99 16) (shl 255 24))))))
+      ; Dark slate background (#0f172a -> B=42, G=23, R=15, A=255)
+      (ret (bor (bor 42 (shl 23 8)) (bor (shl 15 16) (shl 255 24))))))
+
+  ; Valid 16x16 32-bit BGRA Windows ICO (6 + 16 + 40 + 1024 + 64 = 1150 bytes).
+  (fn default_pave_icon_ico
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 1150))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 1150))
+      ; ICONDIR: reserved=0, type=1 (ICO), count=1
+      (do (call put_u16_le out 2 1))
+      (do (call put_u16_le out 4 1))
+      ; ICONDIRENTRY: 16x16, 0 colors, 1 plane, 32bpp, 1128 bytes, offset 22
+      (store_u8 out 6 16)
+      (store_u8 out 7 16)
+      (do (call put_u16_le out 10 1))
+      (do (call put_u16_le out 12 32))
+      (do (call put_u32_le out 14 1128))
+      (do (call put_u32_le out 18 22))
+      ; BITMAPINFOHEADER (40 bytes at offset 22): width=16, height=32 (XOR+AND), 32bpp
+      (do (call put_u32_le out 22 40))
+      (do (call put_u32_le out 26 16))
+      (do (call put_u32_le out 30 32))
+      (do (call put_u16_le out 34 1))
+      (do (call put_u16_le out 36 32))
+      (do (call put_u32_le out 42 1088))
+      ; Bottom-up BGRA pixels (offset 62..1086)
+      (let_mut row 0)
+      (while (inv (and (ge row 0) (le row 16))) (decreases (sub 16 row)) (lt row 16)
+        (let y (sub 15 row))
+        (let_mut x 0)
+        (while (inv (and (ge x 0) (le x 16))) (decreases (sub 16 x)) (lt x 16)
+          (let bgra (call ico_pixel_bgra x y))
+          (let off (add 62 (mul (add (mul row 16) x) 4)))
+          (do (call put_u32_le out off bgra))
+          (set x (add x 1)))
+        (set row (add row 1)))
+      (ret out)))
+
+  (fn trim_s
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ens (and (ge result a) (le result b)))
+    (ret i64)
+    (body
+      (let_mut i a)
+      (while (inv (and (ge i a) (le i b))) (decreases (sub b i)) (lt i b)
+        (let c (load_u8 s i))
+        (if (or (eq c 32) (eq c 9) (eq c 13))
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn trim_e
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ens (and (ge result a) (le result b)))
+    (ret i64)
+    (body
+      (let_mut i b)
+      (while (inv (and (ge i a) (le i b))) (decreases (sub i a)) (gt i a)
+        (let c (load_u8 s (sub i 1)))
+        (if (or (eq c 32) (eq c 9) (eq c 13))
+          (then (set i (sub i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn strip_wraps
+    (params (ref s bytes) (val a0 i64) (val b0 i64))
+    (eff alloc)
+    (req (and (ge a0 0) (le a0 b0) (le b0 (len s))))
+    (ret bytes)
+    (body
+      (let_mut a (call trim_s s a0 b0))
+      (let_mut b (call trim_e s a b0))
+      (if (ge (sub b a) 2)
+        (then
+          (let c0 (load_u8 s a))
+          (let c1 (load_u8 s (sub b 1)))
+          (if (or (and (eq c0 96) (eq c1 96)) (and (eq c0 34) (eq c1 34)) (and (eq c0 39) (eq c1 39)))
+            (then (set a (add a 1)) (set b (sub b 1))))))
+      (ret (subslice_bytes s a (sub b a)))))
+
+  (fn is_id_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122))
+               (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57))
+               (eq c 45) (eq c 95) (eq c 46)))))
+
+  (fn sanitize_app_id
+    (params (ref raw bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 64))
+      (let n (len raw))
+      (let_mut i 0)
+      (let_mut prev_dot false)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (lt (get out count) 96))
+        (let c (load_u8 raw i))
+        (if (call is_id_char c)
+          (then
+            ; Disallow leading '.' or consecutive '..' segments
+            (if (not (and (eq c 46) (or (eq (get out count) 0) prev_dot)))
+              (then
+                (do (call sb::str_buf_push_u8 out c))
+                (set prev_dot (eq c 46))))))
+        (set i (add i 1)))
+      (let cleaned (call sb::str_buf_finish out))
+      (if (gt (len cleaned) 0) (then (ret cleaned)))
+      (if (gt (len fallback) 0) (then (ret fallback)))
+      (ret "terrane-app")))
+
+  (fn sanitize_line
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      (let n (len raw))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (lt (get out count) 512))
+        (let c (load_u8 raw i))
+        (if (and (ge c 32) (ne c 127))
+          (then (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn parse_uint_slice
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ret i64)
+    (body
+      (let_mut i a)
+      (let_mut acc 0)
+      (let_mut digs 0)
+      (while (inv (and (ge i a) (le i b) (ge acc 0) (le acc 100000) (ge digs 0) (le digs (sub i a)))) (decreases (sub b i)) (lt i b)
+        (let c (load_u8 s i))
+        (if (and (ge c 48) (le c 57))
+          (then
+            (if (ge acc 10000) (then (ret -1)))
+            (set acc (add (mul acc 10) (sub c 48)))
+            (set digs (add digs 1))
+            (set i (add i 1)))
+          (else (ret -1))))
+      (if (eq digs 0) (then (ret -1)))
+      (ret acc)))
+
+  (fn clamp_dim
+    (params (val v i64) (val fallback i64))
+    (eff)
+    (req (and (ge fallback 200) (le fallback 3840)))
+    (ens (and (ge result 200) (le result 3840)))
+    (ret i64)
+    (body
+      (if (lt v 0) (then (ret fallback)))
+      (if (lt v 200) (then (ret 200)))
+      (if (gt v 3840) (then (ret 3840)))
+      (ret v)))
+
+  (fn parse_window_part
+    (params (ref raw bytes) (val want_h bool) (val fallback i64))
+    (eff)
+    (req (and (ge fallback 200) (le fallback 3840)))
+    (ens (and (ge result 200) (le result 3840)))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (let_mut xp (call cur::index_of_byte raw 0 n 120))
+      (if (lt xp 0) (then (set xp (call cur::index_of_byte raw 0 n 88))))
+      (if (or (le xp 0) (ge (add xp 1) n)) (then (ret fallback)))
+      (if want_h
+        (then (ret (call clamp_dim (call parse_uint_slice raw (add xp 1) n) fallback))))
+      (ret (call clamp_dim (call parse_uint_slice raw 0 xp) fallback))))
+
+  (fn apply_app_kv
+    (params (mut m AppManifest) (ref key bytes) (ref val_s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let clean (call sanitize_line val_s))
+      (if (call cur::bytes_eq_ci key "id")
+        (then (set_field m id (call sanitize_app_id clean (get m id))) (ret unit)))
+      (if (call cur::bytes_eq_ci key "name")
+        (then (if (gt (len clean) 0) (then (set_field m name clean))) (ret unit)))
+      (if (call cur::bytes_eq_ci key "icon")
+        (then (set_field m icon clean) (ret unit)))
+      (if (or (call cur::bytes_eq_ci key "trayicon") (call cur::bytes_eq_ci key "tray_icon") (call cur::bytes_eq_ci key "tray-icon"))
+        (then (set_field m tray_icon clean) (ret unit)))
+      (if (call cur::bytes_eq_ci key "mode")
+        (then
+          (if (call cur::bytes_eq_ci clean "tray")
+            (then (set_field m mode "tray"))
+            (else (set_field m mode "window")))
+          (ret unit)))
+      (if (call cur::bytes_eq_ci key "theme")
+        (then
+          (if (call cur::bytes_eq_ci clean "dark")
+            (then (set_field m theme "dark"))
+            (elif (call cur::bytes_eq_ci clean "light")
+              (set_field m theme "light"))
+            (else (set_field m theme "system")))
+          (ret unit)))
+      (if (call cur::bytes_eq_ci key "window")
+        (then
+          (set_field m width (call parse_window_part clean false 800))
+          (set_field m height (call parse_window_part clean true 600))
+          (ret unit)))
+      (if (call cur::bytes_eq_ci key "categories")
+        (then (if (gt (len clean) 0) (then (set_field m categories clean))) (ret unit)))
+      (if (or (call cur::bytes_eq_ci key "singleinstance") (call cur::bytes_eq_ci key "single_instance") (call cur::bytes_eq_ci key "single-instance"))
+        (then
+          (set_field m single_instance (not (call cur::bytes_eq_ci clean "false")))
+          (ret unit)))
+      (if (call cur::bytes_eq_ci key "args")
+        (then (set_field m args clean) (ret unit)))
+      (ret unit)))
+
+  (fn parse_app_manifest
+    (params (ref spec_src bytes) (ref fallback_slug bytes))
+    (eff alloc)
+    (req (and (le (len spec_src) 1048576) (le (len fallback_slug) 128)))
+    (ret AppManifest)
+    (body
+      (let def_id (call sanitize_app_id fallback_slug "terrane-app"))
+      (let def_name (select (gt (len fallback_slug) 0) (call sanitize_line fallback_slug) def_id))
+      (let m (new AppManifest false def_id def_name "" "" "window" "system" 800 600 "Utility;" true ""))
+      (let n (len spec_src))
+      (let_mut pos 0)
+      (let_mut in_app false)
+      (let_mut in_fence false)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte spec_src pos n 10))
+        (let le (select (ge nl 0) nl n))
+        (let a (call trim_s spec_src pos le))
+        (let b (call trim_e spec_src a le))
+        (let ll (sub b a))
+        (if (and (ge ll 3) (call cur::slices_eq spec_src a 3 "```" 0 3))
+          (then (set in_fence (not in_fence)))
+          (else
+            (if (not in_fence)
+              (then
+                (if (and (ge ll 3) (call cur::slices_eq spec_src a 3 "## " 0 3))
+                  (then
+                    (let ha (call trim_s spec_src (add a 3) b))
+                    (let hb (call trim_e spec_src ha b))
+                    (let htxt (subslice_bytes spec_src ha (sub hb ha)))
+                    (if (call cur::bytes_eq_ci htxt "app")
+                      (then (set in_app true) (set_field m present true))
+                      (else (set in_app false))))
+                  (else
+                    (if (and in_app (ge ll 2) (eq (load_u8 spec_src a) 45) (eq (load_u8 spec_src (add a 1)) 32))
+                      (then
+                        (let colon (call cur::index_of_byte spec_src (add a 2) b 58))
+                        (if (gt colon (add a 2))
+                          (then
+                            (let ka (call trim_s spec_src (add a 2) colon))
+                            (let kb (call trim_e spec_src ka colon))
+                            (let key (subslice_bytes spec_src ka (sub kb ka)))
+                            (let val_s (call strip_wraps spec_src (add colon 1) b))
+                            (do (call apply_app_kv m key val_s))))))))))))
+        (if (lt le n) (then (set pos (add le 1))) (else (set pos n))))
+      (ret m)))
+
+  (fn parse_app_id
+    (params (ref spec_src bytes) (ref fallback_slug bytes))
+    (eff alloc)
+    (req (and (le (len spec_src) 1048576) (le (len fallback_slug) 128)))
+    (ret bytes)
+    (body
+      (let m (call parse_app_manifest spec_src fallback_slug))
+      (ret (get m id))))
+
+  (fn parse_app_name
+    (params (ref spec_src bytes) (ref fallback_slug bytes))
+    (eff alloc)
+    (req (and (le (len spec_src) 1048576) (le (len fallback_slug) 128)))
+    (ret bytes)
+    (body
+      (let m (call parse_app_manifest spec_src fallback_slug))
+      (ret (get m name))))
+
+  (fn parse_app_mode
+    (params (ref spec_src bytes))
+    (eff alloc)
+    (req (le (len spec_src) 1048576))
+    (ret bytes)
+    (body
+      (let m (call parse_app_manifest spec_src "app"))
+      (ret (get m mode))))
+
+  (fn parse_app_window_w
+    (params (ref spec_src bytes))
+    (eff alloc)
+    (req (le (len spec_src) 1048576))
+    (ens (and (ge result 200) (le result 3840)))
+    (ret i64)
+    (body
+      (let m (call parse_app_manifest spec_src "app"))
+      (ret (call clamp_dim (get m width) 800))))
+
+  (fn parse_app_window_h
+    (params (ref spec_src bytes))
+    (eff alloc)
+    (req (le (len spec_src) 1048576))
+    (ens (and (ge result 200) (le result 3840)))
+    (ret i64)
+    (body
+      (let m (call parse_app_manifest spec_src "app"))
+      (ret (call clamp_dim (get m height) 600))))
+
+  (fn push_xml_escaped
+    (params (mut out sb::StrBuf) (ref raw bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len raw))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (if (eq c 38) (then (do (call sb::str_buf_push_bytes out "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes out "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
+          (elif (eq c 34) (do (call sb::str_buf_push_bytes out "&quot;")))
+          (elif (eq c 39) (do (call sb::str_buf_push_bytes out "&apos;")))
+          (else (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn render_linux_desktop_entry
+    (params (ref m AppManifest) (ref exec_path bytes))
+    (eff alloc)
+    (req (le (len exec_path) 1024))
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "[Desktop Entry]\nType=Application\nName="))
+      (do (call sb::str_buf_push_bytes out (get m name)))
+      (do (call sb::str_buf_push_bytes out "\nExec="))
+      (do (call sb::str_buf_push_bytes out (call sanitize_line exec_path)))
+      (if (gt (len (get m args)) 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 32))
+          (do (call sb::str_buf_push_bytes out (get m args)))))
+      (do (call sb::str_buf_push_bytes out "\nIcon="))
+      (do (call sb::str_buf_push_bytes out (get m id)))
+      (do (call sb::str_buf_push_bytes out "\nTerminal=false\nCategories="))
+      (do (call sb::str_buf_push_bytes out (get m categories)))
+      (do (call sb::str_buf_push_bytes out "\nStartupWMClass="))
+      (do (call sb::str_buf_push_bytes out (get m id)))
+      (do (call sb::str_buf_push_bytes out "\nStartupNotify=true\n"))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn render_macos_info_plist
+    (params (ref m AppManifest) (ref bin_name bytes))
+    (eff alloc)
+    (req (le (len bin_name) 256))
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 512))
+      (let bid (get m id))
+      (let has_dot (ge (call cur::index_of_byte bid 0 (len bid) 46) 0))
+      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleIdentifier</key>\n  <string>"))
+      (if (not has_dot) (then (do (call sb::str_buf_push_bytes out "cc.terrane."))))
+      (do (call push_xml_escaped out bid))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleName</key>\n  <string>"))
+      (do (call push_xml_escaped out (get m name)))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleDisplayName</key>\n  <string>"))
+      (do (call push_xml_escaped out (get m name)))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleExecutable</key>\n  <string>"))
+      (do (call push_xml_escaped out bin_name))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleIconFile</key>\n  <string>"))
+      (do (call push_xml_escaped out bid))
+      (do (call sb::str_buf_push_bytes out ".svg</string>\n  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n  <key>CFBundleShortVersionString</key>\n  <string>1.0.0</string>\n  <key>CFBundleVersion</key>\n  <string>1</string>\n  <key>NSHighResolutionCapable</key>\n  <true/>\n  <key>NSRequiresAquaSystemAppearance</key>\n  <false/>\n"))
+      (if (call cur::bytes_eq_ci (get m mode) "tray")
+        (then (do (call sb::str_buf_push_bytes out "  <key>LSUIElement</key>\n  <true/>\n"))))
+      (do (call sb::str_buf_push_bytes out "</dict>\n</plist>\n"))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn render_windows_exe_manifest
+    (params (ref m AppManifest))
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n  <assemblyIdentity version=\"1.0.0.0\" processorArchitecture=\"amd64\" name=\""))
+      (do (call push_xml_escaped out (get m id)))
+      (do (call sb::str_buf_push_bytes out "\" type=\"win32\"/>\n  <description>"))
+      (do (call push_xml_escaped out (get m name)))
+      (do (call sb::str_buf_push_bytes out "</description>\n  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n    <security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security>\n  </trustInfo>\n  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">\n    <application>\n      <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>\n    </application>\n  </compatibility>\n  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n    <windowsSettings>\n      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/PM</dpiAware>\n      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness>\n    </windowsSettings>\n  </application>\n</assembly>\n"))
+      (ret (call sb::str_buf_finish out))))
+)

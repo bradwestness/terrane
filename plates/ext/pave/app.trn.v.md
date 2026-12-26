@@ -167,7 +167,8 @@ according to `req`'s `Accept` header.
 
 ### `handle_dev_and_favicon(res: ext/http/app::Response, req: ext/http/app::Request, boot_token: bytes) -> bool`
 
-Handles `GET /__dev/boot` (when `boot_token` is non-empty) and `GET /favicon.ico` (`204 No Content`)
-on `res`, returning `true` if the request was handled.
+Handles `GET /__dev/boot` (when `boot_token` is non-empty) and `GET /favicon.svg` / `GET /favicon.ico`
+(serving the built-in default Pave SVG icon with `200 OK`, `image/svg+xml; charset=utf-8`, and
+`Cache-Control: public, max-age=86400`) on `res`, returning `true` if the request was handled.
 
-- Unchecked: `handles built-in dev-reload boot and favicon routes on ext/http/app::Response`
+- Unchecked: `handles built-in dev-reload boot and default Pave SVG favicon routes on ext/http/app::Response`
