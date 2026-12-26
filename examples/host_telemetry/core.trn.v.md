@@ -60,6 +60,13 @@ Exports `count` telemetry history rows as RFC 4180 CSV (`seq,cpu_pct,mem_pct,gpu
 - Returns `len(result) >= 32`
 
 ### `render_dashboard_html(cpu_svg: bytes, mem_svg: bytes, gpu_svg: bytes, temp_svg: bytes, status_line: bytes, alert_banner: bytes, webhook_configured: bool) -> bytes`
-Renders the complete self-contained dark-mode Pave desktop WebView popup HTML page embedding all
-four SVG area sparklines, alert status, Keychain webhook status, and snapshot controls.
+Renders the complete self-contained light/dark adaptive Pave desktop WebView popup HTML page
+embedding all four SVG area sparklines, alert status, Keychain webhook status, and incremental
+`window.__htUpdate(...)` DOM patching hook.
 - Returns `len(result) >= 120`
+
+### `render_dashboard_patch_js(cpu_svg: bytes, mem_svg: bytes, gpu_svg: bytes, temp_svg: bytes, status_line: bytes, alert_banner: bytes, is_dark: bool) -> bytes`
+Renders a safely JS-escaped `window.__htUpdate(...)` call for flicker-free 1 Hz incremental DOM
+and light/dark theme updates inside the live WebView.
+- Given `len(cpu_svg) <= 4096 and len(mem_svg) <= 4096 and len(gpu_svg) <= 4096 and len(temp_svg) <= 4096 and len(status_line) <= 256 and len(alert_banner) <= 256`
+- Returns `len(result) >= 24`

@@ -25,14 +25,14 @@ tiny native Pave desktop application shells with zero bundled browser engine:
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 48 KB
 - Memory: <= 2 MB
-- Fuel: <= 1,000,000
+- Fuel: <= 1,500,000
 - Max fn params: <= 10
 - Overflow: checked
 
 ## Invariants
-- `WebViewWindow`: `len(syms) == 18`
+- `WebViewWindow`: `len(syms) == 26`
 
 ## Behavior
 
@@ -102,6 +102,34 @@ Pumps one iteration of the native UI event loop (`gtk_main_iteration_do` on Linu
 Returns `true` while the native OS WebView window remains open and visible (`gtk_widget_get_visible`
 on Linux, `[NSWindow isVisible]` on macOS).
 - Unchecked: `dynamic C FFI OS WebView visibility query`
+
+### `webview_set_app_id(w: WebViewWindow, app_id: bytes) -> unit`
+Sets the platform application identifier (`g_set_prgname` on Linux Wayland/X11) so desktop shells
+match the window to its `.desktop` launcher and icon.
+- Given `len(app_id) <= 128`
+- Unchecked: `dynamic C FFI OS WebView app_id boundary`
+
+### `webview_set_icon_name(w: WebViewWindow, icon_name: bytes) -> unit`
+Sets the native window icon from the desktop icon theme (`gtk_window_set_icon_name` on Linux).
+- Given `len(icon_name) <= 128`
+- Unchecked: `dynamic C FFI OS WebView window icon boundary`
+
+### `webview_set_dark_theme(w: WebViewWindow, is_dark: bool) -> unit`
+Synchronizes native window chrome and WebView canvas background with OS dark/light mode
+(`gtk-application-prefer-dark-theme` + `webkit_web_view_set_background_color` on Linux;
+`NSWindow.appearance` + `backgroundColor` on macOS).
+- Unchecked: `dynamic C FFI OS WebView theme chrome boundary`
+
+### `webview_set_visible(w: WebViewWindow, visible: bool) -> unit`
+Shows and focuses (`gtk_widget_show_all` + `gtk_window_present` / `makeKeyAndOrderFront:`) or
+hides (`gtk_widget_hide` / `orderOut:`) the native WebView window.
+- Unchecked: `dynamic C FFI OS WebView visibility toggle boundary`
+
+### `webview_eval_js(w: WebViewWindow, script: bytes) -> bool`
+Evaluates JavaScript directly inside the live WebView (`webkit_web_view_evaluate_javascript` on
+Linux, `evaluateJavaScript:completionHandler:` on macOS) for flicker-free incremental DOM updates.
+- Given `len(script) <= 65535`
+- Unchecked: `dynamic C FFI OS WebView JavaScript eval boundary`
 
 ### `webview_close(w: WebViewWindow) -> unit`
 Destroys the native window, clears handles, and unloads non-GLib shared libraries (retaining

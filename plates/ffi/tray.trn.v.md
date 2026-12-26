@@ -1,30 +1,42 @@
 # ffi/tray
 
 Capability-gated dynamic C FFI binding to native OS system tray / menu bar icons (`Only: alloc, ffi`):
-- **Linux (`libayatana-appindicator3.so.1` / `libappindicator3.so.1` / `libgtk-3.so.0`):**
-  AppIndicator3 (`app_indicator_new`, `app_indicator_set_status`, `app_indicator_set_label`) or
-  GTK3 `GtkStatusIcon` (`gtk_status_icon_new_from_icon_name`, `gtk_status_icon_set_tooltip_text`)
-- **macOS (`libobjc.A.dylib` + `AppKit.framework`):** `NSStatusBar.systemStatusBar().statusItemWithLength(-1)`
-  + `button.setTitle:` via Objective-C runtime `objc_msgSend`
-- **Windows (`Shell32.dll`):** `Shell_NotifyIconA` (`NIM_ADD = 0`, `NIM_MODIFY = 1`, `NIM_DELETE = 2`)
-  with `NOTIFYICONDATAA` tooltip text (`NIF_TIP`)
+- **Linux (`org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` over `ffi/dbus`):** Native
+  zero-dependency D-Bus tray icon, live tooltip, left-click toggle (`Activate`), right-click menu,
+  and live `org.freedesktop.portal.Settings` light/dark theme tracking across GNOME (AppIndicator),
+  KDE Plasma, and Waybar; falls back to `libayatana-appindicator3` / `libappindicator3` / `libgtk-3`
+  when no `StatusNotifierWatcher` is active
+- **macOS (`libobjc.A.dylib` + `AppKit.framework`):** `NSStatusBar.systemStatusBar` +
+  `statusItemWithLength:` + `button.title` via Objective-C runtime `objc_msgSend`
+- **Windows (`Shell32.dll`):** `Shell_NotifyIconA` (`NIM_ADD` / `NIM_MODIFY` / `NIM_DELETE`)
+  filling a 64-bit `NOTIFYICONDATAA` structure
 
 ## Constants
 - `TRAY_BACKEND_NONE = 0`
 - `TRAY_BACKEND_LINUX = 1`
 - `TRAY_BACKEND_MACOS = 2`
 - `TRAY_BACKEND_WIN32 = 3`
+- `TRAY_EVENT_NONE = 0`
+- `TRAY_EVENT_ACTIVATE = 1`
+- `TRAY_EVENT_MENU_TOGGLE = 2`
+- `TRAY_EVENT_MENU_EXPORT = 3`
+- `TRAY_EVENT_MENU_QUIT = 4`
+- `TRAY_EVENT_THEME_DARK = 5`
+- `TRAY_EVENT_THEME_LIGHT = 6`
 
 ## Permissions
 - Only: `alloc, ffi`
 
 ## Dependencies
 - `ffi/cabi` (allow: `alloc, ffi`)
+- `ffi/dbus` (allow: `alloc, ffi`)
+- `ffi/dbus_wire` (allow: `alloc`)
+- `ffi/sni_wire` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 48 KB
 - Memory: <= 2 MB
-- Fuel: <= 1,000,000
+- Fuel: <= 1,500,000
 - Max fn params: <= 10
 - Overflow: checked
 
@@ -34,20 +46,19 @@ Capability-gated dynamic C FFI binding to native OS system tray / menu bar icons
 ## Behavior
 
 ### `tray_truncate_tooltip(text: bytes, max_len: int) -> bytes`
-Truncates `text` to at most `max_len` bytes (`0..=255`) for fixed-size OS tooltip buffers such as
-Win32 `NOTIFYICONDATAA.szTip[128]`.
-- Given `max_len >= 0 and max_len <= 255`
+Truncates `text` to at most `max_len` (`0..=255`) bytes (e.g., `127` for Win32 `szTip`).
+- Given `0 <= max_len <= 255`
 - Returns `len(result) <= max_len and len(result) <= len(text)`
 
 | text | max_len | returns |
 | --- | --- | --- |
-| "CPU 42%" | 127 | "CPU 42%" |
+| "CPU 42% \| RAM 61%" | 127 | "CPU 42% \| RAM 61%" |
 | "abcdef" | 3 | "abc" |
-| "" | 10 | "" |
 
 ### `tray_open_lib(lib_path: bytes, icon_id: bytes, tooltip: bytes) -> TrayIcon`
-Loads the host OS system tray library (auto-probing Linux Ayatana/GTK3, macOS AppKit, or Windows
-`Shell32.dll` when `lib_path` is empty) and prepares a tray/menu-bar handle.
+Loads the host OS tray backend (`org.kde.StatusNotifierItem` over session D-Bus or
+`libayatana-appindicator3` / `libgtk-3` on Linux, `AppKit` on macOS, `Shell32.dll` on Windows when
+`lib_path` is empty) with icon identifier `icon_id` and initial `tooltip`.
 - Given `len(lib_path) <= 4096 and len(icon_id) <= 128 and len(tooltip) <= 127`
 - Unchecked: `dynamic C FFI OS tray boundary`
 
@@ -60,10 +71,19 @@ Auto-discovers and loads the host OS system tray backend.
 Returns `true` iff `t` loaded a valid OS system tray backend.
 - Unchecked: `inspects FFI handle fields on TrayIcon`
 
+### `tray_is_sni(t: TrayIcon) -> bool`
+Returns `true` iff `t` is using the native Linux D-Bus `StatusNotifierItem` backend.
+- Unchecked: `inspects FFI backend state on TrayIcon`
+
 ### `tray_backend(t: TrayIcon) -> int`
 Returns `TRAY_BACKEND_LINUX` (`1`), `TRAY_BACKEND_MACOS` (`2`), `TRAY_BACKEND_WIN32` (`3`),
 or `TRAY_BACKEND_NONE` (`0`).
 - Unchecked: `inspects FFI backend tag on TrayIcon`
+
+### `tray_detected_dark_theme(t: TrayIcon) -> int`
+Returns the OS theme detected on startup or via live portal updates: `1` (dark), `0` (light), or
+`-1` (unknown / default).
+- Unchecked: `inspects live OS theme state detected via D-Bus portal`
 
 ### `tray_show(t: TrayIcon, tooltip: bytes) -> bool`
 Creates and registers the native tray / menu bar item with initial `tooltip` / title text.
@@ -75,8 +95,13 @@ Updates the live tooltip or menu-bar status label (e.g. `"CPU 34% | RAM 61% | 58
 - Given `len(tooltip) <= 127`
 - Unchecked: `dynamic C FFI OS tray update boundary`
 
+### `tray_poll_event(t: TrayIcon) -> int`
+Non-blockingly pumps incoming tray/menu/theme D-Bus requests (answering SNI/DBusMenu queries
+automatically) and returns the next `TRAY_EVENT_*` code (`0..=6`).
+- Unchecked: `dynamic C FFI D-Bus tray/menu/theme event pump`
+
 ### `tray_close(t: TrayIcon) -> unit`
-Removes the tray / menu bar item, clears handles, and unloads non-GLib shared libraries (retaining
-GTK/AppIndicator resident on Linux because GLib/GObject libraries register process-global static
-GTypes/GQuarks and cannot be safely `dlclose`'d).
+Removes the tray / menu bar item, closes D-Bus connections, clears handles, and unloads non-GLib
+shared libraries (retaining GTK/AppIndicator resident on Linux because GLib/GObject libraries
+register process-global static GTypes/GQuarks and cannot be safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS tray close boundary`
