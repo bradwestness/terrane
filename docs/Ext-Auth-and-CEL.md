@@ -167,6 +167,8 @@ Allocate `jwks_cache` once at startup via `(call oa::jwks_cache_new 3600)` (outs
 
 `ext/cel` gives Terrane a unified, safe, non-Turing-complete expression language (`Only: alloc`) shared across **JSON evaluation**, **HTTP authorization**, **SQL `WHERE` pushdown**, and **NoSQL/Vector/Search/Messaging filters** (`ext/mongo/cel`, `ext/qdrant/cel`, `ext/search/cel`, `ext/clickhouse`, `ext/cassandra`, `ext/dynamodb`, `ext/nats`, `ext/amqp`).
 
+> **Why both `std/cel` and `ext/cel`?** Following the same layering split as `std/http` vs `ext/http`, **`std/cel/ast`** holds only the pure CEL lexer, Pratt parser, and `CEL1` binary AST so the `terrane gen` toolchain (`plates/cli/gen`) can validate OpenAPI/Protobuf/JSON Schema CEL annotations without depending on `plates/ext/*`. Application code should import **`ext/cel`** (`eval`, `http`, `sql`)—and only reach for `std/cel/ast` when pre-compiling reusable `CEL1` ASTs (as `ext/rules/ruleset` and datastore pushdowns do).
+
 ### JSON Expression Evaluation (`ext/cel/eval`)
 
 <details>
