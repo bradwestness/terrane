@@ -75,5 +75,7 @@ Dispatches a native desktop notification with `title`, `body`, clamped `urgency`
 - Unchecked: `dynamic C FFI OS notification dispatch boundary`
 
 ### `notify_close(n: Notifier) -> unit`
-Cleans up `libnotify` (`notify_uninit`) and unloads shared library handles.
+Cleans up `libnotify` (`notify_uninit`), clears handle fields, and unloads non-GLib shared library
+handles (retaining `libnotify` resident on Linux because GLib/GObject libraries register
+process-global static GTypes/GQuarks and cannot be safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS notification teardown boundary`

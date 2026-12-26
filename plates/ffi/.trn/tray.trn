@@ -271,6 +271,7 @@
     (eff alloc ffi)
     (ret unit)
     (body
+      (let is_glib (eq (get t backend) TRAY_BACKEND_LINUX))
       (if (and (eq (get t backend) TRAY_BACKEND_WIN32) (ne (get t handle) 0))
         (then
           (do (call win32_tray_call t 2 ""))
@@ -278,12 +279,12 @@
       (let aux (get t aux_lib))
       (if (ne aux 0)
         (then
-          (do (call c::ffi_close aux))
+          (if (not is_glib) (then (do (call c::ffi_close aux))))
           (set_field t aux_lib 0)))
       (let lib (get t lib))
       (if (ne lib 0)
         (then
-          (do (call c::ffi_close lib))
+          (if (not is_glib) (then (do (call c::ffi_close lib))))
           (set_field t lib 0)))
       (ret unit)))
 )

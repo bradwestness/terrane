@@ -76,5 +76,7 @@ Updates the live tooltip or menu-bar status label (e.g. `"CPU 34% | RAM 61% | 58
 - Unchecked: `dynamic C FFI OS tray update boundary`
 
 ### `tray_close(t: TrayIcon) -> unit`
-Removes the tray / menu bar item and unloads shared library handles.
+Removes the tray / menu bar item, clears handles, and unloads non-GLib shared libraries (retaining
+GTK/AppIndicator resident on Linux because GLib/GObject libraries register process-global static
+GTypes/GQuarks and cannot be safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS tray close boundary`

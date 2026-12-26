@@ -94,5 +94,7 @@ Deletes the secret stored under `(service, account)` from the OS keychain.
 - Unchecked: `dynamic C FFI OS keychain delete boundary`
 
 ### `keychain_close(k: Keychain) -> unit`
-Unloads the OS keychain / DPAPI shared library handles.
+Clears the OS keychain / DPAPI handles and unloads non-GLib shared libraries (retaining `libsecret-1`
+resident on Linux because GLib/GObject libraries register process-global static GTypes/GQuarks and
+cannot be safely `dlclose`'d).
 - Unchecked: `dynamic C FFI OS keychain close boundary`
