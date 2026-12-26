@@ -24,6 +24,13 @@ message framing, `ErrorResponse`, `RowDescription`, `DataRow`, and `CommandCompl
 
 Creates an empty positional parameter list (`$1..$N`) for Extended Query `Bind` messages.
 
+### `pg_params_reset(p: PgParams) -> unit`
+
+Resets `p` to zero parameters (`count = 0`) while keeping its underlying encoding buffer so callers
+can reuse `PgParams` across queries without reallocating.
+
+- Returns `p.count == 0`
+
 ### `pg_param_text(p: PgParams, val: bytes) -> unit`
 
 Appends a non-NULL text parameter value to `p` (SQL-injection-safe wire length-prefixed framing).
@@ -111,6 +118,14 @@ Encodes the 5-byte `'X'` `Terminate` message.
 Decodes one PostgreSQL backend message (`1-byte tag + i32be len + payload`) starting at `off`.
 Returns `need_more = true` if incomplete, `ok = false` if malformed, or `ok = true` with `tag`,
 `body`, and `consumed`.
+
+### `decode_msg_bounded(buf: bytes, off: int, end_pos: int) -> PgMsg`
+
+Decodes one PostgreSQL backend message from `buf[off..end_pos)` without slicing `buf`, allowing
+reusable flat receive buffers to track their active length separately from capacity.
+
+- Given `0 <= off and off <= end_pos and end_pos <= len(buf)`
+- Unchecked: `streaming PostgreSQL backend wire frame decoder over caller-bounded slice`
 
 ### `parse_error_message(body: bytes) -> bytes`
 

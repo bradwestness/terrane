@@ -27,6 +27,11 @@
       (let date_buf (alloc_bytes 29))
       (let init_d (call hw::format_http_date 0))
       (copy_bytes date_buf 0 init_d 0 29)
+      (let efds (alloc POOL_MAX_EXT_FDS))
+      (let_mut ei 0)
+      (while (inv (and (ge ei 0) (le ei POOL_MAX_EXT_FDS))) (decreases (sub POOL_MAX_EXT_FDS ei)) (lt ei POOL_MAX_EXT_FDS)
+        (store efds ei -1)
+        (set ei (add ei 1)))
       (ret (new ConnPool
         lfd sig_fd mux_fd cap icap ocap fds
         (alloc cap) (alloc cap) (alloc cap) (alloc cap)
@@ -34,11 +39,12 @@
         (alloc_bytes (mul cap icap))
         (alloc_bytes (mul cap ocap))
         (alloc (mul POOL_MAX_EVENTS 2))
-        (alloc (add cap 4))
-        (alloc (add cap 4))
+        (alloc (add cap 68))
+        (alloc (add cap 68))
         -1 date_buf
         -1 (alloc 1) (alloc 1) (alloc 1) (alloc 6)
-        (alloc_bytes 0) (alloc 1) (alloc 1)))))
+        (alloc_bytes 0) (alloc 1) (alloc 1)
+        (alloc cap) efds (alloc POOL_MAX_EXT_FDS) (alloc POOL_MAX_EXT_FDS)))))
 
   (fn pool_new
     (params (val lfd i64) (val sig_fd i64) (val max_conns i64))
@@ -90,6 +96,11 @@
               (store uf 3 1)
               (store uf 4 URING_PBUF_SZ)
               (store uf 5 pbuf_n)))))
+      (let efds_u (alloc POOL_MAX_EXT_FDS))
+      (let_mut eiu 0)
+      (while (inv (and (ge eiu 0) (le eiu POOL_MAX_EXT_FDS))) (decreases (sub POOL_MAX_EXT_FDS eiu)) (lt eiu POOL_MAX_EXT_FDS)
+        (store efds_u eiu -1)
+        (set eiu (add eiu 1)))
       (let pool (new ConnPool
         lfd sig_fd -1 cap icap ocap fds
         (alloc cap) (alloc cap) (alloc cap) (alloc cap)
@@ -101,7 +112,8 @@
         (alloc 4)
         -1 date_buf
         ring (alloc (mul cap 4)) sqe_buf (alloc (mul POOL_MAX_EVENTS 3)) uf
-        pbuf_slab pbid plen))
+        pbuf_slab pbid plen
+        (alloc cap) efds_u (alloc POOL_MAX_EXT_FDS) (alloc POOL_MAX_EXT_FDS)))
       (let _aa (call uring_arm_accept pool))
       (let _as (call uring_arm_sig pool))
       (ret pool)))
@@ -195,6 +207,7 @@
                     (store out_off slot 0)
                     (store out_len slot 0)
                     (store wout slot 0)
+                    (do (call bump_slot_gen (get pool slot_gen) slot))
                     (let cur_a (get pool active_count))
                     (if (and (ge cur_a 0) (lt cur_a cap)) (then (set_field pool active_count (add cur_a 1))))
                     (set acc (add acc 1))))))))
@@ -244,6 +257,21 @@
             (store ps n i)
             (set n (add n 1))))
         (set i (add i 1)))
+      (let efds (get pool ext_fds))
+      (let etags (get pool ext_tags))
+      (let eevs (get pool ext_events))
+      (let elim (select (lt (len efds) POOL_MAX_EXT_FDS) (len efds) POOL_MAX_EXT_FDS))
+      (let_mut ei 0)
+      (while (inv (and (ge ei 0) (le ei elim) (ge n 0) (le n lim))) (decreases (sub elim ei)) (lt ei elim)
+        (if (and (lt ei (len etags)) (lt ei (len eevs)))
+          (then
+            (let efd (load efds ei))
+            (if (and (ge efd 0) (lt n lim))
+              (then
+                (store pf n (call http::pack_poll_fd efd (load eevs ei)))
+                (store ps n (load etags ei))
+                (set n (add n 1))))))
+        (set ei (add ei 1)))
       (ret n)))
 
   ; Waits for ready events via io_uring (when opt-in active), mux_wait (epoll/kqueue), or poll_fds fallback.
@@ -320,6 +348,7 @@
       (store (get pool out_off) slot 0)
       (store (get pool out_len) slot 0)
       (store (get pool watched_out) slot 0)
+      (do (call bump_slot_gen (get pool slot_gen) slot))
       (let ftop (get pool free_top))
       (if (and (ge ftop 0) (lt ftop cap))
         (then
@@ -347,6 +376,7 @@
       (store (get pool out_off) slot 0)
       (store (get pool out_len) slot 0)
       (store (get pool watched_out) slot 0)
+      (do (call bump_slot_gen (get pool slot_gen) slot))
       (let ftop (get pool free_top))
       (if (and (ge ftop 0) (lt ftop cap))
         (then

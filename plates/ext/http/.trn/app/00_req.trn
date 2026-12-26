@@ -43,11 +43,23 @@
     (field hdr_len i64)
     (field date_hdr bytes)
     (field tpl_slab bytes)
-    (field tpl_offs buf))
+    (field tpl_offs buf)
+    (field slot i64)
+    (field slot_token i64))
 
   (fn_type AppHandler
     (params Request Response)
     (eff alloc clock fs io net rng)
+    (ret unit))
+
+  (fn_type AppExtFdHandler
+    (params i64 i64)
+    (eff alloc async clock fs io net rng)
+    (ret unit))
+
+  (fn_type AppTickHandler
+    (params)
+    (eff alloc async clock fs io net rng)
     (ret unit))
 
   (struct LargeScratch

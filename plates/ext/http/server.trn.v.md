@@ -351,3 +351,93 @@ Determines the exact byte size of an open read-only file descriptor `fd` using O
 
 - Returns `result >= 0`
 - Unchecked: `binary-searches OS file size via positional fs.pread`
+
+### `pool_watch_fd(pool: ConnPool, fd: int, events: int, tag: int) -> bool`
+
+Registers an arbitrary non-blocking external file descriptor `fd` (e.g. PostgreSQL `pg_fd`, Redis,
+Kafka, NATS, or upstream HTTP proxy socket) on `pool`'s worker event loop (`epoll`/`kqueue` and
+portable `poll_fds` fallback) under negative caller tag `tag <= -100` so `pool_wait` wakes the
+worker whenever `fd` is readable or writable. Supports up to `64` external descriptors per pool.
+
+- Given `tag <= -100`
+- Unchecked: `registers external OS fd into ConnPool mux_fd and fallback poll table`
+
+### `pool_mod_fd(pool: ConnPool, fd: int, events: int, tag: int) -> bool`
+
+Updates the watched readiness mask (`POLL_IN` / `POLL_OUT`) for an already-registered external file
+descriptor `fd` (e.g. arming `POLL_OUT` when an outbound pipeline has staged bytes and disarming it
+once drained).
+
+- Given `tag <= -100`
+- Unchecked: `modifies external OS fd event mask in ConnPool mux_fd and fallback poll table`
+
+### `pool_unwatch_fd(pool: ConnPool, fd: int) -> unit`
+
+Removes external file descriptor `fd` from `pool`'s worker event loop without closing `fd`.
+
+- Unchecked: `removes external OS fd from ConnPool mux_fd and fallback poll table`
+
+### `pool_slot_token(pool: ConnPool, slot: int) -> int`
+
+Returns the current monotonic generation token (`>= 0`) for active client connection `slot`, or
+`-1` if `slot` is closed/invalid. Pair with `pool_slot_valid` or `pool_write_slot_response` to
+prevent ABA response cross-talk when a client disconnects while an async backend query is in flight.
+
+- Returns `result >= -1`
+- When `slot < 0`, returns `result == -1`
+
+### `pool_slot_valid(pool: ConnPool, slot: int, token: int) -> bool`
+
+Returns `true` iff `slot` is still open and its generation token matches `token`.
+
+- When `token < 0`, returns `not result`
+- When `slot < 0`, returns `not result`
+- Unchecked: `compares live ConnPool fds and slot_gen buffers; positive path covered by ConnPool mux test suite`
+
+### `pool_write_slot_response(pool: ConnPool, slot: int, token: int, data: bytes, off: int, length: int, close_after: bool) -> bool`
+
+ABA-safe asynchronous response emitter for a deferred client connection: verifies
+`pool_slot_valid(pool, slot, token)`, writes `data[off..off + length)` immediately when no prior
+output is queued (or queues any unsent remainder into `slot`'s `out_slab` and arms `POLL_OUT`), and
+closes `slot` once flushed when `close_after` is `true`. Returns `false` if `slot` is stale/closed
+or write/queue fails.
+
+- Given `0 <= off and 0 <= length and off <= len(data) and length <= len(data) - off`
+- Unchecked: `writes or queues async response onto live ConnPool client socket via net effect`
+
+### `pending_queue_new(cap: int) -> PendingQueue`
+
+Creates a fixed-capacity (`1..=4096`) FIFO ring buffer storing `(slot, token, tag, flags)` tuples
+for any pipelined backend protocol (PostgreSQL Extended Query pipeline, Redis RESP3 pipeline,
+HTTP/1.1 upstream proxy) with zero per-request allocations.
+
+- Returns `result.count == 0 and 1 <= result.cap and result.cap <= 4096`
+
+### `pending_queue_len(q: PendingQueue) -> int`
+
+Returns the number of queued in-flight continuations currently stored in `q`.
+
+- Returns `result >= 0 and (q.count < 0 or result == q.count)`
+
+### `pending_queue_push(q: PendingQueue, slot: int, token: int, tag: int, flags: int) -> bool`
+
+Appends `(slot, token, tag, flags)` to the tail of `q` in O(1) time with zero allocations. Returns
+`false` when `q` is full.
+
+- When `old(q.count) >= old(q.cap)`, returns `not result`
+- When `1 <= old(q.cap) <= 4096 and 0 <= old(q.count) < old(q.cap) and 0 <= old(q.head) < old(q.cap) and len(old(q.slots)) >= old(q.cap) and len(old(q.tokens)) >= old(q.cap) and len(old(q.tags)) >= old(q.cap) and len(old(q.flags)) >= old(q.cap)`, returns `result and q.count == old(q.count) + 1`
+
+### `pending_queue_pop(q: PendingQueue, out4: buf) -> bool`
+
+Pops the oldest `(slot, token, tag, flags)` entry from `q` into `out4[0..4)` in O(1) time and
+returns `true`, or returns `false` when `q` is empty.
+
+- Given `len(out4) >= 4`
+- When `old(q.count) <= 0`, returns `not result`
+- When `1 <= old(q.cap) <= 4096 and 1 <= old(q.count) <= old(q.cap) and 0 <= old(q.head) < old(q.cap) and len(old(q.slots)) >= old(q.cap) and len(old(q.tokens)) >= old(q.cap) and len(old(q.tags)) >= old(q.cap) and len(old(q.flags)) >= old(q.cap)`, returns `result and q.count == old(q.count) - 1`
+
+### `pending_queue_clear(q: PendingQueue) -> unit`
+
+Resets `q` to empty (`head = 0`, `count = 0`) in O(1) time (e.g. on backend connection reset).
+
+- Returns `q.head == 0 and q.count == 0`

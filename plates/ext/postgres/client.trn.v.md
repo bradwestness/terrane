@@ -218,6 +218,24 @@ Non-blocking pipelined response decoder: if a complete query result is already b
 
 - Unchecked: `decodes buffered non-blocking PgResult state machine; covered by E2E Postgres suite`
 
+### `pg_try_next_rows(conn: PgConn, out_meta: buf) -> bool`
+
+Zero-allocation non-blocking pipelined response decoder: if a complete query result is already
+buffered in `conn.rx_buf`, decodes all `DataRow` frames directly into `conn`'s reusable row buffer
+(readable via `pg_conn_rows_buf`) without allocating per-message structs or result blobs, writes
+`[ok(0/1), tx_status, rows_affected, col_count, row_count, rows_blob_len]` into `out_meta[0..6)`,
+and returns `true`. Leaves `conn.rx_buf` untouched and returns `false` if incomplete.
+
+- Given `len(out_meta) >= 6`
+- Unchecked: `zero-allocation non-blocking pipelined PostgreSQL response decoder; covered by E2E suite`
+
+### `pg_conn_rows_buf(conn: PgConn) -> bytes`
+
+Returns `conn`'s reusable packed `DataRow` slab (`[u32be row_len][DataRow body]...`) populated by
+the most recent `pg_try_next_rows` call (valid slice `0..out_meta[5)`).
+
+- Returns `len(result) == len(conn.res_rows_buf)`
+
 ### `pg_query_tlv(conn: PgConn, sql: bytes, params_tlv: bytes) -> PgResult`
 
 Executes parameterized `sql` (`$1`, `$2`, ...) using packed `ext/sql/driver` / `ext/cel/sql`

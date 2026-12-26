@@ -46,7 +46,7 @@ Returns the byte offset immediately after the HTTP header terminator (`\r\n\r\n`
 
 ### `parse_request_head(head: bytes) -> bytes`
 
-Parses an HTTP/1.1 or HTTP/1.0 request head into a compact TLV: on success `[0x00][u8 keep_alive][u8 is_chunked][u32 content_len][u32 meth_len][method][u32 target_len][target][u32 hdrs_len][normalized_headers]`, or on error `[0x01][u16 status][u32 err_len][err_msg]`. Enforces RFC 9110/9112 smuggling defenses: rejects invalid/whitespace-padded header field names (e.g. `Content-Length :`), missing or duplicate `Host` headers on HTTP/1.1 (`400`), malformed request lines or CTLs in header values, invalid HTTP versions (`505`), conflicting `Transfer-Encoding` + `Content-Length` or duplicate/unsupported `Transfer-Encoding` (`400`), invalid `Content-Length` (`400`), oversized headers (`> 16384` B -> `431`), and oversized bodies (`> 4194304` B -> `413`).
+Parses an HTTP/1.1 or HTTP/1.0 request head into a compact TLV: on success `[0x00][u8 keep_alive][u8 is_chunked][u32 content_len][u32 meth_len][method][u32 target_len][target][u32 hdrs_len][normalized_headers]`, or on error `[0x01][u16 status][u32 err_len][err_msg]`. Normalizes RFC 9112 §3.2.2 absolute-form targets (`http(s)://authority[/path][?query]`) to origin-form (`/path[?query]`) and accepts targets up to `8192` octets (RFC 9112 §3). Enforces RFC 9110/9112 smuggling defenses: rejects invalid/whitespace-padded header field names (e.g. `Content-Length :`), missing or duplicate `Host` headers on HTTP/1.1 (`400`), malformed request lines or CTLs in header values, invalid HTTP versions (`505`), unrecognized `Expect` header values (`417`), conflicting `Transfer-Encoding` + `Content-Length` or duplicate/unsupported `Transfer-Encoding` (`400`), invalid `Content-Length` (`400`), oversized targets (`> 8192` B -> `414`), oversized headers (`> 16384` B -> `431`), and oversized bodies (`> 4194304` B -> `413`).
 
 - Returns `len(result) >= 1`
 
@@ -189,14 +189,19 @@ bytes are needed, `-400` on malformed chunk framing/trailers, or `-413` if decod
 ### `parse_request_span_at(raw: bytes, start: int, end_pos: int, out_span: buf) -> int`
 
 Zero-allocation RFC 9112 HTTP/1.1 request parser scanning `raw[start..end_pos)` in place with
-strict parity against `parse_request_head` + `decode_chunked_body`. Rejects whitespace before header
-`:`, CTLs, missing/duplicate `Host` on HTTP/1.1, conflicting `Transfer-Encoding` + `Content-Length`,
-and malformed chunked framing/trailers; consumes complete `Content-Length` or `Transfer-Encoding:
-chunked` bodies in full. Returns total consumed bytes (`> 0`) on a complete request, `0` when more
-bytes are needed, or `-status` (`-400`, `-413`, `-414`, `-431`, `-505`) on malformed input. On
-success, populates `out_span[0..8)` with `[consumed, flags, method_off, method_len, path_off,
-path_len, query_off, query_len]` where `flags` bit 0 is `keep_alive`, bit 1 is `is_chunked`, bit 2
-is `has_accept_encoding`, and bits `16..31` store `head_len` (bytes from `start` to end of headers).
+strict parity against `parse_request_head` + `decode_chunked_body`. Normalizes RFC 9112 §3.2.2
+absolute-form targets (`http(s)://authority[/path][?query]`) to origin-form slices and accepts
+targets up to `8192` octets (RFC 9112 §3). Rejects whitespace before header `:`, CTLs,
+missing/duplicate `Host` on HTTP/1.1, conflicting `Transfer-Encoding` + `Content-Length`,
+unrecognized `Expect` tokens (`-417`), and malformed chunked framing/trailers; consumes complete
+`Content-Length` or `Transfer-Encoding: chunked` bodies in full. Returns total consumed bytes
+(`> 0`) on a complete request, `0` when more bytes are needed, `-100` when `Expect: 100-continue`
+is present with `0` body bytes received yet for an expected body (so the server can emit
+`HTTP/1.1 100 Continue\r\n\r\n` immediately without waiting), or `-status` (`-400`, `-413`, `-414`,
+`-417`, `-431`, `-505`) on malformed input. On success, populates `out_span[0..8)` with
+`[consumed, flags, method_off, method_len, path_off, path_len, query_off, query_len]` where `flags`
+bit 0 is `keep_alive`, bit 1 is `is_chunked`, bit 2 is `has_accept_encoding`, and bits `16..31`
+store `head_len` (bytes from `start` to end of headers).
 
 - Given `0 <= start and start <= end_pos and end_pos <= len(raw) and len(out_span) >= 8`
 - Returns `result >= -599 and result <= end_pos - start`
@@ -314,6 +319,22 @@ Ideal for checking `Accept-Encoding` (`"gzip"`, `"br"`) or `Connection` tokens w
 | "GZip;q=0.8, br" | 0 | 14 | "gzip" | true |
 | "gzip;q=0, br" | 0 | 12 | "gzip" | false |
 | "deflate" | 0 | 7 | "gzip" | false |
+
+### `is_standard_http_method(raw: bytes, off: int, length: int) -> bool`
+
+Zero-allocation case-sensitive check (RFC 9110 §9.1) returning `true` iff `raw[off..off + length)`
+is one of the standard uppercase HTTP methods (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `CONNECT`,
+`OPTIONS`, `TRACE`, `PATCH`). Unrecognized or lowercase methods should be answered with `501 Not
+Implemented`.
+
+- Given `0 <= off and 0 <= length and off <= len(raw) and length <= len(raw) - off`
+
+| raw | off | length | returns |
+| --- | --- | --- | --- |
+| "GET" | 0 | 3 | true |
+| "POST" | 0 | 4 | true |
+| "get" | 0 | 3 | false |
+| "BREW" | 0 | 4 | false |
 
 ### `url_encode_into(dst: std/alloc/str_buf::StrBuf, s: bytes) -> unit`
 

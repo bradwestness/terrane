@@ -30,3 +30,8 @@ Verifies `req_method_is`, `req_path_is`, `req_is`, `req_path_starts_with`, `req_
 Verifies `req_header_span`, `req_header_bytes`, `req_accepts_encoding`, `req_is_chunked`,
 `req_body_off`, `req_body_len`, and `req_body_decoded` for both `Content-Length` and
 `Transfer-Encoding: chunked` requests.
+
+### `test_pending_queue_wrap_and_clear() -> bool`
+
+Verifies `ext/http/server::PendingQueue` FIFO push/pop ordering, ring wrap-around, full/empty
+boundary rejection, and `pending_queue_clear` reset semantics.
