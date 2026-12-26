@@ -12652,6 +12652,71 @@ class NativeCliSuite:
             )
             run_cmd([self.terrane, "verify", str(sp_clos_req_ok)], cwd=root)
 
+            # 3f. Positive: closure capturing a mutable struct with a preserved invariant (`req` + `ens`) passes.
+            sp_clos_inv_ok = write_case(
+                "clos_inv_ok",
+                "# clos_inv_ok/main\n\n## Permissions\n- Only: `alloc`\n\n"
+                "## Invariants\n- `Counter`: `v > 0`\n\n## Behavior\n\n"
+                "### `wrap_inv_ok() -> int`\n- Unchecked: `integration test fixture`\n",
+                "(module clos_inv_ok/main\n"
+                "  (struct Counter (field v i64))\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn step (params (mut c Counter)) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let cur (get c v))\n"
+                "      (if (lt cur 1000000) (then (set_field c v (add cur 1))))\n"
+                "      (ret (get c v))))\n"
+                "  (fn wrap_inv_ok (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let c (new Counter 1))\n"
+                "      (let cb (closure Thunk step c))\n"
+                "      (ret (call_fn cb)))))\n",
+            )
+            run_cmd([self.terrane, "verify", str(sp_clos_inv_ok)], cwd=root)
+
+            # 3g. Negative (base case): capturing a struct that violates `(req ...)` initially MUST fail.
+            sp_clos_inv_base = write_case(
+                "clos_inv_base",
+                "# clos_inv_base/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `wrap_base_bad() -> int`\n- Unchecked: `integration test fixture`\n",
+                "(module clos_inv_base/main\n"
+                "  (struct Box (field v i64))\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn keep_pos (params (mut b Box)) (eff alloc) (req (gt (get b v) 0)) (ens (gt (get b v) 0)) (ret i64)\n"
+                "    (body (ret (get b v))))\n"
+                "  (fn wrap_base_bad (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let b (new Box 0))\n"
+                "      (let cb (closure Thunk keep_pos b))\n"
+                "      (ret (call_fn cb)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_inv_base)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"closure_precondition" in (r.stdout + r.stderr), (
+                f"expected base-case closure_precondition failure: {r.stdout!r} {r.stderr!r}"
+            )
+
+            # 3h. Negative (inductive step): capturing a struct whose callee weakens `(req (v > 0))` to `(ens (v >= 0))` MUST fail.
+            sp_clos_inv_ind = write_case(
+                "clos_inv_ind",
+                "# clos_inv_ind/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n"
+                "### `wrap_ind_bad() -> int`\n- Unchecked: `integration test fixture`\n",
+                "(module clos_inv_ind/main\n"
+                "  (struct Box (field v i64))\n"
+                "  (fn_type Thunk (params) (eff alloc) (ret i64))\n"
+                "  (fn dec_pos (params (mut b Box)) (eff alloc) (req (gt (get b v) 0)) (ens (ge (get b v) 0)) (ret i64)\n"
+                "    (body (set_field b v (sub (get b v) 1)) (ret (get b v))))\n"
+                "  (fn wrap_ind_bad (params) (eff alloc) (ret i64)\n"
+                "    (body\n"
+                "      (let b (new Box 1))\n"
+                "      (let cb (closure Thunk dec_pos b))\n"
+                "      (let _a (call_fn cb))\n"
+                "      (ret (call_fn cb)))))\n",
+            )
+            r = run_cmd([self.terrane, "verify", str(sp_clos_inv_ind)], cwd=root, expect_ok=False)
+            assert r.returncode != 0 and b"closure_precondition" in (r.stdout + r.stderr), (
+                f"expected inductive-step closure_precondition failure: {r.stdout!r} {r.stderr!r}"
+            )
+
             # 4a. Audit repro: mutating call nested inside a loop arithmetic expression.
             sp_loop_expr = write_case(
                 "loop_expr",
