@@ -41,8 +41,8 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | :--- | :--- |
 | `--lib` | Scaffold a reusable library Plate instead of an executable entrypoint |
 | `--workspace` | Scaffold a multi-Plate workspace (`plates/` layout) |
-| `--web` | Scaffold a full-stack Pave HATEOAS web application (`views/`, `assets/`, `ext/pave`) |
-| `--api` | Scaffold a zero-alloc JSON REST API (`ext/http/app`, `ext/pave/router`, RFC 9457 `problem+json`) |
+| `--web`, `--pave` | Scaffold a full-stack Pave HATEOAS web application (`views/`, `assets/`, `/healthz`+`/readyz`+`/metrics`, `tests/app_suite.trn.v.md`, and bundled `.agents/skills/pave-architect/SKILL.md`) |
+| `--api` | Scaffold a zero-alloc JSON REST API (`ext/http/app`, `ext/pave/{app,ops}`, RFC 9457 `problem+json`, `tests/app_suite.trn.v.md`, and bundled `.agents/skills/pave-architect/SKILL.md`) |
 | `--weir` | Scaffold a complete **Weir** stocks-and-flows app (`topology.md`, `rules/`, `demo`/`simulate`/`monitor` with OTel `/metrics` & `/api/traces`, `tests/`, and bundled `.agents/skills/weir-architect/SKILL.md`) |
 | `--force` | Overwrite existing files in the target directory |
 | `--json` | Emit machine-readable JSON output |

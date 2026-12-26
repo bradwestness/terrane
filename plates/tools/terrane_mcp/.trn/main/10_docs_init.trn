@@ -195,7 +195,13 @@
           (if (eq mode 3)
             (then
               (do (call os::mkdir_p (call u::path_join2 root "views")))
-              (do (call os::mkdir_p (call u::path_join2 root "assets")))))
+              (do (call os::mkdir_p (call u::path_join2 root "assets")))
+              (do (call os::mkdir_p (call u::path_join2 root "tests/.trn")))
+              (do (call os::mkdir_p (call u::path_join2 root ".agents/skills/pave-architect")))))
+          (if (eq mode 4)
+            (then
+              (do (call os::mkdir_p (call u::path_join2 root "tests/.trn")))
+              (do (call os::mkdir_p (call u::path_join2 root ".agents/skills/pave-architect")))))
           (if (eq mode 5)
             (then
               (do (call os::mkdir_p (call u::path_join2 root "rules/.trn")))

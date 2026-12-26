@@ -1,8 +1,9 @@
 # cli/init/scaffold
 
-Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace | --web | --api | --weir] [--force]`.
+Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace | --web | --pave | --api | --weir] [--force]`.
 Writes convention-over-configuration Terrane project skeletons (`_plate.trn.v.md`, `.trn.v.md` specs,
-`.trn/*.trn` implementations, Pave `views/` + `assets/` for `--web`, Weir `topology.md` + `rules/` +
+`.trn/*.trn` implementations, Pave `views/` + `assets/` + `tests/app_suite.trn.v.md` +
+`.agents/skills/pave-architect/SKILL.md` for `--web`/`--pave`/`--api`, Weir `topology.md` + `rules/` +
 `.agents/skills/weir-architect/SKILL.md` for `--weir`, `.gitattributes`, `.gitignore`,
 `.editorconfig`, `.mcp.json`, `.vscode/settings.json`, `.github/workflows/ci.yml`, and a
 Terrane-idiomatic `AGENTS.md`) via capability-confined `std/fs/file`.

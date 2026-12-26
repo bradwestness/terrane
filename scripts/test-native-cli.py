@@ -706,7 +706,7 @@ class NativeCliSuite:
         lines = [ln for ln in res.stdout.decode("utf-8").splitlines() if ln.strip()]
         by_id = {json.loads(ln)["id"]: json.loads(ln) for ln in lines}
         tools = [t["name"] for t in by_id[2]["result"]["tools"]]
-        assert len(tools) == 11, tools
+        assert len(tools) == 13, tools
         for expected in (
             "terrane_graph_put",
             "terrane_graph_snapshot",
@@ -719,6 +719,8 @@ class NativeCliSuite:
             "terrane_std_catalog",
             "terrane_weir_validate",
             "terrane_weir_simulate",
+            "terrane_pave_plan",
+            "terrane_pave_audit",
         ):
             assert expected in tools, f"missing MCP tool {expected}: {tools}"
         for rid in (3, 4, 5, 6, 7, 8, 9, 10):
@@ -27192,6 +27194,103 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     dev_proc.wait(timeout=2.0)
                 log_fh.close()
 
+    def test_pave_architect_init_skill_and_mcp_oracle(self) -> None:
+        """Suite #105: terrane init --pave/--web/--api with pave-architect skill, starter ext/pave/testing suite, ops routes & MCP pave_plan/pave_audit."""
+        with tempfile.TemporaryDirectory(prefix="terrane-pave-arch-") as td:
+            ws = Path(td)
+            for sub in ("std", "ext"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = ws / "plates" / sub
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(src_p, dst_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+
+            # 1. Scaffold via --pave alias & verify bundled skill, AGENTS.md, ops routes, and zero-socket ext/pave/testing suite
+            r_web = run_cmd([self.terrane, "init", "shop-web", "--pave", "--json"], cwd=ws)
+            meta_w = json.loads(r_web.stdout.decode("utf-8"))
+            assert meta_w["mode"] == "web", meta_w
+            wproj = ws / "shop-web"
+            assert (wproj / ".agents" / "skills" / "pave-architect" / "SKILL.md").exists()
+            assert "terrane_pave_plan" in (wproj / "AGENTS.md").read_text(encoding="utf-8")
+            assert (wproj / "tests" / "app_suite.trn.v.md").exists()
+            r_wv = run_cmd([self.terrane, "verify", "."], cwd=wproj)
+            assert b"verify dir ok" in r_wv.stdout, r_wv.stderr.decode("utf-8", "replace")
+            r_wt = run_cmd([self.terrane, "test", "."], cwd=wproj)
+            assert b"1/1 test suite(s) passed" in r_wt.stdout, r_wt.stderr.decode("utf-8", "replace")
+
+            # 2. Scaffold via --api & verify bundled skill, ops routes, and starter ext/pave/testing suite
+            r_api = run_cmd([self.terrane, "init", "shop-api", "--api", "--json"], cwd=ws)
+            meta_a = json.loads(r_api.stdout.decode("utf-8"))
+            assert meta_a["mode"] == "api", meta_a
+            aproj = ws / "shop-api"
+            assert (aproj / ".agents" / "skills" / "pave-architect" / "SKILL.md").exists()
+            assert (aproj / "tests" / "app_suite.trn.v.md").exists()
+            r_av = run_cmd([self.terrane, "verify", "."], cwd=aproj)
+            assert b"verify dir ok" in r_av.stdout, r_av.stderr.decode("utf-8", "replace")
+            r_at = run_cmd([self.terrane, "test", "."], cwd=aproj)
+            assert b"1/1 test suite(s) passed" in r_at.stdout, r_at.stderr.decode("utf-8", "replace")
+
+            # 3. Exercise MCP terrane_pave_plan & terrane_pave_audit (clean vs insecure mutated project)
+            bad_proj = ws / "bad-web"
+            shutil.copytree(wproj, bad_proj)
+            bad_main = bad_proj / ".trn" / "main.trn"
+            bad_main.write_text(
+                bad_main.read_text(encoding="utf-8")
+                + "\n; simulated insecure edits: ext/pave/oidc CLIENT_SECRET=hardcoded\n",
+                encoding="utf-8",
+            )
+            reqs = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "terrane_pave_plan",
+                        "arguments": {
+                            "mode": "web",
+                            "db": "postgres",
+                            "auth": "oidc",
+                            "cache": "redis_hybrid",
+                            "realtime": True,
+                            "otel": True,
+                            "cel_authz": True,
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "terrane_pave_audit", "arguments": {"path": str(wproj)}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "terrane_pave_audit", "arguments": {"path": str(bad_proj)}},
+                },
+            ]
+            payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
+            mres = run_cmd([self.terrane, "mcp"], cwd=ws, input_data=payload)
+            by_id = {json.loads(ln)["id"]: json.loads(ln) for ln in mres.stdout.decode("utf-8").splitlines() if ln.strip()}
+
+            plan = json.loads(by_id[1]["result"]["content"][0]["text"])
+            assert plan["ok"] is True and plan["mode"] == "web", plan
+            for dep in ("ext/postgres", "ext/auth", "ext/cache", "ext/redis", "ext/otel", "ext/cel"):
+                assert dep in plan["dependencies"], plan
+            assert any("require_csrf" in m for m in plan["middleware_order"]), plan
+            assert any("OIDC_CLIENT_SECRET_FILE" in s for s in plan["env_secrets"]), plan
+            assert any("DATABASE_URL_FILE" in s for s in plan["env_secrets"]), plan
+
+            aud_ok = json.loads(by_id[2]["result"]["content"][0]["text"])
+            assert aud_ok["ok"] is True and aud_ok["mode"] == "web" and aud_ok["checks_passed"] == 7 and aud_ok["findings"] == [], aud_ok
+
+            aud_bad = json.loads(by_id[3]["result"]["content"][0]["text"])
+            codes = {f["code"] for f in aud_bad["findings"]}
+            assert aud_bad["ok"] is False and "MISSING_CSRF_GUARD" in codes and "PLAINTEXT_SECRET" in codes, aud_bad
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27322,6 +27421,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_otel_weir_messaging_and_db,
             self.test_weir_init_template_and_mcp_oracle,
             self.test_weir_dev_hotreload_and_ui_simulator,
+            self.test_pave_architect_init_skill_and_mcp_oracle,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

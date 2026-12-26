@@ -38,7 +38,7 @@ Projects created with `terrane init` automatically include a ready-to-use `.mcp.
 
 ---
 
-## Available Tools (11 Tools)
+## Available Tools (13 Tools)
 
 | Tool | Purpose |
 | :--- | :--- |
@@ -53,6 +53,8 @@ Projects created with `terrane init` automatically include a ready-to-use `.mcp.
 | `terrane_std_catalog` | Query verified `plates/std/`, `plates/ext/`, and `plates/ffi/` modules (`scope`: `"std"` \| `"ext"` \| `"ffi"` \| `"all"`), exported signatures, required capabilities, and `## Guidance` agent steering using a case-insensitive topic `filter` across namespaces, summaries, and guidance. |
 | `terrane_weir_validate` | Parse and structurally validate a Mermaid Weir topology (`topology_md` or `path`) against Signal/Valve/Stock/Sink/DLQ, mandatory `==>` DLQ, damping cycle, and `## Permissions` rules, returning actionable `fix_hint`s. |
 | `terrane_weir_simulate` | Run a deterministic offline burst simulation over a Mermaid Weir topology (`topology_md` or `path`, optional `ticks`, `inflow`) and report per-stock `peak_util_bps`, `dlq_shed_bps`, `total_gate_flips`, and `conserved` before generating code. |
+| `terrane_pave_plan` | Generate a deterministic Pave web/API architecture blueprint (`permissions`, `dependencies`, `middleware_order`, `routes`, `env_secrets`, `gen_commands`) from interview options (`mode`, `db`, `auth`, `cache`, `realtime`, `otel`, `cel_authz`, `browser_wasm`). |
+| `terrane_pave_audit` | Audit a Pave project directory on disk (`path`) for least-privilege permissions, DB/auth capability alignment, `/healthz`+`/readyz`+`/metrics` ops routes, CSRF coverage on cookie-auth mutations, hardcoded secret leaks, and `ext/pave/testing` coverage. |
 
 ---
 
