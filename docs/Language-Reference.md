@@ -297,7 +297,9 @@ Functions may declare pure contracts directly in `.trn`, and `terrane verify` au
 - `(ens <pred>)` — Function postcondition (uses `result` for the return value and `(old <expr>)` for pre-call mutable state).
 - `(inv <pred>)` — Loop invariant.
 - `(decreases <expr>)` — Non-negative strictly decreasing termination measure.
-- `(assert <pred>)` — Inline static assertion proved by Z3.
+- `(assert <pred>)` — Inline static assertion proved by Z3 (erased in Wasm/native codegen).
+- `(ghost_fn <name> (params ...) (eff) [(req ...)] [(ens ...)] [(decreases ...)] (ret <T>) (body ...))` — Zero-cost spec-only pure proof helper verified by Z3 (including recursive induction via `(decreases ...)`), callable only from ghost/contract contexts and `(lemma ...)` statements, and completely erased to 0 bytes in Wasm and native binaries.
+- `(lemma <call-expr>)` — Proof-only ghost lemma invocation that checks all callee `(req ...)` preconditions and `(decreases ...)` measures in Z3, introduces the lemma's `(ens ...)` postconditions into the caller's proof context, and erases to 0 bytes in Wasm and native binaries.
 - `(forall <var> <lo> <hi> <body>)` — Contract-only universal quantifier lowered to Z3 SMT-LIB2 Array theory over `buf` / `bytes` contents.
 
 Three SMT arithmetic modes are supported (selectable via `--smt-mode` or `- Overflow:` in `.trn.v.md`):

@@ -325,7 +325,8 @@
             (if (and (ge hd 0) (lt hd node_count))
               (then
                 (let hsp (load ast (add 5 (mul hd 4))))
-                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2)
+                (if (or (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2)
+                        (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "ghost_fn" 0 8))
                   (then
                     (let nm (load ast (add 7 (mul hd 4))))
                     (if (and (ge nm 0) (lt nm node_count))
@@ -704,13 +705,15 @@
               (then
                 (let hsp (load rw_ast (add 5 (mul hd 4))))
                 (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n  "))
-                (if (call std/core/cursor::slices_eq rw_src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2)
+                (let is_fn_item (call std/core/cursor::slices_eq rw_src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2))
+                (let is_ghost_item (call std/core/cursor::slices_eq rw_src (shr_u hsp 32) (band hsp MASK32) "ghost_fn" 0 8))
+                (if (or is_fn_item is_ghost_item)
                   (then
                     (let nm (load rw_ast (add 7 (mul hd 4))))
                     (if (and (ge nm 0) (lt nm nc))
                       (then
                         (let nmsp (load rw_ast (add 5 (mul nm 4))))
-                        (do (call std/alloc/str_buf::str_buf_push_bytes sb "(fn "))
+                        (do (call std/alloc/str_buf::str_buf_push_bytes sb (select is_ghost_item "(ghost_fn " "(fn ")))
                         (do (call std/alloc/str_buf::str_buf_push_bytes sb ns))
                         (do (call std/alloc/str_buf::str_buf_push_bytes sb "::"))
                         (do (call std/alloc/str_buf::str_buf_push_slice sb rw_src (shr_u nmsp 32) (band nmsp MASK32)))

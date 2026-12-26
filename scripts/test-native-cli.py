@@ -25531,6 +25531,239 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             run_oob = run_cmd([self.terrane, "run", str(ws / "load_oob_hi.trn"), "--no-verify"], cwd=ws, expect_ok=False)
             assert run_oob.returncode != 0, "expected `terrane run --no-verify` to trap on OOB load"
 
+    def test_zero_cost_ghost_spec_lemmas(self) -> None:
+        """Verify zero-cost (ghost_fn ...) and (lemma ...) proof helpers:
+        1) Recursive inductive and algebraic ghost lemmas verify with Z3,
+        2) Ghost functions and (lemma ...) calls erase to literally 0 bytes (bit-exact
+           identical .wasm and native executables vs the same module without ghost code),
+        3) Cross-plate linked ghost lemmas verify & build cleanly,
+        4) Static checker and Z3 reject ghost calls in runtime code, effectful/mut ghost_fns,
+           fn_ref of ghost_fn, false ghost postconditions, and unsatisfied lemma preconditions."""
+        with tempfile.TemporaryDirectory(prefix="trn_ghost_") as td:
+            ws = Path(td)
+            # 1. Bit-exact 0-byte erasure comparison (plain vs ghost-annotated module)
+            plain_trn = ws / "plain.trn"
+            plain_trn.write_text(
+                """(module ghost_demo
+  (fn affine_roundtrip
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 1000)))
+    (ens (eq result x))
+    (ret i64)
+    (body
+      (let enc (add (mul x 4) 3))
+      (let dec (div (sub enc 3) 4))
+      (ret dec)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff io)
+    (ret i64)
+    (body
+      (do (host io.write_i64 (call affine_roundtrip 42)) (host io.write_bytes "\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            ghost_trn = ws / "with_ghost.trn"
+            ghost_trn.write_text(
+                """(module ghost_demo
+  (ghost_fn lemma_sum_nonneg
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 1000)))
+    (ens (ge result n))
+    (decreases n)
+    (ret i64)
+    (body
+      (if (eq n 0) (then (ret 0)))
+      (let prev (call lemma_sum_nonneg (sub n 1)))
+      (ret (add prev n))))
+
+  (ghost_fn lemma_affine_inv
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 1000)))
+    (ens (eq (div (sub (add (mul x 4) 3) 3) 4) x))
+    (ret bool)
+    (body (ret true)))
+
+  (fn affine_roundtrip
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 1000)))
+    (ens (eq result x))
+    (ret i64)
+    (body
+      (lemma (call lemma_sum_nonneg x))
+      (lemma (call lemma_affine_inv x))
+      (let enc (add (mul x 4) 3))
+      (let dec (div (sub enc 3) 4))
+      (ret dec)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff io)
+    (ret i64)
+    (body
+      (do (host io.write_i64 (call affine_roundtrip 42)) (host io.write_bytes "\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            # Both verify cleanly (and ghost_trn proves strictly MORE obligations!)
+            p_plain = run_cmd([self.terrane, "prove", str(plain_trn), "--json"], cwd=ws)
+            p_ghost = run_cmd([self.terrane, "prove", str(ghost_trn), "--json"], cwd=ws)
+            j_plain = json.loads(p_plain.stdout.decode("utf-8"))
+            j_ghost = json.loads(p_ghost.stdout.decode("utf-8"))
+            assert j_plain["passed"] is True and j_ghost["passed"] is True
+            assert j_ghost["proved"] > j_plain["proved"], (
+                f"expected ghost_trn to prove more obligations: ghost={j_ghost} vs plain={j_plain}"
+            )
+
+            # Emitted .wasm AND native binaries MUST be bit-for-bit identical (0-byte ghost overhead!)
+            w_plain, w_ghost = ws / "plain.wasm", ws / "ghost.wasm"
+            n_plain, n_ghost = ws / exe("plain_bin"), ws / exe("ghost_bin")
+            run_cmd([self.terrane, "emit", str(plain_trn), "--no-cache", "-o", str(w_plain)], cwd=ws)
+            run_cmd([self.terrane, "emit", str(ghost_trn), "--no-cache", "-o", str(w_ghost)], cwd=ws)
+            assert w_plain.read_bytes() == w_ghost.read_bytes(), (
+                f"ghost_fn/lemma leaked bytes into Wasm: plain={w_plain.stat().st_size}B vs ghost={w_ghost.stat().st_size}B"
+            )
+            run_cmd([self.terrane, "emit", str(plain_trn), "--native", "--no-cache", "-o", str(n_plain)], cwd=ws)
+            run_cmd([self.terrane, "emit", str(ghost_trn), "--native", "--no-cache", "-o", str(n_ghost)], cwd=ws)
+            assert n_plain.read_bytes() == n_ghost.read_bytes(), (
+                f"ghost_fn/lemma leaked bytes into native binary: plain={n_plain.stat().st_size}B vs ghost={n_ghost.stat().st_size}B"
+            )
+            assert run_cmd([str(n_ghost)], cwd=ws).stdout.strip() == b"42"
+
+            # 2. Multi-file module ghost lemmas + cross-plate linking with ghost_fn present
+            lib_dir = ws / "plates" / "lemmas_lib"
+            app_dir = ws / "plates" / "lemmas_app"
+            (lib_dir / ".trn" / "math").mkdir(parents=True)
+            (app_dir / ".trn").mkdir(parents=True)
+            (lib_dir / "_plate.trn.v.md").write_text(
+                "# lemmas_lib\n\n## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (lib_dir / "math.trn.v.md").write_text(
+                "# lemmas_lib/math\n\n## Behavior\n\n### `id_ok(x: int) -> int`\n\n"
+                "Identity helper backed by a ghost lemma.\n\n"
+                "- Given `0 <= x <= 100`\n- Returns `result == x`\n\n| x | returns |\n| --- | --- |\n| 5 | 5 |\n",
+                encoding="utf-8",
+            )
+            (lib_dir / ".trn" / "math" / "00_lemmas.trn").write_text(
+                """(module lemmas_lib/math
+  (ghost_fn double_ge
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 100)))
+    (ens (ge (add x x) x))
+    (ret bool)
+    (body (ret true)))
+)
+""",
+                encoding="utf-8",
+            )
+            (lib_dir / ".trn" / "math" / "10_impl.trn").write_text(
+                """(module lemmas_lib/math
+  (fn id_ok
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 100)))
+    (ens (eq result x))
+    (ret i64)
+    (body
+      (lemma (call double_ge x))
+      (ret x)))
+)
+""",
+                encoding="utf-8",
+            )
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# lemmas_app\n\n## Permissions\n- Only: `io`\n\n## Dependencies\n- `lemmas_lib` (allow: `pure`)\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# lemmas_app/main\n\n## Permissions\n- Only: `io`\n\n## Dependencies\n- `lemmas_lib` (allow: `pure`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n\nMain entrypoint.\n\n- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                """(module lemmas_app/main
+  (use lemmas_lib/math as lm)
+
+  (ghost_fn app_lemma
+    (params (val x i64))
+    (eff)
+    (req (and (ge x 0) (le x 100)))
+    (ens (ge x 0))
+    (ret bool)
+    (body (ret true)))
+
+  (fn main
+    (params (ref args bytes))
+    (eff io)
+    (ens (eq result 0))
+    (ret i64)
+    (body
+      (lemma (call app_lemma 7))
+      (let v (call lm::id_ok 7))
+      (do (host io.write_i64 v) (host io.write_bytes "\\n"))
+      (ret 0)))
+)
+""",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", str(lib_dir / "math.trn.v.md")], cwd=ws)
+            run_cmd([self.terrane, "verify", str(app_dir / "main.trn.v.md")], cwd=ws)
+            app_bin = ws / exe("lemmas_app_bin")
+            run_cmd([self.terrane, "build", str(app_dir), "--native", "--no-cache", "-o", str(app_bin)], cwd=ws)
+            assert run_cmd([str(app_bin)], cwd=ws).stdout.strip() == b"7"
+
+            # 3. Negative static-check cases (must fail `terrane check`)
+            bad_check_cases = {
+                "runtime_calls_ghost.trn": """(module bad1
+  (ghost_fn g (params (val x i64)) (eff) (ret i64) (body (ret x)))
+  (fn f (params (val x i64)) (eff) (ret i64) (body (ret (call g x))))
+)""",
+                "effectful_ghost.trn": """(module bad2
+  (ghost_fn g (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret x)))
+)""",
+                "mut_param_ghost.trn": """(module bad3
+  (ghost_fn g (params (mut b buf)) (eff) (ret i64) (body (ret (len b))))
+)""",
+                "fn_ref_of_ghost.trn": """(module bad4
+  (fn_type Fn1 (params i64) (eff) (ret i64))
+  (ghost_fn g (params (val x i64)) (eff) (ret i64) (body (ret x)))
+  (fn f (params (val x i64)) (eff) (ret i64) (body (let cb (fn_ref Fn1 g)) (ret (call_fn cb x))))
+)""",
+            }
+            for fname, src in bad_check_cases.items():
+                p = ws / fname
+                p.write_text(src, encoding="utf-8")
+                rc = run_cmd([self.terrane, "check", str(p)], cwd=ws, expect_ok=False)
+                assert rc.returncode != 0, f"expected `terrane check` to reject {fname}"
+
+            # 4. Negative Z3 proof cases (must fail `terrane prove`)
+            bad_prove_cases = {
+                "unsatisfied_lemma_req.trn": """(module bad_req
+  (ghost_fn require_pos (params (val x i64)) (eff) (req (gt x 0)) (ens (gt x 0)) (ret bool) (body (ret true)))
+  (fn caller (params (val x i64)) (eff) (ret i64) (body (lemma (call require_pos x)) (ret x)))
+)""",
+                "false_ghost_ens.trn": """(module bad_ens
+  (ghost_fn bogus (params (val x i64)) (eff) (ens (gt x 0)) (ret bool) (body (ret true)))
+)""",
+            }
+            for fname, src in bad_prove_cases.items():
+                p = ws / fname
+                p.write_text(src, encoding="utf-8")
+                rp = run_cmd([self.terrane, "prove", str(p)], cwd=ws, expect_ok=False)
+                assert rp.returncode != 0, f"expected `terrane prove` to reject {fname}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -25649,6 +25882,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_terrane_clean_and_bounded_cache_gc,
             self.test_examples_ruleflow_kafka_rules_engine,
             self.test_verified_only_unchecked_codegen_gate,
+            self.test_zero_cost_ghost_spec_lemmas,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

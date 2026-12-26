@@ -21,11 +21,17 @@
           (lt le_ qe)
           (if (eq (load_u8 rw_buf le_) 10) (then (break)))
           (set le_ (add le_ 1)))
-        ; Each qualified fn emitted by `qualify_rewritten_fns` begins with `  (fn <qname> `
-        (if (and (gt (sub le_ pos) (add qnl 7))
-                 (call std/core/cursor::slices_eq rw_buf pos 6 "  (fn " 0 6)
-                 (call std/core/cursor::slices_eq rw_buf (add pos 6) qnl qname 0 qnl)
-                 (eq (load_u8 rw_buf (add (add pos 6) qnl)) 32))
+        ; Each qualified fn emitted by `qualify_rewritten_fns` begins with `  (fn <qname> ` or `  (ghost_fn <qname> `
+        (let line_len (sub le_ pos))
+        (let is_fn_pfx (and (gt line_len (add qnl 7))
+                            (call std/core/cursor::slices_eq rw_buf pos 6 "  (fn " 0 6)
+                            (call std/core/cursor::slices_eq rw_buf (add pos 6) qnl qname 0 qnl)
+                            (eq (load_u8 rw_buf (add (add pos 6) qnl)) 32)))
+        (let is_ghost_pfx (and (gt line_len (add qnl 13))
+                               (call std/core/cursor::slices_eq rw_buf pos 12 "  (ghost_fn " 0 12)
+                               (call std/core/cursor::slices_eq rw_buf (add pos 12) qnl qname 0 qnl)
+                               (eq (load_u8 rw_buf (add (add pos 12) qnl)) 32)))
+        (if (or is_fn_pfx is_ghost_pfx)
           (then
             (let fn_s (add pos 2))
             ; Last line of `rw_qual` ends with the closing `)` of `(module ...)`: trim it if `le_ == qe`
@@ -448,6 +454,7 @@
         (do (call std/alloc/str_buf::str_buf_push_slice body_sb ty_text (load en_meta (add eb2 2)) (load en_meta (add eb2 3))))
         (set eni (add eni 1)))
 
+      (do (call emit_root_items_of_kind mod_src rast rnc rfirst "ghost_fn" body_sb))
       (do (call emit_root_items_of_kind mod_src rast rnc rfirst "fn" body_sb))
       (do (call std/alloc/str_buf::str_buf_push_bytes body_sb fns_text))
       (ret (call std/alloc/str_buf::str_buf_finish body_sb))))

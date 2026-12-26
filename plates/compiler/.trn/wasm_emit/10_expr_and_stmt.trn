@@ -1048,8 +1048,8 @@
             (set dg (add dg 1)))
           (ret pos)))
 
-      ; (assert ...) is proof-only, emits no Wasm instructions
-      (if (and (eq klen 6) (eq kh 177285203418923)) (then (ret pos)))
+      ; (assert ...) / (lemma ...) are proof-only, emit no Wasm instructions
+      (if (or (and (eq klen 6) (eq kh 177285203418923)) (and (eq klen 5) (eq kh 207628268745615))) (then (ret pos)))
 
       ; (let x v) / (let_mut x v)
       (if (or
