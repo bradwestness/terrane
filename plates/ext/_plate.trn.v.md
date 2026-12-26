@@ -44,6 +44,8 @@ Wasm ceiling.
 - `ext/qdrant`
 - `ext/influxdb`
 - `ext/libsql`
+- `ext/rules`
+- `ext/weir`
 
 ## Limits
 - Wasm size: <= 352 KB

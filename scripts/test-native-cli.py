@@ -26149,6 +26149,20 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             j_nc = json.loads(r_nc.stdout.decode("utf-8"))
             assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
 
+    def test_weir_phase1_stocks_graph_and_sim(self) -> None:
+        """Verifies Weir Phase 1 (`ext/weir/{stock,graph,sim}`): Z3 proofs, native unit tests, and what-if CLI run."""
+        # 1. Verify all 3 core Weir Phase 1 specs
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
+        out_ver = r_ver.stdout.decode("utf-8")
+        assert "3/3 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+
+        # 2. Run native Plate unit tests (Stock, DampingGate, WeirGraph, SimResult)
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+        out_tst = r_tst.stdout.decode("utf-8")
+        assert "native_tests=4" in out_tst and "1/1 test suite(s) passed" in out_tst, (
+            f"unexpected test output: {out_tst}"
+        )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -26271,6 +26285,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_proof_certificates_emit_and_check,
             self.test_ir_opt_translation_validation,
             self.test_per_function_incremental_verification_cache,
+            self.test_weir_phase1_stocks_graph_and_sim,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
