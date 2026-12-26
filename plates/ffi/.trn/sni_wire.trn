@@ -1,0 +1,230 @@
+; Pure Z3-verified D-Bus payload builders for org.kde.StatusNotifierItem and com.canonical.dbusmenu.
+(module ffi/sni_wire
+  (use std/alloc/str_buf as sb)
+  (use ffi/dbus_wire as dw)
+
+  (fn w_var_tooltip
+    (params (mut b sb::StrBuf) (ref icon_name bytes) (ref title bytes) (ref desc bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_sig b "(sa(iiay)ss)"))
+      (do (call dw::dbus_w_pad b 8))
+      (do (call dw::dbus_w_str b icon_name))
+      (do (call dw::dbus_w_u32 b 0))
+      (do (call dw::dbus_w_pad b 8))
+      (do (call dw::dbus_w_str b title))
+      (do (call dw::dbus_w_str b desc))
+      (ret unit)))
+
+  (fn w_var_empty_pixmap
+    (params (mut b sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_sig b "a(iiay)"))
+      (do (call dw::dbus_w_u32 b 0))
+      (do (call dw::dbus_w_pad b 8))
+      (ret unit)))
+
+  (fn w_dict_s
+    (params (mut b sb::StrBuf) (ref k bytes) (ref v bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_pad b 8))
+      (do (call dw::dbus_w_str b k))
+      (do (call dw::dbus_w_var_str b v))
+      (ret unit)))
+
+  (fn w_dict_b
+    (params (mut b sb::StrBuf) (ref k bytes) (val v bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_pad b 8))
+      (do (call dw::dbus_w_str b k))
+      (do (call dw::dbus_w_var_bool b v))
+      (ret unit)))
+
+  (fn sni_get_all_body
+    (params (ref id bytes) (ref title bytes) (ref icon_name bytes) (ref tooltip bytes))
+    (eff alloc)
+    (req (and (le (len id) 128) (le (len title) 255) (le (len icon_name) 128) (le (len tooltip) 255)))
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let arr (call sb::str_buf_new 512))
+      (do (call w_dict_s arr "Category" "SystemServices"))
+      (do (call w_dict_s arr "Id" id))
+      (do (call w_dict_s arr "Title" title))
+      (do (call w_dict_s arr "Status" "Active"))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "WindowId"))
+      (do (call dw::dbus_w_var_u32 arr 0))
+      (do (call w_dict_s arr "IconName" icon_name))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "IconPixmap"))
+      (do (call w_var_empty_pixmap arr))
+      (do (call w_dict_s arr "OverlayIconName" ""))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "OverlayIconPixmap"))
+      (do (call w_var_empty_pixmap arr))
+      (do (call w_dict_s arr "AttentionIconName" ""))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "AttentionIconPixmap"))
+      (do (call w_var_empty_pixmap arr))
+      (do (call w_dict_s arr "IconThemePath" ""))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "ToolTip"))
+      (do (call w_var_tooltip arr icon_name title tooltip))
+      (do (call w_dict_b arr "ItemIsMenu" false))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "Menu"))
+      (do (call dw::dbus_w_var_obj arr "/MenuBar"))
+      (let out_b (call sb::str_buf_new 768))
+      (do (call dw::dbus_w_array8 out_b (call sb::str_buf_finish arr)))
+      (let out (call sb::str_buf_finish out_b))
+      (if (lt (len out) 32) (then (ret (alloc_bytes 32))))
+      (ret out)))
+
+  (fn sni_get_prop_body
+    (params (ref prop bytes) (ref id bytes) (ref title bytes) (ref icon_name bytes) (ref tooltip bytes))
+    (eff alloc)
+    (req (and (le (len prop) 64) (le (len id) 128) (le (len title) 255) (le (len icon_name) 128) (le (len tooltip) 255)))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (if (call dw::dbus_eq_bytes prop "Category") (then (do (call dw::dbus_w_var_str b "SystemServices")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "Id") (then (do (call dw::dbus_w_var_str b id)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "Title") (then (do (call dw::dbus_w_var_str b title)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "Status") (then (do (call dw::dbus_w_var_str b "Active")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "WindowId") (then (do (call dw::dbus_w_var_u32 b 0)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "IconName") (then (do (call dw::dbus_w_var_str b icon_name)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "IconThemePath") (then (do (call dw::dbus_w_var_str b "")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "OverlayIconName") (then (do (call dw::dbus_w_var_str b "")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "AttentionIconName") (then (do (call dw::dbus_w_var_str b "")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "IconPixmap") (then (do (call w_var_empty_pixmap b)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "OverlayIconPixmap") (then (do (call w_var_empty_pixmap b)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "AttentionIconPixmap") (then (do (call w_var_empty_pixmap b)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "ToolTip") (then (do (call w_var_tooltip b icon_name title tooltip)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "ItemIsMenu") (then (do (call dw::dbus_w_var_bool b false)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "Menu") (then (do (call dw::dbus_w_var_obj b "/MenuBar")) (ret (call sb::str_buf_finish b))))
+      (ret (alloc_bytes 0))))
+
+  (fn w_menu_item_var
+    (params (mut dst sb::StrBuf) (val id i64) (ref label bytes) (val is_sep bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call dw::dbus_w_sig dst "(ia{sv}av)"))
+      (do (call dw::dbus_w_pad dst 8))
+      (do (call dw::dbus_w_u32 dst id))
+      (let p (call sb::str_buf_new 128))
+      (if is_sep
+        (then
+          (do (call w_dict_s p "type" "separator"))
+          (do (call w_dict_b p "visible" true)))
+        (else
+          (do (call w_dict_s p "label" label))
+          (do (call w_dict_b p "enabled" true))
+          (do (call w_dict_b p "visible" true))))
+      (do (call dw::dbus_w_array8 dst (call sb::str_buf_finish p)))
+      (do (call dw::dbus_w_u32 dst 0))
+      (ret unit)))
+
+  (fn sni_menu_get_layout_body
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 512))
+      (do (call dw::dbus_w_u32 b 1))
+      (do (call dw::dbus_w_pad b 8))
+      (do (call dw::dbus_w_u32 b 0))
+      (let rp (call sb::str_buf_new 64))
+      (do (call w_dict_s rp "children-display" "submenu"))
+      (do (call dw::dbus_w_array8 b (call sb::str_buf_finish rp)))
+      (do (call dw::dbus_w_pad b 4))
+      (let len_off (get b count))
+      (do (call dw::dbus_w_u32 b 0))
+      (let arr_start (get b count))
+      (do (call w_menu_item_var b 1 "Show / Hide Dashboard" false))
+      (do (call w_menu_item_var b 2 "Export CSV..." false))
+      (do (call w_menu_item_var b 3 "" true))
+      (do (call w_menu_item_var b 4 "Quit" false))
+      (let ch_len (sub (get b count) arr_start))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 32) (then (ret (alloc_bytes 32))))
+      (if (and (ge len_off 0) (le (add len_off 4) (len out)))
+        (then
+          (store_u8 out len_off (band ch_len 255))
+          (store_u8 out (add len_off 1) (band (shr ch_len 8) 255))
+          (store_u8 out (add len_off 2) (band (shr ch_len 16) 255))
+          (store_u8 out (add len_off 3) (band (shr ch_len 24) 255))))
+      (ret out)))
+
+  (fn sni_menu_get_all_body
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let arr (call sb::str_buf_new 192))
+      (do (call dw::dbus_w_pad arr 8))
+      (do (call dw::dbus_w_str arr "Version"))
+      (do (call dw::dbus_w_var_u32 arr 3))
+      (do (call w_dict_s arr "TextDirection" "ltr"))
+      (do (call w_dict_s arr "Status" "normal"))
+      (let out_b (call sb::str_buf_new 256))
+      (do (call dw::dbus_w_array8 out_b (call sb::str_buf_finish arr)))
+      (let out (call sb::str_buf_finish out_b))
+      (if (lt (len out) 32) (then (ret (alloc_bytes 32))))
+      (ret out)))
+
+  (fn sni_menu_get_prop_body
+    (params (ref prop bytes))
+    (eff alloc)
+    (req (le (len prop) 64))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (if (call dw::dbus_eq_bytes prop "Version") (then (do (call dw::dbus_w_var_u32 b 3)) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "TextDirection") (then (do (call dw::dbus_w_var_str b "ltr")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "Status") (then (do (call dw::dbus_w_var_str b "normal")) (ret (call sb::str_buf_finish b))))
+      (if (call dw::dbus_eq_bytes prop "IconThemePath")
+        (then
+          (do (call dw::dbus_w_sig b "as"))
+          (do (call dw::dbus_w_u32 b 0))
+          (ret (call sb::str_buf_finish b))))
+      (ret (alloc_bytes 0))))
+
+  (fn sni_menu_parse_event_click
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (lt (len body) 12) (then (ret 0)))
+      (let id (call dw::dbus_rd_u32 body 0))
+      (let ev (call dw::dbus_read_string_at body 4))
+      (if (and (gt id 0) (le id 1000) (call dw::dbus_eq_bytes ev "clicked")) (then (ret id)))
+      (ret 0)))
+
+  (fn sni_introspect_xml
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\"><node><interface name=\"org.kde.StatusNotifierItem\"><property name=\"Category\" type=\"s\" access=\"read\"/><property name=\"Id\" type=\"s\" access=\"read\"/><property name=\"Title\" type=\"s\" access=\"read\"/><property name=\"Status\" type=\"s\" access=\"read\"/><property name=\"WindowId\" type=\"u\" access=\"read\"/><property name=\"IconName\" type=\"s\" access=\"read\"/><property name=\"IconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"OverlayIconName\" type=\"s\" access=\"read\"/><property name=\"OverlayIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"AttentionIconName\" type=\"s\" access=\"read\"/><property name=\"AttentionIconPixmap\" type=\"a(iiay)\" access=\"read\"/><property name=\"IconThemePath\" type=\"s\" access=\"read\"/><property name=\"ToolTip\" type=\"(sa(iiay)ss)\" access=\"read\"/><property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/><property name=\"Menu\" type=\"o\" access=\"read\"/><method name=\"Activate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"SecondaryActivate\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"ContextMenu\"><arg name=\"x\" type=\"i\" direction=\"in\"/><arg name=\"y\" type=\"i\" direction=\"in\"/></method><method name=\"Scroll\"><arg name=\"delta\" type=\"i\" direction=\"in\"/><arg name=\"orientation\" type=\"s\" direction=\"in\"/></method><signal name=\"NewTitle\"/><signal name=\"NewIcon\"/><signal name=\"NewToolTip\"/><signal name=\"NewStatus\"><arg name=\"status\" type=\"s\"/></signal></interface></node>")))
+
+  (fn sni_menu_introspect_xml
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\"><node><interface name=\"com.canonical.dbusmenu\"><property name=\"Version\" type=\"u\" access=\"read\"/><property name=\"TextDirection\" type=\"s\" access=\"read\"/><property name=\"Status\" type=\"s\" access=\"read\"/><property name=\"IconThemePath\" type=\"as\" access=\"read\"/><method name=\"GetLayout\"><arg name=\"parentId\" type=\"i\" direction=\"in\"/><arg name=\"recursionDepth\" type=\"i\" direction=\"in\"/><arg name=\"propertyNames\" type=\"as\" direction=\"in\"/><arg name=\"revision\" type=\"u\" direction=\"out\"/><arg name=\"layout\" type=\"(ia{sv}av)\" direction=\"out\"/></method><method name=\"GetGroupProperties\"><arg name=\"ids\" type=\"ai\" direction=\"in\"/><arg name=\"propertyNames\" type=\"as\" direction=\"in\"/><arg name=\"properties\" type=\"a(ia{sv})\" direction=\"out\"/></method><method name=\"AboutToShow\"><arg name=\"id\" type=\"i\" direction=\"in\"/><arg name=\"needUpdate\" type=\"b\" direction=\"out\"/></method><method name=\"Event\"><arg name=\"id\" type=\"i\" direction=\"in\"/><arg name=\"eventId\" type=\"s\" direction=\"in\"/><arg name=\"data\" type=\"v\" direction=\"in\"/><arg name=\"timestamp\" type=\"u\" direction=\"in\"/></method></interface></node>")))
+)

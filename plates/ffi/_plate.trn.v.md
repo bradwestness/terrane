@@ -15,8 +15,11 @@ supporting 0..16 integer/pointer arguments and IEEE-754 `f64` calls), and native
 - `ffi/keychain` — OS secret storage (`libsecret-1`, macOS `Security.framework`, Windows `Crypt32.dll` DPAPI)
 - `ffi/notify` — OS desktop notifications (`libnotify`, macOS `NSUserNotification`, Windows `Shell_NotifyIconA`)
 - `ffi/dialog` — OS Save/Open file & alert dialogs (`GTK3`, macOS `AppKit`, Windows `Comdlg32`/`User32`)
-- `ffi/tray` — OS system tray / menu bar (`AppIndicator3`/`GTK3`, macOS `NSStatusBar`, Windows `Shell_NotifyIconA`)
-- `ffi/webview` — OS system WebView (`WebKitGTK`, macOS `WKWebView`, Windows WebView2/Edge app shell)
+- `ffi/tray` — OS system tray / menu bar (Linux D-Bus `StatusNotifierItem` + `DBusMenu` / `AppIndicator3` / `GTK3`, macOS `NSStatusBar`, Windows `Shell_NotifyIconA`)
+- `ffi/dbus_wire` — pure Z3-verified D-Bus 1.0 little-endian wire codec & XDG Portal theme parser (`Only: alloc`)
+- `ffi/sni_wire` — pure Z3-verified `org.kde.StatusNotifierItem` & `com.canonical.dbusmenu` payload builders (`Only: alloc`)
+- `ffi/dbus` — Linux session D-Bus 1.0 transport over `AF_UNIX` via `libc`
+- `ffi/webview` — OS system WebView (`WebKitGTK` with dark chrome & JS eval, macOS `WKWebView`, Windows WebView2/Edge app shell)
 - `ffi/telemetry` — Cross-platform host CPU/RAM/GPU/thermal telemetry (`libc` procfs/sysfs, macOS `sysctl`, Win32 `Kernel32`)
 
 Keeping C FFI quarantined under `plates/ffi/` ensures `plates/std/` and `plates/ext/` remain
