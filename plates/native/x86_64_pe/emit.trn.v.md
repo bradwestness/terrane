@@ -44,3 +44,21 @@ Re-patches rodata and PE64 IAT relocations in `final_code` and packs the final W
 
 - Given `len(final_code) <= 67108864`
 - Returns `len(result) >= 1`
+
+### `emit_native_pe64_x86_64_opts(source: bytes, flags: int) -> bytes`
+
+Compiles a Terrane `.trn` module for Windows x86-64 PE32+ with option flags (`flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds).
+
+- Given `len(source) <= 4194303`
+- Returns `len(result) >= 1`
+
+| source | flags | returns |
+| --- | --- | --- |
+| "" | 2 | "\x01native_emit: missing (module ...)" |
+
+### `prepare_harness_x64_pe_opts(source: bytes, flags: int) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module for Windows x86-64 PE32+ with option flags (`flags & 2` enables fallback runtime bounds checks) for streaming Wasm library appending.
+
+- Given `len(source) <= 4194303`
+- Returns `len(result.st) >= 0`

@@ -10,7 +10,7 @@ COPY _plate.trn.v.md core.trn.v.md main.trn.v.md ./
 COPY .trn ./.trn
 
 RUN terrane verify core.trn.v.md \
- && terrane build . --native --no-verify -o /app/server
+ && terrane build . --native -o /app/server
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \

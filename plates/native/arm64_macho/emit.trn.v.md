@@ -63,3 +63,21 @@ Compiles a Terrane `.trn` module for macOS ARM64 with built-in `SIGPROF` samplin
 | source | returns |
 | --- | --- |
 | "" | "\x01native_emit: missing (module ...)" |
+
+### `emit_native_macho_arm64_opts(source: bytes, flags: int) -> bytes`
+
+Compiles a Terrane `.trn` module for macOS ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds).
+
+- Given `len(source) <= 4194303`
+- Returns `len(result) >= 1`
+
+| source | flags | returns |
+| --- | --- | --- |
+| "" | 2 | "\x01native_emit: missing (module ...)" |
+
+### `prepare_harness_a64_macho_opts(source: bytes, flags: int) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module for macOS ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks) for streaming Wasm library appending.
+
+- Given `len(source) <= 4194303`
+- Returns `len(result.st) >= 0`

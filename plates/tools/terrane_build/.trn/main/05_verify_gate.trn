@@ -5,6 +5,7 @@
   (use cli/argv/tlv as tlv)
   (use tools/common/util as u)
   (use tools/common/os as os)
+  (use tools/common/cache as cache)
   (use tools/plate_link/build as pl)
   (use tools/plate_link/serve_synth as synth)
 
@@ -274,4 +275,52 @@
         (host io.write_i64 nbytes)
         (host io.write_bytes (select cached " bytes, cached)\n" " bytes)\n")))
       (ret unit)))
+
+  (fn run_clean_cmd
+    (params (val include_all bool) (val json_out bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let removed (call cache::clean_workspace_cache include_all))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"removed_files\":"))
+          (do (call sb::str_buf_push_i64 jb removed))
+          (do (call sb::str_buf_push_bytes jb ",\"all\":"))
+          (do (call sb::str_buf_push_bytes jb (select include_all "true" "false")))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb))))
+        (else
+          (do (host io.write_bytes "clean ok: removed ") (host io.write_i64 removed) (host io.write_bytes " cached/build file(s)\n"))))
+      (ret 0)))
+
+  (fn resolve_native_target
+    (params (ref target_opt bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let n (len target_opt))
+      (if (eq n 0) (then (ret (call os::host_target_triple))))
+      (if (or (call cur::slices_eq target_opt 0 n "llvm" 0 4) (call cur::slices_eq target_opt 0 n "llvm-ir" 0 7))
+        (then (ret "llvm")))
+      (if (or (call cur::slices_eq target_opt 0 n "windows-x86_64" 0 14) (call cur::slices_eq target_opt 0 n "x86_64-pc-windows-msvc" 0 22))
+        (then (ret "x86_64-pc-windows-msvc")))
+      (if (or (call cur::slices_eq target_opt 0 n "macos-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-apple-darwin" 0 20))
+        (then (ret "aarch64-apple-darwin")))
+      (if (or (call cur::slices_eq target_opt 0 n "linux-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-unknown-linux-gnu" 0 25))
+        (then (ret "aarch64-unknown-linux-gnu")))
+      (ret "x86_64-unknown-linux-gnu")))
+
+  (fn native_fmt_tag
+    (params (val nat_flags i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch (band nat_flags 3)
+        (case 1 (ret "native-prof"))
+        (case 2 (ret "native-checked"))
+        (case 3 (ret "native-prof-checked"))
+        (default (ret "native")))))
 )

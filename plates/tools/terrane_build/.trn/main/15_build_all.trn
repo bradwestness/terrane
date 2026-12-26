@@ -200,7 +200,8 @@
         (then (ret (call write_build_worker_res res_path false 0 false t0 "failed to link Plate"))))
       (let triple (select is_native (call resolve_native_target target_opt) "wasm32"))
       (let is_llvm (call cur::slices_eq triple 0 (len triple) "llvm" 0 4))
-      (let fmt_tag (select is_llvm "llvm" (select is_native "native" (select is_comp "component" "wasm"))))
+      (let nat_flags (select no_verify 2 0))
+      (let fmt_tag (select is_llvm "llvm" (select is_native (call native_fmt_tag nat_flags) (select is_comp "component" "wasm"))))
       (let art_key (call trno::trno_artifact_key triple fmt_tag (call u::release_version) linked_src))
       (if use_cache
         (then
@@ -215,7 +216,7 @@
           (let nat_src (call check_and_prepare_native_scoped linked_src "" false))
           (if (eq (len nat_src) 0)
             (then (ret (call write_build_worker_res res_path false 0 false t0 "static check failed"))))
-          (set payload (call emit_native_bytes_for_target nat_src triple)))
+          (set payload (call emit_native_bytes_for_target_opts nat_src triple nat_flags)))
         (else
           (let toks (call compiler/sexpr_lexer::tokenize linked_src))
           (let ast (call compiler/sexpr_parser::parse_tokens toks))

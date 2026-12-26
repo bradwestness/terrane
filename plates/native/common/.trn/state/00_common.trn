@@ -45,13 +45,14 @@
   (const MAX_FTYPES i64 128)
   (const FTYPE_SID_BASE i64 1000)
 
-  ; Packed codegen state (`st` buf, 128 slots):
+  ; Packed codegen state (`st` buf, 160 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
   ;  4: loc_cnt        5: call_reloc_cnt     6: ro_reloc_cnt   7: loop_depth
   ;  8: brk_cnt        9: cont_cnt          10: rt_i64_off    11: main_fn_idx
   ; 12: node_cnt      13: ro_pos            14: err_code      15: rt_alloc_off
   ; 16: rt_copy_off   17: struct_cnt        18: field_cnt     19: enum_cnt
   ; 20: var_cnt       21..45,50..59: OS/runtime fn offsets    46: iat_reloc_cnt
+  ; 144: prof_mode    155: checked_bounds (1 on --no-verify, 0 on Z3-verified builds)
   (struct EmitState
     (field st buf)
     (field code bytes)

@@ -281,7 +281,8 @@
       (if (or (eq (len src) 0) (gt (len src) 4194303)) (then (ret 1)))
       (let tmp_bin (call os::host_tmp_path "terrane_prof_bin" true))
       (let raw_path (call os::host_tmp_path "terrane_prof_raw.tsv" false))
-      (let art_key (call trno::trno_artifact_key triple "native-prof" (call u::release_version) src))
+      (let nat_flags (bor 1 (select no_verify 2 0)))
+      (let art_key (call trno::trno_artifact_key triple (call native_fmt_tag nat_flags) (call u::release_version) src))
       (let_mut built false)
       (if use_cache
         (then (if (gt (call try_load_cached_artifact art_key triple tmp_bin true) 0) (then (set built true)))))
@@ -289,7 +290,7 @@
         (then
           (let nat_src (call check_and_prepare_native_scoped src "profile failed: static check error\n" true))
           (if (eq (len nat_src) 0) (then (ret 1)))
-          (let payload (call emit_native_bytes_for_target_prof nat_src triple true))
+          (let payload (call emit_native_bytes_for_target_opts nat_src triple nat_flags))
           (if (eq (len payload) 0) (then (ret 1)))
           (if (not (host fs.write_bytes tmp_bin payload)) (then (ret 1)))
           (let _cm (host fs.chmod_exec tmp_bin))
@@ -343,50 +344,33 @@
       (ret (select (lt ec 0) 1 ec))))
 
   (fn emit_stream_native_for_target
-    (params (ref src bytes) (ref triple bytes) (val prof_mode bool))
+    (params (ref src bytes) (ref triple bytes) (val nat_flags i64))
     (eff alloc fs)
     (req (le (len src) 4194303))
     (ret bytes)
     (body
+      (let prof_mode (ne (band nat_flags 1) 0))
       (let n (len triple))
       (if (call cur::slices_eq triple 0 n "x86_64-pc-windows-msvc" 0 22)
         (then
           (if prof_mode (then (ret "\x01native_emit: --profile is not supported on Windows PE64 yet")))
-          (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe src))
+          (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe_opts src nat_flags))
           (let fc (call stream_libs_compile ctx src false))
           (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
           (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
       (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
         (then
-          (if prof_mode
-            (then
-              (let ctx_p (call native/arm64_macho/emit::prepare_harness_a64_macho_prof src))
-              (let fc_p (call stream_libs_compile ctx_p src true))
-              (if (or (eq (len fc_p) 0) (gt (len fc_p) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
-              (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx_p fc_p))))
-          (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho src))
+          (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho_opts src nat_flags))
           (let fc (call stream_libs_compile ctx src true))
           (if (or (eq (len fc) 0) (gt (len fc) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
           (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
       (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
         (then
-          (if prof_mode
-            (then
-              (let ctx_p (call native/arm64_elf/emit::prepare_harness_a64_elf_prof src))
-              (let fc_p (call stream_libs_compile ctx_p src true))
-              (if (or (eq (len fc_p) 0) (gt (len fc_p) 67108864)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
-              (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx_p fc_p))))
-          (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf src))
+          (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf_opts src nat_flags))
           (let fc (call stream_libs_compile ctx src true))
           (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
           (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
-      (if prof_mode
-        (then
-          (let ctx_p (call native/x86_64_elf/emit::prepare_harness_x64_elf_prof src))
-          (let fc_p (call stream_libs_compile ctx_p src false))
-          (if (or (eq (len fc_p) 0) (gt (len fc_p) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
-          (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx_p fc_p))))
-      (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf src))
+      (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf_opts src nat_flags))
       (let fc (call stream_libs_compile ctx src false))
       (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 streaming library compilation failed")))
       (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))

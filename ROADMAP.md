@@ -19,7 +19,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 ## Next — Verification Depth, TCB Hardening & Upstream Benchmark Tracking
 - **Verification Depth & TCB Shrinkage (Alive2-Style Translation Validation, Ghost Lemmas, Proof Certificates & Sub-100ms Incremental Loop):**
-  - *Verified-Only Unchecked Codegen Gate (`native/common/{x64_isa,a64_isa}`, `tools/terrane_build`):* Terrane's native backends already elide runtime bounds/overflow traps because Z3 proves them before codegen; emit automatic fallback runtime bounds guards whenever `--no-verify` is passed so zero-check fast codegen is strictly gated on a valid VerifiedMark proof certificate.
   - *Z3 Translation Validation on `ir_opt` & Native Lowering Templates:* Prove each `ir_opt` optimization pass and `x64_isa`/`a64_isa` branch-fusion/peephole lowering preserves pre-optimization semantics.
   - *Zero-Cost Ghost / Spec-Only Lemmas:* Support erased `ghost` pure helpers visible only to Z3 (stripped from Wasm/native binaries) so specs can prove deep functional correctness (codec round-trips, sortedness/permutation, parser/printer inverses) without bloating binary size or fuel.
   - *Independent Proof Certificates (`--emit-proof`):* Optionally emit machine-checkable Z3 Alethe proof certificates alongside VerifiedMark `0.5` reports for TCB/high-assurance plates.

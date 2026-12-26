@@ -13,7 +13,7 @@ WORKDIR /app
 {{/files}}
 
 RUN terrane verify core.trn.v.md \
- && terrane build . --native --no-verify -o /app/server
+ && terrane build . --native -o /app/server
 
 FROM debian:bookworm-slim
 
