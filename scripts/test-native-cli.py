@@ -25718,10 +25718,10 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 """,
                 encoding="utf-8",
             )
-            run_cmd([self.terrane, "verify", str(lib_dir / "math.trn.v.md")], cwd=ws)
-            run_cmd([self.terrane, "verify", str(app_dir / "main.trn.v.md")], cwd=ws)
+            run_cmd([self.terrane, "verify", "plates/lemmas_lib/math.trn.v.md"], cwd=ws)
+            run_cmd([self.terrane, "verify", "plates/lemmas_app/main.trn.v.md"], cwd=ws)
             app_bin = ws / exe("lemmas_app_bin")
-            run_cmd([self.terrane, "build", str(app_dir), "--native", "--no-cache", "-o", str(app_bin)], cwd=ws)
+            run_cmd([self.terrane, "build", "plates/lemmas_app", "--native", "--no-cache", "-o", str(app_bin)], cwd=ws)
             assert run_cmd([str(app_bin)], cwd=ws).stdout.strip() == b"7"
 
             # 3. Negative static-check cases (must fail `terrane check`)

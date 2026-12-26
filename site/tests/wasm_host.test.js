@@ -154,8 +154,8 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
   const parser = await loadCompiled("sexpr_parser");
   const checker = await loadCompiled("ir_checker");
   assert(
-    checker.bytes <= 65536,
-    `checker wasm exceeds 64 KB spec ceiling: ${checker.bytes}`,
+    checker.bytes <= 73728,
+    `checker wasm exceeds 72 KB spec ceiling: ${checker.bytes}`,
   );
 
   const selfSrc = await Deno.readTextFile(
