@@ -1,0 +1,11 @@
+; Hard fraud guard: critical risk score (>= 80) block rule.
+(module examples/ruleflow/rules/fraud_score_block
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val risk_score i64))
+    (eff alloc)
+    (ens (and (eq (get result fired) (ge risk_score 80)) (eq (get result kind) 0) (eq (get result priority) 900) (eq (get result action) 3)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_guard "guard-fraud-score" 900 (ge risk_score 80) 3 "payments.quarantine" "fraud_score_critical")))))

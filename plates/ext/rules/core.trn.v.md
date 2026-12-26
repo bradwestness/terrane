@@ -77,15 +77,15 @@ slots unchanged.
 ### `rule_guard(rule_id: bytes, priority: int, cond: bool, action: int, target: bytes, reason: bytes) -> RuleActivation`
 Constructs a Z3-transparent `KIND_HARD_GUARD` (`0`) rule activation with clamped priority
 `0..=1000`.
-- Returns `result.fired == cond and result.kind == 0 and result.action == action and 0 <= result.priority <= 1000`
+- Returns `result.fired == cond and result.kind == 0 and result.action == action and 0 <= result.priority <= 1000 and (priority < 0 or priority > 1000 or result.priority == priority)`
 
 ### `rule_escalate(rule_id: bytes, priority: int, cond: bool, action: int, target: bytes, reason: bytes) -> RuleActivation`
 Constructs a Z3-transparent `KIND_ESCALATE` (`1`) rule activation with clamped priority `0..=1000`.
-- Returns `result.fired == cond and result.kind == 1 and result.action == action and 0 <= result.priority <= 1000`
+- Returns `result.fired == cond and result.kind == 1 and result.action == action and 0 <= result.priority <= 1000 and (priority < 0 or priority > 1000 or result.priority == priority)`
 
 ### `rule_allow(rule_id: bytes, priority: int, cond: bool, action: int, target: bytes, reason: bytes) -> RuleActivation`
 Constructs a Z3-transparent `KIND_ALLOW` (`2`) rule activation with clamped priority `0..=1000`.
-- Returns `result.fired == cond and result.kind == 2 and result.action == action and 0 <= result.priority <= 1000`
+- Returns `result.fired == cond and result.kind == 2 and result.action == action and 0 <= result.priority <= 1000 and (priority < 0 or priority > 1000 or result.priority == priority)`
 
 ### `agenda_merge(a: RuleActivation, b: RuleActivation) -> RuleActivation`
 Exact Z3-transparent agenda dominance merge: selects the winning rule activation by

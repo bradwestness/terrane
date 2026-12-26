@@ -1,0 +1,11 @@
+; Allow rule: standard small payment (<= $1,000) auto-approval.
+(module examples/ruleflow/rules/standard_auto_approve
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val amount_cents i64))
+    (eff alloc)
+    (ens (and (eq (get result fired) (le amount_cents 100000)) (eq (get result kind) 2) (eq (get result priority) 200) (eq (get result action) 0)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_allow "allow-standard-small" 200 (le amount_cents 100000) 0 "payments.approved" "auto_approved")))))

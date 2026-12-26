@@ -1,0 +1,11 @@
+; Allow rule: VIP account fast-track auto-approval (<= $5,000).
+(module examples/ruleflow/rules/vip_fast_track
+  (use ext/rules/core as rc)
+
+  (fn evaluate
+    (params (val amount_cents i64) (val tier i64))
+    (eff alloc)
+    (ens (and (eq (get result fired) (and (eq tier 2) (le amount_cents 500000))) (eq (get result kind) 2) (eq (get result priority) 150) (eq (get result action) 0)))
+    (ret rc::RuleActivation)
+    (body
+      (ret (call rc::rule_allow "allow-vip-fasttrack" 150 (and (eq tier 2) (le amount_cents 500000)) 0 "payments.approved" "vip_auto_approved")))))
