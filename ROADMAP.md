@@ -18,8 +18,7 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
   - *Follow-up demos:* Browser Wasm & zero-JS PWAs/WebRTC (`examples/peercall`, `examples/skypulse`), Deterministic Simulation Testing (`std/sim`) + enterprise Testcontainers, and the agent-first MCP Oracle (`terrane-mcp`). *(Pave Full-Stack Web Framework video rendered and ready for YouTube upload/embed.)*
 
 ## Next — Verification Depth, TCB Hardening & Upstream Benchmark Tracking
-- **Verification Depth & TCB Shrinkage (Alive2-Style Translation Validation & Sub-100ms Incremental Loop):**
-  - *Z3 Translation Validation on `ir_opt` & Native Lowering Templates:* Prove each `ir_opt` optimization pass and `x64_isa`/`a64_isa` branch-fusion/peephole lowering preserves pre-optimization semantics.
+- **Verification Depth & TCB Shrinkage (Sub-100ms Incremental Loop):**
   - *Per-Function Incremental Verification & `.trno` Caching:* Re-prove and re-emit only modified functions in a module for sub-100ms edit-verify-build turnaround in tight agent loops.
 - **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2176` and `the-benchmarker/web-frameworks#11071`), publish `v0.14.0` GHCR image for full HTTP/1.1 compliance (`170/170`) and non-blocking pipelined Postgres multiplexing, address any maintainer feedback, and record published official leaderboard results.
 

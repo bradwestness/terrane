@@ -96,6 +96,7 @@ Run the full VerifiedMark Core `0.5` boundary pipeline: static check, capability
 | `--attestations <path>` | Write signed/hashed verification attestation output |
 | `--emit-proof <path>` | Emit a deterministic, self-contained JSON Z3 proof certificate (`terrane-proof-cert/0.1`) containing every obligation's SMT-LIB2 script, BLAKE3 hashes, manifest digest, and Z3 `(proof ...)` derivation tree |
 | `--check-proof <path>` | Independently verify a proof certificate (validates schema, BLAKE3 digests, `(proof ...)` refutation syntax, optional on-disk `[spec]` binding, and replays every obligation through Z3 with `:produce-proofs true`) |
+| `--validate-opt` | Run Alive2-style Z3 `QF_BV` 64-bit bitvector translation validation proving `compiler/ir_opt` preserves pre-optimization semantics on all eligible pure functions plus shared `x64_isa`/`a64_isa` lowering identities |
 | `--self-hosted` | Force execution via the self-hosted `.wasm` compiler passes |
 | `--json` | Emit VerifiedMark Report `0.5` JSON evidence (with `summary.stub_checks` and `summary.unchecked_exports`) |
 
@@ -143,6 +144,7 @@ Run Z3 SMT verification directly on a `.trn` file (preconditions, postconditions
 | `--overflow` | Require overflow-freedom proof obligations |
 | `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
 | `--emit-proof <path>` | Emit a deterministic JSON Z3 proof certificate (`terrane-proof-cert/0.1`) for all proved obligations (respects `--fn`) |
+| `--validate-opt` | Run Alive2-style Z3 `QF_BV` translation validation on `compiler/ir_opt` (or directly compare an explicit `<pre.trn> <post.trn>` pair) plus shared `x64_isa`/`a64_isa` lowering identities |
 | `--no-cache` | Bypass `.terrane/cache/proofs/` BLAKE3 cache |
 | `-j, --jobs <N>` | Parallel prover worker count |
 | `--self-hosted` | Force self-hosted `.wasm` VC generator |

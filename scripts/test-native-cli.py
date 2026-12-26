@@ -25909,6 +25909,127 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             )
             assert r_mx.returncode == 2
 
+    def test_ir_opt_translation_validation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_opt_tv_") as td:
+            ws = Path(td)
+            pdir = ws / "plates" / "tv_demo"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "_plate.trn.v.md").write_text(
+                "# tv_demo\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            spec_p = pdir / "alg.trn.v.md"
+            spec_p.write_text(
+                "# tv_demo/alg\n\n"
+                "Exercises constant folding, pow2 strength reduction, leaf inlining, switch folding, struct SRA, and ghost lemmas.\n\n"
+                "## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `pipeline(n: int) -> int`\n\n"
+                "Computes `(n + 1) * 2` when `n > 0`, else `0`.\n\n"
+                "- Given `0 <= n <= 100000`\n"
+                "- Returns `result >= 0`\n\n"
+                "| n | returns |\n"
+                "| --- | --- |\n"
+                "| 0 | 0 |\n"
+                "| 5 | 12 |\n\n"
+                "### `scale16_and_sra(a: int, b: int) -> int`\n\n"
+                "Multiplies `a` by 16 via constant folding, runs local struct SRA, and returns the sum.\n\n"
+                "- Given `-1000 <= a <= 1000 and -1000 <= b <= 1000`\n"
+                "- Returns `result == a * 16 + b + 1`\n\n"
+                "| a | b | returns |\n"
+                "| --- | --- | --- |\n"
+                "| 2 | 3 | 36 |\n\n"
+                "### `switch_fold(x: int) -> int`\n\n"
+                "Folds a constant switch plus dynamic switch.\n\n"
+                "- Given `-10 <= x <= 10`\n"
+                "- Returns `result >= 10`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| 1 | 21 |\n"
+                "| 9 | 99 |\n",
+                encoding="utf-8",
+            )
+            mod_p = pdir / ".trn" / "alg.trn"
+            mod_p.write_text(
+                "(module tv_demo/alg\n"
+                "  (const C i64 8)\n"
+                "  (struct Pt (field x i64) (field y i64))\n"
+                "  (ghost_fn triv (params (val v i64)) (eff) (req (ge v 0)) (ens (ge v 0)) (ret bool) (body (ret true)))\n"
+                "  (fn add_one (params (val x i64)) (eff) (req (and (ge x 0) (le x 100000))) (ens (eq result (add x 1))) (ret i64) (body (ret (add x 1))))\n"
+                "  (fn is_pos (params (val v i64)) (eff) (ens (eq result (gt v 0))) (ret bool) (body (ret (gt v 0))))\n"
+                "  (fn double_inc (params (val y i64)) (eff) (req (and (ge y 0) (le y 100000))) (ens (eq result (add (add y 1) (add y 1)))) (ret i64)\n"
+                "    (body (let a (call add_one y)) (ret (add a a))))\n"
+                "  (fn pipeline (params (val n i64)) (eff) (req (and (ge n 0) (le n 100000))) (ens (ge result 0)) (ret i64)\n"
+                "    (body\n"
+                "      (lemma (call triv n))\n"
+                "      (if (call is_pos n) (then (let r (call double_inc n)) (ret r)))\n"
+                "      (ret 0)))\n"
+                "  (fn scale16_and_sra (params (val a i64) (val b i64)) (eff alloc)\n"
+                "    (req (and (ge a -1000) (le a 1000) (ge b -1000) (le b 1000)))\n"
+                "    (ens (eq result (add (add (mul a 16) b) 1)))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let k (add C 8))\n"
+                "      (let scaled (add (mul a k) 0))\n"
+                "      (let p (new Pt scaled b))\n"
+                "      (set_field p x (add (get p x) 1))\n"
+                "      (ret (add (get p x) (get p y)))))\n"
+                "  (fn switch_fold (params (val x i64)) (eff)\n"
+                "    (req (and (ge x -10) (le x 10)))\n"
+                "    (ens (ge result 10))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut base 0)\n"
+                "      (switch (add 1 1) (case 2 (set base 11)) (default (set base 99)))\n"
+                "      (switch x (case 1 (ret (add base 10))) (default (ret 99)))))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            # 1. `terrane prove <file> --validate-opt` validates `ir_opt` + lowering identities
+            rp = run_cmd([self.terrane, "prove", str(mod_p), "--overflow", "--validate-opt"], cwd=ws)
+            assert b"prove ok:" in rp.stdout
+
+            # 2. `terrane verify <spec> --validate-opt` validates full spec + `ir_opt` + lowering identities
+            rv = run_cmd([self.terrane, "verify", "plates/tv_demo/alg.trn.v.md", "--validate-opt"], cwd=ws)
+            rv_out = rv.stdout.decode("utf-8")
+            assert "verify ok:" in rv_out and "opt-tv: 6/6 fns + 5/5 ids" in rv_out, f"unexpected verify output: {rv_out!r}"
+
+            # 3. Alive2 explicit pair mode: equivalent pair passes, buggy optimization fails with `sat`!
+            pre_ok = ws / "pre_ok.trn"
+            post_ok = ws / "post_ok.trn"
+            pre_ok.write_text(
+                "(module p (fn f (params (val x i64)) (eff) (ret i64) (body (ret (mul x 16)))))\n",
+                encoding="utf-8",
+            )
+            post_ok.write_text(
+                "(module p (fn f (params (val x i64)) (eff) (ret i64) (body (ret (shl x 4)))))\n",
+                encoding="utf-8",
+            )
+            r_pair_ok = run_cmd([self.terrane, "prove", str(pre_ok), str(post_ok), "--validate-opt", "--json"], cwd=ws)
+            pj_ok = json.loads(r_pair_ok.stdout.decode("utf-8"))
+            assert pj_ok["ok"] is True and pj_ok["validated"] == 1 and pj_ok["identities_proved"] == 5
+
+            # Classic Alive2 signed-division bug: `(div x 2)` != `(shr_s x 1)` at `x = -1` (0 vs -1)
+            pre_bad = ws / "pre_bad.trn"
+            post_bad = ws / "post_bad.trn"
+            pre_bad.write_text(
+                "(module p (fn half (params (val x i64)) (eff) (ret i64) (body (ret (div x 2)))))\n",
+                encoding="utf-8",
+            )
+            post_bad.write_text(
+                "(module p (fn half (params (val x i64)) (eff) (ret i64) (body (ret (shr_s x 1)))))\n",
+                encoding="utf-8",
+            )
+            r_pair_bad = run_cmd(
+                [self.terrane, "prove", str(pre_bad), str(post_bad), "--validate-opt", "--json"],
+                cwd=ws,
+                expect_ok=False,
+            )
+            assert r_pair_bad.returncode == 1
+            pj_bad = json.loads(r_pair_bad.stdout.decode("utf-8"))
+            assert pj_bad["ok"] is False and "half" in pj_bad["error"] and "sat" in pj_bad["error"]
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -26029,6 +26150,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_verified_only_unchecked_codegen_gate,
             self.test_zero_cost_ghost_spec_lemmas,
             self.test_proof_certificates_emit_and_check,
+            self.test_ir_opt_translation_validation,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

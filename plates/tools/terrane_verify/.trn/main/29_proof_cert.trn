@@ -532,49 +532,4 @@
       (if (not (call cur::slices_eq exp_dig 0 (len exp_dig) cert_digest 0 (len cert_digest)))
         (then (ret (call emit_check_proof_result false cert_path proved_n total "cert_digest mismatch (certificate manifest tampered)" json_out))))
       (ret (call emit_check_proof_result true cert_path proved_n total "" json_out))))
-
-  (fn run_verify_single_emit_proof
-    (params (ref spec_path bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes) (ref emit_proof bytes))
-    (eff alloc io fs smt proc)
-    (ens (ge result 0))
-    (ret i64)
-    (body
-      (if (or (eq (len spec_path) 0) (not (host fs.exists spec_path)))
-        (then
-          (do (host io.write_err "error: --emit-proof requires a single .trn.v.md spec file\n"))
-          (ret 1)))
-      (if use_cache
-        (then
-          (do (call os::mkdir_p ".terrane/cache/trno"))
-          (do (call os::mkdir_p ".terrane/cache/proofs"))))
-      (let out (alloc 9))
-      (let wit_sb (call sb::str_buf_new 64))
-      (let err_sb (call sb::str_buf_new 64))
-      (let_mut ok (call verify_one_spec_with_wit spec_path mode_override att_path use_cache jobs z3_wasm out wit_sb err_sb))
-      (if ok
-        (then
-          (if (not (call emit_proof_for_verified_spec spec_path mode_override emit_proof z3_wasm err_sb))
-            (then (set ok false)))))
-      (let err_msg (call sb::str_buf_finish err_sb))
-      (if json_out
-        (then
-          (let msg (select ok "spec verified on bare metal"
-                     (select (gt (len err_msg) 0) err_msg "spec verification failed")))
-          (do (call emit_vm_report_json ok spec_path msg 1 out (call sb::str_buf_finish wit_sb)))
-          (ret (select ok 0 1))))
-      (if ok
-        (then
-          (do (host io.write_bytes "verify ok: ") (host io.write_bytes spec_path)
-              (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2))
-              (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ")
-              (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm, proof cert: ") (host io.write_bytes emit_proof) (host io.write_bytes ")\n"))
-          (ret 0)))
-      (let fb (call sb::str_buf_new 192))
-      (do (call sb::str_buf_push_bytes fb "verify failed: "))
-      (do (call sb::str_buf_push_bytes fb spec_path))
-      (if (gt (len err_msg) 0)
-        (then (do (call sb::str_buf_push_bytes fb ": ")) (do (call sb::str_buf_push_bytes fb err_msg))))
-      (do (call sb::str_buf_push_u8 fb 10))
-      (do (host io.write_err (call sb::str_buf_finish fb)))
-      (ret 1)))
 )

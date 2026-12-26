@@ -85,7 +85,7 @@
       (ret unit)))
 
   (fn run_prove
-    (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes) (ref emit_proof bytes))
+    (params (ref path bytes) (ref fn_filter bytes) (val mode i64) (val json_out bool) (val use_cache bool) (val jobs i64) (ref z3_wasm bytes) (ref emit_proof bytes) (val validate_opt bool))
     (eff alloc io fs smt proc)
     (ens (ge result 0))
     (ret i64)
@@ -181,6 +181,12 @@
       (if (and ok (gt (len emit_proof) 0))
         (then
           (if (not (call emit_proof_certificate path (host fs.read_bytes path) "" smt smt_m fn_filter emit_proof z3_wasm fail_loc_sb))
+            (then (set ok false)))))
+      (if (and ok validate_opt)
+        (then
+          (let tv_s (alloc 5))
+          (let opt_p (call compiler/ir_opt::optimize_ir p_src p_ast))
+          (if (not (call validate_opt_pair_and_identities p_src opt_p fn_filter z3_wasm tv_s fail_loc_sb))
             (then (set ok false)))))
       (let fail_loc (call sb::str_buf_finish fail_loc_sb))
       (if json_out
@@ -477,16 +483,20 @@
           (ret 1)))
       (let emit_proof (call tlv::find_tlv_bytes res 59))
       (let check_proof (call tlv::find_tlv_bytes res 60))
+      (let validate_opt (call tlv::has_tlv_tag res 61))
       (if (or (eq cmd 1) (eq cmd 11) (eq cmd 12))
         (then (ret (call run_check_or_lex_parse cmd file is_json))))
       (if (eq cmd 2)
         (then
+          (let file2 (call tlv::find_tlv_bytes_nth res 1 1))
+          (if (and validate_opt (gt (len file2) 0))
+            (then (ret (call run_prove_opt_tv_pair file file2 (call tlv::find_tlv_bytes res 12) is_json z3_wasm))))
           (let_mut mode 0)
           (if (call tlv::has_tlv_tag res 4) (then (set mode 1)))
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_prove file (call tlv::find_tlv_bytes res 12) mode is_json use_cache jobs z3_wasm emit_proof))))
+          (ret (call run_prove file (call tlv::find_tlv_bytes res 12) mode is_json use_cache jobs z3_wasm emit_proof validate_opt))))
       (if (eq cmd 3) (then (ret (call run_graph_native file is_json))))
       (if (eq cmd 7)
         (then
@@ -500,8 +510,8 @@
           (let mstr (call tlv::find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (if (gt (len emit_proof) 0)
-            (then (ret (call run_verify_single_emit_proof file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm emit_proof))))
+          (if (or (gt (len emit_proof) 0) validate_opt)
+            (then (ret (call run_verify_single_extras file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm emit_proof validate_opt))))
           (ret (call run_verify_target_fmt file mode is_json (call tlv::find_tlv_bytes res 35) use_cache jobs z3_wasm))))
       (if (eq cmd 14)
         (then
