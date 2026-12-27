@@ -27840,7 +27840,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
 
             exe_ext = ".exe" if IS_WINDOWS else ""
             out_bin = Path(td) / f"hwm_bin{exe_ext}"
-            run_cmd([self.terrane, "build", str(pdir), "--native", "--no-cache", "--no-verify", "-o", str(out_bin)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", ".", "--native", "--no-cache", "--no-verify", "-o", str(out_bin)], cwd=pdir)
             r = run_cmd([str(out_bin)], cwd=Path(td))
             assert r.returncode == 0, f"hwm_test failed ({r.returncode}): {r.stdout} {r.stderr}"
             out_txt = r.stdout.decode("utf-8", errors="replace")
@@ -27856,7 +27856,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
 
             # Also test --profile mode (prof=1 stub prefix + st[123] offset)
             prof_bin = Path(td) / f"hwm_prof{exe_ext}"
-            run_cmd([self.terrane, "build", str(pdir), "--native", "--profile", "--no-cache", "--no-verify", "-o", str(prof_bin)], cwd=self.repo_root)
+            run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-cache", "--no-verify", "-o", str(prof_bin)], cwd=pdir)
             rp = run_cmd([str(prof_bin)], cwd=Path(td))
             assert rp.returncode == 0, f"hwm_prof failed ({rp.returncode}): {rp.stdout} {rp.stderr}"
             assert b"HWM_OK" in rp.stdout, rp.stdout
@@ -27864,7 +27864,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             # Cross-emit smoke check across all 4 native targets (verifying x64_isa + a64_isa relocs)
             for tgt in ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64"):
                 tbin = Path(td) / f"hwm_{tgt}"
-                run_cmd([self.terrane, "build", str(pdir), "--target", tgt, "--no-cache", "--no-verify", "-o", str(tbin)], cwd=self.repo_root)
+                run_cmd([self.terrane, "build", ".", "--target", tgt, "--no-cache", "--no-verify", "-o", str(tbin)], cwd=pdir)
                 assert tbin.exists() and tbin.stat().st_size > 1024, f"bad emit for {tgt}"
 
     def all_tests(self) -> list:
