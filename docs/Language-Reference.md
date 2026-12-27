@@ -91,7 +91,7 @@ Terrane has **zero implicit coercions**, **zero null pointers**, and **zero garb
 
 ### Linear-Memory Bump Arena
 
-All heap allocations (`alloc`, `alloc_bytes`, `new`, payload `make`) allocate from a deterministic bump arena (initial 1 MiB, dynamically growing up to 64 MiB via `memory.grow` in Wasm or `mmap`/`VirtualAlloc` on native targets). Every allocation checks an unsigned 64 MiB count guard before allocating.
+All heap allocations (`alloc`, `alloc_bytes`, `new`, payload `make`) allocate from a deterministic bump arena (initial 1 MiB, dynamically growing up to 64 MiB via `memory.grow` in Wasm or lazy virtual-memory reservation via `mmap`/`VirtualAlloc` on native targets). Native workers track a per-thread high-water mark so virgin OS-zeroed pages are never eagerly faulted into RSS, while bytes reclaimed and reused via `arena_scope` are deterministically zeroed. Every allocation checks an unsigned 64 MiB count guard before allocating.
 
 ---
 

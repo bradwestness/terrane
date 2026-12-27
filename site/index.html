@@ -212,6 +212,10 @@
                 <td>154 Terranes · 51 Plates · 23 native test suites</td>
               </tr>
               <tr>
+                <th scope="row">HttpArena (64-core)</th>
+                <td><a href="#httparena-benchmarks">3.82M RPS in <code>63 MiB</code></a> (#1 lowest RAM / 237) · #1 Async DB (<code>405K RPS</code>, <code>62 MiB</code>)</td>
+              </tr>
+              <tr>
                 <th scope="row">License</th>
                 <td>MIT</td>
               </tr>
@@ -860,7 +864,7 @@ and returns `0` on success or `2` on invalid flags.
             <li><strong>Standard OCI distribution:</strong> Rather than operating a bespoke centralized package registry, compiled Wasm Components and Merkle-pinned Plates distribute natively as artifacts over existing <strong>Open Container Initiative</strong> (<strong>OCI</strong>) registries.<sup class="cite"><a href="#ref-oci">[11]</a></sup></li>
           </ul>
           <p>
-            Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.v.md</code> manifest and <code>&lt;name&gt;.trn.v.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.v.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them. For a visual walkthrough of how this Wasm-first core enables Z3 proofs, polyglot AOT, zero-Node browser apps, and 3.83M RPS HttpArena speed, watch <a href="videos.html#wasm-httparena">Episode 3: Wasm by Design &amp; HttpArena Benchmarks (3:00)</a>.
+            Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.v.md</code> manifest and <code>&lt;name&gt;.trn.v.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.v.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them. On native targets, each worker thread reserves a virtual linear-memory arena lazily and tracks a per-thread high-water mark so virgin OS-zeroed pages are never eagerly faulted into RSS, while lexical <code>arena_scope</code> reuses hot pages with deterministic zeroing. For a visual walkthrough of how this Wasm-first core enables Z3 proofs, polyglot AOT, zero-Node browser apps, and bare-metal HttpArena speed in 63 MiB of RAM, watch <a href="videos.html#wasm-httparena">Episode 3: Wasm by Design &amp; HttpArena Benchmarks</a>.
           </p>
         </div>
 
@@ -997,6 +1001,70 @@ and returns `0` on success or `2` on invalid flags.
             </dl>
           </div>
         </div>
+
+        <div id="httparena-benchmarks" class="prose" style="margin-top: 2rem;">
+          <h3>Independent 64-Core HttpArena Benchmarks (<code>v0.15.0</code>)</h3>
+          <p>
+            On <a href="https://http-arena.com/">HttpArena</a> (64-core AMD Threadripper PRO 3995WX, Ubuntu 24.04), Terrane's self-hosted <a href="https://github.com/bradwestness/terrane/tree/main/benchmarks/httparena"><code>benchmarks/httparena</code></a> entry compiles with full Z3 verification enabled (<code>1,626 / 1,626</code> proofs, zero C runtime, zero LLVM, zero GC), passes <strong>170 / 170</strong> HTTP/1.1 specification checks, and ranks <strong>#1 lowest memory</strong> on both Baseline HTTP/1.1 and PostgreSQL Async DB:
+          </p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th scope="col">Profile</th>
+                <th scope="col">Conns</th>
+                <th scope="col">Throughput</th>
+                <th scope="col">Latency (avg / p99)</th>
+                <th scope="col">Memory (RSS)</th>
+                <th scope="col">Standing</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Baseline HTTP/1.1</strong></td>
+                <td class="num-col">4,096</td>
+                <td class="num-col"><strong>3,822,383 req/s</strong></td>
+                <td class="num-col">1.07 ms / 2.30 ms</td>
+                <td class="num-col"><strong>63 MiB</strong></td>
+                <td><strong>#1 lowest RAM</strong> of 237 (ahead of <code>ntex</code>, <code>nginx</code>, <code>actix</code>, <code>Bun</code>, <code>Deno</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Async DB (PostgreSQL)</strong></td>
+                <td class="num-col">1,024</td>
+                <td class="num-col"><strong>404,712 req/s</strong></td>
+                <td class="num-col">2.53 ms / 12.10 ms</td>
+                <td class="num-col"><strong>62 MiB</strong></td>
+                <td><strong>#1 overall RPS</strong> &amp; <strong>#1 lowest RAM</strong> of 71 (pipelined <code>ext/postgres</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Latency-1M (1M RPS)</strong></td>
+                <td class="num-col">1,024</td>
+                <td class="num-col">997,904 req/s</td>
+                <td class="num-col">88.9 µs / <strong>160 µs</strong></td>
+                <td class="num-col"><strong>43 MiB</strong></td>
+                <td>#5 lowest RAM of 226 (20.19 µs CPU/req)</td>
+              </tr>
+              <tr>
+                <td><strong>Latency-10K</strong></td>
+                <td class="num-col">1,024</td>
+                <td class="num-col">9,983 req/s</td>
+                <td class="num-col">66.3 µs / <strong>104 µs</strong></td>
+                <td class="num-col"><strong>42 MiB</strong></td>
+                <td>#1 Engine Gold · #8 lowest RAM of 227</td>
+              </tr>
+              <tr>
+                <td><strong>Limited-Conn</strong></td>
+                <td class="num-col">4,096</td>
+                <td class="num-col">2,741,214 req/s</td>
+                <td class="num-col">1.37 ms / 2.53 ms</td>
+                <td class="num-col"><strong>77 MiB</strong></td>
+                <td>#12 lowest RAM of 237 · 170 / 170 H/1.1 spec pass</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <!-- Section 7: Local Verification & MCP -->
@@ -1013,7 +1081,10 @@ and returns `0` on success or `2` on invalid flags.
             <span><span class="exhibit-label">Listing 1</span> CLI &amp; MCP Quick Start</span>
             <a class="inline-ref" href="https://github.com/bradwestness/terrane/wiki/Getting-Started">Full Getting Started Guide</a>
           </div>
-          <pre class="code-plate"><code># Install pre-built native toolchain (or bootstrap from source via ./scripts/bootstrap-stage0.sh)
+          <pre class="code-plate"><code># Install via Homebrew (macOS ARM64 &amp; Linux x86-64/ARM64, includes Z3)
+brew install bradwestness/tap/terrane
+
+# Or install the pre-built native toolchain directly into ~/.terrane/
 curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | TERRANE_WITH_Z3=1 sh
 
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
