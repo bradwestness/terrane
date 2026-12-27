@@ -23,7 +23,7 @@ Demonstrates the full Pave Mobile stack:
 - Device: `haptics, camera, sensors, location`
 
 ## Permissions
-- Only: `alloc, io`
+- Only: `alloc, io, fs`
 
 ## Entrypoint
 - `mobile_notes/main::main`
@@ -32,11 +32,12 @@ Demonstrates the full Pave Mobile stack:
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/cli` (allow: `alloc`)
-- `ext/pave` (allow: `alloc`)
+- `ext/pave` (allow: `alloc, io, fs`)
+- `ext/sqlite` (allow: `alloc, io, fs`)
 - `ffi/pave_mobile` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 128 KB
-- Memory: <= 4 MB
+- Wasm size: <= 512 KB
+- Memory: <= 8 MB
 - Fuel: <= 5,000,000
 - Overflow: checked

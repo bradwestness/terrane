@@ -26,6 +26,16 @@ action index parsing.
 Creates a new `NoteStore` pre-seeded with two starter notes (`count == 2`).
 - Returns `result.count == 2`
 
+### `notes_store_clear(store: NoteStore) -> unit`
+Clears all notes from `store` (`store.count == 0`) before hydrating persisted rows from SQLite.
+- Returns `store.count == 0`
+
+### `notes_append_loaded(store: NoteStore, done: bool, title: bytes) -> bool`
+Appends a persisted note row (`done` flag + sanitized `title`) into `store` while `store.count < 32`.
+- Given `len(title) <= 256`
+- Returns `(result implies store.count == old(store.count) + 1) and (not result implies store.count == old(store.count)) and store.count <= 32`
+- Unchecked: `rejects empty sanitized titles`
+
 ### `notes_count(store: NoteStore) -> int`
 Returns the current number of notes (`0..=32`).
 - Returns `result == store.count and 0 <= result <= 32`

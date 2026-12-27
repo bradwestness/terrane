@@ -47,7 +47,7 @@ examples/notes/
 | --- | --- | --- | --- | --- |
 | `host` | `--host` | `NOTES_HOST` | `127.0.0.1` | non-empty |
 | `port` | `--port` | `NOTES_PORT` | `8080` | `0..=65535` |
-| `db_dir` | `--db-dir` | `NOTES_DB_DIR` | `.terrane/notes_data` | non-empty |
+| `db_dir` | `--db-dir` | `NOTES_DB_DIR` | `data/notes` | non-empty |
 | `selftest_dir` | `--selftest` | `NOTES_SELFTEST` | `""` | optional |
 | `google_client_id` | `--google-client-id` | `GOOGLE_CLIENT_ID` | `""` | enables OAuth when set with secret |
 | `google_client_secret` | `--google-client-secret` | `GOOGLE_CLIENT_SECRET` | `""` | enables OAuth when set with client id |

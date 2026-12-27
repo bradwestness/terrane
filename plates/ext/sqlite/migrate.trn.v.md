@@ -56,3 +56,18 @@ recorded atomically, `MIGRATE_ERR_SQL` (`-1`) if SQL execution failed (rolled ba
 Applies a batch of migrations encoded as `\x1e`-separated records of
 `<version>\x1f<name>\x1f<sql>`, returning the total count of newly applied migrations (`>= 0`)
 or a negative `MIGRATE_ERR_*` code on the first failure.
+
+### `checkpoint_wal(db: ext/sqlite/db::SqliteDb) -> bool`
+
+Runs `PRAGMA wal_checkpoint(PASSIVE);` to flush committed WAL frames back into the primary
+SQLite database file without blocking active readers (ideal on `MOBILE_EVENT_PAUSE` or desktop
+hide-to-tray).
+
+- Unchecked: `executes SQLite PRAGMA wal_checkpoint(PASSIVE) against WASI file-backed SqliteDb`
+
+### `checkpoint_and_close(db: ext/sqlite/db::SqliteDb) -> bool`
+
+Runs `PRAGMA wal_checkpoint(TRUNCATE);` and cleanly closes `db` so 100% of committed data rests
+in the primary `.db` file with zero dangling `-wal` frames across app updates and container restarts.
+
+- Unchecked: `executes SQLite PRAGMA wal_checkpoint(TRUNCATE) and closes SqliteDb`

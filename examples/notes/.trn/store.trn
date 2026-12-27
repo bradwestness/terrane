@@ -4,6 +4,7 @@
   (use std/text/str as str)
   (use ext/pave/router as rt)
   (use ext/sqlite/db as sq)
+  (use ext/sqlite/migrate as mig)
   (use notes/views/note_item as v_item)
   (use notes/views/notes_list as v_list)
 
@@ -15,7 +16,8 @@
       (let db (call sq::open_file db_dir "notes.db"))
       (if (call sq::is_open db)
         (then
-          (let _ok (call sq::exec db "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL DEFAULT 'general', pinned INTEGER NOT NULL DEFAULT 0);"))))
+          (let _pr (call mig::configure_production db 5000))
+          (let _mg (call mig::apply_migration db 1 "init_notes" "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL DEFAULT 'general', pinned INTEGER NOT NULL DEFAULT 0);"))))
       (ret db)))
 
   (fn create_note

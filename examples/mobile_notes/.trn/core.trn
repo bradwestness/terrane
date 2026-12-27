@@ -90,6 +90,37 @@
     (body
       (ret (new NoteStore "0Try Pave Mobile offline\n0Verify TLV command buffer\n" 2))))
 
+  (fn notes_store_clear
+    (params (mut store NoteStore))
+    (eff alloc)
+    (req (and (ge (get store count) 0) (le (get store count) 32)))
+    (ens (eq (get store count) 0))
+    (ret unit)
+    (body
+      (set_field store raw "")
+      (set_field store count 0)
+      (ret unit)))
+
+  (fn notes_append_loaded
+    (params (mut store NoteStore) (val done bool) (ref title bytes))
+    (eff alloc)
+    (req (and (ge (get store count) 0) (le (get store count) 32) (le (len title) 256)))
+    (ens (and (implies result (eq (get store count) (add (old (get store count)) 1))) (implies (not result) (eq (get store count) (old (get store count)))) (le (get store count) 32)))
+    (ret bool)
+    (body
+      (let c (get store count))
+      (if (ge c 32) (then (ret false)))
+      (let clean (call sanitize_title title))
+      (if (eq (len clean) 0) (then (ret false)))
+      (let b (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes b (get store raw)))
+      (do (call sb::str_buf_push_u8 b (select done 49 48)))
+      (do (call sb::str_buf_push_bytes b clean))
+      (do (call sb::str_buf_push_u8 b 10))
+      (set_field store raw (call sb::str_buf_finish b))
+      (set_field store count (add c 1))
+      (ret true)))
+
   (fn notes_count
     (params (ref store NoteStore))
     (eff)

@@ -38,7 +38,7 @@ Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `GET/P
 ### `main(args: string) -> int`
 
 Dual-mode CLI and HTTP/1.1 server entrypoint supporting `add <title> [--body <text>] [--tag <tag>]`,
-`list [--json]`, `delete <id>`, `serve [--port <N>]`, `--db-dir <dir>` (default `.terrane/notes_data`),
+`list [--json]`, `delete <id>`, `serve [--port <N>]`, `--db-dir <dir>` (default `data/notes`),
 and `--selftest <dir>` for deterministic SQLite + Pave round-trip verification.
 
 - Unchecked: `example application I/O or stateful demo handler`

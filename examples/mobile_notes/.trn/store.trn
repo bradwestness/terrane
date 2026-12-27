@@ -1,0 +1,126 @@
+; Persistent SQLite 3.55.0 store for Pave Mobile Notes (`mobile_notes/store`).
+(module mobile_notes/store
+  (use ext/pave/storage as pstg)
+  (use ext/sqlite/db as sq)
+  (use ext/sqlite/migrate as mig)
+  (use mobile_notes/core as core)
+
+  (const APP_ID bytes "cc.westness.mobile-notes")
+  (const MIG_1_SQL bytes "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, done INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL); CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);")
+
+  (fn open_mobile_db
+    (params)
+    (eff alloc io fs)
+    (ret sq::SqliteDb)
+    (body
+      (let dir (call pstg::ensure_app_data_dir APP_ID))
+      (let db (call sq::open_file dir "notes.db"))
+      (if (call sq::is_open db)
+        (then
+          (let _p (call mig::configure_production db 5000))
+          (let _m (call mig::apply_migration db 1 "init_mobile_notes" MIG_1_SQL))))
+      (ret db)))
+
+  (fn kv_get
+    (params (mut db sq::SqliteDb) (ref key bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let st (call sq::prepare db "SELECT v FROM kv WHERE k = ?1;"))
+      (if (le st 0) (then (ret "")))
+      (let ok_b (call sq::bind_text db st 1 key))
+      (if (not ok_b) (then (let _f (call sq::finalize db st)) (ret "")))
+      (let rc (call sq::step db st))
+      (let out (select (eq rc sq::SQLITE_ROW) (call sq::col_text db st 0) ""))
+      (let _f2 (call sq::finalize db st))
+      (ret out)))
+
+  (fn kv_put
+    (params (mut db sq::SqliteDb) (ref key bytes) (ref val_s bytes))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (let st (call sq::prepare db "INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2);"))
+      (if (le st 0) (then (ret false)))
+      (let b1 (call sq::bind_text db st 1 key))
+      (let b2 (select b1 (call sq::bind_text db st 2 val_s) false))
+      (let rc (select b2 (call sq::step db st) -1))
+      (let _f (call sq::finalize db st))
+      (ret (and b2 (eq rc sq::SQLITE_DONE)))))
+
+  (fn save_state
+    (params (mut db sq::SqliteDb) (ref store core::NoteStore) (ref dev_state core::DeviceState))
+    (eff alloc io fs)
+    (req (and (ge (get store count) 0) (le (get store count) 32)))
+    (ret bool)
+    (body
+      (if (not (call sq::is_open db)) (then (ret false)))
+      (if (not (call sq::exec db "BEGIN IMMEDIATE;")) (then (ret false)))
+      (if (not (call sq::exec db "DELETE FROM notes;"))
+        (then (let _rb (call sq::exec db "ROLLBACK;")) (ret false)))
+      (let cnt (call core::notes_count store))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let title (call core::notes_title_at store i))
+        (let done_i (select (call core::notes_is_done_at store i) 1 0))
+        (let st (call sq::prepare db "INSERT INTO notes(done, title) VALUES(?1, ?2);"))
+        (if (le st 0) (then (let _rb2 (call sq::exec db "ROLLBACK;")) (ret false)))
+        (let b1 (call sq::bind_int db st 1 done_i))
+        (let b2 (select b1 (call sq::bind_text db st 2 title) false))
+        (let rc (select b2 (call sq::step db st) -1))
+        (let _f (call sq::finalize db st))
+        (if (not (and b2 (eq rc sq::SQLITE_DONE)))
+          (then (let _rb3 (call sq::exec db "ROLLBACK;")) (ret false)))
+        (set i (add i 1)))
+      (let _k1 (call kv_put db "photo_url" (get dev_state photo_url)))
+      (let _k2 (call kv_put db "gps_text" (get dev_state gps_text)))
+      (let _k3 (call kv_put db "initialized" "1"))
+      (ret (call sq::exec db "COMMIT;"))))
+
+  (fn load_state
+    (params (mut db sq::SqliteDb) (mut store core::NoteStore) (mut dev_state core::DeviceState))
+    (eff alloc io fs)
+    (req (and (ge (get store count) 0) (le (get store count) 32)))
+    (ens (and (ge (get store count) 0) (le (get store count) 32)))
+    (ret unit)
+    (body
+      (if (not (call sq::is_open db)) (then (ret unit)))
+      (let inited (call kv_get db "initialized"))
+      (if (eq (len inited) 0)
+        (then
+          (let _s (call save_state db store dev_state))
+          (ret unit)))
+      (do (call core::notes_store_clear store))
+      (let st (call sq::prepare db "SELECT done, title FROM notes ORDER BY id ASC LIMIT 32;"))
+      (if (gt st 0)
+        (then
+          (let_mut n_rows 0)
+          (while (inv (and (ge n_rows 0) (le n_rows 32) (ge (get store count) 0) (le (get store count) 32)))
+            (decreases (sub 32 n_rows))
+            (lt n_rows 32)
+            (let rc (call sq::step db st))
+            (if (ne rc sq::SQLITE_ROW) (then (break)))
+            (let done_b (ne (call sq::col_int db st 0) 0))
+            (let title (call sq::col_text db st 1))
+            (if (le (len title) 256)
+              (then (let _a (call core::notes_append_loaded store done_b title))))
+            (set n_rows (add n_rows 1)))
+          (let _f (call sq::finalize db st))))
+      (let pu (call kv_get db "photo_url"))
+      (if (gt (len pu) 0) (then (set_field dev_state photo_url pu)))
+      (let gt_v (call kv_get db "gps_text"))
+      (if (gt (len gt_v) 0) (then (set_field dev_state gps_text gt_v)))
+      (ret unit)))
+
+  (fn on_pause
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body (ret (call mig::checkpoint_wal db))))
+
+  (fn on_shutdown
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body (ret (call mig::checkpoint_and_close db))))
+)

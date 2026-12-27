@@ -24,7 +24,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 | --- | --- | --- | --- | --- | --- |
 | `host` | `bytes` | `"127.0.0.1"` | `NOTES_HOST` | `--host` | non-empty |
 | `port` | `int` | `8080` | `NOTES_PORT` | `--port` | `0..=65535` |
-| `db_dir` | `bytes` | `".terrane/notes_data"` | `NOTES_DB_DIR` | `--db-dir` | non-empty |
+| `db_dir` | `bytes` | `"data/notes"` | `NOTES_DB_DIR` | `--db-dir` | non-empty |
 | `selftest_dir` | `bytes` | `""` | `NOTES_SELFTEST` | `--selftest` | |
 | `google_client_id` | `bytes` | `""` | `GOOGLE_CLIENT_ID` | `--google-client-id` | |
 | `google_client_secret` | `bytes` | `""` | `GOOGLE_CLIENT_SECRET` | `--google-client-secret` | |
@@ -36,7 +36,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 | `oidc_issuer` | `bytes` | `"https://accounts.google.com"` | `NOTES_OIDC_ISSUER` | `--oidc-issuer` | non-empty |
 
 ## Services
-- `db`: `ext/sqlite/db::SqliteDb` (init: `notes/store::open_notes_db(cfg.db_dir)`, ready: `ext/sqlite/db::is_open`, stop: `ext/sqlite/db::close`)
+- `db`: `ext/sqlite/db::SqliteDb` (init: `notes/store::open_notes_db(cfg.db_dir)`, ready: `ext/sqlite/db::is_open`, stop: `ext/sqlite/migrate::checkpoint_and_close`)
 
 ## Routes
 - `GET /health` -> `handle_request`
