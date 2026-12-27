@@ -27854,12 +27854,13 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 # with lazy HWM zeroing, untouched virgin pages must NOT fault into RSS.
                 assert rss_kb < 32768, f"expected VmRSS < 32 MiB after 112 MiB virgin allocs, got {rss_kb} kB"
 
-            # Also test --profile mode (prof=1 stub prefix + st[123] offset)
-            prof_bin = Path(td) / f"hwm_prof{exe_ext}"
-            run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-cache", "--no-verify", "-o", str(prof_bin)], cwd=pdir)
-            rp = run_cmd([str(prof_bin)], cwd=Path(td))
-            assert rp.returncode == 0, f"hwm_prof failed ({rp.returncode}): {rp.stdout} {rp.stderr}"
-            assert b"HWM_OK" in rp.stdout, rp.stdout
+            # Also test --profile mode (prof=1 stub prefix + st[123] offset; ELF/Mach-O)
+            if not IS_WINDOWS:
+                prof_bin = Path(td) / f"hwm_prof{exe_ext}"
+                run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-cache", "--no-verify", "-o", str(prof_bin)], cwd=pdir)
+                rp = run_cmd([str(prof_bin)], cwd=Path(td))
+                assert rp.returncode == 0, f"hwm_prof failed ({rp.returncode}): {rp.stdout} {rp.stderr}"
+                assert b"HWM_OK" in rp.stdout, rp.stdout
 
             # Cross-emit smoke check across all 4 native targets (verifying x64_isa + a64_isa relocs)
             for tgt in ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64"):
