@@ -1,0 +1,6 @@
+<!-- @params items_html: raw, is_empty: bool -->
+@if (is_empty)
+<div class="empty">No notes yet. Add one above to test partial WebView swaps and haptics.</div>
+@else
+@raw(items_html)
+@endif

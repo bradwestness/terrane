@@ -1,0 +1,69 @@
+; Pure zero-device unit tests for `ffi/pave_mobile/app`.
+(module ffi/pave_mobile/tests/mobile_suite
+  (use std/core/cursor as cur)
+  (use ffi/pave_mobile/app as mob)
+
+  (fn test_event_and_stdio_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let raw (call mob::mobile_event_encode mob::MOBILE_EVENT_ACTION "add?title=Ship+Mobile"))
+      (let ev (call mob::mobile_event_decode raw))
+      (if (ne (call mob::mobile_event_kind ev) mob::MOBILE_EVENT_ACTION) (then (ret false)))
+      (if (not (call cur::bytes_eq (call mob::mobile_event_action_name ev) "add")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call mob::mobile_event_action_payload ev) "title=Ship+Mobile")) (then (ret false)))
+      ; Base64 stdio line round-trip with trailing CRLF
+      (let line (call mob::mobile_stdio_encode_line raw))
+      (let ev2 (call mob::mobile_stdio_decode_line line))
+      (if (ne (call mob::mobile_event_kind ev2) mob::MOBILE_EVENT_ACTION) (then (ret false)))
+      (if (not (call cur::bytes_eq (call mob::mobile_event_data ev2) "add?title=Ship+Mobile")) (then (ret false)))
+      ; Invalid Base64 and truncated frames safely decode to MOBILE_EVENT_NONE
+      (let bad1 (call mob::mobile_stdio_decode_line "!!!not-base64!!!\n"))
+      (if (ne (call mob::mobile_event_kind bad1) mob::MOBILE_EVENT_NONE) (then (ret false)))
+      (let bad2 (call mob::mobile_event_decode "abc"))
+      (if (ne (call mob::mobile_event_kind bad2) mob::MOBILE_EVENT_NONE) (then (ret false)))
+      (ret true)))
+
+  (fn test_command_batch_and_safety_guards
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let app (call mob::mobile_app_new))
+      (if (ne (call mob::mobile_app_pending_count app) 0) (then (ret false)))
+      ; Reject unsafe URLs, invalid haptics, and empty keystore keys
+      (if (call mob::mobile_app_open_url app "javascript:alert(1)") (then (ret false)))
+      (if (call mob::mobile_app_open_url app "file:///etc/passwd") (then (ret false)))
+      (if (call mob::mobile_app_haptic app 99) (then (ret false)))
+      (if (call mob::mobile_app_secure_set app "" "val") (then (ret false)))
+      (if (ne (call mob::mobile_app_pending_count app) 0) (then (ret false)))
+      ; Queue valid commands
+      (if (not (call mob::mobile_app_load_html app "<!doctype html><html><body>hi</body></html>")) (then (ret false)))
+      (if (not (call mob::mobile_app_swap app "notes" "<li>Item 1</li>")) (then (ret false)))
+      (do (call mob::mobile_app_set_dark app true))
+      (if (not (call mob::mobile_app_sync_theme app)) (then (ret false)))
+      (if (not (call mob::mobile_app_haptic app mob::HAPTIC_SUCCESS)) (then (ret false)))
+      (if (not (call mob::mobile_app_share app "Notes" "Ship Pave Mobile")) (then (ret false)))
+      (if (not (call mob::mobile_app_open_url app "https://terrane.dev")) (then (ret false)))
+      (if (not (call mob::mobile_app_secure_set app "draft" "hello")) (then (ret false)))
+      (if (not (call mob::mobile_app_biometric_auth app "Unlock Vault")) (then (ret false)))
+      ; sync_theme emits 2 commands (STATUS_BAR + EVAL_JS), total = 9
+      (if (ne (call mob::mobile_app_pending_count app) 9) (then (ret false)))
+      (let batch (call mob::mobile_app_take_commands app))
+      (if (ne (call mob::mobile_app_pending_count app) 0) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_count batch) 9) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 0) mob::CMD_LOAD_HTML) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 1) mob::CMD_EVAL_JS) (then (ret false)))
+      (let swap_js (call mob::mobile_cmd_payload_at batch 1))
+      (if (lt (call cur::index_of_slice swap_js 0 "window.__paveSwap('notes',") 0) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 2) mob::CMD_STATUS_BAR) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 3) mob::CMD_EVAL_JS) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 4) mob::CMD_HAPTIC) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 5) mob::CMD_SHARE) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 6) mob::CMD_OPEN_URL) (then (ret false)))
+      (if (not (call cur::bytes_eq (call mob::mobile_cmd_payload_at batch 6) "https://terrane.dev")) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 7) mob::CMD_SECURE_SET) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 8) mob::CMD_BIOMETRIC_AUTH) (then (ret false)))
+      (ret true)))
+)

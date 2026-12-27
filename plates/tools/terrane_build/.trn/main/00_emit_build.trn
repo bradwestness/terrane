@@ -108,7 +108,7 @@
           (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64_opts src nat_flags))))
       (if (call cur::slices_eq triple 0 n "aarch64-apple-darwin" 0 20)
         (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64_opts src nat_flags))))
-      (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
+      (if (or (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25) (call cur::slices_eq triple 0 n "aarch64-linux-android" 0 21))
         (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64_opts src nat_flags))))
       (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64_opts src nat_flags))))
 

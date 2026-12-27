@@ -21,7 +21,8 @@ supporting 0..16 integer/pointer arguments and IEEE-754 `f64` calls), and native
 - `ffi/dbus` — Linux session D-Bus 1.0 transport over `AF_UNIX` via `libc`
 - `ffi/webview` — OS system WebView (`WebKitGTK` with dark chrome & JS eval, macOS `WKWebView`, Windows WebView2/Edge app shell)
 - `ffi/telemetry` — Cross-platform host CPU/RAM/GPU/thermal telemetry (`libc` procfs/sysfs, macOS `sysctl`, Win32 `Kernel32`)
-- `ffi/pave_desktop` — Pave Desktop controller runtime (`ffi/pave_desktop/app`) composing `ext/pave/webview` with `ffi/{webview,tray,notify,dialog,cabi}` (with `ffi/pave_mobile` planned alongside it for iOS/Android)
+- `ffi/pave_desktop` — Pave Desktop controller runtime (`ffi/pave_desktop/app`) composing `ext/pave/webview` with `ffi/{webview,tray,notify,dialog,cabi}`
+- `ffi/pave_mobile` — Pave Mobile controller runtime (`ffi/pave_mobile/app`) with Z3-verified TLV command-buffer protocol, Base64 line framing, `ext/pave/webview` partial swaps, haptics, share, notifications, safe URL opening, status bar, secure storage, and biometric prompts for Android & iOS WebView shells
 
 Keeping C FFI quarantined under `plates/ffi/` ensures `plates/std/` and `plates/ext/` remain
 mechanically incapable of invoking `ffi.*` intrinsics; consumers must explicitly opt into `ffi` in
@@ -33,6 +34,7 @@ as an unverified TCB boundary in VerifiedMark reports.
 
 ## Includes
 - `ffi/pave_desktop`
+- `ffi/pave_mobile`
 
 ## Limits
 - Wasm size: <= 128 KB

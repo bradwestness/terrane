@@ -1,0 +1,155 @@
+; Pure Pave Mobile view-controller (`mobile_notes/controller`).
+(module mobile_notes/controller
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/pave/page as pg)
+  (use ffi/pave_mobile/app as mob)
+  (use mobile_notes/core as core)
+  (use mobile_notes/views/index as v_index)
+  (use mobile_notes/views/partials/note_item as v_item)
+  (use mobile_notes/views/partials/notes_list as v_list)
+
+  (fn idx_to_bytes
+    (params (val idx i64))
+    (eff alloc)
+    (req (and (ge idx 0) (le idx 32)))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 8))
+      (do (call sb::str_buf_push_i64 b idx))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn render_notes_list
+    (params (ref store core::NoteStore))
+    (eff alloc)
+    (req (and (ge (get store count) 0) (le (get store count) 32)))
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let cnt (call core::notes_count store))
+      (let items (call sb::str_buf_new 1024))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let id_s (call idx_to_bytes i))
+        (let title (call core::notes_title_at store i))
+        (let done (call core::notes_is_done_at store i))
+        (do (call sb::str_buf_push_bytes items (call v_item::render id_s title done)))
+        (set i (add i 1)))
+      (let html (call v_list::render (call sb::str_buf_finish items) (eq cnt 0)))
+      (if (lt (len html) 8) (then (ret "<div></div>")))
+      (ret html)))
+
+  (fn push_list_refresh
+    (params (mut app mob::MobileApp) (ref store core::NoteStore))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ret unit)
+    (body
+      (let list_html (call render_notes_list store))
+      (if (le (len list_html) 32768)
+        (then (do (call mob::mobile_app_swap app "notes-list" list_html))))
+      (let summary (call core::notes_summary_text store))
+      (do (call mob::mobile_app_set_text app "summary-pill" summary))
+      (ret unit)))
+
+  (fn handle_action
+    (params (mut app mob::MobileApp) (mut store core::NoteStore) (ref ev mob::MobileEvent))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+    (ret unit)
+    (body
+      (let act (call mob::mobile_event_action_name ev))
+      (let payload (call mob::mobile_event_action_payload ev))
+      (if (call cur::bytes_eq act "add")
+        (then
+          (let title (call pg::form_or payload "title" ""))
+          (if (le (len title) 256)
+            (then
+              (if (call core::notes_add store title)
+                (then
+                  (do (call push_list_refresh app store))
+                  (do (call mob::mobile_app_haptic app mob::HAPTIC_SUCCESS))
+                  (let cnt_s (call idx_to_bytes (call core::notes_count store)))
+                  (if (le (len cnt_s) 4096)
+                    (then (do (call mob::mobile_app_secure_set app "notes_count" cnt_s)))))
+                (else
+                  (do (call mob::mobile_app_haptic app mob::HAPTIC_ERROR))))))
+          (ret unit)))
+      (if (call cur::bytes_eq act "toggle")
+        (then
+          (if (le (len payload) 32)
+            (then
+              (let idx (call core::parse_small_index payload))
+              (if (ge idx 0)
+                (then
+                  (if (call core::notes_toggle store idx)
+                    (then
+                      (do (call push_list_refresh app store))
+                      (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))))))))
+          (ret unit)))
+      (if (call cur::bytes_eq act "delete")
+        (then
+          (if (le (len payload) 32)
+            (then
+              (let idx (call core::parse_small_index payload))
+              (if (ge idx 0)
+                (then
+                  (if (call core::notes_delete store idx)
+                    (then
+                      (do (call push_list_refresh app store))
+                      (do (call mob::mobile_app_haptic app mob::HAPTIC_MEDIUM))))))))
+          (ret unit)))
+      (if (call cur::bytes_eq act "share")
+        (then
+          (let summary (call core::notes_share_summary store))
+          (do (call mob::mobile_app_share app "Pave Mobile Notes" summary))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
+          (ret unit)))
+      (if (call cur::bytes_eq act "toggle-theme")
+        (then
+          (do (call mob::mobile_app_set_dark app (not (call mob::mobile_app_is_dark app))))
+          (do (call mob::mobile_app_sync_theme app))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
+          (ret unit)))
+      (if (call cur::bytes_eq act "docs")
+        (then
+          (do (call mob::mobile_app_open_url app "https://terrane.dev"))
+          (ret unit)))
+      (ret unit)))
+
+  (fn handle_mobile_event
+    (params (mut app mob::MobileApp) (mut store core::NoteStore) (ref ev mob::MobileEvent))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+    (ret unit)
+    (body
+      (let kind (call mob::mobile_event_kind ev))
+      (if (eq kind mob::MOBILE_EVENT_INIT)
+        (then
+          (let theme (select (call mob::mobile_app_is_dark app) "dark" "light"))
+          (let summary (call core::notes_summary_text store))
+          (let list_html (call render_notes_list store))
+          (let full_html (call v_index::render theme summary list_html (call mob::mobile_app_runtime_tags)))
+          (if (le (len full_html) 65535)
+            (then (do (call mob::mobile_app_load_html app full_html))))
+          (do (call mob::mobile_app_sync_theme app))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_THEME_DARK)
+        (then
+          (do (call mob::mobile_app_set_dark app true))
+          (do (call mob::mobile_app_sync_theme app))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_THEME_LIGHT)
+        (then
+          (do (call mob::mobile_app_set_dark app false))
+          (do (call mob::mobile_app_sync_theme app))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_ACTION)
+        (then
+          (do (call handle_action app store ev))
+          (ret unit)))
+      (ret unit)))
+)

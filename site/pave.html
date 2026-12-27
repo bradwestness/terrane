@@ -106,7 +106,7 @@
           <span aria-hidden="true">·</span>
           <span>Pave Desktop (Shipped)</span>
           <span aria-hidden="true">·</span>
-          <span>Pave Mobile (iOS &amp; Android · Roadmap)</span>
+          <span>Pave Mobile (Android Shipped · iOS Phase 2)</span>
         </div>
       </header>
 
@@ -151,7 +151,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave Mobile</th>
-                <td>Android NDK <code>.so</code> &amp; iOS static <code>.a</code> hosts (<strong>Roadmap</strong>)</td>
+                <td><code>ffi/pave_mobile/app</code> TLV runtime + <code>--target android-arm64</code> Gradle/Kotlin shell (<strong>Phase 1 Shipped</strong>) · iOS <code>.a</code> (Phase 2)</td>
               </tr>
               <tr>
                 <th scope="row">Footprint</th>
@@ -418,24 +418,24 @@ terrane build . --native -o ./my-app</code></pre>
 
       <!-- Section 4: Pave Mobile -->
       <section id="pave-mobile" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (iOS &amp; Android) — Future Roadmap</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (Android Shipped · iOS Phase 2)</h2>
         <div class="prose">
           <p>
-            <strong>Pave Mobile</strong> is the planned third prong of the Pave family, intentionally separated from Pave Desktop so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores and <code>views/*.html</code> templates to clean machine code, Pave Mobile reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) inside thin OS WebView shells:
+            <strong>Pave Mobile</strong> is the third prong of the Pave family, intentionally separated from Pave Desktop under <code>plates/ffi/pave_mobile/</code> so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores and <code>views/*.html</code> templates to bare-metal machine code, Pave Mobile reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) over a pure, zero-device-testable binary TLV command buffer:
           </p>
         </div>
 
         <div class="arch-grid">
           <div class="arch-card">
-            <h3>Android Host</h3>
+            <h3>Android Host (Phase 1 Shipped)</h3>
             <p class="arch-note">
-              Targets <code>android-arm64</code> shared library (<code>libapp.so</code>) bridged cleanly into a thin Kotlin <code>WebView</code> / Jetpack Compose shell, integrating Android lifecycle, edge-to-edge safe areas, haptics, biometrics, share sheets, and notification channels.
+              <code>terrane bundle examples/mobile_notes --target android-arm64</code> emits a ready-to-build, zero-NDK Gradle project bundling <code>arm64-v8a</code> and <code>x86_64</code> Terrane binaries alongside a thin Kotlin <code>WebView</code> shell (<code>PaveAndroid</code> bridge, safe areas, haptics, share sheet, notifications, status-bar theme sync, and <code>BiometricPrompt</code>) producing a sub-1 MB debug APK.
             </p>
           </div>
           <div class="arch-card">
-            <h3>iOS Host</h3>
+            <h3>iOS Host (Phase 2 Roadmap)</h3>
             <p class="arch-note">
-              Targets <code>ios-arm64</code> static archive (<code>libapp.a</code>) hosted inside a thin Swift <code>WKWebView</code> shell with SwiftUI lifecycle hooks, Keychain, Face ID / Touch ID, haptics, and native share/push integration.
+              Targets <code>ios-arm64</code> static archive (<code>libapp.a</code>) hosted inside a thin Swift <code>WKWebView</code> shell reusing the exact same binary TLV command-buffer protocol, with SwiftUI lifecycle hooks, Keychain, Face ID / Touch ID, haptics, and native share/push integration.
             </p>
           </div>
         </div>
@@ -466,16 +466,16 @@ terrane build . --native -o ./my-app</code></pre>
               <tr>
                 <td><strong>Pave Desktop</strong></td>
                 <td>Linux · macOS · Windows desktop</td>
-                <td>OS WebViews (<code>WebKitGTK</code> / <code>WKWebView</code> / <code>WebView2</code>) + D-Bus SNI / <code>NSStatusBar</code> / Win32 tray + bounded event ring</td>
-                <td>Pure core + <code>pave_desktop</code> / quarantined <code>ffi/*</code></td>
-                <td><span class="status-pill status-shipped">Phases 1–2 Shipped</span></td>
+                <td>OS WebViews (<code>WebKitGTK</code> / <code>WKWebView</code> / <code>WebView2</code>) + D-Bus SNI / <code>NSStatusBar</code> / Win32 tray + embedded PE <code>.rsrc</code> &amp; <code>.icns</code></td>
+                <td>Pure core + <code>ffi/pave_desktop</code> / quarantined <code>ffi/*</code></td>
+                <td><span class="status-pill status-shipped">Shipped</span></td>
               </tr>
               <tr>
                 <td><strong>Pave Mobile</strong></td>
-                <td>iOS · Android</td>
-                <td>Thin Swift <code>WKWebView</code> &amp; Kotlin <code>WebView</code> hosts over native <code>.a</code> / <code>.so</code></td>
-                <td>Pure core + mobile host bridge</td>
-                <td><span class="status-pill status-planned">Roadmap</span></td>
+                <td>Android · iOS</td>
+                <td>Thin Kotlin <code>WebView</code> (shipped) &amp; Swift <code>WKWebView</code> (Phase 2) over Z3-verified TLV command buffer</td>
+                <td>Pure core + <code>ffi/pave_mobile/app</code></td>
+                <td><span class="status-pill status-shipped">Phase 1 Shipped</span></td>
               </tr>
             </tbody>
           </table>
@@ -492,6 +492,7 @@ terrane build . --native -o ./my-app</code></pre>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (Wiki)</a> — Wire coding agents to <code>terrane mcp</code> including <code>terrane_pave_plan</code> and <code>terrane_pave_audit</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/notes"><code>examples/notes</code></a> — Full-stack Pave + SQLite + Google OAuth/OIDC + CLI flagship app.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Desktop hardware monitor built on <code>ffi/pave_desktop/app</code> with GNOME/KDE D-Bus SNI top-bar tray, hide-to-tray, WebView CSV export, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes"><code>examples/mobile_notes</code></a> — Pave Mobile reference app built on <code>ffi/pave_mobile/app</code> and compile-time mobile views, bundling via <code>terrane bundle --target android-arm64</code> into a sub-1 MB Android APK.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/skypulse"><code>examples/skypulse</code></a> &amp; <a href="https://github.com/bradwestness/terrane/tree/main/examples/peercall"><code>examples/peercall</code></a> — Live Bluesky Jetstream SSE/Wasm radar and zero-JS WebRTC PWA built on Pave.</li>
           <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Terrane Roadmap</a> — Detailed tracking for Pave Desktop Phase 3 and Pave Mobile.</li>
         </ul>

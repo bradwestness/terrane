@@ -27946,6 +27946,131 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 run_cmd([self.terrane, "build", ".", "--target", tgt, "--no-cache", "--no-verify", "-o", str(tbin)], cwd=pdir)
                 assert tbin.exists() and tbin.stat().st_size > 1024, f"bad emit for {tgt}"
 
+    def test_pave_mobile_phase1_tlv_stdio_and_android_bundle(self) -> None:
+        import base64
+
+        def encode_tlv_event_line(kind: int, payload: bytes) -> bytes:
+            frame = struct.pack("<BI", kind, len(payload)) + payload
+            return base64.b64encode(frame) + b"\n"
+
+        def decode_tlv_batch_line(line: bytes) -> list[tuple[int, bytes]]:
+            raw = base64.b64decode(line.strip())
+            assert len(raw) >= 4, f"short TLV batch: {raw!r}"
+            (count,) = struct.unpack_from("<I", raw, 0)
+            off = 4
+            cmds: list[tuple[int, bytes]] = []
+            for _ in range(count):
+                assert off + 5 <= len(raw), f"truncated TLV header at {off}"
+                tag, plen = struct.unpack_from("<BI", raw, off)
+                off += 5
+                assert off + plen <= len(raw), f"truncated TLV payload at {off}"
+                cmds.append((tag, raw[off : off + plen]))
+                off += plen
+            assert off == len(raw), f"trailing TLV bytes: {off} != {len(raw)}"
+            return cmds
+
+        # 1. Pure Z3 verification & zero-device unit tests for ffi/pave_mobile, cli/plate/android_bundle, examples/mobile_notes
+        run_cmd([self.terrane, "verify", "plates/ffi/pave_mobile/app.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/cli/plate/android_bundle.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "examples/mobile_notes"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ffi/pave_mobile"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "examples/mobile_notes"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory(prefix="terrane-mobile-") as td:
+            out_dir = Path(td) / "android_proj"
+
+            # 2. Bundle examples/mobile_notes for Android (`--target android-arm64`)
+            b_res = run_cmd(
+                [
+                    self.terrane,
+                    "bundle",
+                    "examples/mobile_notes",
+                    "--target",
+                    "android-arm64",
+                    "-o",
+                    str(out_dir),
+                    "--no-verify",
+                    "--json",
+                ],
+                cwd=self.repo_root,
+            )
+            bj = json.loads(b_res.stdout.decode("utf-8"))
+            assert bj["ok"] is True and bj["action"] == "bundle", bj
+            assert bj["id"] == "cc.westness.mobile-notes", bj
+            assert bj["target"] == "aarch64-linux-android", bj
+
+            # Verify ARM64 & x86_64 ELF64 jniLibs binaries
+            arm64_so = out_dir / "app/src/main/jniLibs/arm64-v8a/libpave_app.so"
+            x64_so = out_dir / "app/src/main/jniLibs/x86_64/libpave_app.so"
+            assert arm64_so.exists() and x64_so.exists(), "missing Android jniLibs binaries"
+            arm64_hdr = arm64_so.read_bytes()[:20]
+            x64_hdr = x64_so.read_bytes()[:20]
+            assert arm64_hdr[:4] == b"\x7fELF" and arm64_hdr[4] == 2, f"bad arm64 ELF: {arm64_hdr!r}"
+            assert struct.unpack_from("<H", arm64_hdr, 18)[0] == 183, "expected EM_AARCH64 (183)"
+            assert x64_hdr[:4] == b"\x7fELF" and x64_hdr[4] == 2, f"bad x86_64 ELF: {x64_hdr!r}"
+            assert struct.unpack_from("<H", x64_hdr, 18)[0] == 62, "expected EM_X86_64 (62)"
+
+            # Verify Android Gradle project files & 128x128 launcher PNG
+            assert (out_dir / "settings.gradle.kts").exists()
+            assert (out_dir / "build.gradle.kts").exists()
+            assert (out_dir / "gradle.properties").exists()
+            app_gradle = (out_dir / "app/build.gradle.kts").read_text(encoding="utf-8")
+            assert 'namespace = "cc.westness.mobile_notes"' in app_gradle, app_gradle
+            assert "useLegacyPackaging = true" in app_gradle, app_gradle
+            manifest_xml = (out_dir / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+            assert 'android:label="Pave Mobile Notes"' in manifest_xml, manifest_xml
+            assert 'android:exported="true"' in manifest_xml, manifest_xml
+            main_kt = (out_dir / "app/src/main/java/cc/westness/mobile_notes/MainActivity.kt").read_text(encoding="utf-8")
+            assert "package cc.westness.mobile_notes" in main_kt
+            assert 'addJavascriptInterface(PaveBridge(), "PaveAndroid")' in main_kt
+            assert '"--mobile-stdio"' in main_kt
+            icon_png = (out_dir / "app/src/main/res/mipmap-xxhdpi/ic_launcher.png").read_bytes()
+            assert icon_png[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in icon_png
+            pw, ph = struct.unpack_from(">II", icon_png, 16)
+            assert (pw, ph) == (128, 128), f"expected 128x128 launcher PNG, got {(pw, ph)}"
+
+            # 3. Live cross-platform native `--selftest` + `--mobile-stdio` Base64-TLV round-trip
+            host_bin = Path(td) / exe("mobile_notes_host")
+            run_cmd(
+                [self.terrane, "build", "examples/mobile_notes", "--native", "--no-verify", "-o", str(host_bin)],
+                cwd=self.repo_root,
+            )
+            st = run_cmd([str(host_bin), "--selftest"], cwd=Path(td))
+            assert b"mobile_notes selftest ok" in st.stdout, st.stdout
+
+            stdin_wire = (
+                encode_tlv_event_line(1, b"")  # INIT
+                + encode_tlv_event_line(2, b"add?title=Ship+%3Cb%3EMobile%3C%2Fb%3E")  # ACTION add (XSS escape check)
+                + encode_tlv_event_line(2, b"toggle?0")  # ACTION toggle
+                + encode_tlv_event_line(2, b"share")  # ACTION share
+            )
+            proc = subprocess.run(
+                [str(host_bin), "--mobile-stdio"],
+                input=stdin_wire,
+                capture_output=True,
+                timeout=15.0,
+                check=False,
+            )
+            assert proc.returncode == 0, f"--mobile-stdio failed ({proc.returncode}): {proc.stderr!r}"
+            out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+            assert len(out_lines) == 4, f"expected 4 TLV batch responses, got {len(out_lines)}"
+
+            b_init = decode_tlv_batch_line(out_lines[0])
+            assert [t for t, _ in b_init] == [1, 7, 2], f"unexpected init tags: {[t for t, _ in b_init]}"
+            assert b"viewport-fit=cover" in b_init[0][1] and b"window.__paveSwap=" in b_init[0][1]
+
+            b_add = decode_tlv_batch_line(out_lines[1])
+            assert [t for t, _ in b_add] == [2, 2, 3, 8], f"unexpected add tags: {[t for t, _ in b_add]}"
+            assert b"&lt;b&gt;Mobile&lt;/b&gt;" in b_add[0][1] and b"<b>Mobile</b>" not in b_add[0][1]
+            assert b_add[3][1] == b"notes_count\x003"
+
+            b_tog = decode_tlv_batch_line(out_lines[2])
+            assert [t for t, _ in b_tog] == [2, 2, 3], f"unexpected toggle tags: {[t for t, _ in b_tog]}"
+
+            b_share = decode_tlv_batch_line(out_lines[3])
+            assert [t for t, _ in b_share] == [4, 3], f"unexpected share tags: {[t for t, _ in b_share]}"
+            assert b"[x] Try Pave Mobile offline" in b_share[0][1]
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -28080,6 +28205,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_desktop_phase3_manifest_bundle_install_and_favicon,
             self.test_pave_light_dom_web_components_and_preserve,
             self.test_lazy_arena_hwm_zeroing_and_low_rss,
+            self.test_pave_mobile_phase1_tlv_stdio_and_android_bundle,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

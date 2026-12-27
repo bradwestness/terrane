@@ -4,7 +4,7 @@
 
 **Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/ffi/pave_desktop/` and the strictly quarantined `plates/ffi/*` boundary.
 
-**Pave Mobile** is the planned third prong for **iOS and Android**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions while reusing the same verified `Only: alloc` core.
+**Pave Mobile** is the third prong for **Android (Phase 1 shipped)** and **iOS (Phase 2)**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions under `plates/ffi/pave_mobile/` while reusing the exact same verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` bridge.
 
 ---
 
@@ -130,11 +130,34 @@ terrane install examples/host_telemetry
 
 ---
 
-## Roadmap: Pave Mobile
+## Pave Mobile Phase 1 (Shipped): TLV Command-Buffer Runtime & Android Bundle CLI
 
-Tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md):
+**Pave Mobile Phase 1** is shipped under `plates/ffi/pave_mobile/`, `cli/plate/android_bundle`, `terrane bundle --target android-arm64`, and the reference sample [`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) — zero React Native, zero Flutter, zero Node.js, zero Android NDK, and zero third-party Android dependencies:
 
-- **Pave Mobile (iOS & Android, `plates/ffi/pave_mobile/`):** Compiles the exact same Z3-verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` (`pave-action` + `webview_swap_js` + `<pave-*>`) view-controller bridge into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
+| Module | Permissions | Capabilities |
+| :--- | :--- | :--- |
+| **`ffi/pave_mobile/app`** | `Only: alloc` | Pure, Z3-verified (`274/274` proofs, `10` scenarios) binary TLV command-buffer protocol and controller API (`MobileEvent`, `MobileApp`, `mobile_app_load_html`, `mobile_app_swap` / `mobile_app_set_text` via `ext/pave/webview`, `mobile_app_sync_theme`, `mobile_app_haptic`, `mobile_app_share`, `mobile_app_notify`, allowlist-validated `mobile_app_open_url`, `mobile_app_status_bar`, `mobile_app_secure_set`, `mobile_app_biometric_auth`, `mobile_app_take_commands`, Base64 line-delimited stdio framing, and batch inspection helpers for zero-device tests). |
+| **`cli/plate/android_bundle`** | `Only: alloc` | Pure, Z3-verified (`100/100` proofs, `6` scenarios) Android Gradle project & Kotlin `MainActivity.kt` generator emitting a zero-dependency Android Studio project (`WebView` + `PaveAndroid` `JavascriptInterface` + TLV command executor + `BiometricPrompt` + `jniLibs.useLegacyPackaging = true`). |
+
+### Reference App: `examples/mobile_notes` (~68 KB ARM64 Core, ~914 KB Debug APK)
+
+[`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) pairs compile-time verified mobile-first `views/index.html` + `views/partials/{notes_list,note_item}.html` (`viewport-fit=cover`, `env(safe-area-inset-*)`, Lucide SVG icons, `<form pave-action="add">`, `<pave-copy>`) with a Z3-verified `Only: alloc` notes store (`core.trn.v.md`, `166/166` proofs) and pure controller (`controller.trn.v.md`, `146/146` proofs):
+
+```bash
+# 1. Verify and run zero-device controller + view + TLV unit tests (no emulator required)
+terrane verify plates/ffi/pave_mobile/app.trn.v.md
+terrane verify examples/mobile_notes
+terrane test plates/ffi/pave_mobile
+terrane test examples/mobile_notes
+
+# 2. Bundle into a ready-to-build Android Gradle project (arm64-v8a + x86_64 jniLibs + 128px PNG icon)
+terrane bundle examples/mobile_notes --target android-arm64 -o dist/android
+
+# 3. Build an installable Android APK (zero NDK, zero external Maven libraries)
+(cd dist/android && gradle assembleDebug)
+```
+
+- **Phase 2 Roadmap (tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)):** In-process Android JNI `.so` (`--crate-type cdylib`) + iOS `ios-arm64` static archive (`libapp.a`) + thin Swift `WKWebView` Xcode/SwiftPM shell (`terrane bundle --target ios-arm64`), reusing the exact same binary TLV command-buffer wire format untouched, plus `terrane init --mobile` and encrypted Android Keystore / iOS Keychain storage.
 
 ---
 
