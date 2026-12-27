@@ -4,7 +4,7 @@
 
 **Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/ffi/pave_desktop/` and the strictly quarantined `plates/ffi/*` boundary.
 
-**Pave Mobile** is the third prong for **Android (Phase 1 shipped)** and **iOS (Phase 2)**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions under `plates/ffi/pave_mobile/` while reusing the exact same verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` bridge.
+**Pave Mobile** is the third prong for **Android (Phase 1 shipped)** and **iOS (Phase 2 shipped)**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions under `plates/ffi/pave_mobile/` while reusing the exact same verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` bridge.
 
 ---
 
@@ -179,7 +179,29 @@ terrane bundle examples/mobile_notes --target android-arm64 -o dist/android
 (cd dist/android && gradle assembleDebug)
 ```
 
-- **Phase 2 Roadmap (tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)):** In-process Android JNI `.so` (`--crate-type cdylib`) + iOS `ios-arm64` static archive (`libapp.a`) + thin Swift `WKWebView` Xcode/SwiftPM shell (`terrane bundle --target ios-arm64`), reusing the exact same binary TLV command-buffer wire format untouched, plus `terrane init --mobile` and encrypted Android Keystore / iOS Keychain storage.
+## Pave Mobile Phase 2 (Shipped): App-Store-Clean iOS `ios-arm64` `XCFramework`, Swift `WKWebView` Shell & Custom Shell Overlays
+
+**Pave Mobile Phase 2** brings full native **iOS (`--target ios-arm64`)** bundling to Terrane — with **zero CocoaPods, zero SwiftPM packages, zero LLVM/Xcode toolchain required to cross-compile the Terrane archive from Linux/macOS/Windows, and zero raw `svc #0x80` syscalls** (100% Apple App Store compliant):
+
+| Component | Permissions | Capabilities |
+| :--- | :--- | :--- |
+| **`native/common/macho` & `native/arm64_macho/emit`** | `Only: alloc` | Emits relocatable 64-bit ARM64 `MH_OBJECT` (`pave_app.o`) + BSD `ar` static archive (`libpave_app.a` with `__.SYMDEF SORTED`) exporting C-ABI `_pave_ios_main(in_fd, out_fd, envp)` and rewriting every Darwin `svc #0x80` instruction in-place into `BL _trn_ios_svc -> _pave_ios_darwin_syscall` (including embedded AOT SQLite 3.55.0!). Supports zero-recompile `LC_BUILD_VERSION` patching (`PLATFORM_IOS = 2` -> `PLATFORM_IOSSIMULATOR = 7`) for dual-slice `XCFramework` output. |
+| **`cli/plate/ios_bundle`** | `Only: alloc` | Pure, Z3-verified (`179/179` proofs) Xcode project, `PaveApp.xcframework/Info.plist`, `pave_app.h`, `module.modulemap`, `PaveSysBridge.c` (public Apple `libSystem` POSIX bridge: `read`/`write`/`open`/`mmap`/`pread`/`pwrite`/`arc4random_buf`/`clock_gettime`/`fcntl`/etc., zero `svc #0x80`), and `PaveMobileViewController.swift` (`WKWebView` + `pave-media://local/<id>` `WKURLSchemeHandler` + `DispatchQueue` `pipe()` host + Keychain + Face ID `LAContext` + auto-paused `CMMotionManager` + `CLLocationManager` + `UIImagePickerController`/`PHPickerViewController`) generator. |
+| **`cli/plate/desktop_rsrc::default_pave_icon_ios_png`** | `Only: alloc` | Synthesizes a crisp opaque `1024×1024` RGB PNG (`color_type = 2`, zero alpha channel, PNG `Sub`/`Up` filtered) of the Terrane tectonic Pave tile for `Resources/Assets.xcassets/AppIcon.appiconset` — accepted cleanly by Xcode `actool` and Apple App Store Connect with zero warnings. |
+
+```bash
+# Bundle into a ready-to-open iOS Xcode project + dual-slice PaveApp.xcframework (works from Linux, macOS, or Windows)
+terrane bundle examples/mobile_notes --target ios-arm64 -o dist/ios
+
+# Build on macOS with Xcode (iOS Simulator or iOS Device)
+xcodebuild -project "dist/ios/Pave Mobile Notes.xcodeproj" \
+  -target PaveMobileApp -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+```
+
+- **Least-privilege `Info.plist`:** `terrane bundle --target ios-arm64` emits **only** the Apple privacy usage descriptions matching `## App`'s `Device:` list (`NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` for `camera`/`torch`, `NSLocationWhenInUseUsageDescription` for `location`, `NSMotionUsageDescription` for `sensors`, `NSFaceIDUsageDescription` for `biometrics`).
+- **Durable iOS persistence:** `PaveMobileViewController.swift` sets `PAVE_DATA_DIR` to `Application Support/<bundle-id>` (persisting SQLite databases and `pave_media/*.jpg` across TestFlight/App Store updates).
+- **Framework-agnostic custom mobile shells (`- AndroidShell:` / `- IosShell:`):** Point `- AndroidShell:` or `- IosShell:` in `_plate.trn.v.md`'s `## App` block at a local directory inside your Plate (or drop overrides in `android/` / `ios/`) to supply your own SwiftUI, Jetpack Compose, Metal, or Vulkan shell files while keeping Terrane's `XCFramework` / `jniLibs` build and `terrane bundle` workflow untouched.
+- **Remaining Follow-Ups (tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)):** In-process Android JNI `.so` (`--crate-type cdylib`) + `EncryptedSharedPreferences` Keystore storage and `terrane init --mobile`.
 
 ---
 

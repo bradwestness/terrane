@@ -44,7 +44,7 @@ Allocates an `n`-element arena buffer, populates `1..=n`, and returns their arit
 ```
 
 Key readability conveniences in `.trn.v.md`:
-- **One canonical heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Imports`, `## Implements`, `## Constants`, `## Limits`, `## Invariants`, `## Includes`, `## Entrypoint`, `## Guidance`, `## Behavior`, `## State Machine`, `## Topology`, `## Sequence`) sit at `H2`, exported functions sit under `## Behavior` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### State Machine`, `#### Fuzz`, `#### Simulate`, `#### Case`, `#### Sequence`, `#### Scenario:`) sit at `H4`. Markdown example tables sit directly under `### \`fn(...)\`` with no wrapper subheading. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate static HTML API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`). Optional `## Guidance` blocks (on either `_plate.trn.v.md` or individual module specs) hold pit-of-success agent & implementation steering (preferred entrypoints, `arena_scope` lifetime rules, anti-patterns): they render collapsed inside `<details class="guidance-box">` in `terrane doc` and are returned verbatim by MCP `terrane_std_catalog` so AI agents discover library idioms right inside the compiler oracle.
+- **One canonical heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Imports`, `## Implements`, `## Constants`, `## Limits`, `## Invariants`, `## Includes`, `## Entrypoint`, `## App`, `## Guidance`, `## Behavior`, `## State Machine`, `## Topology`, `## Sequence`) sit at `H2`, exported functions sit under `## Behavior` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### State Machine`, `#### Fuzz`, `#### Simulate`, `#### Case`, `#### Sequence`, `#### Scenario:`) sit at `H4`. Markdown example tables sit directly under `### \`fn(...)\`` with no wrapper subheading. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate static HTML API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`). Optional `## Guidance` blocks (on either `_plate.trn.v.md` or individual module specs) hold pit-of-success agent & implementation steering (preferred entrypoints, `arena_scope` lifetime rules, anti-patterns): they render collapsed inside `<details class="guidance-box">` in `terrane doc` and are returned verbatim by MCP `terrane_std_catalog` so AI agents discover library idioms right inside the compiler oracle.
 - **Spec-driven visibility (no `pub`/`priv` keywords in `.trn`):** Functions listed under `## Behavior` in `<module>.trn.v.md` are the module's **public API** (exported in `.wasm` when compiled against a spec, callable across Plates, emitted to `.wit`, and documented by `terrane doc`). All other `(fn ...)` definitions in `<module>.trn` are **private module helpers**—still Z3-proved and capability-checked, but encapsulated so agents can freely refactor internals without breaking downstream Plates.
 - **Canonical capabilities & Plate inheritance:** `Only: \`pure\``, or any comma-separated combination of canonical VerifiedMark capabilities (`alloc`, `io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`, `proc`, `dom`, `smt`, `wasm`)—automatically allowing listed capabilities and denying everything else. Leaf specs inside a Plate automatically inherit `## Permissions` and `## Limits` from their ancestor `_plate.trn.v.md` manifests; declare them on a leaf only when tightening below the Plate ceiling.
 - **Canonical types:** `int` (`i64`), `i32`, `i64`, `f64`, `bool`, `string`/`bytes`, `buf`, `unit`, plus module-defined `struct`, `enum`, and capability-typed `fn_type` closure types (including cross-plate qualified names such as `ext/http/middleware::HttpHandler`).
@@ -302,6 +302,29 @@ Large repositories can organize specs into nested directories using slash-separa
 ```
 
 When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree or a single-Plate root repo), Terrane resolves each spec's local `.trn/<name>.trn` implementation automatically, composes every ancestor `_plate.trn.v.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+
+## App Packaging Metadata (`## App`)
+
+Any Plate `_plate.trn.v.md` can declare an optional **`## App`** section (a Terrane packaging extension ignored by the core Z3/Wasm verifier) to configure `terrane bundle` and `terrane install` across Linux, macOS, Windows, Android, and iOS—whether the app uses Pave WebView or a third-party native widget/GPU shell (Compose, SwiftUI, Metal, Vulkan, SDL):
+
+```markdown
+## App
+- Id: `cc.westness.mobile-notes`
+- Name: `Pave Mobile Notes`
+- Icon: `assets/icon.png`
+- TrayIcon: `assets/tray-symbolic.svg`
+- Mode: `window`
+- Theme: `system`
+- Window: `960x640`
+- Categories: `Utility;`
+- SingleInstance: `true`
+- Args: `--desktop`
+- Device: `haptics, camera, sensors, location`
+- AndroidShell: `android`
+- IosShell: `ios`
+```
+
+- **Framework-agnostic mobile shell overlays (`- AndroidShell:` / `- IosShell:`):** By default, `terrane bundle --target android-arm64` and `--target ios-arm64` generate the built-in Pave WebView Gradle / Xcode shells (looking for optional file overrides under `<plate>/android/` and `<plate>/ios/`). Third-party frameworks or native widget repositories can point `- AndroidShell:` / `- IosShell:` to their own shell directory to replace `MainActivity.kt`, `AndroidManifest.xml`, `build.gradle.kts`, `PaveMobileViewController.swift`, `PaveSysBridge.c`, `Info.plist`, or `project.pbxproj` while still reusing Terrane's cross-target native binary/archive emitter, dual-slice `XCFramework` packaging, least-privilege `Device:` permissions, and `terrane bundle` CLI with zero compiler changes.
 
 ## Exporting `.wit`
 

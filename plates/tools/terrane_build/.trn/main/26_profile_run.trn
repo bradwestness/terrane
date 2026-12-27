@@ -364,6 +364,12 @@
           (let fc (call stream_libs_compile ctx src true))
           (if (or (eq (len fc) 0) (gt (len fc) 65011712)) (then (ret "\x01wasm_aot: arm64 streaming library compilation failed")))
           (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
+      (if (call cur::slices_eq triple 0 n "aarch64-apple-ios" 0 17)
+        (then
+          (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho_opts src (bor nat_flags 4)))
+          (let fc (call stream_libs_compile ctx src true))
+          (if (or (eq (len fc) 0) (gt (len fc) 65011584)) (then (ret "\x01wasm_aot: arm64 iOS streaming library compilation failed")))
+          (ret (call native/arm64_macho/emit::finalize_harness_ios_archive_a64_macho ctx fc 2))))
       (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
         (then
           (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf_opts src nat_flags))

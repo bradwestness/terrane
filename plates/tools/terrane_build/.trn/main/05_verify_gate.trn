@@ -311,6 +311,8 @@
         (then (ret "aarch64-apple-darwin")))
       (if (or (call cur::slices_eq target_opt 0 n "android-arm64" 0 13) (call cur::slices_eq target_opt 0 n "aarch64-linux-android" 0 21))
         (then (ret "aarch64-linux-android")))
+      (if (or (call cur::slices_eq target_opt 0 n "ios-arm64" 0 9) (call cur::slices_eq target_opt 0 n "aarch64-apple-ios" 0 17))
+        (then (ret "aarch64-apple-ios")))
       (if (or (call cur::slices_eq target_opt 0 n "linux-arm64" 0 11) (call cur::slices_eq target_opt 0 n "aarch64-unknown-linux-gnu" 0 25))
         (then (ret "aarch64-unknown-linux-gnu")))
       (ret "x86_64-unknown-linux-gnu")))

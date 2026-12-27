@@ -168,6 +168,8 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"bundle\x00examples/host_telemetry\x00-o\x00out\x00--target\x00macos-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00android-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00aarch64-linux-android" | "0.1.0" | 0 |
+| b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00ios-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
+| b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00aarch64-apple-ios" | "0.1.0" | 0 |
 | b"install\x00examples/host_telemetry\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"install\x00examples/host_telemetry\x00-o\x00/tmp/prefix" | "0.1.0" | 0 |
 | b"install\x00--bogus" | "0.1.0" | 2 |

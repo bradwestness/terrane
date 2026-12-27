@@ -7,7 +7,9 @@ and C `main` entrypoint wrapper emitted by the self-hosted LLVM IR backend (`nat
 - Only: `alloc`
 
 ## Dependencies
+- `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
 - `native/common` (allow: `alloc`)
 
 ## Limits

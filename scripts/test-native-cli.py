@@ -28145,6 +28145,195 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert b"https://pave.local/media/snap_9" in re_html, "persisted photo_url did not survive restart"
             assert b"44.9778, -93.2650 (~12m)" in re_html, "persisted gps_text did not survive restart"
 
+    def test_pave_mobile_phase2_ios_xcframework_and_shell_overlay(self) -> None:
+        """Verify Pave Mobile iOS XCFramework static archive (zero svc #0x80), Swift/C shell,
+        least-privilege Info.plist, framework-agnostic Android/iOS shell overlays, and live
+        in-process Apple Silicon execution when running on macOS ARM64."""
+        import base64 as _b64
+        import platform as _plat
+
+        def check_ios_ar(ar_path: Path, expected_platform: int) -> None:
+            raw = ar_path.read_bytes()
+            assert raw.startswith(b"!<arch>\n"), f"bad ar magic in {ar_path}"
+            assert b"__.SYMDEF SORTED" in raw[:128], f"missing BSD SYMDEF in {ar_path}"
+            assert b"pave_app.o" in raw[:256], f"missing pave_app.o member in {ar_path}"
+            off = raw.index(struct.pack("<I", 0xFEEDFACF))
+            obj = raw[off:]
+            magic, cputype, _sub, filetype, ncmds, _sz, flags = struct.unpack_from("<IIIIIII", obj, 0)
+            assert magic == 0xFEEDFACF and cputype == 0x0100000C and filetype == 1 and ncmds == 3 and flags == 0
+            # LC_BUILD_VERSION sits right after mach_header_64 (32) + LC_SEGMENT_64 (152) = 184
+            bv_cmd, bv_sz, plat, _minos, _sdk, _nt = struct.unpack_from("<IIIIII", obj, 184)
+            assert bv_cmd == 0x32 and bv_sz == 24 and plat == expected_platform, (
+                f"unexpected LC_BUILD_VERSION platform={plat} expected={expected_platform}"
+            )
+            # Verify zero raw svc #0x80 (0xd4001001) instructions anywhere in __TEXT,__text
+            sec_size = struct.unpack_from("<Q", obj, 104 + 40)[0]
+            sec_off = struct.unpack_from("<I", obj, 104 + 48)[0]
+            reloff, nreloc = struct.unpack_from("<II", obj, 104 + 56)
+            assert nreloc == 1 and reloff > sec_off
+            text = obj[sec_off : sec_off + sec_size]
+            svcs = sum(
+                1 for i in range(0, len(text) - 3, 4) if struct.unpack_from("<I", text, i)[0] == 0xD4001001
+            )
+            assert svcs == 0, f"found {svcs} raw svc #0x80 instructions in {ar_path}"
+            assert b"_pave_ios_main\x00" in obj and b"_pave_ios_darwin_syscall\x00" in obj
+
+        with tempfile.TemporaryDirectory(prefix="terrane-pave-ios-") as td:
+            td_p = Path(td)
+            ios_out = td_p / "ios_bundle"
+            # 1. Bundle examples/mobile_notes for ios-arm64 (with AOT SQLite 3.55.0!)
+            res = run_cmd(
+                [self.terrane, "bundle", "examples/mobile_notes", "--target", "ios-arm64", "-o", str(ios_out), "--no-verify", "--json"],
+                cwd=self.repo_root,
+            )
+            assert res.returncode == 0, f"ios bundle failed: {res.stderr}"
+            meta = json.loads(res.stdout)
+            assert meta["ok"] is True and meta["target"] == "aarch64-apple-ios"
+
+            xcfw = ios_out / "PaveApp.xcframework"
+            dev_ar = xcfw / "ios-arm64" / "libpave_app.a"
+            sim_ar = xcfw / "ios-arm64-simulator" / "libpave_app.a"
+            check_ios_ar(dev_ar, 2)  # PLATFORM_IOS
+            check_ios_ar(sim_ar, 7)  # PLATFORM_IOSSIMULATOR
+
+            xcfw_plist = (xcfw / "Info.plist").read_text(encoding="utf-8")
+            assert "ios-arm64" in xcfw_plist and "ios-arm64-simulator" in xcfw_plist and "XFWK" in xcfw_plist
+            hdr_h = (xcfw / "ios-arm64" / "Headers" / "pave_app.h").read_text(encoding="utf-8")
+            assert "pave_ios_main" in hdr_h
+            assert "module PaveApp" in (xcfw / "ios-arm64" / "Headers" / "module.modulemap").read_text(encoding="utf-8")
+
+            # Least-privilege Info.plist: mobile_notes declares haptics, camera, sensors, location (NOT biometrics)
+            info_plist = (ios_out / "Resources" / "Info.plist").read_text(encoding="utf-8")
+            assert "cc.westness.mobile-notes" in info_plist
+            assert "NSCameraUsageDescription" in info_plist
+            assert "NSMotionUsageDescription" in info_plist
+            assert "NSLocationWhenInUseUsageDescription" in info_plist
+            assert "NSFaceIDUsageDescription" not in info_plist, "undeclared biometrics key leaked into Info.plist"
+
+            bridge_c = (ios_out / "Sources" / "PaveSysBridge.c").read_text(encoding="utf-8")
+            swift_vc = (ios_out / "Sources" / "PaveMobileViewController.swift").read_text(encoding="utf-8")
+            pbx = (ios_out / "Pave Mobile Notes.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+            assert "pave_ios_darwin_syscall" in bridge_c and "arc4random_buf" in bridge_c
+            assert "WKURLSchemeHandler" in swift_vc and "pave_ios_main" in swift_vc and "kSecClassGenericPassword" in swift_vc
+            assert "cc.westness.mobile-notes" in pbx and "PaveApp.xcframework" in pbx
+            icon_png = (ios_out / "Resources" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon-1024.png").read_bytes()
+            assert icon_png.startswith(b"\x89PNG\r\n\x1a\n")
+            iw, ih, ibd, ict = struct.unpack_from(">IIBB", icon_png, 16)
+            assert (iw, ih, ibd, ict) == (1024, 1024, 8, 2), f"unexpected iOS AppIcon IHDR: {(iw, ih, ibd, ict)}"
+
+            # 2. Framework-agnostic custom mobile shell overlay (AndroidShell / IosShell)
+            ov_plate = td_p / "custom_shell_app"
+            (ov_plate / ".trn").mkdir(parents=True)
+            (ov_plate / "my_ios").mkdir()
+            (ov_plate / "my_android").mkdir()
+            (ov_plate / "_plate.trn.v.md").write_text(
+                "# custom_shell_app\n\n## App\n- Id: `cc.example.native-ui`\n- Name: `Native UI Demo`\n"
+                "- AndroidShell: `my_android`\n- IosShell: `my_ios`\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `custom_shell_app/main::main`\n",
+                encoding="utf-8",
+            )
+            (ov_plate / "main.trn.v.md").write_text(
+                "# custom_shell_app/main\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (ov_plate / ".trn" / "main.trn").write_text(
+                "(module custom_shell_app/main\n  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64) (body (ret 0))))\n",
+                encoding="utf-8",
+            )
+            (ov_plate / "my_ios" / "PaveMobileViewController.swift").write_text("// CUSTOM SWIFTUI SHELL\n", encoding="utf-8")
+            (ov_plate / "my_android" / "MainActivity.kt").write_text("// CUSTOM COMPOSE SHELL\n", encoding="utf-8")
+
+            ov_ios = td_p / "ov_ios"
+            r_ov_i = run_cmd([self.terrane, "bundle", str(ov_plate), "--target", "ios-arm64", "-o", str(ov_ios), "--no-verify"], cwd=self.repo_root)
+            assert r_ov_i.returncode == 0, f"overlay ios bundle failed: {r_ov_i.stderr}"
+            assert (ov_ios / "Sources" / "PaveMobileViewController.swift").read_text(encoding="utf-8") == "// CUSTOM SWIFTUI SHELL\n"
+
+            ov_and = td_p / "ov_and"
+            r_ov_a = run_cmd([self.terrane, "bundle", str(ov_plate), "--target", "android-arm64", "-o", str(ov_and), "--no-verify"], cwd=self.repo_root)
+            assert r_ov_a.returncode == 0, f"overlay android bundle failed: {r_ov_a.stderr}"
+            assert (ov_and / "app/src/main/java/cc/example/native_ui/MainActivity.kt").read_text(encoding="utf-8") == "// CUSTOM COMPOSE SHELL\n"
+
+            # 3. On Apple Silicon macOS: live-link libpave_app.a + PaveSysBridge.c with clang and run
+            #    in-process pave_ios_main(in_fd, out_fd, environ) + SQLite 3.55.0 persistence!
+            if sys.platform == "darwin" and _plat.machine() == "arm64":
+                mac_ar = bytearray(dev_ar.read_bytes())
+                moff = mac_ar.index(struct.pack("<I", 0xFEEDFACF))
+                struct.pack_into("<III", mac_ar, moff + 192, 1, 0x000E0000, 0x000E0000)  # PLATFORM_MACOS
+                mac_ar_p = td_p / "libpave_app_macos.a"
+                mac_ar_p.write_bytes(bytes(mac_ar))
+                harness_c = td_p / "harness.c"
+                harness_c.write_text(
+                    '#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n'
+                    '#include <unistd.h>\n#include <pthread.h>\n'
+                    'extern char **environ;\n'
+                    'extern int64_t pave_ios_main(int32_t in_fd, int32_t out_fd, char * const *envp);\n'
+                    'struct Args { int in_fd; int out_fd; int64_t rc; };\n'
+                    'static void *run_app(void *p) { struct Args *a = p; a->rc = pave_ios_main(a->in_fd, a->out_fd, environ); close(a->out_fd); return NULL; }\n'
+                    'int main(int argc, char **argv) {\n'
+                    '  int to_app[2], from_app[2];\n'
+                    '  if (pipe(to_app) || pipe(from_app)) return 2;\n'
+                    '  struct Args a = { to_app[0], from_app[1], -1 };\n'
+                    '  pthread_t th; pthread_create(&th, NULL, run_app, &a);\n'
+                    '  char buf[4096]; ssize_t n;\n'
+                    '  while ((n = read(0, buf, sizeof(buf))) > 0) { if (write(to_app[1], buf, (size_t)n) != n) return 3; }\n'
+                    '  close(to_app[1]);\n'
+                    '  while ((n = read(from_app[0], buf, sizeof(buf))) > 0) { if (write(1, buf, (size_t)n) != n) return 4; }\n'
+                    '  close(from_app[0]); pthread_join(th, NULL); close(to_app[0]);\n'
+                    '  return (int)a.rc;\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                runner_bin = td_p / "ios_inproc_runner"
+                cc = subprocess.run(
+                    ["clang", "-O2", str(harness_c), str(ios_out / "Sources" / "PaveSysBridge.c"), str(mac_ar_p), "-o", str(runner_bin)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert cc.returncode == 0, f"clang link of iOS static archive failed: {cc.stderr}"
+
+                def enc_ev(kind: int, payload: bytes) -> bytes:
+                    return _b64.b64encode(struct.pack("<BI", kind, len(payload)) + payload) + b"\n"
+
+                def dec_batch(line: bytes) -> list[tuple[int, bytes]]:
+                    raw = _b64.b64decode(line.strip())
+                    assert len(raw) >= 4
+                    cnt = struct.unpack_from("<I", raw, 0)[0]
+                    out, pos = [], 4
+                    for _ in range(cnt):
+                        k, l = struct.unpack_from("<BI", raw, pos)
+                        pos += 5
+                        out.append((k, raw[pos : pos + l]))
+                        pos += l
+                    return out
+
+                data_dir = td_p / "ios_app_support"
+                env_i = dict(os.environ, PAVE_DATA_DIR=str(data_dir))
+                p1 = subprocess.run(
+                    [str(runner_bin)],
+                    input=enc_ev(1, b"") + enc_ev(2, b"add?title=Hello+iOS") + enc_ev(5, b""),
+                    capture_output=True,
+                    env=env_i,
+                    timeout=15.0,
+                    check=False,
+                )
+                assert p1.returncode == 0, f"in-process pave_ios_main failed ({p1.returncode}): {p1.stderr!r}"
+                lines1 = [ln for ln in p1.stdout.splitlines() if ln.strip()]
+                assert len(lines1) == 3, f"expected 3 TLV batches, got {len(lines1)}"
+                assert b"Hello iOS" in dec_batch(lines1[1])[0][1]
+                # Restart against same PAVE_DATA_DIR to verify SQLite 3.55.0 persistence in-process!
+                p2 = subprocess.run(
+                    [str(runner_bin)],
+                    input=enc_ev(1, b""),
+                    capture_output=True,
+                    env=env_i,
+                    timeout=15.0,
+                    check=False,
+                )
+                assert p2.returncode == 0, f"in-process restart failed ({p2.returncode}): {p2.stderr!r}"
+                assert b"Hello iOS" in dec_batch(p2.stdout.splitlines()[0])[0][1], "iOS SQLite note did not survive restart"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -28280,6 +28469,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_light_dom_web_components_and_preserve,
             self.test_lazy_arena_hwm_zeroing_and_low_rss,
             self.test_pave_mobile_phase1_tlv_stdio_and_android_bundle,
+            self.test_pave_mobile_phase2_ios_xcframework_and_shell_overlay,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -1,0 +1,307 @@
+; Pure Pave Mobile iOS Xcode project, XCFramework & Swift WKWebView shell generator (`cli/plate/ios_bundle`).
+(module cli/plate/ios_bundle
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/compress/deflate as defl)
+
+  ; RFC 1951 DEFLATE + Base64 packed templates (PaveSysBridge.c, PaveMobileViewController.swift, project.pbxproj; sep=0x1E).
+  ; Readable sources: plates/cli/plate/templates/{PaveSysBridge.c,PaveMobileViewController.swift,project.pbxproj}.tmpl
+  (const IOS_TMPL_B64 bytes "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")
+
+  (fn is_alnum
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57)) (eq c 45)))))
+
+  (fn ios_bundle_id
+    (params (ref app_id bytes))
+    (eff alloc)
+    (req (le (len app_id) 128))
+    (ens (and (ge (len result) 3) (le (len result) 160)))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 160))
+      (let n (len app_id))
+      (let_mut i 0)
+      (let_mut seg_len 0)
+      (let_mut dots 0)
+      (while (inv (and (ge i 0) (le i n) (ge seg_len 0) (le seg_len (mul i 2)) (ge dots 0) (le dots i))) (decreases (sub n i)) (and (lt i n) (lt (get out count) 128))
+        (let raw_c (load_u8 app_id i))
+        (let low (select (and (ge raw_c 65) (le raw_c 90)) (add raw_c 32) raw_c))
+        (let c (select (eq low 95) 45 low))
+        (if (eq c 46)
+          (then
+            (if (gt seg_len 0)
+              (then
+                (do (call sb::str_buf_push_u8 out 46))
+                (set dots (add dots 1))
+                (set seg_len 0))))
+          (elif (call is_alnum c)
+            (if (and (eq seg_len 0) (or (and (ge c 48) (le c 57)) (eq c 45)))
+              (then (do (call sb::str_buf_push_u8 out 97)) (set seg_len 1)))
+            (do (call sb::str_buf_push_u8 out c))
+            (set seg_len (add seg_len 1))))
+        (set i (add i 1)))
+      (let clean0 (call sb::str_buf_finish out))
+      (let_mut cl (len clean0))
+      (while (inv (and (ge cl 0) (le cl (len clean0)))) (decreases cl)
+             (and (gt cl 0) (eq (load_u8 clean0 (sub cl 1)) 46))
+        (set cl (sub cl 1)))
+      (if (eq cl 0) (then (ret "dev.terrane.app")))
+      (let clean (subslice_bytes clean0 0 cl))
+      (if (eq dots 0)
+        (then
+          (let pref (call sb::str_buf_new 160))
+          (do (call sb::str_buf_push_bytes pref "dev.terrane."))
+          (do (call sb::str_buf_push_bytes pref clean))
+          (let res (call sb::str_buf_finish pref))
+          (if (or (lt (len res) 3) (gt (len res) 160)) (then (ret "dev.terrane.app")))
+          (ret res)))
+      (if (or (lt (len clean) 3) (gt (len clean) 160)) (then (ret "dev.terrane.app")))
+      (ret clean)))
+
+  (fn push_xml_esc
+    (params (mut out sb::StrBuf) (ref raw bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len raw))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (if (eq c 38) (then (do (call sb::str_buf_push_bytes out "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes out "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
+          (elif (eq c 34) (do (call sb::str_buf_push_bytes out "&quot;")))
+          (elif (eq c 39) (do (call sb::str_buf_push_bytes out "&apos;")))
+          (else (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn has_cap
+    (params (ref caps bytes) (ref tok bytes))
+    (eff)
+    (req (and (le (len caps) 256) (le (len tok) 64)))
+    (ret bool)
+    (body
+      (let n (len caps))
+      (let tn (len tok))
+      (if (or (eq n 0) (eq tn 0)) (then (ret false)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let comma (call cur::index_of_byte caps pos n 44))
+        (let seg_end (select (ge comma 0) comma n))
+        (if (and (eq (sub seg_end pos) tn) (call cur::slices_eq caps pos tn tok 0 tn))
+          (then (ret true)))
+        (if (lt seg_end n) (then (set pos (add seg_end 1))) (else (set pos n))))
+      (ret false)))
+
+  (fn render_ios_info_plist
+    (params (ref app_name bytes) (ref bundle_id bytes) (ref device_caps bytes))
+    (eff alloc)
+    (req (and (le (len app_name) 128) (le (len bundle_id) 160) (le (len device_caps) 256)))
+    (ens (ge (len result) 128))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key><string>en</string>\n  <key>CFBundleDisplayName</key><string>"))
+      (if (gt (len app_name) 0)
+        (then (do (call push_xml_esc out app_name)))
+        (else (do (call sb::str_buf_push_bytes out "Pave Mobile"))))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>\n  <key>CFBundleIdentifier</key><string>"))
+      (if (gt (len bundle_id) 0)
+        (then (do (call push_xml_esc out bundle_id)))
+        (else (do (call sb::str_buf_push_bytes out "dev.terrane.app"))))
+      (do (call sb::str_buf_push_bytes out "</string>\n  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n  <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>1.0.0</string>\n  <key>CFBundleVersion</key><string>1</string>\n  <key>LSRequiresIPhoneOS</key><true/>\n  <key>UILaunchScreen</key><dict/>\n  <key>UISupportedInterfaceOrientations</key>\n  <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>\n"))
+      (if (or (call has_cap device_caps "camera") (call has_cap device_caps "torch"))
+        (then (do (call sb::str_buf_push_bytes out "  <key>NSCameraUsageDescription</key><string>Capture photos and control flashlight within this app.</string>\n  <key>NSPhotoLibraryUsageDescription</key><string>Select photos to attach within this app.</string>\n"))))
+      (if (call has_cap device_caps "location")
+        (then (do (call sb::str_buf_push_bytes out "  <key>NSLocationWhenInUseUsageDescription</key><string>Access your location when requested in this app.</string>\n"))))
+      (if (call has_cap device_caps "sensors")
+        (then (do (call sb::str_buf_push_bytes out "  <key>NSMotionUsageDescription</key><string>Read motion sensors for interactive features.</string>\n"))))
+      (if (call has_cap device_caps "biometrics")
+        (then (do (call sb::str_buf_push_bytes out "  <key>NSFaceIDUsageDescription</key><string>Authenticate securely with Face ID.</string>\n"))))
+      (do (call sb::str_buf_push_bytes out "</dict>\n</plist>\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 128) (then (ret (alloc_bytes 128))))
+      (ret res)))
+
+  (fn render_ios_xcframework_plist
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 128))
+    (ret bytes)
+    (body
+      (ret "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>AvailableLibraries</key>\n  <array>\n    <dict>\n      <key>HeadersPath</key><string>Headers</string>\n      <key>LibraryIdentifier</key><string>ios-arm64</string>\n      <key>LibraryPath</key><string>libpave_app.a</string>\n      <key>SupportedArchitectures</key><array><string>arm64</string></array>\n      <key>SupportedPlatform</key><string>ios</string>\n    </dict>\n    <dict>\n      <key>HeadersPath</key><string>Headers</string>\n      <key>LibraryIdentifier</key><string>ios-arm64-simulator</string>\n      <key>LibraryPath</key><string>libpave_app.a</string>\n      <key>SupportedArchitectures</key><array><string>arm64</string></array>\n      <key>SupportedPlatform</key><string>ios</string>\n      <key>SupportedPlatformVariant</key><string>simulator</string>\n    </dict>\n  </array>\n  <key>CFBundlePackageType</key><string>XFWK</string>\n  <key>XCFrameworkFormatVersion</key><string>1.0</string>\n</dict>\n</plist>\n")))
+
+  (fn render_ios_header_h
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "#ifndef PAVE_APP_H\n#define PAVE_APP_H\n#include <stdint.h>\nint64_t pave_ios_main(int32_t in_fd, int32_t out_fd, char * const *envp);\n#endif\n")))
+
+  (fn render_ios_modulemap
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (ret "module PaveApp {\n  header \"pave_app.h\"\n  export *\n}\n")))
+
+  (fn render_ios_bridging_header
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "#include <stdint.h>\nint64_t pave_ios_main(int32_t in_fd, int32_t out_fd, char * const *envp);\n")))
+
+  (fn render_ios_appicon_json
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret "{\n  \"images\" : [\n    {\n      \"filename\" : \"AppIcon-1024.png\",\n      \"idiom\" : \"universal\",\n      \"platform\" : \"ios\",\n      \"size\" : \"1024x1024\"\n    }\n  ],\n  \"info\" : {\"author\" : \"terrane\", \"version\" : 1}\n}\n")))
+
+  (fn render_ios_project_yml
+    (params (ref app_name bytes) (ref bundle_id bytes))
+    (eff alloc)
+    (req (and (le (len app_name) 128) (le (len bundle_id) 160)))
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes out "name: PaveMobileApp\noptions:\n  deploymentTarget:\n    iOS: \"16.0\"\ntargets:\n  PaveMobileApp:\n    type: application\n    platform: iOS\n    sources:\n      - path: Sources\n      - path: Resources/Assets.xcassets\n    dependencies:\n      - framework: PaveApp.xcframework\n        embed: false\n    settings:\n      base:\n        PRODUCT_NAME: \""))
+      (if (gt (len app_name) 0) (then (do (call sb::str_buf_push_bytes out app_name))) (else (do (call sb::str_buf_push_bytes out "PaveMobile"))))
+      (do (call sb::str_buf_push_bytes out "\"\n        PRODUCT_BUNDLE_IDENTIFIER: \""))
+      (if (gt (len bundle_id) 0) (then (do (call sb::str_buf_push_bytes out bundle_id))) (else (do (call sb::str_buf_push_bytes out "dev.terrane.app"))))
+      (do (call sb::str_buf_push_bytes out "\"\n        INFOPLIST_FILE: Resources/Info.plist\n        SWIFT_OBJC_BRIDGING_HEADER: Sources/PaveBridgingHeader.h\n        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 64) (then (ret (alloc_bytes 64))))
+      (ret res)))
+
+  (fn b64_val
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (sub c 65))))
+      (if (and (ge c 97) (le c 122)) (then (ret (add (sub c 97) 26))))
+      (if (and (ge c 48) (le c 57)) (then (ret (add (sub c 48) 52))))
+      (if (eq c 43) (then (ret 62)))
+      (if (eq c 47) (then (ret 63)))
+      (ret -1)))
+
+  (fn decode_b64_defl
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 65536))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (call sb::str_buf_new 12288))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (le (add i 4) n)
+        (let a (call b64_val (load_u8 src i)))
+        (let b (call b64_val (load_u8 src (add i 1))))
+        (let c2 (load_u8 src (add i 2)))
+        (let c3 (load_u8 src (add i 3)))
+        (if (and (ge a 0) (ge b 0))
+          (then
+            (let v2 (call b64_val c2))
+            (let v3 (call b64_val c3))
+            (do (call sb::str_buf_push_u8 out (bor (shl a 2) (shr b 4))))
+            (if (and (ne c2 61) (ge v2 0))
+              (then
+                (do (call sb::str_buf_push_u8 out (band (bor (shl b 4) (shr v2 2)) 255)))
+                (if (and (ne c3 61) (ge v3 0))
+                  (then (do (call sb::str_buf_push_u8 out (band (bor (shl v2 6) v3) 255)))))))))
+        (set i (add i 4)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn extract_tmpl_part
+    (params (val idx i64))
+    (eff alloc)
+    (req (and (ge idx 0) (le idx 2)))
+    (ret bytes)
+    (body
+      (let defl_bytes (call decode_b64_defl IOS_TMPL_B64))
+      (let dec (call defl::deflate_decompress defl_bytes 65536))
+      (if (not (get dec ok)) (then (ret (alloc_bytes 0))))
+      (let d (get dec data))
+      (let n (len d))
+      (let p1 (call cur::index_of_byte d 0 n 30))
+      (if (lt p1 0) (then (ret (alloc_bytes 0))))
+      (if (eq idx 0) (then (ret (subslice_bytes d 0 p1))))
+      (let p2 (call cur::index_of_byte d (add p1 1) n 30))
+      (if (lt p2 0) (then (ret (alloc_bytes 0))))
+      (if (eq idx 1) (then (ret (subslice_bytes d (add p1 1) (sub p2 (add p1 1))))))
+      (ret (subslice_bytes d (add p2 1) (sub n (add p2 1))))))
+
+  (fn render_ios_sys_bridge_c
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let p (call extract_tmpl_part 0))
+      (if (lt (len p) 256) (then (ret (alloc_bytes 256))))
+      (ret p)))
+
+  (fn render_ios_view_controller_swift
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body
+      (let p (call extract_tmpl_part 1))
+      (if (lt (len p) 512) (then (ret (alloc_bytes 512))))
+      (ret p)))
+
+  (fn subst_pbx
+    (params (ref src bytes) (ref app_name bytes) (ref bundle_id bytes))
+    (eff alloc)
+    (req (and (le (len app_name) 128) (le (len bundle_id) 160)))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 8192))
+      (let n (len src))
+      (if (gt n 65536) (then (ret (alloc_bytes 0))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (and (le (add i 12) n) (call cur::slices_eq src i 12 "{{APP_NAME}}" 0 12))
+          (then
+            (do (call sb::str_buf_push_bytes out app_name))
+            (set i (add i 12)))
+          (elif (and (le (add i 13) n) (call cur::slices_eq src i 13 "{{BUNDLE_ID}}" 0 13))
+            (do (call sb::str_buf_push_bytes out bundle_id))
+            (set i (add i 13)))
+          (else
+            (do (call sb::str_buf_push_u8 out (load_u8 src i)))
+            (set i (add i 1)))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn render_ios_pbxproj
+    (params (ref app_name bytes) (ref bundle_id bytes))
+    (eff alloc)
+    (req (and (le (len app_name) 128) (le (len bundle_id) 160)))
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body
+      (let raw (call extract_tmpl_part 2))
+      (let_mut safe_name "PaveMobile")
+      (if (gt (len app_name) 0) (then (set safe_name app_name)))
+      (let_mut safe_id "dev.terrane.app")
+      (if (gt (len bundle_id) 0) (then (set safe_id bundle_id)))
+      (let res (call subst_pbx raw safe_name safe_id))
+      (if (lt (len res) 512) (then (ret (alloc_bytes 512))))
+      (ret res)))
+)

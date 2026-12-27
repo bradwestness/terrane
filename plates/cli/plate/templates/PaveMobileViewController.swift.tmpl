@@ -1,0 +1,470 @@
+import AVFoundation
+import CoreLocation
+import CoreMotion
+import LocalAuthentication
+import PhotosUI
+import Security
+import UIKit
+import UserNotifications
+import WebKit
+
+private let EV_INIT = 1
+private let EV_ACTION = 2
+private let EV_THEME = 3
+private let EV_PAUSE = 5
+private let EV_RESUME = 6
+private let EV_BIOMETRIC = 7
+private let EV_SENSOR = 10
+private let EV_LOCATION = 11
+private let EV_MEDIA = 12
+private let EV_CLIPBOARD = 13
+private let EV_SECURE_VAL = 14
+private let EV_PERM_DENIED = 16
+
+private let CMD_LOAD_HTML = 1
+private let CMD_EVAL_JS = 2
+private let CMD_HAPTIC = 3
+private let CMD_SHARE = 4
+private let CMD_NOTIFY = 5
+private let CMD_OPEN_URL = 6
+private let CMD_STATUS_BAR = 7
+private let CMD_SECURE_SET = 8
+private let CMD_BIOMETRIC_AUTH = 9
+private let CMD_ORIENTATION = 10
+private let CMD_KEEP_AWAKE = 11
+private let CMD_TORCH = 12
+private let CMD_CLIPBOARD_SET = 13
+private let CMD_CLIPBOARD_GET = 14
+private let CMD_SENSOR_SUB = 15
+private let CMD_SENSOR_UNSUB = 16
+private let CMD_LOCATION_ONCE = 17
+private let CMD_LOCATION_WATCH = 18
+private let CMD_LOCATION_STOP = 19
+private let CMD_CAMERA_CAPTURE = 20
+private let CMD_PICK_PHOTO = 21
+private let CMD_SECURE_GET = 22
+private let CMD_SECURE_DELETE = 23
+
+final class PaveMediaSchemeHandler: NSObject, WKURLSchemeHandler {
+    let mediaDir: URL
+    init(mediaDir: URL) { self.mediaDir = mediaDir }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        let raw = urlSchemeTask.request.url?.lastPathComponent ?? ""
+        let id = String(raw.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }.prefix(64))
+        let fileUrl = mediaDir.appendingPathComponent("\(id).jpg")
+        if !id.isEmpty, let data = try? Data(contentsOf: fileUrl) {
+            let resp = URLResponse(url: urlSchemeTask.request.url!, mimeType: "image/jpeg", expectedContentLength: data.count, textEncodingName: nil)
+            urlSchemeTask.didReceive(resp)
+            urlSchemeTask.didReceive(data)
+            urlSchemeTask.didFinish()
+        } else {
+            urlSchemeTask.didFailWithError(NSError(domain: "PaveMedia", code: 404))
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
+final class PaveMobileViewController: UIViewController, WKScriptMessageHandler, CLLocationManagerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, PHPickerViewControllerDelegate {
+    private var webView: WKWebView!
+    private var toAppWriteFd: Int32 = -1
+    private var fromAppReadFd: Int32 = -1
+    private let ioQueue = DispatchQueue(label: "dev.terrane.pave.io", qos: .userInitiated)
+    private let appQueue = DispatchQueue(label: "dev.terrane.pave.app", qos: .userInitiated)
+    private var preferredBarStyle: UIStatusBarStyle = .default
+    private var mediaDir: URL!
+    private let motion = CMMotionManager()
+    private var activeSensors: [Int: Int] = [:]
+    private let locationMgr = CLLocationManager()
+    private var locationReqId = ""
+    private var locationContinuous = false
+    private var pendingMediaReqId = ""
+    private let keychainService = Bundle.main.bundleIdentifier ?? "dev.terrane.app"
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { preferredBarStyle }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let appSup = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dataDir = appSup.appendingPathComponent(keychainService, isDirectory: true)
+        mediaDir = dataDir.appendingPathComponent("pave_media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
+        setenv("PAVE_DATA_DIR", dataDir.path, 1)
+
+        let cfg = WKWebViewConfiguration()
+        cfg.setURLSchemeHandler(PaveMediaSchemeHandler(mediaDir: mediaDir), forURLScheme: "pave-media")
+        let ucc = WKUserContentController()
+        ucc.add(self, name: "pave")
+        let shim = "window.PaveAndroid={postMessage:function(m){window.webkit.messageHandlers.pave.postMessage(String(m));}};"
+        ucc.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController = ucc
+
+        webView = WKWebView(frame: view.bounds, configuration: cfg)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        view.addSubview(webView)
+
+        locationMgr.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(onPause), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onResume), name: UIApplication.willEnterForegroundNotification, object: nil)
+
+        startTerraneInProcess()
+    }
+
+    private func startTerraneInProcess() {
+        var toApp: [Int32] = [0, 0]
+        var fromApp: [Int32] = [0, 0]
+        guard pipe(&toApp) == 0, pipe(&fromApp) == 0 else { return }
+        toAppWriteFd = toApp[1]
+        fromAppReadFd = fromApp[0]
+        let inFd = toApp[0]
+        let outFd = fromApp[1]
+        appQueue.async {
+            _ = pave_ios_main(inFd, outFd, environ)
+            close(inFd)
+            close(outFd)
+        }
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        sendEvent(EV_INIT, Data())
+        sendEvent(EV_THEME, Data((isDark ? "dark" : "light").utf8))
+    }
+
+    @objc private func onPause() {
+        motion.stopAccelerometerUpdates()
+        motion.stopGyroUpdates()
+        motion.stopMagnetometerUpdates()
+        motion.stopDeviceMotionUpdates()
+        sendEvent(EV_PAUSE, Data())
+    }
+
+    @objc private func onResume() {
+        for (kind, intervalMs) in activeSensors { startSensor(kind, intervalMs) }
+        sendEvent(EV_RESUME, Data())
+    }
+
+    override func traitCollectionDidChange(_ prev: UITraitCollection?) {
+        super.traitCollectionDidChange(prev)
+        if prev?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            let isDark = traitCollection.userInterfaceStyle == .dark
+            sendEvent(EV_THEME, Data((isDark ? "dark" : "light").utf8))
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let s = message.body as? String { sendEvent(EV_ACTION, Data(s.utf8)) }
+    }
+
+    private func sendEvent(_ kind: Int, _ payload: Data) {
+        ioQueue.async { [weak self] in
+            guard let self = self, self.toAppWriteFd >= 0, self.fromAppReadFd >= 0 else { return }
+            var frame = Data(capacity: 5 + payload.count)
+            frame.append(UInt8(kind & 0xff))
+            var len = UInt32(payload.count).littleEndian
+            frame.append(Data(bytes: &len, count: 4))
+            frame.append(payload)
+            let line = frame.base64EncodedString() + "\n"
+            let bytes = Array(line.utf8)
+            var off = 0
+            while off < bytes.count {
+                let n = bytes.withUnsafeBytes { ptr in
+                    write(self.toAppWriteFd, ptr.baseAddress!.advanced(by: off), bytes.count - off)
+                }
+                if n <= 0 { return }
+                off += n
+            }
+            var resp = Data()
+            var ch: UInt8 = 0
+            while read(self.fromAppReadFd, &ch, 1) == 1 {
+                if ch == 10 { break }
+                if ch != 13 { resp.append(ch) }
+            }
+            guard let raw = Data(base64Encoded: resp), !raw.isEmpty else { return }
+            DispatchQueue.main.async { self.execCommandBatch(raw) }
+        }
+    }
+
+    private func rewriteMediaUrls(_ s: String) -> String {
+        s.replacingOccurrences(of: "https://pave.local/media/", with: "pave-media://local/")
+    }
+
+    private func execCommandBatch(_ batch: Data) {
+        guard batch.count >= 4 else { return }
+        let count = Int(batch[0]) | (Int(batch[1]) << 8) | (Int(batch[2]) << 16) | (Int(batch[3]) << 24)
+        var pos = 4
+        for _ in 0..<max(0, count) {
+            if pos + 5 > batch.count { break }
+            let kind = Int(batch[pos])
+            let plen = Int(batch[pos+1]) | (Int(batch[pos+2]) << 8) | (Int(batch[pos+3]) << 16) | (Int(batch[pos+4]) << 24)
+            pos += 5
+            if plen < 0 || pos + plen > batch.count { break }
+            let data = batch.subdata(in: pos..<(pos + plen))
+            pos += plen
+            let text = String(data: data, encoding: .utf8) ?? ""
+            execCommand(kind, data, text)
+        }
+    }
+
+    private func execCommand(_ kind: Int, _ data: Data, _ text: String) {
+        switch kind {
+        case CMD_LOAD_HTML:
+            webView.loadHTMLString(rewriteMediaUrls(text), baseURL: URL(string: "https://pave.local/"))
+        case CMD_EVAL_JS:
+            webView.evaluateJavaScript(rewriteMediaUrls(text), completionHandler: nil)
+        case CMD_HAPTIC:
+            let style = data.first ?? 0
+            if style == 1 { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            else if style == 2 { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
+            else if style == 3 { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            else if style == 4 { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+            else { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        case CMD_SHARE:
+            let parts = text.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+            let items: [Any] = [parts.count > 1 ? parts[1] : text]
+            present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
+        case CMD_NOTIFY:
+            let parts = text.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+            let c = UNMutableNotificationContent()
+            c.title = parts.first ?? ""
+            c.body = parts.count > 1 ? parts[1] : ""
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
+                if ok {
+                    let req = UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)
+                    UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+                } else {
+                    self.sendPermDenied("notifications", "")
+                }
+            }
+        case CMD_OPEN_URL:
+            if let u = URL(string: text), ["http", "https", "mailto", "tel"].contains(u.scheme?.lowercased() ?? "") {
+                UIApplication.shared.open(u)
+            }
+        case CMD_STATUS_BAR:
+            preferredBarStyle = (data.first ?? 0) == 1 ? .lightContent : .darkContent
+            setNeedsStatusBarAppearanceUpdate()
+        case CMD_SECURE_SET:
+            let parts = text.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2 { keychainSet(parts[0], parts[1]) }
+        case CMD_SECURE_GET:
+            let parts = text.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let rid = parts.first ?? ""
+            let key = parts.count > 1 ? parts[1] : ""
+            if let val = keychainGet(key) {
+                sendEvent(EV_SECURE_VAL, Data("\(rid)\01\0\(val)".utf8))
+            } else {
+                sendEvent(EV_SECURE_VAL, Data("\(rid)\00\0".utf8))
+            }
+        case CMD_SECURE_DELETE:
+            keychainDelete(text)
+        case CMD_BIOMETRIC_AUTH:
+            let ctx = LAContext()
+            var err: NSError?
+            if ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) {
+                ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: text.isEmpty ? "Authenticate" : text) { ok, _ in
+                    self.sendEvent(EV_BIOMETRIC, Data([ok ? 1 : 0]))
+                }
+            } else {
+                sendPermDenied("biometrics", "")
+            }
+        case CMD_ORIENTATION:
+            break
+        case CMD_KEEP_AWAKE:
+            UIApplication.shared.isIdleTimerDisabled = (data.first ?? 0) != 0
+        case CMD_TORCH:
+            if let dev = AVCaptureDevice.default(for: .video), dev.hasTorch {
+                try? dev.lockForConfiguration()
+                dev.torchMode = (data.first ?? 0) != 0 ? .on : .off
+                dev.unlockForConfiguration()
+            }
+        case CMD_CLIPBOARD_SET:
+            UIPasteboard.general.string = text
+        case CMD_CLIPBOARD_GET:
+            sendEvent(EV_CLIPBOARD, Data("\(text)\0\(UIPasteboard.general.string ?? "")".utf8))
+        case CMD_SENSOR_SUB:
+            if data.count >= 5 {
+                let sKind = Int(data[0])
+                let ms = max(50, Int(data[1]) | (Int(data[2]) << 8) | (Int(data[3]) << 16) | (Int(data[4]) << 24))
+                activeSensors[sKind] = ms
+                startSensor(sKind, ms)
+            }
+        case CMD_SENSOR_UNSUB:
+            let sKind = Int(data.first ?? 0)
+            activeSensors.removeValue(forKey: sKind)
+            if sKind == 1 { motion.stopAccelerometerUpdates() }
+            else if sKind == 2 { motion.stopGyroUpdates() }
+            else if sKind == 3 { motion.stopMagnetometerUpdates() }
+            else if sKind == 4 { motion.stopDeviceMotionUpdates() }
+        case CMD_LOCATION_ONCE, CMD_LOCATION_WATCH:
+            let parts = text.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+            locationReqId = parts.first ?? ""
+            locationContinuous = (kind == CMD_LOCATION_WATCH)
+            let st = locationMgr.authorizationStatus
+            if st == .denied || st == .restricted {
+                sendPermDenied("location", locationReqId)
+            } else if st == .notDetermined {
+                locationMgr.requestWhenInUseAuthorization()
+            } else {
+                if locationContinuous { locationMgr.startUpdatingLocation() }
+                else { locationMgr.requestLocation() }
+            }
+        case CMD_LOCATION_STOP:
+            locationContinuous = false
+            locationMgr.stopUpdatingLocation()
+        case CMD_CAMERA_CAPTURE:
+            let parts = text.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+            pendingMediaReqId = parts.first ?? ""
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+                sendPermDenied("camera", pendingMediaReqId); return
+            }
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.delegate = self
+            present(picker, animated: true)
+        case CMD_PICK_PHOTO:
+            let parts = text.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+            pendingMediaReqId = parts.first ?? ""
+            var pcfg = PHPickerConfiguration()
+            pcfg.selectionLimit = 1
+            pcfg.filter = .images
+            let picker = PHPickerViewController(configuration: pcfg)
+            picker.delegate = self
+            present(picker, animated: true)
+        default:
+            break
+        }
+    }
+
+    private func sendPermDenied(_ cap: String, _ rid: String) {
+        sendEvent(EV_PERM_DENIED, Data("\(cap)\0\(rid)".utf8))
+    }
+
+    private func startSensor(_ sKind: Int, _ ms: Int) {
+        let dt = Double(ms) / 1000.0
+        if sKind == 1 && motion.isAccelerometerAvailable {
+            motion.accelerometerUpdateInterval = dt
+            motion.startAccelerometerUpdates(to: .main) { [weak self] d, _ in
+                guard let a = d?.acceleration else { return }
+                self?.sendSensor(1, a.x * 9.81, a.y * 9.81, a.z * 9.81)
+            }
+        } else if sKind == 2 && motion.isGyroAvailable {
+            motion.gyroUpdateInterval = dt
+            motion.startGyroUpdates(to: .main) { [weak self] d, _ in
+                guard let r = d?.rotationRate else { return }
+                self?.sendSensor(2, r.x, r.y, r.z)
+            }
+        } else if sKind == 3 && motion.isMagnetometerAvailable {
+            motion.magnetometerUpdateInterval = dt
+            motion.startMagnetometerUpdates(to: .main) { [weak self] d, _ in
+                guard let m = d?.magneticField else { return }
+                self?.sendSensor(3, m.x, m.y, m.z)
+            }
+        } else if sKind == 4 && motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = dt
+            motion.startDeviceMotionUpdates(to: .main) { [weak self] d, _ in
+                guard let att = d?.attitude else { return }
+                self?.sendSensor(4, att.yaw * 57.2958, att.pitch * 57.2958, att.roll * 57.2958)
+            }
+        }
+    }
+
+    private func sendSensor(_ sKind: Int, _ x: Double, _ y: Double, _ z: Double) {
+        let s = "\(sKind)\0\(Int64(x * 1000))\0\(Int64(y * 1000))\0\(Int64(z * 1000))\0\(Int64(Date().timeIntervalSince1970 * 1000))"
+        sendEvent(EV_SENSOR, Data(s.utf8))
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let st = manager.authorizationStatus
+        if st == .authorizedWhenInUse || st == .authorizedAlways {
+            if locationContinuous { manager.startUpdatingLocation() }
+            else if !locationReqId.isEmpty { manager.requestLocation() }
+        } else if st == .denied || st == .restricted {
+            sendPermDenied("location", locationReqId)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let loc = locations.last else { return }
+        let s = "\(locationReqId)\0\(Int64(loc.coordinate.latitude * 1_000_000))\0\(Int64(loc.coordinate.longitude * 1_000_000))\0\(Int64(max(0, loc.horizontalAccuracy)))"
+        sendEvent(EV_LOCATION, Data(s.utf8))
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        sendPermDenied("location", locationReqId)
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        if let img = info[.originalImage] as? UIImage, let jpg = img.jpegData(compressionQuality: 0.85) {
+            saveAndEmitMedia(jpg, ext: "jpg", mime: "image/jpeg")
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { picker.dismiss(animated: true) }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let item = results.first?.itemProvider, item.canLoadObject(ofClass: UIImage.self) else { return }
+        item.loadObject(ofClass: UIImage.self) { [weak self] obj, _ in
+            if let img = obj as? UIImage, let jpg = img.jpegData(compressionQuality: 0.85) {
+                DispatchQueue.main.async { self?.saveAndEmitMedia(jpg, ext: "jpg", mime: "image/jpeg") }
+            }
+        }
+    }
+
+    private func saveAndEmitMedia(_ data: Data, ext: String, mime: String) {
+        let id = "cap_\(Int64(Date().timeIntervalSince1970 * 1000))"
+        let url = mediaDir.appendingPathComponent("\(id).\(ext)")
+        try? data.write(to: url, options: .atomic)
+        sendEvent(EV_MEDIA, Data("\(pendingMediaReqId)\0\(id)\0\(mime)\0\(data.count)".utf8))
+    }
+
+    private func keychainSet(_ key: String, _ value: String) {
+        keychainDelete(key)
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(q as CFDictionary, nil)
+    }
+
+    private func keychainGet(_ key: String) -> String? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var ref: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &ref) == errSecSuccess, let d = ref as? Data {
+            return String(data: d, encoding: .utf8)
+        }
+        return nil
+    }
+
+    private func keychainDelete(_ key: String) {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+        ]
+        SecItemDelete(q as CFDictionary)
+    }
+}
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let w = UIWindow(frame: UIScreen.main.bounds)
+        w.rootViewController = PaveMobileViewController()
+        w.makeKeyAndVisible()
+        window = w
+        return true
+    }
+}

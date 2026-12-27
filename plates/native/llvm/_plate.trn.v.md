@@ -9,11 +9,13 @@ LLVM `-O3` auto-vectorization and cross-target codegen (`clang -O3 out.ll -o out
 - Only: `alloc`
 
 ## Dependencies
+- `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
 - `native/common` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 128 KB
 - Memory: <= 16 MB
 - Fuel: <= 200,000,000
 - Max fn params: <= 12
