@@ -13,13 +13,14 @@
     (body
       (let app (call mob::mobile_app_new))
       (let store (call core::notes_store_new))
+      (let dev_state (call core::device_state_new))
       (let ev_init (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_INIT "")))
-      (do (call ctl::handle_mobile_event app store ev_init))
+      (do (call ctl::handle_mobile_event app store dev_state ev_init))
       (let b0 (call mob::mobile_app_take_commands app))
       (if (lt (call mob::mobile_cmd_count b0) 3)
         (then (do (host io.write_err "selftest failed: init batch\n")) (ret 1)))
       (let ev_add (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_ACTION "add?title=Ship+Android")))
-      (do (call ctl::handle_mobile_event app store ev_add))
+      (do (call ctl::handle_mobile_event app store dev_state ev_add))
       (let b1 (call mob::mobile_app_take_commands app))
       (if (ne (call core::notes_count store) 3)
         (then (do (host io.write_err "selftest failed: note count\n")) (ret 1)))
@@ -39,6 +40,7 @@
         (then (ret (call run_selftest))))
       (let app (call mob::mobile_app_new))
       (let store (call core::notes_store_new))
+      (let dev_state (call core::device_state_new))
       (let_mut running true)
       (while (inv (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
         running
@@ -49,7 +51,7 @@
             (if (le (len line) 349528)
               (then
                 (let ev (call mob::mobile_stdio_decode_line line))
-                (do (call ctl::handle_mobile_event app store ev))))
+                (do (call ctl::handle_mobile_event app store dev_state ev))))
             (let batch (call mob::mobile_app_take_commands app))
             (let out_line (call mob::mobile_stdio_encode_line batch))
             (do (host io.write_bytes out_line)))))

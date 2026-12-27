@@ -2,6 +2,10 @@
 (module ffi/pave_mobile/tests/mobile_suite
   (use std/core/cursor as cur)
   (use ffi/pave_mobile/app as mob)
+  (use ffi/pave_mobile/device as dev)
+  (use ffi/pave_mobile/sensors as sen)
+  (use ffi/pave_mobile/media as med)
+  (use ffi/pave_mobile/storage as stg)
 
   (fn test_event_and_stdio_roundtrip
     (params)
@@ -65,5 +69,58 @@
       (if (not (call cur::bytes_eq (call mob::mobile_cmd_payload_at batch 6) "https://terrane.dev")) (then (ret false)))
       (if (ne (call mob::mobile_cmd_tag_at batch 7) mob::CMD_SECURE_SET) (then (ret false)))
       (if (ne (call mob::mobile_cmd_tag_at batch 8) mob::CMD_BIOMETRIC_AUTH) (then (ret false)))
+      (ret true)))
+
+  (fn test_device_sensors_media_and_permissions
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let app (call mob::mobile_app_new))
+      ; Device commands + validation
+      (if (call dev::device_lock_orientation app 9) (then (ret false)))
+      (if (not (call dev::device_lock_orientation app dev::ORIENT_PORTRAIT)) (then (ret false)))
+      (if (not (call dev::device_keep_awake app true)) (then (ret false)))
+      (if (not (call dev::device_set_torch app true)) (then (ret false)))
+      (if (not (call dev::device_clipboard_set app "copied-from-pave")) (then (ret false)))
+      ; Sensor cadence floor (>= 50 ms) + location + media + secure_get
+      (if (call sen::sensor_start app 99 100) (then (ret false)))
+      (if (not (call sen::sensor_start app sen::SENSOR_ACCEL 5)) (then (ret false)))
+      (if (not (call sen::sensor_stop app sen::SENSOR_ACCEL)) (then (ret false)))
+      (if (not (call sen::location_request_once app 7 true)) (then (ret false)))
+      (if (not (call med::media_camera_capture app 42 85 1600)) (then (ret false)))
+      (if (not (call med::media_pick_photo app 43 1024)) (then (ret false)))
+      (if (not (call stg::secure_get app 55 "token")) (then (ret false)))
+      (if (not (call stg::secure_delete app "token")) (then (ret false)))
+      (let batch (call mob::mobile_app_take_commands app))
+      (if (ne (call mob::mobile_cmd_count batch) 11) (then (ret false)))
+      (if (ne (call mob::mobile_cmd_tag_at batch 4) mob::CMD_SENSOR_START) (then (ret false)))
+      ; Verify 5 ms was clamped to 50 ms in CMD_SENSOR_START payload
+      (let s_pay (call mob::mobile_cmd_payload_at batch 4))
+      (if (ne (call cur::read_u32_le s_pay 1) 50) (then (ret false)))
+      ; SensorSample negative milli-unit round-trip
+      (let s_raw (call sen::sensor_encode_sample sen::SENSOR_ACCEL -1250 9810 420 123456))
+      (let s_ev (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_SENSOR s_raw)))
+      (let samp (call sen::sensor_decode_event s_ev))
+      (if (or (not (get samp valid)) (ne (get samp x_milli) -1250) (ne (get samp y_milli) 9810)) (then (ret false)))
+      ; LocationFix negative microdegree round-trip + formatting
+      (let l_raw (call sen::location_encode_fix 7 true 449778000 -932650000 12 260))
+      (let l_ev (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_LOCATION l_raw)))
+      (let fix (call sen::location_decode_event l_ev))
+      (if (or (not (get fix valid)) (not (get fix ok)) (ne (get fix req_id) 7) (ne (get fix lon_e7) -932650000)) (then (ret false)))
+      ; MediaResult round-trip + path-traversal sanitization
+      (let m_raw (call med::media_encode_result 42 true 1200 900 84210 "../snap_42" "image/jpeg"))
+      (let m_ev (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_MEDIA_RESULT m_raw)))
+      (let mr (call med::media_decode_event m_ev))
+      (if (or (not (get mr valid)) (not (get mr ok)) (ne (get mr req_id) 42) (ne (get mr width) 1200)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get mr media_id) "snap_42")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call med::media_local_url (get mr media_id)) "https://pave.local/media/snap_42")) (then (ret false)))
+      ; Permission denied & secure value event decoding
+      (let p_ev (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_PERM_DENIED (call stg::perm_denied_encode 42 "camera"))))
+      (if (ne (call stg::perm_denied_req_id p_ev) 42) (then (ret false)))
+      (if (not (call cur::bytes_eq (call stg::perm_denied_name p_ev) "camera")) (then (ret false)))
+      (let sv_ev (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_SECURE_VALUE (call stg::secure_value_encode 55 true "token" "abc123"))))
+      (if (or (ne (call stg::secure_value_req_id sv_ev) 55) (not (call stg::secure_value_found sv_ev))) (then (ret false)))
+      (if (not (call cur::bytes_eq (call stg::secure_value_data sv_ev) "abc123")) (then (ret false)))
       (ret true)))
 )

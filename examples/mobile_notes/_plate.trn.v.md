@@ -20,6 +20,7 @@ Demonstrates the full Pave Mobile stack:
 - Name: `Pave Mobile Notes`
 - Mode: `window`
 - Theme: `system`
+- Device: `haptics, camera, sensors, location`
 
 ## Permissions
 - Only: `alloc, io`

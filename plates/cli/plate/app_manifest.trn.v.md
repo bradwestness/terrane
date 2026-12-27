@@ -43,8 +43,8 @@ Synthesizes a valid `16x16` 32-bit BGRA Windows `.ico` matching the default Pave
 ### `parse_app_manifest(spec_src: bytes, fallback_slug: bytes) -> AppManifest`
 
 Parses the optional `## App` section of a `_plate.trn.v.md` manifest (`Id`, `Name`, `Icon`,
-`TrayIcon`, `Mode`, `Theme`, `Window`, `Categories`, `SingleInstance`, `Args`), sanitizing
-identifiers and single-line values and filling clean defaults from `fallback_slug`.
+`TrayIcon`, `Mode`, `Theme`, `Window`, `Categories`, `SingleInstance`, `Args`, `Device`),
+sanitizing identifiers and single-line values and filling clean defaults from `fallback_slug`.
 
 - Given `len(spec_src) <= 1048576 and len(fallback_slug) <= 128`
 - Unchecked: `parses ## App bullets into an AppManifest record with sanitized fields`
@@ -107,6 +107,33 @@ Convenience wrapper returning parsed window height (`200..=3840`, default `600`)
 | --- | --- |
 | "# demo\n## App\n- Window: 680x340\n" | 340 |
 | "# demo\n" | 600 |
+
+### `parse_app_device_caps(spec_src: bytes) -> bytes`
+
+Convenience wrapper returning normalized comma-separated `AppManifest.device_caps` parsed from
+`## App`'s `- Device:` bullet (lowercase ASCII tokens, empty when omitted).
+
+- Given `len(spec_src) <= 1048576`
+- Returns `len(result) <= 256`
+
+| spec_src | returns |
+| --- | --- |
+| "# demo\n## App\n- Device: `haptics, Camera, sensors, location`\n" | "haptics,camera,sensors,location" |
+| "# demo\n## App\n- Id: demo\n" | "" |
+
+### `app_has_device_cap(device_caps: bytes, cap: bytes) -> bool`
+
+Returns `true` iff exact comma-delimited capability token `cap` is present in normalized
+`device_caps`.
+
+- Given `len(device_caps) <= 256 and len(cap) <= 64`
+
+| device_caps | cap | returns |
+| --- | --- | --- |
+| "haptics,camera,sensors" | "camera" | true |
+| "haptics,camera,sensors" | "cam" | false |
+| "haptics,camera,sensors" | "location" | false |
+| "" | "haptics" | false |
 
 ### `render_linux_desktop_entry(m: AppManifest, exec_path: bytes) -> bytes`
 

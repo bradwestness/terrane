@@ -15,7 +15,8 @@
     (field height i64)
     (field categories bytes)
     (field single_instance bool)
-    (field args bytes))
+    (field args bytes)
+    (field device_caps bytes))
 
   (fn default_pave_icon_svg
     (params)
@@ -259,6 +260,34 @@
         (then (ret (call clamp_dim (call parse_uint_slice raw (add xp 1) n) fallback))))
       (ret (call clamp_dim (call parse_uint_slice raw 0 xp) fallback))))
 
+  (fn normalize_device_caps
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (le (len result) 256))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      (let n (len raw))
+      (let_mut i 0)
+      (let_mut need_comma false)
+      (let_mut tok_len 0)
+      (while (inv (and (ge i 0) (le i n) (ge tok_len 0) (le tok_len i))) (decreases (sub n i)) (and (lt i n) (lt (get out count) 256))
+        (let raw_c (load_u8 raw i))
+        (let c (select (and (ge raw_c 65) (le raw_c 90)) (add raw_c 32) raw_c))
+        (if (or (eq c 44) (eq c 59) (eq c 32) (eq c 9))
+          (then
+            (if (gt tok_len 0)
+              (then (set need_comma true) (set tok_len 0))))
+          (elif (or (and (ge c 97) (le c 122)) (and (ge c 48) (le c 57)) (eq c 95) (eq c 45))
+            (if (and need_comma (lt (get out count) 255))
+              (then (do (call sb::str_buf_push_u8 out 44)) (set need_comma false)))
+            (if (lt (get out count) 256)
+              (then (do (call sb::str_buf_push_u8 out c)) (set tok_len (add tok_len 1))))))
+        (set i (add i 1)))
+      (let res (call sb::str_buf_finish out))
+      (if (gt (len res) 256) (then (ret (subslice_bytes res 0 256))))
+      (ret res)))
+
   (fn apply_app_kv
     (params (mut m AppManifest) (ref key bytes) (ref val_s bytes))
     (eff alloc)
@@ -300,6 +329,8 @@
           (ret unit)))
       (if (call cur::bytes_eq_ci key "args")
         (then (set_field m args clean) (ret unit)))
+      (if (or (call cur::bytes_eq_ci key "device") (call cur::bytes_eq_ci key "devices") (call cur::bytes_eq_ci key "device_caps") (call cur::bytes_eq_ci key "device-caps"))
+        (then (set_field m device_caps (call normalize_device_caps clean)) (ret unit)))
       (ret unit)))
 
   (fn parse_app_manifest
@@ -310,7 +341,7 @@
     (body
       (let def_id (call sanitize_app_id fallback_slug "terrane-app"))
       (let def_name (select (gt (len fallback_slug) 0) (call sanitize_line fallback_slug) def_id))
-      (let m (new AppManifest false def_id def_name "" "" "window" "system" 800 600 "Utility;" true ""))
+      (let m (new AppManifest false def_id def_name "" "" "window" "system" 800 600 "Utility;" true "" ""))
       (let n (len spec_src))
       (let_mut pos 0)
       (let_mut in_app false)
@@ -414,6 +445,37 @@
           (else (do (call sb::str_buf_push_u8 out c))))
         (set i (add i 1)))
       (ret unit)))
+
+  (fn parse_app_device_caps
+    (params (ref spec_src bytes))
+    (eff alloc)
+    (req (le (len spec_src) 1048576))
+    (ens (le (len result) 256))
+    (ret bytes)
+    (body
+      (let m (call parse_app_manifest spec_src "app"))
+      (let caps (get m device_caps))
+      (if (gt (len caps) 256) (then (ret (subslice_bytes caps 0 256))))
+      (ret caps)))
+
+  (fn app_has_device_cap
+    (params (ref device_caps bytes) (ref cap bytes))
+    (eff)
+    (req (and (le (len device_caps) 256) (le (len cap) 64)))
+    (ret bool)
+    (body
+      (let n (len device_caps))
+      (let cn (len cap))
+      (if (or (eq n 0) (eq cn 0)) (then (ret false)))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let comma (call cur::index_of_byte device_caps pos n 44))
+        (let seg_end (select (ge comma 0) comma n))
+        (let seg_len (sub seg_end pos))
+        (if (and (eq seg_len cn) (call cur::slices_eq device_caps pos seg_len cap 0 cn))
+          (then (ret true)))
+        (if (lt seg_end n) (then (set pos (add seg_end 1))) (else (set pos n))))
+      (ret false)))
 
   (fn render_linux_desktop_entry
     (params (ref m AppManifest) (ref exec_path bytes))

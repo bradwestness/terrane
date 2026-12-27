@@ -8,6 +8,15 @@
     (field raw bytes)
     (field count i64))
 
+  (struct DeviceState
+    (field orient bytes)
+    (field conn bytes)
+    (field sensor_on bool)
+    (field tilt_text bytes)
+    (field gps_text bytes)
+    (field photo_url bytes)
+    (field notice bytes))
+
   (fn sanitize_title
     (params (ref title bytes))
     (eff alloc)
@@ -269,4 +278,45 @@
         (set i (add i 1)))
       (if (gt acc 31) (then (ret -1)))
       (ret acc)))
+
+  (fn device_state_new
+    (params)
+    (eff alloc)
+    (ret DeviceState)
+    (body
+      (ret (new DeviceState "Portrait" "Online" false "Tilt: idle" "GPS: tap to tag location" "" ""))))
+
+  (fn format_tilt_text
+    (params (val x_milli i64) (val y_milli i64))
+    (eff alloc)
+    (req (and (ge x_milli -100000) (le x_milli 100000) (ge y_milli -100000) (le y_milli 100000)))
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "Tilt X:"))
+      (do (call sb::str_buf_push_i64 b x_milli))
+      (do (call sb::str_buf_push_bytes b " Y:"))
+      (do (call sb::str_buf_push_i64 b y_milli))
+      (do (call sb::str_buf_push_bytes b " mg"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 8) (then (ret "Tilt: 0g")))
+      (ret out)))
+
+  (fn format_perm_notice
+    (params (ref perm_name bytes))
+    (eff alloc)
+    (req (le (len perm_name) 64))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (if (eq (len perm_name) 0)
+        (then (ret "Permission denied (enable in Settings)")))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "Permission denied: "))
+      (do (call sb::str_buf_push_bytes b perm_name))
+      (do (call sb::str_buf_push_bytes b " (enable in Settings)"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 16) (then (ret "Permission denied (enable in Settings)")))
+      (ret out)))
 )

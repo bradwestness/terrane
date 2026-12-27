@@ -1,4 +1,4 @@
-<!-- @params theme: bytes, summary: bytes, list_html: raw, pave_runtime: raw -->
+<!-- @params theme: bytes, summary: bytes, device_html: raw, list_html: raw, pave_runtime: raw -->
 <!doctype html>
 <html lang="en" data-theme="{{ theme }}">
 <head>
@@ -30,6 +30,16 @@
     .empty { padding:28px 16px; text-align:center; border-radius:14px; background:var(--card); border:1px dashed var(--border); color:var(--muted); }
     .foot { margin-top:14px; display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); }
     .link-btn { background:none; border:none; color:var(--accent); font-size:12px; font-weight:600; cursor:pointer; padding:6px 0; }
+    .dev-card { margin-bottom:14px; padding:12px; border-radius:14px; background:var(--card); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px; }
+    .dev-top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+    .dev-chips { display:flex; flex-wrap:wrap; gap:6px; }
+    .chip { background:var(--pill); color:var(--muted); padding:4px 8px; border-radius:8px; font-size:11px; font-weight:600; }
+    .dev-btns { display:flex; gap:6px; }
+    .dev-btn { display:inline-flex; align-items:center; gap:5px; min-height:36px; padding:0 10px; border-radius:10px; border:1px solid var(--border); background:var(--pill); color:var(--text); font-size:12px; font-weight:600; cursor:pointer; }
+    .dev-btn.active { border-color:var(--accent); color:var(--accent); }
+    .dev-gps { font-size:12px; color:var(--muted); font-family:ui-monospace,monospace; }
+    .dev-notice { padding:8px 10px; border-radius:10px; background:rgba(244,63,94,0.14); color:var(--danger); font-size:12px; font-weight:600; }
+    .snap-img { width:100%; max-height:180px; object-fit:cover; border-radius:10px; border:1px solid var(--border); }
   </style>
 </head>
 <body>
@@ -60,6 +70,8 @@
       </button>
     </div>
   </header>
+
+  <section id="device-panel">@raw(device_html)</section>
 
   <form class="add-form" pave-action="add">
     <input class="add-input" type="text" name="title" placeholder="Add a verified note..." maxlength="120" required>

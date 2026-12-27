@@ -86,3 +86,27 @@ Parses a non-negative decimal note index `0..=31` from an action payload (return
 | "32" | -1 |
 | "" | -1 |
 | "abc" | -1 |
+
+### `device_state_new() -> DeviceState`
+Creates initial mobile device UI state (`Portrait`, `Online`, sensor stopped, no photo/notice).
+- Unchecked: `constructs default DeviceState record`
+
+### `format_tilt_text(x_milli: int, y_milli: int) -> bytes`
+Formats fixed-point accelerometer milli-g values cleanly as `"Tilt X:<x> Y:<y> mg"`.
+- Given `-100000 <= x_milli <= 100000 and -100000 <= y_milli <= 100000`
+- Returns `len(result) >= 8`
+
+| x_milli | y_milli | returns |
+| --- | --- | --- |
+| -1250 | 9810 | "Tilt X:-1250 Y:9810 mg" |
+| 0 | 0 | "Tilt X:0 Y:0 mg" |
+
+### `format_perm_notice(perm_name: bytes) -> bytes`
+Formats a user-friendly permission-denied fallback banner for `perm_name`.
+- Given `len(perm_name) <= 64`
+- Returns `len(result) >= 16`
+
+| perm_name | returns |
+| --- | --- |
+| "camera" | "Permission denied: camera (enable in Settings)" |
+| "" | "Permission denied (enable in Settings)" |
