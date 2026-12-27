@@ -1,0 +1,34 @@
+; Opt-in outbound HTTP/HTTPS JSON webhook sink connector (`ext/weir/conn_http`).
+(module ext/weir/conn_http
+  (use std/alloc/str_buf as sb)
+  (use ext/http/client as hcli)
+  (use ext/weir/envelope as env)
+
+  (fn webhook_post_once
+    (params (ref cli hcli::HttpClient) (ref r env::RouteResult))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let _kind (call env::sink_kind_name env::SINK_WEBHOOK))
+      (let hdrs (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes hdrs "Content-Type: application/json\r\nAccept: application/json\r\n"))
+      (if (gt (len (get r out_key)) 0)
+        (then (do (call sb::str_buf_push_bytes hdrs "X-Weir-Key: "))
+              (do (call sb::str_buf_push_bytes hdrs (get r out_key)))
+              (do (call sb::str_buf_push_bytes hdrs "\r\n"))))
+      (let resp (call hcli::client_send cli "POST" "" (call sb::str_buf_finish hdrs) (get r out_payload)))
+      (if (and (ge (get resp status) 200) (lt (get resp status) 300)) (then (ret 0)))
+      (ret -1)))
+
+  (fn webhook_sink_write
+    (params (ref url bytes) (val timeout_ms i64))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (let tmo (select (lt timeout_ms 100) 100 (select (gt timeout_ms 60000) 60000 timeout_ms)))
+      (let cli0 (call hcli::client_new url))
+      (let cli1 (call hcli::client_with_timeouts cli0 tmo tmo))
+      (let cli (call hcli::client_with_retry cli1 1 50 200 false))
+      (ret (lambda env::SinkWriteFn (cap (cli hcli::HttpClient)) (params (val r env::RouteResult))
+             (ret (call webhook_post_once cli r))))))
+)

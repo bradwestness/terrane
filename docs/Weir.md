@@ -64,6 +64,25 @@ All five modules in `ext/weir` are strictly **`Only: alloc`** (zero ambient `net
 | **`ext/weir/runtime`** | Live `WeirEngine`, unified connector envelopes & SQL snapshots | `engine_new`, `engine_apply_signal_route`, `engine_drain_stock`, `engine_step_gates`, `engine_is_conserved`, `engine_snapshot_json`, `engine_envelope_json`, `engine_sql_snapshot_ddl`, `engine_sql_snapshot_insert` |
 | **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard, What-If Simulator & SSE renderer | `ui_dashboard_html`, `ui_simulate_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_prometheus_metrics`, `ui_http_response` |
 | **`ext/weir/cache`** | FusionCache-style L1/L2 + Cross-Pod Backplane Valve Cache (over [[`ext/cache`|Ext-Cache]]) | `weir_cache_new`, `weir_cache_lookup`, `weir_cache_populate`, `weir_cache_write_through`, `weir_cache_bust_key`, `weir_cache_bust_tag`, `weir_cache_receive_backplane`, `weir_cache_stats_json` |
+| **`ext/weir/envelope`** | Unified cross-protocol `SignalEnvelope`, `RouteResult`, `WorkerPolicy` & verified worker resilience FSM (`Only: alloc`) | `envelope_new`, `route_result_new`, `route_result_dlq`, `worker_policy_default`, `worker_policy_new`, `worker_fsm_step`, `envelope_to_json` |
+| **`ext/weir/host`** | Headless fault-isolated multi-source / multi-sink `WeirHost` service runtime (`~45 KB` Wasm, zero `ext/http` dep) | `weir_host_new`, `weir_host_register_sink`, `weir_host_spawn_source`, `weir_host_spawn_interval`, `weir_host_spawn_cron`, `weir_host_ingest`, `weir_host_ingestor`, `weir_host_workers_json`, `weir_host_prometheus_text`, `weir_host_stop` |
+| **`ext/weir/http_host`** | Optional single-binary HTTP API + `POST /webhooks/:id` + `/healthz` + `/readyz` + `/api/workers` + `/metrics` + Control-Plane UI | `weir_http_serve`, `weir_http_serve_listener`, `weir_http_handle`, `weir_http_noop_api` |
+| **`ext/weir/conn_*`** | Thin, opt-in protocol adapters (`conn_kafka`, `conn_amqp`, `conn_nats`, `conn_jobs`, `conn_http`) | `kafka_source_poll`/`kafka_sink_write`, `amqp_source_poll`/`amqp_sink_write`, `nats_source_poll`/`nats_sink_write`, `sqlite_jobs_source_poll`/`sqlite_outbox_sink_write`, `webhook_sink_write` |
+
+---
+
+## Multi-Source / Multi-Sink Service Runtime & Fault Isolation (`ext/weir/host` + `ext/weir/http_host`)
+
+Real event-driven services rarely have a single broker or a single sink. **`ext/weir/host`** lets one bare-metal Terrane binary combine heterogeneous sources—multiple Kafka topics (`ext/weir/conn_kafka`), AMQP queues (`ext/weir/conn_amqp`), NATS subjects (`ext/weir/conn_nats`), scheduled interval/cron pollers (`weir_host_spawn_interval` / `weir_host_spawn_cron`, e.g., periodic email inbox checks), durable `ext/jobs` queues (`ext/weir/conn_jobs`), inbound HTTP webhooks (`POST /webhooks/:signal_id`), and custom HTTP API routes—routing and transforming every event through the same `ext/rules` / `ext/cel` valve pipeline into heterogeneous sinks (Kafka, AMQP, NATS, outbound webhooks via `ext/weir/conn_http`, or durable SQLite `_terrane_outbox` DLQ).
+
+### Per-Worker Blast-Radius Isolation
+- **Independent OS thread + `CircuitBreaker` + AWS full-jitter backoff per source:** If one Kafka broker or queue becomes unreachable (`STEP_TRANSIENT`), *only* that worker enters `backoff` -> `circuit_open` -> `HALF_OPEN` auto-recovery. Sibling consumers, inbound webhooks, and your custom HTTP API continue serving with zero downtime.
+- **Fatal error containment:** Returning `STEP_FATAL` halts *only* the misconfigured worker (`state = "fatal"`) without crashing the process or triggering host shutdown.
+- **Per-sink circuit breakers & automatic DLQ shedding:** Each registered sink tracks its own `CircuitBreaker` and full-jitter retries; when a downstream sink is down or trips open, events automatically shed to the registered durable DLQ sink (e.g. `conn_jobs::sqlite_outbox_sink_write`).
+- **Nuanced Kubernetes probes (`/healthz` vs `/readyz`):**
+  - `GET /healthz` stays `200 OK` while the HTTP host and core `WeirEngine` are alive (preventing K8s crash-loops when an upstream broker blips).
+  - `GET /readyz` checks host lifecycle + per-source criticality (`CRIT_DEGRADABLE` keeps `/readyz` `200 OK` with `"status": "degraded"`; `CRIT_CRITICAL` flips `/readyz` to `503` if that critical worker opens/fails).
+  - `GET /api/workers` and `GET /metrics` expose live per-worker state, breaker state, restarts, events, and per-sink deliveries / DLQ sheds.
 
 ---
 

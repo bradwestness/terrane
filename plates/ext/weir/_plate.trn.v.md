@@ -32,22 +32,51 @@ Provides:
   W3C `traceparent`), lock-free Weir latency histograms, per-stock utilization gauges, unified
   Prometheus `/metrics` (merging Weir + per-stock + process runtime + optional `ext/cache/otel`),
   and batched OTLP/HTTP JSON export via `ext/otel/otlp::MetricBatch`.
+- **`ext/weir/envelope` (`Only: alloc`):** Unified cross-protocol `SignalEnvelope`, `RouteResult`,
+  Z3-proved bounded `WorkerPolicy`, and exhaustively verified Mermaid `stateDiagram-v2` worker
+  resilience FSM (`STARTING`/`HEALTHY`/`BACKOFF`/`CIRCUIT_OPEN`/`FATAL`/`STOPPED`).
+- **`ext/weir/host` (`Only: alloc, async, clock, fs, io, net, rng`):** Headless, fault-isolated
+  multi-source / multi-sink `WeirHost` service runtime combining pluggable background source
+  workers (each on its own OS thread with independent `CircuitBreaker` + AWS full-jitter backoff),
+  per-sink breakers with automatic DLQ shedding, built-in cron/interval pollers, and lock-free
+  JSON + Prometheus worker/sink telemetry (`~45 KB` Wasm, zero `ext/http` dependency).
+- **`ext/weir/http_host` (`Only: alloc, async, clock, fs, io, net, rng`):** Optional unified HTTP
+  server layering custom application API routes, `POST /webhooks/:id`, `/healthz`,
+  criticality-aware `/readyz`, `/api/workers`, `/metrics`, and the zero-Node Weir Control-Plane UI
+  on top of `WeirHost` + `ext/http/app`.
+- **`ext/weir/conn_http`, `ext/weir/conn_kafka`, `ext/weir/conn_amqp`, `ext/weir/conn_nats`, `ext/weir/conn_jobs`:**
+  Thin, opt-in protocol connector adapters bridging outbound HTTP webhooks, `ext/kafka`,
+  `ext/amqp`, `ext/nats`, and `ext/jobs` (SQLite durable queues & transactional outbox) directly
+  into `WeirHost` sources and sinks without coupling unused broker clients into your binary.
 
 ## Permissions
-- Only: `alloc, async, clock, io, rng`
+- Only: `alloc, async, clock, fs, http, io, net, rng`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/async` (allow: `alloc, async`)
 - `std/html` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/text` (allow: `alloc`)
+- `std/time` (allow: `alloc, clock`)
+- `std/http` (allow: `alloc, net`)
+- `std/net` (allow: `alloc, fs, net`)
 - `ext/cache` (allow: `alloc`)
 - `ext/otel` (allow: `alloc, async, clock, io, rng`)
+- `ext/resilience` (allow: `alloc, clock, rng`)
+- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)
+- `ext/http` (allow: `alloc, async, clock, fs, http, io, net, rng`)
+- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
+- `ext/amqp` (allow: `alloc, clock, fs, net, rng`)
+- `ext/nats` (allow: `alloc, clock, fs, net, rng`)
+- `ext/sqlite` (allow: `alloc, fs, io`)
+- `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 128 KB
-- Memory: <= 4 MB
-- Fuel: <= 20,000,000
+- Wasm size: <= 352 KB
+- Memory: <= 16 MB
+- Fuel: <= 50,000,000
 - Max fn params: <= 10
 - Max fn branches: <= 35
 - Max file lines: <= 500

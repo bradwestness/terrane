@@ -53,6 +53,7 @@
   ; 16: rt_copy_off   17: struct_cnt        18: field_cnt     19: enum_cnt
   ; 20: var_cnt       21..45,50..59: OS/runtime fn offsets    46: iat_reloc_cnt
   ; 144: prof_mode    155: checked_bounds (1 on --no-verify, 0 on Z3-verified builds)
+  ; 156: ios_mode     157: ftype_cnt      158: rt_oom_abort
   (struct EmitState
     (field st buf)
     (field code bytes)

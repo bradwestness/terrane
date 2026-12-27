@@ -1,0 +1,63 @@
+; Opt-in NATS Core & Headers source & sink connector adapter (`ext/weir/conn_nats`).
+(module ext/weir/conn_nats
+  (use std/time/clock as clk)
+  (use ext/nats/client as nc)
+  (use ext/weir/envelope as env)
+
+  (fn nats_poll_step
+    (params (val ingest env::IngestFn) (ref cfg nc::NatsConfig)
+            (ref subject bytes) (ref queue_group bytes) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut conn (call nc::nats_connect cfg))
+      (if (not (call nc::nats_is_open conn)) (then (ret env::STEP_TRANSIENT)))
+      (let sid (call nc::nats_subscribe conn subject queue_group))
+      (if (le sid 0)
+        (then (do (call nc::nats_close conn)) (ret env::STEP_TRANSIENT)))
+      (let msg (call nc::nats_next_msg conn))
+      (do (call nc::nats_close conn))
+      (if (not (get msg ok)) (then (ret env::STEP_TRANSIENT)))
+      (let subj (select (gt (len (get msg subject)) 0) (get msg subject) subject))
+      (let ev (call env::envelope_new signal_id env::SRC_NATS subj subj "" 1 (get msg headers) (get msg payload) (call clk::now_ms)))
+      (let routed (call_fn ingest ev))
+      (if (lt routed 0) (then (ret env::STEP_TRANSIENT)))
+      (ret 1)))
+
+  (fn nats_source_poll
+    (params (val ingest env::IngestFn) (ref cfg nc::NatsConfig)
+            (ref subject bytes) (ref queue_group bytes) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (cfg nc::NatsConfig) (subject bytes)
+                  (queue_group bytes) (signal_id bytes))
+             (params)
+             (ret (call nats_poll_step ingest cfg subject queue_group signal_id))))))
+
+  (fn nats_sink_once
+    (params (ref cfg nc::NatsConfig) (ref subject bytes) (ref r env::RouteResult))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let _k (call env::sink_kind_name env::SINK_NATS))
+      (let_mut conn (call nc::nats_connect cfg))
+      (if (not (call nc::nats_is_open conn)) (then (ret -1)))
+      (let_mut ok false)
+      (if (gt (len (get r out_headers_kv)) 0)
+        (then (set ok (call nc::nats_publish_headers conn subject "" (get r out_headers_kv) (get r out_payload))))
+        (else (set ok (call nc::nats_publish conn subject (get r out_payload)))))
+      (do (call nc::nats_close conn))
+      (ret (select ok 0 -1))))
+
+  (fn nats_sink_write
+    (params (ref cfg nc::NatsConfig) (ref subject bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (cfg nc::NatsConfig) (subject bytes))
+             (params (val r env::RouteResult))
+             (ret (call nats_sink_once cfg subject r))))))
+)

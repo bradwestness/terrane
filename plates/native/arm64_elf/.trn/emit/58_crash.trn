@@ -33,7 +33,7 @@
       (let cba (add base 52))
       (let cbd (sub 0 (shr_u cba 12)))
       (do (call cs::patch_u32_le ctx cba (bor (bor (bor 2415919104 (shl (band cbd 3) 29)) (shl (band (shr cbd 2) 524287) 5)) 19)))
-      (store (get ctx st) 120 (add base 980))
+      (store (get ctx st) 158 (add base 980))
       (store (get ctx st) 121 (add base 1000))
       (store (get ctx st) 122 (add base 56))
       (ret unit)))

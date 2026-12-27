@@ -1,0 +1,181 @@
+# ext/weir/host
+
+Fault-isolated, multi-source / multi-sink **Weir Service Host** (`ext/weir/host`) for running a
+single-binary Terrane service combining heterogeneous background event consumers (Kafka, AMQP,
+NATS, scheduled cron/interval pollers, durable `ext/jobs` queues, or custom adapters), a shared
+thread-safe `WeirEngine` + rules-engine router, resilient per-sink fan-out with automatic DLQ
+shedding, and an optional unified HTTP server hosting custom application API routes,
+`POST /webhooks/:signal_id` ingress, `/healthz`, criticality-aware `/readyz`, `/api/workers`,
+unified Prometheus `/metrics`, and the zero-Node Weir Control-Plane UI.
+
+Every background source worker runs on its own OS thread with its own independent
+`CircuitBreaker` and AWS full-jitter exponential backoff (`ext/resilience/{breaker,backoff}`). A
+transient broker outage (`STEP_TRANSIENT`) backs off, opens the circuit, probes in `HALF_OPEN`,
+and auto-recovers **only that consumer**—never crashing or interrupting the HTTP API, webhook
+ingress, or sibling consumers.
+
+## Constants
+- `MAX_WORKERS = 32`
+- `MAX_SINKS = 32`
+
+## Permissions
+- Only: `alloc, async, clock, fs, io, net, rng`
+
+## Dependencies
+- `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
+- `std/async` (allow: `alloc, async`)
+- `std/json` (allow: `alloc`)
+- `std/text` (allow: `alloc`)
+- `std/time` (allow: `alloc, clock`)
+- `std/http` (allow: `alloc, net`)
+- `ext/resilience` (allow: `alloc, clock, rng`)
+- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)
+- `ext/otel` (allow: `alloc, async, clock, io, rng`)
+- `ext/weir/stock` (allow: `alloc`)
+- `ext/weir/graph` (allow: `alloc`)
+- `ext/weir/runtime` (allow: `alloc`)
+- `ext/weir/otel` (allow: `alloc, async, clock, io, rng`)
+- `ext/weir/envelope` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 192 KB
+- Memory: <= 8 MB
+- Fuel: <= 20,000,000
+- Max fn params: <= 10
+- Max fn branches: <= 35
+- Max file lines: <= 500
+- Overflow: checked
+
+## Guidance
+- Create a `WeirHost` via `weir_host_new(service_name, graph, router_fn, sink_dispatch_fn)`, register sinks (`weir_host_register_sink`), spawn heterogeneous background sources (`weir_host_spawn_source`, `weir_host_spawn_interval`, `weir_host_spawn_cron`), and optionally expose custom HTTP API + webhooks + control-plane UI via `weir_host_serve` or `weir_host_serve_listener`.
+- Use `weir_host_noop_api()` when you want Weir's built-in webhooks, probes, `/api/workers`, `/metrics`, and dashboard without custom HTTP API routes, or pass your own `ApiHandlerFn` to serve application endpoints on the same port.
+- Use `ext/weir/conn_{http,kafka,amqp,nats,jobs}` for opt-in protocol connectors (outbound HTTP webhooks, Kafka, AMQP, NATS, and SQLite durable queues/outbox).
+
+## Behavior
+
+### `weir_host_new(service_name: bytes, g: ext/weir/graph::WeirGraph, router: ext/weir/envelope::ValveRouterFn, sink_dispatch: ext/weir/envelope::SinkWriteFn) -> WeirHost`
+Creates a thread-safe `WeirHost` wrapping a validated `WeirEngine` atomic mirror, `WeirOtelMetrics`,
+monotonic lifecycle phase (`ext/host/lifecycle`), root `CancelToken`, CAS spinlock, and up to
+`MAX_WORKERS` (`32`) background source slots and `MAX_SINKS` (`32`) tracked sink slots.
+- Unchecked: `allocates WeirHost state with hardware atomic lock, engine mirror, and cancel token`
+
+### `weir_host_token(h: WeirHost) -> ext/host/worker::CancelToken`
+Returns the host's root `CancelToken` shared across all background workers and HTTP listeners for
+coordinated `SIGINT`/`SIGTERM` shutdown.
+- Unchecked: `trivial field accessor on WeirHost`
+
+### `weir_host_is_ok(h: WeirHost) -> bool`
+Returns `true` iff the underlying `WeirEngine` topology validated cleanly.
+- Unchecked: `reads engine.ok field`
+
+### `weir_host_register_sink(h: WeirHost, sink_id: bytes, sink_kind: int, is_dlq: bool, policy: ext/weir/envelope::WorkerPolicy) -> int`
+Registers a named sink (or primary DLQ sink when `is_dlq == true`) with its own independent
+`CircuitBreaker` and full-jitter retry policy, returning its assigned index `0..31` or `-1` on
+invalid/duplicate ID or capacity exhaustion.
+- Returns `-1 <= result < 32`
+- Unchecked: `registers sink metadata and breaker state under HostLock`
+
+### `weir_host_spawn_source(h: WeirHost, name: bytes, signal_id: bytes, source_kind: int, channel: bytes, policy: ext/weir/envelope::WorkerPolicy, poll: ext/weir/envelope::SourcePollFn) -> int`
+Registers and spawns an isolated OS-thread background source worker for `signal_id`. The worker
+runs `poll(tok)` in a per-tick `(arena_scope ...)`: returning `>= 0` marks it `WORKER_HEALTHY`;
+returning `STEP_TRANSIENT` (`-1`) applies AWS full-jitter exponential backoff and trips its own
+`CircuitBreaker` to `WORKER_CIRCUIT_OPEN` with `HALF_OPEN` auto-recovery; returning `STEP_FATAL`
+(`-2`) halts only this worker in `WORKER_FATAL` without affecting sibling workers or the HTTP API.
+Returns the worker index `0..31` or `-1` on error.
+- Returns `-1 <= result < 32`
+- Unchecked: `spawns fault-isolated OS thread running resilient worker loop`
+
+### `weir_host_spawn_interval(h: WeirHost, name: bytes, signal_id: bytes, channel: bytes, interval_ms: int, policy: ext/weir/envelope::WorkerPolicy, on_tick: ext/weir/envelope::SourcePollFn) -> int`
+Spawns a fault-isolated periodic interval poller (e.g., email inbox check, external API poller, or
+reconciliation job) running `on_tick(tok)` every `interval_ms` milliseconds with full per-worker
+jittered retry and circuit-breaker isolation.
+- Returns `-1 <= result < 32`
+- Unchecked: `spawns interval-paced fault-isolated background worker thread`
+
+### `weir_host_spawn_cron(h: WeirHost, name: bytes, signal_id: bytes, channel: bytes, expr: ext/host/cron::CronExpr, policy: ext/weir/envelope::WorkerPolicy, on_tick: ext/weir/envelope::SourcePollFn) -> int`
+Spawns a fault-isolated UTC cron-scheduled source worker driven by `ext/host/cron::cron_next_after`
+with cancelable sleep and per-worker jittered retry / circuit-breaker recovery on transient errors.
+- Returns `-1 <= result < 32`
+- Unchecked: `spawns cron-scheduled fault-isolated background worker thread`
+
+### `weir_host_ingest(h: WeirHost, ev: ext/weir/envelope::SignalEnvelope) -> int`
+Unified thread-safe ingestion pipeline called by background source workers, HTTP webhook ingress,
+and custom HTTP API handlers. Runs `router(ev)`, applies bounded stock & damping-gate conservation
+under `HostLock`, dispatches to the target sink through its independent `CircuitBreaker` +
+full-jitter retry loop (automatically shedding to the registered DLQ sink when damped or when the
+primary sink is open/failing), and updates `WeirOtelMetrics`. Returns the routed topology node
+index (`>= 0`) or `-1` on invalid host/routing.
+- Returns `result >= -1`
+- Unchecked: `executes thread-safe Weir routing, sink breaker dispatch, DLQ shedding, and OTel accounting`
+
+### `weir_host_ingestor(h: WeirHost) -> ext/weir/envelope::IngestFn`
+Returns a pluggable `IngestFn` closure bound to `h` for wiring decoupled protocol source
+connectors (`ext/weir/conn_{kafka,amqp,nats,jobs}`) directly into `weir_host_ingest(h, ev)`.
+- Unchecked: `constructs IngestFn closure bound to WeirHost`
+
+### `weir_host_worker_state(h: WeirHost, worker_idx: int) -> int`
+Returns the live `WORKER_*` state (`0..=5`) of `worker_idx` (or `WORKER_STOPPED` if out of range).
+- Returns `0 <= result <= 5`
+- Unchecked: `reads atomic-synchronized worker state slot`
+
+### `weir_host_worker_restarts(h: WeirHost, worker_idx: int) -> int`
+Returns the cumulative transient retry/restart count recorded for `worker_idx`.
+- Returns `result >= 0`
+- Unchecked: `reads atomic-synchronized worker restart counter`
+
+### `weir_host_worker_events(h: WeirHost, worker_idx: int) -> int`
+Returns the cumulative processed event count recorded for `worker_idx`.
+- Returns `result >= 0`
+- Unchecked: `reads atomic-synchronized worker event counter`
+
+### `weir_host_sink_delivered(h: WeirHost, sink_idx: int) -> int`
+Returns the cumulative successfully delivered event count for `sink_idx`.
+- Returns `result >= 0`
+- Unchecked: `reads atomic-synchronized sink delivered counter`
+
+### `weir_host_sink_dlq_shed(h: WeirHost, sink_idx: int) -> int`
+Returns the cumulative count of events shed from `sink_idx` to the DLQ sink due to sink breaker
+openness or exhausted retries.
+- Returns `result >= 0`
+- Unchecked: `reads atomic-synchronized sink DLQ shed counter`
+
+### `weir_host_engine_snapshot(h: WeirHost) -> ext/weir/runtime::WeirEngine`
+Returns a lock-protected, immutable point-in-time snapshot of `h`'s live `WeirEngine` for UI
+rendering, conservation inspection, or custom HTTP API endpoints.
+- Unchecked: `copies live engine buffers under HostLock`
+
+### `weir_host_is_live(h: WeirHost) -> bool`
+Returns `true` while the host process and core `WeirEngine` are alive (`phase != STOPPED` and not
+failed), remaining `true` even when individual background consumers are in `BACKOFF` or
+`CIRCUIT_OPEN` so Kubernetes does not crash-loop the HTTP API.
+- Unchecked: `checks HostState liveness under HostLock`
+
+### `weir_host_is_ready(h: WeirHost) -> bool`
+Returns `true` iff the host is `STARTED` and no `CRIT_CRITICAL` worker is currently in
+`WORKER_CIRCUIT_OPEN` or `WORKER_FATAL`.
+- Unchecked: `evaluates HostState readiness and critical worker states under HostLock`
+
+### `weir_host_is_degraded(h: WeirHost) -> bool`
+Returns `true` when any active worker is in `WORKER_BACKOFF`, `WORKER_CIRCUIT_OPEN`, or
+`WORKER_FATAL`, or any sink circuit breaker is currently `OPEN`.
+- Unchecked: `scans worker and sink health slots under HostLock`
+
+### `weir_host_workers_json(h: WeirHost) -> bytes`
+Serializes host liveness/readiness/degraded status, every registered background worker (name,
+signal, source kind, channel, live state, breaker state, criticality, consecutive failures,
+restarts, processed events, next retry timestamp), and every registered sink as RFC 8259 JSON.
+- Returns `len(result) >= 2`
+- Unchecked: `formats RFC 8259 JSON worker/sink telemetry under HostLock`
+
+### `weir_host_prometheus_text(h: WeirHost, extra_prom: bytes) -> bytes`
+Renders unified Prometheus / OpenMetrics text combining `WeirOtelMetrics`, per-stock levels,
+process runtime metrics, per-worker health/restart/breaker gauges & counters, per-sink
+delivery/failure/DLQ-shed counters, and optional `extra_prom`.
+- Returns `len(result) >= 32`
+- Unchecked: `composes unified WeirHost Prometheus exposition text under HostLock`
+
+### `weir_host_stop(h: WeirHost, drain_timeout_ms: int) -> bool`
+Triggers the shared `CancelToken`, transitions `HostState` to `STOPPING`, joins every spawned
+background source thread via `std/async/atomic::thread_join`, and marks `HostState` `STOPPED`.
+- Unchecked: `coordinates graceful worker cancellation and OS thread joins`
