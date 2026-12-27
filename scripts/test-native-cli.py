@@ -26292,16 +26292,16 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
-        """Verifies Weir (`ext/weir/{stock,graph,sim,runtime,ui,cache}`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 6 Weir specs
+        """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
+        # 1. Verify all 15 Weir specs (core, cache, otel, envelope, host, http_host, and 5 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "7/7 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "15/15 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI + Weir Valve Cache)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, and Host suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "3/3 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "5/5 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -27180,7 +27180,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"3/3 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        assert b"5/5 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
