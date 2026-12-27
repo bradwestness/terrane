@@ -16,7 +16,9 @@
     (field categories bytes)
     (field single_instance bool)
     (field args bytes)
-    (field device_caps bytes))
+    (field device_caps bytes)
+    (field android_shell bytes)
+    (field ios_shell bytes))
 
   (fn default_pave_icon_svg
     (params)
@@ -382,6 +384,10 @@
         (then (set_field m args clean) (ret unit)))
       (if (or (call cur::bytes_eq_ci key "device") (call cur::bytes_eq_ci key "devices") (call cur::bytes_eq_ci key "device_caps") (call cur::bytes_eq_ci key "device-caps"))
         (then (set_field m device_caps (call normalize_device_caps clean)) (ret unit)))
+      (if (or (call cur::bytes_eq_ci key "androidshell") (call cur::bytes_eq_ci key "android_shell") (call cur::bytes_eq_ci key "android-shell"))
+        (then (set_field m android_shell clean) (ret unit)))
+      (if (or (call cur::bytes_eq_ci key "iosshell") (call cur::bytes_eq_ci key "ios_shell") (call cur::bytes_eq_ci key "ios-shell"))
+        (then (set_field m ios_shell clean) (ret unit)))
       (ret unit)))
 
   (fn parse_app_manifest
@@ -392,7 +398,7 @@
     (body
       (let def_id (call sanitize_app_id fallback_slug "terrane-app"))
       (let def_name (select (gt (len fallback_slug) 0) (call sanitize_line fallback_slug) def_id))
-      (let m (new AppManifest false def_id def_name "" "" "window" "system" 800 600 "Utility;" true "" ""))
+      (let m (new AppManifest false def_id def_name "" "" "window" "system" 800 600 "Utility;" true "" "" "" ""))
       (let n (len spec_src))
       (let_mut pos 0)
       (let_mut in_app false)

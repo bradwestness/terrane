@@ -44,8 +44,9 @@ tile icon (`1150` bytes: `ICONDIR` + `ICONDIRENTRY` + `BITMAPINFOHEADER` + BGRA 
 ### `parse_app_manifest(spec_src: bytes, fallback_slug: bytes) -> AppManifest`
 
 Parses the optional `## App` section of a `_plate.trn.v.md` manifest (`Id`, `Name`, `Icon`,
-`TrayIcon`, `Mode`, `Theme`, `Window`, `Categories`, `SingleInstance`, `Args`, `Device`),
-sanitizing identifiers and single-line values and filling clean defaults from `fallback_slug`.
+`TrayIcon`, `Mode`, `Theme`, `Window`, `Categories`, `SingleInstance`, `Args`, `Device`,
+`AndroidShell`, `IosShell`), sanitizing identifiers and single-line values and filling clean
+defaults from `fallback_slug`.
 
 - Given `len(spec_src) <= 1048576 and len(fallback_slug) <= 128`
 - Unchecked: `parses ## App bullets into an AppManifest record with sanitized fields`

@@ -3,6 +3,9 @@
 Pure (`Only: alloc`) desktop icon & PE32+ resource bundler for `terrane bundle` / `terrane install`:
 - `default_pave_icon_png(size)` — synthesizes an RFC 2083 RGBA PNG (`32`, `64`, or `128` px) of
   the default Terrane tectonic Pave tile icon using pure-Terrane `std/compress/{deflate,crc32}`.
+- `default_pave_icon_ios_png()` — synthesizes an opaque `1024x1024` RGB PNG (`color_type = 2`,
+  zero alpha channel, Apple App Store & Xcode `actool` compliant) of the default Terrane tectonic
+  Pave tile icon using PNG `Sub`/`Up` scanline filters.
 - `default_pave_icon_icns()` — wraps `128x128` (`ic07`) and `64x64` (`icp6`) PNGs into a valid
   Apple `.icns` container for macOS Finder / Dock (`CFBundleIconFile`).
 - `default_pave_icon_ico_hidpi()` — builds a Windows `.ico` embedding a crisp `64x64` PNG icon
@@ -21,7 +24,7 @@ Pure (`Only: alloc`) desktop icon & PE32+ resource bundler for `terrane bundle` 
 
 ## Limits
 - Wasm size: <= 48 KB
-- Memory: <= 4 MB
+- Memory: <= 8 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10
 - Overflow: checked
@@ -35,6 +38,14 @@ Terrane tectonic Pave tile icon with valid `IHDR`, zlib-compressed `IDAT`, `IEND
 checksums.
 
 - Given `size == 32 or size == 64 or size == 128`
+- Returns `64 <= len(result) <= 1048576`
+
+### `default_pave_icon_ios_png() -> bytes`
+
+Synthesizes an opaque `1024x1024` RGB PNG (`color_type = 2`, zero alpha) of the default Terrane
+tectonic Pave tile icon (filling outer corners with `#0b1120` obsidian for iOS squircle masking)
+for Xcode `Assets.xcassets/AppIcon.appiconset` and Apple App Store validation.
+
 - Returns `64 <= len(result) <= 1048576`
 
 ### `default_pave_icon_icns() -> bytes`

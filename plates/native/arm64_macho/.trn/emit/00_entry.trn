@@ -4,13 +4,63 @@
   (use native/common/a64_isa as a64)
   (use native/common/macho as macho)
 
+  ; Leaf-stub LR guard for iOS in-process library mode (st[156] == 1): saves/restores x29/x30 around bl _trn_ios_svc.
+  (fn a64_wrap_ios_leaf_begin
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret i64)
+    (body
+      (if (ne (load (get ctx st) 156) 1) (then (ret -1)))
+      (do (call a64::a64_insn ctx 2847898621))
+      (ret (load (get ctx st) 0))))
+
+  (fn a64_wrap_ios_leaf_end
+    (params (mut ctx cs::EmitState) (val body_start i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (ne (load (get ctx st) 156) 1) (lt body_start 0)) (then (ret unit)))
+      (let epilogue_off (load (get ctx st) 0))
+      (if (or (lt epilogue_off body_start) (gt epilogue_off 67108864)) (then (ret unit)))
+      (do (call a64::a64_insn ctx 2831252477))
+      (do (call a64::a64_insn ctx 3596551104))
+      (let_mut pos body_start)
+      (while (inv (and (ge pos body_start) (le pos epilogue_off)))
+             (decreases (sub epilogue_off pos))
+             (and (le (add pos 4) epilogue_off) (le (add pos 4) (len (get ctx code))))
+        (let w (bor (bor (load_u8 (get ctx code) pos) (shl (load_u8 (get ctx code) (add pos 1)) 8))
+                    (bor (shl (load_u8 (get ctx code) (add pos 2)) 16) (shl (load_u8 (get ctx code) (add pos 3)) 24))))
+        (if (eq w 3596551104)
+          (then
+            (let disp (band (shr_u (sub epilogue_off pos) 2) 67108863))
+            (do (call cs::patch_u32_le ctx pos (bor 335544320 disp)))))
+        (set pos (add pos 4)))
+      (ret unit)))
+
+  ; Emits C-ABI `_pave_ios_main(x0=in_fd, x1=out_fd, x2=envp)` prologue/mmap/arena/calls/munmap/epilogue.
+  ; Returns `ro_init_bl` offset; registers `main_idx` call reloc at `ro_init_bl + 4`.
+  (fn a64_emit_ios_entry
+    (params (mut ctx cs::EmitState) (val main_idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (do (call cs::emit_raw_bytes ctx "\xfd\x7b\xba\xa9\xfd\x03\x00\x91\xf3\x53\x01\xa9\xf5\x5b\x02\xa9\xf7\x63\x03\xa9\xf9\x6b\x04\xa9\xfb\x73\x05\xa9\xf3\x03\x00\xaa\xf4\x03\x01\xaa\xf5\x03\x02\xaa\x00\x00\x80\xd2\x01\x80\xa0\xd2\x62\x00\x80\xd2\x43\x00\x82\xd2\x04\x00\x80\x92"))
+      (do (call cs::emit_raw_bytes ctx "\x05\x00\x80\xd2\xb0\x18\x80\xd2\x01\x10\x00\xd4\xa2\x02\x00\x54\xfa\x03\x00\xaa\x5f\x03\x00\xf9\x55\x00\x00\xb4\xb5\x22\x00\xd1\x55\x07\x00\xf9\x5f\x0f\x00\xf9\x53\x13\x00\xf9\x54\x17\x00\xf9\x5b\x03\x51\x91\xc9\x7f\xa0\xd2\x5c\x03\x09\x8b"))
+      (let ro_init_bl (load (get ctx st) 0))
+      (do (call a64::a64_insn ctx 2483027968))
+      (do (call cs::add_call_reloc ctx (load (get ctx st) 0) main_idx))
+      (do (call a64::a64_insn ctx 2483027968))
+      (do (call cs::emit_raw_bytes ctx "\xf3\x03\x00\xaa\xe0\x03\x1a\xaa\x01\x80\xa0\xd2\x30\x09\x80\xd2\x01\x10\x00\xd4\xe0\x03\x13\xaa\x02\x00\x00\x14\x00\x00\x80\x92\xfb\x73\x45\xa9\xf9\x6b\x44\xa9\xf7\x63\x43\xa9\xf5\x5b\x42\xa9\xf3\x53\x41\xa9\xfd\x7b\xc6\xa8\xc0\x03\x5f\xd6"))
+      (ret ro_init_bl)))
+
   (fn prepare_inner_a64_macho
     (params (ref source bytes) (val prune_fns bool) (val flags i64))
     (eff alloc)
     (req (le (len source) 8388607))
     (ret cs::EmitState)
     (body
-      (let prof_mode (ne (band flags 1) 0))
+      (let ios_mode (ne (band flags 4) 0))
+      (let prof_mode (and (not ios_mode) (ne (band flags 1) 0)))
       (let chk_bounds (ne (band flags 2) 0))
       (let ast (call cs::parse_source_ast source))
       (if (lt (len ast) 4)
@@ -22,43 +72,51 @@
       (let ctx (call cs::new_emit_state nc))
       (if prof_mode (then (store (get ctx st) 144 1)))
       (if chk_bounds (then (store (get ctx st) 155 1)))
+      (if ios_mode (then (store (get ctx st) 156 1)))
       (do (call cs::collect_module_items ctx source ast first_n))
       (if (ne (load (get ctx st) 1) 1) (then (ret ctx)))
       (let main_idx (load (get ctx st) 11))
       (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       (do (call cs::analyze_reachability ctx source ast prune_fns))
-      ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x400000] populated once at _start (disjoint from db arena).
+      ; Enable MH_PIE-safe runtime descriptor table at [x26 + 0x400000] populated once at entry (disjoint from db arena).
       (store (get ctx st) 101 1)
-      ; _start: SYS_mmap arena -> x27/x28; bl rt_crash_init(x26+0x3F4000); [bl rt_prof_init(x26)]; bl ro_init; bl rt_io_args -> x0; bl main; [bl rt_prof_dump(x26)]; SYS_exit(x0)
-      (do (call a64_emit_mmap_init ctx))
-      (do (call a64::a64_insn ctx 0x914fd340))
-      (let crash_bl (load (get ctx st) 0))
-      (do (call a64::a64_insn ctx 2483027968))
+      (let_mut crash_bl -1)
       (let_mut prof_init_bl -1)
-      (if prof_mode
-        (then
-          (do (call a64::a64_insn ctx 2853831648))
-          (set prof_init_bl (load (get ctx st) 0))
-          (do (call a64::a64_insn ctx 2483027968))))
-      (let ro_init_bl (load (get ctx st) 0))
-      (do (call a64::a64_insn ctx 2483027968))
-      (let args_bl (load (get ctx st) 0))
-      (do (call a64::a64_insn ctx 2483027968))
-      (do (call cs::add_call_reloc ctx (load (get ctx st) 0) main_idx))
-      (do (call a64::a64_insn ctx 2483027968))
+      (let_mut ro_init_bl -1)
+      (let_mut args_bl -1)
       (let_mut prof_dump_bl -1)
-      (if prof_mode
+      (if ios_mode
         (then
-          (do (call a64::a64_insn ctx 2852127731))
-          (do (call a64::a64_insn ctx 2853831648))
-          (set prof_dump_bl (load (get ctx st) 0))
+          (set ro_init_bl (call a64_emit_ios_entry ctx main_idx)))
+        (else
+          ; _start: SYS_mmap arena -> x27/x28; bl rt_crash_init(x26+0x3F4000); [bl rt_prof_init(x26)]; bl ro_init; bl rt_io_args -> x0; bl main; [bl rt_prof_dump(x26)]; SYS_exit(x0)
+          (do (call a64_emit_mmap_init ctx))
+          (do (call a64::a64_insn ctx 0x914fd340))
+          (set crash_bl (load (get ctx st) 0))
           (do (call a64::a64_insn ctx 2483027968))
-          (do (call a64::a64_insn ctx 2853372896))))
-      (do (call a64::a64_insn ctx 3531604016))
-      (do (call a64::a64_insn ctx 3556773889))
-      ; Shared ISA core runtime + Darwin ARM64 OS syscall stubs
+          (if prof_mode
+            (then
+              (do (call a64::a64_insn ctx 2853831648))
+              (set prof_init_bl (load (get ctx st) 0))
+              (do (call a64::a64_insn ctx 2483027968))))
+          (set ro_init_bl (load (get ctx st) 0))
+          (do (call a64::a64_insn ctx 2483027968))
+          (set args_bl (load (get ctx st) 0))
+          (do (call a64::a64_insn ctx 2483027968))
+          (do (call cs::add_call_reloc ctx (load (get ctx st) 0) main_idx))
+          (do (call a64::a64_insn ctx 2483027968))
+          (if prof_mode
+            (then
+              (do (call a64::a64_insn ctx 2852127731))
+              (do (call a64::a64_insn ctx 2853831648))
+              (set prof_dump_bl (load (get ctx st) 0))
+              (do (call a64::a64_insn ctx 2483027968))
+              (do (call a64::a64_insn ctx 2853372896))))
+          (do (call a64::a64_insn ctx 3531604016))
+          (do (call a64::a64_insn ctx 3556773889))))
+      ; Shared ISA core runtime + Darwin ARM64 OS runtime stubs
       (do (call a64::a64_emit_rt_core ctx))
-      (do (call a64_emit_rt_crash ctx))
+      (if (not ios_mode) (then (do (call a64_emit_rt_crash ctx))))
       (do (call a64_emit_rt_prof ctx))
       (do (call a64_emit_rt_io_write_bytes ctx))
       (do (call a64_emit_rt_write_i64 ctx))
@@ -72,8 +130,8 @@
       (do (call a64_emit_rt_proc ctx))
       (do (call a64_emit_rt_mux ctx))
       (do (call a64_emit_rt_ffi ctx))
-      (do (call a64::a64_patch_bl ctx crash_bl (load (get ctx st) 121)))
-      (do (call a64::a64_patch_bl ctx args_bl (load (get ctx st) 26)))
+      (if (ge crash_bl 0) (then (do (call a64::a64_patch_bl ctx crash_bl (load (get ctx st) 121)))))
+      (if (ge args_bl 0) (then (do (call a64::a64_patch_bl ctx args_bl (load (get ctx st) 26)))))
       (if (ge prof_init_bl 0) (then (do (call a64::a64_patch_bl ctx prof_init_bl (load (get ctx st) 146)))))
       (if (ge prof_dump_bl 0) (then (do (call a64::a64_patch_bl ctx prof_dump_bl (load (get ctx st) 147)))))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
@@ -219,4 +277,81 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body (ret (call emit_native_macho_arm64_inner source flags))))
+
+  (fn put_insn_le
+    (params (mut b bytes) (val off i64) (val w i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret unit)
+    (body
+      (store_u8 b off (band w 255))
+      (store_u8 b (add off 1) (band (shr_u w 8) 255))
+      (store_u8 b (add off 2) (band (shr_u w 16) 255))
+      (store_u8 b (add off 3) (band (shr_u w 24) 255))
+      (ret unit)))
+
+  (fn write_ios_svc_trampoline
+    (params (mut b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 96) (len b))))
+    (ret unit)
+    (body
+      (let tr "\xfd\x7b\xb6\xa9\xfd\x03\x00\x91\xe1\x0b\x01\xa9\xe3\x13\x02\xa9\xe5\x1b\x03\xa9\xe7\x23\x04\xa9\xe9\x2b\x05\xa9\xeb\x33\x06\xa9\xed\x3b\x07\xa9\xef\x43\x00\xf9\xe6\x03\x10\xaa\x00\x00\x00\x94\x09\x00\x80\x92\x3f\x00\x09\xab\xef\x43\x40\xf9\xed\x3b\x47\xa9\xeb\x33\x46\xa9\xe9\x2b\x45\xa9\xe7\x23\x44\xa9\xe5\x1b\x43\xa9\xe3\x13\x42\xa9\xe1\x0b\x41\xa9\xfd\x7b\xca\xa8\xc0\x03\x5f\xd6")
+      (copy_bytes b off tr 0 96)
+      (ret unit)))
+
+  (fn finalize_harness_ios_archive_a64_macho
+    (params (ref ctx cs::EmitState) (ref final_code bytes) (val platform i64))
+    (eff alloc)
+    (req (and (le (len final_code) 65011584) (or (eq platform 1) (eq platform 2) (eq platform 7))))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (ne (load (get ctx st) 1) 1) (then (ret (call cs::emit_err_bytes (load (get ctx st) 14)))))
+      (let clen (len final_code))
+      (let rlen (load (get ctx st) 13))
+      (if (or (eq clen 0) (lt rlen 0) (gt rlen (len (get ctx ro))) (gt rlen 524288))
+        (then (ret (call cs::emit_err_bytes 3))))
+      ; Align trampoline to 4-byte boundary and append 96-byte _trn_ios_svc bridge
+      (let tramp_off (mul (div (add clen 3) 4) 4))
+      (let total_code (add tramp_off 96))
+      (let code_out (alloc_bytes total_code))
+      (copy_bytes code_out 0 final_code 0 clen)
+      (do (call write_ios_svc_trampoline code_out tramp_off))
+      ; Replace every svc #0x80 (0xd4001001) in [0..tramp_off) with BL tramp_off
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos tramp_off)))
+             (decreases (sub tramp_off pos))
+             (le (add pos 4) tramp_off)
+        (let w (bor (bor (load_u8 code_out pos) (shl (load_u8 code_out (add pos 1)) 8))
+                    (bor (shl (load_u8 code_out (add pos 2)) 16) (shl (load_u8 code_out (add pos 3)) 24))))
+        (if (eq w 3556773889)
+          (then
+            (let disp (band (shr_u (sub tramp_off pos) 2) 67108863))
+            (do (call put_insn_le code_out pos (bor 2483027968 disp)))))
+        (set pos (add pos 4)))
+      (if (not (call a64::a64_repatch_ro_relocs code_out ctx))
+        (then (ret (call cs::emit_err_bytes 6))))
+      (let obj (call macho::pack_macho_arm64_object code_out (subslice_bytes (get ctx ro) 0 rlen) (add tramp_off 44) platform))
+      (if (or (eq (len obj) 0) (gt (len obj) 67108864)) (then (ret (call cs::emit_err_bytes 3))))
+      (let ar (call macho::pack_bsd_ar_archive "pave_app.o" obj "_pave_ios_main"))
+      (ret (call cs::finish_emit_binary ar))))
+
+  (fn emit_native_ios_archive_arm64_opts
+    (params (ref source bytes) (val flags i64) (val platform i64))
+    (eff alloc)
+    (req (and (le (len source) 8388607) (or (eq platform 1) (eq platform 2) (eq platform 7))))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let ctx (call prepare_inner_a64_macho source true (bor flags 4)))
+      (let st (get ctx st))
+      (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
+      (let clen (load st 0))
+      (let code_buf (get ctx code))
+      (if (or (le clen 0) (gt clen (len code_buf)) (gt clen 65011584))
+        (then (ret (call cs::emit_err_bytes 3))))
+      (let fc (alloc_bytes clen))
+      (copy_bytes fc 0 code_buf 0 clen)
+      (ret (call finalize_harness_ios_archive_a64_macho ctx fc platform))))
 )

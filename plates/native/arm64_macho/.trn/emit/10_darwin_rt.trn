@@ -19,15 +19,19 @@
     (ret unit)
     (body
       (if (not (call cs::is_rt_used ctx 45)) (then (ret unit)))
-      (let st (get ctx st))
-      (store st 45 (load st 0))
+      (store (get ctx st) 45 (load (get ctx st) 0))
+      (let is_ios (eq (load (get ctx st) 156) 1))
+      (let lb (call a64_wrap_ios_leaf_begin ctx))
       (do (call a64::a64_insn ctx 4181721090))
       (do (call a64::a64_insn ctx 4181722113))
-      (do (call a64::a64_insn ctx 3531604000))
+      (if is_ios
+        (then (do (call a64::a64_insn ctx 4181727040)))
+        (else (do (call a64::a64_insn ctx 3531604000))))
       (do (call a64::a64_insn ctx 3531604112))
       (do (call a64::a64_insn ctx 3556773889))
       (do (call a64::a64_insn ctx 3531603968))
-      (do (call a64::a64_insn ctx 3596551104))))
+      (do (call a64::a64_insn ctx 3596551104))
+      (do (call a64_wrap_ios_leaf_end ctx lb))))
 
   ; Emit __rt_write_i64(x0 = signed i64) -> x0 = 0 (30 insns, verified on Apple Silicon).
   (fn a64_emit_rt_write_i64

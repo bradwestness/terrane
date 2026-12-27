@@ -428,8 +428,8 @@
     (eff)
     (ret bool)
     (body
-      (let is_short (or (call std/core/cursor::slices_eq src s l "linux-x86_64" 0 12) (call std/core/cursor::slices_eq src s l "linux-arm64" 0 11) (call std/core/cursor::slices_eq src s l "macos-arm64" 0 11) (call std/core/cursor::slices_eq src s l "windows-x86_64" 0 14) (call std/core/cursor::slices_eq src s l "android-arm64" 0 13) (call std/core/cursor::slices_eq src s l "llvm" 0 4) (call std/core/cursor::slices_eq src s l "llvm-ir" 0 7)))
-      (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22) (call std/core/cursor::slices_eq src s l "aarch64-linux-android" 0 21)))
+      (let is_short (or (call std/core/cursor::slices_eq src s l "linux-x86_64" 0 12) (call std/core/cursor::slices_eq src s l "linux-arm64" 0 11) (call std/core/cursor::slices_eq src s l "macos-arm64" 0 11) (call std/core/cursor::slices_eq src s l "windows-x86_64" 0 14) (call std/core/cursor::slices_eq src s l "android-arm64" 0 13) (call std/core/cursor::slices_eq src s l "ios-arm64" 0 9) (call std/core/cursor::slices_eq src s l "llvm" 0 4) (call std/core/cursor::slices_eq src s l "llvm-ir" 0 7)))
+      (let is_triple (or (call std/core/cursor::slices_eq src s l "x86_64-unknown-linux-gnu" 0 24) (call std/core/cursor::slices_eq src s l "aarch64-unknown-linux-gnu" 0 25) (call std/core/cursor::slices_eq src s l "aarch64-apple-darwin" 0 20) (call std/core/cursor::slices_eq src s l "x86_64-pc-windows-msvc" 0 22) (call std/core/cursor::slices_eq src s l "aarch64-linux-android" 0 21) (call std/core/cursor::slices_eq src s l "aarch64-apple-ios" 0 17)))
       (ret (or is_short is_triple))))
 
   ; Returns `true` if `src[s..s+l]` is a valid oracle grammar format (`gbnf` or `ebnf`).
@@ -726,7 +726,7 @@
                                   (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected trn or spec)\n")))))
                               (else
                                 (if (not (call is_valid_native_target argv_nul vs vl))
-                                  (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, android-arm64, or llvm)\n"))))))))
+                                  (then (ret (call make_err_slice "error: invalid --target '" argv_nul vs vl "' (expected linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, android-arm64, ios-arm64, or llvm)\n"))))))))
                         (if (eq tag TAG_FORMAT)
                           (then
                             (if (not (call is_valid_grammar_format argv_nul vs vl))
