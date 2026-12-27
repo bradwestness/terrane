@@ -22053,6 +22053,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             plates_root = work / "plates"
             plates_root.mkdir()
             shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", plates_root / "ext")
             shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
             shutil.copytree(self.repo_root / "plates" / "pave_desktop", plates_root / "pave_desktop")
             shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
