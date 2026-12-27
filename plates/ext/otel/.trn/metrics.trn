@@ -32,7 +32,7 @@
     (body (ret (new AtomicCounter name help (call at::atomic_new 0)))))
 
   (fn counter_add
-    (params (mut c AtomicCounter) (val delta i64))
+    (params (ref c AtomicCounter) (val delta i64))
     (eff async)
     (ret i64)
     (body
@@ -52,7 +52,7 @@
     (body (ret (new AtomicGauge name help (call at::atomic_new 0)))))
 
   (fn gauge_set
-    (params (mut g AtomicGauge) (val val_in i64))
+    (params (ref g AtomicGauge) (val val_in i64))
     (eff async)
     (ret unit)
     (body
@@ -60,7 +60,7 @@
       (ret unit)))
 
   (fn gauge_add
-    (params (mut g AtomicGauge) (val delta i64))
+    (params (ref g AtomicGauge) (val delta i64))
     (eff async)
     (ret i64)
     (body (ret (call at::atomic_fetch_add (get g val) delta))))
@@ -105,7 +105,7 @@
       (ret HIST_BOUND_COUNT)))
 
   (fn hist_observe
-    (params (mut h AtomicHist) (val val_ms i64))
+    (params (ref h AtomicHist) (val val_ms i64))
     (eff async)
     (ret unit)
     (body

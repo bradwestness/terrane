@@ -725,9 +725,9 @@
               (else
                 (do (call a64_patch_bl ctx coff tgt))))))
         (set ri (add ri 1)))
-      ; Patch __rt_alloc_zero OOM branch -> __rt_oom_abort (st[120]) and optional profiler alloc hook (st[150] -> st[148])
+      ; Patch __rt_alloc_zero OOM branch -> __rt_oom_abort (st[158]) and optional profiler alloc hook (st[150] -> st[148])
       (let oom_p (load (get ctx st) 123))
-      (let oom_t (load (get ctx st) 120))
+      (let oom_t (load (get ctx st) 158))
       (if (and (gt oom_p 0) (gt oom_t 0))
         (then (do (call a64_patch_b ctx oom_p oom_t))))
       (let prof_ap (load (get ctx st) 150))

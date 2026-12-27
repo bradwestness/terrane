@@ -1,0 +1,73 @@
+; Opt-in SQLite durable job queue source & transactional outbox sink connector (`ext/weir/conn_jobs`).
+(module ext/weir/conn_jobs
+  (use std/time/clock as clk)
+  (use ext/sqlite/db as sq)
+  (use ext/jobs/core as jc)
+  (use ext/jobs/sqlite_store as sjs)
+  (use ext/weir/envelope as env)
+
+  (fn sqlite_jobs_poll_step
+    (params (val ingest env::IngestFn) (ref db_dir bytes) (ref db_file bytes) (ref queue bytes)
+            (ref worker_id bytes) (val lease_ms i64) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut db (call sq::open_file db_dir db_file))
+      (if (not (call sq::is_open db)) (then (ret env::STEP_TRANSIENT)))
+      (if (lt (call sjs::sqlite_jobs_migrate db) 0)
+        (then (let _c0 (call sq::close db)) (ret env::STEP_TRANSIENT)))
+      (let now_ms (call clk::now_ms))
+      (let lease (select (lt lease_ms 1000) 1000 (select (gt lease_ms 3600000) 3600000 lease_ms)))
+      (let job (call sjs::sqlite_jobs_claim db queue worker_id lease now_ms))
+      (if (le (get job id) 0)
+        (then (let _c1 (call sq::close db)) (ret 0)))
+      (let key (select (gt (len (get job idempotency_key)) 0) (get job idempotency_key) (get job kind)))
+      (let ev (call env::envelope_new signal_id env::SRC_JOBS queue key "" 1 "" (get job payload) now_ms))
+      (let routed (call_fn ingest ev))
+      (if (ge routed 0)
+        (then
+          (let _ok (call sjs::sqlite_jobs_complete db (get job id) worker_id (call clk::now_ms)))
+          (let _c2 (call sq::close db))
+          (ret 1)))
+      (let pol (call jc::retry_policy_default))
+      (let _nf (call sjs::sqlite_jobs_fail db (get job id) worker_id (get job attempt)
+                     (get job max_attempts) "weir ingest failed" false pol (call clk::now_ms) (get job id)))
+      (let _c3 (call sq::close db))
+      (ret env::STEP_TRANSIENT)))
+
+  (fn sqlite_jobs_source_poll
+    (params (val ingest env::IngestFn) (ref db_dir bytes) (ref db_file bytes) (ref queue bytes)
+            (ref worker_id bytes) (val lease_ms i64) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (db_dir bytes) (db_file bytes) (queue bytes)
+                  (worker_id bytes) (lease_ms i64) (signal_id bytes))
+             (params)
+             (ret (call sqlite_jobs_poll_step ingest db_dir db_file queue worker_id lease_ms signal_id))))))
+
+  (fn sqlite_outbox_sink_once
+    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult))
+    (eff alloc clock fs io)
+    (ret i64)
+    (body
+      (let _k (call env::sink_kind_name env::SINK_JOBS))
+      (let_mut db (call sq::open_file db_dir db_file))
+      (if (not (call sq::is_open db)) (then (ret -1)))
+      (if (lt (call sjs::sqlite_jobs_migrate db) 0)
+        (then (let _c0 (call sq::close db)) (ret -1)))
+      (let oid (call sjs::sqlite_outbox_insert db topic (get r out_key) (get r out_payload) "{}" 5 (call clk::now_ms)))
+      (let _c1 (call sq::close db))
+      (ret (select (gt oid 0) 0 -1))))
+
+  (fn sqlite_outbox_sink_write
+    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (db_dir bytes) (db_file bytes) (topic bytes))
+             (params (val r env::RouteResult))
+             (ret (call sqlite_outbox_sink_once db_dir db_file topic r))))))
+)

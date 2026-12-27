@@ -1,0 +1,70 @@
+; Opt-in AMQP 0-9-1 / RabbitMQ queue source & sink connector adapter (`ext/weir/conn_amqp`).
+(module ext/weir/conn_amqp
+  (use std/core/cursor as cur)
+  (use std/time/clock as clk)
+  (use ext/amqp/client as aq)
+  (use ext/weir/envelope as env)
+
+  (fn amqp_poll_step
+    (params (val ingest env::IngestFn) (ref cfg aq::AmqpConfig) (ref queue bytes) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut conn (call aq::amqp_connect cfg))
+      (if (not (call aq::amqp_is_open conn)) (then (ret env::STEP_TRANSIENT)))
+      (let del (call aq::amqp_basic_get conn queue false))
+      (if (not (get del ok))
+        (then
+          (let is_empty (call cur::bytes_eq (get del error_msg) "empty"))
+          (do (call aq::amqp_close conn))
+          (if is_empty (then (ret 0)))
+          (ret env::STEP_TRANSIENT)))
+      (let rk (get del routing_key))
+      (let key (select (gt (len rk) 0) rk queue))
+      (let ev (call env::envelope_new signal_id env::SRC_AMQP queue key "" 1 "" (get del body) (call clk::now_ms)))
+      (let routed (call_fn ingest ev))
+      (if (ge routed 0)
+        (then
+          (let _ack (call aq::amqp_ack conn (get del delivery_tag)))
+          (do (call aq::amqp_close conn))
+          (ret 1)))
+      (let _nack (call aq::amqp_nack conn (get del delivery_tag) true))
+      (do (call aq::amqp_close conn))
+      (ret env::STEP_TRANSIENT)))
+
+  (fn amqp_source_poll
+    (params (val ingest env::IngestFn) (ref cfg aq::AmqpConfig) (ref queue bytes) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (cfg aq::AmqpConfig) (queue bytes) (signal_id bytes))
+             (params)
+             (ret (call amqp_poll_step ingest cfg queue signal_id))))))
+
+  (fn amqp_sink_once
+    (params (ref cfg aq::AmqpConfig) (ref exchange bytes) (ref routing_key bytes)
+            (ref content_type bytes) (ref r env::RouteResult))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let _k (call env::sink_kind_name env::SINK_AMQP))
+      (let_mut conn (call aq::amqp_connect cfg))
+      (if (not (call aq::amqp_is_open conn)) (then (ret -1)))
+      (let _cs (call aq::amqp_confirm_select conn))
+      (let rk (select (gt (len routing_key) 0) routing_key (get r out_key)))
+      (let ct (select (gt (len content_type) 0) content_type "application/json"))
+      (let ok (call aq::amqp_publish conn exchange rk ct (get r out_payload)))
+      (do (call aq::amqp_close conn))
+      (ret (select ok 0 -1))))
+
+  (fn amqp_sink_write
+    (params (ref cfg aq::AmqpConfig) (ref exchange bytes) (ref routing_key bytes) (ref content_type bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (cfg aq::AmqpConfig) (exchange bytes) (routing_key bytes) (content_type bytes))
+             (params (val r env::RouteResult))
+             (ret (call amqp_sink_once cfg exchange routing_key content_type r))))))
+)

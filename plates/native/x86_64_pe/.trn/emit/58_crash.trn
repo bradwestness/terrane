@@ -35,7 +35,7 @@
       (do (call cs::add_iat_reloc ctx (add base 942) 0))
       (do (call cs::add_iat_reloc ctx (add base 1076) 61))
       (do (call cs::add_iat_reloc ctx (add base 1094) 60))
-      (store (get ctx st) 120 (add base 946))
+      (store (get ctx st) 158 (add base 946))
       (store (get ctx st) 121 (add base 1049))
       (store (get ctx st) 122 (add base 39))
       (ret unit)))

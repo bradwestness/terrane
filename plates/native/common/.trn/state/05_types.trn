@@ -46,7 +46,7 @@
     (ret i64)
     (body
       (let st (get ctx st))
-      (let cnt (load st 119))
+      (let cnt (load st 157))
       (if (or (le cnt 0) (gt cnt MAX_FTYPES)) (then (ret -1)))
       (let t (get ctx tables))
       (let_mut i 0)
@@ -336,7 +336,7 @@
       (let hd (call ast_a ast node))
       (let name_n (call ast_next ast hd))
       (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
-      (let ftc (load (get ctx st) 119))
+      (let ftc (load (get ctx st) 157))
       (if (or (lt ftc 0) (ge ftc MAX_FTYPES)) (then (do (call fail_emit ctx 6)) (ret unit)))
       (let_mut params_n -1)
       (let_mut ret_n -1)
@@ -359,7 +359,7 @@
       (store t (add fb 1) (call ast_b ast name_n))
       (store t (add fb 2) params_n)
       (store t (add fb 3) ret_n)
-      (store (get ctx st) 119 (add ftc 1))))
+      (store (get ctx st) 157 (add ftc 1))))
 
   (fn register_fn_decl
     (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val fn_node i64))

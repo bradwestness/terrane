@@ -26292,16 +26292,16 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert j_nc["passed"] is True and j_nc["summary"]["proofs_proved"] == cold_proofs
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
-        """Verifies Weir (`ext/weir/{stock,graph,sim,runtime,ui,cache}`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 6 Weir specs
+        """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
+        # 1. Verify all 15 Weir specs (core, cache, otel, envelope, host, http_host, and 5 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "7/7 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "15/15 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Phase 1 Stock/DampingGate/Graph/Sim + Phase 3 Runtime/UI + Weir Valve Cache)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, and Host suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "3/3 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "5/5 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -27180,7 +27180,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"3/3 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        assert b"5/5 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
@@ -28770,6 +28770,704 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 pass
             shutil.rmtree(app_dir, ignore_errors=True)
 
+    def test_ext_weir_pluggable_host_heterogeneous_sources_and_isolation(self) -> None:
+        """Suite #108: Pluggable WeirHost multi-source/multi-sink runtime, HTTP API + webhooks, fault-isolated jittered retry/breaker recovery & DLQ shedding."""
+        import http.server
+        import sqlite3
+        import urllib.error
+        import urllib.request
+
+        # 1. Verify all 15 ext/weir specs and run ext/weir Plate test suites
+        vr = run_cmd([self.terrane, "verify", "plates/ext/weir", "-j", "4"], cwd=self.repo_root)
+        assert b"verify dir ok" in vr.stdout, f"ext/weir verify failed:\n{vr.stdout}\n{vr.stderr}"
+        tr = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+        assert b"test ok:" in tr.stdout, f"ext/weir tests failed:\n{tr.stdout}\n{tr.stderr}"
+
+        def crc32c_py(data: bytes) -> int:
+            crc = 0xFFFFFFFF
+            for b in data:
+                crc ^= b
+                for _ in range(8):
+                    crc = (crc >> 1) ^ 0x82F63B78 if (crc & 1) else (crc >> 1)
+            return crc ^ 0xFFFFFFFF
+
+        def encode_varint_zigzag(v: int) -> bytes:
+            u = (v << 1) ^ (v >> 63)
+            out = bytearray()
+            while True:
+                b = u & 0x7F
+                u >>= 7
+                if u:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def build_kafka_record_batch(base_offset: int, key: bytes, value: bytes) -> bytes:
+            rec_body = bytearray()
+            rec_body.append(0)  # attributes
+            rec_body += encode_varint_zigzag(0)  # timestampDelta
+            rec_body += encode_varint_zigzag(0)  # offsetDelta
+            rec_body += encode_varint_zigzag(len(key)) + key
+            rec_body += encode_varint_zigzag(len(value)) + value
+            rec_body += encode_varint_zigzag(0)  # 0 headers
+            rec = encode_varint_zigzag(len(rec_body)) + bytes(rec_body)
+            tail = (
+                struct.pack(">hiqqqhii", 0, 0, 1700000000000, 1700000000000, -1, -1, -1, 1)
+                + rec
+            )
+            crc = crc32c_py(tail)
+            body = struct.pack(">iBI", 0, 2, crc) + tail
+            return struct.pack(">qi", base_offset, len(body)) + body
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            out = bytearray()
+            while len(out) < n:
+                chunk = sock.recv(n - len(out))
+                if not chunk:
+                    return None
+                out.extend(chunk)
+            return bytes(out)
+
+        def amqp_frame(fty: int, ch: int, pl: bytes) -> bytes:
+            return struct.pack(">BHI", fty, ch, len(pl)) + pl + b"\xce"
+
+        def amqp_shortstr(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return struct.pack(">B", len(b)) + b
+
+        stop_ev = threading.Event()
+        lock = threading.Lock()
+        stats = {
+            "kafka1_fetches": 0,
+            "kafka2_fetches": 0,
+            "amqp_acks": 0,
+            "nats_pub_out": [],
+            "webhook_rx": [],
+            "webhook_fail": False,
+        }
+
+        def make_kafka_server(topic_name: str, payload_key: bytes, payload_val: bytes, stat_key: str, bind_port: int = 0):
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", bind_port))
+            port = srv.getsockname()[1]
+            srv.listen(8)
+            srv.settimeout(0.2)
+            batch = build_kafka_record_batch(0, payload_key, payload_val)
+
+            def handle(conn: socket.socket) -> None:
+                try:
+                    conn.settimeout(3.0)
+                    while not stop_ev.is_set():
+                        lh = recv_exact(conn, 4)
+                        if lh is None:
+                            return
+                        sz = struct.unpack(">i", lh)[0]
+                        req = recv_exact(conn, sz)
+                        if req is None:
+                            return
+                        api_key, _api_ver, corr_id = struct.unpack_from(">hhi", req, 0)
+                        if api_key == 18:  # ApiVersions v0
+                            apis = [(0, 0, 3), (1, 0, 4), (2, 0, 2), (18, 0, 0)]
+                            body = struct.pack(">hi", 0, len(apis)) + b"".join(struct.pack(">hhh", *a) for a in apis)
+                            resp = struct.pack(">i", corr_id) + body
+                            conn.sendall(struct.pack(">i", len(resp)) + resp)
+                        elif api_key == 2:  # ListOffsets v2
+                            tb = topic_name.encode("utf-8")
+                            body = (
+                                struct.pack(">ii", 0, 1)
+                                + struct.pack(">h", len(tb)) + tb
+                                + struct.pack(">iihqq", 1, 0, 0, 0, 0)
+                            )
+                            resp = struct.pack(">i", corr_id) + body
+                            conn.sendall(struct.pack(">i", len(resp)) + resp)
+                        elif api_key == 1:  # Fetch v10
+                            fetch_off = struct.unpack_from(">q", req, len(req) - 24)[0]
+                            with lock:
+                                stats[stat_key] += 1
+                            rec_bytes = batch if fetch_off == 0 else b""
+                            tb = topic_name.encode("utf-8")
+                            body = (
+                                struct.pack(">ihii", 0, 0, 0, 1)
+                                + struct.pack(">h", len(tb)) + tb
+                                + struct.pack(">iihqqqii", 1, 0, 0, 1, 1, 0, 0, len(rec_bytes))
+                                + rec_bytes
+                            )
+                            resp = struct.pack(">i", corr_id) + body
+                            conn.sendall(struct.pack(">i", len(resp)) + resp)
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+
+            def loop() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        return
+                    threading.Thread(target=handle, args=(c,), daemon=True).start()
+
+            th = threading.Thread(target=loop, daemon=True)
+            th.start()
+            return srv, port
+
+        tmp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tmp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        tmp_sock.bind(("127.0.0.1", 0))
+        kafka2_port = tmp_sock.getsockname()[1]
+        tmp_sock.close()
+
+        kafka1_srv, kafka1_port = make_kafka_server(
+            "orders.in", b"ord-k1", b'{"id":"ord-k1","src":"kafka1","priority":"normal"}', "kafka1_fetches"
+        )
+        kafka2_holder: list[socket.socket] = []
+
+        amqp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        amqp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        amqp_srv.bind(("127.0.0.1", 0))
+        amqp_port = amqp_srv.getsockname()[1]
+        amqp_srv.listen(8)
+        amqp_srv.settimeout(0.2)
+        amqp_queue_items = [b'{"id":"inv-a1","src":"amqp","priority":"normal"}']
+
+        def handle_amqp(conn: socket.socket) -> None:
+            try:
+                conn.settimeout(3.0)
+                if recv_exact(conn, 8) != b"AMQP\x00\x00\x09\x01":
+                    return
+                start_pl = struct.pack(">HHBBII", 10, 10, 0, 9, 0, 5) + b"PLAIN" + struct.pack(">I", 5) + b"en_US"
+                conn.sendall(amqp_frame(1, 0, start_pl))
+                while not stop_ev.is_set():
+                    h7 = recv_exact(conn, 7)
+                    if h7 is None:
+                        return
+                    fty, ch, sz = struct.unpack(">BHI", h7)
+                    pl = recv_exact(conn, sz) if sz > 0 else b""
+                    if recv_exact(conn, 1) != b"\xce":
+                        return
+                    if fty != 1:
+                        continue
+                    cid, mid = struct.unpack_from(">HH", pl, 0)
+                    if (cid, mid) == (10, 11):
+                        conn.sendall(amqp_frame(1, 0, struct.pack(">HHHIH", 10, 30, 2047, 131072, 60)))
+                    elif (cid, mid) == (10, 40):
+                        conn.sendall(amqp_frame(1, 0, struct.pack(">HHB", 10, 41, 0)))
+                    elif (cid, mid) == (20, 10):
+                        conn.sendall(amqp_frame(1, ch, struct.pack(">HHI", 20, 11, 0)))
+                    elif (cid, mid) == (60, 70):  # Basic.Get
+                        with lock:
+                            item = amqp_queue_items.pop(0) if amqp_queue_items else None
+                        if item is None:
+                            conn.sendall(amqp_frame(1, ch, struct.pack(">HHB", 60, 72, 0)))
+                        else:
+                            ok_pl = (
+                                struct.pack(">HHQB", 60, 71, 1, 0)
+                                + amqp_shortstr("invoices.ex")
+                                + amqp_shortstr("inv-a1")
+                                + struct.pack(">I", 0)
+                            )
+                            hdr_pl = struct.pack(">HHQH", 60, 0, len(item), 0x8000) + amqp_shortstr("application/json")
+                            conn.sendall(amqp_frame(1, ch, ok_pl) + amqp_frame(2, ch, hdr_pl) + amqp_frame(3, ch, item))
+                    elif (cid, mid) == (60, 80):  # Basic.Ack
+                        with lock:
+                            stats["amqp_acks"] += 1
+                    elif (cid, mid) == (10, 50):  # Connection.Close
+                        conn.sendall(amqp_frame(1, 0, struct.pack(">HH", 10, 51)))
+                        return
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        def amqp_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = amqp_srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                threading.Thread(target=handle_amqp, args=(c,), daemon=True).start()
+
+        threading.Thread(target=amqp_loop, daemon=True).start()
+
+        nats_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        nats_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        nats_srv.bind(("127.0.0.1", 0))
+        nats_port = nats_srv.getsockname()[1]
+        nats_srv.listen(8)
+        nats_srv.settimeout(0.2)
+        nats_in_msgs = [b'{"id":"al-n1","src":"nats","priority":"high"}']
+
+        def handle_nats(conn: socket.socket) -> None:
+            try:
+                conn.settimeout(1.5)
+                conn.sendall(b'INFO {"server_id":"WEIR_NATS","headers":true}\r\n')
+                buf = bytearray()
+                while not stop_ev.is_set():
+                    while b"\r\n" not in buf:
+                        c = conn.recv(4096)
+                        if not c:
+                            return
+                        buf.extend(c)
+                    idx = buf.index(b"\r\n")
+                    ln = bytes(buf[:idx]).decode("utf-8")
+                    del buf[: idx + 2]
+                    parts = ln.split()
+                    if not parts:
+                        continue
+                    op = parts[0].upper()
+                    if op == "PING":
+                        conn.sendall(b"PONG\r\n")
+                    elif op == "SUB":
+                        subj = parts[1]
+                        sid = parts[-1]
+                        with lock:
+                            m = nats_in_msgs.pop(0) if (subj == "alerts.in" and nats_in_msgs) else None
+                        if m is not None:
+                            conn.sendall(f"MSG {subj} {sid} {len(m)}\r\n".encode() + m + b"\r\n")
+                        else:
+                            stop_ev.wait(0.15)
+                            return
+                    elif op == "PUB":
+                        subj = parts[1]
+                        plen = int(parts[-1])
+                        while len(buf) < plen + 2:
+                            c = conn.recv(4096)
+                            if not c:
+                                return
+                            buf.extend(c)
+                        body = bytes(buf[:plen])
+                        del buf[: plen + 2]
+                        with lock:
+                            stats["nats_pub_out"].append((subj, body.decode("utf-8")))
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        def nats_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = nats_srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                threading.Thread(target=handle_nats, args=(c,), daemon=True).start()
+
+        threading.Thread(target=nats_loop, daemon=True).start()
+
+        class WebhookSinkHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(n).decode("utf-8")
+                with lock:
+                    fail = stats["webhook_fail"]
+                    if not fail:
+                        stats["webhook_rx"].append((self.headers.get("X-Weir-Key", ""), body))
+                if fail:
+                    self.send_response(503)
+                    self.end_headers()
+                    self.wfile.write(b"downstream down")
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+
+        wh_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), WebhookSinkHandler)
+        wh_port = wh_srv.server_address[1]
+        threading.Thread(target=wh_srv.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_weir_host_e2e_", ignore_cleanup_errors=True) as td:
+                root = Path(td)
+                db_dir = root / "data"
+                db_dir.mkdir()
+                app_dir = root / "plates" / "weir_multi_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# weir_multi_app\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/async` (allow: `alloc, async`)\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/time` (allow: `alloc, clock`)\n"
+                    "- `std/text` (allow: `alloc`)\n"
+                    "- `std/http` (allow: `alloc, net`)\n"
+                    "- `ext/host` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/amqp` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/nats` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/sqlite` (allow: `alloc, fs, io`)\n"
+                    "- `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                    "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# weir_multi_app/main\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/alloc` (allow: `alloc`)\n"
+                    "- `std/async` (allow: `alloc, async`)\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/time` (allow: `alloc, clock`)\n"
+                    "- `std/text` (allow: `alloc`)\n"
+                    "- `std/http` (allow: `alloc, net`)\n"
+                    "- `ext/host` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext/kafka` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/amqp` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/nats` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/sqlite` (allow: `alloc, fs, io`)\n"
+                    "- `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                    "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                    "## Behavior\n\n"
+                    "### `main(args: bytes) -> int`\n"
+                    "Runs the heterogeneous multi-source / multi-sink WeirHost service.\n"
+                    "- Returns `result >= 0`\n"
+                    "- Unchecked: `live multi-source E2E service binary`\n",
+                    encoding="utf-8",
+                )
+                db_dir_lit = json.dumps(str(db_dir))
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module weir_multi_app/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/async/atomic as atom)
+  (use std/io/console as con)
+  (use std/text/str as tstr)
+  (use std/time/clock as clk)
+  (use std/http/serve as srv)
+  (use ext/host/worker as wk)
+  (use ext/http/server as xsrv)
+  (use ext/http/app as app)
+  (use ext/kafka/client as kc)
+  (use ext/amqp/client as aq)
+  (use ext/nats/client as nc)
+  (use ext/sqlite/db as sq)
+  (use ext/jobs/sqlite_store as sjs)
+  (use ext/weir/graph as gr)
+  (use ext/weir/envelope as env)
+  (use ext/weir/host as wh)
+  (use ext/weir/http_host as whh)
+  (use ext/weir/conn_kafka as ckafka)
+  (use ext/weir/conn_amqp as camqp)
+  (use ext/weir/conn_nats as cnats)
+  (use ext/weir/conn_jobs as cjobs)
+  (use ext/weir/conn_http as chttp)
+
+  (fn build_topo
+    (params)
+    (eff alloc)
+    (ret gr::WeirGraph)
+    (body
+      (let_mut g (call gr::graph_new))
+      (let n_sig (call gr::graph_add_node g "sig_in" "Multi-Source Ingress" gr::NODE_SIGNAL 0 false))
+      (let n_val (call gr::graph_add_node g "rules_valve" "Rules & Transform Valve" gr::NODE_VALVE 0 false))
+      (let n_stk (call gr::graph_add_node g "flow_stock" "Flow Buffer" gr::NODE_STOCK 0 false))
+      (let _sb (call gr::graph_set_stock_bounds g n_stk 0 0 1000 50))
+      (let n_snk (call gr::graph_add_node g "downstream_sink" "Downstream Sinks" gr::NODE_SINK 0 false))
+      (let n_dlq (call gr::graph_add_node g "outbox_dlq" "Durable Outbox DLQ" gr::NODE_DLQ 0 false))
+      (let _e0 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW "ingest" 1))
+      (let _e1 (call gr::graph_add_edge g n_val n_stk gr::EDGE_FLOW "route" 1))
+      (let _e2 (call gr::graph_add_edge g n_stk n_snk gr::EDGE_FLOW "deliver" 1))
+      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ "shed" 1))
+      (ret g)))
+
+  (fn main
+    (params (ref _args bytes))
+    (eff alloc async clock fs io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let_mut db (call sq::open_file {db_dir_lit} "weir.db"))
+      (let _mig (call sjs::sqlite_jobs_migrate db))
+      (let _jid (call sjs::sqlite_jobs_enqueue db "inbox_jobs" "email_check"
+                  "{{\\"id\\":\\"job-j1\\",\\"src\\":\\"jobs\\",\\"priority\\":\\"normal\\"}}"
+                  "job-j1" 10 0 3 1000))
+      (let _cl (call sq::close db))
+
+      (let g (call build_topo))
+      (let router (lambda env::ValveRouterFn (cap) (params (val ev env::SignalEnvelope))
+        (let is_hi (ge (call cur::index_of_slice (get ev payload_json) 0 "\\"priority\\":\\"high\\"") 0))
+        (let sid (select is_hi "nats_sink" "webhook_sink"))
+        (let tb (call sb::str_buf_new 192))
+        (do (call sb::str_buf_push_bytes tb "{{\\"transformed\\":true,\\"source\\":\\""))
+        (do (call sb::str_buf_push_bytes tb (call env::source_kind_name (get ev source_kind))))
+        (do (call sb::str_buf_push_bytes tb "\\",\\"key\\":\\""))
+        (do (call sb::str_buf_push_bytes tb (get ev key)))
+        (do (call sb::str_buf_push_bytes tb "\\",\\"raw\\":"))
+        (do (call sb::str_buf_push_bytes tb (select (gt (len (get ev payload_json)) 0) (get ev payload_json) "{{}}")))
+        (do (call sb::str_buf_push_bytes tb "}}"))
+        (ret (call env::route_result_new "rules_valve" "flow_stock" "outbox_dlq" sid
+               (get ev key) (call sb::str_buf_finish tb) "" (get ev amount)))))
+
+      (let wh_sink (call chttp::webhook_sink_write "http://127.0.0.1:{wh_port}/sink" 2000))
+      (let ncfg (call nc::nats_config_default "127.0.0.1" {nats_port}))
+      (let nats_sink (call cnats::nats_sink_write ncfg "alerts.out"))
+      (let dlq_sink (call cjobs::sqlite_outbox_sink_write {db_dir_lit} "weir.db" "weir.dlq"))
+
+      (let dispatcher (lambda env::SinkWriteFn
+        (cap (wh_sink env::SinkWriteFn) (nats_sink env::SinkWriteFn) (dlq_sink env::SinkWriteFn))
+        (params (val r env::RouteResult))
+        (if (or (get r to_dlq) (call cur::bytes_eq (get r sink_id) "dlq_sink"))
+          (then (ret (call_fn dlq_sink r))))
+        (if (call cur::bytes_eq (get r sink_id) "nats_sink")
+          (then (ret (call_fn nats_sink r))))
+        (ret (call_fn wh_sink r))))
+
+      (let h (call wh::weir_host_new "weir-multi-svc" g router dispatcher))
+      (let sink_pol (call env::worker_policy_new 10 30 2 500 20 0 env::CRIT_DEGRADABLE))
+      (let _s0 (call wh::weir_host_register_sink h "webhook_sink" env::SINK_WEBHOOK false sink_pol))
+      (let _s1 (call wh::weir_host_register_sink h "nats_sink" env::SINK_NATS false sink_pol))
+      (let _s2 (call wh::weir_host_register_sink h "dlq_sink" env::SINK_JOBS true sink_pol))
+
+      (let ing (call wh::weir_host_ingestor h))
+      (let wpol (call env::worker_policy_new 15 60 2 80 25 0 env::CRIT_DEGRADABLE))
+
+      (let kcfg1 (call kc::kafka_config_default "127.0.0.1" {kafka1_port}))
+      (let _w1 (call wh::weir_host_spawn_source h "kafka-orders" "sig_in" env::SRC_KAFKA "orders.in" wpol
+                 (call ckafka::kafka_source_poll ing kcfg1 "orders.in" 0 -2 "sig_in")))
+
+      (let kcfg2 (call kc::kafka_config_default "127.0.0.1" {kafka2_port}))
+      (let _w2 (call wh::weir_host_spawn_source h "kafka-flaky" "sig_in" env::SRC_KAFKA "flaky.in" wpol
+                 (call ckafka::kafka_source_poll ing kcfg2 "flaky.in" 0 -2 "sig_in")))
+
+      (let acfg (call aq::amqp_config_default "127.0.0.1" {amqp_port} "/" "guest" "guest"))
+      (let _w3 (call wh::weir_host_spawn_source h "amqp-invoices" "sig_in" env::SRC_AMQP "invoices.q" wpol
+                 (call camqp::amqp_source_poll ing acfg "invoices.q" "sig_in")))
+
+      (let _w4 (call wh::weir_host_spawn_source h "nats-alerts" "sig_in" env::SRC_NATS "alerts.in" wpol
+                 (call cnats::nats_source_poll ing ncfg "alerts.in" "" "sig_in")))
+
+      (let cron_fired (call atom::atomic_new 0))
+      (let _w5 (call wh::weir_host_spawn_interval h "cron-inbox" "sig_in" "inbox:ops" 30 wpol
+                 (lambda env::SourcePollFn (cap (ing env::IngestFn) (cron_fired atom::AtomicI64)) (params)
+                   (if (call atom::atomic_cas cron_fired 0 1)
+                     (then
+                       (let evc (call env::envelope_new "sig_in" env::SRC_CRON "inbox:ops" "mail-1" "" 1 ""
+                                  "{{\\"id\\":\\"mail-1\\",\\"src\\":\\"cron\\",\\"priority\\":\\"normal\\"}}" (call clk::now_ms)))
+                       (let _r (call_fn ing evc))
+                       (ret 1)))
+                   (ret 0))))
+
+      (let _w6 (call wh::weir_host_spawn_source h "jobs-queue" "sig_in" env::SRC_JOBS "inbox_jobs" wpol
+                 (call cjobs::sqlite_jobs_source_poll ing {db_dir_lit} "weir.db" "inbox_jobs" "w-jobs-1" 5000 "sig_in")))
+
+      (let _w7 (call wh::weir_host_spawn_source h "bad-config" "sig_in" env::SRC_CUSTOM "bad" wpol
+                 (lambda env::SourcePollFn (cap) (params) (ret env::STEP_FATAL))))
+
+      (let lst (call xsrv::bind_reuseport "127.0.0.1" 0))
+      (if (not (get lst ok)) (then (ret 1)))
+      (let b_rdy (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b_rdy "WEIR_HOST_READY http://127.0.0.1:"))
+      (do (call sb::str_buf_push_bytes b_rdy (call tstr::format_i64 (get lst port))))
+      (do (call con::println (call sb::str_buf_finish b_rdy)))
+
+      (let tok (call wh::weir_host_token h))
+      (let custom_api (lambda whh::ApiHandlerFn (cap (tok wk::CancelToken) (ing env::IngestFn))
+        (params (ref req app::Request) (mut res app::Response))
+        (if (call app::req_is req "GET" "/api/custom-ping")
+          (then (do (call app::res_json res 200 "{{\\"custom_api\\":true,\\"ok\\":true}}")) (ret true)))
+        (if (call app::req_is req "POST" "/api/direct-order")
+          (then
+            (let body (call app::req_body_decoded req))
+            (let evd (call env::envelope_new "sig_in" env::SRC_HTTP_API "/api/direct-order" "api-1" "" 1 "" body (call clk::now_ms)))
+            (let _r (call_fn ing evd))
+            (do (call app::res_json res 201 "{{\\"ingested\\":true}}"))
+            (ret true)))
+        (if (call app::req_is req "POST" "/api/shutdown")
+          (then
+            (do (call wk::cancel_trigger tok))
+            (do (call app::res_json res 200 "{{\\"stopping\\":true}}"))
+            (ret true)))
+        (ret false)))
+
+      (let rc (call whh::weir_http_serve_listener h "Weir Multi-Source Service" "127.0.0.1"
+                (get lst fd) (get lst port) 1 custom_api))
+      (do (call srv::close (get lst fd)))
+      (ret (select (ge rc 0) rc 1))))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                bin_out = root / exe("weir_multi_app")
+                run_cmd(
+                    [self.terrane, "build", str(app_dir), "--native", "--no-verify", "-o", str(bin_out)],
+                    cwd=self.repo_root,
+                )
+                proc = subprocess.Popen(
+                    [str(bin_out)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    assert proc.stdout is not None
+                    banner = proc.stdout.readline().strip()
+                    assert banner.startswith("WEIR_HOST_READY http://127.0.0.1:"), f"unexpected banner: {banner!r}"
+                    base_url = banner.split(" ", 1)[1].strip()
+
+                    def http_req(method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
+                        req = urllib.request.Request(base_url + path, data=body, method=method, headers=headers or {})
+                        try:
+                            with urllib.request.urlopen(req, timeout=5) as r:
+                                return r.status, r.read().decode("utf-8")
+                        except urllib.error.HTTPError as e:
+                            return e.code, e.read().decode("utf-8")
+
+                    dl = time.monotonic() + 10.0
+                    workers_map: dict[str, dict] = {}
+                    while time.monotonic() < dl:
+                        st, raw = http_req("GET", "/api/workers")
+                        assert st == 200, (st, raw)
+                        doc = json.loads(raw)
+                        workers_map = {w["name"]: w for w in doc["workers"]}
+                        if (
+                            workers_map.get("kafka-orders", {}).get("events_total", 0) >= 1
+                            and workers_map.get("amqp-invoices", {}).get("events_total", 0) >= 1
+                            and workers_map.get("nats-alerts", {}).get("events_total", 0) >= 1
+                            and workers_map.get("cron-inbox", {}).get("events_total", 0) >= 1
+                            and workers_map.get("jobs-queue", {}).get("events_total", 0) >= 1
+                            and workers_map.get("kafka-flaky", {}).get("restarts_total", 0) >= 2
+                            and workers_map.get("kafka-flaky", {}).get("state") in ("backoff", "circuit_open")
+                            and workers_map.get("bad-config", {}).get("state") == "fatal"
+                        ):
+                            break
+                        time.sleep(0.05)
+
+                    assert workers_map["kafka-orders"]["events_total"] >= 1, workers_map
+                    assert workers_map["amqp-invoices"]["events_total"] >= 1, workers_map
+                    assert workers_map["nats-alerts"]["events_total"] >= 1, workers_map
+                    assert workers_map["cron-inbox"]["events_total"] >= 1, workers_map
+                    assert workers_map["jobs-queue"]["events_total"] >= 1, workers_map
+                    assert workers_map["kafka-flaky"]["restarts_total"] >= 2, workers_map
+                    assert workers_map["kafka-flaky"]["state"] in ("backoff", "circuit_open"), workers_map
+                    assert workers_map["bad-config"]["state"] == "fatal", workers_map
+
+                    st_api, body_api = http_req("GET", "/api/custom-ping")
+                    assert st_api == 200 and json.loads(body_api)["custom_api"] is True, (st_api, body_api)
+
+                    st_hz, body_hz = http_req("GET", "/healthz")
+                    assert st_hz == 200 and json.loads(body_hz)["status"] == "ok" and json.loads(body_hz)["degraded"] is True
+
+                    st_rz, body_rz = http_req("GET", "/readyz")
+                    assert st_rz == 200 and json.loads(body_rz)["status"] == "degraded", (st_rz, body_rz)
+
+                    st_wh, body_wh = http_req(
+                        "POST",
+                        "/webhooks/sig_in",
+                        body=b'{"id":"wh-1","src":"webhook","priority":"normal"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "wh-1"},
+                    )
+                    assert st_wh == 202 and json.loads(body_wh)["accepted"] is True, (st_wh, body_wh)
+
+                    st_dir, body_dir = http_req(
+                        "POST",
+                        "/api/direct-order",
+                        body=b'{"id":"api-1","src":"http_api","priority":"high"}',
+                        headers={"Content-Type": "application/json"},
+                    )
+                    assert st_dir == 201 and json.loads(body_dir)["ingested"] is True, (st_dir, body_dir)
+
+                    st_ui, body_ui = http_req("GET", "/")
+                    assert st_ui == 200 and "Weir Multi-Source Service" in body_ui, st_ui
+
+                    k2_srv, _ = make_kafka_server(
+                        "flaky.in", b"ord-k2", b'{"id":"ord-k2","src":"kafka2","priority":"normal"}', "kafka2_fetches",
+                        bind_port=kafka2_port,
+                    )
+                    kafka2_holder.append(k2_srv)
+                    dl2 = time.monotonic() + 8.0
+                    while time.monotonic() < dl2:
+                        _, raw = http_req("GET", "/api/workers")
+                        workers_map = {w["name"]: w for w in json.loads(raw)["workers"]}
+                        if (
+                            workers_map["kafka-flaky"]["state"] == "healthy"
+                            and workers_map["kafka-flaky"]["events_total"] >= 1
+                        ):
+                            break
+                        time.sleep(0.05)
+                    assert workers_map["kafka-flaky"]["state"] == "healthy", workers_map["kafka-flaky"]
+                    assert workers_map["kafka-flaky"]["events_total"] >= 1, workers_map["kafka-flaky"]
+
+                    with lock:
+                        stats["webhook_fail"] = True
+                    for idx in range(3):
+                        st_f, _ = http_req(
+                            "POST",
+                            "/webhooks/sig_in",
+                            body=f'{{"id":"shed-{idx}","priority":"normal"}}'.encode(),
+                            headers={"Content-Type": "application/json", "X-Weir-Key": f"shed-{idx}"},
+                        )
+                        assert st_f == 202
+
+                    _, raw_final = http_req("GET", "/api/workers")
+                    doc_final = json.loads(raw_final)
+                    sinks_map = {s["id"]: s for s in doc_final["sinks"]}
+                    assert sinks_map["webhook_sink"]["delivered_total"] >= 6, sinks_map
+                    assert sinks_map["webhook_sink"]["breaker"] == "open", sinks_map
+                    assert sinks_map["webhook_sink"]["dlq_shed_total"] >= 3, sinks_map
+                    assert sinks_map["nats_sink"]["delivered_total"] >= 2, sinks_map
+                    assert sinks_map["dlq_sink"]["delivered_total"] >= 3, sinks_map
+
+                    st_m, prom = http_req("GET", "/metrics")
+                    assert st_m == 200
+                    assert 'weir_worker_restarts_total{worker="kafka-flaky"}' in prom
+                    assert 'weir_worker_events_total{worker="kafka-orders"}' in prom
+                    assert 'weir_sink_dlq_shed_total{sink="webhook_sink"}' in prom
+                    assert "weir_otel_conserved 1" in prom
+
+                    with lock:
+                        wh_keys = {k for k, _ in stats["webhook_rx"]}
+                        assert {"ord-k1", "ord-k2", "inv-a1", "mail-1", "job-j1", "wh-1"}.issubset(wh_keys), wh_keys
+                        assert stats["amqp_acks"] >= 1
+                        nats_payloads = [b for subj, b in stats["nats_pub_out"] if subj == "alerts.out"]
+                        assert any("al-n1" in p for p in nats_payloads) and any("api-1" in p for p in nats_payloads), nats_payloads
+
+                    st_sd, _ = http_req("POST", "/api/shutdown")
+                    assert st_sd == 200
+                    rc = proc.wait(timeout=10)
+                    assert rc == 0, f"expected clean exit 0, got {rc}; stderr={proc.stderr.read() if proc.stderr else ''}"
+
+                    con = sqlite3.connect(str(db_dir / "weir.db"))
+                    try:
+                        dlq_rows = con.execute("SELECT topic, partition_key, payload FROM _terrane_outbox WHERE topic='weir.dlq'").fetchall()
+                        assert len(dlq_rows) >= 3, dlq_rows
+                        assert any("shed-0" in r[1] for r in dlq_rows), dlq_rows
+                    finally:
+                        con.close()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+        finally:
+            stop_ev.set()
+            wh_srv.shutdown()
+            wh_srv.server_close()
+            kafka1_srv.close()
+            for ks in kafka2_holder:
+                ks.close()
+            amqp_srv.close()
+            nats_srv.close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -28907,6 +29605,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_mobile_phase1_tlv_stdio_and_android_bundle,
             self.test_pave_mobile_phase2_ios_xcframework_and_shell_overlay,
             self.test_ext_jobs_durable_queue_outbox_and_pg,
+            self.test_ext_weir_pluggable_host_heterogeneous_sources_and_isolation,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

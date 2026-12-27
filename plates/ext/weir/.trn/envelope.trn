@@ -1,0 +1,259 @@
+; Unified cross-protocol SignalEnvelope, RouteResult, WorkerPolicy & verified Worker FSM (`ext/weir/envelope`).
+(module ext/weir/envelope
+  (use std/json/builder as jb)
+
+  (const SRC_KAFKA i64 0)
+  (const SRC_AMQP i64 1)
+  (const SRC_NATS i64 2)
+  (const SRC_WEBHOOK i64 3)
+  (const SRC_CRON i64 4)
+  (const SRC_JOBS i64 5)
+  (const SRC_HTTP_API i64 6)
+  (const SRC_CUSTOM i64 7)
+
+  (const SINK_KAFKA i64 0)
+  (const SINK_AMQP i64 1)
+  (const SINK_NATS i64 2)
+  (const SINK_WEBHOOK i64 3)
+  (const SINK_SQL i64 4)
+  (const SINK_JOBS i64 5)
+  (const SINK_DLQ i64 6)
+  (const SINK_CUSTOM i64 7)
+
+  (const WORKER_STARTING i64 0)
+  (const WORKER_HEALTHY i64 1)
+  (const WORKER_BACKOFF i64 2)
+  (const WORKER_CIRCUIT_OPEN i64 3)
+  (const WORKER_FATAL i64 4)
+  (const WORKER_STOPPED i64 5)
+
+  (const EV_READY i64 0)
+  (const EV_TRANSIENT_ERR i64 1)
+  (const EV_BREAKER_TRIP i64 2)
+  (const EV_HALF_OPEN_PROBE i64 3)
+  (const EV_FATAL_ERR i64 4)
+  (const EV_STOP i64 5)
+
+  (const STEP_OK i64 0)
+  (const STEP_TRANSIENT i64 -1)
+  (const STEP_FATAL i64 -2)
+
+  (const CRIT_DEGRADABLE i64 0)
+  (const CRIT_CRITICAL i64 1)
+
+  (struct WorkerPolicy
+    (field base_backoff_ms i64)
+    (field max_backoff_ms i64)
+    (field breaker_threshold i64)
+    (field breaker_cooldown_ms i64)
+    (field idle_poll_ms i64)
+    (field max_sink_retries i64)
+    (field criticality i64))
+
+  (struct SignalEnvelope
+    (field signal_id bytes)
+    (field source_kind i64)
+    (field channel bytes)
+    (field key bytes)
+    (field traceparent bytes)
+    (field amount i64)
+    (field headers_kv bytes)
+    (field payload_json bytes)
+    (field received_at_ms i64))
+
+  (struct RouteResult
+    (field valve_node bytes)
+    (field dest_node bytes)
+    (field dlq_node bytes)
+    (field sink_id bytes)
+    (field out_key bytes)
+    (field out_payload bytes)
+    (field out_headers_kv bytes)
+    (field amount i64)
+    (field to_dlq bool))
+
+  (fn_type IngestFn (params SignalEnvelope) (eff alloc async clock fs io net rng) (ret i64))
+  (fn_type ValveRouterFn (params SignalEnvelope) (eff alloc async clock fs io net rng) (ret RouteResult))
+  (fn_type SinkWriteFn (params RouteResult) (eff alloc async clock fs io net rng) (ret i64))
+  (fn_type SourcePollFn (params) (eff alloc async clock fs io net rng) (ret i64))
+
+  (fn source_kind_name
+    (params (val kind i64))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (if (eq kind SRC_KAFKA) (then (ret "kafka")))
+      (if (eq kind SRC_AMQP) (then (ret "amqp")))
+      (if (eq kind SRC_NATS) (then (ret "nats")))
+      (if (eq kind SRC_WEBHOOK) (then (ret "webhook")))
+      (if (eq kind SRC_CRON) (then (ret "cron")))
+      (if (eq kind SRC_JOBS) (then (ret "jobs")))
+      (if (eq kind SRC_HTTP_API) (then (ret "http_api")))
+      (ret "custom")))
+
+  (fn sink_kind_name
+    (params (val kind i64))
+    (eff alloc)
+    (ens (ge (len result) 3))
+    (ret bytes)
+    (body
+      (if (eq kind SINK_KAFKA) (then (ret "kafka")))
+      (if (eq kind SINK_AMQP) (then (ret "amqp")))
+      (if (eq kind SINK_NATS) (then (ret "nats")))
+      (if (eq kind SINK_WEBHOOK) (then (ret "webhook")))
+      (if (eq kind SINK_SQL) (then (ret "sql")))
+      (if (eq kind SINK_JOBS) (then (ret "jobs")))
+      (if (eq kind SINK_DLQ) (then (ret "dlq")))
+      (ret "custom")))
+
+  (fn worker_state_name
+    (params (val state i64))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (if (eq state WORKER_STARTING) (then (ret "starting")))
+      (if (eq state WORKER_HEALTHY) (then (ret "healthy")))
+      (if (eq state WORKER_BACKOFF) (then (ret "backoff")))
+      (if (eq state WORKER_CIRCUIT_OPEN) (then (ret "circuit_open")))
+      (if (eq state WORKER_FATAL) (then (ret "fatal")))
+      (ret "stopped")))
+
+  (fn worker_state_is_terminal
+    (params (val state i64))
+    (eff)
+    (ens (eq result (or (eq state 4) (eq state 5))))
+    (ret bool)
+    (body
+      (ret (or (eq state WORKER_FATAL) (eq state WORKER_STOPPED)))))
+
+  (fn worker_fsm_step
+    (params (val state i64) (val event i64))
+    (eff)
+    (req (and (ge state 0) (le state 5) (ge event 0) (le event 5)))
+    (ens (and (ge result 0) (le result 5)
+              (implies (eq state 5) (eq result 5))
+              (implies (eq state 4) (or (eq result 4) (eq result 5)))
+              (implies (eq event 5) (eq result 5))))
+    (ret i64)
+    (body
+      (if (eq state WORKER_STOPPED) (then (ret WORKER_STOPPED)))
+      (if (eq event EV_STOP) (then (ret WORKER_STOPPED)))
+      (if (eq state WORKER_FATAL) (then (ret WORKER_FATAL)))
+      (if (eq event EV_FATAL_ERR) (then (ret WORKER_FATAL)))
+      (if (eq event EV_READY) (then (ret WORKER_HEALTHY)))
+      (if (eq event EV_BREAKER_TRIP) (then (ret WORKER_CIRCUIT_OPEN)))
+      (if (eq event EV_TRANSIENT_ERR)
+        (then (ret (select (eq state WORKER_CIRCUIT_OPEN) WORKER_CIRCUIT_OPEN WORKER_BACKOFF))))
+      (if (eq event EV_HALF_OPEN_PROBE)
+        (then (ret (select (eq state WORKER_CIRCUIT_OPEN) WORKER_BACKOFF state))))
+      (ret state)))
+
+  (fn worker_policy_default
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result base_backoff_ms) 100)
+              (eq (get result max_backoff_ms) 15000)
+              (eq (get result breaker_threshold) 5)
+              (eq (get result breaker_cooldown_ms) 5000)
+              (eq (get result idle_poll_ms) 50)
+              (eq (get result max_sink_retries) 2)
+              (eq (get result criticality) 0)))
+    (ret WorkerPolicy)
+    (body
+      (ret (new WorkerPolicy 100 15000 5 5000 50 2 CRIT_DEGRADABLE))))
+
+  (fn worker_policy_new
+    (params (val base_backoff_ms i64) (val max_backoff_ms i64)
+            (val breaker_threshold i64) (val breaker_cooldown_ms i64)
+            (val idle_poll_ms i64) (val max_sink_retries i64) (val criticality i64))
+    (eff alloc)
+    (ens (and (ge (get result base_backoff_ms) 1) (le (get result base_backoff_ms) 60000)
+              (ge (get result max_backoff_ms) (get result base_backoff_ms))
+              (le (get result max_backoff_ms) 300000)
+              (ge (get result breaker_threshold) 1) (le (get result breaker_threshold) 1000)
+              (ge (get result breaker_cooldown_ms) 10) (le (get result breaker_cooldown_ms) 3600000)
+              (ge (get result idle_poll_ms) 0) (le (get result idle_poll_ms) 60000)
+              (ge (get result max_sink_retries) 0) (le (get result max_sink_retries) 8)
+              (ge (get result criticality) 0) (le (get result criticality) 1)))
+    (ret WorkerPolicy)
+    (body
+      (let bb (select (lt base_backoff_ms 1) 1 (select (gt base_backoff_ms 60000) 60000 base_backoff_ms)))
+      (let mb0 (select (lt max_backoff_ms bb) bb (select (gt max_backoff_ms 300000) 300000 max_backoff_ms)))
+      (let bt (select (lt breaker_threshold 1) 1 (select (gt breaker_threshold 1000) 1000 breaker_threshold)))
+      (let bc (select (lt breaker_cooldown_ms 10) 10 (select (gt breaker_cooldown_ms 3600000) 3600000 breaker_cooldown_ms)))
+      (let ip (select (lt idle_poll_ms 0) 0 (select (gt idle_poll_ms 60000) 60000 idle_poll_ms)))
+      (let mr (select (lt max_sink_retries 0) 0 (select (gt max_sink_retries 8) 8 max_sink_retries)))
+      (let cr (select (ne criticality 0) CRIT_CRITICAL CRIT_DEGRADABLE))
+      (ret (new WorkerPolicy bb mb0 bt bc ip mr cr))))
+
+  (fn worker_policy_with_criticality
+    (params (ref p WorkerPolicy) (val criticality i64))
+    (eff alloc)
+    (ens (and (eq (get result criticality) (select (ne criticality 0) 1 0))
+              (eq (get result base_backoff_ms) (get p base_backoff_ms))
+              (eq (get result max_backoff_ms) (get p max_backoff_ms))))
+    (ret WorkerPolicy)
+    (body
+      (let cr (select (ne criticality 0) CRIT_CRITICAL CRIT_DEGRADABLE))
+      (ret (new WorkerPolicy (get p base_backoff_ms) (get p max_backoff_ms)
+             (get p breaker_threshold) (get p breaker_cooldown_ms)
+             (get p idle_poll_ms) (get p max_sink_retries) cr))))
+
+  (fn envelope_new
+    (params (ref signal_id bytes) (val source_kind i64) (ref channel bytes) (ref key bytes)
+            (ref traceparent bytes) (val amount i64) (ref headers_kv bytes)
+            (ref payload_json bytes) (val received_at_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result source_kind) 0) (le (get result source_kind) 7)
+              (ge (get result amount) 0) (le (get result amount) 1000000000)))
+    (ret SignalEnvelope)
+    (body
+      (let sk (select (or (lt source_kind 0) (gt source_kind 7)) SRC_CUSTOM source_kind))
+      (let amt (select (lt amount 0) 0 (select (gt amount 1000000000) 1000000000 amount)))
+      (ret (new SignalEnvelope signal_id sk channel key traceparent amt headers_kv payload_json received_at_ms))))
+
+  (fn route_result_new
+    (params (ref valve_node bytes) (ref dest_node bytes) (ref dlq_node bytes) (ref sink_id bytes)
+            (ref out_key bytes) (ref out_payload bytes) (ref out_headers_kv bytes) (val amount i64))
+    (eff alloc)
+    (ens (and (not (get result to_dlq))
+              (ge (get result amount) 0) (le (get result amount) 1000000000)))
+    (ret RouteResult)
+    (body
+      (let amt (select (lt amount 0) 0 (select (gt amount 1000000000) 1000000000 amount)))
+      (ret (new RouteResult valve_node dest_node dlq_node sink_id out_key out_payload out_headers_kv amt false))))
+
+  (fn route_result_dlq
+    (params (ref valve_node bytes) (ref dlq_node bytes) (ref sink_id bytes)
+            (ref out_key bytes) (ref out_payload bytes) (ref out_headers_kv bytes) (val amount i64))
+    (eff alloc)
+    (ens (and (get result to_dlq)
+              (ge (get result amount) 0) (le (get result amount) 1000000000)))
+    (ret RouteResult)
+    (body
+      (let amt (select (lt amount 0) 0 (select (gt amount 1000000000) 1000000000 amount)))
+      (ret (new RouteResult valve_node dlq_node dlq_node sink_id out_key out_payload out_headers_kv amt true))))
+
+  (fn envelope_to_json
+    (params (ref ev SignalEnvelope))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "signal_id" (get ev signal_id)))
+      (do (call jb::json_field_str j "source_kind" (call source_kind_name (get ev source_kind))))
+      (do (call jb::json_field_str j "channel" (get ev channel)))
+      (do (call jb::json_field_str j "key" (get ev key)))
+      (do (call jb::json_field_str j "traceparent" (get ev traceparent)))
+      (do (call jb::json_field_i64 j "amount" (get ev amount)))
+      (do (call jb::json_field_i64 j "received_at_ms" (get ev received_at_ms)))
+      (do (call jb::json_field_str j "payload" (get ev payload_json)))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+)
