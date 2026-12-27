@@ -46,7 +46,13 @@ An AI agent writes the verified implementation inside the Plate's hidden `.trn/`
 
 ## Install
 
-Install the pre-built native toolchain into `~/.terrane/` (pass `TERRANE_WITH_Z3=1` to include a pinned Z3 solver):
+Install via Homebrew (macOS Apple Silicon & Linux `x86-64`/`ARM64`, includes Z3):
+
+```bash
+brew install bradwestness/tap/terrane
+```
+
+Or install the pre-built native toolchain into `~/.terrane/` (pass `TERRANE_WITH_Z3=1` to include a pinned Z3 solver):
 
 ```bash
 # Linux (x86-64 / ARM64) and macOS (ARM64)

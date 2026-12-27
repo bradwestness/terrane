@@ -6,7 +6,13 @@ Go from zero to a Z3-verified, standalone native Terrane binary in five minutes 
 
 ## 1. Install Terrane
 
-Install the pre-built native toolchain into `~/.terrane/` (SHA-256 verified against `SHA256SUMS.txt`). Pass `TERRANE_WITH_Z3=1` if you don't already have [`z3`](https://github.com/Z3Prover/z3) installed:
+Install via Homebrew on macOS (Apple Silicon) or Linux (`x86-64`/`ARM64`) — includes [`z3`](https://github.com/Z3Prover/z3) automatically:
+
+```bash
+brew install bradwestness/tap/terrane
+```
+
+Or install the pre-built native toolchain into `~/.terrane/` (SHA-256 verified against `SHA256SUMS.txt`). Pass `TERRANE_WITH_Z3=1` if you don't already have `z3` installed:
 
 ```bash
 # Linux (x86-64 / ARM64) and macOS (ARM64)
