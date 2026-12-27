@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'docs/**'
       - 'assets/**'
       - 'plates/**'
       - 'examples/**'
       - 'scripts/build-site.sh'
+      - 'scripts/build-docs.py'
       - 'scripts/bootstrap-stage0.sh'
       - 'scripts/stage0-toolchain.lock'
       - '.github/workflows/publish-site.yml'

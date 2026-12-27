@@ -8,7 +8,7 @@
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
 ### Pave Framework Family
-- [[Overview & Quick Start|Pave-Web-Framework]] (Web · Native · Mobile)
+- [[Overview & Quick Start|Pave-Web-Framework]] (Web · Desktop · Mobile)
 - [[Pave Desktop & Mobile|Pave-Desktop]]
 - [[Routing & Controllers|Pave-Routing-and-Requests]]
 - [[Views, Layouts & Templates|Pave-Views-and-Templates]]
@@ -19,8 +19,11 @@
 - [[Real-Time SSE, WS & PubSub|Pave-Realtime-SSE-and-WebSockets]]
 - [[Persistence, Ops & Testing|Pave-Data-Persistence-Observability-and-Testing]]
 
-### Weir Framework (`ext/weir`)
-- **[[Weir Stocks & Flows Framework|Weir]]** (`--weir`, `gen weir`, `/simulate` UI)
+### Weir Event-Processing Framework
+- [[Overview & Quick Start|Weir]]
+- [[Sources, Sinks & Fault Isolation|Weir-Sources-Sinks-and-Fault-Isolation]]
+- [[Valves, Rules, Decisions & Caching|Weir-Valves-Rules-Decisions-and-Caching]]
+- [[Topologies, Simulation & Ops|Weir-Topologies-Simulation-and-Ops]]
 
 ### Extensions (`plates/ext/` & `ffi/`)
 - [[Overview & Directory|Extensions]]
@@ -29,6 +32,7 @@
 - [[SQL Databases & Storage|Ext-Relational-Databases-and-Storage]]
 - [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]
 - [[Durable Job Queues & Outbox|Ext-Jobs]]
+- [[Probabilistic Decision Models|Ext-Decision]]
 - [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]

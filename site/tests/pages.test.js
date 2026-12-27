@@ -37,12 +37,20 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing active nav indicator",
   );
   assert(
+    html.includes('href="weir.html"'),
+    "videos.html missing weir.html nav link",
+  );
+  assert(
+    html.includes('href="docs/"'),
+    "videos.html missing docs/ nav link",
+  );
+  assert(
     html.includes('<script src="site-theme.js"></script>'),
     "videos.html missing site-theme.js",
   );
 });
 
-Deno.test("pave.html covers the three-pronged Pave family with unique SVG defs and demo embed", async () => {
+Deno.test("pave.html covers the three-pronged Pave family with Android+iOS shipped, unique SVG defs, and hosted docs links", async () => {
   const html = await Deno.readTextFile(
     new URL("../pave.html", import.meta.url),
   );
@@ -50,12 +58,18 @@ Deno.test("pave.html covers the three-pronged Pave family with unique SVG defs a
     const needle of [
       "Pave (Web)",
       "Pave Desktop",
-      "Pave Mobile",
+      "Pave Mobile (Android &amp; iOS Shipped)",
+      "XCFramework",
+      "PAVE_DATA_DIR",
+      "ext/pave/pubsub_backplane",
       'id="fig-pave-family"',
       "terrane init my-app --pave",
       "pave-architect",
       "terrane_pave_plan",
-      "https://github.com/bradwestness/terrane/wiki/Pave-Desktop",
+      'href="docs/Pave-Web-Framework.html"',
+      'href="docs/Pave-Desktop.html"',
+      'href="weir.html"',
+      'href="docs/"',
       "https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0",
       'href="pave.html" aria-current="page"',
       '<script src="site-theme.js"></script>',
@@ -77,7 +91,49 @@ Deno.test("pave.html covers the three-pronged Pave family with unique SVG defs a
   );
 });
 
-Deno.test("index.html, sitemap.xml, and build-site.sh wire pave.html and videos.html", async () => {
+Deno.test("weir.html defines what a weir is, covers multi-source fault isolation and decision valves, and has unique SVG defs", async () => {
+  const html = await Deno.readTextFile(
+    new URL("../weir.html", import.meta.url),
+  );
+  for (
+    const needle of [
+      "What Is a Weir?",
+      'id="fig-weir-hydraulic"',
+      'id="fig-weir-host"',
+      "WeirHost",
+      "WeirHttpHost",
+      "CircuitBreaker",
+      "ext/decision",
+      "hybrid_valve_router",
+      "ext/weir/cache",
+      "terrane init my-router --weir",
+      "terrane gen weir --check",
+      'href="docs/Weir.html"',
+      'href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html"',
+      'href="docs/Weir-Valves-Rules-Decisions-and-Caching.html"',
+      'href="docs/Weir-Topologies-Simulation-and-Ops.html"',
+      'href="docs/Ext-Decision.html"',
+      'href="weir.html" aria-current="page"',
+      '<script src="site-theme.js"></script>',
+    ]
+  ) {
+    assert(
+      html.includes(needle),
+      `weir.html missing expected content: ${needle}`,
+    );
+  }
+
+  const defIds = [...html.matchAll(/<(?:pattern|marker) id="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  assert(defIds.length >= 8, "weir.html expected at least 8 SVG defs");
+  assert(
+    new Set(defIds).size === defIds.length,
+    `weir.html duplicate SVG def IDs: ${defIds.join(", ")}`,
+  );
+});
+
+Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.html, weir.html, videos.html, and docs/", async () => {
   const indexHtml = await Deno.readTextFile(
     new URL("../index.html", import.meta.url),
   );
@@ -87,10 +143,24 @@ Deno.test("index.html, sitemap.xml, and build-site.sh wire pave.html and videos.
   const buildScript = await Deno.readTextFile(
     new URL("../../scripts/build-site.sh", import.meta.url),
   );
+  const docsCss = await Deno.readTextFile(
+    new URL("../docs.css", import.meta.url),
+  );
+  const docsSearch = await Deno.readTextFile(
+    new URL("../docs-search.js", import.meta.url),
+  );
 
   assert(
     indexHtml.includes('href="pave.html"'),
     "index.html missing pave.html link",
+  );
+  assert(
+    indexHtml.includes('href="weir.html"'),
+    "index.html missing weir.html link",
+  );
+  assert(
+    indexHtml.includes('href="docs/"'),
+    "index.html missing docs/ link",
   );
   assert(
     indexHtml.includes('href="videos.html"'),
@@ -105,6 +175,14 @@ Deno.test("index.html, sitemap.xml, and build-site.sh wire pave.html and videos.
     "sitemap.xml missing pave.html",
   );
   assert(
+    sitemap.includes("https://terrane.westness.cc/weir.html"),
+    "sitemap.xml missing weir.html",
+  );
+  assert(
+    sitemap.includes("https://terrane.westness.cc/docs/"),
+    "sitemap.xml missing docs/",
+  );
+  assert(
     sitemap.includes("https://terrane.westness.cc/videos.html"),
     "sitemap.xml missing videos.html",
   );
@@ -113,11 +191,35 @@ Deno.test("index.html, sitemap.xml, and build-site.sh wire pave.html and videos.
     "build-site.sh missing pave.html copy",
   );
   assert(
+    buildScript.includes("site/weir.html"),
+    "build-site.sh missing weir.html copy",
+  );
+  assert(
     buildScript.includes("site/videos.html"),
     "build-site.sh missing videos.html copy",
   );
   assert(
     buildScript.includes("site/site-theme.js"),
     "build-site.sh missing site-theme.js copy",
+  );
+  assert(
+    buildScript.includes("site/docs.css"),
+    "build-site.sh missing docs.css copy",
+  );
+  assert(
+    buildScript.includes("site/docs-search.js"),
+    "build-site.sh missing docs-search.js copy",
+  );
+  assert(
+    buildScript.includes("scripts/build-docs.py"),
+    "build-site.sh missing build-docs.py invocation",
+  );
+  assert(
+    docsCss.includes(".docs-shell"),
+    "docs.css missing .docs-shell layout styles",
+  );
+  assert(
+    docsSearch.includes("search-index.json"),
+    "docs-search.js missing search-index.json fetch",
   );
 });

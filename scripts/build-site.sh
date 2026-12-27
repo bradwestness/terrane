@@ -12,9 +12,12 @@ mkdir -p "$OUT/wasm" "$OUT/assets"
 # Copy static site assets (excluding tests and deno config)
 cp "$ROOT/site/index.html" "$OUT/"
 cp "$ROOT/site/pave.html" "$OUT/"
+cp "$ROOT/site/weir.html" "$OUT/"
 cp "$ROOT/site/videos.html" "$OUT/"
 cp "$ROOT/site/site-theme.js" "$OUT/"
+cp "$ROOT/site/docs-search.js" "$OUT/"
 cp "$ROOT/site/styles.css" "$OUT/"
+cp "$ROOT/site/docs.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
 cp "$ROOT/site/wasm-prove.js" "$OUT/"
@@ -58,6 +61,9 @@ fi
 "$BIN" emit "$ROOT/examples/snippets/.trn/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
 "$BIN" emit "$ROOT/examples/snippets/.trn/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
 "$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
+
+# Build the zero-Node static documentation portal under $OUT/docs/
+python3 "$ROOT/scripts/build-docs.py" "$ROOT" "$OUT"
 
 # Generate spec-first live presets JSON directly from repository .trn.v.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'
