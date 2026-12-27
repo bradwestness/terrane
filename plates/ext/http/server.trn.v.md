@@ -136,7 +136,7 @@ Opt-in Linux `io_uring` multishot connection pool constructor (`IORING_SETUP_SIN
 IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_COOP_TASKRUN`, sparse `IORING_REGISTER_FILES` direct
 descriptors, `IORING_REGISTER_PBUF_RING` + `IORING_RECV_MULTISHOT` zero-copy receive buffers,
 batched `IORING_OP_SEND`/`IORING_OP_CLOSE`, and `IORING_OP_POLL_ADD` on `sig_fd`). Attempts
-`std/http/serve::uring_open` with a ring sized to `clamp(max_conns * 2, 256, 4096)`; if
+`std/http/serve::uring_open` with a ring sized to `clamp(max_conns * 2, 256, 2048)`; if
 `io_uring_setup` is unavailable or blocked (macOS, Windows, restricted seccomp containers, or older
 kernels), transparently falls back to `pool_new_sized` (`epoll`/`kqueue`/`WSAPoll`).
 

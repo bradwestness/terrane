@@ -2,7 +2,10 @@
 (module native/common/a64_isa
   (use native/common/state as cs)
 
-  ; Emit __rt_alloc_zero(x0 = nbytes) -> x0 = zeroed ptr (advances x27; enforces x28 arena_end ceiling -> st[120]).
+  ; Emit __rt_alloc_zero(x0 = nbytes) -> x0 = zeroed ptr (advances x27; enforces x28-16 arena ceiling -> st[120]).
+  ; Tracks per-thread arena high-water mark at [x28 - 8] (starts at 0 in virgin OS-zeroed page):
+  ; virgin pages [ptr .. new_x27) >= hwm skip zero-fill writes so untouched tails incur 0 page faults & 0 RSS,
+  ; while reused memory [ptr .. min(new_x27, hwm)) after arena_scope is deterministically zeroed via 16B stp xzr,xzr.
   ; Aligns (ptr + 16) to 4096 B whenever nbytes >= 4112 and (nbytes & 4095) == 16 so
   ; 4 KB-multiple `alloc_bytes` payloads are automatically O_DIRECT / DMA page-aligned.
   (fn a64_emit_rt_alloc_zero
@@ -18,10 +21,11 @@
           (do (call cs::emit_raw_bytes ctx "\xe0\x7b\xbf\xa9\x00\x00\x00\x94\xe0\x7b\xc1\xa8"))
           (if (and (ge base 0) (le base cs::MAX_CODE))
             (then (store (get ctx st) 150 (add base 4))))))
-      (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xe0\xb3\x80\x9a\x09\x3c\x00\x91\x29\xed\x7c\x92\x0b\x02\x82\xd2\x3f\x01\x0b\xeb\x03\x01\x00\x54\x2a\x2d\x40\x92\x5f\x41\x00\xf1\xa1\x00\x00\x54\x7b\x07\x40\x91\x7b\x3f\x00\x91\x7b\xcf\x74\x92\x7b\x43\x00\xd1\xe0\x03\x1b\xaa\x7b\x03\x09\xab"))
-      (do (call cs::emit_raw_bytes ctx "\x22\x01\x00\x54\x7f\x03\x1c\xeb\xe8\x00\x00\x54\xea\x03\x00\xaa\x89\x00\x00\xb4\x5f\x7d\x81\xa8\x29\x41\x00\xf1\xc1\xff\xff\x54\xc0\x03\x5f\xd6\xfb\x03\x00\xaa\x00\x00\x00\x14"))
+      (do (call cs::emit_raw_bytes ctx "\x1f\x00\x00\xf1\xe0\xb3\x80\x9a\x09\x3c\x00\x91\x29\xed\x7c\x92\x0b\x02\x82\xd2\x3f\x01\x0b\xeb\x03\x01\x00\x54\x2a\x2d\x40\x92\x5f\x41\x00\xf1\xa1\x00\x00\x54\x7b\x07\x40\x91\x7b\x3f\x00\x91\x7b\xcf\x74\x92\x7b\x43\x00\xd1\x8a\x43\x00\xd1\xe0\x03\x1b\xaa"))
+      (do (call cs::emit_raw_bytes ctx "\x7b\x03\x09\xab\x42\x02\x00\x54\x7f\x03\x0a\xeb\x08\x02\x00\x54\x4b\x05\x40\xf9\x7f\x03\x0b\xeb\xe9\x00\x00\x54\x5b\x05\x00\xf9\x1f\x00\x0b\xeb\x22\x01\x00\x54\x69\x01\x00\xcb\xea\x03\x00\xaa\x03\x00\x00\x14\xa9\x00\x00\xb4\xea\x03\x00\xaa\x5f\x7d\x81\xa8"))
+      (do (call cs::emit_raw_bytes ctx "\x29\x41\x00\xf1\xc1\xff\xff\x54\xc0\x03\x5f\xd6\xfb\x03\x00\xaa\x00\x00\x00\x14"))
       (if (and (ge base 0) (le base cs::MAX_CODE))
-        (then (store (get ctx st) 123 (add base (select prof 116 104)))))))
+        (then (store (get ctx st) 123 (add base (select prof 156 144)))))))
 
   ; Emit memmove-safe wide (16B ldp/stp + 8B + 1B tail) __rt_copy_bytes(x0=dst, x1=doff, x2=src, x3=soff, x4=cnt) -> x0=0.
   ; When st[155] == 1 (--no-verify), prepends unsigned dst/src bounds checks trapping via udf #0.

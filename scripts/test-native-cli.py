@@ -27711,6 +27711,163 @@ const mk = (tag) => { const C = reg.get(tag); const el = new C(tag); el.tagName 
             rj = run_cmd(cmd, cwd=Path(td))
             assert b"PAVE_COMPONENTS_V8_OK" in rj.stdout, rj.stdout + rj.stderr
 
+    def test_lazy_arena_hwm_zeroing_and_low_rss(self) -> None:
+        """Verify per-thread high-water-mark lazy zeroing in __rt_alloc_zero across
+        virgin allocations, arena_scope reuse, straddling allocations, 4K alignment,
+        multi-threaded isolation, --profile mode, 4-target emission, and Linux VmRSS."""
+        plate_md = """# hwm_test
+
+## Permissions
+- Only: `alloc, io, fs, async`
+
+## Limits
+- Wasm size: <= 64 KB
+- Memory: <= 2 MB
+- Fuel: <= 500000
+- Overflow: checked
+"""
+        main_md = """# hwm_test/main
+
+## Behavior
+
+### `main(argv: bytes) -> int`
+
+Exercises lazy HWM zeroing and returns `0` on success.
+"""
+        main_trn = r"""(module hwm_test/main
+  (struct SeedArg
+    (field seed i64))
+
+  (fn check_zero_range
+    (params (ref b bytes) (val off i64) (val cnt i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt off 0) (lt cnt 0) (gt (add off cnt) (len b))) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (if (ne (load_u8 b (add off i)) 0) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn fill_range
+    (params (mut b bytes) (val off i64) (val cnt i64) (val byte_val i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (lt off 0) (lt cnt 0) (gt (add off cnt) (len b))) (then (ret unit)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (store_u8 b (add off i) byte_val)
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn worker_check
+    (params (ref arg SeedArg))
+    (eff alloc async)
+    (ret i64)
+    (body
+      (let seed (get arg seed))
+      (let z0 (alloc_bytes 0))
+      (if (ne (len z0) 0) (then (ret 1)))
+      ; 1. Dirty-fill inside arena_scope (including 4K aligned alloc) then rewind
+      (arena_scope
+        (let a1 (alloc_bytes 8192))
+        (do (call fill_range a1 0 8192 (add 160 (band seed 15))))
+        (let a2 (alloc 256))
+        (store a2 0 1234567)
+        (store a2 255 7654321))
+      ; 2. Full reuse inside [P..N <= H]: must be 100% zeroed
+      (let_mut rc 0)
+      (arena_scope
+        (let r1 (alloc_bytes 8192))
+        (if (not (call check_zero_range r1 0 8192)) (then (set rc 2)))
+        (let r2 (alloc 256))
+        (if (or (ne (load r2 0) 0) (ne (load r2 255) 0)) (then (set rc 3)))
+        ; Dirty again for straddling check
+        (do (call fill_range r1 0 8192 205)))
+      (if (ne rc 0) (then (ret rc)))
+      ; 3. Straddling allocation [P < H < N] (16 MiB extending far into virgin pages)
+      (let big (alloc_bytes 16777216))
+      (if (not (call check_zero_range big 0 16384)) (then (ret 4)))
+      (if (ne (load_u8 big 16777215) 0) (then (ret 5)))
+      (store_u8 big 16777215 99)
+      (if (ne (load_u8 big 16777215) 99) (then (ret 6)))
+      (let z1 (alloc 0))
+      (if (ne (len z1) 0) (then (ret 7)))
+      (ret 0)))
+
+  (fn main
+    (params (ref argv bytes))
+    (eff alloc io fs async)
+    (ret i64)
+    (body
+      ; Main thread virgin 32 MiB alloc + arena_scope reuse + straddling 16 MiB alloc
+      (let v32 (alloc_bytes 33554432))
+      (if (or (ne (load_u8 v32 0) 0) (ne (load_u8 v32 33554431) 0)) (then (ret 10)))
+      (store_u8 v32 0 77)
+      (store_u8 v32 33554431 88)
+      (if (or (ne (load_u8 v32 0) 77) (ne (load_u8 v32 33554431) 88)) (then (ret 11)))
+      (let s0 (new SeedArg 0))
+      (if (ne (call worker_check s0) 0) (then (ret 12)))
+      ; 4 concurrent worker threads each doing reuse + 16 MiB virgin alloc (64 MiB total virtual)
+      (let ths (alloc 4))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 4))) (decreases (sub 4 i)) (lt i 4)
+        (let wa (new SeedArg (add i 1)))
+        (store ths i (host thread.spawn worker_check wa))
+        (set i (add i 1)))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j 4))) (decreases (sub 4 j)) (lt j 4)
+        (let tid (load ths j))
+        (let rc (host thread.join tid))
+        (if (ne rc 0) (then (ret (add 20 rc))))
+        (set j (add j 1)))
+      (if (host fs.exists "/proc/self/status")
+        (then
+          (let st (host fs.read_bytes "/proc/self/status"))
+          (do (host io.write_bytes st))))
+      (do (host io.write_bytes "HWM_OK\n"))
+      (ret 0)))
+)
+"""
+        with tempfile.TemporaryDirectory(prefix="terrane-hwm-") as td:
+            pdir = Path(td) / "hwm_test"
+            (pdir / ".trn").mkdir(parents=True)
+            (pdir / "_plate.trn.v.md").write_text(plate_md, encoding="utf-8")
+            (pdir / "main.trn.v.md").write_text(main_md, encoding="utf-8")
+            (pdir / ".trn" / "main.trn").write_text(main_trn, encoding="utf-8")
+
+            exe_ext = ".exe" if IS_WINDOWS else ""
+            out_bin = Path(td) / f"hwm_bin{exe_ext}"
+            run_cmd([self.terrane, "build", ".", "--native", "--no-cache", "--no-verify", "-o", str(out_bin)], cwd=pdir)
+            r = run_cmd([str(out_bin)], cwd=Path(td))
+            assert r.returncode == 0, f"hwm_test failed ({r.returncode}): {r.stdout} {r.stderr}"
+            out_txt = r.stdout.decode("utf-8", errors="replace")
+            assert "HWM_OK" in out_txt, out_txt
+
+            if sys.platform == "linux":
+                m = re.search(r"VmRSS:\s+(\d+)\s+kB", out_txt)
+                assert m is not None, f"missing VmRSS in /proc/self/status output:\n{out_txt}"
+                rss_kb = int(m.group(1))
+                # Program allocated 32 MiB + 16 MiB (main) + 4 * 16 MiB (workers) = 112 MiB virtual;
+                # with lazy HWM zeroing, untouched virgin pages must NOT fault into RSS.
+                assert rss_kb < 32768, f"expected VmRSS < 32 MiB after 112 MiB virgin allocs, got {rss_kb} kB"
+
+            # Also test --profile mode (prof=1 stub prefix + st[123] offset; ELF/Mach-O)
+            if not IS_WINDOWS:
+                prof_bin = Path(td) / f"hwm_prof{exe_ext}"
+                run_cmd([self.terrane, "build", ".", "--native", "--profile", "--no-cache", "--no-verify", "-o", str(prof_bin)], cwd=pdir)
+                rp = run_cmd([str(prof_bin)], cwd=Path(td))
+                assert rp.returncode == 0, f"hwm_prof failed ({rp.returncode}): {rp.stdout} {rp.stderr}"
+                assert b"HWM_OK" in rp.stdout, rp.stdout
+
+            # Cross-emit smoke check across all 4 native targets (verifying x64_isa + a64_isa relocs)
+            for tgt in ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64"):
+                tbin = Path(td) / f"hwm_{tgt}"
+                run_cmd([self.terrane, "build", ".", "--target", tgt, "--no-cache", "--no-verify", "-o", str(tbin)], cwd=pdir)
+                assert tbin.exists() and tbin.stat().st_size > 1024, f"bad emit for {tgt}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27844,6 +28001,7 @@ const mk = (tag) => { const C = reg.get(tag); const el = new C(tag); el.tagName 
             self.test_pave_architect_init_skill_and_mcp_oracle,
             self.test_pave_desktop_phase3_manifest_bundle_install_and_favicon,
             self.test_pave_light_dom_web_components_and_preserve,
+            self.test_lazy_arena_hwm_zeroing_and_low_rss,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
