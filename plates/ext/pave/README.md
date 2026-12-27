@@ -1,6 +1,6 @@
 # Pave (`plates/ext/pave/`)
 
-**Pave** is Terrane's three-pronged application framework family—**Pave (Web)** (`plates/ext/pave/`, 100% `ffi`-free), **Pave Desktop** (`plates/pave_desktop/` + `plates/ffi/*` OS WebViews & D-Bus SNI tray), and **Pave Mobile** (iOS/Android roadmap)—sharing one Z3-verified `Only: alloc` core with zero Node.js, zero npm, and zero Electron (see [terrane.westness.cc/pave.html](https://terrane.westness.cc/pave.html)).
+**Pave** is Terrane's three-pronged HTML/SVG/WebView application framework family—**Pave (Web)** (`plates/ext/pave/`, 100% `ffi`-free), **Pave Desktop** (`plates/ffi/pave_desktop/` + `plates/ffi/*` OS WebViews & D-Bus SNI tray), and **Pave Mobile** (`plates/ffi/pave_mobile/` iOS/Android WebView roadmap)—sharing one Z3-verified `Only: alloc` core and compile-time `views/*.html` with zero Node.js, zero npm, and zero Electron (see [terrane.westness.cc/pave.html](https://terrane.westness.cc/pave.html)).
 
 Scaffold an agent-assisted Pave web app or JSON API in one command (bundles `.agents/skills/pave-architect/SKILL.md`, `.mcp.json` with `terrane_pave_plan` & `terrane_pave_audit`, pre-wired `/healthz`/`/readyz`/`/metrics`, and starter zero-socket `tests/app_suite.trn.v.md`):
 
