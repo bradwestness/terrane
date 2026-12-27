@@ -1,12 +1,66 @@
-# Weir — Verified Stocks, Flows & Systems-Thinking Framework
+# Weir — Verified Event-Processing & Background Service Framework
 
-**Weir** (`plates/ext/weir` + `terrane gen weir`) is Terrane's sibling framework to **[[Pave Web Framework|Pave-Web-Framework]]** for building Z3-verified event-flow, backpressure, and systems-thinking applications. Instead of scattering queues, circuit breakers, DLQs, and ledger accounting across ad-hoc imperative handlers, you author a human-readable **Mermaid `flowchart`** topology and **VerifiedMark** contracts (`.trn.v.md`), simulate bursts offline before deploying, and run a single bare-metal binary with live conservation checks and a zero-Node Pave control-plane dashboard.
+**Weir** (`plates/ext/weir` + `terrane gen weir`) is Terrane's sibling framework to **[[Pave|Pave-Web-Framework]]** for building reliable event-driven services, background workers, data routers, and rule/decision pipelines in a single native binary.
 
-> **Spec-first workflow:** Humans author the Mermaid topology (`topology.md`), `## Permissions` ceilings, and business rule specs (`rules/*.trn.v.md`). `terrane init <name> --weir` installs a bundled **Weir Architect** agent skill + MCP oracle (`terrane_weir_validate`, `terrane_weir_simulate`) so your coding agent interviews you, stress-tests bursts before generating code, and wires everything to Z3 verification.
+Where **Pave** is for request/response web, desktop, and mobile apps, **Weir** is for services that continuously pull or receive work from many places at once—Kafka topics, AMQP / Service Bus queues, NATS subjects, inbound HTTP webhooks, durable job queues, and scheduled cron tasks—evaluate business rules or probabilistic decision models, absorb traffic spikes safely, deliver results to downstream sinks, and optionally expose an HTTP API in the exact same process.
+
+> **What is a *weir*?** In hydraulic engineering, a **weir** is a low barrier built across a river that regulates water flow, measures discharge, holds a controlled buffer behind the crest, and lets sudden flood surges spill safely over a designated spillway without stopping the river or flooding downstream.
+>
+> **Weir** brings that same idea to backend services: instead of scattering ad-hoc consumer loops, retries, queues, and dead-letter handlers across a codebase, every message flows through explicit **ingress sources**, **routing valves**, **bounded buffers**, **downstream sinks**, and a **mandatory spillway (DLQ / human-review queue)**—with Z3 proving at compile time that your buffers stay within bounds and that no event is ever silently lost.
 
 ---
 
-## Quick Start & Agent-Assisted Setup (`terrane init --weir`)
+## How Weir Works
+
+A Weir service is built from five concrete pieces that compile into one zero-dependency native executable:
+
+```text
+  Heterogeneous Sources                Routing & Regulation                 Outputs & Spillway
+  ┌─────────────────────┐             ┌───────────────────────────┐        ┌─────────────────────┐
+  │ Kafka topics        │──┐          │                           │───────►│ Kafka / AMQP / NATS │
+  │ AMQP / Service Bus  │──┤          │   Weir Valve Pipeline     │        │ Outbound Webhooks   │
+  │ NATS subjects       │──┼─► Signal │  • Deterministic rules    │───────►│ SQL / Durable Jobs  │
+  │ Cron / Inbox poll   │──┤  Envelope│    (ext/rules, ext/cel)   │        └─────────────────────┘
+  │ Durable ext/jobs    │──┤          │  • Decision models        │
+  │ POST /webhooks/:id  │──┤          │    (ext/decision)         │        ┌─────────────────────┐
+  │ Custom HTTP API     │──┘          │  • L1/L2 Cache + Backplane│═══════►│ DLQ / Human Review  │
+  └─────────────────────┘             │  • Bounded Buffers &      │  shed  │ (Durable Outbox)    │
+  (Each background source runs on     │    Hysteresis Backpressure│        └─────────────────────┘
+   its own OS thread with isolated    └───────────────────────────┘
+   CircuitBreaker + jittered backoff)        └─► /healthz · /readyz · /api/workers · /metrics · UI
+```
+
+1. **Multi-source ingestion (`ext/weir/host` + `conn_*`):** Wire as many sources as your service needs—multiple Kafka topics, AMQP queues, NATS subjects, interval/cron pollers (such as checking an email inbox every minute), durable `ext/jobs` queues, inbound webhooks, and custom HTTP endpoints. Every source emits a normalized `SignalEnvelope`.
+2. **Per-worker blast-radius isolation:** Every background consumer runs on its own OS thread with an independent `CircuitBreaker` and full-jitter exponential backoff. If a Kafka broker goes down or an inbox server times out, *only* that worker backs off, trips its circuit, and auto-recovers when the broker returns—your HTTP API, webhooks, and sibling consumers keep running uninterrupted.
+3. **Rules, decision models & caching (`ext/rules`, `ext/cel`, `ext/decision`, `ext/weir/cache`):** Route and transform events with fast, Z3-verified deterministic rules, plug in a vendor-agnostic probabilistic decision model (Foundry, ONNX, local Ollama/vLLM, OpenRouter) behind a Z3-proved confidence/margin gate for unstructured inputs, and share a multi-pod L1/L2 cache with cross-pod invalidation to avoid redundant database lookups.
+4. **Bounded buffers, backpressure & exact conservation (`ext/weir/stock`, `runtime`):** Every buffer declares explicit `[min..max]` bounds and optional hysteresis backpressure (`DampingGate`). Z3 proves `injected == Δbuffers + delivered + dlq`—no silent drops, no runaway memory growth, and no oscillating gate flaps.
+5. **Single-binary HTTP API & built-in Control Plane (`ext/weir/http_host`, `ext/weir/ui`, `ext/weir/otel`):** Mount your own REST/Pave HTTP routes alongside `/webhooks/:signal_id`, `/healthz`, criticality-aware `/readyz`, `/api/workers`, unified Prometheus `/metrics`, W3C `traceparent` OpenTelemetry spans, and a zero-Node live dashboard & burst simulator (`/simulate`).
+
+---
+
+## Topic Guides
+
+Explore each layer of Weir in depth:
+
+- **[[Multi-Source Runtime, Connectors & Fault Isolation|Weir-Sources-Sinks-and-Fault-Isolation]]** — `WeirHost`, `WeirHttpHost`, opt-in protocol adapters (`conn_kafka`, `conn_amqp`, `conn_nats`, `conn_jobs`, `conn_http`), cron/interval pollers, per-worker blast-radius isolation, per-sink circuit breakers & DLQ shedding, custom HTTP APIs, and Kubernetes `/healthz` vs. `/readyz`.
+- **[[Valves: Rules, Decision Models & Multi-Pod Caching|Weir-Valves-Rules-Decisions-and-Caching]]** — Deterministic `ext/rules` + `ext/cel` valves, vendor-agnostic probabilistic decision models (`ext/decision` + `ext/weir/valve_decision`), rules-first hybrid routing, and FusionCache-style multi-pod L1/L2 valve caching with cross-pod invalidation.
+- **[[Topologies, Burst Simulation & Production Ops|Weir-Topologies-Simulation-and-Ops]]** — Authoring Mermaid `topology.md` specs, `terrane gen weir` + drift-lock CI, offline burst simulation (`ext/weir/sim` + `/simulate` UI), `terrane dev` hot-reload, end-to-end OpenTelemetry (`ext/weir/otel`), and the zero-Node Control-Plane Dashboard.
+- **[[Decision Models Reference (`ext/decision`)|Ext-Decision]]** — Full API reference for `ChoiceTable`, `GatePolicy`, `evaluate_gate`, calibrated HTTP & OpenAI-compatible logprobs scorers, breaker, and atomic `ScoreCache`.
+- **[[Durable Job Queues & Outbox (`ext/jobs`)|Ext-Jobs]]** — SQLite and PostgreSQL durable queues & transactional outbox used as Weir sources and crash-safe DLQ sinks.
+
+---
+
+## Pave vs. Weir — Which Should I Use?
+
+| If you are building… | Reach for… | Why |
+| :--- | :--- | :--- |
+| A web app, REST API, desktop app, or mobile app | **[[Pave|Pave-Web-Framework]]** | Compile-time HTML/SVG views, HATEOAS Wasm, OIDC/sessions/CSRF, SSE/WS, desktop & mobile shells |
+| An event processor, message router, webhook ingester, scheduled worker, or rules/triage service | **Weir** | Heterogeneous multi-source consumers, per-worker fault isolation, bounded backpressure, rules & decision valves, mandatory DLQ |
+| A service that needs **both** an HTTP API/UI **and** resilient background workers | **Weir (`ext/weir/http_host`) + Pave views** | `weir_http_serve` mounts your custom HTTP API routes and `ext/weir/ui` in the same binary as your supervised background workers, sharing graceful shutdown |
+
+---
+
+## Quick Start (`terrane init --weir`)
 
 Scaffold a complete, Z3-verifiable Weir project in one command:
 
@@ -21,144 +75,31 @@ terrane run . -- monitor --port 8090
 ```
 
 `terrane init <name> --weir` generates:
-- **`topology.md`** — starter Mermaid flowchart (`Signal -> [damped] Valve -> Stock -> Sink` + `==>` `DLQ` + `-.->` feedback)
+- **`topology.md`** — readable Mermaid flowchart defining your sources, valves, bounded buffers, sinks, and DLQ spillway
 - **`rules/high_priority.trn.v.md`** — starter 1-file-per-rule VerifiedMark spec (`ext/rules`)
-- **`weir.trn.v.md` & `main.trn.v.md`** — pre-wired `demo`, `simulate`, and `monitor` (Pave Control-Plane UI + unified Weir/Cache/Runtime `/metrics` + OTLP `/api/traces`)
-- **`tests/weir_suite.trn.v.md`** — native tests proving topology validity and simulation mass conservation
-- **`.mcp.json`, Weir-aware `AGENTS.md`, and `.agents/skills/weir-architect/SKILL.md`** — teaches any coding agent to guide you through an interactive systems-thinking design loop:
-  1. **Interview:** Clarifies Signals (Kafka/NATS/AMQP/webhook/cron), Valve rules & invariants, Stock capacities/damping thresholds, multi-pod L1/L2 caching (`ext/weir/cache`), and Sinks/OTel.
-  2. **Validate & stress-test via MCP before coding:** Calls `terrane_weir_validate` (structural + capability ceiling check with actionable `fix_hint`s) and `terrane_weir_simulate` (normal + burst inflow reports with `peak_util_bps`, `dlq_shed_bps`, `total_gate_flips`, and `conserved`).
-  3. **Generate, prove & launch:** Runs `terrane gen weir`, authors per-rule specs, iterates until `terrane verify` + `terrane test` pass 100%, and starts `monitor`.
+- **`weir.trn.v.md` & `main.trn.v.md`** — pre-wired `demo`, `simulate`, and `monitor` (live Control-Plane UI + unified `/metrics` + OTLP `/api/traces`)
+- **`tests/weir_suite.trn.v.md`** — native unit tests proving topology invariants and exact message conservation
+- **`.mcp.json`, Weir-aware `AGENTS.md`, and `.agents/skills/weir-architect/SKILL.md`** — teaches your AI coding agent to interview you about sources, rules, decision models, caches, and sinks, validate and burst-test your topology via MCP (`terrane_weir_validate`, `terrane_weir_simulate`) *before* generating code, and iterate until `terrane verify` + `terrane test` pass 100%.
 
 ---
 
-## Core Mental Model (Stocks & Flows)
+## Module Architecture (`plates/ext/weir`)
 
-Weir maps classic systems-thinking primitives directly onto typed Mermaid flowchart shapes and edge arrows:
+Weir is split into pure (`Only: alloc`) core modules and opt-in runtime/connector adapters so your binary only links (and grants capabilities for) what you actually use:
 
-| Primitive | Mermaid Syntax | Meaning & Mechanical Guarantee |
+| Module | Capabilities | Role |
 | :--- | :--- | :--- |
-| **Signal** | `id(["Label [net]"])` | Entry event stream (Kafka topic, NATS subject, AMQP queue, HTTP webhook, or cron tick). Every topology requires `>= 1` Signal and every Signal must route to an outgoing flow. |
-| **Valve** | `id{"Label [damped 20..60 cd=2]"}` | Decision / routing node (`ext/rules` or `ext/cel`). **Every Valve MUST declare a `==>` DLQ fallback edge.** Marking `[damped lo..hi cd=N]` attaches a Schmitt-trigger hysteresis + cooldown `DampingGate` that breaks feedback cycles. |
-| **Stock** | `id[("Label [0..100] init=0 drain=10")]` | Bounded accumulator, queue, vault, or ledger. Z3 proves `min_level <= level <= max_level` and exact accounting `level == initial + total_in - total_out` at compile time. |
-| **Sink** | `id["Label [net]"]` | Terminal downstream output (external topic, database write, webhook). Proved to have **zero outgoing edges**. |
-| **DLQ** | `id[["Label [net]"]]` | Mandatory dead-letter / backpressure shedding sink. Terminal, reachable, and required for every Valve. |
+| **`ext/weir/stock`** | `Only: alloc` | Bounded buffers (`min <= level <= max`), atomic conserving transfers, and hysteresis `DampingGate` |
+| **`ext/weir/graph`** | `Only: alloc` | Typed topology graph builder, static structural verifier (mandatory DLQ, no undamped cycles), Mermaid & JSON export |
+| **`ext/weir/sim`** | `Only: alloc` | Deterministic offline burst simulator (`sim_run_constant`, `sim_run_schedule`) with JSON/CSV trajectories |
+| **`ext/weir/runtime`** | `Only: alloc` | Live `WeirEngine` state machine, conservation verifier (`engine_is_conserved`), and SQL snapshot emitters |
+| **`ext/weir/envelope`** | `Only: alloc` | Unified `SignalEnvelope`, `RouteResult`, Z3-proved `WorkerPolicy`, closure interfaces, and verified worker FSM |
+| **`ext/weir/ui`** | `Only: alloc` | Zero-Node Control-Plane Dashboard, interactive `/simulate` UI, SSE stream, and Prometheus text renderer |
+| **`ext/weir/cache`** | `Only: alloc` | Multi-pod L1/L2 + cross-pod backplane valve cache (over [[`ext/cache`|Ext-Cache]]) |
+| **`ext/weir/otel`** | `alloc, async, clock, io, rng` | End-to-end W3C `traceparent` spans, histograms, unified `/metrics`, and batched OTLP JSON export |
+| **`ext/weir/host`** | `alloc, async, clock, fs, io, net, rng` | Headless, hardware-atomic multi-source / multi-sink `WeirHost` supervisor (`~45 KB` Wasm, zero `ext/http` dep) |
+| **`ext/weir/http_host`** | `alloc, async, clock, fs, io, net, rng` | Optional single-binary HTTP server (`ApiHandlerFn`, `/webhooks/:id`, `/healthz`, `/readyz`, `/api/workers`, `/metrics`, UI) |
+| **`ext/weir/valve_decision`** | `alloc, async, clock, fs, io, net, rng` | Pluggable probabilistic decision-model & rules-first hybrid `ValveRouterFn` over [[`ext/decision`|Ext-Decision]] (`~10 KB` Wasm) |
+| **`ext/weir/conn_{kafka,amqp,nats,jobs,http}`** | scoped per protocol | Thin, opt-in `arena_scope`-safe source & sink connectors for Kafka, AMQP, NATS, SQLite durable jobs/outbox, and webhooks |
 
-### Edge Kinds
-
-- **`-->` / `-->|label @weight|`** (`EDGE_FLOW`): Normal weighted flow routing (default weight `1`).
-- **`-.->` / `-.->|label|`** (`EDGE_FEEDBACK`): Feedback observation edge from a `Stock` back to a `[damped]` `Valve`. Any directed cycle that does **not** pass through a `[damped]` Valve is rejected at build time (`ERR_UNDAMPED_CYCLE`).
-- **`==>` / `==>|label|`** (`EDGE_DLQ`): Mandatory failure / overflow / backpressure shedding edge targeting a `[[DLQ]]` node.
-
----
-
-## Modules in `plates/ext/weir` (`Only: alloc`)
-
-All five modules in `ext/weir` are strictly **`Only: alloc`** (zero ambient `net`, `fs`, `io`, `clock`, or `rng`), so your topology logic, stock math, what-if simulator, live state engine, and Pave UI HTML/SSE renderers remain 100% pure, deterministic, and offline-testable while your application wires capability-scoped connectors (`ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app`, `ext/sqlite`, `ext/postgres`, `ext/resilience`) at the outer boundary.
-
-| Module | Role | Key Exports |
-| :--- | :--- | :--- |
-| **`ext/weir/stock`** | Bounded stocks, atomic transfers & flap-free damping valves | `stock_new`, `stock_inflow`, `stock_outflow`, `stock_inflow_clamped`, `stock_outflow_clamped`, `stock_transfer`, `stock_utilization_bps`, `damping_gate_new`, `damping_gate_step`, `damping_gate_allow_amount`, `stock_to_json` |
-| **`ext/weir/graph`** | Typed `WeirGraph` builder, static structural verifier & exporters | `graph_new`, `graph_add_node`, `graph_set_stock_bounds`, `graph_set_gate_config`, `graph_add_edge`, `graph_validate`, `graph_to_mermaid`, `graph_to_json` |
-| **`ext/weir/sim`** | Deterministic "what-if" system-dynamics simulator | `sim_run_schedule`, `sim_run_constant`, `sim_level_at`, `sim_result_to_json`, `sim_result_to_csv` |
-| **`ext/weir/runtime`** | Live `WeirEngine`, unified connector envelopes & SQL snapshots | `engine_new`, `engine_apply_signal_route`, `engine_drain_stock`, `engine_step_gates`, `engine_is_conserved`, `engine_snapshot_json`, `engine_envelope_json`, `engine_sql_snapshot_ddl`, `engine_sql_snapshot_insert` |
-| **`ext/weir/ui`** | Zero-Node Pave Control-Plane Dashboard, What-If Simulator & SSE renderer | `ui_dashboard_html`, `ui_simulate_html`, `ui_metrics_partial_html`, `ui_sse_snapshot_frame`, `ui_prometheus_metrics`, `ui_http_response` |
-| **`ext/weir/cache`** | FusionCache-style L1/L2 + Cross-Pod Backplane Valve Cache (over [[`ext/cache`|Ext-Cache]]) | `weir_cache_new`, `weir_cache_lookup`, `weir_cache_populate`, `weir_cache_write_through`, `weir_cache_bust_key`, `weir_cache_bust_tag`, `weir_cache_receive_backplane`, `weir_cache_stats_json` |
-| **`ext/weir/envelope`** | Unified cross-protocol `SignalEnvelope`, `RouteResult`, `WorkerPolicy` & verified worker resilience FSM (`Only: alloc`) | `envelope_new`, `route_result_new`, `route_result_dlq`, `worker_policy_default`, `worker_policy_new`, `worker_fsm_step`, `envelope_to_json` |
-| **`ext/weir/host`** | Headless fault-isolated multi-source / multi-sink `WeirHost` service runtime (`~45 KB` Wasm, zero `ext/http` dep) | `weir_host_new`, `weir_host_register_sink`, `weir_host_spawn_source`, `weir_host_spawn_interval`, `weir_host_spawn_cron`, `weir_host_ingest`, `weir_host_ingestor`, `weir_host_workers_json`, `weir_host_prometheus_text`, `weir_host_stop` |
-| **`ext/weir/http_host`** | Optional single-binary HTTP API + `POST /webhooks/:id` + `/healthz` + `/readyz` + `/api/workers` + `/metrics` + Control-Plane UI | `weir_http_serve`, `weir_http_serve_listener`, `weir_http_handle`, `weir_http_noop_api` |
-| **`ext/weir/conn_*`** | Thin, opt-in protocol adapters (`conn_kafka`, `conn_amqp`, `conn_nats`, `conn_jobs`, `conn_http`) | `kafka_source_poll`/`kafka_sink_write`, `amqp_source_poll`/`amqp_sink_write`, `nats_source_poll`/`nats_sink_write`, `sqlite_jobs_source_poll`/`sqlite_outbox_sink_write`, `webhook_sink_write` |
-
----
-
-## Multi-Source / Multi-Sink Service Runtime & Fault Isolation (`ext/weir/host` + `ext/weir/http_host`)
-
-Real event-driven services rarely have a single broker or a single sink. **`ext/weir/host`** lets one bare-metal Terrane binary combine heterogeneous sources—multiple Kafka topics (`ext/weir/conn_kafka`), AMQP queues (`ext/weir/conn_amqp`), NATS subjects (`ext/weir/conn_nats`), scheduled interval/cron pollers (`weir_host_spawn_interval` / `weir_host_spawn_cron`, e.g., periodic email inbox checks), durable `ext/jobs` queues (`ext/weir/conn_jobs`), inbound HTTP webhooks (`POST /webhooks/:signal_id`), and custom HTTP API routes—routing and transforming every event through the same `ext/rules` / `ext/cel` valve pipeline into heterogeneous sinks (Kafka, AMQP, NATS, outbound webhooks via `ext/weir/conn_http`, or durable SQLite `_terrane_outbox` DLQ).
-
-### Per-Worker Blast-Radius Isolation
-- **Independent OS thread + `CircuitBreaker` + AWS full-jitter backoff per source:** If one Kafka broker or queue becomes unreachable (`STEP_TRANSIENT`), *only* that worker enters `backoff` -> `circuit_open` -> `HALF_OPEN` auto-recovery. Sibling consumers, inbound webhooks, and your custom HTTP API continue serving with zero downtime.
-- **Fatal error containment:** Returning `STEP_FATAL` halts *only* the misconfigured worker (`state = "fatal"`) without crashing the process or triggering host shutdown.
-- **Per-sink circuit breakers & automatic DLQ shedding:** Each registered sink tracks its own `CircuitBreaker` and full-jitter retries; when a downstream sink is down or trips open, events automatically shed to the registered durable DLQ sink (e.g. `conn_jobs::sqlite_outbox_sink_write`).
-- **Nuanced Kubernetes probes (`/healthz` vs `/readyz`):**
-  - `GET /healthz` stays `200 OK` while the HTTP host and core `WeirEngine` are alive (preventing K8s crash-loops when an upstream broker blips).
-  - `GET /readyz` checks host lifecycle + per-source criticality (`CRIT_DEGRADABLE` keeps `/readyz` `200 OK` with `"status": "degraded"`; `CRIT_CRITICAL` flips `/readyz` to `503` if that critical worker opens/fails).
-  - `GET /api/workers` and `GET /metrics` expose live per-worker state, breaker state, restarts, events, and per-sink deliveries / DLQ sheds.
-
----
-
-## Workflow: From Mermaid Spec to Verified Binary
-
-### 1. Author a Human-Readable Weir Topology (`topology.md`)
-
-```markdown
-# Payments Weir Topology
-
-## Permissions
-- Only: `alloc, net`
-
-```mermaid
-flowchart LR
-  payments_in(["Payments In [net]"]) -->|ingest| fraud_valve{"Fraud Valve [damped 20..60 cd=2]"}
-  fraud_valve -->|review @1| review_queue[("Review Queue [0..100] init=0 drain=10")]
-  fraud_valve -->|approve @3| approved_ledger[("Approved Ledger [0..10000] init=0 drain=50")]
-  review_queue -->|cleared| settled_sink["Settled Sink [net]"]
-  approved_ledger -->|settled| settled_sink
-  review_queue -.->|backpressure| fraud_valve
-  fraud_valve ==>|shed| payments_dlq[["Payments DLQ [net]"]]
-```
-```
-
-### 2. Generate & Z3-Verify the Weir Plate (`terrane gen weir`)
-
-```bash
-# Parse Mermaid, validate topology & ## Permissions ceiling, emit verified Plate + gen.lock
-terrane gen weir topology.md --name payments_weir -o plates/payments_weir
-
-# Prove every generated stock bound, conservation transfer, and topology invariant with Z3
-terrane verify plates/payments_weir
-
-# Fail closed in CI if topology.md or any generated file drifts
-terrane gen --check plates/payments_weir topology.md
-```
-
-`terrane gen weir` fails closed before writing files if:
-- Any `Valve` is missing a `==>` DLQ fallback edge,
-- Any feedback cycle lacks a `[damped]` Valve (`undamped feedback cycle`),
-- Any node is unreachable from a `Signal` or any `Sink`/`DLQ` has outgoing edges,
-- Any `Stock` violates `min <= init <= max`, or
-- Any node capability tag (`[net]`, `[fs]`, `[io]`, `[clock]`, `[rng]`, `[proc]`, `[http]`, `[db]`) exceeds the Markdown's `## Permissions` ceiling.
-
-### 3. Simulate Spike / Backpressure Scenarios Offline
-
-Use `ext/weir/sim` (`sim_run_constant` or `sim_run_schedule`) to verify burst handling, damping gate stability, and exact mass conservation (`total_injected == sum(stock_deltas) + total_sunk + total_dlq`) before touching live brokers:
-
-```bash
-# Flagship example: RuleFlow on Weir + per-rule ext/rules specs
-terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format json
-terrane run examples/ruleflow -- simulate --ticks 20 --inflow 120 --format csv
-```
-
-### 4. Wire Live Connectors, Pave Control-Plane Dashboard & End-to-End OpenTelemetry
-
-- **Live engine (`ext/weir/runtime`):** Feed incoming events from `ext/kafka`, `ext/nats`, `ext/amqp`, `ext/http/app` webhooks, or `ext/host/cron` through `engine_apply_signal_route`. Persist durable checkpoints to `ext/sqlite` or `ext/postgres` with `engine_sql_snapshot_ddl` + `engine_sql_snapshot_insert`.
-- **End-to-End Distributed OTel (`ext/weir/otel`):** Propagate W3C `traceparent` across Kafka/NATS/AMQP/webhook signals (`weir_span_start_signal` -> `weir_span_start_valve` -> `ext/cache/otel` / `ext/otel/db` -> `weir_span_start_sink` -> `weir_span_finish_flow`), track `weir_event_duration_ms` histograms and `weir_otel_max_stock_util_bps` gauges, merge Weir + per-stock + process runtime + cache metrics on a unified `/metrics` endpoint (`weir_otel_prometheus_text`), and export batched OTLP JSON via `weir_otel_export_otlp_json`.
-- **Zero-Node Control Plane & Interactive What-If Simulator (`ext/weir/ui`):** Serve `ui_http_response(path, title, engine)` for the live dashboard (`/`), interactive zero-Node **"What-If" burst simulator** (`/simulate?ticks=20&inflow=120` with presets, peak stock utilization meters, DLQ shed %, and CLI copy command), JSON simulation trajectory API (`/api/simulate?ticks=20&inflow=120`), Pave partials (`/partials/stocks`), JSON telemetry (`/api/snapshot`, `/api/topology`), Mermaid source (`/api/mermaid`), live SSE (`/events`), Prometheus (`/metrics`), and OTLP JSON traces (`/api/traces` in `examples/ruleflow`).
-- **Live Topology Hot-Reload (`terrane dev`):** Run `terrane dev . -- monitor --port 8090` while iterating with your coding agent. `terrane dev` watches `topology.md`, `rules/`, `.trn.v.md`, and `.trn`, mechanically validates `topology.md` (and auto-regenerates `terrane gen weir`-managed plates when `gen.lock` is present) before every rebuild, and keeps the previous server running if an edit breaks a DLQ, damping cycle, or permission ceiling:
-
-```bash
-# Run RuleFlow's built-in Weir control-plane dashboard & /simulate UI locally
-terrane run examples/ruleflow -- monitor --port 8090
-
-# Or iterate live with automatic topology validation & hot-reload
-terrane dev . -- monitor --port 8090
-```
-
-### Pluggable Decision Model & Rules-First Hybrid Valves (`ext/weir/valve_decision`, `ext/decision`)
-
-For unstructured signals (emails, support tickets, webhooks, logs) that cannot be classified by deterministic rules alone, `ext/weir/valve_decision` adapts any vendor-agnostic `ext/decision/core::ScorerFn` into a `WeirHost` `ValveRouterFn`:
-
-- **Pure Z3-verified fixed-point gate (`ext/decision/core`):** evaluates calibrated probabilities in exact basis points (`0..=10000` bps) with global + per-choice confidence floors and top-2 margin abstention (`OUTCOME_DECIDED`, `OUTCOME_ABSTAIN_CONF`, `OUTCOME_ABSTAIN_MARGIN`, `OUTCOME_FALLBACK_ERR`).
-- **Provider-agnostic (`ext/decision/providers`):** includes `calibrated_http_scorer` (dedicated calibrated decision APIs such as Foundry or ONNX/Triton classifiers), `openai_logprobs_scorer` (Ollama, vLLM, llama.cpp, OpenRouter, Azure OpenAI, OpenAI with `softmax` logprobs calibration), plus thread-safe hardware-atomic `scorer_with_breaker` and `ScoreCache` decorators.
-- **Rules-first hybrid routing (`hybrid_valve_router`):** runs deterministic `ext/rules` / `ext/cel` guardrails first (0 model calls) and delegates only undecided inputs to the decision model, routing low-confidence/ambiguous/outage cases cleanly to a `human_review` stock while preserving conservation and exposing `weir_decision_*` Prometheus metrics. See [docs/Ext-Decision.md](Ext-Decision.md).
-
-See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference application.
+See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for a complete end-to-end Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference service.

@@ -47,10 +47,11 @@
       <nav class="nav" aria-label="Primary">
         <a href="./">Overview</a>
         <a href="pave.html" aria-current="page">Pave</a>
+        <a href="weir.html">Weir</a>
+        <a href="docs/">Docs</a>
         <a href="videos.html">Videos</a>
         <a href="./#playground">Workbench</a>
-        <a href="api/index.html">API Docs</a>
-        <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+        <a href="api/index.html">API</a>
         <a href="https://github.com/bradwestness/terrane">GitHub</a>
       </nav>
       <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch reading lamp theme" title="Switch reading lamp theme">
@@ -78,6 +79,14 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
             <span>Terrane Monograph</span>
           </a>
+          <a href="weir.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <span>Weir Event Framework</span>
+          </a>
+          <a href="docs/Pave-Web-Framework.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+            <span>Pave Documentation</span>
+          </a>
           <a href="videos.html">
             <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
             <span>Videos &amp; Playlist</span>
@@ -85,10 +94,6 @@
           <a href="api/index.html">
             <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
             <span>Generated API Reference</span>
-          </a>
-          <a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">
-            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
-            <span>Pave Wiki Guide</span>
           </a>
         </div>
       </div>
@@ -106,7 +111,7 @@
           <span aria-hidden="true">·</span>
           <span>Pave Desktop (Shipped)</span>
           <span aria-hidden="true">·</span>
-          <span>Pave Mobile (Android Shipped · iOS Phase 2)</span>
+          <span>Pave Mobile (Android &amp; iOS · Shipped)</span>
         </div>
       </header>
 
@@ -143,7 +148,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave (Web)</th>
-                <td>16 <code>ext/pave/*</code> modules · HATEOAS Wasm · Light-DOM <code>&lt;pave-*&gt;</code> Web Components · OIDC · SQLite (<strong>Shipped</strong>)</td>
+                <td>18 <code>ext/pave/*</code> modules · HATEOAS Wasm · Light-DOM <code>&lt;pave-*&gt;</code> Web Components · OIDC · pluggable SQLite/Postgres &amp; multi-pod PubSub (<strong>Shipped</strong>)</td>
               </tr>
               <tr>
                 <th scope="row">Pave Desktop</th>
@@ -151,7 +156,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave Mobile</th>
-                <td><code>ffi/pave_mobile/app</code> TLV runtime + <code>--target android-arm64</code> Gradle/Kotlin shell (<strong>Phase 1 Shipped</strong>) · iOS <code>.a</code> (Phase 2)</td>
+                <td>Android (<code>--target android-arm64</code> Gradle/Kotlin APK) &amp; iOS (<code>--target ios-arm64</code> App-Store-clean <code>XCFramework</code> + Swift <code>WKWebView</code>) + <code>Device:</code> caps (<strong>Shipped</strong>)</td>
               </tr>
               <tr>
                 <th scope="row">Footprint</th>
@@ -168,9 +173,9 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
               <span>Watch Pave Demo</span>
             </a>
-            <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">
+            <a class="btn btn-secondary btn-sm" href="docs/Pave-Web-Framework.html">
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
-              <span>Pave Wiki</span>
+              <span>Pave Docs</span>
             </a>
             <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/tree/main/examples/notes">
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -232,25 +237,26 @@
               <rect class="geo-stratum-crust" x="294" y="54" width="232" height="114" rx="2" />
               <rect fill="url(#pave-pat-sandstone)" x="294" y="54" width="232" height="114" rx="2" />
               <rect fill="none" stroke="var(--accent)" stroke-width="1.4" x="294" y="54" width="232" height="114" rx="2" />
-              <text class="geo-label-caps" x="310" y="74" fill="var(--accent)">PHASES 1–2 · PAVE_DESKTOP</text>
+              <text class="geo-label-caps" x="310" y="74" fill="var(--accent)">SHIPPED · FFI/PAVE_DESKTOP</text>
               <text class="geo-label-serif" x="310" y="96" font-size="16" font-weight="600">Pave Desktop</text>
               <text class="geo-label-mono-muted" x="310" y="117">Linux · macOS · Windows</text>
               <text class="geo-label-mono-muted" x="310" y="133">OS WebViews · D-Bus SNI Tray</text>
-              <text class="geo-label-mono-muted" x="310" y="149">Event Ring · Theme · 0 Electron</text>
+              <text class="geo-label-mono-muted" x="310" y="149">bundle / install · 0 Electron</text>
 
               <!-- Prong 3: Pave Mobile -->
               <rect class="geo-stratum-crust" x="550" y="54" width="232" height="114" rx="2" />
-              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="5 3" x="550" y="54" width="232" height="114" rx="2" />
-              <text class="geo-label-caps" x="566" y="74">ROADMAP · MOBILE</text>
+              <rect fill="url(#pave-pat-sandstone)" x="550" y="54" width="232" height="114" rx="2" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" x="550" y="54" width="232" height="114" rx="2" />
+              <text class="geo-label-caps" x="566" y="74" fill="var(--accent)">SHIPPED · FFI/PAVE_MOBILE</text>
               <text class="geo-label-serif" x="566" y="96" font-size="16" font-weight="600">Pave Mobile</text>
-              <text class="geo-label-mono-muted" x="566" y="117">iOS (arm64 .a) · Android (.so)</text>
-              <text class="geo-label-mono-muted" x="566" y="133">Swift WKWebView · Kotlin Host</text>
-              <text class="geo-label-mono-muted" x="566" y="149">Safe Areas · Haptics · Biometrics</text>
+              <text class="geo-label-mono-muted" x="566" y="117">Android APK · iOS XCFramework</text>
+              <text class="geo-label-mono-muted" x="566" y="133">Kotlin WebView · Swift WKWebView</text>
+              <text class="geo-label-mono-muted" x="566" y="149">Device: Caps · PAVE_DATA_DIR</text>
 
               <!-- Vertical Connectors from Shared Core -->
               <line x1="154" y1="210" x2="154" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#pave-arrow-accent)" />
               <line x1="410" y1="210" x2="410" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#pave-arrow-accent)" />
-              <line x1="666" y1="210" x2="666" y2="173" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#pave-arrow-accent)" />
+              <line x1="666" y1="210" x2="666" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#pave-arrow-accent)" />
 
               <!-- Capability Seam Label (pill masks center connector cleanly) -->
               <rect fill="var(--paper-elevated)" stroke="var(--rule)" stroke-width="0.9" x="196" y="182" width="428" height="20" rx="2" />
@@ -333,6 +339,10 @@
                 <dd>Google OAuth 2.0 / OIDC (PKCE S256 + cached JWKS), ChaCha20-Poly1305 AEAD sessions, auto-CSRF, strict CSP nonces, and CEL route policies.</dd>
               </div>
               <div>
+                <dt>Pluggable Persistence &amp; Multi-Pod Scale-Out</dt>
+                <dd>SQLite is the zero-config single-node/on-device default (resolved cleanly via <code>ext/pave/storage</code> &amp; <code>PAVE_DATA_DIR</code>), while production web deployments swap in PostgreSQL (<code>ext/postgres</code>), pluggable L1/L2 caches (<code>ext/cache</code>), and transport-agnostic <code>ext/pave/pubsub_backplane</code> across pods with zero vendor lock-in.</dd>
+              </div>
+              <div>
                 <dt>Real-Time &amp; Ops</dt>
                 <dd><code>PubSubHub</code> for SSE and RFC 6455 WebSockets, pre-wired <code>/healthz</code>, <code>/readyz</code>, Prometheus <code>/metrics</code> RED latency histograms (<code>ext/pave/ops</code> + <code>ext/otel/http</code>), and batched OTLP JSON export.</dd>
               </div>
@@ -347,7 +357,7 @@
         <div class="exhibit">
           <div class="exhibit-caption exhibit-caption-row">
             <span><span class="exhibit-label">Listing 1</span> Scaffold, Verify, Test &amp; Run a Pave Web App</span>
-            <a class="inline-ref" href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Web Guide</a>
+            <a class="inline-ref" href="docs/Pave-Web-Framework.html">Pave Web Guide</a>
           </div>
           <pre class="code-plate"><code># Scaffold a verified Pave app (views, assets, ops /metrics, tests, pave-architect skill)
 terrane init my-app --pave    # or --web / --api
@@ -418,24 +428,30 @@ terrane build . --native -o ./my-app</code></pre>
 
       <!-- Section 4: Pave Mobile -->
       <section id="pave-mobile" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (Android Shipped · iOS Phase 2)</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (Android &amp; iOS Shipped)</h2>
         <div class="prose">
           <p>
-            <strong>Pave Mobile</strong> is the third prong of the Pave family, intentionally separated from Pave Desktop under <code>plates/ffi/pave_mobile/</code> so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores and <code>views/*.html</code> templates to bare-metal machine code, Pave Mobile reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) over a pure, zero-device-testable binary TLV command buffer:
+            <strong>Pave Mobile</strong> is the third prong of the Pave family, quarantined under <code>plates/ffi/pave_mobile/</code> so mobile ergonomics are never compromised by desktop window/tray abstractions. It reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) over a pure, zero-device-testable binary TLV command buffer, with least-privilege <code>Device:</code> manifests (camera, sensors, GPS, haptics, biometrics, notifications), durable <code>PAVE_DATA_DIR</code> storage across updates, and framework-agnostic <code>AndroidShell</code> / <code>IosShell</code> overlays.
           </p>
         </div>
 
         <div class="arch-grid">
           <div class="arch-card">
-            <h3>Android Host (Phase 1 Shipped)</h3>
+            <div class="video-card-head">
+              <span class="status-pill status-shipped">Shipped</span>
+            </div>
+            <h3>Android Host (<code>--target android-arm64</code>)</h3>
             <p class="arch-note">
-              <code>terrane bundle examples/mobile_notes --target android-arm64</code> emits a ready-to-build, zero-NDK Gradle project bundling <code>arm64-v8a</code> and <code>x86_64</code> Terrane binaries alongside a thin Kotlin <code>WebView</code> shell (<code>PaveAndroid</code> bridge, safe areas, haptics, share sheet, notifications, status-bar theme sync, and <code>BiometricPrompt</code>) producing a sub-1 MB debug APK.
+              <code>terrane bundle examples/mobile_notes --target android-arm64</code> emits a zero-NDK Gradle project bundling <code>arm64-v8a</code> and <code>x86_64</code> Terrane binaries alongside a thin Kotlin <code>WebView</code> shell (<code>PaveAndroid</code> bridge, <code>https://pave.local/media/&lt;id&gt;</code> local media interception, runtime permission prompts, auto-paused sensors, safe areas, haptics, <code>BiometricPrompt</code>, and <code>filesDir</code> SQLite persistence) producing a sub-1 MB debug APK.
             </p>
           </div>
           <div class="arch-card">
-            <h3>iOS Host (Phase 2 Roadmap)</h3>
+            <div class="video-card-head">
+              <span class="status-pill status-shipped">Shipped</span>
+            </div>
+            <h3>iOS Host (<code>--target ios-arm64</code>)</h3>
             <p class="arch-note">
-              Targets <code>ios-arm64</code> static archive (<code>libapp.a</code>) hosted inside a thin Swift <code>WKWebView</code> shell reusing the exact same binary TLV command-buffer protocol, with SwiftUI lifecycle hooks, Keychain, Face ID / Touch ID, haptics, and native share/push integration.
+              <code>terrane bundle examples/mobile_notes --target ios-arm64</code> emits a zero-CocoaPods Xcode project and dual-slice <code>PaveApp.xcframework</code> (<code>ios-arm64</code> + <code>ios-arm64-simulator</code>) compiled directly by Terrane with <strong>0 raw <code>svc #0x80</code> instructions</strong> (100% App-Store-clean <code>libSystem</code> bridge), opaque <code>1024×1024</code> AppIcon, least-privilege <code>Info.plist</code> privacy strings, and a thin Swift <code>WKWebView</code> shell (<code>pave-media://local/&lt;id&gt;</code>, Keychain, Face ID, sensors, camera, and <code>Application Support</code> SQLite persistence).
             </p>
           </div>
         </div>
@@ -473,9 +489,9 @@ terrane build . --native -o ./my-app</code></pre>
               <tr>
                 <td><strong>Pave Mobile</strong></td>
                 <td>Android · iOS</td>
-                <td>Thin Kotlin <code>WebView</code> (shipped) &amp; Swift <code>WKWebView</code> (Phase 2) over Z3-verified TLV command buffer</td>
-                <td>Pure core + <code>ffi/pave_mobile/app</code></td>
-                <td><span class="status-pill status-shipped">Phase 1 Shipped</span></td>
+                <td>Thin Kotlin <code>WebView</code> &amp; Swift <code>WKWebView</code> (App-Store-clean dual-slice <code>XCFramework</code>) over Z3-verified TLV command buffer</td>
+                <td>Pure core + <code>ffi/pave_mobile/*</code> + <code>Device:</code> caps</td>
+                <td><span class="status-pill status-shipped">Shipped</span></td>
               </tr>
             </tbody>
           </table>
@@ -486,15 +502,16 @@ terrane build . --native -o ./my-app</code></pre>
       <section id="pave-refs" class="article-section">
         <h2 class="sec-heading"><span class="sec-num">§ 6</span> Guides, Examples &amp; Further Reading</h2>
         <ul class="doc-ref-list">
-          <li><a href="videos.html">Terrane Video Walkthroughs &amp; Playlist</a> — Watch the Pave web demo alongside the Terrane overview and upcoming Pave Desktop episodes.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Framework Hub &amp; Web Guide (Wiki)</a> — Full topic series covering agent-assisted <code>--pave</code> setup, routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, OTel RED metrics, and testing.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Desktop">Pave Desktop &amp; Mobile Guide (Wiki)</a> — Capability-seam architecture, <code>ffi/pave_desktop/app</code>, bounded native event ring, pure Z3-verified D-Bus SNI tray, live OS theme sync, <code>ffi/*</code> reference, and Phase 3 / Mobile roadmap.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (Wiki)</a> — Wire coding agents to <code>terrane mcp</code> including <code>terrane_pave_plan</code> and <code>terrane_pave_audit</code>.</li>
+          <li><a href="docs/Pave-Web-Framework.html">Pave Framework Hub &amp; Web Guide</a> — Full topic series covering agent-assisted <code>--pave</code> setup, routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, pluggable multi-pod scale-out, OTel RED metrics, and testing.</li>
+          <li><a href="docs/Pave-Desktop.html">Pave Desktop &amp; Mobile Guide</a> — Capability-seam architecture, <code>ffi/pave_desktop/app</code>, pure Z3-verified D-Bus SNI tray, Android APK &amp; iOS <code>XCFramework</code> bundling, <code>Device:</code> caps, and custom shell overlays.</li>
+          <li><a href="docs/Pave-Data-Persistence-Observability-and-Testing.html">Pave Data, Persistence, Observability &amp; Multi-Pod Scale-Out</a> — Durable <code>PAVE_DATA_DIR</code> storage, PostgreSQL swaps, pluggable caches, and transport-agnostic PubSub backplanes.</li>
+          <li><a href="docs/MCP-Oracle.html">MCP Compiler Oracle</a> — Wire coding agents to <code>terrane mcp</code> including <code>terrane_pave_plan</code> and <code>terrane_pave_audit</code>.</li>
+          <li><a href="videos.html">Terrane Video Walkthroughs &amp; Playlist</a> — Watch the Pave web demo alongside the Terrane overview and Wasm-by-design episodes.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/notes"><code>examples/notes</code></a> — Full-stack Pave + SQLite + Google OAuth/OIDC + CLI flagship app.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Desktop hardware monitor built on <code>ffi/pave_desktop/app</code> with GNOME/KDE D-Bus SNI top-bar tray, hide-to-tray, WebView CSV export, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
-          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes"><code>examples/mobile_notes</code></a> — Pave Mobile reference app built on <code>ffi/pave_mobile/app</code> and compile-time mobile views, bundling via <code>terrane bundle --target android-arm64</code> into a sub-1 MB Android APK.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes"><code>examples/mobile_notes</code></a> — Pave Mobile reference app built on <code>ffi/pave_mobile/*</code> and compile-time mobile views, bundling via <code>terrane bundle --target android-arm64</code> or <code>--target ios-arm64</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/skypulse"><code>examples/skypulse</code></a> &amp; <a href="https://github.com/bradwestness/terrane/tree/main/examples/peercall"><code>examples/peercall</code></a> — Live Bluesky Jetstream SSE/Wasm radar and zero-JS WebRTC PWA built on Pave.</li>
-          <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Terrane Roadmap</a> — Detailed tracking for Pave Desktop Phase 3 and Pave Mobile.</li>
+          <li><a href="weir.html">Weir Event-Driven Framework</a> — Need multi-source Kafka/AMQP/NATS routing, rules, or probabilistic decision valves alongside your web app? Explore Weir.</li>
         </ul>
       </section>
 
@@ -502,11 +519,12 @@ terrane build . --native -o ./my-app</code></pre>
         <div class="footer-links">
           <a href="./">Overview</a>
           <a href="pave.html">Pave</a>
+          <a href="weir.html">Weir</a>
+          <a href="docs/">Docs</a>
           <a href="videos.html">Videos</a>
           <a href="api/index.html">API Docs</a>
           <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
           <a href="https://github.com/bradwestness/terrane">GitHub</a>
-          <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
           <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>
           <a href="https://westness.cc">westness.cc</a>
         </div>

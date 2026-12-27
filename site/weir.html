@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Weir — Event Routing, Rules &amp; Decision Services for Terrane</title>
+  <meta name="description" content="Weir is Terrane's single-binary framework for event-driven services: ingest heterogeneous sources (Kafka, AMQP, NATS, webhooks, cron, durable jobs) with per-worker fault isolation, route through deterministic rules and probabilistic decision valves, and ship with a built-in HTTP API and Control Plane." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://terrane.westness.cc/weir.html" />
+  <meta name="theme-color" content="#f9f6ee" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1b1814" media="(prefers-color-scheme: dark)" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Terrane" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Weir — Event Routing, Rules &amp; Decision Services for Terrane" />
+  <meta property="og:description" content="What a hydraulic weir is, and how Terrane's Weir framework runs multi-source event workers, per-worker fault isolation, rules/decision valves, and custom HTTP APIs in one verified binary." />
+  <meta property="og:url" content="https://terrane.westness.cc/weir.html" />
+  <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
+
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Terrane" width="24" height="24" />
+        <span class="brand-wordmark">Terrane</span>
+        <span class="brand-edition">Reference Monograph</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="./">Overview</a>
+        <a href="pave.html">Pave</a>
+        <a href="weir.html" aria-current="page">Weir</a>
+        <a href="docs/">Docs</a>
+        <a href="videos.html">Videos</a>
+        <a href="./#playground">Workbench</a>
+        <a href="api/index.html">API</a>
+        <a href="https://github.com/bradwestness/terrane">GitHub</a>
+      </nav>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch reading lamp theme" title="Switch reading lamp theme">
+        <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="ency-shell">
+    <aside class="ency-toc" aria-label="Table of contents">
+      <div class="toc-sticky">
+        <div class="toc-heading">Contents</div>
+        <ol class="toc-list">
+          <li><a href="#what-is-a-weir"><span class="toc-num">1</span> What Is a Weir?</a></li>
+          <li><a href="#multi-source-host"><span class="toc-num">2</span> Multi-Source Host &amp; Fault Isolation</a></li>
+          <li><a href="#valves-and-decisions"><span class="toc-num">3</span> Rules, Decision Valves &amp; Caching</a></li>
+          <li><a href="#workflow-and-ops"><span class="toc-num">4</span> Spec-First Workflow &amp; Simulation</a></li>
+          <li><a href="#weir-vs-pave"><span class="toc-num">5</span> Weir vs. Pave &amp; Guides</a></li>
+        </ol>
+        <div class="toc-links">
+          <div class="toc-subheading">Weir Guides</div>
+          <a href="docs/Weir.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+            <span>Weir Overview &amp; Quick Start</span>
+          </a>
+          <a href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>Sources, Sinks &amp; Fault Isolation</span>
+          </a>
+          <a href="docs/Weir-Valves-Rules-Decisions-and-Caching.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <span>Valves, Decisions &amp; Caching</span>
+          </a>
+          <a href="docs/Weir-Topologies-Simulation-and-Ops.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            <span>Topologies, Simulation &amp; Ops</span>
+          </a>
+          <a href="docs/Ext-Decision.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2V6a4 4 0 0 0-4-4Z"/></svg>
+            <span>Decision Models (ext/decision)</span>
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="ency-article">
+      <header class="article-header">
+        <p class="article-kicker">Event-Driven Services · Multi-Source Routing · Rules &amp; Decision Valves</p>
+        <h1>Weir</h1>
+        <p class="article-deck">
+          A single-binary framework for event-driven services in Terrane: ingest heterogeneous sources with per-worker fault isolation, route through Z3-verified rules and probabilistic decision valves, absorb bursts with bounded buffers, and expose custom HTTP APIs and live telemetry from one native executable.
+        </p>
+        <div class="article-meta">
+          <span>WeirHost &amp; WeirHttpHost (Shipped)</span>
+          <span aria-hidden="true">·</span>
+          <span>Rules + Decision Valves (Shipped)</span>
+          <span aria-hidden="true">·</span>
+          <span>Offline Burst Simulation + Control Plane</span>
+        </div>
+      </header>
+
+      <details class="ency-toc-mobile">
+        <summary>
+          <svg class="toc-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          <span>Contents</span>
+        </summary>
+        <ol class="toc-list">
+          <li><a href="#what-is-a-weir"><span class="toc-num">1</span> What Is a Weir?</a></li>
+          <li><a href="#multi-source-host"><span class="toc-num">2</span> Multi-Source Host &amp; Fault Isolation</a></li>
+          <li><a href="#valves-and-decisions"><span class="toc-num">3</span> Rules, Decision Valves &amp; Caching</a></li>
+          <li><a href="#workflow-and-ops"><span class="toc-num">4</span> Spec-First Workflow &amp; Simulation</a></li>
+          <li><a href="#weir-vs-pave"><span class="toc-num">5</span> Weir vs. Pave &amp; Guides</a></li>
+        </ol>
+      </details>
+
+      <!-- Section 1: What Is a Weir? -->
+      <section id="what-is-a-weir" class="article-section lead-section">
+        <aside class="infobox" aria-label="Weir framework summary">
+          <div class="infobox-head">
+            <img src="assets/logo.png" alt="Terrane emblem" width="56" height="56" />
+            <div>
+              <div class="infobox-title">Weir Framework</div>
+              <div class="infobox-sub">Verified event routing &amp; decision services</div>
+            </div>
+          </div>
+          <table class="infobox-table">
+            <tbody>
+              <tr>
+                <th scope="row">Sources &amp; Sinks</th>
+                <td>Kafka · AMQP 0-9-1 · NATS · HTTP webhooks · Cron/Interval · Durable Jobs (<code>ext/jobs</code>) · custom closures</td>
+              </tr>
+              <tr>
+                <th scope="row">Fault Isolation</th>
+                <td>Per-worker thread + independent <code>CircuitBreaker</code> + AWS full-jitter backoff; per-sink breaker + SQLite outbox DLQ</td>
+              </tr>
+              <tr>
+                <th scope="row">Valves</th>
+                <td>Deterministic <code>ext/rules</code> + <code>ext/cel</code> · Probabilistic <code>ext/decision</code> (Foundry/ONNX &amp; OpenAI logprobs) · rules-first hybrid</td>
+              </tr>
+              <tr>
+                <th scope="row">Multi-Pod Cache</th>
+                <td>L1 + L2 + cross-pod invalidation backplane (<code>ext/weir/cache</code>) with stampede &amp; retry-storm protection</td>
+              </tr>
+              <tr>
+                <th scope="row">Ops &amp; Control</th>
+                <td>Custom HTTP API · <code>/healthz</code> · <code>/readyz</code> · <code>/api/workers</code> · <code>/simulate</code> · W3C OTel + Prometheus <code>/metrics</code></td>
+              </tr>
+              <tr>
+                <th scope="row">CLI &amp; MCP</th>
+                <td><code>terrane init --weir</code> · <code>terrane gen weir [--check]</code> · <code>weir-architect</code> skill · <code>terrane_weir_*</code></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="infobox-actions">
+            <a class="btn btn-primary btn-sm" href="docs/Weir.html">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+              <span>Read Weir Docs</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+              <span>Fault Isolation</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="docs/Weir-Valves-Rules-Decisions-and-Caching.html">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+              <span>Rules &amp; Decisions</span>
+            </a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/bradwestness/terrane/tree/main/examples/ruleflow">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Ruleflow Sample</span>
+            </a>
+          </div>
+        </aside>
+
+        <div class="prose-flow">
+          <p class="lead-para">
+            In civil and hydraulic engineering, a <strong>weir</strong> is a low, engineered barrier built across a river or channel. Unlike a tall dam that stops water completely, a weir <strong>measures flow</strong>, <strong>regulates water level</strong>, and lets excess volume <strong>spill safely over a controlled crest</strong> rather than flooding the banks.
+          </p>
+          <p>
+            <strong>Terrane's Weir framework</strong> applies that exact engineering principle to backend event-driven services. Real-world services rarely listen to just one neatly behaved queue: they consume from multiple Kafka topics, AMQP/Service Bus queues, NATS subjects, incoming HTTP webhooks, scheduled pollers, and durable background jobs—often while also exposing an HTTP API for operators or downstream callers.
+          </p>
+          <p>
+            Weir lets you compose all of those sources, routing rules, probabilistic decision models, bounded buffers, downstream sinks, and custom HTTP endpoints inside <strong>one verified native binary</strong>. Every input worker runs in isolation with its own circuit breaker and jittered backoff, every buffer has a Z3-checked capacity ceiling, and every event that cannot be delivered downstream spills deterministically into a durable dead-letter outbox—so nothing is silently dropped and a flaky broker never takes down your HTTP API.
+          </p>
+        </div>
+
+        <!-- Engraved Monograph Diagram: Fig. 1 — Hydraulic Weir to Event Service -->
+        <figure id="fig-weir-hydraulic" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 292" role="img" aria-label="Fig. 1: Cross-section comparing a hydraulic weir crest and spillway to a Weir event-routing pipeline with Signals, Valves, Bounded Buffers, Sinks, and a DLQ Spillway">
+              <defs>
+                <pattern id="weir-pat-water" width="16" height="10" patternUnits="userSpaceOnUse">
+                  <path d="M0 5 Q 4 2 8 5 T 16 5" fill="none" stroke="var(--slate)" stroke-width="0.9" opacity="0.34" />
+                </pattern>
+                <pattern id="weir-pat-masonry" width="16" height="12" patternUnits="userSpaceOnUse">
+                  <path d="M0 6h16M8 0v6M0 6v6M16 6v6" fill="none" stroke="var(--ink-muted)" stroke-width="0.7" opacity="0.30" />
+                </pattern>
+                <marker id="weir-arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--sage)" />
+                </marker>
+                <marker id="weir-arrow-spill" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <rect class="geo-frame" x="6" y="6" width="808" height="280" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="270" rx="1" />
+
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">From Hydraulic Weir to Verified Event Pipeline — Measure, Regulate &amp; Spill Safely</text>
+
+              <!-- Upstream Channel (Signals) -->
+              <rect class="geo-stratum-bedrock" x="34" y="66" width="176" height="114" rx="2" />
+              <rect fill="url(#weir-pat-water)" x="34" y="66" width="176" height="114" rx="2" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" x="34" y="66" width="176" height="114" rx="2" />
+              <text class="geo-label-caps" x="50" y="88" fill="var(--slate)">INFLOW · SIGNALS</text>
+              <text class="geo-label-serif" x="50" y="110" font-size="14.5" font-weight="600">Heterogeneous Sources</text>
+              <text class="geo-label-mono-muted" x="50" y="131">Kafka · AMQP · NATS</text>
+              <text class="geo-label-mono-muted" x="50" y="147">Webhooks · Cron · Jobs</text>
+              <text class="geo-label-mono-muted" x="50" y="163">Unified SignalEnvelope</text>
+
+              <!-- Flow Arrow 1 -->
+              <line x1="210" y1="122" x2="246" y2="122" stroke="var(--sage)" stroke-width="1.7" marker-end="url(#weir-arrow-flow)" />
+
+              <!-- Weir Crest (Valves & Bounded Buffer) -->
+              <rect class="geo-stratum-crust" x="250" y="54" width="240" height="138" rx="2" />
+              <rect fill="url(#weir-pat-masonry)" x="250" y="54" width="240" height="138" rx="2" />
+              <rect fill="none" stroke="var(--accent)" stroke-width="1.5" x="250" y="54" width="240" height="138" rx="2" />
+              <text class="geo-label-caps" x="266" y="76" fill="var(--accent)">WEIR CREST · VALVES &amp; BUFFERS</text>
+              <text class="geo-label-serif" x="266" y="98" font-size="14.5" font-weight="600">Inspect, Route &amp; Bound</text>
+              <text class="geo-label-mono-muted" x="266" y="120">1. Rules &amp; CEL (ext/rules)</text>
+              <text class="geo-label-mono-muted" x="266" y="136">2. Decision Models (ext/decision)</text>
+              <text class="geo-label-mono-muted" x="266" y="152">3. Bounded Cap + Rate Limits</text>
+              <text class="geo-label-mono-muted" x="266" y="170">Z3 Conservation: In = Out + Cap + Spill</text>
+
+              <!-- Normal Downstream Outflow -->
+              <line x1="490" y1="102" x2="544" y2="102" stroke="var(--sage)" stroke-width="1.7" marker-end="url(#weir-arrow-flow)" />
+              <text class="geo-label-sage" x="517" y="92" text-anchor="middle">OK</text>
+
+              <rect class="geo-stratum-sage" x="548" y="60" width="236" height="84" rx="2" />
+              <rect fill="none" stroke="var(--sage)" stroke-width="1.3" x="548" y="60" width="236" height="84" rx="2" />
+              <text class="geo-label-sage" x="564" y="81">REGULATED OUTFLOW · SINKS</text>
+              <text class="geo-label-serif" x="564" y="102" font-size="14" font-weight="600">Downstream Sinks</text>
+              <text class="geo-label-mono-muted" x="564" y="122">Kafka · AMQP · HTTP · SQLite · Jobs</text>
+              <text class="geo-label-mono-muted" x="564" y="136">Per-sink CircuitBreaker</text>
+
+              <!-- Controlled Spillway (DLQ / Backpressure) -->
+              <path d="M 490 156 C 516 156, 518 208, 544 208" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#weir-arrow-spill)" />
+              <text class="geo-label-accent" x="517" y="198" text-anchor="middle">Spill</text>
+
+              <rect class="geo-stratum-accent" x="548" y="166" width="236" height="86" rx="2" />
+              <rect fill="none" stroke="var(--accent)" stroke-width="1.3" x="548" y="166" width="236" height="86" rx="2" />
+              <text class="geo-label-accent" x="564" y="187">CONTROLLED SPILLWAY · DLQ</text>
+              <text class="geo-label-serif" x="564" y="208" font-size="14" font-weight="600">Durable Outbox &amp; Audit</text>
+              <text class="geo-label-mono-muted" x="564" y="228">SQLite Outbox DLQ · Replayable</text>
+              <text class="geo-label-mono-muted" x="564" y="242">Zero silent drops · Zero OOM</text>
+
+              <!-- Bottom Instrumentation Strip -->
+              <rect class="geo-box" x="34" y="212" width="456" height="40" rx="2" />
+              <text class="geo-label-mono" x="50" y="236">Live Telemetry: W3C traceparent · Prometheus /metrics · /api/workers · /simulate</text>
+            </svg>
+          </div>
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 1</span>
+            Just as a hydraulic weir measures discharge and routes excess water cleanly over a spillway, Terrane's Weir framework routes multi-protocol events through verified valves and bounded buffers, shedding downstream failures safely to a durable DLQ.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Section 2: Multi-Source Runtime & Fault Isolation -->
+      <section id="multi-source-host" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 2</span> Multi-Source Runtime &amp; Per-Worker Fault Isolation</h2>
+        <div class="prose">
+          <p>
+            A single <code>WeirHost</code> (<code>ext/weir/host</code>) runs any number of heterogeneous background source workers simultaneously alongside an optional <code>WeirHttpHost</code> (<code>ext/weir/http_host</code>) HTTP API. Core routing depends only on four narrow closure interfaces (<code>IngestFn</code>, <code>ValveRouterFn</code>, <code>SinkWriteFn</code>, <code>SourcePollFn</code>) in pure <code>ext/weir/envelope</code>—so you only link the opt-in protocol connectors (<code>conn_kafka</code>, <code>conn_amqp</code>, <code>conn_nats</code>, <code>conn_jobs</code>, <code>conn_http</code>) your service actually uses.
+          </p>
+          <p>
+            Every source worker runs on its own OS thread supervised by an independent <strong>Z3-verified resilience FSM</strong> (<code>Closed -&gt; Backoff -&gt; Open -&gt; HalfOpen</code>) with hardware-atomic <code>CircuitBreaker</code> state and AWS full-jitter exponential backoff. If a Kafka broker drops or an IMAP poller times out, <strong>only that worker trips and backs off</strong>. Sibling workers keep draining, your custom HTTP API keeps serving, <code>GET /healthz</code> stays <code>200 OK</code>, and <code>GET /readyz</code> reflects only workers marked <code>WORKER_CRITICAL</code>.
+          </p>
+        </div>
+
+        <!-- Engraved Monograph Diagram: Fig. 2 — Multi-Source Host & Isolation -->
+        <figure id="fig-weir-host" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 336" role="img" aria-label="Fig. 2: Architecture of a single WeirHttpHost binary running isolated Kafka, AMQP, NATS, Cron/Jobs, and Webhook sources alongside a custom HTTP API, thread-safe WeirEngine, per-sink breakers, and SQLite outbox DLQ">
+              <defs>
+                <pattern id="weir-pat-host-grid" width="14" height="14" patternUnits="userSpaceOnUse">
+                  <path d="M14 0H0v14" fill="none" stroke="var(--ink-muted)" stroke-width="0.5" opacity="0.22" />
+                </pattern>
+                <marker id="weir-arrow-host-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--ink-secondary)" />
+                </marker>
+                <marker id="weir-arrow-host-sage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--sage)" />
+                </marker>
+                <marker id="weir-arrow-host-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <rect class="geo-frame" x="6" y="6" width="808" height="324" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="314" rx="1" />
+
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">Single WeirHttpHost Binary — Per-Worker Isolation, Shared Engine &amp; Always-Up HTTP API</text>
+
+              <!-- Column 1: Isolated Background Source Workers -->
+              <rect class="geo-box" x="28" y="48" width="234" height="258" rx="3" />
+              <rect fill="url(#weir-pat-host-grid)" x="28" y="48" width="234" height="258" rx="3" />
+              <text class="geo-label-caps" x="42" y="67">ISOLATED SOURCE WORKERS</text>
+
+              <rect class="geo-stratum-sage" x="40" y="78" width="210" height="38" rx="2" />
+              <text class="geo-label-mono" x="50" y="95">Kafka Consumer (Topic A/B)</text>
+              <text class="geo-label-mono-muted" x="50" y="109">CB: Closed · Jitter Backoff</text>
+
+              <rect class="geo-stratum-accent" x="40" y="124" width="210" height="38" rx="2" />
+              <text class="geo-label-accent" x="50" y="141">AMQP Queue (Broker Outage!)</text>
+              <text class="geo-label-mono-muted" x="50" y="155">CB: Open -&gt; HalfOpen Auto-Retry</text>
+
+              <rect class="geo-stratum-sage" x="40" y="170" width="210" height="38" rx="2" />
+              <text class="geo-label-mono" x="50" y="187">NATS Subject · Cron Poller</text>
+              <text class="geo-label-mono-muted" x="50" y="201">CB: Closed · Unaffected</text>
+
+              <rect class="geo-stratum-sage" x="40" y="216" width="210" height="38" rx="2" />
+              <text class="geo-label-mono" x="50" y="233">Durable SQLite Jobs (ext/jobs)</text>
+              <text class="geo-label-mono-muted" x="50" y="247">CB: Closed · Lease Recovery</text>
+
+              <rect class="geo-stratum-ir" x="40" y="262" width="210" height="34" rx="2" />
+              <text class="geo-label-mono" x="50" y="283">POST /webhooks/:signal_id</text>
+
+              <!-- Arrows from Workers to Engine -->
+              <line x1="262" y1="97" x2="296" y2="128" stroke="var(--sage)" stroke-width="1.4" marker-end="url(#weir-arrow-host-sage)" />
+              <line x1="262" y1="143" x2="296" y2="143" stroke="var(--accent)" stroke-width="1.3" stroke-dasharray="3 3" />
+              <line x1="262" y1="189" x2="296" y2="162" stroke="var(--sage)" stroke-width="1.4" marker-end="url(#weir-arrow-host-sage)" />
+              <line x1="262" y1="235" x2="296" y2="184" stroke="var(--sage)" stroke-width="1.4" marker-end="url(#weir-arrow-host-sage)" />
+              <line x1="262" y1="279" x2="296" y2="206" stroke="var(--ink-secondary)" stroke-width="1.4" marker-end="url(#weir-arrow-host-ink)" />
+
+              <!-- Column 2: Thread-Safe WeirEngine + Custom HTTP API -->
+              <rect class="geo-stratum-crust" x="300" y="48" width="246" height="180" rx="3" />
+              <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.3" x="300" y="48" width="246" height="180" rx="3" />
+              <text class="geo-label-caps" x="314" y="68" fill="var(--accent)">WEIRENGINE (THREAD-SAFE)</text>
+              <text class="geo-label-serif" x="314" y="90" font-size="14.5" font-weight="600">Valves &amp; Bounded Buffers</text>
+              <text class="geo-label-mono-muted" x="314" y="112">1. Deterministic Rules / CEL</text>
+              <text class="geo-label-mono-muted" x="314" y="129">2. Decision Valve (ext/decision)</text>
+              <text class="geo-label-mono-muted" x="314" y="146">3. Multi-Pod Cache (ext/weir/cache)</text>
+              <text class="geo-label-mono-muted" x="314" y="163">4. Bounded Capacity + Conservation</text>
+              <rect class="geo-box" x="314" y="178" width="218" height="38" rx="2" />
+              <text class="geo-label-mono" x="324" y="195">Atomic Counters · /api/workers</text>
+              <text class="geo-label-mono-muted" x="324" y="209">weir_worker_* · weir_sink_*</text>
+
+              <!-- Custom HTTP API box below Engine -->
+              <rect class="geo-stratum-bedrock" x="300" y="240" width="246" height="66" rx="3" />
+              <rect fill="none" stroke="var(--slate)" stroke-width="1.3" x="300" y="240" width="246" height="66" rx="3" />
+              <text class="geo-label-caps" x="314" y="259" fill="var(--slate)">HTTP API &amp; PROBES (ALWAYS UP)</text>
+              <text class="geo-label-mono" x="314" y="278">/api/* · /healthz (200 OK)</text>
+              <text class="geo-label-mono-muted" x="314" y="294">/readyz · /metrics · /simulate</text>
+
+              <!-- Arrows from Engine to Sinks / DLQ -->
+              <line x1="546" y1="106" x2="584" y2="96" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#weir-arrow-host-sage)" />
+              <line x1="546" y1="144" x2="584" y2="162" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#weir-arrow-host-sage)" />
+              <line x1="546" y1="190" x2="584" y2="246" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#weir-arrow-host-accent)" />
+
+              <!-- Column 3: Sinks + Per-Sink Breakers + DLQ -->
+              <rect class="geo-stratum-sage" x="588" y="48" width="202" height="84" rx="3" />
+              <rect fill="none" stroke="var(--sage)" stroke-width="1.2" x="588" y="48" width="202" height="84" rx="3" />
+              <text class="geo-label-sage" x="602" y="68">SINK A · KAFKA / NATS</text>
+              <text class="geo-label-mono" x="602" y="89">Per-sink CircuitBreaker</text>
+              <text class="geo-label-mono-muted" x="602" y="106">State: Closed</text>
+              <text class="geo-label-mono-muted" x="602" y="121">W3C traceparent propagated</text>
+
+              <rect class="geo-stratum-sage" x="588" y="142" width="202" height="72" rx="3" />
+              <rect fill="none" stroke="var(--sage)" stroke-width="1.2" x="588" y="142" width="202" height="72" rx="3" />
+              <text class="geo-label-sage" x="602" y="162">SINK B · HTTP / JOBS</text>
+              <text class="geo-label-mono" x="602" y="182">Webhook POST · ext/jobs</text>
+              <text class="geo-label-mono-muted" x="602" y="199">Breaker opens on 5xx</text>
+
+              <rect class="geo-stratum-accent" x="588" y="224" width="202" height="82" rx="3" />
+              <rect fill="none" stroke="var(--accent)" stroke-width="1.3" x="588" y="224" width="202" height="82" rx="3" />
+              <text class="geo-label-accent" x="602" y="244">SHEDDING · SQLITE DLQ</text>
+              <text class="geo-label-mono" x="602" y="264">Durable Outbox Queue</text>
+              <text class="geo-label-mono-muted" x="602" y="280">Automatic on sink failure</text>
+              <text class="geo-label-mono-muted" x="602" y="295">Replay after recovery</text>
+            </svg>
+          </div>
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 2</span>
+            A single <code>WeirHttpHost</code> binary isolates every source consumer on its own supervised worker thread. Even if an AMQP broker goes offline, sibling workers and the HTTP API keep serving while failed downstream sink writes spill safely into the SQLite outbox DLQ.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Section 3: Valves — Rules, Decisions & Caching -->
+      <section id="valves-and-decisions" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 3</span> Valves: Deterministic Rules, Probabilistic Decision Models &amp; Caching</h2>
+        <div class="prose">
+          <p>
+            A Weir <strong>valve</strong> decides what happens to each incoming <code>SignalEnvelope</code>: which sink it routes to, whether it is enriched or transformed, or whether it should escalate to a human review queue. Weir supports both <strong>deterministic rules</strong> and <strong>probabilistic decision models</strong>—and lets you compose them in a rules-first hybrid pipeline.
+          </p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <h3>Deterministic Rules &amp; CEL</h3>
+            <dl class="def-list">
+              <div>
+                <dt><code>ext/rules</code> + <code>ext/cel</code></dt>
+                <dd>Author structured rule tables and Common Expression Language predicates directly in <code>.trn.v.md</code>. Every rule's integer arithmetic, thresholds, and priority ordering can be proved with Z3 and tested offline in microseconds.</dd>
+              </div>
+              <div>
+                <dt>Hot Reload in Dev</dt>
+                <dd><code>terrane dev</code> recompiles changed rules and swaps active policies live without dropping connections.</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="arch-card">
+            <h3>Probabilistic Decision Valves</h3>
+            <dl class="def-list">
+              <div>
+                <dt>Vendor-Agnostic <code>ext/decision</code></dt>
+                <dd>Treat classification/triage as a closed-world <code>ChoiceTable</code> scored in fixed-point basis points (<code>0..=10000</code> bps) via <strong>Foundry / ONNX / Triton</strong> calibrated APIs or any <strong>OpenAI-compatible logprobs</strong> server (Ollama, vLLM, llama.cpp, OpenRouter, Azure OpenAI).</dd>
+              </div>
+              <div>
+                <dt>Z3-Proved Gate &amp; Rules-First Hybrid</dt>
+                <dd><code>evaluate_gate</code> enforces global &amp; per-choice confidence floors, top-2 margin abstention, and fail-safe fallback. <code>hybrid_valve_router</code> checks deterministic rules first—making <strong>zero model HTTP calls</strong> on rule matches—wrapped in a hardware-atomic breaker and 64-slot <code>ScoreCache</code>.</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="arch-grid" style="margin-top: 1.25rem;">
+          <div class="arch-card">
+            <h3>Multi-Pod Cache &amp; Cross-Pod Busting</h3>
+            <p class="arch-note">
+              Horizontal Kubernetes pods consuming from Kafka or change feeds share <code>ext/weir/cache</code>: an L1 in-memory cache + L2 pluggable store + cross-pod invalidation backplane with single-flight stampede protection, retry-storm backoff, and built-in OTel/Prometheus hit/miss metrics.
+            </p>
+          </div>
+          <div class="arch-card">
+            <h3>Auditability &amp; Metrics Out of the Box</h3>
+            <p class="arch-note">
+              Every decision valve stamps <code>x-weir-decision-choice</code>, <code>x-weir-decision-conf-bps</code>, <code>x-weir-decision-reason</code>, and <code>x-weir-decision-source</code> onto the routed envelope and increments lock-free Prometheus counters (<code>weir_decision_total</code>, <code>weir_decision_abstain_total</code>, <code>weir_decision_fallback_total</code>).
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Spec-First Workflow, Simulation & Ops -->
+      <section id="workflow-and-ops" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Spec-First Workflow, Burst Simulation &amp; Control Plane</h2>
+        <div class="prose">
+          <p>
+            Start a new Weir service in one command. <code>terrane init --weir</code> generates a complete topology, starter rules, an offline burst test suite, and the bundled <code>weir-architect</code> agent skill + MCP oracle tools (<code>terrane_weir_plan</code> and <code>terrane_weir_audit</code>) so coding agents can interview you about sources, sinks, SLAs, and failure modes before generating verified code.
+          </p>
+        </div>
+
+        <div class="exhibit">
+          <div class="exhibit-caption exhibit-caption-row">
+            <span><span class="exhibit-label">Listing 1</span> Scaffold, Generate, Verify, Simulate &amp; Build a Weir Service</span>
+            <a class="inline-ref" href="docs/Weir.html">Full Weir Quick Start</a>
+          </div>
+          <pre class="code-plate"><code># Scaffold a Weir service (topology.md, starter rules, offline tests, weir-architect skill)
+terrane init my-router --weir
+cd my-router
+
+# Generate &amp; drift-lock code from topology.md (use --check in CI)
+terrane gen weir .
+terrane gen weir --check .
+
+# Prove contracts with Z3 &amp; run deterministic offline burst simulations
+terrane verify . &amp;&amp; terrane test .
+
+# Run locally with live hot-reload + built-in Control-Plane UI &amp; /simulate sandbox
+terrane dev . -- --port 8080
+
+# Compile to one standalone native binary (zero Node, zero JVM, zero runtime deps)
+terrane build . --native -o ./my-router</code></pre>
+        </div>
+      </section>
+
+      <!-- Section 5: Weir vs. Pave & Guides -->
+      <section id="weir-vs-pave" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 5</span> Weir vs. Pave — Choosing the Right Framework</h2>
+        <div class="prose">
+          <p>
+            Terrane ships two complementary application frameworks. Choose based on the primary shape of your service—or combine both in the same workspace when an event pipeline needs a rich operator portal:
+          </p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th scope="col">Framework</th>
+                <th scope="col">Best For</th>
+                <th scope="col">Core Primitives</th>
+                <th scope="col">Documentation</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong><a href="pave.html">Pave</a></strong></td>
+                <td>Full-stack web apps, PWAs, REST/HTML APIs, Desktop &amp; Mobile apps</td>
+                <td>Compile-time <code>views/*.html</code>, ~27 KB Wasm HATEOAS, OIDC, SSE/WS PubSub, SQLite / Postgres, OS WebViews</td>
+                <td><a href="docs/Pave-Web-Framework.html">Pave Docs</a></td>
+              </tr>
+              <tr>
+                <td><strong>Weir</strong></td>
+                <td>Multi-source event routers, Kafka/AMQP/NATS consumers, webhook hubs, rules &amp; ML/LLM decision pipelines, hybrid worker + HTTP services</td>
+                <td><code>WeirHost</code> / <code>WeirHttpHost</code>, per-worker breakers, <code>ext/rules</code> + <code>ext/cel</code>, <code>ext/decision</code>, <code>ext/weir/cache</code>, SQLite DLQ, <code>/simulate</code></td>
+                <td><a href="docs/Weir.html">Weir Docs</a></td>
+              </tr>
+              <tr>
+                <td><strong>Pave + Weir</strong></td>
+                <td>Services with both a customer-facing web app and resilient multi-broker background event pipelines</td>
+                <td>Share pure <code>Only: alloc</code> domain &amp; rules plates across Pave HTTP routes and Weir workers</td>
+                <td><a href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html">Architecture Guide</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="ref-subhead" style="margin-top: 2rem;">Weir Documentation &amp; Examples</h3>
+        <ul class="doc-ref-list">
+          <li><a href="docs/Weir.html">Weir Overview &amp; Quick Start</a> — Plain-English guide to what a weir is, how Weir works, architecture overview, and module map.</li>
+          <li><a href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html">Weir: Sources, Sinks, Connectors &amp; Fault Isolation</a> — <code>WeirHost</code>, <code>WeirHttpHost</code>, Kafka/AMQP/NATS/Jobs/HTTP connectors, worker resilience FSM, per-sink breakers + DLQ, and K8s probes.</li>
+          <li><a href="docs/Weir-Valves-Rules-Decisions-and-Caching.html">Weir: Valves, Rules, Decision Models &amp; Caching</a> — Deterministic <code>ext/rules</code> + <code>ext/cel</code>, probabilistic <code>ext/decision</code> + <code>hybrid_valve_router</code>, and multi-pod <code>ext/weir/cache</code>.</li>
+          <li><a href="docs/Weir-Topologies-Simulation-and-Ops.html">Weir: Topologies, Burst Simulation, OTel &amp; Ops</a> — Mermaid <code>topology.md</code>, <code>terrane gen weir --check</code>, offline burst replay, <code>/simulate</code> UI, and Prometheus/OTLP observability.</li>
+          <li><a href="docs/Ext-Decision.html">Decision Models (<code>ext/decision</code>)</a> — Deep dive on calibrated HTTP scorers, OpenAI-compatible logprobs + softmax calibration, Z3 gate proofs, and caching.</li>
+          <li><a href="docs/Ext-Jobs.html">Durable Background Job Queues &amp; Outbox (<code>ext/jobs</code>)</a> — SQLite and PostgreSQL <code>FOR UPDATE SKIP LOCKED</code> job queues and transactional outbox relays.</li>
+          <li><a href="docs/Ext-Cache.html">Caching &amp; Backplanes (<code>ext/cache</code>)</a> — L1/L2 caching, stampede protection, and pluggable cross-pod invalidation backplanes.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/ruleflow"><code>examples/ruleflow</code></a> — Complete reference Weir service with Mermaid topology, rules, burst simulation, and Control-Plane UI.</li>
+        </ul>
+      </section>
+
+      <footer class="footer">
+        <div class="footer-links">
+          <a href="./">Overview</a>
+          <a href="pave.html">Pave</a>
+          <a href="weir.html">Weir</a>
+          <a href="docs/">Docs</a>
+          <a href="videos.html">Videos</a>
+          <a href="api/index.html">API Docs</a>
+          <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
+          <a href="https://github.com/bradwestness/terrane">GitHub</a>
+          <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>
+          <a href="https://westness.cc">westness.cc</a>
+        </div>
+        <p class="colophon">
+          Terrane is open-source software licensed under the MIT License. Created by Brad Westness.
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="site-theme.js"></script>
+</body>
+</html>
