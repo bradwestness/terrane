@@ -2,7 +2,7 @@
 
 *Part of the [[Pave Application Framework Family|Pave-Web-Framework]] (see also the [Pave Family Overview](https://terrane.westness.cc/pave.html)).*
 
-**Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/pave_desktop/` and a strictly quarantined `plates/ffi/*` boundary.
+**Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/ffi/pave_desktop/` and the strictly quarantined `plates/ffi/*` boundary.
 
 **Pave Mobile** is the planned third prong for **iOS and Android**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions while reusing the same verified `Only: alloc` core.
 
@@ -15,7 +15,7 @@ Terrane's compile-time `## Permissions` ceilings split every Pave Desktop applic
 ```text
   ┌──────────────────────────────────────────────────────────────────────┐
   │  Pave Desktop Shell (main.trn.v.md · Only: alloc, io, clock, fs, ffi)│
-  │  plates/pave_desktop/app over quarantined plates/ffi/* bindings      │
+  │  plates/ffi/pave_desktop/app over quarantined plates/ffi/* bindings  │
   │  · WebKitGTK / WKWebView / Win32      · Bounded 16-slot Event Ring   │
   │  · D-Bus SNI / NSStatusBar / Win32    · OS Light/Dark Chrome Sync    │
   │  · Zero-HTTP WebView -> Terrane JS    · Notifications, Dialogs, Auth │
@@ -29,18 +29,18 @@ Terrane's compile-time `## Permissions` ceilings split every Pave Desktop applic
   └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Because `plates/ext/pave/` remains 100% `ffi`-free, web apps never inherit FFI risk, while desktop shells are cleanly quarantined under `plates/pave_desktop/` and `plates/ffi/`.
+Because `plates/std/` and `plates/ext/` remain 100% `ffi`-free, web apps never inherit FFI risk, while desktop and future mobile shells (`plates/ffi/pave_desktop/` and `plates/ffi/pave_mobile/`) stay cleanly quarantined under `plates/ffi/`.
 
 ---
 
 ## Phases 1–3 (Shipped): Desktop Runtime, Event Ring, Tray, `## App` Manifest & Packaging CLI
 
-All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plates/ffi/`, `cli/plate/app_manifest`, and `terrane bundle` / `terrane install` / `terrane init --desktop` across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+All three phases of Pave Desktop are shipped under `plates/ffi/pave_desktop/`, `plates/ffi/`, `cli/plate/app_manifest`, and `terrane bundle` / `terrane install` / `terrane init --desktop` across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
 | **`ext/pave/webview`** | `Only: alloc` | Pure zero-FFI WebView view-controller bridge shared by Pave Desktop and Pave Mobile (`webview_runtime_tags`, declarative `pave-action` click/form dispatch, flicker-free `webview_swap_js` / `webview_swap_outer_js` / `webview_set_text_js` honoring `pave-preserve`, `webview_theme_js`, and `webview_action_name` / `webview_action_payload`, `65/65` proofs). |
-| **`pave_desktop/app`** | `alloc, clock, ffi` | High-level desktop application controller runtime (`DesktopAppConfig`, `DesktopApp`, unified `desktop_app_poll_event` loop, `desktop_app_runtime_tags`, `desktop_app_swap` / `desktop_app_set_text` / `desktop_app_action_name`, hide-to-tray on close, live OS theme chrome sync, zero-HTTP WebView `pave-action` dispatch, notifications, Save dialogs, `352/352` proofs). |
+| **`ffi/pave_desktop/app`** | `alloc, clock, ffi` | High-level desktop application controller runtime (`DesktopAppConfig`, `DesktopApp`, unified `desktop_app_poll_event` loop, `desktop_app_runtime_tags`, `desktop_app_swap` / `desktop_app_set_text` / `desktop_app_action_name`, hide-to-tray on close, live OS theme chrome sync, zero-HTTP WebView `pave-action` dispatch, notifications, Save dialogs, `352/352` proofs). |
 | **`ffi/cabi`** | `alloc, ffi` | Dynamic loader, 0..16-arg C calls, and zero-RWX bounded 16-slot / 64-entry native event ring (`ffi_trampoline`, `ffi_poll_event`, including Windows slot-15 `WndProc` fast path, `111/111` proofs). |
 | **`ffi/dbus_wire`** | `Only: alloc` | Pure Z3-verified D-Bus 1.0 little-endian wire codec (`457/457` proofs) and XDG Portal `color-scheme` / `SettingChanged` parser. |
 | **`ffi/sni_wire`** | `Only: alloc` | Pure Z3-verified `org.kde.StatusNotifierItem` property/introspection marshaler and `com.canonical.dbusmenu` native tray menu codec (`233/233` proofs). |
@@ -69,7 +69,7 @@ All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plat
   - Adaptive light/dark SVG area sparklines (`render_area_svg`) for CPU, RAM, GPU, and thermals.
   - Tray tooltip formatter (`format_tray_tooltip`) and RFC 4180 CSV exporter (`export_csv_snapshot`).
 - **`main.trn.v.md` (`Only: alloc, io, clock, fs, ffi`):**
-  - Thin Pave Desktop controller built on `pave_desktop/app` (`desktop_app_load_html` on first load, 1 Hz partial swaps via `desktop_app_swap(app, "metrics", v_metrics::render(...))` + `desktop_app_set_text`, action routing via `desktop_app_action_name`, hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, Keychain, and SQLite snapshots in a single ~169 KB executable).
+  - Thin Pave Desktop controller built on `ffi/pave_desktop/app` (`desktop_app_load_html` on first load, 1 Hz partial swaps via `desktop_app_swap(app, "metrics", v_metrics::render(...))` + `desktop_app_set_text`, action routing via `desktop_app_action_name`, hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, Keychain, and SQLite snapshots in a single ~169 KB executable).
 - **`tests/view_suite.trn.v.md` (`Only: alloc`):**
   - Pure unit tests verifying `views/dashboard.html`, `views/partials/metrics.html`, XSS escaping, `pave-action`, and `ext/pave/webview::webview_swap_js` with zero OS GUI required.
 
@@ -112,7 +112,7 @@ Declare desktop application metadata directly inside `_plate.trn.v.md` under `##
 Optional keys `Icon: assets/icon.svg` and `TrayIcon: assets/tray-symbolic.svg` override the built-in default Pave SVG/ICO icons (rounded dark slate tile with cyan/emerald/indigo strata bars, monochrome Adwaita/Freedesktop `#bebebe` symbolic tray SVG, and synthesized `16x16` 32-bit BGRA Windows `.ico`).
 
 ```bash
-# Scaffold a new Pave Desktop app (pure core + pave_desktop/app shell + ## App + unit tests)
+# Scaffold a new Pave Desktop app (pure core + views/*.html + ffi/pave_desktop/app controller + ## App + unit tests)
 terrane init my-desktop-app --desktop
 
 # Package cross-platform desktop bundles from ## App
@@ -134,7 +134,7 @@ terrane install examples/host_telemetry
 
 Tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md):
 
-- **Pave Mobile (iOS & Android):** Compiles the exact same Z3-verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` (`pave-action` + `webview_swap_js` + `<pave-*>`) view-controller bridge into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
+- **Pave Mobile (iOS & Android, `plates/ffi/pave_mobile/`):** Compiles the exact same Z3-verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` (`pave-action` + `webview_swap_js` + `<pave-*>`) view-controller bridge into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
 
 ---
 

@@ -1,6 +1,6 @@
 # host_telemetry/main
 
-Cross-platform Host Telemetry desktop controller built on `pave_desktop/app` and compile-time
+Cross-platform Host Telemetry desktop controller built on `ffi/pave_desktop/app` and compile-time
 verified `views/dashboard.html` + `views/partials/metrics.html`, wiring Z3-verified
 `host_telemetry/core` analytics, SVG sparklines, and hysteresis/cooldown alerts to live
 `ffi/{telemetry,dialog,keychain,sqlite}` OS bindings.
@@ -15,7 +15,7 @@ verified `views/dashboard.html` + `views/partials/metrics.html`, wiring Z3-verif
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
 - `ext/pave` (allow: `alloc`)
-- `pave_desktop/app` (allow: `alloc, clock, ffi`)
+- `ffi/pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)
 - `ffi/keychain` (allow: `alloc, ffi`)

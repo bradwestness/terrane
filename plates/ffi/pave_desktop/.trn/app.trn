@@ -1,5 +1,5 @@
 ; Pave Desktop application shell unifying ffi/{webview,tray,notify,dialog,cabi}.
-(module pave_desktop/app
+(module ffi/pave_desktop/app
   (use std/time/clock as clk)
   (use ext/pave/webview as pwv)
   (use ffi/cabi as c)

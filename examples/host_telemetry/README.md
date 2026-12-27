@@ -10,7 +10,7 @@ Terrane's **quarantined C FFI + pure Z3-verified core** architecture:
   - Deterministic light/dark adaptive SVG area sparklines (`render_area_svg`) for CPU, RAM, GPU, and thermal.
   - Compact Win32/macOS/Linux tray tooltip formatter (`format_tray_tooltip`) and RFC 4180 CSV exporter (`export_csv_snapshot`).
 - **`examples/host_telemetry/main.trn.v.md`** (`Only: alloc, io, clock, fs, ffi`, flagged `[UNVERIFIED TCB: ffi]`):
-  - Thin Pave Desktop controller built on `pave_desktop/app` (`desktop_app_load_html`, 1 Hz `desktop_app_swap` / `desktop_app_set_text`, `desktop_app_action_name`, hide-to-tray, live OS theme sync, Save dialog, Keychain, and SQLite snapshots) into a single ~169 KB executable across Linux (`x86_64`/`arm64`), macOS (`arm64`), and Windows (`x86_64`).
+  - Thin Pave Desktop controller built on `ffi/pave_desktop/app` (`desktop_app_load_html`, 1 Hz `desktop_app_swap` / `desktop_app_set_text`, `desktop_app_action_name`, hide-to-tray, live OS theme sync, Save dialog, Keychain, and SQLite snapshots) into a single ~169 KB executable across Linux (`x86_64`/`arm64`), macOS (`arm64`), and Windows (`x86_64`).
 
 ## Quick Start
 

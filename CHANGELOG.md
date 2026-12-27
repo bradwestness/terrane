@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Pave WebView View-Controller Architecture (`ext/pave/webview`, `pave_desktop/app`, `examples/host_telemetry`, `terrane init --desktop`):**
+- **Pave WebView View-Controller Architecture (`ext/pave/webview`, `ffi/pave_desktop/app`, `examples/host_telemetry`, `terrane init --desktop`):**
   - **`ext/pave/webview` (`Only: alloc`, zero `ffi`, `65/65` proofs, `8` scenarios):** Pure WebView view-controller bridge shared by Pave Desktop and Pave Mobile, providing `webview_runtime_tags()` (combining `window.paveSend`, delegated `pave-action` click/form dispatch, `window.__paveSwap` honoring `[pave-preserve]`, and `window.__paveTheme` with `ext/pave/components`), JS-escaped fragment swappers (`webview_swap_js`, `webview_swap_outer_js`, `webview_set_text_js`), `webview_theme_js`, and `webview_action_name`/`webview_action_payload`.
-  - **`pave_desktop/app` (`352/352` proofs):** Added `desktop_app_runtime_tags`, `desktop_app_swap`, `desktop_app_swap_outer`, `desktop_app_set_text`, `desktop_app_sync_theme`, and `desktop_app_action_name`/`desktop_app_action_payload` so desktop controllers swap compile-time verified `views/partials/*.html` fragments directly into the live WebView.
+  - **`ffi/pave_desktop/app` (`352/352` proofs):** Moved `plates/pave_desktop/` under the single `plates/ffi/` FFI quarantine (`plates/ffi/pave_desktop/`, keeping `plates/std/` and `plates/ext/` 100% `ffi`-free and ensuring Linux, macOS, and Windows release archives bundle it automatically alongside future `plates/ffi/pave_mobile/`), and added `desktop_app_runtime_tags`, `desktop_app_swap`, `desktop_app_swap_outer`, `desktop_app_set_text`, `desktop_app_sync_theme`, and `desktop_app_action_name`/`desktop_app_action_payload`.
   - **`examples/host_telemetry` & `terrane init --desktop` Refactor:** Removed all stringly-typed HTML and raw JS patch strings from `.trn` (`-80` lines in `host_telemetry/.trn/core.trn`), moving UI markup into compile-time verified `views/dashboard.html` + `views/partials/metrics.html` (and `views/index.html` + `views/partials/counter.html` in `terrane init --desktop`) with declarative `pave-action="..."` and pure view unit tests (`examples/host_telemetry/tests/view_suite.trn.v.md`).
 
 ## [0.15.0] - 2026-12-26
