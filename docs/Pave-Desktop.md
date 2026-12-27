@@ -39,7 +39,8 @@ All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plat
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
-| **`pave_desktop/app`** | `alloc, clock, ffi` | High-level desktop application shell (`DesktopAppConfig`, `DesktopApp`, unified `desktop_app_poll_event` loop, hide-to-tray on close, live OS theme chrome sync, zero-HTTP WebView JS actions, notifications, Save dialogs, `323/323` proofs). |
+| **`ext/pave/webview`** | `Only: alloc` | Pure zero-FFI WebView view-controller bridge shared by Pave Desktop and Pave Mobile (`webview_runtime_tags`, declarative `pave-action` click/form dispatch, flicker-free `webview_swap_js` / `webview_swap_outer_js` / `webview_set_text_js` honoring `pave-preserve`, `webview_theme_js`, and `webview_action_name` / `webview_action_payload`, `65/65` proofs). |
+| **`pave_desktop/app`** | `alloc, clock, ffi` | High-level desktop application controller runtime (`DesktopAppConfig`, `DesktopApp`, unified `desktop_app_poll_event` loop, `desktop_app_runtime_tags`, `desktop_app_swap` / `desktop_app_set_text` / `desktop_app_action_name`, hide-to-tray on close, live OS theme chrome sync, zero-HTTP WebView `pave-action` dispatch, notifications, Save dialogs, `352/352` proofs). |
 | **`ffi/cabi`** | `alloc, ffi` | Dynamic loader, 0..16-arg C calls, and zero-RWX bounded 16-slot / 64-entry native event ring (`ffi_trampoline`, `ffi_poll_event`, including Windows slot-15 `WndProc` fast path, `111/111` proofs). |
 | **`ffi/dbus_wire`** | `Only: alloc` | Pure Z3-verified D-Bus 1.0 little-endian wire codec (`457/457` proofs) and XDG Portal `color-scheme` / `SettingChanged` parser. |
 | **`ffi/sni_wire`** | `Only: alloc` | Pure Z3-verified `org.kde.StatusNotifierItem` property/introspection marshaler and `com.canonical.dbusmenu` native tray menu codec (`233/233` proofs). |
@@ -56,17 +57,21 @@ All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plat
 
 ---
 
-## Reference App: `examples/host_telemetry` (~159 KB Native Binary)
+## Reference App: `examples/host_telemetry` (~169 KB Native Binary)
 
-[`examples/host_telemetry`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry) demonstrates the full Pave Desktop architecture:
+[`examples/host_telemetry`](https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry) demonstrates the full Pave Desktop **Views + Controller + Verified Pure Core** architecture (zero raw HTML or JS strings inside `.trn`):
 
+- **`views/dashboard.html` & `views/partials/metrics.html` (compile-time verified templates):**
+  - Compiled by Terrane's `view_synth` template compiler into Z3-verified `host_telemetry/views/dashboard` and `host_telemetry/views/partials/metrics` modules with automatic HTML5 escaping and tag-balance checks.
+  - Declarative `pave-action="export-csv"` button (inline Lucide SVG icon, zero inline `onclick`), Light-DOM `<pave-copy>` click-to-copy telemetry pill (`pave-preserve="true"`), `<pave-hotkey key="mod+e" action="pave" pave-action="export-csv">`, and single-tag `@raw(pave_runtime)` (`desktop_app_runtime_tags()`).
 - **`core.trn.v.md` (`Only: alloc`, zero `ffi`):**
   - Z3-proved hysteresis + cooldown threshold alerting FSM (`alert_eval`, mathematically flap-free).
   - Adaptive light/dark SVG area sparklines (`render_area_svg`) for CPU, RAM, GPU, and thermals.
-  - Self-contained Pave HTML desktop WebView dashboard (`render_dashboard_html`) with an inline Lucide SVG **Export CSV** button (`paveSend('export-csv')`), Light-DOM `<pave-copy>` click-to-copy telemetry pill and `<pave-hotkey key="mod+e" action="pave" pave-action="export-csv">` (`ext/pave/components`), plus flicker-free 1 Hz incremental DOM/SVG patching (`render_dashboard_patch_js`).
   - Tray tooltip formatter (`format_tray_tooltip`) and RFC 4180 CSV exporter (`export_csv_snapshot`).
 - **`main.trn.v.md` (`Only: alloc, io, clock, fs, ffi`):**
-  - Built on `pave_desktop/app` (`desktop_app_config`, `desktop_app_open`, `desktop_app_poll_event`) with hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, WebView CSV export dialog, Keychain, and SQLite snapshots in a single ~159 KB executable.
+  - Thin Pave Desktop controller built on `pave_desktop/app` (`desktop_app_load_html` on first load, 1 Hz partial swaps via `desktop_app_swap(app, "metrics", v_metrics::render(...))` + `desktop_app_set_text`, action routing via `desktop_app_action_name`, hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, Keychain, and SQLite snapshots in a single ~169 KB executable).
+- **`tests/view_suite.trn.v.md` (`Only: alloc`):**
+  - Pure unit tests verifying `views/dashboard.html`, `views/partials/metrics.html`, XSS escaping, `pave-action`, and `ext/pave/webview::webview_swap_js` with zero OS GUI required.
 
 ```bash
 # Verify pure core (zero ffi) and Pave Desktop shell separately
@@ -129,7 +134,7 @@ terrane install examples/host_telemetry
 
 Tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md):
 
-- **Pave Mobile (iOS & Android):** Compiles the exact same Z3-verified `Only: alloc` core and Pave HTML/SVG views into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
+- **Pave Mobile (iOS & Android):** Compiles the exact same Z3-verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` (`pave-action` + `webview_swap_js` + `<pave-*>`) view-controller bridge into `android-arm64` shared libraries (`libapp.so` hosted by a thin Kotlin `WebView`/Compose shell) and `ios-arm64` static archives (`libapp.a` hosted by a thin Swift `WKWebView` shell), with dedicated mobile lifecycle, safe areas, haptics, biometrics, share sheet, and push notifications.
 
 ---
 

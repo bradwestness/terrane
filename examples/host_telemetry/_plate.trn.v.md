@@ -5,11 +5,14 @@ Terrane's **Verified Pure Core + Quarantined Desktop FFI Shell** architecture ac
 and Windows:
 - **`host_telemetry/core` (`Only: alloc`, ZERO `ffi`):** 100% Z3-verified threshold alert FSM with
   hysteresis & cooldown (mathematically proved flap-free), XSS-safe SVG area sparkline renderer,
-  Pave HTML desktop dashboard renderer, compact tray tooltip formatter, and CSV snapshot exporter.
-- **`host_telemetry/main` (`Only: alloc, io, clock, fs, ffi`):** Thin Pave Desktop shell
+  compact tray tooltip formatter, and CSV snapshot exporter (zero raw HTML/JS strings in `.trn`).
+- **`views/dashboard.html` & `views/partials/metrics.html`:** Compile-time verified Pave HTML5
+  templates using declarative `pave-action="export-csv"`, `<pave-copy>`, `<pave-hotkey>`, and
+  `ext/pave/webview` (`desktop_app_runtime_tags` / `desktop_app_swap`).
+- **`host_telemetry/main` (`Only: alloc, io, clock, fs, ffi`):** Thin Pave Desktop controller
   built on `pave_desktop/app` (unified event loop, hide-to-tray on close, live OS theme chrome,
-  zero-HTTP WebView -> Terrane action bridge, desktop notifications, native Save dialogs) plus
-  live `ffi/telemetry`, `ffi/keychain`, and `ffi/sqlite` snapshots.
+  zero-HTTP WebView `pave-action` dispatch & partial fragment swaps, desktop notifications, native
+  Save dialogs) plus live `ffi/telemetry`, `ffi/keychain`, and `ffi/sqlite` snapshots.
 
 ## Permissions
 - Only: `alloc, io, clock, fs, ffi`

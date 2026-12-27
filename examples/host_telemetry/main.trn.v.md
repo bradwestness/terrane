@@ -1,6 +1,7 @@
 # host_telemetry/main
 
-Cross-platform Host Telemetry desktop app built on `pave_desktop/app`, wiring Z3-verified
+Cross-platform Host Telemetry desktop controller built on `pave_desktop/app` and compile-time
+verified `views/dashboard.html` + `views/partials/metrics.html`, wiring Z3-verified
 `host_telemetry/core` analytics, SVG sparklines, and hysteresis/cooldown alerts to live
 `ffi/{telemetry,dialog,keychain,sqlite}` OS bindings.
 

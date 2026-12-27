@@ -1,6 +1,7 @@
 ; Pave Desktop application shell unifying ffi/{webview,tray,notify,dialog,cabi}.
 (module pave_desktop/app
   (use std/time/clock as clk)
+  (use ext/pave/webview as pwv)
   (use ffi/cabi as c)
   (use ffi/webview as wv)
   (use ffi/tray as tr)
@@ -54,8 +55,14 @@
     (eff alloc)
     (ens (gt (len result) 0))
     (ret bytes)
-    (body
-      (ret "window.paveSend=function(a){location.hash='#pave:'+a+':'+Date.now();if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.pave){window.webkit.messageHandlers.pave.postMessage(a);}};")))
+    (body (ret (call pwv::webview_bridge_js))))
+
+  (fn desktop_app_runtime_tags
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body (ret (call pwv::webview_runtime_tags))))
 
   (fn desktop_app_open
     (params (ref cfg DesktopAppConfig))
@@ -121,6 +128,18 @@
     (ret bytes)
     (body (ret (get app last_action))))
 
+  (fn desktop_app_action_name
+    (params (ref app DesktopApp))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_name (get app last_action)))))
+
+  (fn desktop_app_action_payload
+    (params (ref app DesktopApp))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_payload (get app last_action)))))
+
   (fn desktop_app_load_html
     (params (ref app DesktopApp) (ref html bytes))
     (eff alloc ffi)
@@ -134,6 +153,45 @@
     (req (le (len script) 65535))
     (ret bool)
     (body (ret (call wv::webview_eval_js (get app win) script))))
+
+  (fn desktop_app_swap
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_swap_outer
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_outer_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_set_text
+    (params (ref app DesktopApp) (ref target_id bytes) (ref text bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len text) 4096)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_set_text_js target_id text))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_sync_theme
+    (params (ref app DesktopApp))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let js (call pwv::webview_theme_js (get app is_dark)))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
 
   (fn desktop_app_set_tooltip
     (params (mut app DesktopApp) (ref tip bytes))
@@ -185,9 +243,8 @@
     (body
       (set_field app is_dark dark)
       (do (call wv::webview_set_dark_theme (get app win) dark))
-      (if dark
-        (then (do (call wv::webview_eval_js (get app win) "document.documentElement.dataset.theme='dark';")))
-        (else (do (call wv::webview_eval_js (get app win) "document.documentElement.dataset.theme='light';"))))
+      (let js (call pwv::webview_theme_js dark))
+      (if (le (len js) 65535) (then (do (call wv::webview_eval_js (get app win) js))))
       (ret (select dark APP_EVENT_THEME_DARK APP_EVENT_THEME_LIGHT))))
 
   (fn handle_win32_msg

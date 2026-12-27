@@ -16,6 +16,7 @@ Quarantined outside `plates/ext/` so `plates/std/` and `plates/ext/` remain 100%
 
 ## Dependencies
 - `std/time` (allow: `clock`)
+- `ext/pave` (allow: `alloc`)
 - `ffi/cabi` (allow: `alloc, ffi`)
 - `ffi/webview` (allow: `alloc, ffi`)
 - `ffi/tray` (allow: `alloc, ffi`)
@@ -23,7 +24,7 @@ Quarantined outside `plates/ext/` so `plates/std/` and `plates/ext/` remain 100%
 - `ffi/dialog` (allow: `alloc, ffi`)
 
 ## Limits
-- Wasm size: <= 128 KB
+- Wasm size: <= 192 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10

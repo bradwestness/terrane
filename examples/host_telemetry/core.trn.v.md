@@ -3,9 +3,11 @@
 100% Z3-verified pure/alloc telemetry core (`Only: alloc`, zero `ffi`) providing:
 - Threshold alerting FSM with hysteresis band `[low_thresh, high_thresh)` and cooldown enforcement
 - Deterministic SVG area & sparkline graph generator (`render_area_svg`)
-- Native Pave desktop WebView HTML dashboard renderer (`render_dashboard_html`)
 - Compact Win32/macOS/Linux tray tooltip formatter (`format_tray_tooltip`)
 - CSV telemetry snapshot exporter (`export_csv_snapshot`)
+
+HTML UI rendering lives in compile-time verified `views/dashboard.html` and
+`views/partials/metrics.html` (zero raw HTML/JS strings in `.trn`).
 
 ## Permissions
 - Only: `alloc`
@@ -13,7 +15,6 @@
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
-- `ext/pave` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 48 KB
@@ -59,15 +60,3 @@ Renders a deterministic dark-mode SVG area sparkline (`280x84`) for `samples[0..
 Exports `count` telemetry history rows as RFC 4180 CSV (`seq,cpu_pct,mem_pct,gpu_pct,temp_c\n`).
 - Given `count >= 0 and count <= 60 and count <= len(cpu_hist) and count <= len(mem_hist) and count <= len(gpu_hist) and count <= len(temp_hist)`
 - Returns `len(result) >= 32`
-
-### `render_dashboard_html(cpu_svg: bytes, mem_svg: bytes, gpu_svg: bytes, temp_svg: bytes, status_line: bytes, alert_banner: bytes, webhook_configured: bool) -> bytes`
-Renders the complete self-contained light/dark adaptive Pave desktop WebView popup HTML page
-embedding all four SVG area sparklines, alert status, Keychain webhook status, and incremental
-`window.__htUpdate(...)` DOM patching hook.
-- Returns `len(result) >= 120`
-
-### `render_dashboard_patch_js(cpu_svg: bytes, mem_svg: bytes, gpu_svg: bytes, temp_svg: bytes, status_line: bytes, alert_banner: bytes, is_dark: bool) -> bytes`
-Renders a safely JS-escaped `window.__htUpdate(...)` call for flicker-free 1 Hz incremental DOM
-and light/dark theme updates inside the live WebView.
-- Given `len(cpu_svg) <= 4096 and len(mem_svg) <= 4096 and len(gpu_svg) <= 4096 and len(temp_svg) <= 4096 and len(status_line) <= 256 and len(alert_banner) <= 256`
-- Returns `len(result) >= 24`

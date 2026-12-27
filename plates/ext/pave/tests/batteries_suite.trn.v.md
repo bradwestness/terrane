@@ -31,3 +31,7 @@ Verifies `ext/pave/flash` roundtrip/tamper/expiry/consume/XSS-escaping, `csrf_me
 ### `test_csp_nonces_and_ops_metrics() -> bool`
 
 Verifies `ext/pave/guard::{csp_nonce,csp_header_with_nonce}`, `ext/pave/hyper::pave_client_script_tag_nonce`, and `ext/pave/ops::{ops_new,ops_set_ready,ops_record_req,ops_prometheus_text}`.
+
+### `test_webview_bridge_swap_and_actions() -> bool`
+
+Verifies `ext/pave/webview::{webview_runtime_tags,webview_swap_js,webview_swap_outer_js,webview_set_text_js,webview_theme_js,webview_action_name,webview_action_payload}` including safe JS escaping of quotes, backslashes, newlines, and `</script>` tags.

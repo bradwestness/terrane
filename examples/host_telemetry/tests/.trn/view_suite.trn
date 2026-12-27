@@ -1,0 +1,30 @@
+; Pure unit tests for compiled Pave Desktop views in `examples/host_telemetry`.
+(module host_telemetry/tests/view_suite
+  (use std/core/cursor as cur)
+  (use ext/pave/webview as pwv)
+  (use host_telemetry/core as core)
+  (use host_telemetry/views/dashboard as v_dashboard)
+  (use host_telemetry/views/partials/metrics as v_metrics)
+
+  (fn test_compiled_dashboard_and_metrics_views
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let samples (alloc 4))
+      (store samples 0 25)
+      (store samples 1 42)
+      (let svg (call core::render_area_svg samples 2 100 "#38bdf8" "CPU" "%"))
+      (let metrics (call v_metrics::render svg svg svg svg))
+      (if (lt (call cur::index_of_slice metrics 0 "id=\"s-cpu\"") 0) (then (ret false)))
+      (let html (call v_dashboard::render "dark" "CPU <script>x</script>" metrics "Nominal" true (call pwv::webview_runtime_tags)))
+      (if (ge (call cur::index_of_slice html 0 "<script>x</script>") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice html 0 "&lt;script&gt;x&lt;/script&gt;") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice html 0 "pave-action=\"export-csv\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice html 0 "window.__paveSwap=") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice html 0 "Configured") 0) (then (ret false)))
+      (if (gt (len metrics) 32768) (then (ret false)))
+      (let sw (call pwv::webview_swap_js "metrics" metrics))
+      (if (lt (call cur::index_of_slice sw 0 "window.__paveSwap('metrics',") 0) (then (ret false)))
+      (ret true)))
+)

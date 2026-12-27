@@ -27392,12 +27392,16 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             idx_html = (ws / "fav-web" / "views" / "index.html").read_text(encoding="utf-8")
             assert 'href="/favicon.svg"' in idx_html, idx_html
 
-            # 3. terrane init --desktop scaffolds verifiable pure core + pave_desktop/app shell + tests
+            # 3. terrane init --desktop scaffolds verifiable pure core + compiled views + pave_desktop/app controller + tests
             r_d = run_cmd([self.terrane, "init", "desk-demo", "--desktop", "--json"], cwd=ws)
             meta_d = json.loads(r_d.stdout.decode("utf-8"))
             assert meta_d["mode"] == "desktop", meta_d
             dproj = ws / "desk-demo"
             assert "## App" in (dproj / "_plate.trn.v.md").read_text(encoding="utf-8")
+            d_idx = (dproj / "views" / "index.html").read_text(encoding="utf-8")
+            assert 'pave-action="inc"' in d_idx and "@raw(counter_html)" in d_idx, d_idx
+            assert (dproj / "views" / "partials" / "counter.html").exists()
+            assert "<!doctype" not in (dproj / ".trn" / "core.trn").read_text(encoding="utf-8").lower()
             r_dv = run_cmd([self.terrane, "verify", "."], cwd=dproj)
             assert b"verify dir ok: 2/2" in r_dv.stdout, r_dv.stderr.decode("utf-8", "replace")
             r_dt = run_cmd([self.terrane, "test", "."], cwd=dproj)

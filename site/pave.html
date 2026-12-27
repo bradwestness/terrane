@@ -388,7 +388,7 @@ terrane build . --native -o ./my-app</code></pre>
               </div>
               <div>
                 <dt><code>pave_desktop/app</code> &amp; Reference App</dt>
-                <dd>High-level desktop shell runtime powering <a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> (159 KB binary with 1 Hz flicker-free sparklines, tray toggle/menu, hide-to-tray, WebView CSV export button, Keychain, and SQLite).</dd>
+                <dd>High-level desktop controller runtime &amp; pure <code>ext/pave/webview</code> bridge powering <a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> (~169 KB binary with compile-time <code>views/*.html</code> + <code>pave-action</code>, 1 Hz partial fragment swaps, tray toggle/menu, hide-to-tray, WebView CSV export, Keychain, and SQLite).</dd>
               </div>
             </dl>
           </div>
@@ -409,7 +409,7 @@ terrane build . --native -o ./my-app</code></pre>
               </div>
               <div>
                 <dt><code>terrane init --desktop</code></dt>
-                <dd>Scaffold a ready-to-run Pave Desktop plate with a Z3-verified <code>Only: alloc</code> core, <code>pave_desktop/app</code> shell, <code>## App</code> manifest, and pure unit test suite.</dd>
+                <dd>Scaffold a ready-to-run Pave Desktop plate with compile-time <code>views/*.html</code> + partials, <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps), a Z3-verified <code>Only: alloc</code> core, <code>pave_desktop/app</code> controller, <code>## App</code> manifest, and pure unit tests.</dd>
               </div>
             </dl>
           </div>
@@ -421,7 +421,7 @@ terrane build . --native -o ./my-app</code></pre>
         <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (iOS &amp; Android) — Future Roadmap</h2>
         <div class="prose">
           <p>
-            <strong>Pave Mobile</strong> is the planned third prong of the Pave family, intentionally separated from Pave Desktop so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores to clean native machine code, Pave Mobile compiles the exact same Z3-verified <code>Only: alloc</code> core and Pave HTML/SVG views into mobile-native libraries hosted by thin OS shells:
+            <strong>Pave Mobile</strong> is the planned third prong of the Pave family, intentionally separated from Pave Desktop so mobile ergonomics are never compromised by desktop window/tray abstractions. Because Terrane already compiles verified domain cores and <code>views/*.html</code> templates to clean machine code, Pave Mobile reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) inside thin OS WebView shells:
           </p>
         </div>
 

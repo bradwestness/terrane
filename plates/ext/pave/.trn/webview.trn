@@ -1,0 +1,145 @@
+; Pure WebView view-controller bridge shared by Pave Desktop & Pave Mobile (`ext/pave/webview`).
+(module ext/pave/webview
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/pave/components as comp)
+
+  (const WEBVIEW_BRIDGE_JS bytes "(()=>{if(window.__paveWvInit)return;window.__paveWvInit=1;window.paveSend=function(a,p){const tok=(p!=null&&String(p).length>0)?(String(a)+'?'+String(p)):String(a);if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.pave){window.webkit.messageHandlers.pave.postMessage(tok);}else if(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage){window.chrome.webview.postMessage(tok);}else if(window.PaveAndroid&&window.PaveAndroid.postMessage){window.PaveAndroid.postMessage(tok);}location.hash='#pave:'+tok+':'+Date.now();};window.__paveTheme=function(th){document.documentElement.dataset.theme=th;};window.__paveSwap=function(id,html,mode){const el=document.getElementById(id);if(!el)return;if(mode===2){el.textContent=html;return;}if(mode===1){el.outerHTML=html;return;}const keep=new Map();el.querySelectorAll('[pave-preserve][id]').forEach(n=>keep.set(n.id,n));el.innerHTML=html;keep.forEach((old,kid)=>{const nw=el.querySelector('#'+CSS.escape(kid));if(nw&&nw.hasAttribute('pave-preserve'))nw.replaceWith(old);});};document.addEventListener('click',function(e){const t=e.target&&e.target.closest?e.target.closest('[pave-action]'):null;if(!t||t.tagName==='FORM'||t.tagName==='PAVE-HOTKEY')return;e.preventDefault();const p=t.getAttribute('pave-payload')??t.getAttribute('data-pave-payload')??'';window.paveSend(t.getAttribute('pave-action')||'',p);});document.addEventListener('submit',function(e){const f=e.target&&e.target.closest?e.target.closest('form[pave-action]'):null;if(!f)return;e.preventDefault();const fd=new URLSearchParams(new FormData(f)).toString();window.paveSend(f.getAttribute('pave-action')||'',fd);});})();")
+
+  (fn webview_bridge_js
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body (ret WEBVIEW_BRIDGE_JS)))
+
+  (fn webview_bridge_script_tag
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 2048))
+      (do (call sb::str_buf_push_bytes out "<script>"))
+      (do (call sb::str_buf_push_bytes out WEBVIEW_BRIDGE_JS))
+      (do (call sb::str_buf_push_bytes out "</script>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 256) (then (ret WEBVIEW_BRIDGE_JS)))
+      (ret res)))
+
+  (fn webview_runtime_tags
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body
+      (let b_tag (call webview_bridge_script_tag))
+      (let c_tag (call comp::pave_components_script_tag))
+      (let out (call sb::str_buf_new 12288))
+      (do (call sb::str_buf_push_bytes out b_tag))
+      (do (call sb::str_buf_push_bytes out c_tag))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 512) (then (ret c_tag)))
+      (ret res)))
+
+  (fn push_js_single_quoted
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out 39))
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+             (decreases (sub n i))
+             (lt i n)
+        (let ch (load_u8 s i))
+        (if (or (eq ch 39) (eq ch 92))
+          (then
+            (do (call sb::str_buf_push_u8 out 92))
+            (do (call sb::str_buf_push_u8 out ch)))
+          (elif (eq ch 10) (do (call sb::str_buf_push_bytes out "\\n")))
+          (elif (eq ch 13) (do (call sb::str_buf_push_bytes out "\\r")))
+          (elif (eq ch 60) (do (call sb::str_buf_push_bytes out "\\u003c")))
+          (elif (eq ch 62) (do (call sb::str_buf_push_bytes out "\\u003e")))
+          (elif (eq ch 0) (do (call sb::str_buf_push_bytes out "\\u0000")))
+          (else (do (call sb::str_buf_push_u8 out ch))))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 out 39))
+      (ret unit)))
+
+  (fn build_swap_call
+    (params (ref target_id bytes) (ref payload bytes) (val mode i64))
+    (eff alloc)
+    (req (and (le (len target_id) 128) (le (len payload) 32768) (ge mode 0) (le mode 2)))
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new (add (len payload) 128)))
+      (do (call sb::str_buf_push_bytes out "if(window.__paveSwap)window.__paveSwap("))
+      (do (call push_js_single_quoted out target_id))
+      (do (call sb::str_buf_push_u8 out 44))
+      (do (call push_js_single_quoted out payload))
+      (do (call sb::str_buf_push_u8 out 44))
+      (do (call sb::str_buf_push_i64 out mode))
+      (do (call sb::str_buf_push_bytes out ");"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 24) (then (ret "/* noop pave webview swap */")))
+      (ret res)))
+
+  (fn webview_swap_js
+    (params (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body (ret (call build_swap_call target_id fragment_html 0))))
+
+  (fn webview_swap_outer_js
+    (params (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body (ret (call build_swap_call target_id fragment_html 1))))
+
+  (fn webview_set_text_js
+    (params (ref target_id bytes) (ref text bytes))
+    (eff alloc)
+    (req (and (le (len target_id) 128) (le (len text) 4096)))
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body (ret (call build_swap_call target_id text 2))))
+
+  (fn webview_theme_js
+    (params (val is_dark bool))
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (if is_dark
+        (then (ret "if(window.__paveTheme){window.__paveTheme('dark');}else{document.documentElement.dataset.theme='dark';}")))
+      (ret "if(window.__paveTheme){window.__paveTheme('light');}else{document.documentElement.dataset.theme='light';}")))
+
+  (fn webview_action_name
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (let q (call cur::index_of_byte raw 0 n 63))
+      (if (lt q 0) (then (ret raw)))
+      (ret (subslice_bytes raw 0 q))))
+
+  (fn webview_action_payload
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (let q (call cur::index_of_byte raw 0 n 63))
+      (if (lt q 0) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes raw (add q 1) (sub n (add q 1))))))
+)
