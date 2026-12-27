@@ -9,7 +9,17 @@ Web Components), and a Z3-verified binary TLV command-buffer protocol shared acr
 - `ffi/pave_mobile/app` — pure (`Only: alloc`) mobile controller runtime (`MobileEvent`,
   `MobileApp`, TLV event/command codecs, Base64 line-delimited stdio framing, view-swap helpers,
   haptics, native share sheet, local notifications, allowlist-validated external URL launch,
-  status-bar theme sync, secure keystore writes, and biometric auth requests).
+  status-bar theme sync, secure keystore read/write/delete, permission-denied event decoding, and
+  biometric auth requests).
+- `ffi/pave_mobile/device` — orientation lock & rotation events, keep-screen-awake, torch,
+  clipboard write, and connectivity state events.
+- `ffi/pave_mobile/sensors` — lifecycle-managed throttled accelerometer/gyro/magnetometer/orientation
+  subscriptions (`interval_ms >= 50` floor, auto-paused on background) and fixed-point microdegree
+  GPS location fixes.
+- `ffi/pave_mobile/media` — correlated camera capture & gallery photo picker requests plus
+  sanitized `https://pave.local/media/<id>` zero-Base64 WebView media URLs.
+- `ffi/pave_mobile/storage` — correlated secure storage read/delete (`secure_get`, `secure_delete`,
+  `MOBILE_EVENT_SECURE_VALUE`) and typed `MOBILE_EVENT_PERM_DENIED` decoders.
 
 Lives under `plates/ffi/` alongside `plates/ffi/pave_desktop/` so platform shell bindings remain
 quarantined while keeping `ffi/pave_mobile/app` itself 100% pure, Z3-verifiable, and testable with

@@ -4,8 +4,13 @@
   (use std/alloc/str_buf as sb)
   (use ext/pave/page as pg)
   (use ffi/pave_mobile/app as mob)
+  (use ffi/pave_mobile/device as dev)
+  (use ffi/pave_mobile/sensors as sen)
+  (use ffi/pave_mobile/media as med)
+  (use ffi/pave_mobile/storage as stg)
   (use mobile_notes/core as core)
   (use mobile_notes/views/index as v_index)
+  (use mobile_notes/views/partials/device_panel as v_dev)
   (use mobile_notes/views/partials/note_item as v_item)
   (use mobile_notes/views/partials/notes_list as v_list)
 
@@ -39,6 +44,18 @@
       (if (lt (len html) 8) (then (ret "<div></div>")))
       (ret html)))
 
+  (fn render_device_panel
+    (params (ref dev_state core::DeviceState))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let pu (get dev_state photo_url))
+      (let no (get dev_state notice))
+      (let html (call v_dev::render (get dev_state orient) (get dev_state conn) (get dev_state sensor_on) (get dev_state tilt_text) (get dev_state gps_text) (gt (len pu) 0) pu (gt (len no) 0) no))
+      (if (lt (len html) 8) (then (ret "<div></div>")))
+      (ret html)))
+
   (fn push_list_refresh
     (params (mut app mob::MobileApp) (ref store core::NoteStore))
     (eff alloc)
@@ -53,8 +70,53 @@
       (do (call mob::mobile_app_set_text app "summary-pill" summary))
       (ret unit)))
 
+  (fn push_device_refresh
+    (params (mut app mob::MobileApp) (ref dev_state core::DeviceState))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ret unit)
+    (body
+      (let html (call render_device_panel dev_state))
+      (if (le (len html) 32768)
+        (then (do (call mob::mobile_app_swap app "device-panel" html))))
+      (ret unit)))
+
+  (fn handle_device_action
+    (params (mut app mob::MobileApp) (mut dev_state core::DeviceState) (ref act bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ret bool)
+    (body
+      (if (call cur::bytes_eq act "snap-photo")
+        (then
+          (set_field dev_state notice "")
+          (do (call med::media_camera_capture app 101 85 1280))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
+          (ret true)))
+      (if (call cur::bytes_eq act "gps-tag")
+        (then
+          (set_field dev_state notice "")
+          (do (call sen::location_request_once app 102 true))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
+          (ret true)))
+      (if (call cur::bytes_eq act "toggle-sensor")
+        (then
+          (let next_on (not (get dev_state sensor_on)))
+          (set_field dev_state sensor_on next_on)
+          (if next_on
+            (then (do (call sen::sensor_start app sen::SENSOR_ACCEL 150)))
+            (else
+              (do (call sen::sensor_stop app sen::SENSOR_ACCEL))
+              (set_field dev_state tilt_text "Tilt: idle")))
+          (do (call push_device_refresh app dev_state))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
+          (ret true)))
+      (ret false)))
+
   (fn handle_action
-    (params (mut app mob::MobileApp) (mut store core::NoteStore) (ref ev mob::MobileEvent))
+    (params (mut app mob::MobileApp) (mut store core::NoteStore) (mut dev_state core::DeviceState) (ref ev mob::MobileEvent))
     (eff alloc)
     (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
     (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
@@ -62,6 +124,7 @@
     (body
       (let act (call mob::mobile_event_action_name ev))
       (let payload (call mob::mobile_event_action_payload ev))
+      (if (call handle_device_action app dev_state act) (then (ret unit)))
       (if (call cur::bytes_eq act "add")
         (then
           (let title (call pg::form_or payload "title" ""))
@@ -74,8 +137,7 @@
                   (let cnt_s (call idx_to_bytes (call core::notes_count store)))
                   (if (le (len cnt_s) 4096)
                     (then (do (call mob::mobile_app_secure_set app "notes_count" cnt_s)))))
-                (else
-                  (do (call mob::mobile_app_haptic app mob::HAPTIC_ERROR))))))
+                (else (do (call mob::mobile_app_haptic app mob::HAPTIC_ERROR))))))
           (ret unit)))
       (if (call cur::bytes_eq act "toggle")
         (then
@@ -114,13 +176,73 @@
           (do (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))
           (ret unit)))
       (if (call cur::bytes_eq act "docs")
+        (then (do (call mob::mobile_app_open_url app "https://terrane.dev")) (ret unit)))
+      (ret unit)))
+
+  (fn handle_device_event
+    (params (mut app mob::MobileApp) (mut dev_state core::DeviceState) (val kind i64) (ref ev mob::MobileEvent))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ret unit)
+    (body
+      (if (eq kind mob::MOBILE_EVENT_ORIENTATION)
         (then
-          (do (call mob::mobile_app_open_url app "https://terrane.dev"))
+          (set_field dev_state orient (call dev::device_orientation_label (call dev::device_event_orientation ev)))
+          (do (call push_device_refresh app dev_state))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_CONNECTIVITY)
+        (then
+          (set_field dev_state conn (call dev::device_connectivity_label (call dev::device_event_connectivity ev)))
+          (do (call push_device_refresh app dev_state))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_SENSOR)
+        (then
+          (let s (call sen::sensor_decode_event ev))
+          (if (get s valid)
+            (then
+              (let x (get s x_milli))
+              (let y (get s y_milli))
+              (if (and (ge x -100000) (le x 100000) (ge y -100000) (le y 100000))
+                (then
+                  (set_field dev_state tilt_text (call core::format_tilt_text x y))
+                  (do (call push_device_refresh app dev_state))))))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_LOCATION)
+        (then
+          (let fix (call sen::location_decode_event ev))
+          (if (and (get fix valid) (get fix ok))
+            (then
+              (let lat (get fix lat_e7))
+              (let lon (get fix lon_e7))
+              (let acc (get fix accuracy_m))
+              (if (and (ge lat -900000000) (le lat 900000000) (ge lon -1800000000) (le lon 1800000000) (ge acc 0) (le acc 100000))
+                (then
+                  (set_field dev_state gps_text (call sen::location_format_coords lat lon acc))
+                  (set_field dev_state notice "")
+                  (do (call push_device_refresh app dev_state))
+                  (do (call mob::mobile_app_haptic app mob::HAPTIC_SUCCESS))))))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_MEDIA_RESULT)
+        (then
+          (let mr (call med::media_decode_event ev))
+          (if (and (get mr valid) (get mr ok))
+            (then
+              (set_field dev_state photo_url (call med::media_local_url (get mr media_id)))
+              (set_field dev_state notice "")
+              (do (call push_device_refresh app dev_state))
+              (do (call mob::mobile_app_haptic app mob::HAPTIC_SUCCESS))))
+          (ret unit)))
+      (if (eq kind mob::MOBILE_EVENT_PERM_DENIED)
+        (then
+          (set_field dev_state notice (call core::format_perm_notice (call stg::perm_denied_name ev)))
+          (do (call push_device_refresh app dev_state))
+          (do (call mob::mobile_app_haptic app mob::HAPTIC_ERROR))
           (ret unit)))
       (ret unit)))
 
   (fn handle_mobile_event
-    (params (mut app mob::MobileApp) (mut store core::NoteStore) (ref ev mob::MobileEvent))
+    (params (mut app mob::MobileApp) (mut store core::NoteStore) (mut dev_state core::DeviceState) (ref ev mob::MobileEvent))
     (eff alloc)
     (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
     (ens (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
@@ -131,8 +253,9 @@
         (then
           (let theme (select (call mob::mobile_app_is_dark app) "dark" "light"))
           (let summary (call core::notes_summary_text store))
+          (let dev_html (call render_device_panel dev_state))
           (let list_html (call render_notes_list store))
-          (let full_html (call v_index::render theme summary list_html (call mob::mobile_app_runtime_tags)))
+          (let full_html (call v_index::render theme summary dev_html list_html (call mob::mobile_app_runtime_tags)))
           (if (le (len full_html) 65535)
             (then (do (call mob::mobile_app_load_html app full_html))))
           (do (call mob::mobile_app_sync_theme app))
@@ -148,8 +271,7 @@
           (do (call mob::mobile_app_sync_theme app))
           (ret unit)))
       (if (eq kind mob::MOBILE_EVENT_ACTION)
-        (then
-          (do (call handle_action app store ev))
-          (ret unit)))
+        (then (do (call handle_action app store dev_state ev)) (ret unit)))
+      (do (call handle_device_event app dev_state kind ev))
       (ret unit)))
 )

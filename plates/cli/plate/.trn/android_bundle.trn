@@ -1,6 +1,11 @@
 ; Pure Android Gradle project & Kotlin WebView shell generator (`cli/plate/android_bundle`).
 (module cli/plate/android_bundle
   (use std/alloc/str_buf as sb)
+  (use std/compress/deflate as defl)
+  (use cli/plate/app_manifest as am)
+
+  ; Base64(RFC 1951 DEFLATE(`plates/cli/plate/templates/MainActivity.kt.tmpl`)): 25369 B -> 6634 B -> 8848 B ASCII.
+  (const KT_DEF_B64 bytes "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")
 
   (fn is_ascii_alpha
     (params (val c i64))
@@ -147,7 +152,8 @@
     (ens (ge (len result) 128))
     (ret bytes)
     (body
-      (let safe_pkg (select (gt (len pkg_id) 0) pkg_id "dev.terrane.app"))
+      (let_mut safe_pkg "dev.terrane.app")
+      (if (gt (len pkg_id) 0) (then (set safe_pkg pkg_id)))
       (let out (call sb::str_buf_new 1024))
       (do (call sb::str_buf_push_bytes out "plugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \""))
       (do (call sb::str_buf_push_bytes out safe_pkg))
@@ -159,14 +165,29 @@
       (ret res)))
 
   (fn render_android_manifest_xml
-    (params (ref app_name bytes))
+    (params (ref app_name bytes) (ref device_caps bytes))
     (eff alloc)
-    (req (le (len app_name) 128))
+    (req (and (le (len app_name) 128) (le (len device_caps) 256)))
     (ens (ge (len result) 128))
     (ret bytes)
     (body
       (let out (call sb::str_buf_new 1024))
-      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.VIBRATE\" />\n    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n    <application\n        android:allowBackup=\"false\"\n        android:icon=\"@mipmap/ic_launcher\"\n        android:label=\""))
+      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"))
+      (if (call am::app_has_device_cap device_caps "haptics")
+        (then (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.VIBRATE\" />\n"))))
+      (if (call am::app_has_device_cap device_caps "notifications")
+        (then (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n"))))
+      (if (or (call am::app_has_device_cap device_caps "camera") (call am::app_has_device_cap device_caps "torch"))
+        (then
+          (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.CAMERA\" />\n"))
+          (do (call sb::str_buf_push_bytes out "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n"))))
+      (if (call am::app_has_device_cap device_caps "location")
+        (then
+          (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />\n"))
+          (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />\n"))))
+      (if (call am::app_has_device_cap device_caps "biometrics")
+        (then (do (call sb::str_buf_push_bytes out "    <uses-permission android:name=\"android.permission.USE_BIOMETRIC\" />\n"))))
+      (do (call sb::str_buf_push_bytes out "    <application\n        android:allowBackup=\"false\"\n        android:icon=\"@mipmap/ic_launcher\"\n        android:label=\""))
       (if (gt (len app_name) 0)
         (then (do (call push_xml_escaped out app_name)))
         (else (do (call sb::str_buf_push_bytes out "Pave Mobile"))))
@@ -175,6 +196,50 @@
       (if (lt (len res) 128) (then (ret (alloc_bytes 128))))
       (ret res)))
 
+  (fn b64_val
+    (params (val c i64))
+    (eff)
+    (ens (and (ge result -1) (le result 63)))
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (sub c 65))))
+      (if (and (ge c 97) (le c 122)) (then (ret (add (sub c 97) 26))))
+      (if (and (ge c 48) (le c 57)) (then (ret (add (sub c 48) 52))))
+      (if (eq c 43) (then (ret 62)))
+      (if (eq c 47) (then (ret 63)))
+      (ret -1)))
+
+  (fn decode_b64_defl
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 65536))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (call sb::str_buf_new 8192))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (le (add i 4) n)
+        (let a (call b64_val (load_u8 src i)))
+        (let b (call b64_val (load_u8 src (add i 1))))
+        (let c2 (load_u8 src (add i 2)))
+        (let c3 (load_u8 src (add i 3)))
+        (if (and (ge a 0) (ge b 0))
+          (then
+            (let v2 (call b64_val c2))
+            (let v3 (call b64_val c3))
+            (let t0 (bor (shl a 2) (shr b 4)))
+            (do (call sb::str_buf_push_u8 out t0))
+            (if (and (ne c2 61) (ge v2 0))
+              (then
+                (let t1 (band (bor (shl b 4) (shr v2 2)) 255))
+                (do (call sb::str_buf_push_u8 out t1))
+                (if (and (ne c3 61) (ge v3 0))
+                  (then
+                    (let t2 (band (bor (shl v2 6) v3) 255))
+                    (do (call sb::str_buf_push_u8 out t2))))))))
+        (set i (add i 4)))
+      (ret (call sb::str_buf_finish out))))
+
   (fn render_android_main_activity_kt
     (params (ref pkg_id bytes))
     (eff alloc)
@@ -182,18 +247,16 @@
     (ens (ge (len result) 512))
     (ret bytes)
     (body
-      (let safe_pkg (select (gt (len pkg_id) 0) pkg_id "dev.terrane.app"))
-      (let out (call sb::str_buf_new 4096))
+      (let_mut safe_pkg "dev.terrane.app")
+      (if (gt (len pkg_id) 0) (then (set safe_pkg pkg_id)))
+      (let defl_bytes (call decode_b64_defl KT_DEF_B64))
+      (let dec (call defl::deflate_decompress defl_bytes 32768))
+      (let out (call sb::str_buf_new 32768))
       (do (call sb::str_buf_push_bytes out "package "))
       (do (call sb::str_buf_push_bytes out safe_pkg))
-      (do (call sb::str_buf_push_bytes out "\n\nimport android.annotation.SuppressLint\nimport android.app.Activity\nimport android.app.Notification\nimport android.app.NotificationChannel\nimport android.app.NotificationManager\nimport android.content.Context\nimport android.content.Intent\nimport android.content.res.Configuration\nimport android.graphics.Color\nimport android.hardware.biometrics.BiometricPrompt\nimport android.net.Uri\nimport android.os.Build\nimport android.os.Bundle\nimport android.os.CancellationSignal\nimport android.os.VibrationEffect\nimport android.os.Vibrator\nimport android.util.Base64\nimport android.view.HapticFeedbackConstants\nimport android.view.WindowInsetsController\nimport android.webkit.JavascriptInterface\nimport android.webkit.WebResourceRequest\nimport android.webkit.WebView\nimport android.webkit.WebViewClient\nimport java.io.BufferedReader\nimport java.io.File\nimport java.io.InputStreamReader\nimport java.io.OutputStream\nimport java.nio.ByteBuffer\nimport java.nio.ByteOrder\nimport java.nio.charset.StandardCharsets\nimport java.util.concurrent.Executors\n\n"))
-      (do (call sb::str_buf_push_bytes out "class MainActivity : Activity() {\n    private lateinit var webView: WebView\n    private var appProc: Process? = null\n    private var procStdin: OutputStream? = null\n    private val writeExec = Executors.newSingleThreadExecutor()\n\n    companion object {\n        private const val EV_INIT = 1\n        private const val EV_ACTION = 2\n        private const val EV_RESUME = 3\n        private const val EV_PAUSE = 4\n        private const val EV_BACK = 5\n        private const val EV_THEME_DARK = 6\n        private const val EV_THEME_LIGHT = 7\n        private const val EV_DEEP_LINK = 8\n        private const val EV_BIOMETRIC_OK = 9\n        private const val EV_BIOMETRIC_FAIL = 10\n\n        private const val CMD_LOAD_HTML = 1\n        private const val CMD_EVAL_JS = 2\n        private const val CMD_HAPTIC = 3\n        private const val CMD_SHARE = 4\n        private const val CMD_NOTIFY = 5\n        private const val CMD_OPEN_URL = 6\n        private const val CMD_STATUS_BAR = 7\n        private const val CMD_SECURE_SET = 8\n        private const val CMD_BIOMETRIC_AUTH = 9\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    inner class PaveBridge {\n        @JavascriptInterface\n        fun postMessage(token: String) {\n            sendEvent(EV_ACTION, token.toByteArray(StandardCharsets.UTF_8))\n        }\n    }\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        webView = WebView(this).apply {\n            settings.javaScriptEnabled = true\n            settings.domStorageEnabled = true\n            settings.allowFileAccess = false\n            settings.allowContentAccess = false\n            addJavascriptInterface(PaveBridge(), \"PaveAndroid\")\n            webViewClient = object : WebViewClient() {\n                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {\n                    val u = req.url?.toString() ?: return false\n                    if (u.startsWith(\"https://pave.local/\")) return false\n                    openExternalUrl(u)\n                    return true\n                }\n            }\n        }\n        setContentView(webView)\n        startTerraneCore()\n        sendEvent(EV_INIT, ByteArray(0))\n        sendThemeEvent(resources.configuration)\n        intent?.dataString?.let { sendEvent(EV_DEEP_LINK, it.toByteArray(StandardCharsets.UTF_8)) }\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    private fun startTerraneCore() {\n        val bin = File(applicationInfo.nativeLibraryDir, \"libpave_app.so\")\n        val pb = ProcessBuilder(bin.absolutePath, \"--mobile-stdio\")\n        val p = pb.start()\n        appProc = p\n        procStdin = p.outputStream\n        Thread {\n            BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.US_ASCII)).use { reader ->\n                while (true) {\n                    val line = reader.readLine() ?: break\n                    val trimmed = line.trim()\n                    if (trimmed.isEmpty()) continue\n                    val batch = Base64.decode(trimmed, Base64.DEFAULT)\n                    runOnUiThread { applyCommandBatch(batch) }\n                }\n            }\n        }.apply { isDaemon = true; start() }\n    }\n\n    private fun sendEvent(kind: Int, payload: ByteArray) {\n        val frame = ByteBuffer.allocate(5 + payload.size).order(ByteOrder.LITTLE_ENDIAN)\n            .put(kind.toByte())\n            .putInt(payload.size)\n            .put(payload)\n            .array()\n        val line = Base64.encodeToString(frame, Base64.NO_WRAP) + \"\\n\"\n        writeExec.execute {\n            try {\n                procStdin?.write(line.toByteArray(StandardCharsets.US_ASCII))\n                procStdin?.flush()\n            } catch (_: Exception) {}\n        }\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    private fun applyCommandBatch(batch: ByteArray) {\n        if (batch.size < 4) return\n        val bb = ByteBuffer.wrap(batch).order(ByteOrder.LITTLE_ENDIAN)\n        val count = bb.int\n        for (i in 0 until count) {\n            if (bb.remaining() < 5) break\n            val tag = bb.get().toInt() and 0xFF\n            val len = bb.int\n            if (len < 0 || len > bb.remaining()) break\n            val payload = ByteArray(len)\n            bb.get(payload)\n            applyCommand(tag, payload)\n        }\n    }\n\n    private fun splitPair(payload: ByteArray): Pair<String, String> {\n        val nul = payload.indexOf(0.toByte())\n        if (nul < 0) return Pair(String(payload, StandardCharsets.UTF_8), \"\")\n        val a = String(payload, 0, nul, StandardCharsets.UTF_8)\n        val b = String(payload, nul + 1, payload.size - nul - 1, StandardCharsets.UTF_8)\n        return Pair(a, b)\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    private fun applyCommand(tag: Int, payload: ByteArray) {\n        when (tag) {\n            CMD_LOAD_HTML -> webView.loadDataWithBaseURL(\"https://pave.local/\", String(payload, StandardCharsets.UTF_8), \"text/html\", \"UTF-8\", null)\n            CMD_EVAL_JS -> webView.evaluateJavascript(String(payload, StandardCharsets.UTF_8), null)\n            CMD_HAPTIC -> triggerHaptic(if (payload.isNotEmpty()) payload[0].toInt() and 0xFF else 1)\n            CMD_SHARE -> {\n                val (title, text) = splitPair(payload)\n                val intent = Intent(Intent.ACTION_SEND).apply {\n                    type = \"text/plain\"\n                    putExtra(Intent.EXTRA_SUBJECT, title)\n                    putExtra(Intent.EXTRA_TEXT, text)\n                }\n                startActivity(Intent.createChooser(intent, title))\n            }\n            CMD_NOTIFY -> {\n                val (title, body) = splitPair(payload)\n                postLocalNotification(title, body)\n            }\n            CMD_OPEN_URL -> openExternalUrl(String(payload, StandardCharsets.UTF_8))\n            CMD_STATUS_BAR -> applyStatusBarTheme(payload.isNotEmpty() && payload[0].toInt() != 0)\n            CMD_SECURE_SET -> {\n                val (k, v) = splitPair(payload)\n                getSharedPreferences(\"pave_secure\", Context.MODE_PRIVATE).edit().putString(k, v).apply()\n            }\n            CMD_BIOMETRIC_AUTH -> runBiometricPrompt(String(payload, StandardCharsets.UTF_8))\n        }\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    private fun triggerHaptic(style: Int) {\n        val ms = when (style) { 1 -> 12L; 2 -> 24L; 3 -> 40L; 4 -> 18L; else -> 55L }\n        webView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)\n        @Suppress(\"DEPRECATION\")\n        val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator\n        vib?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))\n    }\n\n    private fun openExternalUrl(url: String) {\n        val low = url.lowercase()\n        if (!(low.startsWith(\"https://\") || low.startsWith(\"http://\") || low.startsWith(\"mailto:\") || low.startsWith(\"tel:\"))) return\n        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))\n    }\n\n    private fun postLocalNotification(title: String, body: String) {\n        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager\n        val chId = \"pave_default\"\n        nm.createNotificationChannel(NotificationChannel(chId, \"Pave\", NotificationManager.IMPORTANCE_DEFAULT))\n        val n = Notification.Builder(this, chId).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body).build()\n        nm.notify(1, n)\n    }\n\n"))
-      (do (call sb::str_buf_push_bytes out "    private fun applyStatusBarTheme(dark: Boolean) {\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {\n            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS\n            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)\n        }\n        @Suppress(\"DEPRECATION\")\n        window.statusBarColor = if (dark) Color.parseColor(\"#0F172A\") else Color.parseColor(\"#F8FAFC\")\n    }\n\n    private fun runBiometricPrompt(reason: String) {\n        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {\n            sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0))\n            return\n        }\n        val prompt = BiometricPrompt.Builder(this)\n            .setTitle(reason.ifEmpty { \"Authenticate\" })\n            .setNegativeButton(\"Cancel\", mainExecutor) { _, _ -> sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0)) }\n            .build()\n        prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {\n            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { sendEvent(EV_BIOMETRIC_OK, ByteArray(0)) }\n            override fun onAuthenticationFailed() { sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0)) }\n        })\n    }\n\n    private fun sendThemeEvent(cfg: Configuration) {\n        val dark = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES\n        sendEvent(if (dark) EV_THEME_DARK else EV_THEME_LIGHT, ByteArray(0))\n    }\n\n    override fun onResume() { super.onResume(); sendEvent(EV_RESUME, ByteArray(0)) }\n    override fun onPause() { super.onPause(); sendEvent(EV_PAUSE, ByteArray(0)) }\n    override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); sendThemeEvent(newConfig) }\n    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.dataString?.let { sendEvent(EV_DEEP_LINK, it.toByteArray(StandardCharsets.UTF_8)) } }\n    @Deprecated(\"Deprecated in Java\")\n    override fun onBackPressed() { sendEvent(EV_BACK, ByteArray(0)) }\n    override fun onDestroy() {\n        super.onDestroy()\n        try { procStdin?.close() } catch (_: Exception) {}\n        appProc?.destroy()\n        writeExec.shutdownNow()\n    }\n}\n"))
+      (do (call sb::str_buf_push_u8 out 10))
+      (if (get dec ok)
+        (then (do (call sb::str_buf_push_bytes out (get dec data)))))
       (let res (call sb::str_buf_finish out))
       (if (lt (len res) 512) (then (ret (alloc_bytes 512))))
       (ret res)))

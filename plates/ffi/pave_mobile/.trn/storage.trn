@@ -1,0 +1,153 @@
+; Pure Pave Mobile secure storage & permission-denied codecs (`ffi/pave_mobile/storage`).
+(module ffi/pave_mobile/storage
+  (use std/core/cursor as cur)
+  (use ffi/pave_mobile/app as mob)
+
+  (fn has_nul
+    (params (ref s bytes))
+    (eff)
+    (req (le (len s) 128))
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 0) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn secure_get
+    (params (mut app mob::MobileApp) (val req_id i64) (ref key bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge req_id 0) (le req_id 2147483647) (le (len key) 128)))
+    (ens (and (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count)))) (le (get app cmd_count) 256)))
+    (ret bool)
+    (body
+      (if (or (eq (len key) 0) (call has_nul key)) (then (ret false)))
+      (let kn (len key))
+      (let pay (alloc_bytes (add 4 kn)))
+      (store_u8 pay 0 (band req_id 255))
+      (store_u8 pay 1 (band (shr req_id 8) 255))
+      (store_u8 pay 2 (band (shr req_id 16) 255))
+      (store_u8 pay 3 (band (shr req_id 24) 255))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i kn))) (decreases (sub kn i)) (lt i kn)
+        (store_u8 pay (add 4 i) (load_u8 key i))
+        (set i (add i 1)))
+      (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_SECURE_GET pay))))
+
+  (fn secure_delete
+    (params (mut app mob::MobileApp) (ref key bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (le (len key) 128)))
+    (ens (and (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count)))) (le (get app cmd_count) 256)))
+    (ret bool)
+    (body
+      (if (or (eq (len key) 0) (call has_nul key)) (then (ret false)))
+      (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_SECURE_DELETE key))))
+
+  (fn perm_denied_encode
+    (params (val req_id i64) (ref perm_name bytes))
+    (eff alloc)
+    (req (and (ge req_id 0) (le req_id 2147483647) (le (len perm_name) 64)))
+    (ens (eq (len result) (add (len perm_name) 4)))
+    (ret bytes)
+    (body
+      (let pn (len perm_name))
+      (let out (alloc_bytes (add 4 pn)))
+      (store_u8 out 0 (band req_id 255))
+      (store_u8 out 1 (band (shr req_id 8) 255))
+      (store_u8 out 2 (band (shr req_id 16) 255))
+      (store_u8 out 3 (band (shr req_id 24) 255))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i pn))) (decreases (sub pn i)) (lt i pn)
+        (store_u8 out (add 4 i) (load_u8 perm_name i))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn perm_denied_req_id
+    (params (ref ev mob::MobileEvent))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_PERM_DENIED) (then (ret -1)))
+      (let d (get ev data))
+      (if (lt (len d) 4) (then (ret -1)))
+      (ret (call cur::read_u32_le d 0))))
+
+  (fn perm_denied_name
+    (params (ref ev mob::MobileEvent))
+    (eff alloc)
+    (ens (le (len result) 64))
+    (ret bytes)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_PERM_DENIED) (then (ret "")))
+      (let d (get ev data))
+      (let n (len d))
+      (if (le n 4) (then (ret "")))
+      (let_mut rem (sub n 4))
+      (if (gt rem 64) (then (set rem 64)))
+      (ret (subslice_bytes d 4 rem))))
+
+  (fn secure_value_encode
+    (params (val req_id i64) (val found bool) (ref key bytes) (ref value bytes))
+    (eff alloc)
+    (req (and (ge req_id 0) (le req_id 2147483647) (le (len key) 128) (le (len value) 4096)))
+    (ens (eq (len result) (add (add (len key) (len value)) 6)))
+    (ret bytes)
+    (body
+      (let kn (len key))
+      (let vn (len value))
+      (let out (alloc_bytes (add (add kn vn) 6)))
+      (store_u8 out 0 (band req_id 255))
+      (store_u8 out 1 (band (shr req_id 8) 255))
+      (store_u8 out 2 (band (shr req_id 16) 255))
+      (store_u8 out 3 (band (shr req_id 24) 255))
+      (store_u8 out 4 (select found 1 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i kn))) (decreases (sub kn i)) (lt i kn)
+        (store_u8 out (add 5 i) (load_u8 key i))
+        (set i (add i 1)))
+      (store_u8 out (add 5 kn) 0)
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j vn))) (decreases (sub vn j)) (lt j vn)
+        (store_u8 out (add (add 6 kn) j) (load_u8 value j))
+        (set j (add j 1)))
+      (ret out)))
+
+  (fn secure_value_req_id
+    (params (ref ev mob::MobileEvent))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_SECURE_VALUE) (then (ret -1)))
+      (let d (get ev data))
+      (if (lt (len d) 5) (then (ret -1)))
+      (ret (call cur::read_u32_le d 0))))
+
+  (fn secure_value_found
+    (params (ref ev mob::MobileEvent))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_SECURE_VALUE) (then (ret false)))
+      (let d (get ev data))
+      (if (lt (len d) 5) (then (ret false)))
+      (ret (ne (load_u8 d 4) 0))))
+
+  (fn secure_value_data
+    (params (ref ev mob::MobileEvent))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_SECURE_VALUE) (then (ret "")))
+      (let d (get ev data))
+      (let n (len d))
+      (if (le n 5) (then (ret "")))
+      (let nul (call cur::index_of_byte d 5 n 0))
+      (if (or (lt nul 5) (ge (add nul 1) n)) (then (ret "")))
+      (let vstart (add nul 1))
+      (ret (subslice_bytes d vstart (sub n vstart)))))
+)

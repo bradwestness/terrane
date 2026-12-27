@@ -1,0 +1,108 @@
+; Pure Pave Mobile device control commands & state decoders (`ffi/pave_mobile/device`).
+(module ffi/pave_mobile/device
+  (use ffi/pave_mobile/app as mob)
+
+  (const ORIENT_AUTO i64 0)
+  (const ORIENT_PORTRAIT i64 1)
+  (const ORIENT_LANDSCAPE i64 2)
+  (const ORIENT_LANDSCAPE_RIGHT i64 3)
+  (const ORIENT_PORTRAIT_UPSIDE_DOWN i64 4)
+
+  (const CONN_OFFLINE i64 0)
+  (const CONN_WIFI i64 1)
+  (const CONN_CELLULAR i64 2)
+  (const CONN_OTHER i64 3)
+
+  (fn device_lock_orientation
+    (params (mut app mob::MobileApp) (val mode i64))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (eq result (and (lt (old (get app cmd_count)) 256) (ge mode 0) (le mode 2))) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
+    (ret bool)
+    (body
+      (if (or (lt mode ORIENT_AUTO) (gt mode ORIENT_LANDSCAPE)) (then (ret false)))
+      (let pay (alloc_bytes 1))
+      (store_u8 pay 0 mode)
+      (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_LOCK_ORIENTATION pay))))
+
+  (fn device_keep_awake
+    (params (mut app mob::MobileApp) (val on bool))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
+    (ret bool)
+    (body
+      (let pay (alloc_bytes 1))
+      (store_u8 pay 0 (select on 1 0))
+      (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_KEEP_AWAKE pay))))
+
+  (fn device_set_torch
+    (params (mut app mob::MobileApp) (val on bool))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
+    (ret bool)
+    (body
+      (let pay (alloc_bytes 1))
+      (store_u8 pay 0 (select on 1 0))
+      (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_TORCH pay))))
+
+  (fn device_clipboard_set
+    (params (mut app mob::MobileApp) (ref text bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (le (len text) 8192)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
+    (ret bool)
+    (body (ret (call mob::mobile_app_push_raw_cmd app mob::CMD_CLIPBOARD_SET text))))
+
+  (fn device_event_orientation
+    (params (ref ev mob::MobileEvent))
+    (eff)
+    (ens (and (ge result 0) (le result 4)))
+    (ret i64)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_ORIENTATION) (then (ret ORIENT_AUTO)))
+      (let d (get ev data))
+      (if (lt (len d) 1) (then (ret ORIENT_AUTO)))
+      (let v (load_u8 d 0))
+      (if (gt v ORIENT_PORTRAIT_UPSIDE_DOWN) (then (ret ORIENT_AUTO)))
+      (ret v)))
+
+  (fn device_event_connectivity
+    (params (ref ev mob::MobileEvent))
+    (eff)
+    (ens (and (ge result 0) (le result 3)))
+    (ret i64)
+    (body
+      (if (ne (get ev kind) mob::MOBILE_EVENT_CONNECTIVITY) (then (ret CONN_OFFLINE)))
+      (let d (get ev data))
+      (if (lt (len d) 1) (then (ret CONN_OFFLINE)))
+      (let v (load_u8 d 0))
+      (if (gt v CONN_OTHER) (then (ret CONN_OTHER)))
+      (ret v)))
+
+  (fn device_orientation_label
+    (params (val orient i64))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (switch orient
+        (case 1 (ret "Portrait"))
+        (case 2 (ret "Landscape"))
+        (case 3 (ret "Landscape"))
+        (case 4 (ret "Portrait"))
+        (default (ret "Auto")))))
+
+  (fn device_connectivity_label
+    (params (val conn i64))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (switch conn
+        (case 0 (ret "Offline"))
+        (case 1 (ret "Wi-Fi"))
+        (case 2 (ret "Cellular"))
+        (default (ret "Online")))))
+)

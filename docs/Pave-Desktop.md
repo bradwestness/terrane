@@ -136,8 +136,24 @@ terrane install examples/host_telemetry
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
-| **`ffi/pave_mobile/app`** | `Only: alloc` | Pure, Z3-verified (`274/274` proofs, `10` scenarios) binary TLV command-buffer protocol and controller API (`MobileEvent`, `MobileApp`, `mobile_app_load_html`, `mobile_app_swap` / `mobile_app_set_text` via `ext/pave/webview`, `mobile_app_sync_theme`, `mobile_app_haptic`, `mobile_app_share`, `mobile_app_notify`, allowlist-validated `mobile_app_open_url`, `mobile_app_status_bar`, `mobile_app_secure_set`, `mobile_app_biometric_auth`, `mobile_app_take_commands`, Base64 line-delimited stdio framing, and batch inspection helpers for zero-device tests). |
-| **`cli/plate/android_bundle`** | `Only: alloc` | Pure, Z3-verified (`100/100` proofs, `6` scenarios) Android Gradle project & Kotlin `MainActivity.kt` generator emitting a zero-dependency Android Studio project (`WebView` + `PaveAndroid` `JavascriptInterface` + TLV command executor + `BiometricPrompt` + `jniLibs.useLegacyPackaging = true`). |
+| **`ffi/pave_mobile/app`** | `Only: alloc` | Pure, Z3-verified (`280/280` proofs, `10` scenarios) binary TLV command-buffer protocol and controller API (`MobileEvent`, `MobileApp`, `mobile_app_load_html`, `mobile_app_swap` / `mobile_app_set_text` via `ext/pave/webview`, `mobile_app_sync_theme`, `mobile_app_haptic`, `mobile_app_share`, `mobile_app_notify`, allowlist-validated `mobile_app_open_url`, `mobile_app_status_bar`, `mobile_app_secure_set`, `mobile_app_biometric_auth`, `mobile_app_take_commands`, Base64 stdio framing, and batch inspection helpers). |
+| **`ffi/pave_mobile/device`** | `Only: alloc` | Orientation lock & rotation events, keep-screen-awake, camera torch, clipboard write, and network connectivity events (`55/55` proofs). |
+| **`ffi/pave_mobile/sensors`** | `Only: alloc` | Lifecycle-managed throttled accelerometer/gyro/magnetometer/orientation subscriptions (`>= 50 ms` floor, auto-paused in `onPause()`) and fixed-point microdegree GPS fixes (`112/112` proofs). |
+| **`ffi/pave_mobile/media`** | `Only: alloc` | Correlated camera capture & OS photo picker requests plus sanitized zero-Base64 `https://pave.local/media/<id>` WebView URLs (`80/80` proofs). |
+| **`ffi/pave_mobile/storage`** | `Only: alloc` | Correlated secure storage read/delete (`secure_get`, `secure_delete`, `MOBILE_EVENT_SECURE_VALUE`) and typed `MOBILE_EVENT_PERM_DENIED` decoders (`103/103` proofs). |
+| **`cli/plate/android_bundle`** | `Only: alloc` | Pure, Z3-verified (`126/126` proofs, `6` scenarios) Android Gradle project & Kotlin `MainActivity.kt` generator deriving least-privilege `AndroidManifest.xml` permissions strictly from `## App`'s `- Device:` declaration, handling runtime permission prompts cleanly, serving `https://pave.local/media/<id>` via `shouldInterceptRequest`, and auto-pausing sensors on background. |
+
+Declare mobile hardware permissions once in `_plate.trn.v.md` under `## App`:
+
+```markdown
+## App
+- Id: `cc.westness.mobile-notes`
+- Name: `Pave Mobile Notes`
+- Theme: `system`
+- Device: `haptics, camera, sensors, location`
+```
+
+`terrane bundle --target android-arm64` emits **only** the matching Android `<uses-permission>` entries (`VIBRATE`, `CAMERA`, `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`) — omitting undeclared permissions like `POST_NOTIFICATIONS` or `USE_BIOMETRIC`.
 
 ### Reference App: `examples/mobile_notes` (~68 KB ARM64 Core, ~914 KB Debug APK)
 

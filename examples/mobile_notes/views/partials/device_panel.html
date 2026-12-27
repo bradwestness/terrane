@@ -1,0 +1,39 @@
+<!-- @params orient: bytes, conn: bytes, sensor_on: bool, tilt_text: bytes, gps_text: bytes, has_photo: bool, photo_url: bytes, has_notice: bool, notice: bytes -->
+<div class="dev-card">
+  <div class="dev-top">
+    <div class="dev-chips">
+      <span class="chip">{{ orient }}</span>
+      <span class="chip">{{ conn }}</span>
+      <span class="chip">{{ tilt_text }}</span>
+    </div>
+    <div class="dev-btns">
+      <button type="button" class="dev-btn" pave-action="snap-photo">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+          <circle cx="12" cy="13" r="3"></circle>
+        </svg>
+        <span>Snap</span>
+      </button>
+      <button type="button" class="dev-btn" pave-action="gps-tag">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
+          <circle cx="12" cy="10" r="3"></circle>
+        </svg>
+        <span>GPS</span>
+      </button>
+      <button type="button" class="dev-btn@if (sensor_on) active@endif" pave-action="toggle-sensor">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path>
+        </svg>
+        @if (sensor_on)<span>Stop Tilt</span>@else<span>Tilt</span>@endif
+      </button>
+    </div>
+  </div>
+  <div class="dev-gps">{{ gps_text }}</div>
+  @if (has_notice)
+  <div class="dev-notice">{{ notice }}</div>
+  @endif
+  @if (has_photo)
+  <img class="snap-img" src="{{ photo_url }}" alt="Captured note photo">
+  @endif
+</div>

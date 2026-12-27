@@ -16,6 +16,13 @@
   (const MOBILE_EVENT_DEEP_LINK i64 8)
   (const MOBILE_EVENT_BIOMETRIC_OK i64 9)
   (const MOBILE_EVENT_BIOMETRIC_FAIL i64 10)
+  (const MOBILE_EVENT_PERM_DENIED i64 11)
+  (const MOBILE_EVENT_ORIENTATION i64 12)
+  (const MOBILE_EVENT_CONNECTIVITY i64 13)
+  (const MOBILE_EVENT_SENSOR i64 14)
+  (const MOBILE_EVENT_LOCATION i64 15)
+  (const MOBILE_EVENT_MEDIA_RESULT i64 16)
+  (const MOBILE_EVENT_SECURE_VALUE i64 17)
 
   (const CMD_LOAD_HTML i64 1)
   (const CMD_EVAL_JS i64 2)
@@ -26,6 +33,17 @@
   (const CMD_STATUS_BAR i64 7)
   (const CMD_SECURE_SET i64 8)
   (const CMD_BIOMETRIC_AUTH i64 9)
+  (const CMD_SECURE_GET i64 10)
+  (const CMD_SECURE_DELETE i64 11)
+  (const CMD_LOCK_ORIENTATION i64 12)
+  (const CMD_KEEP_AWAKE i64 13)
+  (const CMD_TORCH i64 14)
+  (const CMD_CLIPBOARD_SET i64 15)
+  (const CMD_SENSOR_START i64 16)
+  (const CMD_SENSOR_STOP i64 17)
+  (const CMD_LOCATION_ONCE i64 18)
+  (const CMD_CAMERA_CAPTURE i64 19)
+  (const CMD_PICK_PHOTO i64 20)
 
   (const HAPTIC_LIGHT i64 1)
   (const HAPTIC_MEDIUM i64 2)
@@ -399,6 +417,14 @@
     (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
     (ret bool)
     (body (ret (call push_cmd app CMD_BIOMETRIC_AUTH reason))))
+
+  (fn mobile_app_push_raw_cmd
+    (params (mut app MobileApp) (val tag i64) (ref payload bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge tag 1) (le tag 255) (le (len payload) 65535)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count))))))
+    (ret bool)
+    (body (ret (call push_cmd app tag payload))))
 
   (fn mobile_app_take_commands
     (params (mut app MobileApp))

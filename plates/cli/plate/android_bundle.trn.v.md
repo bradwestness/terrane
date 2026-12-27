@@ -6,7 +6,11 @@ Pure (`Only: alloc`) Pave Mobile Android Gradle project and Kotlin WebView shell
 Emits a zero-NDK, zero-external-dependency Android Studio / Gradle project wrapping the compiled
 Terrane binary (`jniLibs/arm64-v8a/libpave_app.so` + `jniLibs/x86_64/libpave_app.so`) inside a
 thin Kotlin `MainActivity` + `WebView` (`PaveAndroid` `JavascriptInterface`) speaking the
-Z3-verified `ffi/pave_mobile/app` Base64-framed binary TLV protocol over stdin/stdout.
+Z3-verified `ffi/pave_mobile/*` Base64-framed binary TLV protocol over stdin/stdout, with:
+- Least-privilege `AndroidManifest.xml` permissions derived strictly from `## App`'s `Device:` list.
+- Automatic Android runtime permission prompts returning typed `MOBILE_EVENT_PERM_DENIED` on refusal.
+- Zero-Base64 media serving at `https://pave.local/media/<id>` via `WebViewClient.shouldInterceptRequest`.
+- Lifecycle-managed `SensorManager` that automatically unregisters sensors in `onPause()` and re-subscribes in `onResume()`.
 
 ## Permissions
 - Only: `alloc`
@@ -14,11 +18,12 @@ Z3-verified `ffi/pave_mobile/app` Base64-framed binary TLV protocol over stdin/s
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 32 KB
 - Memory: <= 512 KB
-- Fuel: <= 1,500,000
+- Fuel: <= 2,000,000
 - Overflow: checked
 
 ## Behavior
@@ -66,16 +71,18 @@ Renders `app/build.gradle.kts` (`compileSdk = 36`, `minSdk = 26`, `targetSdk = 3
 - Given `len(pkg_id) <= 160`
 - Returns `len(result) >= 128`
 
-### `render_android_manifest_xml(app_name: bytes) -> bytes`
-Renders `app/src/main/AndroidManifest.xml` with launcher icon `@mipmap/ic_launcher`, XML-escaped
-`android:label`, and `MainActivity` configuration-change forwarding
-(`orientation|screenSize|uiMode|keyboardHidden`).
-- Given `len(app_name) <= 128`
+### `render_android_manifest_xml(app_name: bytes, device_caps: bytes) -> bytes`
+Renders `app/src/main/AndroidManifest.xml` emitting **only** the `<uses-permission>` /
+`<uses-feature>` entries declared in `device_caps` (`haptics`, `notifications`, `camera`, `torch`,
+`location`, `biometrics`), launcher icon `@mipmap/ic_launcher`, XML-escaped `android:label`, and
+`MainActivity` configuration-change forwarding (`orientation|screenSize|uiMode|keyboardHidden`).
+- Given `len(app_name) <= 128 and len(device_caps) <= 256`
 - Returns `len(result) >= 128`
 
 ### `render_android_main_activity_kt(pkg_id: bytes) -> bytes`
 Renders the thin Kotlin `MainActivity.kt` hosting Android `WebView` + `PaveAndroid`
-`JavascriptInterface` and executing `ffi/pave_mobile/app` TLV commands (`LOAD_HTML`, `EVAL_JS`,
-`HAPTIC`, `SHARE`, `NOTIFY`, `OPEN_URL`, `STATUS_BAR`, `SECURE_SET`, `BIOMETRIC_AUTH`).
+`JavascriptInterface`, `https://pave.local/media/<id>` local cache serving, automatic runtime
+permission handling, auto-paused `SensorManager`, and full `ffi/pave_mobile/*` TLV command
+execution (`CMD_LOAD_HTML`..`CMD_PICK_PHOTO`).
 - Given `len(pkg_id) <= 160`
 - Returns `len(result) >= 512`

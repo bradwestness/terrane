@@ -23,6 +23,13 @@ Every native host shell speaks the same deterministic little-endian TLV wire for
 - `MOBILE_EVENT_DEEP_LINK = 8`
 - `MOBILE_EVENT_BIOMETRIC_OK = 9`
 - `MOBILE_EVENT_BIOMETRIC_FAIL = 10`
+- `MOBILE_EVENT_PERM_DENIED = 11`
+- `MOBILE_EVENT_ORIENTATION = 12`
+- `MOBILE_EVENT_CONNECTIVITY = 13`
+- `MOBILE_EVENT_SENSOR = 14`
+- `MOBILE_EVENT_LOCATION = 15`
+- `MOBILE_EVENT_MEDIA_RESULT = 16`
+- `MOBILE_EVENT_SECURE_VALUE = 17`
 - `CMD_LOAD_HTML = 1`
 - `CMD_EVAL_JS = 2`
 - `CMD_HAPTIC = 3`
@@ -32,6 +39,17 @@ Every native host shell speaks the same deterministic little-endian TLV wire for
 - `CMD_STATUS_BAR = 7`
 - `CMD_SECURE_SET = 8`
 - `CMD_BIOMETRIC_AUTH = 9`
+- `CMD_SECURE_GET = 10`
+- `CMD_SECURE_DELETE = 11`
+- `CMD_LOCK_ORIENTATION = 12`
+- `CMD_KEEP_AWAKE = 13`
+- `CMD_TORCH = 14`
+- `CMD_CLIPBOARD_SET = 15`
+- `CMD_SENSOR_START = 16`
+- `CMD_SENSOR_STOP = 17`
+- `CMD_LOCATION_ONCE = 18`
+- `CMD_CAMERA_CAPTURE = 19`
+- `CMD_PICK_PHOTO = 20`
 - `HAPTIC_LIGHT = 1`
 - `HAPTIC_MEDIUM = 2`
 - `HAPTIC_HEAVY = 3`
@@ -207,6 +225,12 @@ rejects empty keys or keys containing NUL bytes.
 ### `mobile_app_biometric_auth(app: MobileApp, reason: bytes) -> bool`
 Queues a `CMD_BIOMETRIC_AUTH` prompt request (`BiometricPrompt` / `LAContext`) with UTF-8 `reason`.
 - Given `len(reason) <= 256`
+- Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
+
+### `mobile_app_push_raw_cmd(app: MobileApp, tag: int, payload: bytes) -> bool`
+Low-level TLV command queue primitive used by sibling `ffi/pave_mobile/{device,sensors,media,storage}`
+modules to enqueue a validated `[u8 tag][u32_le len][payload]` command onto `app`.
+- Given `1 <= tag <= 255 and len(payload) <= 65535`
 - Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
 
 ### `mobile_app_take_commands(app: MobileApp) -> bytes`

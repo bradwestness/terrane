@@ -27969,8 +27969,9 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert off == len(raw), f"trailing TLV bytes: {off} != {len(raw)}"
             return cmds
 
-        # 1. Pure Z3 verification & zero-device unit tests for ffi/pave_mobile, cli/plate/android_bundle, examples/mobile_notes
-        run_cmd([self.terrane, "verify", "plates/ffi/pave_mobile/app.trn.v.md"], cwd=self.repo_root)
+        # 1. Pure Z3 verification & zero-device unit tests for ffi/pave_mobile/*, cli/plate/{app_manifest,android_bundle}, examples/mobile_notes
+        run_cmd([self.terrane, "verify", "plates/ffi/pave_mobile"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/cli/plate/app_manifest.trn.v.md"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "plates/cli/plate/android_bundle.trn.v.md"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "examples/mobile_notes"], cwd=self.repo_root)
         run_cmd([self.terrane, "test", "plates/ffi/pave_mobile"], cwd=self.repo_root)
@@ -28020,10 +28021,19 @@ Exercises lazy HWM zeroing and returns `0` on success.
             manifest_xml = (out_dir / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
             assert 'android:label="Pave Mobile Notes"' in manifest_xml, manifest_xml
             assert 'android:exported="true"' in manifest_xml, manifest_xml
+            # Least-privilege Device: haptics, camera, sensors, location -> only matching permissions emitted
+            assert "android.permission.VIBRATE" in manifest_xml, manifest_xml
+            assert "android.permission.CAMERA" in manifest_xml, manifest_xml
+            assert "android.permission.ACCESS_FINE_LOCATION" in manifest_xml, manifest_xml
+            assert "android.permission.POST_NOTIFICATIONS" not in manifest_xml, manifest_xml
+            assert "android.permission.USE_BIOMETRIC" not in manifest_xml, manifest_xml
             main_kt = (out_dir / "app/src/main/java/cc/westness/mobile_notes/MainActivity.kt").read_text(encoding="utf-8")
             assert "package cc.westness.mobile_notes" in main_kt
             assert 'addJavascriptInterface(PaveBridge(), "PaveAndroid")' in main_kt
             assert '"--mobile-stdio"' in main_kt
+            assert "shouldInterceptRequest" in main_kt and "https://pave.local/media/" in main_kt
+            assert "SensorEventListener" in main_kt and "unregisterListener(this)" in main_kt
+            assert "sendPermDenied" in main_kt
             icon_png = (out_dir / "app/src/main/res/mipmap-xxhdpi/ic_launcher.png").read_bytes()
             assert icon_png[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in icon_png
             pw, ph = struct.unpack_from(">II", icon_png, 16)
@@ -28038,11 +28048,23 @@ Exercises lazy HWM zeroing and returns `0` on success.
             st = run_cmd([str(host_bin), "--selftest"], cwd=Path(td))
             assert b"mobile_notes selftest ok" in st.stdout, st.stdout
 
+            perm_denied_pay = struct.pack("<I", 101) + b"camera"
+            media_pay = struct.pack("<IBIII", 101, 1, 1280, 960, 42000) + b"snap_9\x00image/jpeg"
+            loc_pay = struct.pack("<IBqqqq", 102, 1, 449778000, -932650000, 12, 250)
+            sensor_pay = struct.pack("<Bqqqq", 1, -450, 9810, 120, 5000)
+
             stdin_wire = (
                 encode_tlv_event_line(1, b"")  # INIT
                 + encode_tlv_event_line(2, b"add?title=Ship+%3Cb%3EMobile%3C%2Fb%3E")  # ACTION add (XSS escape check)
                 + encode_tlv_event_line(2, b"toggle?0")  # ACTION toggle
                 + encode_tlv_event_line(2, b"share")  # ACTION share
+                + encode_tlv_event_line(2, b"snap-photo")  # ACTION snap-photo -> CMD_CAMERA_CAPTURE
+                + encode_tlv_event_line(11, perm_denied_pay)  # PERM_DENIED camera
+                + encode_tlv_event_line(16, media_pay)  # MEDIA_RESULT snap_9
+                + encode_tlv_event_line(2, b"gps-tag")  # ACTION gps-tag -> CMD_LOCATION_ONCE
+                + encode_tlv_event_line(15, loc_pay)  # LOCATION fix
+                + encode_tlv_event_line(2, b"toggle-sensor")  # ACTION toggle-sensor -> CMD_SENSOR_START
+                + encode_tlv_event_line(14, sensor_pay)  # SENSOR accel sample
             )
             proc = subprocess.run(
                 [str(host_bin), "--mobile-stdio"],
@@ -28053,7 +28075,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             )
             assert proc.returncode == 0, f"--mobile-stdio failed ({proc.returncode}): {proc.stderr!r}"
             out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-            assert len(out_lines) == 4, f"expected 4 TLV batch responses, got {len(out_lines)}"
+            assert len(out_lines) == 11, f"expected 11 TLV batch responses, got {len(out_lines)}"
 
             b_init = decode_tlv_batch_line(out_lines[0])
             assert [t for t, _ in b_init] == [1, 7, 2], f"unexpected init tags: {[t for t, _ in b_init]}"
@@ -28070,6 +28092,27 @@ Exercises lazy HWM zeroing and returns `0` on success.
             b_share = decode_tlv_batch_line(out_lines[3])
             assert [t for t, _ in b_share] == [4, 3], f"unexpected share tags: {[t for t, _ in b_share]}"
             assert b"[x] Try Pave Mobile offline" in b_share[0][1]
+
+            b_snap = decode_tlv_batch_line(out_lines[4])
+            assert [t for t, _ in b_snap] == [19, 3], f"unexpected snap tags: {[t for t, _ in b_snap]}"
+
+            b_den = decode_tlv_batch_line(out_lines[5])
+            assert [t for t, _ in b_den] == [2, 3] and b"Permission denied: camera" in b_den[0][1]
+
+            b_med = decode_tlv_batch_line(out_lines[6])
+            assert [t for t, _ in b_med] == [2, 3] and b"https://pave.local/media/snap_9" in b_med[0][1]
+
+            b_gps = decode_tlv_batch_line(out_lines[7])
+            assert [t for t, _ in b_gps] == [18, 3], f"unexpected gps tags: {[t for t, _ in b_gps]}"
+
+            b_loc = decode_tlv_batch_line(out_lines[8])
+            assert [t for t, _ in b_loc] == [2, 3] and b"44.9778, -93.2650 (~12m)" in b_loc[0][1]
+
+            b_sen_on = decode_tlv_batch_line(out_lines[9])
+            assert [t for t, _ in b_sen_on] == [16, 2, 3], f"unexpected sensor_start tags: {[t for t, _ in b_sen_on]}"
+
+            b_samp = decode_tlv_batch_line(out_lines[10])
+            assert [t for t, _ in b_samp] == [2] and b"Tilt X:-450 Y:9810 mg" in b_samp[0][1]
 
     def all_tests(self) -> list:
         return [
