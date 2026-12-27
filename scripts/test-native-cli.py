@@ -30297,7 +30297,12 @@ Exercises lazy HWM zeroing and returns `0` on success.
 """,
                     encoding="utf-8",
                 )
-                r = run_cmd([self.terrane, "run", "plates/sb_weir_app"], cwd=root)
+                bin_out = root / exe("sb_weir_app")
+                run_cmd(
+                    [self.terrane, "build", str(app_dir), "--native", "--no-verify", "-o", str(bin_out)],
+                    cwd=self.repo_root,
+                )
+                r = run_cmd([str(bin_out)], cwd=root)
                 assert r.returncode == 0, f"sb_weir_app failed ({r.returncode}): {r.stdout} {r.stderr}"
                 with lock:
                     assert stats["cbs_sas"] >= 2, stats
