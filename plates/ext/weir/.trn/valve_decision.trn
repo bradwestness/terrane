@@ -1,0 +1,222 @@
+; Pluggable probabilistic Decision Model & Rules-First Hybrid Valve for WeirHost (`ext/weir/valve_decision`).
+(module ext/weir/valve_decision
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+  (use ext/decision/core as dc)
+  (use ext/weir/envelope as env)
+
+  ; counters (8 words, hardware-atomic):
+  ;   0=decided, 1=abstain_conf, 2=abstain_margin, 3=fallback_err,
+  ;   4=rules_shortcircuit, 5=total_latency_ms, 6=last_conf_bps, 7=last_margin_bps
+  (struct DecisionValveMetrics
+    (field counters buf))
+
+  (fn_type PromptBuilderFn (params env::SignalEnvelope) (eff alloc) (ret bytes))
+  (fn_type RulesGateFn (params env::SignalEnvelope) (eff alloc) (ret env::RouteResult))
+
+  (fn decision_valve_metrics_new
+    (params)
+    (eff alloc)
+    (ens (ge (len (get result counters)) 8))
+    (ret DecisionValveMetrics)
+    (body (ret (new DecisionValveMetrics (alloc 8)))))
+
+  (fn decision_valve_count
+    (params (ref m DecisionValveMetrics) (val outcome i64))
+    (eff async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (or (lt outcome 0) (gt outcome 4)) (then (ret 0)))
+      (let v (host atomic.load (get m counters) outcome))
+      (ret (select (ge v 0) v 0))))
+
+  (fn decision_valve_rules_shortcircuits
+    (params (ref m DecisionValveMetrics))
+    (eff async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let v (host atomic.load (get m counters) 4))
+      (ret (select (ge v 0) v 0))))
+
+  (fn push_prom_outcome_line
+    (params (mut o sb::StrBuf) (ref vname bytes) (ref out_lbl bytes) (val val_i i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes o "weir_decision_total{valve=\""))
+      (do (call sb::str_buf_push_bytes o vname))
+      (do (call sb::str_buf_push_bytes o "\",outcome=\""))
+      (do (call sb::str_buf_push_bytes o out_lbl))
+      (do (call sb::str_buf_push_bytes o "\"} "))
+      (do (call sb::str_buf_push_i64 o (select (ge val_i 0) val_i 0)))
+      (do (call sb::str_buf_push_u8 o 10))
+      (ret unit)))
+
+  (fn decision_valve_prometheus_text
+    (params (ref m DecisionValveMetrics) (ref valve_name bytes))
+    (eff alloc async)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let vn (select (gt (len valve_name) 0) valve_name "decision_valve"))
+      (let c (get m counters))
+      (let d0 (host atomic.load c 0))
+      (let d1 (host atomic.load c 1))
+      (let d2 (host atomic.load c 2))
+      (let d3 (host atomic.load c 3))
+      (let d4 (host atomic.load c 4))
+      (let lat (host atomic.load c 5))
+      (let lc (host atomic.load c 6))
+      (let lm (host atomic.load c 7))
+      (let o (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes o "# TYPE weir_decision_total counter\n"))
+      (do (call push_prom_outcome_line o vn "decided" d0))
+      (do (call push_prom_outcome_line o vn "abstain_conf" d1))
+      (do (call push_prom_outcome_line o vn "abstain_margin" d2))
+      (do (call push_prom_outcome_line o vn "fallback_err" d3))
+      (do (call sb::str_buf_push_bytes o "# TYPE weir_decision_rules_shortcircuit_total counter\nweir_decision_rules_shortcircuit_total{valve=\""))
+      (do (call sb::str_buf_push_bytes o vn))
+      (do (call sb::str_buf_push_bytes o "\"} "))
+      (do (call sb::str_buf_push_i64 o (select (ge d4 0) d4 0)))
+      (do (call sb::str_buf_push_bytes o "\n# TYPE weir_decision_latency_ms_total counter\nweir_decision_latency_ms_total{valve=\""))
+      (do (call sb::str_buf_push_bytes o vn))
+      (do (call sb::str_buf_push_bytes o "\"} "))
+      (do (call sb::str_buf_push_i64 o (select (ge lat 0) lat 0)))
+      (do (call sb::str_buf_push_bytes o "\n# TYPE weir_decision_last_confidence_bps gauge\nweir_decision_last_confidence_bps{valve=\""))
+      (do (call sb::str_buf_push_bytes o vn))
+      (do (call sb::str_buf_push_bytes o "\"} "))
+      (do (call sb::str_buf_push_i64 o (select (and (ge lc 0) (le lc 10000)) lc 0)))
+      (do (call sb::str_buf_push_bytes o "\n# TYPE weir_decision_last_margin_bps gauge\nweir_decision_last_margin_bps{valve=\""))
+      (do (call sb::str_buf_push_bytes o vn))
+      (do (call sb::str_buf_push_bytes o "\"} "))
+      (do (call sb::str_buf_push_i64 o (select (and (ge lm 0) (le lm 10000)) lm 0)))
+      (do (call sb::str_buf_push_u8 o 10))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE weir_decision_total counter\n")))
+      (ret out)))
+
+  (fn default_envelope_prompt
+    (params)
+    (eff alloc)
+    (ret PromptBuilderFn)
+    (body
+      (ret (lambda PromptBuilderFn (cap) (params (val ev env::SignalEnvelope))
+             (let b (call sb::str_buf_new 256))
+             (do (call sb::str_buf_push_bytes b "signal="))
+             (do (call sb::str_buf_push_bytes b (get ev signal_id)))
+             (do (call sb::str_buf_push_bytes b " source="))
+             (do (call sb::str_buf_push_bytes b (call env::source_kind_name (get ev source_kind))))
+             (do (call sb::str_buf_push_bytes b " channel="))
+             (do (call sb::str_buf_push_bytes b (get ev channel)))
+             (do (call sb::str_buf_push_bytes b " key="))
+             (do (call sb::str_buf_push_bytes b (get ev key)))
+             (do (call sb::str_buf_push_bytes b "\npayload="))
+             (do (call sb::str_buf_push_bytes b (get ev payload_json)))
+             (ret (call sb::str_buf_finish b))))))
+
+  (fn rules_undecided
+    (params)
+    (eff alloc)
+    (ens (and (eq (len (get result dest_node)) 0) (not (get result to_dlq))))
+    (ret env::RouteResult)
+    (body
+      (ret (new env::RouteResult "" "" "" "" "" "" "" 0 false))))
+
+  (fn build_decision_headers
+    (params (ref orig_hdrs bytes) (ref v dc::GateVerdict) (ref model_id bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 192))
+      (if (gt (len orig_hdrs) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b orig_hdrs))
+          (if (ne (load_u8 orig_hdrs (sub (len orig_hdrs) 1)) 10)
+            (then (do (call sb::str_buf_push_u8 b 10))))))
+      (do (call sb::str_buf_push_bytes b "x-weir-decision-outcome="))
+      (do (call sb::str_buf_push_bytes b (call dc::outcome_name (get v outcome))))
+      (do (call sb::str_buf_push_bytes b "\nx-weir-decision-choice="))
+      (do (call sb::str_buf_push_bytes b (select (gt (len (get v choice_id)) 0) (get v choice_id) "fallback")))
+      (do (call sb::str_buf_push_bytes b "\nx-weir-decision-confidence-bps="))
+      (do (call sb::str_buf_push_bytes b (call tstr::format_i64 (get v top_bps))))
+      (do (call sb::str_buf_push_bytes b "\nx-weir-decision-margin-bps="))
+      (do (call sb::str_buf_push_bytes b (call tstr::format_i64 (get v margin_bps))))
+      (if (gt (len model_id) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b "\nx-weir-decision-model="))
+          (do (call sb::str_buf_push_bytes b model_id))))
+      (do (call sb::str_buf_push_u8 b 10))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn decision_valve_eval
+    (params (ref valve_node bytes) (ref dlq_node bytes) (ref question bytes)
+            (ref choices dc::ChoiceTable) (ref policy dc::GatePolicy)
+            (val scorer dc::ScorerFn) (val prompt_fn PromptBuilderFn)
+            (ref metrics DecisionValveMetrics) (ref ev env::SignalEnvelope))
+    (eff alloc async clock fs io net rng)
+    (ens (and (ge (get result amount) 0) (le (get result amount) 1000000000)))
+    (ret env::RouteResult)
+    (body
+      (let prompt (call_fn prompt_fn ev))
+      (let req (call dc::score_request_new question prompt choices (get ev headers_kv)))
+      (let raw_res (call_fn scorer req))
+      (let_mut res (call dc::score_result_err 0 "invalid scorer result"))
+      (if (and (ge (get raw_res count) 0) (le (get raw_res count) dc::MAX_CHOICES)
+               (ge (len (get raw_res scores_bps)) 32))
+        (then (set res raw_res)))
+      (let verdict (call dc::evaluate_gate choices res policy))
+      (let c (get metrics counters))
+      (let oc (get verdict outcome))
+      (let _inc (host atomic.fetch_add c oc 1))
+      (let lat (select (ge (get res latency_ms) 0) (get res latency_ms) 0))
+      (if (gt lat 0) (then (let _lt (host atomic.fetch_add c 5 lat))))
+      (do (host atomic.store c 6 (get verdict top_bps)))
+      (do (host atomic.store c 7 (get verdict margin_bps)))
+      (let hdrs (call build_decision_headers (get ev headers_kv) verdict (get res model_id)))
+      (ret (call env::route_result_new valve_node (get verdict dest_node) dlq_node (get verdict sink_id)
+             (get ev key) (get ev payload_json) hdrs (get ev amount)))))
+
+  (fn decision_valve_router
+    (params (ref valve_node bytes) (ref dlq_node bytes) (ref question bytes)
+            (ref choices dc::ChoiceTable) (ref policy dc::GatePolicy)
+            (val scorer dc::ScorerFn) (val prompt_fn PromptBuilderFn)
+            (ref metrics DecisionValveMetrics))
+    (eff alloc)
+    (ret env::ValveRouterFn)
+    (body
+      (ret (lambda env::ValveRouterFn
+             (cap (valve_node bytes) (dlq_node bytes) (question bytes)
+                  (choices dc::ChoiceTable) (policy dc::GatePolicy)
+                  (scorer dc::ScorerFn) (prompt_fn PromptBuilderFn)
+                  (metrics DecisionValveMetrics))
+             (params (val ev env::SignalEnvelope))
+             (let sa (get choices str_arena))
+             (if (and (ge (get choices count) 0) (le (get choices count) dc::MAX_CHOICES)
+                      (ge (len (get choices meta)) 288)
+                      (ge (get sa count) 0) (le (get sa count) (len (get sa data)))
+                      (ge (get policy min_conf_bps) 0) (le (get policy min_conf_bps) dc::BPS_SCALE)
+                      (ge (get policy min_margin_bps) 0) (le (get policy min_margin_bps) dc::BPS_SCALE)
+                      (ge (len (get metrics counters)) 8))
+               (then (ret (call decision_valve_eval valve_node dlq_node question choices policy scorer prompt_fn metrics ev))))
+             (ret (call env::route_result_dlq valve_node dlq_node (get policy fallback_sink)
+                    (get ev key) (get ev payload_json) (get ev headers_kv) (get ev amount)))))))
+
+  (fn hybrid_valve_router
+    (params (val fast_rules RulesGateFn) (val fallback_decision env::ValveRouterFn)
+            (ref metrics DecisionValveMetrics))
+    (eff alloc)
+    (ret env::ValveRouterFn)
+    (body
+      (ret (lambda env::ValveRouterFn
+             (cap (fast_rules RulesGateFn) (fallback_decision env::ValveRouterFn) (metrics DecisionValveMetrics))
+             (params (val ev env::SignalEnvelope))
+             (let r (call_fn fast_rules ev))
+             (if (or (gt (len (get r dest_node)) 0) (get r to_dlq))
+               (then
+                 (if (ge (len (get metrics counters)) 8)
+                   (then (let _sc (host atomic.fetch_add (get metrics counters) 4 1))))
+                 (ret r)))
+             (ret (call_fn fallback_decision ev))))))
+)

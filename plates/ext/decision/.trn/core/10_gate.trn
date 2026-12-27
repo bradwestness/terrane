@@ -1,0 +1,276 @@
+; Z3-verified closed-world decision gate, softmax logprobs converter, audit JSON & offline mocks (`ext/decision/core`).
+(module ext/decision/core
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use std/math/float as flt)
+
+  (fn parse_prob_bps
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result BPS_SCALE)))
+    (ret i64)
+    (body
+      (let out2 (alloc 2))
+      (do (call parse_scaled_decimal raw 4 out2))
+      (if (eq (load out2 0) 0) (then (ret -1)))
+      (let v (load out2 1))
+      (if (or (lt v 0) (gt v BPS_SCALE)) (then (ret -1)))
+      (ret v)))
+
+  (fn parse_logprob_milli
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let out2 (alloc 2))
+      (do (call parse_scaled_decimal raw 3 out2))
+      (if (eq (load out2 0) 0) (then (ret LOGPROB_INVALID)))
+      (let v (load out2 1))
+      (if (lt v -1000000) (then (ret -1000000)))
+      (if (gt v 1000000) (then (ret 1000000)))
+      (ret v)))
+
+  (fn evaluate_gate
+    (params (ref choices ChoiceTable) (ref res ScoreResult) (ref policy GatePolicy))
+    (eff alloc)
+    (ens (and (ge (get result outcome) 0) (le (get result outcome) 3)
+              (implies (or (not (get res ok)) (le (get choices count) 0)) (eq (get result outcome) 3))
+              (implies (eq (get result outcome) 0)
+                (and (get res ok) (ge (get result choice_idx) 0) (lt (get result choice_idx) (get choices count))
+                     (ge (get result top_bps) (get policy min_conf_bps))
+                     (ge (get result margin_bps) (get policy min_margin_bps))))
+              (implies (ne (get result outcome) 0) (eq (get result choice_idx) -1))))
+    (ret GateVerdict)
+    (body
+      (let n (get choices count))
+      (if (or (not (get res ok)) (le n 0) (ne (get res count) n))
+        (then
+          (ret (new GateVerdict OUTCOME_FALLBACK_ERR -1 0 0 0
+                 (get policy fallback_dest) (get policy fallback_sink) ""))))
+      (let scs (get res scores_bps))
+      (let_mut best_idx -1)
+      (let_mut top_bps 0)
+      (let_mut second_bps 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge best_idx -1) (lt best_idx n)
+                       (ge top_bps 0) (le top_bps BPS_SCALE)
+                       (ge second_bps 0) (le second_bps top_bps)
+                       (implies (lt best_idx 0) (and (eq top_bps 0) (eq second_bps 0)))))
+             (decreases (sub n i)) (lt i n)
+        (let s (load scs i))
+        (if (or (lt s 0) (gt s BPS_SCALE))
+          (then
+            (ret (new GateVerdict OUTCOME_FALLBACK_ERR -1 0 0 0
+                   (get policy fallback_dest) (get policy fallback_sink) ""))))
+        (if (or (lt best_idx 0) (gt s top_bps))
+          (then
+            (if (ge best_idx 0) (then (set second_bps top_bps)))
+            (set top_bps s)
+            (set best_idx i))
+          (elif (gt s second_bps)
+            (set second_bps s)))
+        (set i (add i 1)))
+      (if (lt best_idx 0)
+        (then
+          (ret (new GateVerdict OUTCOME_FALLBACK_ERR -1 0 0 0
+                 (get policy fallback_dest) (get policy fallback_sink) ""))))
+      (let margin (sub top_bps second_bps))
+      (let c_min (call choice_table_min_conf choices best_idx))
+      (let req_conf (select (gt c_min (get policy min_conf_bps)) c_min (get policy min_conf_bps)))
+      (if (lt top_bps req_conf)
+        (then
+          (ret (new GateVerdict OUTCOME_ABSTAIN_CONF -1 top_bps second_bps margin
+                 (get policy fallback_dest) (get policy fallback_sink) ""))))
+      (if (and (gt n 1) (lt margin (get policy min_margin_bps)))
+        (then
+          (ret (new GateVerdict OUTCOME_ABSTAIN_MARGIN -1 top_bps second_bps margin
+                 (get policy fallback_dest) (get policy fallback_sink) ""))))
+      (if (and (eq n 1) (lt margin (get policy min_margin_bps)))
+        (then
+          (ret (new GateVerdict OUTCOME_ABSTAIN_MARGIN -1 top_bps second_bps margin
+                 (get policy fallback_dest) (get policy fallback_sink) ""))))
+      (ret (new GateVerdict OUTCOME_DECIDED best_idx top_bps second_bps margin
+             (call choice_table_dest choices best_idx)
+             (call choice_table_sink choices best_idx)
+             (call choice_table_id choices best_idx)))))
+
+  (fn softmax_logprobs_to_bps
+    (params (ref logprobs_milli buf) (ref present buf) (val count i64))
+    (eff alloc)
+    (req (and (ge count 0) (le count MAX_CHOICES) (ge (len logprobs_milli) 32) (ge (len present) 32)))
+    (ens (ge (len result) 32))
+    (ret buf)
+    (body
+      (let out (alloc 32))
+      (if (le count 0) (then (ret out)))
+      (let_mut found false)
+      (let_mut max_lp -1000000)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count) (ge max_lp -1000000) (le max_lp 1000000)))
+             (decreases (sub count i)) (lt i count)
+        (if (ne (load present i) 0)
+          (then
+            (let raw_v (load logprobs_milli i))
+            (let v (select (lt raw_v -1000000) -1000000 (select (gt raw_v 1000000) 1000000 raw_v)))
+            (if (or (not found) (gt v max_lp))
+              (then (set max_lp v) (set found true)))))
+        (set i (add i 1)))
+      (if (not found) (then (ret out)))
+      (let w_bits (alloc 32))
+      (let_mut sum_w (call flt::from_i64 0))
+      (let scale_1000 (call flt::from_i64 1000))
+      (set i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (if (ne (load present i) 0)
+          (then
+            (let raw_v (load logprobs_milli i))
+            (let v (select (lt raw_v -1000000) -1000000 (select (gt raw_v 1000000) 1000000 raw_v)))
+            (let diff (sub v max_lp))
+            (let x (fdiv (call flt::from_i64 diff) scale_1000))
+            (let w (call flt::exp x))
+            (if (and (call flt::is_finite w) (fgt w (call flt::from_i64 0)))
+              (then
+                (store w_bits i (call flt::to_bits w))
+                (set sum_w (fadd sum_w w))))))
+        (set i (add i 1)))
+      (if (or (not (call flt::is_finite sum_w)) (fle sum_w (call flt::from_i64 0))) (then (ret out)))
+      (let f_bps (call flt::from_i64 BPS_SCALE))
+      (let_mut total_bps 0)
+      (let_mut best_i -1)
+      (let_mut best_bps -1)
+      (set i 0)
+      (while (inv (and (ge i 0) (le i count) (ge total_bps 0) (le total_bps (mul i BPS_SCALE))
+                       (ge best_i -1) (lt best_i count)))
+             (decreases (sub count i)) (lt i count)
+        (let wb (load w_bits i))
+        (if (ne wb 0)
+          (then
+            (let w (call flt::from_bits wb))
+            (let p (fmul (fdiv w sum_w) f_bps))
+            (let b0 (call flt::to_i64 (call flt::round p)))
+            (let b (call clamp_bps b0))
+            (store out i b)
+            (set total_bps (add total_bps b))
+            (if (gt b best_bps) (then (set best_bps b) (set best_i i)))))
+        (set i (add i 1)))
+      (if (and (ge best_i 0) (ne total_bps BPS_SCALE))
+        (then
+          (let cur_b (load out best_i))
+          (if (and (ge cur_b 0) (le cur_b BPS_SCALE))
+            (then
+              (let adj (add cur_b (sub BPS_SCALE total_bps)))
+              (store out best_i (call clamp_bps adj))))))
+      (ret out)))
+
+  (fn choice_label_letter
+    (params (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx MAX_CHOICES)) (then (ret "")))
+      (let b (alloc_bytes 1))
+      (if (lt idx 26)
+        (then (store_u8 b 0 (add 65 idx)))
+        (else (store_u8 b 0 (add 48 (sub idx 26)))))
+      (ret b)))
+
+  (fn is_tok_trim
+    (params (val ch i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq ch 32) (eq ch 9) (eq ch 10) (eq ch 13) (eq ch 34) (eq ch 39) (eq ch 46) (eq ch 58) (eq ch 41)))))
+
+  (fn choice_index_from_token
+    (params (ref choices ChoiceTable) (ref tok bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (lt result MAX_CHOICES)))
+    (ret i64)
+    (body
+      (let n (len tok))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n))) (decreases (sub n s)) (lt s n)
+        (if (call is_tok_trim (load_u8 tok s)) (then (set s (add s 1))) (else (break))))
+      (let_mut e n)
+      (while (inv (and (ge e s) (le e n))) (decreases (sub e s)) (gt e s)
+        (if (call is_tok_trim (load_u8 tok (sub e 1))) (then (set e (sub e 1))) (else (break))))
+      (let tlen (sub e s))
+      (if (le tlen 0) (then (ret -1)))
+      (let trimmed (subslice_bytes tok s tlen))
+      (let exact (call choice_table_find_id choices trimmed))
+      (if (ge exact 0) (then (ret exact)))
+      (if (eq tlen 1)
+        (then
+          (let c0 (load_u8 tok s))
+          (let up (select (and (ge c0 97) (le c0 122)) (sub c0 32) c0))
+          (let_mut idx -1)
+          (if (and (ge up 65) (le up 90))
+            (then (set idx (sub up 65)))
+            (elif (and (ge up 48) (le up 53))
+              (set idx (add 26 (sub up 48)))))
+          (if (and (ge idx 0) (lt idx (get choices count))) (then (ret idx)))))
+      (ret -1)))
+
+  (fn verdict_to_json
+    (params (ref v GateVerdict) (ref model_id bytes) (val latency_ms i64))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "outcome" (call outcome_name (get v outcome))))
+      (do (call jb::json_field_i64 j "choice_idx" (get v choice_idx)))
+      (do (call jb::json_field_str j "choice_id" (get v choice_id)))
+      (do (call jb::json_field_i64 j "confidence_bps" (get v top_bps)))
+      (do (call jb::json_field_i64 j "second_bps" (get v second_bps)))
+      (do (call jb::json_field_i64 j "margin_bps" (get v margin_bps)))
+      (do (call jb::json_field_str j "dest_node" (get v dest_node)))
+      (do (call jb::json_field_str j "sink_id" (get v sink_id)))
+      (do (call jb::json_field_str j "model" model_id))
+      (do (call jb::json_field_i64 j "latency_ms" (select (ge latency_ms 0) latency_ms 0)))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn mock_scorer_fixed
+    (params (ref scores_bps buf) (val count i64) (ref model_id bytes))
+    (eff alloc)
+    (ret ScorerFn)
+    (body
+      (let snap (alloc 32))
+      (let c (select (and (ge count 0) (le count MAX_CHOICES)) count 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i c))) (decreases (sub c i)) (lt i c)
+        (if (lt i (len scores_bps)) (then (store snap i (call clamp_bps (load scores_bps i)))))
+        (set i (add i 1)))
+      (ret (lambda ScorerFn (cap (snap buf) (c i64) (model_id bytes)) (params (val _req ScoreRequest))
+             (ret (call score_result_ok c snap 1 model_id))))))
+
+  (fn mock_scorer_by_keyword
+    (params (ref keyword bytes) (val match_idx i64) (val match_bps i64)
+            (val default_idx i64) (val default_bps i64))
+    (eff alloc)
+    (ret ScorerFn)
+    (body
+      (let mb (call clamp_bps match_bps))
+      (let db (call clamp_bps default_bps))
+      (ret (lambda ScorerFn
+             (cap (keyword bytes) (match_idx i64) (mb i64) (default_idx i64) (db i64))
+             (params (val req ScoreRequest))
+             (let n (get (get req choices) count))
+             (if (or (le n 0) (gt n MAX_CHOICES)) (then (ret (call score_result_err 1 "no choices"))))
+             (let hit (and (gt (len keyword) 0) (ge (call cur::index_of_slice (get req input_text) 0 keyword) 0)))
+             (let raw_idx (select hit match_idx default_idx))
+             (let pick (select (and (ge raw_idx 0) (lt raw_idx n)) raw_idx 0))
+             (let bps (call clamp_bps (select hit mb db)))
+             (let sc (alloc 32))
+             (store sc pick bps)
+             (if (gt n 1)
+               (then
+                 (let other (select (eq pick 0) 1 0))
+                 (store sc other (sub BPS_SCALE bps))))
+             (ret (call score_result_ok n sc 1 "mock-keyword"))))))
+)

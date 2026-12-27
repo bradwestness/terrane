@@ -48,6 +48,10 @@ Provides:
   Thin, opt-in protocol connector adapters bridging outbound HTTP webhooks, `ext/kafka`,
   `ext/amqp`, `ext/nats`, and `ext/jobs` (SQLite durable queues & transactional outbox) directly
   into `WeirHost` sources and sinks without coupling unused broker clients into your binary.
+- **`ext/weir/valve_decision` (`Only: alloc, async, clock, fs, io, net, rng`):** Pluggable
+  probabilistic decision-model and rules-first hybrid `ValveRouterFn` adapter over
+  `ext/decision/core` with Z3-verified confidence/margin gating, safe fallback routing, and
+  lock-free Prometheus metrics (`weir_decision_*`).
 
 ## Permissions
 - Only: `alloc, async, clock, fs, http, io, net, rng`
@@ -72,6 +76,7 @@ Provides:
 - `ext/nats` (allow: `alloc, clock, fs, net, rng`)
 - `ext/sqlite` (allow: `alloc, fs, io`)
 - `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)
+- `ext/decision` (allow: `alloc, async, clock, fs, io, net, rng`)
 
 ## Limits
 - Wasm size: <= 352 KB

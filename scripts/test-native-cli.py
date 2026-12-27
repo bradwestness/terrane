@@ -26293,15 +26293,15 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
         """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 15 Weir specs (core, cache, otel, envelope, host, http_host, and 5 protocol connectors)
+        # 1. Verify all 16 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 5 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "15/15 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "16/16 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, and Host suites)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, and Decision suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "5/5 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "6/6 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -27180,7 +27180,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"5/5 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        assert b"6/6 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
@@ -29468,6 +29468,441 @@ Exercises lazy HWM zeroing and returns `0` on success.
             amqp_srv.close()
             nats_srv.close()
 
+    def test_ext_decision_and_weir_hybrid_valve(self) -> None:
+        """Live E2E verification of vendor-agnostic ext/decision + ext/weir/valve_decision:
+        - Z3-verified ext/decision/{core,providers} & ext/weir/valve_decision + native decision_suite
+        - Calibrated Decision API scorer (auth header, high-conf autonomous routing, per-choice floor abstention)
+        - OpenAI-compatible logprobs scorer (softmax calibration into bps + low-margin abstention)
+        - Thread-safe atomic ScoreCache deduplication (0 extra HTTP calls on repeated prompt)
+        - Rules-first hybrid valve short-circuit (0 model calls on deterministic rule matches)
+        - Model-outage CircuitBreaker fail-fast -> human_review fallback with /healthz staying 200 OK
+        """
+        import http.server
+        import threading
+        import urllib.error
+        import urllib.request
+
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/decision", "-j", "4"], cwd=self.repo_root)
+        assert b"2/2 spec(s) passed" in r_ver.stdout, r_ver.stdout + r_ver.stderr
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/decision"], cwd=self.repo_root)
+        assert b"native_tests=3" in r_tst.stdout and b"1/1 test suite(s) passed" in r_tst.stdout, (
+            r_tst.stdout + r_tst.stderr
+        )
+
+        lock = threading.Lock()
+        state = {
+            "cal_calls": 0,
+            "cal_fail": False,
+            "cal_auth_ok": True,
+            "oai_calls": 0,
+            "oai_auth_ok": True,
+            "sinks_rx": [],  # (path, key, body)
+        }
+
+        class CalibratedHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n).decode("utf-8")
+                req_j = json.loads(raw)
+                auth_val = self.headers.get("api-key", "")
+                with lock:
+                    state["cal_calls"] += 1
+                    if auth_val != "test-decision-key":
+                        state["cal_auth_ok"] = False
+                    fail = state["cal_fail"]
+                if fail:
+                    self.send_response(503)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"model_unavailable"}')
+                    return
+                inp = req_j.get("input", "")
+                if "refund" in inp:
+                    # 91% confidence on auto_refund, which has a stricter 95% per-choice floor -> abstain!
+                    resp = {
+                        "model": "calibrated-v1",
+                        "choices": [
+                            {"id": "billing", "probability": 0.05},
+                            {"id": "auto_refund", "probability": 0.91},
+                            {"id": "support", "probability": 0.04},
+                        ],
+                    }
+                else:
+                    resp = {
+                        "model": "calibrated-v1",
+                        "choices": [
+                            {"id": "billing", "probability": 0.93},
+                            {"id": "auto_refund", "probability": 0.02},
+                            {"id": "support", "probability": 0.05},
+                        ],
+                    }
+                out = json.dumps(resp).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        class OpenAILogprobsHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n).decode("utf-8")
+                req_j = json.loads(raw)
+                auth_hdr = self.headers.get("Authorization", "")
+                with lock:
+                    state["oai_calls"] += 1
+                    if auth_hdr != "Bearer local-tok":
+                        state["oai_auth_ok"] = False
+                user_msg = req_j["messages"][1]["content"]
+                if "ambiguous" in user_msg:
+                    # Softmax(-0.65, -0.73) -> ~5200 vs ~4800 bps -> margin 400 < 1500 -> ABSTAIN_MARGIN!
+                    top_lp = [{"token": "A", "logprob": -0.65}, {"token": "C", "logprob": -0.73}]
+                else:
+                    # Softmax(-0.06, -2.90) -> ~9448 vs ~552 bps -> DECIDED billing!
+                    top_lp = [{"token": "A", "logprob": -0.06}, {"token": "C", "logprob": -2.90}]
+                resp = {
+                    "model": "local-qwen-3b",
+                    "choices": [
+                        {
+                            "message": {"content": "A"},
+                            "logprobs": {"content": [{"token": "A", "logprob": top_lp[0]["logprob"], "top_logprobs": top_lp}]},
+                        }
+                    ],
+                }
+                out = json.dumps(resp).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        class SinkReceiverHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(n).decode("utf-8")
+                with lock:
+                    state["sinks_rx"].append((self.path, self.headers.get("X-Weir-Key", ""), body))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+        cal_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CalibratedHandler)
+        oai_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OpenAILogprobsHandler)
+        snk_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SinkReceiverHandler)
+        cal_port = cal_srv.server_address[1]
+        oai_port = oai_srv.server_address[1]
+        snk_port = snk_srv.server_address[1]
+        threading.Thread(target=cal_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=oai_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=snk_srv.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_decision_e2e_", ignore_cleanup_errors=True) as td:
+                root = Path(td)
+                app_dir = root / "plates" / "weir_decision_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# weir_decision_app\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# weir_decision_app/main\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                    "## Behavior\n\n"
+                    "### `main(args: bytes) -> int`\n"
+                    "- Returns `result >= 0`\n"
+                    "- Unchecked: `live multi-provider decision valve E2E binary`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module weir_decision_app/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/text/str as tstr)
+  (use std/http/serve as srv)
+  (use ext/host/worker as wk)
+  (use ext/http/server as xsrv)
+  (use ext/http/app as app)
+  (use ext/decision/core as dc)
+  (use ext/decision/providers as dp)
+  (use ext/weir/graph as gr)
+  (use ext/weir/envelope as env)
+  (use ext/weir/host as wh)
+  (use ext/weir/http_host as whh)
+  (use ext/weir/conn_http as chttp)
+  (use ext/weir/valve_decision as vd)
+
+  (fn build_topo
+    (params)
+    (eff alloc)
+    (ret gr::WeirGraph)
+    (body
+      (let_mut g (call gr::graph_new))
+      (let n_sig (call gr::graph_add_node g "sig_ticket" "Support Tickets" gr::NODE_SIGNAL 0 false))
+      (let n_val (call gr::graph_add_node g "triage_valve" "Hybrid Decision Valve" gr::NODE_VALVE 0 false))
+      (let n_auto (call gr::graph_add_node g "auto_stock" "Autonomous Queue" gr::NODE_STOCK 0 false))
+      (let _sb0 (call gr::graph_set_stock_bounds g n_auto 0 0 1000 50))
+      (let n_rev (call gr::graph_add_node g "human_review" "Human Review Queue" gr::NODE_STOCK 0 false))
+      (let _sb1 (call gr::graph_set_stock_bounds g n_rev 0 0 1000 50))
+      (let n_dlq (call gr::graph_add_node g "triage_dlq" "Triage DLQ" gr::NODE_DLQ 0 false))
+      (let _e0 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW "ingest" 1))
+      (let _e1 (call gr::graph_add_edge g n_val n_auto gr::EDGE_FLOW "decided" 1))
+      (let _e2 (call gr::graph_add_edge g n_val n_rev gr::EDGE_FLOW "review" 1))
+      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ "shed" 1))
+      (ret g)))
+
+  (fn build_choices
+    (params)
+    (eff alloc)
+    (ret dc::ChoiceTable)
+    (body
+      (let_mut c (call dc::choice_table_new))
+      (let _0 (call dc::choice_table_add c "billing" "Invoices and charges" 8000 "auto_stock" "billing_sink"))
+      (let _1 (call dc::choice_table_add c "auto_refund" "Instant refund" 9500 "auto_stock" "refund_sink"))
+      (let _2 (call dc::choice_table_add c "support" "General tech support" 8000 "auto_stock" "support_sink"))
+      (ret c)))
+
+  (fn main
+    (params (ref _args bytes))
+    (eff alloc async clock fs io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let g (call build_topo))
+      (let choices (call build_choices))
+      (let pol (call dc::gate_policy_new 8000 1500 "human_review" "review_sink"))
+      (let vmet (call vd::decision_valve_metrics_new))
+      (let scache (call dp::score_cache_new 60000))
+
+      (let raw_cal (call dp::calibrated_http_scorer "http://127.0.0.1:{cal_port}/decide" "api-key" "test-decision-key" "calibrated-v1" 2000))
+      (let brk_cal (call dp::scorer_with_breaker raw_cal 2 60000))
+      (let cal_scorer (call dp::scorer_with_shared_cache brk_cal scache))
+      (let oai_scorer (call dp::openai_logprobs_scorer "http://127.0.0.1:{oai_port}" "local-tok" "local-qwen-3b" 2000))
+
+      (let dec_valve (call vd::decision_valve_router "triage_valve" "triage_dlq" "Classify support ticket"
+                       choices pol cal_scorer (call vd::default_envelope_prompt) vmet))
+      (let fast_rules (lambda vd::RulesGateFn (cap) (params (val ev env::SignalEnvelope))
+        (if (ge (call cur::index_of_slice (get ev payload_json) 0 "VIP_ESCALATE") 0)
+          (then (ret (call env::route_result_new "triage_valve" "human_review" "triage_dlq" "review_sink"
+                       (get ev key) (get ev payload_json) "x-rule=vip_escalate\n" (get ev amount)))))
+        (ret (call vd::rules_undecided))))
+      (let router (call vd::hybrid_valve_router fast_rules dec_valve vmet))
+
+      (let s_bill (call chttp::webhook_sink_write "http://127.0.0.1:{snk_port}/billing" 2000))
+      (let s_rev (call chttp::webhook_sink_write "http://127.0.0.1:{snk_port}/review" 2000))
+      (let s_dlq (call chttp::webhook_sink_write "http://127.0.0.1:{snk_port}/dlq" 2000))
+      (let dispatcher (lambda env::SinkWriteFn
+        (cap (s_bill env::SinkWriteFn) (s_rev env::SinkWriteFn) (s_dlq env::SinkWriteFn))
+        (params (val r env::RouteResult))
+        (if (get r to_dlq) (then (ret (call_fn s_dlq r))))
+        (if (call cur::bytes_eq (get r sink_id) "billing_sink") (then (ret (call_fn s_bill r))))
+        (ret (call_fn s_rev r))))
+
+      (let h (call wh::weir_host_new "weir-decision-svc" g router dispatcher))
+      (let spol (call env::worker_policy_new 10 30 3 500 20 0 env::CRIT_DEGRADABLE))
+      (let _s0 (call wh::weir_host_register_sink h "billing_sink" env::SINK_WEBHOOK false spol))
+      (let _s1 (call wh::weir_host_register_sink h "review_sink" env::SINK_WEBHOOK false spol))
+      (let _s2 (call wh::weir_host_register_sink h "dlq_sink" env::SINK_DLQ true spol))
+
+      (let lst (call xsrv::bind_reuseport "127.0.0.1" 0))
+      (if (not (get lst ok)) (then (ret 1)))
+      (let b_rdy (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b_rdy "WEIR_DECISION_READY http://127.0.0.1:"))
+      (do (call sb::str_buf_push_bytes b_rdy (call tstr::format_i64 (get lst port))))
+      (do (call con::println (call sb::str_buf_finish b_rdy)))
+
+      (let tok (call wh::weir_host_token h))
+      (let custom_api (lambda whh::ApiHandlerFn
+        (cap (tok wk::CancelToken) (vmet vd::DecisionValveMetrics) (scache dp::ScoreCache)
+             (oai_scorer dc::ScorerFn) (choices dc::ChoiceTable) (pol dc::GatePolicy))
+        (params (ref req app::Request) (mut res app::Response))
+        (if (call app::req_is req "POST" "/api/classify-local")
+          (then
+            (let body (call app::req_body_decoded req))
+            (let_mut lch (call dc::choice_table_new))
+            (let _l0 (call dc::choice_table_add lch "billing" "Invoices" 5000 "auto_stock" "billing_sink"))
+            (let _l1 (call dc::choice_table_add lch "auto_refund" "Refund" 5000 "auto_stock" "refund_sink"))
+            (let _l2 (call dc::choice_table_add lch "support" "Support" 5000 "auto_stock" "support_sink"))
+            (let lpol (call dc::gate_policy_new 5000 1500 "human_review" "review_sink"))
+            (let sreq (call dc::score_request_new "Classify ticket" body lch ""))
+            (let sres (call_fn oai_scorer sreq))
+            (let v (call dc::evaluate_gate lch sres lpol))
+            (do (call app::res_json res 200 (call dc::verdict_to_json v (get sres model_id) (get sres latency_ms))))
+            (ret true)))
+        (if (call app::req_is req "GET" "/api/decision-metrics")
+          (then
+            (let prom (call vd::decision_valve_prometheus_text vmet "triage_valve"))
+            (let mb (call sb::str_buf_new 512))
+            (do (call sb::str_buf_push_bytes mb prom))
+            (do (call sb::str_buf_push_bytes mb "weir_decision_cache_hits_total "))
+            (do (call sb::str_buf_push_i64 mb (call dp::score_cache_hits scache)))
+            (do (call sb::str_buf_push_bytes mb "\\nweir_decision_cache_misses_total "))
+            (do (call sb::str_buf_push_i64 mb (call dp::score_cache_misses scache)))
+            (do (call sb::str_buf_push_u8 mb 10))
+            (let txt (call sb::str_buf_finish mb))
+            (do (call app::res_bytes_slice res 200 "text/plain; charset=utf-8" txt 0 (len txt)))
+            (ret true)))
+        (if (call app::req_is req "POST" "/api/shutdown")
+          (then
+            (do (call wk::cancel_trigger tok))
+            (do (call app::res_json res 200 "{{\\"stopping\\":true}}"))
+            (ret true)))
+        (ret false)))
+
+      (let rc (call whh::weir_http_serve_listener h "Weir Decision Service" "127.0.0.1"
+                (get lst fd) (get lst port) 1 custom_api))
+      (do (call srv::close (get lst fd)))
+      (ret (select (ge rc 0) rc 1))))
+)
+""",
+                    encoding="utf-8",
+                )
+
+                bin_out = root / exe("weir_decision_app")
+                run_cmd(
+                    [self.terrane, "build", str(app_dir), "--native", "--no-verify", "-o", str(bin_out)],
+                    cwd=self.repo_root,
+                )
+                proc = subprocess.Popen([str(bin_out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    assert proc.stdout is not None
+                    banner = proc.stdout.readline().strip()
+                    assert banner.startswith("WEIR_DECISION_READY http://127.0.0.1:"), banner
+                    base_url = banner.split(" ", 1)[1].strip()
+
+                    def http_req(method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
+                        req = urllib.request.Request(base_url + path, data=body, method=method, headers=headers or {})
+                        try:
+                            with urllib.request.urlopen(req, timeout=5) as r:
+                                return r.status, r.read().decode("utf-8")
+                        except urllib.error.HTTPError as e:
+                            return e.code, e.read().decode("utf-8")
+
+                    # 1. Deterministic fast rule short-circuits with 0 model calls
+                    st1, _ = http_req(
+                        "POST", "/webhooks/sig_ticket",
+                        body=b'{"text":"VIP_ESCALATE urgent wire transfer"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "t-vip"},
+                    )
+                    assert st1 == 202
+                    with lock:
+                        assert state["cal_calls"] == 0, state
+
+                    # 2. High-confidence calibrated decision -> billing_sink (1 model call)
+                    st2, _ = http_req(
+                        "POST", "/webhooks/sig_ticket",
+                        body=b'{"text":"charged twice on invoice #42"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "t-bill-1"},
+                    )
+                    assert st2 == 202
+                    with lock:
+                        assert state["cal_calls"] == 1 and state["cal_auth_ok"] is True, state
+
+                    # 3. Exact same key & payload hits atomic ScoreCache (0 extra HTTP calls!)
+                    st3, _ = http_req(
+                        "POST", "/webhooks/sig_ticket",
+                        body=b'{"text":"charged twice on invoice #42"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "t-bill-1"},
+                    )
+                    assert st3 == 202
+                    with lock:
+                        assert state["cal_calls"] == 1, f"expected cache hit without HTTP call: {state}"
+
+                    # 4. Stricter per-choice floor (auto_refund @ 91% < 95%) -> abstain_conf -> review_sink
+                    st4, _ = http_req(
+                        "POST", "/webhooks/sig_ticket",
+                        body=b'{"text":"please refund my subscription"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "t-ref-1"},
+                    )
+                    assert st4 == 202
+                    with lock:
+                        assert state["cal_calls"] == 2, state
+
+                    # 5. OpenAI-compatible logprobs scorer: decisive (softmax ~9448 bps) + ambiguous margin abstention (~5200 vs ~4800)
+                    st_o1, b_o1 = http_req("POST", "/api/classify-local", body=b"duplicate charge on invoice")
+                    assert st_o1 == 200
+                    j_o1 = json.loads(b_o1)
+                    assert j_o1["outcome"] == "decided" and j_o1["choice_id"] == "billing" and j_o1["confidence_bps"] >= 9000, j_o1
+
+                    st_o2, b_o2 = http_req("POST", "/api/classify-local", body=b"ambiguous question about account")
+                    assert st_o2 == 200
+                    j_o2 = json.loads(b_o2)
+                    assert j_o2["outcome"] == "abstain_margin" and j_o2["choice_idx"] == -1 and j_o2["sink_id"] == "review_sink", j_o2
+                    with lock:
+                        assert state["oai_calls"] == 2 and state["oai_auth_ok"] is True, state
+
+                    # 6. Model outage -> 2 calls trip breaker, next 2 fail-fast locally with 0 extra HTTP calls; all route to review_sink!
+                    with lock:
+                        state["cal_fail"] = True
+                    for idx in range(4):
+                        st_f, _ = http_req(
+                            "POST", "/webhooks/sig_ticket",
+                            body=f'{{"text":"outage ticket #{idx}"}}'.encode(),
+                            headers={"Content-Type": "application/json", "X-Weir-Key": f"t-out-{idx}"},
+                        )
+                        assert st_f == 202
+                    with lock:
+                        assert state["cal_calls"] == 4, f"expected breaker to cap calls at 2+2=4, got {state}"
+
+                    # 7. Host stays 200 healthy, deterministic rules still work during model outage, and metrics/conservation hold
+                    st_hz, b_hz = http_req("GET", "/healthz")
+                    assert st_hz == 200 and json.loads(b_hz)["status"] == "ok", (st_hz, b_hz)
+                    st_vip2, _ = http_req(
+                        "POST", "/webhooks/sig_ticket",
+                        body=b'{"text":"VIP_ESCALATE second"}',
+                        headers={"Content-Type": "application/json", "X-Weir-Key": "t-vip-2"},
+                    )
+                    assert st_vip2 == 202
+                    st_dm, dm_txt = http_req("GET", "/api/decision-metrics")
+                    assert st_dm == 200
+                    assert 'weir_decision_total{valve="triage_valve",outcome="decided"} 2' in dm_txt, dm_txt
+                    assert 'weir_decision_total{valve="triage_valve",outcome="abstain_conf"} 1' in dm_txt, dm_txt
+                    assert 'weir_decision_total{valve="triage_valve",outcome="fallback_err"} 4' in dm_txt, dm_txt
+                    assert 'weir_decision_rules_shortcircuit_total{valve="triage_valve"} 2' in dm_txt, dm_txt
+                    assert "weir_decision_cache_hits_total 1" in dm_txt, dm_txt
+                    st_sn, sn_txt = http_req("GET", "/api/snapshot")
+                    assert st_sn == 200 and json.loads(sn_txt)["conserved"] is True, sn_txt
+
+                    with lock:
+                        bill_keys = [k for p, k, _ in state["sinks_rx"] if p.rstrip("/") == "/billing"]
+                        rev_keys = [k for p, k, _ in state["sinks_rx"] if p.rstrip("/") == "/review"]
+                        assert bill_keys.count("t-bill-1") == 2, state["sinks_rx"]
+                        assert {"t-vip", "t-vip-2", "t-ref-1", "t-out-0", "t-out-1", "t-out-2", "t-out-3"}.issubset(set(rev_keys)), rev_keys
+
+                    st_sd, _ = http_req("POST", "/api/shutdown")
+                    assert st_sd == 200
+                    assert proc.wait(timeout=10) == 0
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+        finally:
+            cal_srv.shutdown()
+            cal_srv.server_close()
+            oai_srv.shutdown()
+            oai_srv.server_close()
+            snk_srv.shutdown()
+            snk_srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -29606,6 +30041,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_mobile_phase2_ios_xcframework_and_shell_overlay,
             self.test_ext_jobs_durable_queue_outbox_and_pg,
             self.test_ext_weir_pluggable_host_heterogeneous_sources_and_isolation,
+            self.test_ext_decision_and_weir_hybrid_valve,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
