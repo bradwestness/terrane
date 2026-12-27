@@ -109,7 +109,7 @@ Declare desktop application metadata directly inside `_plate.trn.v.md` under `##
 - Args: `--desktop`
 ```
 
-Optional keys `Icon: assets/icon.svg` and `TrayIcon: assets/tray-symbolic.svg` override the built-in default Pave SVG/ICO icons (rounded dark slate tile with cyan/emerald/indigo strata bars, monochrome Adwaita/Freedesktop `#bebebe` symbolic tray SVG, and synthesized `16x16` 32-bit BGRA Windows `.ico`).
+Optional keys `Icon: assets/icon.svg` and `TrayIcon: assets/tray-symbolic.svg` override the built-in default Terrane tectonic Pave tile icons (interlocking emerald/cyan/indigo slabs split by Terrane's tilted amber-gold `T` fault seam, mask-free Adwaita/Freedesktop `#bebebe` symbolic tray SVG, and synthesized PNG/ICNS/ICO rasters).
 
 ```bash
 # Scaffold a new Pave Desktop app (pure core + views/*.html + ffi/pave_desktop/app controller + ## App + unit tests)

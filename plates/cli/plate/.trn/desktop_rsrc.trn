@@ -76,34 +76,132 @@
       (do (call push_u32_be out c1))
       (ret unit)))
 
-  ; Maps normalized 0..63 tile coordinates to packed 0xRRGGBBAA (matching default_pave_icon_svg).
-  (fn pave_tile_rgba
-    (params (val gx i64) (val gy i64))
+  (fn clamp_lerp
+    (params (val a i64) (val b i64) (val t i64) (val tmax i64))
     (eff)
-    (req (and (ge gx 0) (le gx 63) (ge gy 0) (le gy 63)))
+    (req (and (ge a 0) (le a 255) (ge b 0) (le b 255) (ge t 0) (le t tmax) (gt tmax 0) (le tmax 1024)))
+    (ens (and (ge result 0) (le result 255)))
     (ret i64)
     (body
-      ; Outer 2px margin transparent
-      (if (or (lt gx 2) (gt gx 61) (lt gy 2) (gt gy 61)) (then (ret 0)))
-      ; Rounded corners (radius ~14 inside [2..61])
-      (let dx (select (lt gx 16) (sub 16 gx) (select (gt gx 47) (sub gx 47) 0)))
-      (let dy (select (lt gy 16) (sub 16 gy) (select (gt gy 47) (sub gy 47) 0)))
+      (let v (add a (div (mul (sub b a) t) tmax)))
+      (if (lt v 0) (then (ret 0)))
+      (if (gt v 255) (then (ret 255)))
+      (ret v)))
+
+  (fn abs_diff
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a 255) (ge b 0) (le b 255)))
+    (ens (and (ge result 0) (le result 255)))
+    (ret i64)
+    (body (ret (select (ge a b) (sub a b) (sub b a)))))
+
+  (fn pack_rgba
+    (params (val r i64) (val g i64) (val b i64))
+    (eff)
+    (req (and (ge r 0) (le r 255) (ge g 0) (le g 255) (ge b 0) (le b 255)))
+    (ret i64)
+    (body (ret (bor (bor (shl r 24) (shl g 16)) (bor (shl b 8) 255)))))
+
+  (fn vseg_d2
+    (params (val u i64) (val v i64) (val x i64) (val y0 i64) (val y1 i64))
+    (eff)
+    (req (and (ge u 0) (le u 255) (ge v 0) (le v 255)
+              (ge x 0) (le x 255) (ge y0 0) (le y0 255) (ge y1 0) (le y1 255) (le y0 y1)))
+    (ret i64)
+    (body
+      (let dx (sub u x))
+      (let dy (select (lt v y0) (sub y0 v) (select (gt v y1) (sub v y1) 0)))
+      (ret (add (mul dx dx) (mul dy dy)))))
+
+  ; Squared distance from (u, v) to slope -1/2 segment (x0, y0)->(x1, y1) with constant divisor 5.
+  (fn dseg_d2
+    (params (val u i64) (val v i64) (val x0 i64) (val y0 i64) (val x1 i64) (val y1 i64))
+    (eff)
+    (req (and (ge u 0) (le u 255) (ge v 0) (le v 255)
+              (ge x0 0) (le x0 255) (ge y0 0) (le y0 255)
+              (ge x1 0) (le x1 255) (ge y1 0) (le y1 255) (gt x1 x0)))
+    (ret i64)
+    (body
+      (let px (sub u x0))
+      (let py (sub v y0))
+      (let proj (sub (mul 2 px) py))
+      (if (le proj 0) (then (ret (add (mul px px) (mul py py)))))
+      (let span (sub (mul 2 (sub x1 x0)) (sub y1 y0)))
+      (if (ge proj span)
+        (then
+          (let qx (sub u x1))
+          (let qy (sub v y1))
+          (ret (add (mul qx qx) (mul qy qy)))))
+      (let perp (sub (add (mul 2 v) u) (add (mul 2 y0) x0)))
+      (ret (div (mul perp perp) 5))))
+
+  ; Maps 4x subpixel tile coordinates (u, v in 0..255) to packed 0xRRGGBBAA (matching default_pave_icon_svg).
+  (fn pave_tile_rgba
+    (params (val u i64) (val v i64))
+    (eff)
+    (req (and (ge u 0) (le u 255) (ge v 0) (le v 255)))
+    (ret i64)
+    (body
+      ; Outer rounded-tile margin & corners (rect 3..61 rx=14 stroke=2.5 -> outer 7..249, r=61)
+      (if (or (lt u 7) (gt u 249) (lt v 7) (gt v 249)) (then (ret 0)))
+      (let dx (select (lt u 68) (sub 68 u) (select (gt u 188) (sub u 188) 0)))
+      (let dy (select (lt v 68) (sub 68 v) (select (gt v 188) (sub v 188) 0)))
       (let d2 (add (mul dx dx) (mul dy dy)))
-      (if (gt d2 196) (then (ret 0)))
-      ; 2px slate border (#334155 -> R=51, G=65, B=85, A=255)
-      (if (or (gt d2 144) (lt gx 4) (gt gx 59) (lt gy 4) (gt gy 59))
-        (then (ret (bor (bor (shl 51 24) (shl 65 16)) (bor (shl 85 8) 255)))))
-      ; Top cyan bar (#38bdf8): x=14..49, y=14..23
-      (if (and (ge gy 14) (le gy 23) (ge gx 14) (le gx 49))
-        (then (ret (bor (bor (shl 56 24) (shl 189 16)) (bor (shl 248 8) 255)))))
-      ; Mid emerald bar (#10b981): x=14..41, y=27..36
-      (if (and (ge gy 27) (le gy 36) (ge gx 14) (le gx 41))
-        (then (ret (bor (bor (shl 16 24) (shl 185 16)) (bor (shl 129 8) 255)))))
-      ; Base indigo bar (#6366f1): x=14..33, y=40..49
-      (if (and (ge gy 40) (le gy 49) (ge gx 14) (le gx 33))
-        (then (ret (bor (bor (shl 99 24) (shl 102 16)) (bor (shl 241 8) 255)))))
-      ; Dark slate background (#0f172a -> R=15, G=23, B=42, A=255)
-      (ret (bor (bor (shl 15 24) (shl 23 16)) (bor (shl 42 8) 255)))))
+      (if (gt d2 3721) (then (ret 0)))
+      ; Obsidian outer border (#0b1120)
+      (if (or (gt d2 2601) (lt u 17) (gt u 239) (lt v 17) (gt v 239))
+        (then (ret (call pack_rgba 11 17 32))))
+      ; Tectonic T fault polyline: (8,184)-(96,140)-(96,204)-(152,176)-(152,112)-(248,64)
+      (let s1 (call dseg_d2 u v 8 184 96 140))
+      (let s2 (call vseg_d2 u v 96 140 204))
+      (let s3 (call dseg_d2 u v 96 204 152 176))
+      (let s4 (call vseg_d2 u v 152 112 176))
+      (let s5 (call dseg_d2 u v 152 112 248 64))
+      (let m12 (select (lt s1 s2) s1 s2))
+      (let m34 (select (lt s3 s4) s3 s4))
+      (let m14 (select (lt m12 m34) m12 m34))
+      (let sd2 (select (lt m14 s5) m14 s5))
+      ; Amber-gold inner seam (#fbbf24 -> #f97316)
+      (if (le sd2 32)
+        (then
+          (let ts (add u (sub 255 v)))
+          (let sr (call clamp_lerp 251 249 ts 510))
+          (let sg (call clamp_lerp 191 115 ts 510))
+          (let sb_c (call clamp_lerp 36 22 ts 510))
+          (ret (call pack_rgba sr sg sb_c))))
+      ; Obsidian fault channel (#0b1120)
+      (if (le sd2 225) (then (ret (call pack_rgba 11 17 32))))
+      ; Three interlocking tectonic plates with diagonal linear gradients
+      (let t (add u v))
+      (let diag (add (mul 2 v) u))
+      (let in_notch (and (ge u 96) (le u 152)))
+      (let is_top (select in_notch (lt diag 504) (lt diag 376)))
+      (let_mut r 0)
+      (let_mut g 0)
+      (let_mut b 0)
+      (if is_top
+        (then
+          (set r (call clamp_lerp 52 5 t 510))
+          (set g (call clamp_lerp 211 150 t 510))
+          (set b (call clamp_lerp 153 105 t 510)))
+        (elif (lt u 124)
+          (set r (call clamp_lerp 56 2 t 510))
+          (set g (call clamp_lerp 189 132 t 510))
+          (set b (call clamp_lerp 248 199 t 510)))
+        (else
+          (set r (call clamp_lerp 129 79 t 510))
+          (set g (call clamp_lerp 140 70 t 510))
+          (set b (call clamp_lerp 248 229 t 510))))
+      ; Subtle 20% white etched tectonic/paving grid lines
+      (let on_grid (or (le (call abs_diff u 84) 2) (le (call abs_diff u 172) 2)
+                       (le (call abs_diff v 76) 2) (le (call abs_diff v 180) 2)))
+      (if on_grid
+        (then
+          (set r (div (add (mul r 4) 255) 5))
+          (set g (div (add (mul g 4) 255) 5))
+          (set b (div (add (mul b 4) 255) 5))))
+      (ret (call pack_rgba r g b))))
 
   (fn default_pave_icon_png
     (params (val size i64))
@@ -119,11 +217,11 @@
       (while (inv (and (ge y 0) (le y size))) (decreases (sub size y)) (lt y size)
         (let row_off (mul y row_stride))
         (store_u8 raw row_off 0)
-        (let gy (div (mul y 64) size))
+        (let pv (div (mul (add (mul y 2) 1) 128) size))
         (let_mut x 0)
         (while (inv (and (ge x 0) (le x size))) (decreases (sub size x)) (lt x size)
-          (let gx (div (mul x 64) size))
-          (let rgba (call pave_tile_rgba gx gy))
+          (let pu (div (mul (add (mul x 2) 1) 128) size))
+          (let rgba (call pave_tile_rgba pu pv))
           (let px_off (add (add row_off 1) (mul x 4)))
           (store_u8 raw px_off (band (shr rgba 24) 255))
           (store_u8 raw (add px_off 1) (band (shr rgba 16) 255))
