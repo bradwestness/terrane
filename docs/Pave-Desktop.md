@@ -125,8 +125,8 @@ terrane install examples/host_telemetry
 ```
 
 - **Linux:** `bin/<id>`, `share/applications/<id>.desktop` (`StartupWMClass=<id>`, `Icon=<id>`), `share/icons/hicolor/scalable/apps/<id>.svg`, and `share/icons/hicolor/symbolic/apps/<id>-symbolic.svg` (`terrane install` installs into `~/.local` / `$XDG_DATA_HOME` with atomic `.new` rename and icon cache refresh).
-- **macOS:** `<Name>.app/Contents/{MacOS/<id>,Info.plist,Resources/<id>.svg,<id>-symbolic.svg}` (`NSRequiresAquaSystemAppearance=false` for live dark/light mode, `LSUIElement=true` when `Mode: tray`, installed into `~/Applications`).
-- **Windows:** `<id>.exe`, side-by-side `<id>.exe.manifest` (`PerMonitorV2` DPI awareness, Win10/11 compatibility, `asInvoker`), `<id>.ico`, and `<id>.svg` (installed into `%LOCALAPPDATA%\Programs\<id>`).
+- **macOS:** `<Name>.app/Contents/{MacOS/<id>,Info.plist,Resources/<id>.icns,<id>.svg,<id>-symbolic.svg}` (`CFBundleIconFile` pointing to synthesized `128x128` + `64x64` PNG-backed `.icns` for Finder/Dock, `NSRequiresAquaSystemAppearance=false` for live dark/light mode, `LSUIElement=true` when `Mode: tray`, installed into `~/Applications`).
+- **Windows:** `<id>.exe` with an embedded PE32+ `.rsrc` resource section (`RT_ICON` 64×64 HiDPI PNG + `RT_GROUP_ICON` + `RT_MANIFEST` `PerMonitorV2` DPI awareness & `asInvoker`), plus side-by-side `<id>.exe.manifest`, `<id>.ico`, and `<id>.svg` (installed into `%LOCALAPPDATA%\Programs\<id>`).
 
 ---
 
