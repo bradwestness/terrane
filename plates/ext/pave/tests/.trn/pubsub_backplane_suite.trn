@@ -1,0 +1,38 @@
+; Pure unit tests for transport-agnostic `ext/pave/pubsub_backplane`.
+(module ext/pave/tests/pubsub_backplane_suite
+  (use std/core/cursor as cur)
+  (use ext/pave/pubsub_backplane as bp)
+
+  (fn test_pubsub_backplane_sse_ws_and_loop_suppression
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. SSE round-trip with HTML & quotes
+      (let sse_wire (call bp::ps_bp_encode_sse "pod-a" "room:42" "note" "<div class=\"n\">hi</div>" "evt-7"))
+      (if (eq (len sse_wire) 0) (then (ret false)))
+      (let m1 (call bp::ps_bp_decode sse_wire))
+      (if (or (not (get m1 ok)) (ne (get m1 kind) bp::PS_BP_SSE)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get m1 topic) "room:42")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get m1 event_name) "note")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get m1 event_id) "evt-7")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get m1 data) "<div class=\"n\">hi</div>")) (then (ret false)))
+      ; Self-origin suppressed, peer accepted
+      (if (call bp::ps_bp_should_apply "pod-a" m1) (then (ret false)))
+      (if (not (call bp::ps_bp_should_apply "pod-b" m1)) (then (ret false)))
+      ; 2. WebSocket round-trip
+      (let ws_wire (call bp::ps_bp_encode_ws "pod-b" "chat:ops" "{\"msg\":\"deploy ok\"}"))
+      (let m2 (call bp::ps_bp_decode ws_wire))
+      (if (or (not (get m2 ok)) (ne (get m2 kind) bp::PS_BP_WS)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get m2 data) "{\"msg\":\"deploy ok\"}")) (then (ret false)))
+      (if (call bp::ps_bp_should_apply "pod-b" m2) (then (ret false)))
+      (if (not (call bp::ps_bp_should_apply "pod-a" m2)) (then (ret false)))
+      ; 3. Validation guards
+      (if (ne (len (call bp::ps_bp_encode_sse "" "room:1" "ev" "hi" "")) 0) (then (ret false)))
+      (if (ne (len (call bp::ps_bp_encode_ws "pod-a" "" "hi")) 0) (then (ret false)))
+      (let bad1 (call bp::ps_bp_decode "{bad-json"))
+      (if (get bad1 ok) (then (ret false)))
+      (let bad2 (call bp::ps_bp_decode "{\"v\":2,\"k\":0,\"o\":\"a\",\"t\":\"b\"}"))
+      (if (get bad2 ok) (then (ret false)))
+      (ret true)))
+)

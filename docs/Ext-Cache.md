@@ -17,7 +17,7 @@ event.
       │  (Only: alloc)      │                        │  (Only: alloc)      │
       └──────────┬──────────┘                        └──────────┬──────────┘
                  │ GET/SET/DEL + PUBLISH  ◄── Backplane ──► SUBSCRIBE  │
-                 └───────────────────►  Redis L2 / PubSub  ◄───────────┘
+                 └──────► Pluggable L2 / Bus (NATS, Kafka, Postgres, Redis) ◄──┘
 ```
 
 ---
@@ -26,8 +26,10 @@ event.
 
 Core caching, backplane framing, loop suppression, and L2 circuit-breaker orchestration live under
 **`Only: alloc`** (zero `net`, `fs`, or `clock`), so domain logic, Weir topologies, and unit tests
-stay 100% pure and deterministic while network-enabled pods attach `ext/cache/redis_l2` (or any
-NATS/Kafka transport) at the outer boundary.
+stay 100% pure and deterministic — and **no specific broker or L2 store is mandated**: attach
+PostgreSQL `LISTEN`/`NOTIFY`, NATS (`ext/nats`), Kafka (`ext/kafka`), AMQP (`ext/amqp`), or the
+reference `ext/cache/redis_l2` adapter (Redis/Valkey/Dragonfly) at the outer boundary via
+`## Interface` / `## Bindings`.
 
 | Module | Permissions | Key Capabilities |
 | :--- | :--- | :--- |

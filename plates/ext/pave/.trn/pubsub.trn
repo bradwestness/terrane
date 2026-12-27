@@ -6,6 +6,7 @@
   (use ext/http/app as app)
   (use ext/http/stream as stream)
   (use ext/http/ws as ws)
+  (use ext/pave/pubsub_backplane as bp)
 
   (const PUBSUB_SSE i64 0)
   (const PUBSUB_WS i64 1)
@@ -192,6 +193,18 @@
         (if (lt nl 0) (then (break)))
         (set pos (add nl 1)))
       (ret (call sb::str_buf_finish b))))
+
+  (fn pubsub_apply_backplane
+    (params (mut hub PubSubHub) (ref local_origin_id bytes) (ref raw bytes))
+    (eff alloc net)
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (let msg (call bp::ps_bp_decode raw))
+      (if (not (call bp::ps_bp_should_apply local_origin_id msg)) (then (ret 0)))
+      (if (eq (get msg kind) bp::PS_BP_WS)
+        (then (ret (call pubsub_publish_ws_text hub (get msg topic) (get msg data) -1))))
+      (ret (call pubsub_publish_sse hub (get msg topic) (get msg event_name) (get msg data) (get msg event_id)))))
 
   (fn res_upgrade_ws_app
     (params (mut res app::Response) (ref req app::Request) (ref protocol bytes))

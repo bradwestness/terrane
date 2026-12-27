@@ -15,6 +15,7 @@ and RFC 6455 WebSocket text broadcasting (`PUBSUB_WS = 1`), with automatic dead-
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/json` (allow: `alloc`)
 - `std/net` (allow: `alloc, fs, net`)
 - `std/http` (allow: `alloc, net`)
 - `ext/http` (allow: `alloc, clock, fs, net, rng`)
@@ -92,6 +93,15 @@ reaping any disconnected sockets and returning the number of surviving subscribe
 
 - Returns `result >= 0 and result <= 256`
 - Unchecked: `writes SSE heartbeat comment to all SSE TCP sockets and reaps dead sockets`
+
+### `pubsub_apply_backplane(hub: PubSubHub, local_origin_id: bytes, raw: bytes) -> int`
+
+Decodes a transport-agnostic `ext/pave/pubsub_backplane` JSON envelope (`raw`), suppresses
+self-origin echoes matching `local_origin_id`, and fans out peer SSE or WebSocket broadcasts to
+matching local subscribers in `hub`. Returns delivered subscriber count (`0..=256`).
+
+- Returns `result >= 0 and result <= 256`
+- Unchecked: `applies peer backplane broadcast to local PubSubHub subscribers`
 
 ### `res_upgrade_ws_app(res: ext/http/app::Response, req: ext/http/app::Request, protocol: bytes) -> ext/http/ws::WsConn`
 
