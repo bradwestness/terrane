@@ -47,6 +47,7 @@ Wasm ceiling.
 - `ext/rules`
 - `ext/cache`
 - `ext/weir`
+- `ext/jobs`
 
 ## Limits
 - Wasm size: <= 352 KB

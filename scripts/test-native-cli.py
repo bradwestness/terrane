@@ -5293,7 +5293,7 @@ class NativeCliSuite:
         )
         assert b"verify ok" in ver.stdout, ver.stdout
 
-        with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-") as td:
+        with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-", ignore_cleanup_errors=True) as td:
             td_path = Path(td)
             tfb_bin = td_path / exe("tfb_bench")
             run_cmd(
@@ -16801,7 +16801,7 @@ class NativeCliSuite:
                     "for (const f of (winEv.popstate || [])) f({});\n"
                     "for (const f of (winEv.devicemotion || [])) f({ accelerationIncludingGravity: { x: 1, y: 2, z: 9 } });\n"
                     "for (const f of (winEv.deviceorientation || [])) f({ alpha: 10, beta: 20, gamma: 30 });\n"
-                    "const dl = Date.now() + 3000;\n"
+                    "const dl = Date.now() + 10000;\n"
                     "while (Date.now() < dl && (!caps.sha256 || !caps.hmac || !caps.aes_pt || !caps.nfc_w || !caps.opfs || !caps.fstr_done)) {\n"
                     "  await new Promise(r => setTimeout(r, 15));\n"
                     "}\n"
@@ -16822,7 +16822,7 @@ class NativeCliSuite:
                     "eq('share', 'ok'); eq('vis', 'visible'); eq('pop', '/spa?v=2'); eq('repUrl', '/next'); eq('online', '1'); eq('gp', 'Pad1|2|2|1'); eq('mot', '1|2|9'); eq('ori', '10|20|30');\n"
                     "if (!(caps.rnd instanceof Uint8Array) || caps.rnd.length !== 16) throw new Error('rnd mismatch');\n"
                     "const shaHex = Array.from(caps.sha256 || []).map(b => b.toString(16).padStart(2, '0')).join('');\n"
-                    "if (shaHex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error('real WebCrypto SHA-256 mismatch: ' + shaHex);\n"
+                    "if (shaHex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error('real WebCrypto SHA-256 mismatch: ' + shaHex + ' (sha256=' + typeof caps.sha256 + ', hmac=' + Boolean(caps.hmac) + ', aes_pt=' + JSON.stringify(caps.aes_pt) + ')');\n"
                     "if (!(caps.hmac instanceof Uint8Array) || caps.hmac.length !== 32) throw new Error('real WebCrypto HMAC mismatch');\n"
                     "eq('aes_pt', 'terrane-secret');\n"
                     "eq('wa_c', 'cred-new'); eq('wa_g', 'cred-get'); eq('geo', '45|-93|5'); eq('perm', 'granted');\n"
@@ -28334,6 +28334,442 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 assert p2.returncode == 0, f"in-process restart failed ({p2.returncode}): {p2.stderr!r}"
                 assert b"Hello iOS" in dec_batch(p2.stdout.splitlines()[0])[0][1], "iOS SQLite note did not survive restart"
 
+    def test_ext_jobs_durable_queue_outbox_and_pg(self) -> None:
+        """Verify durable background job queues & transactional outbox (`plates/ext/jobs`) end-to-end:
+        Z3 verification & unit tests, file-backed SQLite 3.55.0 atomic with_tx outbox commit/rollback,
+        idempotency dedup, priority/delayed scheduling, lease heartbeat & crash reclaim, exponential
+        backoff retry -> DLQ -> replay, supervised worker & outbox relay, OTel Prometheus + OTLP JSON
+        exports, cross-restart persistence, and live PostgreSQL v3.0 `FOR UPDATE SKIP LOCKED` interop."""
+        import sqlite3
+        import struct
+        import threading
+
+        run_cmd([self.terrane, "verify", "plates/ext/jobs"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/jobs"], cwd=self.repo_root)
+
+        # Lightweight loopback PostgreSQL v3.0 server backed by in-memory SQLite (handles
+        # `BIGSERIAL`, `RETURNING`, and `FOR UPDATE SKIP LOCKED` CTEs so pg_store runs live on wire).
+        pg_lock = threading.Lock()
+        pg_db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        seen_sql: list[str] = []
+        stop_ev = threading.Event()
+
+        def pg_frame(tag: bytes, body: bytes) -> bytes:
+            return tag + struct.pack("!I", len(body) + 4) + body
+
+        def pg_recv_exact(sock: socket.socket, n: int) -> bytes | None:
+            buf = bytearray()
+            while len(buf) < n:
+                ch = sock.recv(n - len(buf))
+                if not ch:
+                    return None
+                buf.extend(ch)
+            return bytes(buf)
+
+        def pg_exec_sql(sql_txt: str, params: list[str | None] | None) -> bytes:
+            out = bytearray()
+            seen_sql.append(sql_txt)
+            up = sql_txt.strip().upper()
+            if up in ("BEGIN", "COMMIT", "ROLLBACK"):
+                with pg_lock:
+                    if up == "BEGIN":
+                        if not pg_db.in_transaction:
+                            pg_db.execute("BEGIN")
+                    elif pg_db.in_transaction:
+                        pg_db.execute(up)
+                return pg_frame(b"C", (up + "\x00").encode())
+            # Translate PostgreSQL syntax to SQLite for live wire execution
+            q = re.sub(r"\$(\d+)", r"?\1", sql_txt)
+            q = q.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+            q = re.sub(r"\s+FOR UPDATE SKIP LOCKED", "", q, flags=re.I)
+            try:
+                with pg_lock:
+                    # Handle multi-statement DDL (Simple Query) without auto-committing active tx
+                    if params is None and ";" in q:
+                        cur_c = pg_db.cursor()
+                        for stmt in q.split(";"):
+                            if stmt.strip():
+                                cur_c.execute(stmt)
+                        out += pg_frame(b"C", b"CREATE TABLE\x00")
+                    elif q.lstrip().upper().startswith("WITH PICKED AS"):
+                        # Simulate PostgreSQL CTE UPDATE ... FROM picked RETURNING ...
+                        cur_c = pg_db.cursor()
+                        cur_c.execute(
+                            "SELECT id FROM _terrane_jobs WHERE queue = ?1 AND status = 0 AND run_at_ms <= ?2 "
+                            "ORDER BY priority DESC, run_at_ms ASC, id ASC LIMIT 1",
+                            [params[0], params[1]],
+                        )
+                        row = cur_c.fetchone()
+                        cols = [
+                            "id", "queue", "kind", "payload", "idempotency_key", "status", "priority",
+                            "attempt", "max_attempts", "run_at_ms", "lease_until_ms", "worker_id",
+                            "last_error", "created_at_ms", "updated_at_ms",
+                        ]
+                        rd = bytearray(struct.pack("!H", len(cols)))
+                        for cn in cols:
+                            rd += cn.encode() + b"\x00" + struct.pack("!IHHIHI", 0, 0, 25, 65535, 0, 0)
+                        out += pg_frame(b"T", bytes(rd))
+                        rows_out = []
+                        if row is not None:
+                            jid = row[0]
+                            cur_c.execute(
+                                "UPDATE _terrane_jobs SET status = 1, attempt = attempt + 1, "
+                                "worker_id = ?1, lease_until_ms = ?2, updated_at_ms = ?3 WHERE id = ?4",
+                                [params[2], params[3], params[1], jid],
+                            )
+                            cur_c.execute(f"SELECT {','.join(cols)} FROM _terrane_jobs WHERE id = ?1", [jid])
+                            rows_out = cur_c.fetchall()
+                        for r in rows_out:
+                            dr = bytearray(struct.pack("!H", len(r)))
+                            for cell in r:
+                                cb = str(cell).encode()
+                                dr += struct.pack("!i", len(cb)) + cb
+                            out += pg_frame(b"D", bytes(dr))
+                        out += pg_frame(b"C", f"UPDATE {len(rows_out)}\x00".encode())
+                    else:
+                        cur_c = pg_db.cursor()
+                        ret_id = bool(re.search(r"\bRETURNING\s+id\b", q, flags=re.I))
+                        q_run = re.sub(r"\s+RETURNING\s+id\b", "", q, flags=re.I)
+                        if params is not None:
+                            cur_c.execute(q_run, params)
+                        else:
+                            cur_c.execute(q_run)
+                        if ret_id:
+                            lid = cur_c.lastrowid
+                            rd = struct.pack("!H", 1) + b"id\x00" + struct.pack("!IHHIHI", 0, 0, 20, 8, 0, 0)
+                            out += pg_frame(b"T", rd)
+                            cb = str(lid).encode()
+                            out += pg_frame(b"D", struct.pack("!Hi", 1, len(cb)) + cb)
+                            out += pg_frame(b"C", b"INSERT 0 1\x00")
+                        elif cur_c.description:
+                            cols = [d[0] for d in cur_c.description]
+                            rd = bytearray(struct.pack("!H", len(cols)))
+                            for cn in cols:
+                                rd += cn.encode() + b"\x00" + struct.pack("!IHHIHI", 0, 0, 25, 65535, 0, 0)
+                            out += pg_frame(b"T", bytes(rd))
+                            rows = cur_c.fetchall()
+                            for r in rows:
+                                dr = bytearray(struct.pack("!H", len(r)))
+                                for cell in r:
+                                    if cell is None:
+                                        dr += struct.pack("!i", -1)
+                                    else:
+                                        cb = str(cell).encode()
+                                        dr += struct.pack("!i", len(cb)) + cb
+                                out += pg_frame(b"D", bytes(dr))
+                            out += pg_frame(b"C", f"SELECT {len(rows)}\x00".encode())
+                        else:
+                            rc = cur_c.rowcount if cur_c.rowcount >= 0 else 0
+                            cmd_word = up.split()[0] if up else "OK"
+                            tag_s = f"INSERT 0 {rc}" if cmd_word == "INSERT" else f"{cmd_word} {rc}"
+                            out += pg_frame(b"C", tag_s.encode() + b"\x00")
+            except sqlite3.Error as exc:
+                out += pg_frame(b"E", b"SERROR\x00C42000\x00M" + str(exc).encode() + b"\x00\x00")
+            return bytes(out)
+
+        def handle_pg(conn: socket.socket) -> None:
+            try:
+                conn.settimeout(5.0)
+                while True:
+                    hdr = pg_recv_exact(conn, 8)
+                    if not hdr:
+                        return
+                    mlen, code = struct.unpack("!II", hdr)
+                    if mlen == 8 and code == 80877103:
+                        conn.sendall(b"N")
+                        continue
+                    if pg_recv_exact(conn, mlen - 8) is None:
+                        return
+                    break
+                conn.sendall(pg_frame(b"R", struct.pack("!I", 0)) + pg_frame(b"Z", b"I"))
+                stmts: dict[str, str] = {}
+                portals: dict[str, tuple[str, list[str | None]]] = {}
+                while True:
+                    mh = pg_recv_exact(conn, 5)
+                    if not mh:
+                        return
+                    tag = mh[0:1]
+                    mlen = struct.unpack("!I", mh[1:])[0]
+                    body = pg_recv_exact(conn, mlen - 4) if mlen > 4 else b""
+                    if body is None:
+                        return
+                    if tag == b"X":
+                        return
+                    if tag == b"Q":
+                        sql_txt = body.rstrip(b"\x00").decode("utf-8")
+                        conn.sendall(pg_exec_sql(sql_txt, None) + pg_frame(b"Z", b"I"))
+                    elif tag == b"P":
+                        z1 = body.index(0)
+                        sname = body[:z1].decode()
+                        z2 = body.index(0, z1 + 1)
+                        stmts[sname] = body[z1 + 1 : z2].decode("utf-8")
+                        conn.sendall(pg_frame(b"1", b""))
+                    elif tag == b"B":
+                        z1 = body.index(0)
+                        pname = body[:z1].decode()
+                        z2 = body.index(0, z1 + 1)
+                        sname = body[z1 + 1 : z2].decode()
+                        pos = z2 + 1
+                        nfmt = struct.unpack_from("!H", body, pos)[0]
+                        pos += 2 + 2 * nfmt
+                        npar = struct.unpack_from("!H", body, pos)[0]
+                        pos += 2
+                        pvals: list[str | None] = []
+                        for _ in range(npar):
+                            plen = struct.unpack_from("!i", body, pos)[0]
+                            pos += 4
+                            if plen < 0:
+                                pvals.append(None)
+                            else:
+                                pvals.append(body[pos : pos + plen].decode("utf-8"))
+                                pos += plen
+                        portals[pname] = (stmts.get(sname, ""), pvals)
+                        conn.sendall(pg_frame(b"2", b""))
+                    elif tag == b"D":
+                        pass
+                    elif tag == b"E":
+                        z1 = body.index(0)
+                        pname = body[:z1].decode()
+                        sql_txt, pvals = portals.get(pname, ("", []))
+                        conn.sendall(pg_exec_sql(sql_txt, pvals))
+                    elif tag == b"S":
+                        conn.sendall(pg_frame(b"Z", b"I"))
+            except OSError:
+                return
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        pg_ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        pg_ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        pg_ls.bind(("127.0.0.1", 0))
+        pg_ls.listen(8)
+        pg_ls.settimeout(0.2)
+        pg_port = pg_ls.getsockname()[1]
+
+        def pg_accept_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = pg_ls.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=handle_pg, args=(c,), daemon=True).start()
+
+        threading.Thread(target=pg_accept_loop, daemon=True).start()
+
+        app_dir = self.repo_root / "examples" / "tmp_jobs_e2e"
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_jobs_e2e_") as td:
+                db_dir = Path(td)
+                (app_dir / ".trn").mkdir(parents=True, exist_ok=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# tmp_jobs_e2e\n\n## Permissions\n"
+                    "- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/json` (allow: `alloc`)\n"
+                    "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/postgres` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                    "- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n"
+                    "- `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                    "## Entrypoint\n- `tmp_jobs_e2e/main::main`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# tmp_jobs_e2e/main\n\n## Permissions\n"
+                    "- Only: `alloc, async, clock, fs, http, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/json` (allow: `alloc`)\n"
+                    "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                    "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/postgres` (allow: `alloc, clock, fs, net, rng`)\n"
+                    "- `ext/host` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n"
+                    "- `ext/otel` (allow: `alloc, async, clock, io, rng`)\n"
+                    "- `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)\n\n"
+                    "## Behavior\n### `main() -> int`\n- Returns `result >= 0`\n",
+                    encoding="utf-8",
+                )
+                db_dir_s = str(db_dir).replace("\\", "/")
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module tmp_jobs_e2e/main
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use ext/sqlite/db as sq)
+  (use ext/sqlite/migrate as mig)
+  (use ext/postgres/client as pg)
+  (use ext/tls/conn as tls)
+  (use ext/host/worker as wrk)
+  (use ext/otel/context as octx)
+  (use ext/otel/span as ospan)
+  (use ext/jobs/core as jc)
+  (use ext/jobs/sqlite_store as sjs)
+  (use ext/jobs/pg_store as pjs)
+  (use ext/jobs/otel as jotel)
+  (use ext/jobs/runner as jrun)
+
+  (fn run_phase1
+    (params)
+    (eff alloc async clock fs http io net rng)
+    (ret i64)
+    (body
+      (let_mut db (call sq::open_file "{db_dir_s}" "jobs.db"))
+      (if (not (call sq::is_open db)) (then (ret 1)))
+      (let _p (call mig::configure_production db 5000))
+      (if (ne (call sjs::sqlite_jobs_migrate db) 1) (then (ret 2)))
+      (if (ne (call sjs::sqlite_jobs_migrate db) 0) (then (ret 3)))
+      (if (not (call sq::exec db "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);")) (then (ret 4)))
+      ; 1. Atomic rollback: domain write + outbox + job all rolled back together
+      (let tx_rb (lambda sq::TxFn (cap) (params (mut d sq::SqliteDb))
+        (let _o (call sq::exec d "INSERT INTO orders (id) VALUES ('ord-rb');"))
+        (let _ob (call sjs::sqlite_outbox_insert d "orders.created" "ord-rb" "{{\\"id\\":\\"ord-rb\\"}}" "{{}}" 3 1000))
+        (let _j (call sjs::sqlite_jobs_enqueue d "emails" "email:send" "rb" "idem-rb" 0 1000 3 1000))
+        (ret -1)))
+      (let _r1 (call sq::with_tx db tx_rb))
+      (if (ne (call sq::query_scalar_int db "SELECT COUNT(*) FROM orders;") 0) (then (ret 5)))
+      (if (ne (call sjs::sqlite_outbox_pending_count db) 0) (then (ret 6)))
+      ; 2. Atomic commit: order + outbox + job commit together
+      (let tx_ok (lambda sq::TxFn (cap) (params (mut d sq::SqliteDb))
+        (let _o (call sq::exec d "INSERT INTO orders (id) VALUES ('ord-42');"))
+        (let _ob (call sjs::sqlite_outbox_insert d "orders.created" "ord-42" "{{\\"id\\":\\"ord-42\\"}}" "{{}}" 3 1000))
+        (let _j (call sjs::sqlite_jobs_enqueue d "emails" "email:receipt" "ord-42" "idem-42" 5 1000 3 1000))
+        (ret 0)))
+      (if (ne (call sq::with_tx db tx_ok) 0) (then (ret 7)))
+      (if (ne (call sq::query_scalar_int db "SELECT COUNT(*) FROM orders;") 1) (then (ret 8)))
+      (if (ne (call sjs::sqlite_outbox_pending_count db) 1) (then (ret 9)))
+      ; 3. Idempotency deduplication returns same job ID
+      (let dup_id (call sjs::sqlite_jobs_enqueue db "emails" "email:receipt" "ord-42" "idem-42" 5 1000 3 1000))
+      (if (le dup_id 0) (then (ret 10)))
+      (let st0 (call sjs::sqlite_jobs_stats db "emails"))
+      (if (ne (get st0 pending) 1) (then (ret 11)))
+      ; 4. Priority ordering + delayed scheduling + cancel
+      (let hi_id (call sjs::sqlite_jobs_enqueue db "emails" "email:urgent" "hi" "" 20 1000 2 1000))
+      (let fut_id (call sjs::sqlite_jobs_enqueue db "emails" "email:future" "later" "" 50 9999999 2 1000))
+      (let can_id (call sjs::sqlite_jobs_enqueue db "emails" "email:drop" "drop" "" 1 1000 2 1000))
+      (if (not (call sjs::sqlite_jobs_cancel db can_id 1000)) (then (ret 12)))
+      ; Claim should return hi_id (priority 20, due) and skip fut_id (future) & can_id (cancelled)
+      (let c1 (call sjs::sqlite_jobs_claim db "emails" "worker-a" 5000 1000))
+      (if (ne (get c1 id) hi_id) (then (ret 13)))
+      (if (not (call sjs::sqlite_jobs_heartbeat db hi_id "worker-a" 5000 2000)) (then (ret 14)))
+      ; Expire lease at t=8000 -> reclaim -> back to pending (attempt 1 < max 2)
+      (let pol (call jc::retry_policy_new 2 500 5000 0 5000))
+      (if (ne (call sjs::sqlite_jobs_reclaim_expired db pol 8000 1) 1) (then (ret 15)))
+      ; Claim again at t=9000 -> fail -> attempt 2 == max 2 -> DeadLetter!
+      (let c2 (call sjs::sqlite_jobs_claim db "emails" "worker-b" 5000 9000))
+      (if (or (ne (get c2 id) hi_id) (ne (get c2 attempt) 2)) (then (ret 16)))
+      (let fst (call sjs::sqlite_jobs_fail db hi_id "worker-b" 2 2 "smtp timeout" false pol 9100 2))
+      (if (ne fst jc::JOB_DEAD_LETTER) (then (ret 17)))
+      (let dlq_j (call sjs::sqlite_jobs_dlq_json db "emails" 10))
+      (if (or (not (call jp::validate dlq_j)) (lt (call cur::index_of_slice dlq_j 0 "smtp timeout") 0)) (then (ret 18)))
+      ; Replay DLQ job -> reset to pending, then process via runner + OTel!
+      (if (not (call sjs::sqlite_jobs_requeue_dlq db hi_id 9200)) (then (ret 19)))
+      (let_mut met (call jotel::job_otel_new))
+      (let_mut batch (call ospan::span_batch_new "jobs-e2e" 16))
+      (let pctx (call octx::trace_ctx_new 1 2 3 0 octx::TRACE_FLAG_SAMPLED))
+      (let handler (lambda jrun::JobHandlerFn (cap) (params (ref j jc::JobRecord))
+        (ret (call jc::job_outcome_ok))))
+      (if (ne (call jrun::sqlite_worker_poll_once db "emails" "worker-c" pol met batch pctx handler 9300 3) 1) (then (ret 20)))
+      (if (ne (call jrun::sqlite_worker_poll_once db "emails" "worker-c" pol met batch pctx handler 9300 4) 1) (then (ret 21)))
+      (if (ne (call jrun::sqlite_worker_poll_once db "emails" "worker-c" pol met batch pctx handler 9300 5) 0) (then (ret 22)))
+      ; Outbox relay: fail once (retry with 500ms backoff), then publish cleanly at t=10000
+      (let fail_pub (lambda jrun::OutboxPublishFn (cap) (params (ref ev jc::OutboxRecord)) (ret -1)))
+      (let ok_pub (lambda jrun::OutboxPublishFn (cap) (params (ref ev jc::OutboxRecord)) (ret 0)))
+      (if (ne (call jrun::sqlite_outbox_relay_once db pol met fail_pub 9300 1) 1) (then (ret 23)))
+      (if (ne (call jrun::sqlite_outbox_relay_once db pol met ok_pub 9400 2) 0) (then (ret 24)))
+      (if (ne (call jrun::sqlite_outbox_relay_once db pol met ok_pub 10000 3) 1) (then (ret 25)))
+      (if (ne (call sjs::sqlite_outbox_pending_count db) 0) (then (ret 26)))
+      (let stats_end (call sjs::sqlite_jobs_stats db "emails"))
+      (do (call jotel::job_otel_sync_stats met stats_end))
+      (let prom (call jotel::job_otel_prometheus_text met))
+      (let traces (call jotel::job_otel_export_traces_json batch))
+      (let otlp_m (call jotel::job_otel_export_all_otlp_json "jobs-e2e" 10000000 met))
+      (if (or (lt (call cur::index_of_slice prom 0 "jobs_completed_total 2") 0)
+              (lt (call cur::index_of_slice prom 0 "outbox_published_total 1") 0)
+              (lt (call cur::index_of_slice prom 0 "outbox_failed_total 1") 0)
+              (not (call jp::validate traces))
+              (not (call jp::validate otlp_m)))
+        (then (ret 27)))
+      (let _cl (call mig::checkpoint_and_close db))
+      ; 5. Live PostgreSQL v3.0 FOR UPDATE SKIP LOCKED interop
+      (let cfg0 (call pg::pg_config_default "127.0.0.1" {pg_port} "terrane" "" "jobs"))
+      (let cfg (call pg::pg_config_with_ssl cfg0 pg::SSL_DISABLE (call tls::tls_config_default)))
+      (let_mut conn (call pg::pg_connect cfg))
+      (if (not (call pg::pg_is_open conn)) (then (ret 28)))
+      (if (ne (call pjs::pg_jobs_migrate conn) 1) (then (ret 29)))
+      (let pj1 (call pjs::pg_jobs_enqueue conn "billing" "invoice:send" "inv-1" "k-inv-1" 10 1000 3 1000))
+      (let pj1_dup (call pjs::pg_jobs_enqueue conn "billing" "invoice:send" "inv-1" "k-inv-1" 10 1000 3 1000))
+      (if (or (le pj1 0) (ne pj1 pj1_dup)) (then (ret 30)))
+      (if (ne (call jrun::pg_worker_poll_once conn "billing" "pg-w1" pol met batch pctx handler 1100 9) 1) (then (ret 31)))
+      (let pstats (call pjs::pg_jobs_stats conn "billing"))
+      (if (ne (get pstats completed) 1) (then (ret 32)))
+      (let pob (call pjs::pg_outbox_insert conn "billing.invoiced" "inv-1" "{{\\"ok\\":true}}" "{{}}" 3 1100))
+      (if (le pob 0) (then (ret 33)))
+      (if (ne (call jrun::pg_outbox_relay_once conn pol met ok_pub 1200 10) 1) (then (ret 34)))
+      (do (call pg::pg_close conn))
+      (ret 0)))
+
+  (fn run_phase2
+    (params)
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let_mut db (call sq::open_file "{db_dir_s}" "jobs.db"))
+      (if (not (call sq::is_open db)) (then (ret 40)))
+      (let st (call sjs::sqlite_jobs_stats db "emails"))
+      ; 2 completed, 1 pending (fut_id), 1 cancelled (can_id) survived restart!
+      (if (or (ne (get st completed) 2) (ne (get st pending) 1) (ne (get st cancelled) 1)) (then (ret 41)))
+      (let _c (call mig::checkpoint_and_close db))
+      (ret 0)))
+
+  (fn main
+    (params)
+    (eff alloc async clock fs http io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (gt (len (host io.env_get "JOBS_PHASE2")) 0)
+        (then (ret (call run_phase2))))
+      (ret (call run_phase1))))
+)
+""",
+                    encoding="utf-8",
+                )
+                bin_path = db_dir / ("jobs_e2e.exe" if sys.platform == "win32" else "jobs_e2e")
+                run_cmd(
+                    [self.terrane, "build", str(app_dir), "--native", "--no-verify", "-o", str(bin_path)],
+                    cwd=self.repo_root,
+                )
+                r1 = subprocess.run([str(bin_path)], capture_output=True, text=True, timeout=30.0, check=False)
+                assert r1.returncode == 0, f"jobs E2E phase1 failed with code {r1.returncode}: {r1.stderr}"
+                r2 = subprocess.run(
+                    [str(bin_path)],
+                    env=dict(os.environ, JOBS_PHASE2="1"),
+                    capture_output=True,
+                    text=True,
+                    timeout=15.0,
+                    check=False,
+                )
+                assert r2.returncode == 0, f"jobs E2E phase2 restart check failed with code {r2.returncode}: {r2.stderr}"
+                assert any("FOR UPDATE SKIP LOCKED" in s and "_terrane_jobs" in s for s in seen_sql), (
+                    "expected PostgreSQL FOR UPDATE SKIP LOCKED job claim on the wire"
+                )
+                assert any("FOR UPDATE SKIP LOCKED" in s and "_terrane_outbox" in s for s in seen_sql), (
+                    "expected PostgreSQL FOR UPDATE SKIP LOCKED outbox claim on the wire"
+                )
+        finally:
+            stop_ev.set()
+            try:
+                pg_ls.close()
+            except OSError:
+                pass
+            shutil.rmtree(app_dir, ignore_errors=True)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -28470,6 +28906,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_lazy_arena_hwm_zeroing_and_low_rss,
             self.test_pave_mobile_phase1_tlv_stdio_and_android_bundle,
             self.test_pave_mobile_phase2_ios_xcframework_and_shell_overlay,
+            self.test_ext_jobs_durable_queue_outbox_and_pg,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

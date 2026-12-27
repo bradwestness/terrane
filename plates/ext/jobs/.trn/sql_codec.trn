@@ -1,0 +1,212 @@
+; Portable SQLite & PostgreSQL DDL and parameterized query builders (`ext/jobs/sql_codec`).
+(module ext/jobs/sql_codec
+  (use ext/sql/driver as drv)
+
+  (const JOBS_MIGRATION_VERSION i64 9001)
+
+  (fn jobs_schema_ddl
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then
+          (ret "CREATE TABLE IF NOT EXISTS _terrane_jobs (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  queue TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  payload TEXT NOT NULL,\n  idempotency_key TEXT NOT NULL DEFAULT '',\n  status INTEGER NOT NULL DEFAULT 0,\n  priority INTEGER NOT NULL DEFAULT 0,\n  attempt INTEGER NOT NULL DEFAULT 0,\n  max_attempts INTEGER NOT NULL DEFAULT 5,\n  run_at_ms INTEGER NOT NULL DEFAULT 0,\n  lease_until_ms INTEGER NOT NULL DEFAULT 0,\n  worker_id TEXT NOT NULL DEFAULT '',\n  last_error TEXT NOT NULL DEFAULT '',\n  created_at_ms INTEGER NOT NULL DEFAULT 0,\n  updated_at_ms INTEGER NOT NULL DEFAULT 0\n);\nCREATE INDEX IF NOT EXISTS idx_terrane_jobs_claim ON _terrane_jobs (queue, status, priority DESC, run_at_ms ASC, id ASC);\nCREATE INDEX IF NOT EXISTS idx_terrane_jobs_lease ON _terrane_jobs (status, lease_until_ms);\nCREATE UNIQUE INDEX IF NOT EXISTS idx_terrane_jobs_idem ON _terrane_jobs (queue, idempotency_key) WHERE idempotency_key != '' AND status IN (0, 1);\nCREATE TABLE IF NOT EXISTS _terrane_outbox (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  topic TEXT NOT NULL,\n  partition_key TEXT NOT NULL DEFAULT '',\n  payload TEXT NOT NULL,\n  headers_json TEXT NOT NULL DEFAULT '{}',\n  status INTEGER NOT NULL DEFAULT 0,\n  attempts INTEGER NOT NULL DEFAULT 0,\n  max_attempts INTEGER NOT NULL DEFAULT 5,\n  next_attempt_ms INTEGER NOT NULL DEFAULT 0,\n  last_error TEXT NOT NULL DEFAULT '',\n  created_at_ms INTEGER NOT NULL DEFAULT 0,\n  published_at_ms INTEGER NOT NULL DEFAULT 0\n);\nCREATE INDEX IF NOT EXISTS idx_terrane_outbox_due ON _terrane_outbox (status, next_attempt_ms ASC, id ASC);")))
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then
+          (ret "CREATE TABLE IF NOT EXISTS _terrane_jobs (\n  id BIGSERIAL PRIMARY KEY,\n  queue TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  payload TEXT NOT NULL,\n  idempotency_key TEXT NOT NULL DEFAULT '',\n  status INTEGER NOT NULL DEFAULT 0,\n  priority INTEGER NOT NULL DEFAULT 0,\n  attempt INTEGER NOT NULL DEFAULT 0,\n  max_attempts INTEGER NOT NULL DEFAULT 5,\n  run_at_ms BIGINT NOT NULL DEFAULT 0,\n  lease_until_ms BIGINT NOT NULL DEFAULT 0,\n  worker_id TEXT NOT NULL DEFAULT '',\n  last_error TEXT NOT NULL DEFAULT '',\n  created_at_ms BIGINT NOT NULL DEFAULT 0,\n  updated_at_ms BIGINT NOT NULL DEFAULT 0\n);\nCREATE INDEX IF NOT EXISTS idx_terrane_jobs_claim ON _terrane_jobs (queue, status, priority DESC, run_at_ms ASC, id ASC);\nCREATE INDEX IF NOT EXISTS idx_terrane_jobs_lease ON _terrane_jobs (status, lease_until_ms);\nCREATE UNIQUE INDEX IF NOT EXISTS idx_terrane_jobs_idem ON _terrane_jobs (queue, idempotency_key) WHERE idempotency_key <> '' AND status IN (0, 1);\nCREATE TABLE IF NOT EXISTS _terrane_outbox (\n  id BIGSERIAL PRIMARY KEY,\n  topic TEXT NOT NULL,\n  partition_key TEXT NOT NULL DEFAULT '',\n  payload TEXT NOT NULL,\n  headers_json TEXT NOT NULL DEFAULT '{}',\n  status INTEGER NOT NULL DEFAULT 0,\n  attempts INTEGER NOT NULL DEFAULT 0,\n  max_attempts INTEGER NOT NULL DEFAULT 5,\n  next_attempt_ms BIGINT NOT NULL DEFAULT 0,\n  last_error TEXT NOT NULL DEFAULT '',\n  created_at_ms BIGINT NOT NULL DEFAULT 0,\n  published_at_ms BIGINT NOT NULL DEFAULT 0\n);\nCREATE INDEX IF NOT EXISTS idx_terrane_outbox_due ON _terrane_outbox (status, next_attempt_ms ASC, id ASC);")))
+      (ret "")))
+
+  (fn jobs_sql_enqueue
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "INSERT INTO _terrane_jobs (queue, kind, payload, idempotency_key, status, priority, attempt, max_attempts, run_at_ms, lease_until_ms, worker_id, last_error, created_at_ms, updated_at_ms) VALUES ($1, $2, $3, $4, 0, $5, 0, $6, $7, 0, '', '', $8, $8) RETURNING id")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "INSERT INTO _terrane_jobs (queue, kind, payload, idempotency_key, status, priority, attempt, max_attempts, run_at_ms, lease_until_ms, worker_id, last_error, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, 0, ?5, 0, ?6, ?7, 0, '', '', ?8, ?8);")))
+      (ret "")))
+
+  (fn jobs_sql_find_active_idem
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "SELECT id FROM _terrane_jobs WHERE queue = $1 AND idempotency_key = $2 AND status IN (0, 1) LIMIT 1")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "SELECT id FROM _terrane_jobs WHERE queue = ?1 AND idempotency_key = ?2 AND status IN (0, 1) LIMIT 1;")))
+      (ret "")))
+
+  (fn jobs_sql_claim_pg
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret "WITH picked AS (SELECT id FROM _terrane_jobs WHERE queue = $1 AND status = 0 AND run_at_ms <= $2 ORDER BY priority DESC, run_at_ms ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE _terrane_jobs j SET status = 1, attempt = j.attempt + 1, worker_id = $3, lease_until_ms = $4, updated_at_ms = $2 FROM picked WHERE j.id = picked.id RETURNING j.id, j.queue, j.kind, j.payload, j.idempotency_key, j.status, j.priority, j.attempt, j.max_attempts, j.run_at_ms, j.lease_until_ms, j.worker_id, j.last_error, j.created_at_ms, j.updated_at_ms")))
+
+  (fn jobs_sql_claim_select_sqlite
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret "SELECT id, queue, kind, payload, idempotency_key, priority, attempt, max_attempts, run_at_ms, last_error, created_at_ms FROM _terrane_jobs WHERE queue = ?1 AND status = 0 AND run_at_ms <= ?2 ORDER BY priority DESC, run_at_ms ASC, id ASC LIMIT 1;")))
+
+  (fn jobs_sql_claim_update
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = 1, attempt = attempt + 1, worker_id = $1, lease_until_ms = $2, updated_at_ms = $3 WHERE id = $4 AND status = 0")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = 1, attempt = attempt + 1, worker_id = ?1, lease_until_ms = ?2, updated_at_ms = ?3 WHERE id = ?4 AND status = 0;")))
+      (ret "")))
+
+  (fn jobs_sql_heartbeat
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET lease_until_ms = $1, updated_at_ms = $2 WHERE id = $3 AND status = 1 AND worker_id = $4")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET lease_until_ms = ?1, updated_at_ms = ?2 WHERE id = ?3 AND status = 1 AND worker_id = ?4;")))
+      (ret "")))
+
+  (fn jobs_sql_complete
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = 2, lease_until_ms = 0, updated_at_ms = $1 WHERE id = $2 AND status = 1 AND worker_id = $3")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = 2, lease_until_ms = 0, updated_at_ms = ?1 WHERE id = ?2 AND status = 1 AND worker_id = ?3;")))
+      (ret "")))
+
+  (fn jobs_sql_fail
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = $1, run_at_ms = $2, lease_until_ms = 0, worker_id = '', last_error = $3, updated_at_ms = $4 WHERE id = $5 AND status = 1 AND worker_id = $6")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = ?1, run_at_ms = ?2, lease_until_ms = 0, worker_id = '', last_error = ?3, updated_at_ms = ?4 WHERE id = ?5 AND status = 1 AND worker_id = ?6;")))
+      (ret "")))
+
+  (fn jobs_sql_select_expired
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "SELECT id, attempt, max_attempts FROM _terrane_jobs WHERE status = 1 AND lease_until_ms > 0 AND lease_until_ms <= $1 ORDER BY id ASC LIMIT 64")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "SELECT id, attempt, max_attempts FROM _terrane_jobs WHERE status = 1 AND lease_until_ms > 0 AND lease_until_ms <= ?1 ORDER BY id ASC LIMIT 64;")))
+      (ret "")))
+
+  (fn jobs_sql_reclaim_one
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = $1, run_at_ms = $2, lease_until_ms = 0, worker_id = '', last_error = 'lease expired', updated_at_ms = $3 WHERE id = $4 AND status = 1")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = ?1, run_at_ms = ?2, lease_until_ms = 0, worker_id = '', last_error = 'lease expired', updated_at_ms = ?3 WHERE id = ?4 AND status = 1;")))
+      (ret "")))
+
+  (fn jobs_sql_requeue_dlq
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = 0, attempt = 0, run_at_ms = $1, lease_until_ms = 0, worker_id = '', last_error = '', updated_at_ms = $1 WHERE id = $2 AND status = 3")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = 0, attempt = 0, run_at_ms = ?1, lease_until_ms = 0, worker_id = '', last_error = '', updated_at_ms = ?1 WHERE id = ?2 AND status = 3;")))
+      (ret "")))
+
+  (fn jobs_sql_cancel
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_jobs SET status = 4, updated_at_ms = $1 WHERE id = $2 AND status = 0")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_jobs SET status = 4, updated_at_ms = ?1 WHERE id = ?2 AND status = 0;")))
+      (ret "")))
+
+  (fn jobs_sql_stats
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "SELECT status, COUNT(*) FROM _terrane_jobs WHERE ($1 = '' OR queue = $1) GROUP BY status")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "SELECT status, COUNT(*) FROM _terrane_jobs WHERE (?1 = '' OR queue = ?1) GROUP BY status;")))
+      (ret "")))
+
+  (fn jobs_sql_list_dlq
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "SELECT id, queue, kind, payload, idempotency_key, priority, attempt, max_attempts, run_at_ms, last_error, created_at_ms, updated_at_ms FROM _terrane_jobs WHERE status = 3 AND ($1 = '' OR queue = $1) ORDER BY updated_at_ms DESC, id DESC LIMIT $2")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "SELECT id, queue, kind, payload, idempotency_key, priority, attempt, max_attempts, run_at_ms, last_error, created_at_ms, updated_at_ms FROM _terrane_jobs WHERE status = 3 AND (?1 = '' OR queue = ?1) ORDER BY updated_at_ms DESC, id DESC LIMIT ?2;")))
+      (ret "")))
+
+  (fn outbox_sql_insert
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "INSERT INTO _terrane_outbox (topic, partition_key, payload, headers_json, status, attempts, max_attempts, next_attempt_ms, last_error, created_at_ms, published_at_ms) VALUES ($1, $2, $3, $4, 0, 0, $5, $6, '', $6, 0) RETURNING id")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "INSERT INTO _terrane_outbox (topic, partition_key, payload, headers_json, status, attempts, max_attempts, next_attempt_ms, last_error, created_at_ms, published_at_ms) VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, '', ?6, 0);")))
+      (ret "")))
+
+  (fn outbox_sql_claim_pg
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret "SELECT id, topic, partition_key, payload, headers_json, status, attempts, max_attempts, next_attempt_ms, last_error, created_at_ms, published_at_ms FROM _terrane_outbox WHERE status = 0 AND next_attempt_ms <= $1 ORDER BY next_attempt_ms ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1")))
+
+  (fn outbox_sql_select_due_sqlite
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret "SELECT id, topic, partition_key, payload, headers_json, status, attempts, max_attempts, next_attempt_ms, last_error, created_at_ms, published_at_ms FROM _terrane_outbox WHERE status = 0 AND next_attempt_ms <= ?1 ORDER BY next_attempt_ms ASC, id ASC LIMIT 1;")))
+
+  (fn outbox_sql_mark_published
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_outbox SET status = 1, published_at_ms = $1, last_error = '' WHERE id = $2 AND status = 0")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_outbox SET status = 1, published_at_ms = ?1, last_error = '' WHERE id = ?2 AND status = 0;")))
+      (ret "")))
+
+  (fn outbox_sql_mark_failed
+    (params (val dialect i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq dialect drv::DIALECT_POSTGRES)
+        (then (ret "UPDATE _terrane_outbox SET status = $1, attempts = $2, next_attempt_ms = $3, last_error = $4 WHERE id = $5 AND status = 0")))
+      (if (eq dialect drv::DIALECT_SQLITE)
+        (then (ret "UPDATE _terrane_outbox SET status = ?1, attempts = ?2, next_attempt_ms = ?3, last_error = ?4 WHERE id = ?5 AND status = 0;")))
+      (ret "")))
+)

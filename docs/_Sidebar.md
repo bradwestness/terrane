@@ -28,6 +28,7 @@
 - [[Auth, Identity & CEL|Ext-Auth-and-CEL]]
 - [[SQL Databases & Storage|Ext-Relational-Databases-and-Storage]]
 - [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]
+- [[Durable Job Queues & Outbox|Ext-Jobs]]
 - [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]

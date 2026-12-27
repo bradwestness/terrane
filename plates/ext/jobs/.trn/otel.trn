@@ -1,0 +1,169 @@
+; OpenTelemetry instrumentation for durable job queues & transactional outbox (`ext/jobs/otel`).
+(module ext/jobs/otel
+  (use std/alloc/str_buf as sb)
+  (use ext/otel/context as octx)
+  (use ext/otel/span as ospan)
+  (use ext/otel/metrics as omet)
+  (use ext/otel/otlp as otlp)
+  (use ext/jobs/core as jc)
+
+  (struct JobOtelMetrics
+    (field enqueued omet::AtomicCounter)
+    (field claimed omet::AtomicCounter)
+    (field completed omet::AtomicCounter)
+    (field retried omet::AtomicCounter)
+    (field dead_lettered omet::AtomicCounter)
+    (field reclaimed omet::AtomicCounter)
+    (field outbox_published omet::AtomicCounter)
+    (field outbox_failed omet::AtomicCounter)
+    (field in_flight omet::AtomicGauge)
+    (field pending_depth omet::AtomicGauge)
+    (field dlq_depth omet::AtomicGauge)
+    (field exec_duration_ms omet::AtomicHist))
+
+  (fn job_otel_new
+    (params)
+    (eff alloc async io)
+    (ret JobOtelMetrics)
+    (body
+      (ret (new JobOtelMetrics
+        (call omet::counter_new "jobs_enqueued_total" "Total durable background jobs enqueued")
+        (call omet::counter_new "jobs_claimed_total" "Total durable background jobs claimed by workers")
+        (call omet::counter_new "jobs_completed_total" "Total durable background jobs completed successfully")
+        (call omet::counter_new "jobs_retried_total" "Total background job failures scheduled for retry")
+        (call omet::counter_new "jobs_dead_lettered_total" "Total background jobs moved to dead-letter queue")
+        (call omet::counter_new "jobs_reclaimed_total" "Total lease-expired jobs reclaimed after worker crash")
+        (call omet::counter_new "outbox_published_total" "Total transactional outbox events relayed successfully")
+        (call omet::counter_new "outbox_failed_total" "Total transactional outbox publish failures")
+        (call omet::gauge_new "jobs_in_flight" "Current number of running background jobs")
+        (call omet::gauge_new "jobs_pending_depth" "Current number of pending background jobs")
+        (call omet::gauge_new "jobs_dlq_depth" "Current number of dead-lettered background jobs")
+        (call omet::hist_default_ms "jobs_execution_duration_ms" "Background job execution latency in milliseconds")))))
+
+  (fn job_span_start
+    (params (ref parent octx::TraceCtx) (ref job jc::JobRecord) (val start_ns i64))
+    (eff alloc)
+    (ret ospan::Span)
+    (body
+      (let_mut s (call ospan::span_start_at parent (get job kind) ospan::SPAN_KIND_CONSUMER start_ns))
+      (do (call ospan::span_attr_str s "messaging.system" "terrane.jobs"))
+      (if (call jc::valid_queue_name (get job queue))
+        (then (do (call ospan::span_attr_str s "job.queue" (get job queue)))))
+      (do (call ospan::span_attr_str s "job.kind" (get job kind)))
+      (do (call ospan::span_attr_i64 s "job.id" (get job id)))
+      (do (call ospan::span_attr_i64 s "job.attempt" (get job attempt)))
+      (ret s)))
+
+  (fn job_span_finish
+    (params (mut s ospan::Span) (mut batch ospan::SpanBatch) (mut m JobOtelMetrics)
+            (val outcome_kind i64) (val next_status i64) (ref error_msg bytes) (val end_ns i64))
+    (eff alloc async io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let _c0 (call omet::counter_add (get m claimed) 1))
+      (if (eq outcome_kind jc::OUTCOME_OK)
+        (then
+          (do (call ospan::span_attr_str s "job.outcome" "completed"))
+          (do (call ospan::span_set_ok s))
+          (let _c1 (call omet::counter_add (get m completed) 1)))
+        (else
+          (if (eq next_status jc::JOB_DEAD_LETTER)
+            (then
+              (do (call ospan::span_attr_str s "job.outcome" "dead_lettered"))
+              (let _c2 (call omet::counter_add (get m dead_lettered) 1)))
+            (else
+              (do (call ospan::span_attr_str s "job.outcome" "retried"))
+              (let _c3 (call omet::counter_add (get m retried) 1))))
+          (do (call ospan::span_set_error s error_msg))))
+      (let dur_ns (call ospan::span_end_at s end_ns))
+      (let dur_ms (div dur_ns 1000000))
+      (do (call omet::hist_observe (get m exec_duration_ms) dur_ms))
+      (let _p (call ospan::span_batch_push batch s))
+      (ret dur_ns)))
+
+  (fn job_otel_record_enqueue
+    (params (mut m JobOtelMetrics))
+    (eff async)
+    (ret unit)
+    (body (let _1 (call omet::counter_add (get m enqueued) 1)) (ret unit)))
+
+  (fn job_otel_record_reclaimed
+    (params (mut m JobOtelMetrics) (val count i64))
+    (eff async)
+    (ret unit)
+    (body
+      (if (gt count 0) (then (let _1 (call omet::counter_add (get m reclaimed) count))))
+      (ret unit)))
+
+  (fn job_otel_record_outbox
+    (params (mut m JobOtelMetrics) (val published bool))
+    (eff async)
+    (ret unit)
+    (body
+      (if published
+        (then (let _1 (call omet::counter_add (get m outbox_published) 1)))
+        (else (let _2 (call omet::counter_add (get m outbox_failed) 1))))
+      (ret unit)))
+
+  (fn job_otel_sync_stats
+    (params (mut m JobOtelMetrics) (ref stats jc::JobStats))
+    (eff async)
+    (ret unit)
+    (body
+      (do (call omet::gauge_set (get m in_flight) (get stats running)))
+      (do (call omet::gauge_set (get m pending_depth) (get stats pending)))
+      (do (call omet::gauge_set (get m dlq_depth) (get stats dead_letter)))
+      (ret unit)))
+
+  (fn job_otel_prometheus_text
+    (params (ref m JobOtelMetrics))
+    (eff alloc async io)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 2048))
+      (do (call omet::prom_push_counter o (get m enqueued)))
+      (do (call omet::prom_push_counter o (get m claimed)))
+      (do (call omet::prom_push_counter o (get m completed)))
+      (do (call omet::prom_push_counter o (get m retried)))
+      (do (call omet::prom_push_counter o (get m dead_lettered)))
+      (do (call omet::prom_push_counter o (get m reclaimed)))
+      (do (call omet::prom_push_counter o (get m outbox_published)))
+      (do (call omet::prom_push_counter o (get m outbox_failed)))
+      (do (call omet::prom_push_gauge o (get m in_flight)))
+      (do (call omet::prom_push_gauge o (get m pending_depth)))
+      (do (call omet::prom_push_gauge o (get m dlq_depth)))
+      (do (call omet::prom_push_hist o (get m exec_duration_ms)))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 32) (then (ret "# TYPE jobs_enqueued_total counter\njobs_enqueued_total 0\n")))
+      (ret out)))
+
+  (fn job_otel_export_traces_json
+    (params (ref batch ospan::SpanBatch))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call otlp::encode_traces_json batch))))
+
+  (fn job_otel_export_all_otlp_json
+    (params (ref service_name bytes) (val ts_ns i64) (ref m JobOtelMetrics))
+    (eff alloc async io)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let_mut b (call otlp::metric_batch_new service_name))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m enqueued)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m claimed)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m completed)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m retried)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m dead_lettered)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m reclaimed)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m outbox_published)))
+      (do (call otlp::metric_batch_add_counter b ts_ns (get m outbox_failed)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m in_flight)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m pending_depth)))
+      (do (call otlp::metric_batch_add_gauge b ts_ns (get m dlq_depth)))
+      (do (call otlp::metric_batch_add_hist b ts_ns (get m exec_duration_ms)))
+      (ret (call otlp::metric_batch_finish_json b))))
+)
