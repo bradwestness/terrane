@@ -8,9 +8,10 @@ import re
 import sys
 
 REPO = "bradwestness/terrane"
-HOMEPAGE = f"https://github.com/{REPO}"
+REPO_URL = f"https://github.com/{REPO}"
+HOMEPAGE = "https://terrane.westness.cc/"
 LICENSE = "MIT"
-DESCRIPTION = "Agent-first, SMT-verified systems programming language compiling to WebAssembly and bare-metal AOT"
+DESCRIPTION = "Agent-first, SMT-verified systems language for WebAssembly and native AOT"
 
 
 def parse_sha256sums(path: pathlib.Path) -> dict[str, str]:
@@ -28,7 +29,7 @@ def parse_sha256sums(path: pathlib.Path) -> dict[str, str]:
 
 def render_homebrew(version: str, sums: dict[str, str]) -> str:
     tag = f"v{version}"
-    base = f"{HOMEPAGE}/releases/download/{tag}"
+    base = f"{REPO_URL}/releases/download/{tag}"
 
     arm_mac = sums.get("terrane-native-aarch64-apple-darwin.tar.gz")
     arm_lin = sums.get("terrane-native-aarch64-unknown-linux-gnu.tar.gz")
@@ -48,7 +49,6 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
     return f'''class Terrane < Formula
   desc "{DESCRIPTION}"
   homepage "{HOMEPAGE}"
-  version "{version}"
   license "{LICENSE}"
 
   depends_on "z3"
@@ -79,7 +79,7 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
   end
 
   test do
-    assert_match "terrane {version}", shell_output("#{{bin}}/terrane --version")
+    assert_match "terrane #{{version}}", shell_output("#{{bin}}/terrane --version")
     assert_match "std/core", shell_output("#{{bin}}/terrane std list core")
   end
 end
@@ -99,7 +99,7 @@ def render_scoop(version: str, sums: dict[str, str]) -> str:
         "license": LICENSE,
         "architecture": {
             "64bit": {
-                "url": f"{HOMEPAGE}/releases/download/{tag}/{win_zip}",
+                "url": f"{REPO_URL}/releases/download/{tag}/{win_zip}",
                 "hash": win_sha,
             }
         },
@@ -109,9 +109,9 @@ def render_scoop(version: str, sums: dict[str, str]) -> str:
         "autoupdate": {
             "architecture": {
                 "64bit": {
-                    "url": f"{HOMEPAGE}/releases/download/v$version/{win_zip}",
+                    "url": f"{REPO_URL}/releases/download/v$version/{win_zip}",
                     "hash": {
-                        "url": f"{HOMEPAGE}/releases/download/v$version/SHA256SUMS.txt",
+                        "url": f"{REPO_URL}/releases/download/v$version/SHA256SUMS.txt",
                         "regex": "$sha256\\s+\\*?$basename",
                     },
                 }
@@ -146,7 +146,7 @@ NestedInstallerFiles:
     PortableCommandAlias: terrane
 Installers:
   - Architecture: x64
-    InstallerUrl: {HOMEPAGE}/releases/download/{tag}/{win_zip}
+    InstallerUrl: {REPO_URL}/releases/download/{tag}/{win_zip}
     InstallerSha256: {win_sha.upper()}
 ManifestType: installer
 ManifestVersion: 1.6.0
