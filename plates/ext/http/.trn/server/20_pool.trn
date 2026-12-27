@@ -32,6 +32,7 @@
       (while (inv (and (ge ei 0) (le ei POOL_MAX_EXT_FDS))) (decreases (sub POOL_MAX_EXT_FDS ei)) (lt ei POOL_MAX_EXT_FDS)
         (store efds ei -1)
         (set ei (add ei 1)))
+      (let poll_cap (select (ge mux_fd 0) 4 (add cap 68)))
       (ret (new ConnPool
         lfd sig_fd mux_fd cap icap ocap fds
         (alloc cap) (alloc cap) (alloc cap) (alloc cap)
@@ -39,8 +40,8 @@
         (alloc_bytes (mul cap icap))
         (alloc_bytes (mul cap ocap))
         (alloc (mul POOL_MAX_EVENTS 2))
-        (alloc (add cap 68))
-        (alloc (add cap 68))
+        (alloc poll_cap)
+        (alloc poll_cap)
         -1 date_buf
         -1 (alloc 1) (alloc 1) (alloc 1) (alloc 6)
         (alloc_bytes 0) (alloc 1) (alloc 1)
@@ -62,7 +63,7 @@
     (body
       (let cap (select (lt max_conns 1) 1 (select (gt max_conns POOL_MAX_SLOTS) POOL_MAX_SLOTS max_conns)))
       (let ring_want (mul cap 2))
-      (let ring_ent (select (lt ring_want 256) 256 (select (gt ring_want 4096) 4096 ring_want)))
+      (let ring_ent (select (lt ring_want 256) 256 (select (gt ring_want 2048) 2048 ring_want)))
       (let ring (call http::uring_open ring_ent))
       (if (le ring 0)
         (then (ret (call pool_new_sized lfd sig_fd max_conns req_in_cap req_out_cap))))
@@ -85,7 +86,7 @@
       (let date_buf (alloc_bytes 29))
       (let init_d (call hw::format_http_date 0))
       (copy_bytes date_buf 0 init_d 0 29)
-      (let pbuf_n (select (gt cap 128) 512 256))
+      (let pbuf_n (select (gt cap 128) 256 128))
       (let pbuf_slab (alloc_bytes (mul pbuf_n URING_PBUF_SZ)))
       (let sqe_buf (alloc (mul URING_BATCH_CAP 4)))
       (let uf (alloc 6))

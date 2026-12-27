@@ -55,7 +55,7 @@ Emits the standard x86-64 function epilogue (`mov rsp, rbp; pop rbp; ret`).
 
 ### `x64_emit_rt_core(ctx: native/common/state::EmitState) -> unit`
 
-Emits OS-independent x86-64 runtime helpers (`__rt_alloc_zero`, `__rt_copy_bytes`, and in-memory `db.*` KV helpers) and records their code offsets in `ctx.st`.
+Emits OS-independent x86-64 runtime helpers (`__rt_alloc_zero` with per-thread high-water-mark lazy zeroing of virgin OS-zeroed pages via `[arena_end - 8]` and `arena_end - 16` OOM ceiling, `__rt_copy_bytes`, and in-memory `db.*` KV helpers) and records their code offsets in `ctx.st`.
 
 ### `x64_compile_fns_and_patch(ctx: native/common/state::EmitState, src: bytes, ast: buf) -> unit`
 
