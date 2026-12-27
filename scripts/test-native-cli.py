@@ -27438,8 +27438,49 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             app_root = b_mac / "Terrane Host Telemetry.app" / "Contents"
             plist = (app_root / "Info.plist").read_text(encoding="utf-8")
             assert "cc.terrane.terrane-host-telemetry" in plist and "<key>LSUIElement</key>" in plist and "<key>NSRequiresAquaSystemAppearance</key>" in plist, plist
+            assert "<string>terrane-host-telemetry.icns</string>" in plist, plist
             assert (app_root / "MacOS" / "terrane-host-telemetry").exists()
             assert (app_root / "Resources" / "terrane-host-telemetry.svg").exists()
+            icns_raw = (app_root / "Resources" / "terrane-host-telemetry.icns").read_bytes()
+            assert icns_raw[:4] == b"icns" and struct.unpack(">I", icns_raw[4:8])[0] == len(icns_raw)
+            icns_chunks = {}
+            pos = 8
+            while pos + 8 <= len(icns_raw):
+                ctag = icns_raw[pos:pos + 4]
+                clen = struct.unpack(">I", icns_raw[pos + 4:pos + 8])[0]
+                assert clen >= 8 and pos + clen <= len(icns_raw)
+                icns_chunks[ctag] = icns_raw[pos + 8:pos + clen]
+                pos += clen
+            assert b"ic07" in icns_chunks and b"icp6" in icns_chunks, list(icns_chunks.keys())
+
+            def _verify_png(blob: bytes, exp_sz: int) -> None:
+                import zlib
+                assert blob[:8] == b"\x89PNG\r\n\x1a\n", blob[:8]
+                p = 8
+                idat = bytearray()
+                saw_ihdr = False
+                saw_iend = False
+                while p + 12 <= len(blob):
+                    ln = struct.unpack(">I", blob[p:p + 4])[0]
+                    tag = blob[p + 4:p + 8]
+                    data = blob[p + 8:p + 8 + ln]
+                    crc_got = struct.unpack(">I", blob[p + 8 + ln:p + 12 + ln])[0]
+                    assert (zlib.crc32(tag + data) & 0xFFFFFFFF) == crc_got, f"PNG CRC mismatch in {tag!r}"
+                    if tag == b"IHDR":
+                        w, h, depth, ctype = struct.unpack(">IIBB", data[:10])
+                        assert (w, h, depth, ctype) == (exp_sz, exp_sz, 8, 6), (w, h, depth, ctype)
+                        saw_ihdr = True
+                    elif tag == b"IDAT":
+                        idat.extend(data)
+                    elif tag == b"IEND":
+                        saw_iend = True
+                    p += 12 + ln
+                assert saw_ihdr and saw_iend
+                raw_px = zlib.decompress(bytes(idat))
+                assert len(raw_px) == exp_sz * (1 + exp_sz * 4), len(raw_px)
+
+            _verify_png(icns_chunks[b"ic07"], 128)
+            _verify_png(icns_chunks[b"icp6"], 64)
 
             j_win = json.loads(
                 run_cmd(
@@ -27451,7 +27492,41 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             wmf = (b_win / "terrane-host-telemetry.exe.manifest").read_text(encoding="utf-8")
             assert "PerMonitorV2" in wmf and 'name="terrane-host-telemetry"' in wmf, wmf
             ico_raw = (b_win / "terrane-host-telemetry.ico").read_bytes()
-            assert len(ico_raw) == 1150 and ico_raw[:6] == b"\x00\x00\x01\x00\x01\x00", (len(ico_raw), ico_raw[:6])
+            assert ico_raw[:6] == b"\x00\x00\x01\x00\x01\x00" and ico_raw[6] == 64 and ico_raw[7] == 64
+            ico_sz, ico_off = struct.unpack("<II", ico_raw[14:22])
+            _verify_png(ico_raw[ico_off:ico_off + ico_sz], 64)
+            # Parse Windows PE32+ executable to verify embedded .rsrc (RT_ICON, RT_GROUP_ICON, RT_MANIFEST)
+            exe_raw = (b_win / "terrane-host-telemetry.exe").read_bytes()
+            assert exe_raw[:2] == b"MZ"
+            lfanew = struct.unpack("<I", exe_raw[60:64])[0]
+            assert exe_raw[lfanew:lfanew + 4] == b"PE\x00\x00"
+            num_sec = struct.unpack("<H", exe_raw[lfanew + 6:lfanew + 8])[0]
+            size_opt = struct.unpack("<H", exe_raw[lfanew + 20:lfanew + 22])[0]
+            opt_off = lfanew + 24
+            assert num_sec == 3, num_sec
+            rsrc_dir_rva, rsrc_dir_sz = struct.unpack("<II", exe_raw[opt_off + 128:opt_off + 136])
+            sec_off = opt_off + size_opt + 2 * 40
+            sec_name = exe_raw[sec_off:sec_off + 8].rstrip(b"\x00")
+            sec_vsz, sec_rva, sec_rsz, sec_rptr = struct.unpack("<IIII", exe_raw[sec_off + 8:sec_off + 24])
+            assert sec_name == b".rsrc" and sec_rva == rsrc_dir_rva and sec_vsz == rsrc_dir_sz, (sec_name, sec_rva, rsrc_dir_rva)
+            rsrc_blob = exe_raw[sec_rptr:sec_rptr + sec_vsz]
+            root_id_cnt = struct.unpack("<H", rsrc_blob[14:16])[0]
+            assert root_id_cnt == 3, root_id_cnt
+            found_types = {}
+            for idx in range(root_id_cnt):
+                tid, toff = struct.unpack("<II", rsrc_blob[16 + idx * 8:24 + idx * 8])
+                assert toff & 0x80000000
+                l2 = toff & 0x7FFFFFFF
+                _, l2_off = struct.unpack("<II", rsrc_blob[l2 + 16:l2 + 24])
+                l3 = l2_off & 0x7FFFFFFF
+                _, de_off = struct.unpack("<II", rsrc_blob[l3 + 16:l3 + 24])
+                d_rva, d_sz = struct.unpack("<II", rsrc_blob[de_off:de_off + 8])
+                d_off = d_rva - sec_rva
+                found_types[tid] = rsrc_blob[d_off:d_off + d_sz]
+            assert set(found_types.keys()) == {3, 14, 24}, found_types.keys()
+            _verify_png(found_types[3], 64)
+            assert found_types[14][:6] == b"\x00\x00\x01\x00\x01\x00" and struct.unpack("<H", found_types[14][18:20])[0] == 1
+            assert b"PerMonitorV2" in found_types[24] and b'name="terrane-host-telemetry"' in found_types[24]
 
             # 5. terrane install examples/host_telemetry into isolated -o prefix
             inst_dir = ws / "install-prefix"
