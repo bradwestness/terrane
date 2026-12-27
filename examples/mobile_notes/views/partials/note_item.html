@@ -1,0 +1,23 @@
+<!-- @params idx: bytes, title: bytes, done: bool -->
+<div class="note@if (done) done@endif">
+  <button type="button" class="note-toggle" aria-label="Toggle note" pave-action="toggle?{{ idx }}">
+    @if (done)
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"></circle>
+      <path d="m9 12 2 2 4-4"></path>
+    </svg>
+    @else
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"></circle>
+    </svg>
+    @endif
+  </button>
+  <span class="note-title">{{ title }}</span>
+  <button type="button" class="note-del" aria-label="Delete note" pave-action="delete?{{ idx }}">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6h18"></path>
+      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+    </svg>
+  </button>
+</div>

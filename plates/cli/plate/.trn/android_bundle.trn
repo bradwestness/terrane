@@ -1,0 +1,200 @@
+; Pure Android Gradle project & Kotlin WebView shell generator (`cli/plate/android_bundle`).
+(module cli/plate/android_bundle
+  (use std/alloc/str_buf as sb)
+
+  (fn is_ascii_alpha
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))))))
+
+  (fn is_ascii_digit
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge c 48) (le c 57)))))
+
+  (fn to_lower_ascii
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
+      (ret c)))
+
+  (fn push_xml_escaped
+    (params (mut out sb::StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data))) (le (len src) 128)))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (switch c
+          (case 38 (do (call sb::str_buf_push_bytes out "&amp;")))
+          (case 60 (do (call sb::str_buf_push_bytes out "&lt;")))
+          (case 62 (do (call sb::str_buf_push_bytes out "&gt;")))
+          (case 34 (do (call sb::str_buf_push_bytes out "&quot;")))
+          (case 39 (do (call sb::str_buf_push_bytes out "&apos;")))
+          (default (if (ge c 32) (then (do (call sb::str_buf_push_u8 out c))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn android_package_id
+    (params (ref app_id bytes))
+    (eff alloc)
+    (req (le (len app_id) 128))
+    (ens (and (ge (len result) 3) (le (len result) 160)))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 160))
+      (let n (len app_id))
+      (let_mut dots 0)
+      (let_mut seg_len 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge dots 0) (le dots i) (ge seg_len 0) (le seg_len (mul i 2)))) (decreases (sub n i)) (lt i n)
+        (let raw_c (load_u8 app_id i))
+        (let c (call to_lower_ascii raw_c))
+        (if (eq c 46)
+          (then
+            (if (gt seg_len 0)
+              (then
+                (do (call sb::str_buf_push_u8 out 46))
+                (set dots (add dots 1))
+                (set seg_len 0))))
+          (elif (or (call is_ascii_alpha c) (call is_ascii_digit c) (eq c 95) (eq c 45))
+            (let norm (select (eq c 45) 95 c))
+            (if (and (eq seg_len 0) (not (call is_ascii_alpha norm)))
+              (then
+                (do (call sb::str_buf_push_u8 out 97))
+                (set seg_len 1)))
+            (do (call sb::str_buf_push_u8 out norm))
+            (set seg_len (add seg_len 1))))
+        (set i (add i 1)))
+      (if (and (eq seg_len 0) (gt dots 0))
+        (then (do (call sb::str_buf_push_bytes out "app"))))
+      (let cleaned (call sb::str_buf_finish out))
+      (if (eq (len cleaned) 0)
+        (then (ret "dev.terrane.app")))
+      (if (eq dots 0)
+        (then
+          (let pref (call sb::str_buf_new 160))
+          (do (call sb::str_buf_push_bytes pref "dev.terrane."))
+          (do (call sb::str_buf_push_bytes pref cleaned))
+          (let res (call sb::str_buf_finish pref))
+          (if (or (lt (len res) 3) (gt (len res) 160)) (then (ret "dev.terrane.app")))
+          (ret res)))
+      (if (or (lt (len cleaned) 3) (gt (len cleaned) 160)) (then (ret "dev.terrane.app")))
+      (ret cleaned)))
+
+  (fn android_package_path
+    (params (ref pkg_id bytes))
+    (eff alloc)
+    (req (le (len pkg_id) 160))
+    (ens (eq (len result) (len pkg_id)))
+    (ret bytes)
+    (body
+      (let n (len pkg_id))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 pkg_id i))
+        (store_u8 out i (select (eq c 46) 47 c))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn render_android_settings_gradle
+    (params (ref pkg_id bytes))
+    (eff alloc)
+    (req (le (len pkg_id) 160))
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes out "pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\nrootProject.name = \""))
+      (if (gt (len pkg_id) 0)
+        (then (do (call sb::str_buf_push_bytes out pkg_id)))
+        (else (do (call sb::str_buf_push_bytes out "dev.terrane.app"))))
+      (do (call sb::str_buf_push_bytes out "\"\ninclude(\":app\")\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 64) (then (ret "pluginManagement { repositories { google(); mavenCentral() } }\ninclude(\":app\")\n")))
+      (ret res)))
+
+  (fn render_android_root_build_gradle
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (ret "plugins {\n    id(\"com.android.application\") version \"9.5.3\" apply false\n}\n")))
+
+  (fn render_android_gradle_properties
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (ret "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.nonTransitiveRClass=true\n")))
+
+  (fn render_android_app_build_gradle
+    (params (ref pkg_id bytes))
+    (eff alloc)
+    (req (le (len pkg_id) 160))
+    (ens (ge (len result) 128))
+    (ret bytes)
+    (body
+      (let safe_pkg (select (gt (len pkg_id) 0) pkg_id "dev.terrane.app"))
+      (let out (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_bytes out "plugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \""))
+      (do (call sb::str_buf_push_bytes out safe_pkg))
+      (do (call sb::str_buf_push_bytes out "\"\n    compileSdk = 36\n\n    defaultConfig {\n        applicationId = \""))
+      (do (call sb::str_buf_push_bytes out safe_pkg))
+      (do (call sb::str_buf_push_bytes out "\"\n        minSdk = 26\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"1.0.0\"\n    }\n\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n}\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 128) (then (ret (alloc_bytes 128))))
+      (ret res)))
+
+  (fn render_android_manifest_xml
+    (params (ref app_name bytes))
+    (eff alloc)
+    (req (le (len app_name) 128))
+    (ens (ge (len result) 128))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_bytes out "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.VIBRATE\" />\n    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n    <application\n        android:allowBackup=\"false\"\n        android:icon=\"@mipmap/ic_launcher\"\n        android:label=\""))
+      (if (gt (len app_name) 0)
+        (then (do (call push_xml_escaped out app_name)))
+        (else (do (call sb::str_buf_push_bytes out "Pave Mobile"))))
+      (do (call sb::str_buf_push_bytes out "\"\n        android:theme=\"@android:style/Theme.DeviceDefault.NoActionBar\">\n        <activity\n            android:name=\".MainActivity\"\n            android:configChanges=\"orientation|screenSize|uiMode|keyboardHidden\"\n            android:exported=\"true\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\" />\n                <category android:name=\"android.intent.category.LAUNCHER\" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 128) (then (ret (alloc_bytes 128))))
+      (ret res)))
+
+  (fn render_android_main_activity_kt
+    (params (ref pkg_id bytes))
+    (eff alloc)
+    (req (le (len pkg_id) 160))
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body
+      (let safe_pkg (select (gt (len pkg_id) 0) pkg_id "dev.terrane.app"))
+      (let out (call sb::str_buf_new 4096))
+      (do (call sb::str_buf_push_bytes out "package "))
+      (do (call sb::str_buf_push_bytes out safe_pkg))
+      (do (call sb::str_buf_push_bytes out "\n\nimport android.annotation.SuppressLint\nimport android.app.Activity\nimport android.app.Notification\nimport android.app.NotificationChannel\nimport android.app.NotificationManager\nimport android.content.Context\nimport android.content.Intent\nimport android.content.res.Configuration\nimport android.graphics.Color\nimport android.hardware.biometrics.BiometricPrompt\nimport android.net.Uri\nimport android.os.Build\nimport android.os.Bundle\nimport android.os.CancellationSignal\nimport android.os.VibrationEffect\nimport android.os.Vibrator\nimport android.util.Base64\nimport android.view.HapticFeedbackConstants\nimport android.view.WindowInsetsController\nimport android.webkit.JavascriptInterface\nimport android.webkit.WebResourceRequest\nimport android.webkit.WebView\nimport android.webkit.WebViewClient\nimport java.io.BufferedReader\nimport java.io.File\nimport java.io.InputStreamReader\nimport java.io.OutputStream\nimport java.nio.ByteBuffer\nimport java.nio.ByteOrder\nimport java.nio.charset.StandardCharsets\nimport java.util.concurrent.Executors\n\n"))
+      (do (call sb::str_buf_push_bytes out "class MainActivity : Activity() {\n    private lateinit var webView: WebView\n    private var appProc: Process? = null\n    private var procStdin: OutputStream? = null\n    private val writeExec = Executors.newSingleThreadExecutor()\n\n    companion object {\n        private const val EV_INIT = 1\n        private const val EV_ACTION = 2\n        private const val EV_RESUME = 3\n        private const val EV_PAUSE = 4\n        private const val EV_BACK = 5\n        private const val EV_THEME_DARK = 6\n        private const val EV_THEME_LIGHT = 7\n        private const val EV_DEEP_LINK = 8\n        private const val EV_BIOMETRIC_OK = 9\n        private const val EV_BIOMETRIC_FAIL = 10\n\n        private const val CMD_LOAD_HTML = 1\n        private const val CMD_EVAL_JS = 2\n        private const val CMD_HAPTIC = 3\n        private const val CMD_SHARE = 4\n        private const val CMD_NOTIFY = 5\n        private const val CMD_OPEN_URL = 6\n        private const val CMD_STATUS_BAR = 7\n        private const val CMD_SECURE_SET = 8\n        private const val CMD_BIOMETRIC_AUTH = 9\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    inner class PaveBridge {\n        @JavascriptInterface\n        fun postMessage(token: String) {\n            sendEvent(EV_ACTION, token.toByteArray(StandardCharsets.UTF_8))\n        }\n    }\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        webView = WebView(this).apply {\n            settings.javaScriptEnabled = true\n            settings.domStorageEnabled = true\n            settings.allowFileAccess = false\n            settings.allowContentAccess = false\n            addJavascriptInterface(PaveBridge(), \"PaveAndroid\")\n            webViewClient = object : WebViewClient() {\n                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {\n                    val u = req.url?.toString() ?: return false\n                    if (u.startsWith(\"https://pave.local/\")) return false\n                    openExternalUrl(u)\n                    return true\n                }\n            }\n        }\n        setContentView(webView)\n        startTerraneCore()\n        sendEvent(EV_INIT, ByteArray(0))\n        sendThemeEvent(resources.configuration)\n        intent?.dataString?.let { sendEvent(EV_DEEP_LINK, it.toByteArray(StandardCharsets.UTF_8)) }\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    private fun startTerraneCore() {\n        val bin = File(applicationInfo.nativeLibraryDir, \"libpave_app.so\")\n        val pb = ProcessBuilder(bin.absolutePath, \"--mobile-stdio\")\n        val p = pb.start()\n        appProc = p\n        procStdin = p.outputStream\n        Thread {\n            BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.US_ASCII)).use { reader ->\n                while (true) {\n                    val line = reader.readLine() ?: break\n                    val trimmed = line.trim()\n                    if (trimmed.isEmpty()) continue\n                    val batch = Base64.decode(trimmed, Base64.DEFAULT)\n                    runOnUiThread { applyCommandBatch(batch) }\n                }\n            }\n        }.apply { isDaemon = true; start() }\n    }\n\n    private fun sendEvent(kind: Int, payload: ByteArray) {\n        val frame = ByteBuffer.allocate(5 + payload.size).order(ByteOrder.LITTLE_ENDIAN)\n            .put(kind.toByte())\n            .putInt(payload.size)\n            .put(payload)\n            .array()\n        val line = Base64.encodeToString(frame, Base64.NO_WRAP) + \"\\n\"\n        writeExec.execute {\n            try {\n                procStdin?.write(line.toByteArray(StandardCharsets.US_ASCII))\n                procStdin?.flush()\n            } catch (_: Exception) {}\n        }\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    private fun applyCommandBatch(batch: ByteArray) {\n        if (batch.size < 4) return\n        val bb = ByteBuffer.wrap(batch).order(ByteOrder.LITTLE_ENDIAN)\n        val count = bb.int\n        for (i in 0 until count) {\n            if (bb.remaining() < 5) break\n            val tag = bb.get().toInt() and 0xFF\n            val len = bb.int\n            if (len < 0 || len > bb.remaining()) break\n            val payload = ByteArray(len)\n            bb.get(payload)\n            applyCommand(tag, payload)\n        }\n    }\n\n    private fun splitPair(payload: ByteArray): Pair<String, String> {\n        val nul = payload.indexOf(0.toByte())\n        if (nul < 0) return Pair(String(payload, StandardCharsets.UTF_8), \"\")\n        val a = String(payload, 0, nul, StandardCharsets.UTF_8)\n        val b = String(payload, nul + 1, payload.size - nul - 1, StandardCharsets.UTF_8)\n        return Pair(a, b)\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    private fun applyCommand(tag: Int, payload: ByteArray) {\n        when (tag) {\n            CMD_LOAD_HTML -> webView.loadDataWithBaseURL(\"https://pave.local/\", String(payload, StandardCharsets.UTF_8), \"text/html\", \"UTF-8\", null)\n            CMD_EVAL_JS -> webView.evaluateJavascript(String(payload, StandardCharsets.UTF_8), null)\n            CMD_HAPTIC -> triggerHaptic(if (payload.isNotEmpty()) payload[0].toInt() and 0xFF else 1)\n            CMD_SHARE -> {\n                val (title, text) = splitPair(payload)\n                val intent = Intent(Intent.ACTION_SEND).apply {\n                    type = \"text/plain\"\n                    putExtra(Intent.EXTRA_SUBJECT, title)\n                    putExtra(Intent.EXTRA_TEXT, text)\n                }\n                startActivity(Intent.createChooser(intent, title))\n            }\n            CMD_NOTIFY -> {\n                val (title, body) = splitPair(payload)\n                postLocalNotification(title, body)\n            }\n            CMD_OPEN_URL -> openExternalUrl(String(payload, StandardCharsets.UTF_8))\n            CMD_STATUS_BAR -> applyStatusBarTheme(payload.isNotEmpty() && payload[0].toInt() != 0)\n            CMD_SECURE_SET -> {\n                val (k, v) = splitPair(payload)\n                getSharedPreferences(\"pave_secure\", Context.MODE_PRIVATE).edit().putString(k, v).apply()\n            }\n            CMD_BIOMETRIC_AUTH -> runBiometricPrompt(String(payload, StandardCharsets.UTF_8))\n        }\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    private fun triggerHaptic(style: Int) {\n        val ms = when (style) { 1 -> 12L; 2 -> 24L; 3 -> 40L; 4 -> 18L; else -> 55L }\n        webView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)\n        @Suppress(\"DEPRECATION\")\n        val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator\n        vib?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))\n    }\n\n    private fun openExternalUrl(url: String) {\n        val low = url.lowercase()\n        if (!(low.startsWith(\"https://\") || low.startsWith(\"http://\") || low.startsWith(\"mailto:\") || low.startsWith(\"tel:\"))) return\n        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))\n    }\n\n    private fun postLocalNotification(title: String, body: String) {\n        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager\n        val chId = \"pave_default\"\n        nm.createNotificationChannel(NotificationChannel(chId, \"Pave\", NotificationManager.IMPORTANCE_DEFAULT))\n        val n = Notification.Builder(this, chId).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body).build()\n        nm.notify(1, n)\n    }\n\n"))
+      (do (call sb::str_buf_push_bytes out "    private fun applyStatusBarTheme(dark: Boolean) {\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {\n            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS\n            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)\n        }\n        @Suppress(\"DEPRECATION\")\n        window.statusBarColor = if (dark) Color.parseColor(\"#0F172A\") else Color.parseColor(\"#F8FAFC\")\n    }\n\n    private fun runBiometricPrompt(reason: String) {\n        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {\n            sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0))\n            return\n        }\n        val prompt = BiometricPrompt.Builder(this)\n            .setTitle(reason.ifEmpty { \"Authenticate\" })\n            .setNegativeButton(\"Cancel\", mainExecutor) { _, _ -> sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0)) }\n            .build()\n        prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {\n            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { sendEvent(EV_BIOMETRIC_OK, ByteArray(0)) }\n            override fun onAuthenticationFailed() { sendEvent(EV_BIOMETRIC_FAIL, ByteArray(0)) }\n        })\n    }\n\n    private fun sendThemeEvent(cfg: Configuration) {\n        val dark = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES\n        sendEvent(if (dark) EV_THEME_DARK else EV_THEME_LIGHT, ByteArray(0))\n    }\n\n    override fun onResume() { super.onResume(); sendEvent(EV_RESUME, ByteArray(0)) }\n    override fun onPause() { super.onPause(); sendEvent(EV_PAUSE, ByteArray(0)) }\n    override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); sendThemeEvent(newConfig) }\n    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.dataString?.let { sendEvent(EV_DEEP_LINK, it.toByteArray(StandardCharsets.UTF_8)) } }\n    @Deprecated(\"Deprecated in Java\")\n    override fun onBackPressed() { sendEvent(EV_BACK, ByteArray(0)) }\n    override fun onDestroy() {\n        super.onDestroy()\n        try { procStdin?.close() } catch (_: Exception) {}\n        appProc?.destroy()\n        writeExec.shutdownNow()\n    }\n}\n"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 512) (then (ret (alloc_bytes 512))))
+      (ret res)))
+)

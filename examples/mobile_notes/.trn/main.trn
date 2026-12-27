@@ -1,0 +1,57 @@
+; Executable entrypoint for Pave Mobile Notes (`--mobile-stdio` / `--selftest`).
+(module mobile_notes/main
+  (use std/cli/args as cli)
+  (use ffi/pave_mobile/app as mob)
+  (use mobile_notes/core as core)
+  (use mobile_notes/controller as ctl)
+
+  (fn run_selftest
+    (params)
+    (eff alloc io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let app (call mob::mobile_app_new))
+      (let store (call core::notes_store_new))
+      (let ev_init (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_INIT "")))
+      (do (call ctl::handle_mobile_event app store ev_init))
+      (let b0 (call mob::mobile_app_take_commands app))
+      (if (lt (call mob::mobile_cmd_count b0) 3)
+        (then (do (host io.write_err "selftest failed: init batch\n")) (ret 1)))
+      (let ev_add (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_ACTION "add?title=Ship+Android")))
+      (do (call ctl::handle_mobile_event app store ev_add))
+      (let b1 (call mob::mobile_app_take_commands app))
+      (if (ne (call core::notes_count store) 3)
+        (then (do (host io.write_err "selftest failed: note count\n")) (ret 1)))
+      (if (lt (call mob::mobile_cmd_count b1) 3)
+        (then (do (host io.write_err "selftest failed: add batch\n")) (ret 1)))
+      (do (host io.write_bytes "mobile_notes selftest ok\n"))
+      (ret 0)))
+
+  (fn main
+    (params)
+    (eff alloc io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let args (host io.args))
+      (if (call cli::has_flag args "--selftest" "")
+        (then (ret (call run_selftest))))
+      (let app (call mob::mobile_app_new))
+      (let store (call core::notes_store_new))
+      (let_mut running true)
+      (while (inv (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
+        running
+        (let line (host io.read_line))
+        (if (eq (len line) 0)
+          (then (set running false))
+          (else
+            (if (le (len line) 349528)
+              (then
+                (let ev (call mob::mobile_stdio_decode_line line))
+                (do (call ctl::handle_mobile_event app store ev))))
+            (let batch (call mob::mobile_app_take_commands app))
+            (let out_line (call mob::mobile_stdio_encode_line batch))
+            (do (host io.write_bytes out_line)))))
+      (ret 0)))
+)
