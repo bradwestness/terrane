@@ -27969,8 +27969,10 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert off == len(raw), f"trailing TLV bytes: {off} != {len(raw)}"
             return cmds
 
-        # 1. Pure Z3 verification & zero-device unit tests for ffi/pave_mobile/*, cli/plate/{app_manifest,android_bundle}, examples/mobile_notes
+        # 1. Pure Z3 verification & zero-device unit tests for ffi/pave_mobile/*, ext/pave/storage, ext/sqlite/migrate, cli/plate/*, examples/mobile_notes
         run_cmd([self.terrane, "verify", "plates/ffi/pave_mobile"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/pave/storage.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/sqlite/migrate.trn.v.md"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "plates/cli/plate/app_manifest.trn.v.md"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "plates/cli/plate/android_bundle.trn.v.md"], cwd=self.repo_root)
         run_cmd([self.terrane, "verify", "examples/mobile_notes"], cwd=self.repo_root)
@@ -28034,6 +28036,9 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert "shouldInterceptRequest" in main_kt and "https://pave.local/media/" in main_kt
             assert "SensorEventListener" in main_kt and "unregisterListener(this)" in main_kt
             assert "sendPermDenied" in main_kt
+            assert 'environment()["PAVE_DATA_DIR"] = filesDir.absolutePath' in main_kt
+            assert 'File(filesDir, "pave_media")' in main_kt
+            assert "waitFor(300, TimeUnit.MILLISECONDS)" in main_kt
             icon_png = (out_dir / "app/src/main/res/mipmap-xxhdpi/ic_launcher.png").read_bytes()
             assert icon_png[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in icon_png
             pw, ph = struct.unpack_from(">II", icon_png, 16)
@@ -28053,6 +28058,10 @@ Exercises lazy HWM zeroing and returns `0` on success.
             loc_pay = struct.pack("<IBqqqq", 102, 1, 449778000, -932650000, 12, 250)
             sensor_pay = struct.pack("<Bqqqq", 1, -450, 9810, 120, 5000)
 
+            data_dir = Path(td) / "pave_data"
+            env_p = dict(os.environ)
+            env_p["PAVE_DATA_DIR"] = str(data_dir)
+
             stdin_wire = (
                 encode_tlv_event_line(1, b"")  # INIT
                 + encode_tlv_event_line(2, b"add?title=Ship+%3Cb%3EMobile%3C%2Fb%3E")  # ACTION add (XSS escape check)
@@ -28065,17 +28074,19 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 + encode_tlv_event_line(15, loc_pay)  # LOCATION fix
                 + encode_tlv_event_line(2, b"toggle-sensor")  # ACTION toggle-sensor -> CMD_SENSOR_START
                 + encode_tlv_event_line(14, sensor_pay)  # SENSOR accel sample
+                + encode_tlv_event_line(4, b"")  # PAUSE -> PRAGMA wal_checkpoint(PASSIVE)
             )
             proc = subprocess.run(
                 [str(host_bin), "--mobile-stdio"],
                 input=stdin_wire,
                 capture_output=True,
+                env=env_p,
                 timeout=15.0,
                 check=False,
             )
             assert proc.returncode == 0, f"--mobile-stdio failed ({proc.returncode}): {proc.stderr!r}"
             out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-            assert len(out_lines) == 11, f"expected 11 TLV batch responses, got {len(out_lines)}"
+            assert len(out_lines) == 12, f"expected 12 TLV batch responses, got {len(out_lines)}"
 
             b_init = decode_tlv_batch_line(out_lines[0])
             assert [t for t, _ in b_init] == [1, 7, 2], f"unexpected init tags: {[t for t, _ in b_init]}"
@@ -28113,6 +28124,26 @@ Exercises lazy HWM zeroing and returns `0` on success.
 
             b_samp = decode_tlv_batch_line(out_lines[10])
             assert [t for t, _ in b_samp] == [2] and b"Tilt X:-450 Y:9810 mg" in b_samp[0][1]
+
+            # 4. Simulate app restart / APK update against the same PAVE_DATA_DIR and verify SQLite durability
+            db_file = data_dir / "notes.db"
+            assert db_file.exists() and db_file.stat().st_size > 4096, f"missing persisted notes.db at {db_file}"
+            proc2 = subprocess.run(
+                [str(host_bin), "--mobile-stdio"],
+                input=encode_tlv_event_line(1, b""),
+                capture_output=True,
+                env=env_p,
+                timeout=15.0,
+                check=False,
+            )
+            assert proc2.returncode == 0, f"restart --mobile-stdio failed ({proc2.returncode}): {proc2.stderr!r}"
+            re_lines = [ln for ln in proc2.stdout.splitlines() if ln.strip()]
+            assert len(re_lines) == 1
+            b_re = decode_tlv_batch_line(re_lines[0])
+            re_html = b_re[0][1]
+            assert b"&lt;b&gt;Mobile&lt;/b&gt;" in re_html, "persisted note did not survive restart"
+            assert b"https://pave.local/media/snap_9" in re_html, "persisted photo_url did not survive restart"
+            assert b"44.9778, -93.2650 (~12m)" in re_html, "persisted gps_text did not survive restart"
 
     def all_tests(self) -> list:
         return [

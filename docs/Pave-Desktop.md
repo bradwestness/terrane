@@ -155,6 +155,12 @@ Declare mobile hardware permissions once in `_plate.trn.v.md` under `## App`:
 
 `terrane bundle --target android-arm64` emits **only** the matching Android `<uses-permission>` entries (`VIBRATE`, `CAMERA`, `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`) — omitting undeclared permissions like `POST_NOTIFICATIONS` or `USE_BIOMETRIC`.
 
+### Durable Persistence Across Deploys & App Updates (`ext/pave/storage` + `ext/sqlite/migrate`)
+
+Across Pave Web, Pave Desktop, and Pave Mobile, apps resolve their persistent storage directory via `ext/pave/storage::ensure_app_data_dir(app_id)` (checking `PAVE_DATA_DIR` first, then Linux `$XDG_DATA_HOME`/`~/.local/share`, macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, or `./data/<slug>` — never `.terrane/`):
+- **Android:** `MainActivity.kt` passes `PAVE_DATA_DIR = filesDir.absolutePath`, stores captured photos in `filesDir/pave_media` (surviving cache eviction and APK updates), and waits up to 300 ms on `onDestroy()` for clean SQLite shutdown.
+- **SQLite lifecycle:** Open DBs with `ext/sqlite/migrate::configure_production` + versioned `apply_migration`, call `checkpoint_wal(db)` on `MOBILE_EVENT_PAUSE`, and call `checkpoint_and_close(db)` on shutdown (`examples/mobile_notes/store.trn.v.md` & `examples/notes/_plate.trn.v.md`).
+
 ### Reference App: `examples/mobile_notes` (~68 KB ARM64 Core, ~914 KB Debug APK)
 
 [`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) pairs compile-time verified mobile-first `views/index.html` + `views/partials/{notes_list,note_item}.html` (`viewport-fit=cover`, `env(safe-area-inset-*)`, Lucide SVG icons, `<form pave-action="add">`, `<pave-copy>`) with a Z3-verified `Only: alloc` notes store (`core.trn.v.md`, `166/166` proofs) and pure controller (`controller.trn.v.md`, `146/146` proofs):

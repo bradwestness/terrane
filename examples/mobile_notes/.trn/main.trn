@@ -4,6 +4,7 @@
   (use ffi/pave_mobile/app as mob)
   (use mobile_notes/core as core)
   (use mobile_notes/controller as ctl)
+  (use mobile_notes/store as db_store)
 
   (fn run_selftest
     (params)
@@ -31,7 +32,7 @@
 
   (fn main
     (params)
-    (eff alloc io)
+    (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
     (body
@@ -41,6 +42,8 @@
       (let app (call mob::mobile_app_new))
       (let store (call core::notes_store_new))
       (let dev_state (call core::device_state_new))
+      (let db (call db_store::open_mobile_db))
+      (do (call db_store::load_state db store dev_state))
       (let_mut running true)
       (while (inv (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge (get store count) 0) (le (get store count) 32)))
         running
@@ -51,9 +54,15 @@
             (if (le (len line) 349528)
               (then
                 (let ev (call mob::mobile_stdio_decode_line line))
-                (do (call ctl::handle_mobile_event app store dev_state ev))))
+                (let kind (call mob::mobile_event_kind ev))
+                (do (call ctl::handle_mobile_event app store dev_state ev))
+                (if (or (eq kind mob::MOBILE_EVENT_ACTION) (eq kind mob::MOBILE_EVENT_MEDIA_RESULT) (eq kind mob::MOBILE_EVENT_LOCATION))
+                  (then (let _sv (call db_store::save_state db store dev_state))))
+                (if (eq kind mob::MOBILE_EVENT_PAUSE)
+                  (then (let _cp (call db_store::on_pause db))))))
             (let batch (call mob::mobile_app_take_commands app))
             (let out_line (call mob::mobile_stdio_encode_line batch))
             (do (host io.write_bytes out_line)))))
+      (let _cl (call db_store::on_shutdown db))
       (ret 0)))
 )

@@ -147,4 +147,21 @@
         (if (lt rs 0) (then (break)))
         (set pos (add rs 1)))
       (ret applied)))
+
+  (fn checkpoint_wal
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (not (call sq::is_open db)) (then (ret false)))
+      (ret (call sq::exec db "PRAGMA wal_checkpoint(PASSIVE);"))))
+
+  (fn checkpoint_and_close
+    (params (mut db sq::SqliteDb))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if (not (call sq::is_open db)) (then (ret false)))
+      (let _cp (call sq::exec db "PRAGMA wal_checkpoint(TRUNCATE);"))
+      (ret (call sq::close db))))
 )

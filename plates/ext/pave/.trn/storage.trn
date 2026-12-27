@@ -1,0 +1,161 @@
+; Cross-platform persistent app data directory resolver (`ext/pave/storage`).
+(module ext/pave/storage
+  (use std/alloc/str_buf as sb)
+
+  (fn is_slug_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122))
+               (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57))
+               (eq c 45) (eq c 95) (eq c 46)))))
+
+  (fn sanitize_app_slug
+    (params (ref app_id bytes))
+    (eff alloc)
+    (req (le (len app_id) 128))
+    (ens (and (ge (len result) 1) (le (len result) 96)))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 96))
+      (let n (len app_id))
+      (let_mut i 0)
+      (let_mut prev_dot false)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) 96))) (decreases (sub n i))
+        (and (lt i n) (lt (get out count) 96))
+        (let c (load_u8 app_id i))
+        (if (call is_slug_char c)
+          (then
+            (if (not (and (eq c 46) (or (eq (get out count) 0) prev_dot)))
+              (then
+                (do (call sb::str_buf_push_u8 out c))
+                (set prev_dot (eq c 46))))))
+        (set i (add i 1)))
+      (let cleaned (call sb::str_buf_finish out))
+      (if (or (eq (len cleaned) 0) (gt (len cleaned) 96))
+        (then (ret "pave-app")))
+      (ret cleaned)))
+
+  (fn trim_trailing_seps
+    (params (ref p bytes))
+    (eff alloc)
+    (req (le (len p) 1024))
+    (ens (le (len result) (len p)))
+    (ret bytes)
+    (body
+      (let_mut n (len p))
+      (while (inv (and (ge n 0) (le n (len p)))) (decreases n)
+        (and (gt n 1) (or (eq (load_u8 p (sub n 1)) 47) (eq (load_u8 p (sub n 1)) 92)))
+        (set n (sub n 1)))
+      (ret (subslice_bytes p 0 n))))
+
+  (fn join_dir
+    (params (ref base bytes) (ref sub bytes))
+    (eff alloc)
+    (req (and (le (len base) 1024) (le (len sub) 128)))
+    (ens (and (ge (len result) 1) (le (len result) 2048)))
+    (ret bytes)
+    (body
+      (let clean_base (call trim_trailing_seps base))
+      (let b (call sb::str_buf_new 256))
+      (if (gt (len clean_base) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b clean_base))
+          (if (and (ne (load_u8 clean_base (sub (len clean_base) 1)) 47) (ne (load_u8 clean_base (sub (len clean_base) 1)) 92))
+            (then (do (call sb::str_buf_push_u8 b 47))))))
+      (do (call sb::str_buf_push_bytes b sub))
+      (let res (call sb::str_buf_finish b))
+      (if (or (eq (len res) 0) (gt (len res) 2048)) (then (ret "data/pave-app")))
+      (ret res)))
+
+  (fn resolve_app_data_dir
+    (params (ref pave_data_dir bytes) (ref xdg_data_home bytes) (ref local_appdata bytes) (ref home bytes) (val is_macos bool) (ref app_id bytes))
+    (eff alloc)
+    (req (and (le (len pave_data_dir) 1024) (le (len xdg_data_home) 1024) (le (len local_appdata) 1024) (le (len home) 1024) (le (len app_id) 128)))
+    (ens (and (ge (len result) 1) (le (len result) 2048)))
+    (ret bytes)
+    (body
+      (if (gt (len pave_data_dir) 0)
+        (then
+          (let d (call trim_trailing_seps pave_data_dir))
+          (if (and (gt (len d) 0) (le (len d) 2048)) (then (ret d)))))
+      (let slug (call sanitize_app_slug app_id))
+      (if (gt (len xdg_data_home) 0)
+        (then (ret (call join_dir xdg_data_home slug))))
+      (if (gt (len local_appdata) 0)
+        (then (ret (call join_dir local_appdata slug))))
+      (if (gt (len home) 0)
+        (then
+          (if is_macos
+            (then
+              (let mac_sub (call sb::str_buf_new 128))
+              (do (call sb::str_buf_push_bytes mac_sub "Library/Application Support/"))
+              (do (call sb::str_buf_push_bytes mac_sub slug))
+              (let ms (call sb::str_buf_finish mac_sub))
+              (if (le (len ms) 128) (then (ret (call join_dir home ms))))))
+          (let lin_sub (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes lin_sub ".local/share/"))
+          (do (call sb::str_buf_push_bytes lin_sub slug))
+          (let ls (call sb::str_buf_finish lin_sub))
+          (if (le (len ls) 128) (then (ret (call join_dir home ls))))))
+      (ret (call join_dir "data" slug))))
+
+  (fn safe_env
+    (params (ref key bytes))
+    (eff alloc io)
+    (ens (le (len result) 1024))
+    (ret bytes)
+    (body
+      (let v (host io.env_get key))
+      (if (gt (len v) 1024) (then (ret (subslice_bytes v 0 1024))))
+      (ret v)))
+
+  (fn app_data_dir
+    (params (ref app_id bytes))
+    (eff alloc io fs)
+    (req (le (len app_id) 128))
+    (ens (and (ge (len result) 1) (le (len result) 2048)))
+    (ret bytes)
+    (body
+      (let pdd (call safe_env "PAVE_DATA_DIR"))
+      (let xdg (call safe_env "XDG_DATA_HOME"))
+      (let lad (call safe_env "LOCALAPPDATA"))
+      (let home (call safe_env "HOME"))
+      (let_mut is_mac false)
+      (if (and (eq (len pdd) 0) (eq (len xdg) 0) (eq (len lad) 0) (gt (len home) 0))
+        (then
+          (let mac_dir (call join_dir home "Library/Application Support"))
+          (set is_mac (host fs.exists mac_dir))))
+      (ret (call resolve_app_data_dir pdd xdg lad home is_mac app_id))))
+
+  (fn mkdir_p_path
+    (params (ref path bytes))
+    (eff alloc fs)
+    (req (le (len path) 2048))
+    (ret unit)
+    (body
+      (let n (len path))
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i (add n 1)))) (decreases (sub (add n 1) i)) (lt i n)
+        (let c (load_u8 path i))
+        (if (or (eq c 47) (eq c 92))
+          (then
+            (if (not (and (eq i 2) (eq (load_u8 path 1) 58)))
+              (then (let _m (host fs.mkdir (subslice_bytes path 0 i)))))))
+        (set i (add i 1)))
+      (if (gt n 0) (then (let _m2 (host fs.mkdir path))))
+      (ret unit)))
+
+  (fn ensure_app_data_dir
+    (params (ref app_id bytes))
+    (eff alloc io fs)
+    (req (le (len app_id) 128))
+    (ens (and (ge (len result) 1) (le (len result) 2048)))
+    (ret bytes)
+    (body
+      (let dir (call app_data_dir app_id))
+      (do (call mkdir_p_path dir))
+      (ret dir)))
+)

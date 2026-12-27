@@ -52,6 +52,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -118,7 +119,7 @@ class MainActivity : Activity(), SensorEventListener {
         fun postMessage(token: String) { sendEvent(EV_ACTION, token.toByteArray(StandardCharsets.UTF_8)) }
     }
 
-    private fun mediaDir(): File = File(cacheDir, "pave_media").apply { mkdirs() }
+    private fun mediaDir(): File = File(filesDir, "pave_media").apply { mkdirs() }
 
     private fun sanitizeMediaId(raw: String): String = raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
 
@@ -162,7 +163,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun startTerraneCore() {
         val bin = File(applicationInfo.nativeLibraryDir, "libpave_app.so")
-        val p = ProcessBuilder(bin.absolutePath, "--mobile-stdio").start()
+        val pb = ProcessBuilder(bin.absolutePath, "--mobile-stdio").apply {
+            directory(filesDir)
+            environment()["PAVE_DATA_DIR"] = filesDir.absolutePath
+            environment()["PAVE_CACHE_DIR"] = cacheDir.absolutePath
+        }
+        val p = pb.start()
         appProc = p
         procStdin = p.outputStream
         Thread {
@@ -503,6 +509,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onDestroy()
         (getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.unregisterListener(this)
         try { procStdin?.close() } catch (_: Exception) {}
+        try { appProc?.waitFor(300, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
         appProc?.destroy()
         writeExec.shutdownNow()
     }
