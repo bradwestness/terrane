@@ -36,7 +36,22 @@ Terrane compiles verified `.trn` modules directly to standalone native executabl
 - **macOS ARM64 (`native/arm64_macho`):** Mach-O 64-bit executables with inline SHA-256 `LC_CODE_SIGNATURE` ad-hoc signing (zero `codesign` required) and Darwin `svc #0x80` syscalls.
 - **Windows x86-64 (`native/x86_64_pe`):** PE32+ console executables importing `kernel32.dll` and `ws2_32.dll` via deterministic `.idata` IAT (zero MSVC / `link.exe` / CRT).
 
+**Per-thread high-water-mark lazy arena zeroing:** Each native worker reserves its linear-memory arena lazily via `mmap` / `VirtualAlloc` and tracks a per-thread high-water mark at `[arena_end - 8]` (with OOM guarded at `arena_end - 16`). Virgin OS-zeroed pages above the high-water mark are never eagerly zero-written or faulted into RSS, while reused bytes after lexical `arena_scope` reclamation are deterministically zeroed in `[ptr .. min(new_ptr, hwm))`. This cut Terrane's 64-worker HttpArena memory footprint by up to **95.1%** with neutral-to-faster throughput.
+
 Per-module `.trno` objects (`.terrane/cache/trno/`) and compiled target artifacts (`.terrane/cache/artifacts/`) are cached by BLAKE3 hash (isolated per target) so edits recompile only the affected subgraph. Cross-compilation for any of the four native binary formats works from any host OS via `--target <linux-x86_64|linux-arm64|macos-arm64|windows-x86_64>`, and CPU-bound kernels can optionally emit Z3-annotated opaque-pointer LLVM IR via `--target llvm` (compile with `clang -O3 out.ll -o out` for SIMD auto-vectorization).
+
+### 64-Core HttpArena Benchmarks (`v0.15.0`)
+
+Measured on [HttpArena](https://http-arena.com/) (64-core AMD Ryzen Threadripper PRO 3995WX, Ubuntu 24.04) with full Z3 verification enabled during the container build (`1,626 / 1,626` proofs, zero `--no-verify`) and **170 / 170** HTTP/1.1 spec compliance:
+
+| Profile | Conns | Throughput | Avg / p99 Latency | Memory (RSS) | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `baseline` | 4,096 | **3,822,383 req/s** | 1.07 ms / 2.30 ms | **63 MiB** | **#1 lowest RAM** of 237 frameworks (-92.9% vs `v0.14.0`) |
+| `async-db` (PostgreSQL) | 1,024 | **404,712 req/s** | 2.53 ms / 12.10 ms | **62 MiB** | **#1 overall RPS** & **#1 lowest RAM** of 71 frameworks |
+| `latency-1m` (1M RPS) | 1,024 | 997,904 req/s | 88.9 µs / **160 µs** | **43 MiB** | #5 lowest RAM of 226 (-95.0%), `20.19 µs` CPU/req |
+| `latency-10k` | 1,024 | 9,983 req/s | 66.3 µs / **104 µs** | **42 MiB** | #1 Engine Gold · #8 lowest RAM of 227 (-95.1%) |
+| `limited-conn` | 4,096 | 2,741,214 req/s | 1.37 ms / 2.53 ms | **77 MiB** | #12 lowest RAM of 237 (-91.4%) |
+| `json-comp` | 4,096 | 251,979 req/s | 16.25 ms / 47.50 ms | **72 MiB** | On-the-fly pure-Terrane gzip/Brotli (-91.9% RAM) |
 
 ## Pure-Terrane Wasm Runtime & Streaming Near-Native Wasm AOT (`plates/runtime/`)
 
