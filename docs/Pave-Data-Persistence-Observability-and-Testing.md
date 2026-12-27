@@ -8,36 +8,74 @@ This guide covers connecting databases to Pave, mounting production health/readi
 
 ---
 
-## 1. Data Persistence with Pave
+## 1. Data Persistence & Multi-Pod Scale-Out with Pave
 
-### Embedded SQLite (Zero External Dependencies)
-For single-binary apps, local-first tools, and read-heavy web apps, pair Pave with **`ext/sqlite/db`** (embedded SQLite 3.55.0 compiled ahead-of-time into your native binary via `## Wasm` streaming AOT—zero `libsqlite3.so` / `sqlite3.dll` required). `runtime/wasm_aot` allocates Wasm linear memory on the OS heap, making `ext/sqlite/db` 100% safe inside `ext/http/app`'s per-request `arena_scope`:
+Pave is intentionally **non-prescriptive** about your database, cache, and messaging backplane:
+- **On-device Desktop/Mobile & single-node tools:** Embedded SQLite (`ext/sqlite/{db,migrate}` + `ext/pave/storage`) gives zero-dependency, offline-first persistence that survives deploys and app updates.
+- **Concurrent multi-pod Web services:** Swap your persistence seam directly to PostgreSQL (`ext/postgres/{pool,client,migrate}`), MySQL (`ext/mysql`), SQL Server (`ext/mssql`), MongoDB (`ext/mongo`), or Cassandra (`ext/cassandra`), and pair it with pluggable transport-agnostic cache and live-update backplanes (`ext/cache/backplane`, `ext/pave/pubsub_backplane`).
+
+### Keeping Storage Swappable (`store.trn.v.md` or `## Interface` + `## Bindings`)
+Keep persistence isolated behind a single repository module so your compiled `views/*.html`, `Only: alloc` core logic, and HTTP controllers never import a specific database driver:
+- **Compile-time swap via `## Interface` + `## Bindings`:** Declare a spec-only `store_api.trn.v.md` (`## Interface`) and bind it in `_plate.trn.v.md` (`## Bindings`) to `store_sqlite` for local/Desktop/Mobile builds or `store_postgres` for multi-pod Web deploys — zero controller rewrites and zero runtime vtable overhead.
+- **Dialect-neutral SQL & codegen:** `ext/sql/driver` rewrites canonical `:1, :2` placeholders to `?1` (SQLite), `$1` (Postgres), `?` (MySQL), or `@p1` (MSSQL), and `terrane gen db` generates typed record codecs + safe CEL `WHERE` query lowering across dialects.
+- **Upfront choice:** `terrane_pave_plan` (`pave-architect`) interviews for `persistence: "none" | "sqlite" | "postgres" | "mysql" | "mssql" | "mongo"` so production web apps can start directly on a client/server database.
+
+### Multi-Pod Scale-Out Matrix (Zero Broker Lock-In)
+
+| Concern | On-Device / Single-Node | Multi-Pod Web Scale-Out | Notes |
+| :--- | :--- | :--- | :--- |
+| **Primary DB** | `ext/sqlite/{db,migrate}` + `ext/pave/storage` (`PAVE_DATA_DIR`) | `ext/postgres/{pool,client,migrate}`, `ext/mysql`, `ext/mssql`, `ext/mongo`, `ext/cassandra`, `ext/clickhouse` | Use `ext/sqlite/migrate::checkpoint_wal` / `checkpoint_and_close` on single-node SQLite; use `ext/otel/db` across all drivers. |
+| **Sessions & Flash** | `ext/pave/{guard,flash}` | **Same** — stateless AEAD-encrypted cookies (`ext/auth/session`) | Multi-pod ready out of the box with zero sticky sessions (share `SESSION_SECRET`). |
+| **Cache & Busting** | `ext/cache/l1` (`Only: alloc`) | `ext/cache/hybrid` + transport-agnostic `ext/cache/backplane` | Plug in **any** transport (Postgres `LISTEN`/`NOTIFY`, `ext/nats`, `ext/kafka`, `ext/amqp`, or `ext/cache/redis_l2` for Redis/Valkey). |
+| **Live SSE / WS Fan-Out** | `ext/pave/pubsub` (`PubSubHub`) | `ext/pave/pubsub` (`pubsub_apply_backplane`) + `ext/pave/pubsub_backplane` | Transport-agnostic JSON envelope with Z3-proved self-origin loop suppression — ride over Postgres `LISTEN`/`NOTIFY`, NATS, Kafka, AMQP, or Redis/Valkey. |
+| **File / Media Uploads** | Local `ext/pave/storage` / Android `filesDir` | S3 / R2 / MinIO / object storage via `ext/aws/sigv4` | Keeps web pods 100% stateless. |
+| **Health & Metrics** | `ext/pave/ops` + `ext/otel/http` | `/healthz`, `/readyz` (DB pool check), `/metrics`, W3C `traceparent` | Kubernetes-ready out of the box. |
+
+### Embedded SQLite (On-Device & Single-Node Default)
+For Desktop/Mobile apps (`examples/mobile_notes`), local-first tools, and single-node web apps (`examples/notes`), pair Pave with **`ext/sqlite/db`** + **`ext/sqlite/migrate`** + **`ext/pave/storage`** (embedded SQLite 3.55.0 compiled ahead-of-time via `## Wasm` streaming AOT—zero `libsqlite3.so` / `sqlite3.dll` required):
 
 <details>
-<summary>Under the hood: agent-synthesized <code>.trn</code></summary>
+<summary>Under the hood: durable SQLite open + WAL migrations + checkpoint</summary>
 
 ```lisp
-(use ext/sqlite/db as sqlite)
+(use ext/pave/storage as pstg)
+(use ext/sqlite/db as sq)
+(use ext/sqlite/migrate as mig)
 
-; Open once per worker (e.g. inside app_worker_run or main with workers=1):
-(let db (call sqlite::open "app.db"))
-(do (call sqlite::exec db "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"))
+; Resolves PAVE_DATA_DIR (volume mount / Android filesDir) or OS app-data dir (never .terrane/):
+(let dir (call pstg::ensure_app_data_dir "cc.westness.notes"))
+(let db (call sq::open_file dir "notes.db"))
+(let _p (call mig::configure_production db 5000))
+(let _m (call mig::apply_migration db 1 "init_notes"
+  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);"))
 
-; Wrap multi-statement mutations in closure-based transactions (`with_tx` auto-commits or rolls back):
-(let ok (call sqlite::with_tx db (lambda sqlite::TxBody (cap (db sqlite::Db) (title bytes))
-  (params)
-  ...)))
+; On pause / shutdown:
+(let _cp (call mig::checkpoint_wal db))
+(let _cl (call mig::checkpoint_and_close db))
 ```
 
 </details>
 
-See [`examples/notes/`](https://github.com/bradwestness/terrane/tree/main/examples/notes) for a complete Pave + SQLite + JSON API + CLI app.
+### Pluggable Cross-Pod SSE / WebSocket Fan-Out (`ext/pave/pubsub_backplane`)
+When scaling live SSE or WebSocket apps across multiple pods, broadcast locally and publish the compact JSON envelope from **`ext/pave/pubsub_backplane`** over whichever broker or database notification channel your stack already operates (Postgres `LISTEN`/`NOTIFY`, NATS, Kafka, AMQP, or Redis/Valkey):
 
-### Client/Server Databases & Typed Query Generation (`terrane gen` + CEL)
-Terrane ships first-party pure-Terrane wire-protocol drivers across `plates/ext/`:
-- **Relational:** `ext/postgres` (v3 wire + TLS 1.3 + pipelining), `ext/mysql` (TLS + `caching_sha2_password` + prepared statements), `ext/mssql` (TDS 8.0 + Entra `FEDAUTH`), `ext/clickhouse`
-- **Document / KV / Messaging:** `ext/mongo` (BSON + SCRAM + zstd), `ext/redis` (RESP3 + Pub/Sub), `ext/cassandra` (CQL v4), `ext/storage/cache` (in-memory TTL cache)
-- **Typed Codegen + CEL Predicates:** Run `terrane gen` on SQL schemas, OpenAPI specs, Protobuf, or GraphQL schemas to generate VerifiedMark-checked record plates with slice-native JSON codecs (`decode_*_json_slice`, `encode_*_json_into`) and unified Google CEL query predicates (`ext/cel/*`) lowered safely to parameterized SQL `WHERE` / BSON / CQL filters—no hand-concatenated SQL strings.
+<details>
+<summary>Under the hood: transport-agnostic cross-pod PubSub fan-out</summary>
+
+```lisp
+(use ext/pave/pubsub as ps)
+(use ext/pave/pubsub_backplane as psbp)
+
+; 1. On Pod A when a mutation occurs: deliver to local subscribers & emit backplane JSON
+(let _local (call ps::pubsub_publish_sse hub "room:42" "note" html_frag "evt-7"))
+(let wire (call psbp::ps_bp_encode_sse pod_id "room:42" "note" html_frag "evt-7"))
+; Publish `wire` via your chosen transport (ext/nats, ext/kafka, ext/amqp, Postgres NOTIFY, or ext/redis)
+
+; 2. On every pod's backplane subscriber callback: suppresses self-origin echoes automatically
+(let _peer_delivered (call ps::pubsub_apply_backplane hub pod_id incoming_wire))
+```
+
+</details>
 
 ---
 

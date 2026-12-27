@@ -1,0 +1,87 @@
+; Transport-agnostic Pave PubSub Backplane wire codec & loop suppressor (`ext/pave/pubsub_backplane`).
+(module ext/pave/pubsub_backplane
+  (use std/core/cursor as cur)
+  (use std/json/builder as jb)
+  (use std/json/parser as jp)
+
+  (const PS_BP_SSE i64 0)
+  (const PS_BP_WS i64 1)
+
+  (struct PubSubBackplaneMsg
+    (field ok bool)
+    (field kind i64)
+    (field origin_id bytes)
+    (field topic bytes)
+    (field event_name bytes)
+    (field event_id bytes)
+    (field data bytes))
+
+  (fn ps_bp_encode_sse
+    (params (ref origin_id bytes) (ref topic bytes) (ref event_name bytes) (ref data bytes) (ref event_id bytes))
+    (eff alloc)
+    (ens (implies (or (eq (len origin_id) 0) (eq (len topic) 0) (gt (len topic) 64)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (eq (len origin_id) 0) (eq (len topic) 0) (gt (len topic) 64)) (then (ret "")))
+      (let j (call jb::json_new 512))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_i64 j "v" 1))
+      (do (call jb::json_field_i64 j "k" PS_BP_SSE))
+      (do (call jb::json_field_str j "o" origin_id))
+      (do (call jb::json_field_str j "t" topic))
+      (do (call jb::json_field_str j "e" event_name))
+      (do (call jb::json_field_str j "i" event_id))
+      (do (call jb::json_field_str j "d" data))
+      (do (call jb::json_end_object j))
+      (ret (call jb::json_finish j))))
+
+  (fn ps_bp_encode_ws
+    (params (ref origin_id bytes) (ref topic bytes) (ref msg bytes))
+    (eff alloc)
+    (ens (implies (or (eq (len origin_id) 0) (eq (len topic) 0) (gt (len topic) 64)) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (if (or (eq (len origin_id) 0) (eq (len topic) 0) (gt (len topic) 64)) (then (ret "")))
+      (let j (call jb::json_new 512))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_i64 j "v" 1))
+      (do (call jb::json_field_i64 j "k" PS_BP_WS))
+      (do (call jb::json_field_str j "o" origin_id))
+      (do (call jb::json_field_str j "t" topic))
+      (do (call jb::json_field_str j "d" msg))
+      (do (call jb::json_end_object j))
+      (ret (call jb::json_finish j))))
+
+  (fn ps_bp_decode
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (and (ge (get result kind) 0) (le (get result kind) 1)
+              (implies (lt (len raw) 2) (not (get result ok)))))
+    (ret PubSubBackplaneMsg)
+    (body
+      (if (or (lt (len raw) 2) (not (call jp::validate raw)))
+        (then (ret (new PubSubBackplaneMsg false PS_BP_SSE "" "" "" "" ""))))
+      (let v (call jp::get_i64_or raw "v" 0))
+      (let k (call jp::get_i64_or raw "k" -1))
+      (let orig (call jp::get_string_or raw "o" ""))
+      (let topic (call jp::get_string_or raw "t" ""))
+      (let ev (call jp::get_string_or raw "e" ""))
+      (let eid (call jp::get_string_or raw "i" ""))
+      (let data (call jp::get_string_or raw "d" ""))
+      (if (or (ne v 1) (lt k 0) (gt k 1) (eq (len orig) 0) (eq (len topic) 0) (gt (len topic) 64))
+        (then (ret (new PubSubBackplaneMsg false PS_BP_SSE "" "" "" "" ""))))
+      (ret (new PubSubBackplaneMsg true k orig topic ev eid data))))
+
+  (fn ps_bp_should_apply
+    (params (ref local_origin_id bytes) (ref msg PubSubBackplaneMsg))
+    (eff)
+    (ens (implies (or (not (get msg ok)) (eq (len local_origin_id) 0)) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get msg ok)) (eq (len local_origin_id) 0)) (then (ret false)))
+      (let orig (get msg origin_id))
+      (if (and (eq (len orig) (len local_origin_id))
+               (call cur::slices_eq orig 0 (len orig) local_origin_id 0 (len local_origin_id)))
+        (then (ret false)))
+      (ret true)))
+)
