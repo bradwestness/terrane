@@ -1,0 +1,50 @@
+; Unit test suite for `ext/weir/valve_decision` (`ext/weir/tests/weir_decision_suite`).
+(module ext/weir/tests/weir_decision_suite
+  (use std/core/cursor as cur)
+  (use ext/decision/core as dc)
+  (use ext/weir/envelope as env)
+  (use ext/weir/valve_decision as vd)
+
+  (fn test_decision_and_hybrid_valve
+    (params)
+    (eff alloc async clock fs io net rng)
+    (ret bool)
+    (body
+      (let_mut choices (call dc::choice_table_new))
+      (let _c0 (call dc::choice_table_add choices "billing" "Invoice & payment" 8000 "flow_stk" "billing_sink"))
+      (let _c1 (call dc::choice_table_add choices "support" "Technical help" 8000 "flow_stk" "support_sink"))
+      (let pol (call dc::gate_policy_new 8000 1500 "review_stk" "review_sink"))
+      (let m (call vd::decision_valve_metrics_new))
+      (let scorer (call dc::mock_scorer_by_keyword "invoice" 0 9400 1 5500))
+      (let dec_valve (call vd::decision_valve_router "triage_valve" "dlq_node" "Route support message"
+                       choices pol scorer (call vd::default_envelope_prompt) m))
+      (let fast_rules (lambda vd::RulesGateFn (cap) (params (val ev env::SignalEnvelope))
+        (if (ge (call cur::index_of_slice (get ev payload_json) 0 "VIP") 0)
+          (then (ret (call env::route_result_new "triage_valve" "flow_stk" "dlq_node" "vip_sink"
+                       (get ev key) (get ev payload_json) "x-rule=vip\n" (get ev amount)))))
+        (ret (call vd::rules_undecided))))
+      (let hybrid (call vd::hybrid_valve_router fast_rules dec_valve m))
+
+      ; 1. Deterministic VIP rule short-circuits without calling scorer
+      (let ev_vip (call env::envelope_new "sig_in" env::SRC_WEBHOOK "/w" "k1" "" 1 "" "{\"msg\":\"VIP account\"}" 1))
+      (let r_vip (call_fn hybrid ev_vip))
+      (if (not (call cur::bytes_eq (get r_vip sink_id) "vip_sink")) (then (ret false)))
+
+      ; 2. High-confidence invoice routes autonomously to billing_sink with decision headers
+      (let ev_inv (call env::envelope_new "sig_in" env::SRC_WEBHOOK "/w" "k2" "" 1 "" "{\"msg\":\"duplicate invoice\"}" 2))
+      (let r_inv (call_fn hybrid ev_inv))
+      (if (not (call cur::bytes_eq (get r_inv sink_id) "billing_sink")) (then (ret false)))
+      (if (lt (call cur::index_of_slice (get r_inv out_headers_kv) 0 "x-weir-decision-outcome=decided") 0) (then (ret false)))
+
+      ; 3. Low-confidence general message (5500 < 8000) abstains cleanly to review_sink
+      (let ev_low (call env::envelope_new "sig_in" env::SRC_WEBHOOK "/w" "k3" "" 1 "" "{\"msg\":\"hello there\"}" 3))
+      (let r_low (call_fn hybrid ev_low))
+      (if (not (call cur::bytes_eq (get r_low sink_id) "review_sink")) (then (ret false)))
+      (if (lt (call cur::index_of_slice (get r_low out_headers_kv) 0 "x-weir-decision-outcome=abstain_conf") 0) (then (ret false)))
+
+      ; 4. Metrics & Prometheus text
+      (let prom (call vd::decision_valve_prometheus_text m "triage_valve"))
+      (if (lt (call cur::index_of_slice prom 0 "weir_decision_total{valve=\"triage_valve\",outcome=\"decided\"} 1") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice prom 0 "weir_decision_rules_shortcircuit_total{valve=\"triage_valve\"} 1") 0) (then (ret false)))
+      (ret true)))
+)

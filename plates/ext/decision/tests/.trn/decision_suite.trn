@@ -1,0 +1,148 @@
+; Pure offline unit tests for `ext/decision/core` and wire codecs (`ext/decision/tests/decision_suite`).
+(module ext/decision/tests/decision_suite
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use ext/decision/core as dc)
+  (use ext/decision/providers as dp)
+
+  (fn make_triage_choices
+    (params)
+    (eff alloc)
+    (ret dc::ChoiceTable)
+    (body
+      (let_mut tbl (call dc::choice_table_new))
+      (let _0 (call dc::choice_table_add tbl "billing" "Billing & invoices" 8000 "billing_stk" "billing_sink"))
+      (let _1 (call dc::choice_table_add tbl "auto_refund" "Instant refund" 9500 "refund_stk" "refund_sink"))
+      (let _2 (call dc::choice_table_add tbl "support" "General tech support" 7500 "support_stk" "support_sink"))
+      (ret tbl)))
+
+  (fn test_gate_confidence_and_per_choice_floors
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tbl (call make_triage_choices))
+      (if (ne (call dc::choice_table_count tbl) 3) (then (ret false)))
+      (let pol (call dc::gate_policy_new 8000 1500 "review_stk" "review_sink"))
+
+      ; 1. High-confidence billing (9200 vs 500 -> margin 8700 >= 1500) -> DECIDED
+      (let s1 (alloc 32))
+      (store s1 0 9200)
+      (store s1 1 300)
+      (store s1 2 500)
+      (let r1 (call dc::score_result_ok 3 s1 12 "m1"))
+      (let v1 (call dc::evaluate_gate tbl r1 pol))
+      (if (or (ne (get v1 outcome) dc::OUTCOME_DECIDED) (ne (get v1 choice_idx) 0)
+              (not (call cur::bytes_eq (get v1 sink_id) "billing_sink"))
+              (ne (get v1 top_bps) 9200) (ne (get v1 margin_bps) 8700))
+        (then (ret false)))
+
+      ; 2. Stricter per-choice floor: auto_refund needs 9500; 9100 -> ABSTAIN_CONF -> review_sink
+      (let s2 (alloc 32))
+      (store s2 0 400)
+      (store s2 1 9100)
+      (store s2 2 500)
+      (let r2 (call dc::score_result_ok 3 s2 10 "m1"))
+      (let v2 (call dc::evaluate_gate tbl r2 pol))
+      (if (or (ne (get v2 outcome) dc::OUTCOME_ABSTAIN_CONF) (ne (get v2 choice_idx) -1)
+              (not (call cur::bytes_eq (get v2 sink_id) "review_sink")))
+        (then (ret false)))
+
+      ; 3. auto_refund at 9600 (>= 9500) -> DECIDED
+      (store s2 1 9600)
+      (store s2 0 200)
+      (store s2 2 200)
+      (let r3 (call dc::score_result_ok 3 s2 10 "m1"))
+      (let v3 (call dc::evaluate_gate tbl r3 pol))
+      (if (or (ne (get v3 outcome) dc::OUTCOME_DECIDED) (ne (get v3 choice_idx) 1)
+              (not (call cur::bytes_eq (get v3 sink_id) "refund_sink")))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_gate_margin_abstention_and_error_fallback
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut tbl (call dc::choice_table_new))
+      (let _0 (call dc::choice_table_add tbl "billing" "Billing" 5000 "billing_stk" "billing_sink"))
+      (let _1 (call dc::choice_table_add tbl "auto_refund" "Refund" 5000 "refund_stk" "refund_sink"))
+      (let _2 (call dc::choice_table_add tbl "support" "Support" 5000 "support_stk" "support_sink"))
+      (let pol (call dc::gate_policy_new 5000 1500 "review_stk" "review_sink"))
+
+      ; 1. Margin too small (5400 vs 4600 -> margin 800 < 1500) -> ABSTAIN_MARGIN
+      (let s1 (alloc 32))
+      (store s1 0 5400)
+      (store s1 1 0)
+      (store s1 2 4600)
+      (let r1 (call dc::score_result_ok 3 s1 8 "m1"))
+      (let v1 (call dc::evaluate_gate tbl r1 pol))
+      (if (or (ne (get v1 outcome) dc::OUTCOME_ABSTAIN_MARGIN) (ne (get v1 choice_idx) -1)
+              (ne (get v1 margin_bps) 800) (not (call cur::bytes_eq (get v1 sink_id) "review_sink")))
+        (then (ret false)))
+
+      ; 2. Provider error -> FALLBACK_ERR
+      (let re (call dc::score_result_err 50 "upstream 503"))
+      (let ve (call dc::evaluate_gate tbl re pol))
+      (if (or (ne (get ve outcome) dc::OUTCOME_FALLBACK_ERR) (ne (get ve choice_idx) -1))
+        (then (ret false)))
+
+      ; 3. Out-of-range score rejected by score_result_ok -> ok=false -> FALLBACK_ERR
+      (let bad (alloc 32))
+      (store bad 0 10001)
+      (let rb (call dc::score_result_ok 3 bad 5 "m1"))
+      (if (get rb ok) (then (ret false)))
+      (let vb (call dc::evaluate_gate tbl rb pol))
+      (if (ne (get vb outcome) dc::OUTCOME_FALLBACK_ERR) (then (ret false)))
+      (ret true)))
+
+  (fn test_softmax_tokens_and_wire_codecs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tbl (call make_triage_choices))
+      ; 1. Choice token matching
+      (if (ne (call dc::choice_index_from_token tbl " A ") 0) (then (ret false)))
+      (if (ne (call dc::choice_index_from_token tbl "b.") 1) (then (ret false)))
+      (if (ne (call dc::choice_index_from_token tbl "support") 2) (then (ret false)))
+      (if (ne (call dc::choice_index_from_token tbl "Z") -1) (then (ret false)))
+
+      ; 2. Softmax calibration: [-82, -2600] -> ~9254 bps vs ~746 bps (sum == 10000)
+      (let lps (alloc 32))
+      (let pres (alloc 32))
+      (store lps 0 -82)
+      (store lps 1 -2600)
+      (store pres 0 1)
+      (store pres 1 1)
+      (let sm (call dc::softmax_logprobs_to_bps lps pres 3))
+      (let b0 (load sm 0))
+      (let b1 (load sm 1))
+      (if (or (lt b0 9100) (gt b0 9400) (lt b1 0) (gt b1 10000)) (then (ret false)))
+      (if (ne (add b0 b1) 10000) (then (ret false)))
+
+      ; 3. Calibrated JSON response (choices array + scores map)
+      (let j_arr "{\"model\":\"dec-1\",\"choices\":[{\"id\":\"billing\",\"probability\":0.93},{\"id\":\"support\",\"probability\":0.05}]}")
+      (let r_arr (call dp::parse_calibrated_response_json j_arr tbl 7 "fb"))
+      (if (or (not (get r_arr ok)) (ne (load (get r_arr scores_bps) 0) 9300)
+              (ne (load (get r_arr scores_bps) 2) 500))
+        (then (ret false)))
+      (let j_map "{\"scores\":{\"billing\":0.10,\"auto_refund\":0.88,\"support\":0.02}}")
+      (let r_map (call dp::parse_calibrated_response_json j_map tbl 4 "fb"))
+      (if (or (not (get r_map ok)) (ne (load (get r_map scores_bps) 1) 8800)) (then (ret false)))
+
+      ; 4. OpenAI logprobs JSON response + content fallback
+      (let j_oai "{\"model\":\"qwen-3b\",\"choices\":[{\"message\":{\"content\":\"A\"},\"logprobs\":{\"content\":[{\"token\":\"A\",\"logprob\":-0.08,\"top_logprobs\":[{\"token\":\"A\",\"logprob\":-0.08},{\"token\":\"C\",\"logprob\":-2.70}]}]}}]}")
+      (let r_oai (call dp::parse_openai_logprobs_response_json j_oai tbl 9 "fb"))
+      (if (or (not (get r_oai ok)) (lt (load (get r_oai scores_bps) 0) 9100)) (then (ret false)))
+      (let j_fb "{\"model\":\"local\",\"choices\":[{\"message\":{\"content\":\"C\"}}]}")
+      (let r_fb (call dp::parse_openai_logprobs_response_json j_fb tbl 3 "fb"))
+      (if (or (not (get r_fb ok)) (ne (load (get r_fb scores_bps) 2) 10000)) (then (ret false)))
+
+      ; 5. Audit JSON validity
+      (let pol (call dc::gate_policy_new 8000 1500 "review_stk" "review_sink"))
+      (let v (call dc::evaluate_gate tbl r_arr pol))
+      (let vj (call dc::verdict_to_json v "dec-1" 7))
+      (if (not (call jp::validate vj)) (then (ret false)))
+      (ret true)))
+)

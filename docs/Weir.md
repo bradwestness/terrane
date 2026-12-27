@@ -153,4 +153,12 @@ terrane run examples/ruleflow -- monitor --port 8090
 terrane dev . -- monitor --port 8090
 ```
 
+### Pluggable Decision Model & Rules-First Hybrid Valves (`ext/weir/valve_decision`, `ext/decision`)
+
+For unstructured signals (emails, support tickets, webhooks, logs) that cannot be classified by deterministic rules alone, `ext/weir/valve_decision` adapts any vendor-agnostic `ext/decision/core::ScorerFn` into a `WeirHost` `ValveRouterFn`:
+
+- **Pure Z3-verified fixed-point gate (`ext/decision/core`):** evaluates calibrated probabilities in exact basis points (`0..=10000` bps) with global + per-choice confidence floors and top-2 margin abstention (`OUTCOME_DECIDED`, `OUTCOME_ABSTAIN_CONF`, `OUTCOME_ABSTAIN_MARGIN`, `OUTCOME_FALLBACK_ERR`).
+- **Provider-agnostic (`ext/decision/providers`):** includes `calibrated_http_scorer` (dedicated calibrated decision APIs such as Foundry or ONNX/Triton classifiers), `openai_logprobs_scorer` (Ollama, vLLM, llama.cpp, OpenRouter, Azure OpenAI, OpenAI with `softmax` logprobs calibration), plus thread-safe hardware-atomic `scorer_with_breaker` and `ScoreCache` decorators.
+- **Rules-first hybrid routing (`hybrid_valve_router`):** runs deterministic `ext/rules` / `ext/cel` guardrails first (0 model calls) and delegates only undecided inputs to the decision model, routing low-confidence/ambiguous/outage cases cleanly to a `human_review` stock while preserving conservation and exposing `weir_decision_*` Prometheus metrics. See [docs/Ext-Decision.md](Ext-Decision.md).
+
 See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for the complete flagship Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference application.

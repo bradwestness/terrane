@@ -1,0 +1,371 @@
+; HTTP decision-model scorers & thread-safe atomic breaker / score-cache decorators (`ext/decision/providers`).
+(module ext/decision/providers
+  (use std/core/cursor as cur)
+  (use std/core/hash as chash)
+  (use std/alloc/str_buf as sb)
+  (use std/time/clock as clk)
+  (use ext/http/client as hc)
+  (use ext/resilience/breaker as brk)
+  (use ext/decision/core as dc)
+
+  (const CACHE_SLOTS i64 64)
+  (const CACHE_STRIDE i64 36)
+
+  ; lock_stats: [0=spinlock, 1=hits, 2=misses, 3=reserved]
+  ; slots (64 * 36 = 2304 words): [h1, h2, exp_ms, count, s0..s31]
+  (struct ScoreCache
+    (field lock_stats buf)
+    (field slots buf)
+    (field ttl_ms i64))
+
+  (fn atomic_cas_bool
+    (params (ref b buf) (val idx i64) (val exp i64) (val des i64))
+    (eff async)
+    (ret bool)
+    (body (ret (host atomic.cas b idx exp des))))
+
+  (fn spin_lock
+    (params (ref b buf))
+    (eff async clock)
+    (ret unit)
+    (body
+      (let_mut spins 0)
+      (while (inv (and (ge spins 0) (le spins 1000000))) (decreases (sub 1000000 spins)) (lt spins 1000000)
+        (if (call atomic_cas_bool b 0 0 1) (then (ret unit)))
+        (if (ge spins 64) (then (do (call clk::sleep_ms 1))))
+        (set spins (add spins 1)))
+      (ret unit)))
+
+  (fn spin_unlock
+    (params (ref b buf))
+    (eff async)
+    (ret unit)
+    (body
+      (do (host atomic.store b 0 0))
+      (ret unit)))
+
+  (fn build_auth_headers
+    (params (ref hdr_name bytes) (ref hdr_val bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b "Content-Type: application/json\r\nAccept: application/json\r\n"))
+      (if (and (gt (len hdr_name) 0) (gt (len hdr_val) 0))
+        (then
+          (do (call sb::str_buf_push_bytes b hdr_name))
+          (do (call sb::str_buf_push_bytes b ": "))
+          (do (call sb::str_buf_push_bytes b hdr_val))
+          (do (call sb::str_buf_push_bytes b "\r\n"))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn calibrated_http_call
+    (params (ref endpoint_url bytes) (ref auth_hdr_name bytes) (ref auth_hdr_val bytes)
+            (ref model bytes) (val timeout_ms i64) (ref req dc::ScoreRequest))
+    (eff alloc clock fs net rng)
+    (ret dc::ScoreResult)
+    (body
+      (let t0 (call clk::mono_ms))
+      (let body (call build_calibrated_request_json req model))
+      (let hdrs (call build_auth_headers auth_hdr_name auth_hdr_val))
+      (let to (select (lt timeout_ms 100) 5000 (select (gt timeout_ms 120000) 120000 timeout_ms)))
+      (let c0 (call hc::client_new endpoint_url))
+      (let c1 (call hc::client_with_timeouts c0 to to))
+      (let c2 (call hc::client_with_retry c1 1 50 100 false))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let resp (call hc::client_send c3 "POST" endpoint_url hdrs body))
+      (let t1 (call clk::mono_ms))
+      (let lat (select (and (ge t0 0) (ge t1 t0)) (sub t1 t0) 0))
+      (if (or (not (get resp ok)) (lt (get resp status) 200) (ge (get resp status) 300))
+        (then (ret (call dc::score_result_err lat "calibrated decision HTTP request failed"))))
+      (ret (call parse_calibrated_response_json (get resp body) (get req choices) lat model))))
+
+  (fn calibrated_http_scorer
+    (params (ref endpoint_url bytes) (ref auth_header_name bytes) (ref auth_header_val bytes)
+            (ref model bytes) (val timeout_ms i64))
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (ret (lambda dc::ScorerFn
+             (cap (endpoint_url bytes) (auth_header_name bytes) (auth_header_val bytes)
+                  (model bytes) (timeout_ms i64))
+             (params (val req dc::ScoreRequest))
+             (let c (get req choices))
+             (let sa (get c str_arena))
+             (if (and (ge (get c count) 0) (le (get c count) dc::MAX_CHOICES)
+                      (ge (len (get c meta)) 288)
+                      (ge (get sa count) 0) (le (get sa count) (len (get sa data))))
+               (then (ret (call calibrated_http_call endpoint_url auth_header_name auth_header_val model timeout_ms req))))
+             (ret (call dc::score_result_err 0 "invalid choice table"))))))
+
+  (fn resolve_openai_url
+    (params (ref base_url bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ge (call cur::index_of_slice base_url 0 "/chat/completions") 0) (then (ret base_url)))
+      (let n (len base_url))
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b base_url))
+      (if (and (gt n 0) (eq (load_u8 base_url (sub n 1)) 47))
+        (then (do (call sb::str_buf_push_bytes b "v1/chat/completions")))
+        (else (do (call sb::str_buf_push_bytes b "/v1/chat/completions"))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn openai_http_call
+    (params (ref base_url bytes) (ref api_key bytes) (ref model bytes)
+            (val timeout_ms i64) (ref req dc::ScoreRequest))
+    (eff alloc clock fs net rng)
+    (ret dc::ScoreResult)
+    (body
+      (let t0 (call clk::mono_ms))
+      (let url (call resolve_openai_url base_url))
+      (let body (call build_openai_logprobs_request_json req model))
+      (let to (select (lt timeout_ms 100) 5000 (select (gt timeout_ms 120000) 120000 timeout_ms)))
+      (let c0 (call hc::client_new url))
+      (let c1 (call hc::client_with_timeouts c0 to to))
+      (let c2 (call hc::client_with_retry c1 1 50 100 false))
+      (let c3 (call hc::client_with_http2 c2 false))
+      (let c4 (select (gt (len api_key) 0) (call hc::client_with_bearer c3 api_key) c3))
+      (let resp (call hc::client_post_json c4 url body))
+      (let t1 (call clk::mono_ms))
+      (let lat (select (and (ge t0 0) (ge t1 t0)) (sub t1 t0) 0))
+      (if (or (not (get resp ok)) (lt (get resp status) 200) (ge (get resp status) 300))
+        (then (ret (call dc::score_result_err lat "OpenAI logprobs HTTP request failed"))))
+      (ret (call parse_openai_logprobs_response_json (get resp body) (get req choices) lat model))))
+
+  (fn openai_logprobs_scorer
+    (params (ref base_url bytes) (ref api_key bytes) (ref model bytes) (val timeout_ms i64))
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (ret (lambda dc::ScorerFn
+             (cap (base_url bytes) (api_key bytes) (model bytes) (timeout_ms i64))
+             (params (val req dc::ScoreRequest))
+             (let c (get req choices))
+             (let sa (get c str_arena))
+             (if (and (ge (get c count) 0) (le (get c count) dc::MAX_CHOICES)
+                      (ge (len (get c meta)) 288)
+                      (ge (get sa count) 0) (le (get sa count) (len (get sa data))))
+               (then (ret (call openai_http_call base_url api_key model timeout_ms req))))
+             (ret (call dc::score_result_err 0 "invalid choice table"))))))
+
+  ; Atomic circuit breaker state (8 words):
+  ;   [0=lock, 1=state(0=closed,1=open,2=half_open), 2=failures, 3=threshold, 4=cooldown_ms, 5=open_until_ms, 6=probe_in_flight, 7=trips]
+  (fn breaker_scorer_step
+    (params (val inner dc::ScorerFn) (ref bst buf) (ref req dc::ScoreRequest))
+    (eff alloc async clock fs io net rng)
+    (req (ge (len bst) 8))
+    (ret dc::ScoreResult)
+    (body
+      (let now_ms (call clk::mono_ms))
+      (do (call spin_lock bst))
+      (let st (host atomic.load bst 1))
+      (let_mut allowed false)
+      (if (eq st brk::STATE_CLOSED)
+        (then (set allowed true))
+        (elif (eq st brk::STATE_OPEN)
+          (if (ge now_ms (host atomic.load bst 5))
+            (then
+              (do (host atomic.store bst 1 brk::STATE_HALF_OPEN))
+              (do (host atomic.store bst 6 1))
+              (set allowed true))))
+        (else
+          (if (eq (host atomic.load bst 6) 0)
+            (then
+              (do (host atomic.store bst 6 1))
+              (set allowed true)))))
+      (do (call spin_unlock bst))
+      (if (not allowed)
+        (then (ret (call dc::score_result_err 0 "decision circuit open"))))
+      (let res (call_fn inner req))
+      (let end_ms (call clk::mono_ms))
+      (let end_c (select (and (ge end_ms 0) (le end_ms 4000000000000000)) end_ms 0))
+      (do (call spin_lock bst))
+      (if (get res ok)
+        (then
+          (do (host atomic.store bst 1 brk::STATE_CLOSED))
+          (do (host atomic.store bst 2 0))
+          (do (host atomic.store bst 6 0)))
+        (else
+          (let cur_st (host atomic.load bst 1))
+          (let cd0 (host atomic.load bst 4))
+          (let cd (select (and (ge cd0 10) (le cd0 3600000)) cd0 1000))
+          (let until_ms (add end_c cd))
+          (if (eq cur_st brk::STATE_HALF_OPEN)
+            (then
+              (do (host atomic.store bst 1 brk::STATE_OPEN))
+              (do (host atomic.store bst 6 0))
+              (do (host atomic.store bst 5 until_ms)))
+            (else
+              (let f0 (host atomic.load bst 2))
+              (let f_c (select (and (ge f0 0) (le f0 1000000)) f0 0))
+              (let nf (add f_c 1))
+              (let th0 (host atomic.load bst 3))
+              (let th (select (and (ge th0 1) (le th0 1000)) th0 3))
+              (if (ge nf th)
+                (then
+                  (do (host atomic.store bst 1 brk::STATE_OPEN))
+                  (do (host atomic.store bst 2 th))
+                  (do (host atomic.store bst 6 0))
+                  (do (host atomic.store bst 5 until_ms))
+                  (let _tr (host atomic.fetch_add bst 7 1)))
+                (else
+                  (do (host atomic.store bst 2 nf))))))))
+      (do (call spin_unlock bst))
+      (if (and (ge (get res count) 0) (le (get res count) dc::MAX_CHOICES) (ge (len (get res scores_bps)) 32))
+        (then (ret res)))
+      (ret (call dc::score_result_err 0 "invalid scorer result"))))
+
+  (fn scorer_with_breaker
+    (params (val inner dc::ScorerFn) (val threshold i64) (val cooldown_ms i64))
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (let bst (alloc 8))
+      (let th (select (lt threshold 1) 1 (select (gt threshold 1000) 1000 threshold)))
+      (let cd (select (lt cooldown_ms 10) 10 (select (gt cooldown_ms 3600000) 3600000 cooldown_ms)))
+      (store bst 0 0)
+      (store bst 1 brk::STATE_CLOSED)
+      (store bst 2 0)
+      (store bst 3 th)
+      (store bst 4 cd)
+      (store bst 5 0)
+      (store bst 6 0)
+      (store bst 7 0)
+      (ret (lambda dc::ScorerFn (cap (inner dc::ScorerFn) (bst buf)) (params (val req dc::ScoreRequest))
+             (let c (get req choices))
+             (let sa (get c str_arena))
+             (if (and (ge (len bst) 8)
+                      (ge (get c count) 0) (le (get c count) dc::MAX_CHOICES)
+                      (ge (len (get c meta)) 288)
+                      (ge (get sa count) 0) (le (get sa count) (len (get sa data))))
+               (then (ret (call breaker_scorer_step inner bst req))))
+             (ret (call dc::score_result_err 0 "invalid breaker state"))))))
+
+  (fn score_cache_new
+    (params (val ttl_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result ttl_ms) 100) (le (get result ttl_ms) 86400000)))
+    (ret ScoreCache)
+    (body
+      (let ttl (select (lt ttl_ms 100) 100 (select (gt ttl_ms 86400000) 86400000 ttl_ms)))
+      (let ls (alloc 4))
+      (let sl (alloc 2304))
+      (ret (new ScoreCache ls sl ttl))))
+
+  (fn score_cache_hits
+    (params (ref cache ScoreCache))
+    (eff async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let v (host atomic.load (get cache lock_stats) 1))
+      (ret (select (ge v 0) v 0))))
+
+  (fn score_cache_misses
+    (params (ref cache ScoreCache))
+    (eff async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let v (host atomic.load (get cache lock_stats) 2))
+      (ret (select (ge v 0) v 0))))
+
+  (fn build_cache_key_bytes
+    (params (ref req dc::ScoreRequest))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b (get req question)))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b (get req input_text)))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b (get req context_kv)))
+      (let c (get req choices))
+      (let n (call dc::choice_table_count c))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (do (call sb::str_buf_push_u8 b 1))
+        (do (call sb::str_buf_push_bytes b (call dc::choice_table_id c i)))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn cached_scorer_step
+    (params (val inner dc::ScorerFn) (ref cache ScoreCache) (ref req dc::ScoreRequest))
+    (eff alloc async clock fs io net rng)
+    (ret dc::ScoreResult)
+    (body
+      (let kb (call build_cache_key_bytes req))
+      (let h1 (call chash::fnv1a64 kb))
+      (let h2 (call chash::rolling53 kb 0 (len kb)))
+      (let slot_idx (rem h2 CACHE_SLOTS))
+      (let base (mul slot_idx CACHE_STRIDE))
+      (let now_ms (call clk::mono_ms))
+      (let now_c (select (and (ge now_ms 0) (le now_ms 4000000000000000)) now_ms 0))
+      (let ls (get cache lock_stats))
+      (let sl (get cache slots))
+      (do (call spin_lock ls))
+      (let sh1 (host atomic.load sl base))
+      (let sh2 (host atomic.load sl (add base 1)))
+      (let sexp (host atomic.load sl (add base 2)))
+      (let scnt (host atomic.load sl (add base 3)))
+      (if (and (eq sh1 h1) (eq sh2 h2) (gt sexp now_c) (gt scnt 0) (le scnt dc::MAX_CHOICES))
+        (then
+          (let sc (alloc 32))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i scnt))) (decreases (sub scnt i)) (lt i scnt)
+            (store sc i (host atomic.load sl (add base (add 4 i))))
+            (set i (add i 1)))
+          (let _hh (host atomic.fetch_add ls 1 1))
+          (do (call spin_unlock ls))
+          (ret (call dc::score_result_ok scnt sc 0 "cached"))))
+      (let _mm (host atomic.fetch_add ls 2 1))
+      (do (call spin_unlock ls))
+      (let res (call_fn inner req))
+      (if (not (and (ge (get res count) 0) (le (get res count) dc::MAX_CHOICES) (ge (len (get res scores_bps)) 32)))
+        (then (ret (call dc::score_result_err 0 "invalid scorer result"))))
+      (if (and (get res ok) (gt (get res count) 0) (le (get res count) dc::MAX_CHOICES))
+        (then
+          (let end_ms (call clk::mono_ms))
+          (let end_c (select (and (ge end_ms 0) (le end_ms 4000000000000000)) end_ms 0))
+          (let exp_ms (add end_c (get cache ttl_ms)))
+          (let rc (get res count))
+          (let rsc (get res scores_bps))
+          (do (call spin_lock ls))
+          (do (host atomic.store sl base h1))
+          (do (host atomic.store sl (add base 1) h2))
+          (do (host atomic.store sl (add base 2) exp_ms))
+          (do (host atomic.store sl (add base 3) rc))
+          (let_mut j 0)
+          (while (inv (and (ge j 0) (le j rc))) (decreases (sub rc j)) (lt j rc)
+            (do (host atomic.store sl (add base (add 4 j)) (load rsc j)))
+            (set j (add j 1)))
+          (do (call spin_unlock ls))))
+      (ret res)))
+
+  (fn scorer_with_shared_cache
+    (params (val inner dc::ScorerFn) (ref cache ScoreCache))
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (ret (lambda dc::ScorerFn (cap (inner dc::ScorerFn) (cache ScoreCache)) (params (val req dc::ScoreRequest))
+             (let c (get req choices))
+             (let sa (get c str_arena))
+             (if (and (ge (len (get cache lock_stats)) 4) (ge (len (get cache slots)) 2304)
+                      (ge (get cache ttl_ms) 100) (le (get cache ttl_ms) 86400000)
+                      (ge (get c count) 0) (le (get c count) dc::MAX_CHOICES)
+                      (ge (len (get c meta)) 288)
+                      (ge (get sa count) 0) (le (get sa count) (len (get sa data))))
+               (then (ret (call cached_scorer_step inner cache req))))
+             (ret (call dc::score_result_err 0 "invalid score cache state"))))))
+
+  (fn scorer_with_cache
+    (params (val inner dc::ScorerFn) (val ttl_ms i64))
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (let cache (call score_cache_new ttl_ms))
+      (ret (call scorer_with_shared_cache inner cache))))
+)

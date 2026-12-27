@@ -1,0 +1,332 @@
+; Pure Z3-verified choice table, request/result types, and decimal/logprob parsers (`ext/decision/core`).
+(module ext/decision/core
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use std/math/float as flt)
+
+  (const OUTCOME_DECIDED i64 0)
+  (const OUTCOME_ABSTAIN_CONF i64 1)
+  (const OUTCOME_ABSTAIN_MARGIN i64 2)
+  (const OUTCOME_FALLBACK_ERR i64 3)
+  (const MAX_CHOICES i64 32)
+  (const BPS_SCALE i64 10000)
+  (const LOGPROB_INVALID i64 -1000000000)
+
+  ; meta layout (9 words/choice, 32 * 9 = 288):
+  ;   [id_off, id_len, desc_off, desc_len, min_conf_bps, dest_off, dest_len, sink_off, sink_len]
+  (struct ChoiceTable
+    (field count i64)
+    (field meta buf)
+    (field str_arena sb::StrBuf))
+
+  (struct GatePolicy
+    (field min_conf_bps i64)
+    (field min_margin_bps i64)
+    (field fallback_dest bytes)
+    (field fallback_sink bytes))
+
+  (struct ScoreRequest
+    (field question bytes)
+    (field input_text bytes)
+    (field choices ChoiceTable)
+    (field context_kv bytes))
+
+  (struct ScoreResult
+    (field ok bool)
+    (field count i64)
+    (field scores_bps buf)
+    (field latency_ms i64)
+    (field model_id bytes)
+    (field err_msg bytes))
+
+  (struct GateVerdict
+    (field outcome i64)
+    (field choice_idx i64)
+    (field top_bps i64)
+    (field second_bps i64)
+    (field margin_bps i64)
+    (field dest_node bytes)
+    (field sink_id bytes)
+    (field choice_id bytes))
+
+  (fn_type ScorerFn (params ScoreRequest) (eff alloc async clock fs io net rng) (ret ScoreResult))
+
+  (fn outcome_name
+    (params (val outcome i64))
+    (eff alloc)
+    (ens (ge (len result) 7))
+    (ret bytes)
+    (body
+      (if (eq outcome OUTCOME_DECIDED) (then (ret "decided")))
+      (if (eq outcome OUTCOME_ABSTAIN_CONF) (then (ret "abstain_conf")))
+      (if (eq outcome OUTCOME_ABSTAIN_MARGIN) (then (ret "abstain_margin")))
+      (ret "fallback_err")))
+
+  (fn clamp_bps
+    (params (val v i64))
+    (eff)
+    (ens (and (ge result 0) (le result BPS_SCALE)))
+    (ret i64)
+    (body
+      (ret (select (lt v 0) 0 (select (gt v BPS_SCALE) BPS_SCALE v)))))
+
+  (fn gate_policy_new
+    (params (val min_conf_bps i64) (val min_margin_bps i64)
+            (ref fallback_dest bytes) (ref fallback_sink bytes))
+    (eff alloc)
+    (ens (and (ge (get result min_conf_bps) 0) (le (get result min_conf_bps) BPS_SCALE)
+              (ge (get result min_margin_bps) 0) (le (get result min_margin_bps) BPS_SCALE)))
+    (ret GatePolicy)
+    (body
+      (ret (new GatePolicy (call clamp_bps min_conf_bps) (call clamp_bps min_margin_bps)
+             fallback_dest fallback_sink))))
+
+  (fn choice_table_new
+    (params)
+    (eff alloc)
+    (ens (eq (get result count) 0))
+    (ret ChoiceTable)
+    (body
+      (ret (new ChoiceTable 0 (alloc 288) (call sb::str_buf_new 256)))))
+
+  (fn arena_slice
+    (params (ref tbl ChoiceTable) (val off i64) (val length i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let d (get (get tbl str_arena) data))
+      (let c (get (get tbl str_arena) count))
+      (if (or (lt off 0) (le length 0) (gt off c) (gt length (sub c off))) (then (ret "")))
+      (ret (subslice_bytes d off length))))
+
+  (fn choice_table_count
+    (params (ref tbl ChoiceTable))
+    (eff)
+    (ens (and (ge result 0) (le result MAX_CHOICES)))
+    (ret i64)
+    (body (ret (get tbl count))))
+
+  (fn choice_table_id
+    (params (ref tbl ChoiceTable) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get tbl count))) (then (ret "")))
+      (let b (mul idx 9))
+      (ret (call arena_slice tbl (load (get tbl meta) b) (load (get tbl meta) (add b 1))))))
+
+  (fn choice_table_desc
+    (params (ref tbl ChoiceTable) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get tbl count))) (then (ret "")))
+      (let b (mul idx 9))
+      (ret (call arena_slice tbl (load (get tbl meta) (add b 2)) (load (get tbl meta) (add b 3))))))
+
+  (fn choice_table_min_conf
+    (params (ref tbl ChoiceTable) (val idx i64))
+    (eff)
+    (ens (and (ge result 0) (le result BPS_SCALE)))
+    (ret i64)
+    (body
+      (if (or (lt idx 0) (ge idx (get tbl count))) (then (ret 0)))
+      (ret (call clamp_bps (load (get tbl meta) (add (mul idx 9) 4))))))
+
+  (fn choice_table_dest
+    (params (ref tbl ChoiceTable) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get tbl count))) (then (ret "")))
+      (let b (mul idx 9))
+      (ret (call arena_slice tbl (load (get tbl meta) (add b 5)) (load (get tbl meta) (add b 6))))))
+
+  (fn choice_table_sink
+    (params (ref tbl ChoiceTable) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt idx 0) (ge idx (get tbl count))) (then (ret "")))
+      (let b (mul idx 9))
+      (ret (call arena_slice tbl (load (get tbl meta) (add b 7)) (load (get tbl meta) (add b 8))))))
+
+  (fn choice_table_find_id
+    (params (ref tbl ChoiceTable) (ref id bytes))
+    (eff)
+    (ens (and (ge result -1) (lt result MAX_CHOICES)))
+    (ret i64)
+    (body
+      (let n (get tbl count))
+      (let d (get (get tbl str_arena) data))
+      (let c (get (get tbl str_arena) count))
+      (let ilen (len id))
+      (if (le ilen 0) (then (ret -1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let b (mul i 9))
+        (let off (load (get tbl meta) b))
+        (let sln (load (get tbl meta) (add b 1)))
+        (if (and (eq sln ilen) (ge off 0) (le off c) (le sln (sub c off)))
+          (then
+            (if (call cur::slices_eq d off sln id 0 ilen) (then (ret i)))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn choice_table_add
+    (params (mut tbl ChoiceTable) (ref id bytes) (ref description bytes)
+            (val min_conf_bps i64) (ref dest_node bytes) (ref sink_id bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (lt result MAX_CHOICES)))
+    (ret i64)
+    (body
+      (let n (get tbl count))
+      (if (or (eq (len id) 0) (ge n MAX_CHOICES)) (then (ret -1)))
+      (if (ge (call choice_table_find_id tbl id) 0) (then (ret -1)))
+      (let_mut sa (get tbl str_arena))
+      (let id_off (get sa count))
+      (do (call sb::str_buf_push_bytes sa id))
+      (let desc_off (get sa count))
+      (do (call sb::str_buf_push_bytes sa description))
+      (let dest_off (get sa count))
+      (do (call sb::str_buf_push_bytes sa dest_node))
+      (let sink_off (get sa count))
+      (do (call sb::str_buf_push_bytes sa sink_id))
+      (set_field tbl str_arena sa)
+      (let b (mul n 9))
+      (store (get tbl meta) b id_off)
+      (store (get tbl meta) (add b 1) (len id))
+      (store (get tbl meta) (add b 2) desc_off)
+      (store (get tbl meta) (add b 3) (len description))
+      (store (get tbl meta) (add b 4) (call clamp_bps min_conf_bps))
+      (store (get tbl meta) (add b 5) dest_off)
+      (store (get tbl meta) (add b 6) (len dest_node))
+      (store (get tbl meta) (add b 7) sink_off)
+      (store (get tbl meta) (add b 8) (len sink_id))
+      (set_field tbl count (add n 1))
+      (ret n)))
+
+  (fn score_request_new
+    (params (ref question bytes) (ref input_text bytes) (ref choices ChoiceTable) (ref context_kv bytes))
+    (eff alloc)
+    (ret ScoreRequest)
+    (body (ret (new ScoreRequest question input_text choices context_kv))))
+
+  (fn score_result_ok
+    (params (val count i64) (ref scores_bps buf) (val latency_ms i64) (ref model_id bytes))
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) MAX_CHOICES)))
+    (ret ScoreResult)
+    (body
+      (let out (alloc 32))
+      (if (or (le count 0) (gt count MAX_CHOICES) (lt (len scores_bps) count))
+        (then (ret (new ScoreResult false 0 out (select (ge latency_ms 0) latency_ms 0) model_id "invalid score count"))))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (let sc (load scores_bps i))
+        (if (or (lt sc 0) (gt sc BPS_SCALE))
+          (then (ret (new ScoreResult false 0 out (select (ge latency_ms 0) latency_ms 0) model_id "score out of [0,10000] bps"))))
+        (store out i sc)
+        (set i (add i 1)))
+      (ret (new ScoreResult true count out (select (ge latency_ms 0) latency_ms 0) model_id ""))))
+
+  (fn score_result_err
+    (params (val latency_ms i64) (ref err_msg bytes))
+    (eff alloc)
+    (ens (and (not (get result ok)) (eq (get result count) 0)))
+    (ret ScoreResult)
+    (body
+      (ret (new ScoreResult false 0 (alloc 32) (select (ge latency_ms 0) latency_ms 0) "" err_msg))))
+
+  ; Parses decimal ASCII number into scaled integer (scale_digits = 4 for bps, 3 for milli-nats).
+  ; Returns [ok(0/1), scaled_val] in `out2`.
+  (fn parse_scaled_decimal
+    (params (ref raw bytes) (val scale_digits i64) (mut out2 buf))
+    (eff)
+    (req (and (ge scale_digits 1) (le scale_digits 6) (ge (len out2) 2)))
+    (ret unit)
+    (body
+      (store out2 0 0)
+      (store out2 1 0)
+      (let n (len raw))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let ch (load_u8 raw p))
+        (if (or (eq ch 32) (eq ch 9) (eq ch 10) (eq ch 13)) (then (set p (add p 1))) (else (break))))
+      (let_mut end n)
+      (while (inv (and (ge end p) (le end n))) (decreases (sub end p)) (gt end p)
+        (let ch (load_u8 raw (sub end 1)))
+        (if (or (eq ch 32) (eq ch 9) (eq ch 10) (eq ch 13)) (then (set end (sub end 1))) (else (break))))
+      (if (ge p end) (then (ret unit)))
+      (let_mut neg false)
+      (if (eq (load_u8 raw p) 45) (then (set neg true) (set p (add p 1))))
+      (if (ge p end) (then (ret unit)))
+      (let_mut mant 0)
+      (let_mut frac_digits 0)
+      (let_mut seen_dot false)
+      (let_mut seen_dig false)
+      (let_mut exp_val 0)
+      (let_mut exp_neg false)
+      (while (inv (and (ge p 0) (le p end) (ge mant 0) (le mant 1000000000000)
+                       (ge frac_digits 0) (le frac_digits 64)
+                       (ge exp_val 0) (le exp_val 1000)))
+             (decreases (sub end p)) (lt p end)
+        (let ch (load_u8 raw p))
+        (if (and (ge ch 48) (le ch 57))
+          (then
+            (set seen_dig true)
+            (if (lt mant 100000000000)
+              (then
+                (set mant (add (mul mant 10) (sub ch 48)))
+                (if seen_dot (then (if (lt frac_digits 64) (then (set frac_digits (add frac_digits 1)))))))
+              (else
+                (if (not seen_dot) (then (ret unit))))))
+          (elif (and (eq ch 46) (not seen_dot))
+            (set seen_dot true))
+          (elif (or (eq ch 101) (eq ch 69))
+            (set p (add p 1))
+            (if (and (lt p end) (or (eq (load_u8 raw p) 45) (eq (load_u8 raw p) 43)))
+              (then
+                (set exp_neg (eq (load_u8 raw p) 45))
+                (set p (add p 1))))
+            (if (ge p end) (then (ret unit)))
+            (let_mut edig false)
+            (while (inv (and (ge p 0) (le p end) (ge exp_val 0) (le exp_val 1000)))
+                   (decreases (sub end p)) (lt p end)
+              (let ec (load_u8 raw p))
+              (if (or (lt ec 48) (gt ec 57)) (then (ret unit)))
+              (set edig true)
+              (if (lt exp_val 100) (then (set exp_val (add (mul exp_val 10) (sub ec 48)))))
+              (set p (add p 1)))
+            (if (not edig) (then (ret unit)))
+            (break))
+          (else (ret unit)))
+        (set p (add p 1)))
+      (if (not seen_dig) (then (ret unit)))
+      (let signed_exp (select exp_neg (sub 0 exp_val) exp_val))
+      (let shift (sub (add signed_exp scale_digits) frac_digits))
+      (let_mut res mant)
+      (if (gt shift 0)
+        (then
+          (let_mut k 0)
+          (let lim (select (gt shift 12) 12 shift))
+          (while (inv (and (ge k 0) (le k lim) (ge res 0) (le res 10000000000000))) (decreases (sub lim k)) (lt k lim)
+            (if (gt res 100000000000) (then (ret unit)))
+            (set res (mul res 10))
+            (set k (add k 1))))
+        (elif (lt shift 0)
+          (let d (sub 0 shift))
+          (let lim (select (gt d 18) 18 d))
+          (let_mut k 0)
+          (let_mut last_rem 0)
+          (while (inv (and (ge k 0) (le k lim) (ge res 0) (le res 1000000000000) (ge last_rem 0) (le last_rem 9)))
+                 (decreases (sub lim k)) (lt k lim)
+            (set last_rem (rem res 10))
+            (set res (div res 10))
+            (set k (add k 1)))
+          (if (and (ge last_rem 5) (lt res 1000000000000)) (then (set res (add res 1))))))
+      (store out2 0 1)
+      (store out2 1 (select neg (sub 0 res) res))
+      (ret unit)))
+)
