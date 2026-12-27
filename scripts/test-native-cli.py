@@ -26293,10 +26293,10 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
         """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 16 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 5 protocol connectors)
+        # 1. Verify all 17 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "16/16 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "17/17 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
         # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, and Decision suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
@@ -29980,6 +29980,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             "orders.in": [],
             "orders.in/$deadletterqueue": [],
             "orders.out": [],
+            "session.q": [],
         }
         stats: dict[str, Any] = {
             "cbs_sas": 0,
@@ -29987,6 +29988,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             "abandons": 0,
             "dlqs": 0,
             "completes": 0,
+            "session_attaches": 0,
             "drop_weir_once": True,
             "weir_dropped": 0,
         }
@@ -30026,9 +30028,9 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     elif desc == 0x11:  # Begin
                         conn.sendall(wrap_frame(0, 0, described(0x11, amqp_list([b"\x60\x00\x00", amqp_uint(1), amqp_uint(1000), amqp_uint(1000)]))))
                     elif desc == 0x12:  # Attach
-                        is_rx = b"rx-" in pl or b"cbs-rx" in pl
+                        is_rx = b"rx-" in pl or b"srx-" in pl or b"cbs-rx" in pl
                         entity = "$cbs"
-                        for cand in ("orders.in/$deadletterqueue", "orders.in", "orders.out", "$cbs"):
+                        for cand in ("orders.in/$deadletterqueue", "orders.in", "orders.out", "session.q", "$cbs"):
                             if cand.encode("utf-8") in pl:
                                 entity = cand
                                 break
@@ -30053,7 +30055,14 @@ Exercises lazy HWM zeroing and returns `0` on success.
                             lh = struct.unpack(">I", pl[h_pos + 1:h_pos + 5])[0]
                         links[lh] = ("rx" if is_rx else "tx", entity, rh)
                         if is_rx:
-                            conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-rx"), amqp_uint(rh), b"\x42"]))))
+                            if b"com.microsoft:session-filter" in pl:
+                                with lock:
+                                    stats["session_attaches"] += 1
+                                flt_map = amqp_map([(amqp_sym("com.microsoft:session-filter"), amqp_str("sess-mock"))])
+                                src_d = described(0x28, amqp_list([amqp_str(entity), b"\x40", b"\x40", b"\x40", b"\x40", b"\x40", b"\x40", flt_map]))
+                                conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-srx"), amqp_uint(rh), b"\x42", b"\x50\x00", b"\x50\x00", src_d]))))
+                            else:
+                                conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-rx"), amqp_uint(rh), b"\x42"]))))
                         else:
                             conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-tx"), amqp_uint(rh), b"\x41"]))))
                             conn.sendall(wrap_frame(0, 0, described(0x13, amqp_list([amqp_uint(0), amqp_uint(1000), amqp_uint(next_srv_did), amqp_uint(1000), amqp_uint(rh), amqp_uint(0), amqp_uint(100)]))))
@@ -30246,6 +30255,14 @@ Exercises lazy HWM zeroing and returns `0` on success.
       (let_mut c2 (call sbc::sb_connect jwt_cfg))
       (if (not (call sbc::sb_is_open c2)) (then (ret 11)))
       (if (not (call sbc::sb_send c2 "orders.in" "weir-1" "application/json" "{{\\"order\\":42}}")) (then (ret 12)))
+      ; 2b. Session Mode send + accept-next-available receive + release_session
+      (if (not (call sbc::sb_send_session c2 "session.q" "sess-mock" "sm-1" "step" "c1" "application/json" "" "{{\\"s\\":1}}")) (then (ret 15)))
+      (let sm (call sbc::sb_receive_session c2 "session.q" "" 2000))
+      (if (or (not (get sm ok)) (not (call sl::bytes_eq (get sm session_id) "sess-mock"))
+              (not (call sl::bytes_eq (get sm body) "{{\\"s\\":1}}")))
+        (then (ret 16)))
+      (let _cs (call sbc::sb_complete c2 (get sm delivery_id)))
+      (let _rs (call sbc::sb_release_session c2))
       (do (call sbc::sb_close c2))
       ; 3. WeirHost + conn_servicebus: survives simulated outage on first poll, routes orders.in -> orders.out
       (let_mut g (call wg::graph_new))
@@ -30287,7 +30304,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     assert stats["cbs_jwt"] >= 1, stats
                     assert stats["abandons"] >= 1, stats
                     assert stats["dlqs"] >= 1, stats
-                    assert stats["completes"] >= 3, stats
+                    assert stats["completes"] >= 4, stats
+                    assert stats["session_attaches"] >= 1, stats
                     assert stats["weir_dropped"] == 1, stats
                     assert len(queues["orders.out"]) == 1, queues
                     assert queues["orders.out"][0][0] == b'{"order":42}', queues["orders.out"]

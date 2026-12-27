@@ -37,6 +37,8 @@
     (field rx_handle i64)
     (field rx_remote_handle i64)
     (field rx_entity bytes)
+    (field rx_session_mode bool)
+    (field rx_session_id bytes)
     (field rx_deliv_cnt i64)
     (field last_err bytes))
 
@@ -201,6 +203,8 @@
         (else (if (ge (get conn fd) 0) (then (do (call tcp::close (get conn fd))) (set_field conn fd -1)))))
       (set_field conn ok false)
       (set_field conn rx_open false)
+      (set_field conn rx_session_mode false)
+      (set_field conn rx_session_id "")
       (ret)))
 
   (fn do_sasl_handshake
@@ -230,8 +234,8 @@
     (body
       (let etls (call tls::tls_empty_conn))
       (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535) (eq (len (get cfg host)) 0))
-        (then (ret (new SbConn false false -1 etls cfg false 2 0 0 "" false -1 -1 "" 0 "invalid Service Bus host/port"))))
-      (let_mut conn (new SbConn false (get cfg use_tls) -1 etls cfg false 2 0 0 "" false -1 -1 "" 0 ""))
+        (then (ret (new SbConn false false -1 etls cfg false 2 0 0 "" false -1 -1 "" false "" 0 "invalid Service Bus host/port"))))
+      (let_mut conn (new SbConn false (get cfg use_tls) -1 etls cfg false 2 0 0 "" false -1 -1 "" false "" 0 ""))
       (if (get cfg use_tls)
         (then
           (let tc (call tls::tls_connect_with_config (get cfg host) (get cfg port) (get cfg tls_cfg)))

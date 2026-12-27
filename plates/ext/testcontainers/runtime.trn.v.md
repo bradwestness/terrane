@@ -76,10 +76,17 @@ Creates a container bridge network `<name>` via `<cli> network create <name>`.
 Removes container bridge network `<name>` via `<cli> network rm <name>`.
 - Unchecked: `spawns container CLI network rm via proc effect`
 
-### `tc_start_servicebus() -> ServiceBusStack`
+### `tc_start_servicebus_with_config(config_host_path: bytes) -> ServiceBusStack`
 Starts an ephemeral multi-container **Azure Service Bus Emulator** stack (bridge network +
-`mcr.microsoft.com/mssql/server:2022-latest` + `mcr.microsoft.com/azure-messaging/servicebus-emulator:latest`
-exposing AMQP 1.0 on `result.emu.host` / `result.emu.port`). Always pair with `tc_stop_servicebus`.
+`mcr.microsoft.com/mssql/server:2022-latest` + `mcr.microsoft.com/azure-messaging/servicebus-emulator:latest`).
+When `config_host_path` is non-empty, bind-mounts it read-only (`:ro,z`) at
+`/ServiceBus_Emulator/ConfigFiles/Config.json` so custom queues, topics, subscriptions, and
+`RequiresSession: true` entities are provisioned automatically. Always pair with `tc_stop_servicebus`.
+- Unchecked: `starts live multi-container Service Bus Emulator stack via proc/net/clock effects`
+
+### `tc_start_servicebus() -> ServiceBusStack`
+Convenience wrapper around `tc_start_servicebus_with_config("")` using the Emulator's built-in
+default `Config.json`.
 - Unchecked: `starts live multi-container Service Bus Emulator stack via proc/net/clock effects`
 
 ### `tc_stop_servicebus(st: ServiceBusStack) -> bool`

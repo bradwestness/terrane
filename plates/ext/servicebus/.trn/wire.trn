@@ -18,25 +18,17 @@
     (field subject bytes)
     (field correlation_id bytes)
     (field content_type bytes)
+    (field session_id bytes)
     (field app_props_kv bytes)
     (field cbs_status i64)
     (field body bytes))
 
   (fn enc_str_or_null
-    (params (ref s bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (if (eq (len s) 0) (then (ret (call ac::enc_null))))
-      (ret (call ac::enc_str s))))
-
+    (params (ref s bytes)) (eff alloc) (ret bytes)
+    (body (if (eq (len s) 0) (then (ret (call ac::enc_null)))) (ret (call ac::enc_str s))))
   (fn enc_sym_or_null
-    (params (ref s bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (if (eq (len s) 0) (then (ret (call ac::enc_null))))
-      (ret (call ac::enc_sym s))))
+    (params (ref s bytes)) (eff alloc) (ret bytes)
+    (body (if (eq (len s) 0) (then (ret (call ac::enc_null)))) (ret (call ac::enc_sym s))))
 
   (fn enc_delivery_tag
     (params (val delivery_id i64))
@@ -393,7 +385,7 @@
     (body
       (let lh (call ac::amqp1_read_list_hdr payload val_pos))
       (if (not (get lh ok)) (then (ret)))
-      (let cnt (select (lt (get lh count) 0) 0 (select (gt (get lh count) 7) 7 (get lh count))))
+      (let cnt (select (lt (get lh count) 0) 0 (select (gt (get lh count) 11) 11 (get lh count))))
       (let_mut p (get lh items_pos))
       (let_mut idx 0)
       (while (inv (and (ge idx 0) (le idx cnt))) (decreases (sub cnt idx)) (lt idx cnt)
@@ -403,7 +395,8 @@
             (if (eq idx 0) (then (set_field out message_id (get br value))))
             (if (eq idx 3) (then (set_field out subject (get br value))))
             (if (eq idx 5) (then (set_field out correlation_id (get br value))))
-            (if (eq idx 6) (then (set_field out content_type (get br value))))))
+            (if (eq idx 6) (then (set_field out content_type (get br value))))
+            (if (eq idx 10) (then (set_field out session_id (get br value))))))
         (let nxt (call ac::amqp1_skip_val payload p))
         (if (lt nxt 0) (then (ret)))
         (set p nxt)
@@ -451,7 +444,7 @@
     (ens (implies (eq (len payload) 0) (not (get result ok))))
     (ret ParsedTransfer)
     (body
-      (let_mut out (new ParsedTransfer false 0 0 "" false "" "" "" "" "" -1 ""))
+      (let_mut out (new ParsedTransfer false 0 0 "" false "" "" "" "" "" "" -1 ""))
       (let n (len payload))
       (if (eq n 0) (then (ret out)))
       (let d (call ac::amqp1_read_descriptor payload 0))

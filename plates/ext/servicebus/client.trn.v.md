@@ -19,6 +19,7 @@ Subscriptions, application properties, Peek-Lock receive with `Complete` / `Aban
 - `ext/servicebus/amqp1_codec` (allow: `alloc`)
 - `ext/servicebus/auth` (allow: `alloc`)
 - `ext/servicebus/wire` (allow: `alloc`)
+- `ext/servicebus/wire_session` (allow: `alloc`)
 - `ext/servicebus/session` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
@@ -90,11 +91,36 @@ Convenience wrapper around `sb_send_with_props` sending `body` to Queue or Topic
 - When `not conn.ok`, returns `not result`
 - Unchecked: `performs live AMQP 1.0 send; covered by E2E and container suites`
 
+### `sb_send_session(conn: ext/servicebus/session::SbConn, entity_path: bytes, session_id: bytes, message_id: bytes, subject: bytes, correlation_id: bytes, content_type: bytes, app_props_kv: bytes, body: bytes) -> bool`
+Sends a session-scoped message (`Properties.group-id = session_id`) to a session-enabled Queue
+or Topic `entity_path`, auto-authenticating via `$cbs` and waiting for broker `Accepted` disposition.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `performs live AMQP 1.0 session send; covered by E2E and container suites`
+
 ### `sb_receive(conn: ext/servicebus/session::SbConn, entity_path: bytes, timeout_ms: int) -> SbMessage`
 Receives one Peek-Lock message from Queue, Topic Subscription (`<topic>/Subscriptions/<sub>`),
 or Dead-Letter Queue (`<entity>/$deadletterqueue`), waiting up to `timeout_ms` ms. Returns
 `ok=false, empty=true` if no message arrives within `timeout_ms` while keeping `conn` open.
 - When `not conn.ok`, returns `not result.ok`
+
+### `sb_receive_session(conn: ext/servicebus/session::SbConn, entity_path: bytes, session_id: bytes, timeout_ms: int) -> SbMessage`
+Receives one Peek-Lock message from a session-enabled Queue or Topic Subscription
+(`<topic>/Subscriptions/<sub>`) using `com.microsoft:session-filter`. Pass a non-empty `session_id`
+to lock that exact session, or `""` to accept the next available session from the broker (with the
+assigned session ID returned in `result.session_id` and `sb_active_session_id(conn)`). Reuses the
+locked session link across consecutive calls until `sb_release_session(conn)` is called or the
+session drains (`empty=true`).
+- When `not conn.ok`, returns `not result.ok`
+
+### `sb_active_session_id(conn: ext/servicebus/session::SbConn) -> bytes`
+Returns the currently locked session ID on `conn` (or `""` if no session receiver link is active).
+- Unchecked: `trivial field accessor on SbConn`
+
+### `sb_release_session(conn: ext/servicebus/session::SbConn) -> bool`
+Detaches the active session receiver link on `conn` cleanly, releasing the broker session lock so
+another consumer or the next `sb_receive_session(..., "", ...)` call can accept the next session.
+- When `not conn.ok`, returns `not result`
+- Unchecked: `sends AMQP 1.0 Detach for active session link; covered by E2E and container suites`
 
 ### `sb_complete(conn: ext/servicebus/session::SbConn, delivery_id: int) -> bool`
 Settles Peek-Lock `delivery_id` as `Accepted`, removing the message from the queue/subscription.

@@ -325,8 +325,8 @@
       (let _1 (call sb::str_buf_push_i64 b (select (lt nonce 0) 0 nonce)))
       (ret (call sb::str_buf_finish b))))
 
-  (fn tc_start_servicebus
-    (params)
+  (fn tc_start_servicebus_with_config
+    (params (ref config_host_path bytes))
     (eff alloc clock fs io net proc)
     (ret ServiceBusStack)
     (body
@@ -348,7 +348,13 @@
           (let e (get sql_c err))
           (let _rn (call tc_network_remove cli net_name))
           (ret (new ServiceBusStack false cli net_name sql_c empty_c e))))
-      (let emu_spec (call tc::tc_spec_with_network (call pr::tc_servicebus_emulator_spec sql_name sa_pass) net_name emu_name))
+      (let_mut emu_spec (call tc::tc_spec_with_network (call pr::tc_servicebus_emulator_spec sql_name sa_pass) net_name emu_name))
+      (if (gt (len config_host_path) 0)
+        (then
+          (let mb (call sb::str_buf_new 256))
+          (let _m0 (call sb::str_buf_push_bytes mb config_host_path))
+          (let _m1 (call sb::str_buf_push_bytes mb ":/ServiceBus_Emulator/ConfigFiles/Config.json:ro,z"))
+          (set emu_spec (call tc::tc_spec_with_mount emu_spec (call sb::str_buf_finish mb)))))
       (let_mut emu_c (call tc_start emu_spec))
       (if (not (get emu_c ok))
         (then
@@ -357,6 +363,12 @@
           (let _rn (call tc_network_remove cli net_name))
           (ret (new ServiceBusStack false cli net_name sql_c emu_c e))))
       (ret (new ServiceBusStack true cli net_name sql_c emu_c ""))))
+
+  (fn tc_start_servicebus
+    (params)
+    (eff alloc clock fs io net proc)
+    (ret ServiceBusStack)
+    (body (ret (call tc_start_servicebus_with_config ""))))
 
   (fn tc_stop_servicebus
     (params (mut st ServiceBusStack))

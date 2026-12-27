@@ -14,6 +14,7 @@ SAS token signing, `$cbs` `put-token` framing, `Transfer` multi-section round-tr
 - `ext/servicebus/amqp1_codec` (allow: `alloc`)
 - `ext/servicebus/auth` (allow: `alloc`)
 - `ext/servicebus/wire` (allow: `alloc`)
+- `ext/servicebus/wire_session` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB
@@ -33,3 +34,7 @@ path builders, and deterministic HMAC-SHA256 SAS token generation.
 ### `test_wire_transfer_cbs_and_disposition() -> bool`
 Verifies `Transfer` encoding + decoding round-trip (Properties + ApplicationProperties + Data),
 `$cbs` `put-token` framing, `SaslOutcome` decoding, and `Disposition` `Accepted`/`Dead-Letter` parsing.
+
+### `test_wire_session_mode_codecs() -> bool`
+Verifies AMQP 1.0 Session Mode `group-id` (`SessionId`) Transfer round-trip, `com.microsoft:session-filter`
+specific-session and accept-next-available (`null`) Attach framing, and peer `Attach` `session_id` extraction.
