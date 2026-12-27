@@ -1,0 +1,186 @@
+; Supervised background job worker & transactional outbox relay loops (`ext/jobs/runner`).
+(module ext/jobs/runner
+  (use std/time/clock as clk)
+  (use ext/sqlite/db as sq)
+  (use ext/postgres/client as pg)
+  (use ext/host/worker as wrk)
+  (use ext/otel/context as octx)
+  (use ext/otel/span as ospan)
+  (use ext/jobs/core as jc)
+  (use ext/jobs/sqlite_store as sjs)
+  (use ext/jobs/pg_store as pjs)
+  (use ext/jobs/otel as jotel)
+
+  (fn_type JobHandlerFn (params jc::JobRecord) (eff alloc async clock fs http io net rng) (ret jc::JobOutcome))
+  (fn_type OutboxPublishFn (params jc::OutboxRecord) (eff alloc async clock fs http io net rng) (ret i64))
+
+  (fn sqlite_worker_poll_once
+    (params (mut db sq::SqliteDb) (ref queue bytes) (ref worker_id bytes) (ref policy jc::RetryPolicy)
+            (mut metrics jotel::JobOtelMetrics) (mut batch ospan::SpanBatch) (ref parent octx::TraceCtx)
+            (val handler JobHandlerFn) (val now_ms i64) (val seed i64))
+    (eff alloc async clock fs http io net rng)
+    (ens (or (eq result 0) (eq result 1)))
+    (ret i64)
+    (body
+      (let job (call sjs::sqlite_jobs_claim db queue worker_id (get policy lease_ms) now_ms))
+      (if (le (get job id) 0) (then (ret 0)))
+      (let t0 (call clk::now_ns))
+      (let_mut sp (call jotel::job_span_start parent job t0))
+      (let out (call_fn handler job))
+      (let t1 (call clk::now_ns))
+      (let_mut next_st jc::JOB_COMPLETED)
+      (if (eq (get out kind) jc::OUTCOME_OK)
+        (then
+          (let _ok (call sjs::sqlite_jobs_complete db (get job id) worker_id now_ms)))
+        (else
+          (let is_fatal (eq (get out kind) jc::OUTCOME_FATAL))
+          (set next_st (call sjs::sqlite_jobs_fail db (get job id) worker_id (get job attempt) (get job max_attempts)
+                               (get out error_msg) is_fatal policy now_ms seed))))
+      (let _dur (call jotel::job_span_finish sp batch metrics (get out kind) next_st (get out error_msg) t1))
+      (ret 1)))
+
+  (fn sqlite_worker_run
+    (params (mut db sq::SqliteDb) (mut sup wrk::Supervisor) (ref queue bytes) (ref worker_id bytes)
+            (ref policy jc::RetryPolicy) (mut metrics jotel::JobOtelMetrics)
+            (val poll_interval_ms i64) (val max_jobs i64) (val handler JobHandlerFn))
+    (eff alloc async clock fs http io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let sleep_ms (select (lt poll_interval_ms 10) 10 (select (gt poll_interval_ms 60000) 60000 poll_interval_ms)))
+      (let cap (select (gt max_jobs 0) (select (gt max_jobs 1000000) 1000000 max_jobs) 1000000))
+      (let tok (call wrk::supervisor_token sup))
+      (let_mut batch (call ospan::span_batch_new "terrane-jobs" 32))
+      (let parent (call ospan::mint_trace_ctx true))
+      (let_mut processed 0)
+      (let_mut idle_ticks 0)
+      (let_mut iter 0)
+      (while (inv (and (ge iter 0) (le iter 1000000) (ge processed 0) (le processed iter) (ge idle_ticks 0) (le idle_ticks iter)))
+             (decreases (sub 1000000 iter))
+             (and (lt iter 1000000)
+                  (not (call wrk::cancel_is_requested tok))
+                  (or (le max_jobs 0) (lt processed cap)))
+        (let _sig (call wrk::supervisor_poll_signal sup))
+        (if (not (call wrk::cancel_is_requested tok))
+          (then
+            (let now (call clk::now_ms))
+            (if (eq (rem iter 16) 0)
+              (then
+                (let rec (call sjs::sqlite_jobs_reclaim_expired db policy now (add iter 1)))
+                (do (call jotel::job_otel_record_reclaimed metrics rec))))
+            (let did (call sqlite_worker_poll_once db queue worker_id policy metrics batch parent handler now (add iter 7)))
+            (if (eq did 1)
+              (then
+                (set processed (add processed 1))
+                (set idle_ticks 0))
+              (else
+                (set idle_ticks (add idle_ticks 1))
+                (if (and (gt max_jobs 0) (ge idle_ticks 1000))
+                  (then (do (call wrk::cancel_trigger tok)))
+                  (else (let _sl (call wrk::supervisor_sleep_cancelable sup sleep_ms))))))))
+        (set iter (add iter 1)))
+      (let stats (call sjs::sqlite_jobs_stats db queue))
+      (do (call jotel::job_otel_sync_stats metrics stats))
+      (ret processed)))
+
+  (fn sqlite_outbox_relay_once
+    (params (mut db sq::SqliteDb) (ref policy jc::RetryPolicy) (mut metrics jotel::JobOtelMetrics)
+            (val publisher OutboxPublishFn) (val now_ms i64) (val seed i64))
+    (eff alloc async clock fs http io net rng)
+    (ens (or (eq result 0) (eq result 1)))
+    (ret i64)
+    (body
+      (let ev (call sjs::sqlite_outbox_claim_one db now_ms))
+      (if (le (get ev id) 0) (then (ret 0)))
+      (let rc (call_fn publisher ev))
+      (if (ge rc 0)
+        (then
+          (let _ok (call sjs::sqlite_outbox_mark_published db (get ev id) now_ms))
+          (do (call jotel::job_otel_record_outbox metrics true)))
+        (else
+          (let _st (call sjs::sqlite_outbox_mark_failed db (get ev id) (get ev attempts) (get ev max_attempts)
+                           "outbox publish failed" policy now_ms seed))
+          (do (call jotel::job_otel_record_outbox metrics false))))
+      (ret 1)))
+
+  (fn sqlite_outbox_relay_run
+    (params (mut db sq::SqliteDb) (mut sup wrk::Supervisor) (ref policy jc::RetryPolicy)
+            (mut metrics jotel::JobOtelMetrics) (val poll_interval_ms i64) (val max_events i64)
+            (val publisher OutboxPublishFn))
+    (eff alloc async clock fs http io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let sleep_ms (select (lt poll_interval_ms 10) 10 (select (gt poll_interval_ms 60000) 60000 poll_interval_ms)))
+      (let cap (select (gt max_events 0) (select (gt max_events 1000000) 1000000 max_events) 1000000))
+      (let tok (call wrk::supervisor_token sup))
+      (let_mut processed 0)
+      (let_mut idle_ticks 0)
+      (let_mut iter 0)
+      (while (inv (and (ge iter 0) (le iter 1000000) (ge processed 0) (le processed iter) (ge idle_ticks 0) (le idle_ticks iter)))
+             (decreases (sub 1000000 iter))
+             (and (lt iter 1000000)
+                  (not (call wrk::cancel_is_requested tok))
+                  (or (le max_events 0) (lt processed cap)))
+        (let _sig (call wrk::supervisor_poll_signal sup))
+        (if (not (call wrk::cancel_is_requested tok))
+          (then
+            (let now (call clk::now_ms))
+            (let did (call sqlite_outbox_relay_once db policy metrics publisher now (add iter 13)))
+            (if (eq did 1)
+              (then
+                (set processed (add processed 1))
+                (set idle_ticks 0))
+              (else
+                (set idle_ticks (add idle_ticks 1))
+                (if (and (gt max_events 0) (ge idle_ticks 1000))
+                  (then (do (call wrk::cancel_trigger tok)))
+                  (else (let _sl (call wrk::supervisor_sleep_cancelable sup sleep_ms))))))))
+        (set iter (add iter 1)))
+      (ret processed)))
+
+  (fn pg_worker_poll_once
+    (params (mut conn pg::PgConn) (ref queue bytes) (ref worker_id bytes) (ref policy jc::RetryPolicy)
+            (mut metrics jotel::JobOtelMetrics) (mut batch ospan::SpanBatch) (ref parent octx::TraceCtx)
+            (val handler JobHandlerFn) (val now_ms i64) (val seed i64))
+    (eff alloc async clock fs http io net rng)
+    (ens (or (eq result 0) (eq result 1)))
+    (ret i64)
+    (body
+      (let job (call pjs::pg_jobs_claim conn queue worker_id (get policy lease_ms) now_ms))
+      (if (le (get job id) 0) (then (ret 0)))
+      (let t0 (call clk::now_ns))
+      (let_mut sp (call jotel::job_span_start parent job t0))
+      (let out (call_fn handler job))
+      (let t1 (call clk::now_ns))
+      (let_mut next_st jc::JOB_COMPLETED)
+      (if (eq (get out kind) jc::OUTCOME_OK)
+        (then
+          (let _ok (call pjs::pg_jobs_complete conn (get job id) worker_id now_ms)))
+        (else
+          (let is_fatal (eq (get out kind) jc::OUTCOME_FATAL))
+          (set next_st (call pjs::pg_jobs_fail conn (get job id) worker_id (get job attempt) (get job max_attempts)
+                               (get out error_msg) is_fatal policy now_ms seed))))
+      (let _dur (call jotel::job_span_finish sp batch metrics (get out kind) next_st (get out error_msg) t1))
+      (ret 1)))
+
+  (fn pg_outbox_relay_once
+    (params (mut conn pg::PgConn) (ref policy jc::RetryPolicy) (mut metrics jotel::JobOtelMetrics)
+            (val publisher OutboxPublishFn) (val now_ms i64) (val seed i64))
+    (eff alloc async clock fs http io net rng)
+    (ens (or (eq result 0) (eq result 1)))
+    (ret i64)
+    (body
+      (let ev (call pjs::pg_outbox_claim_one conn now_ms))
+      (if (le (get ev id) 0) (then (ret 0)))
+      (let rc (call_fn publisher ev))
+      (if (ge rc 0)
+        (then
+          (let _ok (call pjs::pg_outbox_mark_published conn (get ev id) now_ms))
+          (do (call jotel::job_otel_record_outbox metrics true)))
+        (else
+          (let _st (call pjs::pg_outbox_mark_failed conn (get ev id) (get ev attempts) (get ev max_attempts)
+                           "outbox publish failed" policy now_ms seed))
+          (do (call jotel::job_otel_record_outbox metrics false))))
+      (ret 1)))
+)

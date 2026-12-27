@@ -1,0 +1,381 @@
+; Pure Z3-verified job lifecycle FSM, retry/backoff policy, validators & JSON codecs (`ext/jobs/core`).
+(module ext/jobs/core
+  (use std/json/builder as jb)
+
+  (const JOB_PENDING i64 0)
+  (const JOB_RUNNING i64 1)
+  (const JOB_COMPLETED i64 2)
+  (const JOB_DEAD_LETTER i64 3)
+  (const JOB_CANCELLED i64 4)
+
+  (const OUTBOX_PENDING i64 0)
+  (const OUTBOX_PUBLISHED i64 1)
+  (const OUTBOX_DEAD_LETTER i64 2)
+
+  (const OUTCOME_OK i64 0)
+  (const OUTCOME_RETRY i64 1)
+  (const OUTCOME_FATAL i64 2)
+
+  (const MAX_BACKOFF_MS i64 86400000)
+  (const MAX_LEASE_MS i64 3600000)
+
+  (enum JobState
+    (variant Pending)
+    (variant Running)
+    (variant Completed)
+    (variant DeadLetter)
+    (variant Cancelled))
+
+  (enum JobEvent
+    (variant Claim)
+    (variant Succeed)
+    (variant RetrySchedule)
+    (variant DeadLettered)
+    (variant Requeue)
+    (variant Cancel))
+
+  (enum JobTransition
+    (variant Applied JobState)
+    (variant Rejected i64))
+
+  (struct RetryPolicy
+    (field max_attempts i64)
+    (field base_delay_ms i64)
+    (field max_delay_ms i64)
+    (field jitter_pct i64)
+    (field lease_ms i64))
+
+  (struct JobRecord
+    (field id i64)
+    (field queue bytes)
+    (field kind bytes)
+    (field payload bytes)
+    (field idempotency_key bytes)
+    (field status i64)
+    (field priority i64)
+    (field attempt i64)
+    (field max_attempts i64)
+    (field run_at_ms i64)
+    (field lease_until_ms i64)
+    (field worker_id bytes)
+    (field last_error bytes)
+    (field created_at_ms i64)
+    (field updated_at_ms i64))
+
+  (struct OutboxRecord
+    (field id i64)
+    (field topic bytes)
+    (field partition_key bytes)
+    (field payload bytes)
+    (field headers_json bytes)
+    (field status i64)
+    (field attempts i64)
+    (field max_attempts i64)
+    (field next_attempt_ms i64)
+    (field last_error bytes)
+    (field created_at_ms i64)
+    (field published_at_ms i64))
+
+  (struct JobOutcome
+    (field kind i64)
+    (field error_msg bytes))
+
+  (struct JobStats
+    (field pending i64)
+    (field running i64)
+    (field completed i64)
+    (field dead_letter i64)
+    (field cancelled i64))
+
+  (fn job_is_terminal
+    (params (val state JobState))
+    (eff)
+    (ret bool)
+    (body
+      (match state
+        (case (Completed) (ret true))
+        (case (Cancelled) (ret true))
+        (case _ (ret false)))))
+
+  (fn job_step_fsm
+    (params (val state JobState) (val event JobEvent))
+    (eff alloc)
+    (ret JobTransition)
+    (body
+      (match state
+        (case (Pending)
+          (match event
+            (case (Claim) (ret (make JobTransition Applied (make JobState Running))))
+            (case (Cancel) (ret (make JobTransition Applied (make JobState Cancelled))))
+            (case _ (ret (make JobTransition Rejected 1)))))
+        (case (Running)
+          (match event
+            (case (Succeed) (ret (make JobTransition Applied (make JobState Completed))))
+            (case (RetrySchedule) (ret (make JobTransition Applied (make JobState Pending))))
+            (case (DeadLettered) (ret (make JobTransition Applied (make JobState DeadLetter))))
+            (case _ (ret (make JobTransition Rejected 2)))))
+        (case (DeadLetter)
+          (match event
+            (case (Requeue) (ret (make JobTransition Applied (make JobState Pending))))
+            (case _ (ret (make JobTransition Rejected 3)))))
+        (case (Completed) (ret (make JobTransition Rejected 4)))
+        (case (Cancelled) (ret (make JobTransition Rejected 5))))))
+
+  (fn job_next_status_on_failure
+    (params (val attempt i64) (val max_attempts i64) (val fatal bool))
+    (eff)
+    (req (and (ge attempt 0) (ge max_attempts 1)))
+    (ens (or (eq result 0) (eq result 3)))
+    (ret i64)
+    (body
+      (if (or fatal (ge attempt max_attempts))
+        (then (ret JOB_DEAD_LETTER)))
+      (ret JOB_PENDING)))
+
+  (fn retry_policy_default
+    (params)
+    (eff alloc)
+    (ret RetryPolicy)
+    (body
+      (ret (new RetryPolicy 5 1000 300000 25 30000))))
+
+  (fn retry_policy_new
+    (params (val max_attempts i64) (val base_delay_ms i64) (val max_delay_ms i64) (val jitter_pct i64) (val lease_ms i64))
+    (eff alloc)
+    (ret RetryPolicy)
+    (body
+      (let ma (select (lt max_attempts 1) 1 (select (gt max_attempts 100) 100 max_attempts)))
+      (let md (select (lt max_delay_ms 0) 0 (select (gt max_delay_ms MAX_BACKOFF_MS) MAX_BACKOFF_MS max_delay_ms)))
+      (let bd0 (select (lt base_delay_ms 0) 0 (select (gt base_delay_ms md) md base_delay_ms)))
+      (let jp (select (lt jitter_pct 0) 0 (select (gt jitter_pct 100) 100 jitter_pct)))
+      (let lm (select (lt lease_ms 1000) 1000 (select (gt lease_ms MAX_LEASE_MS) MAX_LEASE_MS lease_ms)))
+      (ret (new RetryPolicy ma bd0 md jp lm))))
+
+  (fn compute_backoff_ms
+    (params (ref policy RetryPolicy) (val attempt i64) (val seed i64))
+    (eff)
+    (req (ge attempt 0))
+    (ens (and (ge result 0) (le result (get policy max_delay_ms))))
+    (ret i64)
+    (body
+      (let base (get policy base_delay_ms))
+      (let max_d (get policy max_delay_ms))
+      (if (or (eq base 0) (eq max_d 0)) (then (ret 0)))
+      (let exp0 (select (gt attempt 1) (sub attempt 1) 0))
+      (let shift (select (gt exp0 20) 20 exp0))
+      (let_mut capped base)
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k shift) (ge capped 0) (le capped max_d)))
+             (decreases (sub shift k)) (lt k shift)
+        (let half (div max_d 2))
+        (if (ge capped half)
+          (then (set capped max_d))
+          (else (set capped (mul capped 2))))
+        (set k (add k 1)))
+      (let jp (get policy jitter_pct))
+      (if (eq jp 0) (then (ret capped)))
+      (let spread0 (div (mul capped jp) 100))
+      (let spread (select (lt spread0 0) 0 (select (gt spread0 capped) capped spread0)))
+      (if (eq spread 0) (then (ret capped)))
+      (let s_lo (band seed 65535))
+      (let mixed0 (band (add (mul s_lo 25173) (add (mul shift 13849) 12345)) 2147483647))
+      (let mixed (select (lt mixed0 0) 0 mixed0))
+      (let span (add (mul spread 2) 1))
+      (let j (rem mixed span))
+      (if (or (lt j 0) (ge j span)) (then (ret capped)))
+      (let adj (sub (add capped j) spread))
+      (if (lt adj 0) (then (ret 0)))
+      (if (gt adj max_d) (then (ret max_d)))
+      (ret adj)))
+
+  (fn compute_next_run_at
+    (params (ref policy RetryPolicy) (val attempt i64) (val now_ms i64) (val seed i64))
+    (eff)
+    (req (and (ge attempt 0) (ge now_ms 0) (le now_ms 4611686018427387903)))
+    (ens (and (ge result now_ms) (le result (add now_ms (get policy max_delay_ms)))))
+    (ret i64)
+    (body
+      (let delay (call compute_backoff_ms policy attempt seed))
+      (ret (add now_ms delay))))
+
+  (fn is_queue_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122))
+               (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57))
+               (eq c 45) (eq c 46) (eq c 95)))))
+
+  (fn valid_queue_name
+    (params (ref name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len name))
+      (if (or (eq n 0) (gt n 64)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (not (call is_queue_char (load_u8 name i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn valid_job_kind
+    (params (ref kind bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len kind))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 kind i))
+        (if (not (or (call is_queue_char c) (eq c 47) (eq c 58))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn valid_idempotency_key
+    (params (ref key bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len key))
+      (if (gt n 128) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 key i))
+        (if (or (lt c 32) (gt c 126)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn job_record_empty
+    (params)
+    (eff alloc)
+    (ens (eq (get result id) 0))
+    (ret JobRecord)
+    (body
+      (ret (new JobRecord 0 "" "" "" "" 0 0 0 0 0 0 "" "" 0 0))))
+
+  (fn outbox_record_empty
+    (params)
+    (eff alloc)
+    (ens (eq (get result id) 0))
+    (ret OutboxRecord)
+    (body
+      (ret (new OutboxRecord 0 "" "" "" "{}" 0 0 0 0 "" 0 0))))
+
+  (fn job_outcome_ok
+    (params)
+    (eff alloc)
+    (ens (eq (get result kind) 0))
+    (ret JobOutcome)
+    (body
+      (ret (new JobOutcome OUTCOME_OK ""))))
+
+  (fn job_outcome_retry
+    (params (ref error_msg bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 1))
+    (ret JobOutcome)
+    (body
+      (ret (new JobOutcome OUTCOME_RETRY error_msg))))
+
+  (fn job_outcome_fatal
+    (params (ref error_msg bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 2))
+    (ret JobOutcome)
+    (body
+      (ret (new JobOutcome OUTCOME_FATAL error_msg))))
+
+  (fn status_name
+    (params (val st i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq st JOB_PENDING) (then (ret "pending")))
+      (if (eq st JOB_RUNNING) (then (ret "running")))
+      (if (eq st JOB_COMPLETED) (then (ret "completed")))
+      (if (eq st JOB_DEAD_LETTER) (then (ret "dead_letter")))
+      (if (eq st JOB_CANCELLED) (then (ret "cancelled")))
+      (ret "unknown")))
+
+  (fn job_stats_json
+    (params (ref stats JobStats))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call jb::json_new 256))
+      (do (call jb::json_begin_object b))
+      (let p (select (gt (get stats pending) 0) (get stats pending) 0))
+      (let r (select (gt (get stats running) 0) (get stats running) 0))
+      (let c (select (gt (get stats completed) 0) (get stats completed) 0))
+      (let d (select (gt (get stats dead_letter) 0) (get stats dead_letter) 0))
+      (let x (select (gt (get stats cancelled) 0) (get stats cancelled) 0))
+      (do (call jb::json_field_i64 b "pending" p))
+      (do (call jb::json_field_i64 b "running" r))
+      (do (call jb::json_field_i64 b "completed" c))
+      (do (call jb::json_field_i64 b "dead_letter" d))
+      (do (call jb::json_field_i64 b "cancelled" x))
+      (let lim 1000000000000)
+      (let p2 (select (gt p lim) lim p))
+      (let r2 (select (gt r lim) lim r))
+      (let c2 (select (gt c lim) lim c))
+      (let d2 (select (gt d lim) lim d))
+      (let x2 (select (gt x lim) lim x))
+      (do (call jb::json_field_i64 b "total" (add (add (add p2 r2) (add c2 d2)) x2)))
+      (do (call jb::json_end_object b))
+      (let res (call jb::json_finish b))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+
+  (fn job_record_json
+    (params (ref job JobRecord))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call jb::json_new 512))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_i64 b "id" (get job id)))
+      (do (call jb::json_field_str b "queue" (get job queue)))
+      (do (call jb::json_field_str b "kind" (get job kind)))
+      (do (call jb::json_field_str b "status" (call status_name (get job status))))
+      (do (call jb::json_field_i64 b "priority" (get job priority)))
+      (do (call jb::json_field_i64 b "attempt" (get job attempt)))
+      (do (call jb::json_field_i64 b "max_attempts" (get job max_attempts)))
+      (do (call jb::json_field_i64 b "run_at_ms" (get job run_at_ms)))
+      (do (call jb::json_field_i64 b "lease_until_ms" (get job lease_until_ms)))
+      (do (call jb::json_field_str b "worker_id" (get job worker_id)))
+      (do (call jb::json_field_str b "idempotency_key" (get job idempotency_key)))
+      (do (call jb::json_field_str b "last_error" (get job last_error)))
+      (do (call jb::json_field_str b "payload" (get job payload)))
+      (do (call jb::json_end_object b))
+      (let res (call jb::json_finish b))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+
+  (fn outbox_record_json
+    (params (ref ev OutboxRecord))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call jb::json_new 512))
+      (do (call jb::json_begin_object b))
+      (do (call jb::json_field_i64 b "id" (get ev id)))
+      (do (call jb::json_field_str b "topic" (get ev topic)))
+      (do (call jb::json_field_str b "partition_key" (get ev partition_key)))
+      (do (call jb::json_field_i64 b "status" (get ev status)))
+      (do (call jb::json_field_i64 b "attempts" (get ev attempts)))
+      (do (call jb::json_field_i64 b "max_attempts" (get ev max_attempts)))
+      (do (call jb::json_field_i64 b "next_attempt_ms" (get ev next_attempt_ms)))
+      (do (call jb::json_field_str b "last_error" (get ev last_error)))
+      (do (call jb::json_field_str b "payload" (get ev payload)))
+      (do (call jb::json_end_object b))
+      (let res (call jb::json_finish b))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+)
