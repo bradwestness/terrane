@@ -13,6 +13,7 @@ Cross-platform Host Telemetry desktop app built on `pave_desktop/app`, wiring Z3
 - `std/alloc` (allow: `alloc`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
+- `ext/pave` (allow: `alloc`)
 - `pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)

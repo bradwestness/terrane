@@ -4377,9 +4377,9 @@ class NativeCliSuite:
                         assert b"Referrer-Policy: no-referrer" in h0
                         assert b"X-Frame-Options: DENY" in h0
                         assert b"Vary: Accept-Encoding" in h0
-                        # While s1 is still open on keep-alive, a parallel socket (/favicon.ico) must respond immediately
-                        hfav, _ = w_req(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                        assert b"204 No Content" in hfav
+                        # While s1 is still open on keep-alive, a parallel socket (/favicon.ico) must respond immediately with default Pave SVG
+                        hfav, bfav = w_req(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        assert b"200 OK" in hfav and b"image/svg+xml" in hfav and b"<svg " in bfav
                         # And s1 itself stays reusable for another keep-alive request
                         s1.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
                         h0b, b0b = recv_http(s1, bytearray())
@@ -22053,6 +22053,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             plates_root = work / "plates"
             plates_root.mkdir()
             shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
+            shutil.copytree(self.repo_root / "plates" / "ext", plates_root / "ext")
             shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
             shutil.copytree(self.repo_root / "plates" / "pave_desktop", plates_root / "pave_desktop")
             shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
@@ -27466,6 +27467,250 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             elif os.name == "nt":
                 assert (inst_dir / "terrane-host-telemetry.exe.manifest").exists()
 
+    def test_pave_light_dom_web_components_and_preserve(self) -> None:
+        """Suite #107: Verify ext/pave/components Light-DOM Web Components (<pave-copy>, <pave-dialog>, <pave-toast>, <pave-tabs>, <pave-hotkey>), pave-preserve DOM morphing, and upgraded Pave examples."""
+        for spec in (
+            "plates/ext/pave/components.trn.v.md",
+            "plates/ext/browser/dom.trn.v.md",
+            "plates/ext/pave/client.trn.v.md",
+            "plates/ext/pave/hyper.trn.v.md",
+        ):
+            r = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
+            assert b"verify ok:" in r.stdout, r.stderr.decode("utf-8", "replace")
+
+        # Verify all 4 upgraded Pave examples verify cleanly
+        for ex in ("examples/notes", "examples/weather", "examples/polyglot", "examples/host_telemetry"):
+            r_ex = run_cmd([self.terrane, "verify", ex], cwd=self.repo_root)
+            assert b"verify dir ok:" in r_ex.stdout, r_ex.stderr.decode("utf-8", "replace")
+
+        # Extract the exact PAVE_COMPONENTS_JS runtime and run live V8/Node/Deno behavioral tests across all 5 custom elements
+        js_rt = shutil.which("node") or shutil.which("deno")
+        if not js_rt:
+            return
+        comp_src = (self.repo_root / "plates/ext/pave/.trn/components.trn").read_text(encoding="utf-8")
+        m_js = re.search(r'\(const PAVE_COMPONENTS_JS bytes "((?:[^"\\]|\\.)*)"\)', comp_src)
+        assert m_js, "PAVE_COMPONENTS_JS constant not found"
+        comp_js = json.loads('"' + m_js.group(1) + '"')
+
+        harness = r"""
+const compJs = """ + json.dumps(comp_js) + r""";
+const assert = (c, m) => { if (!c) throw new Error("ASSERT FAIL: " + m); };
+
+class FakeEvent {
+  constructor(type, init = {}) {
+    this.type = type;
+    this.bubbles = !!init.bubbles;
+    this.detail = init.detail;
+    this.key = init.key || "";
+    this.ctrlKey = !!init.ctrlKey;
+    this.metaKey = !!init.metaKey;
+    this.altKey = !!init.altKey;
+    this.shiftKey = !!init.shiftKey;
+    this.defaultPrevented = false;
+    this.target = null;
+  }
+  preventDefault() { this.defaultPrevented = true; }
+}
+globalThis.CustomEvent = FakeEvent;
+
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.attrs = new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this.textContent = "";
+    this.value = "";
+    if (tag.toLowerCase() === "dialog") this.open = false;
+    this.focused = false;
+    this.clicked = false;
+    this.removed = false;
+  }
+  get id() { return this.attrs.get("id") || ""; }
+  set id(v) { this.attrs.set("id", v); }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  remove() { this.removed = true; if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener(t, fn) { if (this.listeners.has(t)) this.listeners.set(t, this.listeners.get(t).filter(x => x !== fn)); }
+  dispatchEvent(ev) {
+    if (!ev.target) ev.target = this;
+    for (const fn of (this.listeners.get(ev.type) || [])) fn(ev);
+    if (ev.bubbles && this.parentNode) this.parentNode.dispatchEvent(ev);
+    else if (ev.bubbles && this !== globalThis.document) globalThis.document.dispatchEvent(ev);
+  }
+  contains(node) {
+    let cur = node;
+    while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+    return false;
+  }
+  matches(sel) {
+    return sel.split(",").some(s => {
+      s = s.trim();
+      if (s.startsWith("#")) return this.id === s.slice(1);
+      if (s.startsWith("[") && s.endsWith("]")) {
+        const inner = s.slice(1, -1);
+        const eq = inner.indexOf("=");
+        if (eq < 0) return this.hasAttribute(inner);
+        const k = inner.slice(0, eq);
+        const v = inner.slice(eq + 1).replace(/^"|"$/g, "");
+        return this.getAttribute(k) === v;
+      }
+      return this.tagName.toLowerCase() === s.toLowerCase();
+    });
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur && cur.matches) { if (cur.matches(sel)) return cur; cur = cur.parentNode; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  focus() { this.focused = true; globalThis.document.activeElement = this; }
+  select() {}
+  click() { this.clicked = true; this.dispatchEvent(new FakeEvent("click", { bubbles: true })); }
+  showModal() { this.open = true; this.setAttribute("open", ""); }
+  close() { this.open = false; this.removeAttribute("open"); }
+}
+globalThis.HTMLElement = FakeEl;
+const reg = new Map();
+globalThis.customElements = { get: (n) => reg.get(n), define: (n, cls) => reg.set(n, cls) };
+const doc = new FakeEl("document");
+doc.body = new FakeEl("body");
+doc.appendChild(doc.body);
+doc.activeElement = null;
+doc.createElement = (t) => new FakeEl(t);
+globalThis.document = doc;
+const winListeners = new Map();
+globalThis.window = {
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: (t, fn) => { if (winListeners.has(t)) winListeners.set(t, winListeners.get(t).filter(x => x !== fn)); },
+  dispatchKey: (ev) => { for (const fn of (winListeners.get("keydown") || [])) fn(ev); },
+  paveSent: [],
+  paveSend: (a) => globalThis.window.paveSent.push(a),
+};
+let copiedVal = "";
+Object.defineProperty(globalThis, "navigator", {
+  value: { clipboard: { writeText: async (v) => { copiedVal = v; } } },
+  configurable: true,
+});
+
+(new Function(compJs))();
+for (const tag of ["pave-copy", "pave-dialog", "pave-toast", "pave-tabs", "pave-hotkey"]) {
+  assert(reg.has(tag), "missing custom element: " + tag);
+}
+
+const mk = (tag) => { const C = reg.get(tag); const el = new C(tag); el.tagName = tag.toUpperCase(); return el; };
+
+(async () => {
+  // 1. <pave-copy>
+  const cp = mk("pave-copy");
+  cp.setAttribute("value", "terrane install .");
+  const cpBtn = new FakeEl("button");
+  cp.appendChild(cpBtn);
+  doc.body.appendChild(cp);
+  cp.connectedCallback();
+  let gotCopied = null;
+  doc.addEventListener("pave:copied", (e) => { gotCopied = e.detail.value; });
+  cpBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert(copiedVal === "terrane install .", "clipboard mismatch: " + copiedVal);
+  assert(cp.getAttribute("data-copied") === "true", "data-copied not set");
+  assert(gotCopied === "terrane install .", "pave:copied event not fired");
+  cp.disconnectedCallback();
+
+  // 2. <pave-dialog>
+  const pd = mk("pave-dialog");
+  pd.id = "del-modal";
+  const dlg = new FakeEl("dialog");
+  pd.appendChild(dlg);
+  doc.body.appendChild(pd);
+  pd.connectedCallback();
+  const extOpen = new FakeEl("button");
+  extOpen.setAttribute("data-pave-dialog-open", "del-modal");
+  doc.body.appendChild(extOpen);
+  extOpen.click();
+  assert(dlg.open === true && pd.getAttribute("data-open") === "true", "dialog failed to open");
+  doc.dispatchEvent(new FakeEvent("pave:dialog:close:del-modal"));
+  assert(dlg.open === false && !pd.hasAttribute("data-open"), "dialog failed to close via Pave-Trigger event");
+  pd.disconnectedCallback();
+
+  // 3. <pave-toast>
+  const pt = mk("pave-toast");
+  pt.setAttribute("timeout", "25");
+  doc.body.appendChild(pt);
+  let dismissed = false;
+  doc.addEventListener("pave:dismissed", () => { dismissed = true; });
+  pt.connectedCallback();
+  assert(pt.getAttribute("role") === "status" && pt.getAttribute("aria-live") === "polite", "toast ARIA missing");
+  await new Promise(r => setTimeout(r, 60));
+  assert(dismissed && pt.removed, "toast did not auto-dismiss");
+
+  // 4. <pave-tabs>
+  const tabs = mk("pave-tabs");
+  const t0 = new FakeEl("button"); t0.setAttribute("role", "tab");
+  const t1 = new FakeEl("button"); t1.setAttribute("role", "tab");
+  const p0 = new FakeEl("div"); p0.setAttribute("role", "tabpanel");
+  const p1 = new FakeEl("div"); p1.setAttribute("role", "tabpanel");
+  tabs.appendChild(t0); tabs.appendChild(t1); tabs.appendChild(p0); tabs.appendChild(p1);
+  doc.body.appendChild(tabs);
+  tabs.connectedCallback();
+  assert(t0.getAttribute("aria-selected") === "true" && !p0.hasAttribute("hidden") && p1.hasAttribute("hidden"), "tabs init failed");
+  const arrowEv = new FakeEvent("keydown", { bubbles: true, key: "ArrowRight" });
+  t0.dispatchEvent(arrowEv);
+  assert(t1.getAttribute("aria-selected") === "true" && p0.hasAttribute("hidden") && !p1.hasAttribute("hidden"), "tabs ArrowRight failed");
+  tabs.disconnectedCallback();
+
+  // 5. <pave-hotkey> (web focus + input guard + Pave Desktop paveSend)
+  const search = new FakeEl("input"); search.id = "search-box";
+  doc.body.appendChild(search);
+  const hkFocus = mk("pave-hotkey");
+  hkFocus.setAttribute("key", "mod+k");
+  hkFocus.setAttribute("target", "#search-box");
+  hkFocus.setAttribute("action", "focus");
+  doc.body.appendChild(hkFocus);
+  hkFocus.connectedCallback();
+  const hkSlash = mk("pave-hotkey");
+  hkSlash.setAttribute("key", "/");
+  hkSlash.setAttribute("target", "#search-box");
+  doc.body.appendChild(hkSlash);
+  hkSlash.connectedCallback();
+  const hkDesk = mk("pave-hotkey");
+  hkDesk.setAttribute("key", "mod+e");
+  hkDesk.setAttribute("action", "pave");
+  hkDesk.setAttribute("pave-action", "export-csv");
+  doc.body.appendChild(hkDesk);
+  hkDesk.connectedCallback();
+
+  globalThis.window.dispatchKey(new FakeEvent("keydown", { key: "k", ctrlKey: true }));
+  assert(search.focused === true, "mod+k did not focus #search-box");
+  // Slash while inside input should NOT preventDefault
+  const slashInInput = new FakeEvent("keydown", { key: "/" });
+  globalThis.window.dispatchKey(slashInInput);
+  assert(slashInInput.defaultPrevented === false, "/ hotkey fired while inside input");
+  // Desktop mod+e -> window.paveSend('export-csv')
+  globalThis.window.dispatchKey(new FakeEvent("keydown", { key: "e", ctrlKey: true }));
+  assert(globalThis.window.paveSent.includes("export-csv"), "mod+e did not invoke window.paveSend");
+  hkFocus.disconnectedCallback(); hkSlash.disconnectedCallback(); hkDesk.disconnectedCallback();
+  console.log("PAVE_COMPONENTS_V8_OK");
+})().catch((err) => { console.error(err); if (typeof process !== "undefined") process.exit(1); else Deno.exit(1); });
+"""
+        with tempfile.TemporaryDirectory(prefix="terrane-pave-wc-") as td:
+            js_path = Path(td) / "test_wc.mjs"
+            js_path.write_text(harness, encoding="utf-8")
+            cmd = [js_rt, "run", "--quiet", str(js_path)] if Path(js_rt).stem == "deno" else [js_rt, str(js_path)]
+            rj = run_cmd(cmd, cwd=Path(td))
+            assert b"PAVE_COMPONENTS_V8_OK" in rj.stdout, rj.stdout + rj.stderr
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -27598,6 +27843,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             self.test_weir_dev_hotreload_and_ui_simulator,
             self.test_pave_architect_init_skill_and_mcp_oracle,
             self.test_pave_desktop_phase3_manifest_bundle_install_and_favicon,
+            self.test_pave_light_dom_web_components_and_preserve,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

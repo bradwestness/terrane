@@ -191,6 +191,8 @@
         (then (do (call push_jstr_item b cnt "terrane openapi . -o openapi.json"))))
       (if browser_wasm
         (then (do (call push_jstr_item b cnt "Place @wasm modules in client/ for zero-Node browser bundling"))))
+      (if (not is_api)
+        (then (do (call push_jstr_item b cnt "Use ext/pave/components (<pave-copy>, <pave-dialog>, <pave-toast>, <pave-tabs>, <pave-hotkey>) for the 5% local client UI beyond HATEOAS"))))
       (do (call push_jstr_item b cnt "terrane verify . && terrane test ."))
       (do (call push_jstr_item b cnt "terrane dev . -- --port 8080"))
       (do (call sb::str_buf_push_bytes b "]}"))

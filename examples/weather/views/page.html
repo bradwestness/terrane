@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terrane Weather</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <link rel="stylesheet" href="@asset('app.css')">
   <link rel="alternate" type="application/rss+xml" title="Terrane Weather RSS" href="/feed.xml">
@@ -19,9 +20,10 @@
       </div>
     </div>
     @raw(favorites_html)
+    <pave-hotkey key="/" target="#city-search" action="focus"></pave-hotkey>
     <form pave-get="/search" pave-target="#search-results" pave-swap="outerHTML">
       <fieldset role="group">
-        <input type="search" name="q" placeholder="Search any city worldwide (powered by Open-Meteo)..." pave-get="/search" pave-trigger="input delay:300ms" pave-target="#search-results" pave-swap="outerHTML">
+        <input id="city-search" type="search" name="q" placeholder="Search any city worldwide (/ to focus)..." pave-get="/search" pave-trigger="input delay:300ms" pave-target="#search-results" pave-swap="outerHTML">
         <input type="hidden" name="unit" value="{{ tunit }}">
         <button type="submit">@svg('icons/search.svg') Search</button>
       </fieldset>

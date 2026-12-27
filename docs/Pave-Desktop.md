@@ -63,7 +63,7 @@ All three phases of Pave Desktop are shipped under `plates/pave_desktop/`, `plat
 - **`core.trn.v.md` (`Only: alloc`, zero `ffi`):**
   - Z3-proved hysteresis + cooldown threshold alerting FSM (`alert_eval`, mathematically flap-free).
   - Adaptive light/dark SVG area sparklines (`render_area_svg`) for CPU, RAM, GPU, and thermals.
-  - Self-contained Pave HTML desktop WebView dashboard (`render_dashboard_html`) with an inline Lucide SVG **Export CSV** button (`paveSend('export-csv')`) plus flicker-free 1 Hz incremental DOM/SVG patching (`render_dashboard_patch_js`).
+  - Self-contained Pave HTML desktop WebView dashboard (`render_dashboard_html`) with an inline Lucide SVG **Export CSV** button (`paveSend('export-csv')`), Light-DOM `<pave-copy>` click-to-copy telemetry pill and `<pave-hotkey key="mod+e" action="pave" pave-action="export-csv">` (`ext/pave/components`), plus flicker-free 1 Hz incremental DOM/SVG patching (`render_dashboard_patch_js`).
   - Tray tooltip formatter (`format_tray_tooltip`) and RFC 4180 CSV exporter (`export_csv_snapshot`).
 - **`main.trn.v.md` (`Only: alloc, io, clock, fs, ffi`):**
   - Built on `pave_desktop/app` (`desktop_app_config`, `desktop_app_open`, `desktop_app_poll_event`) with hide-to-tray on close, D-Bus SNI top-bar tray toggle/menu, live OS theme sync, WebView CSV export dialog, Keychain, and SQLite snapshots in a single ~159 KB executable.

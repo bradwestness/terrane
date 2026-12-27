@@ -4,7 +4,7 @@
 
 | Prong | Platforms | Stack & Capabilities | Status | Guide |
 | :--- | :--- | :--- | :--- | :--- |
-| **Pave (Web)** | Browser + Linux / macOS / Windows servers | 15 `ext/pave/*` modules (100% `ffi`-free), compile-time `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS client, OIDC, SSE/WS, SQLite, OTel | **Shipped** | This page + 8 topic guides below |
+| **Pave (Web)** | Browser + Linux / macOS / Windows servers | 16 `ext/pave/*` modules (100% `ffi`-free), compile-time `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS client, Light-DOM `<pave-*>` Web Components, default Pave SVG favicon, OIDC, SSE/WS, SQLite, OTel | **Shipped** | This page + 8 topic guides below |
 | **Pave Desktop** | Linux · macOS · Windows desktop | `pave_desktop/app`, OS WebViews, bounded event ring, zero-dep D-Bus SNI tray, live OS theme sync, `## App` manifest, default SVG/ICO icons, `terrane init --desktop`, `terrane bundle`/`install` | **Shipped** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
 | **Pave Mobile** | iOS · Android | Shared `Only: alloc` core compiled to `ios-arm64` `.a` & `android-arm64` `.so` inside thin Swift `WKWebView` / Kotlin hosts | **Roadmap** | [[Pave Desktop & Mobile\|Pave-Desktop]] |
 
@@ -18,7 +18,7 @@
 - **[[Routing, Controllers & Negotiation|Pave-Routing-and-Requests]]** — Multi-core `ext/http/app`, typed `:param` / `:id:int` / `*wildcard` routing, route groups, reverse URLs, `Accept` negotiation, RFC 9457 `problem+json`, `405 Allow`, and full-vs-partial rendering.
 - **[[Views, Layouts & Templates|Pave-Views-and-Templates]]** — Compile-time verified `views/*.{html,xml,rss,svg,json}`, `@extends`/`@slot`/`@yield`, `@include`, `@each`, `@if`, context-aware XSS escaping, `@asset`/`@svg`/`@wasm`, and `HtmlBuilder` + `ext/pave/attrs`.
 - **[[Static Assets & Streaming|Pave-Assets-and-Static-Files]]** — Declarative `## Assets` (`embed`, `disk`, `external`), BLAKE3 fingerprinting, `ETag`/`304`, `ext/pave/static` `206` byte-range `sendfile` streaming, and `.br`/`.gz` compression.
-- **[[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]]** — Zero-CDN `ext/pave/client` Wasm driver, all `pave-*` attributes, keyed DOM `morph`, View Transitions, OOB swaps, `pave-boost`, `Pave-*` headers, custom `client/*.trn.v.md`, and `ext/browser/*` APIs.
+- **[[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]]** — Zero-CDN `ext/pave/client` Wasm driver, all `pave-*` attributes, keyed DOM `morph` (`pave-preserve`), Light-DOM `<pave-*>` Web Components (`ext/pave/components`), View Transitions, OOB swaps, `pave-boost`, `Pave-*` headers, custom `client/*.trn.v.md`, and `ext/browser/*` APIs.
 - **[[Forms, Data Binding & Flash|Pave-Forms-Data-Binding-and-Flash]]** — Query/form/JSON/`terrane gen` data binding, `FormErrors` validation, `422` HTML & RFC 9457 swaps, streaming `multipart/form-data` uploads, and one-shot AEAD flash cookies.
 - **[[Auth, Sessions, CSRF & Policies|Pave-Auth-Security-and-Policies]]** — Google/OIDC OAuth 2.0 (`ext/pave/oidc`), encrypted stateless sessions & key rotation, Argon2id/PBKDF2 passwords, auto-injected CSRF protection, strict CSP nonces, `require_session`, and declarative CEL authorization (`require_cel_policy`).
 - **[[Real-Time SSE, WebSockets & PubSub|Pave-Realtime-SSE-and-WebSockets]]** — Socket hijacking (`res_hijack`, `res_upgrade_sse`, `res_upgrade_ws_app`), in-process `PubSubHub` topic fan-out, dead-socket reaping, `pave-sse`, and multi-worker scaling.
@@ -71,6 +71,22 @@ my_app/
 └── tests/                   # Native unit & zero-socket controller tests (terrane test)
     └── app_suite.trn.v.md
 ```
+
+---
+
+## The 95% / 5% Pave Way: HATEOAS + Light-DOM Web Components (`ext/pave/components`)
+
+Pave splits frontend interactivity cleanly along a **95% / 5% rule**:
+
+- **95% of UI** is server-rendered compile-time HTML/SVG (`views/*.{html,svg}`) updated declaratively via `ext/pave/client` HATEOAS (`pave-get`, `pave-post`, `pave-swap="morph"`, `pave-sse`) with inline Lucide SVG icons and the built-in default Pave SVG favicon (`/favicon.svg` + `/favicon.ico`).
+- **5% of UI**—instant local client interactions and browser APIs that do not belong in server round-trips—uses **Light-DOM ("HTML") Web Components** via `ext/pave/components` (or your own custom Light-DOM elements, optionally backed by a `client/*.trn.v.md` `@wasm` island):
+  - **`<pave-copy value="...">`** (or `target="#sel"`) — One-click clipboard copy with temporary `data-copied="true"` feedback and `pave:copied` event.
+  - **`<pave-dialog id="...">`** — Native `<dialog>` modal controller (`showModal()`, Escape/backdrop close, `[data-pave-dialog-open]` / `[data-pave-close]`, and server `Pave-Trigger: pave:dialog:open:<id>`).
+  - **`<pave-toast timeout="4000">`** — Auto-dismissing `role="status"` toast/flash item (pauses on hover/focus, pairs with `ext/pave/flash` and `pave-swap-oob`).
+  - **`<pave-tabs>`** — Keyboard-accessible (`ArrowLeft`/`ArrowRight`/`Home`/`End`, ARIA roles) instant tab switcher over standard SSR HTML with optional `sync-hash`.
+  - **`<pave-hotkey key="mod+k" target="#search" action="focus">`** — Declarative keyboard shortcuts (focus, click, open dialog, or dispatch `window.paveSend(...)` on Pave Desktop) that automatically ignore typing inside form fields.
+
+Because every component lives in the **Light DOM** (no Shadow DOM CSS walls), it renders meaningfully before JS runs, inherits page CSS and live dark/light tokens automatically, plays cleanly with `<form>` and `pave-swap="morph"` (mark stateful subtrees `pave-preserve` or `pave-preserve="children"`), and works identically across **Pave (Web)** and **Pave Desktop**.
 
 ---
 

@@ -30,6 +30,7 @@ and Windows:
 - `std/text` (allow: `alloc`)
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
+- `ext/pave` (allow: `alloc`)
 - `pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)

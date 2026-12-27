@@ -11,6 +11,7 @@
   (use ext/cli/app as app)
   (use ext/http/app as happ)
   (use ext/http/server as xsrv)
+  (use ext/pave/app as papp)
   (use ext/host/lifecycle as life)
   (use weather/app as wapp)
   (use weather/api as api)
@@ -174,6 +175,7 @@
     (eff alloc clock fs io net rng)
     (ret unit)
     (body
+      (if (call papp::handle_dev_and_favicon res req (get ctx boot_id)) (then (ret unit)))
       (let meth (call happ::req_method_bytes req))
       (let pth (call happ::req_path_bytes req))
       (let prb (call wapp::probe_response (get ctx host_st) meth pth))

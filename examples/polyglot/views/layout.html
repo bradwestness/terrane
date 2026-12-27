@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terrane Polyglot Search — Rust FST + Snowball + BM25</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
 <body>
@@ -14,9 +15,11 @@
       <span class="pill">Rust fst + Snowball + BM25 (AOT Wasm)</span>
     </header>
     <div class="stats">Corpus: <strong>{{ corpus_label }}</strong> &middot; {{ docs_count }} docs &middot; {{ terms_count }} unique terms in FST</div>
+    <pave-hotkey key="/" target="#q" action="focus"></pave-hotkey>
+    <pave-hotkey key="mod+k" target="#q" action="focus"></pave-hotkey>
     <form class="search-bar" method="get" action="/search" pave-get="/search" pave-target="#results" pave-swap="outerHTML">
       @svg('icons/search.svg')
-      <input type="search" name="q" value="{{ query }}" placeholder="Search docs (Snowball stemming + Okapi BM25 + fuzzy FST suggestions)..." pave-get="/search" pave-target="#results" pave-swap="outerHTML" pave-trigger="input delay:150ms">
+      <input id="q" type="search" name="q" value="{{ query }}" placeholder="Search docs (/ or Ctrl+K to focus)..." pave-get="/search" pave-target="#results" pave-swap="outerHTML" pave-trigger="input delay:150ms">
     </form>
     @raw(results_html)
   </main>
