@@ -25,11 +25,11 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing Pave demo video embed",
   );
   assert(
-    html.includes("https://www.youtube-nocookie.com/embed/OT2-riJs_sw?rel=0"),
+    html.includes("https://www.youtube-nocookie.com/embed/Z684KDZ3ZUI?rel=0"),
     "videos.html missing Wasm by Design & HttpArena Episode 3 embed",
   );
   assert(
-    html.includes("https://youtu.be/OT2-riJs_sw"),
+    html.includes("https://youtu.be/Z684KDZ3ZUI"),
     "videos.html missing direct Episode 3 YouTube link",
   );
   assert(
