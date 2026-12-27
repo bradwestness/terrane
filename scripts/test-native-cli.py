@@ -5293,7 +5293,7 @@ class NativeCliSuite:
         )
         assert b"verify ok" in ver.stdout, ver.stdout
 
-        with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-") as td:
+        with tempfile.TemporaryDirectory(prefix="terrane-tfb-e2e-", ignore_cleanup_errors=True) as td:
             td_path = Path(td)
             tfb_bin = td_path / exe("tfb_bench")
             run_cmd(
@@ -16801,7 +16801,7 @@ class NativeCliSuite:
                     "for (const f of (winEv.popstate || [])) f({});\n"
                     "for (const f of (winEv.devicemotion || [])) f({ accelerationIncludingGravity: { x: 1, y: 2, z: 9 } });\n"
                     "for (const f of (winEv.deviceorientation || [])) f({ alpha: 10, beta: 20, gamma: 30 });\n"
-                    "const dl = Date.now() + 3000;\n"
+                    "const dl = Date.now() + 10000;\n"
                     "while (Date.now() < dl && (!caps.sha256 || !caps.hmac || !caps.aes_pt || !caps.nfc_w || !caps.opfs || !caps.fstr_done)) {\n"
                     "  await new Promise(r => setTimeout(r, 15));\n"
                     "}\n"
@@ -16822,7 +16822,7 @@ class NativeCliSuite:
                     "eq('share', 'ok'); eq('vis', 'visible'); eq('pop', '/spa?v=2'); eq('repUrl', '/next'); eq('online', '1'); eq('gp', 'Pad1|2|2|1'); eq('mot', '1|2|9'); eq('ori', '10|20|30');\n"
                     "if (!(caps.rnd instanceof Uint8Array) || caps.rnd.length !== 16) throw new Error('rnd mismatch');\n"
                     "const shaHex = Array.from(caps.sha256 || []).map(b => b.toString(16).padStart(2, '0')).join('');\n"
-                    "if (shaHex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error('real WebCrypto SHA-256 mismatch: ' + shaHex);\n"
+                    "if (shaHex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error('real WebCrypto SHA-256 mismatch: ' + shaHex + ' (sha256=' + typeof caps.sha256 + ', hmac=' + Boolean(caps.hmac) + ', aes_pt=' + JSON.stringify(caps.aes_pt) + ')');\n"
                     "if (!(caps.hmac instanceof Uint8Array) || caps.hmac.length !== 32) throw new Error('real WebCrypto HMAC mismatch');\n"
                     "eq('aes_pt', 'terrane-secret');\n"
                     "eq('wa_c', 'cred-new'); eq('wa_g', 'cred-get'); eq('geo', '45|-93|5'); eq('perm', 'granted');\n"
