@@ -33,6 +33,7 @@
 - [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]
 - [[Durable Job Queues & Outbox|Ext-Jobs]]
 - [[Probabilistic Decision Models|Ext-Decision]]
+- [[Azure Service Bus|Ext-ServiceBus]]
 - [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]

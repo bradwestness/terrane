@@ -42,7 +42,8 @@ A Weir service is built from five concrete pieces that compile into one zero-dep
 
 Explore each layer of Weir in depth:
 
-- **[[Multi-Source Runtime, Connectors & Fault Isolation|Weir-Sources-Sinks-and-Fault-Isolation]]** — `WeirHost`, `WeirHttpHost`, opt-in protocol adapters (`conn_kafka`, `conn_amqp`, `conn_nats`, `conn_jobs`, `conn_http`), cron/interval pollers, per-worker blast-radius isolation, per-sink circuit breakers & DLQ shedding, custom HTTP APIs, and Kubernetes `/healthz` vs. `/readyz`.
+- **[[Multi-Source Runtime, Connectors & Fault Isolation|Weir-Sources-Sinks-and-Fault-Isolation]]** — `WeirHost`, `WeirHttpHost`, opt-in protocol adapters (`conn_kafka`, `conn_amqp`, `conn_servicebus`, `conn_nats`, `conn_jobs`, `conn_http`), cron/interval pollers, per-worker blast-radius isolation, per-sink circuit breakers & DLQ shedding, custom HTTP APIs, and Kubernetes `/healthz` vs. `/readyz`.
+- **[[Azure Service Bus (`ext/servicebus`)|Ext-ServiceBus]]** — Pure-Terrane OASIS AMQP 1.0 Azure Service Bus client (`$cbs` SAS + Entra ID JWT, Peek-Lock `Complete`/`Abandon`/`Dead-Letter`, Topics/Subscriptions, Testcontainers Emulator, and Weir `conn_servicebus`).
 - **[[Valves: Rules, Decision Models & Multi-Pod Caching|Weir-Valves-Rules-Decisions-and-Caching]]** — Deterministic `ext/rules` + `ext/cel` valves, vendor-agnostic probabilistic decision models (`ext/decision` + `ext/weir/valve_decision`), rules-first hybrid routing, and FusionCache-style multi-pod L1/L2 valve caching with cross-pod invalidation.
 - **[[Topologies, Burst Simulation & Production Ops|Weir-Topologies-Simulation-and-Ops]]** — Authoring Mermaid `topology.md` specs, `terrane gen weir` + drift-lock CI, offline burst simulation (`ext/weir/sim` + `/simulate` UI), `terrane dev` hot-reload, end-to-end OpenTelemetry (`ext/weir/otel`), and the zero-Node Control-Plane Dashboard.
 - **[[Decision Models Reference (`ext/decision`)|Ext-Decision]]** — Full API reference for `ChoiceTable`, `GatePolicy`, `evaluate_gate`, calibrated HTTP & OpenAI-compatible logprobs scorers, breaker, and atomic `ScoreCache`.
@@ -100,6 +101,6 @@ Weir is split into pure (`Only: alloc`) core modules and opt-in runtime/connecto
 | **`ext/weir/host`** | `alloc, async, clock, fs, io, net, rng` | Headless, hardware-atomic multi-source / multi-sink `WeirHost` supervisor (`~45 KB` Wasm, zero `ext/http` dep) |
 | **`ext/weir/http_host`** | `alloc, async, clock, fs, io, net, rng` | Optional single-binary HTTP server (`ApiHandlerFn`, `/webhooks/:id`, `/healthz`, `/readyz`, `/api/workers`, `/metrics`, UI) |
 | **`ext/weir/valve_decision`** | `alloc, async, clock, fs, io, net, rng` | Pluggable probabilistic decision-model & rules-first hybrid `ValveRouterFn` over [[`ext/decision`|Ext-Decision]] (`~10 KB` Wasm) |
-| **`ext/weir/conn_{kafka,amqp,nats,jobs,http}`** | scoped per protocol | Thin, opt-in `arena_scope`-safe source & sink connectors for Kafka, AMQP, NATS, SQLite durable jobs/outbox, and webhooks |
+| **`ext/weir/conn_{kafka,amqp,servicebus,nats,jobs,http}`** | scoped per protocol | Thin, opt-in `arena_scope`-safe source & sink connectors for Kafka, AMQP 0-9-1, Azure Service Bus (AMQP 1.0), NATS, SQLite durable jobs/outbox, and webhooks |
 
 See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for a complete end-to-end Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference service.

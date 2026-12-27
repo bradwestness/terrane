@@ -142,7 +142,7 @@
             <tbody>
               <tr>
                 <th scope="row">Sources &amp; Sinks</th>
-                <td>Kafka · AMQP 0-9-1 · NATS · HTTP webhooks · Cron/Interval · Durable Jobs (<code>ext/jobs</code>) · custom closures</td>
+                <td>Kafka · Azure Service Bus (AMQP 1.0) · AMQP 0-9-1 · NATS · HTTP webhooks · Cron/Interval · Durable Jobs (<code>ext/jobs</code>) · custom closures</td>
               </tr>
               <tr>
                 <th scope="row">Fault Isolation</th>
@@ -285,7 +285,7 @@
         <h2 class="sec-heading"><span class="sec-num">§ 2</span> Multi-Source Runtime &amp; Per-Worker Fault Isolation</h2>
         <div class="prose">
           <p>
-            A single <code>WeirHost</code> (<code>ext/weir/host</code>) runs any number of heterogeneous background source workers simultaneously alongside an optional <code>WeirHttpHost</code> (<code>ext/weir/http_host</code>) HTTP API. Core routing depends only on four narrow closure interfaces (<code>IngestFn</code>, <code>ValveRouterFn</code>, <code>SinkWriteFn</code>, <code>SourcePollFn</code>) in pure <code>ext/weir/envelope</code>—so you only link the opt-in protocol connectors (<code>conn_kafka</code>, <code>conn_amqp</code>, <code>conn_nats</code>, <code>conn_jobs</code>, <code>conn_http</code>) your service actually uses.
+            A single <code>WeirHost</code> (<code>ext/weir/host</code>) runs any number of heterogeneous background source workers simultaneously alongside an optional <code>WeirHttpHost</code> (<code>ext/weir/http_host</code>) HTTP API. Core routing depends only on four narrow closure interfaces (<code>IngestFn</code>, <code>ValveRouterFn</code>, <code>SinkWriteFn</code>, <code>SourcePollFn</code>) in pure <code>ext/weir/envelope</code>—so you only link the opt-in protocol connectors (<code>conn_kafka</code>, <code>conn_servicebus</code>, <code>conn_amqp</code>, <code>conn_nats</code>, <code>conn_jobs</code>, <code>conn_http</code>) your service actually uses.
           </p>
           <p>
             Every source worker runs on its own OS thread supervised by an independent <strong>Z3-verified resilience FSM</strong> (<code>Closed -&gt; Backoff -&gt; Open -&gt; HalfOpen</code>) with hardware-atomic <code>CircuitBreaker</code> state and AWS full-jitter exponential backoff. If a Kafka broker drops or an IMAP poller times out, <strong>only that worker trips and backs off</strong>. Sibling workers keep draining, your custom HTTP API keeps serving, <code>GET /healthz</code> stays <code>200 OK</code>, and <code>GET /readyz</code> reflects only workers marked <code>WORKER_CRITICAL</code>.
@@ -538,6 +538,7 @@ terrane build . --native -o ./my-router</code></pre>
           <li><a href="docs/Weir-Valves-Rules-Decisions-and-Caching.html">Weir: Valves, Rules, Decision Models &amp; Caching</a> — Deterministic <code>ext/rules</code> + <code>ext/cel</code>, probabilistic <code>ext/decision</code> + <code>hybrid_valve_router</code>, and multi-pod <code>ext/weir/cache</code>.</li>
           <li><a href="docs/Weir-Topologies-Simulation-and-Ops.html">Weir: Topologies, Burst Simulation, OTel &amp; Ops</a> — Mermaid <code>topology.md</code>, <code>terrane gen weir --check</code>, offline burst replay, <code>/simulate</code> UI, and Prometheus/OTLP observability.</li>
           <li><a href="docs/Ext-Decision.html">Decision Models (<code>ext/decision</code>)</a> — Deep dive on calibrated HTTP scorers, OpenAI-compatible logprobs + softmax calibration, Z3 gate proofs, and caching.</li>
+          <li><a href="docs/Ext-ServiceBus.html">Azure Service Bus (<code>ext/servicebus</code>)</a> — Pure-Terrane OASIS AMQP 1.0 client (<code>$cbs</code> SAS &amp; Entra ID JWT, Peek-Lock Complete/Abandon/Dead-Letter, Topics/Subscriptions, Testcontainers Emulator, and Weir <code>conn_servicebus</code>).</li>
           <li><a href="docs/Ext-Jobs.html">Durable Background Job Queues &amp; Outbox (<code>ext/jobs</code>)</a> — SQLite and PostgreSQL <code>FOR UPDATE SKIP LOCKED</code> job queues and transactional outbox relays.</li>
           <li><a href="docs/Ext-Cache.html">Caching &amp; Backplanes (<code>ext/cache</code>)</a> — L1/L2 caching, stampede protection, and pluggable cross-pod invalidation backplanes.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/ruleflow"><code>examples/ruleflow</code></a> — Complete reference Weir service with Mermaid topology, rules, burst simulation, and Control-Plane UI.</li>

@@ -29903,6 +29903,398 @@ Exercises lazy HWM zeroing and returns `0` on success.
             snk_srv.shutdown()
             snk_srv.server_close()
 
+    def test_ext_servicebus_amqp1_cbs_and_weir_conn(self) -> None:
+        """Pure-Terrane ext/servicebus (OASIS AMQP 1.0, SASL MSSBCBS, $cbs SAS + Entra JWT,
+        Peek-Lock Abandon/Complete/Dead-Letter, CEL) + Weir conn_servicebus fault-isolated recovery."""
+        # 1. Verify all ext/servicebus specs, Weir conn_servicebus, unit tests, and container suite compilation
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/servicebus"], cwd=self.repo_root)
+        assert r_ver.returncode == 0, f"verify ext/servicebus failed: {r_ver.stdout} {r_ver.stderr}"
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/servicebus"], cwd=self.repo_root)
+        assert r_tst.returncode == 0, f"test ext/servicebus failed: {r_tst.stdout} {r_tst.stderr}"
+        r_csb = run_cmd([self.terrane, "verify", "plates/ext/weir/conn_servicebus.trn.v.md"], cwd=self.repo_root)
+        assert r_csb.returncode == 0, f"verify conn_servicebus failed: {r_csb.stdout} {r_csb.stderr}"
+        r_it = run_cmd([self.terrane, "verify", "integration/containers/servicebus/main.trn.v.md"], cwd=self.repo_root)
+        assert r_it.returncode == 0, f"verify integration/containers/servicebus failed: {r_it.stdout} {r_it.stderr}"
+
+        # 2. Offline in-process AMQP 1.0 mock Azure Service Bus broker validating SASL MSSBCBS,
+        #    $cbs SAS & Entra JWT tokens, Peek-Lock Abandon/Dead-Letter/Complete, and Weir outage recovery.
+        def amqp_uint(v: int) -> bytes:
+            if v == 0:
+                return b"\x43"
+            if v < 256:
+                return b"\x52" + bytes([v])
+            return b"\x70" + struct.pack(">I", v)
+
+        def amqp_str(s: str | bytes) -> bytes:
+            b = s.encode("utf-8") if isinstance(s, str) else s
+            if len(b) < 256:
+                return b"\xa1" + bytes([len(b)]) + b
+            return b"\xb1" + struct.pack(">I", len(b)) + b
+
+        def amqp_sym(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return b"\xa3" + bytes([len(b)]) + b
+
+        def amqp_bin(b: bytes) -> bytes:
+            if len(b) < 256:
+                return b"\xa0" + bytes([len(b)]) + b
+            return b"\xb0" + struct.pack(">I", len(b)) + b
+
+        def amqp_list(items: list[bytes]) -> bytes:
+            if not items:
+                return b"\x45"
+            body = b"".join(items)
+            if len(body) + 1 < 256 and len(items) < 256:
+                return b"\xc0" + bytes([len(body) + 1, len(items)]) + body
+            return b"\xd0" + struct.pack(">II", len(body) + 4, len(items)) + body
+
+        def amqp_map(pairs: list[tuple[bytes, bytes]]) -> bytes:
+            body = b"".join(k + v for k, v in pairs)
+            if len(body) + 1 < 256 and len(pairs) * 2 < 256:
+                return b"\xc1" + bytes([len(body) + 1, len(pairs) * 2]) + body
+            return b"\xd1" + struct.pack(">II", len(body) + 4, len(pairs) * 2) + body
+
+        def described(code: int, val: bytes) -> bytes:
+            return b"\x00\x53" + bytes([code]) + val
+
+        def wrap_frame(ftype: int, ch: int, payload: bytes) -> bytes:
+            return struct.pack(">IBBH", 8 + len(payload), 2, ftype, ch) + payload
+
+        def recv_exact(sock: socket.socket, n: int) -> bytes:
+            buf = b""
+            while len(buf) < n:
+                chunk = sock.recv(n - len(buf))
+                if not chunk:
+                    raise EOFError("eof")
+                buf += chunk
+            return buf
+
+        def recv_frame(sock: socket.socket) -> tuple[int, int, bytes]:
+            hdr = recv_exact(sock, 8)
+            sz, doff, ftype, ch = struct.unpack(">IBBH", hdr)
+            rest = recv_exact(sock, sz - 8)
+            return ftype, ch, rest[doff * 4 - 8:]
+
+        lock = threading.Lock()
+        queues: dict[str, list[tuple[bytes, bytes, bytes]]] = {
+            "orders.in": [],
+            "orders.in/$deadletterqueue": [],
+            "orders.out": [],
+        }
+        stats: dict[str, Any] = {
+            "cbs_sas": 0,
+            "cbs_jwt": 0,
+            "abandons": 0,
+            "dlqs": 0,
+            "completes": 0,
+            "drop_weir_once": True,
+            "weir_dropped": 0,
+        }
+        stop_ev = threading.Event()
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        sb_port = srv.getsockname()[1]
+        srv.listen(16)
+        srv.settimeout(0.2)
+
+        def handle_conn(conn: socket.socket) -> None:
+            conn.settimeout(5.0)
+            try:
+                if recv_exact(conn, 8) != b"AMQP\x03\x01\x00\x00":
+                    return
+                conn.sendall(b"AMQP\x03\x01\x00\x00")
+                mechs = described(0x40, amqp_list([amqp_sym("MSSBCBS"), amqp_sym("ANONYMOUS")]))
+                conn.sendall(wrap_frame(1, 0, mechs))
+                _, _, init_pl = recv_frame(conn)
+                assert b"MSSBCBS" in init_pl
+                conn.sendall(wrap_frame(1, 0, described(0x44, amqp_list([b"\x50\x00"]))))
+                if recv_exact(conn, 8) != b"AMQP\x00\x01\x00\x00":
+                    return
+                conn.sendall(b"AMQP\x00\x01\x00\x00")
+                links: dict[int, tuple[str, str, int]] = {}  # local_h -> (role, entity, remote_h)
+                inflight: dict[int, tuple[str, tuple[bytes, bytes, bytes]]] = {}
+                next_srv_did = 1
+                next_srv_h = 0
+                while not stop_ev.is_set():
+                    _, _, pl = recv_frame(conn)
+                    if len(pl) < 3 or pl[0] != 0 or pl[1] != 0x53:
+                        continue
+                    desc = pl[2]
+                    if desc == 0x10:  # Open
+                        conn.sendall(wrap_frame(0, 0, described(0x10, amqp_list([amqp_str("mock-sb")]))))
+                    elif desc == 0x11:  # Begin
+                        conn.sendall(wrap_frame(0, 0, described(0x11, amqp_list([b"\x60\x00\x00", amqp_uint(1), amqp_uint(1000), amqp_uint(1000)]))))
+                    elif desc == 0x12:  # Attach
+                        is_rx = b"rx-" in pl or b"cbs-rx" in pl
+                        entity = "$cbs"
+                        for cand in ("orders.in/$deadletterqueue", "orders.in", "orders.out", "$cbs"):
+                            if cand.encode("utf-8") in pl:
+                                entity = cand
+                                break
+                        # Simulate one transient drop when Weir first attaches orders.in for receive
+                        if is_rx and entity == "orders.in":
+                            with lock:
+                                if stats["drop_weir_once"] and len(queues["orders.in"]) == 1 and stats["completes"] >= 2:
+                                    stats["drop_weir_once"] = False
+                                    stats["weir_dropped"] += 1
+                                    return
+                        rh = next_srv_h
+                        next_srv_h += 1
+                        # Extract client handle from Attach list (field 1 after str8 name)
+                        a_off = 6 if pl[3] == 0xc0 else 12
+                        name_len = pl[a_off + 1]
+                        h_pos = a_off + 2 + name_len
+                        if pl[h_pos] == 0x43:
+                            lh = 0
+                        elif pl[h_pos] == 0x52:
+                            lh = pl[h_pos + 1]
+                        else:
+                            lh = struct.unpack(">I", pl[h_pos + 1:h_pos + 5])[0]
+                        links[lh] = ("rx" if is_rx else "tx", entity, rh)
+                        if is_rx:
+                            conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-rx"), amqp_uint(rh), b"\x42"]))))
+                        else:
+                            conn.sendall(wrap_frame(0, 0, described(0x12, amqp_list([amqp_str("srv-tx"), amqp_uint(rh), b"\x41"]))))
+                            conn.sendall(wrap_frame(0, 0, described(0x13, amqp_list([amqp_uint(0), amqp_uint(1000), amqp_uint(next_srv_did), amqp_uint(1000), amqp_uint(rh), amqp_uint(0), amqp_uint(100)]))))
+                    elif desc == 0x14:  # Transfer
+                        if b"put-token" in pl:
+                            with lock:
+                                if b"servicebus.windows.net:sastoken" in pl and b"SharedAccessSignature sr=" in pl:
+                                    stats["cbs_sas"] += 1
+                                elif b"eyJ.mock.jwt" in pl:
+                                    stats["cbs_jwt"] += 1
+                            cbs_rh = links.get(1, ("rx", "$cbs", 1))[2]
+                            did = next_srv_did
+                            next_srv_did += 1
+                            cbs_reply = (
+                                described(0x14, amqp_list([amqp_uint(cbs_rh), amqp_uint(did), amqp_bin(b"\x01"), amqp_uint(0), b"\x41"]))
+                                + described(0x74, amqp_map([(amqp_str("status-code"), b"\x71\x00\x00\x00\xca")]))
+                            )
+                            conn.sendall(wrap_frame(0, 0, cbs_reply))
+                        else:
+                            # Find target sender entity & transfer delivery_id
+                            # Extract body from Data (0x00 0x53 0x75)
+                            data_idx = pl.find(b"\x00\x53\x75")
+                            body = b""
+                            if data_idx >= 0:
+                                bp = data_idx + 3
+                                if pl[bp] == 0xa0:
+                                    bl = pl[bp + 1]
+                                    body = pl[bp + 2:bp + 2 + bl]
+                                elif pl[bp] == 0xb0:
+                                    bl = struct.unpack(">I", pl[bp + 1:bp + 5])[0]
+                                    body = pl[bp + 5:bp + 5 + bl]
+                            # Extract client handle & delivery_id from Transfer list header
+                            t_off = 6 if pl[3] == 0xc0 else 12
+                            if pl[t_off] == 0x43:
+                                th, p2 = 0, t_off + 1
+                            elif pl[t_off] == 0x52:
+                                th, p2 = pl[t_off + 1], t_off + 2
+                            else:
+                                th, p2 = struct.unpack(">I", pl[t_off + 1:t_off + 5])[0], t_off + 5
+                            if pl[p2] == 0x43:
+                                tdid = 0
+                            elif pl[p2] == 0x52:
+                                tdid = pl[p2 + 1]
+                            else:
+                                tdid = struct.unpack(">I", pl[p2 + 1:p2 + 5])[0]
+                            entity = links.get(th, ("tx", "orders.in", 0))[1]
+                            # Preserve properties/app_props raw bytes for exact echo
+                            props_idx = pl.find(b"\x00\x53\x73")
+                            sections = pl[props_idx:] if props_idx >= 0 else described(0x75, amqp_bin(body))
+                            with lock:
+                                queues.setdefault(entity, []).append((body, sections, b""))
+                            disp = described(0x15, amqp_list([b"\x41", amqp_uint(tdid), amqp_uint(tdid), b"\x41", described(0x24, amqp_list([]))]))
+                            conn.sendall(wrap_frame(0, 0, disp))
+                    elif desc == 0x13:  # Flow (receiver credit)
+                        # Find the active rx link (most recently attached rx link)
+                        rx_entries = [(lh, ent, rh) for lh, (role, ent, rh) in links.items() if role == "rx" and ent != "$cbs"]
+                        if rx_entries:
+                            _, ent, rh = rx_entries[-1]
+                            item = None
+                            with lock:
+                                q = queues.get(ent, [])
+                                if q:
+                                    item = q.pop(0)
+                            if item is not None:
+                                did = next_srv_did
+                                next_srv_did += 1
+                                inflight[did] = (ent, item)
+                                xfer = (
+                                    described(0x14, amqp_list([amqp_uint(rh), amqp_uint(did), amqp_bin(struct.pack(">I", did)), amqp_uint(0), b"\x42"]))
+                                    + item[1]
+                                )
+                                conn.sendall(wrap_frame(0, 0, xfer))
+                    elif desc == 0x15:  # Disposition from receiver
+                        # Parse delivery_id (field 1 after role bool at index 6)
+                        p = 7
+                        if pl[p] == 0x43:
+                            did = 0
+                        elif pl[p] == 0x52:
+                            did = pl[p + 1]
+                        else:
+                            did = struct.unpack(">I", pl[p + 1:p + 5])[0]
+                        rec = inflight.pop(did, None)
+                        if b"\x00\x53\x24" in pl:  # Accepted
+                            with lock:
+                                stats["completes"] += 1
+                        elif b"\x00\x53\x27" in pl:  # Modified (Abandon)
+                            with lock:
+                                stats["abandons"] += 1
+                                if rec is not None:
+                                    queues.setdefault(rec[0], []).insert(0, rec[1])
+                        elif b"\x00\x53\x25" in pl and b"com.microsoft:dead-letter" in pl:  # Rejected DLQ
+                            with lock:
+                                stats["dlqs"] += 1
+                                if rec is not None:
+                                    queues.setdefault(rec[0] + "/$deadletterqueue", []).append(rec[1])
+                    elif desc == 0x16:  # Detach
+                        conn.sendall(wrap_frame(0, 0, described(0x16, amqp_list([amqp_uint(0), b"\x41"]))))
+                    elif desc == 0x18:  # Close
+                        conn.sendall(wrap_frame(0, 0, described(0x18, amqp_list([]))))
+                        return
+            except Exception:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        def accept_loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=handle_conn, args=(c,), daemon=True).start()
+
+        threading.Thread(target=accept_loop, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_sb_e2e_", ignore_cleanup_errors=True) as td:
+                root = Path(td)
+                app_dir = root / "plates" / "sb_weir_app"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# sb_weir_app\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# sb_weir_app/main\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                    "- `ext` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 1024 KB\n- Memory: <= 32 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                    "## Behavior\n\n"
+                    "### `main(args: bytes) -> int`\n"
+                    "- Returns `result >= 0`\n"
+                    "- Unchecked: `live mock Service Bus + Weir fault-isolation E2E binary`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn" / "main.trn").write_text(
+                    f"""(module sb_weir_app/main
+  (use std/core/slice as sl)
+  (use std/time/clock as clk)
+  (use ext/tls/conn as tls)
+  (use ext/servicebus/auth as au)
+  (use ext/servicebus/session as sess)
+  (use ext/servicebus/client as sbc)
+  (use ext/weir/graph as wg)
+  (use ext/weir/envelope as env)
+  (use ext/weir/host as wh)
+  (use ext/weir/conn_servicebus as csb)
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let _a (len args))
+      (let cfg (call sbc::sb_config_from_connection_string
+        "Endpoint=sb://127.0.0.1:{sb_port};SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
+        (call tls::tls_config_default)))
+      ; 1. SAS auth + Abandon redeliver + Complete + Dead-Letter -> $deadletterqueue
+      (let_mut c1 (call sbc::sb_connect cfg))
+      (if (not (call sbc::sb_is_open c1)) (then (ret 1)))
+      (if (not (call sbc::sb_send c1 "orders.in" "m1" "application/json" "{{\\"n\\":1}}")) (then (ret 2)))
+      (let r1 (call sbc::sb_receive c1 "orders.in" 2000))
+      (if (or (not (get r1 ok)) (not (call sl::bytes_eq (get r1 body) "{{\\"n\\":1}}"))) (then (ret 3)))
+      (if (not (call sbc::sb_abandon c1 (get r1 delivery_id))) (then (ret 4)))
+      (let r2 (call sbc::sb_receive c1 "orders.in" 2000))
+      (if (not (get r2 ok)) (then (ret 5)))
+      (if (not (call sbc::sb_complete c1 (get r2 delivery_id))) (then (ret 6)))
+      (if (not (call sbc::sb_send c1 "orders.in" "m2" "application/json" "{{\\"bad\\":true}}")) (then (ret 7)))
+      (let rbad (call sbc::sb_receive c1 "orders.in" 2000))
+      (if (not (get rbad ok)) (then (ret 8)))
+      (if (not (call sbc::sb_dead_letter c1 (get rbad delivery_id) "schema" "bad payload")) (then (ret 9)))
+      (let rdlq (call sbc::sb_receive c1 (call au::sb_dlq_path "orders.in") 2000))
+      (if (or (not (get rdlq ok)) (not (call sl::bytes_eq (get rdlq body) "{{\\"bad\\":true}}"))) (then (ret 10)))
+      (let _c2 (call sbc::sb_complete c1 (get rdlq delivery_id)))
+      (do (call sbc::sb_close c1))
+      ; 2. Entra ID JWT bearer token auth + seed event for Weir
+      (let jwt_cfg (call sbc::sb_config_with_bearer_token cfg "eyJ.mock.jwt"))
+      (let_mut c2 (call sbc::sb_connect jwt_cfg))
+      (if (not (call sbc::sb_is_open c2)) (then (ret 11)))
+      (if (not (call sbc::sb_send c2 "orders.in" "weir-1" "application/json" "{{\\"order\\":42}}")) (then (ret 12)))
+      (do (call sbc::sb_close c2))
+      ; 3. WeirHost + conn_servicebus: survives simulated outage on first poll, routes orders.in -> orders.out
+      (let_mut g (call wg::graph_new))
+      (let n0 (call wg::graph_add_node g "sig_sb" "SB In" wg::NODE_SIGNAL 0 false))
+      (let n1 (call wg::graph_add_node g "v_sb" "Valve" wg::NODE_VALVE 0 false))
+      (let n2 (call wg::graph_add_node g "sink_sb" "SB Out" wg::NODE_SINK 0 false))
+      (let n3 (call wg::graph_add_node g "dlq_sb" "DLQ" wg::NODE_DLQ 0 false))
+      (if (or (lt n0 0) (lt n1 0) (lt n2 0) (lt n3 0)) (then (ret 13)))
+      (let _e0 (call wg::graph_add_edge g n0 n1 wg::EDGE_FLOW "in" 1))
+      (let _e1 (call wg::graph_add_edge g n1 n2 wg::EDGE_FLOW "ok" 1))
+      (let _e2 (call wg::graph_add_edge g n1 n3 wg::EDGE_DLQ "dlq" 1))
+      (let router (lambda env::ValveRouterFn (params (val ev env::SignalEnvelope))
+        (ret (call env::route_result_new "v_sb" "sink_sb" "dlq_sb" "sb_out" (get ev key) (get ev payload_json) "routed=true" 1))))
+      (let sb_sink (call csb::servicebus_sink_write cfg "orders.out" "application/json"))
+      (let_mut h (call wh::weir_host_new "sb-weir-mock" g router sb_sink))
+      (let pol (call env::worker_policy_new 25 200 5 500 25 2 env::CRIT_DEGRADABLE))
+      (let sidx (call wh::weir_host_register_sink h "sb_out" env::SINK_SERVICEBUS false pol))
+      (let ing (call wh::weir_host_ingestor h))
+      (let widx (call wh::weir_host_spawn_source h "sb-orders" "sig_sb" env::SRC_SERVICEBUS "orders.in" pol
+                  (call csb::servicebus_source_poll ing cfg "orders.in" "sig_sb" 200)))
+      (let_mut w 0)
+      (while (inv (and (ge w 0) (le w 80))) (decreases (sub 80 w))
+        (and (lt w 80) (lt (call wh::weir_host_sink_delivered h sidx) 1))
+        (do (call clk::sleep_ms 50))
+        (set w (add w 1)))
+      (let restarts (call wh::weir_host_worker_restarts h widx))
+      (let evs (call wh::weir_host_worker_events h widx))
+      (let dels (call wh::weir_host_sink_delivered h sidx))
+      (let _st (call wh::weir_host_stop h 2000))
+      (if (or (lt restarts 1) (lt evs 1) (lt dels 1)) (then (ret 14)))
+      (ret 0))))
+""",
+                    encoding="utf-8",
+                )
+                r = run_cmd([self.terrane, "run", "plates/sb_weir_app"], cwd=root)
+                assert r.returncode == 0, f"sb_weir_app failed ({r.returncode}): {r.stdout} {r.stderr}"
+                with lock:
+                    assert stats["cbs_sas"] >= 2, stats
+                    assert stats["cbs_jwt"] >= 1, stats
+                    assert stats["abandons"] >= 1, stats
+                    assert stats["dlqs"] >= 1, stats
+                    assert stats["completes"] >= 3, stats
+                    assert stats["weir_dropped"] == 1, stats
+                    assert len(queues["orders.out"]) == 1, queues
+                    assert queues["orders.out"][0][0] == b'{"order":42}', queues["orders.out"]
+        finally:
+            stop_ev.set()
+            srv.close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -30042,6 +30434,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_jobs_durable_queue_outbox_and_pg,
             self.test_ext_weir_pluggable_host_heterogeneous_sources_and_isolation,
             self.test_ext_decision_and_weir_hybrid_valve,
+            self.test_ext_servicebus_amqp1_cbs_and_weir_conn,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

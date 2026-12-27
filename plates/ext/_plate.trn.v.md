@@ -38,6 +38,7 @@ Wasm ceiling.
 - `ext/cassandra`
 - `ext/nats`
 - `ext/amqp`
+- `ext/servicebus`
 - `ext/s3`
 - `ext/dynamodb`
 - `ext/search`

@@ -212,4 +212,19 @@
       (let s0 (call tc::tc_spec_new "ghcr.io/tursodatabase/libsql-server:latest" 8080))
       (let s1 (call tc::tc_spec_with_label s0 "libsql"))
       (let s2 (call tc::tc_spec_with_env s1 "SQLD_NODE" "primary"))
-      (ret (call tc::tc_spec_with_wait_log s2 "listening for incoming user HTTP connection" 60000)))))
+      (ret (call tc::tc_spec_with_wait_log s2 "listening for incoming user HTTP connection" 60000))))
+
+  (fn tc_servicebus_emulator_spec
+    (params (ref sql_host bytes) (ref sa_password bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 5672) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "mcr.microsoft.com/azure-messaging/servicebus-emulator:latest" 5672))
+      (let s1 (call tc::tc_spec_with_label s0 "servicebus"))
+      (let s2 (call tc::tc_spec_with_env s1 "SQL_SERVER" sql_host))
+      (let s3 (call tc::tc_spec_with_env s2 "MSSQL_SA_PASSWORD" sa_password))
+      (let s4 (call tc::tc_spec_with_env s3 "ACCEPT_EULA" "Y"))
+      (let s5 (call tc::tc_spec_with_env s4 "SQL_WAIT_INTERVAL" "1"))
+      (let s6 (call tc::tc_spec_with_env s5 "EMULATOR_HTTP_PORT" "5300"))
+      (ret (call tc::tc_spec_with_wait_log s6 "Emulator Service is Successfully Up" 120000)))))
