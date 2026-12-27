@@ -1,4 +1,4 @@
-# pave_desktop/app
+# ffi/pave_desktop/app
 
 High-level cross-platform desktop application runtime unifying `ffi/webview`, `ffi/tray`,
 `ffi/notify`, `ffi/dialog`, and the bounded `ffi/cabi` native event ring into a single ergonomic
@@ -29,7 +29,7 @@ event loop.
 - `ffi/dialog` (allow: `alloc, ffi`)
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 128 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10

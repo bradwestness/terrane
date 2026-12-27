@@ -29,7 +29,7 @@ Pave Web without requiring a localhost HTTP server or embedding raw HTML/JS stri
 ## Guidance
 - Author Pave Desktop and Pave Mobile UIs as compile-time verified `views/*.html` templates and partials (never concatenate HTML or ad-hoc JS patch strings inside `.trn`).
 - Inject `@raw(pave_runtime)` once via `webview_runtime_tags()` (which bundles the `pave-action` + `__paveSwap` WebView bridge with `ext/pave/components` Light-DOM Web Components).
-- Use `pave-action="<name>"` on buttons/forms and swap compiled partial views with `webview_swap_js("target-id", partial_html)` (or `pave_desktop/app::desktop_app_swap`).
+- Use `pave-action="<name>"` on buttons/forms and swap compiled partial views with `webview_swap_js("target-id", partial_html)` (or `ffi/pave_desktop/app::desktop_app_swap`).
 
 ## Behavior
 

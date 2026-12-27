@@ -147,7 +147,7 @@
               </tr>
               <tr>
                 <th scope="row">Pave Desktop</th>
-                <td>Linux, macOS, Windows · <code>pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + <code>## App</code> / <code>bundle</code> / <code>install</code> (<strong>Shipped</strong>)</td>
+                <td>Linux, macOS, Windows · <code>ffi/pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + <code>## App</code> / <code>bundle</code> / <code>install</code> (<strong>Shipped</strong>)</td>
               </tr>
               <tr>
                 <th scope="row">Pave Mobile</th>
@@ -376,7 +376,7 @@ terrane build . --native -o ./my-app</code></pre>
             <div class="video-card-head">
               <span class="status-pill status-shipped">Phases 1–2 Shipped</span>
             </div>
-            <h3>Live Tray, Event Ring &amp; <code>pave_desktop/app</code></h3>
+            <h3>Live Tray, Event Ring &amp; <code>ffi/pave_desktop/app</code></h3>
             <dl class="def-list">
               <div>
                 <dt>Zero-Dep Linux Tray &amp; Theme Sync</dt>
@@ -387,7 +387,7 @@ terrane build . --native -o ./my-app</code></pre>
                 <dd>Zero-RWX 16-slot / 64-entry non-re-entrant C trampoline across all 4 native targets powers hide-to-tray on close, zero-HTTP WebView-to-Terrane actions, macOS <code>NSStatusItem</code> clicks, and native Win32 <code>WndProc</code>.</dd>
               </div>
               <div>
-                <dt><code>pave_desktop/app</code> &amp; Reference App</dt>
+                <dt><code>ffi/pave_desktop/app</code> &amp; Reference App</dt>
                 <dd>High-level desktop controller runtime &amp; pure <code>ext/pave/webview</code> bridge powering <a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> (~169 KB binary with compile-time <code>views/*.html</code> + <code>pave-action</code>, 1 Hz partial fragment swaps, tray toggle/menu, hide-to-tray, WebView CSV export, Keychain, and SQLite).</dd>
               </div>
             </dl>
@@ -409,7 +409,7 @@ terrane build . --native -o ./my-app</code></pre>
               </div>
               <div>
                 <dt><code>terrane init --desktop</code></dt>
-                <dd>Scaffold a ready-to-run Pave Desktop plate with compile-time <code>views/*.html</code> + partials, <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps), a Z3-verified <code>Only: alloc</code> core, <code>pave_desktop/app</code> controller, <code>## App</code> manifest, and pure unit tests.</dd>
+                <dd>Scaffold a ready-to-run Pave Desktop plate with compile-time <code>views/*.html</code> + partials, <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps), a Z3-verified <code>Only: alloc</code> core, <code>ffi/pave_desktop/app</code> controller, <code>## App</code> manifest, and pure unit tests.</dd>
               </div>
             </dl>
           </div>
@@ -488,10 +488,10 @@ terrane build . --native -o ./my-app</code></pre>
         <ul class="doc-ref-list">
           <li><a href="videos.html">Terrane Video Walkthroughs &amp; Playlist</a> — Watch the Pave web demo alongside the Terrane overview and upcoming Pave Desktop episodes.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Web-Framework">Pave Framework Hub &amp; Web Guide (Wiki)</a> — Full topic series covering agent-assisted <code>--pave</code> setup, routing, compile-time views, static assets, HATEOAS Wasm, OIDC auth, SSE/WS PubSub, OTel RED metrics, and testing.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Desktop">Pave Desktop &amp; Mobile Guide (Wiki)</a> — Capability-seam architecture, <code>pave_desktop/app</code>, bounded native event ring, pure Z3-verified D-Bus SNI tray, live OS theme sync, <code>ffi/*</code> reference, and Phase 3 / Mobile roadmap.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Pave-Desktop">Pave Desktop &amp; Mobile Guide (Wiki)</a> — Capability-seam architecture, <code>ffi/pave_desktop/app</code>, bounded native event ring, pure Z3-verified D-Bus SNI tray, live OS theme sync, <code>ffi/*</code> reference, and Phase 3 / Mobile roadmap.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (Wiki)</a> — Wire coding agents to <code>terrane mcp</code> including <code>terrane_pave_plan</code> and <code>terrane_pave_audit</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/notes"><code>examples/notes</code></a> — Full-stack Pave + SQLite + Google OAuth/OIDC + CLI flagship app.</li>
-          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Desktop hardware monitor built on <code>pave_desktop/app</code> with GNOME/KDE D-Bus SNI top-bar tray, hide-to-tray, WebView CSV export, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
+          <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/host_telemetry"><code>examples/host_telemetry</code></a> — Pave Desktop hardware monitor built on <code>ffi/pave_desktop/app</code> with GNOME/KDE D-Bus SNI top-bar tray, hide-to-tray, WebView CSV export, live light/dark chrome sync, and Z3-proved hysteresis alerts.</li>
           <li><a href="https://github.com/bradwestness/terrane/tree/main/examples/skypulse"><code>examples/skypulse</code></a> &amp; <a href="https://github.com/bradwestness/terrane/tree/main/examples/peercall"><code>examples/peercall</code></a> — Live Bluesky Jetstream SSE/Wasm radar and zero-JS WebRTC PWA built on Pave.</li>
           <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Terrane Roadmap</a> — Detailed tracking for Pave Desktop Phase 3 and Pave Mobile.</li>
         </ul>

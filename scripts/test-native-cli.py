@@ -22026,7 +22026,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
         3. Compiled C ABI mock shared library exercising libsecret/libnotify/GTK3/AppIndicator3/WebKitGTK end-to-end.
         4. Live execution of examples/host_telemetry exporting SVG sparkline, CSV snapshot, and SQLite DB row,
            plus 4-target cross-compilation (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64)."""
-        # 1. Verify all 6 desktop/telemetry FFI specs + pave_desktop/app + examples/host_telemetry/{core,main}
+        # 1. Verify all 6 desktop/telemetry FFI specs + ffi/pave_desktop/app + examples/host_telemetry/{core,main}
         for spec in (
             "plates/ffi/cabi.trn.v.md",
             "plates/ffi/keychain.trn.v.md",
@@ -22035,7 +22035,7 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             "plates/ffi/tray.trn.v.md",
             "plates/ffi/webview.trn.v.md",
             "plates/ffi/telemetry.trn.v.md",
-            "plates/pave_desktop/app.trn.v.md",
+            "plates/ffi/pave_desktop/app.trn.v.md",
             "examples/host_telemetry/main.trn.v.md",
         ):
             rv = run_cmd([self.terrane, "verify", spec], cwd=self.repo_root)
@@ -22055,7 +22055,6 @@ uint32_t gss_display_status(uint32_t *min, uint32_t sv, int st, void *m, uint32_
             shutil.copytree(self.repo_root / "plates" / "std", plates_root / "std")
             shutil.copytree(self.repo_root / "plates" / "ext", plates_root / "ext")
             shutil.copytree(self.repo_root / "plates" / "ffi", plates_root / "ffi")
-            shutil.copytree(self.repo_root / "plates" / "pave_desktop", plates_root / "pave_desktop")
             shutil.copytree(self.repo_root / "examples" / "host_telemetry", work / "examples" / "host_telemetry")
 
             # 1b. Live native event-ring trampoline test (ffi_trampoline + ffi_poll_event + real C callback + 64-entry cap)
@@ -27377,7 +27376,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
         with tempfile.TemporaryDirectory(prefix="terrane-pave-p3-") as td:
             ws = Path(td)
-            for sub in ("std", "ext", "ffi", "pave_desktop"):
+            for sub in ("std", "ext", "ffi"):
                 src_p = self.repo_root / "plates" / sub
                 dst_p = ws / "plates" / sub
                 dst_p.parent.mkdir(parents=True, exist_ok=True)
@@ -27392,7 +27391,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             idx_html = (ws / "fav-web" / "views" / "index.html").read_text(encoding="utf-8")
             assert 'href="/favicon.svg"' in idx_html, idx_html
 
-            # 3. terrane init --desktop scaffolds verifiable pure core + compiled views + pave_desktop/app controller + tests
+            # 3. terrane init --desktop scaffolds verifiable pure core + compiled views + ffi/pave_desktop/app controller + tests
             r_d = run_cmd([self.terrane, "init", "desk-demo", "--desktop", "--json"], cwd=ws)
             meta_d = json.loads(r_d.stdout.decode("utf-8"))
             assert meta_d["mode"] == "desktop", meta_d

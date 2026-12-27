@@ -1,4 +1,4 @@
-; Cross-platform Host Telemetry desktop controller built on Pave Desktop (`pave_desktop/app`) & compiled views.
+; Cross-platform Host Telemetry desktop controller built on Pave Desktop (`ffi/pave_desktop/app`) & compiled views.
 (module host_telemetry/main
   (use host_telemetry/core as core)
   (use host_telemetry/views/dashboard as v_dashboard)
@@ -6,7 +6,7 @@
   (use std/core/cursor as cur)
   (use std/cli/args as cli)
   (use std/time/clock as clk)
-  (use pave_desktop/app as pd)
+  (use ffi/pave_desktop/app as pd)
   (use ffi/telemetry as tel)
   (use ffi/dialog as dlg)
   (use ffi/keychain as kc)

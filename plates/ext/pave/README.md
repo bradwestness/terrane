@@ -43,7 +43,7 @@ cd my-app && terrane verify . && terrane test . && terrane dev . -- --port 8080
   - [Real-Time SSE, WebSockets & PubSub](../../../docs/Pave-Realtime-SSE-and-WebSockets.md)
   - [Persistence, Observability & Testing](../../../docs/Pave-Data-Persistence-Observability-and-Testing.md)
 - **Full-Stack Notes App (Pave + SQLite + Google OAuth/OIDC + CLI + JSON API):** [`examples/notes/`](../../../examples/notes/) (`views/*.html` + `assets/` + `ext/pave/{app,router,hyper,oidc}` + embedded SQLite 3.55.0 + JSON REST API + CLI)
-- **Pave Desktop Monitor:** [`examples/host_telemetry/`](../../../examples/host_telemetry/) (~159 KB zero-Electron Linux/macOS/Windows tray + WebView monitor built on `pave_desktop/app` with D-Bus SNI tray, hide-to-tray, WebView CSV export & live OS theme sync)
+- **Pave Desktop Monitor:** [`examples/host_telemetry/`](../../../examples/host_telemetry/) (~159 KB zero-Electron Linux/macOS/Windows tray + WebView monitor built on `ffi/pave_desktop/app` with D-Bus SNI tray, hide-to-tray, WebView CSV export & live OS theme sync)
 - **Polyglot Full-Text Search UI:** [`examples/polyglot/`](../../../examples/polyglot/) (`views/*.html` + `assets/` + AOT-compiled Rust `fst` + Snowball + BM25 search engine)
 - **Weather Dashboard:** [`examples/weather/`](../../../examples/weather/) (`views/*.{html,xml}` + `assets/` + `ext/pave/{page,hyper,dev}` + `ext/http/{client,middleware,server}` + `ext/storage/cache`)
 - **SkyPulse Live Bluesky Radar + 3D Word Cloud:** [`examples/skypulse/`](../../../examples/skypulse/) (`wss://` TLS 1.3 + SSE + isomorphic `radar.wasm` + bidirectional `cloud.wasm` ↔ Three.js 3D word cloud)

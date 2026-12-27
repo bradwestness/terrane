@@ -10,7 +10,7 @@ and Windows:
   templates using declarative `pave-action="export-csv"`, `<pave-copy>`, `<pave-hotkey>`, and
   `ext/pave/webview` (`desktop_app_runtime_tags` / `desktop_app_swap`).
 - **`host_telemetry/main` (`Only: alloc, io, clock, fs, ffi`):** Thin Pave Desktop controller
-  built on `pave_desktop/app` (unified event loop, hide-to-tray on close, live OS theme chrome,
+  built on `ffi/pave_desktop/app` (unified event loop, hide-to-tray on close, live OS theme chrome,
   zero-HTTP WebView `pave-action` dispatch & partial fragment swaps, desktop notifications, native
   Save dialogs) plus live `ffi/telemetry`, `ffi/keychain`, and `ffi/sqlite` snapshots.
 
@@ -34,7 +34,7 @@ and Windows:
 - `std/cli` (allow: `alloc`)
 - `std/time` (allow: `clock`)
 - `ext/pave` (allow: `alloc`)
-- `pave_desktop/app` (allow: `alloc, clock, ffi`)
+- `ffi/pave_desktop/app` (allow: `alloc, clock, ffi`)
 - `ffi/telemetry` (allow: `alloc, ffi`)
 - `ffi/dialog` (allow: `alloc, ffi`)
 - `ffi/keychain` (allow: `alloc, ffi`)
