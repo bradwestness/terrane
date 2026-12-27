@@ -39,3 +39,7 @@ Verifies `ext/pave/router` typed multi-param matching (`:param`, `:id:int`, `*wi
 ### `test_form_errors_and_multipart_streaming() -> bool`
 
 Verifies `ext/pave/forms` `FormErrors` validators, XSS-safe `errors_render_html`, RFC 9457 `422` `errors_render_problem_json`, and zero-copy streaming `multipart/form-data` text and binary file parts.
+
+### `test_pave_webview_bridge_and_swap() -> bool`
+
+Verifies `ext/pave/webview` runtime script tags, declarative `pave-action` bridge, safe JS-escaped partial DOM swaps (`webview_swap_js`, `webview_swap_outer_js`, `webview_set_text_js`), `webview_theme_js`, and `webview_action_name`/`webview_action_payload`.

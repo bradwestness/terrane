@@ -1,0 +1,52 @@
+<!-- @params theme: bytes, status_line: bytes, metrics_html: raw, alert_banner: bytes, webhook_configured: bool, pave_runtime: raw -->
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark light">
+  <title>Terrane Host Telemetry</title>
+  <style>
+    :root { --bg:#020617; --card:#0f172a; --pill:#1e293b; --border:#1e293b; --grid:#1e293b; --text:#e2e8f0; --muted:#94a3b8; }
+    :root[data-theme="light"] { --bg:#f8fafc; --card:#ffffff; --pill:#e2e8f0; --border:#cbd5e1; --grid:#e2e8f0; --text:#0f172a; --muted:#475569; }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) { --bg:#f8fafc; --card:#ffffff; --pill:#e2e8f0; --border:#cbd5e1; --grid:#e2e8f0; --text:#0f172a; --muted:#475569; }
+    }
+    html, body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; transition:background .15s,color .15s; }
+    body { padding:16px; }
+    .hdr { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+    .pill { background:var(--pill); padding:4px 10px; border-radius:999px; font-family:monospace; font-size:12px; cursor:pointer; border:1px solid transparent; }
+    pave-copy[data-copied="true"] .pill { border-color:#10b981; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .grid svg { width:100%; height:auto; display:block; }
+    .alert { margin-top:12px; padding:8px 12px; border-radius:8px; background:var(--pill); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .btn { display:inline-flex; align-items:center; gap:6px; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer; }
+    .btn:hover { opacity:.88; }
+  </style>
+</head>
+<body>
+  <pave-hotkey key="mod+e" action="pave" pave-action="export-csv"></pave-hotkey>
+  <div class="hdr">
+    <strong>Host Telemetry</strong>
+    <pave-copy id="copy-pill" pave-preserve="true" target="#pill" title="Click to copy telemetry snapshot">
+      <span id="pill" class="pill">{{ status_line }}</span>
+    </pave-copy>
+  </div>
+  <div id="metrics" class="grid">@raw(metrics_html)</div>
+  <div class="alert">
+    <div>
+      <span id="alrt">{{ alert_banner }}</span>
+      <span> | Keychain Webhook: </span>
+      @if (webhook_configured)<span>Configured</span>@else<span>None</span>@endif
+    </div>
+    <button type="button" class="btn" title="Export CSV (Ctrl+E)" pave-action="export-csv">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" x2="12" y1="15" y2="3"></line>
+      </svg>
+      <span>Export CSV</span>
+    </button>
+  </div>
+  @raw(pave_runtime)
+</body>
+</html>

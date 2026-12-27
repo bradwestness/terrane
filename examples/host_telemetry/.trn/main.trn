@@ -1,6 +1,9 @@
-; Cross-platform Host Telemetry desktop application built on Pave Desktop (`pave_desktop/app`).
+; Cross-platform Host Telemetry desktop controller built on Pave Desktop (`pave_desktop/app`) & compiled views.
 (module host_telemetry/main
   (use host_telemetry/core as core)
+  (use host_telemetry/views/dashboard as v_dashboard)
+  (use host_telemetry/views/partials/metrics as v_metrics)
+  (use std/core/cursor as cur)
   (use std/cli/args as cli)
   (use std/time/clock as clk)
   (use pave_desktop/app as pd)
@@ -135,24 +138,31 @@
         (let svg_mem (call core::render_area_svg h_mem cnt 100 "#34d399" "RAM" "%"))
         (let svg_gpu (call core::render_area_svg h_gpu cnt 100 "#a78bfa" "GPU" "%"))
         (let svg_tmp (call core::render_area_svg h_tmp cnt 120 "#fb923c" "THERMAL" "C"))
+        (let metrics_html (call v_metrics::render svg_cpu svg_mem svg_gpu svg_tmp))
         (if (not html_loaded)
           (then
-            (let html (call core::render_dashboard_html svg_cpu svg_mem svg_gpu svg_tmp tip banner has_wh))
+            (let theme (select (call pd::desktop_app_is_dark app) "dark" "light"))
+            (let html (call v_dashboard::render theme tip metrics_html banner has_wh (call pd::desktop_app_runtime_tags)))
             (if (le (len html) 65535)
               (then
                 (do (call pd::desktop_app_load_html app html))
                 (set html_loaded true))))
           (else
-            (if (and (le (len svg_cpu) 4096) (le (len svg_mem) 4096) (le (len svg_gpu) 4096) (le (len svg_tmp) 4096) (le (len tip) 256) (le (len banner) 256))
-              (then
-                (let js (call core::render_dashboard_patch_js svg_cpu svg_mem svg_gpu svg_tmp tip banner (call pd::desktop_app_is_dark app)))
-                (if (le (len js) 65535) (then (do (call pd::desktop_app_eval_js app js))))))))
+            (if (le (len metrics_html) 32768)
+              (then (do (call pd::desktop_app_swap app "metrics" metrics_html))))
+            (if (le (len tip) 4096)
+              (then (do (call pd::desktop_app_set_text app "pill" tip))))
+            (if (le (len banner) 4096)
+              (then (do (call pd::desktop_app_set_text app "alrt" banner))))))
         (let_mut sub_i 0)
         (while (inv (and (ge sub_i 0) (le sub_i 20))) (decreases (sub 20 sub_i))
                (and (lt sub_i 20) (call pd::desktop_app_is_running app))
           (let ev (call pd::desktop_app_poll_event app))
           (if (eq ev pd::APP_EVENT_ACTION)
-            (then (do (call export_csv_dialog app h_cpu h_mem h_gpu h_tmp cnt))))
+            (then
+              (let act (call pd::desktop_app_action_name app))
+              (if (call cur::bytes_eq act "export-csv")
+                (then (do (call export_csv_dialog app h_cpu h_mem h_gpu h_tmp cnt))))))
           (do (call clk::sleep_ms 50))
           (set sub_i (add sub_i 1)))
         (set tick (add tick 1)))

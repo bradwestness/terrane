@@ -209,6 +209,7 @@
               (do (call os::mkdir_p (call u::path_join2 root ".agents/skills/weir-architect")))))
           (if (eq mode 6)
             (then
+              (do (call os::mkdir_p (call u::path_join2 root "views/partials")))
               (do (call os::mkdir_p (call u::path_join2 root "tests/.trn")))))))
       (let res (call cli/init/scaffold::init_project_at root slug mode force))
       (if (or (lt (len res) 5) (ne (load_u8 res 0) 0))

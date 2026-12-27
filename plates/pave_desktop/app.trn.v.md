@@ -21,6 +21,7 @@ event loop.
 
 ## Dependencies
 - `std/time` (allow: `clock`)
+- `ext/pave` (allow: `alloc`)
 - `ffi/cabi` (allow: `alloc, ffi`)
 - `ffi/webview` (allow: `alloc, ffi`)
 - `ffi/tray` (allow: `alloc, ffi`)
@@ -28,7 +29,7 @@ event loop.
 - `ffi/dialog` (allow: `alloc, ffi`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 160 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000
 - Max fn params: <= 10
@@ -46,9 +47,16 @@ Creates a `DesktopAppConfig` with sensible desktop defaults (`tray_mode = TRAY_M
 - Unchecked: `constructs DesktopAppConfig value`
 
 ### `desktop_app_bridge_script() -> bytes`
-Returns the inline JavaScript helper defining `window.paveSend(action)` so Pave HTML views can
-dispatch native actions over the bounded event ring with zero localhost HTTP server.
+Returns the inline JavaScript WebView bridge from `ext/pave/webview::webview_bridge_js` defining
+`window.paveSend`, declarative `pave-action` click/form dispatch, `window.__paveSwap`, and
+`window.__paveTheme` over the bounded event ring with zero localhost HTTP server.
 - Returns `len(result) > 0`
+
+### `desktop_app_runtime_tags() -> bytes`
+Returns the combined `<script>` tags (`ext/pave/webview::webview_runtime_tags`) bundling the
+WebView `pave-action` / `__paveSwap` bridge and `ext/pave/components` Light-DOM Web Components
+for single-tag `@raw(pave_runtime)` injection into compiled `views/*.html` templates.
+- Returns `len(result) >= 512`
 
 ### `desktop_app_open(cfg: DesktopAppConfig) -> DesktopApp`
 Initializes the OS tray icon, detects OS dark/light preference, creates the native WebView window,
@@ -69,6 +77,14 @@ Returns `true` when the active OS color scheme is dark mode.
 Returns the most recently received WebView or tray menu action token (e.g. `"export-csv"`).
 - Unchecked: `inspects DesktopApp last_action field`
 
+### `desktop_app_action_name(app: DesktopApp) -> bytes`
+Returns the action name before any `?payload` delimiter from `app.last_action`.
+- Unchecked: `extracts action name via ext/pave/webview`
+
+### `desktop_app_action_payload(app: DesktopApp) -> bytes`
+Returns the optional payload after `?` from `app.last_action` (empty bytes when absent).
+- Unchecked: `extracts action payload via ext/pave/webview`
+
 ### `desktop_app_load_html(app: DesktopApp, html: bytes) -> bool`
 Loads inline Pave HTML content into the application WebView.
 - Given `len(html) <= 65535`
@@ -78,6 +94,26 @@ Loads inline Pave HTML content into the application WebView.
 Evaluates incremental JavaScript DOM patches inside the live WebView.
 - Given `len(script) <= 65535`
 - Unchecked: `native OS WebView JavaScript eval boundary`
+
+### `desktop_app_swap(app: DesktopApp, target_id: bytes, fragment_html: bytes) -> bool`
+Swaps a compiled partial HTML fragment into `#<target_id>` inside the live WebView via
+`ext/pave/webview::webview_swap_js` while preserving `[pave-preserve]` elements.
+- Given `len(target_id) <= 128 and len(fragment_html) <= 32768`
+- Unchecked: `native OS WebView partial HTML fragment swap boundary`
+
+### `desktop_app_swap_outer(app: DesktopApp, target_id: bytes, fragment_html: bytes) -> bool`
+Replaces `#<target_id>` (`outerHTML`) inside the live WebView with a compiled partial HTML fragment.
+- Given `len(target_id) <= 128 and len(fragment_html) <= 32768`
+- Unchecked: `native OS WebView outerHTML fragment swap boundary`
+
+### `desktop_app_set_text(app: DesktopApp, target_id: bytes, text: bytes) -> bool`
+Updates the `textContent` of `#<target_id>` inside the live WebView safely.
+- Given `len(target_id) <= 128 and len(text) <= 4096`
+- Unchecked: `native OS WebView textContent update boundary`
+
+### `desktop_app_sync_theme(app: DesktopApp) -> bool`
+Synchronizes the WebView document's `data-theme` attribute (`dark` / `light`) with `app.is_dark`.
+- Unchecked: `native OS WebView theme sync boundary`
 
 ### `desktop_app_set_tooltip(app: DesktopApp, tip: bytes) -> bool`
 Updates the live system tray tooltip / menu bar title.
