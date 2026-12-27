@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Terrane Tectonic Default Pave App Icon (`ext/pave/page`, `cli/plate/{app_manifest,desktop_rsrc}`):** Replaced the generic three-bar strata placeholder with a Terrane-branded tectonic Pave tile across Web (`/favicon.svg` & `/favicon.ico`), Linux/macOS/Windows Desktop (`.desktop`, mask-free `#bebebe` Freedesktop/Adwaita symbolic tray SVG, `.icns`, HiDPI `.ico`, PE32+ `.rsrc`), and Android (`ic_launcher.png`), featuring interlocking emerald, cyan, and indigo plates split by Terrane's tilted amber-gold `T` fault seam—generated analytically at `4×` subpixel resolution in pure Terrane with zero raster `.rodata` bloat.
+
 ### Added
 - **Transport-Agnostic Pave PubSub Backplane & Pluggable Multi-Pod Scale-Out Guide (`ext/pave/{pubsub_backplane,pubsub}`, `docs/Pave-Data-Persistence-Observability-and-Testing.md`, `docs/Ext-Cache.md`):**
   - **`ext/pave/pubsub_backplane` (`Only: alloc`, `33/33` proofs, `pubsub_backplane_suite` `4/4` proofs) & `ext/pave/pubsub::pubsub_apply_backplane` (`99/99` proofs):** Added a vendor-neutral RFC 8259 JSON cross-pod SSE/WebSocket broadcast envelope (`ps_bp_encode_sse`, `ps_bp_encode_ws`, `ps_bp_decode`) with Z3-proved self-origin loop suppression (`ps_bp_should_apply`) so multi-pod Pave apps can fan out live updates over PostgreSQL `LISTEN`/`NOTIFY`, NATS, Kafka, AMQP, or Redis/Valkey with zero broker lock-in.

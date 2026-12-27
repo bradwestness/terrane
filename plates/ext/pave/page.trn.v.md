@@ -100,9 +100,10 @@ or a standard `303 See Other` `Location` redirect for full-page browser form sub
 
 ### `default_pave_icon_svg() -> bytes`
 
-Returns the built-in default geometric Pave SVG app icon / web favicon (layered strata tile),
-used automatically by `ext/pave/app::handle_dev_and_favicon` and Pave Desktop bundles when no
-custom icon is supplied.
+Returns the built-in default Terrane tectonic Pave tile SVG app icon / web favicon (interlocking
+emerald, cyan, and indigo plates split by Terrane's tilted amber-gold `T` fault seam), used
+automatically by `ext/pave/app::handle_dev_and_favicon` and Pave Desktop bundles when no custom
+icon is supplied.
 
 - Returns `len(result) >= 64`
 

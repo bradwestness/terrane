@@ -24,7 +24,7 @@
     (ens (ge (len result) 64))
     (ret bytes)
     (body
-      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\"><rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"14\" fill=\"#0f172a\" stroke=\"#334155\" stroke-width=\"2\"/><rect x=\"14\" y=\"14\" width=\"36\" height=\"10\" rx=\"4\" fill=\"#38bdf8\"/><rect x=\"14\" y=\"27\" width=\"28\" height=\"10\" rx=\"4\" fill=\"#10b981\"/><rect x=\"14\" y=\"40\" width=\"20\" height=\"10\" rx=\"4\" fill=\"#6366f1\"/></svg>")))
+      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\"><defs><clipPath id=\"c\"><rect x=\"3\" y=\"3\" width=\"58\" height=\"58\" rx=\"14\"/></clipPath><linearGradient id=\"gt\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#34d399\"/><stop offset=\"100%\" stop-color=\"#059669\"/></linearGradient><linearGradient id=\"gl\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#38bdf8\"/><stop offset=\"100%\" stop-color=\"#0284c7\"/></linearGradient><linearGradient id=\"gr\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#818cf8\"/><stop offset=\"100%\" stop-color=\"#4f46e5\"/></linearGradient><linearGradient id=\"gs\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"#fbbf24\"/><stop offset=\"100%\" stop-color=\"#f97316\"/></linearGradient></defs><g clip-path=\"url(#c)\"><path d=\"M0 0H64V16L38 28V44L24 51V35L0 47Z\" fill=\"url(#gt)\"/><path d=\"M0 47L24 35V51L31 47.5V64H0Z\" fill=\"url(#gl)\"/><path d=\"M31 47.5L38 44V28L64 15V64H31Z\" fill=\"url(#gr)\"/><path d=\"M3 19H61M3 45H61M21 3V61M43 3V61\" fill=\"none\" stroke=\"#fff\" stroke-opacity=\".2\" stroke-width=\"1.2\"/><path d=\"M2 46L24 35V51L38 44V28L62 16\" fill=\"none\" stroke=\"#0b1120\" stroke-width=\"7.5\"/><path d=\"M2 46L24 35V51L38 44V28L62 16\" fill=\"none\" stroke=\"url(#gs)\" stroke-width=\"2.8\"/></g><rect x=\"3\" y=\"3\" width=\"58\" height=\"58\" rx=\"14\" fill=\"none\" stroke=\"#0b1120\" stroke-width=\"2.5\"/></svg>")))
 
   (fn default_pave_tray_symbolic_svg
     (params)
@@ -32,7 +32,7 @@
     (ens (ge (len result) 64))
     (ret bytes)
     (body
-      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/><rect x=\"2\" y=\"6.5\" width=\"9.5\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/><rect x=\"2\" y=\"11\" width=\"6.5\" height=\"3\" rx=\"1.2\" fill=\"#bebebe\"/></svg>")))
+      (ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path fill=\"#bebebe\" d=\"M1.5 9.1V4.5A3 3 0 0 1 4.5 1.5H11.5A3 3 0 0 1 14 2.85L9 5.35V9.15L7 10.15V6.35ZM1.5 11.4L5 9.65V13.45L11 10.45V6.65L14.5 4.9V11.5A3 3 0 0 1 11.5 14.5H4.5A3 3 0 0 1 1.5 11.5Z\"/></svg>")))
 
   (fn put_u16_le
     (params (mut b bytes) (val off i64) (val v i64))
@@ -56,28 +56,79 @@
       (store_u8 b (add off 3) (band (shr_u v 24) 255))
       (ret unit)))
 
+  (fn ico_vseg_d2
+    (params (val u i64) (val v i64) (val x i64) (val y0 i64) (val y1 i64))
+    (eff)
+    (req (and (ge u 0) (le u 255) (ge v 0) (le v 255)
+              (ge x 0) (le x 255) (ge y0 0) (le y0 255) (ge y1 0) (le y1 255) (le y0 y1)))
+    (ret i64)
+    (body
+      (let dx (sub u x))
+      (let dy (select (lt v y0) (sub y0 v) (select (gt v y1) (sub v y1) 0)))
+      (ret (add (mul dx dx) (mul dy dy)))))
+
+  ; Squared distance from (u, v) to slope -1/2 segment (x0, y0)->(x1, y1) with constant divisor 5.
+  (fn ico_dseg_d2
+    (params (val u i64) (val v i64) (val x0 i64) (val y0 i64) (val x1 i64) (val y1 i64))
+    (eff)
+    (req (and (ge u 0) (le u 255) (ge v 0) (le v 255)
+              (ge x0 0) (le x0 255) (ge y0 0) (le y0 255)
+              (ge x1 0) (le x1 255) (ge y1 0) (le y1 255) (gt x1 x0)))
+    (ret i64)
+    (body
+      (let px (sub u x0))
+      (let py (sub v y0))
+      (let proj (sub (mul 2 px) py))
+      (if (le proj 0) (then (ret (add (mul px px) (mul py py)))))
+      (let span (sub (mul 2 (sub x1 x0)) (sub y1 y0)))
+      (if (ge proj span)
+        (then
+          (let qx (sub u x1))
+          (let qy (sub v y1))
+          (ret (add (mul qx qx) (mul qy qy)))))
+      (let perp (sub (add (mul 2 v) u) (add (mul 2 y0) x0)))
+      (ret (div (mul perp perp) 5))))
+
+  (fn ico_pack_bgra
+    (params (val r i64) (val g i64) (val b i64))
+    (eff)
+    (req (and (ge r 0) (le r 255) (ge g 0) (le g 255) (ge b 0) (le b 255)))
+    (ret i64)
+    (body
+      (ret (bor (bor b (shl g 8)) (bor (shl r 16) (shl 255 24))))))
+
   (fn ico_pixel_bgra
     (params (val x i64) (val y i64))
     (eff)
+    (req (and (ge x 0) (le x 15) (ge y 0) (le y 15)))
     (ret i64)
     (body
-      ; Transparent 1px outer corners for rounded-tile look
-      (let corner (and (or (eq x 0) (eq x 15)) (or (eq y 0) (eq y 15))))
-      (if corner (then (ret 0)))
-      ; 1px slate border (#334155 -> B=85, G=65, R=51, A=255)
+      ; Transparent 1px outer corners for rounded tectonic tile
+      (if (and (or (eq x 0) (eq x 15)) (or (eq y 0) (eq y 15))) (then (ret 0)))
+      ; 1px obsidian border (#0b1120)
       (if (or (eq x 0) (eq x 15) (eq y 0) (eq y 15))
-        (then (ret (bor (bor 85 (shl 65 8)) (bor (shl 51 16) (shl 255 24))))))
-      ; Top cyan bar (#38bdf8 -> B=248, G=189, R=56, A=255)
-      (if (and (ge y 3) (le y 4) (ge x 3) (le x 12))
-        (then (ret (bor (bor 248 (shl 189 8)) (bor (shl 56 16) (shl 255 24))))))
-      ; Mid emerald bar (#10b981 -> B=129, G=185, R=16, A=255)
-      (if (and (ge y 7) (le y 8) (ge x 3) (le x 10))
-        (then (ret (bor (bor 129 (shl 185 8)) (bor (shl 16 16) (shl 255 24))))))
-      ; Base indigo bar (#6366f1 -> B=241, G=102, R=99, A=255)
-      (if (and (ge y 11) (le y 12) (ge x 3) (le x 8))
-        (then (ret (bor (bor 241 (shl 102 8)) (bor (shl 99 16) (shl 255 24))))))
-      ; Dark slate background (#0f172a -> B=42, G=23, R=15, A=255)
-      (ret (bor (bor 42 (shl 23 8)) (bor (shl 15 16) (shl 255 24))))))
+        (then (ret (call ico_pack_bgra 11 17 32))))
+      (let u (add (mul x 16) 8))
+      (let v (add (mul y 16) 8))
+      (let s1 (call ico_dseg_d2 u v 8 184 96 140))
+      (let s2 (call ico_vseg_d2 u v 96 140 204))
+      (let s3 (call ico_dseg_d2 u v 96 204 152 176))
+      (let s4 (call ico_vseg_d2 u v 152 112 176))
+      (let s5 (call ico_dseg_d2 u v 152 112 248 64))
+      (let m12 (select (lt s1 s2) s1 s2))
+      (let m34 (select (lt s3 s4) s3 s4))
+      (let m14 (select (lt m12 m34) m12 m34))
+      (let sd2 (select (lt m14 s5) m14 s5))
+      ; Amber-gold seam (#fbbf24) / obsidian fault channel (#0b1120)
+      (if (le sd2 48) (then (ret (call ico_pack_bgra 251 191 36))))
+      (if (le sd2 240) (then (ret (call ico_pack_bgra 11 17 32))))
+      (let diag (add (mul 2 v) u))
+      (let in_notch (and (ge u 96) (le u 152)))
+      (let is_top (select in_notch (lt diag 504) (lt diag 376)))
+      ; Top emerald (#10b981), bottom-left cyan (#38bdf8), bottom-right indigo (#6366f1)
+      (if is_top (then (ret (call ico_pack_bgra 16 185 129))))
+      (if (lt u 124) (then (ret (call ico_pack_bgra 56 189 248))))
+      (ret (call ico_pack_bgra 99 102 241))))
 
   ; Valid 16x16 32-bit BGRA Windows ICO (6 + 16 + 40 + 1024 + 64 = 1150 bytes).
   (fn default_pave_icon_ico

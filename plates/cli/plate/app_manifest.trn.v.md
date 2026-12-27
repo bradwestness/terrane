@@ -21,22 +21,23 @@ and Windows side-by-side `.exe.manifest`) for `terrane bundle` and `terrane inst
 
 ### `default_pave_icon_svg() -> bytes`
 
-Returns the built-in default geometric Pave SVG app icon (rounded slate tile with cyan, emerald,
-and indigo strata bars), used automatically when `## App` omits `Icon`.
+Returns the built-in default Terrane tectonic Pave tile SVG app icon (interlocking emerald, cyan,
+and indigo slabs split by Terrane's tilted amber-gold `T` fault seam), used automatically when
+`## App` omits `Icon`.
 
 - Returns `len(result) >= 64`
 
 ### `default_pave_tray_symbolic_svg() -> bytes`
 
 Returns the built-in monochrome symbolic tray SVG icon (`16x16`, Adwaita/Freedesktop `#bebebe`
-recolorable strata bars), used automatically when `## App` omits `TrayIcon`.
+mask-free recolorable tectonic `T`-seam tile), used automatically when `## App` omits `TrayIcon`.
 
 - Returns `len(result) >= 64`
 
 ### `default_pave_icon_ico() -> bytes`
 
-Synthesizes a valid `16x16` 32-bit BGRA Windows `.ico` matching the default Pave strata icon
-(`1150` bytes: `ICONDIR` + `ICONDIRENTRY` + `BITMAPINFOHEADER` + BGRA pixels + AND mask).
+Synthesizes a valid `16x16` 32-bit BGRA Windows `.ico` matching the default Terrane tectonic Pave
+tile icon (`1150` bytes: `ICONDIR` + `ICONDIRENTRY` + `BITMAPINFOHEADER` + BGRA pixels + AND mask).
 
 - Returns `len(result) == 1150`
 

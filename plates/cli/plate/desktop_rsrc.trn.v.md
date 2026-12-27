@@ -2,7 +2,7 @@
 
 Pure (`Only: alloc`) desktop icon & PE32+ resource bundler for `terrane bundle` / `terrane install`:
 - `default_pave_icon_png(size)` — synthesizes an RFC 2083 RGBA PNG (`32`, `64`, or `128` px) of
-  the default Pave strata icon using pure-Terrane `std/compress/{deflate,crc32}`.
+  the default Terrane tectonic Pave tile icon using pure-Terrane `std/compress/{deflate,crc32}`.
 - `default_pave_icon_icns()` — wraps `128x128` (`ic07`) and `64x64` (`icp6`) PNGs into a valid
   Apple `.icns` container for macOS Finder / Dock (`CFBundleIconFile`).
 - `default_pave_icon_ico_hidpi()` — builds a Windows `.ico` embedding a crisp `64x64` PNG icon
@@ -30,8 +30,9 @@ Pure (`Only: alloc`) desktop icon & PE32+ resource bundler for `terrane bundle` 
 
 ### `default_pave_icon_png(size: int) -> bytes`
 
-Synthesizes a valid RGBA PNG (`size x size`, clamped to `32`, `64`, or `128`) of the default Pave
-layered-strata tile icon with valid `IHDR`, zlib-compressed `IDAT`, `IEND`, and CRC-32 checksums.
+Synthesizes a valid RGBA PNG (`size x size`, clamped to `32`, `64`, or `128`) of the default
+Terrane tectonic Pave tile icon with valid `IHDR`, zlib-compressed `IDAT`, `IEND`, and CRC-32
+checksums.
 
 - Given `size == 32 or size == 64 or size == 128`
 - Returns `64 <= len(result) <= 1048576`
