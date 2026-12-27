@@ -18,11 +18,12 @@ Z3-verified `ffi/pave_mobile/*` Base64-framed binary TLV protocol over stdin/std
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/compress` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 32 KB
 - Memory: <= 512 KB
-- Fuel: <= 1,500,000
+- Fuel: <= 2,000,000
 - Overflow: checked
 
 ## Behavior

@@ -14,7 +14,7 @@ Sole binary in the `terrane` toolchain linking the target-isolated `native/*` ba
 - `tools/terrane_build/main::main`
 
 ## Limits
-- Wasm size: <= 1408 KB
+- Wasm size: <= 1344 KB
 - Memory: <= 64 MB
 - Fuel: <= 500,000,000
 - Max fn params: <= 12
