@@ -30515,7 +30515,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
         import tarfile
         import threading
 
-        with tempfile.TemporaryDirectory(prefix="trn_docker_oci_") as td:
+        with tempfile.TemporaryDirectory(prefix="trn_docker_oci_", ignore_cleanup_errors=(platform.system() == "Windows")) as td:
             ws = Path(td)
 
             # 1. Daemonless FROM scratch single-arch OCI + `docker load` tarball (deterministic)
@@ -30688,8 +30688,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
             ):
                 assert needle in cy2, f"missing {needle!r} in generated compose.yaml"
 
-            # 5. `terrane dev --compose --compose-down` with mock container CLI (cross-platform)
-            dev_proj = ws / "dev_app"
+            # 5. `terrane dev --compose --compose-down` with native mock container CLI (cross-platform)
+            dev_proj = ws / "plates" / "dev_app"
             (dev_proj / ".trn").mkdir(parents=True)
             (dev_proj / "_plate.trn.v.md").write_text(
                 "# dev_app\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Limits\n- Overflow: checked\n",
@@ -30701,27 +30701,25 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "## Behavior\n\n### `main() -> int`\n- Unchecked: `test fixture`\n",
                 encoding="utf-8",
             )
-            marker_lit = str(marker).replace("\\", "\\\\")
             (dev_proj / ".trn" / "main.trn").write_text(
                 "(module dev_app/main\n"
                 "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
                 '    (let db (host io.env_get "DATABASE_URL"))\n'
-                f'    (let _w (host fs.write_bytes "{marker_lit}" db))\n'
+                '    (let _w (host fs.write_bytes "dev_env_seen.txt" db))\n'
                 "    (ret 0))))\n",
                 encoding="utf-8",
             )
             run_cmd([
-                self.terrane, "gen", "docker", str(dev_proj),
-                "--services", "postgres,redis", "-o", str(dev_proj),
-            ], cwd=self.repo_root)
+                self.terrane, "gen", "docker", "plates/dev_app",
+                "--services", "postgres,redis", "-o", "plates/dev_app",
+            ], cwd=ws)
             cli_log = ws / "compose_cli.log"
-            cli_log_lit = str(cli_log).replace("\\", "\\\\")
             mock_src = ws / "mock_docker.trn"
             mock_src.write_text(
                 "(module mock_docker\n"
                 "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
                 "    (let argv (host io.args))\n"
-                f'    (let prev (select (host fs.exists "{cli_log_lit}") (host fs.read_bytes "{cli_log_lit}") ""))\n'
+                '    (let prev (select (host fs.exists "compose_cli.log") (host fs.read_bytes "compose_cli.log") ""))\n'
                 "    (let pn (len prev))\n"
                 "    (let an (len argv))\n"
                 "    (let out (alloc_bytes (add (add pn an) 1)))\n"
@@ -30732,18 +30730,20 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "      (store_u8 out (add pn i) (select (eq ch 0) 32 ch))\n"
                 "      (set i (add i 1)))\n"
                 "    (store_u8 out (add pn an) 10)\n"
-                f'    (let _w (host fs.write_bytes "{cli_log_lit}" out))\n'
+                '    (let _w (host fs.write_bytes "compose_cli.log" out))\n'
                 "    (ret 0))))\n",
                 encoding="utf-8",
             )
             mock_cli = ws / exe("mock_docker")
-            run_cmd([self.terrane, "emit", str(mock_src), "--native", "--no-verify", "--no-cache", "-o", str(mock_cli)], cwd=self.repo_root)
+            run_cmd([self.terrane, "emit", str(mock_src), "--native", "--no-verify", "--no-cache", "-o", str(mock_cli)], cwd=ws)
 
             env = dict(os.environ)
             env["TERRANE_CONTAINER_CLI"] = str(mock_cli)
+            out_chunks: list[bytes] = []
+            err_chunks: list[bytes] = []
             proc = subprocess.Popen(
                 [
-                    self.terrane, "dev", str(dev_proj),
+                    self.terrane, "dev", "plates/dev_app",
                     "--compose", "--compose-down",
                     "--interval", "100", "--max-reloads", "1",
                 ],
@@ -30752,26 +30752,53 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+
+            def _drain(pipe: object, sink: list[bytes]) -> None:
+                assert pipe is not None
+                for ln in pipe:  # type: ignore[union-attr]
+                    sink.append(ln)
+
+            t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+            t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+            t_out.start()
+            t_err.start()
             try:
                 deadline = time.monotonic() + 20.0
                 while time.monotonic() < deadline and not marker.exists():
+                    if proc.poll() is not None:
+                        break
                     time.sleep(0.05)
-                assert marker.exists(), "terrane dev --compose child did not run"
+                if not marker.exists():
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=5)
+                    t_out.join(timeout=2)
+                    t_err.join(timeout=2)
+                    raise AssertionError(
+                        f"terrane dev --compose child did not run (rc={proc.returncode}, "
+                        f"stdout={b''.join(out_chunks)!r}, stderr={b''.join(err_chunks)!r})"
+                    )
                 # Trigger 1 reload so `--max-reloads 1` exits cleanly and runs `--compose-down`
                 (dev_proj / ".trn" / "main.trn").write_text(
                     "(module dev_app/main\n"
                     "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
                     '    (let db (host io.env_get "DATABASE_URL"))\n'
-                    f'    (let _w (host fs.write_bytes "{marker_lit}" db))\n'
+                    '    (let _w (host fs.write_bytes "dev_env_seen.txt" db))\n'
                     "    (ret 0)))) ; reload\n",
                     encoding="utf-8",
                 )
-                out_b, err_b = proc.communicate(timeout=20)
-                assert proc.returncode == 0, f"dev --compose failed ({proc.returncode}): {out_b!r} {err_b!r}"
+                rc = proc.wait(timeout=20)
+                t_out.join(timeout=2)
+                t_err.join(timeout=2)
+                assert rc == 0, (
+                    f"dev --compose failed ({rc}): stdout={b''.join(out_chunks)!r}, stderr={b''.join(err_chunks)!r}"
+                )
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
+                t_out.join(timeout=1)
+                t_err.join(timeout=1)
 
             log_txt = cli_log.read_text(encoding="utf-8")
             assert "compose -f " in log_txt and " up -d postgres redis" in log_txt, log_txt
