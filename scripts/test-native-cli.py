@@ -26299,7 +26299,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         # 1. Verify all 17 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "17/17 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "18/18 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
         # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, and Decision suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
