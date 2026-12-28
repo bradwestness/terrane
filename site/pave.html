@@ -103,11 +103,11 @@
           The paved path for building formally verified applications on every platform in Terrane—sharing one Z3-proved core across Web, Desktop, and Mobile with zero Node.js, zero npm, and zero Electron.
         </p>
         <div class="article-meta">
-          <span>Pave (Web · Shipped)</span>
+          <span>Pave (Web)</span>
           <span aria-hidden="true">·</span>
-          <span>Pave Desktop (Shipped)</span>
+          <span>Pave Desktop</span>
           <span aria-hidden="true">·</span>
-          <span>Pave Mobile (Android &amp; iOS · Shipped)</span>
+          <span>Pave Mobile (Android &amp; iOS)</span>
         </div>
       </header>
 
@@ -144,15 +144,15 @@
               </tr>
               <tr>
                 <th scope="row">Pave (Web)</th>
-                <td>18 <code>ext/pave/*</code> modules · HATEOAS Wasm · Light-DOM <code>&lt;pave-*&gt;</code> Web Components · OIDC · pluggable SQLite/Postgres &amp; multi-pod PubSub (<strong>Shipped</strong>)</td>
+                <td>19 <code>ext/pave/*</code> modules · HATEOAS Wasm · Light-DOM <code>&lt;pave-*&gt;</code> Web Components · OIDC · pluggable SQLite/Postgres &amp; multi-pod PubSub</td>
               </tr>
               <tr>
                 <th scope="row">Pave Desktop</th>
-                <td>Linux, macOS, Windows · <code>ffi/pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + <code>## App</code> / <code>bundle</code> / <code>install</code> (<strong>Shipped</strong>)</td>
+                <td>Linux, macOS, Windows · <code>ffi/pave_desktop/app</code> + OS WebViews + D-Bus SNI Tray + <code>## App</code> / <code>bundle</code> / <code>install</code></td>
               </tr>
               <tr>
                 <th scope="row">Pave Mobile</th>
-                <td>Android (<code>--target android-arm64</code> Gradle/Kotlin APK) &amp; iOS (<code>--target ios-arm64</code> App-Store-clean <code>XCFramework</code> + Swift <code>WKWebView</code>) + <code>Device:</code> caps (<strong>Shipped</strong>)</td>
+                <td>Android (<code>--target android-arm64</code> Gradle/Kotlin APK) &amp; iOS (<code>--target ios-arm64</code> App-Store-clean <code>XCFramework</code> + Swift <code>WKWebView</code>) + <code>Device:</code> caps</td>
               </tr>
               <tr>
                 <th scope="row">Footprint</th>
@@ -223,7 +223,7 @@
               <rect class="geo-stratum-crust" x="38" y="54" width="232" height="114" rx="2" />
               <rect fill="url(#pave-pat-sandstone)" x="38" y="54" width="232" height="114" rx="2" />
               <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" x="38" y="54" width="232" height="114" rx="2" />
-              <text class="geo-label-caps" x="54" y="74" fill="var(--accent)">SHIPPED · EXT/PAVE</text>
+              <text class="geo-label-caps" x="54" y="74" fill="var(--accent)">EXT/PAVE</text>
               <text class="geo-label-serif" x="54" y="96" font-size="16" font-weight="600">Pave (Web)</text>
               <text class="geo-label-mono-muted" x="54" y="117">Compile-time HTML/XML/SVG</text>
               <text class="geo-label-mono-muted" x="54" y="133">27 KB Wasm HATEOAS · PWA</text>
@@ -233,7 +233,7 @@
               <rect class="geo-stratum-crust" x="294" y="54" width="232" height="114" rx="2" />
               <rect fill="url(#pave-pat-sandstone)" x="294" y="54" width="232" height="114" rx="2" />
               <rect fill="none" stroke="var(--accent)" stroke-width="1.4" x="294" y="54" width="232" height="114" rx="2" />
-              <text class="geo-label-caps" x="310" y="74" fill="var(--accent)">SHIPPED · FFI/PAVE_DESKTOP</text>
+              <text class="geo-label-caps" x="310" y="74" fill="var(--accent)">FFI/PAVE_DESKTOP</text>
               <text class="geo-label-serif" x="310" y="96" font-size="16" font-weight="600">Pave Desktop</text>
               <text class="geo-label-mono-muted" x="310" y="117">Linux · macOS · Windows</text>
               <text class="geo-label-mono-muted" x="310" y="133">OS WebViews · D-Bus SNI Tray</text>
@@ -243,7 +243,7 @@
               <rect class="geo-stratum-crust" x="550" y="54" width="232" height="114" rx="2" />
               <rect fill="url(#pave-pat-sandstone)" x="550" y="54" width="232" height="114" rx="2" />
               <rect fill="none" stroke="var(--rule-strong)" stroke-width="1.2" x="550" y="54" width="232" height="114" rx="2" />
-              <text class="geo-label-caps" x="566" y="74" fill="var(--accent)">SHIPPED · FFI/PAVE_MOBILE</text>
+              <text class="geo-label-caps" x="566" y="74" fill="var(--accent)">FFI/PAVE_MOBILE</text>
               <text class="geo-label-serif" x="566" y="96" font-size="16" font-weight="600">Pave Mobile</text>
               <text class="geo-label-mono-muted" x="566" y="117">Android APK · iOS XCFramework</text>
               <text class="geo-label-mono-muted" x="566" y="133">Kotlin WebView · Swift WKWebView</text>
@@ -279,7 +279,7 @@
         <h2 class="sec-heading"><span class="sec-num">§ 2</span> Pave (Web) — Full-Stack, Zero Node, Single Binary</h2>
         <div class="prose">
           <p>
-            <strong>Pave</strong> (<code>plates/ext/pave/</code>) is the shipped paved path for full-stack web applications and PWAs in Terrane. Declarative Markdown specs (<code>## Config</code>, <code>## Services</code>, <code>## Routes</code>, <code>## Assets</code>), compile-time verified <code>views/*.html</code> templates, a tiny Z3-proved WebAssembly HATEOAS browser driver (<code>~27 KB</code>), and embedded SQLite compile down to a single ~4.8 MB native executable—with zero Node.js, zero npm, and zero bundler toolchain.
+            <strong>Pave</strong> (<code>plates/ext/pave/</code>) is the paved path for full-stack web applications and PWAs in Terrane. Declarative Markdown specs (<code>## Config</code>, <code>## Services</code>, <code>## Routes</code>, <code>## Assets</code>), compile-time verified <code>views/*.html</code> templates, a tiny Z3-proved WebAssembly HATEOAS browser driver (<code>~27 KB</code>), and embedded SQLite compile down to a single ~4.8 MB native executable—with zero Node.js, zero npm, and zero bundler toolchain.
           </p>
         </div>
 
@@ -379,9 +379,6 @@ terrane build . --native -o ./my-app</code></pre>
 
         <div class="arch-grid">
           <div class="arch-card">
-            <div class="video-card-head">
-              <span class="status-pill status-shipped">Phases 1–2 Shipped</span>
-            </div>
             <h3>Live Tray, Event Ring &amp; <code>ffi/pave_desktop/app</code></h3>
             <dl class="def-list">
               <div>
@@ -400,9 +397,6 @@ terrane build . --native -o ./my-app</code></pre>
           </div>
 
           <div class="arch-card">
-            <div class="video-card-head">
-              <span class="status-pill status-shipped">Phase 3 Shipped</span>
-            </div>
             <h3>Declarative <code>## App</code> Manifests, Default Icons &amp; Packaging CLI</h3>
             <dl class="def-list">
               <div>
@@ -424,7 +418,7 @@ terrane build . --native -o ./my-app</code></pre>
 
       <!-- Section 4: Pave Mobile -->
       <section id="pave-mobile" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (Android &amp; iOS Shipped)</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Pave Mobile (Android &amp; iOS)</h2>
         <div class="prose">
           <p>
             <strong>Pave Mobile</strong> is the third prong of the Pave family, quarantined under <code>plates/ffi/pave_mobile/</code> so mobile ergonomics are never compromised by desktop window/tray abstractions. It reuses the exact same Z3-verified <code>Only: alloc</code> core, compiled Pave HTML/SVG views, and <code>ext/pave/webview</code> (<code>pave-action</code> + partial swaps) over a pure, zero-device-testable binary TLV command buffer, with least-privilege <code>Device:</code> manifests (camera, sensors, GPS, haptics, biometrics, notifications), durable <code>PAVE_DATA_DIR</code> storage across updates, and framework-agnostic <code>AndroidShell</code> / <code>IosShell</code> overlays.
@@ -433,18 +427,12 @@ terrane build . --native -o ./my-app</code></pre>
 
         <div class="arch-grid">
           <div class="arch-card">
-            <div class="video-card-head">
-              <span class="status-pill status-shipped">Shipped</span>
-            </div>
             <h3>Android Host (<code>--target android-arm64</code>)</h3>
             <p class="arch-note">
               <code>terrane bundle examples/mobile_notes --target android-arm64</code> emits a zero-NDK Gradle project bundling <code>arm64-v8a</code> and <code>x86_64</code> Terrane binaries alongside a thin Kotlin <code>WebView</code> shell (<code>PaveAndroid</code> bridge, <code>https://pave.local/media/&lt;id&gt;</code> local media interception, runtime permission prompts, auto-paused sensors, safe areas, haptics, <code>BiometricPrompt</code>, and <code>filesDir</code> SQLite persistence) producing a sub-1 MB debug APK.
             </p>
           </div>
           <div class="arch-card">
-            <div class="video-card-head">
-              <span class="status-pill status-shipped">Shipped</span>
-            </div>
             <h3>iOS Host (<code>--target ios-arm64</code>)</h3>
             <p class="arch-note">
               <code>terrane bundle examples/mobile_notes --target ios-arm64</code> emits a zero-CocoaPods Xcode project and dual-slice <code>PaveApp.xcframework</code> (<code>ios-arm64</code> + <code>ios-arm64-simulator</code>) compiled directly by Terrane with <strong>0 raw <code>svc #0x80</code> instructions</strong> (100% App-Store-clean <code>libSystem</code> bridge), opaque <code>1024×1024</code> AppIcon, least-privilege <code>Info.plist</code> privacy strings, and a thin Swift <code>WKWebView</code> shell (<code>pave-media://local/&lt;id&gt;</code>, Keychain, Face ID, sensors, camera, and <code>Application Support</code> SQLite persistence).
@@ -464,7 +452,6 @@ terrane build . --native -o ./my-app</code></pre>
                 <th scope="col">Platforms</th>
                 <th scope="col">Rendering &amp; Shell</th>
                 <th scope="col">Capabilities</th>
-                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -473,21 +460,18 @@ terrane build . --native -o ./my-app</code></pre>
                 <td>Browser · Linux · macOS · Windows servers</td>
                 <td>Compile-time HTML/SVG/XML + ~27 KB Wasm HATEOAS client + PWA</td>
                 <td><code>ext/pave</code> (100% <code>ffi</code>-free)</td>
-                <td><span class="status-pill status-shipped">Shipped</span></td>
               </tr>
               <tr>
                 <td><strong>Pave Desktop</strong></td>
                 <td>Linux · macOS · Windows desktop</td>
                 <td>OS WebViews (<code>WebKitGTK</code> / <code>WKWebView</code> / <code>WebView2</code>) + D-Bus SNI / <code>NSStatusBar</code> / Win32 tray + embedded PE <code>.rsrc</code> &amp; <code>.icns</code></td>
                 <td>Pure core + <code>ffi/pave_desktop</code> / quarantined <code>ffi/*</code></td>
-                <td><span class="status-pill status-shipped">Shipped</span></td>
               </tr>
               <tr>
                 <td><strong>Pave Mobile</strong></td>
                 <td>Android · iOS</td>
                 <td>Thin Kotlin <code>WebView</code> &amp; Swift <code>WKWebView</code> (App-Store-clean dual-slice <code>XCFramework</code>) over Z3-verified TLV command buffer</td>
                 <td>Pure core + <code>ffi/pave_mobile/*</code> + <code>Device:</code> caps</td>
-                <td><span class="status-pill status-shipped">Shipped</span></td>
               </tr>
             </tbody>
           </table>

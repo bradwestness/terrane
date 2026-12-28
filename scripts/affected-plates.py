@@ -29,6 +29,21 @@ DOCS_ONLY_FILES = {
     "LICENSE",
 }
 
+SITE_ONLY_PREFIXES = (
+    "site/",
+    "assets/",
+    "editors/",
+)
+
+SITE_ONLY_EXACT = {
+    "scripts/build-docs.py",
+    "scripts/build-site.sh",
+    "scripts/build-plate-indexes.py",
+    ".github/workflows/publish-site.yml",
+    ".github/workflows/publish-wiki.yml",
+    ".github/workflows/publish-vscode.yml",
+}
+
 CROSS_PLATFORM_PREFIXES = (
     "plates/native/",
     "plates/runtime/",
@@ -162,13 +177,28 @@ def is_docs_only_path(path: str) -> bool:
     norm = path.replace("\\", "/").lstrip("./")
     if norm.endswith(".v.md"):
         return False
-    if norm in DOCS_ONLY_FILES or norm.startswith("docs/"):
+    if norm in DOCS_ONLY_FILES or norm.startswith(("docs/", "advisories/", ".github/ISSUE_TEMPLATE/")):
+        return True
+    if norm.startswith(".github/") and norm.endswith(".md"):
+        return True
+    if (norm.startswith(("examples/", "benchmarks/"))) and norm.endswith("/README.md"):
         return True
     return False
 
 
+def is_site_only_path(path: str) -> bool:
+    norm = path.replace("\\", "/").lstrip("./")
+    if norm.endswith(".v.md"):
+        return False
+    if norm in SITE_ONLY_EXACT:
+        return True
+    return any(norm.startswith(prefix) for prefix in SITE_ONLY_PREFIXES)
+
+
 def triggers_cross_platform(path: str) -> bool:
     norm = path.replace("\\", "/").lstrip("./")
+    if is_docs_only_path(norm) or is_site_only_path(norm):
+        return False
     if norm in CROSS_PLATFORM_EXACT:
         return True
     return any(norm.startswith(prefix) for prefix in CROSS_PLATFORM_PREFIXES)
@@ -182,9 +212,10 @@ def plan_ci(
     plates_root = repo_root / "plates"
     plates, reverse_deps = build_plate_dag(plates_root)
 
-    if event_name != "pull_request":
+    if event_name not in ("pull_request", "push"):
         return {
             "run_ci": True,
+            "run_site": False,
             "run_cross_platform": True,
             "scope": "full",
             "direct_plates": sorted(plates),
@@ -196,6 +227,7 @@ def plan_ci(
     if not cleaned:
         return {
             "run_ci": True,
+            "run_site": False,
             "run_cross_platform": True,
             "scope": "full",
             "direct_plates": [],
@@ -206,6 +238,7 @@ def plan_ci(
     if all(is_docs_only_path(p) for p in cleaned):
         return {
             "run_ci": False,
+            "run_site": False,
             "run_cross_platform": False,
             "scope": "docs",
             "direct_plates": [],
@@ -213,10 +246,32 @@ def plan_ci(
             "changed_count": len(cleaned),
         }
 
+    if all(is_docs_only_path(p) or is_site_only_path(p) for p in cleaned):
+        return {
+            "run_ci": False,
+            "run_site": True,
+            "run_cross_platform": False,
+            "scope": "site",
+            "direct_plates": [],
+            "affected_plates": [],
+            "changed_count": len(cleaned),
+        }
+
+    if event_name == "push":
+        return {
+            "run_ci": True,
+            "run_site": False,
+            "run_cross_platform": True,
+            "scope": "full",
+            "direct_plates": sorted(plates),
+            "affected_plates": sorted(plates),
+            "changed_count": len(cleaned),
+        }
+
     direct_plates: set[str] = set()
     cross_platform = False
     for path in cleaned:
-        if is_docs_only_path(path):
+        if is_docs_only_path(path) or is_site_only_path(path):
             continue
         if triggers_cross_platform(path):
             cross_platform = True
@@ -237,6 +292,7 @@ def plan_ci(
     scope = "full" if cross_platform else "plate-leaf"
     return {
         "run_ci": True,
+        "run_site": False,
         "run_cross_platform": cross_platform,
         "scope": scope,
         "direct_plates": sorted(direct_plates),
@@ -284,9 +340,10 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
+    zero_sha = "0" * 40
     if args.changed_file:
         changed = args.changed_file
-    elif args.event == "pull_request" and args.base and args.head:
+    elif args.event in ("pull_request", "push") and args.base and args.head and args.base != zero_sha:
         diff_files = git_changed_files(repo_root, args.base, args.head)
         changed = diff_files if diff_files is not None else []
     else:
@@ -303,6 +360,7 @@ def main() -> int:
         )
         lines = [
             f"run_ci={'true' if plan['run_ci'] else 'false'}",
+            f"run_site={'true' if plan['run_site'] else 'false'}",
             f"run_cross_platform={'true' if plan['run_cross_platform'] else 'false'}",
             f"scope={plan['scope']}",
             f"affected_plates={affected_dirs}",
