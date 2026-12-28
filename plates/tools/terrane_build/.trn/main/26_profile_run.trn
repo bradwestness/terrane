@@ -370,6 +370,18 @@
           (let fc (call stream_libs_compile ctx src true))
           (if (or (eq (len fc) 0) (gt (len fc) 65011584)) (then (ret "\x01wasm_aot: arm64 iOS streaming library compilation failed")))
           (ret (call native/arm64_macho/emit::finalize_harness_ios_archive_a64_macho ctx fc 2))))
+      (if (call cur::slices_eq triple 0 n "aarch64-linux-android" 0 21)
+        (then
+          (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf_opts src (bor nat_flags 4)))
+          (let fc (call stream_libs_compile ctx src true))
+          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: arm64 Android JNI streaming library compilation failed")))
+          (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
+      (if (call cur::slices_eq triple 0 n "x86_64-linux-android" 0 20)
+        (then
+          (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf_opts src (bor nat_flags 4)))
+          (let fc (call stream_libs_compile ctx src false))
+          (if (or (eq (len fc) 0) (gt (len fc) 67108864)) (then (ret "\x01wasm_aot: x86-64 Android JNI streaming library compilation failed")))
+          (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
       (if (call cur::slices_eq triple 0 n "aarch64-unknown-linux-gnu" 0 25)
         (then
           (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf_opts src nat_flags))

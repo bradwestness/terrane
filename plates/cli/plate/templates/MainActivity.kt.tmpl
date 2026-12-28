@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -29,6 +30,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -42,6 +44,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import dev.terrane.pave.PaveNative
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
@@ -52,15 +57,31 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToLong
 
 class MainActivity : Activity(), SensorEventListener {
     private lateinit var webView: WebView
-    private var appProc: Process? = null
+    private var coreThread: Thread? = null
     private var procStdin: OutputStream? = null
+    private var fromCoreR: ParcelFileDescriptor? = null
     private val writeExec = Executors.newSingleThreadExecutor()
+    private val securePrefs: SharedPreferences by lazy {
+        try {
+            val masterKey = MasterKey.Builder(this)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                this,
+                "pave_secure_keystore",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (_: Exception) {
+            getSharedPreferences("pave_secure_fallback", Context.MODE_PRIVATE)
+        }
+    }
     private val activeSensors = LinkedHashMap<Int, Long>()
     private val lastSensorMs = HashMap<Int, Long>()
     private var mediaSeq = 0
@@ -162,17 +183,27 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun startTerraneCore() {
-        val bin = File(applicationInfo.nativeLibraryDir, "libpave_app.so")
-        val pb = ProcessBuilder(bin.absolutePath, "--mobile-stdio").apply {
-            directory(filesDir)
-            environment()["PAVE_DATA_DIR"] = filesDir.absolutePath
-            environment()["PAVE_CACHE_DIR"] = cacheDir.absolutePath
-        }
-        val p = pb.start()
-        appProc = p
-        procStdin = p.outputStream
-        Thread {
-            BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.US_ASCII)).use { reader ->
+        val toCore = ParcelFileDescriptor.createPipe()
+        val fromCore = ParcelFileDescriptor.createPipe()
+        val envPipe = ParcelFileDescriptor.createPipe()
+        fromCoreR = fromCore[0]
+        procStdin = ParcelFileDescriptor.AutoCloseOutputStream(toCore[1])
+        val envPayload = ("PAVE_DATA_DIR=${filesDir.absolutePath}\u0000" +
+            "PAVE_CACHE_DIR=${cacheDir.absolutePath}\u0000\u0000").toByteArray(StandardCharsets.UTF_8)
+        ParcelFileDescriptor.AutoCloseOutputStream(envPipe[1]).use { it.write(envPayload) }
+        val inFd = toCore[0].detachFd()
+        val outFd = fromCore[1].detachFd()
+        val envFd = envPipe[0].detachFd()
+        coreThread = Thread({
+            try {
+                PaveNative.runCore(inFd, outFd, envFd)
+            } finally {
+                try { ParcelFileDescriptor.adoptFd(inFd).close() } catch (_: Exception) {}
+                try { ParcelFileDescriptor.adoptFd(outFd).close() } catch (_: Exception) {}
+            }
+        }, "pave-core").apply { isDaemon = true; start() }
+        Thread({
+            BufferedReader(InputStreamReader(ParcelFileDescriptor.AutoCloseInputStream(fromCore[0]), StandardCharsets.US_ASCII)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     val trimmed = line.trim()
@@ -181,7 +212,7 @@ class MainActivity : Activity(), SensorEventListener {
                     runOnUiThread { applyCommandBatch(batch) }
                 }
             }
-        }.apply { isDaemon = true; start() }
+        }, "pave-reader").apply { isDaemon = true; start() }
     }
 
     private fun sendEvent(kind: Int, payload: ByteArray) {
@@ -227,10 +258,10 @@ class MainActivity : Activity(), SensorEventListener {
             CMD_NOTIFY -> { val (t, b) = splitPair(payload); postLocalNotification(t, b) }
             CMD_OPEN_URL -> openExternalUrl(String(payload, StandardCharsets.UTF_8))
             CMD_STATUS_BAR -> applyStatusBarTheme(payload.isNotEmpty() && payload[0].toInt() != 0)
-            CMD_SECURE_SET -> { val (k, v) = splitPair(payload); getSharedPreferences("pave_secure", Context.MODE_PRIVATE).edit().putString(k, v).apply() }
+            CMD_SECURE_SET -> { val (k, v) = splitPair(payload); securePrefs.edit().putString(k, v).apply() }
             CMD_BIOMETRIC_AUTH -> runBiometricPrompt(String(payload, StandardCharsets.UTF_8))
             CMD_SECURE_GET -> handleSecureGet(payload)
-            CMD_SECURE_DELETE -> getSharedPreferences("pave_secure", Context.MODE_PRIVATE).edit().remove(String(payload, StandardCharsets.UTF_8)).apply()
+            CMD_SECURE_DELETE -> securePrefs.edit().remove(String(payload, StandardCharsets.UTF_8)).apply()
             CMD_LOCK_ORIENTATION -> handleLockOrientation(if (payload.isNotEmpty()) payload[0].toInt() and 0xFF else 0)
             CMD_KEEP_AWAKE -> if (payload.isNotEmpty() && payload[0].toInt() != 0) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             CMD_TORCH -> handleTorch(payload.isNotEmpty() && payload[0].toInt() != 0)
@@ -252,7 +283,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (payload.size < 5) return
         val reqId = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).int
         val key = String(payload, 4, payload.size - 4, StandardCharsets.UTF_8)
-        val prefs = getSharedPreferences("pave_secure", Context.MODE_PRIVATE)
+        val prefs = securePrefs
         val found = prefs.contains(key)
         val value = prefs.getString(key, "") ?: ""
         val kb = key.toByteArray(StandardCharsets.UTF_8)
@@ -509,8 +540,8 @@ class MainActivity : Activity(), SensorEventListener {
         super.onDestroy()
         (getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.unregisterListener(this)
         try { procStdin?.close() } catch (_: Exception) {}
-        try { appProc?.waitFor(300, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
-        appProc?.destroy()
+        try { coreThread?.join(500) } catch (_: Exception) {}
+        try { fromCoreR?.close() } catch (_: Exception) {}
         writeExec.shutdownNow()
     }
 }

@@ -1,6 +1,7 @@
 ; Linux AArch64 direct-kernel mmap, io, and fs.* runtime stubs (svc #0).
 (module native/arm64_elf/emit
   (use native/common/state as cs)
+  (use native/common/a64_isa as a64)
 
   (fn a64l_emit_mmap_init
     (params (mut ctx cs::EmitState))
@@ -10,6 +11,59 @@
       (do (call cs::emit_raw_bytes ctx "\xf9\x03\x40\xf9\xfa\x23\x00\x91\x00\x00\x80\xd2\x01\x00\xb0\xd2\x62\x00\x80\xd2\x43\x04\x88\xd2\x04\x00\x80\x92\x05\x00\x80\xd2\xc8\x1b\x80\xd2\x01\x00\x00\xd4\x19\x00\x00\xf9\x1a\x04\x00\xf9\xfa\x03\x00\xaa\x5b\x03\x50\x91\xe9\xff\xaf\xd2\x5c\x03\x09\x8b"))
       (do (call cs::emit_raw_bytes ctx "\xe0\x03\x1c\xaa\x21\x00\xa0\xd2\x02\x00\x80\xd2\x48\x1c\x80\xd2\x01\x00\x00\xd4"))))
 
+  ; Emit Linux/Android AArch64 JNI prologue for Java_dev_terrane_pave_PaveNative_runCore(x0=env, x1=cls, w2=in_fd, w3=out_fd, w4=env_fd).
+  (fn a64l_emit_jni_prologue
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call cs::emit_raw_bytes ctx "\xfd\x7b\xba\xa9\xfd\x03\x00\x91\xf3\x53\x01\xa9\xf5\x5b\x02\xa9\xf7\x63\x03\xa9\xf9\x6b\x04\xa9\xfb\x73\x05\xa9\x53\x7c\x40\x93\x74\x7c\x40\x93\x95\x7c\x40\x93\x00\x00\x80\xd2\x01\x80\xa0\xd2\x62\x00\x80\xd2\x43\x04\x88\xd2\x04\x00\x80\x92\x05\x00\x80\xd2"))
+      (do (call cs::emit_raw_bytes ctx "\xc8\x1b\x80\xd2\x01\x00\x00\xd4\x1f\x00\x00\xf1\x2a\x01\x00\x54\x00\x00\x80\x92\xfb\x73\x45\xa9\xf9\x6b\x44\xa9\xf7\x63\x43\xa9\xf5\x5b\x42\xa9\xf3\x53\x41\xa9\xfd\x7b\xc6\xa8\xc0\x03\x5f\xd6\xfa\x03\x00\xaa\x5b\x03\x51\x91\xe9\x7f\xa0\xd2\x5c\x03\x09\x8b"))
+      (do (call cs::emit_raw_bytes ctx "\x5f\x03\x00\xf9\x4a\x03\x04\x91\x4a\x07\x00\xf9\x5f\x01\x00\xf9\x5f\x05\x00\xf9\x53\x13\x00\xf9\x54\x17\x00\xf9\xbf\x02\x00\xf1\x4b\x04\x00\x54\xe0\x03\x15\xaa\x41\x0b\x40\x91\xe2\xff\x83\xd2\xe8\x07\x80\xd2\x01\x00\x00\xd4\xf3\x03\x00\xaa\xe0\x03\x15\xaa"))
+      (do (call cs::emit_raw_bytes ctx "\x28\x07\x80\xd2\x01\x00\x00\xd4\x7f\x02\x00\xf1\xed\x02\x00\x54\x4a\x0b\x40\x91\x5f\x69\x33\x38\x4b\x23\x04\x91\x0c\x00\x80\xd2\x0d\x00\x80\xd2\x9f\x01\x13\xeb\xea\x01\x00\x54\x4e\x69\x6c\x38\x6e\x01\x00\x34\xbf\xfd\x00\xf1\x6a\x01\x00\x54\x4f\x01\x0c\x8b"))
+      (do (call cs::emit_raw_bytes ctx "\x6f\x79\x2d\xf8\xad\x05\x00\x91\x8c\x05\x00\x91\x9f\x01\x13\xeb\xaa\x00\x00\x54\x4e\x69\x6c\x38\x8e\xff\xff\x35\x8c\x05\x00\x91\xf1\xff\xff\x17\x7f\x79\x2d\xf8"))))
+
+  ; Emit Linux/Android AArch64 JNI epilogue: munmap 64 MB arena, restore callee-saved regs, return main's exit code.
+  (fn a64l_emit_jni_epilogue
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call cs::emit_raw_bytes ctx "\xf3\x03\x00\xaa\xe0\x03\x1a\xaa\x01\x80\xa0\xd2\xe8\x1a\x80\xd2\x01\x00\x00\xd4\xe0\x03\x13\xaa\xfb\x73\x45\xa9\xf9\x6b\x44\xa9\xf7\x63\x43\xa9\xf5\x5b\x42\xa9\xf3\x53\x41\xa9\xfd\x7b\xc6\xa8\xc0\x03\x5f\xd6"))))
+
+  ; Emit PIE rodata descriptor initializer for ARM64 JNI ET_DYN mode, populating [x26+0x400000+i*16].
+  (fn a64l_emit_ro_init_stub
+    (params (mut ctx cs::EmitState) (val ro_init_bl i64))
+    (eff)
+    (ret unit)
+    (body
+      (let dcnt (load (get ctx st) 100))
+      (if (gt dcnt 0)
+        (then
+          (let idx_off (call cs::append_pie_ro_index ctx))
+          (if (ge idx_off 0)
+            (then
+              (let stub_off (load (get ctx st) 0))
+              (do (call cs::add_ro_reloc ctx (load (get ctx st) 0) 0))
+              (do (call a64::a64_insn ctx 2415919113))
+              (do (call a64::a64_insn ctx 2432696617))
+              (do (call cs::add_ro_reloc ctx (load (get ctx st) 0) idx_off))
+              (do (call a64::a64_insn ctx 2415919114))
+              (do (call a64::a64_insn ctx 2432696650))
+              (do (call a64::a64_insn ctx 0x9150034b))
+              (do (call a64::a64_insn ctx (bor 3531603980 (shl (band dcnt 65535) 5))))
+              (do (call a64::a64_insn ctx 3091219789))
+              (do (call a64::a64_insn ctx 2332885294))
+              (do (call a64::a64_insn ctx 4181721551))
+              (do (call a64::a64_insn ctx 2432713166))
+              (do (call a64::a64_insn ctx 2827041135))
+              (do (call a64::a64_insn ctx 4043310476))
+              (do (call a64::a64_insn ctx 1426063169))
+              (do (call a64::a64_insn ctx 3596551104))
+              (do (call a64::a64_patch_bl ctx ro_init_bl stub_off)))
+            (else (do (call cs::patch_u32_le ctx ro_init_bl 3573751839)))))
+        (else (do (call cs::patch_u32_le ctx ro_init_bl 3573751839))))))
+
   (fn a64l_emit_rt_io_write_bytes
     (params (mut ctx cs::EmitState))
     (eff)
@@ -17,8 +71,12 @@
     (body
       (if (not (call cs::is_rt_used ctx 45)) (then (ret unit)))
       (let st (get ctx st))
-      (store st 45 (load st 0))
-      (do (call cs::emit_raw_bytes ctx "\x02\x00\x40\xf9\x01\x04\x40\xf9\x20\x00\x80\xd2\x08\x08\x80\xd2\x01\x00\x00\xd4\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))))
+      (let off (load st 0))
+      (let is_jni (eq (load st 156) 1))
+      (store st 45 off)
+      (do (call cs::emit_raw_bytes ctx "\x02\x00\x40\xf9\x01\x04\x40\xf9\x20\x00\x80\xd2\x08\x08\x80\xd2\x01\x00\x00\xd4\x00\x00\x80\xd2\xc0\x03\x5f\xd6"))
+      (if (and is_jni (ge off 0) (le off cs::MAX_CODE))
+        (then (do (call cs::patch_u32_le ctx (add off 8) 4181727040))))))
 
   (fn a64l_emit_rt_write_i64
     (params (mut ctx cs::EmitState))

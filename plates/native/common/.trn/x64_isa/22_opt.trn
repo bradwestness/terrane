@@ -218,7 +218,7 @@
           (if (not allow_str) (then (ret false)))
           (let packed (call cs::intern_str_lit ctx src off ln))
           (if (lt packed 0) (then (ret false)))
-          (do (call x64_emit_ro_bytes_hdr_hw ctx dst_hw (shr_u packed 32)))
+          (do (call x64_emit_ro_bytes_hdr_hw ctx dst_hw (shr_u packed 32) (band packed 4294967295)))
           (ret true)))
       (if (call cs::span_eq_lit src off ln "unit")
         (then (do (call x64_mov_reg_imm64 ctx dst_hw 0)) (ret true)))
@@ -241,7 +241,7 @@
             (then
               (let packed (call cs::resolve_bytes_const ctx src ci))
               (if (ge packed 0)
-                (then (do (call x64_emit_ro_bytes_hdr_hw ctx dst_hw (shr_u packed 32))) (ret true)))))))
+                (then (do (call x64_emit_ro_bytes_hdr_hw ctx dst_hw (shr_u packed 32) (band packed 4294967295))) (ret true)))))))
       (ret false)))
 
   (fn x64_try_load_atom_rcx

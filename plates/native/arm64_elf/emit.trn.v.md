@@ -66,7 +66,7 @@ arena allocation profiling enabled (`--profile`).
 
 ### `emit_native_elf64_arm64_opts(source: bytes, flags: int) -> bytes`
 
-Compiles a Terrane `.trn` module for Linux ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds).
+Compiles a Terrane `.trn` module for Linux ARM64 with option flags (`flags & 1` enables `--profile`, `flags & 2` enables fallback runtime bounds checks for unverified `--no-verify` builds, `flags & 4` emits an Android/Linux in-process JNI `ET_DYN` shared library `libpave_app.so`).
 
 - Given `len(source) <= 8388607`
 - Returns `len(result) >= 1`
@@ -74,6 +74,18 @@ Compiles a Terrane `.trn` module for Linux ARM64 with option flags (`flags & 1` 
 | source | flags | returns |
 | --- | --- | --- |
 | "" | 2 | "\x01native_emit: missing (module ...)" |
+
+### `emit_native_elf64_arm64_so(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module into a 16 KB page-aligned Linux/Android ARM64 ELF64 `ET_DYN`
+shared library (`libpave_app.so`) exporting `Java_dev_terrane_pave_PaveNative_runCore(env, cls, in_fd, out_fd, env_fd)`.
+
+- Given `len(source) <= 8388607`
+- Returns `len(result) >= 1`
+
+| source | returns |
+| --- | --- |
+| "" | "\x01native_emit: missing (module ...)" |
 
 ### `prepare_harness_a64_elf_opts(source: bytes, flags: int) -> native/common/state::EmitState`
 

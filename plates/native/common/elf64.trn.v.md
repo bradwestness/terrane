@@ -197,3 +197,37 @@ Packs dynamic Linux ARM64 ELF64 FFI executable with `.symtab`/`.strtab` and DWAR
 
 #### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
 - `len(pack_elf64_arm64_dyn_debug(code, rodata, -1, -1)) > 4096`
+
+### `pack_elf64_so_x86_64(code: bytes, rodata: bytes) -> bytes`
+
+Packs position-independent Linux/Android x86-64 machine `code` (at file offset `0x1000`) and
+`rodata` into a 16 KB page-aligned ELF64 `ET_DYN` shared library (`libpave_app.so`) exporting
+`Java_dev_terrane_pave_PaveNative_runCore` with zero `DT_NEEDED` dependencies, zero `DT_TEXTREL`,
+and non-executable `PT_GNU_STACK`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
+- Returns `len(result) >= 0`
+
+| code | rodata | returns |
+| --- | --- | --- |
+| "" | "" | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_so_x86_64(code, rodata)) > 16384`
+
+### `pack_elf64_so_arm64(code: bytes, rodata: bytes) -> bytes`
+
+Packs position-independent Linux/Android ARM64 machine `code` (at file offset `0x1000`) and
+`rodata` into a 16 KB page-aligned ELF64 `ET_DYN` shared library (`libpave_app.so`) exporting
+`Java_dev_terrane_pave_PaveNative_runCore` with zero `DT_NEEDED` dependencies, zero `DT_TEXTREL`,
+and non-executable `PT_GNU_STACK`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
+- Returns `len(result) >= 0`
+
+| code | rodata | returns |
+| --- | --- | --- |
+| "" | "" | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_so_arm64(code, rodata)) > 16384`

@@ -5,11 +5,18 @@
 
   ; Load address of static 16-byte .rodata descriptor `lea reg, [rip + disp32]` (7 bytes, 0 allocs).
   (fn x64_emit_ro_bytes_hdr_hw
-    (params (mut ctx cs::EmitState) (val dst_hw i64) (val desc_off i64))
+    (params (mut ctx cs::EmitState) (val dst_hw i64) (val desc_off i64) (val desc_idx i64))
     (eff)
     (ret unit)
     (body
       (if (or (lt dst_hw 0) (gt dst_hw 15)) (then (ret unit)))
+      (if (eq (load (get ctx st) 101) 1)
+        (then
+          (if (or (lt desc_idx 0) (ge desc_idx cs::MAX_RO_DESCS)) (then (ret unit)))
+          (let rex (bor 73 (shl (shr_u dst_hw 3) 2)))
+          (do (call x64_emit3 ctx rex 141 (bor 135 (shl (band dst_hw 7) 3))))
+          (do (call cs::emit_u32_le ctx (add 4194304 (mul desc_idx 16))))
+          (ret unit)))
       (let rex (bor 72 (shl (shr_u dst_hw 3) 2)))
       (do (call x64_emit3 ctx rex 141 (bor 5 (shl (band dst_hw 7) 3))))
       (do (call cs::add_ro_reloc ctx (load (get ctx st) 0) desc_off))
@@ -17,10 +24,10 @@
 
   ; Load address of static 16-byte .rodata descriptor `lea rax, [rip + disp32]` (7 bytes, 0 allocs).
   (fn x64_emit_ro_bytes_hdr
-    (params (mut ctx cs::EmitState) (val desc_off i64) (val _desc_idx i64))
+    (params (mut ctx cs::EmitState) (val desc_off i64) (val desc_idx i64))
     (eff)
     (ret unit)
-    (body (do (call x64_emit_ro_bytes_hdr_hw ctx 0 desc_off))))
+    (body (do (call x64_emit_ro_bytes_hdr_hw ctx 0 desc_off desc_idx))))
 
   ; (new StructName f0 f1 ...)
   (fn x64_emit_new

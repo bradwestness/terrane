@@ -141,7 +141,7 @@ terrane install examples/host_telemetry
 | **`ffi/pave_mobile/sensors`** | `Only: alloc` | Lifecycle-managed throttled accelerometer/gyro/magnetometer/orientation subscriptions (`>= 50 ms` floor, auto-paused in `onPause()`) and fixed-point microdegree GPS fixes (`112/112` proofs). |
 | **`ffi/pave_mobile/media`** | `Only: alloc` | Correlated camera capture & OS photo picker requests plus sanitized zero-Base64 `https://pave.local/media/<id>` WebView URLs (`80/80` proofs). |
 | **`ffi/pave_mobile/storage`** | `Only: alloc` | Correlated secure storage read/delete (`secure_get`, `secure_delete`, `MOBILE_EVENT_SECURE_VALUE`) and typed `MOBILE_EVENT_PERM_DENIED` decoders (`103/103` proofs). |
-| **`cli/plate/android_bundle`** | `Only: alloc` | Pure, Z3-verified (`126/126` proofs, `6` scenarios) Android Gradle project & Kotlin `MainActivity.kt` generator deriving least-privilege `AndroidManifest.xml` permissions strictly from `## App`'s `- Device:` declaration, handling runtime permission prompts cleanly, serving `https://pave.local/media/<id>` via `shouldInterceptRequest`, and auto-pausing sensors on background. |
+| **`cli/plate/android_bundle`** | `Only: alloc` | Pure, Z3-verified (`110/110` proofs, `6` scenarios) Android Gradle project, `PaveNative.kt`, and Kotlin `MainActivity.kt` generator loading the 16 KB page-aligned ELF64 `ET_DYN` JNI shared library (`libpave_app.so`) in-process via `PaveNative.runCore(inFd, outFd, envFd)` (`useLegacyPackaging = false`, zero `ProcessBuilder`), backing `secure_storage` with Android Keystore `EncryptedSharedPreferences` (`AES256_SIV` / `AES256_GCM`), deriving least-privilege `AndroidManifest.xml` permissions strictly from `## App`'s `- Device:` declaration, serving `https://pave.local/media/<id>` via `shouldInterceptRequest`, and auto-pausing sensors on background. |
 
 Declare mobile hardware permissions once in `_plate.trn.v.md` under `## App`:
 
@@ -158,7 +158,7 @@ Declare mobile hardware permissions once in `_plate.trn.v.md` under `## App`:
 ### Durable Persistence Across Deploys & App Updates (`ext/pave/storage` + `ext/sqlite/migrate`)
 
 Across Pave Web, Pave Desktop, and Pave Mobile, apps resolve their persistent storage directory via `ext/pave/storage::ensure_app_data_dir(app_id)` (checking `PAVE_DATA_DIR` first, then Linux `$XDG_DATA_HOME`/`~/.local/share`, macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, or `./data/<slug>` — never `.terrane/`):
-- **Android:** `MainActivity.kt` passes `PAVE_DATA_DIR = filesDir.absolutePath`, stores captured photos in `filesDir/pave_media` (surviving cache eviction and APK updates), and waits up to 300 ms on `onDestroy()` for clean SQLite shutdown.
+- **Android:** `MainActivity.kt` passes `PAVE_DATA_DIR = filesDir.absolutePath` over the private JNI `envFd` pipe to `PaveNative.runCore(inFd, outFd, envFd)`, stores captured photos in `filesDir/pave_media` (surviving cache eviction and APK updates), backs `CMD_SECURE_SET`/`GET`/`DELETE` with Android Keystore `EncryptedSharedPreferences` (`androidx.security:security-crypto`), and closes the input pipe + joins the core thread cleanly on `onDestroy()` for safe SQLite shutdown.
 - **SQLite lifecycle:** Open DBs with `ext/sqlite/migrate::configure_production` + versioned `apply_migration`, call `checkpoint_wal(db)` on `MOBILE_EVENT_PAUSE`, and call `checkpoint_and_close(db)` on shutdown (`examples/mobile_notes/store.trn.v.md` & `examples/notes/_plate.trn.v.md`).
 
 ### Reference App: `examples/mobile_notes` (~68 KB ARM64 Core, ~914 KB Debug APK)
@@ -166,16 +166,20 @@ Across Pave Web, Pave Desktop, and Pave Mobile, apps resolve their persistent st
 [`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) pairs compile-time verified mobile-first `views/index.html` + `views/partials/{notes_list,note_item}.html` (`viewport-fit=cover`, `env(safe-area-inset-*)`, Lucide SVG icons, `<form pave-action="add">`, `<pave-copy>`) with a Z3-verified `Only: alloc` notes store (`core.trn.v.md`, `166/166` proofs) and pure controller (`controller.trn.v.md`, `146/146` proofs):
 
 ```bash
+# 0. Or scaffold a brand-new Pave Mobile app (Android + iOS ready) in one command
+terrane init my_mobile_app --mobile
+cd my_mobile_app && terrane verify . && terrane test . && terrane run . -- --selftest
+
 # 1. Verify and run zero-device controller + view + TLV unit tests (no emulator required)
 terrane verify plates/ffi/pave_mobile/app.trn.v.md
 terrane verify examples/mobile_notes
 terrane test plates/ffi/pave_mobile
 terrane test examples/mobile_notes
 
-# 2. Bundle into a ready-to-build Android Gradle project (arm64-v8a + x86_64 jniLibs + 128px PNG icon)
+# 2. Bundle into a ready-to-build Android Gradle project (16 KB page-aligned arm64-v8a + x86_64 JNI .so + PaveNative.kt + EncryptedSharedPreferences)
 terrane bundle examples/mobile_notes --target android-arm64 -o dist/android
 
-# 3. Build an installable Android APK (zero NDK, zero external Maven libraries)
+# 3. Build an installable Android APK (zero NDK)
 (cd dist/android && gradle assembleDebug)
 ```
 
@@ -201,7 +205,7 @@ xcodebuild -project "dist/ios/Pave Mobile Notes.xcodeproj" \
 - **Least-privilege `Info.plist`:** `terrane bundle --target ios-arm64` emits **only** the Apple privacy usage descriptions matching `## App`'s `Device:` list (`NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` for `camera`/`torch`, `NSLocationWhenInUseUsageDescription` for `location`, `NSMotionUsageDescription` for `sensors`, `NSFaceIDUsageDescription` for `biometrics`).
 - **Durable iOS persistence:** `PaveMobileViewController.swift` sets `PAVE_DATA_DIR` to `Application Support/<bundle-id>` (persisting SQLite databases and `pave_media/*.jpg` across TestFlight/App Store updates).
 - **Framework-agnostic custom mobile shells (`- AndroidShell:` / `- IosShell:`):** Point `- AndroidShell:` or `- IosShell:` in `_plate.trn.v.md`'s `## App` block at a local directory inside your Plate (or drop overrides in `android/` / `ios/`) to supply your own SwiftUI, Jetpack Compose, Metal, or Vulkan shell files while keeping Terrane's `XCFramework` / `jniLibs` build and `terrane bundle` workflow untouched.
-- **Remaining Follow-Ups (tracked in [`ROADMAP.md`](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)):** In-process Android JNI `.so` (`--crate-type cdylib`) + `EncryptedSharedPreferences` Keystore storage and `terrane init --mobile`.
+- **In-Process Android JNI & `terrane init --mobile` (Shipped):** Both `arm64-v8a` and `x86_64` `libpave_app.so` binaries are emitted directly by Terrane as zero-NDK, zero-`DT_NEEDED`, 16 KB page-aligned ELF64 `ET_DYN` shared libraries exporting `Java_dev_terrane_pave_PaveNative_runCore` (no `ProcessBuilder`, no `useLegacyPackaging = true`), paired with Android Keystore `EncryptedSharedPreferences` and one-command `terrane init <name> --mobile` scaffolding.
 
 ---
 
