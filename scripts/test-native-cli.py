@@ -31070,6 +31070,36 @@ Exercises lazy HWM zeroing and returns `0` on success.
             timeout=30,
         )
 
+    def test_clean_room_release_gate_smoke(self) -> None:
+        """1.0 Clean-Room Gate: real installer + upgrade/rollback + manifests + out-of-tree init & examples."""
+        with tempfile.TemporaryDirectory(prefix="trn_crg_smoke_") as td:
+            rep_path = Path(td) / "clean-room.json"
+            run_cmd(
+                [
+                    sys.executable,
+                    str(self.repo_root / "scripts" / "clean-room-gate.py"),
+                    "--bin-dir",
+                    str(self.bin_dir),
+                    "--repo",
+                    str(self.repo_root),
+                    "--quick",
+                    "--json-out",
+                    str(rep_path),
+                ],
+                cwd=self.repo_root,
+                timeout=300,
+            )
+            rep = json.loads(rep_path.read_text(encoding="utf-8"))
+            assert rep.get("schema") == "terrane-clean-room-gate/1.0", rep
+            assert rep.get("ok") is True, rep
+            stages = rep.get("stages", {})
+            assert stages.get("dist", {}).get("upgrade_rollback_ok") is True, rep
+            assert stages.get("dist", {}).get("manifests", {}).get("homebrew_ok") is True, rep
+            assert stages.get("dist", {}).get("manifests", {}).get("scoop_ok") is True, rep
+            assert stages.get("dist", {}).get("manifests", {}).get("winget_ok") is True, rep
+            assert stages.get("init", {}).get("ok") is True, rep
+            assert stages.get("examples", {}).get("ok") is True, rep
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31215,6 +31245,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_1_0_compat_ratchet_plates_dir_and_json_envelopes,
             self.test_tcb_fuzz_and_release_attestation_config,
             self.test_editor_vscode_lsp_client_and_grammars,
+            self.test_clean_room_release_gate_smoke,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

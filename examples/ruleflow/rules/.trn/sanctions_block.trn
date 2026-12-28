@@ -1,5 +1,5 @@
 ; Hard compliance guard: sanctions block rule.
-(module examples/ruleflow/rules/sanctions_block
+(module ruleflow/rules/sanctions_block
   (use ext/rules/core as rc)
 
   (fn evaluate

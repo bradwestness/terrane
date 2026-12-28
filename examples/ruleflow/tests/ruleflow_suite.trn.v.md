@@ -1,4 +1,4 @@
-# examples/ruleflow/tests/ruleflow_suite
+# ruleflow/tests/ruleflow_suite
 
 Deterministic unit and invariant tests for `examples/ruleflow/engine`, exercising every routing
 priority rule (sanctions dominance over VIP, high-risk fraud quarantine, high-value protection,
@@ -14,8 +14,8 @@ transformation.
 - `std/json` (allow: `alloc`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
-- `examples/ruleflow/rules` (allow: `alloc`)
-- `examples/ruleflow` (allow: `alloc`)
+- `ruleflow/rules` (allow: `alloc`)
+- `ruleflow` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 128 KB

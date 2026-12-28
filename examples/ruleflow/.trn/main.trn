@@ -1,7 +1,7 @@
 ; RuleFlow CLI & Apache Kafka streaming event router.
-(module examples/ruleflow/main
-  (use examples/ruleflow/engine as eng)
-  (use examples/ruleflow/weir as wr)
+(module ruleflow/main
+  (use ruleflow/engine as eng)
+  (use ruleflow/weir as wr)
   (use ext/weir/sim as wsim)
   (use ext/weir/runtime as wrt)
   (use ext/weir/cache as wc)

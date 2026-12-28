@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/high_value_review
+# ruleflow/rules/high_value_review
 
 Escalation rule (`KIND_ESCALATE = 1`, priority `500`): any payment of `$10,000` or more
 (`amount_cents >= 1000000`) routes to `payments.review` (`action = 2`) and can never auto-approve.

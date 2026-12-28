@@ -1,4 +1,4 @@
-# examples/ruleflow/rules
+# ruleflow/rules
 
 Individual Z3-verified payment routing rules for **RuleFlow** (`examples/ruleflow`), quarantined
 under a strict `Only: alloc` capability ceiling (zero `net`, `fs`, `io`, `clock`, or `rng`).

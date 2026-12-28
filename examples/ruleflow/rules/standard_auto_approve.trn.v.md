@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/standard_auto_approve
+# ruleflow/rules/standard_auto_approve
 
 Allow rule (`KIND_ALLOW = 2`, priority `200`): clean payments up to `$1,000`
 (`amount_cents <= 100000`) auto-approve to `payments.approved` (`action = 0`) when no hard guard

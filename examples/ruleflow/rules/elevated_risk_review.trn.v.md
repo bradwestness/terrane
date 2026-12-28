@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/elevated_risk_review
+# ruleflow/rules/elevated_risk_review
 
 Escalation rule (`KIND_ESCALATE = 1`, priority `450`): payments with elevated fraud risk
 (`risk_score >= 50`) route to `payments.review` (`action = 2`) rather than auto-approving.

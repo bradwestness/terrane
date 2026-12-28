@@ -1,5 +1,5 @@
 ; Dynamic CEL policy escalation rule (fail-closed monotonic escalation).
-(module examples/ruleflow/rules/cel_policy_escalate
+(module ruleflow/rules/cel_policy_escalate
   (use ext/rules/core as rc)
 
   (fn evaluate

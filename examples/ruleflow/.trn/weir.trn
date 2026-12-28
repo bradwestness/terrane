@@ -1,5 +1,5 @@
 ; Weir stocks-and-flows bridge for `examples/ruleflow` (`Only: alloc`).
-(module examples/ruleflow/weir
+(module ruleflow/weir
   (use ext/weir/graph as gr)
   (use ext/weir/sim as sim)
   (use ext/weir/runtime as rt)

@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/sanctions_block
+# ruleflow/rules/sanctions_block
 
 Hard compliance guard (`KIND_HARD_GUARD = 0`, priority `1000`): blocks any sanctioned account and
 routes to `payments.quarantine` (`action = 3`) regardless of tier, amount, or dynamic CEL policies.

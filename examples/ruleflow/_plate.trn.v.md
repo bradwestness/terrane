@@ -1,4 +1,4 @@
-# examples/ruleflow
+# ruleflow
 
 Verified Payment & Order Event Rules Engine and Kafka Router (`examples/ruleflow`) demonstrating
 high-level **VerifiedMark + Z3 business-logic proofs** combined with pure-Terrane multi-broker
@@ -31,7 +31,7 @@ Apache Kafka streaming (`ext/kafka/cluster`, RecordBatch v2 + `zstd`) and dynami
 - `ext/otel` (allow: `alloc, async, clock, io, rng`)
 - `ext/cache` (allow: `alloc, async, clock, io, rng`)
 - `ext/weir` (allow: `alloc, async, clock, io, rng`)
-- `examples/ruleflow/rules` (allow: `alloc`)
+- `ruleflow/rules` (allow: `alloc`)
 - `ext/cli` (allow: `alloc, io`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 

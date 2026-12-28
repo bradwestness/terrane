@@ -1,4 +1,4 @@
-# examples/ruleflow/engine
+# ruleflow/engine
 
 Pure, zero-I/O (`Only: alloc`) payment event rules engine, tiered fee calculator, and JSON/CEL
 transformer with Z3-verified domain invariants:
@@ -41,7 +41,7 @@ transformer with Z3-verified domain invariants:
 - `std/json` (allow: `alloc`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
-- `examples/ruleflow/rules` (allow: `alloc`)
+- `ruleflow/rules` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB

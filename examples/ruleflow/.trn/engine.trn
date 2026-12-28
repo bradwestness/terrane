@@ -1,17 +1,17 @@
 ; Pure Z3-verified payment & order event rules engine built on `ext/rules/core` (NRules-style FactMemory + Agenda).
-(module examples/ruleflow/engine
+(module ruleflow/engine
   (use std/core/slice as sl)
   (use std/json/parser as jp)
   (use std/json/builder as jb)
   (use ext/cel/eval as cel)
   (use ext/rules/core as rc)
-  (use examples/ruleflow/rules/sanctions_block as r_sanc)
-  (use examples/ruleflow/rules/fraud_score_block as r_fraud)
-  (use examples/ruleflow/rules/high_value_review as r_hv)
-  (use examples/ruleflow/rules/elevated_risk_review as r_risk)
-  (use examples/ruleflow/rules/cel_policy_escalate as r_cel)
-  (use examples/ruleflow/rules/standard_auto_approve as r_std)
-  (use examples/ruleflow/rules/vip_fast_track as r_vip)
+  (use ruleflow/rules/sanctions_block as r_sanc)
+  (use ruleflow/rules/fraud_score_block as r_fraud)
+  (use ruleflow/rules/high_value_review as r_hv)
+  (use ruleflow/rules/elevated_risk_review as r_risk)
+  (use ruleflow/rules/cel_policy_escalate as r_cel)
+  (use ruleflow/rules/standard_auto_approve as r_std)
+  (use ruleflow/rules/vip_fast_track as r_vip)
 
   (const ROUTE_AUTO_APPROVE i64 0)
   (const ROUTE_STANDARD_SETTLE i64 1)

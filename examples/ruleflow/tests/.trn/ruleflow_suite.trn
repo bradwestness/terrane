@@ -1,6 +1,6 @@
 ; Unit & domain-invariant test suite for examples/ruleflow/engine.
-(module examples/ruleflow/tests/ruleflow_suite
-  (use examples/ruleflow/engine as eng)
+(module ruleflow/tests/ruleflow_suite
+  (use ruleflow/engine as eng)
   (use std/core/slice as sl)
   (use std/json/parser as jp)
 

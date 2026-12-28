@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/fraud_score_block
+# ruleflow/rules/fraud_score_block
 
 Hard fraud guard (`KIND_HARD_GUARD = 0`, priority `900`): quarantines any payment with
 `risk_score >= 80` to `payments.quarantine` (`action = 3`).
