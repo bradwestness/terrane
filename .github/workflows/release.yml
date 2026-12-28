@@ -165,6 +165,8 @@ jobs:
     needs: [validate, build]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -186,12 +188,56 @@ jobs:
           set -euo pipefail
           cp plates/compiler/.trn/bootstrap/spec_parser.wasm "release-assets/terrane-verifiedmark-linter-${TAG}.wasm"
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt and structured release manifest
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO_NAME: ${{ github.repository }}
         working-directory: release-assets
         run: |
           set -euo pipefail
           sha256sum terrane-* | LC_ALL=C sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          python3 - "$TAG" "$VERSION" "$COMMIT_SHA" "$REPO_NAME" > "terrane-release-manifest-${TAG}.json" <<'PY'
+          import json, pathlib, sys
+          tag, ver, commit, repo = sys.argv[1:5]
+          assets = []
+          for line in pathlib.Path("SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split(None, 1)
+              name = name.lstrip("*")
+              p = pathlib.Path(name)
+              assets.append({"name": name, "sha256": digest, "bytes": p.stat().st_size})
+          lock = pathlib.Path("../scripts/stage0-toolchain.lock").read_text(encoding="utf-8")
+          stage0 = ""
+          for line in lock.splitlines():
+              if line.startswith("STAGE0_VERSION="):
+                  stage0 = line.split("=", 1)[1].strip()
+          manifest = {
+              "schema": "terrane-release-manifest/1.0",
+              "tag": tag,
+              "version": ver,
+              "commit": commit,
+              "repository": repo,
+              "stage0_version": stage0,
+              "assets": assets,
+              "verify": {
+                  "sha256": "sha256sum -c SHA256SUMS.txt --ignore-missing",
+                  "attestation": f"gh attestation verify <archive> --repo {repo}",
+              },
+          }
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Attest release archive build provenance (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/terrane-native-*.tar.gz
+            release-assets/terrane-native-*.zip
+            release-assets/terrane-verifiedmark-linter-*.wasm
+            release-assets/SHA256SUMS.txt
+            release-assets/terrane-release-manifest-*.json
 
       - name: Generate Homebrew, Scoop, and Winget manifests
         env:
@@ -316,6 +362,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -361,13 +409,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch toolchain image
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.tags.outputs.list }}
           build-args: |
             BUILD_SOURCE=dist
             TERRANE_VERSION=${{ needs.validate.outputs.version }}
+
+      - name: Attest GHCR container image provenance (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/terrane
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

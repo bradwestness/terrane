@@ -30962,6 +30962,59 @@ Exercises lazy HWM zeroing and returns `0` on success.
             )
             assert out_bin.exists() and out_bin.stat().st_size > 1024
 
+    def test_tcb_fuzz_and_release_attestation_config(self) -> None:
+        """Milestone 4: Pre-1.0 TCB differential/TV/parser fuzz harness + SLSA release attestation & threat model."""
+        with tempfile.TemporaryDirectory(prefix="trn_tcb_smoke_") as td:
+            rep_path = Path(td) / "tcb-fuzz.json"
+            run_cmd(
+                [
+                    sys.executable,
+                    str(self.repo_root / "scripts" / "run-tcb-fuzz.py"),
+                    "--bin",
+                    str(self.terrane),
+                    "--repo",
+                    str(self.repo_root),
+                    "--quick",
+                    "--json-out",
+                    str(rep_path),
+                ],
+                cwd=self.repo_root,
+                timeout=240,
+            )
+            rep = json.loads(rep_path.read_text(encoding="utf-8"))
+            assert rep.get("schema") == "terrane-tcb-fuzz/1.0", rep
+            assert rep.get("ok") is True, rep
+            tracks = rep.get("tracks", {})
+            assert tracks.get("diff", {}).get("ok") is True, rep
+            assert len(tracks["diff"].get("targets_verified", [])) == 4, rep
+            assert tracks.get("opt_tv", {}).get("ok") is True, rep
+            assert tracks.get("parsers", {}).get("ok") is True, rep
+            assert tracks["parsers"].get("parsers") == 12, rep
+            assert tracks["parsers"].get("total_inputs", 0) >= 768, rep
+
+        rel_yml = (self.repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        for needle in (
+            "actions/attest-build-provenance@v2",
+            "id-token: write",
+            "attestations: write",
+            "terrane-release-manifest-",
+            "provenance: mode=max",
+            "sbom: true",
+            "push-to-registry: true",
+        ):
+            assert needle in rel_yml, f"release.yml missing SLSA/supply-chain clause: {needle}"
+
+        nightly_yml = (self.repo_root / ".github" / "workflows" / "nightly-tcb-fuzz.yml").read_text(encoding="utf-8")
+        for tgt in ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64"):
+            assert tgt in nightly_yml, f"nightly-tcb-fuzz.yml missing target {tgt}"
+
+        sec_md = (self.repo_root / "SECURITY.md").read_text(encoding="utf-8")
+        doc_md = (self.repo_root / "docs" / "Security-and-Threat-Model.md").read_text(encoding="utf-8")
+        for text in (sec_md, doc_md):
+            assert "gh attestation verify" in text, "missing SLSA verification guidance"
+            assert "Trusted Computing Base" in text, "missing TCB inventory"
+            assert "independent third-party" in text, "missing honest crypto audit status"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31105,6 +31158,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_spec_coverage_and_dwarf_crash_symbolication,
             self.test_docker_oci_bundle_gen_and_dev_compose,
             self.test_1_0_compat_ratchet_plates_dir_and_json_envelopes,
+            self.test_tcb_fuzz_and_release_attestation_config,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
