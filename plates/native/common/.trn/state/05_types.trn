@@ -455,6 +455,10 @@
       (if (not (call node_eq_lit src ast c0 "module"))
         (then (do (call fail_emit ctx 1)) (ret unit)))
       (let mod_name (call ast_next ast c0))
+      (if (eq (call ast_kind ast mod_name) 0)
+        (then
+          (store (get ctx tables) (add OFF_LINE_META 3) (call ast_a ast mod_name))
+          (store (get ctx tables) (add OFF_LINE_META 4) (call ast_b ast mod_name))))
       ; Pass 1: struct, enum, const
       (let_mut cur (call ast_next ast mod_name))
       (let_mut g 0)

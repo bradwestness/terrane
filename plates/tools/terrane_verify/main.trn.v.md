@@ -1,6 +1,6 @@
 # tools/terrane_verify/main
 
-Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `test`, `plate verify`, `lex`,
+Entrypoint for `terrane-verify` (`lint`, `check`, `prove`, `verify`, `coverage`, `test`, `plate verify`, `lex`,
 `parse`, `graph`, `oracle`, and internal `__verify_file_json`).
 
 ## Permissions

@@ -567,6 +567,8 @@
         (then (ret (call run_bundle_cmd file (call tlv::find_tlv_bytes res 14) target_opt use_cache no_verify is_json))))
       (if (eq cmd 35)
         (then (ret (call run_install_cmd file (call tlv::find_tlv_bytes res 14) use_cache no_verify is_json))))
+      (if (eq cmd 37)
+        (then (ret (call run_symbolize_cmd res file is_json))))
       (do (host io.write_err "error: command not owned by terrane-build\n"))
       (ret 2)))
 )

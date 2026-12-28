@@ -12,9 +12,9 @@ plus minimal dynamic `PT_INTERP` + `DT_NEEDED "libc.so.6"` binaries (`pack_elf64
 - `std/alloc` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 20 KB
-- Memory: <= 2 MB
-- Fuel: <= 20,000,000
+- Wasm size: <= 24 KB
+- Memory: <= 4 MB
+- Fuel: <= 50,000,000
 - Overflow: checked
 
 ## Behavior
@@ -139,3 +139,61 @@ Packs dynamic Linux ARM64 ELF64 FFI executable with standard ELF64 `.symtab`/`.s
 
 #### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
 - `len(pack_elf64_arm64_dyn_syms(code, rodata, -1)) > 4096`
+
+### `pack_elf64_x86_64_debug(code: bytes, rodata: bytes, sym_off: int, line_off: int) -> bytes`
+
+Packs static Linux x86-64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4
+(`.debug_abbrev`, `.debug_info`, `.debug_line`) non-alloc sections when `sym_off >= 0` and
+`line_off >= 0`.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | line_off | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | -1 | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_x86_64_debug(code, rodata, -1, -1)) > 120`
+
+### `pack_elf64_arm64_debug(code: bytes, rodata: bytes, sym_off: int, line_off: int) -> bytes`
+
+Packs static Linux ARM64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | line_off | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | -1 | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_arm64_debug(code, rodata, -1, -1)) > 4096`
+
+### `pack_elf64_x86_64_dyn_debug(code: bytes, rodata: bytes, sym_off: int, line_off: int) -> bytes`
+
+Packs dynamic Linux x86-64 ELF64 FFI executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | line_off | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | -1 | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_x86_64_dyn_debug(code, rodata, -1, -1)) > 4096`
+
+### `pack_elf64_arm64_dyn_debug(code: bytes, rodata: bytes, sym_off: int, line_off: int) -> bytes`
+
+Packs dynamic Linux ARM64 ELF64 FFI executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
+
+- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Returns `len(result) >= 0`
+
+| code | rodata | sym_off | line_off | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | -1 | -1 | "" |
+
+#### Fuzz (2 runs, `code`: bytes(1..=16), `rodata`: bytes(0..=16))
+- `len(pack_elf64_arm64_dyn_debug(code, rodata, -1, -1)) > 4096`

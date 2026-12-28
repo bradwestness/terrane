@@ -1,0 +1,267 @@
+; Pure-Terrane DWARF v4 (.debug_abbrev, .debug_info, .debug_line) encoder from TRNSYMT1 + TRNLINE1.
+(module native/common/dwarf
+  (use std/alloc/str_buf as sb)
+
+  (fn read_u32_le_dw
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (if (or (lt off 0) (gt off (sub (len b) 4))) (then (ret 0)))
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (add b0 (add (mul b1 256) (add (mul b2 65536) (mul b3 16777216)))))))
+
+  (fn has_symtab_magic_dw
+    (params (ref ro bytes) (val sym_off i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt sym_off 0) (gt sym_off (sub (len ro) 16))) (then (ret false)))
+      (ret (and (eq (load_u8 ro sym_off) 49)
+                (eq (load_u8 ro (add sym_off 1)) 84)
+                (eq (load_u8 ro (add sym_off 2)) 77)
+                (eq (load_u8 ro (add sym_off 3)) 89)
+                (eq (load_u8 ro (add sym_off 4)) 83)
+                (eq (load_u8 ro (add sym_off 5)) 78)
+                (eq (load_u8 ro (add sym_off 6)) 82)
+                (eq (load_u8 ro (add sym_off 7)) 84)))))
+
+  (fn has_linetab_magic
+    (params (ref ro bytes) (val line_off i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt line_off 0) (gt line_off (sub (len ro) 16))) (then (ret false)))
+      (ret (and (eq (load_u8 ro line_off) 84)
+                (eq (load_u8 ro (add line_off 1)) 82)
+                (eq (load_u8 ro (add line_off 2)) 78)
+                (eq (load_u8 ro (add line_off 3)) 76)
+                (eq (load_u8 ro (add line_off 4)) 73)
+                (eq (load_u8 ro (add line_off 5)) 78)
+                (eq (load_u8 ro (add line_off 6)) 69)
+                (eq (load_u8 ro (add line_off 7)) 49)))))
+
+  (fn push_uleb128
+    (params (mut b sb::StrBuf) (val v0 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let_mut v (select (lt v0 0) 0 v0))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 10))) (decreases (sub 10 g)) (lt g 10)
+        (let lo (band v 127))
+        (set v (shr_u v 7))
+        (if (eq v 0)
+          (then
+            (do (call sb::str_buf_push_u8 b lo))
+            (ret unit)))
+        (do (call sb::str_buf_push_u8 b (bor lo 128)))
+        (set g (add g 1)))
+      (ret unit)))
+
+  (fn push_sleb128
+    (params (mut b sb::StrBuf) (val v0 i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let_mut v v0)
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 10))) (decreases (sub 10 g)) (lt g 10)
+        (let lo (band v 127))
+        (let sbit (band lo 64))
+        (set v (shr v 7))
+        (let done (or (and (eq v 0) (eq sbit 0)) (and (eq v -1) (ne sbit 0))))
+        (if done
+          (then
+            (do (call sb::str_buf_push_u8 b lo))
+            (ret unit)))
+        (do (call sb::str_buf_push_u8 b (bor lo 128)))
+        (set g (add g 1)))
+      (ret unit)))
+
+  (fn patch_u32_le_dw
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret unit)
+    (body
+      (store_u8 b off (band v 255))
+      (store_u8 b (add off 1) (band (shr_u v 8) 255))
+      (store_u8 b (add off 2) (band (shr_u v 16) 255))
+      (store_u8 b (add off 3) (band (shr_u v 24) 255))))
+
+  ; Finds the first recorded source line at or after `cs0` inside `TRNLINE1`, defaulting to `1`.
+  (fn lookup_decl_line
+    (params (ref ro bytes) (val line_off i64) (val lcnt i64) (val cs0 i64))
+    (eff)
+    (ret i64)
+    (body
+      (let rlen (len ro))
+      (if (or (le lcnt 0) (gt lcnt 8192) (lt line_off 0) (gt (add 16 (mul lcnt 8)) (sub rlen line_off)))
+        (then (ret 1)))
+      (let_mut lo 0)
+      (let_mut hi lcnt)
+      (let_mut g 0)
+      (while (inv (and (ge lo 0) (le lo hi) (le hi lcnt) (ge g 0) (le g 16)))
+        (decreases (sub 16 g))
+        (and (lt lo hi) (lt g 16))
+        (let mid (add lo (shr_u (sub hi lo) 1)))
+        (let mco (call read_u32_le_dw ro (add line_off (add 16 (mul mid 8)))))
+        (if (lt mco cs0) (then (set lo (add mid 1))) (else (set hi mid)))
+        (set g (add g 1)))
+      (if (lt lo lcnt)
+        (then
+          (let ln (call read_u32_le_dw ro (add line_off (add 20 (mul lo 8)))))
+          (if (gt ln 0) (then (ret ln)))))
+      (ret 1)))
+
+  ; Canonical 31-byte DWARF v4 .debug_abbrev section.
+  (fn build_dwarf_abbrev
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 31))
+    (ret bytes)
+    (body
+      (ret "\x01\x11\x01\x25\x08\x03\x08\x11\x01\x12\x06\x10\x17\x00\x00\x02\x2e\x00\x03\x08\x11\x01\x12\x06\x3a\x0b\x3b\x06\x00\x00\x00")))
+
+  (fn build_dwarf_info
+    (params (ref ro bytes) (val text_vaddr i64) (val clen i64) (val sym_off i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len ro) 524288) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
+    (ret bytes)
+    (body
+      (let rlen (len ro))
+      (if (or (lt sym_off 0) (gt sym_off rlen) (lt line_off 0) (gt line_off rlen)) (then (ret (alloc_bytes 0))))
+      (if (or (not (call has_symtab_magic_dw ro sym_off)) (not (call has_linetab_magic ro line_off)))
+        (then (ret (alloc_bytes 0))))
+      (let scnt (call read_u32_le_dw ro (add sym_off 8)))
+      (let lcnt (call read_u32_le_dw ro (add line_off 8)))
+      (let flen (call read_u32_le_dw ro (add line_off 12)))
+      (if (or (le scnt 0) (gt scnt 4096) (le lcnt 0) (gt lcnt 8192) (le flen 0) (gt flen 200))
+        (then (ret (alloc_bytes 0))))
+      (if (gt (add 16 (mul scnt 16)) (sub rlen sym_off)) (then (ret (alloc_bytes 0))))
+      (let fpos (add line_off (add 16 (mul lcnt 8))))
+      (if (or (gt fpos rlen) (gt flen (sub rlen fpos))) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 2048))
+      ; Header: unit_length (patched), version=4, abbrev_off=0, addr_size=8
+      (do (call sb::str_buf_push_u32_le b 0))
+      (do (call sb::str_buf_push_u16_le b 4))
+      (do (call sb::str_buf_push_u32_le b 0))
+      (do (call sb::str_buf_push_u8 b 8))
+      ; CU DIE (abbrev 1)
+      (do (call sb::str_buf_push_u8 b 1))
+      (do (call sb::str_buf_push_bytes b "terrane\x00"))
+      (do (call sb::str_buf_push_slice b ro fpos flen))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_i64_le b text_vaddr))
+      (do (call sb::str_buf_push_u32_le b clen))
+      (do (call sb::str_buf_push_u32_le b 0))
+      ; Subprogram DIEs (abbrev 2)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i scnt))) (decreases (sub scnt i)) (lt i scnt)
+        (let ep (add sym_off (add 16 (mul i 16))))
+        (let cs0 (call read_u32_le_dw ro ep))
+        (let ce0 (call read_u32_le_dw ro (add ep 4)))
+        (let npos (call read_u32_le_dw ro (add ep 8)))
+        (let nln0 (call read_u32_le_dw ro (add ep 12)))
+        (let nln (select (gt nln0 180) 180 nln0))
+        (let fsz (select (gt ce0 cs0) (sub ce0 cs0) 1))
+        (let dln (call lookup_decl_line ro line_off lcnt cs0))
+        (do (call sb::str_buf_push_u8 b 2))
+        (if (and (gt nln 0) (le npos (sub rlen sym_off)) (le nln (sub (sub rlen sym_off) npos)))
+          (then (do (call sb::str_buf_push_slice b ro (add sym_off npos) nln))))
+        (do (call sb::str_buf_push_u8 b 0))
+        (do (call sb::str_buf_push_i64_le b (add text_vaddr cs0)))
+        (do (call sb::str_buf_push_u32_le b fsz))
+        (do (call sb::str_buf_push_u8 b 1))
+        (do (call sb::str_buf_push_u32_le b dln))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 b 0))
+      (let_mut fin (call sb::str_buf_finish b))
+      (if (lt (len fin) 12) (then (ret (alloc_bytes 0))))
+      (do (call patch_u32_le_dw fin 0 (sub (len fin) 4)))
+      (ret fin)))
+
+  (fn build_dwarf_line
+    (params (ref ro bytes) (val text_vaddr i64) (val clen i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len ro) 524288) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
+    (ret bytes)
+    (body
+      (let rlen (len ro))
+      (if (or (lt line_off 0) (gt line_off rlen) (not (call has_linetab_magic ro line_off))) (then (ret (alloc_bytes 0))))
+      (let lcnt (call read_u32_le_dw ro (add line_off 8)))
+      (let flen (call read_u32_le_dw ro (add line_off 12)))
+      (if (or (le lcnt 0) (gt lcnt 8192) (le flen 0) (gt flen 200))
+        (then (ret (alloc_bytes 0))))
+      (let fpos (add line_off (add 16 (mul lcnt 8))))
+      (if (or (gt fpos rlen) (gt flen (sub rlen fpos))) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 2048))
+      ; DWARF v4 .debug_line header
+      (do (call sb::str_buf_push_u32_le b 0))
+      (do (call sb::str_buf_push_u16_le b 4))
+      (do (call sb::str_buf_push_u32_le b 0))
+      ; Prologue (offset 10..): min_insn=1, max_ops=1, default_is_stmt=1, line_base=-5(251), line_range=14, opcode_base=13
+      (do (call sb::str_buf_push_bytes b "\x01\x01\x01\xfb\x0e\x0d\x00\x01\x01\x01\x01\x00\x00\x00\x01\x00\x00\x01\x00"))
+      ; File table: <file>\0 + dir=0, mtime=0, size=0 + end=0
+      (do (call sb::str_buf_push_slice b ro fpos flen))
+      (do (call sb::str_buf_push_bytes b "\x00\x00\x00\x00\x00"))
+      (let hdr_len (sub (get b count) 10))
+      ; Line number program
+      (let_mut prev_co 0)
+      (let_mut prev_ln 1)
+      (let_mut started false)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lcnt) (ge prev_co 0) (le prev_co 4294967295) (ge prev_ln 1) (le prev_ln 4294967295))) (decreases (sub lcnt i)) (lt i lcnt)
+        (let ep (add line_off (add 16 (mul i 8))))
+        (let co (call read_u32_le_dw ro ep))
+        (let ln0 (call read_u32_le_dw ro (add ep 4)))
+        (let ln (select (gt ln0 0) ln0 1))
+        (if (not started)
+          (then
+            ; DW_LNE_set_address (0, 9, 2, addr64)
+            (do (call sb::str_buf_push_bytes b "\x00\x09\x02"))
+            (do (call sb::str_buf_push_i64_le b (add text_vaddr co)))
+            (if (ne ln 1)
+              (then
+                (do (call sb::str_buf_push_u8 b 3))
+                (do (call push_sleb128 b (sub ln 1)))))
+            (do (call sb::str_buf_push_u8 b 1))
+            (set prev_co co)
+            (set prev_ln ln)
+            (set started true))
+          (else
+            (if (ge co prev_co)
+              (then
+                (let dpc (sub co prev_co))
+                (let dln (sub ln prev_ln))
+                (if (gt dpc 0)
+                  (then
+                    (do (call sb::str_buf_push_u8 b 2))
+                    (do (call push_uleb128 b dpc))))
+                (if (ne dln 0)
+                  (then
+                    (do (call sb::str_buf_push_u8 b 3))
+                    (do (call push_sleb128 b dln))))
+                (do (call sb::str_buf_push_u8 b 1))
+                (set prev_co co)
+                (set prev_ln ln)))))
+        (set i (add i 1)))
+      (if started
+        (then
+          (if (gt clen prev_co)
+            (then
+              (do (call sb::str_buf_push_u8 b 2))
+              (do (call push_uleb128 b (sub clen prev_co)))))
+          ; DW_LNE_end_sequence (0, 1, 1)
+          (do (call sb::str_buf_push_bytes b "\x00\x01\x01"))))
+      (let_mut fin (call sb::str_buf_finish b))
+      (if (lt (len fin) 16) (then (ret (alloc_bytes 0))))
+      (do (call patch_u32_le_dw fin 0 (sub (len fin) 4)))
+      (do (call patch_u32_le_dw fin 6 hdr_len))
+      (ret fin)))
+)

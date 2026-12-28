@@ -1,6 +1,7 @@
 ; Static Linux ELF64 executable packager supporting both x86-64 (EM_X86_64) and ARM64 (EM_AARCH64).
 (module native/common/elf64
   (use std/alloc/str_buf as sb)
+  (use native/common/dwarf as dw)
 
   (const BASE_VADDR i64 4194304)
   (const HDR_SIZE i64 120)
@@ -322,9 +323,9 @@
       (store_u8 b (add off 6) (band (shr_u v 48) 255))
       (store_u8 b (add off 7) (band (shr_u v 56) 255))))
 
-  ; Appends non-alloc .shstrtab, .strtab, .symtab, and 6 ELF64 section headers to `bin`, patching ELF header.
+  ; Appends non-alloc .shstrtab, .strtab, .symtab, optional DWARF v4 (.debug_abbrev/.debug_info/.debug_line), and ELF64 section headers.
   (fn append_elf64_syms
-    (params (ref bin bytes) (ref rodata bytes) (val code_off i64) (val clen i64) (val sym_off i64))
+    (params (ref bin bytes) (ref rodata bytes) (val code_off i64) (val clen i64) (val sym_off i64) (val line_off i64))
     (eff alloc)
     (req (and (le (len rodata) 524288) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF) (ge clen 0) (le clen 67108864)))
     (ret bytes)
@@ -363,11 +364,20 @@
         (set i (add i 1)))
       (let str_b (call sb::str_buf_finish strtab))
       (let sym_b (call sb::str_buf_finish symtab))
-      (let shstr "\x00.text\x00.rodata\x00.shstrtab\x00.strtab\x00.symtab\x00")
+      (let dw_info (select (ge line_off 0) (call dw::build_dwarf_info rodata text_vaddr clen sym_off line_off) (alloc_bytes 0)))
+      (let dw_line (select (gt (len dw_info) 0) (call dw::build_dwarf_line rodata text_vaddr clen line_off) (alloc_bytes 0)))
+      (let has_dw (and (gt (len dw_info) 0) (gt (len dw_line) 0)))
+      (let dw_abbr (select has_dw (call dw::build_dwarf_abbrev) (alloc_bytes 0)))
+      (let shstr (select has_dw
+        "\x00.text\x00.rodata\x00.shstrtab\x00.strtab\x00.symtab\x00.debug_abbrev\x00.debug_info\x00.debug_line\x00"
+        "\x00.text\x00.rodata\x00.shstrtab\x00.strtab\x00.symtab\x00"))
       (let shstr_len (len shstr))
       (let str_len (len str_b))
       (let sym_len (len sym_b))
-      (if (or (gt str_len 1048576) (gt sym_len 1048576) (gt shstr_len 64)) (then (ret bin)))
+      (let dwi_len (len dw_info))
+      (let dwl_len (len dw_line))
+      (let dwa_len (len dw_abbr))
+      (if (or (gt str_len 1048576) (gt sym_len 1048576) (gt shstr_len 128) (gt dwi_len 2097152) (gt dwl_len 2097152)) (then (ret bin)))
       (let r0 (rem blen 8))
       (let pad0 (select (eq r0 0) 0 (sub 8 r0)))
       (let shstr_off (add blen pad0))
@@ -376,8 +386,15 @@
       (let r1 (rem sym_raw 8))
       (let pad1 (select (eq r1 0) 0 (sub 8 r1)))
       (let symtab_off (add sym_raw pad1))
-      (let shdr_off (add symtab_off sym_len))
-      (let total_len (add shdr_off 384))
+      (let dwa_off (add symtab_off sym_len))
+      (let dwi_off (add dwa_off dwa_len))
+      (let dwl_off (add dwi_off dwi_len))
+      (let sh_raw (add dwl_off dwl_len))
+      (let r2 (rem sh_raw 8))
+      (let pad2 (select (eq r2 0) 0 (sub 8 r2)))
+      (let shdr_off (add sh_raw pad2))
+      (let sh_cnt (select has_dw 9 6))
+      (let total_len (add shdr_off (mul sh_cnt 64)))
       (if (gt total_len 70000000) (then (ret bin)))
       (let out (call sb::str_buf_new 4096))
       (do (call sb::str_buf_push_bytes out bin))
@@ -386,7 +403,13 @@
       (do (call sb::str_buf_push_bytes out str_b))
       (do (call push_zeros_elf out pad1))
       (do (call sb::str_buf_push_bytes out sym_b))
-      ; 6 Section Headers (6 x 64 = 384 B): NULL, .text, .rodata, .shstrtab, .strtab, .symtab
+      (if has_dw
+        (then
+          (do (call sb::str_buf_push_bytes out dw_abbr))
+          (do (call sb::str_buf_push_bytes out dw_info))
+          (do (call sb::str_buf_push_bytes out dw_line))))
+      (do (call push_zeros_elf out pad2))
+      ; 6 or 9 Section Headers: NULL, .text, .rodata, .shstrtab, .strtab, .symtab [, .debug_abbrev, .debug_info, .debug_line]
       (let code_aligned (mul (div (add clen 15) 16) 16))
       (let ro_off (add code_off code_aligned))
       (do (call push_shdr_elf out 0 0 0 0 0 0 0 0 0 0))
@@ -395,11 +418,16 @@
       (do (call push_shdr_elf out 15 3 0 0 shstr_off shstr_len 0 0 1 0))
       (do (call push_shdr_elf out 25 3 0 0 str_off str_len 0 0 1 0))
       (do (call push_shdr_elf out 33 2 0 0 symtab_off sym_len 4 1 8 24))
+      (if has_dw
+        (then
+          (do (call push_shdr_elf out 41 1 0 0 dwa_off dwa_len 0 0 1 0))
+          (do (call push_shdr_elf out 55 1 0 0 dwi_off dwi_len 0 0 1 0))
+          (do (call push_shdr_elf out 67 1 0 0 dwl_off dwl_len 0 0 1 0))))
       (let_mut fin (call sb::str_buf_finish out))
       (if (lt (len fin) 64) (then (ret bin)))
       (do (call patch_i64_le_bytes fin 40 shdr_off))
       (do (call patch_u16_le_bytes fin 58 64))
-      (do (call patch_u16_le_bytes fin 60 6))
+      (do (call patch_u16_le_bytes fin 60 sh_cnt))
       (do (call patch_u16_le_bytes fin 62 3))
       (ret fin)))
 
@@ -427,7 +455,7 @@
     (body
       (let bin (call pack_elf64_x86_64 code rodata))
       (if (lt sym_off 0) (then (ret bin)))
-      (ret (call append_elf64_syms bin rodata HDR_SIZE (len code) sym_off))))
+      (ret (call append_elf64_syms bin rodata HDR_SIZE (len code) sym_off -1))))
 
   (fn pack_elf64_arm64_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
@@ -437,7 +465,7 @@
     (body
       (let bin (call pack_elf64_arm64 code rodata))
       (if (lt sym_off 0) (then (ret bin)))
-      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off))))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off -1))))
 
   (fn pack_elf64_x86_64_dyn_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
@@ -447,7 +475,7 @@
     (body
       (let bin (call pack_elf64_x86_64_dyn code rodata))
       (if (lt sym_off 0) (then (ret bin)))
-      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off))))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off -1))))
 
   (fn pack_elf64_arm64_dyn_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
@@ -457,5 +485,45 @@
     (body
       (let bin (call pack_elf64_arm64_dyn code rodata))
       (if (lt sym_off 0) (then (ret bin)))
-      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off))))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off -1))))
+
+  (fn pack_elf64_x86_64_debug
+    (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (ret bytes)
+    (body
+      (let bin (call pack_elf64_x86_64 code rodata))
+      (if (lt sym_off 0) (then (ret bin)))
+      (ret (call append_elf64_syms bin rodata HDR_SIZE (len code) sym_off line_off))))
+
+  (fn pack_elf64_arm64_debug
+    (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (ret bytes)
+    (body
+      (let bin (call pack_elf64_arm64 code rodata))
+      (if (lt sym_off 0) (then (ret bin)))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off line_off))))
+
+  (fn pack_elf64_x86_64_dyn_debug
+    (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (ret bytes)
+    (body
+      (let bin (call pack_elf64_x86_64_dyn code rodata))
+      (if (lt sym_off 0) (then (ret bin)))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off line_off))))
+
+  (fn pack_elf64_arm64_dyn_debug
+    (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
+    (eff alloc)
+    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (ret bytes)
+    (body
+      (let bin (call pack_elf64_arm64_dyn code rodata))
+      (if (lt sym_off 0) (then (ret bin)))
+      (ret (call append_elf64_syms bin rodata ARM64_CODE_OFF (len code) sym_off line_off))))
 )

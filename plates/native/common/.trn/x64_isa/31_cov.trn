@@ -1,0 +1,68 @@
+; OS-agnostic x86-64 branch coverage probes (`cov.hit`, `cov.sel`, `cov.read`) using arena scratch [r15+0x3F0000..0x3F3FFF].
+(module native/common/x64_isa
+  (use native/common/state as cs)
+
+  (fn x64_parse_cov_id
+    (params (ref src bytes) (ref ast buf) (val n i64))
+    (eff alloc)
+    (ens (and (ge result -1) (lt result 16384)))
+    (ret i64)
+    (body
+      (if (ne (call cs::ast_kind ast n) 0) (then (ret -1)))
+      (let tmp (alloc 2))
+      (if (not (call cs::try_parse_int src (call cs::ast_a ast n) (call cs::ast_b ast n) tmp))
+        (then (ret -1)))
+      (let v (load tmp 1))
+      (if (or (lt v 0) (ge v 16384)) (then (ret -1)))
+      (ret v)))
+
+  (fn x64_emit_cov_mark_const
+    (params (mut ctx cs::EmitState) (val id i64))
+    (eff)
+    (req (and (ge id 0) (lt id 16384)))
+    (ret unit)
+    (body
+      ; mov byte ptr [r15 + 0x3F0000 + id], 1
+      (do (call x64_emit3 ctx 65 198 135))
+      (do (call cs::emit_u32_le ctx (add 4128768 id)))
+      (do (call cs::emit_u8 ctx 1))
+      (ret unit)))
+
+  (fn x64_emit_cov_host
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (decreases (mul (sub cs::MAX_RECUR depth) 8))
+    (ret bool)
+    (body
+      (if (ge depth cs::MAX_RECUR) (then (ret false)))
+      (if (call cs::node_eq_lit src ast op_n "cov.hit")
+        (then
+          (let id (call x64_parse_cov_id src ast arg_n))
+          (if (ge id 0) (then (do (call x64_emit_cov_mark_const ctx id))))
+          (do (call x64_emit2 ctx 49 192))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "cov.sel")
+        (then
+          (let id_t (call x64_parse_cov_id src ast arg_n))
+          (let a2 (call cs::ast_next ast arg_n))
+          (let id_f (call x64_parse_cov_id src ast a2))
+          (let a3 (call cs::ast_next ast a2))
+          (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+          (if (and (ge id_t 0) (ge id_f 0))
+            (then
+              ; test rax, rax; jz +10; mov byte [r15+disp_t], 1; jmp +8; mov byte [r15+disp_f], 1
+              (do (call x64_emit3 ctx 72 133 192))
+              (do (call x64_emit2 ctx 116 10))
+              (do (call x64_emit_cov_mark_const ctx id_t))
+              (do (call x64_emit2 ctx 235 8))
+              (do (call x64_emit_cov_mark_const ctx id_f))))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "cov.read")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          ; cmp rax, 16384; jae +11; movzx eax, byte [r15 + rax + 0x3F0000]; jmp +2; xor eax, eax
+          (do (call cs::emit_raw_bytes ctx "\x48\x3d\x00\x40\x00\x00\x73\x0b\x41\x0f\xb6\x84\x07\x00\x00\x3f\x00\xeb\x02\x31\xc0"))
+          (ret true)))
+      (ret false)))
+)
