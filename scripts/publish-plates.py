@@ -154,8 +154,11 @@ def main() -> int:
             subprocess.run([str(terrane_bin), "plate", "verify", plate], cwd=repo, check=True)
             if (repo / "plates" / plate / "tests").is_dir():
                 subprocess.run([str(terrane_bin), "test", f"plates/{plate}"], cwd=repo, check=True)
+            push_env = dict(os.environ)
+            if not push_env.get("TERRANE_OCI_SOURCE_URL") and args.registry.startswith("ghcr.io/bradwestness/terrane"):
+                push_env["TERRANE_OCI_SOURCE_URL"] = "https://github.com/bradwestness/terrane"
             for ref in refs:
-                subprocess.run([str(terrane_bin), "plate", "push", plate, ref, "--json"], cwd=repo, check=True)
+                subprocess.run([str(terrane_bin), "plate", "push", plate, ref, "--json"], cwd=repo, env=push_env, check=True)
 
         rec = {"plate": plate, "blake3": merkle, "track": args.track, "refs": refs, "dry_run": args.dry_run}
         published.append(rec)
