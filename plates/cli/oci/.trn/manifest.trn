@@ -165,7 +165,7 @@
       (ret (call bb::slice_copy repo start (sub n start)))))
 
   (fn build_manifest_json
-    (params (ref plate bytes) (ref merkle bytes) (ref cfg_dig bytes) (val cfg_sz i64)
+    (params (ref plate bytes) (ref merkle bytes) (ref caps_csv bytes) (ref cfg_dig bytes) (val cfg_sz i64)
             (ref tar_dig bytes) (val tar_sz i64) (val has_comp bool) (ref comp_dig bytes) (val comp_sz i64))
     (eff alloc)
     (req (le (len plate) 4096))
@@ -206,6 +206,10 @@
       (do (call sb::str_buf_push_json_str out merkle))
       (do (call sb::str_buf_push_bytes out ",\"org.terrane.plate.name\":"))
       (do (call sb::str_buf_push_json_str out plate))
+      (if (gt (len caps_csv) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out ",\"org.terrane.plate.caps\":"))
+          (do (call sb::str_buf_push_json_str out caps_csv))))
       (do (call sb::str_buf_push_bytes out "}}"))
       (ret (call sb::str_buf_finish out))))
 
@@ -258,6 +262,7 @@
       (let ecnt (call cur::read_u32_le req_tlv (add p3 1)))
       (if (or (lt ecnt 0) (gt ecnt 64)) (then (ret (call mk_err "oci_encode_push_payloads: eff count"))))
       (if has_effs (then (do (call sb::str_buf_push_bytes cfg_sb ",\"allowed_effects\":["))))
+      (let caps_sb (call sb::str_buf_new 96))
       (let_mut pos (add p3 5))
       (let_mut ei 0)
       (while
@@ -268,14 +273,18 @@
         (if (lt pe 0) (then (ret (call mk_err "oci_encode_push_payloads: bad eff"))))
         (if has_effs
           (then
-            (if (gt ei 0) (then (do (call sb::str_buf_push_u8 cfg_sb 44))))
+            (if (gt ei 0) (then (do (call sb::str_buf_push_u8 cfg_sb 44)) (do (call sb::str_buf_push_bytes caps_sb ", "))))
             (let fs (load sp 0))
             (let fn (load sp 1))
             (if (and (ge fs 0) (ge fn 0) (le fs n) (le fn (sub n fs)))
-              (then (do (call sb::str_buf_push_json_str cfg_sb (call bb::slice_copy req_tlv fs fn)))))))
+              (then
+                (let ef (call bb::slice_copy req_tlv fs fn))
+                (do (call sb::str_buf_push_json_str cfg_sb ef))
+                (do (call sb::str_buf_push_bytes caps_sb ef))))))
         (set pos pe)
         (set ei (add ei 1)))
       (if has_effs (then (do (call sb::str_buf_push_u8 cfg_sb 93))))
+      (let caps_csv (call sb::str_buf_finish caps_sb))
 
       (let pt (call read_span req_tlv pos sp))
       (if (or (lt pt 0) (lt (sub n pt) 9)) (then (ret (call mk_err "oci_encode_push_payloads: bad tar"))))
@@ -299,7 +308,7 @@
       (do (call sb::str_buf_push_bytes cfg_sb (select has_comp "true}" "false}")))
       (let cfg_json (call sb::str_buf_finish cfg_sb))
       (let cfg_dig (call sha256_prefixed cfg_json))
-      (let man_json (call build_manifest_json plate merkle cfg_dig (len cfg_json) tar_dig tar_sz has_comp comp_dig comp_sz))
+      (let man_json (call build_manifest_json plate merkle caps_csv cfg_dig (len cfg_json) tar_dig tar_sz has_comp comp_dig comp_sz))
       (let man_dig (call sha256_prefixed man_json))
 
       (let out (call sb::str_buf_new 1024))

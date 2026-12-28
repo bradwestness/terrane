@@ -368,6 +368,43 @@ Fetch, BLAKE3-verify, and lock external Plates (`.tar` / `.tar.gz` GitHub Releas
 | `--lockfile <path>` | Override the lockfile path (default: `terrane.lock`) |
 | `--json` | Emit structured JSON fetch/verification report |
 
+### `terrane outdated [target]`
+
+Inspect every `ext/*`, `ffi/*`, and remote OCI Plate used by `[target]`, compare its resolved local BLAKE3 Merkle root against the compatibility track head (`:v1`), flag security advisories, and report whether `## Permissions` stayed unchanged or widened.
+
+| Flag | Description |
+| :--- | :--- |
+| `--index <url-or-file>` | Override the Plate index URL or local JSON path (default: `TERRANE_PLATES_INDEX_URL` / `https://terrane.westness.cc/plates/index.json`) |
+| `--advisories <url-or-file>` | Override the OSV advisory index URL or local JSON path (`--db` alias) |
+| `--offline` | Disable network fetches (uses local `--index` / `--advisories` files only) |
+| `--lockfile <path>` | Override the lockfile path (default: `terrane.lock`) |
+| `--plates-dir <dir>` | Override Plates search root |
+| `--json` | Emit structured JSON status report |
+
+### `terrane update [plate]`
+
+Pull the latest compatible BLAKE3-verified digest for `[plate]` (or all outdated tracked Plates) into `.terrane/vendor/plates/` and update `terrane.lock`—overriding bundled toolchain `ext/*`/`ffi/*` copies without upgrading `terrane`. Refuses updates that silently widen `## Permissions` unless `--allow-cap-change` is passed.
+
+| Flag | Description |
+| :--- | :--- |
+| `--dir <path>` | Workspace/Plate directory to scan when updating dependencies |
+| `--index <url-or-file>` | Override the Plate index URL or local JSON path |
+| `--allow-cap-change` | Explicitly allow an update that adds new capabilities to `## Permissions` |
+| `--dry-run` | Report planned updates without modifying `.terrane/vendor/` or `terrane.lock` |
+| `--lockfile <path>` | Override the lockfile path (default: `terrane.lock`) |
+| `--json` | Emit structured JSON update report |
+
+### `terrane audit [target]`
+
+Compute the canonical `terrane-plate-v1` BLAKE3 Merkle root of every resolved Plate used by `[target]` (both vendored in `.terrane/vendor/` and bundled inside the toolchain) and match against Terrane's OSV-compatible security advisory index. Exits `0` when clean or `1` when any unpatched advisory matches.
+
+| Flag | Description |
+| :--- | :--- |
+| `--db <url-or-file>` | Override the advisory database URL or local JSON file (`--advisories` alias; default: `TERRANE_ADVISORIES_URL` / `https://terrane.westness.cc/advisories/index.json`) |
+| `--offline` | Air-gapped mode (requires local `--db <file>`) |
+| `--plates-dir <dir>` | Override Plates search root |
+| `--json` | Emit structured JSON vulnerability report |
+
 ### `terrane plate <subcommand>`
 
 Inspect, verify, compose, and distribute capability-bounded Plates via OCI registries:

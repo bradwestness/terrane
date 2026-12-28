@@ -122,9 +122,19 @@ gh attestation verify oci://ghcr.io/bradwestness/terrane:v0.16.0 \
   --repo bradwestness/terrane
 ```
 
-### Third-Party Plate Dependencies
+### Third-Party & Out-of-Band Plate Dependencies
 
-Plates fetched from OCI v1.1 registries via `terrane fetch` are pinned by immutable **BLAKE3
-content digests** in `terrane.lock` and bounded by explicit transitive capability attenuation in
-`## Dependencies` (`- \`dep\` (allow: \`alloc\`)`). See [[Terranes & Plates|Modules-and-Packages]]
-and [[Compatibility & Support Policy|Compatibility-Policy]].
+Plates fetched from OCI v1.1 registries via `terrane fetch` or patched out-of-band via `terrane update`
+are pinned by immutable **BLAKE3 content digests** in `terrane.lock`, installed into
+`.terrane/vendor/plates/` (overriding bundled toolchain copies), and bounded by explicit transitive
+capability attenuation in `## Dependencies` (`- \`dep\` (allow: \`alloc\`)`).
+
+- **Capability-Widening Protection:** `terrane update` verifies the downloaded Plate's actual
+  `_plate.trn.v.md` `## Permissions` ceiling before installing and refuses any update that silently
+  adds new capabilities unless `--allow-cap-change` is explicitly passed.
+- **BLAKE3-Indexed Security Advisories (`terrane audit`):** First-party advisories live in
+  `advisories/` (compiled into `https://terrane.westness.cc/advisories/index.json`). Run
+  `terrane audit` (or `terrane audit --offline --db <file> --json` in air-gapped CI) to verify every
+  resolved vendored and bundled Plate Merkle root against known advisories.
+
+See [[Terranes & Plates|Modules-and-Packages]] and [[Compatibility & Support Policy|Compatibility-Policy]].
