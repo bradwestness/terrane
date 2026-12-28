@@ -1,0 +1,169 @@
+==================
+Pure module with contract and select
+==================
+
+; Pure transfer guard
+(module examples/transfer_guard
+  (fn clamp_transfer
+    (params (val amount i64) (val balance i64))
+    (eff)
+    (req (and (ge amount 0) (ge balance 0)))
+    (ens (and (ge result 0) (le result balance)))
+    (ret i64)
+    (body
+      (ret (select (lt amount balance) amount balance)))))
+
+---
+
+(source_file
+  (comment)
+  (module_form
+    keyword: (keyword_declaration)
+    name: (module_path)
+    (fn_form
+      keyword: (keyword_declaration)
+      name: (identifier)
+      (params_clause
+        (keyword_clause)
+        (param_decl
+          mode: (ownership_mode)
+          name: (identifier)
+          type: (primitive_type))
+        (param_decl
+          mode: (ownership_mode)
+          name: (identifier)
+          type: (primitive_type)))
+      (eff_clause
+        (keyword_clause))
+      (contract_form
+        keyword: (keyword_contract)
+        (list
+          head: (keyword_operator)
+          (list
+            head: (keyword_operator)
+            (identifier)
+            (int_literal))
+          (list
+            head: (keyword_operator)
+            (identifier)
+            (int_literal))))
+      (contract_form
+        keyword: (keyword_contract)
+        (list
+          head: (keyword_operator)
+          (list
+            head: (keyword_operator)
+            (identifier)
+            (int_literal))
+          (list
+            head: (keyword_operator)
+            (identifier)
+            (identifier))))
+      (ret_clause
+        (keyword_clause)
+        type: (primitive_type))
+      (body_clause
+        (keyword_clause)
+        (list
+          head: (keyword_control)
+          (list
+            head: (keyword_control)
+            (list
+              head: (keyword_operator)
+              (identifier)
+              (identifier))
+            (identifier)
+            (identifier)))))))
+
+==================
+Struct, enum, host call, and typed hole
+==================
+
+(module demo/types
+  (use std/alloc/str_buf as sb)
+  (const MAX i64 64)
+  (struct Point (field x i64) (field y i64))
+  (enum Status (variant Ok i64) (variant Err))
+  (fn run
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret i64)
+    (body
+      (let p (new Point 1 2))
+      (do (host io.write_bytes msg))
+      (ret (hole ?todo)))))
+
+---
+
+(source_file
+  (module_form
+    keyword: (keyword_declaration)
+    name: (module_path)
+    (use_form
+      keyword: (keyword_import)
+      path: (module_path)
+      (keyword_import)
+      alias: (identifier))
+    (const_form
+      keyword: (keyword_declaration)
+      name: (identifier)
+      type: (primitive_type)
+      value: (int_literal))
+    (struct_form
+      keyword: (keyword_declaration)
+      name: (type_identifier)
+      (field_decl
+        (keyword_declaration)
+        name: (identifier)
+        type: (primitive_type))
+      (field_decl
+        (keyword_declaration)
+        name: (identifier)
+        type: (primitive_type)))
+    (enum_form
+      keyword: (keyword_declaration)
+      name: (type_identifier)
+      (variant_decl
+        (keyword_declaration)
+        name: (type_identifier)
+        (primitive_type))
+      (variant_decl
+        (keyword_declaration)
+        name: (type_identifier)))
+    (fn_form
+      keyword: (keyword_declaration)
+      name: (identifier)
+      (params_clause
+        (keyword_clause)
+        (param_decl
+          mode: (ownership_mode)
+          name: (identifier)
+          type: (primitive_type)))
+      (eff_clause
+        (keyword_clause)
+        (capability)
+        (capability))
+      (ret_clause
+        (keyword_clause)
+        type: (primitive_type))
+      (body_clause
+        (keyword_clause)
+        (let_form
+          keyword: (keyword_binding)
+          name: (identifier)
+          value: (list
+            head: (keyword_operator)
+            (type_identifier)
+            (int_literal)
+            (int_literal)))
+        (list
+          head: (keyword_control)
+          (host_call
+            keyword: (keyword_host)
+            op: (host_op)
+            (identifier)))
+        (list
+          head: (keyword_control)
+          (hole_expr
+            (keyword_hole)
+            name: (typed_hole)))))))

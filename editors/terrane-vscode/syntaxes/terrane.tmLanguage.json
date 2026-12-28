@@ -1,0 +1,138 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Terrane",
+  "scopeName": "source.terrane",
+  "fileTypes": ["trn"],
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#module-decl" },
+    { "include": "#use-decl" },
+    { "include": "#fn-decl" },
+    { "include": "#type-decl" },
+    { "include": "#const-decl" },
+    { "include": "#host-call" },
+    { "include": "#typed-hole" },
+    { "include": "#contract-keywords" },
+    { "include": "#control-keywords" },
+    { "include": "#operator-keywords" },
+    { "include": "#ownership-modes" },
+    { "include": "#primitive-types" },
+    { "include": "#qualified-call" },
+    { "include": "#literals" },
+    { "include": "#type-identifier" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.semicolon.terrane",
+      "match": ";.*$"
+    },
+    "string": {
+      "name": "string.quoted.double.terrane",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.terrane",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "module-decl": {
+      "match": "(?<=\\()\\s*(module)\\s+([A-Za-z_][A-Za-z0-9_/-]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.module.terrane" },
+        "2": { "name": "entity.name.namespace.terrane" }
+      }
+    },
+    "use-decl": {
+      "match": "(?<=\\()\\s*(use)\\s+([A-Za-z_][A-Za-z0-9_/-]*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "keyword.control.import.terrane" },
+        "2": { "name": "entity.name.namespace.terrane" },
+        "3": { "name": "keyword.control.import.terrane" },
+        "4": { "name": "entity.name.namespace.alias.terrane" }
+      }
+    },
+    "fn-decl": {
+      "match": "(?<=\\()\\s*(fn|ghost_fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.function.terrane" },
+        "2": { "name": "entity.name.function.terrane" }
+      }
+    },
+    "type-decl": {
+      "match": "(?<=\\()\\s*(struct|enum|fn_type|variant)\\s+([A-Z][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.type.terrane" },
+        "2": { "name": "entity.name.type.terrane" }
+      }
+    },
+    "const-decl": {
+      "match": "(?<=\\()\\s*(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.const.terrane" },
+        "2": { "name": "variable.other.constant.terrane" }
+      }
+    },
+    "host-call": {
+      "match": "(?<=\\()\\s*(host)\\s+([a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.operator.host.terrane" },
+        "2": { "name": "support.function.host.terrane" }
+      }
+    },
+    "typed-hole": {
+      "name": "invalid.illegal.hole.terrane",
+      "match": "\\?[A-Za-z_][A-Za-z0-9_]*"
+    },
+    "contract-keywords": {
+      "name": "keyword.control.directive.contract.terrane",
+      "match": "(?<=\\()\\s*(req|ens|inv|decreases|assert|lemma|old)(?=[\\s)])"
+    },
+    "control-keywords": {
+      "name": "keyword.control.terrane",
+      "match": "(?<=\\()\\s*(params|eff|ret|body|field|let|let_mut|set|set_field|if|then|elif|else|while|for|switch|match|case|default|break|continue|do|arena_scope|scope|spawn|join|race|select|lambda|closure|fn_ref|cap|call|call_fn|hole)(?=[\\s)])"
+    },
+    "operator-keywords": {
+      "name": "support.function.operator.terrane",
+      "match": "(?<=\\()\\s*(add|sub|mul|div|rem|neg|band|bor|bxor|shl|shr|shr_u|eq|ne|lt|le|gt|ge|and|or|not|implies|forall|exists|fadd|fsub|fmul|fdiv|fmin|fmax|fabs|fneg|fsqrt|ffloor|fceil|ftrunc|fnearest|feq|fne|flt|fle|fgt|fge|i64_to_f64|f64_to_i64|f64_to_bits|f64_from_bits|alloc|alloc_bytes|len|load|store|load_u8|store_u8|copy_bytes|subslice_bytes|subslice_buf|new|get|make|tag|simd_xor_bytes|simd_find_u8|simd_add_i64|simd_sub_i64|simd_sum_i64|simd_add_f64|simd_mul_f64|simd_dot_f64)(?=[\\s)])"
+    },
+    "ownership-modes": {
+      "name": "storage.modifier.ownership.terrane",
+      "match": "(?<=\\()\\s*(val|mv|ref|mut)(?=\\s)"
+    },
+    "primitive-types": {
+      "name": "storage.type.primitive.terrane",
+      "match": "\\b(i64|f64|bool|bytes|buf|unit)\\b"
+    },
+    "qualified-call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_/-]*)(::)([A-Za-z_][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "entity.name.namespace.terrane" },
+        "2": { "name": "punctuation.accessor.terrane" },
+        "3": { "name": "entity.name.function.call.terrane" }
+      }
+    },
+    "literals": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.terrane",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.numeric.float.terrane",
+          "match": "(?<=[\\s(])-?[0-9]+\\.[0-9]+(?=[\\s)])"
+        },
+        {
+          "name": "constant.numeric.integer.terrane",
+          "match": "(?<=[\\s(])-?[0-9]+(?=[\\s)])"
+        }
+      ]
+    },
+    "type-identifier": {
+      "name": "entity.name.type.terrane",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    }
+  }
+}

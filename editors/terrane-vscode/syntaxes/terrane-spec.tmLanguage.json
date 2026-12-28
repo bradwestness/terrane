@@ -1,0 +1,92 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Terrane Spec (VerifiedMark)",
+  "scopeName": "text.md.terrane-spec",
+  "fileTypes": ["trn.v.md"],
+  "patterns": [
+    { "include": "#fenced-trn" },
+    { "include": "#fenced-mermaid" },
+    { "include": "#spec-section-heading" },
+    { "include": "#export-signature-heading" },
+    { "include": "#module-title" },
+    { "include": "#contract-clauses" },
+    { "include": "#policy-clauses" },
+    { "include": "#table-row" },
+    { "include": "#inline-code" },
+    { "include": "#emphasis" }
+  ],
+  "repository": {
+    "fenced-trn": {
+      "begin": "^```\\s*(trn|terrane)\\s*$",
+      "end": "^```\\s*$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "contentName": "source.terrane",
+      "patterns": [{ "include": "source.terrane" }]
+    },
+    "fenced-mermaid": {
+      "begin": "^```\\s*mermaid\\s*$",
+      "end": "^```\\s*$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "name": "markup.raw.block.mermaid.terrane-spec"
+    },
+    "module-title": {
+      "match": "^(#)\\s+(.+)$",
+      "captures": {
+        "1": { "name": "punctuation.definition.heading.markdown" },
+        "2": { "name": "entity.name.namespace.terrane-spec" }
+      }
+    },
+    "spec-section-heading": {
+      "match": "^(##)\\s+(Permissions|Dependencies|Constants|Invariants|Limits|Behavior|App|Routes|Config|Services|Grpc|Interface|Bindings|Tests|Guidance)\\b(.*)$",
+      "captures": {
+        "1": { "name": "punctuation.definition.heading.markdown" },
+        "2": { "name": "keyword.control.section.terrane-spec" },
+        "3": { "name": "markup.heading.markdown" }
+      }
+    },
+    "export-signature-heading": {
+      "match": "^(###)\\s+`([A-Za-z_][A-Za-z0-9_]*)(\\([^)]*\\))\\s*(->)\\s*([^`]+)`",
+      "captures": {
+        "1": { "name": "punctuation.definition.heading.markdown" },
+        "2": { "name": "entity.name.function.terrane-spec" },
+        "3": { "name": "variable.parameter.terrane-spec" },
+        "4": { "name": "punctuation.separator.return.terrane-spec" },
+        "5": { "name": "storage.type.terrane-spec" }
+      }
+    },
+    "contract-clauses": {
+      "match": "^\\s*-\\s+(Given|Returns|Invariant|Property|Fuzz|Unchecked)(:?)",
+      "captures": {
+        "1": { "name": "keyword.control.directive.contract.terrane-spec" },
+        "2": { "name": "punctuation.separator.terrane-spec" }
+      }
+    },
+    "policy-clauses": {
+      "match": "^\\s*-\\s+(Only|Overflow|Wasm size|Memory|Fuel|Max fn params|Max fn branches|Max loop depth|Max fn lines|Max file lines|Id|Name|Icon|TrayIcon|Mode|Theme|Window|Categories|Device|AndroidShell|IosShell):",
+      "captures": {
+        "1": { "name": "support.type.property-name.terrane-spec" }
+      }
+    },
+    "table-row": {
+      "name": "markup.table.terrane-spec",
+      "match": "^\\s*\\|.*\\|\\s*$"
+    },
+    "inline-code": {
+      "name": "markup.inline.raw.string.markdown",
+      "begin": "`",
+      "end": "`",
+      "patterns": [
+        {
+          "name": "keyword.operator.logical.terrane-spec",
+          "match": "\\b(and|or|not|implies|forall|exists|count|permutation|result|old|len|tag|pure|alloc|io|fs|net|http|db|clock|rand|rng|proc|async|smt|dom|ffi)\\b"
+        }
+      ]
+    },
+    "emphasis": {
+      "name": "markup.bold.markdown",
+      "match": "\\*\\*[^*]+\\*\\*"
+    }
+  }
+}
