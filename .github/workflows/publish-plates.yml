@@ -1,0 +1,72 @@
+name: Publish Changed Ext & FFI Plates (OCI)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plates/ext/**'
+      - 'plates/ffi/**'
+  workflow_dispatch:
+    inputs:
+      plate:
+        description: 'Optional single plate to publish (e.g. ext/postgres); leave blank for all ext/* + ffi/*'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Inspect and plan without pushing to GHCR'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: publish-plates
+  cancel-in-progress: false
+
+jobs:
+  publish-plates:
+    name: Publish changed ext/* & ffi/* Plates to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Bootstrap self-hosted terrane toolchain
+        run: ./scripts/bootstrap-stage0.sh --out-dir .terrane/bootstrap
+
+      - name: Publish changed ext/* & ffi/* Plates to GHCR
+        env:
+          TERRANE_OCI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARGS=(--repo . --bin .terrane/bootstrap/bin/terrane --json-out publish-plates-report.json)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "${{ inputs.plate }}" ]; then
+              ARGS+=(--plate "${{ inputs.plate }}")
+            else
+              ARGS+=(--all)
+            fi
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              ARGS+=(--dry-run)
+            fi
+          else
+            ARGS+=(--base "${{ github.event.before }}" --head "${{ github.sha }}")
+          fi
+          python3 scripts/publish-plates.py "${ARGS[@]}"
+
+      - name: Upload publish report artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish-plates-report
+          path: publish-plates-report.json

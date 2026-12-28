@@ -68,6 +68,9 @@ fi
 # Build the zero-Node static documentation portal under $OUT/docs/
 python3 "$ROOT/scripts/build-docs.py" "$ROOT" "$OUT"
 
+# Build BLAKE3-indexed plates/index.json and advisories/index.json for `terrane outdated/update/audit`
+python3 "$ROOT/scripts/build-plate-indexes.py" "$ROOT" "$OUT" --bin "$BIN"
+
 # Generate spec-first live presets JSON directly from repository .trn.v.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'
 import json, pathlib, sys

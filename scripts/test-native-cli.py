@@ -31235,6 +31235,285 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     proc.kill()
                     proc.wait(timeout=5)
 
+    def test_plate_outdated_update_and_audit(self) -> None:
+        """Out-of-band Plate updates & BLAKE3 security advisories: outdated, audit, cap-widening guard, vendor override."""
+        import http.server
+        import io
+        import tarfile
+        import threading
+
+        # 1. Verify the pure advisory/diff/cap-guard kernel.
+        run_cmd([self.terrane, "verify", "plates/cli/plate/advisory.trn.v.md"], cwd=self.repo_root, timeout=120)
+
+        def make_tar_bytes(files: dict[str, str]) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tf:
+                for rel, content in sorted(files.items()):
+                    raw = content.encode("utf-8")
+                    ti = tarfile.TarInfo(name=rel)
+                    ti.size = len(raw)
+                    ti.mtime = 0
+                    ti.mode = 0o644
+                    tf.addfile(ti, io.BytesIO(raw))
+            return buf.getvalue()
+
+        def inspect_b3(plates_root: Path, plate_name: str) -> str:
+            r = run_cmd(
+                [self.terrane, "plate", "inspect", plate_name, "--plates-dir", str(plates_root), "--json"],
+                cwd=self.repo_root,
+                timeout=60,
+            )
+            return str(json.loads(r.stdout.decode("utf-8"))["merkle_hash"])
+
+        v1_files = {
+            "_plate.trn.v.md": "# acme/calc\n\n## Permissions\n- Only: `alloc`\n",
+            "math.trn.v.md": (
+                "# acme/calc/math\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `add_one(x: int) -> int`\nAdds one.\n"
+                "- Given `0 <= x <= 1000`\n- Returns `result == x + 1`\n"
+            ),
+            ".trn/math.trn": (
+                "(module acme/calc/math\n"
+                "  (fn add_one (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000)))"
+                " (ens (eq result (add x 1))) (ret i64) (body (ret (add x 1)))))\n"
+            ),
+        }
+        v1b_files = dict(v1_files)
+        v1b_files[".trn/math.trn"] = (
+            "; security patch v1b\n"
+            "(module acme/calc/math\n"
+            "  (fn add_one (params (val x i64)) (eff) (req (and (ge x 0) (le x 1000)))"
+            " (ens (eq result (add x 1))) (ret i64) (body (ret (add 1 x)))))\n"
+        )
+        v1c_widened_files = dict(v1b_files)
+        v1c_widened_files["_plate.trn.v.md"] = "# acme/calc\n\n## Permissions\n- Only: `alloc, net`\n"
+        v1c_widened_files["math.trn.v.md"] = v1b_files["math.trn.v.md"].replace("Only: `alloc`", "Only: `alloc, net`")
+
+        with tempfile.TemporaryDirectory(prefix="trn_plife_") as td:
+            root = Path(td)
+            # Materialize v1, v1b, v1c to compute exact canonical BLAKE3 Merkle roots.
+            for tag, fdict in (("v1", v1_files), ("v1b", v1b_files), ("v1c", v1c_widened_files)):
+                pdir = root / f"stage_{tag}" / "acme" / "calc"
+                for rel, content in fdict.items():
+                    fp = pdir / rel
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    fp.write_text(content, encoding="utf-8", newline="\n")
+
+            b3_v1 = inspect_b3(root / "stage_v1", "acme/calc")
+            b3_v1b = inspect_b3(root / "stage_v1b", "acme/calc")
+            b3_v1c = inspect_b3(root / "stage_v1c", "acme/calc")
+            assert b3_v1 != b3_v1b and b3_v1b != b3_v1c, (b3_v1, b3_v1b, b3_v1c)
+
+            tar_v1b = make_tar_bytes(v1b_files)
+            tar_v1c = make_tar_bytes(v1c_widened_files)
+
+            payloads = {"/acme-calc-v1b.tar": tar_v1b, "/acme-calc-v1c.tar": tar_v1c}
+
+            class _Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:
+                    data = payloads.get(self.path)
+                    if data is None:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-tar")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, fmt: str, *args: object) -> None:
+                    pass
+
+            httpd = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                app_dir = root / "consumer_app"
+                app_dir.mkdir()
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# consumer_app\n\n## Permissions\n- Only: `alloc`\n\n"
+                    "## Dependencies\n- `acme/calc` (allow: `alloc`)\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "app.trn.v.md").write_text(
+                    "# consumer_app/app\n\n## Permissions\n- Only: `alloc`\n\n"
+                    "## Dependencies\n- `acme/calc` (allow: `alloc`)\n\n"
+                    "## Limits\n- Overflow: checked\n\n"
+                    "## Behavior\n\n### `inc2(x: int) -> int`\nAdds two.\n"
+                    "- Given `0 <= x <= 100`\n- Returns `result == x + 2`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn").mkdir()
+                (app_dir / ".trn" / "app.trn").write_text(
+                    "(module consumer_app/app\n"
+                    "  (use acme/calc/math as cm)\n"
+                    "  (fn inc2 (params (val x i64)) (eff) (req (and (ge x 0) (le x 100)))"
+                    " (ens (eq result (add x 2))) (ret i64) (body (ret (call cm::add_one (call cm::add_one x))))))\n",
+                    encoding="utf-8",
+                )
+
+                # Seed v1 into .terrane/vendor/plates/acme/calc (simulating an installed vulnerable snapshot).
+                shutil.copytree(root / "stage_v1" / "acme" / "calc", app_dir / ".terrane" / "vendor" / "plates" / "acme" / "calc")
+
+                adv_path = root / "advisories.json"
+                adv_path.write_text(
+                    json.dumps(
+                        {
+                            "schema": "terrane-advisories/1",
+                            "advisories": [
+                                {
+                                    "id": "TRN-2026-9999",
+                                    "plate": "acme/calc",
+                                    "severity": "high",
+                                    "summary": "Demo advisory for v1 BLAKE3 digest",
+                                    "affected_blake3": [b3_v1],
+                                    "fixed_blake3": b3_v1b,
+                                    "fixed_source": f"http://127.0.0.1:{port}/acme-calc-v1b.tar",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                idx_v1b = root / "index-v1b.json"
+                idx_v1b.write_text(
+                    json.dumps(
+                        {
+                            "schema": "terrane-plates-index/1",
+                            "plates": [
+                                {
+                                    "name": "acme/calc",
+                                    "track": "v1",
+                                    "blake3": b3_v1b,
+                                    "tag": "v1-20270114-abcdef1",
+                                    "published": "2027-01-14T00:00:00Z",
+                                    "source": f"http://127.0.0.1:{port}/acme-calc-v1b.tar",
+                                    "caps": "alloc",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                idx_v1c_lying = root / "index-v1c.json"
+                # Intentionally omit `caps` in index so the post-download staging guard is exercised!
+                idx_v1c_lying.write_text(
+                    json.dumps(
+                        {
+                            "schema": "terrane-plates-index/1",
+                            "plates": [
+                                {
+                                    "name": "acme/calc",
+                                    "track": "v1",
+                                    "blake3": b3_v1c,
+                                    "tag": "v1-20270115-abcdef2",
+                                    "published": "2027-01-15T00:00:00Z",
+                                    "source": f"http://127.0.0.1:{port}/acme-calc-v1c.tar",
+                                    "caps": "",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                # 2. `terrane audit` catches the vulnerable v1 BLAKE3 Merkle root (exit 1).
+                aud1 = subprocess.run(
+                    [self.terrane, "audit", ".", "--db", str(adv_path), "--offline", "--json"],
+                    cwd=app_dir,
+                    capture_output=True,
+                    timeout=60,
+                )
+                assert aud1.returncode == 1, (aud1.returncode, aud1.stdout, aud1.stderr)
+                aud1_j = json.loads(aud1.stdout.decode("utf-8"))
+                assert aud1_j["ok"] is False and aud1_j["vulnerable"] == 1, aud1_j
+                assert aud1_j["vulnerabilities"][0]["id"] == "TRN-2026-9999", aud1_j
+                assert aud1_j["vulnerabilities"][0]["remediation"] == "terrane update acme/calc", aud1_j
+
+                # 3. `terrane outdated` reports status="security" + caps_widened=false.
+                out1 = run_cmd(
+                    [self.terrane, "outdated", ".", "--index", str(idx_v1b), "--advisories", str(adv_path), "--offline", "--json"],
+                    cwd=app_dir,
+                    timeout=60,
+                )
+                out1_j = json.loads(out1.stdout.decode("utf-8"))
+                assert out1_j["ok"] is True and out1_j["outdated"] == 1 and out1_j["security"] == 1, out1_j
+                assert out1_j["plates"][0]["status"] == "security", out1_j
+                assert out1_j["plates"][0]["caps_widened"] is False, out1_j
+
+                # 4. `terrane update` REFUSES capability widening (+net) even when index omits `caps`!
+                upd_bad = subprocess.run(
+                    [self.terrane, "update", "acme/calc", "--index", str(idx_v1c_lying)],
+                    cwd=app_dir,
+                    capture_output=True,
+                    timeout=60,
+                )
+                assert upd_bad.returncode == 2, (upd_bad.returncode, upd_bad.stdout, upd_bad.stderr)
+                assert b"widens capabilities (+net)" in upd_bad.stderr, upd_bad.stderr
+
+                # 5. `terrane update` applies v1b cleanly, updates `.terrane/vendor/` + `terrane.lock`, and clears audit!
+                upd_ok = run_cmd(
+                    [self.terrane, "update", "acme/calc", "--index", str(idx_v1b), "--json"],
+                    cwd=app_dir,
+                    timeout=60,
+                )
+                upd_j = json.loads(upd_ok.stdout.decode("utf-8"))
+                assert upd_j["ok"] is True and upd_j["updated"] == 1, upd_j
+                assert upd_j["plates"][0]["to_blake3"] == b3_v1b, upd_j
+                lock_txt = (app_dir / "terrane.lock").read_text(encoding="utf-8")
+                assert b3_v1b in lock_txt, lock_txt
+
+                # Consumer app verifies cleanly against the patched vendored Plate!
+                run_cmd([self.terrane, "verify", "."], cwd=app_dir, timeout=120)
+
+                # `terrane audit` now exits 0 (0 vulnerabilities)!
+                aud2 = run_cmd(
+                    [self.terrane, "audit", ".", "--db", str(adv_path), "--offline", "--json"],
+                    cwd=app_dir,
+                    timeout=60,
+                )
+                aud2_j = json.loads(aud2.stdout.decode("utf-8"))
+                assert aud2_j["ok"] is True and aud2_j["vulnerable"] == 0, aud2_j
+
+                # 6. Verify `build-plate-indexes.py` + `publish-plates.py --dry-run`.
+                idx_out = root / "site_idx"
+                run_cmd(
+                    [sys.executable, str(self.repo_root / "scripts" / "build-plate-indexes.py"), str(self.repo_root), str(idx_out), "--bin", self.terrane],
+                    cwd=self.repo_root,
+                    timeout=180,
+                )
+                p_idx = json.loads((idx_out / "plates" / "index.json").read_text(encoding="utf-8"))
+                a_idx = json.loads((idx_out / "advisories" / "index.json").read_text(encoding="utf-8"))
+                assert p_idx["schema"] == "terrane-plates-index/1" and len(p_idx["plates"]) >= 30, p_idx
+                assert a_idx["schema"] == "terrane-advisories/1", a_idx
+
+                pub_rep = root / "pub.json"
+                run_cmd(
+                    [
+                        sys.executable,
+                        str(self.repo_root / "scripts" / "publish-plates.py"),
+                        "--repo",
+                        str(self.repo_root),
+                        "--bin",
+                        self.terrane,
+                        "--plate",
+                        "ext/postgres",
+                        "--dry-run",
+                        "--json-out",
+                        str(pub_rep),
+                    ],
+                    cwd=self.repo_root,
+                    timeout=60,
+                )
+                pub_j = json.loads(pub_rep.read_text(encoding="utf-8"))
+                assert pub_j["ok"] is True and len(pub_j["published"]) == 1, pub_j
+                assert len(pub_j["published"][0]["refs"]) == 3, pub_j
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31382,6 +31661,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_editor_vscode_lsp_client_and_grammars,
             self.test_clean_room_release_gate_smoke,
             self.test_examples_orderhub_b2b_weir_case_study,
+            self.test_plate_outdated_update_and_audit,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -162,4 +162,15 @@ terrane plate pull ghcr.io/org/terrane-greeter:0.1.0 --hash blake3:<64-hex>
 - **Authentication:** Anonymous pulls work automatically via `WWW-Authenticate: Bearer` token exchange; set `TERRANE_OCI_TOKEN` (or `GITHUB_TOKEN`) for pushes and private repositories.
 - **Polyglot Interop:** Use `terrane build --component`, `terrane emit --component`, and `terrane plate compose` to compose Terrane Components with isolated linear memories or polyglot WIT Components.
 
+---
+
+## 4. Out-of-Band `ext/*` & `ffi/*` Releases, Updates & Security Advisories
+
+While `plates/std/` ships tightly coupled with the `terrane` toolchain, first-party **`plates/ext/*`** and **`plates/ffi/*`** Plates are published independently from the same monorepo whenever a Plate's canonical BLAKE3 Merkle root changes (`.github/workflows/publish-plates.yml` -> `ghcr.io/bradwestness/terrane/<kind>-<name>` under immutable `:blake3-<12hex>`, sortable `:v1-YYYYMMDD-<shortsha>`, and moving compatibility track `:v1` tags).
+
+- **Precedence:** `.terrane/vendor/plates/` (pinned in `terrane.lock`) overrides the bundled toolchain snapshot automatically, so applications can pull an out-of-band bugfix or security patch for `ext/tls` or `ext/postgres` without upgrading the `terrane` compiler.
+- **Discovery (`terrane outdated`):** Resolves each Plate's local BLAKE3 Merkle root and compares it against the compatibility track head (`https://terrane.westness.cc/plates/index.json` or live OCI manifest annotations) and security advisories, reporting `up-to-date`, `update-available`, `local-ahead`, or `security` plus whether `## Permissions` stayed identical or widened.
+- **Capability-Safe Patching (`terrane update [plate]`):** Downloads the latest compatible digest into `.terrane/vendor/plates/`, verifies its BLAKE3 Merkle root locally, **refuses silent capability widening** unless `--allow-cap-change` is passed, and updates `terrane.lock`.
+- **BLAKE3-Indexed Security Audits (`terrane audit`):** Checks the canonical BLAKE3 Merkle root of every resolved Plate (vendored *and* bundled toolchain `std/*`/`ext/*`/`ffi/*` copies) against the OSV-compatible advisory index (`advisories/` -> `https://terrane.westness.cc/advisories/index.json`, or `--db <path> --offline` in air-gapped CI), exiting non-zero on unpatched advisories.
+
 See [[Agentic Confidence|Agentic-Confidence]] for how Terrane's own 12-pass self-hosted compiler is structured as the `plates/compiler/` Plate under `Only: alloc`.
