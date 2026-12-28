@@ -28120,20 +28120,27 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     assert (jni_data_dir / "notes.db").exists(), "JNI PAVE_DATA_DIR SQLite DB was not persisted"
 
             # 2c. Verify `terrane init <name> --mobile` end-to-end (verify, test, selftest, Android & iOS bundles)
-            mob_dir = Path(td) / "mob_starter"
-            init_r = run_cmd([self.terrane, "init", str(mob_dir), "--mobile", "--json"], cwd=self.repo_root)
+            mob_ws = Path(td) / "mob_ws"
+            for sub in ("std", "ext", "ffi"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = mob_ws / "plates" / sub
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(src_p, dst_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+            mob_dir = mob_ws / "mob_starter"
+            init_r = run_cmd([self.terrane, "init", "mob_starter", "--mobile", "--json"], cwd=mob_ws)
             init_j = json.loads(init_r.stdout.decode("utf-8"))
             assert init_j["mode"] == "mobile" and init_j["project"] == "mob_starter", init_j
-            mob_env = dict(os.environ)
-            mob_env["TERRANE_PLATES_DIR"] = str(self.repo_root / "plates")
-            run_cmd([self.terrane, "verify", "."], cwd=mob_dir, env=mob_env)
-            run_cmd([self.terrane, "test", "."], cwd=mob_dir, env=mob_env)
-            st_mob = run_cmd([self.terrane, "run", ".", "--", "--selftest"], cwd=mob_dir, env=mob_env)
+            run_cmd([self.terrane, "verify", "."], cwd=mob_dir)
+            run_cmd([self.terrane, "test", "."], cwd=mob_dir)
+            st_mob = run_cmd([self.terrane, "run", ".", "--", "--selftest"], cwd=mob_dir)
             assert b"pave mobile selftest ok" in st_mob.stdout, st_mob.stdout
             mob_and = Path(td) / "mob_starter_android"
             mob_ios = Path(td) / "mob_starter_ios"
-            run_cmd([self.terrane, "bundle", ".", "--target", "android-arm64", "--no-verify", "-o", str(mob_and)], cwd=mob_dir, env=mob_env)
-            run_cmd([self.terrane, "bundle", ".", "--target", "ios-arm64", "--no-verify", "-o", str(mob_ios)], cwd=mob_dir, env=mob_env)
+            run_cmd([self.terrane, "bundle", ".", "--target", "android-arm64", "--no-verify", "-o", str(mob_and)], cwd=mob_dir)
+            run_cmd([self.terrane, "bundle", ".", "--target", "ios-arm64", "--no-verify", "-o", str(mob_ios)], cwd=mob_dir)
             assert (mob_and / "app/src/main/jniLibs/arm64-v8a/libpave_app.so").exists()
             assert (mob_and / "app/src/main/java/dev/terrane/pave/PaveNative.kt").exists()
             assert (mob_ios / "PaveApp.xcframework/ios-arm64/libpave_app.a").exists()
