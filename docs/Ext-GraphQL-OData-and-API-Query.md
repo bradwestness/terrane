@@ -113,7 +113,52 @@ Every protocol shares the same pure `Only: alloc` CEL authorization and paramete
 
 ---
 
-## 5. Module Reference
+## 5. Declarative `## GraphQL` & `## OData` Spec-Section Codegen (`terrane gen`)
+
+Rather than manually synchronizing your top-level `schema.graphql` or `metadata.csdl.xml` with
+schema allowlist strings, declare `## GraphQL` or `## OData` right in `_plate.trn.v.md` (validated
+natively by `terrane lint` / `terrane verify`):
+
+```markdown
+## GraphQL
+- Schema: `schema.graphql`
+- Endpoint: `/graphql`
+- Table: `notes`
+- Dialect: `sqlite`
+- Auth: `op == 'query' || auth.role == 'editor' || auth.role == 'admin'`
+```
+
+```markdown
+## OData
+- Metadata: `metadata.csdl.xml`
+- Endpoint: `/odata`
+- Namespace: `Northstar`
+- EntitySet: `Orders`
+- Table: `orderhub_orders`
+- Dialect: `postgres`
+- Key: `order_id`
+```
+
+Then run `terrane gen` to emit Z3-verified, BLAKE3 drift-locked contract modules (`graphql_contract.trn.v.md` / `odata_contract.trn.v.md`), runnable `.http` companions, and `gen.graphql.lock` / `gen.odata.lock`:
+
+```bash
+# Generate + verify zero drift in CI
+terrane gen graphql examples/notes
+terrane gen graphql examples/notes --check
+
+terrane gen odata examples/orderhub
+terrane gen odata examples/orderhub --check
+
+# Export OpenAPI 3.1 AND a runnable .http companion in one command
+terrane openapi examples/notes -o notes-openapi.json --http notes-rest.http
+
+# `terrane init my_api --api` also scaffolds a runnable `requests.http` companion automatically
+terrane init my_api --api
+```
+
+---
+
+## 6. Module Reference
 
 | Plate | Module | Key Exports |
 | :--- | :--- | :--- |

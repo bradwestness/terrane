@@ -271,9 +271,11 @@
       (let is_schema (and (eq (len pos0) 6) (call cur::slices_eq pos0 0 6 "schema" 0 6)))
       (let is_weir (and (eq (len pos0) 4) (call cur::slices_eq pos0 0 4 "weir" 0 4)))
       (let is_docker (and (eq (len pos0) 6) (call cur::slices_eq pos0 0 6 "docker" 0 6)))
+      (let is_graphql (and (eq (len pos0) 7) (call cur::slices_eq pos0 0 7 "graphql" 0 7)))
+      (let is_odata (and (eq (len pos0) 5) (call cur::slices_eq pos0 0 5 "odata" 0 5)))
 
       ; Standalone `terrane gen --check <dir> [schema_file]`
-      (if (and is_check (not is_db) (not is_client) (not is_schema) (not is_weir) (not is_docker))
+      (if (and is_check (not is_db) (not is_client) (not is_schema) (not is_weir) (not is_docker) (not is_graphql) (not is_odata))
         (then
           (let chk_dir (select (gt (len pos0) 0) pos0 out_opt))
           (ret (call run_gen_drift_check chk_dir pos1 is_json))))
@@ -341,6 +343,12 @@
         (then
           (ret (call run_gen_docker pos1 out_opt name_opt (call tlv::find_tlv_bytes res 27) (call tlv::find_tlv_bytes res 72) is_json))))
 
-      (do (host io.write_err "error: usage: terrane gen <db|client|schema|weir|docker|--check> [OPTIONS]\n"))
+      (if is_graphql
+        (then (ret (call run_gen_api false pos1 out_opt name_opt is_check is_json))))
+
+      (if is_odata
+        (then (ret (call run_gen_api true pos1 out_opt name_opt is_check is_json))))
+
+      (do (host io.write_err "error: usage: terrane gen <db|client|schema|weir|docker|graphql|odata|--check> [OPTIONS]\n"))
       (ret 1)))
 )

@@ -314,4 +314,15 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "\"))\n                (do (call jb::json_end_object b))\n                (do (call app::res_send_jb res 200 b))\n                (ret unit)))\n            (do (call ops::ops_record_req m 405))\n            (do (call papp::res_method_not_allowed res req \"GET\"))\n            (ret unit)))\n        (do (call ops::ops_record_req m 404))\n        (do (call papp::res_problem res 404 \"Not Found\" \"Endpoint not found.\"))\n        (ret unit)))))\n\n  (fn main\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let port (call parse_port (host io.args)))\n      (let lis (call ehs::bind_reuseport \"127.0.0.1\" port))\n      (if (not (get lis ok)) (then (do (call con::eprintln \"failed to bind listener\")) (ret 1)))\n      (let b (call sb::str_buf_new 64))\n      (do (call sb::str_buf_push_bytes b \"http://127.0.0.1:\"))\n      (do (call sb::str_buf_push_i64 b (get lis port)))\n      (do (call con::println (call sb::str_buf_finish b)))\n      (let m (call ops::ops_new))\n      (let rc (call app::serve_app_listener \"127.0.0.1\" (get lis fd) (get lis port) 1 false (call make_handler m)))\n      (do (call ehs::close_server lis))\n      (ret (select (ge rc 0) rc 1))))\n)\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
+  (fn build_api_http_file
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "### "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " — Companion HTTP Requests (.http)\n# Compatible with VS Code REST Client, JetBrains HTTP Client, and hurl.\n@baseUrl = http://127.0.0.1:8080\n\n### Health check\nGET {{baseUrl}}/health\nAccept: application/json\n\n### Liveness & Readiness probes\nGET {{baseUrl}}/healthz\nAccept: application/json\n\n### Fetch item by integer ID\nGET {{baseUrl}}/api/items/42\nAccept: application/json\n\n### Prometheus metrics\nGET {{baseUrl}}/metrics\nAccept: text/plain\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
 )

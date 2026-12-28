@@ -31928,6 +31928,102 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     proc2.kill()
                     proc2.wait(timeout=5)
 
+    def test_declarative_graphql_odata_codegen_and_http_companions(self) -> None:
+        """Verify ## GraphQL & ## OData spec sections, terrane gen graphql|odata --check, openapi --http, and init --api requests.http."""
+        # 1. Lint ## GraphQL & ## OData in wasm profile (passes) and strict core profile (fails closed).
+        run_cmd([self.terrane, "lint", "examples/notes/_plate.trn.v.md", "--profile", "wasm"], cwd=self.repo_root)
+        run_cmd([self.terrane, "lint", "examples/orderhub/_plate.trn.v.md", "--profile", "wasm"], cwd=self.repo_root)
+        bad_core = subprocess.run(
+            [self.terrane, "lint", "examples/notes/_plate.trn.v.md", "--profile", "core"],
+            cwd=self.repo_root,
+            capture_output=True,
+            timeout=60,
+        )
+        assert bad_core.returncode != 0, (bad_core.returncode, bad_core.stdout, bad_core.stderr)
+
+        with tempfile.TemporaryDirectory(prefix="trn_gen_api_") as td:
+            root = Path(td)
+            # 2. terrane gen graphql + Z3 verify generated module + --check + drift detection.
+            gql_out = root / "gql_gen"
+            g_res = run_cmd(
+                [self.terrane, "gen", "graphql", "examples/notes", "-o", str(gql_out), "--json"],
+                cwd=self.repo_root,
+                timeout=120,
+            )
+            g_j = json.loads(g_res.stdout.decode("utf-8"))
+            assert g_j.get("ok") is True and g_j.get("files") == 4, g_j
+            assert (gql_out / "graphql_contract.trn.v.md").exists()
+            assert (gql_out / ".trn" / "graphql_contract.trn").exists()
+            assert (gql_out / "graphql.http").exists()
+            assert (gql_out / "gen.graphql.lock").exists()
+            run_cmd(
+                [self.terrane, "verify", str(gql_out / "graphql_contract.trn.v.md")],
+                cwd=self.repo_root,
+                timeout=120,
+            )
+            chk_g = run_cmd(
+                [self.terrane, "gen", "graphql", "examples/notes", "-o", str(gql_out), "--check", "--json"],
+                cwd=self.repo_root,
+                timeout=60,
+            )
+            assert json.loads(chk_g.stdout.decode("utf-8")).get("ok") is True
+
+            # Mutate a copy of schema.graphql -> --check MUST fail closed with drift error.
+            gql_copy = root / "notes_copy"
+            gql_copy.mkdir()
+            shutil.copy2(self.repo_root / "examples/notes/_plate.trn.v.md", gql_copy / "_plate.trn.v.md")
+            (gql_copy / "schema.graphql").write_text("type Note { id: Int! drifted: String! }\n", encoding="utf-8", newline="\n")
+            drift_g = subprocess.run(
+                [self.terrane, "gen", "graphql", str(gql_copy), "-o", str(gql_out), "--check", "--json"],
+                cwd=self.repo_root,
+                capture_output=True,
+                timeout=60,
+            )
+            assert drift_g.returncode == 1, (drift_g.returncode, drift_g.stdout, drift_g.stderr)
+            assert json.loads(drift_g.stdout.decode("utf-8")).get("ok") is False
+
+            # 3. terrane gen odata + Z3 verify generated module + --check + drift detection.
+            od_out = root / "odata_gen"
+            o_res = run_cmd(
+                [self.terrane, "gen", "odata", "examples/orderhub", "-o", str(od_out), "--json"],
+                cwd=self.repo_root,
+                timeout=120,
+            )
+            o_j = json.loads(o_res.stdout.decode("utf-8"))
+            assert o_j.get("ok") is True and o_j.get("files") == 4, o_j
+            run_cmd(
+                [self.terrane, "verify", str(od_out / "odata_contract.trn.v.md")],
+                cwd=self.repo_root,
+                timeout=120,
+            )
+            chk_o = run_cmd(
+                [self.terrane, "gen", "odata", "examples/orderhub", "-o", str(od_out), "--check", "--json"],
+                cwd=self.repo_root,
+                timeout=60,
+            )
+            assert json.loads(chk_o.stdout.decode("utf-8")).get("ok") is True
+
+            # 4. terrane openapi --out + --http companion emission.
+            oas_out = root / "notes-openapi.json"
+            http_out = root / "notes-rest.http"
+            run_cmd(
+                [self.terrane, "openapi", "examples/notes", "-o", str(oas_out), "--http", str(http_out)],
+                cwd=self.repo_root,
+                timeout=60,
+            )
+            oas_doc = json.loads(oas_out.read_text(encoding="utf-8"))
+            assert "/api/notes" in oas_doc.get("paths", {}), oas_doc
+            http_txt = http_out.read_text(encoding="utf-8")
+            assert "GET {{baseUrl}}/health" in http_txt and "POST {{baseUrl}}/graphql" in http_txt, http_txt
+
+            # 5. terrane init --api scaffolds runnable requests.http companion.
+            api_dir = root / "demo_api"
+            run_cmd([self.terrane, "init", str(api_dir), "--api"], cwd=root, timeout=60)
+            req_http = api_dir / "requests.http"
+            assert req_http.exists(), "terrane init --api must emit requests.http"
+            req_txt = req_http.read_text(encoding="utf-8")
+            assert "GET {{baseUrl}}/api/items/42" in req_txt and "GET {{baseUrl}}/healthz" in req_txt, req_txt
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -32077,6 +32173,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_examples_orderhub_b2b_weir_case_study,
             self.test_plate_outdated_update_and_audit,
             self.test_ext_query_graphql_and_odata,
+            self.test_declarative_graphql_odata_codegen_and_http_companions,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
