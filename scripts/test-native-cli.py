@@ -22642,7 +22642,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             # 1. Cross-target ELF64 x86_64 + ARM64 symbol tables (works on all host OSes including Windows)
             for tgt in ("linux-x86_64", "linux-arm64"):
                 out_bin = tdp / f"w_{tgt}"
-                run_cmd([self.terrane, "emit", str(prog), "-o", str(out_bin), "--native", "--target", tgt, "--no-verify"], cwd=self.repo_root)
+                run_cmd([self.terrane, "emit", str(prog), "-o", str(out_bin), "--native", "--target", tgt, "--no-verify", "--no-cache"], cwd=self.repo_root)
                 raw = out_bin.read_bytes()
                 assert raw[:4] == b"\x7fELF"
                 e_shoff = struct.unpack_from("<Q", raw, 40)[0]
@@ -22654,7 +22654,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
             # 2. Cross-target macOS ARM64 Mach-O LC_SYMTAB (cmd=2) + symbol names in __LINKEDIT
             mac_bin = tdp / "w_macos"
-            run_cmd([self.terrane, "emit", str(prog), "-o", str(mac_bin), "--native", "--target", "macos-arm64", "--no-verify"], cwd=self.repo_root)
+            run_cmd([self.terrane, "emit", str(prog), "-o", str(mac_bin), "--native", "--target", "macos-arm64", "--no-verify", "--no-cache"], cwd=self.repo_root)
             mraw = mac_bin.read_bytes()
             magic, _, _, _, ncmds, sizeofcmds = struct.unpack_from("<IIIIII", mraw, 0)
             assert magic == 0xFEEDFACF and ncmds >= 9, f"expected LC_SYMTAB in Mach-O, got ncmds={ncmds}"
