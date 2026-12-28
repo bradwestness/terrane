@@ -7,6 +7,7 @@ moving compatibility track `:v1` tags — with zero compiler release required.
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -87,7 +88,11 @@ def fetch_remote_blake3(registry_prefix: str, slug: str, track: str) -> str:
             if realm:
                 q = urllib.parse.urlencode({k: kv[k] for k in ("service", "scope") if k in kv})
                 turl = f"{realm}{'&' if '?' in realm else '?'}{q}" if q else realm
-                tst, _, tbody = _get(turl, "")
+                t_auth = ""
+                if token:
+                    user = os.environ.get("TERRANE_OCI_USER") or os.environ.get("GITHUB_ACTOR") or "terrane"
+                    t_auth = "Basic " + base64.b64encode(f"{user}:{token}".encode("utf-8")).decode("ascii")
+                tst, _, tbody = _get(turl, t_auth)
                 if tst == 200:
                     bt = json.loads(tbody.decode("utf-8"))
                     tok_s = bt.get("token") or bt.get("access_token") or ""
