@@ -39,7 +39,7 @@ Lists all verified `std/` modules in the mounted filesystem whose namespace matc
 
 | filter | json | returns |
 | --- | --- | --- |
-| "" | true | b"\x00{\"count\":0,\"modules\":[]}" |
+| "" | true | b"\x00{\"ok\":true,\"count\":0,\"modules\":[]}" |
 | "" | false | b"\x00No std modules found.\n" |
 
 ### `list_std_catalog_at(prefix: bytes, filter: bytes, json: bool) -> bytes`
@@ -51,7 +51,7 @@ Same as `list_std_catalog`, scanning specs under `prefix` (e.g. `"plates/std"` o
 
 | prefix | filter | json | returns |
 | --- | --- | --- | --- |
-| "" | "" | true | b"\x00{\"count\":0,\"modules\":[]}" |
+| "" | "" | true | b"\x00{\"ok\":true,\"count\":0,\"modules\":[]}" |
 | "missing" | "" | false | b"\x00No std modules found.\n" |
 
 ### `list_catalog_roots(roots_nl: bytes, filter: bytes, json: bool) -> bytes`
@@ -63,5 +63,5 @@ Scans one or more newline-separated plate directories (`roots_nl`, e.g. `"plates
 
 | roots_nl | filter | json | returns |
 | --- | --- | --- | --- |
-| "" | "" | true | b"\x00{\"count\":0,\"modules\":[]}" |
+| "" | "" | true | b"\x00{\"ok\":true,\"count\":0,\"modules\":[]}" |
 | "missing" | "" | false | b"\x00No std modules found.\n" |

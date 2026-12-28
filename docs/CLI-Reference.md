@@ -83,7 +83,7 @@ Browse verified `plates/std/` modules, exported signatures, and required capabil
 
 | Flag | Description |
 | :--- | :--- |
-| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`) |
+| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`; also honored via `TERRANE_PLATES_DIR` across `verify`, `test`, `build`, `run`, `bundle`, `install`, and `std list`) |
 | `--json` | Emit structured JSON catalog |
 
 ---
@@ -119,7 +119,7 @@ Discover and run Plate test suites under `tests/*.trn.v.md` (supports both pure 
 | `--seed <N>` | Deterministic seed for property and simulation tests |
 | `--z3 <path\|wasm>` | Custom Z3 solver binary or Wasm module |
 | `--no-cache` | Bypass proof cache |
-| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`) |
+| `--plates-dir <dir>` | Override the Plate search root (alias: `--specs-dir`; also honored via `TERRANE_PLATES_DIR` across `verify`, `test`, `build`, `run`, `bundle`, `install`, and `std list`) |
 | `--attestations <path>` | Write test attestation evidence |
 | `-j, --jobs <N>` | Parallel test worker count using atomic work-stealing OS threads (default: auto-detected host CPU cores, clamped `1..=16`) |
 | `--json` | Emit machine-readable JSON test report |

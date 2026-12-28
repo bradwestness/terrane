@@ -1,0 +1,3011 @@
+{
+  "cli": {
+    "commands": {
+      "bootstrap": 8,
+      "build": 5,
+      "bundle": 34,
+      "check": 1,
+      "clean": 33,
+      "coverage": 36,
+      "dev": 26,
+      "doc": 10,
+      "emit": 4,
+      "fetch": 27,
+      "gen": 31,
+      "graph": 3,
+      "init": 16,
+      "install": 35,
+      "lex": 11,
+      "lint": 20,
+      "lsp": 28,
+      "mcp": 15,
+      "openapi": 21,
+      "oracle": 102,
+      "parse": 12,
+      "plate": 100,
+      "profile": 32,
+      "prove": 2,
+      "run": 6,
+      "serve": 19,
+      "std": 101,
+      "symbolize": 37,
+      "test": 18,
+      "upgrade": 25,
+      "verify": 7,
+      "wit": 9
+    },
+    "flags": {
+      "--all": {
+        "commands": [
+          5,
+          33
+        ],
+        "takes_val": 0
+      },
+      "--aot": {
+        "commands": [
+          4,
+          5,
+          6
+        ],
+        "takes_val": 0
+      },
+      "--api": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--args": {
+        "commands": [
+          6
+        ],
+        "takes_val": 1
+      },
+      "--attestations": {
+        "commands": [
+          7,
+          18
+        ],
+        "takes_val": 1
+      },
+      "--base": {
+        "commands": [
+          37
+        ],
+        "takes_val": 1
+      },
+      "--check": {
+        "commands": [
+          8,
+          25,
+          27,
+          31
+        ],
+        "takes_val": 0
+      },
+      "--check-proof": {
+        "commands": [
+          7
+        ],
+        "takes_val": 1
+      },
+      "--compiler-dir": {
+        "commands": [
+          8
+        ],
+        "takes_val": 1
+      },
+      "--component": {
+        "commands": [
+          4,
+          5,
+          24
+        ],
+        "takes_val": 0
+      },
+      "--compose": {
+        "commands": [
+          26
+        ],
+        "takes_val": 0
+      },
+      "--compose-down": {
+        "commands": [
+          26
+        ],
+        "takes_val": 0
+      },
+      "--compose-file": {
+        "commands": [
+          26
+        ],
+        "takes_val": 1
+      },
+      "--dep": {
+        "commands": [
+          22
+        ],
+        "takes_val": 1
+      },
+      "--desktop": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--dialect": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--emit-proof": {
+        "commands": [
+          2,
+          7
+        ],
+        "takes_val": 1
+      },
+      "--filter": {
+        "commands": [
+          18
+        ],
+        "takes_val": 1
+      },
+      "--fn": {
+        "commands": [
+          2,
+          6
+        ],
+        "takes_val": 1
+      },
+      "--folded": {
+        "commands": [
+          32
+        ],
+        "takes_val": 1
+      },
+      "--force": {
+        "commands": [
+          16,
+          31
+        ],
+        "takes_val": 0
+      },
+      "--format": {
+        "commands": [
+          29,
+          36
+        ],
+        "takes_val": 1
+      },
+      "--frozen": {
+        "commands": [
+          27
+        ],
+        "takes_val": 0
+      },
+      "--fs-read-only": {
+        "commands": [
+          6,
+          19
+        ],
+        "takes_val": 0
+      },
+      "--fs-root": {
+        "commands": [
+          6,
+          19
+        ],
+        "takes_val": 1
+      },
+      "--fuel": {
+        "commands": [
+          6
+        ],
+        "takes_val": 1
+      },
+      "--graphql": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--hash": {
+        "commands": [
+          23
+        ],
+        "takes_val": 1
+      },
+      "--host": {
+        "commands": [
+          19
+        ],
+        "takes_val": 1
+      },
+      "--hz": {
+        "commands": [
+          32
+        ],
+        "takes_val": 1
+      },
+      "--image": {
+        "commands": [
+          24
+        ],
+        "takes_val": 0
+      },
+      "--interval": {
+        "commands": [
+          26
+        ],
+        "takes_val": 1
+      },
+      "--jobs": {
+        "commands": [
+          2,
+          5,
+          7,
+          14,
+          18,
+          30
+        ],
+        "takes_val": 1
+      },
+      "--json": {
+        "commands": [
+          1,
+          2,
+          3,
+          5,
+          6,
+          7,
+          10,
+          11,
+          12,
+          13,
+          14,
+          16,
+          17,
+          18,
+          20,
+          22,
+          23,
+          24,
+          25,
+          27,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37
+        ],
+        "takes_val": 0
+      },
+      "--lib": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--list": {
+        "commands": [
+          37
+        ],
+        "takes_val": 0
+      },
+      "--lockfile": {
+        "commands": [
+          27
+        ],
+        "takes_val": 1
+      },
+      "--logo": {
+        "commands": [
+          10
+        ],
+        "takes_val": 1
+      },
+      "--max-reloads": {
+        "commands": [
+          26
+        ],
+        "takes_val": 1
+      },
+      "--min-branch": {
+        "commands": [
+          36
+        ],
+        "takes_val": 1
+      },
+      "--min-spec": {
+        "commands": [
+          36
+        ],
+        "takes_val": 1
+      },
+      "--mobile": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--name": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--native": {
+        "commands": [
+          4,
+          5
+        ],
+        "takes_val": 0
+      },
+      "--no-cache": {
+        "commands": [
+          2,
+          4,
+          5,
+          7,
+          14,
+          18,
+          26,
+          30,
+          32,
+          34,
+          35,
+          36
+        ],
+        "takes_val": 0
+      },
+      "--no-verify": {
+        "commands": [
+          4,
+          5,
+          6,
+          32,
+          34,
+          35
+        ],
+        "takes_val": 0
+      },
+      "--openapi": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--out": {
+        "commands": [
+          4,
+          5,
+          8,
+          10,
+          21,
+          22,
+          23,
+          29,
+          30,
+          31,
+          34,
+          35,
+          36,
+          37
+        ],
+        "takes_val": 1
+      },
+      "--overflow": {
+        "commands": [
+          2,
+          7,
+          30
+        ],
+        "takes_val": 0
+      },
+      "--pave": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--plates-dir": {
+        "commands": [
+          5,
+          6,
+          7,
+          13,
+          14,
+          17,
+          18,
+          24,
+          34,
+          35
+        ],
+        "takes_val": 1
+      },
+      "--port": {
+        "commands": [
+          19,
+          24,
+          31,
+          34
+        ],
+        "takes_val": 1
+      },
+      "--profile": {
+        "commands": [
+          4,
+          5,
+          20
+        ],
+        "takes_val": 1
+      },
+      "--proto": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--release": {
+        "commands": [
+          4,
+          5,
+          6,
+          19
+        ],
+        "takes_val": 0
+      },
+      "--rollback": {
+        "commands": [
+          25
+        ],
+        "takes_val": 0
+      },
+      "--seed": {
+        "commands": [
+          6,
+          7,
+          18
+        ],
+        "takes_val": 1
+      },
+      "--self-hosted": {
+        "commands": [
+          1,
+          2,
+          4,
+          7
+        ],
+        "takes_val": 0
+      },
+      "--services": {
+        "commands": [
+          31
+        ],
+        "takes_val": 1
+      },
+      "--smt-mode": {
+        "commands": [
+          2,
+          7,
+          30
+        ],
+        "takes_val": 1
+      },
+      "--source": {
+        "commands": [
+          25
+        ],
+        "takes_val": 1
+      },
+      "--spec": {
+        "commands": [
+          4,
+          6
+        ],
+        "takes_val": 1
+      },
+      "--specs-dir": {
+        "commands": [
+          5,
+          6,
+          7,
+          13,
+          14,
+          17,
+          18,
+          24,
+          34,
+          35
+        ],
+        "takes_val": 1
+      },
+      "--static": {
+        "commands": [
+          36
+        ],
+        "takes_val": 0
+      },
+      "--svg": {
+        "commands": [
+          32
+        ],
+        "takes_val": 1
+      },
+      "--tag": {
+        "commands": [
+          34
+        ],
+        "takes_val": 1
+      },
+      "--target": {
+        "commands": [
+          4,
+          5,
+          24,
+          29,
+          34
+        ],
+        "takes_val": 1
+      },
+      "--top": {
+        "commands": [
+          32
+        ],
+        "takes_val": 1
+      },
+      "--trace": {
+        "commands": [
+          37
+        ],
+        "takes_val": 1
+      },
+      "--validate-opt": {
+        "commands": [
+          2,
+          7
+        ],
+        "takes_val": 0
+      },
+      "--verify": {
+        "commands": [
+          5,
+          19,
+          26
+        ],
+        "takes_val": 0
+      },
+      "--version": {
+        "commands": [
+          25
+        ],
+        "takes_val": 1
+      },
+      "--web": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--weir": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--workspace": {
+        "commands": [
+          16
+        ],
+        "takes_val": 0
+      },
+      "--z3": {
+        "commands": [
+          2,
+          5,
+          7,
+          14,
+          18,
+          19,
+          30
+        ],
+        "takes_val": 1
+      },
+      "-j": {
+        "commands": [
+          2,
+          5,
+          7,
+          14,
+          18,
+          30
+        ],
+        "takes_val": 1
+      },
+      "-o": {
+        "commands": [
+          4,
+          5,
+          8,
+          10,
+          21,
+          22,
+          23,
+          29,
+          30,
+          31,
+          34,
+          35,
+          36,
+          37
+        ],
+        "takes_val": 1
+      }
+    },
+    "json_envelopes": {
+      "bundle": [
+        "ok",
+        "action",
+        "id",
+        "target",
+        "out",
+        "binary",
+        "bytes"
+      ],
+      "clean": [
+        "ok",
+        "removed_files"
+      ],
+      "coverage": [
+        "ok"
+      ],
+      "doc": [
+        "ok",
+        "modules",
+        "plates",
+        "functions",
+        "out"
+      ],
+      "fetch": [
+        "ok",
+        "lockfile"
+      ],
+      "init": [
+        "ok",
+        "project",
+        "mode",
+        "dir",
+        "files"
+      ],
+      "install": [
+        "ok",
+        "action",
+        "id",
+        "target",
+        "out",
+        "binary",
+        "bytes"
+      ],
+      "profile": [
+        "ok"
+      ],
+      "std list": [
+        "ok",
+        "count",
+        "modules"
+      ],
+      "symbolize": [
+        "ok"
+      ],
+      "test": [
+        "passed",
+        "specs_run",
+        "specs_passed",
+        "tests_passed",
+        "results"
+      ],
+      "upgrade": [
+        "ok",
+        "action"
+      ],
+      "verify": [
+        "passed"
+      ]
+    },
+    "targets": [
+      "aarch64-apple-darwin",
+      "aarch64-apple-ios",
+      "aarch64-linux-android",
+      "aarch64-unknown-linux-gnu",
+      "android-arm64",
+      "android-x86_64",
+      "ios-arm64",
+      "linux-arm64",
+      "linux-x86_64",
+      "llvm",
+      "llvm-ir",
+      "macos-arm64",
+      "oci",
+      "oci-amd64",
+      "oci-arm64",
+      "oci-multi",
+      "windows-x86_64",
+      "x86_64-linux-android",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "mcp": {
+    "terrane_check": {
+      "properties": {},
+      "required": []
+    },
+    "terrane_graph_put": {
+      "properties": {
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ]
+    },
+    "terrane_graph_snapshot": {
+      "properties": {},
+      "required": []
+    },
+    "terrane_pave_audit": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "terrane_pave_plan": {
+      "properties": {
+        "auth": {
+          "enum": [
+            "none",
+            "session",
+            "jwt",
+            "oidc",
+            "entra"
+          ],
+          "type": "string"
+        },
+        "browser_wasm": {
+          "type": "boolean"
+        },
+        "cache": {
+          "enum": [
+            "none",
+            "l1",
+            "redis_hybrid"
+          ],
+          "type": "string"
+        },
+        "cel_authz": {
+          "type": "boolean"
+        },
+        "db": {
+          "enum": [
+            "none",
+            "sqlite",
+            "postgres",
+            "mysql",
+            "mssql",
+            "mongo",
+            "redis"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "web",
+            "api"
+          ],
+          "type": "string"
+        },
+        "otel": {
+          "type": "boolean"
+        },
+        "realtime": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "terrane_prove": {
+      "properties": {
+        "smt_mode": {
+          "enum": [
+            "unbounded",
+            "checked",
+            "bv"
+          ],
+          "type": "string"
+        },
+        "z3": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "terrane_prove_fn": {
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "functions": {
+          "type": "array"
+        },
+        "no_cache": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "smt_mode": {
+          "enum": [
+            "unbounded",
+            "checked",
+            "bv"
+          ],
+          "type": "string"
+        },
+        "z3": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "terrane_run": {
+      "properties": {
+        "args": {
+          "type": "array"
+        },
+        "fuel_limit": {
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "function"
+      ]
+    },
+    "terrane_std_catalog": {
+      "properties": {
+        "filter": {
+          "type": "string"
+        },
+        "plates_dir": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "std",
+            "ext",
+            "ffi",
+            "all"
+          ],
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "terrane_verify_file": {
+      "properties": {
+        "module_path": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "smt_mode": {
+          "enum": [
+            "unbounded",
+            "checked",
+            "bv"
+          ],
+          "type": "string"
+        },
+        "spec_path": {
+          "type": "string"
+        },
+        "z3": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spec_path"
+      ]
+    },
+    "terrane_verify_spec": {
+      "properties": {
+        "seed": {
+          "type": "integer"
+        },
+        "smt_mode": {
+          "enum": [
+            "unbounded",
+            "checked",
+            "bv"
+          ],
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "z3": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spec"
+      ]
+    },
+    "terrane_weir_simulate": {
+      "properties": {
+        "inflow": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ticks": {
+          "type": "integer"
+        },
+        "topology_md": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "terrane_weir_validate": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "topology_md": {
+          "type": "string"
+        }
+      },
+      "required": []
+    }
+  },
+  "schema_version": "terrane-api-compat/1.0",
+  "std": {
+    "std/alloc/bitset": {
+      "constants": {},
+      "exports": {
+        "bitset_clear": "(BitSet, int) -> bool",
+        "bitset_contains": "(BitSet, int) -> bool",
+        "bitset_count": "(BitSet) -> int",
+        "bitset_intersect_in_place": "(BitSet, BitSet) -> unit",
+        "bitset_new": "(int) -> BitSet",
+        "bitset_next_set": "(BitSet, int) -> int",
+        "bitset_roundtrip_demo": "(int) -> int",
+        "bitset_set": "(BitSet, int) -> bool",
+        "bitset_union_in_place": "(BitSet, BitSet) -> unit"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/blake3": {
+      "constants": {},
+      "exports": {
+        "blake3_digest": "(bytes) -> bytes",
+        "blake3_hex": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/btree_map": {
+      "constants": {},
+      "exports": {
+        "btree_contains": "(BTreeMapI64, int) -> bool",
+        "btree_get_or": "(BTreeMapI64, int, int) -> int",
+        "btree_insert": "(BTreeMapI64, int, int) -> bool",
+        "btree_len": "(BTreeMapI64) -> int",
+        "btree_max_key_or": "(BTreeMapI64, int) -> int",
+        "btree_min_key_or": "(BTreeMapI64, int) -> int",
+        "btree_new": "(int) -> BTreeMapI64",
+        "btree_range_keys": "(BTreeMapI64, int, int, buf) -> int",
+        "btree_remove": "(BTreeMapI64, int) -> bool",
+        "btree_roundtrip_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/byte_buf": {
+      "constants": {},
+      "exports": {
+        "append_bytes": "(ByteBuf, bytes) -> int",
+        "concat_three": "(bytes, bytes, bytes) -> bytes",
+        "repeat_byte": "(int, int) -> bytes",
+        "slice_copy": "(bytes, int, int) -> bytes",
+        "with_capacity": "(int) -> ByteBuf"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/clock_cache": {
+      "constants": {},
+      "exports": {
+        "clock_cache_contains": "(ClockCache, int) -> bool",
+        "clock_cache_demo": "(int, int) -> int",
+        "clock_cache_get_or": "(ClockCache, int, int) -> int",
+        "clock_cache_len": "(ClockCache) -> int",
+        "clock_cache_new": "(int) -> ClockCache",
+        "clock_cache_put": "(ClockCache, int, int) -> int",
+        "clock_cache_remove": "(ClockCache, int) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/deque": {
+      "constants": {},
+      "exports": {
+        "deque_len": "(DequeI64) -> int",
+        "deque_new": "(int) -> DequeI64",
+        "deque_peek_front_or": "(DequeI64, int) -> int",
+        "deque_pop_back_or": "(DequeI64, int) -> int",
+        "deque_pop_front_or": "(DequeI64, int) -> int",
+        "deque_push_back": "(DequeI64, int) -> int",
+        "deque_push_front": "(DequeI64, int) -> int",
+        "deque_roundtrip_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/heap": {
+      "constants": {
+        "MIN_CAP": "4"
+      },
+      "exports": {
+        "grow_i64_buf": "(buf, int, int) -> buf",
+        "heap_drain_order": "(buf, buf) -> buf",
+        "heap_len": "(MinHeapI64) -> int",
+        "heap_new": "(int) -> MinHeapI64",
+        "heap_peek_key": "(MinHeapI64) -> int",
+        "heap_peek_val": "(MinHeapI64) -> int",
+        "heap_pop_val": "(MinHeapI64) -> int",
+        "heap_push": "(MinHeapI64, int, int) -> int",
+        "heap_sort_check_demo": "(int) -> int",
+        "sift_down": "(buf, buf, buf, int) -> unit",
+        "sift_up": "(buf, buf, buf, int) -> unit"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/heap_map": {
+      "constants": {},
+      "exports": {
+        "heap_map_contains": "(HeapStrMap, bytes) -> bool",
+        "heap_map_drop": "(HeapStrMap) -> int",
+        "heap_map_get_or": "(HeapStrMap, bytes, int) -> int",
+        "heap_map_insert": "(HeapStrMap, bytes, int) -> bool",
+        "heap_map_len": "(HeapStrMap) -> int",
+        "heap_map_new": "(int) -> HeapStrMap",
+        "heap_map_remove": "(HeapStrMap, bytes) -> bool",
+        "heap_map_roundtrip_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/leb128": {
+      "constants": {},
+      "exports": {
+        "encode_sleb": "(int) -> bytes",
+        "encode_uleb": "(int) -> bytes",
+        "uleb_len": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/map": {
+      "constants": {},
+      "exports": {
+        "map_get_or": "(MapI64, int, int) -> int",
+        "map_insert": "(MapI64, int, int) -> bool",
+        "map_new": "(int) -> MapI64",
+        "map_remove": "(MapI64, int) -> bool",
+        "map_roundtrip_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/result": {
+      "constants": {
+        "ERR_DIV_ZERO": "1",
+        "ERR_OVERFLOW": "2",
+        "I64_MIN": "-9223372036854775808"
+      },
+      "exports": {
+        "checked_div": "(int, int) -> ResultI64",
+        "checked_div_or_neg_err": "(int, int) -> int",
+        "err": "(int) -> ResultI64",
+        "none": "() -> OptionI64",
+        "ok": "(int) -> ResultI64",
+        "option_is_some": "(OptionI64) -> bool",
+        "option_unwrap_or": "(OptionI64, int) -> int",
+        "result_err_or": "(ResultI64, int) -> int",
+        "result_is_ok": "(ResultI64) -> bool",
+        "result_unwrap_or": "(ResultI64, int) -> int",
+        "some": "(int) -> OptionI64"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/set": {
+      "constants": {},
+      "exports": {
+        "set_contains": "(SetI64, int) -> bool",
+        "set_insert": "(SetI64, int) -> bool",
+        "set_len": "(SetI64) -> int",
+        "set_new": "(int) -> SetI64",
+        "set_remove": "(SetI64, int) -> bool",
+        "set_roundtrip_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/sha256": {
+      "constants": {},
+      "exports": {
+        "sha256_digest": "(bytes) -> bytes",
+        "sha256_digest_slice": "(bytes, int, int) -> bytes",
+        "sha256_hex": "(bytes) -> bytes",
+        "sha256_hex_slice": "(bytes, int, int) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/slab": {
+      "constants": {
+        "SLAB_MAX_SIZE": "4096",
+        "SLAB_NUM_CLASSES": "8"
+      },
+      "exports": {
+        "heap_alloc_buf": "(int) -> buf",
+        "heap_alloc_bytes": "(int) -> bytes",
+        "heap_free_buf": "(buf) -> bool",
+        "heap_free_bytes": "(bytes) -> bool",
+        "heap_realloc_buf": "(buf, int, int) -> buf",
+        "heap_realloc_bytes": "(bytes, int, int) -> bytes",
+        "slab_alloc": "(SlabPool, int) -> int",
+        "slab_class_bytes": "(int) -> int",
+        "slab_class_for_size": "(int) -> int",
+        "slab_free": "(SlabPool, int) -> bool",
+        "slab_is_valid": "(SlabPool, int) -> bool",
+        "slab_live_bytes": "(SlabPool) -> int",
+        "slab_live_slots": "(SlabPool) -> int",
+        "slab_mapped_bytes": "(SlabPool) -> int",
+        "slab_pool_drop": "(SlabPool) -> int",
+        "slab_pool_new": "() -> SlabPool",
+        "slab_read": "(SlabPool, int, int, int) -> bytes",
+        "slab_read_i64": "(SlabPool, int, int, int) -> int",
+        "slab_roundtrip_demo": "(int) -> int",
+        "slab_trim": "(SlabPool) -> int",
+        "slab_write": "(SlabPool, int, int, bytes) -> bool",
+        "slab_write_i64": "(SlabPool, int, int, int) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/str_buf": {
+      "constants": {},
+      "exports": {
+        "str_buf_as_bytes": "(StrBuf) -> bytes",
+        "str_buf_finish": "(StrBuf) -> bytes",
+        "str_buf_json_kv_demo": "(bytes, int) -> bytes",
+        "str_buf_new": "(int) -> StrBuf",
+        "str_buf_push_bytes": "(StrBuf, bytes) -> int",
+        "str_buf_push_i64": "(StrBuf, int) -> int",
+        "str_buf_push_i64_le": "(StrBuf, int) -> int",
+        "str_buf_push_json_str": "(StrBuf, bytes) -> int",
+        "str_buf_push_json_str_slice": "(StrBuf, bytes, int, int) -> int",
+        "str_buf_push_slice": "(StrBuf, bytes, int, int) -> int",
+        "str_buf_push_u16_bytes": "(StrBuf, bytes) -> int",
+        "str_buf_push_u16_le": "(StrBuf, int) -> int",
+        "str_buf_push_u32_bytes": "(StrBuf, bytes) -> int",
+        "str_buf_push_u32_le": "(StrBuf, int) -> int",
+        "str_buf_push_u32_slice": "(StrBuf, bytes, int, int) -> int",
+        "str_buf_push_u64": "(StrBuf, int) -> int",
+        "str_buf_push_u8": "(StrBuf, int) -> int",
+        "str_buf_push_uleb128": "(StrBuf, int) -> int",
+        "str_buf_reset": "(StrBuf) -> unit",
+        "str_buf_tlv_demo": "(int, int, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/str_map": {
+      "constants": {},
+      "exports": {
+        "str_map_contains": "(StrMapI64, bytes) -> bool",
+        "str_map_get_or": "(StrMapI64, bytes, int) -> int",
+        "str_map_insert": "(StrMapI64, bytes, int) -> bool",
+        "str_map_len": "(StrMapI64) -> int",
+        "str_map_lookup_demo": "(bytes, int, bytes, int, bytes) -> int",
+        "str_map_new": "(int) -> StrMapI64",
+        "str_map_remove": "(StrMapI64, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/alloc/vec": {
+      "constants": {},
+      "exports": {
+        "vec_drop": "(VecI64) -> int",
+        "vec_get": "(VecI64, int) -> int",
+        "vec_len": "(VecI64) -> int",
+        "vec_new": "(int) -> VecI64",
+        "vec_new_heap": "(int) -> VecI64",
+        "vec_pop": "(VecI64) -> int",
+        "vec_push": "(VecI64, int) -> int",
+        "vec_set": "(VecI64, int, int) -> unit",
+        "vec_sum_demo": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/async/atomic": {
+      "constants": {},
+      "exports": {
+        "atomic_cas": "(AtomicI64, int, int) -> bool",
+        "atomic_fetch_add": "(AtomicI64, int) -> int",
+        "atomic_fetch_max": "(AtomicI64, int) -> int",
+        "atomic_load": "(AtomicI64) -> int",
+        "atomic_new": "(int) -> AtomicI64",
+        "atomic_reserve_aligned": "(AtomicI64, int) -> int",
+        "atomic_store": "(AtomicI64, int) -> unit",
+        "thread_join": "(int) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/mutex": {
+      "constants": {},
+      "exports": {
+        "mutex_get_locked": "(AsyncMutexI64, int) -> int",
+        "mutex_is_locked": "(AsyncMutexI64) -> bool",
+        "mutex_lock_with_backoff": "(AsyncMutexI64, int, int, int) -> bool",
+        "mutex_new": "(int) -> AsyncMutexI64",
+        "mutex_rwlock_demo": "(int, int) -> int",
+        "mutex_set_locked": "(AsyncMutexI64, int, int) -> unit",
+        "mutex_try_lock": "(AsyncMutexI64, int) -> bool",
+        "mutex_unlock": "(AsyncMutexI64, int) -> bool",
+        "rwlock_new": "(int) -> AsyncRwLockI64",
+        "rwlock_read_unlock": "(AsyncRwLockI64) -> bool",
+        "rwlock_read_val": "(AsyncRwLockI64) -> int",
+        "rwlock_try_read": "(AsyncRwLockI64) -> bool",
+        "rwlock_try_write": "(AsyncRwLockI64, int) -> bool",
+        "rwlock_write_unlock": "(AsyncRwLockI64, int) -> bool",
+        "rwlock_write_val": "(AsyncRwLockI64, int, int) -> unit"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/once": {
+      "constants": {},
+      "exports": {
+        "once_demo": "(int, int) -> int",
+        "once_get_or": "(OnceCellI64, int) -> int",
+        "once_get_or_init": "(OnceCellI64, int) -> int",
+        "once_is_set": "(OnceCellI64) -> bool",
+        "once_new": "() -> OnceCellI64",
+        "once_set": "(OnceCellI64, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/oneshot": {
+      "constants": {},
+      "exports": {
+        "oneshot_close": "(Oneshot) -> bool",
+        "oneshot_demo": "(int) -> int",
+        "oneshot_is_closed": "(Oneshot) -> bool",
+        "oneshot_is_ready": "(Oneshot) -> bool",
+        "oneshot_new": "() -> Oneshot",
+        "oneshot_send": "(Oneshot, int) -> bool",
+        "oneshot_try_recv_or": "(Oneshot, int) -> int",
+        "oneshot_wait_or": "(Oneshot, int, int, int) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/parallel": {
+      "constants": {
+        "MAX_PARALLEL_ITEMS": "1048576",
+        "MAX_PARALLEL_WORKERS": "64"
+      },
+      "exports": {
+        "clamp_workers": "(int, int) -> int",
+        "parallel_for": "(int, int, ParallelFn) -> int",
+        "parallel_map_i64": "(int, int, buf, ParallelFn) -> int",
+        "parallel_reduce_i64": "(int, int, int, ParallelFn, ReduceFn) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/ring_buf": {
+      "constants": {},
+      "exports": {
+        "ring_close": "(SpscRingI64) -> unit",
+        "ring_drain_into": "(SpscRingI64, buf) -> int",
+        "ring_free": "(SpscRingI64) -> int",
+        "ring_is_empty": "(SpscRingI64) -> bool",
+        "ring_is_full": "(SpscRingI64) -> bool",
+        "ring_len": "(SpscRingI64) -> int",
+        "ring_new": "(int) -> SpscRingI64",
+        "ring_push_with_backoff": "(SpscRingI64, int, int, int) -> bool",
+        "ring_roundtrip_demo": "(int, int) -> int",
+        "ring_try_pop_or": "(SpscRingI64, int) -> int",
+        "ring_try_push": "(SpscRingI64, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/semaphore": {
+      "constants": {},
+      "exports": {
+        "sem_acquire_with_backoff": "(Semaphore, int, int, int) -> bool",
+        "sem_available": "(Semaphore) -> int",
+        "sem_close": "(Semaphore) -> unit",
+        "sem_demo": "(int, int, int) -> int",
+        "sem_new": "(int) -> Semaphore",
+        "sem_release": "(Semaphore, int) -> int",
+        "sem_try_acquire": "(Semaphore, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/stream": {
+      "constants": {},
+      "exports": {
+        "buffered": "(int) -> int",
+        "close": "(int) -> unit",
+        "is_closed": "(int) -> bool",
+        "is_drained": "(int) -> bool",
+        "open": "(int) -> int",
+        "pipe_n": "(int, int, int) -> int",
+        "recv": "(int) -> bytes",
+        "send": "(int, bytes) -> bool",
+        "send_with_backpressure": "(int, bytes, int, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/async/watch": {
+      "constants": {},
+      "exports": {
+        "watch_borrow": "(WatchChannel, WatchReceiver) -> int",
+        "watch_close": "(WatchChannel) -> unit",
+        "watch_demo": "(int) -> int",
+        "watch_has_changed": "(WatchChannel, WatchReceiver) -> bool",
+        "watch_new": "(int) -> WatchChannel",
+        "watch_send": "(WatchChannel, int) -> bool",
+        "watch_send_if_modified": "(WatchChannel, int) -> bool",
+        "watch_subscribe": "(WatchChannel) -> WatchReceiver",
+        "watch_subscribe_current": "(WatchChannel) -> WatchReceiver",
+        "watch_wait_changed": "(WatchChannel, WatchReceiver, int, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async"
+      ]
+    },
+    "std/cel/ast": {
+      "constants": {
+        "BOP_ADD": "10",
+        "BOP_AND": "2",
+        "BOP_DIV": "13",
+        "BOP_EQ": "3",
+        "BOP_GE": "8",
+        "BOP_GT": "7",
+        "BOP_IN": "9",
+        "BOP_LE": "6",
+        "BOP_LT": "5",
+        "BOP_MOD": "14",
+        "BOP_MUL": "12",
+        "BOP_NE": "4",
+        "BOP_OR": "1",
+        "BOP_SUB": "11",
+        "MAC_ALL": "1",
+        "MAC_EXISTS": "2",
+        "MAC_EXISTS_ONE": "3",
+        "MAC_FILTER": "4",
+        "MAC_MAP": "5",
+        "NK_BINARY": "10",
+        "NK_BOOL": "2",
+        "NK_BYTES": "5",
+        "NK_CALL": "14",
+        "NK_IDENT": "6",
+        "NK_INDEX": "8",
+        "NK_INT": "3",
+        "NK_LIST": "12",
+        "NK_MACRO": "15",
+        "NK_MAP": "13",
+        "NK_NULL": "1",
+        "NK_SELECT": "7",
+        "NK_STR": "4",
+        "NK_TERNARY": "11",
+        "NK_UNARY": "9",
+        "UOP_NEG": "2",
+        "UOP_NOT": "1"
+      },
+      "exports": {
+        "cel_aux": "(bytes, int) -> int",
+        "cel_c0": "(bytes, int) -> int",
+        "cel_c1": "(bytes, int) -> int",
+        "cel_c2": "(bytes, int) -> int",
+        "cel_extra_at": "(bytes, int) -> int",
+        "cel_int_val": "(bytes, int) -> int",
+        "cel_is_valid_expr": "(bytes) -> bool",
+        "cel_kind": "(bytes, int) -> int",
+        "cel_node_count": "(bytes) -> int",
+        "cel_root": "(bytes) -> int",
+        "cel_str_val": "(bytes, int) -> bytes",
+        "cel_validate": "(bytes) -> bool",
+        "parse_cel": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/cli/args": {
+      "constants": {},
+      "exports": {
+        "arg_at": "(bytes, int) -> bytes",
+        "arg_count": "(bytes) -> int",
+        "has_flag": "(bytes, bytes, bytes) -> bool",
+        "has_help": "(bytes) -> bool",
+        "has_version": "(bytes) -> bool",
+        "option_i64": "(bytes, bytes, bytes, int) -> int",
+        "option_str": "(bytes, bytes, bytes, bytes) -> bytes",
+        "positional_at": "(bytes, int, bytes) -> bytes",
+        "positional_count": "(bytes, bytes) -> int",
+        "subcommand": "(bytes) -> bytes",
+        "unknown_flag": "(bytes, bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/compress/crc32": {
+      "constants": {},
+      "exports": {
+        "adler32": "(bytes) -> int",
+        "adler32_slice": "(bytes, int, int) -> int",
+        "adler32_update": "(int, bytes, int, int) -> int",
+        "crc32": "(bytes) -> int",
+        "crc32_slice": "(bytes, int, int) -> int",
+        "crc32_update": "(int, bytes, int, int) -> int"
+      },
+      "permissions": []
+    },
+    "std/compress/deflate": {
+      "constants": {
+        "ERR_CHECKSUM": "4",
+        "ERR_INVALID": "1",
+        "ERR_LIMIT": "3",
+        "ERR_OK": "0",
+        "ERR_TRUNCATED": "2",
+        "ERR_UNSUPPORTED": "5",
+        "MAX_DECOMPRESS_BYTES": "67108864"
+      },
+      "exports": {
+        "deflate_compress": "(bytes) -> CompressResult",
+        "deflate_compress_slice_into": "(bytes, int, int, DeflateScratch, int) -> int",
+        "deflate_compress_slice_with": "(bytes, int, int, DeflateScratch) -> CompressResult",
+        "deflate_decompress": "(bytes, int) -> CompressResult",
+        "deflate_decompress_prefix": "(bytes, int, int, int) -> InflateResult",
+        "deflate_scratch_new": "() -> DeflateScratch",
+        "zlib_compress": "(bytes) -> CompressResult",
+        "zlib_decompress": "(bytes, int) -> CompressResult"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/compress/gzip": {
+      "constants": {},
+      "exports": {
+        "gzip_compress": "(bytes) -> GzipResult",
+        "gzip_compress_slice_into": "(bytes, int, int, std/compress/deflate::DeflateScratch) -> int",
+        "gzip_compress_slice_with": "(bytes, int, int, std/compress/deflate::DeflateScratch) -> GzipResult",
+        "gzip_decompress": "(bytes, int) -> GzipResult"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/compress/zstd": {
+      "constants": {},
+      "exports": {
+        "zstd_decompress": "(bytes, int) -> ZstdResult"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/compress/zstd_enc": {
+      "constants": {},
+      "exports": {
+        "zstd_compress": "(bytes) -> ZstdEncResult"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/compress/zstd_fse": {
+      "constants": {
+        "ERR_CHECKSUM": "4",
+        "ERR_INVALID": "1",
+        "ERR_LIMIT": "3",
+        "ERR_OK": "0",
+        "ERR_TRUNCATED": "2",
+        "ERR_UNSUPPORTED": "5",
+        "MAX_DECOMPRESS_BYTES": "67108864"
+      },
+      "exports": {
+        "floor_log2": "(int) -> int",
+        "fse_build": "(buf, int, int) -> FseTable",
+        "fse_build_predef": "(bytes, int) -> FseTable",
+        "fse_build_rle": "(int) -> FseTable",
+        "fse_empty": "() -> FseTable",
+        "fse_predef_ll": "() -> FseTable",
+        "fse_predef_ml": "() -> FseTable",
+        "fse_predef_of": "() -> FseTable",
+        "ll_base_at": "(int) -> int",
+        "ll_bits_at": "(int) -> int",
+        "ml_base_at": "(int) -> int",
+        "ml_bits_at": "(int) -> int",
+        "out_append_rle": "(OutBuf, int, int) -> int",
+        "out_append_slice": "(OutBuf, bytes, int, int) -> int",
+        "out_copy_match": "(OutBuf, int, int) -> int",
+        "out_finish": "(OutBuf, int) -> bytes",
+        "out_new": "(int, int) -> OutBuf",
+        "pow2_24": "(int) -> int",
+        "xxh64_low32": "(bytes) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/core/ascii": {
+      "constants": {},
+      "exports": {
+        "hex_val": "(int) -> int",
+        "is_alnum": "(int) -> bool",
+        "is_alpha": "(int) -> bool",
+        "is_digit": "(int) -> bool",
+        "is_hex": "(int) -> bool",
+        "is_ident_cont": "(int) -> bool",
+        "is_ident_start": "(int) -> bool",
+        "is_lower": "(int) -> bool",
+        "is_upper": "(int) -> bool",
+        "is_ws": "(int) -> bool",
+        "to_lower": "(int) -> int"
+      },
+      "permissions": []
+    },
+    "std/core/cursor": {
+      "constants": {},
+      "exports": {
+        "bytes_eq": "(bytes, bytes) -> bool",
+        "bytes_eq_ci": "(bytes, bytes) -> bool",
+        "cmp_slices": "(bytes, int, int, bytes, int, int) -> int",
+        "contains_ci": "(bytes, bytes) -> bool",
+        "index_of_byte": "(bytes, int, int, int) -> int",
+        "index_of_slice": "(bytes, int, bytes) -> int",
+        "index_of_slice_ci": "(bytes, int, bytes) -> int",
+        "read_i64_le": "(bytes, int) -> int",
+        "read_u16_le": "(bytes, int) -> int",
+        "read_u32_le": "(bytes, int) -> int",
+        "slices_eq": "(bytes, int, int, bytes, int, int) -> bool",
+        "trim_end": "(bytes, int, int) -> int",
+        "trim_start": "(bytes, int, int) -> int"
+      },
+      "permissions": []
+    },
+    "std/core/fmt": {
+      "constants": {},
+      "exports": {
+        "i64_decimal_len": "(int) -> int",
+        "u64_decimal_len": "(int) -> int",
+        "write_hex64": "(bytes, int, int) -> int",
+        "write_i64": "(bytes, int, int) -> int",
+        "write_u64": "(bytes, int, int) -> int"
+      },
+      "permissions": []
+    },
+    "std/core/hash": {
+      "constants": {
+        "FNV_OFFSET": "-3750763034362895579",
+        "MASK_53": "9007199254740991"
+      },
+      "exports": {
+        "fnv1a64": "(bytes) -> int",
+        "mix53": "(int) -> int",
+        "rolling53": "(bytes, int, int) -> int"
+      },
+      "permissions": []
+    },
+    "std/core/parse": {
+      "constants": {
+        "FALLBACK": "-999",
+        "I64_MAX": "9223372036854775807",
+        "I64_MIN": "-9223372036854775808",
+        "NO_PARSE": "-1"
+      },
+      "exports": {
+        "count_lines": "(bytes) -> int",
+        "line_end": "(bytes, int) -> int",
+        "parse_hex64_at": "(bytes, int, int) -> int",
+        "parse_hex64_end": "(bytes, int) -> int",
+        "parse_i64_at": "(bytes, int, int) -> int",
+        "parse_i64_end": "(bytes, int) -> int",
+        "parse_ipv4": "(bytes) -> int",
+        "parse_ipv4_slice": "(bytes, int, int) -> int",
+        "skip_ws": "(bytes, int) -> int",
+        "starts_with_at": "(bytes, int, bytes) -> bool"
+      },
+      "permissions": []
+    },
+    "std/core/simd": {
+      "constants": {},
+      "exports": {
+        "add_f64": "(buf, buf, buf, int) -> unit",
+        "add_i64": "(buf, buf, buf, int) -> unit",
+        "dot_f64": "(buf, buf, int) -> f64",
+        "dot_f64_bits": "(buf, buf, int) -> int",
+        "find_u8": "(bytes, int, int, int) -> int",
+        "mul_f64": "(buf, buf, buf, int) -> unit",
+        "sub_i64": "(buf, buf, buf, int) -> unit",
+        "sum_i64": "(buf, int) -> int",
+        "xor_bytes": "(bytes, bytes, bytes, int) -> unit"
+      },
+      "permissions": []
+    },
+    "std/core/slice": {
+      "constants": {},
+      "exports": {
+        "bytes_eq": "(bytes, bytes) -> bool",
+        "find_byte": "(bytes, int) -> int",
+        "starts_with": "(bytes, bytes) -> bool"
+      },
+      "permissions": []
+    },
+    "std/core/sort": {
+      "constants": {},
+      "exports": {
+        "binary_search": "(buf, int) -> int",
+        "is_sorted": "(buf) -> bool",
+        "lower_bound": "(buf, int) -> int",
+        "sort_and_verify": "(buf) -> bool",
+        "sort_i64": "(buf) -> unit"
+      },
+      "permissions": []
+    },
+    "std/core/utf8": {
+      "constants": {},
+      "exports": {
+        "count_codepoints": "(bytes) -> int",
+        "is_ascii": "(bytes) -> bool",
+        "is_valid_utf8": "(bytes) -> bool"
+      },
+      "permissions": []
+    },
+    "std/crypto/aes_gcm": {
+      "constants": {},
+      "exports": {
+        "aes128_encrypt_block": "(bytes, bytes) -> bytes",
+        "aes128_gcm_open": "(bytes, bytes, bytes, bytes) -> AesGcmOpen",
+        "aes128_gcm_seal": "(bytes, bytes, bytes, bytes) -> bytes",
+        "aes256_encrypt_block": "(bytes, bytes) -> bytes",
+        "aes256_gcm_open": "(bytes, bytes, bytes, bytes) -> AesGcmOpen",
+        "aes256_gcm_seal": "(bytes, bytes, bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/chacha20": {
+      "constants": {},
+      "exports": {
+        "chacha20_block": "(bytes, int, bytes) -> bytes",
+        "chacha20_poly1305_open": "(bytes, bytes, bytes, bytes) -> AeadOpen",
+        "chacha20_poly1305_seal": "(bytes, bytes, bytes, bytes) -> bytes",
+        "poly1305_mac": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/ed25519": {
+      "constants": {},
+      "exports": {
+        "ed25519_pubkey": "(bytes) -> bytes",
+        "ed25519_sign": "(bytes, bytes) -> bytes",
+        "ed25519_verify": "(bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/encoding": {
+      "constants": {},
+      "exports": {
+        "b64_decode": "(bytes) -> bytes",
+        "b64_encode": "(bytes) -> bytes",
+        "b64_is_valid": "(bytes) -> bool",
+        "b64url_decode": "(bytes) -> bytes",
+        "b64url_encode": "(bytes) -> bytes",
+        "b64url_is_valid": "(bytes) -> bool",
+        "ct_eq": "(bytes, bytes) -> bool",
+        "hex_decode": "(bytes) -> bytes",
+        "hex_encode": "(bytes) -> bytes",
+        "zeroize": "(bytes) -> unit"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/kdf": {
+      "constants": {},
+      "exports": {
+        "argon2id_raw": "(bytes, bytes, int, int, int, int) -> bytes",
+        "blake2b": "(bytes, int) -> bytes",
+        "password_hash_argon2id": "(bytes, bytes, int, int, int) -> bytes",
+        "password_hash_pbkdf2": "(bytes, bytes, int) -> bytes",
+        "password_verify": "(bytes, bytes) -> bool",
+        "pbkdf2_hmac_sha256": "(bytes, bytes, int, int) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/mac": {
+      "constants": {},
+      "exports": {
+        "hkdf_expand": "(bytes, bytes, int) -> bytes",
+        "hkdf_expand_sha384": "(bytes, bytes, int) -> bytes",
+        "hkdf_extract": "(bytes, bytes) -> bytes",
+        "hkdf_extract_sha384": "(bytes, bytes) -> bytes",
+        "hkdf_sha256": "(bytes, bytes, bytes, int) -> bytes",
+        "hkdf_sha384": "(bytes, bytes, bytes, int) -> bytes",
+        "hmac_sha256": "(bytes, bytes) -> bytes",
+        "hmac_sha256_verify": "(bytes, bytes, bytes) -> bool",
+        "hmac_sha384": "(bytes, bytes) -> bytes",
+        "hmac_sha384_verify": "(bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/p256": {
+      "constants": {},
+      "exports": {
+        "p256_ecdh": "(bytes, bytes) -> bytes",
+        "p256_pubkey": "(bytes) -> bytes",
+        "p256_verify": "(bytes, bytes, bytes) -> bool",
+        "p256_verify_digest": "(bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/p384": {
+      "constants": {},
+      "exports": {
+        "p384_verify": "(bytes, bytes, bytes) -> bool",
+        "p384_verify_digest": "(bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/rand": {
+      "constants": {},
+      "exports": {
+        "fill_bytes": "(bytes) -> unit",
+        "random_bytes": "(int) -> bytes",
+        "url_token": "(int) -> bytes",
+        "uuid_v4": "() -> bytes"
+      },
+      "permissions": [
+        "alloc",
+        "rng"
+      ]
+    },
+    "std/crypto/rsa": {
+      "constants": {},
+      "exports": {
+        "rsa_pkcs1v15_sha256_verify": "(bytes, bytes, bytes, bytes) -> bool",
+        "rsa_pkcs1v15_sha384_verify": "(bytes, bytes, bytes, bytes) -> bool",
+        "rsa_pkcs1v15_sha512_verify": "(bytes, bytes, bytes, bytes) -> bool",
+        "rsa_pss_sha256_verify": "(bytes, bytes, bytes, bytes) -> bool",
+        "rsa_pss_sha384_verify": "(bytes, bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/sha512": {
+      "constants": {},
+      "exports": {
+        "sha384_digest": "(bytes) -> bytes",
+        "sha384_hex": "(bytes) -> bytes",
+        "sha512_digest": "(bytes) -> bytes",
+        "sha512_hex": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/sigv4": {
+      "constants": {},
+      "exports": {
+        "sigv4_authorization": "(SigV4Creds, bytes, bytes, bytes, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_canonical_request": "(bytes, bytes, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_creds": "(bytes, bytes, bytes, bytes) -> SigV4Creds",
+        "sigv4_creds_with_token": "(bytes, bytes, bytes, bytes, bytes) -> SigV4Creds",
+        "sigv4_format_amz_date": "(int) -> bytes",
+        "sigv4_host_header": "(bytes, int, bool) -> bytes",
+        "sigv4_presign_url": "(SigV4Creds, bytes, int, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_sign_headers": "(SigV4Creds, bytes, bytes, bytes, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_signature_hex": "(bytes, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_signing_key": "(bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_string_to_sign": "(bytes, bytes, bytes, bytes, bytes) -> bytes",
+        "sigv4_uri_encode": "(bytes, bool) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/ulid": {
+      "constants": {},
+      "exports": {
+        "ulid": "() -> bytes",
+        "ulid_at": "(int) -> bytes"
+      },
+      "permissions": [
+        "alloc",
+        "clock",
+        "rng"
+      ]
+    },
+    "std/crypto/x25519": {
+      "constants": {},
+      "exports": {
+        "x25519_dh": "(bytes, bytes) -> bytes",
+        "x25519_pubkey": "(bytes) -> bytes",
+        "x25519_scalarmult": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/crypto/x509": {
+      "constants": {},
+      "exports": {
+        "ecdsa_der_to_raw64": "(bytes) -> bytes",
+        "ecdsa_der_to_raw96": "(bytes) -> bytes",
+        "pem_decode_first": "(bytes, bytes) -> bytes",
+        "pem_next_block": "(bytes, int, bytes) -> PemBlock",
+        "pkcs8_ed25519_seed": "(bytes) -> bytes",
+        "x509_matches_host": "(X509Cert, bytes, bytes) -> bool",
+        "x509_parse": "(bytes) -> X509Cert"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/db/file_store": {
+      "constants": {},
+      "exports": {
+        "buf_count_prefix": "(bytes, bytes) -> int",
+        "buf_delete": "(bytes, bytes) -> bytes",
+        "buf_get": "(bytes, bytes) -> bytes",
+        "buf_has": "(bytes, bytes) -> bool",
+        "buf_list_prefix": "(bytes, bytes) -> bytes",
+        "buf_put": "(bytes, bytes, bytes) -> bytes",
+        "count_prefix": "(bytes, bytes) -> int",
+        "delete": "(bytes, bytes) -> bool",
+        "get": "(bytes, bytes) -> bytes",
+        "get_or_default": "(bytes, bytes, bytes) -> bytes",
+        "has": "(bytes, bytes) -> bool",
+        "list_prefix": "(bytes, bytes) -> bytes",
+        "put": "(bytes, bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "fs"
+      ]
+    },
+    "std/db/store": {
+      "constants": {},
+      "exports": {
+        "compare_and_swap": "(bytes, bytes, bytes) -> bool",
+        "delete": "(bytes) -> bool",
+        "get": "(bytes) -> bytes",
+        "get_or_default": "(bytes, bytes) -> bytes",
+        "has": "(bytes) -> bool",
+        "put": "(bytes, bytes) -> bool",
+        "put_and_verify": "(bytes, bytes) -> bool",
+        "put_if_absent": "(bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "db"
+      ]
+    },
+    "std/fs/batch": {
+      "constants": {
+        "MAX_BATCH_FILES": "256",
+        "MAX_BATCH_TOTAL": "67108864",
+        "URING_SLOT_BYTES": "65536",
+        "URING_WAVE_MAX": "64"
+      },
+      "exports": {
+        "batch_file_count": "(FileBatch) -> int",
+        "batch_file_len": "(FileBatch, int) -> int",
+        "batch_file_ok": "(FileBatch, int) -> bool",
+        "batch_file_slice": "(FileBatch, int) -> bytes",
+        "batch_used_uring": "(FileBatch) -> bool",
+        "read_files_batch": "(bytes) -> FileBatch",
+        "read_ranges_batch": "(int, buf, buf, int) -> FileBatch",
+        "write_ranges_batch": "(int, buf, bytes, buf, buf, int, bool) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "fs"
+      ]
+    },
+    "std/fs/direct": {
+      "constants": {},
+      "exports": {
+        "close_fd": "(int) -> bool",
+        "fdatasync": "(int) -> bool",
+        "open_direct": "(bytes, int) -> int",
+        "open_flags": "(bool, bool, bool, bool) -> int",
+        "open_ro_direct": "(bytes) -> int",
+        "open_rw_direct": "(bytes, bool) -> int",
+        "pread": "(int, int, int) -> bytes",
+        "preallocate": "(int, int) -> bool",
+        "pwrite": "(int, int, bytes) -> int",
+        "pwritev2": "(int, int, bytes, bytes) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "fs"
+      ]
+    },
+    "std/fs/file": {
+      "constants": {},
+      "exports": {
+        "append_line": "(bytes, bytes) -> bool",
+        "copy_file": "(bytes, bytes) -> bool",
+        "delete": "(bytes) -> bool",
+        "exists": "(bytes) -> bool",
+        "list_files": "(bytes) -> bytes",
+        "read_bytes": "(bytes) -> bytes",
+        "read_or_default": "(bytes, bytes) -> bytes",
+        "rename": "(bytes, bytes) -> bool",
+        "write_and_verify": "(bytes, bytes) -> bool",
+        "write_atomic": "(bytes, bytes) -> bool",
+        "write_bytes": "(bytes, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "fs"
+      ]
+    },
+    "std/fs/io_uring": {
+      "constants": {
+        "DESC_WORDS": "8",
+        "FLAG_LINK": "1",
+        "FLAG_NONE": "0",
+        "MAX_RING_ENTRIES": "256",
+        "OP_FDATASYNC": "5",
+        "OP_NOP": "6",
+        "OP_READ": "4",
+        "OP_READ_FIXED": "2",
+        "OP_WRITE": "3",
+        "OP_WRITE_FIXED": "1"
+      },
+      "exports": {
+        "batch_len": "(IoBatch) -> int",
+        "batch_new": "(int) -> IoBatch",
+        "batch_push_fdatasync": "(IoBatch, int, bool) -> bool",
+        "batch_push_nop": "(IoBatch, bool) -> bool",
+        "batch_push_read": "(IoBatch, int, int, int, int, bool) -> bool",
+        "batch_push_read_fixed": "(IoBatch, int, int, int, int, int, bool) -> bool",
+        "batch_push_write": "(IoBatch, int, int, int, int, bool) -> bool",
+        "batch_push_write_fixed": "(IoBatch, int, int, int, int, int, bool) -> bool",
+        "batch_reset": "(IoBatch) -> unit",
+        "batch_result_at": "(IoBatch, int) -> int",
+        "clamp_entries": "(int) -> int",
+        "ring_close": "(IoRing) -> bool",
+        "ring_is_kernel_uring": "(IoRing) -> bool",
+        "ring_open": "(int) -> IoRing",
+        "ring_open_fallback": "(int) -> IoRing",
+        "ring_register_bufs": "(IoRing, bytes, bytes) -> int",
+        "ring_submit_batch": "(IoRing, IoBatch, bytes) -> int",
+        "ring_submit_kernel": "(IoRing, IoBatch, bytes) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "fs"
+      ]
+    },
+    "std/fs/log_arena": {
+      "constants": {
+        "BLOCK_SIZE": "4096",
+        "FRAME_ALIGN": "8",
+        "FRAME_HEADER_SIZE": "24",
+        "MAX_ARENA_BLOCKS": "256",
+        "MAX_ARENA_BYTES": "1048576"
+      },
+      "exports": {
+        "align_up_4k": "(int) -> int",
+        "align_up_8": "(int) -> int",
+        "arena_append": "(LogArena, int, int, bytes) -> bool",
+        "arena_as_view": "(LogArena) -> bytes",
+        "arena_can_fit": "(LogArena, int) -> bool",
+        "arena_flush_bytes": "(LogArena) -> bytes",
+        "arena_new": "(int) -> LogArena",
+        "arena_remaining": "(LogArena) -> int",
+        "arena_reset": "(LogArena) -> unit",
+        "arena_seal_aligned": "(LogArena) -> int",
+        "crc32c_slice": "(bytes, int, int) -> int",
+        "frame_wire_size": "(int) -> int",
+        "is_aligned_4k": "(int) -> bool",
+        "read_frame_at": "(bytes, int) -> LogFrame",
+        "scan_log_recovery": "(bytes) -> RecoveryReport"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/html/builder": {
+      "constants": {},
+      "exports": {
+        "html_attr": "(HtmlBuilder, bytes, bytes) -> unit",
+        "html_attr_bool": "(HtmlBuilder, bytes) -> unit",
+        "html_attr_href": "(HtmlBuilder, bytes, bytes) -> unit",
+        "html_attr_i64": "(HtmlBuilder, bytes, int) -> unit",
+        "html_close": "(HtmlBuilder, bytes) -> unit",
+        "html_doctype": "(HtmlBuilder) -> unit",
+        "html_escape": "(bytes) -> bytes",
+        "html_finish": "(HtmlBuilder) -> bytes",
+        "html_i64": "(HtmlBuilder, int) -> unit",
+        "html_new": "(int) -> HtmlBuilder",
+        "html_open": "(HtmlBuilder, bytes) -> unit",
+        "html_raw_trusted": "(HtmlBuilder, bytes) -> unit",
+        "html_safe_href": "(bytes) -> bool",
+        "html_text": "(HtmlBuilder, bytes) -> unit",
+        "html_void": "(HtmlBuilder, bytes) -> unit"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/client": {
+      "constants": {},
+      "exports": {
+        "get": "(bytes) -> bytes",
+        "get_or_default": "(bytes, bytes) -> bytes",
+        "get_with_retry": "(bytes, int, int) -> bytes",
+        "is_ok": "(int) -> bool",
+        "is_retryable": "(int) -> bool",
+        "last_status": "() -> int",
+        "post": "(bytes, bytes) -> bytes",
+        "race_get": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc",
+        "async",
+        "http"
+      ]
+    },
+    "std/http/client_wire": {
+      "constants": {},
+      "exports": {
+        "build_tls_spec": "(bytes, bytes, bytes) -> bytes",
+        "format_http_request": "(bytes, bytes, int, bytes, bytes, bytes, bool) -> bytes",
+        "is_redirect_status": "(int) -> bool",
+        "is_retryable_status": "(int) -> bool",
+        "parse_response_head": "(bytes) -> ParsedResponseHead",
+        "parse_url": "(bytes) -> ParsedUrl",
+        "resolve_redirect_url": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/encoding": {
+      "constants": {
+        "ALLOW_ALL": "15",
+        "ALLOW_BROTLI": "4",
+        "ALLOW_DEFLATE": "1",
+        "ALLOW_GZIP": "2",
+        "ALLOW_STANDARD": "11",
+        "ALLOW_ZSTD": "8",
+        "DEFAULT_MAX_DECOMPRESS": "16777216",
+        "DEFAULT_MAX_RATIO": "100",
+        "DEFAULT_MIN_COMPRESS": "256",
+        "ENC_BROTLI": "3",
+        "ENC_DEFLATE": "1",
+        "ENC_GZIP": "2",
+        "ENC_IDENTITY": "0",
+        "ENC_UNKNOWN": "-1",
+        "ENC_ZSTD": "4",
+        "MAX_BOMB_CEILING": "67108864"
+      },
+      "exports": {
+        "compute_bomb_limit": "(int, int, int) -> int",
+        "encoding_name": "(int) -> bytes",
+        "is_compressible_content_type": "(bytes) -> bool",
+        "negotiate_encoding": "(bytes, int) -> int",
+        "parse_content_encoding": "(bytes) -> int",
+        "parse_encoding_token": "(bytes) -> int",
+        "parse_qvalue_milli": "(bytes, int, int) -> int",
+        "vary_accept_encoding": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/fetch": {
+      "constants": {},
+      "exports": {
+        "conn_close": "(HttpConn) -> unit",
+        "conn_is_open": "(HttpConn) -> bool",
+        "conn_request": "(HttpConn, bytes, bytes, bytes, bytes, bool) -> HttpResponse",
+        "conn_set_timeout": "(HttpConn, int) -> bool",
+        "connect_http": "(bytes, int) -> HttpConn",
+        "connect_http_timeout": "(bytes, int, int, int) -> HttpConn",
+        "get": "(bytes) -> HttpResponse",
+        "post": "(bytes, bytes) -> HttpResponse",
+        "request": "(bytes, bytes, bytes, bytes) -> HttpResponse",
+        "request_once": "(bytes, bytes, bytes, bytes) -> HttpResponse",
+        "request_once_timeout": "(bytes, bytes, bytes, bytes, int, int) -> HttpResponse",
+        "request_timeout": "(bytes, bytes, bytes, bytes, int, int) -> HttpResponse",
+        "request_with_retry": "(bytes, bytes, bytes, bytes, int, int) -> HttpResponse",
+        "response_header": "(HttpResponse, bytes) -> bytes",
+        "tls_request": "(bytes, bytes, bytes, bytes) -> HttpResponse"
+      },
+      "permissions": [
+        "alloc",
+        "clock",
+        "fs",
+        "http",
+        "net"
+      ]
+    },
+    "std/http/h2": {
+      "constants": {},
+      "exports": {
+        "h2_encode_data_frames": "(int, bytes, bool, int) -> bytes",
+        "h2_encode_frame": "(int, int, int, bytes) -> bytes",
+        "h2_encode_goaway": "(int, int, bytes) -> bytes",
+        "h2_encode_headers_frames": "(int, bytes, bool, int) -> bytes",
+        "h2_encode_ping": "(bytes, bool) -> bytes",
+        "h2_encode_rst_stream": "(int, int) -> bytes",
+        "h2_encode_settings": "(int, int, int, bool) -> bytes",
+        "h2_encode_settings_ack": "() -> bytes",
+        "h2_encode_window_update": "(int, int) -> bytes",
+        "h2_has_preface": "(bytes) -> bool",
+        "h2_is_upgrade_request": "(bytes) -> bool",
+        "h2_parse_frame": "(bytes, int, int) -> H2Frame",
+        "h2_parse_goaway": "(bytes) -> H2Goaway",
+        "h2_parse_rst_stream": "(bytes) -> int",
+        "h2_parse_settings": "(bytes) -> H2Settings",
+        "h2_parse_window_update": "(bytes) -> int",
+        "h2_preface": "() -> bytes",
+        "h2_window_add": "(int, int) -> int",
+        "h2_window_consume": "(int, int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/hpack": {
+      "constants": {},
+      "exports": {
+        "hpack_decode": "(HpackTable, bytes) -> HpackDecoded",
+        "hpack_encode": "(HpackTable, bytes, bool) -> bytes",
+        "hpack_table_new": "(int) -> HpackTable",
+        "hpack_table_set_max_size": "(HpackTable, int) -> bool",
+        "huffman_decode": "(bytes) -> HpackBytes",
+        "huffman_encode": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/serve": {
+      "constants": {},
+      "exports": {
+        "accept": "(int) -> int",
+        "close": "(int) -> unit",
+        "listen": "(bytes, int) -> int",
+        "listen_reuseport": "(bytes, int) -> int",
+        "listener_fd": "(int) -> int",
+        "listener_port": "(int) -> int",
+        "mux_close": "(int) -> unit",
+        "mux_create": "() -> int",
+        "mux_ctl": "(int, int, int, int, int) -> bool",
+        "mux_wait": "(int, buf, int, int) -> int",
+        "pack_poll_fd": "(int, int) -> int",
+        "parse_buffered_request_at": "(bytes, int, int, buf) -> HttpRequest",
+        "poll_entry_fd": "(int) -> int",
+        "poll_entry_revents": "(int) -> int",
+        "poll_fds": "(buf, int, int) -> int",
+        "read_request": "(int, bytes) -> HttpRequest",
+        "recv_into": "(int, bytes) -> int",
+        "set_nonblock": "(int, bool) -> bool",
+        "signal_fd": "() -> int",
+        "uring_close": "(int) -> unit",
+        "uring_cqe_bid": "(int) -> int",
+        "uring_cqe_flags": "(buf, int) -> int",
+        "uring_cqe_res": "(buf, int) -> int",
+        "uring_cqe_tag": "(buf, int) -> int",
+        "uring_enter": "(int, buf, int, int) -> int",
+        "uring_open": "(int) -> int",
+        "uring_pack_sqe": "(buf, int, int, int, int, int, int) -> bool",
+        "uring_queue": "(int, buf, int, bytes) -> int",
+        "write_all": "(int, bytes) -> bool",
+        "write_chunked": "(int, int, bytes, bytes, bool) -> bool",
+        "write_envelope": "(int, bytes, bool) -> bool",
+        "write_error": "(int, int, bool, bytes) -> bool",
+        "write_raw": "(int, bytes) -> int",
+        "write_slice": "(int, bytes, int, int) -> int",
+        "writev_all": "(int, bytes, int, int, bytes, int, int) -> bool",
+        "writev_slices": "(int, bytes, bytes, buf) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "net"
+      ]
+    },
+    "std/http/server": {
+      "constants": {
+        "STATUS_BAD_REQUEST": "400",
+        "STATUS_CONFLICT": "409",
+        "STATUS_CREATED": "201",
+        "STATUS_FORBIDDEN": "403",
+        "STATUS_INTERNAL_ERROR": "500",
+        "STATUS_METHOD_NOT_ALLOWED": "405",
+        "STATUS_NOT_FOUND": "404",
+        "STATUS_NO_CONTENT": "204",
+        "STATUS_OK": "200",
+        "STATUS_SEE_OTHER": "303",
+        "STATUS_UNAUTHORIZED": "401"
+      },
+      "exports": {
+        "bad_request": "(bytes) -> bytes",
+        "conflict": "(bytes) -> bytes",
+        "created_json": "(bytes) -> bytes",
+        "error_json": "(int, bytes) -> bytes",
+        "form_param": "(bytes, bytes) -> bytes",
+        "header_value": "(bytes, bytes) -> bytes",
+        "html_response": "(int, bytes) -> bytes",
+        "json_response": "(int, bytes) -> bytes",
+        "no_content": "() -> bytes",
+        "not_found": "(bytes) -> bytes",
+        "ok_html": "(bytes) -> bytes",
+        "ok_json": "(bytes) -> bytes",
+        "path_match": "(bytes, bytes) -> bool",
+        "path_param": "(bytes, bytes, bytes) -> bytes",
+        "query_param": "(bytes, bytes) -> bytes",
+        "query_param_decoded": "(bytes, bytes) -> bytes",
+        "response": "(int, bytes, bytes) -> bytes",
+        "response_body": "(bytes) -> bytes",
+        "response_content_type": "(bytes) -> bytes",
+        "response_header": "(bytes, bytes) -> bytes",
+        "response_status": "(bytes) -> int",
+        "response_with_headers": "(int, bytes, bytes, bytes) -> bytes",
+        "see_other": "(bytes) -> bytes",
+        "text_response": "(int, bytes) -> bytes",
+        "with_body": "(bytes, bytes) -> bytes",
+        "with_header": "(bytes, bytes, bytes) -> bytes",
+        "with_headers": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/http/wire": {
+      "constants": {},
+      "exports": {
+        "build_response_prefix": "(int, bytes, bool, bytes, bytes, buf) -> bytes",
+        "build_static_response": "(int, bytes, bytes, bool, bytes, bytes, buf) -> bytes",
+        "decode_chunked_body": "(bytes, buf) -> bytes",
+        "find_content_length_i64": "(bytes, int, int) -> int",
+        "find_header_end": "(bytes) -> int",
+        "find_header_slice": "(bytes, int, int, bytes, buf) -> bool",
+        "find_query_slice": "(bytes, int, int, bytes, buf) -> bool",
+        "format_chunked_response": "(int, bytes, bytes, bool) -> bytes",
+        "format_http_date": "(int) -> bytes",
+        "format_http_response": "(bytes, bool) -> bytes",
+        "format_http_response_dated": "(bytes, bool, bytes, bytes) -> bytes",
+        "header_has_token_ci_slice": "(bytes, int, int, bytes) -> bool",
+        "is_standard_http_method": "(bytes, int, int) -> bool",
+        "parse_query_i64_slice": "(bytes, int, int, bytes, int) -> int",
+        "parse_request_head": "(bytes) -> bytes",
+        "parse_request_span_at": "(bytes, int, int, buf) -> int",
+        "push_fast_response": "(std/alloc/str_buf::StrBuf, int, bytes, bytes, bool, bytes, bytes) -> unit",
+        "push_fast_response_slice": "(std/alloc/str_buf::StrBuf, int, bytes, bytes, int, int, bool, bytes, bytes) -> unit",
+        "push_http_response_dated": "(std/alloc/str_buf::StrBuf, bytes, bool, bytes, bytes) -> unit",
+        "req_content_length": "(bytes) -> int",
+        "req_headers": "(bytes) -> bytes",
+        "req_is_chunked": "(bytes) -> bool",
+        "req_keep_alive": "(bytes) -> bool",
+        "req_method": "(bytes) -> bytes",
+        "req_ok": "(bytes) -> bool",
+        "req_status": "(bytes) -> int",
+        "req_target": "(bytes) -> bytes",
+        "scan_chunked_body_range": "(bytes, int, int) -> int",
+        "status_reason": "(int) -> bytes",
+        "update_template_date": "(bytes, int, bytes) -> unit",
+        "url_encode_into": "(std/alloc/str_buf::StrBuf, bytes) -> unit",
+        "url_push_query_param": "(std/alloc/str_buf::StrBuf, bytes, bytes, bool) -> unit",
+        "write_templated_response": "(bytes, int, bytes, bytes, int, int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/io/console": {
+      "constants": {},
+      "exports": {
+        "env_get": "(bytes) -> bytes",
+        "eprint": "(bytes) -> unit",
+        "eprintln": "(bytes) -> unit",
+        "is_stderr_tty": "() -> bool",
+        "is_stdin_tty": "() -> bool",
+        "is_stdout_tty": "() -> bool",
+        "is_tty": "(int) -> bool",
+        "print": "(bytes) -> unit",
+        "print_i64": "(int) -> unit",
+        "print_kv": "(bytes, int) -> unit",
+        "println": "(bytes) -> unit",
+        "println_i64": "(int) -> unit",
+        "prompt": "(bytes) -> bytes",
+        "prompt_default": "(bytes, bytes) -> bytes",
+        "read_all": "() -> bytes",
+        "read_line": "() -> bytes"
+      },
+      "permissions": [
+        "alloc",
+        "io"
+      ]
+    },
+    "std/io/sys": {
+      "constants": {},
+      "exports": {
+        "assert_or_panic": "(bool, bytes) -> unit",
+        "panic": "(bytes) -> unit",
+        "read_mem_stats": "() -> MemStats"
+      },
+      "permissions": [
+        "alloc",
+        "io"
+      ]
+    },
+    "std/io/term": {
+      "constants": {
+        "STYLE_BLUE": "34",
+        "STYLE_BOLD": "1",
+        "STYLE_CYAN": "36",
+        "STYLE_DIM": "2",
+        "STYLE_GREEN": "32",
+        "STYLE_MAGENTA": "35",
+        "STYLE_RED": "31",
+        "STYLE_YELLOW": "33"
+      },
+      "exports": {
+        "confirm": "(bytes, bool) -> bool",
+        "eprint_styled": "(int, bytes) -> unit",
+        "eprintln_err": "(bytes) -> unit",
+        "eprintln_styled": "(int, bytes) -> unit",
+        "eprintln_warn": "(bytes) -> unit",
+        "print_styled": "(int, bytes) -> unit",
+        "println_bold": "(bytes) -> unit",
+        "println_dim": "(bytes) -> unit",
+        "println_info": "(bytes) -> unit",
+        "println_ok": "(bytes) -> unit",
+        "println_styled": "(int, bytes) -> unit",
+        "prompt_tty": "(bytes, bytes) -> bytes",
+        "use_color": "(int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "io"
+      ]
+    },
+    "std/json/builder": {
+      "constants": {},
+      "exports": {
+        "json_as_bytes": "(JsonBuilder) -> bytes",
+        "json_begin_array": "(JsonBuilder) -> unit",
+        "json_begin_object": "(JsonBuilder) -> unit",
+        "json_bool": "(JsonBuilder, bool) -> unit",
+        "json_end_array": "(JsonBuilder) -> unit",
+        "json_end_object": "(JsonBuilder) -> unit",
+        "json_field_bool": "(JsonBuilder, bytes, bool) -> unit",
+        "json_field_i64": "(JsonBuilder, bytes, int) -> unit",
+        "json_field_null": "(JsonBuilder, bytes) -> unit",
+        "json_field_str": "(JsonBuilder, bytes, bytes) -> unit",
+        "json_field_str_slice": "(JsonBuilder, bytes, bytes, int, int) -> unit",
+        "json_finish": "(JsonBuilder) -> bytes",
+        "json_i64": "(JsonBuilder, int) -> unit",
+        "json_key": "(JsonBuilder, bytes) -> unit",
+        "json_new": "(int) -> JsonBuilder",
+        "json_null": "(JsonBuilder) -> unit",
+        "json_raw": "(JsonBuilder, bytes) -> unit",
+        "json_raw_slice": "(JsonBuilder, bytes, int, int) -> unit",
+        "json_reset": "(JsonBuilder) -> unit",
+        "json_str": "(JsonBuilder, bytes) -> unit",
+        "json_str_slice": "(JsonBuilder, bytes, int, int) -> unit"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/json/parser": {
+      "constants": {
+        "JSON_ARRAY": "5",
+        "JSON_BOOL": "2",
+        "JSON_INVALID": "0",
+        "JSON_NULL": "1",
+        "JSON_NUMBER": "3",
+        "JSON_OBJECT": "6",
+        "JSON_STRING": "4",
+        "MAX_DEPTH": "64"
+      },
+      "exports": {
+        "array_get_span": "(bytes, int, int, int, buf) -> int",
+        "array_i64_at": "(bytes, int, int, int, int) -> int",
+        "array_len": "(bytes, int, int) -> int",
+        "array_raw_at": "(bytes, int, int, int, bytes) -> bytes",
+        "array_string_at": "(bytes, int, int, int, bytes) -> bytes",
+        "get_bool_at": "(bytes, int, int, bytes, bool) -> bool",
+        "get_bool_or": "(bytes, bytes, bool) -> bool",
+        "get_i64_at": "(bytes, int, int, bytes, int) -> int",
+        "get_i64_or": "(bytes, bytes, int) -> int",
+        "get_raw_at": "(bytes, int, int, bytes, bytes) -> bytes",
+        "get_string_at": "(bytes, int, int, bytes, bytes) -> bytes",
+        "get_string_or": "(bytes, bytes, bytes) -> bytes",
+        "has_key": "(bytes, bytes) -> bool",
+        "is_null_span": "(bytes, int, int) -> bool",
+        "object_find_span": "(bytes, int, int, bytes, buf) -> int",
+        "parse_bool_span": "(bytes, int, int) -> int",
+        "parse_i64_span": "(bytes, int, int, int) -> int",
+        "skip_value": "(bytes, int, int) -> int",
+        "unescape_string": "(bytes, int, int) -> bytes",
+        "validate": "(bytes) -> bool",
+        "value_kind": "(bytes, int, int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/math/decimal": {
+      "constants": {
+        "MAX_SCALE": "18",
+        "ROUND_CEIL": "4",
+        "ROUND_FLOOR": "3",
+        "ROUND_HALF_EVEN": "0",
+        "ROUND_HALF_UP": "1",
+        "ROUND_TRUNC": "2"
+      },
+      "exports": {
+        "dec_abs": "(Decimal) -> Decimal",
+        "dec_add": "(Decimal, Decimal) -> Decimal",
+        "dec_cmp": "(Decimal, Decimal) -> int",
+        "dec_div": "(Decimal, Decimal, int, int) -> Decimal",
+        "dec_eq": "(Decimal, Decimal) -> bool",
+        "dec_format": "(Decimal) -> bytes",
+        "dec_from_f64": "(f64, int) -> Decimal",
+        "dec_from_i64": "(int) -> Decimal",
+        "dec_ge": "(Decimal, Decimal) -> bool",
+        "dec_gt": "(Decimal, Decimal) -> bool",
+        "dec_invalid": "() -> Decimal",
+        "dec_is_neg": "(Decimal) -> bool",
+        "dec_is_zero": "(Decimal) -> bool",
+        "dec_le": "(Decimal, Decimal) -> bool",
+        "dec_lt": "(Decimal, Decimal) -> bool",
+        "dec_mul": "(Decimal, Decimal) -> Decimal",
+        "dec_neg": "(Decimal) -> Decimal",
+        "dec_new": "(int, int) -> Decimal",
+        "dec_normalize": "(Decimal) -> Decimal",
+        "dec_parse": "(bytes) -> Decimal",
+        "dec_rescale": "(Decimal, int, int) -> Decimal",
+        "dec_sub": "(Decimal, Decimal) -> Decimal",
+        "dec_to_f64": "(Decimal) -> f64",
+        "dec_zero": "() -> Decimal",
+        "format_f64": "(f64, int) -> bytes",
+        "parse_f64": "(bytes) -> f64"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/math/float": {
+      "constants": {},
+      "exports": {
+        "abs": "(f64) -> f64",
+        "approx_eq": "(f64, f64, f64) -> bool",
+        "atan": "(f64) -> f64",
+        "atan2": "(f64, f64) -> f64",
+        "ceil": "(f64) -> f64",
+        "clamp": "(f64, f64, f64) -> f64",
+        "copysign": "(f64, f64) -> f64",
+        "cos": "(f64) -> f64",
+        "euler_e": "() -> f64",
+        "exp": "(f64) -> f64",
+        "floor": "(f64) -> f64",
+        "frac_pi_2": "() -> f64",
+        "frac_pi_4": "() -> f64",
+        "from_bits": "(int) -> f64",
+        "from_i64": "(int) -> f64",
+        "hypot": "(f64, f64) -> f64",
+        "inf": "() -> f64",
+        "is_finite": "(f64) -> bool",
+        "is_inf": "(f64) -> bool",
+        "is_nan": "(f64) -> bool",
+        "ldexp2": "(f64, int) -> f64",
+        "lerp": "(f64, f64, f64) -> f64",
+        "ln": "(f64) -> f64",
+        "ln10": "() -> f64",
+        "ln2": "() -> f64",
+        "log10": "(f64) -> f64",
+        "log2": "(f64) -> f64",
+        "max": "(f64, f64) -> f64",
+        "min": "(f64, f64) -> f64",
+        "nan": "() -> f64",
+        "neg": "(f64) -> f64",
+        "neg_inf": "() -> f64",
+        "pi": "() -> f64",
+        "pow": "(f64, f64) -> f64",
+        "round": "(f64) -> f64",
+        "signum": "(f64) -> f64",
+        "sin": "(f64) -> f64",
+        "sqrt": "(f64) -> f64",
+        "sqrt2": "() -> f64",
+        "tan": "(f64) -> f64",
+        "tau": "() -> f64",
+        "to_bits": "(f64) -> int",
+        "to_i64": "(f64) -> int",
+        "trunc": "(f64) -> f64"
+      },
+      "permissions": []
+    },
+    "std/net/dns": {
+      "constants": {},
+      "exports": {
+        "build_a_query": "(int, bytes) -> bytes",
+        "build_aaaa_query": "(int, bytes) -> bytes",
+        "format_ipv4": "(int) -> bytes",
+        "format_ipv6": "(bytes) -> bytes",
+        "lookup_hosts_file": "(bytes, bytes) -> int",
+        "lookup_hosts_file_ipv6": "(bytes, bytes) -> bytes",
+        "parse_a_response": "(bytes, int) -> int",
+        "parse_aaaa_response": "(bytes, int) -> bytes",
+        "parse_ipv6": "(bytes) -> bytes",
+        "parse_resolv_conf": "(bytes) -> int",
+        "resolve_ipv4": "(bytes) -> int",
+        "resolve_ipv4_timeout": "(bytes, int) -> int",
+        "resolve_ipv4_via": "(bytes, int, int) -> int",
+        "resolve_ipv4_via_timeout": "(bytes, int, int, int) -> int",
+        "resolve_ipv6": "(bytes) -> bytes",
+        "resolve_ipv6_timeout": "(bytes, int) -> bytes",
+        "resolve_ipv6_via_timeout": "(bytes, int, int, int) -> bytes"
+      },
+      "permissions": [
+        "alloc",
+        "fs",
+        "net"
+      ]
+    },
+    "std/net/socket": {
+      "constants": {},
+      "exports": {
+        "close": "(int) -> unit",
+        "connect": "(bytes) -> int",
+        "race_connect": "(bytes, bytes) -> int",
+        "recv": "(int) -> bytes",
+        "request_reply": "(bytes, bytes) -> bytes",
+        "send": "(int, bytes) -> bool",
+        "send_with_retry": "(int, bytes, int, int) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "async",
+        "net"
+      ]
+    },
+    "std/net/tcp": {
+      "constants": {},
+      "exports": {
+        "accept": "(int) -> int",
+        "close": "(int) -> unit",
+        "connect": "(bytes, int) -> int",
+        "connect_ip": "(int, int) -> int",
+        "connect_ip_timeout": "(int, int, int) -> int",
+        "connect_ipv6": "(bytes, int) -> int",
+        "connect_ipv6_timeout": "(bytes, int, int) -> int",
+        "connect_timeout": "(bytes, int, int) -> int",
+        "listen_dual_stack": "(int) -> int",
+        "listen_v6": "(bytes, int) -> int",
+        "poll_ready": "(int, bool, int) -> int",
+        "read": "(int, int) -> bytes",
+        "read_into": "(int, bytes) -> int",
+        "read_timeout": "(int, int, int) -> bytes",
+        "set_nonblocking": "(int, bool) -> bool",
+        "set_timeout": "(int, int) -> bool",
+        "write_all": "(int, bytes) -> bool",
+        "write_all_timeout": "(int, bytes, int) -> bool",
+        "write_nb": "(int, bytes, int, int) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "fs",
+        "net"
+      ]
+    },
+    "std/proc/cmd": {
+      "constants": {},
+      "exports": {
+        "argv_join2": "(bytes, bytes) -> bytes",
+        "argv_join3": "(bytes, bytes, bytes) -> bytes",
+        "argv_push": "(bytes, bytes) -> bytes",
+        "close_pipes": "(Child) -> unit",
+        "close_stdin": "(Child) -> unit",
+        "exec_inherit": "(bytes, bytes) -> int",
+        "exec_replace": "(bytes) -> int",
+        "is_exit_ok": "(int) -> bool",
+        "kill": "(Child) -> bool",
+        "kill_pid": "(int) -> bool",
+        "read_all_pipe": "(int, int) -> bytes",
+        "read_stderr_chunk": "(Child, int) -> bytes",
+        "read_stdout_chunk": "(Child, int) -> bytes",
+        "run_capture": "(bytes, bytes, bytes) -> Output",
+        "spawn_inherit": "(bytes, bytes) -> int",
+        "spawn_piped": "(bytes, bytes) -> Child",
+        "wait": "(Child) -> int",
+        "wait_pid": "(int) -> int",
+        "write_stdin": "(Child, bytes) -> int",
+        "write_stdin_all": "(Child, bytes) -> bool"
+      },
+      "permissions": [
+        "alloc",
+        "proc"
+      ]
+    },
+    "std/proto/wire": {
+      "constants": {},
+      "exports": {
+        "pb_append_raw": "(std/alloc/str_buf::StrBuf, bytes) -> unit",
+        "pb_collect_unknown": "(bytes, buf, int) -> bytes",
+        "pb_decode_packed_varints": "(bytes, int, int, buf, int) -> int",
+        "pb_decode_varint": "(bytes, int) -> PbVarint",
+        "pb_field_bytes": "(bytes, PbField) -> bytes",
+        "pb_field_raw": "(bytes, PbField) -> bytes",
+        "pb_get_bytes": "(bytes, int) -> PbBytes",
+        "pb_get_fixed32": "(bytes, int) -> PbInt",
+        "pb_get_fixed64": "(bytes, int) -> PbInt",
+        "pb_get_sint64": "(bytes, int) -> PbInt",
+        "pb_get_varint": "(bytes, int) -> PbInt",
+        "pb_next_field": "(bytes, int) -> PbField",
+        "pb_put_bool": "(std/alloc/str_buf::StrBuf, int, bool) -> bool",
+        "pb_put_bytes": "(std/alloc/str_buf::StrBuf, int, bytes) -> bool",
+        "pb_put_fixed32": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_fixed64": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_packed_fixed32": "(std/alloc/str_buf::StrBuf, int, buf, int) -> bool",
+        "pb_put_packed_fixed64": "(std/alloc/str_buf::StrBuf, int, buf, int) -> bool",
+        "pb_put_packed_varints": "(std/alloc/str_buf::StrBuf, int, buf, int) -> bool",
+        "pb_put_sint32": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_sint64": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_tag": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_varint": "(std/alloc/str_buf::StrBuf, int, int) -> bool",
+        "pb_put_varint_raw": "(std/alloc/str_buf::StrBuf, int) -> unit",
+        "pb_validate": "(bytes, int) -> bool",
+        "zigzag_decode_i32": "(int) -> int",
+        "zigzag_decode_i64": "(int) -> int",
+        "zigzag_encode_i32": "(int) -> int",
+        "zigzag_encode_i64": "(int) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/rand/prng": {
+      "constants": {
+        "SEED_A": "42",
+        "SEED_B": "99"
+      },
+      "exports": {
+        "next_bounded": "(int) -> int",
+        "next_i64": "() -> int",
+        "next_range": "(int, int) -> int"
+      },
+      "permissions": [
+        "rng"
+      ]
+    },
+    "std/sim/world": {
+      "constants": {
+        "ERR_CLOCK_REGRESSED": "-1",
+        "ERR_COUNT_MISMATCH": "-2",
+        "MIN_CAP": "8",
+        "PCT_MAX": "100"
+      },
+      "exports": {
+        "sim_delivery_summary": "(int, int, int, int, int) -> int",
+        "sim_timer_order_demo": "(buf, buf) -> buf",
+        "world_delivered": "(SimWorld) -> int",
+        "world_inject_fault_pct": "(int) -> bool",
+        "world_new": "(int, int, int, int) -> SimWorld",
+        "world_now": "(SimWorld) -> int",
+        "world_pending": "(SimWorld) -> int",
+        "world_schedule_at": "(SimWorld, int, int) -> int",
+        "world_scheduled": "(SimWorld) -> int",
+        "world_send": "(SimWorld, int) -> int",
+        "world_step_or": "(SimWorld, int) -> int"
+      },
+      "permissions": [
+        "alloc",
+        "rng"
+      ]
+    },
+    "std/text/regex": {
+      "constants": {},
+      "exports": {
+        "regex_compile": "(bytes) -> Regex",
+        "regex_find": "(Regex, bytes, int) -> RegexMatch",
+        "regex_full_match": "(Regex, bytes) -> bool",
+        "regex_is_match": "(Regex, bytes) -> bool",
+        "regex_is_valid": "(Regex) -> bool",
+        "regex_match_pattern": "(bytes, bytes) -> bool",
+        "regex_replace_all": "(Regex, bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/text/str": {
+      "constants": {},
+      "exports": {
+        "contains": "(bytes, bytes) -> bool",
+        "ends_with": "(bytes, bytes) -> bool",
+        "format_i64": "(int) -> bytes",
+        "format_iso8601_utc": "(int) -> bytes",
+        "index_of": "(bytes, bytes) -> int",
+        "is_valid_i64": "(bytes) -> bool",
+        "parse_i64": "(bytes) -> int",
+        "replace": "(bytes, bytes, bytes) -> bytes",
+        "split_at": "(bytes, bytes, int) -> bytes",
+        "split_count": "(bytes, bytes) -> int",
+        "starts_with": "(bytes, bytes) -> bool",
+        "to_lower": "(bytes) -> bytes",
+        "to_upper": "(bytes) -> bytes",
+        "trim": "(bytes) -> bytes",
+        "trim_end": "(bytes) -> bytes",
+        "trim_start": "(bytes) -> bytes",
+        "url_decode": "(bytes) -> bytes",
+        "url_encode": "(bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/text/url": {
+      "constants": {},
+      "exports": {
+        "form_decode_component": "(bytes) -> bytes",
+        "form_encode_component": "(bytes) -> bytes",
+        "query_builder_add": "(QueryBuilder, bytes, bytes) -> unit",
+        "query_builder_finish": "(QueryBuilder) -> bytes",
+        "query_builder_new": "() -> QueryBuilder",
+        "query_get": "(bytes, bytes) -> bytes",
+        "query_has": "(bytes, bytes) -> bool",
+        "url_format": "(ParsedUrl) -> bytes",
+        "url_parse": "(bytes) -> ParsedUrl"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/time/clock": {
+      "constants": {
+        "DEFAULT_NOW_MS": "1000"
+      },
+      "exports": {
+        "deadline_reached": "(int, int) -> bool",
+        "elapsed_ms": "(int) -> int",
+        "elapsed_ns": "(int) -> int",
+        "mono_deadline_reached": "(int, int) -> bool",
+        "mono_elapsed_ms": "(int) -> int",
+        "mono_elapsed_ns": "(int) -> int",
+        "mono_ms": "() -> int",
+        "mono_ns": "() -> int",
+        "now_ms": "() -> int",
+        "now_ns": "() -> int",
+        "now_sec": "() -> int",
+        "sleep_ms": "(int) -> unit"
+      },
+      "permissions": [
+        "alloc",
+        "clock"
+      ]
+    },
+    "std/time/datetime": {
+      "constants": {
+        "INVALID_OFFSET": "-999999"
+      },
+      "exports": {
+        "add_days": "(DateTime, int) -> DateTime",
+        "add_seconds": "(DateTime, int) -> DateTime",
+        "day_of_week": "(int) -> int",
+        "day_of_year": "(int, int, int) -> int",
+        "days_from_civil": "(int, int, int) -> int",
+        "days_in_month": "(int, int) -> int",
+        "format_date": "(DateTime) -> bytes",
+        "format_rfc3339": "(DateTime) -> bytes",
+        "from_unix_ns": "(int, int) -> DateTime",
+        "from_unix_secs": "(int, int) -> DateTime",
+        "iana_offset_secs": "(bytes, int) -> int",
+        "in_timezone": "(DateTime, bytes) -> DateTime",
+        "is_leap_year": "(int) -> bool",
+        "parse_rfc3339": "(bytes) -> DateTime",
+        "with_offset": "(DateTime, int) -> DateTime"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/toml/parser": {
+      "constants": {
+        "TOML_VAL_ARRAY": "4",
+        "TOML_VAL_BOOL": "3",
+        "TOML_VAL_INT": "2",
+        "TOML_VAL_STR": "1"
+      },
+      "exports": {
+        "toml_get_array_item": "(TomlDoc, bytes, int) -> bytes",
+        "toml_get_array_len": "(TomlDoc, bytes) -> int",
+        "toml_get_bool": "(TomlDoc, bytes, bool) -> bool",
+        "toml_get_int": "(TomlDoc, bytes, int) -> int",
+        "toml_get_str": "(TomlDoc, bytes, bytes) -> bytes",
+        "toml_has_key": "(TomlDoc, bytes) -> bool",
+        "toml_key_at": "(TomlDoc, int) -> bytes",
+        "toml_key_count": "(TomlDoc) -> int",
+        "toml_ok": "(TomlDoc) -> bool",
+        "toml_parse": "(bytes) -> TomlDoc",
+        "toml_parse_probe": "(bytes, bytes) -> bytes",
+        "toml_value_kind": "(TomlDoc, bytes) -> int"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/xml/doc": {
+      "constants": {
+        "XML_CDATA": "3",
+        "XML_COMMENT": "4",
+        "XML_ELEMENT": "1",
+        "XML_PI": "5",
+        "XML_TEXT": "2"
+      },
+      "exports": {
+        "parse_xml": "(bytes) -> bytes",
+        "xml_attr_count": "(bytes, int) -> int",
+        "xml_attr_get": "(bytes, int, bytes) -> bytes",
+        "xml_attr_name": "(bytes, int, int) -> bytes",
+        "xml_attr_ns_uri": "(bytes, int, int) -> bytes",
+        "xml_attr_val": "(bytes, int, int) -> bytes",
+        "xml_escape_attr": "(bytes) -> bytes",
+        "xml_escape_text": "(bytes) -> bytes",
+        "xml_first_child": "(bytes, int) -> int",
+        "xml_is_valid": "(bytes) -> bool",
+        "xml_kind": "(bytes, int) -> int",
+        "xml_local_name": "(bytes, int) -> bytes",
+        "xml_name": "(bytes, int) -> bytes",
+        "xml_next_sibling": "(bytes, int) -> int",
+        "xml_node_count": "(bytes) -> int",
+        "xml_ns_uri": "(bytes, int) -> bytes",
+        "xml_parent": "(bytes, int) -> int",
+        "xml_root": "(bytes) -> int",
+        "xml_roundtrip": "(bytes, int) -> bytes",
+        "xml_serialize": "(bytes, int) -> bytes",
+        "xml_text": "(bytes, int) -> bytes",
+        "xml_validate_dom": "(bytes) -> bool"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    },
+    "std/xml/xpath": {
+      "constants": {
+        "XP_BOOL": "3",
+        "XP_ERR": "4",
+        "XP_NODESET": "0",
+        "XP_NUMBER": "2",
+        "XP_STRING": "1"
+      },
+      "exports": {
+        "xpath_count": "(bytes, bytes) -> int",
+        "xpath_env_bind": "(bytes, bytes, bytes) -> bytes",
+        "xpath_env_get": "(bytes, bytes) -> bytes",
+        "xpath_eval": "(bytes, int, bytes) -> bytes",
+        "xpath_eval_bool": "(bytes, bytes) -> bool",
+        "xpath_eval_env": "(bytes, int, int, int, bytes, bytes) -> bytes",
+        "xpath_eval_i64": "(bytes, bytes, int) -> int",
+        "xpath_select_text": "(bytes, bytes) -> bytes",
+        "xpath_select_texts_nl": "(bytes, bytes) -> bytes",
+        "xpath_val_attr_idx": "(bytes, int) -> int",
+        "xpath_val_node_id": "(bytes, int) -> int",
+        "xpath_val_nodeset_len": "(bytes) -> int",
+        "xpath_val_to_bool": "(bytes, bytes) -> bool",
+        "xpath_val_to_i64": "(bytes, bytes) -> int",
+        "xpath_val_to_string": "(bytes, bytes) -> bytes"
+      },
+      "permissions": [
+        "alloc"
+      ]
+    }
+  }
+}

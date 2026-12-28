@@ -151,3 +151,5 @@ if errors:
 PY
 
 echo "Self-hosted hygiene gate passed (100% Terrane Plates; std/ext layering, export-overlap & spec-strength ratchet clean)."
+
+python3 "$ROOT_DIR/scripts/check-api-compat.py"

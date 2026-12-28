@@ -2,6 +2,7 @@
 /site-dist
 **/.terrane/*
 !/.terrane/spec-strength-baseline.txt
+!/.terrane/api-compat-1.0-baseline.json
 **/.trn/build/
 **/*.rs.bk
 *.cwasm

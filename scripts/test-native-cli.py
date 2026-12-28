@@ -30909,6 +30909,59 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 seen_db = marker.read_text(encoding="utf-8")
                 assert seen_db == "postgres://terrane:terrane@127.0.0.1:5432/app", f"unexpected child env: {seen_db!r}"
 
+    def test_1_0_compat_ratchet_plates_dir_and_json_envelopes(self) -> None:
+        # 1. Verify 1.0 API/CLI/MCP compatibility ratchet against frozen baseline
+        r_compat = run_cmd([sys.executable, str(self.repo_root / "scripts/check-api-compat.py")], cwd=self.repo_root)
+        assert b"1.0 API compatibility ratchet passed" in r_compat.stdout, r_compat.stdout
+
+        # 2. Verify standardized `"ok": true` JSON envelopes on `std list` and `init`
+        r_std = run_cmd([self.terrane, "std", "list", "alloc", "--json"], cwd=self.repo_root)
+        std_j = json.loads(r_std.stdout.decode("utf-8"))
+        assert std_j.get("ok") is True and std_j.get("count", 0) > 0 and isinstance(std_j.get("modules"), list), std_j
+
+        with tempfile.TemporaryDirectory(prefix="terrane-1-0-compat-") as td:
+            root = Path(td)
+            plates_root = str(self.repo_root / "plates")
+
+            # 3. Verify DEFLATE-packed scaffold templates inflate intact for --web and --weir + `"ok": true`
+            pave_dir = root / "pave_app"
+            r_pave = run_cmd([self.terrane, "init", str(pave_dir), "--web", "--json"], cwd=root)
+            pj = json.loads(r_pave.stdout.decode("utf-8"))
+            assert pj.get("ok") is True and pj.get("mode") == "web", pj
+            assert "# AGENTS.md" in (pave_dir / "AGENTS.md").read_text(encoding="utf-8")
+            assert "Pave Architect" in (pave_dir / ".agents/skills/pave-architect/SKILL.md").read_text(encoding="utf-8")
+
+            weir_dir = root / "weir_app"
+            r_weir = run_cmd([self.terrane, "init", str(weir_dir), "--weir", "--json"], cwd=root)
+            wj = json.loads(r_weir.stdout.decode("utf-8"))
+            assert wj.get("ok") is True and wj.get("mode") == "weir", wj
+            assert "Weir Architect" in (weir_dir / ".agents/skills/weir-architect/SKILL.md").read_text(encoding="utf-8")
+
+            # 4. Verify TERRANE_PLATES_DIR and --plates-dir work across verify/test/run/build with zero symlinks
+            mob_dir = root / "mob_env_demo"
+            r_mob = run_cmd([self.terrane, "init", str(mob_dir), "--mobile", "--json"], cwd=root)
+            mj = json.loads(r_mob.stdout.decode("utf-8"))
+            assert mj.get("ok") is True and mj.get("mode") == "mobile", mj
+
+            env_p = dict(os.environ)
+            env_p["TERRANE_PLATES_DIR"] = plates_root
+            run_cmd([self.terrane, "verify", "."], cwd=mob_dir, env=env_p)
+            run_cmd([self.terrane, "test", "."], cwd=mob_dir, env=env_p)
+            r_selftest = run_cmd([self.terrane, "run", ".", "--", "--selftest"], cwd=mob_dir, env=env_p)
+            assert b"pave mobile selftest ok" in r_selftest.stdout, r_selftest.stdout
+
+            # Also verify explicit --plates-dir flag without TERRANE_PLATES_DIR env var
+            clean_env = dict(os.environ)
+            clean_env.pop("TERRANE_PLATES_DIR", None)
+            run_cmd([self.terrane, "verify", ".", "--plates-dir", plates_root], cwd=mob_dir, env=clean_env)
+            out_bin = root / exe("mob_cli_flag")
+            run_cmd(
+                [self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", plates_root, "-o", str(out_bin)],
+                cwd=mob_dir,
+                env=clean_env,
+            )
+            assert out_bin.exists() and out_bin.stat().st_size > 1024
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31051,6 +31104,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_servicebus_amqp1_cbs_and_weir_conn,
             self.test_spec_coverage_and_dwarf_crash_symbolication,
             self.test_docker_oci_bundle_gen_and_dev_compose,
+            self.test_1_0_compat_ratchet_plates_dir_and_json_envelopes,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

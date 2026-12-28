@@ -560,7 +560,7 @@
       (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
       (if json
         (then
-          (do (call std/alloc/str_buf::str_buf_push_bytes out "{\"count\":"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "{\"ok\":true,\"count\":"))
           (do (call std/alloc/str_buf::str_buf_push_i64 out count))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"modules\":["))
           (do (call std/alloc/str_buf::str_buf_push_bytes out body_bytes))

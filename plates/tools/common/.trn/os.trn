@@ -173,12 +173,57 @@
       (if (host fs.exists m) (then (ret p)))
       (ret (alloc_bytes 0))))
 
-  (fn bundled_plates_root
+  (fn argv_plates_dir_opt
     (params)
-    (eff alloc fs)
+    (eff alloc io)
     (ens (le (len result) 1024))
     (ret bytes)
     (body
+      (let raw (host io.args))
+      (let n (len raw))
+      (let_mut pos 0)
+      (let_mut expect_val false)
+      (let_mut g 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 256))) (decreases (sub 256 g)) (and (lt pos n) (lt g 256))
+        (let z (call cur::index_of_byte raw pos n 0))
+        (let end_p (select (ge z pos) z n))
+        (let tlen (sub end_p pos))
+        (if expect_val
+          (then
+            (if (and (gt tlen 0) (le tlen 1024))
+              (then (ret (call normalize_slashes (subslice_bytes raw pos tlen)))))
+            (ret (alloc_bytes 0))))
+        (if (call cur::slices_eq raw pos tlen "--" 0 2)
+          (then (ret (alloc_bytes 0))))
+        (if (or (call cur::slices_eq raw pos tlen "--plates-dir" 0 12) (call cur::slices_eq raw pos tlen "--specs-dir" 0 11))
+          (then (set expect_val true))
+          (elif (and (gt tlen 13) (call cur::slices_eq raw pos 13 "--plates-dir=" 0 13))
+            (let vl (sub tlen 13))
+            (if (le vl 1024) (then (ret (call normalize_slashes (subslice_bytes raw (add pos 13) vl)))))
+            (ret (alloc_bytes 0)))
+          (elif (and (gt tlen 12) (call cur::slices_eq raw pos 12 "--specs-dir=" 0 12))
+            (let vl (sub tlen 12))
+            (if (le vl 1024) (then (ret (call normalize_slashes (subslice_bytes raw (add pos 12) vl)))))
+            (ret (alloc_bytes 0))))
+        (if (lt z 0) (then (break)))
+        (set pos (add z 1))
+        (set g (add g 1)))
+      (ret (alloc_bytes 0))))
+
+  (fn bundled_plates_root
+    (params)
+    (eff alloc io fs)
+    (ens (le (len result) 1024))
+    (ret bytes)
+    (body
+      (let cli_p (call argv_plates_dir_opt))
+      (if (gt (len cli_p) 0) (then (ret cli_p)))
+      (let env_raw (host io.env_get "TERRANE_PLATES_DIR"))
+      (if (and (gt (len env_raw) 0) (le (len env_raw) 1024))
+        (then
+          (let env_p (call normalize_slashes env_raw))
+          (if (and (le (len env_p) 1024) (host fs.exists (call u::path_join2 env_p "std/_plate.trn.v.md")))
+            (then (ret env_p)))))
       (let self_exe (host fs.self_exe))
       (let exe_dir (call inst::parent_dir self_exe))
       (let c1 (call probe_plates_dir exe_dir "plates"))
@@ -213,7 +258,7 @@
 
   (fn link_roots_for_spec
     (params (ref spec_path bytes))
-    (eff alloc fs)
+    (eff alloc io fs)
     (ens (le (len result) 1024))
     (ret bytes)
     (body
@@ -337,6 +382,21 @@
       (do (call sb::str_buf_push_bytes a out_wasm))
       (ret (call exec_sibling_tool "terrane-build" (call sb::str_buf_finish a)))))
 
+  (fn append_plates_dir_arg
+    (params (mut a sb::StrBuf))
+    (eff alloc io)
+    (req (and (ge (get a count) 0) (le (get a count) (len (get a data)))))
+    (ret unit)
+    (body
+      (let pdir (call argv_plates_dir_opt))
+      (if (gt (len pdir) 0)
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a "--plates-dir"))
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a pdir))))
+      (ret unit)))
+
   ; Verifies `target` via sibling `terrane-verify verify <target>`.
   (fn verify_via_sibling
     (params (ref target bytes))
@@ -347,6 +407,7 @@
       (do (call sb::str_buf_push_bytes a "verify"))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a target))
+      (do (call append_plates_dir_arg a))
       (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
 
   ; Verifies a single spec file via sibling `terrane-verify __verify_file_json <path> <out_path>`.
@@ -361,6 +422,7 @@
       (do (call sb::str_buf_push_bytes a spec_path))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a out_path))
+      (do (call append_plates_dir_arg a))
       (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
 
   ; Verifies `target` quietly via sibling `terrane-verify __verify_quiet <target> <1|0>`.
@@ -375,6 +437,7 @@
       (do (call sb::str_buf_push_bytes a target))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
+      (do (call append_plates_dir_arg a))
       (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
 
   ; Proves a bare `.trn` module quietly via sibling `terrane-verify __prove_quiet <trn_path> <1|0>`.
@@ -389,5 +452,6 @@
       (do (call sb::str_buf_push_bytes a trn_path))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
+      (do (call append_plates_dir_arg a))
       (ret (call exec_sibling_tool "terrane-verify" (call sb::str_buf_finish a)))))
 )
