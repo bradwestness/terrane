@@ -42,6 +42,8 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | `--lib` | Scaffold a reusable library Plate instead of an executable entrypoint |
 | `--workspace` | Scaffold a multi-Plate workspace (`plates/` layout) |
 | `--web`, `--pave` | Scaffold a full-stack Pave HATEOAS web application (`views/`, `assets/`, `/healthz`+`/readyz`+`/metrics`, `tests/app_suite.trn.v.md`, and bundled `.agents/skills/pave-architect/SKILL.md`) |
+| `--desktop` | Scaffold a cross-platform Pave Desktop tray + WebView app (`## App`, `core`, compile-time `views/*.html`, `main` on `ffi/pave_desktop/app`, and `tests/app_suite.trn.v.md`) |
+| `--mobile` | Scaffold a cross-platform Pave Mobile app targeting Android (in-process 16 KB ELF64 JNI `.so` + `EncryptedSharedPreferences`) and iOS (`XCFramework` + `WKWebView`) on `ffi/pave_mobile/app` |
 | `--api` | Scaffold a zero-alloc JSON REST API (`ext/http/app`, `ext/pave/{app,ops}`, RFC 9457 `problem+json`, `tests/app_suite.trn.v.md`, and bundled `.agents/skills/pave-architect/SKILL.md`) |
 | `--weir` | Scaffold a complete **Weir** stocks-and-flows app (`topology.md`, `rules/`, `demo`/`simulate`/`monitor` with OTel `/metrics` & `/api/traces`, `tests/`, and bundled `.agents/skills/weir-architect/SKILL.md`) |
 | `--force` | Overwrite existing files in the target directory |

@@ -28005,24 +28005,49 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert bj["id"] == "cc.westness.mobile-notes", bj
             assert bj["target"] == "aarch64-linux-android", bj
 
-            # Verify ARM64 & x86_64 ELF64 jniLibs binaries
+            # Verify ARM64 & x86_64 16 KB page-aligned ELF64 ET_DYN JNI shared libraries
             arm64_so = out_dir / "app/src/main/jniLibs/arm64-v8a/libpave_app.so"
             x64_so = out_dir / "app/src/main/jniLibs/x86_64/libpave_app.so"
             assert arm64_so.exists() and x64_so.exists(), "missing Android jniLibs binaries"
-            arm64_hdr = arm64_so.read_bytes()[:20]
-            x64_hdr = x64_so.read_bytes()[:20]
-            assert arm64_hdr[:4] == b"\x7fELF" and arm64_hdr[4] == 2, f"bad arm64 ELF: {arm64_hdr!r}"
-            assert struct.unpack_from("<H", arm64_hdr, 18)[0] == 183, "expected EM_AARCH64 (183)"
-            assert x64_hdr[:4] == b"\x7fELF" and x64_hdr[4] == 2, f"bad x86_64 ELF: {x64_hdr!r}"
-            assert struct.unpack_from("<H", x64_hdr, 18)[0] == 62, "expected EM_X86_64 (62)"
+            for so_path, exp_machine in ((arm64_so, 183), (x64_so, 62)):
+                raw_so = so_path.read_bytes()
+                assert raw_so[:4] == b"\x7fELF" and raw_so[4] == 2, f"bad ELF64: {so_path}"
+                e_type, e_machine = struct.unpack_from("<HH", raw_so, 16)
+                assert e_type == 3, f"expected ET_DYN (3) for {so_path}, got {e_type}"
+                assert e_machine == exp_machine, f"expected e_machine {exp_machine}, got {e_machine}"
+                e_phoff = struct.unpack_from("<Q", raw_so, 32)[0]
+                e_phentsize, e_phnum = struct.unpack_from("<HH", raw_so, 54)
+                load_aligns: list[int] = []
+                has_dynamic = False
+                gnu_stack_flags: int | None = None
+                for pi in range(e_phnum):
+                    p_type, p_flags, _poff, _pvaddr, _ppaddr, _pfsz, _pmsz, p_align = struct.unpack_from(
+                        "<IIQQQQQQ", raw_so, e_phoff + pi * e_phentsize
+                    )
+                    if p_type == 1:
+                        load_aligns.append(p_align)
+                    elif p_type == 2:
+                        has_dynamic = True
+                    elif p_type == 0x6474E551:
+                        gnu_stack_flags = p_flags
+                assert load_aligns and all(a >= 0x4000 for a in load_aligns), f"expected >=16KB PT_LOAD align: {load_aligns}"
+                assert has_dynamic, f"missing PT_DYNAMIC in {so_path}"
+                assert gnu_stack_flags == 6, f"expected non-exec PT_GNU_STACK (RW=6), got {gnu_stack_flags}"
+                assert b"Java_dev_terrane_pave_PaveNative_runCore\x00" in raw_so[:1024], f"missing JNI symbol in {so_path}"
+                assert b"libpave_app.so\x00" in raw_so[:1024], f"missing SONAME in {so_path}"
 
-            # Verify Android Gradle project files & 128x128 launcher PNG
+            # Verify Android Gradle project files, PaveNative.kt, EncryptedSharedPreferences & 128x128 launcher PNG
             assert (out_dir / "settings.gradle.kts").exists()
             assert (out_dir / "build.gradle.kts").exists()
             assert (out_dir / "gradle.properties").exists()
             app_gradle = (out_dir / "app/build.gradle.kts").read_text(encoding="utf-8")
             assert 'namespace = "cc.westness.mobile_notes"' in app_gradle, app_gradle
-            assert "useLegacyPackaging = true" in app_gradle, app_gradle
+            assert "useLegacyPackaging = false" in app_gradle, app_gradle
+            assert 'implementation("androidx.security:security-crypto:1.1.0-alpha06")' in app_gradle, app_gradle
+            pave_native_kt = (out_dir / "app/src/main/java/dev/terrane/pave/PaveNative.kt").read_text(encoding="utf-8")
+            assert "package dev.terrane.pave" in pave_native_kt
+            assert 'System.loadLibrary("pave_app")' in pave_native_kt
+            assert "external fun runCore(inFd: Int, outFd: Int, envFd: Int): Int" in pave_native_kt
             manifest_xml = (out_dir / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
             assert 'android:label="Pave Mobile Notes"' in manifest_xml, manifest_xml
             assert 'android:exported="true"' in manifest_xml, manifest_xml
@@ -28035,17 +28060,83 @@ Exercises lazy HWM zeroing and returns `0` on success.
             main_kt = (out_dir / "app/src/main/java/cc/westness/mobile_notes/MainActivity.kt").read_text(encoding="utf-8")
             assert "package cc.westness.mobile_notes" in main_kt
             assert 'addJavascriptInterface(PaveBridge(), "PaveAndroid")' in main_kt
-            assert '"--mobile-stdio"' in main_kt
+            assert "PaveNative.runCore(inFd, outFd, envFd)" in main_kt
+            assert "ParcelFileDescriptor.createPipe()" in main_kt
+            assert "ProcessBuilder" not in main_kt
+            assert "EncryptedSharedPreferences.create(" in main_kt
+            assert "MasterKey.KeyScheme.AES256_GCM" in main_kt
+            assert "PrefKeyEncryptionScheme.AES256_SIV" in main_kt
+            assert "PrefValueEncryptionScheme.AES256_GCM" in main_kt
             assert "shouldInterceptRequest" in main_kt and "https://pave.local/media/" in main_kt
             assert "SensorEventListener" in main_kt and "unregisterListener(this)" in main_kt
             assert "sendPermDenied" in main_kt
-            assert 'environment()["PAVE_DATA_DIR"] = filesDir.absolutePath' in main_kt
+            assert "PAVE_DATA_DIR=${filesDir.absolutePath}" in main_kt
             assert 'File(filesDir, "pave_media")' in main_kt
-            assert "waitFor(300, TimeUnit.MILLISECONDS)" in main_kt
             icon_png = (out_dir / "app/src/main/res/mipmap-xxhdpi/ic_launcher.png").read_bytes()
             assert icon_png[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in icon_png
             pw, ph = struct.unpack_from(">II", icon_png, 16)
             assert (pw, ph) == (128, 128), f"expected 128x128 launcher PNG, got {(pw, ph)}"
+
+            # 2b. On Linux (x86_64 or aarch64), live-load libpave_app.so in-process via dlopen/ctypes + pipes!
+            if sys.platform.startswith("linux"):
+                import ctypes
+                import platform as _plat
+                import threading as _th
+
+                mach = _plat.machine().lower()
+                live_so = arm64_so if mach in ("aarch64", "arm64") else (x64_so if mach in ("x86_64", "amd64") else None)
+                if live_so is not None:
+                    jni_data_dir = Path(td) / "jni_live_data"
+                    jni_data_dir.mkdir(parents=True, exist_ok=True)
+                    lib = ctypes.CDLL(str(live_so))
+                    run_core = lib.Java_dev_terrane_pave_PaveNative_runCore
+                    run_core.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+                    run_core.restype = ctypes.c_int
+                    in_r, in_w = os.pipe()
+                    out_r, out_w = os.pipe()
+                    env_r, env_w = os.pipe()
+                    os.write(env_w, f"PAVE_DATA_DIR={jni_data_dir}\x00PAVE_CACHE_DIR={jni_data_dir}\x00\x00".encode("utf-8"))
+                    os.close(env_w)
+                    rc_box: list[int] = []
+
+                    def _jni_worker() -> None:
+                        rc_box.append(run_core(None, None, in_r, out_w, env_r))
+                        os.close(in_r)
+                        os.close(out_w)
+
+                    t_jni = _th.Thread(target=_jni_worker, daemon=True)
+                    t_jni.start()
+                    with os.fdopen(out_r, "rb") as rf:
+                        os.write(in_w, encode_tlv_event_line(1, b""))
+                        jni_init = decode_tlv_batch_line(rf.readline())
+                        assert any(t == 1 and b"viewport-fit=cover" in p for t, p in jni_init), f"bad JNI init: {jni_init}"
+                        os.write(in_w, encode_tlv_event_line(2, b"add?title=InProcess+JNI+Note"))
+                        jni_add = decode_tlv_batch_line(rf.readline())
+                        assert any(t == 2 and b"InProcess JNI Note" in p for t, p in jni_add), f"bad JNI add: {jni_add}"
+                        os.close(in_w)
+                    t_jni.join(timeout=10.0)
+                    assert not t_jni.is_alive(), "in-process JNI runCore thread hung"
+                    assert rc_box == [0], f"unexpected JNI runCore exit code: {rc_box}"
+                    assert (jni_data_dir / "notes.db").exists(), "JNI PAVE_DATA_DIR SQLite DB was not persisted"
+
+            # 2c. Verify `terrane init <name> --mobile` end-to-end (verify, test, selftest, Android & iOS bundles)
+            mob_dir = Path(td) / "mob_starter"
+            init_r = run_cmd([self.terrane, "init", str(mob_dir), "--mobile", "--json"], cwd=self.repo_root)
+            init_j = json.loads(init_r.stdout.decode("utf-8"))
+            assert init_j["mode"] == "mobile" and init_j["project"] == "mob_starter", init_j
+            mob_env = dict(os.environ)
+            mob_env["TERRANE_PLATES_DIR"] = str(self.repo_root / "plates")
+            run_cmd([self.terrane, "verify", "."], cwd=mob_dir, env=mob_env)
+            run_cmd([self.terrane, "test", "."], cwd=mob_dir, env=mob_env)
+            st_mob = run_cmd([self.terrane, "run", ".", "--", "--selftest"], cwd=mob_dir, env=mob_env)
+            assert b"pave mobile selftest ok" in st_mob.stdout, st_mob.stdout
+            mob_and = Path(td) / "mob_starter_android"
+            mob_ios = Path(td) / "mob_starter_ios"
+            run_cmd([self.terrane, "bundle", ".", "--target", "android-arm64", "--no-verify", "-o", str(mob_and)], cwd=mob_dir, env=mob_env)
+            run_cmd([self.terrane, "bundle", ".", "--target", "ios-arm64", "--no-verify", "-o", str(mob_ios)], cwd=mob_dir, env=mob_env)
+            assert (mob_and / "app/src/main/jniLibs/arm64-v8a/libpave_app.so").exists()
+            assert (mob_and / "app/src/main/java/dev/terrane/pave/PaveNative.kt").exists()
+            assert (mob_ios / "PaveApp.xcframework/ios-arm64/libpave_app.a").exists()
 
             # 3. Live cross-platform native `--selftest` + `--mobile-stdio` Base64-TLV round-trip
             host_bin = Path(td) / exe("mobile_notes_host")

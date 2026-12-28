@@ -164,10 +164,13 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"check\x00a.trn\x00--validate-opt" | "0.1.0" | 2 |
 | b"init\x00demo\x00--desktop" | "0.1.0" | 0 |
 | b"init\x00demo\x00--desktop\x00--web" | "0.1.0" | 2 |
+| b"init\x00demo\x00--mobile" | "0.1.0" | 0 |
+| b"init\x00demo\x00--mobile\x00--desktop" | "0.1.0" | 2 |
 | b"bundle\x00examples/host_telemetry" | "0.1.0" | 0 |
 | b"bundle\x00examples/host_telemetry\x00-o\x00out\x00--target\x00macos-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00android-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00aarch64-linux-android" | "0.1.0" | 0 |
+| b"build\x00examples/mobile_notes\x00--native\x00--target\x00android-x86_64" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00ios-arm64\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"bundle\x00examples/mobile_notes\x00-o\x00out\x00--target\x00aarch64-apple-ios" | "0.1.0" | 0 |
 | b"install\x00examples/host_telemetry\x00--no-verify\x00--json" | "0.1.0" | 0 |

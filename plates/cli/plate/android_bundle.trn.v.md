@@ -3,10 +3,12 @@
 Pure (`Only: alloc`) Pave Mobile Android Gradle project and Kotlin WebView shell generator for
 `terrane bundle --target android-arm64`.
 
-Emits a zero-NDK, zero-external-dependency Android Studio / Gradle project wrapping the compiled
-Terrane binary (`jniLibs/arm64-v8a/libpave_app.so` + `jniLibs/x86_64/libpave_app.so`) inside a
-thin Kotlin `MainActivity` + `WebView` (`PaveAndroid` `JavascriptInterface`) speaking the
-Z3-verified `ffi/pave_mobile/*` Base64-framed binary TLV protocol over stdin/stdout, with:
+Emits a zero-NDK Android Studio / Gradle project embedding the compiled Terrane core as
+16 KB page-aligned ELF64 `ET_DYN` JNI shared libraries (`jniLibs/arm64-v8a/libpave_app.so` +
+`jniLibs/x86_64/libpave_app.so`) loaded in-process via `PaveNative.runCore(inFd, outFd, envFd)`
+inside a thin Kotlin `MainActivity` + `WebView` (`PaveAndroid` `JavascriptInterface`) speaking
+the Z3-verified `ffi/pave_mobile/*` Base64-framed binary TLV protocol over private pipes, with:
+- Android Keystore-backed `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) for `secure_storage`.
 - Least-privilege `AndroidManifest.xml` permissions derived strictly from `## App`'s `Device:` list.
 - Automatic Android runtime permission prompts returning typed `MOBILE_EVENT_PERM_DENIED` on refusal.
 - Zero-Base64 media serving at `https://pave.local/media/<id>` via `WebViewClient.shouldInterceptRequest`.
@@ -67,9 +69,15 @@ Renders `gradle.properties` with sane JVM heap and non-transitive R settings.
 
 ### `render_android_app_build_gradle(pkg_id: bytes) -> bytes`
 Renders `app/build.gradle.kts` (`compileSdk = 36`, `minSdk = 26`, `targetSdk = 36`,
-`jniLibs.useLegacyPackaging = true`, zero external dependencies).
+`jniLibs.useLegacyPackaging = false` for 16 KB page-aligned direct JNI loading, and
+`androidx.security:security-crypto` for Android Keystore-backed `EncryptedSharedPreferences`).
 - Given `len(pkg_id) <= 160`
 - Returns `len(result) >= 128`
+
+### `render_android_pave_native_kt() -> bytes`
+Renders `app/src/main/java/dev/terrane/pave/PaveNative.kt` declaring `System.loadLibrary("pave_app")`
+and `@JvmStatic external fun runCore(inFd: Int, outFd: Int, envFd: Int): Int`.
+- Returns `len(result) >= 64`
 
 ### `render_android_manifest_xml(app_name: bytes, device_caps: bytes) -> bytes`
 Renders `app/src/main/AndroidManifest.xml` emitting **only** the `<uses-permission>` /

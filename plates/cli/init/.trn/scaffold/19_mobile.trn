@@ -1,0 +1,53 @@
+; Pave Mobile project scaffold (`terrane init [name] --mobile`, `cli/init/scaffold`, part 1d).
+(module cli/init/scaffold
+  (const MOBILE_AGENTS_SUFFIX bytes "\n## Pave Mobile Workflow\n- Targets Android (in-process 16 KB ELF64 JNI `.so` + `WebView` + `EncryptedSharedPreferences`) and iOS (`XCFramework` + `WKWebView` + Keychain) via `ffi/pave_mobile/app`.\n- Put UI markup in `views/*.html` using `pave-action` and `mobile_app_swap`; keep pure state in `core.trn.v.md` (`Only: alloc`).\n- Declare least-privilege device permissions in `_plate.trn.v.md` (`## App` -> `Device:`).\n- Verify: `terrane verify . && terrane test . && terrane run . -- --selftest`\n- Bundle: `terrane bundle . --target android-arm64` / `terrane bundle . --target ios-arm64`\n")
+
+  (const MOBILE_INDEX_HTML bytes "<!-- @params title: bytes, theme: bytes, counter_html: raw, pave_runtime: raw -->\n<!doctype html>\n<html lang=\"en\" data-theme=\"{{ theme }}\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n  <title>{{ title }}</title>\n  <style>\n    :root{--bg:#0b1120;--fg:#e2e8f0;--card:#111827;--bdr:#1e293b}\n    :root[data-theme=\"light\"]{--bg:#f8fafc;--fg:#0f172a;--card:#fff;--bdr:#e2e8f0}\n    body{margin:0;padding:calc(20px + env(safe-area-inset-top)) 16px 20px;font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg)}\n    .card{background:var(--card);border:1px solid var(--bdr);border-radius:16px;padding:20px;max-width:480px;margin:0 auto}\n    .actions{display:flex;gap:10px;margin-top:16px}\n    button{flex:1;min-height:44px;border-radius:10px;border:1px solid #38bdf8;background:#0284c7;color:#fff;font-size:15px}\n    button.sec{background:transparent;color:var(--fg);border-color:var(--bdr)}\n  </style>\n</head>\n<body>\n  <main class=\"card\">\n    <h2>{{ title }}</h2>\n    <div id=\"counter\">@raw(counter_html)</div>\n    <div class=\"actions\">\n      <button type=\"button\" pave-action=\"inc\">Tap +1</button>\n      <button type=\"button\" class=\"sec\" pave-action=\"reset\">Reset</button>\n    </div>\n  </main>\n  @raw(pave_runtime)\n</body>\n</html>\n")
+
+  (fn build_mobile_plate_md
+    (params (ref slug bytes) (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 640))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nPave Mobile app (Android JNI + iOS XCFramework) on `ffi/pave_mobile/app`.\n\n## App\n- Id: `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`\n- Name: `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`\n- Theme: `system`\n- Device: `haptics, biometrics, secure_storage`\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `ext/pave` (allow: `alloc`)\n- `ffi/pave_mobile` (allow: `alloc`)\n\n## Entrypoint\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main::main`\n\n## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_mobile_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 448))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nPave Mobile TLV controller.\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `ext/pave` (allow: `alloc`)\n- `ffi/pave_mobile` (allow: `alloc`)\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n\nRuns the mobile TLV bridge loop (or `--selftest`).\n\n- Returns `result >= 0`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_mobile_main_trn
+    (params (ref slug bytes) (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1792))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core as core)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/index as v_index)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/partials/counter as v_counter)\n  (use std/core/cursor as cur)\n  (use std/cli/args as cli)\n  (use ffi/pave_mobile/app as mob)\n\n  (fn handle_event\n    (params (mut app mob::MobileApp) (val count i64) (ref ev mob::MobileEvent))\n    (eff alloc)\n    (req (and (ge count 0) (le count 1000000)))\n    (ens (and (ge result 0) (le result 1000000)))\n    (ret i64)\n    (body\n      (let kind (call mob::mobile_event_kind ev))\n      (if (eq kind mob::MOBILE_EVENT_INIT)\n        (then\n          (let theme (select (call mob::mobile_app_is_dark app) \"dark\" \"light\"))\n          (let html (call v_index::render \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\" theme (call v_counter::render count) (call mob::mobile_app_runtime_tags)))\n          (if (le (len html) 65535) (then (let _0 (call mob::mobile_app_load_html app html))))\n          (let _1 (call mob::mobile_app_sync_theme app))\n          (ret count)))\n      (if (eq kind mob::MOBILE_EVENT_THEME_DARK)\n        (then (do (call mob::mobile_app_set_dark app true)) (let _2 (call mob::mobile_app_sync_theme app)) (ret count)))\n      (if (eq kind mob::MOBILE_EVENT_THEME_LIGHT)\n        (then (do (call mob::mobile_app_set_dark app false)) (let _3 (call mob::mobile_app_sync_theme app)) (ret count)))\n      (if (eq kind mob::MOBILE_EVENT_ACTION)\n        (then\n          (let act (call mob::mobile_event_action_name ev))\n          (let next (select (call cur::bytes_eq act \"inc\") (call core::next_count count 1) (select (call cur::bytes_eq act \"reset\") 0 count)))\n          (let frag (call v_counter::render next))\n          (if (le (len frag) 32768) (then (let _4 (call mob::mobile_app_swap app \"counter\" frag))))\n          (let _5 (call mob::mobile_app_haptic app mob::HAPTIC_LIGHT))\n          (ret next)))\n      (ret count)))\n\n  (fn main\n    (params)\n    (eff alloc io fs)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let app (call mob::mobile_app_new))\n      (if (call cli::has_flag (host io.args) \"--selftest\" \"\")\n        (then\n          (let c0 (call handle_event app 0 (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_INIT \"\"))))\n          (let b0 (call mob::mobile_app_take_commands app))\n          (let c1 (call handle_event app c0 (call mob::mobile_event_decode (call mob::mobile_event_encode mob::MOBILE_EVENT_ACTION \"inc\"))))\n          (let b1 (call mob::mobile_app_take_commands app))\n          (if (or (ne c1 1) (lt (call mob::mobile_cmd_count b0) 2) (lt (call mob::mobile_cmd_count b1) 2)) (then (ret 1)))\n          (do (host io.write_bytes \"pave mobile selftest ok\\n\"))\n          (ret 0)))\n      (let_mut count 0)\n      (let_mut running true)\n      (while (inv (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge count 0) (le count 1000000))) running\n        (let line (host io.read_line))\n        (if (eq (len line) 0)\n          (then (set running false))\n          (else\n            (if (le (len line) 349528) (then (set count (call handle_event app count (call mob::mobile_stdio_decode_line line)))))\n            (do (host io.write_bytes (call mob::mobile_stdio_encode_line (call mob::mobile_app_take_commands app)))))))\n      (ret 0)))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+)

@@ -17,6 +17,5 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 ## Next — Upstream Benchmark Tracking
 - **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open `v0.15.0` upstream submissions (`http-arena/HttpArena#2188` and `the-benchmarker/web-frameworks#11071`), address any maintainer feedback, and record published official leaderboard results once merged.
 
-## Later — Pave Mobile, 1.0 Launch & Ecosystem
-- **Pave Mobile Follow-Ups (Android In-Process JNI & `terrane init --mobile`, `plates/ffi/pave_mobile/`):** Build on shipped Android (`--target android-arm64`) and iOS (`--target ios-arm64` dual-slice `XCFramework` + Swift `WKWebView` + Keychain/Face ID) support by adding in-process Android JNI `.so` embedding, Android `EncryptedSharedPreferences` Keystore backing, and a `terrane init --mobile` scaffold.
+## Later — 1.0 Launch & Ecosystem
 - **Public 1.0 Language Launch & Ecosystem Readiness:** Ship a `tree-sitter` grammar, VS Code highlighting/LSP extension, and `github-linguist` PR for `.trn`/`.trn.v.md`; add live Z3 counterexample examples to the browser playground alongside a clear 1.0 stability/non-goals doc (explicitly documenting monomorphic `.trn` IR, Wasm-aligned signed/unsigned ops, and registry-free OCI distribution as intentional design choices); prepare a technical launch post, short demo video, and community home (GitHub Discussions) for Show HN / Lobste.rs / `r/ProgrammingLanguages`.
