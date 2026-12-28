@@ -1,0 +1,12 @@
+; Pure invoice discount calculator (Only: pure).
+(module examples/billing_calc
+  (fn net_cents
+    (params (val subtotal i64) (val discount_bps i64))
+    (eff)
+    (req (and (ge subtotal 0) (le subtotal 100000000) (ge discount_bps 0) (le discount_bps 10000)))
+    (ens (and (ge result 0) (le result subtotal)))
+    (ret i64)
+    (body
+      (let discount (div (mul subtotal discount_bps) 10000))
+      (ret (sub subtotal discount))))
+)

@@ -25,9 +25,6 @@ Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
   - Publish a `tree-sitter-terrane` grammar (`grammar.js` + `highlights.scm` / `locals.scm` / `indents.scm`) covering `.trn` SSA/ANF S-expressions and `.trn.v.md` VerifiedMark spec blocks for Neovim, Helix, Zed, and GitHub highlighting.
   - Package and publish a thin VS Code / Open VSX extension (`terrane-vscode`) bundling syntax highlighting for `.trn`, `.trn.v.md`, and Pave `views/*.html` while auto-wiring `terrane lsp` (diagnostics, hover, go-to-definition, completions) and `terrane mcp`.
   - Submit an upstream `github-linguist` PR registering `.trn` and `.trn.v.md` (preserving `**/.trn/**/*.trn linguist-generated=true` as the default PR diff-collapse convention).
-- **Interactive Browser Playground 1.0 Showcase (`site/playground.js`):**
-  - Add curated **live Z3 counterexample** demos (showing a subtle contract bug, the concrete Z3 counterexample assignment, and a one-click fix), capability-confinement demos (`Only: pure` attempting `fs`), and side-by-side `.trn.v.md` + `.trn` editing.
-  - Add shareable URL permalinks (`#code=...` DEFLATE-encoded state) so readers can reproduce, break, and prove Terrane snippets directly in the browser with zero install.
 - **Clean-Room Release & Distribution Gate (`1.0.0-rc.1` -> `1.0.0`):**
   - Run an automated clean-room verification sweep against the installed release binary across all distribution channels (`install.sh` on Linux x86_64/arm64 + macOS arm64, Homebrew `bradwestness/homebrew-tap`, `install.ps1` / Scoop / Winget on Windows x86_64, and `terrane upgrade` / `--rollback`).
   - Verify every `terrane init` template (`default`, `--lib`, `--workspace`, `--web`/`--pave`, `--api`, `--weir`, `--desktop`, `--mobile`) and every reference example (`greeter`, `notes`, `weather`, `ruleflow`, `host_telemetry`, `mobile_notes`, `polyglot`) verifies, tests, runs, and bundles cleanly out-of-the-box with no repo checkout.

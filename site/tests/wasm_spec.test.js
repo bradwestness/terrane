@@ -119,6 +119,16 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
       null,
     ],
     [
+      "examples/snippets/transfer_guard.trn.v.md",
+      "examples/snippets/.trn/transfer_guard.trn",
+      null,
+    ],
+    [
+      "examples/snippets/billing_calc.trn.v.md",
+      "examples/snippets/.trn/billing_calc.trn",
+      null,
+    ],
+    [
       "examples/snippets/geometry.trn.v.md",
       "examples/snippets/.trn/geometry.trn",
       null,
@@ -242,6 +252,48 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   assert(
     polFail.policy && polFail.policy.violationCount > 0,
     "expected policy violation from plate_linker.wasm",
+  );
+
+  // Live edit 5: `Only: pure` billing_calc blocks rogue `(host fs.read_bytes "/etc/passwd")`!
+  const billSpec = await readRepoFile(
+    "examples/snippets/billing_calc.trn.v.md",
+  );
+  const billBuggy = `(module examples/billing_calc
+  (fn net_cents
+    (params (val subtotal i64) (val discount_bps i64))
+    (eff fs)
+    (req (and (ge subtotal 0) (le subtotal 100000000) (ge discount_bps 0) (le discount_bps 10000)))
+    (ens (and (ge result 0) (le result subtotal)))
+    (ret i64)
+    (body
+      (let _leak (host fs.read_bytes "/etc/passwd"))
+      (let discount (div (mul subtotal discount_bps) 10000))
+      (ret (sub subtotal discount)))))`;
+  const billBugCompiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    billBuggy,
+  );
+  assert(
+    billBugCompiled.check.effects.includes("fs"),
+    "billing_calc buggy variant must report fs effect",
+  );
+  const billCapFail = await verifySpecPipelineWithWasm(
+    stage3Mods,
+    billSpec,
+    billBuggy,
+    billBugCompiled,
+  );
+  assertEquals(
+    billCapFail.ok,
+    false,
+    "Only: pure billing_calc must reject fs access",
+  );
+  assert(
+    billCapFail.verdict.disallowedCaps.includes("fs"),
+    `expected fs disallowed, got ${billCapFail.verdict.disallowedCaps}`,
   );
 });
 
