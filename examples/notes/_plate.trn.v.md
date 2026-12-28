@@ -64,6 +64,13 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 ## Assets
 - `/static/` <- `assets/`
 
+## GraphQL
+- Schema: `schema.graphql`
+- Endpoint: `/graphql`
+- Table: `notes`
+- Dialect: `sqlite`
+- Auth: `op == 'query' || auth.role == 'editor' || auth.role == 'admin'`
+
 ## Entrypoint
 - `main`
 

@@ -1,0 +1,75 @@
+; `terrane gen graphql|odata [plate_dir] [--check] [-o <dir>] [--name <plate>] [--json]`
+(module tools/terrane_mcp/main
+  (use std/core/cursor as cur)
+  (use std/json/builder as jb)
+  (use cli/gen/api as gapi)
+  (use tools/common/util as u)
+
+  (fn run_gen_api
+    (params (val is_odata bool) (ref dir_arg bytes) (ref out_opt bytes)
+            (ref name_opt bytes) (val is_check bool) (val is_json bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let plate_dir (select (gt (len dir_arg) 0) dir_arg "."))
+      (let out_dir (select (gt (len out_opt) 0) out_opt plate_dir))
+      (let pfile (call u::path_join2 plate_dir "_plate.trn.v.md"))
+      (if (not (host fs.exists pfile))
+        (then (do (host io.write_err "error: _plate.trn.v.md not found in ") (host io.write_err plate_dir) (host io.write_err "\n")) (ret 1)))
+      (let plate_md (host fs.read_bytes pfile))
+      (let sec_name (select is_odata "OData" "GraphQL"))
+      (let key_name (select is_odata "Metadata" "Schema"))
+      (let def_file (select is_odata "metadata.csdl.xml" "schema.graphql"))
+      (let rel0 (call gapi::api_section_field plate_md sec_name key_name))
+      (let rel (select (gt (len rel0) 0) rel0 def_file))
+      (if (not (call gapi::api_is_safe_rel_path rel))
+        (then (do (host io.write_err "error: unsafe contract path in ## ") (host io.write_err sec_name) (host io.write_err "\n")) (ret 1)))
+      (let cpath (call u::path_join2 plate_dir rel))
+      (if (not (host fs.exists cpath))
+        (then (do (host io.write_err "error: contract file not found: ") (host io.write_err cpath) (host io.write_err "\n")) (ret 1)))
+      (let contract_src (host fs.read_bytes cpath))
+      (let lock_name (select is_odata "gen.odata.lock" "gen.graphql.lock"))
+      (if is_check
+        (then
+          (let lock_path (call u::path_join2 out_dir lock_name))
+          (if (not (host fs.exists lock_path))
+            (then (do (host io.write_err "error: missing drift lock file: ") (host io.write_err lock_path) (host io.write_err "\n")) (ret 1)))
+          (let lock_txt (host fs.read_bytes lock_path))
+          (let chk (call gapi::gen_check_api_lock lock_txt plate_md contract_src))
+          (if (and (gt (len chk) 0) (eq (load_u8 chk 0) 0))
+            (then
+              (if is_json
+                (then
+                  (let j (call jb::json_new 192))
+                  (do (call jb::json_begin_object j))
+                  (do (call jb::json_field_bool j "ok" true))
+                  (do (call jb::json_field_str j "kind" (select is_odata "odata" "graphql")))
+                  (do (call jb::json_field_str j "dir" out_dir))
+                  (do (call jb::json_field_str j "contract" rel))
+                  (do (call jb::json_end_object j))
+                  (do (host io.write_bytes (call jb::json_finish j)) (host io.write_bytes "\n")))
+                (else
+                  (do (host io.write_bytes "gen ") (host io.write_bytes (select is_odata "odata" "graphql"))
+                      (host io.write_bytes " check ok: ") (host io.write_bytes out_dir) (host io.write_bytes "\n"))))
+              (ret 0)))
+          (let reason (select (gt (len chk) 1) (subslice_bytes chk 1 (sub (len chk) 1)) "drift detected"))
+          (if is_json
+            (then
+              (let j2 (call jb::json_new 192))
+              (do (call jb::json_begin_object j2))
+              (do (call jb::json_field_bool j2 "ok" false))
+              (do (call jb::json_field_str j2 "kind" (select is_odata "odata" "graphql")))
+              (do (call jb::json_field_str j2 "dir" out_dir))
+              (do (call jb::json_field_str j2 "error" reason))
+              (do (call jb::json_end_object j2))
+              (do (host io.write_bytes (call jb::json_finish j2)) (host io.write_bytes "\n")))
+            (else
+              (do (host io.write_err "error: ") (host io.write_err reason) (host io.write_err "\n"))))
+          (ret 1)))
+      (let pname (select (gt (len name_opt) 0) name_opt (call gen_default_name plate_dir "api")))
+      (let bun (select is_odata
+        (call gapi::gen_odata_bundle plate_md contract_src pname)
+        (call gapi::gen_graphql_bundle plate_md contract_src pname)))
+      (ret (call finish_gen_bundle bun pname out_dir is_json))))
+)

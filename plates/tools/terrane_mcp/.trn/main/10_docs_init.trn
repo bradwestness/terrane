@@ -4,6 +4,7 @@
   (use std/alloc/str_buf as sb)
   (use cli/argv/router as rtr)
   (use cli/argv/tlv as tlv)
+  (use cli/gen/api as gapi)
   (use tools/common/util as u)
   (use tools/common/os as os)
   (use tools/overlay/spec as ov)
@@ -60,9 +61,9 @@
       (do (host io.write_err "error: wit emission failed\n"))
       (ret 1)))
 
-  ; `terrane-native openapi <spec> [--out <file>]`
+  ; `terrane-native openapi <spec> [--out <file>] [--http <file.http>]`
   (fn run_openapi
-    (params (ref target bytes) (ref out_path bytes))
+    (params (ref target bytes) (ref out_path bytes) (ref http_path bytes))
     (eff alloc io fs)
     (ens (ge result 0))
     (ret i64)
@@ -72,9 +73,10 @@
         (then
           (let c1 (call u::path_join2 target "api.trn.v.md"))
           (let c2 (call u::path_join2 target "main.trn.v.md"))
+          (let c3 (call u::path_join2 target "_plate.trn.v.md"))
           (if (host fs.exists c1)
             (then (set spec_path c1))
-            (else (set spec_path c2)))))
+            (else (if (host fs.exists c3) (then (set spec_path c3)) (else (set spec_path c2)))))))
       (if (not (host fs.exists spec_path))
         (then (do (host io.write_err "error: openapi spec file not found\n")) (ret 1)))
       (let src (host fs.read_bytes spec_path))
@@ -84,13 +86,20 @@
       (let doc (call compiler/doc_emit::emit_openapi_json src sbuf))
       (if (eq (len doc) 0)
         (then (do (host io.write_err "error: spec declares no ## Routes\n")) (ret 1)))
+      (if (gt (len http_path) 0)
+        (then
+          (let hdoc (call gapi::gen_http_companion_from_openapi doc "http://127.0.0.1:8080"))
+          (if (not (host fs.write_bytes http_path hdoc))
+            (then (do (host io.write_err "error: failed writing .http companion output\n")) (ret 1)))
+          (do (host io.write_bytes "openapi ok: emitted .http companion -> ") (host io.write_bytes http_path) (host io.write_bytes " (") (host io.write_i64 (len hdoc)) (host io.write_bytes " bytes)\n"))))
       (if (gt (len out_path) 0)
         (then
           (if (not (host fs.write_bytes out_path doc))
             (then (do (host io.write_err "error: failed writing openapi output\n")) (ret 1)))
           (do (host io.write_bytes "openapi ok: exported OpenAPI 3.1 -> ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len doc)) (host io.write_bytes " bytes)\n"))
           (ret 0)))
-      (do (host io.write_bytes doc) (host io.write_bytes "\n"))
+      (if (eq (len http_path) 0)
+        (then (do (host io.write_bytes doc) (host io.write_bytes "\n"))))
       (ret 0)))
 
   ; `terrane-native doc <specs_dir> --out <dir> [--json]`

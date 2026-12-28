@@ -49,6 +49,15 @@ multi-source / multi-sink reference case study demonstrating:
 - `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 - `ext/weir` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 
+## OData
+- Metadata: `metadata.csdl.xml`
+- Endpoint: `/odata`
+- Namespace: `Northstar`
+- EntitySet: `Orders`
+- Table: `orderhub_orders`
+- Dialect: `postgres`
+- Key: `order_id`
+
 ## Limits
 - Wasm size: <= 640 KB
 - Memory: <= 16 MB

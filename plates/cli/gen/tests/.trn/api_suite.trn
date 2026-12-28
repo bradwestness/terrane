@@ -1,0 +1,42 @@
+; Unit tests for `cli/gen/api`.
+(module cli/gen/tests/api_suite
+  (use std/core/cursor as cur)
+  (use cli/gen/api as gapi)
+
+  (fn test_gen_graphql_odata_and_drift_lock
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let p_gql "# notes\n\n## GraphQL\n- Schema: `schema.graphql`\n- Endpoint: `/graphql`\n- Table: `notes`\n- Dialect: `sqlite`\n")
+      (let sdl "type Query {\n  notes(limit: Int): [Note!]!\n}\ntype Note {\n  id: Int!\n  title: String!\n  pinned: Boolean!\n}\ninput NoteInput {\n  title: String!\n}\n")
+      (let gb (call gapi::gen_graphql_bundle p_gql sdl "notes"))
+      (if (or (lt (len gb) 16) (ne (load_u8 gb 0) 0)) (then (ret false)))
+      (if (lt (call cur::index_of_slice gb 0 "graphql_contract.trn.v.md") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice gb 0 "gen.graphql.lock") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice gb 0 "sq::DIALECT_SQLITE") 0) (then (ret false)))
+
+      (let p_od "# orderhub\n\n## OData\n- Metadata: `metadata.csdl.xml`\n- Endpoint: `/odata`\n- EntitySet: `Orders`\n- Table: `orderhub_orders`\n- Dialect: `postgres`\n- Key: `order_id`\n")
+      (let csdl "<edmx:Edmx Version=\"4.0\"><EntityType Name=\"Order\"><Key><PropertyRef Name=\"order_id\"/></Key><Property Name=\"order_id\" Type=\"Edm.String\"/><Property Name=\"total_cents\" Type=\"Edm.Int64\"/></EntityType><EntitySet Name=\"Orders\"/></edmx:Edmx>")
+      (let ob (call gapi::gen_odata_bundle p_od csdl "orderhub"))
+      (if (or (lt (len ob) 16) (ne (load_u8 ob 0) 0)) (then (ret false)))
+      (if (lt (call cur::index_of_slice ob 0 "odata_contract.trn.v.md") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice ob 0 "gen.odata.lock") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice ob 0 "sq::DIALECT_POSTGRES") 0) (then (ret false)))
+
+      ; Drift lock passes on identical input, fails on mutated contract
+      (let lk_pos (call cur::index_of_slice gb 0 "blake3 = "))
+      (if (or (lt lk_pos 0) (gt (add lk_pos 73) (len gb))) (then (ret false)))
+      (let lk_slice (subslice_bytes gb lk_pos 73))
+      (let chk_ok (call gapi::gen_check_api_lock lk_slice p_gql sdl))
+      (if (or (eq (len chk_ok) 0) (ne (load_u8 chk_ok 0) 0)) (then (ret false)))
+      (let chk_bad (call gapi::gen_check_api_lock lk_slice p_gql "type Note { id: Int! }"))
+      (if (or (eq (len chk_bad) 0) (ne (load_u8 chk_bad 0) 1)) (then (ret false)))
+
+      ; OpenAPI -> .http companion
+      (let oas "{\"openapi\":\"3.1.0\",\"paths\":{\"/health\":{\"get\":{}},\"/api/notes\":{\"get\":{},\"post\":{}}}}")
+      (let hdoc (call gapi::gen_http_companion_from_openapi oas "http://127.0.0.1:9000"))
+      (if (lt (call cur::index_of_slice hdoc 0 "GET {{baseUrl}}/health") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice hdoc 0 "POST {{baseUrl}}/api/notes") 0) (then (ret false)))
+      (ret true)))
+)

@@ -1,0 +1,260 @@
+; Declarative `## GraphQL` / `## OData` section & contract parsers (`cli/gen/api`, part 00).
+(module cli/gen/api
+  (use std/core/cursor as cur)
+  (use std/alloc/blake3 as b3)
+  (use std/alloc/str_buf as sb)
+
+  (fn is_id_c
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)))
+               (or (and (ge c 48) (le c 57)) (eq c 95))))))
+
+  (fn api_is_safe_rel_path
+    (params (ref rel bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len rel))
+      (if (or (eq n 0) (gt n 256)) (then (ret false)))
+      (let c0 (load_u8 rel 0))
+      (if (or (eq c0 47) (eq c0 92)) (then (ret false)))
+      (if (ge (call cur::index_of_byte rel 0 n 92) 0) (then (ret false)))
+      (if (ge (call cur::index_of_slice rel 0 "..") 0) (then (ret false)))
+      (ret true)))
+
+  (fn strip_ticks
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (and (ge s 0) (le s e)) (le e (len src))))
+    (ret bytes)
+    (body
+      (let a (call cur::trim_start src s e))
+      (let b (call cur::trim_end src a e))
+      (if (and (ge (sub b a) 2) (and (eq (load_u8 src a) 96) (eq (load_u8 src (sub b 1)) 96)))
+        (then (ret (subslice_bytes src (add a 1) (sub (sub b a) 2)))))
+      (ret (subslice_bytes src a (sub b a)))))
+
+  (fn api_has_section
+    (params (ref plate_md bytes) (ref section_name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len plate_md)) (let sn (len section_name))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let nl (call cur::index_of_byte plate_md p n 10))
+        (let e0 (select (ge nl 0) nl n))
+        (let e (call cur::trim_end plate_md p e0))
+        (if (and (ge (sub e p) 3) (call cur::slices_eq plate_md p 3 "## " 0 3))
+          (then
+            (let hs (call cur::trim_start plate_md (add p 3) e))
+            (if (and (eq (sub e hs) sn) (call cur::bytes_eq_ci (subslice_bytes plate_md hs sn) section_name))
+              (then (ret true)))))
+        (set p (select (ge nl 0) (add nl 1) n)))
+      (ret false)))
+
+  (fn api_section_field
+    (params (ref plate_md bytes) (ref section_name bytes) (ref key bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len plate_md)) (let sn (len section_name))
+      (let_mut p 0) (let_mut in_sec false)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let nl (call cur::index_of_byte plate_md p n 10))
+        (let e0 (select (ge nl 0) nl n))
+        (let e (call cur::trim_end plate_md p e0))
+        (let s (call cur::trim_start plate_md p e))
+        (if (and (ge (sub e s) 3) (call cur::slices_eq plate_md s 3 "## " 0 3))
+          (then
+            (let hs (call cur::trim_start plate_md (add s 3) e))
+            (set in_sec (and (eq (sub e hs) sn)
+                             (call cur::bytes_eq_ci (subslice_bytes plate_md hs sn) section_name))))
+          (else
+            (if (and in_sec (and (ge (sub e s) 2) (call cur::slices_eq plate_md s 2 "- " 0 2)))
+              (then
+                (let cp (call cur::index_of_byte plate_md (add s 2) e 58))
+                (if (ge cp (add s 2))
+                  (then
+                    (let ks (call cur::trim_start plate_md (add s 2) cp))
+                    (let ke (call cur::trim_end plate_md ks cp))
+                    (if (call cur::bytes_eq_ci (subslice_bytes plate_md ks (sub ke ks)) key)
+                      (then (ret (call strip_ticks plate_md (add cp 1) e))))))))))
+        (set p (select (ge nl 0) (add nl 1) n)))
+      (ret "")))
+
+  ; Maps a GraphQL scalar type slice to Terrane schema col type (`int` / `bool` / `text`).
+  (fn gql_type_to_col
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (and (ge s 0) (le s e)) (le e (len src))))
+    (ret bytes)
+    (body
+      (let n (sub e s))
+      (if (and (ge n 3) (call cur::slices_eq src s 3 "Int" 0 3)) (then (ret "int")))
+      (if (and (ge n 7) (call cur::slices_eq src s 7 "Boolean" 0 7)) (then (ret "bool")))
+      (ret "text")))
+
+  ; Parses `{ f1: Int! f2: String }` inside `sdl[bs..be)` into `"f1:int\nf2:text\n"`.
+  (fn parse_gql_fields_block
+    (params (ref sdl bytes) (val bs i64) (val be i64) (val skip_id bool))
+    (eff alloc)
+    (req (and (and (ge bs 0) (le bs be)) (le be (len sdl))))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (let_mut p bs)
+      (while (inv (and (ge p bs) (le p be))) (decreases (sub be p)) (lt p be)
+        (let nl (call cur::index_of_byte sdl p be 10))
+        (let le_i (select (ge nl 0) nl be))
+        (let s (call cur::trim_start sdl p le_i))
+        (if (and (lt s le_i) (ne (load_u8 sdl s) 35))
+          (then
+            (let_mut fe s)
+            (while (inv (and (ge fe s) (le fe le_i))) (decreases (sub le_i fe)) (lt fe le_i)
+              (if (call is_id_c (load_u8 sdl fe)) (then (set fe (add fe 1))) (else (break))))
+            (let cp (call cur::index_of_byte sdl fe le_i 58))
+            (if (and (gt fe s) (ge cp fe))
+              (then
+                (let fname (subslice_bytes sdl s (sub fe s)))
+                (if (not (and skip_id (call cur::bytes_eq fname "id")))
+                  (then
+                    (let ts (call cur::trim_start sdl (add cp 1) le_i))
+                    (let te (call cur::trim_end sdl ts le_i))
+                    (do (call sb::str_buf_push_bytes out fname))
+                    (do (call sb::str_buf_push_u8 out 58))
+                    (do (call sb::str_buf_push_bytes out (call gql_type_to_col sdl ts te)))
+                    (do (call sb::str_buf_push_u8 out 10))))))))
+        (set p (select (ge nl 0) (add nl 1) be)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Extracts first matching SDL block (`want_input=false`: first non-Query/non-Mutation `type`;
+  ; `want_input=true`: first `input` block). Returns `"col:type\n..."` or `""`.
+  (fn extract_gql_schema
+    (params (ref sdl bytes) (val want_input bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len sdl)) (let_mut p 0)
+      (let kw (select want_input "input " "type "))
+      (let kwl (select want_input 6 5))
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let hit (call cur::index_of_slice sdl p kw))
+        (if (lt hit 0) (then (ret "")))
+        (let after_kw (select (le (add hit kwl) n) (add hit kwl) n))
+        (let ns (call cur::trim_start sdl after_kw n))
+        (let_mut ne_i ns)
+        (while (inv (and (ge ne_i ns) (le ne_i n))) (decreases (sub n ne_i)) (lt ne_i n)
+          (if (call is_id_c (load_u8 sdl ne_i)) (then (set ne_i (add ne_i 1))) (else (break))))
+        (let ob (call cur::index_of_byte sdl ne_i n 123))
+        (let_mut cb -1)
+        (if (and (ge ob 0) (lt ob n)) (then (set cb (call cur::index_of_byte sdl (add ob 1) n 125))))
+        (if (and (and (gt ne_i ns) (ge ob 0)) (gt cb ob))
+          (then
+            (let tname (subslice_bytes sdl ns (sub ne_i ns)))
+            (if (or want_input
+                    (and (not (call cur::bytes_eq tname "Query")) (not (call cur::bytes_eq tname "Mutation"))))
+              (then (ret (call parse_gql_fields_block sdl (add ob 1) cb false))))
+            (set p (select (gt (add cb 1) p) (add cb 1) (add p 1))))
+          (else (set p (select (gt after_kw p) after_kw (add p 1))))))
+      (ret "")))
+
+  ; Extracts first field name from `type Query { <field>... }` in `sdl`, or fallback.
+  (fn extract_gql_query_root
+    (params (ref sdl bytes) (ref fallback bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len sdl))
+      (let hit (call cur::index_of_slice sdl 0 "type Query"))
+      (if (lt hit 0) (then (ret fallback)))
+      (let ob (call cur::index_of_byte sdl hit n 123))
+      (if (or (lt ob 0) (ge (add ob 1) n)) (then (ret fallback)))
+      (let_mut p (add ob 1))
+      (while (inv (and (ge p (add ob 1)) (le p n))) (decreases (sub n p)) (lt p n)
+        (let nl (call cur::index_of_byte sdl p n 10))
+        (let le_i (select (ge nl 0) nl n))
+        (let s (call cur::trim_start sdl p le_i))
+        (if (and (lt s le_i) (and (ne (load_u8 sdl s) 35) (ne (load_u8 sdl s) 125)))
+          (then
+            (let_mut fe s)
+            (while (inv (and (ge fe s) (le fe le_i))) (decreases (sub le_i fe)) (lt fe le_i)
+              (if (call is_id_c (load_u8 sdl fe)) (then (set fe (add fe 1))) (else (break))))
+            (if (gt fe s) (then (ret (subslice_bytes sdl s (sub fe s)))))))
+        (set p (select (ge nl 0) (add nl 1) n)))
+      (ret fallback)))
+
+  ; Extracts XML attribute value `attr="val"` inside `xml[s..e)`.
+  (fn xml_attr_val
+    (params (ref xml bytes) (val s i64) (val e i64) (ref attr_eq_q bytes))
+    (eff)
+    (req (and (and (ge s 0) (le s e)) (le e (len xml))))
+    (ret bytes)
+    (body
+      (let hit (call cur::index_of_slice xml s attr_eq_q))
+      (if (or (lt hit 0) (ge hit e)) (then (ret "")))
+      (let vs (add hit (len attr_eq_q)))
+      (if (ge vs e) (then (ret "")))
+      (let ve (call cur::index_of_byte xml vs e 34))
+      (if (le ve vs) (then (ret "")))
+      (ret (subslice_bytes xml vs (sub ve vs)))))
+
+  ; Parses `<Property Name="..." Type="Edm.*"/>` entries from OData CSDL XML into `"col:type\n..."`.
+  (fn extract_csdl_schema
+    (params (ref xml bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len xml)) (let out (call sb::str_buf_new 256))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let hit (call cur::index_of_slice xml p "<Property "))
+        (if (lt hit 0) (then (break)))
+        (let gt_p (call cur::index_of_byte xml hit n 62))
+        (if (le gt_p hit) (then (break)))
+        (let pname (call xml_attr_val xml hit gt_p "Name=\""))
+        (let ptype (call xml_attr_val xml hit gt_p "Type=\""))
+        (if (gt (len pname) 0)
+          (then
+            (let_mut cty "text")
+            (if (or (call cur::bytes_eq ptype "Edm.Int64") (call cur::bytes_eq ptype "Edm.Int32"))
+              (then (set cty "int"))
+              (else (if (call cur::bytes_eq ptype "Edm.Boolean") (then (set cty "bool")))))
+            (do (call sb::str_buf_push_bytes out pname))
+            (do (call sb::str_buf_push_u8 out 58))
+            (do (call sb::str_buf_push_bytes out cty))
+            (do (call sb::str_buf_push_u8 out 10))))
+        (set p (add gt_p 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Extracts `<PropertyRef Name="..."/>` or `<EntitySet Name="..."/>` from CSDL XML.
+  (fn extract_csdl_tag_name
+    (params (ref xml bytes) (ref tag_open bytes) (ref fallback bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len xml))
+      (let hit (call cur::index_of_slice xml 0 tag_open))
+      (if (lt hit 0) (then (ret fallback)))
+      (let gt_p (call cur::index_of_byte xml hit n 62))
+      (if (le gt_p hit) (then (ret fallback)))
+      (let nm (call xml_attr_val xml hit gt_p "Name=\""))
+      (if (gt (len nm) 0) (then (ret nm)))
+      (ret fallback)))
+
+  ; Computes 64-hex BLAKE3 digest of `plate_md + "\n---\n" + contract_src`.
+  (fn api_contract_blake3_hex
+    (params (ref plate_md bytes) (ref contract_src bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes b plate_md))
+      (do (call sb::str_buf_push_bytes b "\n---\n"))
+      (do (call sb::str_buf_push_bytes b contract_src))
+      (ret (call b3::blake3_hex (call sb::str_buf_finish b)))))
+)

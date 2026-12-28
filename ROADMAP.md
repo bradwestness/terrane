@@ -14,8 +14,7 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
   - *Weir & Verified Rules Engine on Kafka* (`ext/weir` + `ext/rules` + `examples/ruleflow` — `terrane init --weir`, agent-assisted `weir-architect` MCP design loop, live `terrane dev` hot-reload, interactive `/simulate` What-If UI, per-rule `.trn.v.md` Z3 proofs, `ext/kafka`, `ext/cel`, and live Kafka Testcontainers).
   - *Follow-up demos:* Deterministic Simulation Testing (`std/sim`) + enterprise Testcontainers, and the agent-first MCP Oracle (`terrane-mcp`).
 
-## Next — Declarative API Codegen & Upstream Benchmark Tracking
-- **Declarative `## GraphQL` / `## OData` Spec-Section Codegen (`terrane gen`):** Optional compiler-assisted `## GraphQL` (`schema/*.graphql` drift-locked `terrane gen graphql --check`) and `## OData` (`model.csdl.xml`) scaffolding building directly on the shipped `ext/query`, `ext/graphql`, and `ext/odata` Plates, plus `.http` companion emission in `terrane init --api` / `terrane openapi`.
+## Next — Upstream Benchmark Tracking
 - **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open `v0.15.0` upstream submissions (`http-arena/HttpArena#2188` and `the-benchmarker/web-frameworks#11071`), address any maintainer feedback, and record published official leaderboard results once merged.
 
 ## Later — 1.0 Readiness, Ecosystem & Public Launch
