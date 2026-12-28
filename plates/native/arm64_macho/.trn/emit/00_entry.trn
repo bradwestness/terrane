@@ -310,7 +310,7 @@
       (if (ne (load (get ctx st) 1) 1) (then (ret (call cs::emit_err_bytes (load (get ctx st) 14)))))
       (let clen (len final_code))
       (let rlen (load (get ctx st) 13))
-      (if (or (eq clen 0) (lt rlen 0) (gt rlen (len (get ctx ro))) (gt rlen 524288))
+      (if (or (eq clen 0) (lt rlen 0) (gt rlen (len (get ctx ro))) (gt rlen 1048576))
         (then (ret (call cs::emit_err_bytes 3))))
       ; Align trampoline to 4-byte boundary and append 96-byte _trn_ios_svc bridge
       (let tramp_off (mul (div (add clen 3) 4) 4))

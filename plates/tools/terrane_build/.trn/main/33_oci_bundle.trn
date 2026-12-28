@@ -1,0 +1,67 @@
+; `terrane bundle --target oci*` delegator to `terrane-net __oci_bundle` + silent `__emit_plate_native`.
+(module tools/terrane_build/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use tools/common/os as os)
+
+  (fn is_oci_bundle_target
+    (params (ref target_opt bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call cur::bytes_eq target_opt "oci")
+               (call cur::bytes_eq target_opt "oci-amd64")
+               (call cur::bytes_eq target_opt "oci-arm64")
+               (call cur::bytes_eq target_opt "oci-multi")))))
+
+  (fn run_oci_bundle_cmd
+    (params (ref target bytes) (ref out_opt bytes) (ref target_opt bytes) (ref tag_opt bytes) (ref port_opt bytes)
+            (val use_cache bool) (val no_verify bool) (val json_out bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let tgt (select (gt (len target) 0) target "."))
+      (if (not no_verify)
+        (then
+          (if (not (call verify_plate_gate tgt use_cache "oci bundle")) (then (ret 1)))))
+      (let a (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes a "__oci_bundle"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a tgt))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a out_opt))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a target_opt))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a tag_opt))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a port_opt))
+      (do (call sb::str_buf_push_u8 a 0))
+      (let flags (bor (select use_cache 1 0) (select json_out 2 0)))
+      (do (call sb::str_buf_push_i64 a flags))
+      (let ec (call os::exec_sibling_tool "terrane-net" (call sb::str_buf_finish a)))
+      (ret (select (ge ec 0) ec 1))))
+
+  ; Silent sibling entrypoint: `__emit_plate_native <plate> <target> <out_bin>` (zero stdout noise).
+  (fn run_internal_plate_native
+    (params (ref argv bytes) (val off i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let n (len argv))
+      (if (or (lt off 0) (ge off n)) (then (ret 1)))
+      (let z1 (call cur::index_of_byte argv off n 0))
+      (if (le z1 off) (then (ret 1)))
+      (let plate_arg (subslice_bytes argv off (sub z1 off)))
+      (let s2 (add z1 1))
+      (let z2 (call cur::index_of_byte argv s2 n 0))
+      (if (le z2 s2) (then (ret 1)))
+      (let tgt_arg (subslice_bytes argv s2 (sub z2 s2)))
+      (let s3 (add z2 1))
+      (if (ge s3 n) (then (ret 1)))
+      (let out_bin (subslice_bytes argv s3 (sub n s3)))
+      (let triple (call resolve_native_target tgt_arg))
+      (let blen (call build_native_binary_to plate_arg triple out_bin true true false))
+      (ret (select (gt blen 0) 0 1))))
+)

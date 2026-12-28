@@ -148,7 +148,7 @@
   (fn build_macho_symtab_blob
     (params (ref rodata bytes) (val sym_off i64) (mut meta buf))
     (eff alloc)
-    (req (and (le (len rodata) 524288) (ge (len meta) 3)))
+    (req (and (le (len rodata) 1048576) (ge (len meta) 3)))
     (ret bytes)
     (body
       (store meta 0 0)
@@ -353,7 +353,7 @@
   (fn pack_macho_arm64_syms
     (params (ref code bytes) (ref rodata bytes) (val need_pthreads bool) (val sym_off i64))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 524288)))
+    (req (and (le (len code) 65011712) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -421,14 +421,14 @@
   (fn pack_macho_arm64_opts
     (params (ref code bytes) (ref rodata bytes) (val need_pthreads bool))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 524288)))
+    (req (and (le (len code) 65011712) (le (len rodata) 1048576)))
     (ret bytes)
     (body (ret (call pack_macho_arm64_syms code rodata need_pthreads -1))))
 
   (fn pack_macho_arm64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 524288)))
+    (req (and (le (len code) 65011712) (le (len rodata) 1048576)))
     (ret bytes)
     (body (ret (call pack_macho_arm64_syms code rodata false -1))))
 
@@ -471,7 +471,7 @@
   (fn pack_macho_arm64_object
     (params (ref code bytes) (ref rodata bytes) (val bl_bridge_off i64) (val platform i64))
     (eff alloc)
-    (req (and (le (len code) 65011712) (le (len rodata) 524288) (ge bl_bridge_off 0)
+    (req (and (le (len code) 65011712) (le (len rodata) 1048576) (ge bl_bridge_off 0)
               (or (eq platform 1) (eq platform 2) (eq platform 7))))
     (ret bytes)
     (body

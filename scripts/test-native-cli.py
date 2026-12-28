@@ -30507,6 +30507,310 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 a2l_s = a2l_r.stdout.decode("utf-8", errors="replace")
                 assert "trigger_boom" in a2l_s and "crash_demo/main.trn:" in a2l_s, a2l_s
 
+    def test_docker_oci_bundle_gen_and_dev_compose(self) -> None:
+        import gzip
+        import hashlib
+        import http.server
+        import io as pyio
+        import tarfile
+        import threading
+
+        with tempfile.TemporaryDirectory(prefix="trn_docker_oci_", ignore_cleanup_errors=(platform.system() == "Windows")) as td:
+            ws = Path(td)
+
+            # 1. Daemonless FROM scratch single-arch OCI + `docker load` tarball (deterministic)
+            tar1 = ws / "greeter-oci.tar"
+            tar2 = ws / "greeter-oci-2.tar"
+            r1 = run_cmd([
+                self.terrane, "bundle", "examples/greeter",
+                "--target", "oci-amd64", "--tag", "v1.2.3", "--port", "8080",
+                "--no-verify", "--no-cache", "-o", str(tar1), "--json",
+            ], cwd=self.repo_root)
+            info1 = json.loads(r1.stdout.decode("utf-8"))
+            assert info1["ok"] is True and info1["format"] == "oci-scratch", info1
+            assert info1["id"] == "greeter" and info1["tag"] == "v1.2.3" and info1["port"] == 8080, info1
+            assert info1["digest"].startswith("sha256:") and len(info1["digest"]) == 71, info1
+
+            run_cmd([
+                self.terrane, "bundle", "examples/greeter",
+                "--target", "oci-amd64", "--tag", "v1.2.3", "--port", "8080",
+                "--no-verify", "--no-cache", "-o", str(tar2), "--json",
+            ], cwd=self.repo_root)
+            assert tar1.read_bytes() == tar2.read_bytes(), "OCI FROM scratch tarball must be bit-exact deterministic"
+
+            with tarfile.open(tar1, "r:") as tf:
+                names = set(tf.getnames())
+                assert {"oci-layout", "index.json", "manifest.json"}.issubset(names), names
+                layout = json.loads(tf.extractfile("oci-layout").read().decode("utf-8"))
+                assert layout["imageLayoutVersion"] == "1.0.0", layout
+                dman = json.loads(tf.extractfile("manifest.json").read().decode("utf-8"))
+                assert dman[0]["RepoTags"] == ["greeter:v1.2.3"], dman
+                cfg_path = dman[0]["Config"]
+                lay_path = dman[0]["Layers"][0]
+                cfg_raw = tf.extractfile(cfg_path).read()
+                lay_raw = tf.extractfile(lay_path).read()
+                assert f"blobs/sha256/{hashlib.sha256(cfg_raw).hexdigest()}" == cfg_path
+                assert f"blobs/sha256/{hashlib.sha256(lay_raw).hexdigest()}" == lay_path
+                cfg = json.loads(cfg_raw.decode("utf-8"))
+                assert cfg["os"] == "linux" and cfg["architecture"] == "amd64", cfg
+                assert cfg["config"]["User"] == "65532:65532", cfg
+                assert cfg["config"]["Entrypoint"] == ["/usr/local/bin/greeter"], cfg
+                assert "8080/tcp" in cfg["config"]["ExposedPorts"], cfg
+                uncomp = gzip.decompress(lay_raw)
+                assert cfg["rootfs"]["diff_ids"] == [f"sha256:{hashlib.sha256(uncomp).hexdigest()}"], cfg
+                with tarfile.open(fileobj=pyio.BytesIO(uncomp), mode="r:") as ltf:
+                    bin_m = ltf.getmember("usr/local/bin/greeter")
+                    assert bin_m.mode == 0o755, oct(bin_m.mode)
+                    elf = ltf.extractfile(bin_m).read()
+                    assert elf[:4] == b"\x7fELF", elf[:16]
+                    passwd = ltf.extractfile("etc/passwd").read().decode("utf-8")
+                    assert "terrane:x:65532:65532:" in passwd
+                    tmp_m = ltf.getmember("tmp") if "tmp" in ltf.getnames() else ltf.getmember("tmp/")
+                    assert tmp_m.isdir() and (tmp_m.mode & 0o1777) == 0o1777
+
+            # 2. Multi-arch OCI Image Index (`linux/amd64` + `linux/arm64`)
+            multi_tar = ws / "greeter-multi.tar"
+            rm = run_cmd([
+                self.terrane, "bundle", "examples/greeter",
+                "--target", "oci-multi", "--tag", "v1.2.3",
+                "--no-verify", "--no-cache", "-o", str(multi_tar), "--json",
+            ], cwd=self.repo_root)
+            minfo = json.loads(rm.stdout.decode("utf-8"))
+            assert minfo["ok"] is True and minfo["target"] == "oci-multi", minfo
+            with tarfile.open(multi_tar, "r:") as mtf:
+                idx = json.loads(mtf.extractfile("index.json").read().decode("utf-8"))
+                arches = sorted(d["platform"]["architecture"] for d in idx["manifests"])
+                assert arches == ["amd64", "arm64"], idx
+                for desc in idx["manifests"]:
+                    h = desc["digest"].split(":", 1)[1]
+                    mraw = mtf.extractfile(f"blobs/sha256/{h}").read()
+                    assert hashlib.sha256(mraw).hexdigest() == h and len(mraw) == desc["size"]
+
+            # 3. Direct daemonless multi-arch OCI push (`terrane plate push --image --target oci-multi`)
+            blobs: dict[str, bytes] = {}
+            manifests: dict[str, tuple[str, bytes]] = {}
+
+            class OciMockHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: object) -> None:
+                    pass
+
+                def do_HEAD(self) -> None:
+                    if "/blobs/" in self.path:
+                        dig = self.path.split("/blobs/", 1)[1]
+                        if dig in blobs:
+                            self.send_response(200)
+                            self.send_header("Content-Length", str(len(blobs[dig])))
+                            self.end_headers()
+                            return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_POST(self) -> None:
+                    if self.path.endswith("/blobs/uploads/"):
+                        self.send_response(202)
+                        self.send_header("Location", "/v2/org/greeter/blobs/uploads/u1")
+                        self.end_headers()
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_PUT(self) -> None:
+                    n = int(self.headers.get("Content-Length", "0"))
+                    body = self.rfile.read(n) if n > 0 else b""
+                    if "/blobs/uploads/" in self.path and "digest=" in self.path:
+                        dig = self.path.split("digest=", 1)[1].split("&", 1)[0]
+                        assert dig == f"sha256:{hashlib.sha256(body).hexdigest()}"
+                        blobs[dig] = body
+                        self.send_response(201)
+                        self.send_header("Docker-Content-Digest", dig)
+                        self.end_headers()
+                        return
+                    if "/manifests/" in self.path:
+                        ref = self.path.split("/manifests/", 1)[1]
+                        ct = self.headers.get("Content-Type", "")
+                        manifests[ref] = (ct, body)
+                        self.send_response(201)
+                        self.send_header("Docker-Content-Digest", f"sha256:{hashlib.sha256(body).hexdigest()}")
+                        self.end_headers()
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OciMockHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                rp = run_cmd([
+                    self.terrane, "plate", "push", "examples/greeter",
+                    f"http://127.0.0.1:{port}/org/greeter:v1",
+                    "--image", "--target", "oci-multi", "--port", "8080", "--json",
+                ], cwd=self.repo_root)
+                pinfo = json.loads(rp.stdout.decode("utf-8"))
+                assert pinfo["ok"] is True and pinfo["format"] == "oci-scratch", pinfo
+                assert "v1" in manifests, manifests.keys()
+                idx_ct, idx_raw = manifests["v1"]
+                assert idx_ct == "application/vnd.oci.image.index.v1+json", idx_ct
+                idx_doc = json.loads(idx_raw.decode("utf-8"))
+                assert sorted(d["platform"]["architecture"] for d in idx_doc["manifests"]) == ["amd64", "arm64"]
+                assert len(blobs) >= 4, f"expected >=4 blobs (2 configs + 2 layers), got {len(blobs)}"
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            # 4. `terrane gen docker` auto-detection + explicit `--services`
+            gen_rf = ws / "gen_ruleflow"
+            gr1 = run_cmd([
+                self.terrane, "gen", "docker", "examples/ruleflow", "-o", str(gen_rf), "--json",
+            ], cwd=self.repo_root)
+            gi1 = json.loads(gr1.stdout.decode("utf-8"))
+            assert gi1["ok"] is True and gi1["port"] == 8080 and (gi1["services_mask"] & 8) != 0, gi1
+            df1 = (gen_rf / "Dockerfile").read_text(encoding="utf-8")
+            di1 = (gen_rf / ".dockerignore").read_text(encoding="utf-8")
+            cy1 = (gen_rf / "compose.yaml").read_text(encoding="utf-8")
+            assert "FROM scratch" in df1 and "USER 65532:65532" in df1 and "EXPOSE 8080" in df1, df1
+            assert ".terrane" in di1 and ".git" in di1, di1
+            assert "apache/kafka:3.9.0" in cy1 and "KAFKA_BROKERS: kafka:9092" in cy1, cy1
+
+            gen_all = ws / "gen_all"
+            gr2 = run_cmd([
+                self.terrane, "gen", "docker", "examples/notes",
+                "--services", "postgres,redis,servicebus,otel", "--port", "9090",
+                "-o", str(gen_all), "--json",
+            ], cwd=self.repo_root)
+            gi2 = json.loads(gr2.stdout.decode("utf-8"))
+            assert gi2["ok"] is True and gi2["port"] == 9090, gi2
+            cy2 = (gen_all / "compose.yaml").read_text(encoding="utf-8")
+            for needle in (
+                "postgres:16-alpine", "redis:7-alpine", "servicebus-emulator:latest",
+                "jaegertracing/all-in-one:latest", "DATABASE_URL:", "REDIS_URL:",
+                "SERVICEBUS_CONNECTION_STRING:", "OTEL_EXPORTER_OTLP_ENDPOINT:", "9090:9090",
+            ):
+                assert needle in cy2, f"missing {needle!r} in generated compose.yaml"
+
+            # 5. `terrane dev --compose --compose-down` with native mock container CLI (cross-platform)
+            dev_proj = ws / "plates" / "dev_app"
+            (dev_proj / ".trn").mkdir(parents=True)
+            (dev_proj / "_plate.trn.v.md").write_text(
+                "# dev_app\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            marker = ws / "dev_env_seen.txt"
+            (dev_proj / "main.trn.v.md").write_text(
+                "# dev_app/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Limits\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Unchecked: `test fixture`\n",
+                encoding="utf-8",
+            )
+            (dev_proj / ".trn" / "main.trn").write_text(
+                "(module dev_app/main\n"
+                "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
+                '    (let db (host io.env_get "DATABASE_URL"))\n'
+                '    (let _w (host fs.write_bytes "dev_env_seen.txt" db))\n'
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([
+                self.terrane, "gen", "docker", "plates/dev_app",
+                "--services", "postgres,redis", "-o", "plates/dev_app",
+            ], cwd=ws)
+            cli_log = ws / "compose_cli.log"
+            mock_src = ws / "mock_docker.trn"
+            mock_src.write_text(
+                "(module mock_docker\n"
+                "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
+                "    (let argv (host io.args))\n"
+                '    (let prev (select (host fs.exists "compose_cli.log") (host fs.read_bytes "compose_cli.log") ""))\n'
+                "    (let pn (len prev))\n"
+                "    (let an (len argv))\n"
+                "    (let out (alloc_bytes (add (add pn an) 1)))\n"
+                "    (if (gt pn 0) (then (copy_bytes out 0 prev 0 pn)))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i an))) (decreases (sub an i)) (lt i an)\n"
+                "      (let ch (load_u8 argv i))\n"
+                "      (store_u8 out (add pn i) (select (eq ch 0) 32 ch))\n"
+                "      (set i (add i 1)))\n"
+                "    (store_u8 out (add pn an) 10)\n"
+                '    (let _w (host fs.write_bytes "compose_cli.log" out))\n'
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            mock_cli = ws / exe("mock_docker")
+            run_cmd([self.terrane, "emit", str(mock_src), "--native", "--no-verify", "--no-cache", "-o", str(mock_cli)], cwd=ws)
+
+            env = dict(os.environ)
+            env["TERRANE_CONTAINER_CLI"] = str(mock_cli)
+            out_chunks: list[bytes] = []
+            err_chunks: list[bytes] = []
+            proc = subprocess.Popen(
+                [
+                    self.terrane, "dev", "plates/dev_app",
+                    "--compose", "--compose-down",
+                    "--interval", "100", "--max-reloads", "1",
+                ],
+                cwd=str(ws),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            def _drain(pipe: object, sink: list[bytes]) -> None:
+                assert pipe is not None
+                for ln in pipe:  # type: ignore[union-attr]
+                    sink.append(ln)
+
+            t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+            t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+            t_out.start()
+            t_err.start()
+            try:
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline and not marker.exists():
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                if not marker.exists():
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=5)
+                    t_out.join(timeout=2)
+                    t_err.join(timeout=2)
+                    raise AssertionError(
+                        f"terrane dev --compose child did not run (rc={proc.returncode}, "
+                        f"stdout={b''.join(out_chunks)!r}, stderr={b''.join(err_chunks)!r})"
+                    )
+                # Trigger 1 reload so `--max-reloads 1` exits cleanly and runs `--compose-down`
+                (dev_proj / ".trn" / "main.trn").write_text(
+                    "(module dev_app/main\n"
+                    "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
+                    '    (let db (host io.env_get "DATABASE_URL"))\n'
+                    '    (let _w (host fs.write_bytes "dev_env_seen.txt" db))\n'
+                    "    (ret 0)))) ; reload\n",
+                    encoding="utf-8",
+                )
+                rc = proc.wait(timeout=20)
+                t_out.join(timeout=2)
+                t_err.join(timeout=2)
+                assert rc == 0, (
+                    f"dev --compose failed ({rc}): stdout={b''.join(out_chunks)!r}, stderr={b''.join(err_chunks)!r}"
+                )
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                t_out.join(timeout=1)
+                t_err.join(timeout=1)
+
+            log_txt = cli_log.read_text(encoding="utf-8")
+            assert "compose -f " in log_txt and " up -d postgres redis" in log_txt, log_txt
+            assert " stop postgres redis" in log_txt, log_txt
+            assert " app" not in log_txt, f"backing services must exclude app container: {log_txt!r}"
+            env_file = (ws / ".terrane" / "dev" / "compose.env").read_text(encoding="utf-8")
+            assert "DATABASE_URL=postgres://terrane:terrane@127.0.0.1:5432/app" in env_file, env_file
+            assert "REDIS_URL=redis://127.0.0.1:6379" in env_file, env_file
+            if platform.system() != "Windows":
+                seen_db = marker.read_text(encoding="utf-8")
+                assert seen_db == "postgres://terrane:terrane@127.0.0.1:5432/app", f"unexpected child env: {seen_db!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -30648,6 +30952,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_decision_and_weir_hybrid_valve,
             self.test_ext_servicebus_amqp1_cbs_and_weir_conn,
             self.test_spec_coverage_and_dwarf_crash_symbolication,
+            self.test_docker_oci_bundle_gen_and_dev_compose,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

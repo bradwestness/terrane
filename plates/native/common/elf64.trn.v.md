@@ -26,7 +26,7 @@ Packs x86-64 machine `code` (placed at file offset `0x78`, `vaddr = 0x400078`) a
 (`ET_EXEC`, `EM_X86_64`, single `PT_LOAD` `PF_R | PF_X` segment at `0x400000`).
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `67371008` bytes.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -41,7 +41,7 @@ following `code` into a standalone static ELF64 executable (`ET_EXEC`, `EM_AARCH
 `PT_LOAD` `PF_R | PF_X` segment at `0x400000`, `p_align = 0x10000`).
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `67371008` bytes.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -55,7 +55,7 @@ minimal dynamic Linux ELF64 executable (`PT_INTERP = /lib64/ld-linux-x86-64.so.2
 `DT_NEEDED = libc.so.6`) with a RW data segment holding `.dynamic` at `data_off` and `.got`
 (`dlopen`, `dlsym`, `dlclose`) at `data_off + 0x100` for capability-gated `ffi`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -72,7 +72,7 @@ minimal dynamic Linux ARM64 ELF64 executable (`PT_INTERP = /lib/ld-linux-aarch64
 `DT_NEEDED = libc.so.6`, `p_align = 0x10000`) with `.dynamic` at `data_off` and `.got`
 (`dlopen`, `dlsym`, `dlclose`) at `data_off + 0x100` for capability-gated `ffi`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -88,7 +88,7 @@ Packs static Linux x86-64 ELF64 executable with standard non-alloc `.text`, `.ro
 `.strtab`, and `.symtab` ELF section headers populated from the embedded `"1TMYSNRT"` symbol table
 at `rodata[sym_off..]` when `sym_off >= 0` (falling back to sectionless ELF64 when `sym_off < 0`).
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | returns |
@@ -102,7 +102,7 @@ at `rodata[sym_off..]` when `sym_off >= 0` (falling back to sectionless ELF64 wh
 
 Packs static Linux ARM64 ELF64 executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | returns |
@@ -116,7 +116,7 @@ Packs static Linux ARM64 ELF64 executable with standard ELF64 `.symtab`/`.strtab
 
 Packs dynamic Linux x86-64 ELF64 FFI executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | returns |
@@ -130,7 +130,7 @@ Packs dynamic Linux x86-64 ELF64 FFI executable with standard ELF64 `.symtab`/`.
 
 Packs dynamic Linux ARM64 ELF64 FFI executable with standard ELF64 `.symtab`/`.strtab` sections when `sym_off >= 0`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | returns |
@@ -146,7 +146,7 @@ Packs static Linux x86-64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4
 (`.debug_abbrev`, `.debug_info`, `.debug_line`) non-alloc sections when `sym_off >= 0` and
 `line_off >= 0`.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | line_off | returns |
@@ -160,7 +160,7 @@ Packs static Linux x86-64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4
 
 Packs static Linux ARM64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | line_off | returns |
@@ -174,7 +174,7 @@ Packs static Linux ARM64 ELF64 executable with `.symtab`/`.strtab` and DWARF v4 
 
 Packs dynamic Linux x86-64 ELF64 FFI executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | line_off | returns |
@@ -188,7 +188,7 @@ Packs dynamic Linux x86-64 ELF64 FFI executable with `.symtab`/`.strtab` and DWA
 
 Packs dynamic Linux ARM64 ELF64 FFI executable with `.symtab`/`.strtab` and DWARF v4 debug sections.
 
-- Given `len(code) <= 67108864 and len(rodata) <= 524288`
+- Given `len(code) <= 67108864 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | sym_off | line_off | returns |

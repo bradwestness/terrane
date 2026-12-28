@@ -235,7 +235,7 @@
   (fn dev_build_and_restart
     (params (ref target bytes) (ref staged_bin bytes) (ref live_bin bytes)
             (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes)
-            (val cur_pid i64) (val gen i64))
+            (ref envs_nul bytes) (val cur_pid i64) (val gen i64))
     (eff alloc io fs proc)
     (ret i64)
     (body
@@ -256,7 +256,7 @@
           (do (host io.write_err "dev: failed staging binary\n"))
           (ret -1)))
       (let _cm (host fs.chmod_exec live_bin))
-      (let new_pid (host proc.spawn live_bin plate_args_nul))
+      (let new_pid (call dev_spawn_with_env live_bin plate_args_nul envs_nul))
       (if (le new_pid 0)
         (then
           (do (host io.write_err "dev: failed to spawn rebuilt binary\n"))
@@ -272,7 +272,8 @@
 
   (fn run_dev
     (params (ref target_raw bytes) (ref interval_raw bytes) (ref max_reloads_raw bytes)
-            (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes))
+            (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes)
+            (val compose_flag bool) (ref compose_file_opt bytes) (val compose_down_flag bool))
     (eff alloc io fs clock proc)
     (ens (ge result 0))
     (ret i64)
@@ -293,6 +294,19 @@
             (then (do (host io.write_err "dev error: --max-reloads must be >= 0\n")) (ret 2)))
           (set max_reloads mr)))
       (do (call os::mkdir_p ".terrane/dev"))
+      (let cli_sb (call sb::str_buf_new 64))
+      (let cfile_sb (call sb::str_buf_new 128))
+      (let csvcs_sb (call sb::str_buf_new 256))
+      (let cenvs_sb (call sb::str_buf_new 512))
+      (let use_compose (or compose_flag (gt (len compose_file_opt) 0)))
+      (if use_compose
+        (then
+          (if (not (call dev_compose_start target compose_file_opt cli_sb cfile_sb csvcs_sb cenvs_sb))
+            (then (ret 1)))))
+      (let comp_cli (call sb::str_buf_finish cli_sb))
+      (let comp_file (call sb::str_buf_finish cfile_sb))
+      (let comp_svcs (call sb::str_buf_finish csvcs_sb))
+      (let comp_envs (call sb::str_buf_finish cenvs_sb))
       (let is_win (call os::host_is_windows))
       (let staged_bin (select is_win ".terrane/dev/app.next.exe" ".terrane/dev/app.next"))
       (let live_bin (select is_win ".terrane/dev/app.exe" ".terrane/dev/app"))
@@ -308,7 +322,7 @@
       (do (host io.write_i64 interval_ms))
       (do (host io.write_bytes "ms)\n"))
       (let_mut gen 1)
-      (let_mut child_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul -1 gen))
+      (let_mut child_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul comp_envs -1 gen))
       (arena_scope
         (do (call dev_hash_tree target last_fp)))
       (let_mut reloads 0)
@@ -316,6 +330,9 @@
         (if (and (gt max_reloads 0) (ge reloads max_reloads))
           (then
             (do (call dev_stop_child child_pid))
+            (if (and use_compose compose_down_flag (gt (len comp_svcs) 0))
+              (then
+                (let _st (call dev_run_compose_action comp_cli comp_file "stop" comp_svcs))))
             (do (host io.write_bytes "dev: reached --max-reloads limit; stopped cleanly\n"))
             (ret 0)))
         (do (host clock.sleep_ms interval_ms))
@@ -328,7 +345,7 @@
             (do (host io.write_bytes target))
             (do (host io.write_bytes ", rebuilding...\n"))
             (if (lt gen 1000000000) (then (set gen (add gen 1))))
-            (let next_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul child_pid gen))
+            (let next_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul comp_envs child_pid gen))
             (arena_scope
               (do (call dev_hash_tree target last_fp)))
             (if (ne next_pid child_pid)

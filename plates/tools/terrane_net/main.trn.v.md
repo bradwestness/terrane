@@ -8,6 +8,7 @@ Entrypoint for `terrane-net` (`serve`, `dev`, `fetch`, `plate push`, `plate pull
 ## Dependencies
 - `std` (allow: `alloc, fs, clock, proc`)
 - `cli/argv` (allow: `alloc`)
+- `cli/gen` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
 - `cli/oci` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
