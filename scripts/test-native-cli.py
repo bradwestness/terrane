@@ -3417,9 +3417,12 @@ class NativeCliSuite:
             res = run_cmd([str(host_bin)], cwd=ws)
             assert res.stdout == b"Hello, Terrane!\nHello, Terrane!\nTAG_OK", f"unexpected stdout: {res.stdout!r}"
 
+            # Includes non-alloc DWARF v4 (.debug_abbrev/.debug_info/.debug_line)
+            # and TRNLINE1 metadata while still proving the 4KB unused const and
+            # unreachable fs/net/http runtime were tree-shaken out.
             expected_max = {
-                "linux-x86_64": 3072,
-                "linux-arm64": 7168,
+                "linux-x86_64": 3584,
+                "linux-arm64": 8192,
                 "macos-arm64": 24576,
                 "windows-x86_64": 6144,
             }
