@@ -222,4 +222,35 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     docsSearch.includes("search-index.json"),
     "docs-search.js missing search-index.json fetch",
   );
+  for (
+    const needle of [
+      'id="pg-share-btn"',
+      'id="pg-fix-btn"',
+      'id="pg-witness-card"',
+      'id="pg-witness-fix-btn"',
+      'data-spec-view="split"',
+      'data-showcase="z3_counterexample"',
+      'data-showcase="cap_confinement"',
+      'data-showcase="split"',
+    ]
+  ) {
+    assert(
+      indexHtml.includes(needle),
+      `index.html missing 1.0 playground showcase control: ${needle}`,
+    );
+  }
+  for (
+    const needle of [
+      "site/playground-permalink.js",
+      "transfer_guard.wasm",
+      "billing_calc.wasm",
+      '"z3_counterexample"',
+      '"cap_confinement"',
+    ]
+  ) {
+    assert(
+      buildScript.includes(needle),
+      `build-site.sh missing 1.0 playground asset/preset: ${needle}`,
+    );
+  }
 });

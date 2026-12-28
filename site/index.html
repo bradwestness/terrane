@@ -609,6 +609,29 @@ and returns `0` on success or `2` on invalid flags.
                     <span>Inject Bug</span>
                   </button>
                 </div>
+                <button id="pg-share-btn" class="btn btn-secondary btn-sm pg-share-btn" type="button" title="Copy shareable DEFLATE permalink (#code=...)">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
+                  <span id="pg-share-label">Share Link</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 1.0 Curated Quick Demos Strip -->
+            <div class="pg-showcase-bar" role="group" aria-label="Curated 1.0 verification demos">
+              <span class="pg-label">Try 1-Click Demos</span>
+              <div class="pg-showcase-pills">
+                <button class="pg-showcase-btn" type="button" data-showcase="z3_counterexample">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+                  <span>Z3 Counterexample</span>
+                </button>
+                <button class="pg-showcase-btn" type="button" data-showcase="cap_confinement">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <span>Only: pure Blocks fs</span>
+                </button>
+                <button class="pg-showcase-btn" type="button" data-showcase="split">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>
+                  <span>Side-by-Side Spec + .trn</span>
+                </button>
               </div>
             </div>
 
@@ -617,29 +640,47 @@ and returns `0` on success or `2` on invalid flags.
               <div class="pg-bug-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
               </div>
-              <div>
+              <div class="pg-bug-copy">
                 <strong id="pg-bug-title">Simulated Agent Bug</strong>
                 <p id="pg-bug-desc"></p>
               </div>
+              <button id="pg-fix-btn" class="btn btn-secondary btn-sm pg-fix-btn" type="button">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                <span>Apply 1-Click Fix</span>
+              </button>
             </div>
 
-            <!-- Two-Column Workflow -->
-            <div class="pg-workflow">
-              <!-- Left: Human-Authored Spec -->
+            <!-- Two-Column Workflow (expands to full-width split spec + .trn in Split mode) -->
+            <div id="pg-workflow" class="pg-workflow">
+              <!-- Left: Human-Authored Spec (or Side-by-Side Spec + .trn) -->
               <div class="pg-stage-spec">
                 <div class="pg-pane-head">
                   <div class="pg-pane-title">
                     <span>Human Spec</span>
-                    <code id="pg-spec-path">examples/snippets/order_fsm.trn.v.md</code>
+                    <code id="pg-spec-path">examples/snippets/transfer_guard.trn.v.md</code>
                   </div>
                   <div class="pg-view-toggle">
                     <button class="pg-view-btn active" type="button" data-spec-view="rendered">Preview</button>
                     <button class="pg-view-btn" type="button" data-spec-view="edit">Edit</button>
+                    <button class="pg-view-btn" type="button" data-spec-view="split">Split .trn</button>
                     <button id="pg-spec-reset" class="pg-view-btn pg-spec-reset" type="button" hidden>Reset</button>
                   </div>
                 </div>
                 <div id="pg-spec-rendered" class="md-spec-body"></div>
-                <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" hidden aria-label="Editable Terrane .trn.v.md specification"></textarea>
+                <div id="pg-split-grid" class="pg-split-grid" data-split="false" hidden>
+                  <div class="pg-split-col">
+                    <div id="pg-split-spec-head" class="pg-split-subhead" hidden>
+                      <span>Spec (<code>.trn.v.md</code>)</span>
+                    </div>
+                    <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" aria-label="Editable Terrane .trn.v.md specification"></textarea>
+                  </div>
+                  <div id="pg-split-ir-col" class="pg-split-col pg-split-col-ir" hidden>
+                    <div class="pg-split-subhead">
+                      <span>Implementation (<code>.trn</code>) — live editable</span>
+                    </div>
+                    <div id="pg-split-ir-slot" class="pg-split-ir-slot"></div>
+                  </div>
+                </div>
               </div>
 
               <!-- Right: Single Verdict Card + Streamlined Live Runner -->
@@ -661,6 +702,17 @@ and returns `0` on success or `2` on invalid flags.
                     <span id="chip-check" class="pg-chip" data-state="running">Capabilities</span>
                     <span id="chip-prove" class="pg-chip" data-state="ready">Z3</span>
                     <span id="chip-emit" class="pg-chip" data-state="running">Wasm</span>
+                  </div>
+
+                  <div id="pg-witness-card" class="pg-witness-card" hidden>
+                    <div class="pg-witness-head">
+                      <strong id="pg-witness-title">Z3 Counterexample Assignment</strong>
+                      <button id="pg-witness-fix-btn" class="btn btn-primary btn-sm" type="button" hidden>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                        <span>Apply 1-Click Fix &amp; Re-Prove</span>
+                      </button>
+                    </div>
+                    <div id="pg-witness-pills" class="pg-witness-pills"></div>
                   </div>
 
                   <pre id="pg-proof-panel" class="pg-proof-panel" hidden></pre>

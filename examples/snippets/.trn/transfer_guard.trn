@@ -1,0 +1,12 @@
+; Pure transfer guard: clamps requested transfer to both balance and daily limit.
+(module examples/transfer_guard
+  (fn clamp_transfer
+    (params (val amount i64) (val balance i64) (val daily_limit i64))
+    (eff)
+    (req (and (ge amount 0) (le amount 1000000) (ge balance 0) (le balance 1000000) (ge daily_limit 0) (le daily_limit 1000000)))
+    (ens (and (ge result 0) (le result amount) (le result balance) (le result daily_limit)))
+    (ret i64)
+    (body
+      (let cap (select (lt balance daily_limit) balance daily_limit))
+      (ret (select (lt amount cap) amount cap))))
+)

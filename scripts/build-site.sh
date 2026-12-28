@@ -25,6 +25,7 @@ cp "$ROOT/site/wasm-spec.js" "$OUT/"
 cp "$ROOT/site/markdown-render.js" "$OUT/"
 cp "$ROOT/site/wasm-runner.js" "$OUT/"
 cp "$ROOT/site/coi-serviceworker.js" "$OUT/"
+cp "$ROOT/site/playground-permalink.js" "$OUT/"
 cp "$ROOT/site/playground.js" "$OUT/"
 cp "$ROOT/site/robots.txt" "$OUT/"
 cp "$ROOT/site/sitemap.xml" "$OUT/"
@@ -60,6 +61,8 @@ fi
 "$BIN" emit "$ROOT/examples/snippets/.trn/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
 "$BIN" emit "$ROOT/examples/snippets/.trn/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
 "$BIN" emit "$ROOT/examples/snippets/.trn/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
+"$BIN" emit "$ROOT/examples/snippets/.trn/transfer_guard.trn" -o "$OUT/wasm/transfer_guard.wasm"
+"$BIN" emit "$ROOT/examples/snippets/.trn/billing_calc.trn" -o "$OUT/wasm/billing_calc.wasm"
 "$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
 
 # Build the zero-Node static documentation portal under $OUT/docs/
@@ -73,6 +76,62 @@ root = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 
 presets = {
+    "z3_counterexample": {
+        "label": "Z3 Counterexample: Transfer Guard (bug -> proof -> 1-click fix)",
+        "specPath": "examples/snippets/transfer_guard.trn.v.md",
+        "modulePath": "examples/snippets/.trn/transfer_guard.trn",
+        "spec": (root / "examples/snippets/transfer_guard.trn.v.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/snippets/.trn/transfer_guard.trn").read_text(encoding="utf-8"),
+        "bugKind": "z3",
+        "bugTitle": "Subtle contract bug: forgot to clamp transfer by account balance",
+        "bugExplanation": "The agent clamped `amount` against `daily_limit` but forgot `balance`, violating `result <= balance`. Click 'Prove with Z3' to see the exact concrete counterexample assignment, then click 'Apply 1-Click Fix' to restore the verified proof.",
+        "buggySource": """(module examples/transfer_guard
+  (fn clamp_transfer
+    (params (val amount i64) (val balance i64) (val daily_limit i64))
+    (eff)
+    (req (and (ge amount 0) (le amount 1000000) (ge balance 0) (le balance 1000000) (ge daily_limit 0) (le daily_limit 1000000)))
+    (ens (and (ge result 0) (le result amount) (le result balance) (le result daily_limit)))
+    (ret i64)
+    (body
+      ; BUG: clamps to daily_limit, forgetting to check balance!
+      (ret (select (lt amount daily_limit) amount daily_limit))))
+)
+""",
+        "defaultFn": "clamp_transfer",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "15000, 3000, 10000",
+        "argHint": "clamp_transfer(amount, balance, daily_limit) -> must never exceed balance OR daily_limit (try 15000, 3000, 10000 -> 3000)",
+    },
+    "cap_confinement": {
+        "label": "Capability Confinement: Pure Billing Blocked from fs (Only: pure)",
+        "specPath": "examples/snippets/billing_calc.trn.v.md",
+        "modulePath": "examples/snippets/.trn/billing_calc.trn",
+        "spec": (root / "examples/snippets/billing_calc.trn.v.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/snippets/.trn/billing_calc.trn").read_text(encoding="utf-8"),
+        "bugKind": "checker",
+        "bugTitle": "Rogue agent tried to read /etc/passwd inside an `Only: pure` module",
+        "bugExplanation": "The human spec locks this module to `Only: pure`. Even if a prompt-injected agent attempts `(host fs.read_bytes \"/etc/passwd\")` (or declares `(eff fs)`), Terrane's static capability gate blocks `.wasm` emission before a single instruction runs.",
+        "buggySource": """(module examples/billing_calc
+  (fn net_cents
+    (params (val subtotal i64) (val discount_bps i64))
+    (eff fs)
+    (req (and (ge subtotal 0) (le subtotal 100000000) (ge discount_bps 0) (le discount_bps 10000)))
+    (ens (and (ge result 0) (le result subtotal)))
+    (ret i64)
+    (body
+      ; BLOCKED: `Only: pure` spec forbids `fs` capability!
+      (let _leak (host fs.read_bytes "/etc/passwd"))
+      (let discount (div (mul subtotal discount_bps) 10000))
+      (ret (sub subtotal discount))))
+)
+""",
+        "defaultFn": "net_cents",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "10000, 1500",
+        "argHint": "net_cents(subtotal, discount_bps) applies a 0..10000 bps discount with zero ambient fs/net/io authority",
+    },
     "order_fsm": {
         "label": "Order Fulfillment Lifecycle (FSM + Z3)",
         "specPath": "examples/snippets/order_fsm.trn.v.md",

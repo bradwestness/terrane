@@ -20,6 +20,10 @@ import {
   syncRunnerControls,
   syncRunnerInputVisibility,
 } from "./wasm-runner.js";
+import {
+  decodePlaygroundHash,
+  encodePlaygroundHash,
+} from "./playground-permalink.js";
 
 const FALLBACK_PRESETS = {
   order_fsm: {
@@ -47,13 +51,14 @@ const FALLBACK_PRESETS = {
 /** @type {Record<string, { mod: WebAssembly.Module, bytes: number }>} */
 const wasmCache = {};
 let presets = FALLBACK_PRESETS;
-let activeSpecView = "rendered"; // "rendered" | "edit"
+let activeSpecView = "rendered"; // "rendered" | "edit" | "split"
 let activeAgentMode = "verified"; // "verified" | "buggy"
 let activeHoodView = "passes"; // "passes" | "ir" | "wit" | "smt" | "verdict" | "ast" | "tokens"
 let activeSpecText = "";
 let lastPipelineResult = null;
 let lastProofReport = null;
 let parseSeq = 0;
+let shareResetTimer = null;
 
 function byId(id) {
   return document.getElementById(id);
@@ -101,6 +106,48 @@ function getCurrentPreset() {
   return (key && presets[key]) || Object.values(presets)[0];
 }
 
+function syncSplitEditorPlacement() {
+  const editor = byId("pg-source");
+  const splitSlot = byId("pg-split-ir-slot");
+  const hoodWrap = byId("pg-ir-editor-wrap");
+  const workflow = byId("pg-workflow");
+  const splitGrid = byId("pg-split-grid");
+  const splitSpecHead = byId("pg-split-spec-head");
+  const splitIrCol = byId("pg-split-ir-col");
+  const unlockCb = byId("pg-unlock-ir");
+  const isSplit = activeSpecView === "split";
+
+  if (workflow) workflow.classList.toggle("pg-workflow-split", isSplit);
+  if (splitGrid) {
+    splitGrid.dataset.split = isSplit ? "true" : "false";
+    splitGrid.hidden = activeSpecView === "rendered";
+  }
+  if (splitSpecHead) splitSpecHead.hidden = !isSplit;
+  if (splitIrCol) splitIrCol.hidden = !isSplit;
+
+  if (editor && splitSlot && hoodWrap) {
+    if (isSplit) {
+      if (editor.parentElement !== splitSlot) splitSlot.appendChild(editor);
+      editor.readOnly = false;
+      editor.classList.add("pg-editor-unlocked");
+    } else {
+      if (editor.parentElement !== hoodWrap) hoodWrap.appendChild(editor);
+      const unlocked = Boolean(unlockCb?.checked);
+      editor.readOnly = !unlocked;
+      editor.classList.toggle("pg-editor-unlocked", unlocked);
+    }
+  }
+
+  for (const b of document.querySelectorAll("[data-spec-view]")) {
+    b.classList.toggle(
+      "active",
+      b.getAttribute("data-spec-view") === activeSpecView,
+    );
+  }
+  const splitShowcaseBtn = document.querySelector('[data-showcase="split"]');
+  if (splitShowcaseBtn) splitShowcaseBtn.classList.toggle("active", isSplit);
+}
+
 function renderSpecPane(preset) {
   const pathEl = byId("pg-spec-path");
   const renderedEl = byId("pg-spec-rendered");
@@ -120,10 +167,10 @@ function renderSpecPane(preset) {
     renderedEl.innerHTML = renderSpecMarkdown(specMd);
     renderedEl.hidden = activeSpecView !== "rendered";
   }
-  if (specEditor) {
-    if (specEditor.value !== specMd) specEditor.value = specMd;
-    specEditor.hidden = activeSpecView !== "edit";
+  if (specEditor && specEditor.value !== specMd) {
+    specEditor.value = specMd;
   }
+  syncSplitEditorPlacement();
 }
 
 function renderBugBanner(preset) {
@@ -271,20 +318,71 @@ function renderHoodContent() {
   outEl.appendChild(pre);
 }
 
+function renderWitnessCard(report) {
+  const card = byId("pg-witness-card");
+  const titleEl = byId("pg-witness-title");
+  const pillsEl = byId("pg-witness-pills");
+  const fixBtn = byId("pg-witness-fix-btn");
+  if (!card || !pillsEl) return;
+
+  if (!report || report.allProved) {
+    card.hidden = true;
+    pillsEl.replaceChildren();
+    return;
+  }
+  const items = report.results ?? report.obligations ?? [];
+  const firstFail = items.find((o) => o.status !== "proved");
+  if (!firstFail) {
+    card.hidden = true;
+    pillsEl.replaceChildren();
+    return;
+  }
+  const witnessObj = firstFail.witness ?? firstFail.counterexample ?? {};
+  const entries = Object.entries(witnessObj);
+  if (titleEl) {
+    const fnLabel = firstFail.function ? `${firstFail.function} · ` : "";
+    const kindLabel = firstFail.kind || "contract";
+    titleEl.textContent = `Z3 Counterexample (${fnLabel}${kindLabel})`;
+  }
+  pillsEl.replaceChildren();
+  if (entries.length > 0) {
+    for (const [k, v] of entries) {
+      const pill = document.createElement("span");
+      pill.className = "pg-witness-pill";
+      pill.textContent = `${k} = ${v}`;
+      pillsEl.appendChild(pill);
+    }
+  } else {
+    const pill = document.createElement("span");
+    pill.className = "pg-witness-pill";
+    pill.textContent = `refuted at line ${firstFail.line ?? "?"}`;
+    pillsEl.appendChild(pill);
+  }
+  const preset = getCurrentPreset();
+  const canAutoFix = Boolean(
+    preset?.source && byId("pg-source")?.value !== preset.source,
+  );
+  if (fixBtn) fixBtn.hidden = !canAutoFix;
+  card.hidden = false;
+}
+
 function renderProofPanel(report, statusText = null, isErr = false) {
   const box = byId("pg-proof-panel");
   if (!box) return;
   if (statusText !== null) {
+    renderWitnessCard(null);
     box.hidden = false;
     box.className = isErr ? "pg-proof-panel pg-proof-err" : "pg-proof-panel";
     box.textContent = statusText;
     return;
   }
   if (!report) {
+    renderWitnessCard(null);
     box.hidden = true;
     box.textContent = "";
     return;
   }
+  renderWitnessCard(report);
   box.hidden = false;
   box.className = report.allProved
     ? "pg-proof-panel pg-proof-ok"
@@ -697,6 +795,106 @@ function applyPreset(key) {
   runCompilerPipeline();
 }
 
+async function applyOneClickFix(reproveWithZ3 = false) {
+  const preset = getCurrentPreset();
+  const editor = byId("pg-source");
+  if (!preset || !editor) return;
+  activeAgentMode = "verified";
+  syncAgentModeButtons();
+  renderBugBanner(preset);
+  editor.value = preset.source;
+  await runCompilerPipeline();
+  if (reproveWithZ3 && lastPipelineResult?.run?.vcs?.queries?.length) {
+    await runLiveZ3Proofs();
+  }
+}
+
+async function shareCurrentPermalink() {
+  const presetKey = byId("pg-preset")?.value || Object.keys(presets)[0] || "";
+  const preset = presets[presetKey] || null;
+  const shareBtn = byId("pg-share-btn");
+  const shareLabel = byId("pg-share-label");
+  try {
+    const hash = await encodePlaygroundHash(
+      {
+        preset: presetKey,
+        mode: activeAgentMode,
+        split: activeSpecView === "split",
+        spec: activeSpecText,
+        source: byId("pg-source")?.value ?? "",
+        args: byId("pg-exec-args")?.value ?? "",
+        text: byId("pg-exec-text")?.value ?? "",
+        fn: byId("pg-exec-fn")?.value ?? "",
+      },
+      preset,
+    );
+    const loc = globalThis.location;
+    const nextUrl = `${loc.origin}${loc.pathname}${loc.search}${hash}`;
+    globalThis.history.replaceState(null, "", hash);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(nextUrl).catch(() => {});
+    }
+    if (shareBtn && shareLabel) {
+      shareBtn.classList.add("copied");
+      shareLabel.textContent = "Link copied";
+      clearTimeout(shareResetTimer);
+      shareResetTimer = setTimeout(() => {
+        shareBtn.classList.remove("copied");
+        shareLabel.textContent = "Share Link";
+      }, 2200);
+    }
+  } catch (err) {
+    if (shareLabel) {
+      shareLabel.textContent = err instanceof Error ? "Too large" : "Error";
+    }
+  }
+}
+
+async function applyHashStateIfPresent() {
+  const decoded = await decodePlaygroundHash(globalThis.location.hash);
+  if (!decoded) return false;
+  const presetKey = presets[decoded.preset]
+    ? decoded.preset
+    : Object.keys(presets)[0];
+  const preset = presets[presetKey];
+  const presetSel = byId("pg-preset");
+  const editor = byId("pg-source");
+  if (!preset || !presetSel || !editor) return false;
+
+  presetSel.value = presetKey;
+  activeAgentMode = decoded.mode === "buggy" ? "buggy" : "verified";
+  activeSpecView = decoded.split ? "split" : "rendered";
+  activeSpecText = decoded.spec ?? (preset.spec || "");
+  syncAgentModeButtons();
+  renderSpecPane(preset);
+  renderBugBanner(preset);
+
+  editor.value = decoded.source ??
+    (activeAgentMode === "buggy" && preset.buggySource
+      ? preset.buggySource
+      : preset.source);
+  const textIn = byId("pg-exec-text");
+  const argsIn = byId("pg-exec-args");
+  const hintEl = byId("pg-exec-hint");
+  if (textIn) textIn.value = decoded.text ?? (preset.defaultText ?? "");
+  if (argsIn) argsIn.value = decoded.args ?? (preset.defaultArgs ?? "");
+  if (hintEl) {
+    hintEl.textContent = preset.argHint ?? "";
+    hintEl.hidden = !preset.argHint;
+  }
+  await runCompilerPipeline();
+  const fnSel = byId("pg-exec-fn");
+  if (decoded.fn && fnSel) {
+    const hasOpt = [...fnSel.options].some((o) => o.value === decoded.fn);
+    if (hasOpt) {
+      fnSel.value = decoded.fn;
+      syncRunnerInputVisibility();
+      await runCompiledWasm(lastPipelineResult?.run?.emitted);
+    }
+  }
+  return true;
+}
+
 function setAgentMode(mode) {
   const preset = getCurrentPreset();
   const editor = byId("pg-source");
@@ -729,15 +927,34 @@ function initPlaygroundControls() {
   for (const btn of document.querySelectorAll("[data-spec-view]")) {
     btn.addEventListener("click", () => {
       activeSpecView = btn.getAttribute("data-spec-view") || "rendered";
-      for (const b of document.querySelectorAll("[data-spec-view]")) {
-        b.classList.toggle(
-          "active",
-          b.getAttribute("data-spec-view") === activeSpecView,
-        );
-      }
       renderSpecPane(getCurrentPreset());
     });
   }
+
+  for (const btn of document.querySelectorAll("[data-showcase]")) {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-showcase");
+      if (target === "split") {
+        activeSpecView = activeSpecView === "split" ? "rendered" : "split";
+        renderSpecPane(getCurrentPreset());
+        return;
+      }
+      if (target && presets[target]) {
+        presetSel.value = target;
+        activeSpecView = "split";
+        applyPreset(target);
+        setAgentMode("buggy");
+      }
+    });
+  }
+
+  byId("pg-share-btn")?.addEventListener("click", shareCurrentPermalink);
+  byId("pg-fix-btn")?.addEventListener("click", () => {
+    applyOneClickFix(Boolean(lastProofReport));
+  });
+  byId("pg-witness-fix-btn")?.addEventListener("click", () => {
+    applyOneClickFix(true);
+  });
 
   let specDebounceTimer = null;
   const specEditor = byId("pg-spec-editor");
@@ -805,11 +1022,19 @@ function initPlaygroundControls() {
     runCompiledWasm(lastPipelineResult?.run?.emitted);
   });
 
-  const firstKey = Object.keys(presets)[0];
-  if (firstKey) {
-    presetSel.value = firstKey;
-    applyPreset(firstKey);
-  }
+  globalThis.addEventListener("hashchange", () => {
+    applyHashStateIfPresent();
+  });
+
+  applyHashStateIfPresent().then((restored) => {
+    if (!restored) {
+      const firstKey = Object.keys(presets)[0];
+      if (firstKey) {
+        presetSel.value = firstKey;
+        applyPreset(firstKey);
+      }
+    }
+  });
 }
 
 async function boot() {
