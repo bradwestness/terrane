@@ -31639,12 +31639,15 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "- `ext/odata` (allow: `alloc`)\n"
                 "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
                 "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n"
+                "- `main`\n\n"
                 "## Limits\n"
                 "- Wasm size: <= 1024 KB\n"
                 "- Memory: <= 32 MB\n"
                 "- Fuel: <= 50,000,000\n"
                 "- Overflow: checked\n",
                 encoding="utf-8",
+                newline="\n",
             )
             (app_dir / "main.trn.v.md").write_text(
                 "# api_demo/main\n\n"
@@ -31671,6 +31674,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "Serves GraphQL, OData v4, and REST over SQLite with env-gated Playgrounds.\n"
                 "- Unchecked: `live HTTP server entrypoint exercised by test_ext_query_graphql_and_odata`\n",
                 encoding="utf-8",
+                newline="\n",
             )
             (app_dir / ".trn" / "main.trn").write_text(
                 "(module api_demo/main\n"
@@ -31803,11 +31807,12 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "      (do (call sdb::close (get ctx db)))\n"
                 "      (ret rc))))\n",
                 encoding="utf-8",
+                newline="\n",
             )
             bin_out = root / ("api_demo_bin.exe" if sys.platform == "win32" else "api_demo_bin")
             run_cmd(
-                [self.terrane, "build", str(app_dir), "--native", "--plates-dir", str(self.repo_root / "plates"), "-o", str(bin_out)],
-                cwd=self.repo_root,
+                [self.terrane, "build", "api_demo", "--native", "--plates-dir", str(self.repo_root / "plates"), "-o", str(bin_out)],
+                cwd=root,
                 timeout=180,
             )
 
