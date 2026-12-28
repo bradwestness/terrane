@@ -97,7 +97,7 @@ jobs:
             --diff-cases 30 `
             --opt-tv-cases 16 `
             --parser-iters 2048 `
-            --json-out "$env:TEMP\tcb-fuzz-${{ matrix.target }}.json"
+            --json-out "$env:RUNNER_TEMP\tcb-fuzz-${{ matrix.target }}.json"
           if ($LASTEXITCODE -ne 0) { throw "run-tcb-fuzz.py failed ($LASTEXITCODE)" }
 
       - name: Upload TCB fuzz report (Unix)

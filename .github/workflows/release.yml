@@ -286,18 +286,24 @@ jobs:
           TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "$TAG" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           elif [[ -s release-notes.md ]]; then
             gh release create "$TAG" release-assets/* \
               --verify-tag \
               --title "$TAG" \
-              --notes-file release-notes.md
+              --notes-file release-notes.md \
+              "${EXTRA_ARGS[@]}"
           else
             gh release create "$TAG" release-assets/* \
               --verify-tag \
               --title "$TAG" \
-              --generate-notes
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
           fi
 
       - name: Update Homebrew tap formula
@@ -306,6 +312,10 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "$VERSION" == *-* ]]; then
+            echo "Pre-release (${VERSION}); skipping Homebrew tap update."
+            exit 0
+          fi
           if [[ -z "$TAP_TOKEN" ]]; then
             echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew tap update."
             exit 0
@@ -328,6 +338,10 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "$VERSION" == *-* ]]; then
+            echo "Pre-release (${VERSION}); skipping Scoop bucket update."
+            exit 0
+          fi
           if [[ -z "$BUCKET_TOKEN" ]]; then
             echo "SCOOP_BUCKET_TOKEN not set; skipping Scoop bucket update."
             exit 0
@@ -398,13 +412,15 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          MINOR="${VERSION%.*}"
           {
             echo "list<<EOF"
             echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${TAG}"
             echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${VERSION}"
-            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${MINOR}"
-            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:latest"
+            if [[ "$VERSION" != *-* ]]; then
+              MINOR="${VERSION%.*}"
+              echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:${MINOR}"
+              echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/terrane:latest"
+            fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
