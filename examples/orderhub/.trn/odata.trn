@@ -1,0 +1,108 @@
+; First-class OData v4 handler for `examples/orderhub` (`orderhub/odata`).
+(module orderhub/odata
+  (use std/core/cursor as cur)
+  (use std/http/server as hs)
+  (use std/json/parser as jp)
+  (use ext/sql/driver as sq)
+  (use ext/query/plan as qp)
+  (use ext/odata/core as oc)
+  (use ext/odata/metadata as om)
+  (use ext/odata/http as oh)
+  (use ext/postgres/client as pg)
+  (use ext/postgres/wire as pgw)
+
+  (const ORDERHUB_SCHEMA bytes "order_id:text\nbuyer_id:text\nsource:text\nsubtotal_cents:int\nqty:int\ntotal_cents:int\nroute:text\ndecision_mode:text\ncreated_ms:int\n")
+  (const DEFAULT_SELECT bytes "order_id,buyer_id,total_cents,route")
+  (const SAMPLE_ORDERS_JSON bytes "[{\"order_id\":\"PO-1001\",\"buyer_id\":\"acme-corp\",\"source\":\"checkout_api\",\"subtotal_cents\":120000,\"qty\":20,\"total_cents\":123120,\"route\":\"fulfill\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000001000},{\"order_id\":\"PO-1002\",\"buyer_id\":\"sanctioned-ltd\",\"source\":\"edi_kafka\",\"subtotal_cents\":80000,\"qty\":5,\"total_cents\":86400,\"route\":\"credit_hold\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000002000},{\"order_id\":\"PO-1003\",\"buyer_id\":\"mega-retail\",\"source\":\"edi_kafka\",\"subtotal_cents\":3000000,\"qty\":250,\"total_cents\":2754000,\"route\":\"ops_review\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000003000},{\"order_id\":\"PO-1004\",\"buyer_id\":\"north-supply\",\"source\":\"warehouse_nats\",\"subtotal_cents\":180000,\"qty\":40,\"total_cents\":184680,\"route\":\"fulfill\",\"decision_mode\":\"decision_valve\",\"created_ms\":1700000004000}]")
+
+  (fn orderhub_odata_csdl_xml
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (ret (call om::odata_csdl_metadata_xml "Northstar" "Orders" "Order" "order_id" ORDERHUB_SCHEMA))))
+
+  (fn tlv_to_pg_params
+    (params (ref tlv bytes))
+    (eff alloc)
+    (ret pgw::PgParams)
+    (body
+      (let p (call pgw::pg_params_new))
+      (let cnt0 (call sq::params_count tlv))
+      (let cnt (select (le cnt0 256) cnt0 256))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
+        (let k (call sq::params_kind_at tlv i))
+        (if (eq k sq::PARAM_INT)
+          (then (do (call pgw::pg_param_int p (call sq::params_int_at tlv i))))
+          (else (if (eq k sq::PARAM_BOOL)
+            (then (do (call pgw::pg_param_text p (select (ne (call sq::params_int_at tlv i) 0) "true" "false"))))
+            (else (if (eq k sq::PARAM_TEXT)
+              (then (do (call pgw::pg_param_text p (call sq::params_text_at tlv i))))
+              (else (do (call pgw::pg_param_null p))))))))
+        (set i (add i 1)))
+      (ret p)))
+
+  (fn query_pg_tlv_json
+    (params (ref cfg pg::PgConfig) (ref sql bytes) (ref tlv bytes))
+    (eff alloc clock fs net rng)
+    (ret bytes)
+    (body
+      (let_mut conn (call pg::pg_connect cfg))
+      (if (not (call pg::pg_is_open conn)) (then (ret "")))
+      (let p (call tlv_to_pg_params tlv))
+      (let res (call pg::pg_query_params conn sql p))
+      (do (call pg::pg_close conn))
+      (if (not (get res ok)) (then (ret "")))
+      (ret (call pg::pg_result_to_json res))))
+
+  (fn orderhub_handle_odata
+    (params (val has_pg bool) (ref pcfg pg::PgConfig) (ref method bytes) (ref path bytes)
+            (ref raw_query bytes) (val playground_enabled bool))
+    (eff alloc clock fs net rng)
+    (ret bytes)
+    (body
+      (let csdl (call orderhub_odata_csdl_xml))
+      (let meta (call oh::odata_handle_meta_route method path "/odata" "/odata"
+                      "Northstar Order Hub" "Orders" "Orders" DEFAULT_SELECT csdl playground_enabled))
+      (if (gt (len meta) 0) (then (ret meta)))
+      (if (not (call cur::bytes_eq path "/odata/Orders")) (then (ret "")))
+      (if (not (call cur::bytes_eq method "GET"))
+        (then (ret (call hs::json_response 405 (call oc::odata_error_json "MethodNotAllowed" "use GET /odata/Orders")))))
+      (let plan (call oc::parse_odata_query "Orders" raw_query DEFAULT_SELECT 50 200))
+      ; Always validate projection, CEL1 filter, and ORDER BY against the Postgres schema allowlist first!
+      (let comp (call qp::plan_to_sql plan "orderhub_orders" ORDERHUB_SCHEMA sq::DIALECT_POSTGRES))
+      (if (not (call qp::plan_sql_is_ok comp))
+        (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" (call qp::plan_sql_error comp))))))
+      (if has_pg
+        (then
+          (let rows0 (call query_pg_tlv_json pcfg (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))
+          (let rows (select (gt (len rows0) 0) rows0 "[]"))
+          (let_mut total 0)
+          (if (get plan include_count)
+            (then
+              (let ccomp (call qp::plan_to_count_sql plan "orderhub_orders" ORDERHUB_SCHEMA sq::DIALECT_POSTGRES))
+              (if (call qp::plan_sql_is_ok ccomp)
+                (then
+                  (let crows (call query_pg_tlv_json pcfg (call qp::plan_sql_text ccomp) (call qp::plan_sql_params ccomp)))
+                  (let r0 (call jp::array_raw_at crows 0 (len crows) 0 "{}"))
+                  (set total (call jp::get_i64_or r0 "total" 0))))))
+          (ret (call hs::ok_json (call oc::odata_collection_json "/odata" "Orders" (get plan select_csv) rows (get plan include_count) total)))))
+      ; Offline / zero-Docker fallback: evaluate the exact same validated QueryPlan over sample orders!
+      (let ev (call qp::plan_eval_json_array plan SAMPLE_ORDERS_JSON))
+      (if (or (lt (len ev) 2) (ne (load_u8 ev 0) 0))
+        (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" "failed evaluating OData query")))))
+      (let rows (subslice_bytes ev 1 (sub (len ev) 1)))
+      (let_mut total 0)
+      (if (get plan include_count)
+        (then
+          (let cnt_plan (call qp::plan_new "Orders" "order_id" (get plan filter_cel) "" 1000 0 false ""))
+          (let cev (call qp::plan_eval_json_array cnt_plan SAMPLE_ORDERS_JSON))
+          (if (and (ge (len cev) 2) (eq (load_u8 cev 0) 0))
+            (then
+              (let carr (subslice_bytes cev 1 (sub (len cev) 1)))
+              (let alen (call jp::array_len carr 0 (len carr)))
+              (set total (select (ge alen 0) alen 0))))))
+      (ret (call hs::ok_json (call oc::odata_collection_json "/odata" "Orders" (get plan select_csv) rows (get plan include_count) total)))))
+)

@@ -31105,10 +31105,10 @@ Exercises lazy HWM zeroing and returns `0` on success.
         # 1. Verify opt-in PostgreSQL jobs Weir connector.
         run_cmd([self.terrane, "verify", "plates/ext/weir/conn_pg_jobs.trn.v.md"], cwd=self.repo_root, timeout=120)
 
-        # 2. Verify all 4 OrderHub modules and execute all 4 pure native unit tests.
+        # 2. Verify all 5 OrderHub modules and execute all 4 pure native unit tests.
         v_res = run_cmd([self.terrane, "verify", "examples/orderhub"], cwd=self.repo_root, timeout=180)
         v_out = v_res.stdout.decode("utf-8", errors="replace")
-        assert "4/4 spec(s) passed" in v_out, v_out
+        assert "5/5 spec(s) passed" in v_out, v_out
         t_res = run_cmd([self.terrane, "test", "examples/orderhub"], cwd=self.repo_root, timeout=180)
         t_out = t_res.stdout.decode("utf-8", errors="replace")
         assert "native_tests=4" in t_out, t_out
@@ -31227,6 +31227,34 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     assert resp.status == 200
                     html = resp.read().decode("utf-8")
                     assert "Northstar B2B Order Hub" in html, html
+
+                # Live OData v4 Service Document, CSDL $metadata, projected/filtered query, and fail-closed playground.
+                with urllib.request.urlopen(f"{base}/odata", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    assert '"EntitySet"' in resp.read().decode("utf-8")
+
+                with urllib.request.urlopen(f"{base}/odata/$metadata", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    csdl_txt = resp.read().decode("utf-8")
+                    assert 'Version="4.0"' in csdl_txt and 'EntitySet Name="Orders"' in csdl_txt, csdl_txt
+
+                with urllib.request.urlopen(
+                    f"{base}/odata/Orders?$select=order_id,buyer_id,total_cents&$filter=total_cents+ge+150000+and+route+eq+'fulfill'&$count=true",
+                    timeout=3.0,
+                ) as resp:
+                    assert resp.status == 200
+                    od_j = json.loads(resp.read().decode("utf-8"))
+                    assert od_j.get("@odata.count") == 1, od_j
+                    assert od_j.get("value") == [
+                        {"order_id": "PO-1004", "buyer_id": "north-supply", "total_cents": 184680}
+                    ], od_j
+
+                # Fail-closed OData playground in prod mode (ORDERHUB_PLAYGROUND unset -> 404).
+                try:
+                    urllib.request.urlopen(f"{base}/odata/playground", timeout=3.0)
+                    raise AssertionError("expected 404 for disabled OData playground")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 404, exc.code
             finally:
                 proc.terminate()
                 try:
@@ -31514,6 +31542,323 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_ext_query_graphql_and_odata(self) -> None:
+        """End-to-end verification of ext/query, ext/graphql, and ext/odata over live SQLite + HTTP."""
+        import urllib.error
+        import urllib.request
+
+        # 1. Verify & run native unit tests for all three new pure-alloc Plates.
+        for plate_rel in ("plates/ext/query", "plates/ext/graphql", "plates/ext/odata"):
+            run_cmd([self.terrane, "verify", plate_rel], cwd=self.repo_root, timeout=180)
+            run_cmd([self.terrane, "test", plate_rel], cwd=self.repo_root, timeout=180)
+
+        # 2. Build a real SQLite-backed native HTTP server serving GraphQL + OData v4 + REST + Docs.
+        with tempfile.TemporaryDirectory(prefix="trn_gql_odata_") as td:
+            root = Path(td)
+            app_dir = root / "api_demo"
+            app_dir.mkdir()
+            (app_dir / ".trn").mkdir()
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# api_demo\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc`)\n"
+                "- `std/json` (allow: `alloc`)\n"
+                "- `ext/sql` (allow: `alloc`)\n"
+                "- `ext/query` (allow: `alloc`)\n"
+                "- `ext/graphql` (allow: `alloc`)\n"
+                "- `ext/odata` (allow: `alloc`)\n"
+                "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 1024 KB\n"
+                "- Memory: <= 32 MB\n"
+                "- Fuel: <= 50,000,000\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# api_demo/main\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/http` (allow: `alloc`)\n"
+                "- `std/json` (allow: `alloc`)\n"
+                "- `ext/sql` (allow: `alloc`)\n"
+                "- `ext/query` (allow: `alloc`)\n"
+                "- `ext/graphql` (allow: `alloc`)\n"
+                "- `ext/odata` (allow: `alloc`)\n"
+                "- `ext/sqlite` (allow: `alloc, io, fs`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 1024 KB\n"
+                "- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `main(args: bytes) -> int`\n"
+                "Serves GraphQL, OData v4, and REST over SQLite with env-gated Playgrounds.\n"
+                "- Unchecked: `live HTTP server entrypoint exercised by test_ext_query_graphql_and_odata`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module api_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as con)\n"
+                "  (use std/cli/args as cli)\n"
+                "  (use std/http/server as hs)\n"
+                "  (use std/json/parser as jp)\n"
+                "  (use ext/sql/driver as sq)\n"
+                "  (use ext/query/plan as qp)\n"
+                "  (use ext/query/rest_docs as rd)\n"
+                "  (use ext/graphql/core as gc)\n"
+                "  (use ext/graphql/sdl as gs)\n"
+                "  (use ext/graphql/http as gh)\n"
+                "  (use ext/odata/core as oc)\n"
+                "  (use ext/odata/metadata as om)\n"
+                "  (use ext/odata/http as oh)\n"
+                "  (use ext/sqlite/db as sdb)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/http/app as app)\n\n"
+                "  (fn req_query_raw\n"
+                "    (params (ref req app::Request))\n"
+                "    (eff)\n"
+                "    (ret bytes)\n"
+                "    (body\n"
+                "      (let tgt (call app::req_target_bytes req))\n"
+                "      (let qm (call cur::index_of_byte tgt 0 (len tgt) 63))\n"
+                "      (if (and (ge qm 0) (lt (add qm 1) (len tgt)))\n"
+                "        (then (ret (subslice_bytes tgt (add qm 1) (sub (len tgt) (add qm 1))))))\n"
+                "      (ret \"\")))\n\n"
+                "  (struct ApiCtx\n"
+                "    (field db sdb::SqliteDb)\n"
+                "    (field schema bytes)\n"
+                "    (field sdl bytes)\n"
+                "    (field csdl bytes)\n"
+                "    (field pg_on bool))\n\n"
+                "  (fn handle\n"
+                "    (params (mut ctx ApiCtx) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (let db (get ctx db))\n"
+                "      (let schema (get ctx schema))\n"
+                "      (let sdl (get ctx sdl))\n"
+                "      (let csdl (get ctx csdl))\n"
+                "      (let pg_on (get ctx pg_on))\n"
+                "      (let m (call app::req_method_bytes req))\n"
+                "      (let p (call app::req_path_bytes req))\n"
+                "      (let gm (call gh::gql_handle_meta_route m p \"/graphql\" \"Shop\" sdl \"{ orders { id customer } }\" pg_on))\n"
+                "      (if (gt (len gm) 0) (then (do (call app::res_send_envelope res gm)) (ret unit)))\n"
+                "      (if (call app::req_is req \"POST\" \"/graphql\")\n"
+                "        (then\n"
+                "          (let body (call app::req_body_decoded req))\n"
+                "          (let qstr (call gh::gql_extract_request_query body))\n"
+                "          (let vars (call gh::gql_extract_request_variables body))\n"
+                "          (let pq (call gc::parse_graphql_query qstr vars 4 32))\n"
+                "          (if (not (get pq ok))\n"
+                "            (then (do (call app::res_json res 400 (call gc::gql_error_json (get pq error)))) (ret unit)))\n"
+                "          (if (get pq is_introspection)\n"
+                "            (then (do (call app::res_send_envelope res (call gh::gql_introspection_response sdl pg_on))) (ret unit)))\n"
+                "          (let plan (call gc::gql_to_query_plan pq 20 100))\n"
+                "          (let comp (call qp::plan_to_sql plan \"orders\" schema sq::DIALECT_SQLITE))\n"
+                "          (if (not (call qp::plan_sql_is_ok comp))\n"
+                "            (then (do (call app::res_json res 400 (call gc::gql_error_json (call qp::plan_sql_error comp)))) (ret unit)))\n"
+                "          (let rows (call sdb::query_json_tlv db (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))\n"
+                "          (do (call app::res_json res 200 (call gc::gql_ok_json (get pq root_field) rows)))\n"
+                "          (ret unit)))\n"
+                "      (let om_env (call oh::odata_handle_meta_route m p \"/odata\" \"http://127.0.0.1/odata\" \"Shop\" \"Orders\" \"Orders\" \"id,customer\" csdl pg_on))\n"
+                "      (if (gt (len om_env) 0) (then (do (call app::res_send_envelope res om_env)) (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/odata/Orders\")\n"
+                "        (then\n"
+                "          (let rq (call req_query_raw req))\n"
+                "          (let plan (call oc::parse_odata_query \"Orders\" rq \"id,customer\" 20 100))\n"
+                "          (let comp (call qp::plan_to_sql plan \"orders\" schema sq::DIALECT_SQLITE))\n"
+                "          (if (not (call qp::plan_sql_is_ok comp))\n"
+                "            (then (do (call app::res_json res 400 (call oc::odata_error_json \"BadRequest\" (call qp::plan_sql_error comp)))) (ret unit)))\n"
+                "          (let rows (call sdb::query_json_tlv db (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))\n"
+                "          (let_mut total 0)\n"
+                "          (if (get plan include_count)\n"
+                "            (then\n"
+                "              (let ccomp (call qp::plan_to_count_sql plan \"orders\" schema sq::DIALECT_SQLITE))\n"
+                "              (if (call qp::plan_sql_is_ok ccomp)\n"
+                "                (then\n"
+                "                  (let crows (call sdb::query_json_tlv db (call qp::plan_sql_text ccomp) (call qp::plan_sql_params ccomp)))\n"
+                "                  (let r0 (call jp::array_raw_at crows 0 (len crows) 0 \"{}\"))\n"
+                "                  (set total (call jp::get_i64_or r0 \"total\" 0))))))\n"
+                "          (do (call app::res_json res 200 (call oc::odata_collection_json \"http://127.0.0.1/odata\" \"Orders\" (get plan select_csv) rows (get plan include_count) total)))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/api/orders\")\n"
+                "        (then\n"
+                "          (let plan (call qp::parse_rest_query \"orders\" (call req_query_raw req) \"id,customer\" 20 100))\n"
+                "          (let comp (call qp::plan_to_sql plan \"orders\" schema sq::DIALECT_SQLITE))\n"
+                "          (if (not (call qp::plan_sql_is_ok comp))\n"
+                "            (then (do (call app::res_json res 400 \"{\\\"error\\\":\\\"invalid query\\\"}\")) (ret unit)))\n"
+                "          (let rows (call sdb::query_json_tlv db (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))\n"
+                "          (do (call app::res_json res 200 rows))\n"
+                "          (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/docs\")\n"
+                "        (then\n"
+                "          (let html (call rd::render_openapi_explorer \"Shop\" \"/openapi.json\" pg_on))\n"
+                "          (if (gt (len html) 0)\n"
+                "            (then (do (call app::res_html res 200 html)))\n"
+                "            (else (do (call app::res_empty res 404))))\n"
+                "          (ret unit)))\n"
+                "      (do (call app::res_empty res 404))\n"
+                "      (ret unit)))\n\n"
+                "  (fn main\n"
+                "    (params (ref _args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let raw (host io.args))\n"
+                "      (let pg_on (eq (call cli::option_i64 raw \"--playground\" \"\" 0) 1))\n"
+                "      (let schema \"id:int\\ncustomer:text\\ntotal_cents:int\\nactive:bool\\n\")\n"
+                "      (let sdl \"type Query { orders(where: String, orderBy: String, limit: Int): [Order!]! }\\ntype Order { id: Int! customer: String! total_cents: Int! active: Boolean! }\\n\")\n"
+                "      (if (not (call gs::sdl_validate sdl)) (then (ret 2)))\n"
+                "      (let csdl (call om::odata_csdl_metadata_xml \"Shop\" \"Orders\" \"Order\" \"id\" schema))\n"
+                "      (let db (call sdb::open_memory))\n"
+                "      (if (not (call sdb::is_open db)) (then (ret 3)))\n"
+                "      (do (call sdb::exec db \"CREATE TABLE orders(id INTEGER PRIMARY KEY, customer TEXT, total_cents INTEGER, active INTEGER, secret_note TEXT);\"))\n"
+                "      (do (call sdb::exec db \"INSERT INTO orders VALUES(1,'Acme',900,1,'top-secret-1'),(2,'LowCo',100,0,'top-secret-2'),(3,'Beta',750,1,'top-secret-3');\"))\n"
+                "      (let lst (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lst ok)) (then (ret 4)))\n"
+                "      (do (call con::print \"API_READY \"))\n"
+                "      (do (host io.write_i64 (get lst port)))\n"
+                "      (do (call con::println \"\"))\n"
+                "      (let ctx (new ApiCtx db schema sdl csdl pg_on))\n"
+                "      (let h (closure app::AppHandler handle ctx))\n"
+                "      (let rc (call app::serve_app_listener \"127.0.0.1\" (get lst fd) (get lst port) 1 false h))\n"
+                "      (do (call sdb::close (get ctx db)))\n"
+                "      (ret rc))))\n",
+                encoding="utf-8",
+            )
+            bin_out = root / ("api_demo_bin.exe" if sys.platform == "win32" else "api_demo_bin")
+            run_cmd(
+                [self.terrane, "build", str(app_dir), "--native", "--plates-dir", str(self.repo_root / "plates"), "-o", str(bin_out)],
+                cwd=self.repo_root,
+                timeout=180,
+            )
+
+            def http_req(url: str, body: bytes | None = None) -> tuple[int, str, str]:
+                req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
+                if body is not None:
+                    req.add_header("Content-Type", "application/json")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode("utf-8")
+                except urllib.error.HTTPError as exc:
+                    return exc.code, exc.headers.get("Content-Type", ""), exc.read().decode("utf-8")
+
+            def start_server(pg_flag: int) -> tuple[subprocess.Popen[bytes], int]:
+                proc = subprocess.Popen(
+                    [str(bin_out), "--playground", str(pg_flag)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                assert proc.stdout is not None
+                line = proc.stdout.readline().decode("utf-8", errors="replace").strip()
+                assert line.startswith("API_READY "), f"unexpected banner: {line!r} stderr={proc.stderr.read() if proc.stderr else b''!r}"
+                return proc, int(line.split()[1])
+
+            # 3. Production mode (--playground 0): Playgrounds + Introspection fail closed!
+            proc, port = start_server(0)
+            try:
+                base = f"http://127.0.0.1:{port}"
+                st, _, body = http_req(f"{base}/graphql/sdl")
+                assert st == 200 and "type Order" in body, (st, body)
+                st, _, _ = http_req(f"{base}/graphql")
+                assert st == 404, f"prod GraphQL playground must fail closed, got {st}"
+                st, _, _ = http_req(f"{base}/odata/playground")
+                assert st == 404, f"prod OData playground must fail closed, got {st}"
+                st, _, _ = http_req(f"{base}/docs")
+                assert st == 404, f"prod OpenAPI explorer must fail closed, got {st}"
+                # Introspection disabled fail-closed -> 403
+                st, _, body = http_req(
+                    f"{base}/graphql",
+                    json.dumps({"query": "{ __schema { types { name } } }"}).encode("utf-8"),
+                )
+                assert st == 403 and "disabled" in body, (st, body)
+                # Column-projected GraphQL query -> ONLY id + customer (no total_cents, no secret_note!)
+                st, _, body = http_req(
+                    f"{base}/graphql",
+                    json.dumps({
+                        "query": 'query Q($min: String) { orders(where: $min, orderBy: "total_cents desc", limit: 10) { id customer } }',
+                        "variables": {"min": "total_cents >= 500"},
+                    }).encode("utf-8"),
+                )
+                assert st == 200, (st, body)
+                gdata = json.loads(body)
+                assert gdata == {"data": {"orders": [{"id": 1, "customer": "Acme"}, {"id": 3, "customer": "Beta"}]}}, gdata
+                # Requesting undeclared column `secret_note` fails closed!
+                st, _, body = http_req(
+                    f"{base}/graphql",
+                    json.dumps({"query": "{ orders { id secret_note } }"}).encode("utf-8"),
+                )
+                assert st == 400 and "errors" in body, (st, body)
+                # Exceeding depth cap fails closed!
+                st, _, body = http_req(
+                    f"{base}/graphql",
+                    json.dumps({"query": "{ orders { a { b { c { d { id } } } } } }"}).encode("utf-8"),
+                )
+                assert st == 400 and "depth" in body, (st, body)
+                # OData v4 Service Document & CSDL XML $metadata
+                st, _, body = http_req(f"{base}/odata")
+                assert st == 200 and '"EntitySet"' in body, (st, body)
+                st, ct, body = http_req(f"{base}/odata/$metadata")
+                assert st == 200 and "xml" in ct and 'Version="4.0"' in body and "secret_note" not in body, (st, ct, body)
+                # OData v4 projected + filtered + counted query
+                st, _, body = http_req(
+                    f"{base}/odata/Orders?$select=id,customer&$filter=total_cents+ge+500+and+startswith(customer,'Ac')&$count=true"
+                )
+                assert st == 200, (st, body)
+                odata = json.loads(body)
+                assert odata["@odata.count"] == 1 and odata["value"] == [{"id": 1, "customer": "Acme"}], odata
+                # OData SQL injection attempt fails closed
+                st, _, body = http_req(f"{base}/odata/Orders?$select=id&$filter=drop+table+orders")
+                assert st == 400 and "error" in body, (st, body)
+                # REST projected + CEL filtered query
+                st, _, body = http_req(f"{base}/api/orders?fields=id,total_cents&filter=active+%3D%3D+true&sort=total_cents+asc&limit=5")
+                assert st == 200, (st, body)
+                assert json.loads(body) == [{"id": 3, "total_cents": 750}, {"id": 1, "total_cents": 900}], body
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+            # 4. Dev mode (--playground 1): Zero-CDN Playgrounds + Introspection enabled!
+            proc2, port2 = start_server(1)
+            try:
+                base2 = f"http://127.0.0.1:{port2}"
+                st, _, body = http_req(f"{base2}/graphql")
+                assert st == 200 and "GraphQL Playground" in body and "<svg" in body, (st, body[:200])
+                st, _, body = http_req(
+                    f"{base2}/graphql",
+                    json.dumps({"query": "{ __schema { types { name } } }"}).encode("utf-8"),
+                )
+                assert st == 200 and '"Order"' in body, (st, body)
+                st, _, body = http_req(f"{base2}/odata/playground")
+                assert st == 200 and "OData v4 Query Builder" in body and "<svg" in body, (st, body[:200])
+                st, _, body = http_req(f"{base2}/docs")
+                assert st == 200 and "OpenAPI 3.1 Explorer" in body and "<svg" in body, (st, body[:200])
+            finally:
+                proc2.terminate()
+                try:
+                    proc2.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc2.kill()
+                    proc2.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31662,6 +32007,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_clean_room_release_gate_smoke,
             self.test_examples_orderhub_b2b_weir_case_study,
             self.test_plate_outdated_update_and_audit,
+            self.test_ext_query_graphql_and_odata,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -1,0 +1,37 @@
+### Terrane Notes — Companion HTTP Requests (.http)
+# Compatible with VS Code REST Client, JetBrains HTTP Client, and hurl.
+@baseUrl = http://127.0.0.1:8080
+
+### Health check
+GET {{baseUrl}}/health
+Accept: application/json
+
+### REST: List notes
+GET {{baseUrl}}/api/notes
+Accept: application/json
+
+### REST: Create a note
+POST {{baseUrl}}/api/notes
+Content-Type: application/x-www-form-urlencoded
+
+title=Ship+GraphQL&body=Column-projected+SQLite+queries&tag=api
+
+### GraphQL: Public SDL contract
+GET {{baseUrl}}/graphql/sdl
+Accept: text/plain
+
+### GraphQL: Column-projected query (selects ONLY id and title — never SELECT *)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+
+{
+  "query": "query NotesByTag($flt: String, $lim: Int) { notes(where: $flt, orderBy: \"pinned desc, id desc\", limit: $lim) { id title tag } }",
+  "variables": {
+    "flt": "tag == 'api'",
+    "lim": 20
+  }
+}
+
+### GraphQL: Interactive Playground (returns 404 unless NOTES_PLAYGROUND=1)
+GET {{baseUrl}}/graphql
+Accept: text/html

@@ -26,15 +26,17 @@
   (use notes/auth as auth)
   (use notes/views/layout as v_layout)
   (use notes/store as store)
+  (use notes/graphql as gql)
 
-  (const CLI_VAL_FLAGS bytes "--host\0--port\0--db-dir\0--selftest\0--body\0--tag\0--google-client-id\0--google-client-secret\0--session-secret\0--public-url\0--oidc-auth-url\0--oidc-token-url\0--oidc-jwks-url\0--oidc-issuer")
+  (const CLI_VAL_FLAGS bytes "--host\0--port\0--db-dir\0--selftest\0--body\0--tag\0--google-client-id\0--google-client-secret\0--session-secret\0--public-url\0--oidc-auth-url\0--oidc-token-url\0--oidc-jwks-url\0--oidc-issuer\0--playground")
 
   (struct NotesCtx
     (field db sq::SqliteDb)
     (field host life::HostState)
     (field auth oidc::OidcConfig)
     (field jwks oa::JwksCache)
-    (field boot_token bytes))
+    (field boot_token bytes)
+    (field playground_on bool))
 
   (fn run_cli_cmd
     (params (ref raw bytes) (ref cmd bytes) (ref db_dir bytes))
@@ -92,6 +94,8 @@
           (if (gt (len st) 0) (then (ret st)))))
       (if (and (call cur::bytes_eq method "GET") (call cur::bytes_eq path "/health"))
         (then (ret (call hs::response 200 "application/json; charset=utf-8" "{\"ok\":true,\"engine\":\"sqlite-3.55\"}"))))
+      (let gql_env (call gql::handle_graphql db method path body false))
+      (if (gt (len gql_env) 0) (then (ret gql_env)))
       (if (call cur::bytes_eq path "/api/notes")
         (then
           (if (call cur::bytes_eq method "GET")
@@ -260,6 +264,9 @@
               (do (call render_authed_page ctx req res user q))
               (ret unit)))))
       (let body (call app::req_body_decoded req))
+      (let gql_env (call gql::handle_graphql (get ctx db) method path body (get ctx playground_on)))
+      (if (gt (len gql_env) 0)
+        (then (do (call app::res_send_envelope res gql_env)) (ret unit)))
       (let env (call handle_request (get ctx db) method target hdrs body (get ctx boot_token)))
       (do (call app::res_send_envelope res env))
       (ret unit)))
@@ -279,6 +286,8 @@
       (let _p (call store::toggle_pin db id2))
       (let cnt (call store::count_notes db))
       (let page (call handle_request db "GET" "/" "" "" ""))
+      (let gql_r (call gql::handle_graphql db "POST" "/graphql" "{\"query\":\"{ notes(where: \\\"tag == 'security'\\\") { id title } }\"}" false))
+      (let gql_ok (and (eq (call hs::response_status gql_r) 200) (ge (call cur::index_of_slice (call hs::response_body gql_r) 0 "\"title\"") 0)))
       (let js (call store::notes_json db))
       (let _c (call sq::close db))
       ; Reopen from disk to prove file-backed persistence across handles
@@ -301,7 +310,7 @@
       (do (host io.write_i64 (len page)))
       (do (call con::print " json="))
       (do (call con::println js))
-      (ret (select (and (gt id1 0) (gt id2 id1) (eq cnt 2) (eq cnt2 2) (eq cnt3 1) (gt (len page) 400)) 0 1))))
+      (ret (select (and (gt id1 0) (gt id2 id1) (eq cnt 2) (eq cnt2 2) (eq cnt3 1) (gt (len page) 400) gql_ok) 0 1))))
 
   (fn main
     (params (ref args bytes))
@@ -351,7 +360,8 @@
           (do (call con::print (get acfg redirect_uri)))
           (do (call con::println ")"))))
       (let jwks (call oa::jwks_cache_new 3600))
-      (let ctx (new NotesCtx db host acfg jwks boot_tok))
+      (let pg_on (eq (get cfg playground) 1))
+      (let ctx (new NotesCtx db host acfg jwks boot_tok pg_on))
       (let handler (closure app::AppHandler app_handle ctx))
       (let rc (call app::serve_app_listener (get cfg host) (get lis fd) (get lis port) 1 false handler))
       (do (call ehs::close_server lis))

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Public OData v4 CSDL Contract for Northstar Wholesale B2B Order Hub (`examples/orderhub`).
+     Served at `GET /odata/$metadata` for BI tools, Excel, Power BI, and typed ERP clients. -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="Northstar" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Order">
+        <Key><PropertyRef Name="order_id"/></Key>
+        <Property Name="order_id" Type="Edm.String"/>
+        <Property Name="buyer_id" Type="Edm.String"/>
+        <Property Name="source" Type="Edm.String"/>
+        <Property Name="subtotal_cents" Type="Edm.Int64"/>
+        <Property Name="qty" Type="Edm.Int64"/>
+        <Property Name="total_cents" Type="Edm.Int64"/>
+        <Property Name="route" Type="Edm.String"/>
+        <Property Name="decision_mode" Type="Edm.String"/>
+        <Property Name="created_ms" Type="Edm.Int64"/>
+      </EntityType>
+      <EntityContainer Name="Container">
+        <EntitySet Name="Orders" EntityType="Northstar.Order"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

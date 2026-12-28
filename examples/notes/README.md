@@ -74,6 +74,9 @@ examples/notes/
 | `GET` | `/api/notes` | Return all notes ordered by `pinned DESC, id DESC` as JSON |
 | `POST` | `/api/notes` | Create a note (`201 Created` JSON `{"id":N,"created":true}`) |
 | `DELETE` | `/api/notes/:id` | Delete note `:id` (`200 OK` JSON `{"deleted":true}`) |
+| `GET` | `/graphql/sdl` | Public top-level GraphQL SDL contract (`schema.graphql`) |
+| `POST` | `/graphql` | Column-projected GraphQL API (`ext/graphql` + `ext/query` -> SQLite `query_json_tlv`, zero `SELECT *`) |
+| `GET` | `/graphql` | Zero-CDN GraphQL Playground (disabled fail-closed `404` unless `NOTES_PLAYGROUND=1` / `--playground 1`) |
 | `GET` | `/health`, `/healthz`, `/readyz` | Service & lifecycle readiness JSON probes |
 | `GET` | `/static/*` | Content-fingerprinted static CSS & assets (`ETag` + `immutable`) |
 
@@ -91,10 +94,15 @@ mkdir -p ./notes_data
 ./notes add "Ship Terrane 1.0" --body "Pave + SQLite + CLI in one binary" --tag milestone --db-dir ./notes_data
 ./notes list --db-dir ./notes_data
 
-# 4. Serve the live Pave web UI & JSON REST API over the same SQLite database
+# 4. Serve the live Pave web UI, JSON REST API & GraphQL API over the same SQLite database
 ./notes --port 8080 --db-dir ./notes_data
 # Open http://127.0.0.1:8080
 # curl http://127.0.0.1:8080/api/notes
+# curl http://127.0.0.1:8080/graphql/sdl
+# curl -X POST http://127.0.0.1:8080/graphql -H 'Content-Type: application/json' \
+#   -d '{"query":"{ notes(where: \"tag == \x27milestone\x27\", limit: 10) { id title tag } }"}'
+# Or enable the zero-CDN GraphQL Playground in dev (`NOTES_PLAYGROUND=1 ./notes --port 8080`)
+# and exercise endpoints directly from `examples/notes/notes.http`!
 
 # 4b. Enable Sign in with Google (OAuth 2.0 + OIDC + PKCE S256 + Sessions + CSRF + CSP nonces)
 # In Google Cloud Console -> APIs & Services -> Credentials -> Create OAuth client ID (Web application):

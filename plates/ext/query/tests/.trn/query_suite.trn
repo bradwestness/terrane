@@ -1,0 +1,67 @@
+; Unit tests for `ext/query/{plan,rest_docs}`.
+(module ext/query/tests/query_suite
+  (use std/core/cursor as cur)
+  (use ext/sql/driver as sq)
+  (use ext/query/plan as qp)
+  (use ext/query/rest_docs as rd)
+
+  (fn test_plan_sql_projection_and_dialects
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let schema "id:int\ncustomer:text\ntotal_cents:int\nactive:bool\n")
+      (let p (call qp::plan_new "orders" "id,customer" "total_cents >= 500 && active == true" "total_cents desc, id asc" 25 10 true ""))
+      ; Postgres ($1, $2) — selects ONLY id and customer (never SELECT *)
+      (let pg (call qp::plan_to_sql p "orders" schema sq::DIALECT_POSTGRES))
+      (if (not (call qp::plan_sql_is_ok pg)) (then (ret false)))
+      (let pgsql (call qp::plan_sql_text pg))
+      (if (not (call cur::bytes_eq pgsql "SELECT \"id\", \"customer\" FROM \"orders\" WHERE (\"total_cents\" >= $1 AND \"active\" = $2) ORDER BY \"total_cents\" DESC, \"id\" ASC LIMIT 25 OFFSET 10"))
+        (then (ret false)))
+      (let pgp (call qp::plan_sql_params pg))
+      (if (or (ne (call sq::params_count pgp) 2) (ne (call sq::params_int_at pgp 0) 500)) (then (ret false)))
+      ; MSSQL uses OFFSET ... ROWS FETCH NEXT ... ROWS ONLY
+      (let ms (call qp::plan_to_sql p "orders" schema sq::DIALECT_MSSQL))
+      (if (not (call qp::plan_sql_is_ok ms)) (then (ret false)))
+      (if (lt (call cur::index_of_slice (call qp::plan_sql_text ms) 0 "FETCH NEXT 25 ROWS ONLY") 0) (then (ret false)))
+      ; Count SQL
+      (let cnt (call qp::plan_to_count_sql p "orders" schema sq::DIALECT_SQLITE))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text cnt) "SELECT COUNT(*) AS total FROM \"orders\" WHERE (\"total_cents\" >= ?1 AND \"active\" = ?2)"))
+        (then (ret false)))
+      ; Batched DataLoader IN (...) SQL
+      (let bat (call qp::plan_to_batch_in_sql "line_items" "id,customer" "id" "10, 20, 30" schema sq::DIALECT_POSTGRES))
+      (if (not (call qp::plan_sql_is_ok bat)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text bat) "SELECT \"id\", \"customer\" FROM \"line_items\" WHERE \"id\" IN ($1, $2, $3)"))
+        (then (ret false)))
+      (if (ne (call sq::params_count (call qp::plan_sql_params bat)) 3) (then (ret false)))
+      ; Fail closed on SELECT *, undeclared column, and bad ORDER BY
+      (let star (call qp::plan_new "orders" "*" "" "" 10 0 false ""))
+      (if (call qp::plan_sql_is_ok (call qp::plan_to_sql star "orders" schema sq::DIALECT_SQLITE)) (then (ret false)))
+      (let badc (call qp::plan_new "orders" "id,secret_pw" "" "" 10 0 false ""))
+      (if (call qp::plan_sql_is_ok (call qp::plan_to_sql badc "orders" schema sq::DIALECT_SQLITE)) (then (ret false)))
+      (let bado (call qp::plan_new "orders" "id" "" "id desc; drop table orders" 10 0 false ""))
+      (if (call qp::plan_sql_is_ok (call qp::plan_to_sql bado "orders" schema sq::DIALECT_SQLITE)) (then (ret false)))
+      (ret true)))
+
+  (fn test_plan_in_memory_json_and_rest_docs
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let p (call qp::parse_rest_query "orders" "fields=id,customer&filter=total_cents+%3E%3D+500&limit=1&offset=1&count=true" "id" 20 100))
+      (if (or (or (ne (get p limit) 1) (ne (get p offset) 1)) (not (get p include_count))) (then (ret false)))
+      (let rows "[{\"id\":1,\"customer\":\"Acme\",\"total_cents\":900,\"secret\":\"x\"},{\"id\":2,\"customer\":\"Low\",\"total_cents\":100,\"secret\":\"y\"},{\"id\":3,\"customer\":\"Beta\",\"total_cents\":750,\"secret\":\"z\"}]")
+      (let ev (call qp::plan_eval_json_array p rows))
+      (if (or (lt (len ev) 2) (ne (load_u8 ev 0) 0)) (then (ret false)))
+      (let body (subslice_bytes ev 1 (sub (len ev) 1)))
+      (if (not (call cur::bytes_eq body "[{\"id\":3,\"customer\":\"Beta\"}]")) (then (ret false)))
+      ; Fail-closed explorer when disabled; Lucide SVG + spec URL when enabled
+      (if (ne (len (call rd::render_openapi_explorer "Shop" "/openapi.json" false)) 0) (then (ret false)))
+      (let html (call rd::render_openapi_explorer "Shop <API>" "/openapi.json" true))
+      (if (lt (call cur::index_of_slice html 0 "Shop &lt;API&gt;") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice html 0 "<svg") 0) (then (ret false)))
+      (let http_doc (call rd::format_http_requests_file "http://127.0.0.1:8080" "/api/orders" "/graphql" "/odata" "orders" "id,customer"))
+      (if (lt (call cur::index_of_slice http_doc 0 "/odata/$metadata") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice http_doc 0 "/graphql/sdl") 0) (then (ret false)))
+      (ret true)))
+)

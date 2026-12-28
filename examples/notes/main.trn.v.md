@@ -16,6 +16,9 @@ authentication with encrypted AEAD sessions, automatic CSRF, strict CSP nonces, 
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
+- `ext/sql` (allow: `alloc`)
+- `ext/query` (allow: `alloc`)
+- `ext/graphql` (allow: `alloc`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)
 
@@ -30,8 +33,8 @@ authentication with encrypted AEAD sessions, automatic CSRF, strict CSP nonces, 
 ### `handle_request(db: ext/sqlite/db::SqliteDb, method: bytes, target: bytes, headers: bytes, body: bytes, boot_token: bytes) -> bytes`
 
 Routes one HTTP/1.1 request across `/static/*`, `/__dev/boot`, `/health`, `GET/POST /api/notes`,
-`DELETE /api/notes/:id`, `/`, `/notes`, `/notes/:id/pin`, and `/notes/:id/delete`, returning a
-`std/http/server` response envelope.
+`DELETE /api/notes/:id`, `GET/POST /graphql`, `GET /graphql/sdl`, `/`, `/notes`, `/notes/:id/pin`,
+and `/notes/:id/delete`, returning a `std/http/server` response envelope.
 
 - Unchecked: `example application I/O or stateful demo handler`
 

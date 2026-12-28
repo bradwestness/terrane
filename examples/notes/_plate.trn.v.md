@@ -16,6 +16,9 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
+- `ext/sql` (allow: `alloc`)
+- `ext/query` (allow: `alloc`)
+- `ext/graphql` (allow: `alloc`)
 - `ext/config` (allow: `alloc, fs, io`)
 - `ext/host` (allow: `alloc`)
 
@@ -34,6 +37,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 | `oidc_token_url` | `bytes` | `"https://oauth2.googleapis.com/token"` | `NOTES_OIDC_TOKEN_URL` | `--oidc-token-url` | non-empty |
 | `oidc_jwks_url` | `bytes` | `"https://www.googleapis.com/oauth2/v3/certs"` | `NOTES_OIDC_JWKS_URL` | `--oidc-jwks-url` | non-empty |
 | `oidc_issuer` | `bytes` | `"https://accounts.google.com"` | `NOTES_OIDC_ISSUER` | `--oidc-issuer` | non-empty |
+| `playground` | `int` | `0` | `NOTES_PLAYGROUND` | `--playground` | `0..=1` |
 
 ## Services
 - `db`: `ext/sqlite/db::SqliteDb` (init: `notes/store::open_notes_db(cfg.db_dir)`, ready: `ext/sqlite/db::is_open`, stop: `ext/sqlite/migrate::checkpoint_and_close`)
@@ -48,6 +52,9 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 - `GET /api/notes` -> `handle_request`
 - `POST /api/notes` -> `handle_request`
 - `DELETE /api/notes/:id` -> `handle_request`
+- `GET /graphql` -> `handle_request`
+- `GET /graphql/sdl` -> `handle_request`
+- `POST /graphql` -> `handle_request`
 - `GET /` -> `handle_request`
 - `GET /notes` -> `handle_request`
 - `POST /notes` -> `handle_request`

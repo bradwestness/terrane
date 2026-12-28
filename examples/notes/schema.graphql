@@ -1,0 +1,22 @@
+# Public GraphQL Contract for Terrane Notes (`examples/notes`)
+#
+# Served verbatim at `GET /graphql/sdl`.
+# Queries lower directly into `ext/query/plan::QueryPlan` + `CEL1` -> parameterized
+# SQLite SQL that projects ONLY requested columns (zero `SELECT *` over-fetching).
+
+type Query {
+  notes(
+    where: String
+    orderBy: String
+    limit: Int
+    offset: Int
+  ): [Note!]!
+}
+
+type Note {
+  id: Int!
+  title: String!
+  body: String!
+  tag: String!
+  pinned: Int!
+}

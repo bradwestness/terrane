@@ -26,6 +26,7 @@
   (use orderhub/core as oc)
   (use orderhub/weir as ow)
   (use orderhub/store as os)
+  (use orderhub/odata as odata)
 
   ; Strips `scheme://` and optional `user:pass@`, returning start index of `host[:port]`.
   (fn authority_start
@@ -334,6 +335,7 @@
       (let llm_url (call env_or "ORDERHUB_LLM_URL" ""))
       (let llm_model (call env_or "ORDERHUB_LLM_MODEL" "llama3.2"))
       (let has_pg (gt (len pg_url) 0))
+      (let pg_play (call cur::bytes_eq (call env_or "ORDERHUB_PLAYGROUND" "0") "1"))
       (let has_kf (gt (len kf_raw) 0))
       (let has_na (gt (len na_raw) 0))
       (let has_rd (gt (len rd_raw) 0))
@@ -407,8 +409,19 @@
 
       (let custom_api
         (lambda whh::ApiHandlerFn
-          (cap (has_pg bool) (pcfg pg::PgConfig) (ingest env::IngestFn))
+          (cap (has_pg bool) (pg_play bool) (pcfg pg::PgConfig) (ingest env::IngestFn))
           (params (ref req app::Request) (mut res app::Response))
+          (if (call app::req_path_starts_with req "/odata")
+            (then
+              (let tgt (call app::req_target_bytes req))
+              (let qm (call cur::index_of_byte tgt 0 (len tgt) 63))
+              (let_mut rq "")
+              (if (and (ge qm 0) (lt (add qm 1) (len tgt)))
+                (then (set rq (subslice_bytes tgt (add qm 1) (sub (len tgt) (add qm 1))))))
+              (let oenv (call odata::orderhub_handle_odata has_pg pcfg (call app::req_method_bytes req)
+                              (call app::req_path_bytes req) rq pg_play))
+              (if (gt (len oenv) 0)
+                (then (do (call app::res_send_envelope res oenv)) (ret true)))))
           (if (call app::req_is req "GET" "/api/orders")
             (then
               (if has_pg

@@ -1,0 +1,227 @@
+; Top-level GraphQL SDL validator and gated `__schema` introspection builder (`ext/graphql/sdl`).
+(module ext/graphql/sdl
+  (use std/core/cursor as cur)
+  (use std/json/builder as jb)
+
+  (fn is_id_start
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (eq c 95)))))
+
+  (fn is_id_cont
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call is_id_start c) (and (ge c 48) (le c 57))))))
+
+  (fn skip_ws_c
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src)) (let_mut p pos)
+      (while (inv (and (ge p pos) (le p n))) (decreases (sub n p)) (lt p n)
+        (let c (load_u8 src p))
+        (if (or (or (eq c 32) (eq c 9)) (or (or (eq c 10) (eq c 13)) (eq c 44)))
+          (then (set p (add p 1)))
+          (else
+            (if (eq c 35)
+              (then
+                (let nl (call cur::index_of_byte src p n 10))
+                (set p (select (ge nl 0) (add nl 1) n)))
+              (else (ret p))))))
+      (ret p)))
+
+  (fn read_id_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge pos n) (not (call is_id_start (load_u8 src pos)))) (then (ret pos)))
+      (let_mut p (add pos 1))
+      (while (inv (and (ge p pos) (le p n))) (decreases (sub n p)) (lt p n)
+        (if (call is_id_cont (load_u8 src p)) (then (set p (add p 1))) (else (ret p))))
+      (ret p)))
+
+  (fn read_str_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (or (eq result -1) (and (gt result pos) (le result (len src)))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge pos n) (ne (load_u8 src pos) 34)) (then (ret -1)))
+      (let_mut p (add pos 1))
+      (while (inv (and (ge p (add pos 1)) (le p n))) (decreases (sub n p)) (lt p n)
+        (let c (load_u8 src p))
+        (if (eq c 34) (then (ret (add p 1))))
+        (if (eq c 92)
+          (then
+            (if (ge (add p 1) n) (then (ret -1)))
+            (set p (add p 2)))
+          (else
+            (if (or (eq c 10) (eq c 13)) (then (ret -1)))
+            (set p (add p 1)))))
+      (ret -1)))
+
+  (fn sdl_err_json
+    (params (ref message bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call jb::json_new 128))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "errors"))
+      (do (call jb::json_begin_array out))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_field_str out "message" message))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_end_array out))
+      (do (call jb::json_end_object out))
+      (ret (call jb::json_finish out))))
+
+  (fn sdl_validate
+    (params (ref sdl bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len sdl))
+      (if (eq n 0) (then (ret false)))
+      (let_mut p 0) (let_mut braces 0) (let_mut parens 0) (let_mut brackets 0)
+      (let_mut saw_def false)
+      (while (inv (and (and (ge p 0) (le p n)) (and (and (ge braces 0) (le braces p)) (and (and (ge parens 0) (le parens p)) (and (ge brackets 0) (le brackets p)))))) (decreases (sub n p)) (lt p n)
+        (let p2 (call skip_ws_c sdl p))
+        (if (ge p2 n) (then (set p n))
+          (else
+            (let c (load_u8 sdl p2))
+            (if (eq c 34)
+              (then
+                (let se (call read_str_end sdl p2))
+                (if (lt se 0) (then (ret false)))
+                (set p se))
+              (else
+                (if (call is_id_start c)
+                  (then
+                    (let ie (call read_id_end sdl p2))
+                    (let ilen (sub ie p2))
+                    (if (and (eq braces 0)
+                             (or (and (eq ilen 4) (call cur::slices_eq sdl p2 4 "type" 0 4))
+                                 (and (eq ilen 6) (call cur::slices_eq sdl p2 6 "schema" 0 6))))
+                      (then (set saw_def true)))
+                    (set p (select (gt ie p2) ie (add p2 1))))
+                  (else
+                    (if (eq c 123) (then (set braces (add braces 1)))
+                      (else (if (eq c 125) (then (if (eq braces 0) (then (ret false))) (set braces (sub braces 1)))
+                        (else (if (eq c 40) (then (set parens (add parens 1)))
+                          (else (if (eq c 41) (then (if (eq parens 0) (then (ret false))) (set parens (sub parens 1)))
+                            (else (if (eq c 91) (then (set brackets (add brackets 1)))
+                              (else (if (eq c 93) (then (if (eq brackets 0) (then (ret false))) (set brackets (sub brackets 1))))))))))))))
+                    (set p (add p2 1)))))))))
+      (ret (and saw_def (and (eq braces 0) (and (eq parens 0) (eq brackets 0)))))))
+
+  (fn emit_type_fields_json
+    (params (mut out jb::JsonBuilder) (ref sdl bytes) (val start i64) (val end i64))
+    (eff alloc)
+    (req (and (and (ge start 0) (le start end)) (le end (len sdl))))
+    (ret unit)
+    (body
+      (let_mut p start)
+      (while (inv (and (ge p start) (le p end))) (decreases (sub end p)) (lt p end)
+        (let p2 (call skip_ws_c sdl p))
+        (if (ge p2 end) (then (set p end))
+          (else
+            (let fe (call read_id_end sdl p2))
+            (if (or (le fe p2) (gt fe end))
+              (then (set p (add p2 1)))
+              (else
+                (let_mut q (call skip_ws_c sdl fe))
+                (if (and (lt q end) (eq (load_u8 sdl q) 40))
+                  (then
+                    (let cp (call cur::index_of_byte sdl q end 41))
+                    (if (ge cp 0)
+                      (then (set q (call skip_ws_c sdl (add cp 1))))
+                      (else (set q end)))))
+                (if (and (lt q end) (eq (load_u8 sdl q) 58))
+                  (then
+                    (let ts0 (call skip_ws_c sdl (add q 1)))
+                    (let ts (select (le ts0 end) ts0 end))
+                    (let_mut te ts) (let_mut t_end end)
+                    (while (inv (and (and (ge te ts) (le te end)) (and (ge t_end ts) (le t_end end)))) (decreases (sub end te)) (lt te end)
+                      (let ch (load_u8 sdl te))
+                      (if (or (or (eq ch 32) (eq ch 9)) (or (or (eq ch 10) (eq ch 13)) (eq ch 35)))
+                        (then (set t_end te) (set te end))
+                        (else (set te (add te 1)))))
+                    (do (call jb::json_begin_object out))
+                    (do (call jb::json_field_str_slice out "name" sdl p2 (sub fe p2)))
+                    (do (call jb::json_key out "type"))
+                    (do (call jb::json_begin_object out))
+                    (do (call jb::json_field_str_slice out "name" sdl ts (sub t_end ts)))
+                    (do (call jb::json_end_object out))
+                    (do (call jb::json_end_object out))
+                    (set p (select (gt t_end p2) t_end (add p2 1))))
+                  (else (set p (add p2 1)))))))))
+      (ret unit)))
+
+  (fn sdl_to_introspection_json
+    (params (ref sdl bytes) (val allow_introspection bool))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (not allow_introspection) (then (ret (call sdl_err_json "GraphQL introspection is disabled"))))
+      (if (not (call sdl_validate sdl)) (then (ret (call sdl_err_json "invalid GraphQL SDL"))))
+      (let out (call jb::json_new 512))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "data"))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "__schema"))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "queryType"))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_field_str out "name" "Query"))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_key out "types"))
+      (do (call jb::json_begin_array out))
+      (let n (len sdl)) (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let p2 (call skip_ws_c sdl p))
+        (if (ge p2 n) (then (set p n))
+          (else
+            (let ie (call read_id_end sdl p2))
+            (if (and (eq (sub ie p2) 4) (call cur::slices_eq sdl p2 4 "type" 0 4))
+              (then
+                (let ns (call skip_ws_c sdl ie))
+                (let ne_i (call read_id_end sdl ns))
+                (let ob (call cur::index_of_byte sdl ne_i n 123))
+                (let_mut cb -1)
+                (if (and (ge ob 0) (lt ob n))
+                  (then (set cb (call cur::index_of_byte sdl (add ob 1) n 125))))
+                (if (and (and (gt ne_i ns) (ge ob 0)) (gt cb ob))
+                  (then
+                    (do (call jb::json_begin_object out))
+                    (do (call jb::json_field_str out "kind" "OBJECT"))
+                    (do (call jb::json_field_str_slice out "name" sdl ns (sub ne_i ns)))
+                    (do (call jb::json_key out "fields"))
+                    (do (call jb::json_begin_array out))
+                    (do (call emit_type_fields_json out sdl (add ob 1) cb))
+                    (do (call jb::json_end_array out))
+                    (do (call jb::json_end_object out))
+                    (set p (add cb 1)))
+                  (else (set p (add p2 1)))))
+              (else (set p (select (gt ie p2) ie (add p2 1))))))))
+      (do (call jb::json_end_array out))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_end_object out))
+      (ret (call jb::json_finish out))))
+)
