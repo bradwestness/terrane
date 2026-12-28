@@ -30,6 +30,7 @@
 ### Extensions (`plates/ext/` & `ffi/`)
 - [[Overview & Directory|Extensions]]
 - [[HTTP, TLS 1.3 & gRPC|Ext-HTTP-TLS-and-gRPC]]
+- [[GraphQL, OData v4 & QueryPlan|Ext-GraphQL-OData-and-API-Query]]
 - [[Auth, Identity & CEL|Ext-Auth-and-CEL]]
 - [[SQL Databases & Storage|Ext-Relational-Databases-and-Storage]]
 - [[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]
@@ -61,6 +62,7 @@
 ---
 
 - [Playground & Monograph](https://terrane.westness.cc)
+- [GitHub Discussions](https://github.com/bradwestness/terrane/discussions)
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases)
 - [VerifiedMark Standard](https://verifiedmark.westness.cc/)
 - [GitHub Repository](https://github.com/bradwestness/terrane)

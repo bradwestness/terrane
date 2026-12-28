@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **1.0 Community Home, First-5-Minutes Onboarding Polish, Refreshed 1.0 API Baseline & CI Hardening (`README.md`, `docs/Getting-Started.md`, `docs/Home.md`, `.terrane/api-compat-1.0-baseline.json`, `.github/workflows/{ci,nightly-tcb-fuzz,publish-vscode}.yml`):**
+  - Enabled **GitHub Discussions** (Q&A, Show & Tell, Design RFCs) and updated `README.md`, `docs/Getting-Started.md`, and `docs/Home.md` with an end-to-end 5-minute tour covering `terrane init` -> `verify` -> `build --native` -> daemonless `17 KB FROM scratch` OCI bundles (`terrane bundle --target oci`), `terrane outdated`/`update`/`audit`, editor & LSP setup, `examples/orderhub/`, GraphQL/OData guides, and up-to-date Plate counts (`97` `std/` modules across `23` sub-plates; `45` `ext/*` + `2` `ffi/*` Plates published to GHCR).
+  - Refreshed `.terrane/api-compat-1.0-baseline.json` (purely additive) to freeze the complete 1.0 CLI surface (`97` `std/` modules / `1,049` exports, `35` CLI commands including `outdated`/`update`/`audit`, `86` flags including `--http`, and `13` MCP tools).
+  - Fixed invalid step-level `secrets.*` expressions in `.github/workflows/publish-vscode.yml` (moving secret checks into `run:` blocks) and increased macOS runner `timeout-minutes` headroom in `ci.yml` (`25 -> 35`) and `nightly-tcb-fuzz.yml` (`30 -> 45`).
+
 ### Added
 - **Declarative `## GraphQL` / `## OData` Spec-Section Codegen & `.http` Companion Tooling (`compiler/spec_parser`, `cli/gen/api`, `terrane gen graphql|odata`, `terrane openapi --http`, `terrane init --api`):**
   - Extended `compiler/spec_parser` (`1,865/1,865` proofs) to recognize top-level `## GraphQL` (`REC_GRAPHQL = 56`) and `## OData` (`REC_ODATA = 57`) sections in `_plate.trn.v.md` (enforced in `verifiedmark-wasm` profile, rejected on duplicates or in strict `verifiedmark-core` profile).
