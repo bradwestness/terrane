@@ -21,9 +21,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
 
-- **Clean-Room Release & Distribution Gate (`1.0.0-rc.1` -> `1.0.0`):**
-  - Run an automated clean-room verification sweep against the installed release binary across all distribution channels (`install.sh` on Linux x86_64/arm64 + macOS arm64, Homebrew `bradwestness/homebrew-tap`, `install.ps1` / Scoop / Winget on Windows x86_64, and `terrane upgrade` / `--rollback`).
-  - Verify every `terrane init` template (`default`, `--lib`, `--workspace`, `--web`/`--pave`, `--api`, `--weir`, `--desktop`, `--mobile`) and every reference example (`greeter`, `notes`, `weather`, `ruleflow`, `host_telemetry`, `mobile_notes`, `polyglot`) verifies, tests, runs, and bundles cleanly out-of-the-box with no repo checkout.
 - **Public 1.0 Launch, Technical Post & Community Home:**
   - Enable GitHub Discussions (Q&A, Show & Tell, Design RFCs) and polish the first-5-minutes onboarding tour in `README.md` and `docs/Getting-Started.md`.
   - Publish a concise technical launch post + 90-second launch trailer video (live Z3 proof & counterexample, 17 KB `FROM scratch` OCI image, and Pave/Weir highlights) for Show HN, Lobste.rs, and `r/ProgrammingLanguages`.

@@ -1,4 +1,4 @@
-# examples/ruleflow/weir
+# ruleflow/weir
 
 Weir stocks-and-flows topology, live `WeirEngine` bridge, deterministic what-if simulator, and
 zero-Node Pave control-plane dashboard integration (`Only: alloc`) for `examples/ruleflow`.

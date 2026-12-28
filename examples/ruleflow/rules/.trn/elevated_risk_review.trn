@@ -1,5 +1,5 @@
 ; Escalation rule: elevated fraud risk (>= 50) manual review.
-(module examples/ruleflow/rules/elevated_risk_review
+(module ruleflow/rules/elevated_risk_review
   (use ext/rules/core as rc)
 
   (fn evaluate

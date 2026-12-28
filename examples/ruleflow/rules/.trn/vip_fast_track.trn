@@ -1,5 +1,5 @@
 ; Allow rule: VIP account fast-track auto-approval (<= $5,000).
-(module examples/ruleflow/rules/vip_fast_track
+(module ruleflow/rules/vip_fast_track
   (use ext/rules/core as rc)
 
   (fn evaluate

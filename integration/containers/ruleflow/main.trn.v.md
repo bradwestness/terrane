@@ -17,8 +17,8 @@ each destination topic to assert payload integrity and conservation of money.
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 - `ext/cel` (allow: `alloc`)
 - `ext/rules` (allow: `alloc`)
-- `examples/ruleflow/rules` (allow: `alloc`)
-- `examples/ruleflow` (allow: `alloc`)
+- `ruleflow/rules` (allow: `alloc`)
+- `ruleflow` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 512 KB

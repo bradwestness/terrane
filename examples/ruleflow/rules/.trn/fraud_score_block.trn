@@ -1,5 +1,5 @@
 ; Hard fraud guard: critical risk score (>= 80) block rule.
-(module examples/ruleflow/rules/fraud_score_block
+(module ruleflow/rules/fraud_score_block
   (use ext/rules/core as rc)
 
   (fn evaluate

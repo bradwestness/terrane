@@ -1,4 +1,4 @@
-# examples/ruleflow/main
+# ruleflow/main
 
 CLI and Apache Kafka streaming runner for the **RuleFlow** verified event rules engine.
 Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offline `demo` and
@@ -21,7 +21,7 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `ext/otel` (allow: `alloc, async, clock, io, rng`)
 - `ext/cache` (allow: `alloc, async, clock, io, rng`)
 - `ext/weir` (allow: `alloc, async, clock, io, rng`)
-- `examples/ruleflow/rules` (allow: `alloc`)
+- `ruleflow/rules` (allow: `alloc`)
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits

@@ -1,4 +1,4 @@
-# examples/ruleflow/rules/cel_policy_escalate
+# ruleflow/rules/cel_policy_escalate
 
 Dynamic policy escalation rule (`KIND_ESCALATE = 1`, priority `400`): wraps an optional runtime
 `ext/cel` policy result inside a monotonic escalation slot so dynamic ops/tenant policies can

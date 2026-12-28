@@ -8,7 +8,7 @@
   (use ext/testcontainers/runtime as rt)
   (use ext/kafka/batch as kb)
   (use ext/kafka/client as kc)
-  (use examples/ruleflow/engine as eng)
+  (use ruleflow/engine as eng)
 
   (const CEL_POLICY bytes "country != 'US' && amount_cents >= 50000")
 

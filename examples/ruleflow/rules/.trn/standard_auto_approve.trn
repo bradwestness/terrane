@@ -1,5 +1,5 @@
 ; Allow rule: standard small payment (<= $1,000) auto-approval.
-(module examples/ruleflow/rules/standard_auto_approve
+(module ruleflow/rules/standard_auto_approve
   (use ext/rules/core as rc)
 
   (fn evaluate
