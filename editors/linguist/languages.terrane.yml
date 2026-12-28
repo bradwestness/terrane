@@ -1,0 +1,15 @@
+# Ready-to-submit entry for `github-linguist/linguist` (`lib/linguist/languages.yml`).
+# TextMate grammar source: `editors/terrane-vscode/syntaxes/terrane.tmLanguage.json`
+# Note: Terrane repositories keep `**/.trn/**/*.trn linguist-generated=true` in `.gitattributes`
+# so agent-synthesized implementations stay collapsed in PR diffs while `.trn.v.md` specs lead.
+
+Terrane:
+  type: programming
+  color: "#c88a2e"
+  extensions:
+    - ".trn"
+  tm_scope: source.terrane
+  ace_mode: scheme
+  codemirror_mode: scheme
+  codemirror_mime_type: text/x-scheme
+  language_id: 0 # Assigned automatically by github-linguist maintainers during PR review

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "terrane",
+      "camelcase": "Terrane",
+      "title": "Terrane",
+      "scope": "source.terrane",
+      "file-types": [
+        "trn"
+      ],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "indents": "queries/indents.scm",
+      "folds": "queries/folds.scm",
+      "injection-regex": "^(terrane|trn)$"
+    }
+  ],
+  "metadata": {
+    "version": "1.0.0",
+    "license": "MIT OR Apache-2.0",
+    "description": "Tree-sitter grammar for Terrane canonical SSA/ANF S-expression IR (.trn)",
+    "authors": [
+      {
+        "name": "Brad Westness",
+        "url": "https://terrane.westness.cc"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/bradwestness/terrane"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false
+  }
+}

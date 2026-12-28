@@ -1,0 +1,54 @@
+name: Package & Publish VS Code / Open VSX Extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to VS Code Marketplace and Open VSX (requires VSCE_PAT / OVSX_PAT)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  package-vscode:
+    name: Package terrane-vscode (.vsix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Copy Terrane icon into extension package
+        run: cp assets/icon.png editors/terrane-vscode/icon.png
+
+      - name: Package zero-dependency .vsix
+        working-directory: editors/terrane-vscode
+        run: |
+          set -euo pipefail
+          npx --yes @vscode/vsce package --no-dependencies --out terrane-vscode.vsix
+          ls -lh terrane-vscode.vsix
+
+      - name: Upload .vsix artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: terrane-vscode-vsix
+          path: editors/terrane-vscode/terrane-vscode.vsix
+
+      - name: Publish to VS Code Marketplace
+        if: inputs.publish == true && secrets.VSCE_PAT != ''
+        working-directory: editors/terrane-vscode
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --yes @vscode/vsce publish --packagePath terrane-vscode.vsix
+
+      - name: Publish to Open VSX Registry
+        if: inputs.publish == true && secrets.OVSX_PAT != ''
+        working-directory: editors/terrane-vscode
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx publish terrane-vscode.vsix -p "$OVSX_PAT"

@@ -21,10 +21,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
 
-- **Editor & GitHub Ecosystem (`tree-sitter-terrane`, VS Code / Open VSX Extension & `github-linguist`):**
-  - Publish a `tree-sitter-terrane` grammar (`grammar.js` + `highlights.scm` / `locals.scm` / `indents.scm`) covering `.trn` SSA/ANF S-expressions and `.trn.v.md` VerifiedMark spec blocks for Neovim, Helix, Zed, and GitHub highlighting.
-  - Package and publish a thin VS Code / Open VSX extension (`terrane-vscode`) bundling syntax highlighting for `.trn`, `.trn.v.md`, and Pave `views/*.html` while auto-wiring `terrane lsp` (diagnostics, hover, go-to-definition, completions) and `terrane mcp`.
-  - Submit an upstream `github-linguist` PR registering `.trn` and `.trn.v.md` (preserving `**/.trn/**/*.trn linguist-generated=true` as the default PR diff-collapse convention).
 - **Clean-Room Release & Distribution Gate (`1.0.0-rc.1` -> `1.0.0`):**
   - Run an automated clean-room verification sweep against the installed release binary across all distribution channels (`install.sh` on Linux x86_64/arm64 + macOS arm64, Homebrew `bradwestness/homebrew-tap`, `install.ps1` / Scoop / Winget on Windows x86_64, and `terrane upgrade` / `--rollback`).
   - Verify every `terrane init` template (`default`, `--lib`, `--workspace`, `--web`/`--pave`, `--api`, `--weir`, `--desktop`, `--mobile`) and every reference example (`greeter`, `notes`, `weather`, `ruleflow`, `host_telemetry`, `mobile_notes`, `polyglot`) verifies, tests, runs, and bundles cleanly out-of-the-box with no repo checkout.

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Pave HTML Templates & Light-DOM Web Components",
+  "scopeName": "text.html.pave.injection",
+  "injectionSelector": "L:text.html.basic, L:text.html.derivative",
+  "patterns": [
+    {
+      "name": "meta.embedded.expression.pave",
+      "begin": "\\{\\{",
+      "end": "\\}\\}",
+      "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.pave" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.pave" } },
+      "patterns": [
+        {
+          "name": "keyword.control.pave",
+          "match": "\\b(if|else|endif|each|endeach|raw|include)\\b"
+        },
+        {
+          "name": "variable.other.pave",
+          "match": "[A-Za-z_][A-Za-z0-9_.]*"
+        }
+      ]
+    },
+    {
+      "name": "entity.name.tag.custom.pave",
+      "match": "(?<=</?)(pave-(?:copy|dialog|toast|tabs|hotkey))\\b"
+    },
+    {
+      "name": "entity.other.attribute-name.pave",
+      "match": "\\b(pave-(?:action|preserve|target|swap|get|post|put|delete|trigger|sse|ws))\\b"
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "name": "terrane",
+  "displayName": "Terrane",
+  "description": "Syntax highlighting for Terrane (.trn), VerifiedMark specs (.trn.v.md), and Pave views, with built-in terrane lsp and terrane mcp integration.",
+  "version": "1.0.0",
+  "publisher": "bradwestness",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://terrane.westness.cc",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bradwestness/terrane.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bradwestness/terrane/issues"
+  },
+  "keywords": [
+    "terrane",
+    "verifiedmark",
+    "z3",
+    "smt",
+    "wasm",
+    "webassembly",
+    "pave",
+    "weir",
+    "lsp",
+    "mcp"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "activationEvents": [
+    "onLanguage:terrane",
+    "onLanguage:terrane-spec",
+    "workspaceContains:**/_plate.trn.v.md",
+    "workspaceContains:**/*.trn.v.md"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "terrane",
+        "aliases": [
+          "Terrane",
+          "terrane"
+        ],
+        "extensions": [
+          ".trn"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "terrane-spec",
+        "aliases": [
+          "Terrane Spec",
+          "VerifiedMark",
+          "terrane-spec"
+        ],
+        "extensions": [
+          ".trn.v.md"
+        ],
+        "configuration": "./spec-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "terrane",
+        "scopeName": "source.terrane",
+        "path": "./syntaxes/terrane.tmLanguage.json"
+      },
+      {
+        "language": "terrane-spec",
+        "scopeName": "text.md.terrane-spec",
+        "path": "./syntaxes/terrane-spec.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.terrane": "terrane"
+        }
+      },
+      {
+        "scopeName": "text.html.pave.injection",
+        "path": "./syntaxes/pave-html.injection.tmLanguage.json",
+        "injectTo": [
+          "text.html.basic",
+          "text.html.derivative"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "terrane.verifyFile",
+        "title": "Terrane: Verify Active Spec / Plate"
+      },
+      {
+        "command": "terrane.verifyWorkspace",
+        "title": "Terrane: Verify Workspace"
+      },
+      {
+        "command": "terrane.testWorkspace",
+        "title": "Terrane: Run Plate Tests"
+      },
+      {
+        "command": "terrane.restartLsp",
+        "title": "Terrane: Restart Language Server (terrane lsp)"
+      },
+      {
+        "command": "terrane.copyMcpConfig",
+        "title": "Terrane: Copy MCP Config (terrane mcp)"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "terrane.mcpProvider",
+        "label": "Terrane Compiler Oracle (terrane mcp)"
+      }
+    ],
+    "configuration": {
+      "title": "Terrane",
+      "properties": {
+        "terrane.binaryPath": {
+          "type": "string",
+          "default": "terrane",
+          "description": "Path to the terrane CLI executable (defaults to 'terrane' on PATH)."
+        },
+        "terrane.platesDir": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit --plates-dir override passed to terrane lsp, verify, and mcp."
+        },
+        "terrane.lsp.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the built-in terrane lsp stdio language server for .trn and .trn.v.md files."
+        },
+        "terrane.mcp.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Register Terrane's built-in terrane mcp compiler oracle with VS Code MCP clients."
+        }
+      }
+    }
+  }
+}

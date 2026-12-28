@@ -31015,6 +31015,61 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert "Trusted Computing Base" in text, "missing TCB inventory"
             assert "independent third-party" in text, "missing honest crypto audit status"
 
+    def test_editor_vscode_lsp_client_and_grammars(self) -> None:
+        """Editor & GitHub Ecosystem: live terrane-vscode stdio LSP client against real `terrane lsp`."""
+        lsp_client_js = self.repo_root / "editors" / "terrane-vscode" / "lsp-client.js"
+        assert lsp_client_js.exists(), "missing editors/terrane-vscode/lsp-client.js"
+        node = shutil.which("node")
+        if not node:
+            return
+        driver = (
+            "const path = require('node:path');\n"
+            "const { TerraneLspClient } = require(process.argv[1]);\n"
+            "(async () => {\n"
+            "  const diags = [];\n"
+            "  const client = new TerraneLspClient({\n"
+            "    command: process.argv[2],\n"
+            "    args: ['lsp'],\n"
+            "    cwd: process.argv[3],\n"
+            "    onNotification: (m, p) => { if (m === 'textDocument/publishDiagnostics') diags.push(p); },\n"
+            "  });\n"
+            "  const init = await client.start('file://' + process.argv[3].replace(/\\\\/g, '/'));\n"
+            "  if (!init || !init.capabilities) throw new Error('missing initialize capabilities');\n"
+            "  const uri = 'file:///tmp/editor_e2e_test.trn';\n"
+            "  client.notify('textDocument/didOpen', {\n"
+            "    textDocument: {\n"
+            "      uri,\n"
+            "      languageId: 'terrane',\n"
+            "      version: 1,\n"
+            "      text: '(module editor_e2e\\n  (fn bad (params (val x i64)) (eff) (ret i64) (body (ret (hole ?todo)))))\\n',\n"
+            "    },\n"
+            "  });\n"
+            "  const deadline = Date.now() + 5000;\n"
+            "  while (diags.length === 0 && Date.now() < deadline) {\n"
+            "    await new Promise((r) => setTimeout(r, 25));\n"
+            "  }\n"
+            "  if (diags.length === 0 || !Array.isArray(diags[0].diagnostics) || diags[0].diagnostics.length === 0) {\n"
+            "    throw new Error('expected live publishDiagnostics for typed hole, got ' + JSON.stringify(diags));\n"
+            "  }\n"
+            "  const syms = await client.request('textDocument/documentSymbol', {\n"
+            "    textDocument: { uri },\n"
+            "  });\n"
+            "  if (!Array.isArray(syms) || !syms.some((s) => s.name === 'bad')) {\n"
+            "    throw new Error('expected documentSymbol for fn bad, got ' + JSON.stringify(syms));\n"
+            "  }\n"
+            "  await client.request('textDocument/hover', {\n"
+            "    textDocument: { uri },\n"
+            "    position: { line: 1, character: 6 },\n"
+            "  });\n"
+            "  await client.stop();\n"
+            "})().catch((e) => { console.error(e); process.exit(1); });\n"
+        )
+        run_cmd(
+            [node, "-e", driver, str(lsp_client_js), str(self.terrane), str(self.repo_root)],
+            cwd=self.repo_root,
+            timeout=30,
+        )
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31159,6 +31214,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_docker_oci_bundle_gen_and_dev_compose,
             self.test_1_0_compat_ratchet_plates_dir_and_json_envelopes,
             self.test_tcb_fuzz_and_release_attestation_config,
+            self.test_editor_vscode_lsp_client_and_grammars,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -6,6 +6,7 @@
 ### Guides
 - [[Building Apps & Extensions|Building-Apps]]
 - [[Docker, Compose & OCI Images|Docker-and-Containers]]
+- [[Editor, Tree-sitter & LSP Setup|Editor-Setup]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
 ### Pave Framework Family
