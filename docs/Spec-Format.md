@@ -52,6 +52,19 @@ Key readability conveniences in `.trn.v.md`:
 - **Optional named resource profiles (`Profile:`) & structural complexity ceilings:** Instead of specifying raw byte/fuel limits on every leaf spec, declare ``- Profile: `embedded` `` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), ``- Profile: `standard` `` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or ``- Profile: `heavy` `` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.v.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv | unbounded` overriding that individual field). Terrane also enforces monotonic structural complexity defaults (`- Max fn params: <= 8`, `- Max fn branches: <= 30`, `- Max loop depth: <= 3`, `- Max fn lines: <= 150`, `- Max file lines: <= 600`) via `compiler/ir_checker` (`E0401`–`E0405`); a child spec can tighten them, and only an ancestor `_plate.trn.v.md` can ratchet a legacy ceiling above defaults.
 - **Inline example tables & uniform `#### Fuzz` sweeps:** Standard Markdown tables sit directly under `### \`fn(...)\``, and `#### Fuzz (N runs, ...)` combines uniform generators (`\`n\`: int(0..=1024)`, `\`s\`: bytes(0..=64)`, `\`s\`: ascii(0..=32)`, `\`xs\`: buf(0..=16, -50..=50)`) with single-backtick relational or boolean rules (`- \`decrypt(encrypt(s, k), k) == s\``, `- \`is_non_neg(n)\``).
 
+### VerifiedMark Contracts (Z3 / SMT-LIB2) vs. CEL — When to Use Which
+
+Terrane intentionally separates **compile-time mathematical proofs** from **runtime expression evaluation**. You never write raw SMT-LIB2 directly—`smt_vcgen` compiles your `.trn.v.md` contracts to SMT-LIB2 for Z3 during `terrane verify` / `terrane prove`, and Z3 is never linked into production binaries:
+
+| Dimension | VerifiedMark Contracts → **SMT-LIB2 / Z3** | **CEL** (`std/cel` / `ext/cel`) |
+| :--- | :--- | :--- |
+| **When it runs** | **Compile / verify time only** (`terrane verify` / `terrane prove`). | **Runtime** inside your compiled binary (microseconds, `Only: alloc`, bounded steps, guaranteed termination). |
+| **Question answered** | *"Does this property hold for **all** possible inputs?"* (universal `∀ x`, 64-bit overflow freedom, bounds, `old(x)`, `forall`/`exists`, FSM invariants, counterexample synthesis). | *"Does this **concrete** HTTP request, JSON event, or DB row match this rule right now?"* |
+| **Syntax & role** | Plain-English audit predicates (`0 <= a <= max`, `and`, `or`, `implies`, `between`, `is Variant`) in `.trn.v.md`. | Industry-standard C-style expressions (`user.role == 'admin' && amount <= 1000`) for dynamic config, HTTP auth policies, hot-swappable rules, and query filters. |
+| **External pushdown** | None (proof-time only). | Compiles safely into parameterized SQL `WHERE` (`ext/cel/sql`), Mongo BSON, Qdrant, Elasticsearch, ClickHouse, Cassandra, DynamoDB, NATS, and AMQP. |
+
+**Rule of thumb:** put **hard, invariant safety guardrails** (money conservation, sanctions/blocklist dominance, state-machine legality, bounds/overflow safety) in `.trn.v.md` contracts proved by Z3, and use **`ext/cel`** (see [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]) for **runtime-configurable rules, HTTP authorization predicates, and datastore/broker filter pushdown** operating inside that Z3-proved envelope.
+
 ### Generating Static HTML API Docs (`terrane doc`)
 
 Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_plate.trn.v.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
