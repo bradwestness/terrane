@@ -163,10 +163,10 @@
           (if (not (call patch_elf_got_relocs_buf final_code ctx got_rel))
             (then (ret (call cs::emit_err_bytes 6))))
           (let ro_patched (call cs::build_patched_rodata ctx (add 4198400 code_aligned)))
-          (let bin (call elf::pack_elf64_x86_64_dyn_syms final_code ro_patched (load st 143)))
+          (let bin (call elf::pack_elf64_x86_64_dyn_debug final_code ro_patched (load st 143) (load st 159)))
           (ret (call cs::finish_emit_binary bin))))
       (let ro_patched (call cs::build_patched_rodata ctx (add 4194424 code_aligned)))
-      (let bin (call elf::pack_elf64_x86_64_syms final_code ro_patched (load st 143)))
+      (let bin (call elf::pack_elf64_x86_64_debug final_code ro_patched (load st 143) (load st 159)))
       (ret (call cs::finish_emit_binary bin))))
 
   (fn emit_native_elf64_x86_64_inner

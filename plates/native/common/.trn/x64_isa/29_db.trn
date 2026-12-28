@@ -619,6 +619,8 @@
         (then (ret true)))
       (if (call x64_emit_ffi_host ctx src ast op_n arg_n depth)
         (then (ret true)))
+      (if (call x64_emit_cov_host ctx src ast op_n arg_n depth)
+        (then (ret true)))
       (ret (call x64_emit_proc_host ctx src ast op_n arg_n depth))))
 
   (fn x64_emit_proc_host

@@ -173,10 +173,18 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"install\x00examples/host_telemetry\x00--no-verify\x00--json" | "0.1.0" | 0 |
 | b"install\x00examples/host_telemetry\x00-o\x00/tmp/prefix" | "0.1.0" | 0 |
 | b"install\x00--bogus" | "0.1.0" | 2 |
+| "coverage" | "0.1.0" | 0 |
+| b"coverage\x00plates/std\x00--static\x00--format\x00lcov\x00-o\x00cov.info\x00--min-spec\x0080\x00--min-branch\x0050" | "0.1.0" | 0 |
+| b"coverage\x00plates/std\x00--format\x00bogus" | "0.1.0" | 2 |
+| b"symbolize\x00./app\x000x401234\x00--json" | "0.1.0" | 0 |
+| b"symbolize\x00./app\x00--trace\x00crash.log\x00--base\x000x400000" | "0.1.0" | 0 |
+| b"symbolize\x00./app\x00--list" | "0.1.0" | 0 |
+| "symbolize" | "0.1.0" | 2 |
+| b"check\x00a.trn\x00--trace\x00crash.log" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=35`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=37`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -218,4 +226,6 @@ Maps a validated CLI command ID (`1..=35`) to its owning capability-scoped tool 
 | 33 | 2 |
 | 34 | 2 |
 | 35 | 2 |
-| 36 | 0 |
+| 36 | 1 |
+| 37 | 2 |
+| 38 | 0 |

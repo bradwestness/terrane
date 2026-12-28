@@ -1,0 +1,82 @@
+; `terrane symbolize` CLI driver (`CMD_SYMBOLIZE = 37`) powered by `tools/common/symbolize`.
+(module tools/terrane_build/main
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/tlv as tlv)
+  (use tools/common/symbolize as sym)
+
+  (fn run_symbolize_cmd
+    (params (ref res bytes) (ref bin_path bytes) (val is_json bool))
+    (eff alloc io fs)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (or (eq (len bin_path) 0) (not (host fs.exists bin_path)))
+        (then
+          (do (host io.write_err "error: binary file not found\n"))
+          (ret 1)))
+      (let bin (host fs.read_bytes bin_path))
+      (if (gt (len bin) 67108864)
+        (then
+          (do (host io.write_err "error: binary exceeds 64 MiB symbolication limit\n"))
+          (ret 1)))
+      (let base_str (call tlv::find_tlv_bytes res 68))
+      (let_mut base_ov -1)
+      (if (gt (len base_str) 0)
+        (then
+          (let bok (alloc 1))
+          (let bv (call sym::sym_parse_hex base_str 0 (len base_str) bok))
+          (if (or (ne (load bok 0) 1) (gt bv 1000000000000000))
+            (then
+              (do (host io.write_err "error: invalid --base hex address\n"))
+              (ret 2)))
+          (set base_ov bv)))
+      (let trace_path (call tlv::find_tlv_bytes res 67))
+      (let want_list (call tlv::has_tlv_tag res 69))
+      (let out_path (call tlv::find_tlv_bytes res 14))
+      (let_mut out_bytes (alloc_bytes 0))
+      (if (gt (len trace_path) 0)
+        (then
+          (if (not (host fs.exists trace_path))
+            (then
+              (do (host io.write_err "error: trace file not found\n"))
+              (ret 1)))
+          (let tr (host fs.read_bytes trace_path))
+          (if (gt (len tr) 1048576)
+            (then
+              (do (host io.write_err "error: trace file exceeds 1 MiB limit\n"))
+              (ret 1)))
+          (set out_bytes (call sym::sym_format_trace bin tr base_ov is_json)))
+        (else
+          (let qb (call sb::str_buf_new 256))
+          (let_mut qi 1)
+          (let_mut qcnt 0)
+          (while (inv (and (ge qi 1) (le qi 256) (ge qcnt 0) (le qcnt qi))) (decreases (sub 256 qi)) (lt qi 256)
+            (let q (call tlv::find_tlv_bytes_nth res 1 qi))
+            (if (eq (len q) 0) (then (break)))
+            (if (gt qcnt 0) (then (do (call sb::str_buf_push_u8 qb 0))))
+            (do (call sb::str_buf_push_bytes qb q))
+            (set qcnt (add qcnt 1))
+            (set qi (add qi 1)))
+          (let queries (call sb::str_buf_finish qb))
+          (if (or want_list (eq qcnt 0))
+            (then (set out_bytes (call sym::sym_format_list bin base_ov is_json)))
+            (else
+              (if (gt (len queries) 65536)
+                (then
+                  (do (host io.write_err "error: query list exceeds 64 KiB limit\n"))
+                  (ret 2)))
+              (set out_bytes (call sym::sym_format_queries bin queries base_ov is_json))))))
+      (if (gt (len out_path) 0)
+        (then
+          (if (not (host fs.write_bytes out_path out_bytes))
+            (then
+              (do (host io.write_err "error: failed writing symbolize output\n"))
+              (ret 1))))
+        (else
+          (do (host io.write_bytes out_bytes))))
+      (if (and (ge (len out_bytes) 6) (eq (load_u8 out_bytes 0) 101) (eq (load_u8 out_bytes 1) 114) (eq (load_u8 out_bytes 2) 114))
+        (then (ret 1)))
+      (if (and (ge (len out_bytes) 12) (eq (load_u8 out_bytes 0) 123) (eq (load_u8 out_bytes 6) 102))
+        (then (ret 1)))
+      (ret 0)))
+)

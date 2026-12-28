@@ -44,6 +44,9 @@
   (const OFF_FTYPE i64 275392)
   (const MAX_FTYPES i64 128)
   (const FTYPE_SID_BASE i64 1000)
+  (const OFF_LINE_META i64 278520)
+  (const OFF_LINE_MAP i64 278528)
+  (const MAX_LINE_ENTRIES i64 8192)
 
   ; Packed codegen state (`st` buf, 160 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
@@ -71,11 +74,14 @@
       (store st 11 -1)
       (store st 12 node_cnt)
       (store st 143 -1)
+      (store st 159 -1)
+      (let tbl (alloc 286720))
+      (store tbl (add OFF_LINE_META 2) 1)
       (ret (new EmitState
         st
         (alloc_bytes MAX_CODE)
         (alloc_bytes MAX_RO)
-        (alloc 286720)))))
+        tbl))))
 
   (fn fail_emit
     (params (mut ctx EmitState) (val code i64))

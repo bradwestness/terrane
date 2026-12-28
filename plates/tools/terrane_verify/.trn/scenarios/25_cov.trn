@@ -1,0 +1,65 @@
+; Coverage-instrumented scenario runner and 0-scenario budget probe (`tools/terrane_verify/scenarios`).
+(module tools/terrane_verify/scenarios
+  (use std/alloc/str_buf as sb)
+  (use tools/common/util as u)
+
+  ; Appends `(host cov.read 0..cov_nbranches)` bitmap dump to `cov_hits_path` inside `__sc_run`.
+  (fn sc_emit_cov_dump
+    (params (mut main_sb sb::StrBuf) (val cov_nbranches i64) (ref cov_hits_path bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (le cov_nbranches 0) (gt cov_nbranches 16384) (eq (len cov_hits_path) 0)) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes main_sb "    (let __cb (alloc_bytes "))
+      (do (call sb::str_buf_push_i64 main_sb cov_nbranches))
+      (do (call sb::str_buf_push_bytes main_sb "))\n    (let_mut __ci 0)\n    (while (lt __ci "))
+      (do (call sb::str_buf_push_i64 main_sb cov_nbranches))
+      (do (call sb::str_buf_push_bytes main_sb ") (store_u8 __cb __ci (add 48 (host cov.read __ci))) (set __ci (add __ci 1)))\n"))
+      (do (call sb::str_buf_push_bytes main_sb "    (let __cw (host fs.write_bytes "))
+      (do (call u::push_bytes_lit main_sb cov_hits_path))
+      (do (call sb::str_buf_push_bytes main_sb " __cb))\n"))
+      (ret unit)))
+
+  ; Enforces `Memory` and `Fuel` budgets on 0-scenario standalone pure/alloc/io/clock/rng `main` modules.
+  (fn run_zero_scenario_budget_probe
+    (params (ref linked_src bytes) (val virt_mode i64) (val mod_cap_mask i64) (val eff_arena i64) (val eff_fuel i64)
+            (ref sc_h16 bytes) (ref wit_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (eff alloc io fs proc)
+    (req (ge (len out) 5))
+    (ret bool)
+    (body
+      (if (or (and (le eff_arena 0) (le eff_fuel 0)) (ne (band mod_cap_mask 2032) 0)) (then (ret true)))
+      (let mar (call sc_detect_main_arity linked_src))
+      (if (le mar 0) (then (ret true)))
+      (let call_m (select (eq mar 1) "(call __sc_target_main)" "(call __sc_target_main \"\")"))
+      (if (gt eff_arena 0)
+        (then
+          (let mb (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes mb "    (set __m0 (call __sc_mem_now __ms))\n    (do "))
+          (do (call sb::str_buf_push_bytes mb call_m))
+          (do (call sb::str_buf_push_bytes mb ")\n    (if (not (call __sc_mem_ok __ms __m0 "))
+          (do (call sc_push_i64_expr mb eff_arena))
+          (do (call sb::str_buf_push_bytes mb ")) (then (ret 4)))\n"))
+          (let fsrc0 (call assemble_scenario_harness linked_src virt_mode "" (call sb::str_buf_finish mb)))
+          (if (eq (len fsrc0) 0) (then (ret false)))
+          (if (not (call exec_scenario_harness_native fsrc0 sc_h16 wit_path eff_arena eff_fuel true false out wit_sb err_sb))
+            (then (ret false)))))
+      (if (gt eff_fuel 0)
+        (then
+          (let fb0 (call sb::str_buf_new 64))
+          (do (call sb::str_buf_push_bytes fb0 "    (do "))
+          (do (call sb::str_buf_push_bytes fb0 call_m))
+          (do (call sb::str_buf_push_bytes fb0 ")\n"))
+          (if (not (call sc_check_wasm_fuel linked_src (call sb::str_buf_finish fb0) eff_fuel 1 sc_h16 err_sb))
+            (then (store out 0 6) (ret false)))))
+      (ret true)))
+
+  (fn run_native_spec_scenarios_cov
+    (params (ref spec_src bytes) (ref linked_src bytes) (val mod_cap_mask i64) (val eff_arena i64) (val eff_fuel i64)
+            (val cov_nbranches i64) (ref cov_hits_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (eff alloc io fs proc)
+    (req (and (ge (len out) 5) (ge cov_nbranches 0) (le cov_nbranches 16384)))
+    (ret bool)
+    (body
+      (ret (call run_native_spec_scenarios_inner spec_src linked_src mod_cap_mask eff_arena eff_fuel cov_nbranches cov_hits_path out wit_sb err_sb))))
+)

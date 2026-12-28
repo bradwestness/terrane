@@ -323,8 +323,8 @@
     (ret bytes)
     (body
       (switch (band nat_flags 3)
-        (case 1 (ret "native-prof"))
-        (case 2 (ret "native-checked"))
-        (case 3 (ret "native-prof-checked"))
-        (default (ret "native")))))
+        (case 1 (ret "native-d4-prof"))
+        (case 2 (ret "native-d4-checked"))
+        (case 3 (ret "native-d4-prof-checked"))
+        (default (ret "native-d4")))))
 )

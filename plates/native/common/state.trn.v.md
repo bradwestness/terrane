@@ -43,6 +43,9 @@ target-isolated native backends.
 - `OFF_FTYPE = 275392`
 - `MAX_FTYPES = 128`
 - `FTYPE_SID_BASE = 1000`
+- `OFF_LINE_META = 278520`
+- `OFF_LINE_MAP = 278528`
+- `MAX_LINE_ENTRIES = 8192`
 
 ## Permissions
 - Only: `alloc`
@@ -222,6 +225,22 @@ Appends an 8-byte-aligned position-independent `.rodata` symbol table (`TRNSYMT1
 count, `[start_off, end_off, name_rel_off, name_len]` entries, and packed UTF-8 function names)
 for all compiled functions so `sys.panic` prints human-readable stack backtraces on `stderr`,
 returning the table's offset inside `ctx.ro` or `-1`.
+
+### `record_line_off(ctx: EmitState, src: bytes, src_off: int) -> unit`
+
+Records a `(code_off, src_line)` PC-to-line mapping entry in `ctx.tables[OFF_LINE_MAP..]` for
+byte offset `src_off` in `src`, deduplicating consecutive identical line numbers and code offsets.
+
+- Unchecked: `mutates EmitState line map table in-place during codegen`
+
+### `append_line_table(ctx: EmitState, src: bytes) -> int`
+
+Appends an 8-byte-aligned `.rodata` source line table (`TRNLINE1` magic, `u32` entry count, `u32`
+file-label length, `(u32 code_off, u32 line)` pairs, and UTF-8 `<module>.trn` label) for DWARF v4
+emission and `terrane symbolize`, recording its offset in `ctx.st[159]` and returning it or `-1`.
+
+- Returns `-1 <= result <= 524288`
+- Unchecked: `appends TRNLINE1 table into EmitState.ro (verified end-to-end via DWARF and terrane symbolize)`
 
 ### `resolve_bytes_const(ctx: EmitState, src: bytes, ci: int) -> int`
 

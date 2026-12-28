@@ -336,6 +336,7 @@
       (if (ne (call cs::ast_kind ast hd) 0) (then (do (call cs::fail_emit ctx 4)) (ret unit)))
       (let ho (call cs::ast_a ast hd))
       (let hl (call cs::ast_b ast hd))
+      (do (call cs::record_line_off ctx src ho))
       (let a1 (call cs::ast_next ast hd))
       (if (call cs::span_eq_lit src ho hl "unit") (then (do (call a64_insn ctx 3531603968)) (ret unit)))
       (if (call cs::span_eq_lit src ho hl "alloc") (then (do (call a64_emit_alloc ctx src ast a1 true depth)) (ret unit)))
@@ -573,6 +574,7 @@
       (if (ne (call cs::ast_kind ast hd) 0) (then (do (call cs::fail_emit ctx 4)) (ret unit)))
       (let ho (call cs::ast_a ast hd))
       (let hl (call cs::ast_b ast hd))
+      (do (call cs::record_line_off ctx src ho))
       (let a1 (call cs::ast_next ast hd))
       (if (or (call cs::span_eq_lit src ho hl "let") (call cs::span_eq_lit src ho hl "let_mut"))
         (then
@@ -656,6 +658,7 @@
           (then
             (let base (add cs::OFF_FN (mul fi 7)))
             (store (get ctx tables) (add base 4) (load (get ctx st) 0))
+            (do (call cs::record_line_off ctx src (load (get ctx tables) base)))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
             (let max_r (select (call ra::is_leaf_fn src ast body_n) 13 7))
@@ -746,7 +749,8 @@
               (store (get ctx st) 143 sym_ro)
               (if use_116 (then (do (call cs::add_ro_reloc ctx (load (get ctx st) 116) sym_ro))))
               (if (gt p122 0) (then (do (call cs::add_ro_reloc ctx p122 sym_ro))))
-              (if (gt p145 0) (then (do (call cs::add_ro_reloc ctx p145 sym_ro))))))))
+              (if (gt p145 0) (then (do (call cs::add_ro_reloc ctx p145 sym_ro))))
+              (let _lro (call cs::append_line_table ctx src))))))
       ; Patch rodata ADRP+ADD relocations (±4 GiB range; CODE_OFF = 4096 is page-aligned)
       (let cpos (load (get ctx st) 0))
       (if (or (lt cpos 0) (gt cpos cs::MAX_CODE)) (then (do (call cs::fail_emit ctx 3)) (ret unit)))

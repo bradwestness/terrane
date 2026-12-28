@@ -3417,9 +3417,12 @@ class NativeCliSuite:
             res = run_cmd([str(host_bin)], cwd=ws)
             assert res.stdout == b"Hello, Terrane!\nHello, Terrane!\nTAG_OK", f"unexpected stdout: {res.stdout!r}"
 
+            # Includes non-alloc DWARF v4 (.debug_abbrev/.debug_info/.debug_line)
+            # and TRNLINE1 metadata while still proving the 4KB unused const and
+            # unreachable fs/net/http runtime were tree-shaken out.
             expected_max = {
-                "linux-x86_64": 3072,
-                "linux-arm64": 7168,
+                "linux-x86_64": 3584,
+                "linux-arm64": 8192,
                 "macos-arm64": 24576,
                 "windows-x86_64": 6144,
             }
@@ -22639,19 +22642,19 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             # 1. Cross-target ELF64 x86_64 + ARM64 symbol tables (works on all host OSes including Windows)
             for tgt in ("linux-x86_64", "linux-arm64"):
                 out_bin = tdp / f"w_{tgt}"
-                run_cmd([self.terrane, "emit", str(prog), "-o", str(out_bin), "--native", "--target", tgt, "--no-verify"], cwd=self.repo_root)
+                run_cmd([self.terrane, "emit", str(prog), "-o", str(out_bin), "--native", "--target", tgt, "--no-verify", "--no-cache"], cwd=self.repo_root)
                 raw = out_bin.read_bytes()
                 assert raw[:4] == b"\x7fELF"
                 e_shoff = struct.unpack_from("<Q", raw, 40)[0]
                 e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 58)
-                assert e_shoff > 0 and e_shentsize == 64 and e_shnum == 6 and e_shstrndx == 3, (
-                    f"{tgt}: missing ELF section headers ({e_shoff}, {e_shentsize}, {e_shnum}, {e_shstrndx})"
+                assert e_shoff > 0 and e_shentsize == 64 and e_shnum == 9 and e_shstrndx == 3, (
+                    f"{tgt}: missing ELF section/DWARF headers ({e_shoff}, {e_shentsize}, {e_shnum}, {e_shstrndx})"
                 )
-                assert b"hot_spin\x00" in raw and b"alloc_burst\x00" in raw, f"{tgt}: missing function symbols"
+                assert b"hot_spin\x00" in raw and b"alloc_burst\x00" in raw and b".debug_line\x00" in raw, f"{tgt}: missing function/DWARF symbols"
 
             # 2. Cross-target macOS ARM64 Mach-O LC_SYMTAB (cmd=2) + symbol names in __LINKEDIT
             mac_bin = tdp / "w_macos"
-            run_cmd([self.terrane, "emit", str(prog), "-o", str(mac_bin), "--native", "--target", "macos-arm64", "--no-verify"], cwd=self.repo_root)
+            run_cmd([self.terrane, "emit", str(prog), "-o", str(mac_bin), "--native", "--target", "macos-arm64", "--no-verify", "--no-cache"], cwd=self.repo_root)
             mraw = mac_bin.read_bytes()
             magic, _, _, _, ncmds, sizeofcmds = struct.unpack_from("<IIIIII", mraw, 0)
             assert magic == 0xFEEDFACF and ncmds >= 9, f"expected LC_SYMTAB in Mach-O, got ncmds={ncmds}"
@@ -30318,6 +30321,192 @@ Exercises lazy HWM zeroing and returns `0` on success.
             stop_ev.set()
             srv.close()
 
+    def test_spec_coverage_and_dwarf_crash_symbolication(self) -> None:
+        # 1. Verify new pure modules (`native/common/dwarf`, `tools/common/symbolize`, `tools/terrane_verify/coverage`)
+        for sp in (
+            "plates/native/common/dwarf.trn.v.md",
+            "plates/tools/common/symbolize.trn.v.md",
+            "plates/tools/terrane_verify/coverage.trn.v.md",
+        ):
+            vr = run_cmd([self.terrane, "verify", sp], cwd=self.repo_root)
+            assert b"verify ok:" in vr.stdout, f"{sp}: {vr.stdout!r} {vr.stderr!r}"
+
+        # 2. Dynamic & static `.trn.v.md` spec + branch coverage on a controlled multi-branch Plate
+        with tempfile.TemporaryDirectory(prefix="trn_cov_sym_", ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            cov_dir = root / "cov_demo"
+            (cov_dir / ".trn").mkdir(parents=True)
+            (cov_dir / "_plate.trn.v.md").write_text(
+                "# cov_demo\n\n"
+                "## Permissions\n- Only: `alloc`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 64 KB\n- Fuel: <= 100,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (cov_dir / "classify.trn.v.md").write_text(
+                "# cov_demo/classify\n\n"
+                "## Permissions\n- Only: `alloc`\n\n"
+                "## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 64 KB\n- Fuel: <= 100,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `classify(x: int) -> int`\n"
+                "- Given `-1000 <= x <= 1000`\n"
+                "- Returns `-1 <= result <= 2`\n\n"
+                "| x | returns |\n"
+                "| --- | --- |\n"
+                "| -5 | -1 |\n"
+                "| 0 | 0 |\n"
+                "| 10 | 1 |\n",
+                encoding="utf-8",
+            )
+            (cov_dir / ".trn" / "classify.trn").write_text(
+                "(module cov_demo/classify\n"
+                "  (fn classify\n"
+                "    (params (val x i64))\n"
+                "    (eff)\n"
+                "    (req (and (ge x -1000) (le x 1000)))\n"
+                "    (ens (and (ge result -1) (le result 2)))\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (if (lt x 0) (then (ret -1)))\n"
+                "      (if (eq x 0) (then (ret 0)))\n"
+                "      (if (gt x 500) (then (ret 2)))\n"
+                "      (ret 1))))\n",
+                encoding="utf-8",
+            )
+            spec_p = cov_dir / "classify.trn.v.md"
+            # Dynamic coverage: 5/6 branches hit (gt x 500 true branch uncovered!)
+            rc_json = run_cmd([self.terrane, "coverage", str(spec_p), "--json"], cwd=self.repo_root)
+            cj = json.loads(rc_json.stdout.decode("utf-8"))
+            assert cj["ok"] is True and cj["mode"] == "dynamic", cj
+            assert cj["summary"]["spec_pct"] == 100, cj
+            assert cj["summary"]["branches_total"] == 6, cj
+            assert cj["summary"]["branches_hit"] == 5, cj
+            assert cj["summary"]["branch_pct"] == 83, cj
+            assert cj["summary"]["dynamic_specs"] == 1, cj
+
+            # Text output shows exact uncovered branch line
+            rc_txt = run_cmd([self.terrane, "coverage", str(spec_p)], cwd=self.repo_root)
+            rc_txt_s = rc_txt.stdout.decode("utf-8")
+            assert "branches=5/6 (83%)" in rc_txt_s, rc_txt_s
+            assert "uncovered:" in rc_txt_s and "classify (if-then)" in rc_txt_s, rc_txt_s
+
+            # LCOV output writes valid BRDA/BRF/BRH lines to -o file
+            lcov_p = root / "cov.info"
+            run_cmd([self.terrane, "coverage", str(spec_p), "--format", "lcov", "-o", str(lcov_p)], cwd=self.repo_root)
+            lcov_txt = lcov_p.read_text(encoding="utf-8")
+            assert "BRF:6\nBRH:5\nend_of_record\n" in lcov_txt, lcov_txt
+            assert "BRDA:11,0,4,0\n" in lcov_txt, lcov_txt
+
+            # Static mode & CI threshold gates (--min-spec / --min-branch)
+            rc_st = run_cmd([self.terrane, "coverage", str(cov_dir), "--static", "--min-spec", "100"], cwd=self.repo_root)
+            rc_st_s = rc_st.stdout.decode("utf-8")
+            assert "spec=1/1 (100%)" in rc_st_s and "(static)" in rc_st_s, rc_st_s
+            rc_pass = run_cmd([self.terrane, "coverage", str(spec_p), "--min-spec", "100", "--min-branch", "80"], cwd=self.repo_root)
+            assert rc_pass.returncode == 0
+            rc_fail = run_cmd(
+                [self.terrane, "coverage", str(spec_p), "--min-branch", "95"],
+                cwd=self.repo_root,
+                expect_ok=False,
+            )
+            assert rc_fail.returncode == 1, (rc_fail.returncode, rc_fail.stdout, rc_fail.stderr)
+
+            # 3. Native DWARF v4 + live crash backtrace + `terrane symbolize` (list, hex addr, fn+off, --trace, --json)
+            crash_dir = root / "crash_demo"
+            (crash_dir / ".trn").mkdir(parents=True)
+            (crash_dir / "_plate.trn.v.md").write_text(
+                "# crash_demo\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 1 MB\n- Fuel: <= 1,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (crash_dir / "main.trn.v.md").write_text(
+                "# crash_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Limits\n- Wasm size: <= 64 KB\n- Memory: <= 1 MB\n- Fuel: <= 1,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `main(args: bytes) -> int`\n"
+                "- Returns `result >= 0`\n"
+                "- Unchecked: `intentional panic binary for native crash symbolication test`\n",
+                encoding="utf-8",
+            )
+            (crash_dir / ".trn" / "main.trn").write_text(
+                "(module crash_demo/main\n"
+                "  (fn trigger_boom\n"
+                "    (params (val x i64))\n"
+                "    (eff io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (if (gt x 0)\n"
+                "        (then (do (host sys.panic \"intentional boom\"))))\n"
+                "      (ret x)))\n"
+                "  (fn middle_frame\n"
+                "    (params (val x i64))\n"
+                "    (eff io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (ret (call trigger_boom (add x 1)))))\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let _a (len args))\n"
+                "      (ret (call middle_frame 41)))))\n",
+                encoding="utf-8",
+            )
+            crash_bin = root / exe("crash_demo_bin")
+            run_cmd(
+                [self.terrane, "build", str(crash_dir), "--native", "--no-verify", "-o", str(crash_bin)],
+                cwd=self.repo_root,
+            )
+            # Trigger real crash backtrace on host OS
+            crash_run = run_cmd([str(crash_bin)], cwd=root, expect_ok=False)
+            assert crash_run.returncode != 0, "expected crash_demo to panic"
+            trace_p = root / "crash.log"
+            trace_p.write_bytes(crash_run.stderr)
+
+            # Symbolize --list --json
+            ls_r = run_cmd([self.terrane, "symbolize", str(crash_bin), "--list", "--json"], cwd=self.repo_root)
+            ls_j = json.loads(ls_r.stdout.decode("utf-8"))
+            assert ls_j["ok"] is True and ls_j["symbols"] >= 3 and ls_j["line_entries"] >= 3, ls_j
+            fn_map = {f["fn"]: f for f in ls_j["functions"]}
+            assert "trigger_boom" in fn_map and "middle_frame" in fn_map and "main" in fn_map, fn_map
+            boom_addr = fn_map["trigger_boom"]["addr"]
+
+            # Direct hex PC + fn+off symbolication
+            q_r = run_cmd(
+                [self.terrane, "symbolize", str(crash_bin), boom_addr, "middle_frame+0x4", "--json"],
+                cwd=self.repo_root,
+            )
+            q_j = json.loads(q_r.stdout.decode("utf-8"))
+            assert q_j["ok"] is True and len(q_j["frames"]) == 2, q_j
+            assert q_j["frames"][0]["resolved"] is True and q_j["frames"][0]["fn"] == "trigger_boom", q_j
+            assert q_j["frames"][0]["file"] == "crash_demo/main.trn" and q_j["frames"][0]["line"] >= 2, q_j
+            assert q_j["frames"][1]["resolved"] is True and q_j["frames"][1]["fn"] == "middle_frame", q_j
+
+            # Multi-line crash trace symbolication (--trace)
+            tr_r = run_cmd(
+                [self.terrane, "symbolize", str(crash_bin), "--trace", str(trace_p)],
+                cwd=self.repo_root,
+            )
+            tr_s = tr_r.stdout.decode("utf-8", errors="replace")
+            assert "crash_demo/main.trn:" in tr_s, (crash_run.stderr, tr_s)
+            tr_j_r = run_cmd(
+                [self.terrane, "symbolize", str(crash_bin), "--trace", str(trace_p), "--json"],
+                cwd=self.repo_root,
+            )
+            tr_j = json.loads(tr_j_r.stdout.decode("utf-8"))
+            assert tr_j["ok"] is True and len(tr_j["frames"]) >= 1, tr_j
+
+            # On Linux with GNU addr2line/readelf installed, verify standard DWARF v4 interop!
+            if sys.platform.startswith("linux") and shutil.which("addr2line") and shutil.which("readelf"):
+                re_r = run_cmd(["readelf", "-S", str(crash_bin)], cwd=root)
+                re_s = re_r.stdout.decode("utf-8", errors="replace")
+                assert ".debug_abbrev" in re_s and ".debug_info" in re_s and ".debug_line" in re_s, re_s
+                a2l_r = run_cmd(["addr2line", "-e", str(crash_bin), "-f", boom_addr], cwd=root)
+                a2l_s = a2l_r.stdout.decode("utf-8", errors="replace")
+                assert "trigger_boom" in a2l_s and "crash_demo/main.trn:" in a2l_s, a2l_s
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -30458,6 +30647,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_weir_pluggable_host_heterogeneous_sources_and_isolation,
             self.test_ext_decision_and_weir_hybrid_valve,
             self.test_ext_servicebus_amqp1_cbs_and_weir_conn,
+            self.test_spec_coverage_and_dwarf_crash_symbolication,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

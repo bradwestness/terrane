@@ -552,6 +552,8 @@
           (if (call cur::slices_eq omstr 0 (len omstr) "checked" 0 7) (then (set omode 1)))
           (if (call cur::slices_eq omstr 0 (len omstr) "bv" 0 2) (then (set omode 2)))
           (ret (call run_oracle_eval file (call tlv::find_tlv_bytes res 14) omode use_cache jobs z3_wasm))))
+      (if (eq cmd 36)
+        (then (ret (call run_coverage_cmd res file is_json))))
       (do (host io.write_err "error: command not owned by terrane-verify\n"))
       (ret 2)))
 )

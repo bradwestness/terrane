@@ -253,7 +253,7 @@ Low-level single-module compiler emitting `.wasm`, Component `.wasm`, or a nativ
 
 Build and run a Plate or `.trn` module with zero-dependency native profiling enabled, then print CPU hotspots (self% and inclusive% via multi-thread-safe `SIGPROF` frame-pointer unwinding) and exact arena allocator attribution (bytes, allocation count, and average size per caller via `__rt_alloc_zero`), with optional FlameGraph folded stacks and interactive SVG flamegraph generation. Supported on Linux (`x86_64`, `arm64`) and macOS (`arm64`).
 
-Every standard native build also emits OS-native symbol tables by default (ELF64 `.symtab`/`.strtab` on Linux and Mach-O `LC_SYMTAB` inside signed `__LINKEDIT` on Apple Silicon) with zero runtime overhead, so external profilers and debuggers (`perf`, `nm`, `readelf`, `gdb`, `sample`, Instruments) symbolize Terrane functions out of the box.
+Every standard native build also emits OS-native symbol tables and source line metadata by default (ELF64 `.symtab`/`.strtab` plus **DWARF v4** `.debug_abbrev`/`.debug_info`/`.debug_line` on Linux, Mach-O `LC_SYMTAB` inside signed `__LINKEDIT` on Apple Silicon, and embedded `TRNSYMT1`+`TRNLINE1` across Linux, macOS, and Windows) with zero runtime overhead, so external profilers and debuggers (`perf`, `nm`, `readelf`, `addr2line`, `gdb`, `sample`, Instruments) and `terrane symbolize` resolve Terrane functions and `file:line` locations out of the box.
 
 ```text
 terrane profile examples/greeter
@@ -270,6 +270,46 @@ terrane build benchmarks/httparena --native --profile -o /tmp/httparena-prof
 | `--no-verify` | Explicitly opt out of default pre-build verification |
 | `--no-cache` | Bypass `.terrane/cache/` object cache |
 | `--json` | Emit structured JSON profile summary (`cpu` and `alloc` arrays) |
+
+### `terrane coverage [path]`
+
+Measure **`.trn.v.md` specification coverage** (exported functions backed by formal Z3 contracts, concrete examples, or property/fuzz suites vs. `- Unchecked:`) alongside **`.trn` AST branch coverage** (`if`/`elif`/`select`/`while`/`switch`/`match` decision outcomes, excluding ghost verification clauses). By default, runs each spec's `.trn.v.md` scenarios with lightweight native branch-probe instrumentation (`cov.sel` / `cov.hit`) to report exact dynamic branch hits and pinpointed uncovered `file:line fn (kind)` sites, or pass `--static` for an instant static inventory across an entire workspace.
+
+```text
+terrane coverage plates/std/core/slice.trn.v.md
+terrane coverage plates/std/core --format lcov -o coverage.info
+terrane coverage plates/ext/servicebus --static --json
+terrane coverage plates/std/core --min-spec 100 --min-branch 75
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--static` | Compute instant static spec & AST branch inventory without running scenario harnesses |
+| `--format <fmt>` | Output format: `text` (default), `json`, or standard `lcov` (`BRDA`/`BRF`/`BRH`) |
+| `--json` | Shorthand for `--format json` |
+| `-o, --out <path>` | Write coverage report (`text`, `json`, or `lcov.info`) to `<path>` |
+| `--min-spec <0..100>` | CI gate: exit `1` if overall `.trn.v.md` spec coverage % is below `<N>` |
+| `--min-branch <0..100>` | CI gate: exit `1` if overall branch coverage % is below `<N>` |
+| `--no-cache` | Bypass `.terrane/cache/` |
+
+### `terrane symbolize <binary> [addr...]`
+
+Symbolicate native Terrane crash backtraces, `fn (+0xNN)` frames, or raw hex PCs (`0x...`, `+0x...`) across **ELF64** (Linux `x86_64`/`arm64`), **Mach-O 64** (macOS `arm64`), and **PE32+** (Windows `x86_64`) executables using embedded `TRNSYMT1` + `TRNLINE1` tables—requiring zero external tools (`addr2line`, `atos`, or `dbghelp.dll`). Linux ELF64 binaries also emit non-alloc DWARF v4 sections (`.debug_abbrev`, `.debug_info`, `.debug_line`) compatible with GNU `addr2line`, `readelf --debug-dump=decodedline`, `llvm-symbolizer`, and `gdb`.
+
+```text
+terrane symbolize ./my_service --list
+terrane symbolize ./my_service 0x4012a8 main+0x14 --json
+terrane symbolize ./my_service --trace production-crash.log
+terrane symbolize ./my_service --trace crash.log --base 0x100001000 -o resolved.txt
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--trace <path>` | Annotate a multi-line crash log or Terrane backtrace file with `file:line` locations |
+| `--base <hex>` | Override the executable `.text` base virtual address (e.g. for PIE/ASLR slides) |
+| `--list` | List container format, base address, symbol/line counts, and all function `file:line` entries |
+| `-o, --out <path>` | Write symbolicated output to `<path>` instead of stdout |
+| `--json` | Emit structured JSON (`format`, `base`, `symbols`, `line_entries`, `frames` / `functions`) |
 
 ---
 
