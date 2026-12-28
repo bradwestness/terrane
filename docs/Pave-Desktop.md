@@ -4,7 +4,7 @@
 
 **Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/ffi/pave_desktop/` and the strictly quarantined `plates/ffi/*` boundary.
 
-**Pave Mobile** is the third prong for **Android (Phase 1 shipped)** and **iOS (Phase 2 shipped)**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions under `plates/ffi/pave_mobile/` while reusing the exact same verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` bridge.
+**Pave Mobile** is the third prong for **Android** and **iOS**, keeping mobile lifecycle and APIs cleanly separated from desktop window/tray abstractions under `plates/ffi/pave_mobile/` while reusing the exact same verified `Only: alloc` core, compile-time `views/*.html` templates, and `ext/pave/webview` bridge.
 
 ---
 
@@ -29,13 +29,13 @@ Terrane's compile-time `## Permissions` ceilings split every Pave Desktop applic
   └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Because `plates/std/` and `plates/ext/` remain 100% `ffi`-free, web apps never inherit FFI risk, while desktop and future mobile shells (`plates/ffi/pave_desktop/` and `plates/ffi/pave_mobile/`) stay cleanly quarantined under `plates/ffi/`.
+Because `plates/std/` and `plates/ext/` remain 100% `ffi`-free, web apps never inherit FFI risk, while desktop and mobile shells (`plates/ffi/pave_desktop/` and `plates/ffi/pave_mobile/`) stay cleanly quarantined under `plates/ffi/`.
 
 ---
 
-## Phases 1–3 (Shipped): Desktop Runtime, Event Ring, Tray, `## App` Manifest & Packaging CLI
+## Pave Desktop: Runtime, Event Ring & Native Tray
 
-All three phases of Pave Desktop are shipped under `plates/ffi/pave_desktop/`, `plates/ffi/`, `cli/plate/app_manifest`, and `terrane bundle` / `terrane install` / `terrane init --desktop` across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
+Pave Desktop builds on `plates/ffi/pave_desktop/`, `plates/ffi/`, `cli/plate/app_manifest`, and `terrane bundle` / `terrane install` / `terrane init --desktop` across Linux (`x86_64`/`aarch64`), macOS (`arm64`), and Windows (`x86_64`):
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
@@ -93,7 +93,7 @@ terrane build examples/host_telemetry --native -o /tmp/host_telemetry
 
 ---
 
-## Declarative `## App` Manifest, Default Icons & Packaging CLI (Phase 3)
+## Declarative `## App` Manifest, Default Icons & Packaging CLI
 
 Declare desktop application metadata directly inside `_plate.trn.v.md` under `## App`:
 
@@ -130,9 +130,9 @@ terrane install examples/host_telemetry
 
 ---
 
-## Pave Mobile Phase 1 (Shipped): TLV Command-Buffer Runtime & Android Bundle CLI
+## Pave Mobile: TLV Command-Buffer Runtime & Android Bundles
 
-**Pave Mobile Phase 1** is shipped under `plates/ffi/pave_mobile/`, `cli/plate/android_bundle`, `terrane bundle --target android-arm64`, and the reference sample [`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) — zero React Native, zero Flutter, zero Node.js, zero Android NDK, and zero third-party Android dependencies:
+**Pave Mobile** provides `plates/ffi/pave_mobile/`, `cli/plate/android_bundle`, `terrane bundle --target android-arm64`, and the reference sample [`examples/mobile_notes`](https://github.com/bradwestness/terrane/tree/main/examples/mobile_notes) — zero React Native, zero Flutter, zero Node.js, zero Android NDK, and zero third-party Android dependencies:
 
 | Module | Permissions | Capabilities |
 | :--- | :--- | :--- |
@@ -183,9 +183,9 @@ terrane bundle examples/mobile_notes --target android-arm64 -o dist/android
 (cd dist/android && gradle assembleDebug)
 ```
 
-## Pave Mobile Phase 2 (Shipped): App-Store-Clean iOS `ios-arm64` `XCFramework`, Swift `WKWebView` Shell & Custom Shell Overlays
+## Pave Mobile: App-Store-Clean iOS `ios-arm64` `XCFramework`, Swift `WKWebView` & Custom Shells
 
-**Pave Mobile Phase 2** brings full native **iOS (`--target ios-arm64`)** bundling to Terrane — with **zero CocoaPods, zero SwiftPM packages, zero LLVM/Xcode toolchain required to cross-compile the Terrane archive from Linux/macOS/Windows, and zero raw `svc #0x80` syscalls** (100% Apple App Store compliant):
+Native **iOS (`--target ios-arm64`)** bundling compiles directly from Linux, macOS, or Windows with **zero CocoaPods, zero SwiftPM packages, zero LLVM/Xcode cross-compilation toolchain, and zero raw `svc #0x80` syscalls** (100% Apple App Store compliant):
 
 | Component | Permissions | Capabilities |
 | :--- | :--- | :--- |
@@ -205,7 +205,7 @@ xcodebuild -project "dist/ios/Pave Mobile Notes.xcodeproj" \
 - **Least-privilege `Info.plist`:** `terrane bundle --target ios-arm64` emits **only** the Apple privacy usage descriptions matching `## App`'s `Device:` list (`NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` for `camera`/`torch`, `NSLocationWhenInUseUsageDescription` for `location`, `NSMotionUsageDescription` for `sensors`, `NSFaceIDUsageDescription` for `biometrics`).
 - **Durable iOS persistence:** `PaveMobileViewController.swift` sets `PAVE_DATA_DIR` to `Application Support/<bundle-id>` (persisting SQLite databases and `pave_media/*.jpg` across TestFlight/App Store updates).
 - **Framework-agnostic custom mobile shells (`- AndroidShell:` / `- IosShell:`):** Point `- AndroidShell:` or `- IosShell:` in `_plate.trn.v.md`'s `## App` block at a local directory inside your Plate (or drop overrides in `android/` / `ios/`) to supply your own SwiftUI, Jetpack Compose, Metal, or Vulkan shell files while keeping Terrane's `XCFramework` / `jniLibs` build and `terrane bundle` workflow untouched.
-- **In-Process Android JNI & `terrane init --mobile` (Shipped):** Both `arm64-v8a` and `x86_64` `libpave_app.so` binaries are emitted directly by Terrane as zero-NDK, zero-`DT_NEEDED`, 16 KB page-aligned ELF64 `ET_DYN` shared libraries exporting `Java_dev_terrane_pave_PaveNative_runCore` (no `ProcessBuilder`, no `useLegacyPackaging = true`), paired with Android Keystore `EncryptedSharedPreferences` and one-command `terrane init <name> --mobile` scaffolding.
+- **In-Process Android JNI & `terrane init --mobile`:** Both `arm64-v8a` and `x86_64` `libpave_app.so` binaries are emitted directly by Terrane as zero-NDK, zero-`DT_NEEDED`, 16 KB page-aligned ELF64 `ET_DYN` shared libraries exporting `Java_dev_terrane_pave_PaveNative_runCore` (no `ProcessBuilder`, no `useLegacyPackaging = true`), paired with Android Keystore `EncryptedSharedPreferences` and one-command `terrane init <name> --mobile` scaffolding.
 
 ---
 

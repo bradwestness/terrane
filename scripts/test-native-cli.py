@@ -846,7 +846,33 @@ class NativeCliSuite:
                 cwd=self.repo_root,
             ).stdout
         )
-        assert docs["scope"] == "docs" and docs["run_ci"] is False
+        assert docs["scope"] == "docs" and docs["run_ci"] is False and docs["run_site"] is False
+        docs_push = json.loads(
+            run_cmd(
+                [py, "scripts/affected-plates.py", "--event", "push", "--changed-file", "docs/Home.md", "--json"],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert docs_push["scope"] == "docs" and docs_push["run_ci"] is False and docs_push["run_site"] is False
+        site = json.loads(
+            run_cmd(
+                [
+                    py,
+                    "scripts/affected-plates.py",
+                    "--event",
+                    "pull_request",
+                    "--changed-file",
+                    "site/index.html",
+                    "--changed-file",
+                    "scripts/build-docs.py",
+                    "--changed-file",
+                    "docs/Home.md",
+                    "--json",
+                ],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert site["scope"] == "site" and site["run_ci"] is False and site["run_site"] is True and site["run_cross_platform"] is False
         leaf = json.loads(
             run_cmd(
                 [
@@ -861,7 +887,7 @@ class NativeCliSuite:
                 cwd=self.repo_root,
             ).stdout
         )
-        assert leaf["scope"] == "plate-leaf" and leaf["run_cross_platform"] is False
+        assert leaf["scope"] == "plate-leaf" and leaf["run_ci"] is True and leaf["run_site"] is False and leaf["run_cross_platform"] is False
 
     def test_batched_z3_and_witness(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_batch_z3_") as td:

@@ -50,7 +50,7 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
   );
 });
 
-Deno.test("pave.html covers the three-pronged Pave family with Android+iOS shipped, unique SVG defs, and hosted docs links", async () => {
+Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SVG defs and hosted docs links", async () => {
   const html = await Deno.readTextFile(
     new URL("../pave.html", import.meta.url),
   );
@@ -58,7 +58,7 @@ Deno.test("pave.html covers the three-pronged Pave family with Android+iOS shipp
     const needle of [
       "Pave (Web)",
       "Pave Desktop",
-      "Pave Mobile (Android &amp; iOS Shipped)",
+      "Pave Mobile (Android &amp; iOS)",
       "XCFramework",
       "PAVE_DATA_DIR",
       "ext/pave/pubsub_backplane",
@@ -78,6 +78,12 @@ Deno.test("pave.html covers the three-pronged Pave family with Android+iOS shipp
     assert(
       html.includes(needle),
       `pave.html missing expected content: ${needle}`,
+    );
+  }
+  for (const stale of ["Phases 1–2 Shipped", "Phase 3 Shipped", "SHIPPED ·"]) {
+    assert(
+      !html.includes(stale),
+      `pave.html retains internal phase/shipped wording: ${stale}`,
     );
   }
 
