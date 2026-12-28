@@ -264,9 +264,9 @@ def run_track_diff(
 
         wasm_path = ws / "diff_fuzz.wasm"
         nat_path = ws / exe_name("diff_fuzz_host")
-        pflag = ["--plates-dir", str(plates_dir)]
-        run_cmd([str(terrane_bin), "build", str(pdir), *pflag, "--no-cache", "-o", str(wasm_path)], cwd=ws)
-        run_cmd([str(terrane_bin), "build", str(pdir), *pflag, "--native", "--no-cache", "-o", str(nat_path)], cwd=ws)
+        pflag = ["--plates-dir", plates_dir.as_posix()]
+        run_cmd([str(terrane_bin), "build", "diff_fuzz", *pflag, "--no-cache", "-o", "diff_fuzz.wasm"], cwd=ws)
+        run_cmd([str(terrane_bin), "build", "diff_fuzz", *pflag, "--native", "--no-cache", "-o", nat_path.name], cwd=ws)
 
         r_nat = run_cmd([str(nat_path)], cwd=ws)
         nat_vals = [int(v) for v in r_nat.stdout.decode("utf-8").strip().split(",")]
@@ -275,7 +275,7 @@ def run_track_diff(
 
         for idx, (fn_name, arg_val) in enumerate(cases):
             r_w = run_cmd(
-                [str(terrane_bin), "run", str(wasm_path), *pflag, "--fn", fn_name, "--args", str(arg_val)],
+                [str(terrane_bin), "run", "diff_fuzz.wasm", *pflag, "--fn", fn_name, "--args", str(arg_val)],
                 cwd=ws,
             )
             w_val = int(r_w.stdout.decode("utf-8").strip().splitlines()[-1].strip())
@@ -291,11 +291,11 @@ def run_track_diff(
             out1 = ws / f"diff_{target}_1"
             out2 = ws / f"diff_{target}_2"
             run_cmd(
-                [str(terrane_bin), "build", str(pdir), *pflag, "--target", target, "--no-cache", "--no-verify", "-o", str(out1)],
+                [str(terrane_bin), "build", "diff_fuzz", *pflag, "--target", target, "--no-cache", "--no-verify", "-o", out1.name],
                 cwd=ws,
             )
             run_cmd(
-                [str(terrane_bin), "build", str(pdir), *pflag, "--target", target, "--no-cache", "--no-verify", "-o", str(out2)],
+                [str(terrane_bin), "build", "diff_fuzz", *pflag, "--target", target, "--no-cache", "--no-verify", "-o", out2.name],
                 cwd=ws,
             )
             raw1 = out1.read_bytes()
@@ -413,7 +413,7 @@ def run_track_opt_tv(
         if not spec_p.exists():
             continue
         r = run_cmd(
-            [str(terrane_bin), "verify", str(spec_p), "--validate-opt", "--no-cache", "--json"],
+            [str(terrane_bin), "verify", rel, "--validate-opt", "--no-cache", "--json"],
             cwd=repo_root,
             timeout=180,
         )
@@ -440,9 +440,9 @@ def run_track_opt_tv(
             [
                 str(terrane_bin),
                 "verify",
-                str(spec_p),
+                "opt_tv_fuzz/alg.trn.v.md",
                 "--plates-dir",
-                str(repo_root / "plates"),
+                (repo_root / "plates").as_posix(),
                 "--validate-opt",
                 "--no-cache",
                 "--json",
@@ -809,19 +809,19 @@ def run_track_parsers(
             [
                 str(terrane_bin),
                 "build",
-                str(pdir),
+                "parser_fuzz",
                 "--plates-dir",
-                str(plates_dir),
+                plates_dir.as_posix(),
                 "--native",
                 "--no-cache",
                 "--no-verify",
                 "-o",
-                str(bin_path),
+                bin_path.name,
             ],
             cwd=ws,
             timeout=180,
         )
-        r = run_cmd([str(bin_path), str(iters), str(seed), str(sq_tmp)], cwd=tar_sandbox, timeout=180)
+        r = run_cmd([str(bin_path), str(iters), str(seed), sq_tmp.as_posix()], cwd=tar_sandbox, timeout=180)
         res = json.loads(r.stdout.decode("utf-8").strip())
         if not res.get("ok"):
             raise AssertionError(f"parser fuzz binary reported failure: {res}")
