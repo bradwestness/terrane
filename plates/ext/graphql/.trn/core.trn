@@ -1,4 +1,4 @@
-; Bounded GraphQL query parser with depth/complexity ceilings & QueryPlan lowering (`ext/graphql/core`).
+; Bounded GraphQL query & mutation parser with depth/complexity ceilings & QueryPlan lowering (`ext/graphql/core`).
 (module ext/graphql/core
   (use std/core/cursor as cur)
   (use std/core/parse as prs)
@@ -26,7 +26,8 @@
     (field expand bytes)
     (field depth i64)
     (field nodes i64)
-    (field is_introspection bool))
+    (field is_introspection bool)
+    (field args_json bytes))
 
   (struct GqlState
     (field pos i64)
@@ -40,21 +41,20 @@
     (field offset i64)
     (field wants_typename bool)
     (field is_intro bool)
-    (field err bytes))
+    (field err bytes)
+    (field args_json bytes))
 
-  (fn is_ident_start
-    (params (val c i64))
-    (eff)
-    (ret bool)
-    (body
-      (ret (or (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (eq c 95)))))
+  (fn is_ident_start (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (eq c 95)))))
 
-  (fn is_ident_cont
-    (params (val c i64))
-    (eff)
-    (ret bool)
-    (body
-      (ret (or (call is_ident_start c) (and (ge c 48) (le c 57))))))
+  (fn is_ident_cont (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (call is_ident_start c) (and (ge c 48) (le c 57))))))
+
+  (fn set_gql_err (params (mut st GqlState) (ref msg bytes)) (eff) (ret bool)
+    (body (if (eq (len (get st err)) 0) (then (set_field st err msg))) (ret false)))
+
+  (fn clamped_pos (params (val pos i64) (val n i64)) (eff) (req (ge n 0)) (ens (and (ge result 0) (le result n))) (ret i64)
+    (body (ret (select (lt pos 0) 0 (select (gt pos n) n pos)))))
 
   (fn skip_ws_comm
     (params (ref src bytes) (val pos i64))
@@ -147,25 +147,6 @@
       (do (call jb::json_end_object out))
       (ret (call jb::json_finish out))))
 
-  (fn set_gql_err
-    (params (mut st GqlState) (ref msg bytes))
-    (eff)
-    (ret bool)
-    (body
-      (if (eq (len (get st err)) 0) (then (set_field st err msg)))
-      (ret false)))
-
-  (fn clamped_pos
-    (params (val pos i64) (val n i64))
-    (eff)
-    (req (ge n 0))
-    (ens (and (ge result 0) (le result n)))
-    (ret i64)
-    (body
-      (if (lt pos 0) (then (ret 0)))
-      (if (gt pos n) (then (ret n)))
-      (ret pos)))
-
   (fn parse_arg_string
     (params (mut st GqlState) (ref src bytes) (ref vars bytes))
     (eff alloc)
@@ -213,29 +194,85 @@
       (set_field st pos ie)
       (ret v)))
 
-  (fn skip_unknown_arg_val
-    (params (mut st GqlState) (ref src bytes))
-    (eff)
+  ; Parses a GraphQL scalar or `$var` value and writes it as a JSON value into `jb_out`.
+  (fn emit_gql_val_json
+    (params (mut st GqlState) (ref src bytes) (ref vars bytes) (mut jb_out jb::JsonBuilder))
+    (eff alloc)
     (ret bool)
     (body
       (let n (len src))
       (let p0 (call skip_ws_comm src (call clamped_pos (get st pos) n)))
-      (if (ge p0 n) (then (ret (call set_gql_err st "unexpected EOF in GraphQL argument"))))
+      (if (ge p0 n) (then (ret (call set_gql_err st "unexpected EOF in GraphQL value"))))
       (let c (load_u8 src p0))
       (if (eq c 34)
         (then
           (let se (call read_str_end src p0))
           (if (lt se 0) (then (ret (call set_gql_err st "unterminated GraphQL string"))))
           (set_field st pos se)
+          (do (call jb::json_str jb_out (call jp::unescape_string src p0 se)))
           (ret true)))
-      (let_mut p p0)
-      (while (inv (and (ge p p0) (le p n))) (decreases (sub n p)) (lt p n)
-        (let ch (load_u8 src p))
-        (if (or (or (eq ch 41) (eq ch 44)) (or (eq ch 32) (or (eq ch 10) (eq ch 13))))
-          (then (set_field st pos p) (ret true)))
-        (set p (add p 1)))
-      (set_field st pos n)
-      (ret true)))
+      (if (eq c 36)
+        (then
+          (let ve (call read_ident_end src (add p0 1)))
+          (if (le ve (add p0 1)) (then (ret (call set_gql_err st "invalid GraphQL variable name"))))
+          (let vname (subslice_bytes src (add p0 1) (sub ve (add p0 1))))
+          (set_field st pos ve)
+          (let raw (call jp::get_raw_at vars 0 (len vars) vname "null"))
+          (do (call jb::json_raw jb_out raw))
+          (ret true)))
+      (let ie (call prs::parse_i64_end src p0))
+      (if (gt ie p0)
+        (then
+          (let v (call prs::parse_i64_at src p0 0))
+          (set_field st pos ie)
+          (do (call jb::json_i64 jb_out v))
+          (ret true)))
+      (let we (call read_ident_end src p0))
+      (if (gt we p0)
+        (then
+          (let w (subslice_bytes src p0 (sub we p0)))
+          (set_field st pos we)
+          (if (call cur::bytes_eq w "true") (then (do (call jb::json_bool jb_out true)) (ret true)))
+          (if (call cur::bytes_eq w "false") (then (do (call jb::json_bool jb_out false)) (ret true)))
+          (if (call cur::bytes_eq w "null") (then (do (call jb::json_null jb_out)) (ret true)))
+          (do (call jb::json_str jb_out w))
+          (ret true)))
+      (ret (call set_gql_err st "unsupported GraphQL argument value"))))
+
+  ; Parses a GraphQL input object `{ k1: "v1", k2: 42 }` into a JSON object string.
+  (fn parse_input_object
+    (params (mut st GqlState) (ref src bytes) (ref vars bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let p0 (call skip_ws_comm src (call clamped_pos (get st pos) n)))
+      (if (or (ge p0 n) (ne (load_u8 src p0) 123))
+        (then (do (call set_gql_err st "expected '{' for GraphQL input object")) (ret "{}")))
+      (set_field st pos (add p0 1))
+      (let out (call jb::json_new 192))
+      (do (call jb::json_begin_object out))
+      (let_mut guard 0)
+      (while (inv (and (ge guard 0) (le guard 64))) (decreases (sub 64 guard)) (lt guard 64)
+        (let p (call skip_ws_comm src (call clamped_pos (get st pos) n)))
+        (if (ge p n) (then (do (call set_gql_err st "unclosed GraphQL input object")) (ret "{}")))
+        (if (eq (load_u8 src p) 125)
+          (then
+            (set_field st pos (add p 1))
+            (do (call jb::json_end_object out))
+            (ret (call jb::json_finish out))))
+        (let ke (call read_ident_end src p))
+        (if (le ke p) (then (do (call set_gql_err st "expected key in GraphQL input object")) (ret "{}")))
+        (let key (subslice_bytes src p (sub ke p)))
+        (let cp (call skip_ws_comm src ke))
+        (if (or (ge cp n) (ne (load_u8 src cp) 58))
+          (then (do (call set_gql_err st "expected ':' in GraphQL input object")) (ret "{}")))
+        (set_field st pos (add cp 1))
+        (do (call jb::json_key out key))
+        (if (not (call emit_gql_val_json st src vars out)) (then (ret "{}")))
+        (set guard (add guard 1)))
+      (do (call set_gql_err st "too many keys in GraphQL input object"))
+      (ret "{}")))
 
   (fn parse_root_args
     (params (mut st GqlState) (ref src bytes) (ref vars bytes))
@@ -246,11 +283,21 @@
       (let p0 (call skip_ws_comm src (call clamped_pos (get st pos) n)))
       (if (or (ge p0 n) (ne (load_u8 src p0) 40)) (then (ret true)))
       (set_field st pos (add p0 1))
+      (let args_jb (call jb::json_new 192))
+      (do (call jb::json_begin_object args_jb))
+      (let_mut has_input_obj false) (let_mut input_obj "{}") (let_mut scalar_cnt 0)
       (let_mut guard 0)
-      (while (inv (and (ge guard 0) (le guard 64))) (decreases (sub 64 guard)) (lt guard 64)
+      (while (inv (and (and (ge guard 0) (le guard 64)) (and (ge scalar_cnt 0) (le scalar_cnt guard)))) (decreases (sub 64 guard)) (lt guard 64)
         (let p (call skip_ws_comm src (call clamped_pos (get st pos) n)))
         (if (ge p n) (then (ret (call set_gql_err st "unclosed GraphQL argument list"))))
-        (if (eq (load_u8 src p) 41) (then (set_field st pos (add p 1)) (ret true)))
+        (if (eq (load_u8 src p) 41)
+          (then
+            (set_field st pos (add p 1))
+            (do (call jb::json_end_object args_jb))
+            (if has_input_obj
+              (then (set_field st args_json input_obj))
+              (else (if (gt scalar_cnt 0) (then (set_field st args_json (call jb::json_finish args_jb))))))
+            (ret true)))
         (let ke (call read_ident_end src p))
         (if (le ke p) (then (ret (call set_gql_err st "expected GraphQL argument name"))))
         (let key (subslice_bytes src p (sub ke p)))
@@ -266,12 +313,31 @@
               (then (set_field st limit (call parse_arg_int st src vars)))
               (else (if (or (call cur::bytes_eq key "offset") (call cur::bytes_eq key "skip"))
                 (then (set_field st offset (call parse_arg_int st src vars)))
-                (else (if (not (call skip_unknown_arg_val st src)) (then (ret false)))))))))))
+                (else (if (call cur::bytes_eq key "input")
+                  (then
+                    (let vp (call skip_ws_comm src (call clamped_pos (get st pos) n)))
+                    (if (and (lt vp n) (eq (load_u8 src vp) 123))
+                      (then
+                        (set input_obj (call parse_input_object st src vars))
+                        (set has_input_obj true))
+                      (else
+                        (if (and (lt vp n) (eq (load_u8 src vp) 36))
+                          (then
+                            (let ve (call read_ident_end src (add vp 1)))
+                            (if (le ve (add vp 1)) (then (ret (call set_gql_err st "invalid $input variable"))))
+                            (let vname (subslice_bytes src (add vp 1) (sub ve (add vp 1))))
+                            (set_field st pos ve)
+                            (set input_obj (call jp::get_raw_at vars 0 (len vars) vname "{}"))
+                            (set has_input_obj true))
+                          (else (ret (call set_gql_err st "expected '{...}' or $var for input argument")))))))
+                  (else
+                    (do (call jb::json_key args_jb key))
+                    (if (not (call emit_gql_val_json st src vars args_jb)) (then (ret false)))
+                    (set scalar_cnt (add scalar_cnt 1))))))))))))
         (if (gt (len (get st err)) 0) (then (ret false)))
         (set guard (add guard 1)))
       (ret (call set_gql_err st "too many GraphQL arguments"))))
 
-  ; Parses selection set `{ f1 alias: f2 sub { x } }` with hard depth/node ceilings.
   (fn parse_sel_set
     (params (mut st GqlState) (ref src bytes) (val cur_depth i64)
             (mut sel_buf sb::StrBuf) (mut exp_buf sb::StrBuf))
@@ -347,7 +413,7 @@
     (body
       (let dc (select (and (ge d 0) (le d MAX_DEPTH_HARD)) d 0))
       (let nc (select (and (ge nd 0) (le nd MAX_NODES_HARD)) nd 0))
-      (ret (new ParsedGqlQuery false msg "" "" "" false "" "" 0 0 "" dc nc false))))
+      (ret (new ParsedGqlQuery false msg "" "" "" false "" "" 0 0 "" dc nc false "{}"))))
 
   (fn parse_graphql_query
     (params (ref query bytes) (ref variables_json bytes) (val max_depth i64) (val max_nodes i64))
@@ -393,7 +459,7 @@
           (if (le re rs) (then (ret (call mk_gql_err "expected root field after alias ':'" 0 0))))
           (set root_f (subslice_bytes query rs (sub re rs)))
           (set p (call skip_ws_comm query re))))
-      (let st (new GqlState p md mn 1 1 "" "" 0 0 false false ""))
+      (let st (new GqlState p md mn 1 1 "" "" 0 0 false false "" "{}"))
       (if (or (call cur::bytes_eq root_f "__schema") (call cur::bytes_eq root_f "__type"))
         (then (set_field st is_intro true)))
       (if (not (call parse_root_args st query variables_json))
@@ -413,15 +479,13 @@
       (ret (new ParsedGqlQuery true "" op root_f (call sb::str_buf_finish sel_buf)
                 (get st wants_typename) (get st filter_cel) (get st order_by)
                 (get st limit) (get st offset) (call sb::str_buf_finish exp_buf)
-                d_fin n_fin (get st is_intro)))))
+                d_fin n_fin (get st is_intro) (get st args_json)))))
 
-  (fn gql_to_query_plan
-    (params (ref q ParsedGqlQuery) (val default_limit i64) (val max_limit i64))
-    (eff alloc)
-    (ens (and (and (ge (get result limit) 1) (le (get result limit) 1000)) (ge (get result offset) 0)))
-    (ret qp::QueryPlan)
-    (body
-      (let p (call qp::plan_new (get q root_field) (get q select_csv) (get q filter_cel)
-                                (get q order_by) (get q limit) (get q offset) false (get q expand)))
-      (ret (call qp::plan_clamp p default_limit max_limit))))
+  (fn gql_is_mutation (params (ref q ParsedGqlQuery)) (eff) (ens (or (not result) (get q ok))) (ret bool)
+    (body (ret (and (get q ok) (call cur::bytes_eq (get q op_kind) "mutation")))))
+
+  (fn gql_to_query_plan (params (ref q ParsedGqlQuery) (val default_limit i64) (val max_limit i64)) (eff alloc)
+    (ens (and (and (ge (get result limit) 1) (le (get result limit) 1000)) (ge (get result offset) 0))) (ret qp::QueryPlan)
+    (body (ret (call qp::plan_clamp (call qp::plan_new (get q root_field) (get q select_csv) (get q filter_cel)
+                (get q order_by) (get q limit) (get q offset) false (get q expand)) default_limit max_limit))))
 )

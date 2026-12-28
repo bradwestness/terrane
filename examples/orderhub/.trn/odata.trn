@@ -1,10 +1,13 @@
-; First-class OData v4 handler for `examples/orderhub` (`orderhub/odata`).
+; First-class OData v4 read/write & tenant-RLS handler for `examples/orderhub` (`orderhub/odata`).
 (module orderhub/odata
   (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
   (use std/http/server as hs)
   (use std/json/parser as jp)
   (use ext/sql/driver as sq)
   (use ext/query/plan as qp)
+  (use ext/query/auth as qa)
+  (use ext/query/mutate as qm)
   (use ext/odata/core as oc)
   (use ext/odata/metadata as om)
   (use ext/odata/http as oh)
@@ -12,6 +15,9 @@
   (use ext/postgres/wire as pgw)
 
   (const ORDERHUB_SCHEMA bytes "order_id:text\nbuyer_id:text\nsource:text\nsubtotal_cents:int\nqty:int\ntotal_cents:int\nroute:text\ndecision_mode:text\ncreated_ms:int\n")
+  (const ORDERHUB_PATCH_SCHEMA bytes "route:text\ndecision_mode:text\n")
+  (const WRITE_POLICY bytes "auth.role == 'admin' || auth.role == 'editor'")
+  (const DELETE_POLICY bytes "auth.role == 'admin'")
   (const DEFAULT_SELECT bytes "order_id,buyer_id,total_cents,route")
   (const SAMPLE_ORDERS_JSON bytes "[{\"order_id\":\"PO-1001\",\"buyer_id\":\"acme-corp\",\"source\":\"checkout_api\",\"subtotal_cents\":120000,\"qty\":20,\"total_cents\":123120,\"route\":\"fulfill\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000001000},{\"order_id\":\"PO-1002\",\"buyer_id\":\"sanctioned-ltd\",\"source\":\"edi_kafka\",\"subtotal_cents\":80000,\"qty\":5,\"total_cents\":86400,\"route\":\"credit_hold\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000002000},{\"order_id\":\"PO-1003\",\"buyer_id\":\"mega-retail\",\"source\":\"edi_kafka\",\"subtotal_cents\":3000000,\"qty\":250,\"total_cents\":2754000,\"route\":\"ops_review\",\"decision_mode\":\"deterministic_rule\",\"created_ms\":1700000003000},{\"order_id\":\"PO-1004\",\"buyer_id\":\"north-supply\",\"source\":\"warehouse_nats\",\"subtotal_cents\":180000,\"qty\":40,\"total_cents\":184680,\"route\":\"fulfill\",\"decision_mode\":\"decision_valve\",\"created_ms\":1700000004000}]")
 
@@ -34,12 +40,10 @@
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
         (let k (call sq::params_kind_at tlv i))
-        (if (eq k sq::PARAM_INT)
-          (then (do (call pgw::pg_param_int p (call sq::params_int_at tlv i))))
+        (if (eq k sq::PARAM_INT) (then (do (call pgw::pg_param_int p (call sq::params_int_at tlv i))))
           (else (if (eq k sq::PARAM_BOOL)
             (then (do (call pgw::pg_param_text p (select (ne (call sq::params_int_at tlv i) 0) "true" "false"))))
-            (else (if (eq k sq::PARAM_TEXT)
-              (then (do (call pgw::pg_param_text p (call sq::params_text_at tlv i))))
+            (else (if (eq k sq::PARAM_TEXT) (then (do (call pgw::pg_param_text p (call sq::params_text_at tlv i))))
               (else (do (call pgw::pg_param_null p))))))))
         (set i (add i 1)))
       (ret p)))
@@ -57,9 +61,75 @@
       (if (not (get res ok)) (then (ret "")))
       (ret (call pg::pg_result_to_json res))))
 
+  (fn build_tenant_rls_cel
+    (params (ref role bytes) (ref buyer_tenant bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (eq (len buyer_tenant) 0) (call cur::bytes_eq role "admin")) (then (ret "")))
+      (let b (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes b "buyer_id == '"))
+      (let n (len buyer_tenant)) (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 buyer_tenant i))
+        (if (or (eq c 39) (eq c 92)) (then (do (call sb::str_buf_push_u8 b 92))))
+        (do (call sb::str_buf_push_u8 b c))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 b 39))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn handle_orders_write
+    (params (val has_pg bool) (ref pcfg pg::PgConfig) (ref method bytes)
+            (ref ep oc::ODataEntityPath) (ref body bytes) (ref role bytes) (ref buyer_tenant bytes))
+    (eff alloc clock fs net rng)
+    (ret bytes)
+    (body
+      (let rls_cel (call build_tenant_rls_cel role buyer_tenant))
+      (if (call cur::bytes_eq method "POST")
+        (then
+          (if (not (call qa::api_check_op_policy WRITE_POLICY "" role buyer_tenant "create" "Orders"))
+            (then (ret (call hs::json_response 403 (call oc::odata_error_json "Forbidden" "POST /odata/Orders requires editor or admin role")))))
+          (let comp (call qm::plan_to_insert_sql "orderhub_orders" body ORDERHUB_SCHEMA DEFAULT_SELECT sq::DIALECT_POSTGRES))
+          (if (not (call qp::plan_sql_is_ok comp))
+            (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" (call qp::plan_sql_error comp))))))
+          (if has_pg
+            (then
+              (let out (call query_pg_tlv_json pcfg (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))
+              (ret (call hs::json_response 201 (select (gt (len out) 0) out body)))))
+          (ret (call hs::json_response 201 body))))
+      (let key_cel (call oc::odata_key_filter_cel "order_id" ep))
+      (if (eq (len key_cel) 0)
+        (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" "PATCH/DELETE requires entity key e.g. /odata/Orders('PO-1001')")))))
+      (let where_cel (call qa::rls_combine_cel rls_cel key_cel))
+      (if (or (call cur::bytes_eq method "PATCH") (call cur::bytes_eq method "PUT"))
+        (then
+          (if (not (call qa::api_check_op_policy WRITE_POLICY "" role buyer_tenant "update" "Orders"))
+            (then (ret (call hs::json_response 403 (call oc::odata_error_json "Forbidden" "PATCH /odata/Orders requires editor or admin role")))))
+          (let comp (call qm::plan_to_update_sql "orderhub_orders" body ORDERHUB_PATCH_SCHEMA where_cel ORDERHUB_SCHEMA "order_id,route,decision_mode" sq::DIALECT_POSTGRES))
+          (if (not (call qp::plan_sql_is_ok comp))
+            (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" (call qp::plan_sql_error comp))))))
+          (if has_pg
+            (then
+              (let out (call query_pg_tlv_json pcfg (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))
+              (ret (call hs::ok_json (select (gt (len out) 0) out "{\"updated\":true}")))))
+          (ret (call hs::ok_json "{\"updated\":true}"))))
+      (if (call cur::bytes_eq method "DELETE")
+        (then
+          (if (not (call qa::api_check_op_policy DELETE_POLICY "" role buyer_tenant "delete" "Orders"))
+            (then (ret (call hs::json_response 403 (call oc::odata_error_json "Forbidden" "DELETE /odata/Orders requires admin role")))))
+          (let comp (call qm::plan_to_delete_sql "orderhub_orders" where_cel ORDERHUB_SCHEMA "order_id" sq::DIALECT_POSTGRES))
+          (if (not (call qp::plan_sql_is_ok comp))
+            (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" (call qp::plan_sql_error comp))))))
+          (if has_pg
+            (then
+              (let _out (call query_pg_tlv_json pcfg (call qp::plan_sql_text comp) (call qp::plan_sql_params comp)))))
+          (ret (call hs::ok_json "{\"deleted\":true}"))))
+      (ret (call hs::json_response 405 (call oc::odata_error_json "MethodNotAllowed" "unsupported HTTP method on /odata/Orders")))))
+
   (fn orderhub_handle_odata
     (params (val has_pg bool) (ref pcfg pg::PgConfig) (ref method bytes) (ref path bytes)
-            (ref raw_query bytes) (val playground_enabled bool))
+            (ref raw_query bytes) (ref body bytes) (ref role bytes) (ref buyer_tenant bytes)
+            (val playground_enabled bool))
     (eff alloc clock fs net rng)
     (ret bytes)
     (body
@@ -67,11 +137,16 @@
       (let meta (call oh::odata_handle_meta_route method path "/odata" "/odata"
                       "Northstar Order Hub" "Orders" "Orders" DEFAULT_SELECT csdl playground_enabled))
       (if (gt (len meta) 0) (then (ret meta)))
-      (if (not (call cur::bytes_eq path "/odata/Orders")) (then (ret "")))
+      (let ep (call oc::odata_parse_entity_path path "/odata"))
+      (if (or (not (get ep ok)) (not (call cur::bytes_eq (get ep entity_set) "Orders")))
+        (then (ret "")))
       (if (not (call cur::bytes_eq method "GET"))
-        (then (ret (call hs::json_response 405 (call oc::odata_error_json "MethodNotAllowed" "use GET /odata/Orders")))))
-      (let plan (call oc::parse_odata_query "Orders" raw_query DEFAULT_SELECT 50 200))
-      ; Always validate projection, CEL1 filter, and ORDER BY against the Postgres schema allowlist first!
+        (then (ret (call handle_orders_write has_pg pcfg method ep body role buyer_tenant))))
+      (let plan0 (call oc::parse_odata_query "Orders" raw_query DEFAULT_SELECT 50 200))
+      (let key_cel (call oc::odata_key_filter_cel "order_id" ep))
+      (let plan1 (select (gt (len key_cel) 0) (call qa::plan_with_rls_filter plan0 key_cel) plan0))
+      (let rls_cel (call build_tenant_rls_cel role buyer_tenant))
+      (let plan (call qa::plan_with_rls_filter plan1 rls_cel))
       (let comp (call qp::plan_to_sql plan "orderhub_orders" ORDERHUB_SCHEMA sq::DIALECT_POSTGRES))
       (if (not (call qp::plan_sql_is_ok comp))
         (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" (call qp::plan_sql_error comp))))))
@@ -89,7 +164,6 @@
                   (let r0 (call jp::array_raw_at crows 0 (len crows) 0 "{}"))
                   (set total (call jp::get_i64_or r0 "total" 0))))))
           (ret (call hs::ok_json (call oc::odata_collection_json "/odata" "Orders" (get plan select_csv) rows (get plan include_count) total)))))
-      ; Offline / zero-Docker fallback: evaluate the exact same validated QueryPlan over sample orders!
       (let ev (call qp::plan_eval_json_array plan SAMPLE_ORDERS_JSON))
       (if (or (lt (len ev) 2) (ne (load_u8 ev 0) 0))
         (then (ret (call hs::json_response 400 (call oc::odata_error_json "BadRequest" "failed evaluating OData query")))))

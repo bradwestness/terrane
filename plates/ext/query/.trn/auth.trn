@@ -1,0 +1,129 @@
+; Operation, field-level, and Row-Level Security (RLS) CEL authorization (`ext/query/auth`).
+(module ext/query/auth
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use std/cel/ast as ca)
+  (use ext/cel/eval as ceval)
+  (use ext/query/plan as qp)
+
+  (fn trim_sub
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (and (ge s 0) (le s e)) (le e (len src))))
+    (ret bytes)
+    (body
+      (let a (call cur::trim_start src s e))
+      (let b (call cur::trim_end src a e))
+      (ret (subslice_bytes src a (sub b a)))))
+
+  (fn api_auth_context_json
+    (params (ref sub bytes) (ref role bytes) (ref tenant bytes)
+            (ref op bytes) (ref resource bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call jb::json_new 192))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "auth"))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_field_str out "sub" sub))
+      (do (call jb::json_field_str out "role" role))
+      (do (call jb::json_field_str out "tenant" tenant))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_field_str out "op" op))
+      (do (call jb::json_field_str out "resource" resource))
+      (do (call jb::json_end_object out))
+      (ret (call jb::json_finish out))))
+
+  (fn api_check_op_policy
+    (params (ref policy_cel bytes) (ref sub bytes) (ref role bytes)
+            (ref tenant bytes) (ref op bytes) (ref resource bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let trimmed (call trim_sub policy_cel 0 (len policy_cel)))
+      (if (eq (len trimmed) 0) (then (ret true)))
+      (let ctx (call api_auth_context_json sub role tenant op resource))
+      (ret (eq (call ceval::eval_json_bool trimmed ctx) 1))))
+
+  (fn lookup_field_policy
+    (params (ref field_policies bytes) (ref field bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len field_policies)) (let fn_len (len field))
+      (if (or (eq n 0) (eq fn_len 0)) (then (ret "")))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let nl (call cur::index_of_byte field_policies p n 10))
+        (let e (select (ge nl 0) nl n))
+        (let cp (call cur::index_of_byte field_policies p e 58))
+        (if (and (ge cp p) (lt (add cp 1) e))
+          (then
+            (let k (call trim_sub field_policies p cp))
+            (if (call cur::bytes_eq k field)
+              (then (ret (call trim_sub field_policies (add cp 1) e))))))
+        (set p (select (ge nl 0) (add nl 1) n)))
+      (ret "")))
+
+  (fn api_check_fields_policy
+    (params (ref fields_csv bytes) (ref field_policies bytes) (ref sub bytes)
+            (ref role bytes) (ref tenant bytes) (ref op bytes) (ref resource bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len fields_csv))
+      (if (or (eq n 0) (eq (len field_policies) 0)) (then (ret "")))
+      (let ctx (call api_auth_context_json sub role tenant op resource))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let cm (call cur::index_of_byte fields_csv p n 44))
+        (let e (select (ge cm 0) cm n))
+        (let fld (call trim_sub fields_csv p e))
+        (if (gt (len fld) 0)
+          (then
+            (let pol (call lookup_field_policy field_policies fld))
+            (if (gt (len pol) 0)
+              (then
+                (if (ne (call ceval::eval_json_bool pol ctx) 1)
+                  (then
+                    (let eb (call sb::str_buf_new 64))
+                    (do (call sb::str_buf_push_bytes eb "forbidden field: "))
+                    (do (call sb::str_buf_push_bytes eb fld))
+                    (ret (call sb::str_buf_finish eb))))))))
+        (set p (select (ge cm 0) (add cm 1) n)))
+      (ret "")))
+
+  (fn rls_combine_cel
+    (params (ref rls_cel bytes) (ref user_cel bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let r (call trim_sub rls_cel 0 (len rls_cel)))
+      (let u (call trim_sub user_cel 0 (len user_cel)))
+      (if (eq (len r) 0) (then (ret u)))
+      (if (not (call ca::cel_is_valid_expr r)) (then (ret "@invalid_rls_policy")))
+      (let b (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_u8 b 40))
+      (do (call sb::str_buf_push_bytes b r))
+      (do (call sb::str_buf_push_u8 b 41))
+      (if (gt (len u) 0)
+        (then
+          (do (call sb::str_buf_push_bytes b " && ("))
+          (do (call sb::str_buf_push_bytes b u))
+          (do (call sb::str_buf_push_u8 b 41))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn plan_with_rls_filter
+    (params (ref plan qp::QueryPlan) (ref rls_cel bytes))
+    (eff alloc)
+    (ens (and (ge (get result limit) 0) (ge (get result offset) 0)))
+    (ret qp::QueryPlan)
+    (body
+      (let combined (call rls_combine_cel rls_cel (get plan filter_cel)))
+      (ret (call qp::plan_new (get plan resource) (get plan select_csv) combined
+                (get plan order_by) (get plan limit) (get plan offset)
+                (get plan include_count) (get plan expand)))))
+)

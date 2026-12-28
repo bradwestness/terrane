@@ -86,3 +86,13 @@ Formats a canonical OData v4 JSON error payload `{"error":{"code":"...","message
 | code | message | returns |
 | --- | --- | --- |
 | "BadRequest" | "invalid $filter" | "{\"error\":{\"code\":\"BadRequest\",\"message\":\"invalid $filter\"}}" |
+
+### `odata_parse_entity_path(path: bytes, base_path: bytes) -> ODataEntityPath`
+Parses an OData v4 entity-set or entity-key path such as `/odata/Orders`,
+`/odata/Orders('PO-1001')` (unescaping OData `''` -> `'`), or `/odata/Notes(42)`.
+- Returns `result.ok == false or len(result.entity_set) >= 1`
+
+### `odata_key_filter_cel(key_col: bytes, ep: ODataEntityPath) -> bytes`
+Builds a canonical `CEL1`-validated equality filter for an entity-key `ODataEntityPath`
+(e.g. `order_id == 'PO-1001'` or `id == 42`), or `""` if `ep` has no valid key.
+- Unchecked: `formats and CEL-validates key equality filter from ODataEntityPath; covered by odata_suite::test_odata_entity_keys_writes_and_rls`

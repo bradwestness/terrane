@@ -97,17 +97,35 @@ Add only the sub-plates your service needs in `_plate.trn.v.md`:
 
 ---
 
-## 4. Module Reference
+## 4. Authorization, Row-Level Security (RLS) & Mutations (`ext/query/{auth,mutate}`)
+
+Every protocol shares the same pure `Only: alloc` CEL authorization and parameterized write compiler:
+
+- **Operation & Field-Level CEL Auth (`ext/query/auth`):**
+  - `api_check_op_policy(policy_cel, sub, role, tenant, op, resource)` gates `query` vs. `mutation` (GraphQL) or `read`/`create`/`update`/`delete` (OData/REST) fail-closed via `ext/cel/eval`.
+  - `api_check_fields_policy(fields_csv, field_policies, ...)` blocks restricted fields (e.g., `margin_cents:auth.role == 'admin'`) before SQL compilation.
+- **Row-Level Security (RLS) Pushdown (`plan_with_rls_filter`, `rls_combine_cel`):**
+  - Wraps trusted tenant/owner predicates as `"(<rls_cel>) && (<user_filter>)"` so user-supplied GraphQL `where:`, OData `$filter`, or REST `?filter=` expressions can never escape tenant isolation.
+- **Unified SQL Mutations (`ext/query/mutate`):**
+  - `plan_to_insert_sql`, `plan_to_update_sql`, and `plan_to_delete_sql` validate JSON payloads against an explicit `writable_schema` allowlist (rejecting immutable columns like `id`/`owner_id`), require a non-empty `WHERE` CEL predicate on `UPDATE`/`DELETE` (preventing full-table writes), renumber shifted `WHERE` placeholders automatically, and support column-projected `RETURNING <cols>` (never `RETURNING *`).
+  - GraphQL `mutation { createNote(input: { ... }) { id title } }` and `$input` variables populate `ParsedGqlQuery.args_json`; OData v4 entity-key paths (`/odata/Orders('PO-1001')`, `/odata/Notes(42)`) parse via `odata_parse_entity_path` + `odata_key_filter_cel`.
+- **Playground Auth Headers:** All three zero-CDN Playgrounds (`ext/graphql/playground`, `ext/odata/playground`, `ext/query/rest_docs`) include an optional `Authorization` header input for testing authenticated operations in dev/staging.
+
+---
+
+## 5. Module Reference
 
 | Plate | Module | Key Exports |
 | :--- | :--- | :--- |
 | `ext/query` | `plan` | `QueryPlan`, `plan_new`, `plan_clamp`, `parse_rest_query`, `plan_to_sql`, `plan_to_count_sql`, `plan_to_batch_in_sql`, `plan_sql_is_ok`, `plan_sql_text`, `plan_sql_params`, `plan_sql_error`, `plan_eval_json_array` |
+| `ext/query` | `auth` | `api_auth_context_json`, `api_check_op_policy`, `api_check_fields_policy`, `rls_combine_cel`, `plan_with_rls_filter` |
+| `ext/query` | `mutate` | `plan_to_insert_sql`, `plan_to_update_sql`, `plan_to_delete_sql` |
 | `ext/query` | `rest_docs` | `render_openapi_explorer`, `format_http_requests_file` |
 | `ext/graphql` | `sdl` | `sdl_validate`, `sdl_to_introspection_json` |
-| `ext/graphql` | `core` | `ParsedGqlQuery`, `parse_graphql_query`, `gql_to_query_plan`, `gql_ok_json`, `gql_error_json` |
+| `ext/graphql` | `core` | `ParsedGqlQuery`, `parse_graphql_query`, `gql_is_mutation`, `gql_to_query_plan`, `gql_ok_json`, `gql_error_json` |
 | `ext/graphql` | `playground` | `render_graphql_playground` |
 | `ext/graphql` | `http` | `gql_extract_request_query`, `gql_extract_request_variables`, `gql_handle_meta_route`, `gql_introspection_response` |
-| `ext/odata` | `core` | `odata_filter_to_cel`, `odata_filter_is_ok`, `odata_filter_cel`, `odata_filter_error`, `parse_odata_query`, `odata_collection_json`, `odata_error_json` |
+| `ext/odata` | `core` | `ODataEntityPath`, `odata_filter_to_cel`, `odata_filter_is_ok`, `odata_filter_cel`, `odata_filter_error`, `parse_odata_query`, `odata_parse_entity_path`, `odata_key_filter_cel`, `odata_collection_json`, `odata_error_json` |
 | `ext/odata` | `metadata` | `odata_service_doc_json`, `odata_csdl_metadata_xml`, `odata_csdl_validate` |
 | `ext/odata` | `playground` | `render_odata_playground` |
 | `ext/odata` | `http` | `odata_handle_meta_route` |

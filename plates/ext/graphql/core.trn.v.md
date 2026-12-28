@@ -37,11 +37,17 @@ excessive nesting, node count, malformed syntax, or disabled introspection.
 
 ### `parse_graphql_query(query: bytes, variables_json: bytes, max_depth: int, max_nodes: int) -> ParsedGqlQuery`
 Parses a GraphQL query/mutation document under hard depth (`<= min(max_depth, MAX_DEPTH_HARD)`)
-and selection-node (`<= min(max_nodes, MAX_NODES_HARD)`) caps, extracting root field, leaf
-`select_csv` (resolving aliases), `where`/`filter` CEL expression (with `$var` lookup in
-`variables_json`), `orderBy`/`sort`, `limit`/`first`, `offset`/`skip`, nested `expand` relations,
-and `__schema`/`__type` introspection detection.
+and selection-node (`<= min(max_nodes, MAX_NODES_HARD)`) caps, extracting operation kind
+(`"query"`/`"mutation"`), root field, leaf `select_csv` (resolving aliases), `where`/`filter` CEL
+expression (with `$var` lookup in `variables_json`), `orderBy`/`sort`, `limit`/`first`,
+`offset`/`skip`, mutation `args_json` (`input: { ... }`, `input: $var`, or scalar key/value args),
+nested `expand` relations, and `__schema`/`__type` introspection detection.
 - Returns `0 <= result.depth <= MAX_DEPTH_HARD and 0 <= result.nodes <= MAX_NODES_HARD`
+
+### `gql_is_mutation(q: ParsedGqlQuery) -> bool`
+Returns `true` iff `q.ok` is `true` and `q.op_kind == "mutation"`.
+- Returns `result == false or q.ok == true`
+- Unchecked: `compares q.op_kind bytes against "mutation"; covered by graphql_suite::test_gql_mutations_and_auth`
 
 ### `gql_to_query_plan(q: ParsedGqlQuery, default_limit: int, max_limit: int) -> ext/query/plan::QueryPlan`
 Lowers a parsed `ParsedGqlQuery` into a clamped `ext/query/plan::QueryPlan` ready for SQL

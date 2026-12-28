@@ -31255,6 +31255,70 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     raise AssertionError("expected 404 for disabled OData playground")
                 except urllib.error.HTTPError as exc:
                     assert exc.code == 404, exc.code
+
+                # Tenant RLS pushdown: buyer 'acme-corp' cannot see other tenants even with broad $filter!
+                rls_req = urllib.request.Request(
+                    f"{base}/odata/Orders?$select=order_id,buyer_id&$filter=total_cents+ge+0&$count=true",
+                    headers={"X-Role": "buyer", "X-Buyer-Id": "acme-corp"},
+                )
+                with urllib.request.urlopen(rls_req, timeout=3.0) as resp:
+                    assert resp.status == 200
+                    rls_j = json.loads(resp.read().decode("utf-8"))
+                    assert rls_j.get("@odata.count") == 1, rls_j
+                    assert rls_j.get("value") == [{"order_id": "PO-1001", "buyer_id": "acme-corp"}], rls_j
+
+                # OData v4 PATCH/DELETE auth & writable-schema checks
+                patch_denied = urllib.request.Request(
+                    f"{base}/odata/Orders('PO-1001')",
+                    data=b'{"route":"ops_review"}',
+                    headers={"Content-Type": "application/json", "X-Role": "viewer"},
+                    method="PATCH",
+                )
+                try:
+                    urllib.request.urlopen(patch_denied, timeout=3.0)
+                    raise AssertionError("expected 403 for viewer PATCH")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 403, exc.code
+
+                patch_bad_col = urllib.request.Request(
+                    f"{base}/odata/Orders('PO-1001')",
+                    data=b'{"total_cents":1}',
+                    headers={"Content-Type": "application/json", "X-Role": "editor"},
+                    method="PATCH",
+                )
+                try:
+                    urllib.request.urlopen(patch_bad_col, timeout=3.0)
+                    raise AssertionError("expected 400 for non-writable total_cents PATCH")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400, exc.code
+
+                patch_ok = urllib.request.Request(
+                    f"{base}/odata/Orders('PO-1001')",
+                    data=b'{"route":"ops_review"}',
+                    headers={"Content-Type": "application/json", "X-Role": "editor"},
+                    method="PATCH",
+                )
+                with urllib.request.urlopen(patch_ok, timeout=3.0) as resp:
+                    assert resp.status == 200 and '"updated":true' in resp.read().decode("utf-8")
+
+                del_denied = urllib.request.Request(
+                    f"{base}/odata/Orders('PO-1001')",
+                    headers={"X-Role": "editor"},
+                    method="DELETE",
+                )
+                try:
+                    urllib.request.urlopen(del_denied, timeout=3.0)
+                    raise AssertionError("expected 403 for editor DELETE")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 403, exc.code
+
+                del_ok = urllib.request.Request(
+                    f"{base}/odata/Orders('PO-1001')",
+                    headers={"X-Role": "admin"},
+                    method="DELETE",
+                )
+                with urllib.request.urlopen(del_ok, timeout=3.0) as resp:
+                    assert resp.status == 200 and '"deleted":true' in resp.read().decode("utf-8")
             finally:
                 proc.terminate()
                 try:

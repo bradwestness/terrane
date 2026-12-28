@@ -30,3 +30,7 @@ detection, and column-projected SQL generation with zero `SELECT *`.
 ### `test_gql_depth_complexity_introspection_and_playground() -> bool`
 Verifies fail-closed depth and node-count limits, gated `__schema` introspection (`403` when
 disabled, `200` with types when enabled), and fail-closed Playground + `/sdl` HTTP envelopes.
+
+### `test_gql_mutations_and_auth() -> bool`
+Verifies GraphQL `mutation` parsing with inline `input: { ... }`, `$input` variables, and scalar
+arguments, plus lowering into `ext/query/mutate::plan_to_insert_sql` and `ext/query/auth`.

@@ -8,6 +8,12 @@
   (use std/text/url as url)
   (use ext/query/plan as qp)
 
+  (struct ODataEntityPath
+    (field ok bool)
+    (field entity_set bytes)
+    (field key_raw bytes)
+    (field key_is_str bool))
+
   (fn is_word_c
     (params (val c i64))
     (eff)
@@ -272,4 +278,80 @@
       (do (call jb::json_end_object out))
       (do (call jb::json_end_object out))
       (ret (call jb::json_finish out))))
+
+  (fn odata_parse_entity_path
+    (params (ref path bytes) (ref base_path bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (ge (len (get result entity_set)) 1)))
+    (ret ODataEntityPath)
+    (body
+      (let pn (len path)) (let bn (len base_path))
+      (if (or (le pn (add bn 1)) (not (call cur::slices_eq path 0 bn base_path 0 bn)))
+        (then (ret (new ODataEntityPath false "" "" false))))
+      (if (ne (load_u8 path bn) 47) (then (ret (new ODataEntityPath false "" "" false))))
+      (let s (add bn 1))
+      (if (ge s pn) (then (ret (new ODataEntityPath false "" "" false))))
+      ; Reject nested slashes in entity segment
+      (if (ge (call cur::index_of_byte path s pn 47) 0)
+        (then (ret (new ODataEntityPath false "" "" false))))
+      (let lp (call cur::index_of_byte path s pn 40))
+      (if (lt lp 0)
+        (then
+          (let es (subslice_bytes path s (sub pn s)))
+          (if (or (eq (len es) 0) (eq (load_u8 es 0) 36))
+            (then (ret (new ODataEntityPath false "" "" false))))
+          (ret (new ODataEntityPath true es "" false))))
+      (if (or (le lp s) (ne (load_u8 path (sub pn 1)) 41))
+        (then (ret (new ODataEntityPath false "" "" false))))
+      (let es (subslice_bytes path s (sub lp s)))
+      (let ks (add lp 1)) (let ke (sub pn 1))
+      (if (ge ks ke) (then (ret (new ODataEntityPath false "" "" false))))
+      ; String key: ('...')
+      (if (eq (load_u8 path ks) 39)
+        (then
+          (if (or (lt (sub ke ks) 2) (ne (load_u8 path (sub ke 1)) 39))
+            (then (ret (new ODataEntityPath false "" "" false))))
+          (let kb (call sb::str_buf_new 64))
+          (let_mut i (add ks 1)) (let end_in (sub ke 1))
+          (while (inv (and (ge i (add ks 1)) (le i end_in))) (decreases (sub end_in i)) (lt i end_in)
+            (let c (load_u8 path i))
+            (if (eq c 39)
+              (then
+                (if (and (lt (add i 1) end_in) (eq (load_u8 path (add i 1)) 39))
+                  (then (do (call sb::str_buf_push_u8 kb 39)) (set i (add i 2)))
+                  (else (ret (new ODataEntityPath false "" "" false)))))
+              (else
+                (do (call sb::str_buf_push_u8 kb c))
+                (set i (add i 1)))))
+          (ret (new ODataEntityPath true es (call sb::str_buf_finish kb) true))))
+      ; Integer key: (42)
+      (let end_i (call prs::parse_i64_end path ks))
+      (if (ne end_i ke) (then (ret (new ODataEntityPath false "" "" false))))
+      (ret (new ODataEntityPath true es (subslice_bytes path ks (sub ke ks)) false))))
+
+  (fn odata_key_filter_cel
+    (params (ref key_col bytes) (ref ep ODataEntityPath))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (not (get ep ok)) (or (eq (len key_col) 0) (eq (len (get ep key_raw)) 0)))
+        (then (ret "")))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b key_col))
+      (do (call sb::str_buf_push_bytes b " == "))
+      (if (get ep key_is_str)
+        (then
+          (do (call sb::str_buf_push_u8 b 39))
+          (let k (get ep key_raw)) (let kn (len k)) (let_mut i 0)
+          (while (inv (and (ge i 0) (le i kn))) (decreases (sub kn i)) (lt i kn)
+            (let c (load_u8 k i))
+            (if (or (eq c 39) (eq c 92)) (then (do (call sb::str_buf_push_u8 b 92))))
+            (do (call sb::str_buf_push_u8 b c))
+            (set i (add i 1)))
+          (do (call sb::str_buf_push_u8 b 39)))
+        (else
+          (do (call sb::str_buf_push_bytes b (get ep key_raw)))))
+      (let cel (call sb::str_buf_finish b))
+      (if (not (call ca::cel_is_valid_expr cel)) (then (ret "")))
+      (ret cel)))
 )

@@ -66,7 +66,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/grpc` | `client`, `frame`, `server` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
-| `ext/query` | `plan`, `rest_docs` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
+| `ext/query` | `plan`, `auth`, `mutate`, `rest_docs` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
 | `ext/graphql` | `core`, `sdl`, `playground`, `http` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
 | `ext/odata` | `core`, `metadata`, `playground`, `http` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
 | `ext/brotli` | `codec`, `dict` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |

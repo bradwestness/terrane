@@ -28,3 +28,8 @@ Verifies `plan_to_sql`, `plan_to_count_sql`, `plan_to_batch_in_sql`, and fail-cl
 ### `test_plan_in_memory_json_and_rest_docs() -> bool`
 Verifies `parse_rest_query`, `plan_eval_json_array` (projection + CEL filtering + pagination),
 fail-closed `render_openapi_explorer`, and `format_http_requests_file`.
+
+### `test_auth_rls_and_mutations() -> bool`
+Verifies operation/field-level CEL authorization (`api_check_op_policy`, `api_check_fields_policy`),
+parenthesized RLS pushdown (`plan_with_rls_filter`, `rls_combine_cel`), and parameterized
+`INSERT`/`UPDATE`/`DELETE` SQL compilation with `RETURNING` and fail-closed guardrails.

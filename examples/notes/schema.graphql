@@ -1,8 +1,9 @@
 # Public GraphQL Contract for Terrane Notes (`examples/notes`)
 #
 # Served verbatim at `GET /graphql/sdl`.
-# Queries lower directly into `ext/query/plan::QueryPlan` + `CEL1` -> parameterized
-# SQLite SQL that projects ONLY requested columns (zero `SELECT *` over-fetching).
+# Queries lower into `ext/query/plan::QueryPlan` + `CEL1` -> column-projected SQLite SQL
+# (zero `SELECT *`). Mutations lower into `ext/query/mutate` (`INSERT`/`DELETE ... RETURNING`)
+# guarded by `ext/query/auth::api_check_op_policy`.
 
 type Query {
   notes(
@@ -11,6 +12,18 @@ type Query {
     limit: Int
     offset: Int
   ): [Note!]!
+}
+
+type Mutation {
+  createNote(input: NoteInput!): [Note!]!
+  deleteNote(id: Int!): [Note!]!
+}
+
+input NoteInput {
+  title: String!
+  body: String
+  tag: String
+  pinned: Int
 }
 
 type Note {

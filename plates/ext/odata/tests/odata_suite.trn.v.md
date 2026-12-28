@@ -31,3 +31,7 @@ of malformed `$filter` and undeclared `$select` columns.
 ### `test_odata_metadata_envelopes_and_playground() -> bool`
 Verifies CSDL XML `$metadata` emission + validation, OData v4 Service Document + Collection JSON
 with `@odata.count`, and fail-closed Playground HTTP routing.
+
+### `test_odata_entity_keys_writes_and_rls() -> bool`
+Verifies OData v4 entity-key path parsing (`/odata/Orders('PO-1')`, `/odata/Notes(42)`),
+`odata_key_filter_cel`, RLS pushdown, and parameterized `PATCH`/`DELETE` SQL compilation.
